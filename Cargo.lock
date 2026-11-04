@@ -1757,6 +1757,8 @@ dependencies = [
  "image",
  "livekit",
  "matrix-sdk",
+ "matrix-sdk-base",
+ "matrix-sdk-search",
  "matrix-sdk-ui",
  "pulldown-cmark 0.13.6",
  "reqwest 0.13.5",

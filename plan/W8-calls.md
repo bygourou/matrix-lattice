@@ -18,7 +18,8 @@ Start with a 1-day spike (8.0) before committing to the rest.
   (`io.element.call.encryption_keys`), LiveKit frame encryption.
 - [ ] **8.4 Call UI** (M4) — lobby (device preview), grid/spotlight layouts, controls, PiP
   window, incoming call toast with ringtone.
-- [ ] **8.5 Screen share** (M4) — capture per OS (`scap` or `xcap`; PipeWire portal on
+- [ ] **8.5 Screen share** (M4) — capture per OS (`xcap`, platform feature `screen-capture`; `scap` was dropped in
+  W0.1, `links = "alsa"` clash; PipeWire portal on
   Wayland), publish as screenshare track.
 - [ ] **8.6 Legacy 1:1 VoIP** (optional) — `m.call.*` events with `webrtc` crate, only
   if needed for interop with old clients.

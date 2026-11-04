@@ -113,12 +113,18 @@ roots) belong to W9; `ui/src/app.rs` and `ui/src/screens/mod.rs` belong to W6.
     `TileTarget { room, event, redacted }`, …): `RoomSummary`/`TimelineItem` don't exist yet;
     entries look up the rest in their own state via `ExtCtx { extras, call }`. Adding
     fields to a target later is a W9 change.
-- [ ] **0.8 SDK notes** (M1) — for the pinned `matrix-sdk`/`matrix-sdk-ui`, write
+- [x] **0.8 SDK notes** (M1) — for the pinned `matrix-sdk`/`matrix-sdk-ui`, write
   `plan/sdk-notes/{session,rooms,timeline,media,crypto,search,notifications,settings,
   calls}.md`: exact signatures, feature flags, pitfalls, ≤ 300 lines each. One Haiku per
   file, briefed with the **list of symbols** to document (taken from the W file's
   tasks) and the source path of each, so it reads only those items, never whole
   modules. Done: every symbol has a signature and a one-line usage note.
+    Notes: 9 files, 134–300 lines. Every `fn` in their signature blocks checked to exist in
+    the 0.19.1 / livekit sources (426 names). Names missing in 0.19.1 are written as such,
+    with the alternative. Found while writing them, fixed in 0.1's manifests: `search-index`
+    also enables `matrix-sdk-ui/experimental-search` + optional `matrix-sdk-search`; core
+    gets `matrix-sdk-base` for `matrix_sdk_base::crypto::{TrustRequirement, …}` (not
+    re-exported by matrix-sdk). `ruma` is `matrix_sdk::ruma`.
 - [ ] **0.9 Reference slice** (M1) — one complete core feature to copy: "server info"
   (`SessionCmd::FetchServerInfo` → handler in `core/src/session/server_info.rs` with
   `MatrixMockServer` tests → `SessionEvt::ServerInfo` with versions and login flows).

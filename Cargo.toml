@@ -21,6 +21,10 @@ platform = { path = "crates/platform" }
 # Matrix (D2). OAuth/OIDC is always on in 0.19 (no feature); QR login = `qrcode`.
 matrix-sdk = { version = "=0.19.1", features = ["e2e-encryption", "sqlite", "sso-login", "qrcode"] }
 matrix-sdk-ui = "=0.19.1"
+# Types matrix-sdk does not re-export: `matrix_sdk_base::crypto::{TrustRequirement,
+# DecryptionSettings, UtdCause, …}` (W4) and the search index errors (W4.11).
+matrix-sdk-base = "=0.19.1"
+matrix-sdk-search = "=0.19.1"
 eyeball-im = "0.9.1"
 
 # Async / errors / logs / data
