@@ -1,7 +1,16 @@
 //! Timeline area (W3). The handler only dispatches; features live in sibling files.
 
-use crate::api::{Event, TimelineCmd, TimelineEvt};
+mod compose;
+mod error;
+mod item;
+mod registry;
+mod send;
+mod state;
+
+use crate::api::{Event, ListSubscription, TimelineCmd, TimelineEvt};
 use crate::ctx::{AreaHandler, CoreCtx};
+
+pub use error::TimelineError;
 
 /// Handles [`TimelineCmd`].
 #[derive(Debug, Default)]
@@ -15,6 +24,28 @@ impl AreaHandler for TimelineHandler {
             TimelineCmd::Ping { request } => {
                 ctx.emit(Event::Timeline(TimelineEvt::Pong { request }))
             }
+            TimelineCmd::Close { room } => registry::close(ctx, &room),
+            TimelineCmd::PaginateBackwards {
+                request,
+                room,
+                num_events,
+            } => registry::paginate(request, room, num_events, ctx).await,
+            TimelineCmd::Focus {
+                request,
+                room,
+                event,
+            } => registry::focus(request, room, event, ctx).await,
+            TimelineCmd::SendText {
+                request,
+                room,
+                body,
+                format,
+                kind,
+            } => send::handle(request, room, body, format, kind, ctx).await,
         }
+    }
+
+    async fn subscribe_list(&self, sub: ListSubscription, ctx: &CoreCtx) {
+        registry::subscribe(sub, ctx).await;
     }
 }

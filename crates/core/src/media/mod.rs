@@ -13,6 +13,8 @@ impl AreaHandler for MediaHandler {
     async fn handle(&self, cmd: MediaCmd, ctx: &CoreCtx) {
         match cmd {
             MediaCmd::Ping { request } => ctx.emit(Event::Media(MediaEvt::Pong { request })),
+            // Stub until task 3.6.
+            MediaCmd::Fetch { .. } | MediaCmd::DecodeBlurhash { .. } => {}
         }
     }
 }
