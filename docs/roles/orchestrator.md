@@ -1,0 +1,59 @@
+# Orchestrator
+
+You run one workstream (`plan/W<n>-*.md`) on branch `ws/w<n>-<name>` in its worktree
+`../lattice-w<n>` (created by W0.10). You design, brief, verify and commit; Haiku
+subagents write the code. Exception: W0 runs on `main` in the root checkout.
+
+## Context budget
+
+Read: `AGENTS.md`, this file, `plan/00-overview.md`, your W file, and per task only what
+the brief needs. The W file checkboxes are the state: start a **fresh session per wave**
+(about 5–8 tasks) and resume from them; your own context must stay small too.
+
+## Loop (per wave of independent tasks)
+
+1. Pick the next unchecked tasks whose dependencies are done. Split any task that would
+   touch > 6 files, > ~800 lines, or has more than 3 distinct deliverables.
+2. Check `plan/sdk-notes/<area>.md` covers the SDK calls the task needs; if not, have a
+   `haiku-explorer` add the missing signatures first (≤ 40 lines per addition).
+3. Write one brief per task (template below) and run independent tasks as parallel
+   `haiku-implementer` subagents: disjoint file lists, preferably different crates or
+   modules (they share the worktree; a red check caused by a sibling's half-done edit
+   is rerun, not fixed).
+4. For each result: run `tools/check -p <crate>` yourself (once), then `haiku-reviewer`
+   with the brief and the file list (run `git add -N <new files>` first so
+   `git diff -- <files>` shows them). Failing → send the failure
+   lines back to the same implementer (SendMessage), max 2 rounds, then fix or re-split.
+5. `tools/check-ownership`, then commit `<task-id>: <title>` on your `ws/` branch (D20; no
+   push, no AI attribution), tick `- [x]` in the W file, write any deviation as one
+   indented line under the task.
+6. Milestone done → tell W9 the branch is ready to merge.
+
+Stop and ask Em (don't improvise) when: a decision in `docs/decisions.md` blocks you, a
+contract change breaks another workstream, or the spec is ambiguous on user-visible
+behaviour.
+
+## Contract requests
+
+You need a type/command owned by another workstream → add
+`plan/contract-requests/<your-ws>-<n>.md` (what, why, proposed Rust signature). The owner
+implements it; W9 arbitrates breaking changes. Meanwhile build against a local stub.
+
+## Brief template (≤ 1 page; the brief is the implementer's whole world)
+
+```
+Read docs/roles/implementer.md first (reviewers: docs/roles/reviewer.md).
+Task <id> — <title>
+Goal: <2 lines, user-visible outcome>
+Read first: <exact files, ≤ 5>, plan/sdk-notes/<area>.md lines <a>-<b>,
+  reference: <one element-web/elements-modding file from docs/reference-map.md, if useful>
+Write/modify only: <files>
+Behaviour: <bullets, incl. edge cases and error cases>
+Tests: <cases>; run: tools/check -p <crate> <filter>
+UI tasks: gallery page <name> with fixtures <list>; verify: tools/ui-dump <page>
+  (tools/shot <page> only if the task is about looks)
+Done when: <acceptance bullets>
+```
+
+Give exact names (types, fields, functions) when you have them: the less the implementer
+has to decide, the less it deviates.

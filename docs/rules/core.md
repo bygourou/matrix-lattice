@@ -1,0 +1,35 @@
+# Rules — crates/core
+
+**Reference slice (copy it):** the "server info" feature built in W0.9 —
+`core/src/api/session.rs` (`SessionCmd::FetchServerInfo`, `ServerInfo`),
+`core/src/session/server_info.rs` (handler + conversion + tests). Every new feature
+follows the same shape.
+
+## Shape of a feature
+
+- Contract in `api/<area>.rs`: a `Cmd` variant (with a `RequestId` when the UI waits for
+  an answer), an `Evt` variant, plain-data view-models (`Clone, Debug, PartialEq, serde`).
+  Doc comment on every public item, one line is enough.
+- Logic in `<area>/<feature>.rs`; the area's `AreaHandler` only dispatches.
+- SDK → view-model conversion in one `fn to_vm(..)` per type, next to the feature, tested.
+- Errors: one `thiserror` enum per area; the UI receives
+  `Event::Error { area, request: Option<RequestId>, kind: ErrorKind }` with a kind it
+  can show (network, auth, forbidden, not_found, rate_limited, crypto, other).
+
+## Async
+
+- Every command runs in its own tokio task; never block the dispatch loop.
+- Long-lived subscriptions (room list, timeline, members) hand the UI a bounded stream
+  of `ListDiff` (see `docs/decisions.md` D6); dropping the subscription stops the task.
+- Keep the 3 most recent timelines warm for fast room switching (W3.1).
+- Cancellation: commands carrying a `RequestId` can be cancelled; ignore late results.
+
+## Tests
+
+- Unit tests next to the code; SDK-backed tests use `matrix_sdk::test_utils`
+  `MatrixMockServer` (mock only the endpoints the test needs).
+- Name tests `<behaviour>_<condition>` (e.g. `login_fails_on_wrong_password`).
+- No sleeps: await events with a timeout helper from `core::test_util`.
+- No network, no real keyring in unit tests (use `core::test_util::MemorySecrets`).
+- OS access only through the ports in `core/src/ports.rs`; `core` never depends on
+  `platform`.

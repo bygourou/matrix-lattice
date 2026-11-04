@@ -1,0 +1,4 @@
+# D16: stable, pinned. Bumps go through W9.
+[toolchain]
+channel = "1.99.0"
+components = ["rustfmt", "clippy"]

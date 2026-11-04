@@ -1,0 +1,62 @@
+[package]
+name = "platform"
+description = "OS integration: keyring, paths, notifications, tray, audio, packaging hooks."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# Features that need system libraries (gtk3, alsa, v4l, pipewire…), listed in
+# CONTRIBUTING.md. Off by default so the workspace builds without them.
+[features]
+default = []
+tray = ["dep:tray-icon", "dep:muda"]
+audio = ["dep:cpal", "dep:opus", "dep:symphonia"]
+camera = ["dep:nokhwa"]
+screen-capture = ["dep:xcap"]
+updater = ["dep:self_update", "dep:cargo-packager-updater"]
+
+[dependencies]
+brand.workspace = true
+core.workspace = true
+keyring.workspace = true
+directories.workspace = true
+notify-rust.workspace = true
+auto-launch.workspace = true
+single-instance.workspace = true
+dark-light.workspace = true
+rfd.workspace = true
+arboard.workspace = true
+open.workspace = true
+spellbook.workspace = true
+reqwest.workspace = true
+tokio.workspace = true
+futures-util.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+tracing-appender.workspace = true
+tracing-subscriber.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+url.workspace = true
+tray-icon = { workspace = true, optional = true }
+muda = { workspace = true, optional = true }
+cpal = { workspace = true, optional = true }
+opus = { workspace = true, optional = true }
+symphonia = { workspace = true, optional = true }
+nokhwa = { workspace = true, optional = true }
+xcap = { workspace = true, optional = true }
+self_update = { workspace = true, optional = true }
+cargo-packager-updater = { workspace = true, optional = true }
+
+[dev-dependencies]
+tempfile.workspace = true
+
+# Same as [workspace.lints] except unsafe code, which is allowed here only (FFI).
+[lints.rust]
+unsafe_code = "allow"
+
+[lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"

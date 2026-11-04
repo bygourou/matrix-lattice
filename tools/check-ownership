@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# Run by orchestrators before each commit (and by CI on ws/* branches): every changed
+# file (staged, unstaged, untracked, and commits since main) must be owned by this ws.
+set -uo pipefail
+cd "$(git rev-parse --show-toplevel)"
+ws=$(git branch --show-current | sed -nE 's#^ws/(w[0-9]+)-.*#\1#p')
+[ -n "$ws" ] || { echo "OK (not a ws/ branch)"; exit 0; }
+globs=$(awk -v ws="$ws" '$1==ws || $1=="all" {for(i=2;i<=NF;i++) print $i}' plan/ownership.txt)
+bad=0
+while IFS= read -r f; do
+  [ -n "$f" ] || continue
+  ok=0
+  while IFS= read -r g; do [ -n "$g" ] && [[ "$f" == $g ]] && { ok=1; break; }; done <<< "$globs"
+  [ $ok -eq 1 ] || { echo "not owned by $ws: $f"; bad=1; }
+done < <( { git diff --name-only main...HEAD 2>/dev/null; git diff --name-only HEAD; git diff --name-only --cached; git ls-files --others --exclude-standard; } | sort -u)
+[ $bad -eq 0 ] && echo "OK ownership ($ws)" || exit 1

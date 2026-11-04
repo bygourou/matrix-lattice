@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# Fetch the read-only references into reference/ (pinned in docs/decisions.md D14).
+set -euo pipefail
+cd "$(dirname "$0")/.."
+EW_COMMIT=2bde9ff
+TOKENS_VERSION=11.3.1
+mkdir -p reference
+if [ ! -d reference/element-web/.git ]; then
+  git clone --quiet --filter=blob:none --no-checkout https://github.com/element-hq/element-web.git reference/element-web
+fi
+git -C reference/element-web sparse-checkout set --no-cone \
+  '/apps/web/src/' '/apps/web/res/css/' '/apps/web/res/themes/' '/apps/desktop/src/' \
+  '/apps/desktop/electron-builder.ts' '/apps/desktop/build/' '/packages/shared-components/src/' \
+  '!*.png' '!*.jpg' '!*.gif' '!*.woff2' '!*.ttf' '!*.mp3' '!*.ogg'
+git -C reference/element-web fetch --quiet --depth 1 origin "$EW_COMMIT" 2>/dev/null || git -C reference/element-web fetch --quiet origin
+git -C reference/element-web checkout --quiet "$EW_COMMIT"
+[ "$(git -C reference/element-web rev-parse --short=7 HEAD)" = "$EW_COMMIT" ] || { echo "element-web is not at $EW_COMMIT" >&2; exit 1; }
+if [ ! -f reference/compound-tokens/package/package.json ]; then
+  mkdir -p reference/compound-tokens
+  (cd reference/compound-tokens && npm pack --silent "@vector-im/compound-design-tokens@$TOKENS_VERSION" >/dev/null \
+    && tar xzf ./*.tgz && rm ./*.tgz)
+fi
+echo "reference/ ready (element-web $EW_COMMIT, compound tokens $TOKENS_VERSION)"

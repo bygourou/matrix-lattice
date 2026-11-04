@@ -1,0 +1,54 @@
+# W7 — Desktop platform, settings, packaging
+
+Owns `crates/platform/`, `packaging/`, `crates/core/src/settings/`, `api/settings.rs`.
+Reference (in `reference/element-web/`, see `docs/reference-map.md`): `apps/desktop/src/` (electron-main.ts, tray.ts, settings.ts,
+seshat.ts, protocol.ts, updater.ts, webcontents-handler.ts, keytar/safeStorage),
+`apps/desktop/build/` and `electron-builder.ts` for packaging metadata.
+
+All OS-specific code lives here behind traits so other crates have no `#[cfg]`.
+
+- [ ] **7.1 Paths & config** (M1) — config/data/cache/log dirs per OS (`directories`),
+  `config.json` compatible with element's (`default_server_config`, `brand`,
+  `map_style_url`, feature flags), profile switch (`--profile` like Element Desktop).
+- [ ] **7.2 Settings store** (M1) — typed settings with levels (device / account via
+  account data `im.vector.web.settings` for compatibility / room) and change events.
+- [ ] **7.3 Secret storage** (M1) — `keyring` wrapper; Linux fallback when Secret
+  Service missing (encrypted file with user passphrase, warn).
+- [ ] **7.4 Notifications** (M1) — show notification (sender avatar, room, body),
+  click → focus window + open room, sound, respect DND; Windows AUMID, macOS bundle
+  requirement documented.
+- [ ] **7.5a Tray** (M1) — tray icon with unread state, menu (show/hide, quit),
+  close-to-tray.
+- [ ] **7.5b Unread badges** (M1) — dock badge (macOS), taskbar overlay (Windows), Unity
+  launcher count (Linux).
+- [ ] **7.6 Single instance & deep links** (M1) — second launch focuses first and
+  forwards args; handle `matrix:` and our own OIDC redirect scheme (D17, registered by 7.8a).
+- [ ] **7.7 Window management** (M1) — persist size/position/maximised, zoom
+  (Ctrl +/−/0), fullscreen, start minimised, menu bar (macOS app menu).
+- [ ] **7.8a Packaging: shared + Linux** (M1) — `cargo-packager` config with the app
+  name/ID/scheme from `docs/decisions.md` (not `io.element.*`, not "Element":
+  trademark, and it would collide with an installed Element Desktop), icons, `matrix:` +
+  own OIDC scheme registration; .deb/.rpm/.AppImage.
+- [ ] **7.8b Packaging: Windows** (M1) — MSI + NSIS, AUMID, URL scheme in registry.
+- [ ] **7.8c Packaging: macOS + release workflow** (M1) — .app/.dmg (signing &
+  notarisation via env secrets, unsigned dev build), GitHub release workflow on tag
+  building all three.
+- [ ] **7.9 Audio I/O** (M2) — `cpal` recorder → opus/ogg + waveform for voice
+  messages; playback; device list & selection (shared with calls).
+- [ ] **7.10 Autostart** (M2) — `auto-launch`, start hidden flag.
+- [ ] **7.11 Spellcheck** (M2) — `spellbook` with system hunspell dicts (Linux) or
+  bundled dicts (mac/Windows), shown through the 5.6c decoration API, language list,
+  suggestions API for composer context menu.
+- [ ] **7.12 Rageshake** (M2) — collect logs + metadata, upload to configured
+  `bug_report_endpoint_url` (element-compatible format).
+- [ ] **7.13 Auto-update** (M3) — signed update manifest, check/download/install per OS;
+  disabled for Linux distro packages and Flatpak.
+- [ ] **7.14 Flatpak** (M3) — manifest, portal usage (notifications, file chooser,
+  OpenURI, secret).
+- [ ] **7.15 Proxy & network** (M3) — system proxy, custom proxy setting, certificate
+  store (rustls-platform-verifier).
+- [ ] **7.16 File dialogs & clipboard** (M1) — `rfd` open/save dialogs, clipboard
+  text + image (`arboard`), open file/URL with system handler (`open`).
+- [ ] **7.17 Idle & power** (M2) — idle detection reported to the presence controller
+  (W10.6 may force a mode and ignore it), sleep/
+  resume → restart sync.

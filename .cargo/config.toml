@@ -1,0 +1,10 @@
+# D13: sccache shared by every worktree; mold on Linux. Never set a shared
+# CARGO_TARGET_DIR (it serialises agents). Install steps: CONTRIBUTING.md.
+[build]
+rustc-wrapper = "sccache"
+
+[target.x86_64-unknown-linux-gnu]
+rustflags = ["-C", "link-arg=-fuse-ld=mold"]
+
+[target.aarch64-unknown-linux-gnu]
+rustflags = ["-C", "link-arg=-fuse-ld=mold"]

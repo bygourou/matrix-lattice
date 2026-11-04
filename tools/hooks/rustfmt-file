@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+# PostToolUse hook (Edit|Write): format only the edited .rs file. Formatting through
+# stdin keeps rustfmt from following `mod x;` into other workstreams' files.
+file=$(jq -r '.tool_input.file_path // empty')
+case "$file" in
+  *.rs)
+    tmp=$(mktemp) && rustfmt --edition 2024 --emit stdout < "$file" > "$tmp" 2>/dev/null \
+      && [ -s "$tmp" ] && ! cmp -s "$tmp" "$file" && cat "$tmp" > "$file"
+    rm -f "$tmp" ;;
+esac
+exit 0

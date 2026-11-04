@@ -1,0 +1,116 @@
+# W10 — Native "mods" (features from elements-modding)
+
+Owns `crates/core/src/extras/`, `crates/core/src/api/extras.rs`, `crates/ui/src/screens/extras/`.
+Reference (behaviour only, never port the DOM code): `~/Desktop/elements-modding/patches/<id>/index.js`.
+
+Each mod is a **native feature behind a toggle** (off by default, like the mods), listed in
+a "Features" settings tab. No runtime plugin system, no CSS, no JS.
+
+W10 never edits W6 screen files: it plugs into the **extension points** from W0.7 (room
+context menu, message context menu, space-bar slots, settings tabs, composer buttons,
+composer decorations, room-list sections, timeline tile overlays). A missing hook →
+`plan/contract-requests/`.
+
+Storage: one `extras.sqlite` per account in the data dir, encrypted with its own
+passphrase from the keyring (D18; it holds message plaintext). Local only, never synced
+(same as the mods); account-data sync is a possible later option, not in scope.
+
+Each task lists what it **Needs** (10.1 can start once W7.3 is merged, the rest
+mostly after the M1 merge); don't brief it before
+those are merged. Storage uses `rusqlite` + SQLCipher (D18).
+
+- [ ] **10.1 Extras store + feature registry** (M2) — `extras.sqlite` (migrations,
+  per-account), `FeatureId` enum, enabled set persisted, `ExtrasCmd`/`ExtrasEvt` in
+  `api/extras.rs`. Done: unit tests for store open/migrate/encrypt and toggle round-trip.
+  Needs: W7.3 (keyring).
+- [ ] **10.2 Features settings tab** (M2) — replaces the "Modding" tab: list of features
+  with name, description, toggle; applies live (no restart). Gallery page.
+  Needs: 10.1, 5.3b, 6.12a.
+- [ ] **10.3 Hide room** (M2) — "Hide room" in room context menu; hidden **by room ID**
+  (the mod matches by name, a bug); filtered out of the room list and space views;
+  "Hidden rooms" settings tab with unhide.
+  Needs: 10.1, 2.2, 6.3a.
+- [ ] **10.4 Pin rooms** (M2) — pin/unpin in room context menu; pinned rooms as avatar
+  buttons in the space bar below the spaces, with unread/highlight badge, ordered as
+  pinned, click opens the room. Independent of the Matrix `m.favourite` tag.
+  Needs: 10.1, 6.2, 6.3a.
+- [ ] **10.5 Room list sections** (M2) — settings tab to show/hide each filter section
+  (Unreads, People, Rooms, Mentions, Invites) + a **Latest** section: all joined rooms and
+  DMs sorted by last activity, newest first. Uses W2.3 filters, adds no network call.
+  Needs: 2.3, 6.3a.
+- [ ] **10.6 Status control** (M2) — right-click own avatar → Online / Away / Busy /
+  Offline / Automatic. Forced mode is sent with `set_presence` and on every sync, and
+  overrides the idle logic of W7.17 (idle reports go through this controller). Busy =
+  presence `unavailable` + `status_msg` "Busy" (works on every server); use MSC3026
+  `org.matrix.msc3026.busy` instead only when the server advertises it. Others show us
+  as Busy if their `status_msg` is "Busy". Presence dot on own avatar (red for Busy).
+  Persist mode. (The mod's Busy path is broken: `BUSY` is never defined.)
+  Needs: 1.14, 7.17, 6.2.
+- [ ] **10.7 User status (MSC4426)** (M2) — emoji + text status shown in user menu and
+  member tiles, editor in settings, automatic 📞 status while in a call (W8). Works even
+  if the server does not advertise `org.matrix.msc4429` (that is the point of the mod).
+  Needs: 1.14, 6.12a.
+- [ ] **10.8 Message logger** (M2) — store plaintext (body + formatted body, sender, ts)
+  of every decrypted `m.room.message` seen, cap 2000 entries / 5000 chars per body
+  (configurable); on `m.room.redaction` of a known event, the redacted tile shows the
+  original text in red with a dismiss button (dismiss → normal "Message deleted").
+  Detection on redaction events, not on rendering. Clear-log button.
+  Data flow: core `extras::logger` listens to `ctx.taps()` (W3.20), stores bodies,
+  emits `ExtrasEvt::Deleted{event_id, original}`; `ui/src/extensions/w10.rs` registers a
+  timeline tile overlay that shows it from `ExtrasState` (W0.7 signature).
+  Needs: 10.1, 3.20, 6.4b2.
+- [ ] **10.9 Save message** (M2) — "Save" in message context menu; snapshot (room, event
+  ID, sender name/avatar, ts, body from event content, formatted body); "Saved messages"
+  button in the space bar opens a page newest first, text search on sender/room/body,
+  jump to event, remove.
+  Needs: 10.1, 3.1, 6.4c1.
+- [ ] **10.10a Message subscriptions: engine** (M2) — subscription = (source room,
+  word, look-back days, default 7); dedup on room + lowercased word. Match:
+  case-insensitive substring on body of `m.room.message` (use the edited text for
+  `m.replace`; skip redacted). Backfill from the event cache + seshat index (W4.11) so
+  encrypted rooms work, live matches from the sync stream. Port `test.js` cases.
+  Needs: 10.1, 3.20, 4.11b.
+- [ ] **10.10b Message subscriptions: UI** (M2) — one space-bar button per subscription
+  (initial letter + count of new matches); view newest first with sender, room, time,
+  body, jump to event; settings tab to add/remove.
+  Needs: 10.10a, 6.2.
+- [ ] **10.11a GIF picker: search UI** (M2) — composer button → popover: provider
+  dropdown (Giphy `api.giphy.com/v1/gifs/search`, Klipy `api.klipy.com/v2/search`),
+  search with debounce, grid of animated previews, favourites, last provider
+  remembered, API keys in keyring (gear in header).
+  Needs: 5.10, 5.3c.
+- [ ] **10.11b GIF picker: send** (M2) — download → upload → `m.image` with `info`
+  (mimetype, w, h, size) + thumbnail.
+  Needs: 10.11a, 3.7.
+- [ ] **10.12 Autocorrect (LanguageTool)** (M2) — POST `{server}/v2/check` (text,
+  language or `auto`, username/apiKey), debounce 500 ms, 3–20 000 chars; matches as
+  composer decorations (red = spelling, blue = grammar) via W5.6 decoration API; click →
+  suggestions / Ignore word / Disable rule (persisted). Settings tab: enabled, server URL
+  (default `http://127.0.0.1:8091`), language, credentials (keyring), disable native
+  spellcheck (W7.11). Port `autocorrect/test.js` cases.
+  Needs: 5.6c, 7.3, 7.11.
+- [ ] **10.13a Theme engine: model** (M2) — code in `ui/src/theme/custom/`; a theme =
+  token overrides (Compound token
+  names, e.g. `cpd-color-gray-100`) applied on the W5.2 `Tokens` value + optional
+  background image + `glass` / `blurred_background` flags; themes stack in order.
+  Import from file/URL/paste; **CSS** imported best-effort by extracting `--cpd-*`
+  declarations. The 3 bundled themes (oled, tokyo-night, vibrant-glass) converted by
+  hand into `crates/ui/assets/themes/`, vibrant-glass background bundled (no Unsplash).
+  Needs: 5.2.
+- [ ] **10.13b Theme engine: settings tab** (M2) — list, enable, reorder, rename, edit,
+  delete; say in the UI that non-token CSS is ignored.
+  Needs: 10.13a, 6.12a.
+- [ ] **10.14 Theme from image** (M3) — port `theme/image-theme.js`: downscale to 160 px,
+  skip alpha < 128, median-cut up to 12 boxes, light if mean luma > 125, 14 grey steps
+  (reversed for light), accent = most vivid colour; generate the same token set
+  (grays, theme bg, accent bg, green remapped to accent, blue 900/1100, action primary,
+  on-solid text, mention highlight). Background: downscale to 1600 px, stored as a file
+  next to the theme (not inline), pre-blurred on CPU for "blurred background" since iced
+  has no backdrop blur. Unit tests on fixed images.
+  Needs: 10.13a.
+
+Not ported (design choices, nothing to build):
+- **No quick settings**: W6 never builds a quick-settings menu; the gear opens Settings.
+- **Hidden features**: Element labs flags don't exist here. What they unlocked is either
+  built normally (QR login 1.12, developer mode / view source 3.15, hidden events) or
+  10.7. Developer toggles go in the Labs tab of 6.12.

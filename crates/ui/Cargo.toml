@@ -1,0 +1,43 @@
+[package]
+name = "ui"
+description = "iced screens and widgets. Depends on `lattice_core::api` only, never on matrix-sdk."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+default = []
+# Extra widgets, only if W5 needs them.
+aw = ["dep:iced_aw"]
+# In-app video player (W5.10), D12: off by default (needs GStreamer system libs).
+video = ["dep:gstreamer"]
+
+[dependencies]
+brand.workspace = true
+core.workspace = true
+iced.workspace = true
+iced_aw = { workspace = true, optional = true }
+image.workspace = true
+blurhash.workspace = true
+syntect.workspace = true
+wysiwyg.workspace = true
+fluent.workspace = true
+unic-langid.workspace = true
+dark-light.workspace = true
+tokio.workspace = true
+futures-util.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+url.workspace = true
+gstreamer = { workspace = true, optional = true }
+
+[dev-dependencies]
+iced_test.workspace = true
+criterion.workspace = true
+
+[lints]
+workspace = true

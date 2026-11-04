@@ -1,0 +1,100 @@
+# W5 — UI foundation (iced)
+
+Owns `crates/ui/src/{theme,widgets,i18n}/`, `crates/ui/assets/{fonts,emoji,icons}/`,
+gallery core + widget pages, `i18n/en/w5.ftl` (exact globs: `plan/ownership.txt`).
+Reference: Compound tokens and icons in `reference/compound-tokens/package/`;
+`apps/web/res/css/_common.pcss`, `apps/web/res/themes/` in `reference/element-web/`.
+
+Every widget gets a gallery page with light + dark variants, verified with
+`tools/ui-dump` / `tools/shot` (built in 5.1, see `docs/testing.md`).
+
+- [x] **5.0 iced spike — go/no-go** (M1, before anything else in W5/W6) — on the pinned
+  iced, prove: selectable + copyable rich text across a timeline item, IME input
+  (CJK, dead keys) in a text editor with inline decorations (underlines), animated
+  GIF/WebP, headless render to PNG, AccessKit status, 10k-row list scrolling. Write the
+  result here; if a must-have fails, stop and decide the toolkit (e.g. Slint, egui)
+  before W5/W6 start.
+  **Result (2026-11-04): GO for iced 0.14.0** (latest release; pin `=0.14.0`, `iced_test`
+  `=0.14.0`). Spike: `~/Desktop/lattice-spike` (throwaway, `cargo test --release`,
+  PNGs in `target/spike-shots/`). Proven headless only; on-screen checks noted below.
+  - Selectable rich text: **GO, custom widget**. Stock `text`/`rich_text` have no
+    selection. ~250-line widget on `Paragraph` (one per hard line, since `hit_test`
+    drops the line index); drag across sender/body/quote, Ctrl+C + primary selection,
+    bold/link/CJK/emoji. Fixes for 5.5: the highlight starts ~1 glyph early at span
+    edges, and there's no double-click word select yet.
+  - IME + dead keys + decorations: **GO**. Stock `text_editor` handles IME
+    preedit/commit (`日本`) and reports the candidate-window rect on redraw. Dead key →
+    `é` works. Underlines: the highlighter `Format` has no underline, so a wrapper keeps
+    a shadow `text::Editor` and draws dotted underlines from range rects (exact
+    alignment). The shadow editor breaks if the editor scrolls internally, so 5.6c
+    forks `text_editor`. Still to check by hand: real fcitx5/IBus.
+  - Animated GIF/WebP: **GO, own player**. No built-in animation. Decode with `image`
+    `AnimationDecoder` (<1 ms for 4 frames), one `Handle` per frame made once, swap on
+    an `iced::time::every` tick. **`image` must be a direct `ui` dep** (W0.1).
+  - Headless render to PNG: **GO**. tiny-skia and wgpu both render offscreen
+    (`Renderer::new(.., backend)` + `screenshot`). Gotchas for 5.1: `iced_test::Simulator`
+    hard-wires `clipboard::Null` and builds its UI once, so `ui-dump` needs its own
+    loop (`UserInterface` + cache + memory clipboard).
+  - AccessKit: **NO-GO in iced, accepted gap** (status item, not a blocker per the
+    overview risks). There's no a11y code in 0.14.0. Upstream issue iced-rs/iced#552 is
+    open, and only forks (e.g. `toddy-iced`) wire AccessKit. W5 tracks this and keeps
+    the `accesskit_winit` fallback plan.
+  - 10k-row list: **GO, windowed only**. Naive `scrollable(column)` of 10k rows costs
+    ~16–18 ms/frame layout plus ~22 ms draw (misses 60 fps, 0.4–0.9 s cold build).
+    Windowed (visible ±5 rows + spacers) costs 0.1 ms/frame layout and 4–7 ms draw incl.
+    readback, flat at 100k rows. 5.4 must virtualise.
+- [ ] **5.1 Gallery + agent UI tools** (M1) — page registry with fixtures; scripts
+  `tools/ui-dump <page> [--state <fixture>] [--script <file>]` (headless via `iced_test`:
+  prints an indented text tree of widgets with labels, values, enabled/focus state;
+  `--script` replays clicks/keys and dumps after each step) and
+  `tools/shot <page> [--dark]` (800 px PNG to `target/shots/`). Output contract in
+  `docs/testing.md`: short, stable, diffable. First page: the server-info screen of the
+  W0.9 reference slice (screen + fixtures + a test asserting its `ui-dump`), which
+  becomes the UI reference slice named in `docs/rules/ui.md`.
+- [ ] **5.2 Theme & tokens** (M1) — in `ui/src/theme/{mod.rs,tokens/,fonts/}`: runtime `Tokens` struct (colour, type scale,
+  spacing, radii) generated from the Compound CSS files, with light/dark/high-contrast
+  defaults as consts; widgets read the active `Tokens` value, never consts, so themes
+  (W10.13) can override any token. System theme follow (`dark-light`), font size
+  scaling, bundled Inter + emoji font (Twemoji/Noto Color Emoji) in `ui/assets/fonts/`.
+- [ ] **5.3a Base widgets: display** (M1) — avatar (image/initials, presence dot),
+  badge/counter, button variants, icon set (Compound icons as SVG), separator, spinner.
+- [ ] **5.3b Base widgets: inputs** (M1) — text field, toggle, checkbox, radio, dropdown.
+- [ ] **5.3c Base widgets: overlays** (M1) — tooltip, menu/context menu, modal dialog,
+  toast, tabs.
+- [ ] **5.4a Virtualised list: core** (M1) — variable-height rows, measured lazily,
+  `ListDiff` applied without full relayout, scroll-to-item.
+- [ ] **5.4b Virtualised list: timeline mode** (M1) — bottom-anchored, load-more
+  callbacks at both edges, keeps scroll position on prepend.
+- [ ] **5.4c Virtualised list: benchmark** (M1) — 10k mixed-height items: scroll at
+  60 fps, prepend 50 items without jump; criterion bench + numbers in this file.
+- [ ] **5.5a Rich text: structure** (M1) — sanitised HTML subset → iced rich text spans:
+  bold/italic/strike/code/links, lists, blockquote, headings, pre.
+- [ ] **5.5b Rich text: extras** (M1) — syntect highlighting in pre/code, spoilers,
+  pills (user/room mentions), custom emoji images, emoji-only big render.
+- [ ] **5.6a Composer: editing** (M1) — multi-line editor with IME, selection,
+  undo/redo, Enter sends / Shift+Enter newline, Up in empty composer = edit last.
+- [ ] **5.6b Composer: paste & markdown** (M1) — paste text and images (image → upload
+  event), markdown mode as the default.
+- [ ] **5.6c Composer: decorations** (M1) — decoration API: providers return ranges +
+  style (underline colour) + click callback, popover anchored on the range (used by
+  spellcheck 7.11 and autocorrect 10.12).
+- [ ] **5.7 Rich text composer** (M2) — WYSIWYG mode backed by `wysiwyg` crate model:
+  formatting toolbar, links, lists, code blocks, inline pills.
+- [ ] **5.8 Autocomplete popup** (M2) — generic provider API (users, rooms, emoji,
+  commands) with keyboard navigation.
+- [ ] **5.9 Emoji picker** (M2) — categories, search, skin tones, recent, data from
+  `emojibase` JSON bundled at build time.
+- [ ] **5.10 Media widgets** (M1/M2) — image (incl. animated GIF/WebP, paused when
+  off-screen) with blurhash placeholder + lightbox
+  (zoom/pan, M2), video player via `gstreamer` optional feature or "open externally"
+  fallback, audio/voice player with waveform (M2), file tile.
+- [ ] **5.11a i18n: languages** (M2) — Fluent loader for all languages behind the W0.4
+  `t!()` macro, language switch at runtime, RTL layout flag.
+- [ ] **5.11b i18n: import** (M2) — `tools/import_element_i18n.py`: element-web
+  `apps/web/src/i18n/strings/*.json` → `i18n/<lang>/*.ftl` for the keys we use.
+- [ ] **5.12 Keyboard shortcuts** (M2) — central keymap mirroring element-web
+  `KeyBindingsDefaults.ts` (Ctrl/Cmd+K, Alt+↑/↓, Esc, Ctrl+Shift+U…), help dialog data.
+- [ ] **5.13 Accessibility** (M3) — AccessKit integration status, focus order, focus
+  rings, screen reader labels on every widget; document gaps.
+- [ ] **5.14 Themes extra** (M3) — high contrast, custom theme JSON import (element
+  format), layouts: modern / IRC / bubble, compact mode, font override.

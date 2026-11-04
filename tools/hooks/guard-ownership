@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# PreToolUse hook (Edit|Write|NotebookEdit). In a ws/w<n>-* worktree, block edits to
+# repo files (in ANY worktree of this repo, incl. the main checkout) outside the globs
+# plan/ownership.txt gives w<n>. Files outside every worktree (scratch) are allowed.
+command -v jq >/dev/null || { echo "guard-ownership: jq is required" >&2; exit 2; }
+input=$(cat)
+file=$(printf '%s' "$input" | jq -r '.tool_input.file_path // .tool_input.notebook_path // empty')
+[ -n "$file" ] || exit 0
+here=$(git rev-parse --show-toplevel 2>/dev/null) || exit 0
+branch=$(git -C "$here" branch --show-current 2>/dev/null)
+ws=$(printf '%s' "$branch" | sed -nE 's#^ws/(w[0-9]+)-.*#\1#p')
+if [ -z "$ws" ]; then
+  case "$(basename "$here")" in lattice-w*) echo "Blocked: worktree $here is not on a ws/ branch" >&2; exit 2 ;; esac
+  exit 0                                   # main / W0 / W9: no restriction
+fi
+abs=$(realpath -m "$file")
+rel=""
+while IFS= read -r root; do
+  root=$(realpath -m "$root")
+  case "$abs" in "$root"/*) rel=${abs#"$root"/}; break ;; esac
+done < <(git -C "$here" worktree list --porcelain | sed -n 's/^worktree //p')
+[ -n "$rel" ] || exit 0                    # not inside any worktree of this repo
+case "$abs" in "$here"/*) ;; *) echo "Blocked: $abs is in another worktree; edit only your own ($here)." >&2; exit 2 ;; esac
+globs=$(awk -v ws="$ws" '$1==ws || $1=="all" {for(i=2;i<=NF;i++) print $i}' "$here/plan/ownership.txt")
+while IFS= read -r g; do
+  [ -n "$g" ] || continue
+  # shellcheck disable=SC2053
+  [[ "$rel" == $g ]] && exit 0
+done <<< "$globs"
+echo "Blocked: $rel is not owned by $ws (plan/ownership.txt). Stop and report what you need instead of editing it; the orchestrator files a contract request." >&2
+exit 2

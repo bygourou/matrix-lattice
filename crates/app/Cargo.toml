@@ -1,0 +1,35 @@
+[package]
+name = "app"
+description = "The Lattice binary: wires core, ui and platform together."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "lattice"
+path = "src/main.rs"
+
+[features]
+default = []
+tray = ["platform/tray"]
+audio = ["platform/audio"]
+camera = ["platform/camera"]
+screen-capture = ["platform/screen-capture"]
+updater = ["platform/updater"]
+calls = ["core/calls"]
+video = ["ui/video"]
+
+[dependencies]
+brand.workspace = true
+core.workspace = true
+ui.workspace = true
+platform.workspace = true
+iced.workspace = true
+tokio.workspace = true
+anyhow.workspace = true
+tracing.workspace = true
+
+[lints]
+workspace = true

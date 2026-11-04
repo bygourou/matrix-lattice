@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+# Compact check for agents: fmt check, clippy, tests. One line when green.
+# Usage: tools/check -p <crate> [test-filter] [--target <triple>]   (--target: clippy only)
+# Full output: target/check/<crate>.log (grep it, don't cat it). Never rewrites files:
+# the PostToolUse hook already formats each edited file.
+set -uo pipefail
+cd "$(dirname "$0")/.."
+crate=""; filter=""; target=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -p) crate="$2"; shift 2 ;;
+    --target) target="$2"; shift 2 ;;
+    *) filter="$1"; shift ;;
+  esac
+done
+[ -n "$crate" ] || { echo "usage: tools/check -p <crate> [filter] [--target <triple>]"; exit 2; }
+mkdir -p target/check; log="target/check/$crate${target:+-$target}.log"; : > "$log"
+
+if ! cargo fmt -p "$crate" --check >>"$log" 2>&1; then
+  echo "FAIL fmt ($crate): unformatted files:"
+  grep -oE '^Diff in [^ ]+' "$log" | sort -u | head -10
+  exit 1
+fi
+
+if { [ "$crate" = ui ] || [ "$crate" = gallery ]; } && grep -rnE 'Color::from_rgb|Color::from_rgba|Color::from_rgb8|Color::new\(|#[0-9a-fA-F]{6}\b' crates/ui/src crates/gallery/src --include=*.rs \
+     | grep -v '^crates/ui/src/theme/' | head -5 | grep . ; then
+  echo "FAIL ui: colour literal outside ui/src/theme (use Tokens, see docs/rules/ui.md)"; exit 1
+fi
+
+tflag=(); [ -n "$target" ] && tflag=(--target "$target")
+if ! cargo clippy --locked -p "$crate" --all-targets "${tflag[@]}" --message-format=short -q -- -D warnings >>"$log" 2>&1; then
+  echo "FAIL clippy ($crate):"
+  grep -E '^(error|warning)|^[^ ]+\.rs:[0-9]+' "$log" | grep -v '^error: could not compile' | head -30
+  exit 1
+fi
+if [ -n "$target" ]; then echo "OK fmt clippy ($crate, $target; tests not run)"; exit 0; fi
+
+if ! cargo test --locked -p "$crate" -q ${filter:+"$filter"} >>"$log" 2>&1; then
+  echo "FAIL test ($crate):"
+  grep -E "^test .* FAILED$|panicked at|^error(\[|:)" "$log" | head -15
+  awk '/^---- .* stdout ----$/{n=12} n-->0' "$log" | head -40
+  exit 1
+fi
+passed=$(grep -oE '[0-9]+ passed' "$log" | awk '{s+=$1} END{print s+0}')
+if [ -n "$filter" ] && [ "$passed" -eq 0 ]; then
+  echo "FAIL test ($crate): no test matched '$filter'"; exit 1
+fi
+echo "OK fmt clippy test ($crate${filter:+, filter $filter}: $passed passed)"

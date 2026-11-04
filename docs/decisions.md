@@ -1,0 +1,46 @@
+# Decisions
+
+Settled. Don't reopen them in a task; if one blocks you, report it to your orchestrator.
+Format: `D<n>` choice — reason. Only W9 edits this file; orchestrators propose a
+decision in `plan/contract-requests/` (or ask Em).
+
+- **D1** UI = `iced`, unless the W5.0 spike fails a must-have — native, GPU, Elm-style,
+  testable headless.
+- **D2** Matrix = `matrix-sdk` + `matrix-sdk-ui` (Element X engine), pinned in the workspace.
+  W9 owns bumps, one at a time — E2EE and sync must not be rewritten by us.
+- **D3** Simplified sliding sync only (Synapse ≥ 1.114, matrix.org). No legacy `/sync`.
+- **D4** No web view: widgets, integration managers, Jitsi, stickers sending, PostHog are
+  out of scope (documented non-parity).
+- **D5** Contract: `core::api` view-models are plain data (`Clone, Debug, serde`), IDs are
+  newtype strings, no `matrix_sdk` type crosses into `ui`.
+- **D6** Each list (room list, timeline, members…) is its own bounded stream of `ListDiff`;
+  on overflow the core sends `Reset`. Small events use the global broadcast.
+- **D7** `config.json` keys compatible with Element's; settings synced through account data
+  `im.vector.web.settings` (read-merge-write, keep unknown keys).
+- **D8** Mods (W10) are native features with toggles, off by default, data in a local
+  encrypted `extras.sqlite` per account, never synced. No plugin system, no CSS, no JS.
+- **D9** Busy presence = `unavailable` + `status_msg` "Busy"; MSC3026 only when the server
+  advertises it.
+- **D10** Hidden/pinned rooms are keyed by room ID (the mod used names: a bug).
+- **D11** Themes = ordered stack of Compound token overrides (+ background image, glass
+  flags). CSS import keeps only `--cpd-*` variables. UI code never uses colour literals.
+- **D12** Spellcheck = `spellbook` (pure Rust). Heavy deps (`livekit`, `seshat`,
+  `gstreamer`) behind cargo features, off by default.
+- **D13** Builds: `sccache` shared across worktrees, `mold` linker on Linux (W0.1
+  `.cargo/config.toml`). A shared `CARGO_TARGET_DIR` is forbidden: it serialises agents.
+- **D14** References pinned: element-web commit `2bde9ff` (develop, 2026-11-04),
+  `@vector-im/compound-design-tokens` 11.3.1. Bump only with a reason.
+- **D15** i18n = Fluent; strings imported from element-web `en_EN.json` keys we use.
+- **D16** Rust edition 2024, stable toolchain pinned in `rust-toolchain.toml`.
+- **D17** App name **Lattice**, app ID `io.github.bygourou.lattice`, URL scheme `lattice`
+  (OIDC redirect `io.github.bygourou.lattice:/callback`). The constants `APP_NAME`,
+  `APP_ID`, `APP_SCHEME` live in the tiny `brand` crate (every crate may depend on it),
+  never literals, so a rename is a one-file change. Never `io.element.*`, never "Element".
+- **D18** W10 `extras.sqlite` = `rusqlite` with `bundled-sqlcipher`, keyed with a random
+  passphrase stored in the keyring next to the matrix-sdk store passphrase.
+- **D19** Ownership is per workstream (`plan/ownership.txt`), enforced by the edit hook
+  and by `tools/check-ownership` before each commit (catches writes done through Bash).
+  Shared skeleton files created by W0 belong to W9 afterwards.
+- **D20** Orchestrators commit each task on their own `ws/` branch (approved by Em,
+  2026-11-04). Never on `main` (except the W0 lead and W9 merges), never push, never
+  open a PR/MR unless Em asks. Implementers and reviewers never commit.
