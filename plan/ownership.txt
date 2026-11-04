@@ -3,7 +3,7 @@
 # W0 and W9 run on main (unrestricted). Changes to this file: W9 only.
 # Known overlaps: gallery server_info page (w5 builds it in 5.1, w6 may extend it);
 # platform capture/camera (w8 writes them, w7 owns the rest of platform).
-all  plan/contract-requests/* .mr-notes/*
+all  plan/contract-requests/*
 w1   crates/core/src/session/* crates/core/src/api/session.rs plan/W1-session.md plan/sdk-notes/session.md
 w2   crates/core/src/rooms/* crates/core/src/api/rooms.rs plan/W2-rooms.md plan/sdk-notes/rooms.md plan/sdk-notes/notifications.md
 w3   crates/core/src/timeline/* crates/core/src/media/* crates/core/src/api/timeline.rs crates/core/src/api/media.rs plan/W3-timeline.md plan/sdk-notes/timeline.md plan/sdk-notes/media.md

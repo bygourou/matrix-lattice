@@ -37,6 +37,11 @@ reference/       element-web checkout, read-only (tools/fetch-reference)
    report it.
 9. Don't commit unless you are an orchestrator. No AI attribution anywhere.
 
+## No MR notes in this project
+
+Do not create `.mr-notes/` files or any other MR notes for this project. The personal
+MR-notes process from the global instructions does not apply here.
+
 ## Read only what your task needs
 
 | Need | File |
