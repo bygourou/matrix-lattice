@@ -206,7 +206,7 @@ pub enum RoomSort {
     /// Most recent activity first.
     #[default]
     Activity,
-    /// A to Z by name.
+    /// A to Z by name. Not implemented yet: falls back to activity (task 2.19).
     Name,
 }
 

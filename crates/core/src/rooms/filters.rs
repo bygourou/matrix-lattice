@@ -3,6 +3,7 @@
 //! Sorting is not here: the SDK's dynamic-adapter stream sorts with a fixed order
 //! (see `build_filter`'s callers in 2.2), so only the filter is built.
 
+use matrix_sdk_ui::room_list_service::RoomListItem;
 use matrix_sdk_ui::room_list_service::filters::{
     BoxedFilterFn, ReadReceiptsCategory, RoomCategory, new_filter_all, new_filter_category,
     new_filter_favourite, new_filter_invite, new_filter_low_priority, new_filter_non_left,
@@ -36,9 +37,11 @@ pub(super) fn build_filter(query: &RoomListQuery) -> BoxedFilterFn {
 
 /// The category filter of `filter`, or `None` when the category does not narrow the list.
 ///
-/// `Unread` and `Mentions` use the SDK's read-receipt formula, which also counts rooms
-/// flagged unread by hand. Their counts come from the event cache, so they only match
-/// once it has computed the read receipts of the room.
+/// `Unread` uses the SDK's read-receipt formula (unread notifications OR marked unread).
+/// `Mentions` is stricter: only rooms with unread mentions match, like Element's
+/// MentionsFilter, so a room flagged unread by hand stays under `Unread` only. The mention
+/// count comes from the event cache, so `Mentions` only matches once it has computed the
+/// read receipts of the room.
 fn category_filter(filter: RoomListFilter) -> Option<BoxedFilterFn> {
     let filter: BoxedFilterFn = match filter {
         RoomListFilter::All => return None,
@@ -48,9 +51,7 @@ fn category_filter(filter: RoomListFilter) -> Option<BoxedFilterFn> {
         RoomListFilter::People => Box::new(new_filter_category(RoomCategory::People)),
         RoomListFilter::Rooms => Box::new(new_filter_category(RoomCategory::Group)),
         RoomListFilter::Favourites => Box::new(new_filter_favourite()),
-        RoomListFilter::Mentions => {
-            Box::new(new_filter_read_receipts(ReadReceiptsCategory::Mentions))
-        }
+        RoomListFilter::Mentions => Box::new(|room: &RoomListItem| room.num_unread_mentions() > 0),
         RoomListFilter::Invites => Box::new(new_filter_invite()),
         RoomListFilter::LowPriority => Box::new(new_filter_low_priority()),
     };
@@ -60,7 +61,6 @@ fn category_filter(filter: RoomListFilter) -> Option<BoxedFilterFn> {
 #[cfg(test)]
 mod tests {
     use matrix_sdk::{Client, config::SyncSettings, test_utils::mocks::MatrixMockServer};
-    use matrix_sdk_ui::room_list_service::RoomListItem;
     use serde_json::{Value, json};
     use wiremock::matchers::{method, path};
     use wiremock::{Mock, ResponseTemplate};
@@ -195,6 +195,15 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn all_includes_invited_rooms() {
+        let (_server, rooms) = synced_rooms().await;
+
+        let got = matching(&rooms, &query(RoomListFilter::All, ""));
+
+        assert!(got.contains(&INVITE.to_owned()));
+    }
+
+    #[tokio::test]
     async fn unread_matches_rooms_marked_unread_only() {
         let (_server, rooms) = synced_rooms().await;
 
@@ -231,13 +240,15 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn mentions_includes_rooms_marked_unread() {
-        // Same SDK formula as Unread: a room flagged unread by hand also matches.
+    async fn mentions_excludes_rooms_marked_unread() {
+        // BOB is marked unread by hand but has no unread mention: Mentions must skip it.
+        // Setting a mention count needs the event cache (not reachable from this test),
+        // so the positive case (a room with mentions matches) is not covered here.
         let (_server, rooms) = synced_rooms().await;
 
         let got = matching(&rooms, &query(RoomListFilter::Mentions, ""));
 
-        assert_eq!(got, [BOB]);
+        assert!(got.is_empty());
     }
 
     #[tokio::test]

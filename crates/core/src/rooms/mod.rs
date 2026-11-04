@@ -11,19 +11,40 @@ mod sync;
 pub use error::RoomsError;
 pub use state::RoomsState;
 
+use std::sync::{Arc, OnceLock};
+
 use crate::api::{Area, Event, ListKey, ListSubscription, RoomsCmd, RoomsEvt};
 use crate::ctx::{AreaHandler, CoreCtx};
 
 /// Handles [`RoomsCmd`].
 #[derive(Debug, Default)]
 pub struct RoomsHandler {
-    state: RoomsState,
+    /// Shared with the client watcher task, which outlives any single command.
+    state: Arc<RoomsState>,
+    /// Set once the client watcher is running; its value is unused.
+    watcher: OnceLock<()>,
+}
+
+impl RoomsHandler {
+    /// Starts the task that runs sync while a client exists. Only the first call starts it:
+    /// the handler has no context at construction, so the first command or list
+    /// subscription does it.
+    fn ensure_watcher(&self, ctx: &CoreCtx) {
+        self.watcher.get_or_init(|| {
+            // Subscribe here, not in the task: a client set before the task runs is still seen.
+            let changes = ctx.client_changes();
+            let state = Arc::clone(&self.state);
+            let ctx = ctx.clone();
+            tokio::spawn(async move { sync::watch_client(&state, &ctx, changes).await });
+        });
+    }
 }
 
 impl AreaHandler for RoomsHandler {
     type Cmd = RoomsCmd;
 
     async fn handle(&self, cmd: RoomsCmd, ctx: &CoreCtx) {
+        self.ensure_watcher(ctx);
         match cmd {
             RoomsCmd::Ping { request } => ctx.emit(Event::Rooms(RoomsEvt::Pong { request })),
             RoomsCmd::StartSync => sync::start(&self.state, ctx).await,
@@ -64,6 +85,7 @@ impl AreaHandler for RoomsHandler {
     }
 
     async fn subscribe_list(&self, sub: ListSubscription, ctx: &CoreCtx) {
+        self.ensure_watcher(ctx);
         match sub.key {
             ListKey::RoomList => room_list::subscribe(sub, &self.state, ctx),
             _ => tracing::warn!(key = ?sub.key, "list not served by the rooms area yet"),

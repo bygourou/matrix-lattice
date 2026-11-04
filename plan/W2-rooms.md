@@ -6,14 +6,14 @@ Reference (in `reference/element-web/`, see `docs/reference-map.md`): `apps/web/
 
 - [x] **2.1 Sync service** (M1) — start/stop `SyncService`, offline/online/error state
   evt, retry with backoff.
-  Deviation: backoff resets to 1s only after >= 60s of Running (start() sets Running at once). `Offline` is never emitted (needs `with_offline_mode`). Added `StartSync`/`StopSync` cmds and `SyncStatus`; W1/W9 must send StartSync after login/restore and StopSync on logout.
+  Deviation: backoff resets to 1s only after >= 60s of Running (start() sets Running at once). `Offline` is never emitted (needs `with_offline_mode`). Sync starts/stops by itself on `client_changes()` (watcher started lazily by the first rooms command or list subscription until W9 adds the start hook, `contract-requests/w2-1.md`); `StartSync`/`StopSync` stay for W7.17 (restart after sleep). Client swap Some(A)→Some(B) without None does not restart sync.
 - [x] **2.2 Room list** (M1) — `RoomListService` all rooms → `ListDiff<RoomSummary>`
   (id, name, avatar, last message preview, timestamp, unread/highlight counts, is_dm,
   is_encrypted, tags, membership). Lazy range loading for virtualised list.
   Deviation: no end-to-end producer test (needs a sliding-sync mock). Known gap: with a text query, a room joining later with no cached display name stays hidden until the query changes (needs a room_info_notable_update arm).
 - [x] **2.3 Filters & sorting** (M1) — unread, people, rooms, favourites, mentions,
   invites, low priority; sort by activity / A–Z; text filter.
-  Deviation: `RoomSort::Name` NOT implemented: `entries_with_dynamic_adapters` hard-codes the sort (activity); needs a custom pipeline over `client.rooms_stream()`. Spaces are always excluded from the list; `All` includes invited and knocked rooms; `Mentions` also matches rooms marked unread (SDK formula).
+  Deviation (decided by Em): `RoomSort::Name` falls back to activity, A–Z is task 2.19. Spaces are always excluded; `All` includes invited and knocked rooms; `Mentions` = unread mentions only (marked-unread rooms are under `Unread`); positive mention-count case untested (counts come from the event cache).
 - [x] **2.4 Room actions** (M1) — favourite/low-priority tags, mark read/unread,
   leave, forget.
   Note: mark read sends an unthreaded read receipt for the latest event (SDK clears the unread flag itself); falls back to clearing the flag when no latest event id.
@@ -48,3 +48,5 @@ Reference (in `reference/element-web/`, see `docs/reference-map.md`): `apps/web/
   mentions, per-type (DM/group/encrypted/calls/invites), email notifications toggle.
 - [ ] **2.18 Moderation extras** (M3) — report room/user, server ACL view, bridges info
   (`m.bridge` state).
+- [ ] **2.19 Sort A–Z** (M2) — `RoomSort::Name` for the room list: a custom pipeline over
+  `client.rooms_stream()` (the SDK's dynamic adapters hard-code the activity sort).

@@ -6,6 +6,7 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use futures_util::{Stream, StreamExt};
+use matrix_sdk::Client;
 use matrix_sdk_ui::sync_service::{State, SyncService};
 use tokio::sync::watch;
 use tokio::time::{Instant, sleep};
@@ -76,6 +77,28 @@ pub(super) async fn stop(state: &RoomsState, ctx: &CoreCtx) {
         service.stop().await;
     }
     publish(ctx, SyncStatus::Idle);
+}
+
+/// Runs sync while a client exists: starts it when one appears, stops it when it goes.
+/// Acts on the current value first, then on every change. Without a client it only stops,
+/// so it never reports the `Auth` error that an explicit `StartSync` reports.
+pub(super) async fn watch_client(
+    state: &RoomsState,
+    ctx: &CoreCtx,
+    mut changes: watch::Receiver<Option<Client>>,
+) {
+    loop {
+        // The borrow ends with this statement: the guard must not be held across an await.
+        let has_client = changes.borrow_and_update().is_some();
+        if has_client {
+            start(state, ctx).await;
+        } else {
+            stop(state, ctx).await;
+        }
+        if changes.changed().await.is_err() {
+            return;
+        }
+    }
 }
 
 /// Publishes every state of `service` until `stop` replaces it in `state.sync`. After an
@@ -169,6 +192,9 @@ mod tests {
     use tokio::sync::broadcast;
 
     use super::*;
+    use crate::api::{RequestId, RoomsCmd};
+    use crate::ctx::AreaHandler;
+    use crate::rooms::RoomsHandler;
     use crate::test_util::{self, await_event};
 
     #[test]
@@ -213,8 +239,9 @@ mod tests {
         assert!(state.sync.borrow().is_none());
     }
 
-    #[tokio::test]
-    async fn start_emits_running() {
+    /// A client on a mock server that answers the sliding sync endpoints. The server must
+    /// stay alive as long as the client is used.
+    async fn sliding_sync_client() -> (MatrixMockServer, Client) {
         let server = MatrixMockServer::new().await;
         server
             .mock_versions()
@@ -228,6 +255,12 @@ mod tests {
             .mount()
             .await;
         let client = server.client_builder().build().await;
+        (server, client)
+    }
+
+    #[tokio::test]
+    async fn start_emits_running() {
+        let (_server, client) = sliding_sync_client().await;
         let dir = tempfile::tempdir().unwrap();
         let (events, mut rx) = broadcast::channel(64);
         let ctx = CoreCtx::new(test_util::test_config(dir.path()), events);
@@ -246,5 +279,34 @@ mod tests {
         let got = await_event(&mut rx, Duration::from_secs(5), |evt| *evt == idle).await;
         assert_eq!(got, Some(idle));
         assert!(state.sync.borrow().is_none());
+    }
+
+    #[tokio::test]
+    async fn client_changes_start_and_stop_sync_without_command() {
+        let (_server, client) = sliding_sync_client().await;
+        let dir = tempfile::tempdir().unwrap();
+        let (events, mut rx) = broadcast::channel(64);
+        let ctx = CoreCtx::new(test_util::test_config(dir.path()), events);
+        // The first command starts the client watcher; the Pong only proves it was dispatched.
+        let handler = RoomsHandler::default();
+        handler
+            .handle(
+                RoomsCmd::Ping {
+                    request: RequestId::next(),
+                },
+                &ctx,
+            )
+            .await;
+        let running = Event::Rooms(RoomsEvt::SyncState(SyncStatus::Running));
+        let idle = Event::Rooms(RoomsEvt::SyncState(SyncStatus::Idle));
+
+        ctx.set_client(Some(client));
+        let got = await_event(&mut rx, Duration::from_secs(5), |evt| *evt == running).await;
+        assert_eq!(got, Some(running));
+
+        ctx.set_client(None);
+        let got = await_event(&mut rx, Duration::from_secs(5), |evt| *evt == idle).await;
+        assert_eq!(got, Some(idle));
+        assert!(handler.state.sync.borrow().is_none());
     }
 }
