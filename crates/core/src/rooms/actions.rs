@@ -1,31 +1,225 @@
-//! 2.4 Room actions (stub, W2.4 fills it).
+//! 2.4 Room actions: favourite, low priority, read/unread, leave, forget.
 
-use crate::api::{RequestId, RoomId};
+use matrix_sdk::Room;
+use matrix_sdk::ruma::api::client::receipt::create_receipt::v3::ReceiptType;
+use matrix_sdk::ruma::events::receipt::ReceiptThread;
+
+use crate::api::{Event, RequestId, RoomId, RoomsEvt};
 use crate::ctx::CoreCtx;
 
+use super::{RoomsError, report};
+
 /// Sets or clears the favourite tag.
-pub(super) async fn set_favourite(
-    _request: RequestId,
-    _room: RoomId,
-    _value: bool,
-    _ctx: &CoreCtx,
-) {
+pub(super) async fn set_favourite(request: RequestId, room: RoomId, value: bool, ctx: &CoreCtx) {
+    let outcome = match find(&room, ctx) {
+        Ok(room) => room
+            .set_is_favourite(value, None)
+            .await
+            .map_err(RoomsError::from_sdk),
+        Err(err) => Err(err),
+    };
+    answer(request, outcome, ctx);
 }
 
 /// Sets or clears the low-priority tag.
-pub(super) async fn set_low_priority(
-    _request: RequestId,
-    _room: RoomId,
-    _value: bool,
-    _ctx: &CoreCtx,
-) {
+pub(super) async fn set_low_priority(request: RequestId, room: RoomId, value: bool, ctx: &CoreCtx) {
+    let outcome = match find(&room, ctx) {
+        Ok(room) => room
+            .set_is_low_priority(value, None)
+            .await
+            .map_err(RoomsError::from_sdk),
+        Err(err) => Err(err),
+    };
+    answer(request, outcome, ctx);
 }
 
 /// Marks a room read or unread.
-pub(super) async fn set_unread(_request: RequestId, _room: RoomId, _unread: bool, _ctx: &CoreCtx) {}
+pub(super) async fn set_unread(request: RequestId, room: RoomId, unread: bool, ctx: &CoreCtx) {
+    let outcome = match find(&room, ctx) {
+        Ok(room) if unread => room
+            .set_unread_flag(true)
+            .await
+            .map_err(RoomsError::from_sdk),
+        Ok(room) => mark_read(&room).await,
+        Err(err) => Err(err),
+    };
+    answer(request, outcome, ctx);
+}
 
 /// Leaves a room.
-pub(super) async fn leave(_request: RequestId, _room: RoomId, _ctx: &CoreCtx) {}
+pub(super) async fn leave(request: RequestId, room: RoomId, ctx: &CoreCtx) {
+    let outcome = match find(&room, ctx) {
+        Ok(room) => room.leave().await.map_err(RoomsError::from_sdk),
+        Err(err) => Err(err),
+    };
+    answer(request, outcome, ctx);
+}
 
 /// Forgets a room.
-pub(super) async fn forget(_request: RequestId, _room: RoomId, _ctx: &CoreCtx) {}
+pub(super) async fn forget(request: RequestId, room: RoomId, ctx: &CoreCtx) {
+    let outcome = match find(&room, ctx) {
+        Ok(room) => room.forget().await.map_err(RoomsError::from_sdk),
+        Err(err) => Err(err),
+    };
+    answer(request, outcome, ctx);
+}
+
+/// Finds the room in the logged-in client.
+fn find(room: &RoomId, ctx: &CoreCtx) -> Result<Room, RoomsError> {
+    let client = ctx.client().ok_or(RoomsError::NotLoggedIn)?;
+    // An ID that does not parse cannot name a known room.
+    let id =
+        matrix_sdk::ruma::RoomId::parse(room.as_str()).map_err(|_| RoomsError::RoomNotFound)?;
+    client.get_room(&id).ok_or(RoomsError::RoomNotFound)
+}
+
+/// Marks a room read: a public read receipt on the latest event, which the SDK
+/// also uses to clear the unread flag. Without a known latest event, only the flag is cleared.
+async fn mark_read(room: &Room) -> Result<(), RoomsError> {
+    match room.latest_event().event_id() {
+        Some(event) => room
+            .send_single_receipt(ReceiptType::Read, ReceiptThread::Unthreaded, event)
+            .await
+            .map_err(RoomsError::from_sdk),
+        None => room
+            .set_unread_flag(false)
+            .await
+            .map_err(RoomsError::from_sdk),
+    }
+}
+
+/// Emits `ActionDone` on success, or the reported failure.
+fn answer(request: RequestId, outcome: Result<(), RoomsError>, ctx: &CoreCtx) {
+    match outcome {
+        Ok(()) => ctx.emit(Event::Rooms(RoomsEvt::ActionDone { request })),
+        Err(err) => {
+            tracing::warn!(error = %err, "room action failed");
+            report(request, &err, ctx);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+    use std::time::Duration;
+
+    use matrix_sdk::test_utils::mocks::MatrixMockServer;
+    use serde_json::json;
+    use tokio::sync::broadcast;
+    use wiremock::matchers::{method, path_regex};
+    use wiremock::{Mock, ResponseTemplate};
+
+    use super::*;
+    use crate::api::{Area, ErrorKind};
+    use crate::test_util::{self, await_event};
+
+    const ROOM: &str = "!room:localhost";
+    const TIMEOUT: Duration = Duration::from_secs(5);
+
+    /// A context whose client is logged in and has joined `ROOM`.
+    async fn joined_ctx(
+        server: &MatrixMockServer,
+        dir: &Path,
+    ) -> (CoreCtx, broadcast::Receiver<Event>) {
+        let client = server.client_builder().build().await;
+        let room_id = matrix_sdk::ruma::RoomId::parse(ROOM).unwrap();
+        server.sync_joined_room(&client, &room_id).await;
+        let (tx, rx) = broadcast::channel(16);
+        let ctx = CoreCtx::new(test_util::test_config(dir), tx);
+        ctx.set_client(Some(client));
+        (ctx, rx)
+    }
+
+    #[tokio::test]
+    async fn favourite_sets_tag() {
+        let server = MatrixMockServer::new().await;
+        let dir = tempfile::tempdir().unwrap();
+        let (ctx, mut rx) = joined_ctx(&server, dir.path()).await;
+        Mock::given(method("PUT"))
+            .and(path_regex(
+                r"^/_matrix/client/v3/user/.*/rooms/.*/tags/m\.favourite$",
+            ))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
+            .expect(1)
+            .mount(server.server())
+            .await;
+        let request = RequestId::next();
+
+        set_favourite(request, RoomId::from(ROOM), true, &ctx).await;
+
+        let got = await_event(&mut rx, TIMEOUT, |evt| {
+            matches!(evt, Event::Rooms(RoomsEvt::ActionDone { request: got }) if *got == request)
+        })
+        .await;
+        assert_eq!(got, Some(Event::Rooms(RoomsEvt::ActionDone { request })));
+        server.server().verify().await;
+    }
+
+    #[tokio::test]
+    async fn leave_emits_action_done() {
+        let server = MatrixMockServer::new().await;
+        let dir = tempfile::tempdir().unwrap();
+        let (ctx, mut rx) = joined_ctx(&server, dir.path()).await;
+        let room_id = matrix_sdk::ruma::RoomId::parse(ROOM).unwrap();
+        server.mock_room_leave().ok(&room_id).mount().await;
+        let request = RequestId::next();
+
+        leave(request, RoomId::from(ROOM), &ctx).await;
+
+        let got = await_event(&mut rx, TIMEOUT, |evt| {
+            matches!(evt, Event::Rooms(RoomsEvt::ActionDone { request: got }) if *got == request)
+        })
+        .await;
+        assert_eq!(got, Some(Event::Rooms(RoomsEvt::ActionDone { request })));
+    }
+
+    #[tokio::test]
+    async fn unknown_room_reports_not_found() {
+        let server = MatrixMockServer::new().await;
+        let dir = tempfile::tempdir().unwrap();
+        let client = server.client_builder().build().await;
+        let (tx, mut rx) = broadcast::channel(16);
+        let ctx = CoreCtx::new(test_util::test_config(dir.path()), tx);
+        ctx.set_client(Some(client));
+        let request = RequestId::next();
+
+        set_favourite(request, RoomId::from("!missing:localhost"), true, &ctx).await;
+
+        let got = await_event(&mut rx, TIMEOUT, |evt| {
+            matches!(evt, Event::Error { area: Area::Rooms, request: Some(got), .. } if *got == request)
+        })
+        .await;
+        assert_eq!(
+            got,
+            Some(Event::Error {
+                area: Area::Rooms,
+                request: Some(request),
+                kind: ErrorKind::NotFound,
+            })
+        );
+    }
+
+    #[tokio::test]
+    async fn no_client_reports_auth() {
+        let dir = tempfile::tempdir().unwrap();
+        let (tx, mut rx) = broadcast::channel(16);
+        let ctx = CoreCtx::new(test_util::test_config(dir.path()), tx);
+        let request = RequestId::next();
+
+        set_favourite(request, RoomId::from(ROOM), true, &ctx).await;
+
+        let got = await_event(&mut rx, TIMEOUT, |evt| {
+            matches!(evt, Event::Error { area: Area::Rooms, request: Some(got), .. } if *got == request)
+        })
+        .await;
+        assert_eq!(
+            got,
+            Some(Event::Error {
+                area: Area::Rooms,
+                request: Some(request),
+                kind: ErrorKind::Auth,
+            })
+        );
+    }
+}
