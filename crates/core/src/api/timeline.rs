@@ -479,4 +479,11 @@ pub enum TimelineEvt {
         /// The room.
         room: RoomId,
     },
+    /// A message was sent while the room's timeline was focused on an older event: the
+    /// core sent it to the live timeline and re-opened the list there (the list stream gets a
+    /// `Reset` when a list of the room is open).
+    ReturnedToLive {
+        /// The room.
+        room: RoomId,
+    },
 }

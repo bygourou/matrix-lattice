@@ -42,8 +42,17 @@ pub(super) async fn handle(
         );
         return;
     }
-    let result = match registry::timeline_for(reg, ctx, &room).await {
-        Ok(timeline) => send_text(&timeline, &body, format, kind).await,
+    // A message always goes to the live timeline, even while the room is focused on an
+    // older event.
+    let result = match registry::live_for_send(reg, ctx, &room).await {
+        Ok((timeline, returned_to_live)) => {
+            if returned_to_live {
+                ctx.emit(Event::Timeline(TimelineEvt::ReturnedToLive {
+                    room: room.clone(),
+                }));
+            }
+            send_text(&timeline, &body, format, kind).await
+        }
         Err(err) => Err(err),
     };
     match result {

@@ -1,12 +1,12 @@
 //! `MediaCmd::Fetch`: answers from the disk cache, or downloads (and decrypts) into it.
 
-use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use matrix_sdk::media::{MediaFormat, MediaRequestParameters, MediaThumbnailSettings};
 use matrix_sdk::ruma::UInt;
 use matrix_sdk::ruma::api::client::media::get_content_thumbnail::v3::Method;
-use matrix_sdk::ruma::events::room::MediaSource;
+use matrix_sdk::ruma::events::room::{EncryptedFile, MediaSource};
+use matrix_sdk_base::crypto::MediaEncryptionInfo;
 
 use crate::api::media::{MediaRef, ThumbnailSize};
 use crate::api::{Area, Event, MediaEvt, RequestId};
@@ -31,8 +31,8 @@ pub(super) async fn handle(
     }
 }
 
-/// Returns the cache file of `source`, downloading it first on a miss. `max_bytes` is the
-/// cache bound that eviction enforces after a store.
+/// Returns a file with the content of `source`, downloading it first on a miss. `max_bytes` is
+/// the cache bound that eviction enforces after a store.
 async fn fetch(
     source: &MediaRef,
     thumbnail: Option<ThumbnailSize>,
@@ -40,43 +40,100 @@ async fn fetch(
     max_bytes: u64,
 ) -> Result<PathBuf, MediaError> {
     let dir = cache::dir(&ctx.config().cache_dir);
-    let key = cache::key(&source.uri, thumbnail)?;
-    let hit = {
+    let decrypted = cache::decrypted_dir(&ctx.config().cache_dir);
+    if let Err(err) = blocking(move || cache::sweep_decrypted(&decrypted)).await {
+        tracing::warn!(error = %err, "cannot sweep decrypted media");
+    }
+    let media_source: MediaSource = serde_json::from_str(&source.source_json)?;
+    // Plain media is cached as is, per URI and thumbnail size. Encrypted media is cached as its
+    // ciphertext, one copy per file, downloaded without SDK decryption and decrypted on each
+    // read (D22). A thumbnail request on an encrypted source gets the full decrypted file: the
+    // ciphertext of a thumbnail is not available, and the SDK ignores the format there too.
+    let (request, encrypted, key) = match &media_source {
+        MediaSource::Plain(_) => (
+            MediaRequestParameters {
+                source: media_source.clone(),
+                format: format(thumbnail),
+            },
+            None,
+            cache::key(&source.uri, thumbnail)?,
+        ),
+        MediaSource::Encrypted(file) => (
+            MediaRequestParameters {
+                source: MediaSource::Plain(file.url.clone()),
+                format: MediaFormat::File,
+            },
+            Some(file.as_ref().clone()),
+            cache::ciphertext_key(&cache::key(&source.uri, None)?),
+        ),
+    };
+    let cached = {
         let (dir, key) = (dir.clone(), key.clone());
         blocking(move || cache::lookup(&dir, &key)).await?
     };
-    if let Some(path) = hit {
-        return Ok(path);
+    let stored = match cached {
+        Some(path) => path,
+        None => download(ctx, request, &dir, &key, max_bytes).await?,
+    };
+    match encrypted {
+        None => Ok(stored),
+        Some(file) => {
+            let outcome = decrypt(ctx, &stored, file).await;
+            if let Err(MediaError::Decrypt(_)) = &outcome {
+                discard(stored).await;
+            }
+            outcome
+        }
     }
-    let media_source: MediaSource = serde_json::from_str(&source.source_json)?;
+}
+
+/// Removes a cache file that cannot be used, so that the next read downloads it again.
+async fn discard(path: PathBuf) {
+    if let Err(err) = blocking(move || cache::discard(&path)).await {
+        tracing::warn!(error = %err, "cannot discard corrupt media");
+    }
+}
+
+/// Downloads `request`, stores the bytes under `key` and evicts the cache down to `max_bytes`,
+/// never removing the file just stored.
+async fn download(
+    ctx: &CoreCtx,
+    request: MediaRequestParameters,
+    dir: &Path,
+    key: &str,
+    max_bytes: u64,
+) -> Result<PathBuf, MediaError> {
     let client = ctx.client().ok_or(MediaError::NotLoggedIn)?;
-    let request = MediaRequestParameters {
-        source: media_source,
-        format: format(thumbnail),
-    };
-    // The SDK decrypts encrypted sources itself. Its own media store is not used (`false`):
-    // the disk cache above is the only cache.
+    // The SDK's own media store is not used (`false`): the disk cache is the only cache.
     let bytes = client.media().get_media_content(&request, false).await?;
-    let stored = {
-        let (dir, key) = (dir.clone(), key.clone());
-        blocking(move || cache::store(&dir, &key, &bytes)).await?
-    };
-    let keep = stored.clone();
-    let evicted = blocking(move || cache::evict(&dir, max_bytes, &keep)).await;
-    if let Err(err) = evicted {
+    let (store_dir, store_key) = (dir.to_path_buf(), key.to_owned());
+    let stored = blocking(move || cache::store(&store_dir, &store_key, &bytes)).await?;
+    let (evict_dir, keep) = (dir.to_path_buf(), stored.clone());
+    if let Err(err) = blocking(move || cache::evict(&evict_dir, max_bytes, &keep)).await {
         tracing::warn!(error = %err, "media cache eviction failed");
     }
     Ok(stored)
 }
 
+/// Decrypts the cached ciphertext at `cipher` into a short-lived file of the decrypted directory.
+async fn decrypt(ctx: &CoreCtx, cipher: &Path, file: EncryptedFile) -> Result<PathBuf, MediaError> {
+    let dir = cache::decrypted_dir(&ctx.config().cache_dir);
+    let cipher = cipher.to_path_buf();
+    blocking(move || cache::decrypt(&cipher, MediaEncryptionInfo::from(file), &dir)).await
+}
+
 /// Runs a blocking filesystem call off the async runtime.
-async fn blocking<T: Send + 'static>(
-    call: impl FnOnce() -> io::Result<T> + Send + 'static,
-) -> Result<T, MediaError> {
-    let joined = tokio::task::spawn_blocking(call)
-        .await
-        .map_err(io::Error::other)?;
-    Ok(joined?)
+async fn blocking<T, E>(
+    call: impl FnOnce() -> Result<T, E> + Send + 'static,
+) -> Result<T, MediaError>
+where
+    T: Send + 'static,
+    E: Into<MediaError> + Send + 'static,
+{
+    match tokio::task::spawn_blocking(call).await {
+        Ok(result) => result.map_err(Into::into),
+        Err(err) => Err(MediaError::Io(std::io::Error::other(err))),
+    }
 }
 
 /// The SDK format for a fetch: the full file, or a thumbnail scaled or cropped to the box.
@@ -100,9 +157,11 @@ fn format(thumbnail: Option<ThumbnailSize>) -> MediaFormat {
 
 #[cfg(test)]
 mod tests {
+    use std::io::Read;
     use std::time::Duration;
 
     use matrix_sdk::test_utils::mocks::MatrixMockServer;
+    use matrix_sdk_base::crypto::AttachmentEncryptor;
     use serde_json::json;
     use tokio::sync::broadcast;
     use wiremock::matchers::{method, path_regex};
@@ -124,13 +183,35 @@ mod tests {
 
     /// Mounts the authenticated and legacy download and thumbnail endpoints, serving `BYTES`.
     async fn mount_download(server: &MatrixMockServer) {
+        mount_body(server, BYTES.to_vec()).await;
+    }
+
+    /// Mounts the download and thumbnail endpoints, serving `body`.
+    async fn mount_body(server: &MatrixMockServer, body: Vec<u8>) {
         Mock::given(method("GET"))
             .and(path_regex(
                 r"^/_matrix/(client/v1|media/v3)/(media/)?(download|thumbnail)/",
             ))
-            .respond_with(ResponseTemplate::new(200).set_body_raw(BYTES, "image/png"))
+            .respond_with(ResponseTemplate::new(200).set_body_raw(body, "application/octet-stream"))
             .mount(server.server())
             .await;
+    }
+
+    /// An encrypted `MediaRef` for `uri` that hides `plain`, and the ciphertext the server holds.
+    fn encrypted_ref(uri: &str, plain: &[u8]) -> (MediaRef, Vec<u8>) {
+        let mut reader = std::io::Cursor::new(plain.to_vec());
+        let mut encryptor = AttachmentEncryptor::new(&mut reader);
+        let mut ciphertext = Vec::new();
+        encryptor.read_to_end(&mut ciphertext).unwrap();
+        let info = encryptor.finish();
+        // The `file` of an encrypted source: the key material, plus the URL of the ciphertext.
+        let mut file = serde_json::to_value(&info).unwrap();
+        file["url"] = json!(uri);
+        let source = MediaRef {
+            uri: MxcUri::from(uri),
+            source_json: json!({ "file": file }).to_string(),
+        };
+        (source, ciphertext)
     }
 
     /// Download and thumbnail requests the mock server received, as (path, query).
@@ -282,6 +363,96 @@ mod tests {
         let second = fetch(&plain_ref("def"), None, &ctx, max).await.unwrap();
         assert!(!first.exists());
         assert_eq!(std::fs::read(&second).unwrap(), BYTES);
+    }
+
+    #[tokio::test]
+    async fn encrypted_source_is_cached_as_ciphertext() {
+        const PLAIN: &[u8] = b"a private attachment, never written in clear to the cache";
+        let server = MatrixMockServer::new().await;
+        let (source, ciphertext) = encrypted_ref("mxc://example.org/enc", PLAIN);
+        mount_body(&server, ciphertext.clone()).await;
+        let dir = tempfile::tempdir().unwrap();
+        let (ctx, _rx) = ctx_with_client(&server, dir.path()).await;
+
+        let cache_root = dir.path().join("cache");
+        let decrypted = fetch(&source, None, &ctx, MAX_CACHE_BYTES).await.unwrap();
+
+        assert_eq!(std::fs::read(&decrypted).unwrap(), PLAIN);
+        assert!(decrypted.starts_with(cache::decrypted_dir(&cache_root)));
+        // The bounded cache holds the ciphertext under the `.enc` name, and no plaintext.
+        let mut stored = Vec::new();
+        for entry in std::fs::read_dir(cache::dir(&cache_root)).unwrap() {
+            let entry = entry.unwrap();
+            let bytes = std::fs::read(entry.path()).unwrap();
+            assert!(!bytes.windows(PLAIN.len()).any(|window| window == PLAIN));
+            stored.push((entry.file_name().to_string_lossy().into_owned(), bytes));
+        }
+        assert_eq!(stored.len(), 1, "{stored:?}");
+        assert!(stored[0].0.ends_with(".enc"), "{}", stored[0].0);
+        assert_eq!(stored[0].1, ciphertext);
+
+        // A second read is served from the ciphertext, decrypted again.
+        let again = fetch(&source, None, &ctx, MAX_CACHE_BYTES).await.unwrap();
+        assert_eq!(std::fs::read(&again).unwrap(), PLAIN);
+        assert_eq!(media_requests(&server).await.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn encrypted_thumbnail_returns_full_file() {
+        const PLAIN: &[u8] = b"a private picture, full size";
+        let server = MatrixMockServer::new().await;
+        let (source, ciphertext) = encrypted_ref("mxc://example.org/pic", PLAIN);
+        mount_body(&server, ciphertext).await;
+        let dir = tempfile::tempdir().unwrap();
+        let (ctx, _rx) = ctx_with_client(&server, dir.path()).await;
+        let thumb = ThumbnailSize {
+            width: 32,
+            height: 32,
+            crop: true,
+        };
+
+        let as_thumbnail = fetch(&source, Some(thumb), &ctx, MAX_CACHE_BYTES)
+            .await
+            .unwrap();
+        let as_full = fetch(&source, None, &ctx, MAX_CACHE_BYTES).await.unwrap();
+
+        assert_eq!(std::fs::read(&as_thumbnail).unwrap(), PLAIN);
+        assert_eq!(std::fs::read(&as_full).unwrap(), PLAIN);
+        // One download and one cache entry, whatever the size asked for.
+        let requests = media_requests(&server).await;
+        assert_eq!(requests.len(), 1, "{requests:?}");
+        assert!(!requests[0].0.contains("/thumbnail/"), "{requests:?}");
+        let cached = std::fs::read_dir(cache::dir(&dir.path().join("cache")))
+            .unwrap()
+            .count();
+        assert_eq!(cached, 1);
+    }
+
+    #[tokio::test]
+    async fn corrupt_ciphertext_is_discarded() {
+        const PLAIN: &[u8] = b"a private file whose cache copy gets corrupted";
+        let server = MatrixMockServer::new().await;
+        let uri = "mxc://example.org/corrupt";
+        let (source, _ciphertext) = encrypted_ref(uri, PLAIN);
+        let dir = tempfile::tempdir().unwrap();
+        let cache_root = dir.path().join("cache");
+        let (ctx, _rx) = ctx_with_client(&server, dir.path()).await;
+        // A cached ciphertext that matches neither the key nor the hash of the source.
+        let name = cache::ciphertext_key(&cache::key(&MxcUri::from(uri), None).unwrap());
+        std::fs::create_dir_all(cache::dir(&cache_root)).unwrap();
+        let corrupt = cache::dir(&cache_root).join(name);
+        std::fs::write(&corrupt, b"not the ciphertext, the hash cannot match").unwrap();
+
+        let err = fetch(&source, None, &ctx, MAX_CACHE_BYTES)
+            .await
+            .unwrap_err();
+
+        assert!(matches!(err, MediaError::Decrypt(_)), "{err:?}");
+        assert!(!corrupt.exists());
+        let leftovers = std::fs::read_dir(cache::decrypted_dir(&cache_root))
+            .map(|entries| entries.count())
+            .unwrap_or(0);
+        assert_eq!(leftovers, 0);
     }
 
     #[tokio::test]

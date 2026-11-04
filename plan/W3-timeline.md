@@ -13,10 +13,10 @@ passed sanitised (ammonia allow-list from element-web `HtmlUtils`), rendering is
 - [x] **3.1 Open/close timeline** (M1) — `Timeline` per room, `ListDiff<TimelineItem>`,
   back-pagination, focus mode on an event (jump to event / permalink); keep the 3 most
   recent timelines warm for fast room switching.
-  Deviation: `Focus` is a command (ListKey has no focus param). SendText/paginate use the room's current timeline (even if focused on an old event): to decide. Logout must clear the warm cache (W1 calls it; not wired). read_by keeps the sender's implicit receipt.
+  Deviation: `Focus` is a command (ListKey has no focus param). SendText goes to the live timeline (`ReturnedToLive` event when it was focused); paginate acts on the current one; registry drops warm timelines on logout/relogin (3.1c). read_by keeps the sender's implicit receipt.
 - [x] **3.2a Send text** (M1) — plain + markdown (pulldown-cmark → `formatted_body`),
   emote, notice.
-  Needs contract request w3-1 (`#![recursion_limit = "256"]` in core/src/lib.rs, W0/W9): without it `Timeline::send` overflows the Send check; the branch does not compile until it is applied.
+  Needs `#![recursion_limit = "256"]` in core/src/lib.rs (w3-1, done on main by W9, uncommitted there when checked): without it the crate does not compile.
 - [ ] **3.2b Send queue** (M1) — local echo, failed send + retry/cancel, send queue state
   per room.
 - [ ] **3.3 Replies, edits, redactions** (M1) — reply (incl. in thread), edit + edit
@@ -26,7 +26,7 @@ passed sanitised (ammonia allow-list from element-web `HtmlUtils`), rendering is
   private receipts setting, read-by avatars per event, typing notices in/out.
 - [x] **3.6 Media download** (M1) — `MediaCmd::Fetch{source, thumbnail size}` with
   encrypted media decryption, disk cache (LRU, size-bounded), blurhash.
-  Deviation: no encrypted-source test; decrypted media is stored in clear in the cache dir; a file above 500 MiB is kept until the next eviction pass.
+  D22 applied (3.6b): encrypted media cached as ciphertext, decrypted per read into `cache_dir/media-tmp` (1 h TTL, swept on fetch): location conflicts with D22's wording, awaiting Em's call. Encrypted thumbnails return the full file. A file above 500 MiB is kept until the next eviction pass.
 - [ ] **3.7 Media upload** (M2) — images (thumbnail + dimensions + blurhash), video
   (first frame via `ffmpeg`-free path: send without thumbnail if unavailable), audio,
   files; progress evt, cancel; size limit from `/media/config`.

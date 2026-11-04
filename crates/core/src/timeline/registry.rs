@@ -52,6 +52,11 @@ struct State {
     producers: HashMap<RoomId, Producer>,
     /// Source of `Producer::id`, so a stopping list cannot remove a newer one.
     next_id: u64,
+    /// Whether the logout watcher runs. It is started on first use.
+    watching: bool,
+    /// Bumped by every `drop_all`. A timeline built under an older generation belongs to
+    /// a client that is gone, so it is not stored.
+    generation: u64,
 }
 
 impl Default for State {
@@ -61,6 +66,8 @@ impl Default for State {
             focus: HashMap::new(),
             producers: HashMap::new(),
             next_id: 0,
+            watching: false,
+            generation: 0,
         }
     }
 }
@@ -140,10 +147,19 @@ impl Registry {
         lock(&self.state).focus.get(room).cloned()
     }
 
+    /// The current generation. Read it before building a timeline, and pass it to `keep`.
+    fn generation(&self) -> u64 {
+        lock(&self.state).generation
+    }
+
     /// Keeps `timeline` as the open timeline of `room` and returns the one kept: a
-    /// concurrent build may have stored one already.
-    fn keep(&self, room: &RoomId, timeline: Arc<Timeline>) -> Arc<Timeline> {
+    /// concurrent build may have stored one already. A timeline built under another
+    /// generation (the client was dropped meanwhile) is returned but not stored.
+    fn keep(&self, room: &RoomId, timeline: Arc<Timeline>, generation: u64) -> Arc<Timeline> {
         let mut state = lock(&self.state);
+        if state.generation != generation {
+            return timeline;
+        }
         if let Some(existing) = state.open.get(room) {
             return existing;
         }
@@ -206,6 +222,47 @@ impl Registry {
         let mut state = lock(&self.state);
         if state.producers.get(room).is_some_and(|p| p.id == id) {
             state.producers.remove(room);
+        }
+    }
+
+    /// Starts the task that drops every timeline on each client change, so a logout, a
+    /// login, or a switch of account all start from nothing. Started once per registry,
+    /// on first use.
+    ///
+    /// By design the task lives as long as the process: it holds a `CoreCtx` clone and
+    /// ends only when the client watch's sender is dropped with the context. It costs
+    /// one parked task, and it is what makes every account change reach the registry.
+    fn ensure_watcher(&self, ctx: &CoreCtx) {
+        {
+            let mut state = lock(&self.state);
+            if state.watching {
+                return;
+            }
+            state.watching = true;
+        }
+        let mut changes = ctx.client_changes();
+        let reg = self.clone();
+        let ctx = ctx.clone();
+        tokio::spawn(async move {
+            // A watch keeps only the latest value: a logout then a login between two
+            // polls shows up as one change, which must still drop everything.
+            while changes.changed().await.is_ok() {
+                reg.drop_all(&ctx);
+            }
+        });
+    }
+
+    /// Drops every warm timeline and focus, and cancels the lists of the running ones.
+    fn drop_all(&self, ctx: &CoreCtx) {
+        let rooms: Vec<RoomId> = {
+            let mut state = lock(&self.state);
+            state.generation = state.generation.wrapping_add(1);
+            state.open = Lru::new(WARM);
+            state.focus.clear();
+            state.producers.drain().map(|(room, _)| room).collect()
+        };
+        for room in rooms {
+            ctx.lists().cancel(&ListKey::Timeline(room));
         }
     }
 }
@@ -324,25 +381,45 @@ async fn build(
 
 /// The open timeline of `room`, building it if needed.
 async fn open(reg: &Registry, ctx: &CoreCtx, room: &RoomId) -> Result<Arc<Timeline>, Failure> {
+    reg.ensure_watcher(ctx);
+    // Read before the client: a logout after this point makes `keep` refuse the result.
+    let generation = reg.generation();
     let client = client(ctx)?;
     if let Some(timeline) = reg.cached(room) {
         return Ok(timeline);
     }
     let sdk_room = sdk_room(&client, room)?;
     let timeline = build(&sdk_room, reg.focus_of(room)).await?;
-    Ok(reg.keep(room, timeline))
+    Ok(reg.keep(room, timeline, generation))
 }
 
-/// The open timeline of `room` for the other areas, building it if needed.
-pub(super) async fn timeline_for(
+/// The timeline of `room` to send into: always the live one. A room focused on an event
+/// is first returned to live, and the list waits until it sent the new `Reset`. The flag
+/// tells whether that happened.
+pub(super) async fn live_for_send(
     reg: &Registry,
     ctx: &CoreCtx,
     room: &RoomId,
-) -> Result<Arc<Timeline>, TimelineError> {
-    open(reg, ctx, room).await.map_err(|failure| match failure {
+) -> Result<(Arc<Timeline>, bool), TimelineError> {
+    live(reg, ctx, room).await.map_err(|failure| match failure {
         Failure::Timeline(err) => err,
         Failure::InvalidRoomId => TimelineError::RoomNotFound,
     })
+}
+
+async fn live(
+    reg: &Registry,
+    ctx: &CoreCtx,
+    room: &RoomId,
+) -> Result<(Arc<Timeline>, bool), Failure> {
+    if reg.focus_of(room).is_none() {
+        return Ok((open(reg, ctx, room).await?, false));
+    }
+    reg.ensure_watcher(ctx);
+    if let Some(ack) = set_focus(reg, ctx, room, None).await? {
+        ack.wait().await;
+    }
+    Ok((open(reg, ctx, room).await?, true))
 }
 
 /// Serves `ListKey::Timeline(room)`: snapshot as a `Reset`, then every diff.
@@ -566,7 +643,7 @@ async fn set_focus(
 #[cfg(test)]
 mod tests {
     use futures_util::FutureExt;
-    use matrix_sdk::ruma::room_id;
+    use matrix_sdk::ruma::{event_id, room_id};
     use matrix_sdk::test_utils::mocks::MatrixMockServer;
     use serde_json::{Value, json};
     use tokio::sync::broadcast;
@@ -574,6 +651,7 @@ mod tests {
     use wiremock::{Mock, ResponseTemplate};
 
     use super::*;
+    use crate::api::timeline::{TextFormat, TextKind};
     use crate::api::{LIST_CAPACITY, ListStream, list_channel};
     use crate::test_util::{self, await_event};
 
@@ -631,6 +709,14 @@ mod tests {
     }
 
     /// The next diff of `stream`, within `TIMEOUT`.
+    /// Waits until the list ends, i.e. its producer was cancelled. Diffs before that are
+    /// read and dropped.
+    async fn wait_for_end(stream: &mut ListStream<TimelineItem>) {
+        tokio::time::timeout(TIMEOUT, async { while stream.next().await.is_some() {} })
+            .await
+            .expect("the list ends in time");
+    }
+
     async fn next_diff(stream: &mut ListStream<TimelineItem>) -> ListDiff<TimelineItem> {
         tokio::time::timeout(TIMEOUT, stream.next())
             .await
@@ -699,11 +785,14 @@ mod tests {
         let (_dir, ctx, _rx) = context(&client);
         let reg = Registry::default();
 
-        let err = timeline_for(&reg, &ctx, &RoomId::from("!nowhere:localhost"))
+        let err = open(&reg, &ctx, &RoomId::from("!nowhere:localhost"))
             .await
             .unwrap_err();
 
-        assert!(matches!(err, TimelineError::RoomNotFound), "{err:?}");
+        assert!(
+            matches!(err, Failure::Timeline(TimelineError::RoomNotFound)),
+            "{err:?}"
+        );
     }
 
     #[tokio::test]
@@ -772,7 +861,7 @@ mod tests {
         let own = client.user_id().expect("logged in").to_owned();
         tokio::time::timeout(TIMEOUT, async {
             loop {
-                let timeline = timeline_for(&reg, &ctx, &room).await.expect("open");
+                let timeline = open(&reg, &ctx, &room).await.expect("open");
                 let expected: Vec<TimelineItem> = timeline
                     .items()
                     .await
@@ -801,9 +890,7 @@ mod tests {
         let reg = Registry::default();
         let room = RoomId::from(ROOM);
         // Built before the sync, as the item tests do: events synced earlier never reach it.
-        timeline_for(&reg, &ctx, &room)
-            .await
-            .expect("timeline builds");
+        open(&reg, &ctx, &room).await.expect("timeline builds");
         sync_events(&server, &client, json!([])).await;
         server
             .mock_room_messages()
@@ -890,17 +977,173 @@ mod tests {
         )
         .await;
         assert!(matches!(next_diff(&mut stream).await, ListDiff::Reset(_)));
-        let running = timeline_for(&reg, &ctx, &room_a).await.expect("open");
+        let running = open(&reg, &ctx, &room_a).await.expect("open");
 
         // Three more rooms push "a" out of the warm cache, but its list still runs.
         for id in ["!b:localhost", "!c:localhost", "!d:localhost"] {
-            timeline_for(&reg, &ctx, &RoomId::from(id))
-                .await
-                .expect("open");
+            open(&reg, &ctx, &RoomId::from(id)).await.expect("open");
         }
 
-        let again = timeline_for(&reg, &ctx, &room_a).await.expect("open");
+        let again = open(&reg, &ctx, &room_a).await.expect("open");
         assert!(Arc::ptr_eq(&running, &again), "a second Timeline was built");
+    }
+
+    #[tokio::test]
+    async fn send_while_focused_returns_to_live_and_emits_event() {
+        let server = MatrixMockServer::new().await;
+        let client = server.client_builder().build().await;
+        server
+            .sync_joined_room(&client, room_id!("!room:localhost"))
+            .await;
+        // The room is not encrypted: the send queue asks for its encryption state first.
+        server.mock_room_state_encryption().plain().mount().await;
+        server
+            .mock_room_send()
+            .ok_with_delay(event_id!("$sent:localhost"), Duration::from_millis(0))
+            .mount()
+            .await;
+        let (_dir, ctx, mut rx) = context(&client);
+        let reg = Registry::default();
+        let room = RoomId::from(ROOM);
+        let (sink, mut stream) = list_channel::<TimelineItem>(LIST_CAPACITY);
+        subscribe(
+            &reg,
+            ListSubscription::new(ListKey::Timeline(room.clone()), sink),
+            &ctx,
+        )
+        .await;
+        let mut list = match next_diff(&mut stream).await {
+            ListDiff::Reset(items) => items,
+            other => panic!("expected a snapshot, got {other:?}"),
+        };
+        // Focus is set directly: an event-focused timeline needs a context endpoint that
+        // these tests do not mock.
+        lock(&reg.state)
+            .focus
+            .insert(room.clone(), event_id!("$old:localhost").to_owned());
+        let request = RequestId::next();
+
+        crate::timeline::send::handle(
+            &reg,
+            request,
+            room.clone(),
+            "hello".to_owned(),
+            TextFormat::Plain,
+            TextKind::Text,
+            &ctx,
+        )
+        .await;
+
+        let returned = await_event(&mut rx, TIMEOUT, |evt| {
+            matches!(evt, Event::Timeline(TimelineEvt::ReturnedToLive { room: got }) if *got == room)
+        })
+        .await;
+        assert!(returned.is_some(), "no ReturnedToLive event");
+        let queued = await_event(&mut rx, TIMEOUT, |evt| {
+            matches!(evt, Event::Timeline(TimelineEvt::Queued { request: got, .. }) if *got == request)
+        })
+        .await;
+        assert!(queued.is_some(), "the message was not queued");
+        assert!(reg.focus_of(&room).is_none(), "the room is still focused");
+        // The message went into the live timeline, as a local echo. The send queue adds it
+        // in the background: the list of the live timeline shows it when it arrives.
+        let is_echo = |item: &TimelineItem| {
+            matches!(&item.kind, crate::api::timeline::TimelineItemKind::Event(event)
+                if event.send_state.is_some())
+        };
+        tokio::time::timeout(TIMEOUT, async {
+            while !list.iter().any(is_echo) {
+                let diff = next_diff(&mut stream).await;
+                diff.apply(&mut list).expect("diff applies to the list");
+            }
+        })
+        .await
+        .expect("the message reaches the live list");
+    }
+
+    #[tokio::test]
+    async fn logout_drops_warm_timelines() {
+        let (_server, client) = logged_in_room().await;
+        let (_dir, ctx, _rx) = context(&client);
+        let reg = Registry::default();
+        let room = RoomId::from(ROOM);
+        let key = ListKey::Timeline(room.clone());
+        let (sink, mut stream) = list_channel::<TimelineItem>(LIST_CAPACITY);
+        subscribe(&reg, ListSubscription::new(key.clone(), sink), &ctx).await;
+        assert!(matches!(next_diff(&mut stream).await, ListDiff::Reset(_)));
+        assert!(reg.cached(&room).is_some());
+
+        ctx.set_client(None);
+
+        wait_for_end(&mut stream).await;
+        assert!(reg.cached(&room).is_none(), "logout keeps the timeline");
+        assert!(!ctx.lists().is_active(&key), "logout keeps the list");
+        assert!(reg.focus_of(&room).is_none());
+    }
+
+    #[tokio::test]
+    async fn relogin_drops_old_timelines() {
+        let (server, client) = logged_in_room().await;
+        let (_dir, ctx, _rx) = context(&client);
+        let reg = Registry::default();
+        let room = RoomId::from(ROOM);
+        let key = ListKey::Timeline(room.clone());
+        let (sink, mut stream) = list_channel::<TimelineItem>(LIST_CAPACITY);
+        subscribe(&reg, ListSubscription::new(key.clone(), sink), &ctx).await;
+        assert!(matches!(next_diff(&mut stream).await, ListDiff::Reset(_)));
+
+        // None then Some before the watcher runs: the watch shows only the last value,
+        // and the change must still drop the old timeline.
+        ctx.set_client(None);
+        ctx.set_client(Some(client.clone()));
+        wait_for_end(&mut stream).await;
+        assert!(reg.cached(&room).is_none(), "login kept the old timeline");
+        assert!(!ctx.lists().is_active(&key));
+
+        // Some(A) then Some(B): another account, same process.
+        let (sink, mut stream) = list_channel::<TimelineItem>(LIST_CAPACITY);
+        subscribe(&reg, ListSubscription::new(key.clone(), sink), &ctx).await;
+        assert!(matches!(next_diff(&mut stream).await, ListDiff::Reset(_)));
+        let other = server.client_builder().build().await;
+        ctx.set_client(Some(other));
+        wait_for_end(&mut stream).await;
+        assert!(
+            reg.cached(&room).is_none(),
+            "account switch kept the old timeline"
+        );
+        assert!(!ctx.lists().is_active(&key));
+    }
+
+    #[tokio::test]
+    async fn open_during_logout_does_not_store_old_timeline() {
+        let (_server, client) = logged_in_room().await;
+        let (_dir, ctx, _rx) = context(&client);
+        let reg = Registry::default();
+        let room = RoomId::from(ROOM);
+        // What `open` does around its build: the generation is read first, the build
+        // runs while a logout drops everything, then the result is kept.
+        let generation = reg.generation();
+        let sdk_room = sdk_room(&client, &room).expect("room is known");
+        let timeline = build(&sdk_room, None).await.expect("timeline builds");
+        ctx.set_client(None);
+        reg.drop_all(&ctx);
+
+        let kept = reg.keep(&room, Arc::clone(&timeline), generation);
+        assert!(
+            Arc::ptr_eq(&kept, &timeline),
+            "the caller gets its timeline"
+        );
+        assert!(
+            reg.cached(&room).is_none(),
+            "the old-account timeline was stored"
+        );
+
+        // Control: with the current generation the same timeline is stored.
+        reg.keep(&room, Arc::clone(&timeline), reg.generation());
+        assert!(
+            reg.cached(&room).is_some(),
+            "a current timeline is not stored"
+        );
     }
 
     #[tokio::test]

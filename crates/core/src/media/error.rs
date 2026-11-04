@@ -25,6 +25,9 @@ pub enum MediaError {
     /// The cache file name for this URI would be longer than the limit; not cached.
     #[error("media key too long: {0} bytes")]
     KeyTooLong(usize),
+    /// The ciphertext could not be decrypted: wrong keys, or the hash does not match.
+    #[error("media decryption: {0}")]
+    Decrypt(String),
 }
 
 impl MediaError {
@@ -32,6 +35,7 @@ impl MediaError {
     pub fn kind(&self) -> ErrorKind {
         match self {
             Self::NotLoggedIn => ErrorKind::Auth,
+            Self::Decrypt(_) => ErrorKind::Crypto,
             Self::BadSource(_) | Self::Io(_) | Self::Blurhash(_) | Self::KeyTooLong(_) => {
                 ErrorKind::Other(self.to_string())
             }
