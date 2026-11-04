@@ -2,8 +2,8 @@
 
 ## Structure
 
-**Reference slice (copy it):** `ui/src/screens/server_info/` and its gallery page, built
-in W5.1 on top of the core slice of W0.9.
+**Reference slice (copy it):** `ui/src/screens/server_info/` and its gallery page
+(`gallery/src/pages/reference/`), built in W5.1 on top of the core slice of W0.9.
 
 - One folder per screen in `ui/src/screens/<screen>/`: `mod.rs` (state + `Message` +
   `update` + `view`), sub-views in sibling files. `update` returns `Task<Message>`;

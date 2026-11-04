@@ -4,6 +4,9 @@
 //! [`Core::start`] runs the dispatch loop, which routes each command area to its
 //! [`AreaHandler`](ctx::AreaHandler) in `<area>/mod.rs`.
 
+// matrix-sdk-ui's `Timeline::send` future overflows the default `Send` check depth.
+#![recursion_limit = "256"]
+
 pub mod api;
 pub mod ctx;
 pub mod lists;
