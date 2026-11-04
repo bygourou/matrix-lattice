@@ -10,12 +10,20 @@ Reference (in `reference/element-web/`, see `docs/reference-map.md`): `apps/web/
 - [x] **1.2 Password login + logout** (M1) — store session (keyring for tokens, sqlite
   store in data dir per account), logout clears both. Test with mock server.
   Deviations: `LoginPassword.password` is a `Password` newtype (redacted `Debug`); contract request w1-1 (`cancel_all` closes the list registry for good, so re-login cannot spawn lists).
+- [ ] **1.2b Erase on logout, robust on Windows** (M1) — drop every client clone
+  (sync, room list, timelines) before deleting the store dir, retry with a short backoff;
+  if it still fails write a `pending_erase` marker that `Core::start` honours before
+  opening any store. Test the marker-then-erase logic with a temp dir (Windows CI covers
+  the real case). Decided with Em.
 - [ ] **1.3 Session restore** (M1) — on start, restore from keyring, emit `Restored` or
   `LoginRequired`; handle soft logout (token invalidated → re-auth keeps store).
-- [ ] **1.4 SSO login** (M1) — local loopback redirect server, open browser via
-  `platform` command (`Event::Session(OpenUrl)`), finish login.
+- [ ] **1.4 SSO login** (M1) — SDK `login_sso` loopback redirect, browser opened by core
+  through the `UrlOpener` port (no `OpenUrl` event). Events: `SsoWaitingForBrowser` (UI
+  shows a waiting screen with Cancel), and when `open()` fails an event carrying the URL
+  (UI shows "copy this link"). Cancellable, with a timeout.
+  Deviation: the plan said `Event::Session(OpenUrl)`; decided with Em: the port (W0.3) is the right design.
 - [ ] **1.5a OIDC: login** (M1) — MAS: dynamic client registration, PKCE, loopback
-  redirect (RFC 8252, works without OS registration); the own-scheme redirect (D17) is
+  redirect on `tokio::net::TcpListener` bound to `127.0.0.1:0`, with timeout and cancellation (needs the tokio `net`/`io-util` features, added by W9: merge first) (RFC 8252, works without OS registration); the own-scheme redirect (D17) is
   added once 7.6 lands.
 - [ ] **1.5b OIDC: tokens** (M1) — token refresh, persisted in the keyring, refresh
   failure → soft logout (1.3).
