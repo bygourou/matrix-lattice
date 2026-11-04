@@ -1,6 +1,7 @@
 //! State shared by the rooms area's tasks: the sync service and the room list query.
 
 use std::sync::Arc;
+use std::sync::atomic::AtomicU64;
 
 use matrix_sdk_ui::sync_service::SyncService;
 use tokio::sync::{Notify, watch};
@@ -14,7 +15,10 @@ pub struct RoomsState {
     /// Current room list query; the room list producer reacts to changes.
     pub query: watch::Sender<RoomListQuery>,
     /// Notified by `LoadMoreRooms`; the room list producer adds one page.
-    pub more_rooms: Notify,
+    pub more_rooms: Arc<Notify>,
+    /// Bumped by `StopSync`; `StartSync` compares it before installing a service built
+    /// while a stop arrived.
+    pub stops: AtomicU64,
 }
 
 impl Default for RoomsState {
@@ -22,7 +26,8 @@ impl Default for RoomsState {
         Self {
             sync: watch::Sender::new(None),
             query: watch::Sender::new(RoomListQuery::default()),
-            more_rooms: Notify::new(),
+            more_rooms: Arc::new(Notify::new()),
+            stops: AtomicU64::new(0),
         }
     }
 }

@@ -1,10 +1,250 @@
-//! 2.1 Sync service (stub, W2.1 fills it).
+//! 2.1 Sync service: builds and starts the `SyncService`, publishes its state, and
+//! restarts it after an error with a capped exponential backoff.
 
-use super::RoomsState;
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
+use std::time::Duration;
+
+use futures_util::{Stream, StreamExt};
+use matrix_sdk_ui::sync_service::{State, SyncService};
+use tokio::sync::watch;
+use tokio::time::{Instant, sleep};
+
+use super::{RoomsError, RoomsState};
+use crate::api::rooms::SyncStatus;
+use crate::api::{Area, ErrorKind, Event, RoomsEvt};
 use crate::ctx::CoreCtx;
 
+/// Delay before the first retry of a failed sync.
+const INITIAL_BACKOFF: Duration = Duration::from_secs(1);
+/// Longest delay between two retries.
+const MAX_BACKOFF: Duration = Duration::from_secs(60);
+/// A sync that ran this long before failing was healthy: its retry starts again from
+/// [`INITIAL_BACKOFF`]. Shorter runs do not reset the backoff, because `start()` reports
+/// `Running` at once, before the first failure of a retry loop shows up.
+const STABLE_AFTER: Duration = Duration::from_secs(60);
+
 /// Builds and starts the `SyncService` and publishes its state as `RoomsEvt::SyncState`.
-pub(super) async fn start(_state: &RoomsState, _ctx: &CoreCtx) {}
+pub(super) async fn start(state: &RoomsState, ctx: &CoreCtx) {
+    let Some(client) = ctx.client() else {
+        ctx.error(Area::Rooms, None, ErrorKind::Auth);
+        return;
+    };
+    if state.sync.borrow().is_some() {
+        return;
+    }
+    let stops_before_build = state.stops.load(Ordering::SeqCst);
+    let service = match SyncService::builder(client).build().await {
+        Ok(service) => Arc::new(service),
+        Err(err) => {
+            ctx.error(Area::Rooms, None, RoomsError::Sdk(err.to_string()).kind());
+            return;
+        }
+    };
+    // Another StartSync may have installed a service during the build, and a StopSync may
+    // have arrived during it. Install only if neither happened. The check runs under the
+    // watch lock, and `stop` bumps the counter before taking that lock: a stop that comes
+    // after this install takes the service out and stops it. The receiver is taken first,
+    // so the watcher sees that replacement.
+    let current = state.sync.subscribe();
+    let installed = state.sync.send_if_modified(|slot| {
+        let stops_now = state.stops.load(Ordering::SeqCst);
+        if !may_install(slot.is_some(), stops_before_build, stops_now) {
+            return false;
+        }
+        *slot = Some(service.clone());
+        true
+    });
+    if !installed {
+        return;
+    }
+    let states = service.state();
+    service.start().await;
+    tokio::spawn(watch_states(service, states, current, ctx.clone()));
+}
+
+/// Whether a service built since the stop counter read `stops_before` may be installed:
+/// the slot is empty and no `StopSync` arrived since.
+fn may_install(occupied: bool, stops_before: u64, stops_now: u64) -> bool {
+    !occupied && stops_before == stops_now
+}
 
 /// Stops the `SyncService` and emits `SyncStatus::Idle`.
-pub(super) async fn stop(_state: &RoomsState, _ctx: &CoreCtx) {}
+pub(super) async fn stop(state: &RoomsState, ctx: &CoreCtx) {
+    state.stops.fetch_add(1, Ordering::SeqCst);
+    if let Some(service) = state.sync.send_replace(None) {
+        service.stop().await;
+    }
+    publish(ctx, SyncStatus::Idle);
+}
+
+/// Publishes every state of `service` until `stop` replaces it in `state.sync`. After an
+/// error it waits, then starts the service again.
+async fn watch_states(
+    service: Arc<SyncService>,
+    mut states: impl Stream<Item = State> + Unpin,
+    mut current: watch::Receiver<Option<Arc<SyncService>>>,
+    ctx: CoreCtx,
+) {
+    let mut backoff = INITIAL_BACKOFF;
+    let mut running_since = None;
+    loop {
+        // Biased: once `stop` has replaced the service, its Idle state must not be published here.
+        let state = tokio::select! {
+            biased;
+            () = replaced(&mut current, &service) => return,
+            next = states.next() => match next {
+                Some(state) => state,
+                None => return,
+            },
+        };
+        match state {
+            State::Idle | State::Terminated => publish(&ctx, SyncStatus::Idle),
+            State::Running => {
+                running_since = Some(Instant::now());
+                publish(&ctx, SyncStatus::Running);
+            }
+            State::Offline => publish(&ctx, SyncStatus::Offline),
+            State::Error(err) => {
+                if running_since
+                    .take()
+                    .is_some_and(|since: Instant| since.elapsed() >= STABLE_AFTER)
+                {
+                    backoff = INITIAL_BACKOFF;
+                }
+                let delay = backoff;
+                backoff = next_backoff(delay);
+                publish(
+                    &ctx,
+                    SyncStatus::Error {
+                        message: err.to_string(),
+                        retry_in_ms: Some(u64::try_from(delay.as_millis()).unwrap_or(u64::MAX)),
+                    },
+                );
+                tokio::select! {
+                    biased;
+                    () = replaced(&mut current, &service) => return,
+                    () = sleep(delay) => {}
+                }
+                service.start().await;
+            }
+        }
+    }
+}
+
+/// Resolves once `current` no longer holds `service`, that is once `stop` took it out.
+async fn replaced(
+    current: &mut watch::Receiver<Option<Arc<SyncService>>>,
+    service: &Arc<SyncService>,
+) {
+    loop {
+        if current.changed().await.is_err() {
+            return;
+        }
+        let still_current = current
+            .borrow_and_update()
+            .as_ref()
+            .is_some_and(|installed| Arc::ptr_eq(installed, service));
+        if !still_current {
+            return;
+        }
+    }
+}
+
+/// The delay after `prev`: doubles, capped at [`MAX_BACKOFF`].
+fn next_backoff(prev: Duration) -> Duration {
+    prev.saturating_mul(2).min(MAX_BACKOFF)
+}
+
+fn publish(ctx: &CoreCtx, status: SyncStatus) {
+    ctx.emit(Event::Rooms(RoomsEvt::SyncState(status)));
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use matrix_sdk::ruma::api::client::sync::sync_events::v5;
+    use matrix_sdk::test_utils::mocks::MatrixMockServer;
+    use tokio::sync::broadcast;
+
+    use super::*;
+    use crate::test_util::{self, await_event};
+
+    #[test]
+    fn backoff_doubles_up_to_cap() {
+        let delays: Vec<u64> =
+            std::iter::successors(Some(INITIAL_BACKOFF), |prev| Some(next_backoff(*prev)))
+                .take(8)
+                .map(|delay| delay.as_secs())
+                .collect();
+
+        assert_eq!(delays, [1, 2, 4, 8, 16, 32, 60, 60]);
+    }
+
+    #[test]
+    fn may_install_refuses_occupied_slot_or_stop_during_build() {
+        assert!(may_install(false, 3, 3));
+        assert!(!may_install(true, 3, 3));
+        assert!(!may_install(false, 3, 4));
+    }
+
+    #[tokio::test]
+    async fn start_without_client_reports_auth_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let (events, mut rx) = broadcast::channel(16);
+        let ctx = CoreCtx::new(test_util::test_config(dir.path()), events);
+        let state = RoomsState::default();
+
+        start(&state, &ctx).await;
+
+        let got = await_event(&mut rx, Duration::from_secs(5), |evt| {
+            matches!(evt, Event::Error { .. })
+        })
+        .await;
+        assert_eq!(
+            got,
+            Some(Event::Error {
+                area: Area::Rooms,
+                request: None,
+                kind: ErrorKind::Auth,
+            })
+        );
+        assert!(state.sync.borrow().is_none());
+    }
+
+    #[tokio::test]
+    async fn start_emits_running() {
+        let server = MatrixMockServer::new().await;
+        server
+            .mock_versions()
+            .with_simplified_sliding_sync()
+            .ok()
+            .mount()
+            .await;
+        server
+            .mock_sliding_sync()
+            .ok(v5::Response::new("0".to_owned()))
+            .mount()
+            .await;
+        let client = server.client_builder().build().await;
+        let dir = tempfile::tempdir().unwrap();
+        let (events, mut rx) = broadcast::channel(64);
+        let ctx = CoreCtx::new(test_util::test_config(dir.path()), events);
+        ctx.set_client(Some(client));
+        let state = RoomsState::default();
+        let running = Event::Rooms(RoomsEvt::SyncState(SyncStatus::Running));
+
+        start(&state, &ctx).await;
+
+        let got = await_event(&mut rx, Duration::from_secs(5), |evt| *evt == running).await;
+        assert_eq!(got, Some(running));
+
+        stop(&state, &ctx).await;
+
+        let idle = Event::Rooms(RoomsEvt::SyncState(SyncStatus::Idle));
+        let got = await_event(&mut rx, Duration::from_secs(5), |evt| *evt == idle).await;
+        assert_eq!(got, Some(idle));
+        assert!(state.sync.borrow().is_none());
+    }
+}

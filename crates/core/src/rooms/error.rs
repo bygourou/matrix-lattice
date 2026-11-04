@@ -22,6 +22,14 @@ pub enum RoomsError {
 }
 
 impl RoomsError {
+    /// Maps an SDK failure: request failures keep their HTTP cause, the rest is text.
+    pub fn from_sdk(err: matrix_sdk::Error) -> Self {
+        match err {
+            matrix_sdk::Error::Http(http) => Self::Http(*http),
+            other => Self::Sdk(other.to_string()),
+        }
+    }
+
     /// The category the UI shows for this failure.
     pub fn kind(&self) -> ErrorKind {
         match self {

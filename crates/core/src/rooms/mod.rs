@@ -72,7 +72,6 @@ impl AreaHandler for RoomsHandler {
 }
 
 /// Reports a failed command on the event channel.
-#[allow(dead_code)] // used by the action tasks (2.4, 2.5)
 fn report(request: crate::api::RequestId, err: &RoomsError, ctx: &CoreCtx) {
     ctx.error(Area::Rooms, Some(request), err.kind());
 }
