@@ -1,11 +1,24 @@
 //! Rooms area (W2). The handler only dispatches; features live in sibling files.
 
-use crate::api::{Event, RoomsCmd, RoomsEvt};
+mod actions;
+mod error;
+mod filters;
+mod invites;
+mod room_list;
+mod state;
+mod sync;
+
+pub use error::RoomsError;
+pub use state::RoomsState;
+
+use crate::api::{Area, Event, ListKey, ListSubscription, RoomsCmd, RoomsEvt};
 use crate::ctx::{AreaHandler, CoreCtx};
 
 /// Handles [`RoomsCmd`].
 #[derive(Debug, Default)]
-pub struct RoomsHandler;
+pub struct RoomsHandler {
+    state: RoomsState,
+}
 
 impl AreaHandler for RoomsHandler {
     type Cmd = RoomsCmd;
@@ -13,6 +26,53 @@ impl AreaHandler for RoomsHandler {
     async fn handle(&self, cmd: RoomsCmd, ctx: &CoreCtx) {
         match cmd {
             RoomsCmd::Ping { request } => ctx.emit(Event::Rooms(RoomsEvt::Pong { request })),
+            RoomsCmd::StartSync => sync::start(&self.state, ctx).await,
+            RoomsCmd::StopSync => sync::stop(&self.state, ctx).await,
+            RoomsCmd::SetRoomListQuery(query) => {
+                self.state.query.send_replace(query);
+            }
+            RoomsCmd::LoadMoreRooms => self.state.more_rooms.notify_one(),
+            RoomsCmd::SetFavourite {
+                request,
+                room,
+                value,
+            } => actions::set_favourite(request, room, value, ctx).await,
+            RoomsCmd::SetLowPriority {
+                request,
+                room,
+                value,
+            } => actions::set_low_priority(request, room, value, ctx).await,
+            RoomsCmd::SetUnread {
+                request,
+                room,
+                unread,
+            } => actions::set_unread(request, room, unread, ctx).await,
+            RoomsCmd::Leave { request, room } => actions::leave(request, room, ctx).await,
+            RoomsCmd::Forget { request, room } => actions::forget(request, room, ctx).await,
+            RoomsCmd::GetInvitePreview { request, room } => {
+                invites::preview(request, room, ctx).await;
+            }
+            RoomsCmd::AcceptInvite { request, room } => {
+                invites::accept(request, room, ctx).await;
+            }
+            RoomsCmd::DeclineInvite {
+                request,
+                room,
+                ignore_inviter,
+            } => invites::decline(request, room, ignore_inviter, ctx).await,
         }
     }
+
+    async fn subscribe_list(&self, sub: ListSubscription, ctx: &CoreCtx) {
+        match sub.key {
+            ListKey::RoomList => room_list::subscribe(sub, &self.state, ctx),
+            _ => tracing::warn!(key = ?sub.key, "list not served by the rooms area yet"),
+        }
+    }
+}
+
+/// Reports a failed command on the event channel.
+#[allow(dead_code)] // used by the action tasks (2.4, 2.5)
+fn report(request: crate::api::RequestId, err: &RoomsError, ctx: &CoreCtx) {
+    ctx.error(Area::Rooms, Some(request), err.kind());
 }
