@@ -45,6 +45,11 @@ mod tests {
     use crate::api::{Command, CryptoCmd};
     use crate::test_util::{self, await_event};
 
+    use super::super::recovery;
+    use super::super::test_support::{
+        AccountData, ctx_with_client, drain, logged_in, recovery_key_of,
+    };
+
     #[test]
     fn clean_key_trims_surrounding_whitespace_only() {
         assert_eq!(clean_key("  EsTc WDCD ABCD\n"), "EsTc WDCD ABCD");
@@ -108,6 +113,62 @@ mod tests {
                 request: Some(request),
                 kind: ErrorKind::Auth,
             })
+        );
+    }
+
+    #[tokio::test]
+    async fn recover_emits_recovered_with_valid_key() {
+        let dir = tempfile::tempdir().unwrap();
+        // The first device sets up secret storage; the second one restores it from the
+        // account data it holds.
+        let (_source_server, source, source_data) = logged_in(AccountData::default()).await;
+        let (source_ctx, mut source_rx) = ctx_with_client(dir.path(), Some(source));
+        recovery::enable(RequestId::next(), None, &source_ctx).await;
+        let key = recovery_key_of(&drain(&mut source_rx)).unwrap_or_default();
+        assert!(!key.is_empty(), "enable gave no key");
+
+        let (_target_server, target, _target_data) =
+            logged_in(AccountData::seeded(source_data.snapshot())).await;
+        let (ctx, mut rx) = ctx_with_client(dir.path(), Some(target));
+        let request = RequestId::next();
+
+        recover(request, SecretString(key), &ctx).await;
+
+        assert_eq!(
+            drain(&mut rx),
+            vec![Event::Crypto(CryptoEvt::Recovered { request })]
+        );
+    }
+
+    #[tokio::test]
+    async fn recover_reports_error_with_wrong_key() {
+        let dir = tempfile::tempdir().unwrap();
+        let (_source_server, source, source_data) = logged_in(AccountData::default()).await;
+        let (source_ctx, mut source_rx) = ctx_with_client(dir.path(), Some(source));
+        recovery::enable(RequestId::next(), None, &source_ctx).await;
+        drain(&mut source_rx);
+
+        // A valid key, but for another account's secret storage.
+        let (_other_server, other, _other_data) = logged_in(AccountData::default()).await;
+        let (other_ctx, mut other_rx) = ctx_with_client(dir.path(), Some(other));
+        recovery::enable(RequestId::next(), None, &other_ctx).await;
+        let wrong_key = recovery_key_of(&drain(&mut other_rx)).unwrap_or_default();
+        assert!(!wrong_key.is_empty(), "enable gave no key");
+
+        let (_target_server, target, _target_data) =
+            logged_in(AccountData::seeded(source_data.snapshot())).await;
+        let (ctx, mut rx) = ctx_with_client(dir.path(), Some(target));
+        let request = RequestId::next();
+
+        recover(request, SecretString(wrong_key), &ctx).await;
+
+        assert_eq!(
+            drain(&mut rx),
+            vec![Event::Error {
+                area: Area::Crypto,
+                request: Some(request),
+                kind: ErrorKind::Crypto,
+            }]
         );
     }
 }

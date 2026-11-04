@@ -133,6 +133,10 @@ mod tests {
     use crate::api::{Command, CryptoCmd, ErrorKind};
     use crate::test_util::{self, await_event};
 
+    use super::super::test_support::{
+        AccountData, ctx_with_client, drain, logged_in, recovery_key_of,
+    };
+
     #[test]
     fn step_to_vm_maps_each_progress() {
         let counts = RoomKeyCounts {
@@ -265,5 +269,76 @@ mod tests {
                 kind: ErrorKind::Auth,
             })
         );
+    }
+
+    #[tokio::test]
+    async fn enable_emits_recovery_key_when_secret_storage_is_set_up() {
+        let dir = tempfile::tempdir().unwrap();
+        let (_server, client, _data) = logged_in(AccountData::default()).await;
+        let (ctx, mut rx) = ctx_with_client(dir.path(), Some(client));
+        let request = RequestId::next();
+
+        enable(request, None, &ctx).await;
+
+        let events = drain(&mut rx);
+        let key = recovery_key_of(&events).unwrap_or_default();
+        assert!(!key.is_empty(), "no recovery key in {events:?}");
+        assert!(
+            events.iter().any(|evt| matches!(
+                evt,
+                Event::Crypto(CryptoEvt::RecoveryProgress { request: got, .. }) if *got == request
+            )),
+            "no progress before the key: {events:?}"
+        );
+        assert!(
+            matches!(
+                events.last(),
+                Some(Event::Crypto(CryptoEvt::RecoveryKey { request: got, .. })) if *got == request
+            ),
+            "the key must be the last event: {events:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn change_key_after_enable_emits_new_key() {
+        let dir = tempfile::tempdir().unwrap();
+        let (_server, client, _data) = logged_in(AccountData::default()).await;
+        let (ctx, mut rx) = ctx_with_client(dir.path(), Some(client));
+        enable(RequestId::next(), None, &ctx).await;
+        let first = recovery_key_of(&drain(&mut rx)).unwrap_or_default();
+        let request = RequestId::next();
+
+        change_key(request, None, &ctx).await;
+
+        let events = drain(&mut rx);
+        let second = recovery_key_of(&events).unwrap_or_default();
+        assert!(!first.is_empty(), "enable gave no key");
+        assert!(!second.is_empty(), "no new key in {events:?}");
+        assert!(first != second, "the key must change");
+        assert!(
+            matches!(
+                events.last(),
+                Some(Event::Crypto(CryptoEvt::RecoveryKey { request: got, .. })) if *got == request
+            ),
+            "the key must be the last event: {events:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn disable_after_enable_emits_recovery_disabled() {
+        let dir = tempfile::tempdir().unwrap();
+        let (_server, client, _data) = logged_in(AccountData::default()).await;
+        let (ctx, mut rx) = ctx_with_client(dir.path(), Some(client.clone()));
+        enable(RequestId::next(), None, &ctx).await;
+        drain(&mut rx);
+        let request = RequestId::next();
+
+        disable(request, &ctx).await;
+
+        assert_eq!(
+            drain(&mut rx),
+            vec![Event::Crypto(CryptoEvt::RecoveryDisabled { request })]
+        );
+        assert!(!client.encryption().backups().are_enabled().await);
     }
 }
