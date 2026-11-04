@@ -12,18 +12,20 @@ Reference (in `reference/element-web/`, see `docs/reference-map.md`): `apps/web/
   Deviation: `BackupStatus::Disabled` is never emitted (the SDK has no disabled state; Unknown also follows a disable). Cross-signing re-read every 30 s (no SDK stream).
 - [x] **4.2a Recovery setup** (M1) — enable recovery, show recovery key once, change key,
   disable.
-- [ ] **4.2b Identity reset** (M1) — reset identity (with UIA/OIDC browser step, cancel).
+- [x] **4.2b Identity reset** (M1) — reset identity (with UIA/OIDC browser step, cancel).
+  Note: a pending password step keeps the SDK handle (and client) until answered or cancelled; no hook on client replacement.
 - [x] **4.3 Recovery restore** (M1) — enter recovery key/passphrase to unlock secret
   storage, import cross-signing + backup keys.
-  Note: no mock-server success test (needs a logged-in client + SSSS fixture).
-- [ ] **4.4 SAS verification** (M1) — incoming/outgoing requests (self + other users),
+  Success and wrong-key tests use `crypto/test_support.rs` (in-memory account data replayed from the enable flow).
+- [x] **4.4 SAS verification** (M1) — incoming/outgoing requests (self + other users),
   emoji/decimal compare, confirm/mismatch/cancel; in-room verification for users.
+  Deviation: contract gained `VerificationPhase::Mismatched` (append-only). Success paths of request/SAS flows are not covered end to end (no SDK mock for the exchange).
 - [ ] **4.5 QR verification** (M2) — generate QR bytes for display, scan via platform
   camera if available, else image file decode (`rqrr`).
 - [x] **4.6 Key backup** (M1) — automatic backup upload, download keys on UTD, backup
   progress evt.
-  Deviation: W1 must call `crypto::encryption_settings()` on the client builder (contract request w4-2). No mock-server test for downloads (no mock).
-- [ ] **4.7 Trust & shields** (M1) — per-event shield (unverified device, unsigned,
+  Deviation: W1 must call `crypto::encryption_settings()` on the client builder (contract request w4-2). Download tested for the no-backup path only.
+- [ ] **4.7 Trust & shields** (M1) — **4.7a done** (identity trust/pin/withdraw, `shield_to_vm`, w4-3); **4.7b open** (per-room and global settings, w4-4, waiting for a decision): — per-event shield (unverified device, unsigned,
   authenticity unknown), user identity changed warning + "withdraw verification" / pin,
   per-room "never send to unverified" setting, global exclude-insecure-devices setting.
 - [x] **4.8 UTD handling** (M1) — classify unable-to-decrypt reasons for UI copy, retry
