@@ -125,11 +125,15 @@ roots) belong to W9; `ui/src/app.rs` and `ui/src/screens/mod.rs` belong to W6.
     also enables `matrix-sdk-ui/experimental-search` + optional `matrix-sdk-search`; core
     gets `matrix-sdk-base` for `matrix_sdk_base::crypto::{TrustRequirement, …}` (not
     re-exported by matrix-sdk). `ruma` is `matrix_sdk::ruma`.
-- [ ] **0.9 Reference slice** (M1) — one complete core feature to copy: "server info"
+- [x] **0.9 Reference slice** (M1) — one complete core feature to copy: "server info"
   (`SessionCmd::FetchServerInfo` → handler in `core/src/session/server_info.rs` with
   `MatrixMockServer` tests → `SessionEvt::ServerInfo` with versions and login flows).
   The UI half (screen + gallery page + `tools/ui-dump` test) is W5.1's first page.
   Done: matches `docs/rules/core.md`.
+    Notes: `SessionCmd::FetchServerInfo { request, server }` → `SessionEvt::ServerInfo {
+    request, info: ServerInfo { homeserver_url, versions, login_flows } }` or `Event::Error`;
+    `session/error.rs` maps to `ErrorKind`. `wiremock` added as core dev-dep for endpoints
+    MatrixMockServer has no `mock_*` for (here `GET /login`).
 - [ ] **0.10 Worktrees** (M1) — commit W0 on `main`, then create branches
   `ws/w1-session` … `ws/w10-mods` (except W9, which works on `main` in the root
   checkout) from it, one worktree each (`../lattice-w<n>`), and

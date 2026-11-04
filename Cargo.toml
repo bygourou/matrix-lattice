@@ -90,6 +90,8 @@ open = "5.4.5"
 
 # Tests and benches
 tempfile = "3.27.0"
+# Custom endpoints next to MatrixMockServer (`server()` is a wiremock server).
+wiremock = "0.6.5"
 criterion = "0.8.2"
 
 [workspace.lints.rust]

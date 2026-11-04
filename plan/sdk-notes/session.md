@@ -5,7 +5,6 @@ Sources: `~/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/matrix-sdk-0.19
 Feature flags that matter (`Cargo.toml`): `e2e-encryption` (gates `login_with_qr_code`, `with_encryption_settings`), `sqlite` (gates `sqlite_store`), `sso-login` (gates `login_sso`), `qrcode` (implies `e2e-encryption`), `testing` (gates `test_utils`, `lib.rs:108`). OAuth is always compiled in 0.19.
 
 Conventions: multi-line signatures are joined on one line, parameters unchanged. `Result<T>` alone is `matrix_sdk::Result<T, E = Error>` (`error.rs:54`); `HttpResult<T>` is `Result<T, HttpError>` (`error.rs:57`).
-
 ## Client construction and stores
 
 ```rust
@@ -276,6 +275,7 @@ pub async fn can_change_thirdparty_ids(&self) -> crate::Result<bool>   // client
 `Client::get_capabilities`: NOT in 0.19.1. Closest is `homeserver_capabilities()` above. Use it in tasks 1.8, 1.9 to hide what the server forbids. Cached; `refresh()` (`homeserver_capabilities.rs:39`) forces a fetch.
 
 ## Pitfalls
+- `server_versions()`: legacy `r0.*` → `V1_0` (`as_str()` is `None`, no `Display`); see `session/server_info.rs`.
 
 - `restore_session` / `restore_session_with` panic if a session was already restored or logged in (`client/mod.rs:1591, 1606`). Build a fresh client and restore before any login or sync.
 - The store is per account: restore must use the same sqlite path and passphrase as the login (`builder/mod.rs:301`). A login without `device_id` creates a new device; re-login after a soft logout passes the previous `device_id` (`authentication/matrix/mod.rs:175` doc).

@@ -2,8 +2,9 @@
 
 **Reference slice (copy it):** the "server info" feature built in W0.9 —
 `core/src/api/session.rs` (`SessionCmd::FetchServerInfo`, `ServerInfo`),
-`core/src/session/server_info.rs` (handler + conversion + tests). Every new feature
-follows the same shape.
+`core/src/session/server_info.rs` (handler + conversion + tests),
+`core/src/session/error.rs` (area error → `ErrorKind`), `core/src/session/mod.rs`
+(dispatch only). Every new feature follows the same shape.
 
 ## Shape of a feature
 
@@ -27,7 +28,9 @@ follows the same shape.
 ## Tests
 
 - Unit tests next to the code; SDK-backed tests use `matrix_sdk::test_utils`
-  `MatrixMockServer` (mock only the endpoints the test needs).
+  `MatrixMockServer` (mock only the endpoints the test needs). An endpoint it has no
+  `mock_*` for: mount a `wiremock::Mock` on `server.server()` (see
+  `fetch_lists_versions_and_login_flows`).
 - Name tests `<behaviour>_<condition>` (e.g. `login_fails_on_wrong_password`).
 - No sleeps: await events with a timeout helper from `core::test_util`.
 - No network, no real keyring in unit tests (use `core::test_util::MemorySecrets`).
