@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# PreToolUse hook (Bash): heavy cargo commands must go through tools/cargo (build lock)
+# or tools/check, so two agents never compile at the same time.
+command -v jq >/dev/null || exit 0
+cmd=$(jq -r '.tool_input.command // empty')
+if printf '%s' "$cmd" | grep -qE '(^|[;&|(`]|\s)cargo(\s+\+\S+)?\s+(build|b|test|t|clippy|check|c|run|r|bench|doc|nextest|llvm-cov|install)\b'; then
+  echo "Blocked: run heavy cargo commands through tools/cargo (e.g. tools/cargo build -p core) or tools/check: a machine-wide lock lets only one build run at a time. Use a 600000 ms timeout; exit 75 means the lock was busy, run it again." >&2
+  exit 2
+fi
+exit 0

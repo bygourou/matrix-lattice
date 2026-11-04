@@ -29,8 +29,10 @@ reference/       element-web checkout, read-only (tools/fetch-reference)
 4. `ui` uses `core::api` types only. Lists travel as `ListDiff` streams, never full lists.
 5. No `unwrap()`/`expect()` outside tests. Errors: `thiserror` (libs), `anyhow` (app).
 6. Verify with `tools/check -p <crate> [test-filter]` (one-line output when green).
-   Never run bare `cargo test`/`cargo build --workspace`: the output floods your context
-   (only the W0 lead and W9 run workspace-wide builds, for integration).
+   Any other heavy cargo command goes through `tools/cargo <args>` (machine-wide build
+   lock: one build at a time, a hook blocks direct `cargo build/test/clippy/check/run`).
+   Call both with a 600000 ms timeout; exit 75 = lock busy, run it again. Never
+   `cargo build --workspace` (only the W0 lead and W9, for integration).
 7. element-web and elements-modding are behaviour references: read the file the brief
    names, never port TS/JS line by line, never browse them.
 8. Settled choices are in `docs/decisions.md`. Don't reopen them; if one blocks you,

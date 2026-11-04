@@ -28,14 +28,18 @@ if { [ "$crate" = ui ] || [ "$crate" = gallery ]; } && grep -rnE 'Color::from_rg
 fi
 
 tflag=(); [ -n "$target" ] && tflag=(--target "$target")
-if ! cargo clippy --locked -p "$crate" --all-targets "${tflag[@]}" --message-format=short -q -- -D warnings >>"$log" 2>&1; then
+# Heavy steps go through tools/cargo: machine-wide build lock + memory cap.
+busy() { [ "$1" -eq 75 ] && { echo "BUSY: build lock held by another agent, run tools/check again"; exit 75; }; }
+if ! tools/cargo clippy --locked -p "$crate" --all-targets "${tflag[@]}" --message-format=short -q -- -D warnings >>"$log" 2>&1; then
+  busy "${PIPESTATUS[0]:-$?}"
   echo "FAIL clippy ($crate):"
   grep -E '^(error|warning)|^[^ ]+\.rs:[0-9]+' "$log" | grep -v '^error: could not compile' | head -30
   exit 1
 fi
 if [ -n "$target" ]; then echo "OK fmt clippy ($crate, $target; tests not run)"; exit 0; fi
 
-if ! cargo test --locked -p "$crate" -q ${filter:+"$filter"} >>"$log" 2>&1; then
+if ! tools/cargo test --locked -p "$crate" -q ${filter:+"$filter"} >>"$log" 2>&1; then
+  busy "${PIPESTATUS[0]:-$?}"
   echo "FAIL test ($crate):"
   grep -E "^test .* FAILED$|panicked at|^error(\[|:)" "$log" | head -15
   awk '/^---- .* stdout ----$/{n=12} n-->0' "$log" | head -40

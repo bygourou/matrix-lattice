@@ -1,6 +1,7 @@
 {
   "permissions": {
     "allow": [
+      "Bash(tools/cargo:*)",
       "Bash(tools/check:*)",
       "Bash(tools/ui-dump:*)",
       "Bash(tools/shot:*)",
@@ -32,6 +33,15 @@
           {
             "type": "command",
             "command": "\"$CLAUDE_PROJECT_DIR\"/tools/hooks/guard-ownership"
+          }
+        ]
+      },
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"$CLAUDE_PROJECT_DIR\"/tools/hooks/guard-cargo"
           }
         ]
       }
