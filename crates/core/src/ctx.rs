@@ -1,10 +1,12 @@
 //! What every area handler gets: the [`AreaHandler`] trait and the shared [`CoreCtx`].
 
+use std::collections::HashMap;
 use std::future::Future;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use matrix_sdk::Client;
 use tokio::sync::{broadcast, watch};
+use tokio::task::AbortHandle;
 
 use crate::api::{Area, ErrorKind, Event, EventId, ListSubscription, RequestId, RoomId, UserId};
 use crate::lists::ListRegistry;
@@ -78,6 +80,19 @@ struct Inner {
     client: watch::Sender<Option<Client>>,
     taps: broadcast::Sender<Tap>,
     lists: ListRegistry,
+    tasks: Mutex<HashMap<&'static str, AbortHandle>>,
+}
+
+impl Drop for Inner {
+    fn drop(&mut self) {
+        let tasks = self
+            .tasks
+            .get_mut()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        for (_, task) in tasks.drain() {
+            task.abort();
+        }
+    }
 }
 
 impl CoreCtx {
@@ -90,6 +105,7 @@ impl CoreCtx {
                 client: watch::Sender::new(None),
                 taps: broadcast::Sender::new(TAP_CAPACITY),
                 lists: ListRegistry::default(),
+                tasks: Mutex::default(),
             }),
         }
     }
@@ -151,5 +167,62 @@ impl CoreCtx {
     /// Producer tasks of the live list subscriptions.
     pub fn lists(&self) -> &ListRegistry {
         &self.inner.lists
+    }
+
+    /// Registers a long-lived background task (a watcher, a backup loop…) under `key`,
+    /// aborting the task previously registered there. Tasks belong to this core: they are
+    /// aborted when it is dropped, so several cores (e.g. parallel tests) never share one.
+    /// Use a key prefixed by the area, e.g. `"crypto.status"`.
+    pub fn replace_task(&self, key: &'static str, task: AbortHandle) {
+        let previous = self.tasks().insert(key, task);
+        if let Some(previous) = previous {
+            previous.abort();
+        }
+    }
+
+    /// Aborts and forgets the task registered under `key`, if any.
+    pub fn abort_task(&self, key: &'static str) {
+        if let Some(task) = self.tasks().remove(key) {
+            task.abort();
+        }
+    }
+
+    fn tasks(&self) -> std::sync::MutexGuard<'_, HashMap<&'static str, AbortHandle>> {
+        // A panic while holding this lock leaves the map consistent: recover it.
+        self.inner
+            .tasks
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+}
+
+#[cfg(test)]
+mod task_tests {
+    use super::*;
+    use crate::test_util::test_config;
+
+    fn ctx(dir: &std::path::Path) -> CoreCtx {
+        CoreCtx::new(test_config(dir), broadcast::Sender::new(8))
+    }
+
+    #[tokio::test]
+    async fn replace_task_aborts_the_previous_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = ctx(dir.path());
+        let first = tokio::spawn(std::future::pending::<()>());
+        ctx.replace_task("test.watch", first.abort_handle());
+        ctx.replace_task(
+            "test.watch",
+            tokio::spawn(std::future::pending::<()>()).abort_handle(),
+        );
+        assert!(first.await.unwrap_err().is_cancelled());
+    }
+
+    #[tokio::test]
+    async fn dropping_the_core_aborts_its_tasks() {
+        let dir = tempfile::tempdir().unwrap();
+        let task = tokio::spawn(std::future::pending::<()>());
+        ctx(dir.path()).replace_task("test.watch", task.abort_handle());
+        assert!(task.await.unwrap_err().is_cancelled());
     }
 }
