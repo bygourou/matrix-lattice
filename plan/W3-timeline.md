@@ -29,7 +29,7 @@ passed sanitised (ammonia allow-list from element-web `HtmlUtils`), rendering is
   files; progress evt, cancel; size limit from `/media/config`.
 - [ ] **3.8 Threads** (M2) — thread list per room (all/mine), thread timeline, thread
   summaries on root events, thread read receipts.
-- [ ] **3.9 State events rendering data** (M1) — membership/name/topic/avatar/power/
+- [x] **3.9 State events rendering data** (M1) — membership/name/topic/avatar/power/
   encryption/ACL changes as content variants; grouping hints for "N joined/left".
 - [ ] **3.10 Polls** (M2) — start (disclosed/undisclosed), vote, end, results.
 - [ ] **3.11 Location** (M2) — static location send/receive (geo URI); live location
