@@ -2,7 +2,9 @@
 
 use crate::registry::Page;
 
+pub mod virtual_list;
+
 /// Every widgets page, in display order.
 pub fn all() -> Vec<Page> {
-    Vec::new()
+    vec![virtual_list::page()]
 }
