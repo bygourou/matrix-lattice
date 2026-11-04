@@ -7,16 +7,23 @@ seshat.ts, protocol.ts, updater.ts, webcontents-handler.ts, keytar/safeStorage),
 
 All OS-specific code lives here behind traits so other crates have no `#[cfg]`.
 
-- [ ] **7.1 Paths & config** (M1) — config/data/cache/log dirs per OS (`directories`),
+- [x] **7.1 Paths & config** (M1) — config/data/cache/log dirs per OS (`directories`),
   `config.json` compatible with element's (`default_server_config`, `brand`,
   `map_style_url`, feature flags), profile switch (`--profile` like Element Desktop).
+  Deviation: profile dirs are `<dir>/profile-<name>`, not Element's sibling `userData-<name>`.
 - [ ] **7.2 Settings store** (M1) — typed settings with levels (device / account via
   account data `im.vector.web.settings` for compatibility / room) and change events.
+  Split: [x] 7.2a local store + contract (device file, account/room in memory, events);
+  [ ] 7.2b account-data sync through matrix-sdk (read-merge-write, echo → `Changed`);
+  `SettingLevel` still needs a re-export in `api/mod.rs` (W0/W9).
 - [ ] **7.3 Secret storage** (M1) — `keyring` wrapper; Linux fallback when Secret
   Service missing (encrypted file with user passphrase, warn).
-- [ ] **7.4 Notifications** (M1) — show notification (sender avatar, room, body),
+  Blocked: needs crypto deps, see `plan/contract-requests/w7-1.md`.
+- [x] **7.4 Notifications** (M1) — show notification (sender avatar, room, body),
   click → focus window + open room, sound, respect DND; Windows AUMID, macOS bundle
   requirement documented.
+  Deviation: single `notifications.rs` with inline cfg branches (not `<concern>/mod.rs`
+  + per-OS files); click callback on Linux/BSD only; Windows/macOS not compiled or run.
 - [ ] **7.5a Tray** (M1) — tray icon with unread state, menu (show/hide, quit),
   close-to-tray.
 - [ ] **7.5b Unread badges** (M1) — dock badge (macOS), taskbar overlay (Windows), Unity
@@ -47,7 +54,7 @@ All OS-specific code lives here behind traits so other crates have no `#[cfg]`.
   OpenURI, secret).
 - [ ] **7.15 Proxy & network** (M3) — system proxy, custom proxy setting, certificate
   store (rustls-platform-verifier).
-- [ ] **7.16 File dialogs & clipboard** (M1) — `rfd` open/save dialogs, clipboard
+- [x] **7.16 File dialogs & clipboard** (M1) — `rfd` open/save dialogs, clipboard
   text + image (`arboard`), open file/URL with system handler (`open`).
 - [ ] **7.17 Idle & power** (M2) — idle detection reported to the presence controller
   (W10.6 may force a mode and ignore it), sleep/
