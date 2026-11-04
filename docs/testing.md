@@ -13,7 +13,8 @@ and a short excerpt when red; the full output is in a log file you grep, never c
 | 6 | `tools/e2e <test>` | minutes | orchestrators/W9 only: real Synapse in docker (`testing/`) |
 
 Never run the app by hand, `cargo build --workspace`, or bare `cargo test` (W9 and CI
-do the full runs).
+do the full runs). Heavy commands share one machine-wide build lock (`tools/cargo`):
+use a 600000 ms Bash timeout, and on `BUSY` (exit 75) just run the command again.
 
 ## What to test where
 
