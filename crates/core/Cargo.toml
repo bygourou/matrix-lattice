@@ -12,6 +12,8 @@ name = "lattice_core"
 
 [features]
 default = []
+# Encrypted local search index (W4.11, matrix-sdk-search), D12: off by default.
+search-index = ["matrix-sdk/experimental-search"]
 # Group calls through LiveKit / MatrixRTC (W8), D12: off by default.
 calls = ["dep:livekit"]
 # Legacy 1:1 VoIP over `m.call.*` (W8.6).

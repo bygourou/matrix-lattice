@@ -28,7 +28,8 @@ roots) belong to W9; `ui/src/app.rs` and `ui/src/screens/mod.rs` belong to W6.
     Deviations: matrix-sdk 0.19.1 has no `oauth`/`qr-login` feature (OAuth is always on;
     QR login = `qrcode`). `seshat` 6.0.1 left out: it pins `serde =1.0.118`,
     `serde_json =1.0.61`, rusqlite 0.31 (second `links = "sqlite3"`), so it can't share a
-    graph with matrix-sdk; W4.11 needs a decision from Em. `scap` dropped (old cpal, `links =
+    graph with matrix-sdk; replaced by matrix-sdk `experimental-search` (D21, core feature
+    `search-index`). `scap` dropped (old cpal, `links =
     "alsa"` clash), W8.5 uses `xcap`. `rusqlite` pinned to 0.40 (matrix-sdk-sqlite's).
     `wysiwyg` is a git dep (tag 2.37.9, not on crates.io). Package `core` has lib name
     `lattice_core` (a crate can't be called `core`), so code says `lattice_core::api`.

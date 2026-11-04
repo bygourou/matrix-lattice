@@ -67,7 +67,7 @@ those are merged. Storage uses `rusqlite` + SQLCipher (D18).
 - [ ] **10.10a Message subscriptions: engine** (M2) — subscription = (source room,
   word, look-back days, default 7); dedup on room + lowercased word. Match:
   case-insensitive substring on body of `m.room.message` (use the edited text for
-  `m.replace`; skip redacted). Backfill from the event cache + seshat index (W4.11) so
+  `m.replace`; skip redacted). Backfill from the event cache + local search index (W4.11) so
   encrypted rooms work, live matches from the sync stream. Port `test.js` cases.
   Needs: 10.1, 3.20, 4.11b.
 - [ ] **10.10b Message subscriptions: UI** (M2) — one space-bar button per subscription

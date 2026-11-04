@@ -45,7 +45,6 @@ ammonia = "4.2.4"
 html5ever = "0.40.1"
 syntect = "5.3.0"
 wysiwyg = { git = "https://github.com/matrix-org/matrix-rich-text-editor", tag = "2.37.9" }
-# seshat: left out, it pins serde =1.0.118 / rusqlite 0.31 (see W0.1 note).
 spellbook = "0.4.2"
 fluent = "0.17.0"
 unic-langid = "0.9.6"

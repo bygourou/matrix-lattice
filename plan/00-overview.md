@@ -18,7 +18,7 @@ glue, the native UI and the desktop platform layer. element-web
 | Rich text composer | `wysiwyg` (matrix-org/matrix-rich-text-editor core, Rust) |
 | Markdown / HTML | `pulldown-cmark`, `ammonia`, `html5ever` |
 | Code highlight | `syntect` |
-| Encrypted search | `seshat` (same as Element Desktop) |
+| Encrypted search | `matrix-sdk` `experimental-search` (`matrix-sdk-search`: tantivy, encrypted index; seshat can't share our dependency graph) |
 | Images / blurhash | `image`, `blurhash` |
 | Audio (voice msgs) | `cpal`, `opus`, `symphonia` |
 | Calls | `livekit` Rust SDK (MatrixRTC), `webrtc` for legacy 1:1 |

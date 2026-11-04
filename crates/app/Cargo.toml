@@ -18,6 +18,7 @@ audio = ["platform/audio"]
 camera = ["platform/camera"]
 screen-capture = ["platform/screen-capture"]
 updater = ["platform/updater"]
+search-index = ["core/search-index"]
 calls = ["core/calls"]
 video = ["ui/video"]
 

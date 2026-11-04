@@ -24,8 +24,11 @@ decision in `plan/contract-requests/` (or ask Em).
 - **D10** Hidden/pinned rooms are keyed by room ID (the mod used names: a bug).
 - **D11** Themes = ordered stack of Compound token overrides (+ background image, glass
   flags). CSS import keeps only `--cpd-*` variables. UI code never uses colour literals.
-- **D12** Spellcheck = `spellbook` (pure Rust). Heavy deps (`livekit`, `seshat`,
+- **D12** Spellcheck = `spellbook` (pure Rust). Heavy deps (`livekit`, `matrix-sdk-search`,
   `gstreamer`) behind cargo features, off by default.
+- **D21** Encrypted search = matrix-sdk `experimental-search` (`matrix-sdk-search`), not
+  seshat: seshat pins serde 1.0.118 and rusqlite 0.31, which can't share a graph with
+  matrix-sdk (Em, 2026-11-04).
 - **D13** Builds: `sccache` shared across worktrees, `mold` linker on Linux (W0.1
   `.cargo/config.toml`). A shared `CARGO_TARGET_DIR` is forbidden: it serialises agents.
 - **D14** References pinned: element-web commit `2bde9ff` (develop, 2026-11-04),

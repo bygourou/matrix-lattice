@@ -27,11 +27,12 @@ Reference (in `reference/element-web/`, see `docs/reference-map.md`): `apps/web/
 - [ ] **4.9 Key export/import** (M2) — encrypted key file export/import with passphrase.
 - [ ] **4.10 User verification flow** (M2) — verify another user from their profile,
   identity status per member.
-- [ ] **4.11a Search index: store & crawler** (M2) — `seshat` index in data dir
-  (passphrase from keyring), crawler for joined encrypted rooms, live indexing of new
+- [ ] **4.11a Search index: store & crawler** (M2) — `matrix-sdk-search` encrypted index
+  (core feature `search-index` = matrix-sdk `experimental-search`) in data dir
+  (password from keyring); list its gaps vs seshat here first, crawler for joined encrypted rooms, live indexing of new
   events.
 - [ ] **4.11b Search index: query & manage** (M2) — search query → results with
   context, index stats & delete.
 - [ ] **4.12 Server-side search** (M2) — `/search` for unencrypted rooms, merge with
-  seshat results, current room / all rooms scope.
+  local index results, current room / all rooms scope.
 - [ ] **4.13 Dehydrated devices** (M3) — if supported by server, behind a setting.

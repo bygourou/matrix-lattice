@@ -20,6 +20,20 @@ macOS: `brew install sccache`. Windows: `cargo install --locked sccache` (no mol
 Don't set a shared `CARGO_TARGET_DIR`: every worktree keeps its own `target/` and
 sccache shares the compiled artefacts.
 
+The default 10 GiB cache is too small (one `target/` is ~12 GB and there are 10
+worktrees): set 40 GiB in `~/.config/sccache/config` (Linux; macOS:
+`~/Library/Application Support/Mozilla.sccache/config`, Windows:
+`%APPDATA%\Mozilla\sccache\config\config`), or `SCCACHE_CACHE_SIZE=40G`, then
+`sccache --stop-server` so the next build restarts it with the new size:
+
+```toml
+[cache.disk]
+size = 42949672960
+```
+
+The first build is slow (~10 min cold, more on a small machine); `tools/check` then
+builds the test variant of matrix-sdk once more (dev-only `testing` feature).
+
 ## System libraries
 
 The default build needs only `libxkbcommon` (Linux). Optional features need more:
