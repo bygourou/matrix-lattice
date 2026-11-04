@@ -36,7 +36,7 @@ roots) belong to W9; `ui/src/app.rs` and `ui/src/screens/mod.rs` belong to W6.
     Opt-in features needing system libs (not built by default): platform `tray`,
     `audio`, `camera`, `screen-capture`, `updater`; ui `video`, `aw`; core `calls`,
     `voip-legacy`. Log setup: `platform::logging::init`.
-- [ ] **0.2 Contract skeleton** (M1) — `core/src/api/{mod,session,rooms,timeline,media,
+- [x] **0.2 Contract skeleton** (M1) — `core/src/api/{mod,session,rooms,timeline,media,
   crypto,search,settings,calls,extras}.rs` with the `Command`/`Event` enums, `CoreHandle`
   (tokio mpsc in, broadcast out for small events, one bounded stream per list, D6), ID
   newtypes, `RequestId`, `Event::Error { area, request, kind }` with `ErrorKind`, and
@@ -51,6 +51,11 @@ roots) belong to W9; `ui/src/app.rs` and `ui/src/screens/mod.rs` belong to W6.
   `core::test_util::MemorySecrets`. `platform` implements the traits, `app` injects them,
   so `core` never depends on `platform`. Done: doc comments on every type, a unit test
   round-trips a Command through `CoreHandle` to a stub, `ListDiff::apply` tested.
+    Notes: placeholder per area = `Ping { request }` → `Pong { request }`; `ErrorKind::
+    RateLimited { retry_after_ms }`, `Other(String)`; extra IDs `DeviceId`, `RoomAlias`,
+    `MxcUri`; `CoreHandle::channel()` returns the core side (`CoreEndpoint`) so tests and
+    the gallery can fake a core; `CoreHandle::closed()` (the broadcast never closes);
+    `SecretStore` is blocking (call via `spawn_blocking`); `test_util` always compiled.
 - [ ] **0.3 Core runtime** (M1) — `core/src/lib.rs`: `Core::start(config) -> CoreHandle`,
   dispatch loop routing each `Command` area to a `trait AreaHandler` impl in
   `core/src/<area>/mod.rs` (empty impls, all 9 areas: session, rooms, timeline, media,
