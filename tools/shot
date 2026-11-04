@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+# Writes a gallery page as an 800 px wide PNG, no window, no network.
+# Usage: tools/shot <page> [--fixture <name>] [--dark]
+# Output: target/shots/<page>[-<fixture>][-dark].png; the path is printed.
+set -euo pipefail
+usage() { echo "usage: tools/shot <page> [--fixture <name>] [--dark]" >&2; exit 2; }
+[ $# -ge 1 ] || usage
+page=$1; shift
+name=$page; suffix=""; args=()
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --fixture) [ $# -ge 2 ] || usage; name="$name-$2"; args+=("$1" "$2"); shift 2 ;;
+    --dark) suffix="-dark"; args+=("$1"); shift ;;
+    *) echo "unknown argument: $1" >&2; usage ;;
+  esac
+done
+cd "$(dirname "$0")/.."
+mkdir -p target/shots
+tools/cargo build -q -p gallery || exit $?
+exec target/debug/gallery --page "$page" ${args[@]+"${args[@]}"} --shot "target/shots/$name$suffix.png"

@@ -1,12 +1,12 @@
-//! Gallery page of the virtualised list (W5.4a). Read-only: the gallery has no page
-//! update loop, so the list shows its first rows and reports its messages as text.
+//! Gallery page of the virtualised list (W5.4a). The list's own messages (scroll and row
+//! measurements) are applied to its state, so a script's `scroll` step moves the rows.
 
 use iced::Element;
 use iced::widget::{column, text};
 use ui::widgets::virtual_list::{self, State};
 
 use crate::fixtures::widgets::virtual_list::{Row, rows};
-use crate::registry::{Page, PageView};
+use crate::registry::{Page, PageMsg, PageView};
 
 /// The page, with fixtures `short`, `long` and `empty`.
 pub fn page() -> Page {
@@ -29,12 +29,19 @@ struct VirtualListPage {
 }
 
 impl PageView for VirtualListPage {
-    fn view(&self) -> Element<'_, String> {
-        virtual_list::virtual_list(&self.state, row_view, |message| format!("{message:?}"))
+    fn view(&self) -> Element<'_, PageMsg> {
+        virtual_list::virtual_list(&self.state, row_view, PageMsg::new)
+    }
+
+    fn update(&mut self, msg: &PageMsg) {
+        if let Some(message) = msg.downcast::<virtual_list::Message>() {
+            // The list's follow-up task (if any) is not run: the gallery has no runtime.
+            let _ = self.state.update(message.clone());
+        }
     }
 }
 
 /// One row: title and body.
-fn row_view(row: &Row) -> Element<'_, String> {
+fn row_view(row: &Row) -> Element<'_, PageMsg> {
     column![text(row.title.as_str()), text(row.body.as_str())].into()
 }

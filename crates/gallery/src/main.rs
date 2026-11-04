@@ -2,6 +2,10 @@
 //! fixture. No network.
 //!
 //! Usage: `gallery [--page <name>] [--fixture <name>]`
+//!
+//! Headless modes, for agents (no window, no network), need `--page`:
+//! - `--dump [--script <file>]`: prints the widget tree, or the transcript of the script;
+//! - `--shot <path> [--dark]`: writes the page as an 800 px wide PNG.
 
 mod fixtures {
     pub mod call;
@@ -13,16 +17,20 @@ mod fixtures {
 mod pages {
     pub mod call;
     pub mod extras;
+    pub mod reference;
     pub mod screens;
     pub mod widgets;
 }
 
+mod harness;
 mod registry;
 
-use anyhow::{anyhow, bail};
+use std::path::PathBuf;
+
+use anyhow::{Context as _, anyhow, bail};
 use iced::widget::{button, column, container, row, text};
 use iced::{Element, Length};
-use registry::{Page, PageView};
+use registry::{Page, PageMsg, PageView};
 
 /// Gallery state: the registered pages, the selection and the built page.
 struct Gallery {
@@ -42,8 +50,8 @@ enum Message {
     SelectPage(usize),
     /// Select the fixture at this index of the selected page.
     SelectFixture(usize),
-    /// A message from the page's screen, as text.
-    Page(String),
+    /// A message from the page's screen.
+    Page(PageMsg),
 }
 
 impl Gallery {
@@ -73,7 +81,8 @@ impl Gallery {
     }
 }
 
-/// Applies a message to the gallery state.
+/// Applies a message to the gallery state. A page message is printed, applied to the page
+/// and whatever the page logs is printed too.
 fn update(state: &mut Gallery, message: Message) {
     match message {
         Message::SelectPage(index) => {
@@ -85,7 +94,15 @@ fn update(state: &mut Gallery, message: Message) {
             state.fixture = index;
             state.rebuild();
         }
-        Message::Page(text) => println!("{text}"),
+        Message::Page(msg) => {
+            println!("{}", msg.text);
+            if let Some(current) = state.current.as_mut() {
+                current.update(&msg);
+                for line in current.take_log() {
+                    println!("{line}");
+                }
+            }
+        }
     }
 }
 
@@ -135,15 +152,22 @@ fn view(state: &Gallery) -> Element<'_, Message> {
     row![list, right].spacing(16).padding(16).into()
 }
 
+const USAGE: &str = "usage: gallery [--page <name>] [--fixture <name>] \
+[--dump [--script <file>] | --shot <path> [--dark]]";
+
 /// Command-line options.
 #[derive(Default)]
 struct Cli {
     page: Option<String>,
     fixture: Option<String>,
+    dump: bool,
+    shot: Option<PathBuf>,
+    dark: bool,
+    script: Option<PathBuf>,
 }
 
 impl Cli {
-    /// Parses `--page <name>` and `--fixture <name>`.
+    /// Parses the options of [`USAGE`].
     fn parse(mut args: impl Iterator<Item = String>) -> anyhow::Result<Self> {
         let mut cli = Self::default();
         while let Some(arg) = args.next() {
@@ -157,13 +181,37 @@ impl Cli {
                             .ok_or_else(|| anyhow!("--fixture needs a name"))?,
                     );
                 }
-                other => bail!(
-                    "unknown argument `{other}`; usage: gallery [--page <name>] [--fixture <name>]"
-                ),
+                "--dump" => cli.dump = true,
+                "--dark" => cli.dark = true,
+                "--shot" => {
+                    cli.shot = Some(PathBuf::from(
+                        args.next().ok_or_else(|| anyhow!("--shot needs a path"))?,
+                    ));
+                }
+                "--script" => {
+                    cli.script = Some(PathBuf::from(
+                        args.next()
+                            .ok_or_else(|| anyhow!("--script needs a file"))?,
+                    ));
+                }
+                other => bail!("unknown argument `{other}`; {USAGE}"),
             }
         }
         if cli.fixture.is_some() && cli.page.is_none() {
             bail!("--fixture needs --page");
+        }
+        let headless = cli.dump || cli.shot.is_some();
+        if headless && cli.page.is_none() {
+            bail!("--dump and --shot need --page");
+        }
+        if cli.dump && cli.shot.is_some() {
+            bail!("--dump and --shot are exclusive");
+        }
+        if cli.script.is_some() && !cli.dump {
+            bail!("--script needs --dump");
+        }
+        if cli.dark && cli.shot.is_none() {
+            bail!("--dark needs --shot");
         }
         Ok(cli)
     }
@@ -212,8 +260,96 @@ fn main() -> anyhow::Result<()> {
         Some(name) => Some(resolve(&pages, name, cli.fixture.as_deref())?),
     };
 
-    iced::application(move || Gallery::new(pages.clone(), start), update, view)
+    if cli.dump || cli.shot.is_some() {
+        let (index, fixture) = start.ok_or_else(|| anyhow!("--dump and --shot need --page"))?;
+        let page = &pages[index];
+        let mut built = (page.build)(page.fixtures.get(fixture).copied().unwrap_or_default());
+        match &cli.shot {
+            Some(path) => {
+                harness::shot(built.as_ref(), path, cli.dark)?;
+                println!("{}", path.display());
+            }
+            None => {
+                let script = cli
+                    .script
+                    .as_ref()
+                    .map(|path| {
+                        std::fs::read_to_string(path)
+                            .with_context(|| format!("reading script {}", path.display()))
+                    })
+                    .transpose()?;
+                print!(
+                    "{}",
+                    harness::transcript(built.as_mut(), script.as_deref())?
+                );
+            }
+        }
+        return Ok(());
+    }
+
+    let mut app = iced::application(move || Gallery::new(pages.clone(), start), update, view)
         .title(|_: &Gallery| format!("{} gallery", brand::APP_NAME))
-        .run()?;
+        .default_font(ui::theme::fonts::SANS);
+    for bytes in ui::theme::fonts::bundled() {
+        app = app.font(bytes);
+    }
+    app.run()?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+
+    use super::Cli;
+
+    fn parse(args: &[&str]) -> Result<Cli, String> {
+        Cli::parse(args.iter().map(|arg| arg.to_string())).map_err(|error| error.to_string())
+    }
+
+    #[test]
+    fn refused_combinations_name_the_problem() {
+        let cases: &[(&[&str], &str)] = &[
+            (&["--fixture", "short"], "--fixture needs --page"),
+            (&["--fixture"], "--fixture needs a name"),
+            (&["--page"], "--page needs a name"),
+            (&["--dump"], "--dump and --shot need --page"),
+            (&["--shot", "out.png"], "--dump and --shot need --page"),
+            (&["--page", "a", "--shot"], "--shot needs a path"),
+            (&["--page", "a", "--script"], "--script needs a file"),
+            (
+                &["--page", "a", "--dump", "--shot", "out.png"],
+                "--dump and --shot are exclusive",
+            ),
+            (
+                &["--page", "a", "--script", "s.txt"],
+                "--script needs --dump",
+            ),
+            (&["--page", "a", "--dark"], "--dark needs --shot"),
+            (&["--page", "a", "--frob"], "unknown argument `--frob`"),
+        ];
+        for (args, wanted) in cases {
+            let Err(error) = parse(args) else {
+                panic!("accepted {args:?}");
+            };
+            assert!(error.contains(wanted), "{args:?}: {error}");
+        }
+    }
+
+    #[test]
+    fn accepts_headless_modes() {
+        let Ok(dump) = parse(&["--page", "a", "--dump", "--script", "s.txt"]) else {
+            panic!("dump with script refused");
+        };
+        assert!(dump.dump && dump.shot.is_none());
+        assert_eq!(dump.script, Some(PathBuf::from("s.txt")));
+
+        let Ok(shot) = parse(&["--page", "a", "--fixture", "b", "--shot", "x.png", "--dark"])
+        else {
+            panic!("shot refused");
+        };
+        assert!(shot.dark && !shot.dump);
+        assert_eq!(shot.shot, Some(PathBuf::from("x.png")));
+        assert_eq!(shot.fixture.as_deref(), Some("b"));
+    }
 }
