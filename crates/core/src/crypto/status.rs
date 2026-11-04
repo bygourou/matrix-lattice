@@ -1,7 +1,6 @@
 //! Own crypto state for the banners (4.1): cross-signing, this device, key backup and recovery.
-//! One watcher task per process: a new `WatchStatus` aborts the previous one.
+//! One watcher task per `Core`: a new `WatchStatus` aborts the previous one.
 
-use std::sync::{Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 
 use futures_util::stream::{StreamExt, select_all};
@@ -9,7 +8,6 @@ use matrix_sdk::Client;
 use matrix_sdk::encryption::backups::BackupState;
 use matrix_sdk::encryption::recovery::RecoveryState;
 use matrix_sdk::encryption::{CrossSigningStatus as SdkCrossSigning, VerificationState};
-use tokio::task::AbortHandle;
 
 use crate::api::crypto::{
     BackupStatus, CrossSigningStatus, CryptoStatus, DeviceVerification, RecoveryStatus,
@@ -20,20 +18,12 @@ use crate::ctx::CoreCtx;
 /// Period of the cross-signing re-read (it has no SDK stream).
 const CROSS_SIGNING_RECHECK: Duration = Duration::from_secs(30);
 
-/// The running watcher, so that the next `WatchStatus` can stop it.
-static WATCHER: OnceLock<Mutex<Option<AbortHandle>>> = OnceLock::new();
-
 /// Handles `CryptoCmd::WatchStatus`: starts the watcher and returns at once.
+/// The task is registered in the core task registry: a new one replaces (aborts) the previous
+/// one. It ends by itself when the client is cleared or replaced.
 pub(super) async fn watch(ctx: &CoreCtx) {
     let task = tokio::spawn(run(ctx.clone()));
-    let previous = WATCHER
-        .get_or_init(|| Mutex::new(None))
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .replace(task.abort_handle());
-    if let Some(previous) = previous {
-        previous.abort();
-    }
+    ctx.replace_task("crypto.status", task.abort_handle());
 }
 
 /// Waits for a client, watches it until the client is cleared or replaced, then ends.
@@ -153,16 +143,47 @@ fn recovery_to_vm(recovery: RecoveryState) -> RecoveryStatus {
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
     use std::time::Duration;
 
     use matrix_sdk::test_utils::mocks::MatrixMockServer;
-    use tokio::sync::broadcast;
+    use tokio::sync::broadcast::{self, error::RecvError};
 
     use super::*;
     use crate::api::{CryptoCmd, Event};
     use crate::crypto::CryptoHandler;
     use crate::ctx::AreaHandler;
     use crate::test_util::{self, await_event};
+
+    /// A core without client, and the receiver of its events.
+    fn new_core(dir: &Path) -> (CoreCtx, broadcast::Receiver<Event>) {
+        let (events, rx) = broadcast::channel(64);
+        (CoreCtx::new(test_util::test_config(dir), events), rx)
+    }
+
+    /// Counts the `Status` events received during `window`.
+    async fn count_statuses(rx: &mut broadcast::Receiver<Event>, window: Duration) -> usize {
+        let mut count = 0;
+        let _ = tokio::time::timeout(window, async {
+            loop {
+                match rx.recv().await {
+                    Ok(Event::Crypto(CryptoEvt::Status(_))) => count += 1,
+                    Ok(_) | Err(RecvError::Lagged(_)) => {}
+                    Err(RecvError::Closed) => break,
+                }
+            }
+        })
+        .await;
+        count
+    }
+
+    /// Waits for the first `Status` event.
+    async fn await_status(rx: &mut broadcast::Receiver<Event>) -> Option<Event> {
+        await_event(rx, Duration::from_secs(5), |evt| {
+            matches!(evt, Event::Crypto(CryptoEvt::Status(_)))
+        })
+        .await
+    }
 
     /// SDK cross-signing status with the given keys.
     fn keys(master: bool, self_signing: bool, user_signing: bool) -> Option<SdkCrossSigning> {
@@ -278,7 +299,9 @@ mod tests {
         let ctx = CoreCtx::new(test_util::test_config(dir.path()), events);
         ctx.set_client(Some(client));
 
-        CryptoHandler.handle(CryptoCmd::WatchStatus, &ctx).await;
+        CryptoHandler::default()
+            .handle(CryptoCmd::WatchStatus, &ctx)
+            .await;
         let got = await_event(&mut rx, Duration::from_secs(5), |evt| {
             matches!(evt, Event::Crypto(CryptoEvt::Status(_)))
         })
@@ -288,5 +311,74 @@ mod tests {
             matches!(got, Some(Event::Crypto(CryptoEvt::Status(_)))),
             "no Status event: {got:?}"
         );
+    }
+
+    #[tokio::test]
+    async fn watch_status_second_watch_replaces_first() {
+        let server = MatrixMockServer::new().await;
+        let dir = tempfile::tempdir().unwrap();
+        let (ctx, mut rx) = new_core(dir.path());
+        ctx.set_client(Some(server.client_builder().build().await));
+
+        // Both calls run before any watcher task is polled (current-thread runtime), so the
+        // first task is aborted before it emits: only the second watcher emits its Status.
+        watch(&ctx).await;
+        watch(&ctx).await;
+        let statuses = count_statuses(&mut rx, Duration::from_millis(300)).await;
+
+        assert_eq!(statuses, 1, "the replaced watcher must not emit");
+    }
+
+    #[tokio::test]
+    async fn watch_status_task_ends_after_logout() {
+        let server = MatrixMockServer::new().await;
+        let dir = tempfile::tempdir().unwrap();
+        let (ctx, mut rx) = new_core(dir.path());
+        ctx.set_client(Some(server.client_builder().build().await));
+        let task = tokio::spawn(run(ctx.clone()));
+        // The first Status proves the watcher has subscribed to the client changes.
+        assert!(await_status(&mut rx).await.is_some(), "no first Status");
+
+        ctx.set_client(None);
+        let done = tokio::time::timeout(Duration::from_secs(5), task).await;
+
+        assert!(
+            matches!(&done, Ok(Ok(()))),
+            "watcher still running after logout: {done:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn watch_status_no_reemit_when_unchanged() {
+        let server = MatrixMockServer::new().await;
+        let dir = tempfile::tempdir().unwrap();
+        let (ctx, mut rx) = new_core(dir.path());
+        ctx.set_client(Some(server.client_builder().build().await));
+        watch(&ctx).await;
+        assert!(await_status(&mut rx).await.is_some(), "no first Status");
+
+        // The state streams fire on subscribe and the recheck is 30 s away: nothing new.
+        let again = count_statuses(&mut rx, Duration::from_millis(300)).await;
+
+        assert_eq!(again, 0, "unchanged status was emitted again");
+    }
+
+    #[tokio::test]
+    async fn emit_if_changed_skips_unchanged_status() {
+        let server = MatrixMockServer::new().await;
+        let client = server.client_builder().build().await;
+        let dir = tempfile::tempdir().unwrap();
+        let (ctx, mut rx) = new_core(dir.path());
+        let mut last = None;
+
+        emit_if_changed(&ctx, &client, &mut last).await;
+        emit_if_changed(&ctx, &client, &mut last).await;
+
+        assert!(last.is_some(), "the first read must be remembered");
+        let statuses = crate::crypto::test_support::drain(&mut rx)
+            .iter()
+            .filter(|evt| matches!(evt, Event::Crypto(CryptoEvt::Status(_))))
+            .count();
+        assert_eq!(statuses, 1, "the same status must be emitted once");
     }
 }

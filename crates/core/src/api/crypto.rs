@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::{EventId, RequestId, RoomId};
+use super::{DeviceId, EventId, RequestId, RoomId, UserId};
 
 /// A secret (recovery key, passphrase). `Debug` never prints it; never log it either.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -132,6 +132,93 @@ pub enum UtdReason {
     SenderDeviceUnknown,
 }
 
+/// Identifies one verification flow (to-device or in-room). Pass it back as received.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct VerificationFlow {
+    /// The other user (our own id for a self-verification).
+    pub user: UserId,
+    /// The flow id (transaction id or request event id).
+    pub flow_id: String,
+}
+
+/// Where a verification flow is.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum VerificationPhase {
+    /// We sent the request, the other side has not answered.
+    Waiting,
+    /// The other side asked: accept or cancel.
+    Requested,
+    /// Both sides agreed; start SAS (or accept the SAS the other side starts).
+    Ready,
+    /// SAS is running; see `SasKeys`, `ConfirmSas`.
+    Sas,
+    /// Verified.
+    Done,
+    /// Ended because the SAS did not match (`MismatchedSas`, from either side): warn that the
+    /// other party may not be who they claim.
+    Mismatched,
+    /// Ended without success.
+    Cancelled {
+        /// Why, for the UI copy and logs.
+        reason: String,
+        /// `true`: we cancelled.
+        by_us: bool,
+    },
+}
+
+/// One emoji of the short authentication string.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SasEmoji {
+    /// The emoji.
+    pub symbol: String,
+    /// Its English name (translated by the UI through the spec table).
+    pub description: String,
+}
+
+/// How much the user trusts a user identity (4.7).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum IdentityTrust {
+    /// No cross-signing identity known for this user.
+    NoIdentity,
+    /// Not verified by us.
+    Unverified,
+    /// Verified by us.
+    Verified,
+    /// Verified before, but the identity changed: warn, then `PinIdentity` or
+    /// `WithdrawVerification`.
+    VerificationViolation,
+}
+
+/// Why an event gets a shield.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ShieldReason {
+    /// Not enough information to check the authenticity.
+    AuthenticityNotGuaranteed,
+    /// The sending device is unknown to us.
+    UnknownDevice,
+    /// The sending device is not verified by its owner.
+    UnsignedDevice,
+    /// The sender is not verified by us.
+    UnverifiedIdentity,
+    /// The sender was verified and changed identity.
+    VerificationViolation,
+    /// The event sender does not match the key owner.
+    MismatchedSender,
+    /// Sent in clear text in an encrypted room.
+    SentInClear,
+}
+
+/// The shield drawn next to an event (4.7).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum EventShield {
+    /// No shield.
+    None,
+    /// Grey shield: informational.
+    Grey(ShieldReason),
+    /// Red shield: untrusted.
+    Red(ShieldReason),
+}
+
 /// Commands for the crypto area.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum CryptoCmd {
@@ -181,6 +268,85 @@ pub enum CryptoCmd {
         room: RoomId,
         /// Megolm session id of the event.
         session_id: String,
+    },
+    /// 4.2b: reset the cross-signing identity (and the server backup: confirm first). Answers
+    /// `IdentityResetDone`, or `IdentityResetNeedsPassword` / `IdentityResetNeedsBrowser`.
+    ResetIdentity {
+        /// The request; the follow-up commands and events carry the same id.
+        request: RequestId,
+    },
+    /// 4.2b: the password asked by `IdentityResetNeedsPassword`.
+    ResetIdentityPassword {
+        /// The `ResetIdentity` request.
+        request: RequestId,
+        /// The account password.
+        password: SecretString,
+    },
+    /// 4.2b: abandon a pending identity reset (dialog dismissed).
+    CancelIdentityReset {
+        /// The `ResetIdentity` request.
+        request: RequestId,
+    },
+    /// 4.4: start emitting `VerificationRequested` for requests from other devices and users.
+    WatchVerification,
+    /// 4.4: ask to verify. `user: None` verifies this device against our other devices
+    /// (self-verification). Answers `VerificationStarted`.
+    RequestVerification {
+        /// The request being answered.
+        request: RequestId,
+        /// The user to verify, or `None` for our own other devices.
+        user: Option<UserId>,
+    },
+    /// 4.4: accept an incoming request.
+    AcceptVerification {
+        /// The flow.
+        flow: VerificationFlow,
+    },
+    /// 4.4: cancel a flow at any stage (also "decline").
+    CancelVerification {
+        /// The flow.
+        flow: VerificationFlow,
+    },
+    /// 4.4: propose SAS once the flow is `Ready` (we start it).
+    StartSas {
+        /// The flow.
+        flow: VerificationFlow,
+    },
+    /// 4.4: accept the SAS the other side started.
+    AcceptSas {
+        /// The flow.
+        flow: VerificationFlow,
+    },
+    /// 4.4: the emoji/decimals match.
+    ConfirmSas {
+        /// The flow.
+        flow: VerificationFlow,
+    },
+    /// 4.4: the emoji/decimals do not match (not the same as `CancelVerification`).
+    SasMismatch {
+        /// The flow.
+        flow: VerificationFlow,
+    },
+    /// 4.7: read the trust of a user identity. Answers `UserIdentity`.
+    GetUserIdentity {
+        /// The request being answered.
+        request: RequestId,
+        /// The user.
+        user: UserId,
+    },
+    /// 4.7: accept a changed identity (pin it). Answers `UserIdentity`.
+    PinIdentity {
+        /// The request being answered.
+        request: RequestId,
+        /// The user.
+        user: UserId,
+    },
+    /// 4.7: withdraw our verification of a user. Answers `UserIdentity`.
+    WithdrawVerification {
+        /// The request being answered.
+        request: RequestId,
+        /// The user.
+        user: UserId,
     },
 }
 
@@ -238,5 +404,70 @@ pub enum CryptoEvt {
         event: EventId,
         /// Why, for the placeholder copy.
         reason: UtdReason,
+    },
+    /// 4.2b: the server wants the account password (user-interactive auth).
+    IdentityResetNeedsPassword {
+        /// The `ResetIdentity` request.
+        request: RequestId,
+    },
+    /// 4.2b: approval is done in the browser; the page was opened through the URL opener.
+    /// The reset completes by itself (`IdentityResetDone`) or ends with an error.
+    IdentityResetNeedsBrowser {
+        /// The `ResetIdentity` request.
+        request: RequestId,
+    },
+    /// 4.2b: the identity was reset.
+    IdentityResetDone {
+        /// The `ResetIdentity` request.
+        request: RequestId,
+    },
+    /// 4.2b: answer to `CancelIdentityReset`.
+    IdentityResetCancelled {
+        /// The `ResetIdentity` request.
+        request: RequestId,
+    },
+    /// 4.4: a verification request exists (incoming, or ours after `RequestVerification`).
+    VerificationRequested {
+        /// The flow.
+        flow: VerificationFlow,
+        /// `true`: we sent it.
+        we_started: bool,
+        /// `true`: between our own devices.
+        self_verification: bool,
+        /// The other device, when the flow is to-device.
+        other_device: Option<DeviceId>,
+    },
+    /// 4.4: answer to `RequestVerification`.
+    VerificationStarted {
+        /// The request being answered.
+        request: RequestId,
+        /// The new flow.
+        flow: VerificationFlow,
+    },
+    /// 4.4: a flow changed phase.
+    VerificationState {
+        /// The flow.
+        flow: VerificationFlow,
+        /// The new phase.
+        phase: VerificationPhase,
+    },
+    /// 4.4: the SAS to compare. `emojis` is `None` when the other side only supports decimals.
+    SasKeys {
+        /// The flow.
+        flow: VerificationFlow,
+        /// The seven emoji.
+        emojis: Option<Vec<SasEmoji>>,
+        /// The three decimal numbers.
+        decimals: (u16, u16, u16),
+    },
+    /// 4.7: trust of a user identity (answer to `GetUserIdentity`, `PinIdentity`,
+    /// `WithdrawVerification`).
+    UserIdentity {
+        /// The request being answered.
+        request: RequestId,
+        /// The user.
+        user: UserId,
+        /// Their trust now.
+        trust: IdentityTrust,
     },
 }

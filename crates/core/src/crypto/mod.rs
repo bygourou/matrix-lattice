@@ -2,13 +2,20 @@
 
 mod backup;
 mod error;
+mod identity_reset;
 mod recovery;
 mod restore;
+mod sas;
 mod status;
+#[cfg(test)]
+mod test_support;
+mod trust;
 mod utd;
+mod verification;
 
 pub use backup::encryption_settings;
 pub use error::CryptoError;
+pub use trust::shield_to_vm;
 pub use utd::{UtdHook, classify as classify_utd};
 
 use crate::api::{CryptoCmd, CryptoEvt, Event};
@@ -16,7 +23,10 @@ use crate::ctx::{AreaHandler, CoreCtx};
 
 /// Handles [`CryptoCmd`].
 #[derive(Debug, Default)]
-pub struct CryptoHandler;
+pub struct CryptoHandler {
+    resets: identity_reset::Pending,
+    flows: verification::Flows,
+}
 
 impl AreaHandler for CryptoHandler {
     type Cmd = CryptoCmd;
@@ -41,6 +51,30 @@ impl AreaHandler for CryptoHandler {
             } => recovery::change_key(request, passphrase, ctx).await,
             CryptoCmd::DisableRecovery { request } => recovery::disable(request, ctx).await,
             CryptoCmd::RecoverWithKey { request, key } => restore::recover(request, key, ctx).await,
+            CryptoCmd::ResetIdentity { request } => {
+                identity_reset::start(request, &self.resets, ctx).await;
+            }
+            CryptoCmd::ResetIdentityPassword { request, password } => {
+                identity_reset::password(request, password, &self.resets, ctx).await;
+            }
+            CryptoCmd::CancelIdentityReset { request } => {
+                identity_reset::cancel(request, &self.resets, ctx).await;
+            }
+            CryptoCmd::WatchVerification => verification::watch(&self.flows, ctx).await,
+            CryptoCmd::RequestVerification { request, user } => {
+                verification::request(request, user, &self.flows, ctx).await;
+            }
+            CryptoCmd::AcceptVerification { flow } => verification::accept(flow, ctx).await,
+            CryptoCmd::CancelVerification { flow } => verification::cancel(flow, ctx).await,
+            CryptoCmd::StartSas { flow } => sas::start(flow, ctx).await,
+            CryptoCmd::AcceptSas { flow } => sas::accept(flow, ctx).await,
+            CryptoCmd::ConfirmSas { flow } => sas::confirm(flow, ctx).await,
+            CryptoCmd::SasMismatch { flow } => sas::mismatch(flow, ctx).await,
+            CryptoCmd::GetUserIdentity { request, user } => trust::get(request, user, ctx).await,
+            CryptoCmd::PinIdentity { request, user } => trust::pin(request, user, ctx).await,
+            CryptoCmd::WithdrawVerification { request, user } => {
+                trust::withdraw(request, user, ctx).await;
+            }
         }
     }
 }

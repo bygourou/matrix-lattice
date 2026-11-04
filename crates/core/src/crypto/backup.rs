@@ -1,8 +1,6 @@
 //! Key backup (4.6): room keys are uploaded automatically (progress is watched here), and a
 //! missing room key is fetched from the backup on demand.
 
-use std::sync::{Mutex, OnceLock, PoisonError};
-
 use futures_util::StreamExt;
 use matrix_sdk::Client;
 use matrix_sdk::encryption::backups::UploadState;
@@ -10,15 +8,10 @@ use matrix_sdk::encryption::{BackupDownloadStrategy, EncryptionSettings};
 use matrix_sdk::ruma::OwnedRoomId;
 use matrix_sdk_base::crypto::store::types::RoomKeyCounts;
 use tokio::sync::watch;
-use tokio::task::AbortHandle;
 
 use super::CryptoError;
 use crate::api::{Area, CryptoEvt, ErrorKind, Event, RequestId, RoomId};
 use crate::ctx::CoreCtx;
-
-/// The running progress watcher, if any. Starting a new one aborts the previous one.
-/// Process-wide: one `Core` per process is assumed.
-static WATCHER: OnceLock<Mutex<Option<AbortHandle>>> = OnceLock::new();
 
 /// The client encryption settings Lattice wants (W1 passes them to the client builder).
 pub fn encryption_settings() -> EncryptionSettings {
@@ -37,19 +30,15 @@ pub(super) async fn watch_progress(ctx: &CoreCtx) {
     start_watcher(ctx.clone());
 }
 
-/// Replaces the running watcher with a new one (never two at once).
+/// Replaces the running watcher of this `Core` with a new one (never two at once).
 fn start_watcher(ctx: CoreCtx) {
-    let slot = WATCHER.get_or_init(|| Mutex::new(None));
-    let mut slot = slot.lock().unwrap_or_else(PoisonError::into_inner);
-    if let Some(previous) = slot.take() {
-        previous.abort();
-    }
-    let handle = tokio::spawn(run(ctx));
-    *slot = Some(handle.abort_handle());
+    let handle = tokio::spawn(run(ctx.clone()));
+    ctx.replace_task("crypto.backup", handle.abort_handle());
 }
 
 /// Follows the upload of the current client, and of each later client. The task holds a
-/// `CoreCtx`, which keeps the client sender alive: it ends only when the runtime shuts down.
+/// `CoreCtx` and is registered in the core task registry; it waits for the next client after a
+/// logout, so it lives as long as the runtime (see contract note on `CoreCtx` task ownership).
 async fn run(ctx: CoreCtx) {
     let mut changes = ctx.client_changes();
     loop {
@@ -176,6 +165,8 @@ fn parse_room_id(room: &str) -> Result<OwnedRoomId, String> {
 mod tests {
     use std::time::Duration;
 
+    use matrix_sdk::ruma::{OwnedDeviceId, OwnedUserId};
+    use matrix_sdk::test_utils::mocks::MatrixMockServer;
     use tokio::sync::broadcast;
 
     use super::*;
@@ -314,6 +305,64 @@ mod tests {
                 request: Some(request),
                 kind: ErrorKind::Auth,
             })
+        );
+    }
+
+    #[tokio::test]
+    async fn backup_run_survives_logout() {
+        let server = MatrixMockServer::new().await;
+        let dir = tempfile::tempdir().unwrap();
+        let (events, _rx) = broadcast::channel(8);
+        let ctx = CoreCtx::new(test_util::test_config(dir.path()), events);
+        ctx.set_client(Some(server.client_builder().build().await));
+        let mut task = tokio::spawn(run(ctx.clone()));
+        // Let the watcher subscribe to the client and to the upload progress.
+        tokio::task::yield_now().await;
+
+        ctx.set_client(None);
+        let finished = tokio::time::timeout(Duration::from_millis(300), &mut task).await;
+
+        // Logout only ends the current client's upload watch: the task waits for the next login.
+        assert!(finished.is_err(), "the backup watcher ended at logout");
+        task.abort();
+    }
+
+    #[tokio::test]
+    async fn download_room_key_reports_not_found_without_backup() {
+        let server = MatrixMockServer::new().await;
+        let user: OwnedUserId = "@alice:localhost".parse().unwrap();
+        let device: OwnedDeviceId = "DEVICEID".into();
+        // A restored session has an olm machine; with no backup key stored, the SDK answers
+        // `Ok(false)` without any request to the server.
+        let client = server
+            .client_builder()
+            .logged_in_with_token("1234".to_owned(), user, device)
+            .build()
+            .await;
+        let dir = tempfile::tempdir().unwrap();
+        let (events, mut rx) = broadcast::channel(8);
+        let ctx = CoreCtx::new(test_util::test_config(dir.path()), events);
+        ctx.set_client(Some(client));
+        let request = RequestId::next();
+
+        download_room_key(
+            request,
+            RoomId::from("!room:example.org"),
+            "session".to_owned(),
+            &ctx,
+        )
+        .await;
+
+        let got = await_event(&mut rx, Duration::from_secs(5), |evt| {
+            matches!(evt, Event::Crypto(CryptoEvt::RoomKeyDownloaded { request: got, .. }) if *got == request)
+        })
+        .await;
+        assert_eq!(
+            got,
+            Some(Event::Crypto(CryptoEvt::RoomKeyDownloaded {
+                request,
+                found: false,
+            }))
         );
     }
 }
