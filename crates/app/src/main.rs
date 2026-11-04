@@ -23,7 +23,6 @@ fn main() -> anyhow::Result<()> {
     let core = Core::start(config);
     tracing::info!("{} started", brand::APP_NAME);
 
-    // W0.4 runs the iced `App` here with `core`.
-    drop(core);
+    ui::run(core)?;
     Ok(())
 }

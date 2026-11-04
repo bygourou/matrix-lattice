@@ -74,7 +74,7 @@ roots) belong to W9; `ui/src/app.rs` and `ui/src/screens/mod.rs` belong to W6.
   real ports; unit test with `MemorySecrets`.
     Notes: `SystemOpener` only opens http/https/mailto; no keyring backend →
     `UnavailableSecrets` stub (W7.3 replaces it); `brand::ORG_QUALIFIER`/`ORG_NAME` added.
-- [ ] **0.4 UI shell skeleton** (M1) — `ui` crate: `App` (iced `application`) in
+- [x] **0.4 UI shell skeleton** (M1) — `ui` crate: `App` (iced `application`) in
   `ui/src/app.rs` with a `Screen` enum and `Message` enum that **already contain every
   screen module** (`screens/{auth,shell,room_list,room,…,call,extras}/mod.rs` as empty
   stubs), subscription bridging `CoreHandle` events. `i18n/en/<ws>.ftl` stub per
@@ -83,13 +83,18 @@ roots) belong to W9; `ui/src/app.rs` and `ui/src/screens/mod.rs` belong to W6.
   empty window. `gallery` binary with `registry.rs` collecting
   `pages::{widgets,screens,call,extras}::all()` (one stub `mod.rs` each) and
   `fixtures/{widgets,screens,call,extras}/`. Done: both binaries start.
+    Notes: 18 screen stubs (incl. `server_info` for W5.1); `App` bridges core events
+    (lagged events skipped) and `CoreHandle::closed()` → `Message::CoreStopped`; `t!` =
+    `ui::t!`, English bundle from `i18n/en/*.ftl`; `theme`/`widgets` mod stubs for W5.
+    Gallery `Page { name, fixtures, build }` + `PageView`, `--page/--fixture` CLI; its
+    dev labels are plain strings (not `t!`).
 - [ ] **0.5 CI** (M1) — GitHub Actions: fmt, clippy `-D warnings`, test on ubuntu/windows/
   macos, sccache cache, `tools/check-ownership` on PRs from `ws/*`. Linux deps
   (`libxkbcommon`, `libdbus`, `libsecret`…) documented in `CONTRIBUTING.md`.
 - [ ] **0.6 Test infra** (M1) — `testing/docker-compose.yml` (Synapse with simplified
   sliding sync + MAS for OIDC), `testing/seed.sh` (create users alice/bob, a few rooms,
   encrypted DM), `testing/README.md`. Done: `docker compose up` + seed works locally.
-- [ ] **0.7 UI extension points** (M1) — `ui/src/extensions/mod.rs`: registry types that
+- [x] **0.7 UI extension points** (M1) — `ui/src/extensions/mod.rs`: registry types that
   W6 screens query: room context menu items, message context menu items, space-bar
   slots, settings tabs, composer buttons, composer decoration providers, room-list
   sections/filters, timeline tile overlays (e.g. redacted tile content). Each entry is a trait object:
@@ -98,6 +103,10 @@ roots) belong to W9; `ui/src/app.rs` and `ui/src/screens/mod.rs` belong to W6.
   UI state (e.g. W10's `ExtrasState`, updated from `ExtrasEvt`). Entries come from one file per contributor, `ui/src/extensions/{w6,w7,w8,w10}.rs` (stubs), each
   owned by its workstream. Done: each registry has a doc comment and a test with a dummy
   entry.
+    Notes: targets carry IDs only (`RoomTarget { room }`, `MessageTarget { room, event }`,
+    `TileTarget { room, event, redacted }`, …): `RoomSummary`/`TimelineItem` don't exist yet;
+    entries look up the rest in their own state via `ExtCtx { extras, call }`. Adding
+    fields to a target later is a W9 change.
 - [ ] **0.8 SDK notes** (M1) — for the pinned `matrix-sdk`/`matrix-sdk-ui`, write
   `plan/sdk-notes/{session,rooms,timeline,media,crypto,search,notifications,settings,
   calls}.md`: exact signatures, feature flags, pitfalls, ≤ 300 lines each. One Haiku per
