@@ -134,10 +134,14 @@ roots) belong to W9; `ui/src/app.rs` and `ui/src/screens/mod.rs` belong to W6.
     request, info: ServerInfo { homeserver_url, versions, login_flows } }` or `Event::Error`;
     `session/error.rs` maps to `ErrorKind`. `wiremock` added as core dev-dep for endpoints
     MatrixMockServer has no `mock_*` for (here `GET /login`).
-- [ ] **0.10 Worktrees** (M1) — commit W0 on `main`, then create branches
+- [x] **0.10 Worktrees** (M1) — commit W0 on `main`, then create branches
   `ws/w1-session` … `ws/w10-mods` (except W9, which works on `main` in the root
   checkout) from it, one worktree each (`../lattice-w<n>`), and
   `plan/contract-requests/README.md` (request format).
+    Notes: branches `ws/w1-session`, `ws/w2-rooms`, `ws/w3-timeline`, `ws/w4-crypto`,
+    `ws/w5-ui-foundation`, `ws/w6-ui-screens`, `ws/w7-platform`, `ws/w8-calls`, `ws/w10-mods`;
+    each worktree links `reference` to the main checkout's copy (one element-web
+    checkout, excluded via `.git/info/exclude`).
 - [ ] **0.11 Harness check** (M1) — run `tools/fetch-reference`, `tools/check` on each
   crate, the ownership hook in the `ws/w2` worktree (owned file passes, `Cargo.toml` and
   the main checkout are blocked), `tools/check-ownership`, and one dry-run brief with
