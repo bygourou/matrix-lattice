@@ -10,9 +10,10 @@ send state, edited, thread summary, in_reply_to, encryption shield) or virtual (
 divider, read marker, timeline start). Content enum covers every type below; HTML is
 passed sanitised (ammonia allow-list from element-web `HtmlUtils`), rendering is W6.
 
-- [ ] **3.1 Open/close timeline** (M1) — `Timeline` per room, `ListDiff<TimelineItem>`,
+- [x] **3.1 Open/close timeline** (M1) — `Timeline` per room, `ListDiff<TimelineItem>`,
   back-pagination, focus mode on an event (jump to event / permalink); keep the 3 most
   recent timelines warm for fast room switching.
+  Deviation: `Focus` is a command (ListKey has no focus param). SendText/paginate use the room's current timeline (even if focused on an old event): to decide. Logout must clear the warm cache (W1 calls it; not wired). read_by keeps the sender's implicit receipt.
 - [ ] **3.2a Send text** (M1) — plain + markdown (pulldown-cmark → `formatted_body`),
   emote, notice.
 - [ ] **3.2b Send queue** (M1) — local echo, failed send + retry/cancel, send queue state

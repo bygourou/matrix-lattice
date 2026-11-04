@@ -1,16 +1,931 @@
 //! SDK timeline item → `api::timeline::TimelineItem` (W3.1, messages and media; reactions,
 //! receipts and send state included). State events come from `state.rs` (W3.9).
-//! Stub written by the orchestrator: task 3.1 replaces it.
 
-use matrix_sdk_ui::timeline::TimelineItemContent;
+use matrix_sdk::ruma::events::room::ImageInfo as SdkImageInfo;
+use matrix_sdk::ruma::events::room::MediaSource;
+use matrix_sdk::ruma::events::room::message::{
+    FormattedBody, MessageFormat, MessageType, VideoMessageEventContent,
+};
+use matrix_sdk::ruma::events::sticker::StickerMediaSource;
+use matrix_sdk::ruma::{UInt, UserId as SdkUserId};
+use matrix_sdk_base::crypto::types::events::UtdCause;
+use matrix_sdk_ui::timeline::{
+    EncryptedMessage, EventSendState, EventTimelineItem, InReplyToDetails, Message, MsgLikeKind,
+    Profile, ReactionsByKeyBySender, Sticker, TimelineDetails, TimelineEventItemId,
+    TimelineEventShieldState, TimelineItem as SdkItem, TimelineItemContent,
+    TimelineItemKind as SdkItemKind, VirtualTimelineItem,
+};
 
-use crate::api::timeline::TimelineContent;
+use crate::api::media::MediaRef;
+use crate::api::timeline::{
+    EncryptionShield, EventItem, EventKey, FileInfo, ImageInfo, MessageContent, MessageKind,
+    ReactionGroup, ReplyDetails, ReplyPreview, SendState, ThreadSummary, TimelineContent,
+    TimelineItem, TimelineItemId, TimelineItemKind, VideoInfo, VirtualItem,
+};
+use crate::api::{EventId, MxcUri, UserId};
 
 use super::state;
 
-/// Content of an event item.
+/// Converts one SDK item. `own_user` is the logged-in user (for `is_own`, `reacted_by_me`
+/// and the read receipts shown).
+pub(super) fn to_vm(item: &SdkItem, own_user: &SdkUserId) -> TimelineItem {
+    let kind = match item.kind() {
+        SdkItemKind::Event(event) => {
+            TimelineItemKind::Event(Box::new(event_to_vm(event, own_user)))
+        }
+        SdkItemKind::Virtual(virtual_item) => {
+            TimelineItemKind::Virtual(virtual_to_vm(virtual_item))
+        }
+    };
+    TimelineItem {
+        id: TimelineItemId(item.unique_id().0.clone()),
+        kind,
+    }
+}
+
+fn virtual_to_vm(item: &VirtualTimelineItem) -> VirtualItem {
+    match item {
+        VirtualTimelineItem::DateDivider(timestamp) => VirtualItem::DayDivider {
+            timestamp_ms: u64::from(timestamp.0),
+        },
+        VirtualTimelineItem::ReadMarker => VirtualItem::ReadMarker,
+        VirtualTimelineItem::TimelineStart => VirtualItem::TimelineStart,
+    }
+}
+
+fn event_to_vm(event: &EventTimelineItem, own_user: &SdkUserId) -> EventItem {
+    let content = event.content();
+    let reactions = content
+        .reactions()
+        .map_or_else(Vec::new, |r| reactions_to_vm(r, own_user));
+    let encrypted = event.encryption_info().is_some();
+    EventItem {
+        key: event_key(event.identifier()),
+        sender: UserId::from(event.sender().to_string()),
+        sender_name: profile_name(event.sender_profile()),
+        sender_avatar: profile_avatar(event.sender_profile()),
+        timestamp_ms: u64::from(event.timestamp().0),
+        is_own: event.is_own(),
+        content: content_to_vm(content),
+        reactions,
+        // Everyone who read it, except the logged-in user: the UI hides their own receipt.
+        read_by: event
+            .read_receipts()
+            .keys()
+            .filter(|user| user.as_str() != own_user.as_str())
+            .map(|user| UserId::from(user.to_string()))
+            .collect(),
+        send_state: event.send_state().map(send_state_to_vm),
+        edited: content.as_message().is_some_and(Message::is_edited),
+        in_reply_to: content.in_reply_to().map(|details| reply_to_vm(&details)),
+        thread_root: content
+            .thread_root()
+            .map(|id| EventId::from(id.to_string())),
+        thread_summary: content.thread_summary().map(|summary| ThreadSummary {
+            replies: summary.num_replies,
+        }),
+        // Only encrypted events have a shield; a plain event has none.
+        shield: encrypted.then(|| shield_to_vm(event.get_shield(false))),
+        can_edit: event.is_editable(),
+        can_reply: event.can_be_replied_to(),
+    }
+}
+
+/// Local echoes are keyed by transaction ID, sent events by event ID.
+fn event_key(id: TimelineEventItemId) -> EventKey {
+    match id {
+        TimelineEventItemId::TransactionId(txn) => EventKey::Local(txn.to_string()),
+        TimelineEventItemId::EventId(event_id) => {
+            EventKey::Remote(EventId::from(event_id.to_string()))
+        }
+    }
+}
+
+fn profile_name(profile: &TimelineDetails<Profile>) -> Option<String> {
+    match profile {
+        TimelineDetails::Ready(profile) => profile.display_name.clone(),
+        TimelineDetails::Unavailable | TimelineDetails::Pending | TimelineDetails::Error(_) => None,
+    }
+}
+
+fn profile_avatar(profile: &TimelineDetails<Profile>) -> Option<MediaRef> {
+    match profile {
+        TimelineDetails::Ready(profile) => profile
+            .avatar_url
+            .as_ref()
+            .and_then(|uri| media_ref(&MediaSource::Plain(uri.clone()))),
+        TimelineDetails::Unavailable | TimelineDetails::Pending | TimelineDetails::Error(_) => None,
+    }
+}
+
+fn send_state_to_vm(state: &EventSendState) -> SendState {
+    match state {
+        EventSendState::NotSentYet { .. } => SendState::Sending,
+        EventSendState::SendingFailed {
+            error,
+            is_recoverable,
+        } => SendState::Failed {
+            recoverable: *is_recoverable,
+            reason: error.to_string(),
+        },
+        EventSendState::Sent { .. } => SendState::Sent,
+    }
+}
+
+fn shield_to_vm(state: TimelineEventShieldState) -> EncryptionShield {
+    match state {
+        TimelineEventShieldState::None => EncryptionShield::None,
+        TimelineEventShieldState::Red { .. } => EncryptionShield::Red,
+        TimelineEventShieldState::Grey { .. } => EncryptionShield::Grey,
+    }
+}
+
+/// Reactions grouped by key, in the order the SDK keeps them.
+fn reactions_to_vm(reactions: &ReactionsByKeyBySender, own_user: &SdkUserId) -> Vec<ReactionGroup> {
+    reactions
+        .iter()
+        .map(|(key, senders)| ReactionGroup {
+            key: key.clone(),
+            senders: senders
+                .keys()
+                .map(|user| UserId::from(user.to_string()))
+                .collect(),
+            reacted_by_me: senders
+                .keys()
+                .any(|user| user.as_str() == own_user.as_str()),
+        })
+        .collect()
+}
+
+fn reply_to_vm(details: &InReplyToDetails) -> ReplyDetails {
+    let preview = match &details.event {
+        TimelineDetails::Ready(embedded) => Some(ReplyPreview {
+            sender: UserId::from(embedded.sender.to_string()),
+            sender_name: profile_name(&embedded.sender_profile),
+            body: embedded
+                .content
+                .as_message()
+                .map(|message| message.body().to_owned())
+                .unwrap_or_default(),
+        }),
+        TimelineDetails::Unavailable | TimelineDetails::Pending | TimelineDetails::Error(_) => None,
+    };
+    ReplyDetails {
+        event: EventId::from(details.event_id.to_string()),
+        preview,
+    }
+}
+
+/// Content of an event item. Every SDK variant is listed, so a new one breaks the build here.
 pub(super) fn content_to_vm(content: &TimelineItemContent) -> TimelineContent {
-    state::state_content(content).unwrap_or(TimelineContent::Unsupported {
-        description: "not converted yet".to_owned(),
+    match content {
+        TimelineItemContent::MsgLike(msg) => match &msg.kind {
+            MsgLikeKind::Message(message) => message_to_vm(message),
+            MsgLikeKind::Sticker(sticker) => sticker_to_vm(sticker),
+            MsgLikeKind::Poll(_) => unsupported("m.poll.start"),
+            MsgLikeKind::Redacted => TimelineContent::Redacted,
+            MsgLikeKind::UnableToDecrypt(encrypted) => TimelineContent::UnableToDecrypt {
+                reason: utd_reason(encrypted),
+            },
+            MsgLikeKind::Other(other) => unsupported(&other.event_type().to_string()),
+            MsgLikeKind::LiveLocation(_) => unsupported("org.matrix.msc3672.beacon_info"),
+        },
+        TimelineItemContent::FailedToParseMessageLike { event_type, error } => {
+            TimelineContent::Invalid {
+                event_type: event_type.to_string(),
+                error: error.to_string(),
+            }
+        }
+        TimelineItemContent::FailedToParseState {
+            event_type, error, ..
+        } => TimelineContent::Invalid {
+            event_type: event_type.to_string(),
+            error: error.to_string(),
+        },
+        TimelineItemContent::CallInvite => unsupported("m.call.invite"),
+        TimelineItemContent::RtcNotification { .. } => {
+            unsupported("org.matrix.msc4075.rtc.notification")
+        }
+        TimelineItemContent::MembershipChange(_)
+        | TimelineItemContent::ProfileChange(_)
+        | TimelineItemContent::OtherState(_) => {
+            state::state_content(content).unwrap_or_else(|| unsupported("state event"))
+        }
+    }
+}
+
+fn unsupported(description: &str) -> TimelineContent {
+    TimelineContent::Unsupported {
+        description: description.to_owned(),
+    }
+}
+
+/// Why an event could not be decrypted, as a short sentence for the user.
+fn utd_reason(encrypted: &EncryptedMessage) -> String {
+    match encrypted {
+        EncryptedMessage::MegolmV1AesSha2 { cause, .. } => utd_cause_text(*cause).to_owned(),
+        EncryptedMessage::OlmV1Curve25519AesSha2 { .. } => {
+            "Encrypted with an Olm message this device cannot read".to_owned()
+        }
+        EncryptedMessage::Unknown => "Encrypted with an unknown algorithm".to_owned(),
+    }
+}
+
+fn utd_cause_text(cause: UtdCause) -> &'static str {
+    match cause {
+        UtdCause::Unknown => "The message could not be decrypted",
+        UtdCause::SentBeforeWeJoined => "Sent before you joined the room",
+        UtdCause::VerificationViolation => "The sender's verified identity has changed",
+        UtdCause::UnsignedDevice => "Sent from a device its owner has not verified",
+        UtdCause::UnknownDevice => "Sent from a device this session does not know",
+        UtdCause::HistoricalMessageAndBackupIsDisabled => {
+            "Old message, and key backup is turned off"
+        }
+        UtdCause::WithheldForUnverifiedOrInsecureDevice => {
+            "The sender only shares keys with verified devices"
+        }
+        UtdCause::WithheldBySender => "The sender did not share the key for this message",
+        UtdCause::HistoricalMessageAndDeviceIsUnverified => {
+            "Old message from a device that is not verified"
+        }
+    }
+}
+
+fn sticker_to_vm(sticker: &Sticker) -> TimelineContent {
+    let content = sticker.content();
+    // Encrypted stickers need a ruma feature this build does not enable.
+    let StickerMediaSource::Plain(uri) = &content.source else {
+        return unsupported("m.sticker");
+    };
+    match media_ref(&MediaSource::Plain(uri.clone())) {
+        Some(source) => TimelineContent::Sticker {
+            body: content.body.clone(),
+            source,
+        },
+        None => unsupported("m.sticker"),
+    }
+}
+
+fn message_to_vm(message: &Message) -> TimelineContent {
+    let msgtype = message.msgtype();
+    match message_parts(msgtype) {
+        Some((body, formatted, kind)) => TimelineContent::Message(MessageContent {
+            body,
+            formatted_html: formatted.and_then(formatted_html),
+            kind,
+        }),
+        None => unsupported(msgtype.msgtype()),
+    }
+}
+
+/// Body, formatted body and kind of a message. `None` when a media source cannot be kept:
+/// the message then shows as unsupported rather than with a download that cannot work.
+fn message_parts(msgtype: &MessageType) -> Option<(String, Option<&FormattedBody>, MessageKind)> {
+    let parts = match msgtype {
+        MessageType::Text(c) => (c.body.clone(), c.formatted.as_ref(), MessageKind::Text),
+        MessageType::Emote(c) => (c.body.clone(), c.formatted.as_ref(), MessageKind::Emote),
+        MessageType::Notice(c) => (c.body.clone(), c.formatted.as_ref(), MessageKind::Notice),
+        MessageType::Image(c) => (
+            c.body.clone(),
+            c.formatted.as_ref(),
+            MessageKind::Image(image_info(media_ref(&c.source)?, c.info.as_deref())),
+        ),
+        MessageType::File(c) => (
+            c.body.clone(),
+            c.formatted.as_ref(),
+            MessageKind::File(file_info(
+                media_ref(&c.source)?,
+                c.filename.as_ref(),
+                c.info.as_deref().map(|i| (i.mimetype.as_ref(), i.size)),
+            )),
+        ),
+        MessageType::Audio(c) => (
+            c.body.clone(),
+            c.formatted.as_ref(),
+            MessageKind::Audio(file_info(
+                media_ref(&c.source)?,
+                c.filename.as_ref(),
+                c.info.as_deref().map(|i| (i.mimetype.as_ref(), i.size)),
+            )),
+        ),
+        MessageType::Video(c) => (
+            c.body.clone(),
+            c.formatted.as_ref(),
+            MessageKind::Video(video_info(c)?),
+        ),
+        MessageType::Location(c) => (
+            c.body.clone(),
+            None,
+            MessageKind::Location {
+                geo_uri: c.geo_uri.clone(),
+            },
+        ),
+        other => (
+            other.body().to_owned(),
+            None,
+            MessageKind::Other {
+                msgtype: other.msgtype().to_owned(),
+            },
+        ),
+    };
+    Some(parts)
+}
+
+/// Sanitised HTML of a formatted body; other formats are not kept.
+fn formatted_html(formatted: &FormattedBody) -> Option<String> {
+    matches!(formatted.format, MessageFormat::Html).then(|| ammonia::clean(&formatted.body))
+}
+
+fn image_info(source: MediaRef, info: Option<&SdkImageInfo>) -> ImageInfo {
+    ImageInfo {
+        source,
+        thumbnail: info
+            .and_then(|i| i.thumbnail_source.as_ref())
+            .and_then(media_ref),
+        width: info
+            .and_then(|i| i.width)
+            .and_then(|w| u32::try_from(w).ok()),
+        height: info
+            .and_then(|i| i.height)
+            .and_then(|h| u32::try_from(h).ok()),
+        blurhash: info.and_then(|i| i.blurhash.clone()),
+        mimetype: info.and_then(|i| i.mimetype.clone()),
+    }
+}
+
+/// `info` is the MIME type and size of the file, when the sender gave them.
+fn file_info(
+    source: MediaRef,
+    filename: Option<&String>,
+    info: Option<(Option<&String>, Option<UInt>)>,
+) -> FileInfo {
+    let (mimetype, size) = info.unwrap_or_default();
+    FileInfo {
+        source,
+        filename: filename.cloned(),
+        size: size.map(u64::from),
+        mimetype: mimetype.cloned(),
+    }
+}
+
+fn video_info(video: &VideoMessageEventContent) -> Option<VideoInfo> {
+    let info = video.info.as_deref();
+    Some(VideoInfo {
+        file: file_info(
+            media_ref(&video.source)?,
+            video.filename.as_ref(),
+            info.map(|i| (i.mimetype.as_ref(), i.size)),
+        ),
+        thumbnail: info
+            .and_then(|i| i.thumbnail_source.as_ref())
+            .and_then(media_ref),
+        width: info
+            .and_then(|i| i.width)
+            .and_then(|w| u32::try_from(w).ok()),
+        height: info
+            .and_then(|i| i.height)
+            .and_then(|h| u32::try_from(h).ok()),
+        blurhash: info.and_then(|i| i.blurhash.clone()),
+        duration_ms: info
+            .and_then(|i| i.duration)
+            .and_then(|d| u64::try_from(d.as_millis()).ok()),
     })
+}
+
+/// The `mxc://` URI (the ciphertext's for encrypted media) and the SDK source as JSON.
+/// `None` when the source cannot be serialised: there would be nothing usable to download.
+fn media_ref(source: &MediaSource) -> Option<MediaRef> {
+    let uri = match source {
+        MediaSource::Plain(uri) => uri.to_string(),
+        MediaSource::Encrypted(file) => file.url.to_string(),
+    };
+    match serde_json::to_string(source) {
+        Ok(source_json) => Some(MediaRef {
+            uri: MxcUri::from(uri),
+            source_json,
+        }),
+        Err(err) => {
+            tracing::warn!(error = %err, "media source cannot be serialised, media dropped");
+            None
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::pin::pin;
+    use std::time::Duration;
+
+    use futures_util::StreamExt;
+    use matrix_sdk::Client;
+    use matrix_sdk::ruma::events::AnyMessageLikeEventContent;
+    use matrix_sdk::ruma::events::room::MediaSource;
+    use matrix_sdk::ruma::events::room::message::RoomMessageEventContent;
+    use matrix_sdk::ruma::{event_id, room_id};
+    use matrix_sdk::test_utils::mocks::MatrixMockServer;
+    use matrix_sdk_ui::timeline::{RoomExt, Timeline, TimelineEventShieldStateCode};
+    use serde_json::{Value, json};
+    use wiremock::matchers::{method, path, path_regex};
+    use wiremock::{Mock, ResponseTemplate};
+
+    use super::*;
+
+    /// A logged-in client whose sync delivers `events` into the room, and the room's
+    /// timeline. `{ME}` in the events stands for the logged-in user.
+    async fn timeline_with(events: Vec<Value>) -> (MatrixMockServer, Client, Timeline) {
+        timeline_with_ephemeral(events, Vec::new()).await
+    }
+
+    /// Like `timeline_with`, and the sync also carries `ephemeral` events (receipts).
+    ///
+    /// The room is created first and its timeline built before the events are synced:
+    /// events synced before a timeline exists do not reach it.
+    async fn timeline_with_ephemeral(
+        events: Vec<Value>,
+        ephemeral: Vec<Value>,
+    ) -> (MatrixMockServer, Client, Timeline) {
+        let server = MatrixMockServer::new().await;
+        let client = server.client_builder().build().await;
+        let me = client.user_id().expect("logged in").to_string();
+        let events = with_me(events, &me);
+        let ephemeral = with_me(ephemeral, &me);
+        let room = server
+            .sync_joined_room(&client, room_id!("!room:localhost"))
+            .await;
+        // Boxed: the unboxed future overflows rustc's query depth in this test build.
+        let timeline = Box::pin(room.timeline()).await.expect("timeline builds");
+        let sync = json!({
+            "next_batch": "s2",
+            "rooms": { "join": { "!room:localhost": {
+                "timeline": { "events": events, "limited": false, "prev_batch": "t1" },
+                "state": { "events": [] },
+                "ephemeral": { "events": ephemeral }
+            } } }
+        });
+        Mock::given(method("GET"))
+            .and(path("/_matrix/client/v3/sync"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(sync))
+            .mount(server.server())
+            .await;
+        client
+            .sync_once(Default::default())
+            .await
+            .expect("sync succeeds");
+        (server, client, timeline)
+    }
+
+    /// Replaces the `{ME}` placeholder in the JSON of `values` by the user ID `me`.
+    fn with_me(values: Vec<Value>, me: &str) -> Vec<Value> {
+        serde_json::from_str(&Value::Array(values).to_string().replace("{ME}", me))
+            .expect("events are JSON")
+    }
+
+    fn message(id: &str, sender: &str, content: Value) -> Value {
+        json!({
+            "type": "m.room.message",
+            "event_id": id,
+            "sender": sender,
+            "origin_server_ts": 1_700_000_000_000u64,
+            "content": content,
+        })
+    }
+
+    /// Converts every event item of `timeline`, in order.
+    async fn event_items(timeline: &Timeline, own: &SdkUserId) -> Vec<EventItem> {
+        timeline
+            .items()
+            .await
+            .iter()
+            .filter_map(|item| match to_vm(item, own).kind {
+                TimelineItemKind::Event(event) => Some(*event),
+                TimelineItemKind::Virtual(_) => None,
+            })
+            .collect()
+    }
+
+    fn remote(event: &EventItem, id: &str) -> bool {
+        event.key == EventKey::Remote(EventId::from(id))
+    }
+
+    #[tokio::test]
+    async fn text_message_keeps_body_and_sanitised_html() {
+        let (_server, client, timeline) = timeline_with(vec![message(
+            "$text:localhost",
+            "@alice:localhost",
+            json!({
+                "msgtype": "m.text",
+                "body": "hello",
+                "format": "org.matrix.custom.html",
+                "formatted_body": "<b>hello</b><script>x</script>"
+            }),
+        )])
+        .await;
+        let own = client.user_id().expect("logged in").to_owned();
+
+        let events = event_items(&timeline, &own).await;
+
+        let [event] = events.as_slice() else {
+            panic!("expected one event, got {events:?}");
+        };
+        assert!(remote(event, "$text:localhost"));
+        assert_eq!(event.sender, UserId::from("@alice:localhost"));
+        assert!(!event.is_own);
+        assert_eq!(event.shield, None, "a plain room has no shield");
+        assert_eq!(event.send_state, None);
+        let TimelineContent::Message(message) = &event.content else {
+            panic!("expected a message, got {:?}", event.content);
+        };
+        assert_eq!(message.body, "hello");
+        assert_eq!(message.kind, MessageKind::Text);
+        let html = message.formatted_html.as_deref().expect("html kept");
+        assert!(html.contains("<b>hello</b>"), "{html}");
+        assert!(!html.contains("script"), "{html}");
+    }
+
+    #[tokio::test]
+    async fn plain_image_has_its_url_and_size() {
+        let (_server, client, timeline) = timeline_with(vec![message(
+            "$img:localhost",
+            "@alice:localhost",
+            json!({
+                "msgtype": "m.image",
+                "body": "cat.png",
+                "url": "mxc://localhost/plain",
+                "info": { "w": 640, "h": 480, "mimetype": "image/png" }
+            }),
+        )])
+        .await;
+        let own = client.user_id().expect("logged in").to_owned();
+
+        let events = event_items(&timeline, &own).await;
+
+        let TimelineContent::Message(message) = &events[0].content else {
+            panic!("expected a message, got {:?}", events[0].content);
+        };
+        let MessageKind::Image(image) = &message.kind else {
+            panic!("expected an image, got {:?}", message.kind);
+        };
+        assert_eq!(image.source.uri, MxcUri::from("mxc://localhost/plain"));
+        assert_eq!((image.width, image.height), (Some(640), Some(480)));
+        assert_eq!(image.mimetype.as_deref(), Some("image/png"));
+        let source: MediaSource = serde_json::from_str(&image.source.source_json).expect("json");
+        assert!(matches!(source, MediaSource::Plain(_)));
+    }
+
+    #[tokio::test]
+    async fn encrypted_image_keeps_the_ciphertext_uri_and_key() {
+        let file = json!({
+            "url": "mxc://localhost/cipher",
+            "key": {
+                "kty": "oct", "alg": "A256CTR", "ext": true,
+                "key_ops": ["encrypt", "decrypt"],
+                "k": "A".repeat(43)
+            },
+            "iv": "A".repeat(22),
+            "hashes": { "sha256": "A".repeat(43) },
+            "v": "v2"
+        });
+        let (_server, client, timeline) = timeline_with(vec![message(
+            "$enc:localhost",
+            "@alice:localhost",
+            json!({ "msgtype": "m.image", "body": "secret.png", "file": file }),
+        )])
+        .await;
+        let own = client.user_id().expect("logged in").to_owned();
+
+        let events = event_items(&timeline, &own).await;
+
+        let TimelineContent::Message(message) = &events[0].content else {
+            panic!("expected a message, got {:?}", events[0].content);
+        };
+        let MessageKind::Image(image) = &message.kind else {
+            panic!("expected an image, got {:?}", message.kind);
+        };
+        assert_eq!(image.source.uri, MxcUri::from("mxc://localhost/cipher"));
+        let source: MediaSource = serde_json::from_str(&image.source.source_json).expect("json");
+        assert!(matches!(source, MediaSource::Encrypted(_)), "{source:?}");
+    }
+
+    #[tokio::test]
+    async fn image_keeps_the_blurhash_the_sender_gave() {
+        let (_server, client, timeline) = timeline_with(vec![message(
+            "$blur:localhost",
+            "@alice:localhost",
+            json!({
+                "msgtype": "m.image",
+                "body": "cat.png",
+                "url": "mxc://localhost/blur",
+                "info": { "w": 4, "h": 4, "xyz.amorgan.blurhash": "LEHV6nWB2yk8pyo0adR*.7kCMdnj" }
+            }),
+        )])
+        .await;
+        let own = client.user_id().expect("logged in").to_owned();
+
+        let events = event_items(&timeline, &own).await;
+
+        let TimelineContent::Message(message) = &events[0].content else {
+            panic!("expected a message, got {:?}", events[0].content);
+        };
+        let MessageKind::Image(image) = &message.kind else {
+            panic!("expected an image, got {:?}", message.kind);
+        };
+        assert_eq!(
+            image.blurhash.as_deref(),
+            Some("LEHV6nWB2yk8pyo0adR*.7kCMdnj")
+        );
+    }
+
+    #[tokio::test]
+    async fn reactions_are_grouped_by_key_in_order() {
+        let annotation = |id: &str, sender: &str, key: &str| {
+            json!({
+                "type": "m.reaction",
+                "event_id": id,
+                "sender": sender,
+                "origin_server_ts": 1_700_000_000_001u64,
+                "content": { "m.relates_to": {
+                    "rel_type": "m.annotation",
+                    "event_id": "$text:localhost",
+                    "key": key
+                } }
+            })
+        };
+        let (_server, client, timeline) = timeline_with(vec![
+            message(
+                "$text:localhost",
+                "@alice:localhost",
+                json!({ "msgtype": "m.text", "body": "react to me" }),
+            ),
+            annotation("$r1:localhost", "@alice:localhost", "👍"),
+            annotation("$r2:localhost", "@bob:localhost", "👍"),
+            annotation("$r3:localhost", "@bob:localhost", "🎉"),
+        ])
+        .await;
+        let own = client.user_id().expect("logged in").to_owned();
+
+        let events = event_items(&timeline, &own).await;
+
+        let reactions = &events[0].reactions;
+        assert_eq!(reactions.len(), 2, "{reactions:?}");
+        assert_eq!(reactions[0].key, "👍");
+        assert_eq!(
+            reactions[0].senders,
+            vec![
+                UserId::from("@alice:localhost"),
+                UserId::from("@bob:localhost")
+            ]
+        );
+        assert!(!reactions[0].reacted_by_me);
+        assert_eq!(reactions[1].key, "🎉");
+        assert_eq!(reactions[1].senders, vec![UserId::from("@bob:localhost")]);
+    }
+
+    #[tokio::test]
+    async fn own_reaction_sets_reacted_by_me() {
+        let (_server, client, timeline) = timeline_with(vec![
+            message(
+                "$text:localhost",
+                "@alice:localhost",
+                json!({ "msgtype": "m.text", "body": "react to me" }),
+            ),
+            json!({
+                "type": "m.reaction",
+                "event_id": "$mine:localhost",
+                "sender": "{ME}",
+                "origin_server_ts": 1_700_000_000_001u64,
+                "content": { "m.relates_to": {
+                    "rel_type": "m.annotation",
+                    "event_id": "$text:localhost",
+                    "key": "👍"
+                } }
+            }),
+        ])
+        .await;
+        let own = client.user_id().expect("logged in").to_owned();
+
+        let events = event_items(&timeline, &own).await;
+
+        assert!(events[0].reactions[0].reacted_by_me);
+    }
+
+    #[tokio::test]
+    async fn read_by_leaves_out_the_logged_in_user() {
+        let receipt = json!({
+            "type": "m.receipt",
+            "content": { "$text:localhost": { "m.read": {
+                "@bob:localhost": { "ts": 1_700_000_000_002u64 },
+                "{ME}": { "ts": 1_700_000_000_003u64 }
+            } } }
+        });
+        let (_server, client, timeline) = timeline_with_ephemeral(
+            vec![message(
+                "$text:localhost",
+                "@alice:localhost",
+                json!({ "msgtype": "m.text", "body": "read me" }),
+            )],
+            vec![receipt],
+        )
+        .await;
+        let own = client.user_id().expect("logged in").to_owned();
+
+        let events = event_items(&timeline, &own).await;
+
+        // The sender's implicit receipt (@alice) is kept; only the logged-in user is left out.
+        let own_id = UserId::from(own.to_string());
+        assert!(events[0].read_by.contains(&UserId::from("@bob:localhost")));
+        assert!(
+            !events[0].read_by.contains(&own_id),
+            "{:?}",
+            events[0].read_by
+        );
+    }
+
+    #[tokio::test]
+    async fn reply_keeps_a_preview_of_the_replied_event() {
+        let (_server, client, timeline) = timeline_with(vec![
+            message(
+                "$first:localhost",
+                "@alice:localhost",
+                json!({ "msgtype": "m.text", "body": "hello" }),
+            ),
+            message(
+                "$reply:localhost",
+                "@bob:localhost",
+                json!({
+                    "msgtype": "m.text",
+                    "body": "hi back",
+                    "m.relates_to": { "m.in_reply_to": { "event_id": "$first:localhost" } }
+                }),
+            ),
+        ])
+        .await;
+        let own = client.user_id().expect("logged in").to_owned();
+
+        let events = event_items(&timeline, &own).await;
+
+        let reply = events
+            .iter()
+            .find(|event| remote(event, "$reply:localhost"))
+            .expect("the reply is in the timeline");
+        let details = reply.in_reply_to.as_ref().expect("the reply has details");
+        assert_eq!(details.event, EventId::from("$first:localhost"));
+        let preview = details
+            .preview
+            .as_ref()
+            .expect("the replied event is loaded");
+        assert_eq!(preview.sender, UserId::from("@alice:localhost"));
+        assert_eq!(preview.body, "hello");
+    }
+
+    #[tokio::test]
+    async fn redacted_message_is_marked_redacted() {
+        let (_server, client, timeline) = timeline_with(vec![json!({
+            "type": "m.room.message",
+            "event_id": "$gone:localhost",
+            "sender": "@alice:localhost",
+            "origin_server_ts": 1_700_000_000_000u64,
+            "content": {},
+            "unsigned": { "redacted_because": {
+                "type": "m.room.redaction",
+                "event_id": "$red:localhost",
+                "sender": "@alice:localhost",
+                "origin_server_ts": 1_700_000_000_001u64,
+                "redacts": "$gone:localhost",
+                "content": {}
+            } }
+        })])
+        .await;
+        let own = client.user_id().expect("logged in").to_owned();
+
+        let events = event_items(&timeline, &own).await;
+
+        let [event] = events.as_slice() else {
+            panic!("expected one event, got {events:?}");
+        };
+        assert!(
+            matches!(event.content, TimelineContent::Redacted),
+            "{:?}",
+            event.content
+        );
+    }
+
+    #[tokio::test]
+    async fn undecryptable_message_gives_a_reason() {
+        let (_server, client, timeline) = timeline_with(vec![json!({
+            "type": "m.room.encrypted",
+            "event_id": "$utd:localhost",
+            "sender": "@alice:localhost",
+            "origin_server_ts": 1_700_000_000_000u64,
+            "content": {
+                "algorithm": "m.megolm.v1.aes-sha2",
+                "ciphertext": "AwgAEnBGv",
+                "sender_key": "Gp4QmZp5y1g6Rj9T3kmXwRZdv4wAjOTxU9mqh1A9GBY",
+                "session_id": "Sess",
+                "device_id": "DEV"
+            }
+        })])
+        .await;
+        let own = client.user_id().expect("logged in").to_owned();
+
+        let events = event_items(&timeline, &own).await;
+
+        let [event] = events.as_slice() else {
+            panic!("expected one event, got {events:?}");
+        };
+        assert!(
+            matches!(&event.content, TimelineContent::UnableToDecrypt { reason } if !reason.is_empty()),
+            "{:?}",
+            event.content
+        );
+    }
+
+    #[test]
+    fn shield_states_map_to_their_levels() {
+        let code = TimelineEventShieldStateCode::UnknownDevice;
+        assert_eq!(
+            shield_to_vm(TimelineEventShieldState::None),
+            EncryptionShield::None
+        );
+        assert_eq!(
+            shield_to_vm(TimelineEventShieldState::Red { code }),
+            EncryptionShield::Red
+        );
+        assert_eq!(
+            shield_to_vm(TimelineEventShieldState::Grey { code }),
+            EncryptionShield::Grey
+        );
+    }
+
+    #[tokio::test]
+    async fn local_echo_is_sending_then_sent() {
+        let (server, client, timeline) = timeline_with(Vec::new()).await;
+        let own = client.user_id().expect("logged in").to_owned();
+        // The send queue reads the encryption state first: an unencrypted room answers 404.
+        Box::pin(
+            Mock::given(method("GET"))
+                .and(path_regex(
+                    r"^/_matrix/client/v3/rooms/.*/state/m\.room\.encryption/?$",
+                ))
+                .respond_with(ResponseTemplate::new(404).set_body_json(
+                    json!({ "errcode": "M_NOT_FOUND", "error": "No encryption event" }),
+                ))
+                .mount(server.server()),
+        )
+        .await;
+        Box::pin(
+            server
+                .mock_room_send()
+                .ok_with_delay(event_id!("$sent:localhost"), Duration::from_millis(300))
+                .expect(1)
+                .mount(),
+        )
+        .await;
+        let (_, diffs) = timeline.subscribe().await;
+        let mut diffs = pin!(diffs);
+        Box::pin(timeline.send(AnyMessageLikeEventContent::RoomMessage(
+            RoomMessageEventContent::text_plain("queued"),
+        )))
+        .await
+        .expect("send queues");
+
+        // The queue reports the echo asynchronously: wait for the first diff that has it.
+        let pending = tokio::time::timeout(
+            Duration::from_secs(5),
+            Box::pin(async {
+                loop {
+                    let items = event_items(&timeline, &own).await;
+                    if !items.is_empty() {
+                        return items;
+                    }
+                    // A closed stream ends the wait with no items: the assert below fails.
+                    if diffs.next().await.is_none() {
+                        return items;
+                    }
+                }
+            }),
+        )
+        .await
+        .expect("local echo appears");
+        let [echo] = pending.as_slice() else {
+            panic!("expected one local echo, got {pending:?}");
+        };
+        assert!(matches!(echo.key, EventKey::Local(_)), "{:?}", echo.key);
+        assert!(echo.is_own);
+        assert_eq!(echo.send_state, Some(SendState::Sending));
+
+        let sent = tokio::time::timeout(
+            Duration::from_secs(5),
+            Box::pin(async {
+                while diffs.next().await.is_some() {
+                    let items = event_items(&timeline, &own).await;
+                    if matches!(items.as_slice(), [event] if event.send_state == Some(SendState::Sent)) {
+                        return true;
+                    }
+                }
+                false
+            }),
+        )
+        .await;
+        assert_eq!(sent.ok(), Some(true));
+    }
 }

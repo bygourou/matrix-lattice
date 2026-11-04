@@ -195,7 +195,7 @@ pub struct ImageInfo {
 pub struct FileInfo {
     /// The file.
     pub source: MediaRef,
-    /// File name, when it differs from the body.
+    /// File name from the event, if present.
     pub filename: Option<String>,
     /// Size in bytes, if known.
     pub size: Option<u64>,

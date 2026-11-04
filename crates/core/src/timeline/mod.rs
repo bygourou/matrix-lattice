@@ -14,7 +14,9 @@ pub use error::TimelineError;
 
 /// Handles [`TimelineCmd`].
 #[derive(Debug, Default)]
-pub struct TimelineHandler;
+pub struct TimelineHandler {
+    registry: registry::Registry,
+}
 
 impl AreaHandler for TimelineHandler {
     type Cmd = TimelineCmd;
@@ -24,28 +26,28 @@ impl AreaHandler for TimelineHandler {
             TimelineCmd::Ping { request } => {
                 ctx.emit(Event::Timeline(TimelineEvt::Pong { request }))
             }
-            TimelineCmd::Close { room } => registry::close(ctx, &room),
+            TimelineCmd::Close { room } => registry::close(&self.registry, ctx, &room),
             TimelineCmd::PaginateBackwards {
                 request,
                 room,
                 num_events,
-            } => registry::paginate(request, room, num_events, ctx).await,
+            } => registry::paginate(&self.registry, request, room, num_events, ctx).await,
             TimelineCmd::Focus {
                 request,
                 room,
                 event,
-            } => registry::focus(request, room, event, ctx).await,
+            } => registry::focus(&self.registry, request, room, event, ctx).await,
             TimelineCmd::SendText {
                 request,
                 room,
                 body,
                 format,
                 kind,
-            } => send::handle(request, room, body, format, kind, ctx).await,
+            } => send::handle(&self.registry, request, room, body, format, kind, ctx).await,
         }
     }
 
     async fn subscribe_list(&self, sub: ListSubscription, ctx: &CoreCtx) {
-        registry::subscribe(sub, ctx).await;
+        registry::subscribe(&self.registry, sub, ctx).await;
     }
 }
