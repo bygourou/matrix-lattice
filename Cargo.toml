@@ -28,7 +28,7 @@ matrix-sdk-search = "=0.19.1"
 eyeball-im = "0.9.1"
 
 # Async / errors / logs / data
-tokio = { version = "1.54.1", features = ["rt-multi-thread", "sync", "macros", "time", "fs"] }
+tokio = { version = "1.54.1", features = ["rt-multi-thread", "sync", "macros", "time", "fs", "net", "io-util"] }
 futures-util = "0.3.34"
 thiserror = "2.0.21"
 anyhow = "1.0.104"
