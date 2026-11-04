@@ -1,24 +1,269 @@
-//! Recovery setup (4.2). Stub: the implementer replaces it.
+//! Recovery setup (4.2): enable recovery, change the recovery key, turn recovery off.
+//! Secret storage and key backup come from the SDK's `Recovery` subsystem.
 
-use crate::api::RequestId;
-use crate::api::crypto::SecretString;
+use std::future::IntoFuture;
+use std::pin::pin;
+
+use futures_util::{FutureExt, StreamExt};
+use matrix_sdk::Client;
+use matrix_sdk::encryption::recovery::EnableProgress;
+use matrix_sdk_base::crypto::store::types::RoomKeyCounts;
+
+use crate::api::crypto::{CryptoEvt, RecoveryStep, SecretString};
+use crate::api::{Area, Event, RequestId};
 use crate::ctx::CoreCtx;
 
-/// Handles `CryptoCmd::EnableRecovery`.
+use super::CryptoError;
+
+/// Handles `CryptoCmd::EnableRecovery`: answers with the new key, streams progress before.
 pub(super) async fn enable(request: RequestId, passphrase: Option<SecretString>, ctx: &CoreCtx) {
-    let _ = (request, passphrase, ctx);
+    let Some(client) = client_or_report(request, ctx) else {
+        return;
+    };
+    let recovery = client.encryption().recovery();
+    let mut enable = recovery.enable();
+    if let Some(passphrase) = &passphrase {
+        enable = enable.with_passphrase(passphrase.expose());
+    }
+    let mut progress = pin!(enable.subscribe_to_progress());
+    let mut done = pin!(enable.into_future());
+    let outcome = loop {
+        tokio::select! {
+            result = &mut done => break result,
+            Some(Ok(item)) = progress.next() => forward_progress(request, &item, ctx),
+        }
+    };
+    // Ticks queued before the future finished must not be lost (e.g. the last BackingUp).
+    while let Some(Some(Ok(item))) = progress.next().now_or_never() {
+        forward_progress(request, &item, ctx);
+    }
+    match outcome {
+        Ok(key) => emit_key(request, key, ctx),
+        Err(err) => report(request, ctx, CryptoError::from(err)),
+    }
 }
 
-/// Handles `CryptoCmd::ChangeRecoveryKey`.
+/// Handles `CryptoCmd::ChangeRecoveryKey`: replaces the key and answers with the new one.
 pub(super) async fn change_key(
     request: RequestId,
     passphrase: Option<SecretString>,
     ctx: &CoreCtx,
 ) {
-    let _ = (request, passphrase, ctx);
+    let Some(client) = client_or_report(request, ctx) else {
+        return;
+    };
+    let recovery = client.encryption().recovery();
+    let mut reset = recovery.reset_key();
+    if let Some(passphrase) = &passphrase {
+        reset = reset.with_passphrase(passphrase.expose());
+    }
+    match reset.await {
+        Ok(key) => emit_key(request, key, ctx),
+        Err(err) => report(request, ctx, CryptoError::from(err)),
+    }
 }
 
-/// Handles `CryptoCmd::DisableRecovery`.
+/// Handles `CryptoCmd::DisableRecovery`: deletes the secret storage.
 pub(super) async fn disable(request: RequestId, ctx: &CoreCtx) {
-    let _ = (request, ctx);
+    let Some(client) = client_or_report(request, ctx) else {
+        return;
+    };
+    let recovery = client.encryption().recovery();
+    match recovery.disable().await {
+        Ok(()) => ctx.emit(Event::Crypto(CryptoEvt::RecoveryDisabled { request })),
+        Err(err) => report(request, ctx, CryptoError::from(err)),
+    }
+}
+
+/// The logged-in client, or an error event for `request` when there is none.
+fn client_or_report(request: RequestId, ctx: &CoreCtx) -> Option<Client> {
+    let client = ctx.client();
+    if client.is_none() {
+        ctx.error(Area::Crypto, Some(request), CryptoError::NoClient.kind());
+    }
+    client
+}
+
+/// Emits one progress tick as a `RecoveryProgress` event when it has a UI step.
+fn forward_progress(request: RequestId, item: &EnableProgress, ctx: &CoreCtx) {
+    if let Some(step) = step_to_vm(item) {
+        ctx.emit(Event::Crypto(CryptoEvt::RecoveryProgress { request, step }));
+    }
+}
+
+/// Emits the new recovery key. The key is shown once and never logged.
+fn emit_key(request: RequestId, key: String, ctx: &CoreCtx) {
+    ctx.emit(Event::Crypto(CryptoEvt::RecoveryKey {
+        request,
+        key: SecretString(key),
+    }));
+}
+
+/// Logs a failed command (the error text never holds a key) and tells the UI.
+fn report(request: RequestId, ctx: &CoreCtx, err: CryptoError) {
+    tracing::warn!(error = %err, "recovery command failed");
+    ctx.error(Area::Crypto, Some(request), err.kind());
+}
+
+/// Maps one SDK enable progress to the step the UI shows. `Done` and upload errors have no step.
+fn step_to_vm(progress: &EnableProgress) -> Option<RecoveryStep> {
+    match progress {
+        EnableProgress::Starting => Some(RecoveryStep::Starting),
+        EnableProgress::CreatingBackup => Some(RecoveryStep::CreatingBackup),
+        EnableProgress::CreatingRecoveryKey => Some(RecoveryStep::CreatingRecoveryKey),
+        EnableProgress::BackingUp(counts) => Some(backing_up(counts)),
+        EnableProgress::RoomKeyUploadError | EnableProgress::Done { .. } => None,
+    }
+}
+
+/// The upload step for the room key counts of the store.
+fn backing_up(counts: &RoomKeyCounts) -> RecoveryStep {
+    RecoveryStep::BackingUp {
+        uploaded: counts.backed_up as u64,
+        total: counts.total as u64,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use super::*;
+    use crate::Core;
+    use crate::api::{Command, CryptoCmd, ErrorKind};
+    use crate::test_util::{self, await_event};
+
+    #[test]
+    fn step_to_vm_maps_each_progress() {
+        let counts = RoomKeyCounts {
+            total: 10,
+            backed_up: 4,
+        };
+        let cases = [
+            (EnableProgress::Starting, Some(RecoveryStep::Starting)),
+            (
+                EnableProgress::CreatingBackup,
+                Some(RecoveryStep::CreatingBackup),
+            ),
+            (
+                EnableProgress::CreatingRecoveryKey,
+                Some(RecoveryStep::CreatingRecoveryKey),
+            ),
+            (
+                EnableProgress::BackingUp(counts),
+                Some(RecoveryStep::BackingUp {
+                    uploaded: 4,
+                    total: 10,
+                }),
+            ),
+            (EnableProgress::RoomKeyUploadError, None),
+            (
+                EnableProgress::Done {
+                    recovery_key: "secret".to_owned(),
+                },
+                None,
+            ),
+        ];
+
+        for (progress, expected) in cases {
+            assert_eq!(step_to_vm(&progress), expected, "{progress:?}");
+        }
+    }
+
+    #[test]
+    fn step_to_vm_reports_zero_backed_up_keys_at_start() {
+        let counts = RoomKeyCounts {
+            total: 3,
+            backed_up: 0,
+        };
+
+        assert_eq!(
+            step_to_vm(&EnableProgress::BackingUp(counts)),
+            Some(RecoveryStep::BackingUp {
+                uploaded: 0,
+                total: 3,
+            })
+        );
+    }
+
+    #[tokio::test]
+    async fn enable_fails_without_client() {
+        let dir = tempfile::tempdir().unwrap();
+        let handle = Core::start(test_util::test_config(dir.path()));
+        let mut rx = handle.subscribe();
+        let request = RequestId::next();
+
+        handle
+            .send(Command::Crypto(CryptoCmd::EnableRecovery {
+                request,
+                passphrase: None,
+            }))
+            .unwrap();
+        let got = await_event(&mut rx, Duration::from_secs(5), |evt| {
+            matches!(evt, Event::Error { area: Area::Crypto, request: Some(got), .. } if *got == request)
+        })
+        .await;
+
+        assert_eq!(
+            got,
+            Some(Event::Error {
+                area: Area::Crypto,
+                request: Some(request),
+                kind: ErrorKind::Auth,
+            })
+        );
+    }
+
+    #[tokio::test]
+    async fn change_key_fails_without_client() {
+        let dir = tempfile::tempdir().unwrap();
+        let handle = Core::start(test_util::test_config(dir.path()));
+        let mut rx = handle.subscribe();
+        let request = RequestId::next();
+
+        handle
+            .send(Command::Crypto(CryptoCmd::ChangeRecoveryKey {
+                request,
+                passphrase: None,
+            }))
+            .unwrap();
+        let got = await_event(&mut rx, Duration::from_secs(5), |evt| {
+            matches!(evt, Event::Error { area: Area::Crypto, request: Some(got), .. } if *got == request)
+        })
+        .await;
+
+        assert_eq!(
+            got,
+            Some(Event::Error {
+                area: Area::Crypto,
+                request: Some(request),
+                kind: ErrorKind::Auth,
+            })
+        );
+    }
+
+    #[tokio::test]
+    async fn disable_fails_without_client() {
+        let dir = tempfile::tempdir().unwrap();
+        let handle = Core::start(test_util::test_config(dir.path()));
+        let mut rx = handle.subscribe();
+        let request = RequestId::next();
+
+        handle
+            .send(Command::Crypto(CryptoCmd::DisableRecovery { request }))
+            .unwrap();
+        let got = await_event(&mut rx, Duration::from_secs(5), |evt| {
+            matches!(evt, Event::Error { area: Area::Crypto, request: Some(got), .. } if *got == request)
+        })
+        .await;
+
+        assert_eq!(
+            got,
+            Some(Event::Error {
+                area: Area::Crypto,
+                request: Some(request),
+                kind: ErrorKind::Auth,
+            })
+        );
+    }
 }
