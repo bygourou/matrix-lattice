@@ -1,11 +1,101 @@
 //! Settings area (W7). The handler only dispatches; features live in sibling files.
 
-use crate::api::{Event, SettingsCmd, SettingsEvt};
+mod error;
+mod store;
+
+pub use error::SettingsError;
+pub use store::SettingsStore;
+
+use std::sync::Arc;
+
+use tokio::sync::OnceCell;
+
+use crate::api::settings::SettingLevel;
+use crate::api::{Area, Event, RequestId, SettingsCmd, SettingsEvt};
 use crate::ctx::{AreaHandler, CoreCtx};
+
+/// Name of the device settings file, in the data directory.
+const FILE_NAME: &str = "settings.json";
 
 /// Handles [`SettingsCmd`].
 #[derive(Debug, Default)]
-pub struct SettingsHandler;
+pub struct SettingsHandler {
+    /// Opened on the first command, from `<data_dir>/settings.json`.
+    store: OnceCell<Arc<SettingsStore>>,
+}
+
+impl SettingsHandler {
+    /// The store, opened on first use in a blocking task. A failed open is retried on the
+    /// next command.
+    async fn open_store(&self, ctx: &CoreCtx) -> Result<Arc<SettingsStore>, SettingsError> {
+        let store = self
+            .store
+            .get_or_try_init(|| async {
+                let path = ctx.config().data_dir.join(FILE_NAME);
+                tokio::task::spawn_blocking(move || SettingsStore::open(path))
+                    .await
+                    .map_err(task_failed)?
+                    .map(Arc::new)
+            })
+            .await?;
+        Ok(Arc::clone(store))
+    }
+
+    /// Runs `op` on the store in a blocking task. The store's lock and the file IO never run
+    /// on an async worker, and no lock guard is held across an await.
+    async fn run<T: Send + 'static>(
+        &self,
+        ctx: &CoreCtx,
+        op: impl FnOnce(&SettingsStore) -> T + Send + 'static,
+    ) -> Result<T, SettingsError> {
+        let store = self.open_store(ctx).await?;
+        tokio::task::spawn_blocking(move || op(&store))
+            .await
+            .map_err(task_failed)
+    }
+
+    /// Sets `key`, returning the `Changed` event when the value changed.
+    async fn set(
+        &self,
+        ctx: &CoreCtx,
+        key: String,
+        level: SettingLevel,
+        value: serde_json::Value,
+    ) -> Result<Option<SettingsEvt>, SettingsError> {
+        let (event_key, event_level, event_value) = (key.clone(), level.clone(), value.clone());
+        let changed = self
+            .run(ctx, move |store| store.set(&level, &key, value))
+            .await??;
+        Ok(changed.then_some(SettingsEvt::Changed {
+            key: event_key,
+            level: event_level,
+            value: Some(event_value),
+        }))
+    }
+
+    /// Removes `key`, returning the `Changed` event when it was present.
+    async fn unset(
+        &self,
+        ctx: &CoreCtx,
+        key: String,
+        level: SettingLevel,
+    ) -> Result<Option<SettingsEvt>, SettingsError> {
+        let (event_key, event_level) = (key.clone(), level.clone());
+        let changed = self
+            .run(ctx, move |store| store.unset(&level, &key))
+            .await??;
+        Ok(changed.then_some(SettingsEvt::Changed {
+            key: event_key,
+            level: event_level,
+            value: None,
+        }))
+    }
+}
+
+/// Maps a failed blocking task (panic or cancellation) to an I/O error.
+fn task_failed(err: tokio::task::JoinError) -> SettingsError {
+    SettingsError::Io(err.to_string())
+}
 
 impl AreaHandler for SettingsHandler {
     type Cmd = SettingsCmd;
@@ -15,6 +105,227 @@ impl AreaHandler for SettingsHandler {
             SettingsCmd::Ping { request } => {
                 ctx.emit(Event::Settings(SettingsEvt::Pong { request }))
             }
+            SettingsCmd::Get {
+                request,
+                key,
+                level,
+            } => {
+                let (lookup_key, lookup_level) = (key.clone(), level.clone());
+                let result = self
+                    .run(ctx, move |store| store.get(&lookup_level, &lookup_key))
+                    .await
+                    .map(|value| {
+                        Some(SettingsEvt::Value {
+                            request,
+                            key,
+                            level,
+                            value,
+                        })
+                    });
+                answer(ctx, request, result);
+            }
+            SettingsCmd::Set {
+                request,
+                key,
+                level,
+                value,
+            } => {
+                let result = self.set(ctx, key, level, value).await;
+                answer(ctx, request, result);
+            }
+            SettingsCmd::Unset {
+                request,
+                key,
+                level,
+            } => {
+                let result = self.unset(ctx, key, level).await;
+                answer(ctx, request, result);
+            }
+            SettingsCmd::GetAll { request, level } => {
+                let lookup_level = level.clone();
+                let result = self
+                    .run(ctx, move |store| store.all(&lookup_level))
+                    .await
+                    .map(|values| {
+                        Some(SettingsEvt::All {
+                            request,
+                            level,
+                            values,
+                        })
+                    });
+                answer(ctx, request, result);
+            }
         }
+    }
+}
+
+/// Emits the answer of a command, or its failure tagged with the request. `Ok(None)` is a
+/// write that changed nothing: no event at all.
+fn answer(ctx: &CoreCtx, request: RequestId, result: Result<Option<SettingsEvt>, SettingsError>) {
+    match result {
+        Ok(Some(evt)) => ctx.emit(Event::Settings(evt)),
+        Ok(None) => {}
+        Err(err) => {
+            tracing::warn!(error = %err, "settings command failed");
+            ctx.error(Area::Settings, Some(request), err.kind());
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+    use std::fs;
+    use std::time::Duration;
+
+    use serde_json::json;
+
+    use crate::Core;
+    use crate::api::settings::SettingLevel;
+    use crate::api::{Command, ErrorKind};
+    use crate::test_util::{self, await_event};
+
+    use super::*;
+
+    #[tokio::test]
+    async fn handler_set_emits_changed_then_get_returns_value() {
+        let dir = tempfile::tempdir().unwrap();
+        let handle = Core::start(test_util::test_config(dir.path()));
+        let mut rx = handle.subscribe();
+        let set = RequestId::next();
+        let get = RequestId::next();
+
+        handle
+            .send(Command::Settings(SettingsCmd::Set {
+                request: set,
+                key: "theme".to_owned(),
+                level: SettingLevel::Device,
+                value: json!("dark"),
+            }))
+            .unwrap();
+        let changed = await_event(&mut rx, Duration::from_secs(5), |evt| {
+            matches!(evt, Event::Settings(SettingsEvt::Changed { .. }))
+        })
+        .await;
+
+        assert_eq!(
+            changed,
+            Some(Event::Settings(SettingsEvt::Changed {
+                key: "theme".to_owned(),
+                level: SettingLevel::Device,
+                value: Some(json!("dark")),
+            }))
+        );
+
+        handle
+            .send(Command::Settings(SettingsCmd::Get {
+                request: get,
+                key: "theme".to_owned(),
+                level: SettingLevel::Device,
+            }))
+            .unwrap();
+        let value = await_event(&mut rx, Duration::from_secs(5), |evt| {
+            matches!(evt, Event::Settings(SettingsEvt::Value { request, .. }) if *request == get)
+        })
+        .await;
+
+        assert_eq!(
+            value,
+            Some(Event::Settings(SettingsEvt::Value {
+                request: get,
+                key: "theme".to_owned(),
+                level: SettingLevel::Device,
+                value: Some(json!("dark")),
+            }))
+        );
+    }
+
+    #[tokio::test]
+    async fn handler_corrupt_file_emits_error_for_request() {
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path().join("data");
+        fs::create_dir_all(&data).unwrap();
+        fs::write(data.join(FILE_NAME), "{ not json").unwrap();
+        let handle = Core::start(test_util::test_config(dir.path()));
+        let mut rx = handle.subscribe();
+        let request = RequestId::next();
+
+        handle
+            .send(Command::Settings(SettingsCmd::GetAll {
+                request,
+                level: SettingLevel::Device,
+            }))
+            .unwrap();
+        let got = await_event(&mut rx, Duration::from_secs(5), |evt| {
+            matches!(evt, Event::Error { area: Area::Settings, request: Some(got), .. } if *got == request)
+        })
+        .await;
+
+        assert!(
+            matches!(
+                got,
+                Some(Event::Error {
+                    area: Area::Settings,
+                    request: Some(got),
+                    kind: ErrorKind::Other(_),
+                }) if got == request
+            ),
+            "{got:?}"
+        );
+        assert_eq!(
+            fs::read_to_string(data.join(FILE_NAME)).unwrap(),
+            "{ not json"
+        );
+    }
+
+    #[tokio::test]
+    async fn handler_get_all_answers_with_every_value() {
+        let dir = tempfile::tempdir().unwrap();
+        let handle = Core::start(test_util::test_config(dir.path()));
+        let mut rx = handle.subscribe();
+        let request = RequestId::next();
+
+        handle
+            .send(Command::Settings(SettingsCmd::Set {
+                request: RequestId::next(),
+                key: "zoom".to_owned(),
+                level: SettingLevel::Device,
+                value: json!(2),
+            }))
+            .unwrap();
+        await_event(&mut rx, Duration::from_secs(5), |evt| {
+            matches!(evt, Event::Settings(SettingsEvt::Changed { .. }))
+        })
+        .await;
+        handle
+            .send(Command::Settings(SettingsCmd::GetAll {
+                request,
+                level: SettingLevel::Device,
+            }))
+            .unwrap();
+        let got = await_event(&mut rx, Duration::from_secs(5), |evt| {
+            matches!(evt, Event::Settings(SettingsEvt::All { request: got, .. }) if *got == request)
+        })
+        .await;
+
+        assert_eq!(
+            got,
+            Some(Event::Settings(SettingsEvt::All {
+                request,
+                level: SettingLevel::Device,
+                values: BTreeMap::from([("zoom".to_owned(), json!(2))]),
+            }))
+        );
+    }
+
+    #[tokio::test]
+    async fn unchanged_write_emits_no_event() {
+        let dir = tempfile::tempdir().unwrap();
+        let (events, mut rx) = tokio::sync::broadcast::channel(8);
+        let ctx = CoreCtx::new(test_util::test_config(dir.path()), events);
+
+        answer(&ctx, RequestId::next(), Ok(None));
+
+        assert!(rx.try_recv().is_err());
     }
 }
