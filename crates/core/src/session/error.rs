@@ -3,6 +3,7 @@
 use matrix_sdk::{ClientBuildError, HttpError};
 
 use crate::api::ErrorKind;
+use crate::ports::PortError;
 
 /// A failure of a session command.
 #[derive(Debug, thiserror::Error)]
@@ -13,6 +14,33 @@ pub enum SessionError {
     /// A request to the homeserver failed.
     #[error(transparent)]
     Http(#[from] HttpError),
+    /// The login request failed. A 403 here means wrong credentials.
+    #[error("login failed: {0}")]
+    Login(matrix_sdk::Error),
+    /// Another SDK call failed.
+    #[error(transparent)]
+    Sdk(#[from] matrix_sdk::Error),
+    /// A login was requested while a session is already active.
+    #[error("already logged in")]
+    AlreadyLoggedIn,
+    /// There is no session to save or log out of.
+    #[error("not logged in")]
+    NotLoggedIn,
+    /// The session is not a native Matrix session (OIDC sessions are not stored yet).
+    #[error("unsupported session type")]
+    UnsupportedSession,
+    /// The keyring failed.
+    #[error(transparent)]
+    Port(#[from] PortError),
+    /// Reading or writing the local store failed.
+    #[error(transparent)]
+    Io(#[from] std::io::Error),
+    /// The account index or a saved session is not valid JSON.
+    #[error(transparent)]
+    Json(#[from] serde_json::Error),
+    /// A blocking keyring task did not finish.
+    #[error("background task failed: {0}")]
+    Task(#[from] tokio::task::JoinError),
 }
 
 impl SessionError {
@@ -24,7 +52,33 @@ impl SessionError {
             }
             Self::Build(_) => ErrorKind::Other(self.to_string()),
             Self::Http(err) => http_kind(err),
+            // Wrong credentials are the login's 403 (`M_FORBIDDEN`), not a refused action.
+            Self::Login(matrix_sdk::Error::Http(err)) if status(err) == Some(403) => {
+                ErrorKind::Auth
+            }
+            Self::Login(err) | Self::Sdk(err) => sdk_kind(err),
+            Self::AlreadyLoggedIn => ErrorKind::Other("already logged in".to_owned()),
+            Self::NotLoggedIn
+            | Self::UnsupportedSession
+            | Self::Port(_)
+            | Self::Io(_)
+            | Self::Json(_)
+            | Self::Task(_) => ErrorKind::Other(self.to_string()),
         }
+    }
+}
+
+/// HTTP status of a Matrix error response, `None` for transport errors.
+fn status(err: &HttpError) -> Option<u16> {
+    err.as_client_api_error()
+        .map(|api| api.status_code.as_u16())
+}
+
+/// Maps a matrix-sdk failure: HTTP failures by [`http_kind`], the rest to `Other`.
+fn sdk_kind(err: &matrix_sdk::Error) -> ErrorKind {
+    match err {
+        matrix_sdk::Error::Http(err) => http_kind(err),
+        other => ErrorKind::Other(other.to_string()),
     }
 }
 
@@ -58,16 +112,18 @@ mod tests {
     use super::*;
 
     /// A homeserver error response with the given status, as the SDK reports it.
-    fn api_error(status: StatusCode) -> SessionError {
+    fn api_http(status: StatusCode) -> HttpError {
         let body = ErrorBody::Standard(StandardErrorBody::new(
             MatrixErrorKind::Unknown,
             "test".to_owned(),
         ));
         let matrix = matrix_sdk::ruma::api::error::Error::new(status, body);
         let response = UiaaResponse::MatrixError(matrix);
-        SessionError::Http(HttpError::Api(Box::new(FromHttpResponseError::Server(
-            response,
-        ))))
+        HttpError::Api(Box::new(FromHttpResponseError::Server(response)))
+    }
+
+    fn api_error(status: StatusCode) -> SessionError {
+        SessionError::Http(api_http(status))
     }
 
     #[test]
@@ -96,5 +152,31 @@ mod tests {
     fn invalid_server_name_maps_to_other() {
         let err = SessionError::Build(ClientBuildError::InvalidServerName);
         assert!(matches!(err.kind(), ErrorKind::Other(_)));
+    }
+
+    #[test]
+    fn forbidden_login_maps_to_auth() {
+        let err = SessionError::Login(matrix_sdk::Error::Http(Box::new(api_http(
+            StatusCode::FORBIDDEN,
+        ))));
+
+        assert_eq!(err.kind(), ErrorKind::Auth);
+    }
+
+    #[test]
+    fn forbidden_request_outside_login_maps_to_forbidden() {
+        let err = SessionError::Sdk(matrix_sdk::Error::Http(Box::new(api_http(
+            StatusCode::FORBIDDEN,
+        ))));
+
+        assert_eq!(err.kind(), ErrorKind::Forbidden);
+    }
+
+    #[test]
+    fn already_logged_in_maps_to_other() {
+        assert_eq!(
+            SessionError::AlreadyLoggedIn.kind(),
+            ErrorKind::Other("already logged in".to_owned())
+        );
     }
 }

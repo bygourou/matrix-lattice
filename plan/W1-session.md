@@ -4,10 +4,12 @@ Owns `crates/core/src/session/`, `crates/core/src/api/session.rs`.
 Reference (in `reference/element-web/`, see `docs/reference-map.md`): `apps/web/src/components/structures/auth/`, `apps/web/src/Lifecycle.ts`,
 `apps/web/src/settings/` (account tab), `apps/desktop/src/protocol.ts` (OIDC redirect).
 
-- [ ] **1.1 Homeserver discovery** (M1) — extend the W0.9 `ServerInfo` slice with
+- [x] **1.1 Homeserver discovery** (M1) — extend the W0.9 `ServerInfo` slice with
   `.well-known` resolution and login-flow detection (password, SSO providers, OIDC/MAS).
-- [ ] **1.2 Password login + logout** (M1) — store session (keyring for tokens, sqlite
+  Deviation: OIDC/MAS is reported as `ServerInfo.oidc_issuer`, not as a `LoginFlow` variant (MAS is not a `/login` flow).
+- [x] **1.2 Password login + logout** (M1) — store session (keyring for tokens, sqlite
   store in data dir per account), logout clears both. Test with mock server.
+  Deviations: `LoginPassword.password` is a `Password` newtype (redacted `Debug`); contract request w1-1 (`cancel_all` closes the list registry for good, so re-login cannot spawn lists).
 - [ ] **1.3 Session restore** (M1) — on start, restore from keyring, emit `Restored` or
   `LoginRequired`; handle soft logout (token invalidated → re-auth keeps store).
 - [ ] **1.4 SSO login** (M1) — local loopback redirect server, open browser via
