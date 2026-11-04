@@ -29,6 +29,13 @@ decision in `plan/contract-requests/` (or ask Em).
 - **D21** Encrypted search = matrix-sdk `experimental-search` (`matrix-sdk-search`), not
   seshat: seshat pins serde 1.0.118 and rusqlite 0.31, which can't share a graph with
   matrix-sdk (Em, 2026-11-04).
+- **D22** Media cache: unencrypted media is cached as-is; encrypted media is cached as the
+  downloaded ciphertext and decrypted on each read (AES-CTR is cheap), so no decrypted
+  content is ever written to disk outside the encrypted stores (Em, 2026-11-04).
+- **D23** Fonts: Inter (SIL OFL) and Twemoji COLR (graphics CC-BY 4.0, the emoji font
+  Element ships) bundled in `ui/assets/fonts/` from their official releases, with their
+  licence files and an attribution in Help & About. If iced can't render Twemoji's COLR
+  glyphs, Noto Color Emoji (OFL) instead; system emoji font as the last fallback.
 - **D13** Builds: `sccache` shared across worktrees, `mold` linker on Linux (W0.1
   `.cargo/config.toml`). A shared `CARGO_TARGET_DIR` is forbidden: it serialises agents.
 - **D14** References pinned: element-web commit `2bde9ff` (develop, 2026-11-04),
