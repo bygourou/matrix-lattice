@@ -14,8 +14,9 @@ passed sanitised (ammonia allow-list from element-web `HtmlUtils`), rendering is
   back-pagination, focus mode on an event (jump to event / permalink); keep the 3 most
   recent timelines warm for fast room switching.
   Deviation: `Focus` is a command (ListKey has no focus param). SendText/paginate use the room's current timeline (even if focused on an old event): to decide. Logout must clear the warm cache (W1 calls it; not wired). read_by keeps the sender's implicit receipt.
-- [ ] **3.2a Send text** (M1) — plain + markdown (pulldown-cmark → `formatted_body`),
+- [x] **3.2a Send text** (M1) — plain + markdown (pulldown-cmark → `formatted_body`),
   emote, notice.
+  Needs contract request w3-1 (`#![recursion_limit = "256"]` in core/src/lib.rs, W0/W9): without it `Timeline::send` overflows the Send check; the branch does not compile until it is applied.
 - [ ] **3.2b Send queue** (M1) — local echo, failed send + retry/cancel, send queue state
   per room.
 - [ ] **3.3 Replies, edits, redactions** (M1) — reply (incl. in thread), edit + edit
