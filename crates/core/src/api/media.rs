@@ -8,12 +8,21 @@ use super::{MxcUri, RequestId};
 
 /// Where a media file lives: opaque to the UI, handed back to [`MediaCmd::Fetch`].
 /// Timeline items carry one per image, file, avatar or thumbnail.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct MediaRef {
     /// The `mxc://` URI (of the ciphertext for encrypted media).
     pub uri: MxcUri,
     /// The SDK `MediaSource` as JSON. Plain data for the UI, parsed only by the core.
     pub source_json: String,
+}
+
+// `source_json` holds the AES key and IV of encrypted media: never print it.
+impl std::fmt::Debug for MediaRef {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("MediaRef")
+            .field("uri", &self.uri)
+            .finish_non_exhaustive()
+    }
 }
 
 /// Size asked for a thumbnail; the server may answer with another size.

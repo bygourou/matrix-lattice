@@ -22,8 +22,9 @@ passed sanitised (ammonia allow-list from element-web `HtmlUtils`), rendering is
 - [ ] **3.4 Reactions** (M1) — toggle, aggregated counts with senders.
 - [ ] **3.5 Receipts, read marker, typing** (M1) — send read receipt / fully-read,
   private receipts setting, read-by avatars per event, typing notices in/out.
-- [ ] **3.6 Media download** (M1) — `MediaCmd::Fetch{source, thumbnail size}` with
+- [x] **3.6 Media download** (M1) — `MediaCmd::Fetch{source, thumbnail size}` with
   encrypted media decryption, disk cache (LRU, size-bounded), blurhash.
+  Deviation: no encrypted-source test; decrypted media is stored in clear in the cache dir; a file above 500 MiB is kept until the next eviction pass.
 - [ ] **3.7 Media upload** (M2) — images (thumbnail + dimensions + blurhash), video
   (first frame via `ffmpeg`-free path: send without thumbnail if unavailable), audio,
   files; progress evt, cancel; size limit from `/media/config`.
