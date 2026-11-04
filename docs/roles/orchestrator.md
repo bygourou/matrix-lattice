@@ -20,7 +20,8 @@ the brief needs. The W file checkboxes are the state: start a **fresh session pe
    `haiku-implementer` subagents: disjoint file lists, preferably different crates or
    modules (they share the worktree; a red check caused by a sibling's half-done edit
    is rerun, not fixed).
-4. For each result: run `tools/check -p <crate>` yourself (once), then `haiku-reviewer`
+4. For each result (also when an implementer was interrupted or reports "not verified"):
+   run `tools/check -p <crate>` yourself (once), then `haiku-reviewer`
    with the brief and the file list (run `git add -N <new files>` first so
    `git diff -- <files>` shows them). Failing → send the failure
    lines back to the same implementer (SendMessage), max 2 rounds, then fix or re-split.
@@ -45,11 +46,12 @@ implements it; W9 arbitrates breaking changes. Meanwhile build against a local s
 Read docs/roles/implementer.md first (reviewers: docs/roles/reviewer.md).
 Task <id> — <title>
 Goal: <2 lines, user-visible outcome>
-Read first: <exact files, ≤ 5>, plan/sdk-notes/<area>.md lines <a>-<b>,
+Read first: <exact files, ≤ 5, with lines <a>-<b> when only part matters>,
+  the files defining the types it will use, plan/sdk-notes/<area>.md lines <a>-<b>,
   reference: <one element-web/elements-modding file from docs/reference-map.md, if useful>
 Write/modify only: <files>
 Behaviour: <bullets, incl. edge cases and error cases>
-Tests: <cases>; run: tools/check -p <crate> <filter>
+Tests: <cases, named <behaviour>_<condition>>; run: tools/check -p <crate> <filter>
 UI tasks: gallery page <name> with fixtures <list>; verify: tools/ui-dump <page>
   (tools/shot <page> only if the task is about looks)
 Done when: <acceptance bullets>

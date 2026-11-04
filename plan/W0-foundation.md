@@ -142,8 +142,16 @@ roots) belong to W9; `ui/src/app.rs` and `ui/src/screens/mod.rs` belong to W6.
     `ws/w5-ui-foundation`, `ws/w6-ui-screens`, `ws/w7-platform`, `ws/w8-calls`, `ws/w10-mods`;
     each worktree links `reference` to the main checkout's copy (one element-web
     checkout, excluded via `.git/info/exclude`).
-- [ ] **0.11 Harness check** (M1) — run `tools/fetch-reference`, `tools/check` on each
+- [x] **0.11 Harness check** (M1) — run `tools/fetch-reference`, `tools/check` on each
   crate, the ownership hook in the `ws/w2` worktree (owned file passes, `Cargo.toml` and
   the main checkout are blocked), `tools/check-ownership`, and one dry-run brief with
   `haiku-implementer` on a trivial task; fix the docs wherever the agent hesitated or
   read more than the brief. Note its token usage here.
+    Result: fetch-reference OK (2.5 s, already present); tools/check OK on the 6 crates;
+    hook in ws/w2: owned file, own api file and contract request pass; Cargo.toml, another
+    area, the main checkout and another worktree are blocked; check-ownership catches a
+    Bash-written Cargo.toml. Dry run (W2 Ping test): passed, first check in a fresh worktree
+    2 min 9 s (sccache warm), ~24k tokens (report turn; the first turn's count was lost in
+    a session crash). Docs fixed from its feedback: brief template gives line ranges and the
+    type files, test names `<behaviour>_<condition>`, 5 s test timeout, filter semantics in
+    docs/testing.md, orchestrator reruns the check when an implementer is interrupted.

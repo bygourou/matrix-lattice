@@ -32,7 +32,8 @@
   `mock_*` for: mount a `wiremock::Mock` on `server.server()` (see
   `fetch_lists_versions_and_login_flows`).
 - Name tests `<behaviour>_<condition>` (e.g. `login_fails_on_wrong_password`).
-- No sleeps: await events with a timeout helper from `core::test_util`.
+- No sleeps: await events with `core::test_util::await_event` and a 5 s timeout (enough
+  for a cold CI runner; a passing test never waits that long).
 - No network, no real keyring in unit tests (use `core::test_util::MemorySecrets`).
 - OS access only through the ports in `core/src/ports.rs`; `core` never depends on
   `platform`.
