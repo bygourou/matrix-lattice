@@ -1,6 +1,24 @@
 //! Matrix logic behind the [`api`] contract. No UI dependencies; OS access only
 //! through the [`ports`] traits (`platform` implements them, `app` injects them).
+//!
+//! [`Core::start`] runs the dispatch loop, which routes each command area to its
+//! [`AreaHandler`](ctx::AreaHandler) in `<area>/mod.rs`.
 
 pub mod api;
+pub mod ctx;
+pub mod lists;
 pub mod ports;
+mod runtime;
 pub mod test_util;
+
+pub mod calls;
+pub mod crypto;
+pub mod extras;
+pub mod media;
+pub mod rooms;
+pub mod search;
+pub mod session;
+pub mod settings;
+pub mod timeline;
+
+pub use runtime::Core;

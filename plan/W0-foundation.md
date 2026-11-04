@@ -56,7 +56,7 @@ roots) belong to W9; `ui/src/app.rs` and `ui/src/screens/mod.rs` belong to W6.
     `MxcUri`; `CoreHandle::channel()` returns the core side (`CoreEndpoint`) so tests and
     the gallery can fake a core; `CoreHandle::closed()` (the broadcast never closes);
     `SecretStore` is blocking (call via `spawn_blocking`); `test_util` always compiled.
-- [ ] **0.3 Core runtime** (M1) — `core/src/lib.rs`: `Core::start(config) -> CoreHandle`,
+- [x] **0.3 Core runtime** (M1) — `core/src/lib.rs`: `Core::start(config) -> CoreHandle`,
   dispatch loop routing each `Command` area to a `trait AreaHandler` impl in
   `core/src/<area>/mod.rs` (empty impls, all 9 areas: session, rooms, timeline, media,
   crypto, search, settings, calls, extras), so workstreams fill their handler without
@@ -65,10 +65,15 @@ roots) belong to W9; `ui/src/app.rs` and `ui/src/screens/mod.rs` belong to W6.
   sender and the list-stream registry. Internal taps: `ctx.taps()` broadcast of decrypted
   `m.room.message` and `m.room.redaction` events seen by sync (filled by W3.20). `core::test_util` with an
   `await_event(timeout, predicate)` helper. Done: dispatch test.
-- [ ] **0.3b Platform skeleton** (M1) — `platform::secrets` (keyring impl of
+    Notes: `AreaHandler` has an associated `Cmd` and a default `subscribe_list`;
+    producers run through `ctx.lists()` (`ListRegistry`, cancelled on shutdown); taps are
+    `ctx::Tap` (Message/Redaction, plain data); client via `ctx.client()`/`set_client`.
+- [x] **0.3b Platform skeleton** (M1) — `platform::secrets` (keyring impl of
   `SecretStore` + Linux fallback stub), `platform::open` (`UrlOpener`),
   `platform::paths` (data/cache/log dirs), wired in `app`. Done: `app` starts core with
   real ports; unit test with `MemorySecrets`.
+    Notes: `SystemOpener` only opens http/https/mailto; no keyring backend →
+    `UnavailableSecrets` stub (W7.3 replaces it); `brand::ORG_QUALIFIER`/`ORG_NAME` added.
 - [ ] **0.4 UI shell skeleton** (M1) — `ui` crate: `App` (iced `application`) in
   `ui/src/app.rs` with a `Screen` enum and `Message` enum that **already contain every
   screen module** (`screens/{auth,shell,room_list,room,…,call,extras}/mod.rs` as empty

@@ -59,7 +59,12 @@ mod tests {
         let guard = init(dir.path()).unwrap();
         tracing::info!("hello from test");
         drop(guard);
-        let files: Vec<_> = std::fs::read_dir(dir.path()).unwrap().collect();
+        let files: Vec<_> = std::fs::read_dir(dir.path())
+            .unwrap()
+            .map(|f| f.unwrap().path())
+            .collect();
         assert_eq!(files.len(), 1);
+        let content = std::fs::read_to_string(&files[0]).unwrap();
+        assert!(content.contains("hello from test"), "log was: {content}");
     }
 }

@@ -4,7 +4,11 @@
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
 
+use tokio::sync::broadcast::{self, error::RecvError};
+
+use crate::api::Event;
 use crate::ports::{CoreConfig, PortError, SecretStore, UrlOpener};
 
 /// In-memory [`SecretStore`] for tests; never touches a real keyring.
@@ -64,9 +68,59 @@ pub fn test_config(dir: &Path) -> CoreConfig {
     }
 }
 
+/// Waits for the first event matching `pred` and skips the others, for at most `timeout`.
+/// `None` on timeout or once the broadcast is closed. Use this instead of sleeps.
+pub async fn await_event(
+    rx: &mut broadcast::Receiver<Event>,
+    timeout: Duration,
+    mut pred: impl FnMut(&Event) -> bool,
+) -> Option<Event> {
+    let wait = async {
+        loop {
+            match rx.recv().await {
+                Ok(event) => {
+                    if pred(&event) {
+                        return Some(event);
+                    }
+                }
+                Err(RecvError::Lagged(_)) => {}
+                Err(RecvError::Closed) => return None,
+            }
+        }
+    };
+    tokio::time::timeout(timeout, wait).await.ok().flatten()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::api::{RequestId, SessionEvt};
+
+    #[tokio::test]
+    async fn await_event_skips_non_matching_and_times_out() {
+        let (tx, mut rx) = broadcast::channel(8);
+        let wanted = RequestId::next();
+        tx.send(Event::Session(SessionEvt::Pong {
+            request: RequestId::next(),
+        }))
+        .unwrap();
+        tx.send(Event::Session(SessionEvt::Pong { request: wanted }))
+            .unwrap();
+
+        let got = await_event(
+            &mut rx,
+            Duration::from_secs(1),
+            |evt| matches!(evt, Event::Session(SessionEvt::Pong { request }) if *request == wanted),
+        )
+        .await;
+        assert_eq!(
+            got,
+            Some(Event::Session(SessionEvt::Pong { request: wanted }))
+        );
+
+        let none = await_event(&mut rx, Duration::from_millis(10), |_| true).await;
+        assert_eq!(none, None);
+    }
 
     #[test]
     fn memory_secrets_set_get_delete() {
