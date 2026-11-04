@@ -1,0 +1,34 @@
+# Merged over the generated MAS config by setup.sh into data/mas/config.yaml (keys and
+# secrets stay in data/mas/generated.yaml). Dicts are merged, lists replaced.
+# Dev-only values: never reuse this shared secret outside testing/.
+http:
+  public_base: http://localhost:8080/
+  issuer: http://localhost:8080/
+  listeners:
+    - name: web
+      resources:
+        - name: discovery
+        - name: human
+        - name: oauth
+        - name: compat
+        - name: graphql
+        - name: assets
+        - name: adminapi
+      binds:
+        - address: "[::]:8080"
+
+database:
+  uri: postgresql://mas:mas@postgres/mas
+
+matrix:
+  kind: synapse
+  homeserver: localhost
+  endpoint: http://synapse:8008/
+  secret: lattice-dev-shared-secret
+
+# Password schemes come from the generated config (lists are merged, not replaced).
+passwords:
+  enabled: true
+
+account:
+  password_registration_enabled: true

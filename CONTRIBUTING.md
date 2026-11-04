@@ -48,7 +48,13 @@ The default build needs only `libxkbcommon` (Linux). Optional features need more
 | `calls` (`core`) | downloads a prebuilt libwebrtc at build time |
 
 Keyring (Secret Service) and notifications go through `zbus` (pure Rust) and need no
-dev package.
+dev package. CI (`.github/workflows/ci.yml`) installs the `tray` and `audio` packages on
+Ubuntu and runs clippy with those features, so OS code is linted even if your machine
+can't build it.
+
+## Test homeserver
+
+`testing/` runs Synapse + MAS in Docker for end-to-end tests: see `testing/README.md`.
 
 ## Checking your work
 

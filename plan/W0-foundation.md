@@ -88,12 +88,18 @@ roots) belong to W9; `ui/src/app.rs` and `ui/src/screens/mod.rs` belong to W6.
     `ui::t!`, English bundle from `i18n/en/*.ftl`; `theme`/`widgets` mod stubs for W5.
     Gallery `Page { name, fixtures, build }` + `PageView`, `--page/--fixture` CLI; its
     dev labels are plain strings (not `t!`).
-- [ ] **0.5 CI** (M1) — GitHub Actions: fmt, clippy `-D warnings`, test on ubuntu/windows/
+- [x] **0.5 CI** (M1) — GitHub Actions: fmt, clippy `-D warnings`, test on ubuntu/windows/
   macos, sccache cache, `tools/check-ownership` on PRs from `ws/*`. Linux deps
   (`libxkbcommon`, `libdbus`, `libsecret`…) documented in `CONTRIBUTING.md`.
-- [ ] **0.6 Test infra** (M1) — `testing/docker-compose.yml` (Synapse with simplified
+    Notes: not run on GitHub yet (no remote). Linux job also lints `platform` with
+    `tray,audio`. Ownership job checks out `$GITHUB_HEAD_REF` (the script needs a branch).
+- [x] **0.6 Test infra** (M1) — `testing/docker-compose.yml` (Synapse with simplified
   sliding sync + MAS for OIDC), `testing/seed.sh` (create users alice/bob, a few rooms,
   encrypted DM), `testing/README.md`. Done: `docker compose up` + seed works locally.
+    Notes: run `./setup.sh` first (generates keys/secrets into git-ignored `data/`);
+    nginx on :8008 routes legacy login/logout/refresh to MAS (password login) and the rest
+    to Synapse. Pinned Synapse v1.164.2, MAS 1.28.0. Verified from scratch: seed, password
+    login, OIDC metadata (issuer `http://localhost:8080/`), simplified sliding sync.
 - [x] **0.7 UI extension points** (M1) — `ui/src/extensions/mod.rs`: registry types that
   W6 screens query: room context menu items, message context menu items, space-bar
   slots, settings tabs, composer buttons, composer decoration providers, room-list
