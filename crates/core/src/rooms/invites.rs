@@ -378,4 +378,46 @@ mod tests {
             })
         );
     }
+
+    /// The request an answer event is for; `None` for anything else.
+    fn answered(evt: &Event) -> Option<RequestId> {
+        match evt {
+            Event::Rooms(RoomsEvt::ActionDone { request })
+            | Event::Rooms(RoomsEvt::InvitePreview { request, .. }) => Some(*request),
+            Event::Error { request, .. } => *request,
+            _ => None,
+        }
+    }
+
+    /// Runs the four invite commands on `room`, then checks that each request got
+    /// exactly one answer. The commands are awaited, so every answer is already queued.
+    async fn check_answers_once(ctx: &CoreCtx, rx: &mut broadcast::Receiver<Event>, room: &str) {
+        let requests: Vec<RequestId> = (0..4).map(|_| RequestId::next()).collect();
+        let id = RoomId::from(room);
+        preview(requests[0], id.clone(), ctx).await;
+        accept(requests[1], id.clone(), ctx).await;
+        decline(requests[2], id.clone(), false, ctx).await;
+        decline(requests[3], id, true, ctx).await;
+
+        let mut answers = Vec::new();
+        while let Ok(evt) = rx.try_recv() {
+            answers.extend(answered(&evt));
+        }
+        for request in requests {
+            let count = answers.iter().filter(|got| **got == request).count();
+            assert_eq!(count, 1, "{request:?} in {room} got {count} answers");
+        }
+    }
+
+    #[tokio::test]
+    async fn every_invite_command_answers_once() {
+        let mut h = harness(joined_rooms()).await;
+        let (bare_tx, mut bare_rx) = broadcast::channel(16);
+        let bare = CoreCtx::new(test_util::test_config(h._dir.path()), bare_tx);
+
+        // An unknown room, a joined room (not an invite), and a context with no client.
+        check_answers_once(&h.ctx, &mut h.rx, "!missing:localhost").await;
+        check_answers_once(&h.ctx, &mut h.rx, JOINED).await;
+        check_answers_once(&bare, &mut bare_rx, ROOM).await;
+    }
 }

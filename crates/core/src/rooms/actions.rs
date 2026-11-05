@@ -104,10 +104,11 @@ mod tests {
     use std::path::Path;
     use std::time::Duration;
 
+    use matrix_sdk::config::SyncSettings;
     use matrix_sdk::test_utils::mocks::MatrixMockServer;
     use serde_json::json;
     use tokio::sync::broadcast;
-    use wiremock::matchers::{method, path_regex};
+    use wiremock::matchers::{method, path, path_regex};
     use wiremock::{Mock, ResponseTemplate};
 
     use super::*;
@@ -221,5 +222,167 @@ mod tests {
                 kind: ErrorKind::Auth,
             })
         );
+    }
+
+    #[tokio::test]
+    async fn low_priority_sets_tag() {
+        let server = MatrixMockServer::new().await;
+        let dir = tempfile::tempdir().unwrap();
+        let (ctx, mut rx) = joined_ctx(&server, dir.path()).await;
+        Mock::given(method("PUT"))
+            .and(path_regex(
+                r"^/_matrix/client/v3/user/.*/rooms/.*/tags/m\.lowpriority$",
+            ))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
+            .expect(1)
+            .mount(server.server())
+            .await;
+        let request = RequestId::next();
+
+        set_low_priority(request, RoomId::from(ROOM), true, &ctx).await;
+
+        let got = await_event(&mut rx, TIMEOUT, |evt| {
+            matches!(evt, Event::Rooms(RoomsEvt::ActionDone { request: got }) if *got == request)
+        })
+        .await;
+        assert_eq!(got, Some(Event::Rooms(RoomsEvt::ActionDone { request })));
+        server.server().verify().await;
+    }
+
+    #[tokio::test]
+    async fn set_unread_true_sets_flag() {
+        let server = MatrixMockServer::new().await;
+        let dir = tempfile::tempdir().unwrap();
+        let (ctx, mut rx) = joined_ctx(&server, dir.path()).await;
+        Mock::given(method("PUT"))
+            .and(path_regex(
+                r"^/_matrix/client/v3/user/.*/rooms/.*/account_data/m\.marked_unread$",
+            ))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
+            .expect(1)
+            .mount(server.server())
+            .await;
+        let request = RequestId::next();
+
+        set_unread(request, RoomId::from(ROOM), true, &ctx).await;
+
+        let got = await_event(&mut rx, TIMEOUT, |evt| {
+            matches!(evt, Event::Rooms(RoomsEvt::ActionDone { request: got }) if *got == request)
+        })
+        .await;
+        assert_eq!(got, Some(Event::Rooms(RoomsEvt::ActionDone { request })));
+        server.server().verify().await;
+    }
+
+    #[tokio::test]
+    async fn set_unread_false_sends_receipt() {
+        let server = MatrixMockServer::new().await;
+        let dir = tempfile::tempdir().unwrap();
+        let client = server.client_builder().build().await;
+        // A joined room whose last message is `$last:localhost`: the receipt goes on it.
+        Mock::given(method("GET"))
+            .and(path("/_matrix/client/v3/sync"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "next_batch": "s1",
+                "rooms": { "join": { ROOM: {
+                    "state": { "events": [] },
+                    "timeline": {
+                        "limited": false,
+                        "prev_batch": "p",
+                        "events": [{
+                            "type": "m.room.message",
+                            "event_id": "$last:localhost",
+                            "sender": "@alice:localhost",
+                            "origin_server_ts": 1,
+                            "content": { "msgtype": "m.text", "body": "hi" }
+                        }]
+                    }
+                } } }
+            })))
+            .mount(server.server())
+            .await;
+        // The SDK computes latest events lazily, in a background task, for rooms
+        // it listens to and only once the event cache is subscribed. Wait until
+        // the room reports one, so the receipt path is taken.
+        let room_id = matrix_sdk::ruma::RoomId::parse(ROOM).unwrap();
+        client.event_cache().subscribe().unwrap();
+        let mut updates = client.room_info_notable_update_receiver();
+        client.sync_once(SyncSettings::default()).await.unwrap();
+        client
+            .latest_events()
+            .await
+            .listen_to_room(&room_id)
+            .await
+            .unwrap();
+        let has_latest = || {
+            client
+                .get_room(&room_id)
+                .is_some_and(|room| room.latest_event().event_id().is_some())
+        };
+        let _ = tokio::time::timeout(TIMEOUT, async {
+            loop {
+                if has_latest() {
+                    return;
+                }
+                match updates.recv().await {
+                    Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => {}
+                    Err(broadcast::error::RecvError::Closed) => return,
+                }
+            }
+        })
+        .await;
+        assert!(has_latest(), "latest event was never computed");
+        let (tx, mut rx) = broadcast::channel(16);
+        let ctx = CoreCtx::new(test_util::test_config(dir.path()), tx);
+        ctx.set_client(Some(client));
+        server
+            .mock_send_receipt(ReceiptType::Read)
+            .ok()
+            .mock_once()
+            .mount()
+            .await;
+        let request = RequestId::next();
+
+        set_unread(request, RoomId::from(ROOM), false, &ctx).await;
+
+        let got = await_event(&mut rx, TIMEOUT, |evt| {
+            matches!(evt, Event::Rooms(RoomsEvt::ActionDone { request: got }) if *got == request)
+        })
+        .await;
+        assert_eq!(got, Some(Event::Rooms(RoomsEvt::ActionDone { request })));
+        server.verify().await;
+    }
+
+    #[tokio::test]
+    async fn forget_emits_action_done() {
+        let server = MatrixMockServer::new().await;
+        let dir = tempfile::tempdir().unwrap();
+        let client = server.client_builder().build().await;
+        Mock::given(method("GET"))
+            .and(path("/_matrix/client/v3/sync"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "next_batch": "s1",
+                "rooms": { "leave": { ROOM: {
+                    "state": { "events": [] },
+                    "timeline": { "events": [], "limited": false, "prev_batch": "p" }
+                } } }
+            })))
+            .mount(server.server())
+            .await;
+        client.sync_once(SyncSettings::default()).await.unwrap();
+        let (tx, mut rx) = broadcast::channel(16);
+        let ctx = CoreCtx::new(test_util::test_config(dir.path()), tx);
+        ctx.set_client(Some(client));
+        server.mock_room_forget().ok().mock_once().mount().await;
+        let request = RequestId::next();
+
+        forget(request, RoomId::from(ROOM), &ctx).await;
+
+        let got = await_event(&mut rx, TIMEOUT, |evt| {
+            matches!(evt, Event::Rooms(RoomsEvt::ActionDone { request: got }) if *got == request)
+        })
+        .await;
+        assert_eq!(got, Some(Event::Rooms(RoomsEvt::ActionDone { request })));
+        server.verify().await;
     }
 }

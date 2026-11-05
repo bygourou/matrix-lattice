@@ -9,10 +9,11 @@ use matrix_sdk::ruma::events::{
     AnySyncMessageLikeEvent, AnySyncTimelineEvent, SyncMessageLikeEvent,
 };
 use matrix_sdk::ruma::serde::Raw;
-use matrix_sdk::{Room, RoomState};
+use matrix_sdk::{Client, Room, RoomState};
 use matrix_sdk_base::latest_event::LatestEventValue;
 use matrix_sdk_ui::room_list_service::{RoomListItem, RoomListLoadingState};
 use matrix_sdk_ui::sync_service::SyncService;
+use tokio::sync::broadcast::error::{RecvError, TryRecvError};
 use tokio::sync::{Notify, watch};
 
 use super::RoomsState;
@@ -79,6 +80,10 @@ async fn produce(
     let (entries, controller) = room_list.entries_with_dynamic_adapters(PAGE_SIZE);
     let mut entries = pin!(entries);
 
+    // Subscribed before priming, so no update of a room gets lost in between.
+    let client = service.room_list_service().client().clone();
+    let mut notable = client.room_info_notable_update_receiver();
+
     // Empty initial list until the first real reset.
     if sink.reset(Vec::new()).await == SinkState::Closed {
         return;
@@ -86,9 +91,7 @@ async fn produce(
     // The text filter drops rooms without a cached name, and the SDK does not re-run the
     // filter when a name gets cached later. So every room gets its name before the filter
     // is set: rooms the filter rejects never reach a batch, so batches alone cannot prime them.
-    for room in service.room_list_service().client().rooms() {
-        prime_name(&room).await;
-    }
+    prime_all(&client).await;
     controller.set_filter(build_filter(&query_rx.borrow_and_update()));
 
     let mut snapshot: Vec<RoomSummary> = Vec::new();
@@ -108,6 +111,35 @@ async fn produce(
                     return;
                 }
                 controller.set_filter(build_filter(&query_rx.borrow_and_update()));
+            }
+            update = notable.recv() => {
+                // The text filter hides a room whose name is not cached. The SDK caches names
+                // during sync, so this is a fallback for a room that reaches the list without
+                // one: name it, then filter again so it shows up. Without a text query the
+                // filter does not read names, so there is no refilter (a refilter is a full reset).
+                let mut named = match update {
+                    Ok(update) => prime_missing(&client, &update.room_id).await,
+                    Err(RecvError::Lagged(_)) => prime_all(&client).await,
+                    // Unreachable while `client` is held here, since it keeps the sender alive.
+                    // Ending the producer is the safe fallback.
+                    Err(RecvError::Closed) => return,
+                };
+                // Name the updates that queued up meanwhile, so one refilter covers them all.
+                loop {
+                    match notable.try_recv() {
+                        Ok(update) => named |= prime_missing(&client, &update.room_id).await,
+                        Err(TryRecvError::Lagged(_)) => named |= prime_all(&client).await,
+                        Err(TryRecvError::Empty) => break,
+                        Err(TryRecvError::Closed) => return,
+                    }
+                }
+                // Only a text query reads the names. The query change is marked seen here, so
+                // the query arm does not refilter a second time. Without text, the query arm
+                // applies the change when it fires.
+                let has_text = !query_rx.borrow().text.trim().is_empty();
+                if named && has_text {
+                    controller.set_filter(build_filter(&query_rx.borrow_and_update()));
+                }
             }
             _ = more_rooms.notified() => controller.add_one_page(),
             changed = sync_rx.changed() => {
@@ -138,6 +170,30 @@ async fn prime_name(room: &Room) {
     if let Err(err) = room.display_name().await {
         tracing::warn!(%err, "room list: display name failed");
     }
+}
+
+/// Primes the name of `room_id` if it has none yet. Returns `true` when it primed one.
+async fn prime_missing(client: &Client, room_id: &matrix_sdk::ruma::RoomId) -> bool {
+    let Some(room) = client.get_room(room_id) else {
+        return false;
+    };
+    if room.cached_display_name().is_some() {
+        return false;
+    }
+    prime_name(&room).await;
+    true
+}
+
+/// Primes the names of every room the client knows. Returns `true` when it primed one.
+async fn prime_all(client: &Client) -> bool {
+    let mut primed = false;
+    for room in client.rooms() {
+        if room.cached_display_name().is_none() {
+            prime_name(&room).await;
+            primed = true;
+        }
+    }
+    primed
 }
 
 /// Primes the names of every room a batch carries, before the batch is mapped.
@@ -283,11 +339,22 @@ fn membership_of(state: RoomState) -> Membership {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::time::Duration;
+
     use eyeball_im::Vector;
+    use matrix_sdk::test_utils::mocks::MatrixMockServer;
+    use matrix_sdk_ui::room_list_service::ALL_ROOMS_LIST_NAME;
     use serde_json::json;
+    use tokio::sync::broadcast;
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, ResponseTemplate};
 
     use super::*;
-    use crate::api::list_channel;
+    use crate::api::{ListStream, RoomsCmd, list_channel};
+    use crate::ctx::AreaHandler;
+    use crate::rooms::RoomsHandler;
+    use crate::test_util;
 
     #[test]
     fn diff_batch_maps_in_order() {
@@ -386,6 +453,129 @@ mod tests {
 
         let diffs = vec![ListDiff::PushBack(summary("!a:b.c"))];
         assert!(!send_batch(&mut sink, &[], diffs).await);
+    }
+
+    /// A sliding-sync response with one all-rooms list holding `rooms` (id, name) in order.
+    /// Each room carries its name as an `m.room.name` state event, the only place the SDK
+    /// reads a name from.
+    fn sync_response(rooms: &[(&str, &str)]) -> serde_json::Value {
+        // `v5::Response` is neither serializable nor deserializable, so the wire JSON is built.
+        let ids: Vec<&str> = rooms.iter().map(|(id, _)| *id).collect();
+        let room_map: serde_json::Map<String, serde_json::Value> = rooms
+            .iter()
+            .map(|(id, name)| {
+                let room = json!({
+                    "initial": true,
+                    "required_state": [{
+                        "type": "m.room.name",
+                        "event_id": "$name:b.c",
+                        "sender": "@alice:b.c",
+                        "origin_server_ts": 1,
+                        "state_key": "",
+                        "content": {"name": name},
+                    }],
+                });
+                (id.to_string(), room)
+            })
+            .collect();
+        json!({
+            "pos": "0",
+            "lists": {
+                ALL_ROOMS_LIST_NAME: {
+                    "count": ids.len(),
+                    "ops": [{"op": "SYNC", "range": [0, ids.len() - 1], "room_ids": ids}],
+                },
+            },
+            "rooms": room_map,
+        })
+    }
+
+    /// Applies the diffs of `stream` to `list` until `done` holds.
+    async fn fold_until(
+        stream: &mut ListStream<RoomSummary>,
+        list: &mut Vec<RoomSummary>,
+        done: impl Fn(&[RoomSummary]) -> bool,
+    ) {
+        while !done(list) {
+            let diff = stream.next().await.expect("the list stream ended early");
+            diff.apply(list).expect("diff applies to the list");
+        }
+    }
+
+    /// A room that syncs after a text query is set reaches the list stream. The SDK names it
+    /// during the sync, so the filter sees its name when it arrives.
+    #[tokio::test]
+    async fn room_list_stream_shows_late_room_matching_query() {
+        const LUNCH: &str = "!lunch:b.c";
+        const PIZZA: &str = "!pizza:b.c";
+        let server = MatrixMockServer::new().await;
+        server
+            .mock_versions()
+            .with_simplified_sliding_sync()
+            .ok()
+            .mount()
+            .await;
+        // The first sync knows only the lunch room; the second adds the pizza room.
+        // `flipped` switches the answers, since a `MatrixMock` always answers the same.
+        let first = sync_response(&[(LUNCH, "Lunch Club")]);
+        let second = sync_response(&[(LUNCH, "Lunch Club"), (PIZZA, "Pizza Night")]);
+        let flipped = Arc::new(AtomicBool::new(false));
+        let answer = Arc::clone(&flipped);
+        Mock::given(method("POST"))
+            .and(path(
+                "/_matrix/client/unstable/org.matrix.simplified_msc3575/sync",
+            ))
+            .respond_with(move |_: &wiremock::Request| {
+                let body = if answer.load(Ordering::SeqCst) {
+                    &second
+                } else {
+                    &first
+                };
+                ResponseTemplate::new(200).set_body_json(body)
+            })
+            .mount(server.server())
+            .await;
+        let client = server.client_builder().build().await;
+
+        let dir = tempfile::tempdir().unwrap();
+        let (events, _rx) = broadcast::channel(64);
+        let ctx = CoreCtx::new(test_util::test_config(dir.path()), events);
+        ctx.set_client(Some(client));
+
+        let handler = RoomsHandler::default();
+        let (sink, mut stream) = list_channel::<RoomSummary>(16);
+        handler
+            .subscribe_list(ListSubscription::new(ListKey::RoomList, sink), &ctx)
+            .await;
+
+        let has =
+            |list: &[RoomSummary], id: &str| list.iter().any(|room| room.id == RoomId::from(id));
+        let mut list = Vec::new();
+        tokio::time::timeout(Duration::from_secs(5), async {
+            // The lunch room is listed, with its name.
+            fold_until(&mut stream, &mut list, |list| has(list, LUNCH)).await;
+            // A text query that the lunch room does not match hides it.
+            let query = RoomListQuery {
+                text: "pizza".to_owned(),
+                ..Default::default()
+            };
+            handler
+                .handle(RoomsCmd::SetRoomListQuery(query), &ctx)
+                .await;
+            fold_until(&mut stream, &mut list, |list| !has(list, LUNCH)).await;
+            // The pizza room syncs now, while the query is set.
+            flipped.store(true, Ordering::SeqCst);
+            fold_until(&mut stream, &mut list, |list| has(list, PIZZA)).await;
+        })
+        .await
+        .expect("the pizza room arrives within 5s");
+
+        let room = list
+            .iter()
+            .find(|room| room.id == RoomId::from(PIZZA))
+            .expect("the pizza room is listed");
+        assert_eq!(room.name, "Pizza Night");
+        assert_eq!(room.membership, Membership::Joined);
     }
 
     #[test]

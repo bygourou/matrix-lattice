@@ -16,6 +16,9 @@ use std::sync::{Arc, OnceLock};
 use crate::api::{Area, Event, ListKey, ListSubscription, RoomsCmd, RoomsEvt};
 use crate::ctx::{AreaHandler, CoreCtx};
 
+/// Key of the task that starts and stops sync with the client, in the core's task registry.
+const CLIENT_WATCH_TASK: &str = "rooms.client_watch";
+
 /// Handles [`RoomsCmd`].
 #[derive(Debug, Default)]
 pub struct RoomsHandler {
@@ -34,8 +37,11 @@ impl RoomsHandler {
             // Subscribe here, not in the task: a client set before the task runs is still seen.
             let changes = ctx.client_changes();
             let state = Arc::clone(&self.state);
-            let ctx = ctx.clone();
-            tokio::spawn(async move { sync::watch_client(&state, &ctx, changes).await });
+            let task_ctx = ctx.clone();
+            let task = tokio::spawn(async move {
+                sync::watch_client(&state, &task_ctx, changes).await;
+            });
+            ctx.replace_task(CLIENT_WATCH_TASK, task.abort_handle());
         });
     }
 }

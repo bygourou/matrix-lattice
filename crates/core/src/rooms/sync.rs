@@ -31,6 +31,12 @@ pub(super) async fn start(state: &RoomsState, ctx: &CoreCtx) {
         ctx.error(Area::Rooms, None, ErrorKind::Auth);
         return;
     };
+    start_with(state, ctx, client).await;
+}
+
+/// [`start`] for a client already in hand: the watcher passes the client it just saw, so a
+/// logout in between cannot turn into an `Auth` error.
+async fn start_with(state: &RoomsState, ctx: &CoreCtx, client: Client) {
     if state.sync.borrow().is_some() {
         return;
     }
@@ -59,10 +65,21 @@ pub(super) async fn start(state: &RoomsState, ctx: &CoreCtx) {
     if !installed {
         return;
     }
+    // The watcher is registered before `start()` awaits: a `stop` during that await aborts it,
+    // and a later `start` registers its own watcher in its place.
     let states = service.state();
+    let task = tokio::spawn(watch_states(
+        Arc::clone(&service),
+        states,
+        current,
+        ctx.clone(),
+    ));
+    ctx.replace_task(SYNC_STATE_TASK, task.abort_handle());
     service.start().await;
-    tokio::spawn(watch_states(service, states, current, ctx.clone()));
 }
+
+/// Key of the task that publishes the sync state, in the core's task registry.
+const SYNC_STATE_TASK: &str = "rooms.sync_state";
 
 /// Whether a service built since the stop counter read `stops_before` may be installed:
 /// the slot is empty and no `StopSync` arrived since.
@@ -74,6 +91,7 @@ fn may_install(occupied: bool, stops_before: u64, stops_now: u64) -> bool {
 pub(super) async fn stop(state: &RoomsState, ctx: &CoreCtx) {
     state.stops.fetch_add(1, Ordering::SeqCst);
     if let Some(service) = state.sync.send_replace(None) {
+        ctx.abort_task(SYNC_STATE_TASK);
         service.stop().await;
     }
     publish(ctx, SyncStatus::Idle);
@@ -82,19 +100,30 @@ pub(super) async fn stop(state: &RoomsState, ctx: &CoreCtx) {
 /// Runs sync while a client exists: starts it when one appears, stops it when it goes.
 /// Acts on the current value first, then on every change. Without a client it only stops,
 /// so it never reports the `Auth` error that an explicit `StartSync` reports.
+///
+/// Every change to a client replaces the service: the watch channel cannot tell a coalesced
+/// `None` then `Some(b)` from `Some(a)` then `Some(b)`, so a new `Some` always stops the old
+/// service first. `set_client` is only called on login, restore and logout, so the restart
+/// is rare.
 pub(super) async fn watch_client(
     state: &RoomsState,
     ctx: &CoreCtx,
     mut changes: watch::Receiver<Option<Client>>,
 ) {
+    let mut first = true;
     loop {
         // The borrow ends with this statement: the guard must not be held across an await.
-        let has_client = changes.borrow_and_update().is_some();
-        if has_client {
-            start(state, ctx).await;
-        } else {
-            stop(state, ctx).await;
+        let current = changes.borrow_and_update().clone();
+        match current {
+            Some(client) => {
+                if !first {
+                    stop(state, ctx).await;
+                }
+                start_with(state, ctx, client).await;
+            }
+            None => stop(state, ctx).await,
         }
+        first = false;
         if changes.changed().await.is_err() {
             return;
         }
@@ -308,5 +337,46 @@ mod tests {
         let got = await_event(&mut rx, Duration::from_secs(5), |evt| *evt == idle).await;
         assert_eq!(got, Some(idle));
         assert!(handler.state.sync.borrow().is_none());
+    }
+
+    #[tokio::test]
+    async fn new_client_without_logout_gets_its_own_service() {
+        let (_first_server, first) = sliding_sync_client().await;
+        let (_second_server, second) = sliding_sync_client().await;
+        let dir = tempfile::tempdir().unwrap();
+        let (events, mut rx) = broadcast::channel(64);
+        let ctx = CoreCtx::new(test_util::test_config(dir.path()), events);
+        let handler = RoomsHandler::default();
+        handler
+            .handle(
+                RoomsCmd::Ping {
+                    request: RequestId::next(),
+                },
+                &ctx,
+            )
+            .await;
+        let running = Event::Rooms(RoomsEvt::SyncState(SyncStatus::Running));
+
+        ctx.set_client(Some(first));
+        let got = await_event(&mut rx, Duration::from_secs(5), |evt| *evt == running).await;
+        assert_eq!(got, Some(running.clone()));
+        let before = handler
+            .state
+            .sync
+            .borrow()
+            .clone()
+            .expect("service of the first client");
+
+        // No `None` in between: the watcher may see only the second value.
+        ctx.set_client(Some(second));
+        let got = await_event(&mut rx, Duration::from_secs(5), |evt| *evt == running).await;
+        assert_eq!(got, Some(running));
+        let after = handler
+            .state
+            .sync
+            .borrow()
+            .clone()
+            .expect("service of the second client");
+        assert!(!Arc::ptr_eq(&before, &after));
     }
 }

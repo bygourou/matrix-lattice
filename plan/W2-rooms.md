@@ -10,7 +10,7 @@ Reference (in `reference/element-web/`, see `docs/reference-map.md`): `apps/web/
 - [x] **2.2 Room list** (M1) — `RoomListService` all rooms → `ListDiff<RoomSummary>`
   (id, name, avatar, last message preview, timestamp, unread/highlight counts, is_dm,
   is_encrypted, tags, membership). Lazy range loading for virtualised list.
-  Deviation: no end-to-end producer test (needs a sliding-sync mock). Known gap: with a text query, a room joining later with no cached display name stays hidden until the query changes (needs a room_info_notable_update arm).
+  Deviation: no end-to-end producer test (needs a sliding-sync mock). The SDK names rooms during sync, so late-joining rooms show under a text query; a `room_info_notable_update` arm re-filters as a fallback (no mock reproduces the unnamed case, so the arm itself is untested). End-to-end test: `room_list_stream_shows_late_room_matching_query`.
 - [x] **2.3 Filters & sorting** (M1) — unread, people, rooms, favourites, mentions,
   invites, low priority; sort by activity / A–Z; text filter.
   Deviation (decided by Em): `RoomSort::Name` falls back to activity, A–Z is task 2.19. Spaces are always excluded; `All` includes invited and knocked rooms; `Mentions` = unread mentions only (marked-unread rooms are under `Unread`); positive mention-count case untested (counts come from the event cache).
