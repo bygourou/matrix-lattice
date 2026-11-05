@@ -1,14 +1,19 @@
 //! Settings area (W7). The handler only dispatches; features live in sibling files.
 
+mod account_sync;
 mod error;
 mod store;
 
 pub use error::SettingsError;
 pub use store::SettingsStore;
 
+use std::sync::Arc;
+
 use crate::api::settings::SettingLevel;
 use crate::api::{Area, Event, RequestId, SettingsCmd, SettingsEvt};
 use crate::ctx::{AreaHandler, CoreCtx};
+
+use account_sync::AccountSync;
 
 /// Name of the device settings file, in the data directory.
 pub(crate) const FILE_NAME: &str = "settings.json";
@@ -16,9 +21,19 @@ pub(crate) const FILE_NAME: &str = "settings.json";
 /// Handles [`SettingsCmd`]. The store itself lives in [`CoreCtx::settings`], shared with
 /// the areas that read settings at startup.
 #[derive(Debug, Default)]
-pub struct SettingsHandler;
+pub struct SettingsHandler {
+    /// Account settings sync with the server (started with the store).
+    account: Arc<AccountSync>,
+}
 
 impl SettingsHandler {
+    /// The shared store (opened by [`CoreCtx::settings`]), with the account sync started.
+    async fn open_store(&self, ctx: &CoreCtx) -> Result<Arc<SettingsStore>, SettingsError> {
+        let store = ctx.settings().await?;
+        self.account.ensure_started(ctx, Arc::clone(&store));
+        Ok(store)
+    }
+
     /// Runs `op` on the store in a blocking task. The store's lock and the file IO never run
     /// on an async worker, and no lock guard is held across an await.
     async fn run<T: Send + 'static>(
@@ -26,7 +41,7 @@ impl SettingsHandler {
         ctx: &CoreCtx,
         op: impl FnOnce(&SettingsStore) -> T + Send + 'static,
     ) -> Result<T, SettingsError> {
-        let store = ctx.settings().await?;
+        let store = self.open_store(ctx).await?;
         tokio::task::spawn_blocking(move || op(&store))
             .await
             .map_err(task_failed)
@@ -41,9 +56,13 @@ impl SettingsHandler {
         value: serde_json::Value,
     ) -> Result<Option<SettingsEvt>, SettingsError> {
         let (event_key, event_level, event_value) = (key.clone(), level.clone(), value.clone());
-        let changed = self
-            .run(ctx, move |store| store.set(&level, &key, value))
-            .await??;
+        let changed = match level {
+            SettingLevel::Account => self.write_account(ctx, &key, Some(value)).await?,
+            level => {
+                self.run(ctx, move |store| store.set(&level, &key, value))
+                    .await??
+            }
+        };
         Ok(changed.then_some(SettingsEvt::Changed {
             key: event_key,
             level: event_level,
@@ -59,14 +78,70 @@ impl SettingsHandler {
         level: SettingLevel,
     ) -> Result<Option<SettingsEvt>, SettingsError> {
         let (event_key, event_level) = (key.clone(), level.clone());
-        let changed = self
-            .run(ctx, move |store| store.unset(&level, &key))
-            .await??;
+        let changed = match level {
+            SettingLevel::Account => self.write_account(ctx, &key, None).await?,
+            level => {
+                self.run(ctx, move |store| store.unset(&level, &key))
+                    .await??
+            }
+        };
         Ok(changed.then_some(SettingsEvt::Changed {
             key: event_key,
             level: event_level,
             value: None,
         }))
+    }
+
+    /// Writes an account setting (`None` removes it): the store, then the server. The write is
+    /// pending until the server echoes it. A failed push rolls the store and the pending write
+    /// back (with a `Changed` for the store when it moved) and fails the command.
+    async fn write_account(
+        &self,
+        ctx: &CoreCtx,
+        key: &str,
+        value: Option<serde_json::Value>,
+    ) -> Result<bool, SettingsError> {
+        let store = self.open_store(ctx).await?;
+        let recorded = self.account.record(key, value.clone());
+        let write_key = key.to_owned();
+        let written = self
+            .run(ctx, move |store| {
+                let previous = store.get(&SettingLevel::Account, &write_key);
+                let changed = match value {
+                    Some(value) => store.set(&SettingLevel::Account, &write_key, value),
+                    None => store.unset(&SettingLevel::Account, &write_key),
+                };
+                changed.map(|changed| (changed, previous))
+            })
+            .await
+            .and_then(|written| written);
+        let (changed, previous) = match written {
+            Ok(written) => written,
+            Err(err) => {
+                self.account.restore(key, recorded);
+                return Err(err);
+            }
+        };
+        if let Err(err) = self.account.push(ctx, &store).await {
+            self.account.restore(key, recorded);
+            let (back_key, back) = (key.to_owned(), previous.clone());
+            let restored = self
+                .run(ctx, move |store| match back {
+                    Some(value) => store.set(&SettingLevel::Account, &back_key, value),
+                    None => store.unset(&SettingLevel::Account, &back_key),
+                })
+                .await
+                .and_then(|restored| restored);
+            if let Ok(true) = restored {
+                ctx.emit(Event::Settings(SettingsEvt::Changed {
+                    key: key.to_owned(),
+                    level: SettingLevel::Account,
+                    value: previous,
+                }));
+            }
+            return Err(err);
+        }
+        Ok(changed)
     }
 }
 
@@ -95,6 +170,20 @@ pub async fn device_bool(ctx: &CoreCtx, key: &'static str, default: bool) -> boo
 
 impl AreaHandler for SettingsHandler {
     type Cmd = SettingsCmd;
+
+    /// Opens the store and starts the account sync without waiting for a command, so it
+    /// runs from login on.
+    fn start(&self, ctx: &CoreCtx) {
+        let account = Arc::clone(&self.account);
+        let task_ctx = ctx.clone();
+        let task = tokio::spawn(async move {
+            match task_ctx.settings().await {
+                Ok(store) => account.ensure_started(&task_ctx, store),
+                Err(err) => tracing::warn!(error = %err, "settings store failed to open at start"),
+            }
+        });
+        ctx.replace_task("settings.start", task.abort_handle());
+    }
 
     async fn handle(&self, cmd: SettingsCmd, ctx: &CoreCtx) {
         match cmd {
