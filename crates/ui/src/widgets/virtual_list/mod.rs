@@ -676,3 +676,5 @@ mod tests {
         assert_eq!(state.offset, 0.0);
     }
 }
+#[cfg(test)]
+mod perf;
