@@ -45,7 +45,7 @@ All OS-specific code lives here behind traits so other crates have no `#[cfg]`.
   [x] 7.5a2 `tray/{linux,windows}.rs` (feature `tray`). Linux: one GTK thread per process (gtk::init
   cannot run twice), Drop only hides the icon; no tooltip on AppIndicator. Windows: calls only from
   the event-loop thread. The tray never installs the global muda handler (first call wins):
-  the app calls `menu::install_event_handlers` once. Labels are English literals (i18n open).
+  the app calls `menu::install_event_handlers` once. Labels come from the caller (`TrayLabels`, `MenuLabels`, already translated).
   Never compiled on Windows; Linux tested headless only (no display).
 - [x] **7.5b Unread badges** (M1) — dock badge (macOS), taskbar overlay (Windows), Unity
   launcher count (Linux).

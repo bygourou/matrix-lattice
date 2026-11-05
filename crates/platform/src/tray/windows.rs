@@ -26,13 +26,12 @@ use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, 
 
 use super::icon::{self, IconRgba};
 use super::{
-    MENU_ID_QUIT, MENU_ID_TOGGLE, Tray, TrayCallback, TrayEvent, TrayState, claim, release,
+    MENU_ID_QUIT, MENU_ID_TOGGLE, Tray, TrayCallback, TrayEvent, TrayLabels, TrayState, claim,
+    release,
 };
 
 /// Side of the icon in pixels. Windows scales it to the DPI.
 const ICON_SIZE: u32 = 32;
-const SHOW_HIDE_LABEL: &str = "Show/Hide";
-const QUIT_LABEL: &str = "Quit";
 
 /// `true` while a [`WindowsTray`] is alive.
 static ACTIVE: AtomicBool = AtomicBool::new(false);
@@ -51,12 +50,13 @@ thread_local! {
 pub struct WindowsTray;
 
 impl WindowsTray {
-    /// Shows the icon and its menu. Call it on the thread that runs the event loop.
-    /// Fails when the icon cannot be created or when a tray already exists in this process.
-    pub fn new(callback: TrayCallback) -> Result<WindowsTray, PortError> {
+    /// Shows the icon and its menu, with the texts of `labels`. Call it on the thread that runs
+    /// the event loop. Fails when the icon cannot be created or when a tray already exists in
+    /// this process.
+    pub fn new(callback: TrayCallback, labels: TrayLabels) -> Result<WindowsTray, PortError> {
         claim(&ACTIVE)?;
         set_callback(callback);
-        let tray = start();
+        let tray = start(&labels);
         if tray.is_err() {
             clear_callback();
             release(&ACTIVE);
@@ -88,9 +88,9 @@ impl Tray for WindowsTray {
 }
 
 /// Builds the icon with its menu and keeps it in [`TRAY`].
-fn start() -> Result<WindowsTray, PortError> {
+fn start(labels: &TrayLabels) -> Result<WindowsTray, PortError> {
     install_event_handler();
-    let menu = build_menu()?;
+    let menu = build_menu(labels)?;
     let tray = TrayIconBuilder::new()
         .with_menu(Box::new(menu))
         // Left click toggles the window; only the right click opens the menu.
@@ -116,11 +116,11 @@ fn with_tray(f: impl FnOnce(&TrayIcon) -> Result<(), PortError>) -> Result<(), P
     })
 }
 
-/// Builds the menu: "Show/Hide", a separator, "Quit".
-fn build_menu() -> Result<Menu, PortError> {
+/// Builds the menu: the toggle item, a separator, the quit item, with the texts of `labels`.
+fn build_menu(labels: &TrayLabels) -> Result<Menu, PortError> {
     let menu = Menu::new();
-    let show_hide = MenuItem::with_id(MENU_ID_TOGGLE, SHOW_HIDE_LABEL, true, None);
-    let quit = MenuItem::with_id(MENU_ID_QUIT, QUIT_LABEL, true, None);
+    let show_hide = MenuItem::with_id(MENU_ID_TOGGLE, &labels.toggle, true, None);
+    let quit = MenuItem::with_id(MENU_ID_QUIT, &labels.quit, true, None);
     let separator = PredefinedMenuItem::separator();
     menu.append(&show_hide).map_err(menu_error)?;
     menu.append(&separator).map_err(menu_error)?;
