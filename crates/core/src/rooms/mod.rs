@@ -1,9 +1,13 @@
 //! Rooms area (W2). The handler only dispatches; features live in sibling files.
 
 mod actions;
+mod create;
+mod directory;
 mod error;
 mod filters;
 mod invites;
+mod join;
+mod members;
 mod room_list;
 mod state;
 mod sync;
@@ -91,6 +95,68 @@ impl AreaHandler for RoomsHandler {
                 room,
                 ignore_inviter,
             } => invites::decline(request, room, ignore_inviter, ctx).await,
+            RoomsCmd::CreateRoom { request, options } => {
+                create::create_room(request, options, ctx).await;
+            }
+            RoomsCmd::CreateDm { request, user } => create::create_dm(request, user, ctx).await,
+            RoomsCmd::JoinRoom {
+                request,
+                target,
+                via,
+            } => join::join(request, target, via, ctx).await,
+            RoomsCmd::Knock {
+                request,
+                target,
+                via,
+                reason,
+            } => join::knock(request, target, via, reason, ctx).await,
+            RoomsCmd::GetRoomPreview {
+                request,
+                target,
+                via,
+            } => join::preview(request, target, via, ctx).await,
+            RoomsCmd::SearchDirectory {
+                request,
+                server,
+                term,
+                since,
+                limit,
+            } => directory::search(request, server, term, since, limit, ctx).await,
+            RoomsCmd::InviteUser {
+                request,
+                room,
+                user,
+            } => members::invite(request, room, user, ctx).await,
+            RoomsCmd::KickUser {
+                request,
+                room,
+                user,
+                reason,
+            } => {
+                members::moderate(request, members::Moderation::Kick, room, user, reason, ctx).await
+            }
+            RoomsCmd::BanUser {
+                request,
+                room,
+                user,
+                reason,
+            } => {
+                members::moderate(request, members::Moderation::Ban, room, user, reason, ctx).await
+            }
+            RoomsCmd::UnbanUser {
+                request,
+                room,
+                user,
+                reason,
+            } => {
+                members::moderate(request, members::Moderation::Unban, room, user, reason, ctx)
+                    .await
+            }
+            RoomsCmd::SearchUsers {
+                request,
+                term,
+                limit,
+            } => members::search_users(request, term, limit, ctx).await,
         }
     }
 
@@ -98,6 +164,10 @@ impl AreaHandler for RoomsHandler {
         self.ensure_watcher(ctx);
         match sub.key {
             ListKey::RoomList => room_list::subscribe(sub, &self.state, ctx),
+            ListKey::Members(ref room) => {
+                let room = room.clone();
+                members::subscribe(sub, room, ctx);
+            }
             _ => tracing::warn!(key = ?sub.key, "list not served by the rooms area yet"),
         }
     }
