@@ -20,22 +20,26 @@ Reference (in `reference/element-web/`, see `docs/reference-map.md`): `apps/web/
 - [x] **4.4 SAS verification** (M1) — incoming/outgoing requests (self + other users),
   emoji/decimal compare, confirm/mismatch/cancel; in-room verification for users.
   Deviation: contract gained `VerificationPhase::Mismatched` (append-only). Success paths of request/SAS flows are not covered end to end (no SDK mock for the exchange).
-- [ ] **4.5 QR verification** (M2) — generate QR bytes for display, scan via platform
+- [x] **4.5 QR verification** (M2) — generate QR bytes for display, scan via platform
   camera if available, else image file decode (`rqrr`).
+  Note: the platform decodes camera frames and sends `ScanQrBytes`; `ScanQrImage` decodes a file here (8192 px / 128 MiB cap). Only `MismatchedSas` maps to `Mismatched`; the QR `KeyMismatch` code arrives as `Cancelled`. No end-to-end test (W9 e2e suite 9.3).
 - [x] **4.6 Key backup** (M1) — automatic backup upload, download keys on UTD, backup
   progress evt.
   Deviation: W1 must call `crypto::encryption_settings()` on the client builder (contract request w4-2). Download tested for the no-backup path only.
-- [ ] **4.7 Trust & shields** (M1) — **4.7a done** (identity trust/pin/withdraw, `shield_to_vm`, w4-3); **4.7b open** (global setting only, via w4-4): — per-event shield (unverified device, unsigned,
+- [x] **4.7 Trust & shields** (M1) — **4.7a** (identity trust/pin/withdraw, `shield_to_vm`, w4-3) and **4.7b** (`crypto::sharing_settings`, W1 wires it via w4-4) done: — per-event shield (unverified device, unsigned,
   authenticity unknown), user identity changed warning + "withdraw verification" / pin,
   per-room "never send to unverified" setting, global exclude-insecure-devices setting.
   Non-parity (decided by W9): the per-room setting is dropped. The SDK stores it but never
   applies it when sharing keys, so a toggle would mislead users.
+  Gaps: "pin violation" (an unverified user's identity changed) is not reported: the SDK has no public per-user accessor, and the room identity-status stream sends nothing when the state is empty. `WithdrawVerification` only clears the "was verified" latch: a still-valid verification stays `Verified`. The sharing setting only applies at the next client build.
 - [x] **4.8 UTD handling** (M1) — classify unable-to-decrypt reasons for UI copy, retry
   on new keys.
   Deviation: retry on new keys is done by the SDK timeline itself (W3); W4 gives the classification and `UtdHook` (contract request w4-1).
-- [ ] **4.9 Key export/import** (M2) — encrypted key file export/import with passphrase.
-- [ ] **4.10 User verification flow** (M2) — verify another user from their profile,
+- [x] **4.9 Key export/import** (M2) — encrypted key file export/import with passphrase.
+  Note: export overwrites an existing file (the UI confirms first); key transfer is not covered by a mock test (W9 e2e suite 9.3).
+- [x] **4.10 User verification flow** (M2) — verify another user from their profile,
   identity status per member.
+  Note: verifying a user is `RequestVerification{user: Some(..)}` (4.4); `GetRoomIdentities` reads the local store only.
 - [ ] **4.11a Search index: store & crawler** (M2) — `matrix-sdk-search` encrypted index
   (core feature `search-index` = matrix-sdk `experimental-search`) in data dir
   (password from keyring); list its gaps vs seshat here first, crawler for joined encrypted rooms, live indexing of new
