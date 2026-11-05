@@ -6,6 +6,7 @@ mod identity_reset;
 mod recovery;
 mod restore;
 mod sas;
+mod settings;
 mod status;
 #[cfg(test)]
 mod test_support;
@@ -15,6 +16,7 @@ mod verification;
 
 pub use backup::encryption_settings;
 pub use error::CryptoError;
+pub use settings::{SharingSettings, sharing_settings};
 pub use trust::shield_to_vm;
 pub use utd::{UtdHook, classify as classify_utd};
 
