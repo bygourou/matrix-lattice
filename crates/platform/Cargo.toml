@@ -11,7 +11,7 @@ publish.workspace = true
 # CONTRIBUTING.md. Off by default so the workspace builds without them.
 [features]
 default = []
-tray = ["dep:tray-icon", "dep:muda"]
+tray = ["dep:tray-icon", "dep:muda", "dep:gtk"]
 audio = ["dep:cpal", "dep:opus", "dep:symphonia"]
 camera = ["dep:nokhwa"]
 screen-capture = ["dep:xcap"]
@@ -53,6 +53,19 @@ nokhwa = { workspace = true, optional = true }
 xcap = { workspace = true, optional = true }
 self_update = { workspace = true, optional = true }
 cargo-packager-updater = { workspace = true, optional = true }
+
+# Tray needs its own GTK thread on Linux (w7-5); unread badge per OS (w7-4).
+[target.'cfg(target_os = "linux")'.dependencies]
+gtk = { workspace = true, optional = true }
+zbus.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2.workspace = true
+objc2-app-kit.workspace = true
+objc2-foundation.workspace = true
+
+[target.'cfg(target_os = "windows")'.dependencies]
+windows.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
