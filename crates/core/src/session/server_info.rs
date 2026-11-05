@@ -1,8 +1,11 @@
 //! Server info: the spec versions and login flows of a homeserver, read before logging in.
 //! Uses a throwaway client with no store and no login.
 
+use std::collections::BTreeSet;
+
 use matrix_sdk::Client;
 use matrix_sdk::config::RequestConfig;
+use matrix_sdk::ruma::api::MatrixVersion;
 use matrix_sdk::ruma::api::client::session::get_login_types::v3::LoginType;
 
 use crate::api::session::{LoginFlow, ServerInfo, SsoProvider};
@@ -21,26 +24,53 @@ pub(super) async fn fetch(server: &str) -> Result<ServerInfo, SessionError> {
         .request_config(RequestConfig::new().disable_retry())
         .build()
         .await?;
-    let versions = client
-        .server_versions()
-        .await?
-        .iter()
-        .map(|version| version.as_str().unwrap_or(V1_0).to_owned())
-        .collect();
+    let versions = versions_to_vm(&client.server_versions().await?);
     let login = client.matrix_auth().get_login_types().await?;
+    let oidc_issuer = oidc_issuer(&client).await;
     Ok(to_vm(
         client.homeserver().to_string(),
         versions,
         &login.flows,
+        oidc_issuer,
     ))
 }
 
+/// Names the SDK versions, ascending and without duplicates.
+/// The set is ordered by `MatrixVersion`'s `Ord` (release order), not by the names, so
+/// `v1.9` comes before `v1.10`. Several legacy `r0.*` versions share `V1_0`, and the set
+/// keeps it once.
+fn versions_to_vm(versions: &BTreeSet<MatrixVersion>) -> Vec<String> {
+    versions
+        .iter()
+        .map(|version| version.as_str().unwrap_or(V1_0).to_owned())
+        .collect()
+}
+
+/// Reads the issuer of the OIDC provider (MAS) the server delegates auth to.
+/// Any failure, including a server without OAuth support, means no issuer: detection
+/// never fails the fetch.
+async fn oidc_issuer(client: &Client) -> Option<String> {
+    match client.oauth().server_metadata().await {
+        Ok(metadata) => Some(metadata.issuer.to_string()),
+        Err(err) => {
+            tracing::debug!(error = %err, "no OIDC issuer advertised");
+            None
+        }
+    }
+}
+
 /// Builds the view-model of a server info.
-fn to_vm(homeserver_url: String, versions: Vec<String>, flows: &[LoginType]) -> ServerInfo {
+fn to_vm(
+    homeserver_url: String,
+    versions: Vec<String>,
+    flows: &[LoginType],
+    oidc_issuer: Option<String>,
+) -> ServerInfo {
     ServerInfo {
         homeserver_url,
         versions,
         login_flows: flows.iter().map(flow_to_vm).collect(),
+        oidc_issuer,
     }
 }
 
@@ -150,6 +180,34 @@ mod tests {
     }
 
     #[test]
+    fn versions_to_vm_sorted_ascending_for_double_digit_minor() {
+        let versions = BTreeSet::from([
+            MatrixVersion::V1_11,
+            MatrixVersion::V1_2,
+            MatrixVersion::V1_10,
+            MatrixVersion::V1_0,
+            MatrixVersion::V1_9,
+        ]);
+
+        assert_eq!(
+            versions_to_vm(&versions),
+            vec!["v1.0", "v1.2", "v1.9", "v1.10", "v1.11"]
+        );
+    }
+
+    #[test]
+    fn versions_to_vm_legacy_r0_versions_collapse_to_v1_0() {
+        let versions = BTreeSet::from([
+            MatrixVersion::try_from("r0.6.1").unwrap(),
+            MatrixVersion::try_from("r0.5.0").unwrap(),
+            MatrixVersion::try_from("r0.2.0").unwrap(),
+            MatrixVersion::V1_1,
+        ]);
+
+        assert_eq!(versions_to_vm(&versions), vec!["v1.0", "v1.1"]);
+    }
+
+    #[test]
     fn flow_to_vm_maps_unknown_types_to_other() {
         let custom = LoginType::new("org.example.custom", serde_json::Map::new()).unwrap();
 
@@ -239,5 +297,57 @@ mod tests {
                 kind: ErrorKind::Network,
             })
         );
+    }
+
+    #[tokio::test]
+    async fn fetch_reports_oidc_issuer_when_server_has_metadata() {
+        let server = MatrixMockServer::new().await;
+        server.mock_versions().ok().mount().await;
+        mock_login_flows(&server).await;
+        // The SDK checks the metadata URLs are https; the mock serves https URLs.
+        server
+            .oauth()
+            .mock_server_metadata()
+            .ok_https()
+            .mount()
+            .await;
+        let issuer = format!("{}/", server.uri().replace("http://", "https://"));
+
+        let info = fetch(&server.uri()).await.unwrap();
+
+        assert_eq!(info.oidc_issuer, Some(issuer));
+    }
+
+    #[tokio::test]
+    async fn fetch_has_no_oidc_issuer_when_server_lacks_it() {
+        let server = MatrixMockServer::new().await;
+        server.mock_versions().ok().mount().await;
+        mock_login_flows(&server).await;
+        // No auth_metadata mock: the server answers 404, which the SDK reports as not supported.
+
+        let info = fetch(&server.uri()).await.unwrap();
+
+        assert_eq!(info.oidc_issuer, None);
+        assert_eq!(info.login_flows.len(), 4);
+    }
+
+    #[tokio::test]
+    async fn fetch_follows_well_known_delegation() {
+        let delegated = MatrixMockServer::new().await;
+        delegated.mock_versions().ok().mount().await;
+        mock_login_flows(&delegated).await;
+        let front = MatrixMockServer::new().await;
+        front
+            .mock_well_known()
+            .ok_with_homeserver_url(&delegated.uri())
+            .mount()
+            .await;
+        // The SDK treats the input as a server name first and looks up its well-known
+        // over http, because of the `http://` prefix.
+        let server_name = front.uri();
+
+        let info = fetch(&server_name).await.unwrap();
+
+        assert_eq!(info.homeserver_url.trim_end_matches('/'), delegated.uri());
     }
 }
