@@ -9,9 +9,11 @@
 //! sent over a channel and applied on the tray thread by an idle callback. tray-icon and muda
 //! objects are not `Send`, so they stay in a thread-local of the tray thread.
 //!
-//! AppIndicator sends no click events, so the menu is the entry point: "Show/Hide" is its
-//! first item. Its events reach the app through the menu handler of [`crate::menu`], which
-//! routes the ids with [`super::event_for_menu_id`]. The tooltip is dropped on AppIndicator:
+//! AppIndicator sends no click events, so the menu is the entry point: the toggle item is its
+//! first item. Its texts come from the [`TrayLabels`] given to [`LinuxTray::new`]; every show
+//! applies them, so a tray created again gets its new labels even though the menu is kept.
+//! Its events reach the app through the menu handler of [`crate::menu`], which routes the ids
+//! with [`super::event_for_menu_id`]. The tooltip is dropped on AppIndicator:
 //! `set_tooltip` does nothing on the GTK backend.
 //!
 //! Errors on the tray thread after a call returned are logged, not returned. When GTK cannot
@@ -32,12 +34,12 @@ use muda::{Menu, MenuItem, PredefinedMenuItem};
 use tray_icon::{Icon, TrayIcon, TrayIconBuilder};
 
 use super::icon::{self, IconRgba};
-use super::{MENU_ID_QUIT, MENU_ID_TOGGLE, Tray, TrayCallback, TrayState, claim, release};
+use super::{
+    MENU_ID_QUIT, MENU_ID_TOGGLE, Tray, TrayCallback, TrayLabels, TrayState, claim, release,
+};
 
 /// Side of the icon in pixels. The panel scales it.
 const ICON_SIZE: u32 = 32;
-const SHOW_HIDE_LABEL: &str = "Show/Hide";
-const QUIT_LABEL: &str = "Quit";
 /// How long a caller waits for the tray thread to start or to answer.
 const REPLY_TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -50,9 +52,12 @@ static GTK_THREAD: OnceLock<Result<Sender<Command>, PortError>> = OnceLock::new(
 
 /// A change to apply on the tray thread.
 enum Command {
-    /// Shows or hides the icon. A caller that waits for the result passes `reply`.
+    /// Shows or hides the icon. `labels`, when given, are applied before the show: the first
+    /// show builds the menu with them, a later one renames the existing items. A caller that
+    /// waits for the result passes `reply`.
     SetVisible {
         visible: bool,
+        labels: Option<TrayLabels>,
         reply: Option<SyncSender<Result<(), PortError>>>,
     },
     SetState {
@@ -64,8 +69,28 @@ enum Command {
 /// What the tray thread owns.
 struct TrayThread {
     /// `None` until the icon is first shown.
-    tray: Option<TrayIcon>,
+    tray: Option<BuiltTray>,
     commands: Receiver<Command>,
+}
+
+/// The icon with its menu, once built.
+struct BuiltTray {
+    icon: TrayIcon,
+    items: MenuItems,
+}
+
+/// The menu items whose texts follow the labels of the latest show.
+struct MenuItems {
+    toggle: MenuItem,
+    quit: MenuItem,
+}
+
+impl MenuItems {
+    /// Sets the texts of the items to `labels`.
+    fn set_labels(&self, labels: &TrayLabels) {
+        self.toggle.set_text(&labels.toggle);
+        self.quit.set_text(&labels.quit);
+    }
 }
 
 thread_local! {
@@ -82,11 +107,11 @@ pub struct LinuxTray {
 }
 
 impl LinuxTray {
-    /// Shows the icon and returns once it is shown. Fails when GTK cannot start (no display)
-    /// or when a tray already exists in this process.
-    pub fn new(_callback: TrayCallback) -> Result<LinuxTray, PortError> {
+    /// Shows the icon with the menu texts of `labels` and returns once it is shown. Fails when
+    /// GTK cannot start (no display) or when a tray already exists in this process.
+    pub fn new(_callback: TrayCallback, labels: TrayLabels) -> Result<LinuxTray, PortError> {
         claim(&ACTIVE)?;
-        let tray = show();
+        let tray = show(labels);
         if tray.is_err() {
             release(&ACTIVE);
         }
@@ -110,6 +135,7 @@ impl Tray for LinuxTray {
             &self.commands,
             Command::SetVisible {
                 visible,
+                labels: None,
                 reply: None,
             },
         )
@@ -123,6 +149,7 @@ impl Drop for LinuxTray {
             &self.commands,
             Command::SetVisible {
                 visible: false,
+                labels: None,
                 reply: None,
             },
         );
@@ -130,14 +157,15 @@ impl Drop for LinuxTray {
     }
 }
 
-/// Starts GTK if needed, then shows the icon and waits for the answer.
-fn show() -> Result<LinuxTray, PortError> {
+/// Starts GTK if needed, then shows the icon with `labels` and waits for the answer.
+fn show(labels: TrayLabels) -> Result<LinuxTray, PortError> {
     let commands = gtk_thread()?;
     let (reply_tx, reply_rx) = mpsc::sync_channel(1);
     send(
         &commands,
         Command::SetVisible {
             visible: true,
+            labels: Some(labels),
             reply: Some(reply_tx),
         },
     )?;
@@ -203,8 +231,12 @@ fn apply_pending() {
         };
         while let Ok(command) = thread.commands.try_recv() {
             match command {
-                Command::SetVisible { visible, reply } => {
-                    let result = set_visible(&mut thread.tray, visible);
+                Command::SetVisible {
+                    visible,
+                    labels,
+                    reply,
+                } => {
+                    let result = set_visible(&mut thread.tray, visible, labels.as_ref());
                     match reply {
                         Some(reply) => {
                             let _ = reply.send(result);
@@ -213,8 +245,8 @@ fn apply_pending() {
                     }
                 }
                 Command::SetState { state, tooltip } => {
-                    if let Some(icon) = &thread.tray {
-                        log_failure(update_icon(icon, state, &tooltip));
+                    if let Some(built) = &thread.tray {
+                        log_failure(update_icon(&built.icon, state, &tooltip));
                     }
                 }
             }
@@ -222,38 +254,51 @@ fn apply_pending() {
     });
 }
 
-/// Builds the icon on first use, then shows or hides it.
-fn set_visible(tray: &mut Option<TrayIcon>, visible: bool) -> Result<(), PortError> {
+/// Applies `labels` to the menu of an existing tray, builds the icon on first use, then shows
+/// or hides it.
+fn set_visible(
+    tray: &mut Option<BuiltTray>,
+    visible: bool,
+    labels: Option<&TrayLabels>,
+) -> Result<(), PortError> {
+    if let (Some(built), Some(labels)) = (tray.as_ref(), labels) {
+        built.items.set_labels(labels);
+    }
     if visible && tray.is_none() {
-        *tray = Some(build_tray()?);
+        let labels = labels
+            .ok_or_else(|| PortError::Failed("the tray menu has no labels yet".to_owned()))?;
+        *tray = Some(build_tray(labels)?);
     }
     match tray {
-        Some(icon) => icon.set_visible(visible).map_err(icon_error),
+        Some(built) => built.icon.set_visible(visible).map_err(icon_error),
         None => Ok(()),
     }
 }
 
-/// Builds the icon with its menu. Runs on the tray thread, after GTK is initialised.
-fn build_tray() -> Result<TrayIcon, PortError> {
-    let menu = build_menu()?;
-    TrayIconBuilder::new()
+/// Builds the icon with its menu, using `labels`. Runs on the tray thread, after GTK is
+/// initialised.
+fn build_tray(labels: &TrayLabels) -> Result<BuiltTray, PortError> {
+    let (menu, items) = build_menu(labels)?;
+    let icon = TrayIconBuilder::new()
         .with_menu(Box::new(menu))
         .with_tooltip(brand::APP_NAME)
         .with_icon(icon_for(TrayState::Idle)?)
         .build()
-        .map_err(|err| PortError::Failed(format!("cannot create the tray icon: {err}")))
+        .map_err(|err| PortError::Failed(format!("cannot create the tray icon: {err}")))?;
+    Ok(BuiltTray { icon, items })
 }
 
-/// Builds the menu: "Show/Hide", a separator, "Quit".
-fn build_menu() -> Result<Menu, PortError> {
+/// Builds the menu: the toggle item, a separator, the quit item, with the texts of `labels`.
+/// Returns the menu and its items, which stay usable after the menu moves into the icon.
+fn build_menu(labels: &TrayLabels) -> Result<(Menu, MenuItems), PortError> {
     let menu = Menu::new();
-    let show_hide = MenuItem::with_id(MENU_ID_TOGGLE, SHOW_HIDE_LABEL, true, None);
-    let quit = MenuItem::with_id(MENU_ID_QUIT, QUIT_LABEL, true, None);
+    let toggle = MenuItem::with_id(MENU_ID_TOGGLE, &labels.toggle, true, None);
+    let quit = MenuItem::with_id(MENU_ID_QUIT, &labels.quit, true, None);
     let separator = PredefinedMenuItem::separator();
-    menu.append(&show_hide).map_err(menu_error)?;
+    menu.append(&toggle).map_err(menu_error)?;
     menu.append(&separator).map_err(menu_error)?;
     menu.append(&quit).map_err(menu_error)?;
-    Ok(menu)
+    Ok((menu, MenuItems { toggle, quit }))
 }
 
 /// Sets the icon for `state` and the tooltip.

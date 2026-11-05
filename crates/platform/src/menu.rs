@@ -1,6 +1,9 @@
-//! Application menu: the macOS menu bar (Lattice, Edit, View, Window, Help) with the
+//! Application menu: the macOS menu bar (the app menu, Edit, View, Window, Help) with the
 //! standard accelerators. Behaviour follows Element Desktop (`apps/desktop/src/vectormenu.ts`).
 //! Element has no menu bar on Windows and Linux, so none is installed there.
+//!
+//! Labels are not literals here: the caller passes the translated [`MenuLabels`]. The app menu
+//! title is the app name ([`brand::APP_NAME`]), and predefined items take the OS labels.
 //!
 //! The plain data ([`MenuAction`], [`MenuSpec`], [`app_menu_spec`], [`action_for_id`],
 //! [`handle_menu_event`]) is always compiled and tested. The muda menu ([`AppMenu`]) is behind
@@ -40,18 +43,18 @@ use crate::tray::TrayEvent;
 /// minimise, ...) are [`Predef`] items and produce no action.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MenuAction {
-    /// View > Zoom In.
+    /// The Zoom In item of the View menu.
     ZoomIn,
-    /// View > Zoom Out.
+    /// The Zoom Out item of the View menu.
     ZoomOut,
-    /// View > Actual Size.
+    /// The Actual Size item of the View menu.
     ZoomReset,
-    /// View > Toggle Full Screen.
+    /// The Toggle Full Screen item of the View menu.
     ToggleFullscreen,
-    /// Lattice > Preferences.
+    /// The Preferences item of the app menu.
     ShowSettings,
-    /// Lattice > Quit. The glue must quit unconditionally, bypassing the close policy
-    /// (`CloseAction::Hide`), with the same shutdown as `TrayEvent::Quit`.
+    /// The Quit item of the app menu. The glue must quit unconditionally, bypassing the close
+    /// policy (`CloseAction::Hide`), with the same shutdown as `TrayEvent::Quit`.
     Quit,
 }
 
@@ -78,13 +81,13 @@ pub enum Predef {
 }
 
 /// One line of a menu.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum MenuEntry {
     /// An item that sends a [`MenuAction`]. `accelerator` is in muda syntax, for example
-    /// `"CmdOrCtrl+Q"`; every action has one.
+    /// `"CmdOrCtrl+Q"`; every action has one. `label` is already translated.
     Action {
         id: &'static str,
-        label: &'static str,
+        label: String,
         accelerator: &'static str,
         action: MenuAction,
     },
@@ -97,14 +100,44 @@ pub enum MenuEntry {
 /// One top-level menu of the menu bar: its title and its entries.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MenuSpec {
-    pub title: &'static str,
+    pub title: String,
     pub entries: Vec<MenuEntry>,
 }
 
-const TITLE_EDIT: &str = "Edit";
-const TITLE_VIEW: &str = "View";
-const TITLE_WINDOW: &str = "Window";
-const TITLE_HELP: &str = "Help";
+/// The translated labels of the menu bar, supplied by the caller. The app menu title is not
+/// here: it is the app name. Predefined items have no label here either: the OS names them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MenuLabels {
+    pub edit: String,
+    pub view: String,
+    pub window: String,
+    pub help: String,
+    pub preferences: String,
+    pub zoom_in: String,
+    pub zoom_out: String,
+    pub actual_size: String,
+    pub toggle_fullscreen: String,
+    pub quit: String,
+}
+
+#[cfg(test)]
+impl MenuLabels {
+    /// English labels, for tests only.
+    pub(crate) fn english() -> Self {
+        Self {
+            edit: "Edit".to_owned(),
+            view: "View".to_owned(),
+            window: "Window".to_owned(),
+            help: "Help".to_owned(),
+            preferences: "Preferences…".to_owned(),
+            zoom_in: "Zoom In".to_owned(),
+            zoom_out: "Zoom Out".to_owned(),
+            actual_size: "Actual Size".to_owned(),
+            toggle_fullscreen: "Toggle Full Screen".to_owned(),
+            quit: "Quit".to_owned(),
+        }
+    }
+}
 
 const ID_ZOOM_IN: &str = "menu.zoom-in";
 const ID_ZOOM_OUT: &str = "menu.zoom-out";
@@ -123,16 +156,16 @@ const ACCEL_QUIT: &str = "CmdOrCtrl+Q";
 
 /// The menu bar, in order: the app menu (titled with the app name), Edit, View, Window, Help.
 /// Help has no entry yet: Element's "Help" link needs an action the app does not have.
-pub fn app_menu_spec() -> Vec<MenuSpec> {
+pub fn app_menu_spec(labels: &MenuLabels) -> Vec<MenuSpec> {
     vec![
         MenuSpec {
-            title: APP_NAME,
+            title: APP_NAME.to_owned(),
             entries: vec![
                 MenuEntry::Predefined(Predef::About),
                 MenuEntry::Separator,
                 MenuEntry::Action {
                     id: ID_SHOW_SETTINGS,
-                    label: "Preferences…",
+                    label: labels.preferences.clone(),
                     accelerator: ACCEL_SHOW_SETTINGS,
                     action: MenuAction::ShowSettings,
                 },
@@ -147,14 +180,14 @@ pub fn app_menu_spec() -> Vec<MenuSpec> {
                 // unconditionally: see MenuAction::Quit.
                 MenuEntry::Action {
                     id: ID_QUIT,
-                    label: "Quit",
+                    label: labels.quit.clone(),
                     accelerator: ACCEL_QUIT,
                     action: MenuAction::Quit,
                 },
             ],
         },
         MenuSpec {
-            title: TITLE_EDIT,
+            title: labels.edit.clone(),
             entries: vec![
                 MenuEntry::Predefined(Predef::Undo),
                 MenuEntry::Predefined(Predef::Redo),
@@ -166,37 +199,37 @@ pub fn app_menu_spec() -> Vec<MenuSpec> {
             ],
         },
         MenuSpec {
-            title: TITLE_VIEW,
+            title: labels.view.clone(),
             entries: vec![
                 MenuEntry::Action {
                     id: ID_ZOOM_IN,
-                    label: "Zoom In",
+                    label: labels.zoom_in.clone(),
                     accelerator: ACCEL_ZOOM_IN,
                     action: MenuAction::ZoomIn,
                 },
                 MenuEntry::Action {
                     id: ID_ZOOM_OUT,
-                    label: "Zoom Out",
+                    label: labels.zoom_out.clone(),
                     accelerator: ACCEL_ZOOM_OUT,
                     action: MenuAction::ZoomOut,
                 },
                 MenuEntry::Action {
                     id: ID_ZOOM_RESET,
-                    label: "Actual Size",
+                    label: labels.actual_size.clone(),
                     accelerator: ACCEL_ZOOM_RESET,
                     action: MenuAction::ZoomReset,
                 },
                 MenuEntry::Separator,
                 MenuEntry::Action {
                     id: ID_TOGGLE_FULLSCREEN,
-                    label: "Toggle Full Screen",
+                    label: labels.toggle_fullscreen.clone(),
                     accelerator: ACCEL_TOGGLE_FULLSCREEN,
                     action: MenuAction::ToggleFullscreen,
                 },
             ],
         },
         MenuSpec {
-            title: TITLE_WINDOW,
+            title: labels.window.clone(),
             entries: vec![
                 MenuEntry::Predefined(Predef::Minimise),
                 MenuEntry::Predefined(Predef::CloseWindow),
@@ -205,7 +238,7 @@ pub fn app_menu_spec() -> Vec<MenuSpec> {
         // Open choice: Help is empty. Element's "Help" link needs a help URL and an action the
         // app does not have yet.
         MenuSpec {
-            title: TITLE_HELP,
+            title: labels.help.clone(),
             entries: vec![],
         },
     ]
@@ -276,23 +309,30 @@ pub fn install_event_handlers(on_menu: MenuCallback, on_tray: crate::tray::TrayC
 #[cfg(feature = "tray")]
 pub struct AppMenu {
     menu: muda::Menu,
+    /// Titles of the Window and Help submenus, to find them when the menu is installed.
+    window_title: String,
+    help_title: String,
 }
 
 #[cfg(feature = "tray")]
 impl AppMenu {
-    /// Builds the menu from [`app_menu_spec`]. macOS only: on Linux this must not run before
-    /// `gtk::init` on the same thread, since muda's Linux backend builds GTK widgets. Installs no
-    /// event handler, see [`install_event_handlers`].
-    pub fn new() -> Result<AppMenu, PortError> {
+    /// Builds the menu from [`app_menu_spec`] with the caller's `labels`. macOS only: on Linux
+    /// this must not run before `gtk::init` on the same thread, since muda's Linux backend builds
+    /// GTK widgets. Installs no event handler, see [`install_event_handlers`].
+    pub fn new(labels: &MenuLabels) -> Result<AppMenu, PortError> {
         let menu = muda::Menu::new();
-        for spec in app_menu_spec() {
-            let submenu = muda::Submenu::new(spec.title, true);
+        for spec in app_menu_spec(labels) {
+            let submenu = muda::Submenu::new(spec.title.as_str(), true);
             for entry in &spec.entries {
                 append_entry(&submenu, entry)?;
             }
             menu.append(&submenu).map_err(menu_error)?;
         }
-        Ok(AppMenu { menu })
+        Ok(AppMenu {
+            menu,
+            window_title: labels.window.clone(),
+            help_title: labels.help.clone(),
+        })
     }
 
     /// Installs the menu as the macOS menu bar, replacing winit's default menu. Call it after
@@ -301,7 +341,7 @@ impl AppMenu {
     /// `with_default_menu(false)`. Does nothing on other OSes, which have no menu bar here.
     /// Main thread only.
     pub fn install_macos(&self) -> Result<(), PortError> {
-        install_nsapp(&self.menu);
+        install_nsapp(&self.menu, &self.window_title, &self.help_title);
         Ok(())
     }
 }
@@ -309,9 +349,9 @@ impl AppMenu {
 /// Appends one entry to `submenu`.
 #[cfg(feature = "tray")]
 fn append_entry(submenu: &muda::Submenu, entry: &MenuEntry) -> Result<(), PortError> {
-    let appended = match *entry {
+    let appended = match entry {
         MenuEntry::Separator => submenu.append(&muda::PredefinedMenuItem::separator()),
-        MenuEntry::Predefined(predef) => submenu.append(&predefined_item(predef)),
+        MenuEntry::Predefined(predef) => submenu.append(&predefined_item(*predef)),
         MenuEntry::Action {
             id,
             label,
@@ -321,7 +361,12 @@ fn append_entry(submenu: &muda::Submenu, entry: &MenuEntry) -> Result<(), PortEr
             let parsed = accelerator.parse::<Accelerator>().map_err(|err| {
                 PortError::Failed(format!("invalid accelerator \"{accelerator}\": {err}"))
             })?;
-            submenu.append(&muda::MenuItem::with_id(id, label, true, Some(parsed)))
+            submenu.append(&muda::MenuItem::with_id(
+                *id,
+                label.as_str(),
+                true,
+                Some(parsed),
+            ))
         }
     };
     appended.map_err(menu_error)
@@ -353,18 +398,19 @@ fn menu_error(err: muda::Error) -> PortError {
     PortError::Failed(format!("cannot build the application menu: {err}"))
 }
 
-/// Puts `menu` in the macOS menu bar, then marks the Window and Help submenus so that macOS
-/// treats them as its own (Help gets the search field). The marking must come after
-/// `init_for_nsapp`.
+/// Puts `menu` in the macOS menu bar, then marks the Window and Help submenus (found by their
+/// titles, which the caller translated) so that macOS treats them as its own (Help gets the
+/// search field). The marking must come after `init_for_nsapp`.
 #[cfg(all(feature = "tray", target_os = "macos"))]
-fn install_nsapp(menu: &muda::Menu) {
+fn install_nsapp(menu: &muda::Menu, window_title: &str, help_title: &str) {
     menu.init_for_nsapp();
     for item in menu.items() {
         if let muda::MenuItemKind::Submenu(submenu) = item {
-            match submenu.text().as_str() {
-                TITLE_WINDOW => submenu.set_as_windows_menu_for_nsapp(),
-                TITLE_HELP => submenu.set_as_help_menu_for_nsapp(),
-                _ => {}
+            let text = submenu.text();
+            if text == window_title {
+                submenu.set_as_windows_menu_for_nsapp();
+            } else if text == help_title {
+                submenu.set_as_help_menu_for_nsapp();
             }
         }
     }
@@ -372,7 +418,7 @@ fn install_nsapp(menu: &muda::Menu) {
 
 /// Other OSes have no menu bar: nothing to install.
 #[cfg(all(feature = "tray", not(target_os = "macos")))]
-fn install_nsapp(_menu: &muda::Menu) {}
+fn install_nsapp(_menu: &muda::Menu, _window_title: &str, _help_title: &str) {}
 
 #[cfg(test)]
 mod tests {
@@ -389,6 +435,11 @@ mod tests {
         MenuAction::ShowSettings,
         MenuAction::Quit,
     ];
+
+    /// The spec with English labels.
+    fn english_spec() -> Vec<MenuSpec> {
+        app_menu_spec(&MenuLabels::english())
+    }
 
     /// Index of `action` in [`ALL_ACTIONS`]. Exhaustive on purpose: a new variant does not
     /// compile here until it is added to the list.
@@ -429,7 +480,7 @@ mod tests {
 
     /// Every `Action` entry of the spec, as (id, accelerator, action), in menu order.
     fn actions_in_spec() -> Vec<(&'static str, &'static str, MenuAction)> {
-        app_menu_spec()
+        english_spec()
             .iter()
             .flat_map(|menu| menu.entries.iter())
             .filter_map(|entry| match *entry {
@@ -446,10 +497,55 @@ mod tests {
 
     #[test]
     fn menus_are_in_macos_order() {
-        let titles: Vec<&str> = app_menu_spec().iter().map(|menu| menu.title).collect();
+        let labels = MenuLabels::english();
+        let titles: Vec<String> = english_spec().into_iter().map(|menu| menu.title).collect();
         assert_eq!(
             titles,
-            [APP_NAME, TITLE_EDIT, TITLE_VIEW, TITLE_WINDOW, TITLE_HELP]
+            [
+                APP_NAME.to_owned(),
+                labels.edit,
+                labels.view,
+                labels.window,
+                labels.help,
+            ]
+        );
+    }
+
+    #[test]
+    fn custom_labels_appear_in_the_spec() {
+        let labels = MenuLabels {
+            edit: "x-edit".to_owned(),
+            view: "x-view".to_owned(),
+            window: "x-window".to_owned(),
+            help: "x-help".to_owned(),
+            preferences: "x-preferences".to_owned(),
+            zoom_in: "x-zoom_in".to_owned(),
+            zoom_out: "x-zoom_out".to_owned(),
+            actual_size: "x-actual_size".to_owned(),
+            toggle_fullscreen: "x-toggle_fullscreen".to_owned(),
+            quit: "x-quit".to_owned(),
+        };
+        let menus = app_menu_spec(&labels);
+        let titles: Vec<&str> = menus.iter().map(|menu| menu.title.as_str()).collect();
+        assert_eq!(titles, [APP_NAME, "x-edit", "x-view", "x-window", "x-help"]);
+        let action_labels: Vec<&str> = menus
+            .iter()
+            .flat_map(|menu| menu.entries.iter())
+            .filter_map(|entry| match entry {
+                MenuEntry::Action { label, .. } => Some(label.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            action_labels,
+            [
+                "x-preferences",
+                "x-quit",
+                "x-zoom_in",
+                "x-zoom_out",
+                "x-actual_size",
+                "x-toggle_fullscreen",
+            ]
         );
     }
 
@@ -466,14 +562,14 @@ mod tests {
 
     #[test]
     fn every_action_has_label_accelerator_and_id() {
-        for menu in app_menu_spec() {
+        for menu in english_spec() {
             for entry in &menu.entries {
                 if let MenuEntry::Action {
                     id,
                     label,
                     accelerator,
                     ..
-                } = *entry
+                } = entry
                 {
                     assert!(!id.is_empty(), "empty id in {}", menu.title);
                     assert!(!label.is_empty(), "empty label for {id}");
@@ -512,7 +608,7 @@ mod tests {
 
     #[test]
     fn app_menu_has_settings_and_quit() {
-        let menus = app_menu_spec();
+        let menus = english_spec();
         let app = &menus[0];
         assert_eq!(app.title, APP_NAME);
         let has = |wanted: MenuAction, accel: &str| {
@@ -530,8 +626,14 @@ mod tests {
 
     #[test]
     fn edit_window_and_help_have_no_actions() {
-        for menu in app_menu_spec() {
-            if [TITLE_EDIT, TITLE_WINDOW, TITLE_HELP].contains(&menu.title) {
+        let labels = MenuLabels::english();
+        let titles = [
+            labels.edit.as_str(),
+            labels.window.as_str(),
+            labels.help.as_str(),
+        ];
+        for menu in english_spec() {
+            if titles.contains(&menu.title.as_str()) {
                 assert!(
                     menu.entries
                         .iter()
@@ -584,7 +686,7 @@ mod muda_tests {
 
     #[test]
     fn every_accelerator_parses_in_muda() {
-        for menu in app_menu_spec() {
+        for menu in app_menu_spec(&MenuLabels::english()) {
             for entry in &menu.entries {
                 if let MenuEntry::Action {
                     id, accelerator, ..

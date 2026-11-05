@@ -11,7 +11,8 @@
 //! implementation at construction.
 //!
 //! With the `tray` feature, `linux.rs` (GTK thread) and `windows.rs` (event loop thread)
-//! implement [`Tray`] with tray-icon and muda.
+//! implement [`Tray`] with tray-icon and muda. The menu texts are not English literals here:
+//! the app gives them as [`TrayLabels`] at construction, already translated.
 
 pub mod icon;
 #[cfg(all(feature = "tray", target_os = "linux"))]
@@ -65,6 +66,28 @@ pub enum TrayEvent {
     ShowWindow,
     /// The "Quit" menu item.
     Quit,
+}
+
+/// Texts of the tray menu items. Already translated by the app (its i18n): this module has
+/// no English literal of its own, and the menu shows these strings as given. The app passes
+/// English ("Show/Hide", "Quit") when it has no translation.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TrayLabels {
+    /// Text of the "Show/Hide" item.
+    pub toggle: String,
+    /// Text of the "Quit" item.
+    pub quit: String,
+}
+
+#[cfg(test)]
+impl TrayLabels {
+    /// The English labels, for tests.
+    pub(crate) fn english() -> Self {
+        Self {
+            toggle: "Show/Hide".to_owned(),
+            quit: "Quit".to_owned(),
+        }
+    }
 }
 
 /// Menu item id of "Show/Hide" in the tray menu. The app's menu handler routes it with
@@ -297,6 +320,13 @@ mod tests {
         );
         assert_eq!(event_for_menu_id(MENU_ID_QUIT), Some(TrayEvent::Quit));
         assert_eq!(event_for_menu_id("menu.app.quit"), None);
+    }
+
+    #[test]
+    fn english_labels_are_the_element_wording() {
+        let labels = TrayLabels::english();
+        assert_eq!(labels.toggle, "Show/Hide");
+        assert_eq!(labels.quit, "Quit");
     }
 
     #[test]
