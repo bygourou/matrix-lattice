@@ -49,6 +49,10 @@ impl RoomsHandler {
 impl AreaHandler for RoomsHandler {
     type Cmd = RoomsCmd;
 
+    fn start(&self, ctx: &CoreCtx) {
+        self.ensure_watcher(ctx);
+    }
+
     async fn handle(&self, cmd: RoomsCmd, ctx: &CoreCtx) {
         self.ensure_watcher(ctx);
         match cmd {

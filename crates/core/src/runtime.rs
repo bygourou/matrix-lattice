@@ -26,7 +26,9 @@ impl Core {
     pub fn start(config: CoreConfig) -> CoreHandle {
         let (handle, endpoint) = CoreHandle::channel();
         let ctx = CoreCtx::new(config, endpoint.events.clone());
-        tokio::spawn(run(endpoint, ctx, Handlers::default()));
+        let handlers = Handlers::default();
+        handlers.start(&ctx);
+        tokio::spawn(run(endpoint, ctx, handlers));
         handle
     }
 }
@@ -43,6 +45,21 @@ struct Handlers {
     settings: Arc<SettingsHandler>,
     calls: Arc<CallsHandler>,
     extras: Arc<ExtrasHandler>,
+}
+
+impl Handlers {
+    /// Runs every area's [`AreaHandler::start`] hook.
+    fn start(&self, ctx: &CoreCtx) {
+        self.session.start(ctx);
+        self.rooms.start(ctx);
+        self.timeline.start(ctx);
+        self.media.start(ctx);
+        self.crypto.start(ctx);
+        self.search.start(ctx);
+        self.settings.start(ctx);
+        self.calls.start(ctx);
+        self.extras.start(ctx);
+    }
 }
 
 /// Routes commands and list subscriptions until the UI drops its handle, then aborts

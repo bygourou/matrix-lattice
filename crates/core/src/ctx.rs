@@ -25,6 +25,12 @@ pub trait AreaHandler: Send + Sync + 'static {
     /// Runs one command. Answers and failures go out through `ctx.emit`/`ctx.error`.
     fn handle(&self, cmd: Self::Cmd, ctx: &CoreCtx) -> impl Future<Output = ()> + Send;
 
+    /// Called once by `Core::start`, inside the runtime, before any command: start the
+    /// area's background tasks here (through `ctx.replace_task`). The default does nothing.
+    fn start(&self, ctx: &CoreCtx) {
+        let _ = ctx;
+    }
+
     /// Serves a list subscription routed to this area (see `ListKey`). Return quickly:
     /// run the producer through `ctx.lists().spawn(key, …)` so logout and shutdown
     /// cancel it. The default drops the subscription, which ends the UI's stream.
