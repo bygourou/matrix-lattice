@@ -18,18 +18,28 @@ All OS-specific code lives here behind traits so other crates have no `#[cfg]`.
   `SettingLevel` still needs a re-export in `api/mod.rs` (W0/W9).
 - [ ] **7.3 Secret storage** (M1) — `keyring` wrapper; Linux fallback when Secret
   Service missing (encrypted file with user passphrase, warn).
-  Blocked: needs crypto deps, see `plan/contract-requests/w7-1.md`.
+  Blocked until W9 merges main with the crypto deps (`plan/contract-requests/w7-1.md`: `pbkdf2`
+  600 000 iterations SHA-256 instead of argon2, `chacha20poly1305`, `sha2`, `getrandom`,
+  `zeroize`); they are uncommitted in the root checkout, absent from this branch.
 - [x] **7.4 Notifications** (M1) — show notification (sender avatar, room, body),
   click → focus window + open room, sound, respect DND; Windows AUMID, macOS bundle
   requirement documented.
-  Deviation: single `notifications.rs` with inline cfg branches (not `<concern>/mod.rs`
-  + per-OS files); click callback on Linux/BSD only; Windows/macOS not compiled or run.
+  Split into `notifications/{mod,linux,macos,windows}.rs` (Em, 2026-11-05); click callback
+  on Linux/BSD only; Windows/macOS not compiled or run.
+- [ ] **7.4b Notification click on macOS and Windows** (M1) — click opens the room (only
+  Linux does today); needs the per-OS activation APIs, untested here (CI runs the 3 OSes).
 - [ ] **7.5a Tray** (M1) — tray icon with unread state, menu (show/hide, quit),
   close-to-tray.
 - [ ] **7.5b Unread badges** (M1) — dock badge (macOS), taskbar overlay (Windows), Unity
   launcher count (Linux).
-- [ ] **7.6 Single instance & deep links** (M1) — second launch focuses first and
+- [x] **7.6 Single instance & deep links** (M1) — second launch focuses first and
   forwards args; handle `matrix:` and our own OIDC redirect scheme (D17, registered by 7.8a).
+  Decided (Em): local socket (tokio `UnixListener` / `named_pipe`), no `single-instance`
+  crate (removal requested in `plan/contract-requests/w7-2.md`).
+  Deviations: fallback dir is `<cache>/instance` (0700, ownership checked); forwarding has a 5 s
+  timeout. Open risks: Windows pipe uses the default DACL (hardening needs unsafe + a
+  security-descriptor dep); windows.rs never compiled here (CI only); a two-starter race on a
+  stale socket is narrowed (reconnect before remove, inode-checked Drop), not eliminated.
 - [ ] **7.7 Window management** (M1) — persist size/position/maximised, zoom
   (Ctrl +/−/0), fullscreen, start minimised, menu bar (macOS app menu).
 - [ ] **7.8a Packaging: shared + Linux** (M1) — `cargo-packager` config with the app
