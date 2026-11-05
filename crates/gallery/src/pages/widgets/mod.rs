@@ -8,6 +8,7 @@ pub mod emoji;
 pub mod inputs;
 pub mod overlays_dialogs;
 pub mod overlays_menu;
+pub mod rich_text;
 pub mod virtual_list;
 
 /// Every widgets page, in display order.
@@ -20,6 +21,7 @@ pub fn all() -> Vec<Page> {
         inputs::page(),
         overlays_dialogs::page(),
         overlays_menu::page(),
+        rich_text::page(),
     ]
 }
 #[cfg(test)]

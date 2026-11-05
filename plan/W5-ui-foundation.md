@@ -77,10 +77,14 @@ Every widget gets a gallery page with light + dark variants, verified with
   Verified by unit tests and gallery dump only, not on screen: the screen must run the first `scroll_to_end()` task and forward `apply_diff_task()`'s task (gallery has no runtime); edge requests are data (`take_edge_request`/`finish_edge`), not callbacks. Open for 5.4c: structural diffs rebuild the height trees (O(n)).
 - [x] **5.4c Virtualised list: benchmark** (M1) — 10k mixed-height items: scroll at
   60 fps, prepend 50 items without jump; criterion bench + numbers in this file.
-  Deviation: no criterion bench yet (needs `[[bench]]` + ownership, contract request w5-3); interim `#[ignore]` timing tests (`widgets/virtual_list/perf.rs`, gallery `virtual_list_perf.rs`), run with `tools/cargo test --release -p ui virtual_list::perf -- --include-ignored --nocapture`.
+  Criterion bench (`crates/ui/benches/virtual_list.rs`, `tools/cargo bench -p ui --bench virtual_list`; public API only, so no real viewport): State::new 10k 36.7 µs; 50 PushFront on 10k timeline 1.73 ms; 100 measured reports 15.8 µs; visible_range after scroll 2.3 µs. Also kept: interim `#[ignore]` timing tests (`widgets/virtual_list/perf.rs`, gallery `virtual_list_perf.rs`), run with `tools/cargo test --release -p ui virtual_list::perf -- --include-ignored --nocapture`.
   Numbers (release, Ryzen 7 7735HS, tiny-skia CPU raster at 800x600, so a GPU window differs): plain scroll frame n=500 mean 4.9 / p95 6.4 / max 12.0 ms (layout 1.7, raster+readback 3.2); timeline at bottom n=300 mean 7.4 / p95 8.7 / max 10.7 ms (raster 7.3); 50 PushFront on 10k: 3.3 ms mean (O(n) tree rebuild per diff, as known); measured burst of 100 rows 0.03 ms; prepend jump max 0.002 px (asserted <= 1 px, height model not real layouts). 16 ms target met.
-- [ ] **5.5a Rich text: structure** (M1) — sanitised HTML subset → iced rich text spans:
+- [x] **5.5a Rich text: structure** (M1) — sanitised HTML subset → iced rich text spans:
   bold/italic/strike/code/links, lists, blockquote, headings, pre.
+  Deviations: `widgets/rich_text/{model,parse,view}.rs`: own html5ever TreeSink into a `Doc`/`Block`/`Inline` model (limits: 256 KiB, 5000 nodes, depth 32; hrefs only http/https/mailto/matrix), view from Tokens. Text is NOT selectable (stock iced `rich_text`; the spike's custom selectable widget is the new task 5.5c). Links and code blocks are pointer-only (D24, 5.13); monospace uses `Font::MONOSPACE` (no mono token, W10.13). Code `language` is parsed but not drawn (5.5b highlighting). `ui-dump` cannot see rich text content (iced `Rich` is not reported to `Operation`): the gallery page prints a "Plain text:" line for tests. Spoilers, pills and custom emoji are 5.5b (hooks marked in `parse.rs`).
+- [ ] **5.5c Rich text: selection** (M1) — custom selectable text widget from the 5.0 spike
+  (Paragraph per hard line, drag across blocks, Ctrl+C + primary selection, double-click word
+  select, fix the highlight starting ~1 glyph early at span edges), used by the `rich_text` view.
 - [ ] **5.5b Rich text: extras** (M1) — syntect highlighting in pre/code, spoilers,
   pills (user/room mentions), custom emoji images, emoji-only big render.
 - [ ] **5.6a Composer: editing** (M1) — multi-line editor with IME, selection,

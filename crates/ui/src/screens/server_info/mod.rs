@@ -123,6 +123,7 @@ mod tests {
                     name: "GitHub".to_owned(),
                 }],
             }],
+            oidc_issuer: None,
         }
     }
 

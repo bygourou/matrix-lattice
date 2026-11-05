@@ -9,6 +9,7 @@ pub mod icon;
 pub mod menu;
 pub mod modal;
 pub mod radio;
+pub mod rich_text;
 pub mod separator;
 pub mod spinner;
 pub mod tabs;

@@ -6,4 +6,5 @@ pub mod emoji;
 pub mod inputs;
 pub mod overlays_dialogs;
 pub mod overlays_menu;
+pub mod rich_text;
 pub mod virtual_list;
