@@ -62,7 +62,18 @@ async fn password_login(
         .await
         .map_err(SessionError::Login)?;
 
-    match store_session(ctx, &login_client).await {
+    install_login(ctx, &login_client, lock).await
+}
+
+/// Stores the session of a login made on `login_client` and installs the persistent client in the
+/// ctx, then starts its session watcher. The caller holds the session lock. On failure the device
+/// is revoked, since nothing keeps it.
+pub(super) async fn install_login(
+    ctx: &CoreCtx,
+    login_client: &Client,
+    lock: &SessionLock,
+) -> Result<Account, SessionError> {
+    match store_session(ctx, login_client).await {
         Ok((client, account)) => {
             let changes = client.subscribe_to_session_changes();
             ctx.set_client(Some(client.clone()));
@@ -71,7 +82,7 @@ async fn password_login(
         }
         Err(err) => {
             // The device was created by this login and nothing keeps it: revoke it.
-            revoke(&login_client).await;
+            revoke(login_client).await;
             Err(err)
         }
     }

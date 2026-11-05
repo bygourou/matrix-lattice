@@ -1,9 +1,11 @@
 //! Session area (W1). The handler only dispatches; features live in sibling files.
 
+mod browser_login;
 mod error;
 mod login;
 mod restore;
 mod server_info;
+mod sso;
 mod store;
 
 pub use error::SessionError;
@@ -15,6 +17,8 @@ use std::sync::Arc;
 use crate::api::{Area, ErrorKind, Event, SessionCmd, SessionEvt};
 use crate::ctx::{AreaHandler, CoreCtx};
 
+use browser_login::PendingLogins;
+
 /// The session lock: held by every command that changes the session, and by the session watcher
 /// for each change it applies, so those changes never interleave.
 pub(super) type SessionLock = Arc<tokio::sync::Mutex<()>>;
@@ -23,7 +27,10 @@ pub(super) type SessionLock = Arc<tokio::sync::Mutex<()>>;
 #[derive(Debug, Default)]
 pub struct SessionHandler {
     /// Held across login, logout, restore and re-authentication, and shared with the watcher.
+    /// A browser login holds it only at its start and at its install, never while waiting.
     lock: SessionLock,
+    /// The browser logins waiting for the user, so `CancelLogin` can reach them.
+    pending: PendingLogins,
 }
 
 impl AreaHandler for SessionHandler {
@@ -57,15 +64,33 @@ impl AreaHandler for SessionHandler {
                 let _guard = self.lock.lock().await;
                 restore::reauth(request, password, ctx, &self.lock).await;
             }
-            // Temporary: replaced by the browser login flows (not part of this change).
-            SessionCmd::LoginSso { request, .. } | SessionCmd::LoginOidc { request, .. } => ctx
-                .error(
-                    Area::Session,
-                    Some(request),
-                    ErrorKind::Other("not implemented".to_owned()),
-                ),
-            // No RequestId, so no answer is owed.
-            SessionCmd::CancelLogin { .. } => {}
+            SessionCmd::LoginSso {
+                request,
+                homeserver_url,
+                provider_id,
+            } => {
+                sso::login_sso(
+                    request,
+                    homeserver_url,
+                    provider_id,
+                    ctx,
+                    &self.lock,
+                    &self.pending,
+                    browser_login::LOGIN_TIMEOUT,
+                )
+                .await;
+            }
+            // Temporary: OIDC is not part of this change.
+            SessionCmd::LoginOidc { request, .. } => ctx.error(
+                Area::Session,
+                Some(request),
+                ErrorKind::Other("not implemented".to_owned()),
+            ),
+            // No RequestId, so no answer is owed: the cancelled login answers LoginCancelled.
+            // Cancelling a login that is not in flight does nothing.
+            SessionCmd::CancelLogin { login } => {
+                self.pending.cancel(login);
+            }
         }
     }
 }

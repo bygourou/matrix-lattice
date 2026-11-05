@@ -23,6 +23,9 @@ pub enum SessionError {
     /// A login was requested while a session is already active.
     #[error("already logged in")]
     AlreadyLoggedIn,
+    /// The browser login was not finished in time.
+    #[error("login timed out")]
+    LoginTimedOut,
     /// There is no session to save or log out of.
     #[error("not logged in")]
     NotLoggedIn,
@@ -69,6 +72,7 @@ impl SessionError {
             Self::AlreadyLoggedIn => ErrorKind::Other("already logged in".to_owned()),
             Self::NoSavedAccount => ErrorKind::NotFound,
             Self::NotLoggedIn
+            | Self::LoginTimedOut
             | Self::UnsupportedSession
             | Self::OauthRestoreUnsupported
             | Self::InvalidSaved(_)
