@@ -28,11 +28,15 @@ the brief needs. The W file checkboxes are the state: start a **fresh session pe
 5. `tools/check-ownership`, then commit `<task-id>: <title>` on your `ws/` branch (D20; no
    push, no AI attribution), tick `- [x]` in the W file, write any deviation as one
    indented line under the task.
-6. Milestone done → tell W9 the branch is ready to merge.
+6. End of wave (or blocked): send your report with `SendMessage` to the lead session
+   **"Rust Element client rewrite"** (W9): tasks done, deviations, contract requests,
+   questions, whether the branch is ready to merge. Then stop and wait for its answer;
+   it replies in your session, merges `main` into your branch when needed, and brings
+   to Em what only Em can decide. Don't ask Em directly.
 
-Stop and ask Em (don't improvise) when: a decision in `docs/decisions.md` blocks you, a
-contract change breaks another workstream, or the spec is ambiguous on user-visible
-behaviour.
+Stop and report to the lead (don't improvise) when: a decision in `docs/decisions.md`
+blocks you, a contract change breaks another workstream, or the spec is ambiguous on
+user-visible behaviour.
 
 ## Contract requests
 

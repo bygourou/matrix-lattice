@@ -6,8 +6,9 @@
 - `unsafe` is allowed here only, each block with a `// SAFETY:` comment.
 - Branding comes from `brand::{APP_NAME, APP_ID, APP_SCHEME}` (the `brand` crate); never literals
   (`docs/decisions.md` D17).
-- Code for an OS you can't run must still compile: check it with
-  `tools/check -p platform --target <triple>` (clippy only) and say in your report that
-  it is untested at runtime; CI runs the 3 OSes.
+- Code for another OS can't be compiled here (C dependencies such as `aws-lc-sys` need
+  that OS's toolchain), so it is only checked by CI on Windows/macOS runners. Keep each
+  OS file small and plain, mirror the Linux impl's structure, and say in your report
+  which OS files are uncompiled and untested.
 - Reference: `reference/element-web/apps/desktop/src/` for what Element Desktop does on
   each OS (see `docs/reference-map.md`).

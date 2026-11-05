@@ -24,6 +24,8 @@
   of `ListDiff` (see `docs/decisions.md` D6); dropping the subscription stops the task.
 - Keep the 3 most recent timelines warm for fast room switching (W3.1).
 - Cancellation: commands carrying a `RequestId` can be cancelled; ignore late results.
+- A command carrying a `RequestId` always gets exactly one answer (its `Evt` or
+  `Event::Error`), even when it changes nothing: the UI may be waiting on it.
 
 ## Tests
 
