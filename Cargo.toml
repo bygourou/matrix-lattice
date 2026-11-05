@@ -94,6 +94,14 @@ tempfile = "3.27.0"
 wiremock = "0.6.5"
 criterion = "0.8.2"
 
+# Crypto for the encrypted-file secret fallback (7.3). Versions already in Cargo.lock
+# through matrix-sdk, so no new crates are compiled.
+chacha20poly1305 = "0.11.0"
+pbkdf2 = { version = "0.13.0", features = ["hmac"] }
+sha2 = "0.11.1"
+getrandom = "0.3.4"
+zeroize = "1.9.1"
+
 [workspace.lints.rust]
 unsafe_code = "deny"
 
