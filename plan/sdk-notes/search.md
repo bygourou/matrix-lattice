@@ -293,3 +293,21 @@ pub struct SearchResult {
 9. `SearchService` silently drops unresolved hits (`MessageResult::from_event` returns `None`).
    `Room::search` on a never-indexed room returns `Ok(vec![])`, not an error.
 10. Server results: `result` is `Option<Raw<AnyTimelineEvent>>`. Handle `None`.
+
+## Answers to the gaps (explored 2026-11-05, from source, not run)
+
+- Backfill: `Room::event_cache().await -> Result<(RoomEventCache, Arc<EventCacheDropHandles>)>` (`room/mod.rs:3969`,
+  `NotSubscribedYet` before `client.event_cache().subscribe()`); `RoomEventCache::pagination() -> RoomPagination`;
+  `RoomPagination::run_backwards_until(num_events: u16) -> Result<BackPaginationOutcome>` (`pagination.rs:129`),
+  `run_backwards_once(batch: u16)` (`:140`), `status()` (`:145`); `BackPaginationOutcome { reached_start: bool, events }`.
+  Back-paginated events go through the linked-chunk update sender, so they ARE indexed, decrypted at fetch time.
+  It waits for a sync prev-token first. Events decrypted later (redecryption) are probably NOT indexed.
+- Stats: none public. Measure the directory `<base>/<room_id>`.
+- Deletion: none public, open indexes stay in the map until the client drops, and a left room's index stays on disk.
+  So deletion = pending marker + remove directories before the next client build.
+- Wrong password: `IndexError::OpenDirectoryError(..)` on first use (message "invalid MAC of the store key"), not cached,
+  re-derives the key each call. Indexing failures are only logged (`tasks.rs:541`). No password change API.
+- Hit display: `TimelineEvent::{event_id, sender, timestamp, raw}`; no body accessor (deserialize `raw()`).
+  Context: `Room::event_with_context(event_id, lazy_load_members, context_size: UInt, None) -> EventWithContextResponse
+  { event, events_before (reverse), events_after }` (`room/mod.rs:989`).
+- `EventCache::subscribe()` is idempotent (safe from several callers).

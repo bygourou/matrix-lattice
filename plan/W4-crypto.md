@@ -40,6 +40,7 @@ Reference (in `reference/element-web/`, see `docs/reference-map.md`): `apps/web/
 - [x] **4.10 User verification flow** (M2) — verify another user from their profile,
   identity status per member.
   Note: verifying a user is `RequestVerification{user: Some(..)}` (4.4); `GetRoomIdentities` reads the local store only.
+  Note: commit f7f9007 alone does not compile (it uses `trust::trust_of_identity`, made `pub(super)` in f4309c0); the branch tip does.
 - [ ] **4.11a Search index: store & crawler** (M2) — `matrix-sdk-search` encrypted index
   (core feature `search-index` = matrix-sdk `experimental-search`) in data dir
   (password from keyring); list its gaps vs seshat here first, crawler for joined encrypted rooms, live indexing of new
