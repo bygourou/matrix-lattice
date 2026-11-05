@@ -11,19 +11,24 @@
 //!   heights (only the changed rows lose their measure).
 //! - The screen owns a [`State`], forwards [`Message`]s to [`State::update`] and renders
 //!   with [`virtual_list`]; the row closure may produce the screen's own messages.
+//! - [`State::timeline`] is the chat mode (W5.4b): bottom-anchored, following the newest
+//!   item while the user is at the bottom, keeping the visible rows steady otherwise, and
+//!   raising load-more [`Edge`] requests near both ends. See the `timeline` module.
 
 mod heights;
+mod timeline;
 
 use std::ops::Range;
 use std::rc::Rc;
 
 use iced::widget::operation;
 use iced::widget::scrollable::{AbsoluteOffset, Viewport};
-use iced::widget::{Column, Id, scrollable, sensor, space};
+use iced::widget::{Column, Id, responsive, scrollable, sensor, space};
 use iced::{Element, Length, Size, Task};
 use lattice_core::api::ListDiff;
 
 pub use heights::Heights;
+pub use timeline::{Anchor, Edge};
 
 /// Rows rendered above and below the visible ones.
 pub const OVERSCAN: usize = 5;
@@ -51,7 +56,22 @@ pub enum Message {
     },
 }
 
+/// How the list follows its viewport.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Mode {
+    /// A plain list: the offset stays where the user, or [`State::scroll_to`], left it.
+    Plain,
+    /// A chat timeline, bottom-anchored while [`Anchor::Bottom`] (see `timeline`).
+    Timeline,
+}
+
 /// State of one virtualised list: the items, their heights, and the viewport.
+///
+/// First frame: until the scrollable reports its viewport, the layout uses
+/// [`FALLBACK_VIEWPORT_HEIGHT`] (800 px) for the visible range and the bottom offset. In
+/// timeline mode the `responsive` layout passes the real height to the rows, so the first
+/// frame only matters for the model offset that [`State::timeline`] sets; the screen's
+/// [`State::scroll_to_end`] task corrects it once the list is shown.
 #[derive(Debug)]
 pub struct State<T> {
     items: Vec<T>,
@@ -64,6 +84,9 @@ pub struct State<T> {
     /// now holds another item, and reports from before the diff are dropped.
     generation: u64,
     id: Id,
+    mode: Mode,
+    /// Timeline state; unused in [`Mode::Plain`].
+    timeline: timeline::Timeline,
 }
 
 impl<T> State<T> {
@@ -76,7 +99,30 @@ impl<T> State<T> {
             viewport_height: 0.0,
             generation: 0,
             id: Id::unique(),
+            mode: Mode::Plain,
+            timeline: timeline::Timeline::default(),
         }
+    }
+
+    /// A chat timeline over `items` (oldest first), starting at the bottom. The scrollable
+    /// moves there with the task of [`State::scroll_to_end`], which the screen runs once
+    /// the list is shown.
+    pub fn timeline(items: Vec<T>) -> Self {
+        let mut state = Self::new(items);
+        state.mode = Mode::Timeline;
+        state.timeline.anchor = Anchor::Bottom;
+        state.offset = state.bottom_offset();
+        state
+    }
+
+    /// The mode the list was built in.
+    pub fn mode(&self) -> Mode {
+        self.mode
+    }
+
+    /// The timeline anchor (meaningful in [`Mode::Timeline`] only).
+    pub fn anchor(&self) -> Anchor {
+        self.timeline.anchor
     }
 
     /// The items, in list order.
@@ -88,12 +134,37 @@ impl<T> State<T> {
     /// bounds, pop on an empty list) is dropped and the list is left unchanged.
     /// Every diff bumps the generation, including a rejected one (harmless: rows are only
     /// re-measured).
+    ///
+    /// Plain lists only: in timeline mode the scroll task would be dropped, so the call
+    /// asserts in debug builds. Use [`State::apply_diff_task`] there.
     pub fn apply_diff(&mut self, diff: ListDiff<T>) {
+        debug_assert!(
+            self.mode == Mode::Plain,
+            "timeline lists must use apply_diff_task"
+        );
+        let _task = self.apply_diff_task(diff);
+    }
+
+    /// Applies a list diff like [`State::apply_diff`] and returns the task that keeps the
+    /// view in place (timeline mode: follow the end, or keep the top row steady).
+    pub fn apply_diff_task(&mut self, diff: ListDiff<T>) -> Task<Message> {
+        match self.mode {
+            Mode::Plain => {
+                self.apply_items(diff);
+                Task::none()
+            }
+            Mode::Timeline => self.apply_timeline(diff),
+        }
+    }
+
+    /// Applies the diff to the items and the heights. Returns `false` for a rejected diff,
+    /// which leaves the list unchanged.
+    fn apply_items(&mut self, diff: ListDiff<T>) -> bool {
         self.generation += 1;
         let heights_diff = shape(&diff);
         if let Err(err) = diff.apply(&mut self.items) {
             tracing::warn!("virtual list: dropped diff: {err}");
-            return;
+            return false;
         }
         let aligned = self.heights.apply(heights_diff).is_ok();
         if !aligned || self.heights.len() != self.items.len() {
@@ -101,13 +172,47 @@ impl<T> State<T> {
             tracing::warn!("virtual list: heights out of step with items, resetting");
             self.heights = Heights::with_len(self.items.len());
         }
+        true
+    }
+
+    /// Scrolls to the newest item (the bottom). Timeline mode puts the list back in
+    /// [`Anchor::Bottom`]. The returned task moves the scrollable.
+    pub fn scroll_to_end(&mut self) -> Task<Message> {
+        self.timeline.anchor = Anchor::Bottom;
+        self.follow_bottom()
+    }
+
+    /// Sets which ends of the list have older (`start`) and newer (`end`) items beyond
+    /// what is loaded. Edge requests are only raised for ends that have more.
+    pub fn set_has_more(&mut self, start: bool, end: bool) {
+        self.timeline.set_has_more(Edge::Start, start);
+        self.timeline.set_has_more(Edge::End, end);
+    }
+
+    /// Takes the next load-more request, if one was raised. Each edge asks once until
+    /// [`State::finish_edge`] or the next diff.
+    pub fn take_edge_request(&mut self) -> Option<Edge> {
+        self.timeline.take_request()
+    }
+
+    /// Tells the list that the request for `edge` has been answered (or failed), so the
+    /// edge may ask again.
+    pub fn finish_edge(&mut self, edge: Edge) {
+        self.timeline.edge_mut(edge).asked = false;
     }
 
     /// Scrolls so that row `index` starts at the top. Returns the task that moves the
-    /// scrollable; does nothing past the end.
+    /// scrollable; does nothing past the end. In timeline mode the list becomes
+    /// [`Anchor::Free`], unless `index` is the last row: then it is [`State::scroll_to_end`].
     pub fn scroll_to(&mut self, index: usize) -> Task<Message> {
         if index >= self.items.len() {
             return Task::none();
+        }
+        if self.mode == Mode::Timeline {
+            if index + 1 == self.items.len() {
+                return self.scroll_to_end();
+            }
+            self.timeline.anchor = Anchor::Free;
         }
         self.offset = self.heights.offset_of(index);
         operation::scroll_to(
@@ -123,8 +228,11 @@ impl<T> State<T> {
     pub fn update(&mut self, message: Message) -> Task<Message> {
         match message {
             Message::Scrolled(viewport) => {
-                self.offset = viewport.absolute_offset().y.max(0.0);
-                self.viewport_height = viewport.bounds().height;
+                self.scrolled(
+                    viewport.absolute_offset().y,
+                    viewport.bounds().height,
+                    viewport.content_bounds().height,
+                );
                 Task::none()
             }
             Message::Measured {
@@ -134,6 +242,9 @@ impl<T> State<T> {
             } => {
                 if generation != self.generation {
                     return Task::none();
+                }
+                if self.pinned_to_bottom() {
+                    return self.measured_at_bottom(index, height);
                 }
                 // Scroll anchoring: the row at the top of the viewport keeps its place on
                 // screen. Measuring can move it (a measure above it, or a new running mean
@@ -156,12 +267,18 @@ impl<T> State<T> {
     /// Rows to render: the visible ones plus [`OVERSCAN`] on each side. Empty for an
     /// empty list; always within `0..len`.
     pub fn visible_range(&self) -> Range<usize> {
+        self.range_in(self.viewport_height)
+    }
+
+    /// [`State::visible_range`] for a viewport of `height` (the fallback when it is not
+    /// positive).
+    fn range_in(&self, height: f32) -> Range<usize> {
         let len = self.items.len();
         if len == 0 {
             return 0..0;
         }
-        let height = if self.viewport_height > 0.0 {
-            self.viewport_height
+        let height = if height > 0.0 {
+            height
         } else {
             FALLBACK_VIEWPORT_HEIGHT
         };
@@ -198,7 +315,8 @@ fn shape<T>(diff: &ListDiff<T>) -> ListDiff<Option<f32>> {
 /// [`Message`]s into the caller's message type. Only the visible range is built.
 ///
 /// The row element may borrow from the item (`'a`). The scrollable is `Fill` in both
-/// directions: give the list a height from its parent.
+/// directions: give the list a height from its parent. In timeline mode the viewport
+/// height comes from the layout (`responsive`), so a short list can be bottom-aligned.
 pub fn virtual_list<'a, T, M>(
     state: &'a State<T>,
     row: impl Fn(&'a T) -> Element<'a, M> + 'a,
@@ -207,11 +325,35 @@ pub fn virtual_list<'a, T, M>(
 where
     M: 'a,
 {
-    let range = state.visible_range();
-    let top = state.heights.offset_of(range.start);
+    let wrap: Rc<dyn Fn(Message) -> M + 'a> = Rc::new(wrap);
+    match state.mode {
+        Mode::Plain => build(state, &row, wrap, state.view_height()),
+        Mode::Timeline => responsive(move |size| {
+            let height = if size.height.is_finite() {
+                size.height
+            } else {
+                0.0
+            };
+            build(state, &row, Rc::clone(&wrap), height)
+        })
+        .into(),
+    }
+}
+
+/// The scrollable of [`virtual_list`] for a viewport of `height`.
+fn build<'a, T, M>(
+    state: &'a State<T>,
+    row: &impl Fn(&'a T) -> Element<'a, M>,
+    wrap: Rc<dyn Fn(Message) -> M + 'a>,
+    height: f32,
+) -> Element<'a, M>
+where
+    M: 'a,
+{
+    let range = state.range_in(height);
+    let top = state.heights.offset_of(range.start) + state.padding_in(height);
     let bottom = (state.heights.total() - state.heights.offset_of(range.end)).max(0.0);
 
-    let wrap = Rc::new(wrap);
     let generation = state.generation;
     let mut rows = Column::new().width(Length::Fill);
     rows = rows.push(space().height(top));

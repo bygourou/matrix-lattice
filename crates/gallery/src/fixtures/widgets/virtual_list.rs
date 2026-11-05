@@ -10,11 +10,13 @@ pub struct Row {
 }
 
 /// Rows of the named fixture: `short` (20 rows), `long` (10 000 mixed-height rows),
-/// `empty`. Unknown names give `short`.
+/// `empty`, and the timeline fixtures `timeline_short` (4 rows, fits the viewport) and
+/// `timeline_long` (10 000 rows). Unknown names give `short`.
 pub fn rows(fixture: &str) -> Vec<Row> {
     match fixture {
         "empty" => Vec::new(),
-        "long" => (0..10_000).map(row).collect(),
+        "long" | "timeline_long" => (0..10_000).map(row).collect(),
+        "timeline_short" => (0..4).map(row).collect(),
         _ => (0..20).map(row).collect(),
     }
 }

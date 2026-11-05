@@ -36,6 +36,8 @@ url.workspace = true
 gstreamer = { workspace = true, optional = true }
 
 [dev-dependencies]
+# Feature unification for checks (tools/gen-hack); never in release builds.
+hack = { workspace = true, features = ["ui"] }
 iced_test.workspace = true
 criterion.workspace = true
 

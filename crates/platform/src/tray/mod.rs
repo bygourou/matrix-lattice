@@ -1,0 +1,243 @@
+//! Tray icon: the icon in the system tray or notification area, with a left click that
+//! toggles the window and a menu with Show/Hide and Quit. Implements the [`Tray`] port.
+//! Behaviour follows Element Desktop (`apps/desktop/src/tray.ts`).
+//!
+//! This file holds the plain data, the port, the close and toggle policies, the procedural
+//! icon ([`icon`]) and the pieces shared by every OS. Implementations are per OS, one file
+//! per OS like notifications: an OS with a tray provides its own [`Tray`], and macOS uses
+//! [`NoopTray`], since Element has no tray there. [`MemoryTray`] is for tests.
+//!
+//! Events (click, menu items) reach the app through a [`TrayCallback`] given to the OS
+//! implementation at construction.
+
+pub mod icon;
+
+use std::sync::Arc;
+use std::sync::Mutex;
+use std::sync::PoisonError;
+
+use lattice_core::ports::PortError;
+
+use crate::badge::Badge;
+
+/// Device-level settings key for "show the tray icon and hide the window to it on close".
+/// Same key as Element Desktop's setting (its store key is `minimizeToTray`); not
+/// supported on macOS, where there is no tray.
+pub const SETTING_MINIMISE_TO_TRAY: &str = "Electron.showTrayIcon";
+
+/// What the tray icon shows. Derived from the unread [`Badge`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum TrayState {
+    #[default]
+    Idle,
+    Unread,
+    Highlight,
+}
+
+impl TrayState {
+    /// Returns the state for `badge`: no unread is [`TrayState::Idle`], a highlight is
+    /// [`TrayState::Highlight`], anything else is [`TrayState::Unread`].
+    pub fn from_badge(badge: Badge) -> TrayState {
+        if badge.count == 0 {
+            TrayState::Idle
+        } else if badge.highlight {
+            TrayState::Highlight
+        } else {
+            TrayState::Unread
+        }
+    }
+}
+
+/// A user action on the tray, sent to the app.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TrayEvent {
+    /// Left click, or the "Show/Hide" menu item.
+    ToggleWindow,
+    /// Show the window without toggling it.
+    ShowWindow,
+    /// The "Quit" menu item.
+    Quit,
+}
+
+/// Receives the [`TrayEvent`]s of an OS tray. Given to the OS implementation at
+/// construction and called from the OS event thread.
+pub type TrayCallback = Arc<dyn Fn(TrayEvent) + Send + Sync>;
+
+/// Shows the tray icon and its tooltip. Implemented per OS, by [`NoopTray`] and by
+/// [`MemoryTray`] for tests.
+pub trait Tray: Send + Sync + 'static {
+    /// Sets the icon for `state` and the tooltip. The tooltip is the app name, or the
+    /// window title when Element shows one (unread count).
+    fn set_state(&self, state: TrayState, tooltip: &str) -> Result<(), PortError>;
+
+    /// Shows or hides the tray icon.
+    fn set_visible(&self, visible: bool) -> Result<(), PortError>;
+}
+
+/// Tray for an OS without one (macOS). Accepts every update and shows nothing.
+#[derive(Debug, Default)]
+pub struct NoopTray;
+
+impl Tray for NoopTray {
+    fn set_state(&self, _state: TrayState, _tooltip: &str) -> Result<(), PortError> {
+        Ok(())
+    }
+
+    fn set_visible(&self, _visible: bool) -> Result<(), PortError> {
+        Ok(())
+    }
+}
+
+/// One call made on a [`Tray`], as recorded by [`MemoryTray`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TrayCall {
+    SetState { state: TrayState, tooltip: String },
+    SetVisible(bool),
+}
+
+/// Keeps every call made on it, in order. For tests.
+#[derive(Debug, Default)]
+pub struct MemoryTray {
+    calls: Mutex<Vec<TrayCall>>,
+}
+
+impl MemoryTray {
+    /// Returns every call made so far, oldest first.
+    pub fn calls(&self) -> Vec<TrayCall> {
+        self.calls
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    fn record(&self, call: TrayCall) {
+        self.calls
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(call);
+    }
+}
+
+impl Tray for MemoryTray {
+    fn set_state(&self, state: TrayState, tooltip: &str) -> Result<(), PortError> {
+        self.record(TrayCall::SetState {
+            state,
+            tooltip: tooltip.to_owned(),
+        });
+        Ok(())
+    }
+
+    fn set_visible(&self, visible: bool) -> Result<(), PortError> {
+        self.record(TrayCall::SetVisible(visible));
+        Ok(())
+    }
+}
+
+/// What the window does when its close button is pressed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CloseAction {
+    /// Hide the window; the app keeps running in the tray.
+    Hide,
+    /// Quit the app.
+    Quit,
+}
+
+/// Returns the action for a close request.
+///
+/// The window hides only when both `minimise_to_tray` (the [`SETTING_MINIMISE_TO_TRAY`]
+/// setting) and `tray_available` are true. Without a tray, closing quits on Windows and
+/// Linux, as Element does. On macOS Element hides the app instead
+/// (`window-close.ts`, `resolveWindowCloseBehavior` returns hide-app). That is not ported
+/// here, since there is no tray on macOS: the app glue (W9) decides.
+///
+/// Element's `Electron.showTrayIcon` setting creates the tray and writes Element's
+/// `minimizeToTray` store key. This policy is stricter than Element, which only checks
+/// that the tray exists (`hasTray`): requiring `tray_available` as well is intended.
+pub fn on_close_requested(minimise_to_tray: bool, tray_available: bool) -> CloseAction {
+    if minimise_to_tray && tray_available {
+        CloseAction::Hide
+    } else {
+        CloseAction::Quit
+    }
+}
+
+/// What a tray toggle does to the window.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WindowAction {
+    Show,
+    Hide,
+}
+
+/// Returns the action for a toggle, as Element's `toggleWin`: a visible, non-minimised,
+/// focused window is hidden; any other state is restored, shown and focused.
+pub fn toggle_action(
+    window_visible: bool,
+    window_minimised: bool,
+    window_focused: bool,
+) -> WindowAction {
+    if window_visible && !window_minimised && window_focused {
+        WindowAction::Hide
+    } else {
+        WindowAction::Show
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn state_from_badge_cases() {
+        let badge = |count, highlight| Badge { count, highlight };
+        assert_eq!(TrayState::from_badge(badge(0, false)), TrayState::Idle);
+        assert_eq!(TrayState::from_badge(badge(0, true)), TrayState::Idle);
+        assert_eq!(TrayState::from_badge(badge(3, false)), TrayState::Unread);
+        assert_eq!(TrayState::from_badge(badge(3, true)), TrayState::Highlight);
+        assert_eq!(TrayState::default(), TrayState::Idle);
+    }
+
+    #[test]
+    fn close_hides_only_with_tray_and_setting() {
+        assert_eq!(on_close_requested(true, true), CloseAction::Hide);
+        assert_eq!(on_close_requested(true, false), CloseAction::Quit);
+        assert_eq!(on_close_requested(false, true), CloseAction::Quit);
+        assert_eq!(on_close_requested(false, false), CloseAction::Quit);
+    }
+
+    #[test]
+    fn toggle_hides_only_when_focused_visible() {
+        assert_eq!(toggle_action(true, false, true), WindowAction::Hide);
+        assert_eq!(toggle_action(true, false, false), WindowAction::Show);
+        assert_eq!(toggle_action(false, false, true), WindowAction::Show);
+    }
+
+    #[test]
+    fn toggle_shows_when_minimised() {
+        assert_eq!(toggle_action(true, true, true), WindowAction::Show);
+        assert_eq!(toggle_action(false, true, false), WindowAction::Show);
+    }
+
+    #[test]
+    fn memory_tray_records_calls() {
+        let tray = MemoryTray::default();
+        assert!(tray.calls().is_empty());
+        assert!(tray.set_visible(true).is_ok());
+        assert!(tray.set_state(TrayState::Unread, "Lattice - 2").is_ok());
+        assert_eq!(
+            tray.calls(),
+            vec![
+                TrayCall::SetVisible(true),
+                TrayCall::SetState {
+                    state: TrayState::Unread,
+                    tooltip: "Lattice - 2".to_owned(),
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn noop_tray_accepts_everything() {
+        assert!(NoopTray.set_visible(false).is_ok());
+        assert!(NoopTray.set_state(TrayState::Highlight, "x").is_ok());
+    }
+}
