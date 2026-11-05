@@ -54,6 +54,8 @@ fluent = "0.17.0"
 unic-langid = "0.9.6"
 
 # Media
+# Compressed PNG output for tools/shot; same version `image` uses.
+png = "0.18.1"
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp", "ico"] }
 blurhash = "0.2.3"
 rqrr = "0.11.0"

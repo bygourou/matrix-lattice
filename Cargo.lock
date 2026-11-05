@@ -3636,6 +3636,7 @@ dependencies = [
  "core",
  "iced",
  "iced_test",
+ "png 0.18.1",
  "serde",
  "serde_json",
  "ui",

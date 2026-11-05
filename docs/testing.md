@@ -6,7 +6,7 @@ and a short excerpt when red; the full output is in a log file you grep, never c
 | Step | Command | Cost | Use for |
 |---|---|---|---|
 | 1 | `tools/check -p <crate> [filter]` | ~1 line | always: fmt check, clippy `-D warnings`, tests (fails if the filter matches no test; the filter is a substring of the full test path, e.g. `rooms::` or `ping_is_answered`). Log: `target/check/<crate>.log` |
-| 2 | `tools/ui-dump <page> [--state <fixture>]` | ~20–80 lines | UI: text tree of the rendered gallery page (widgets, labels, values, focus) |
+| 2 | `tools/ui-dump <page> [--fixture <name>]` | ~20–80 lines | UI: text tree of the rendered gallery page (widgets, labels, values, focus) |
 | 3 | `tools/ui-dump <page> --script <file>` | same | UI interaction: scripted clicks/keys via `iced_test`, dump after each step |
 | 4 | `tools/shot <page> [--dark]` | ~1k tokens | only when the task is about looks; 800 px PNG, look once |
 | 5 | `tools/e2e <test>` | minutes | orchestrators/W9 only: real Synapse in docker (`testing/`) |
@@ -25,7 +25,9 @@ use a 600000 ms Bash timeout, and on `BUSY` (exit 75) just run the command again
 - **W10 mods**: port the elements-modding `test.js` cases when they exist
   (autocorrect, message-subscriptions).
 
-## Tools status (delete this section once W5.1 and W9.3 are done)
+## Tool notes
 
-`tools/check` exists. `tools/ui-dump` and `tools/shot` are built by W5.1, `tools/e2e` by
-W9.3 on top of W0.6. Until then, UI tasks verify with step 1 only and say so.
+- `ui-dump` scripts can `type`, `click "<label>"`, `key` and `scroll`. Buttons and their
+  disabled state are not in the dump (iced doesn't report them): click a button by its
+  label text, and check its effect in the next dump.
+- `tools/e2e` is built by W9.3; until then, e2e-level checks are W9's.
