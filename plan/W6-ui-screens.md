@@ -61,7 +61,8 @@ Needs from W5: every screen 5.1–5.3c; room list 5.4a; 6.4a 5.4b; 6.4b1 5.5a/5.
   (M2/M3) — Security & Privacy = ignored users, key export/import, search index.
 - [ ] **6.12c User settings: Voice & Video, Labs, Help & About, Desktop** (M2/M3) —
   Labs includes developer toggles (view source, hidden events); Help & About = version,
-  clear cache, submit debug logs; Desktop = start minimised, autostart, close to tray,
+  clear cache, submit debug logs, font attributions (i18n key `w5-emoji-attribution`:
+  Twemoji art is CC-BY 4.0, D23); Desktop = start minimised, autostart, close to tray,
   spellcheck languages, hardware accel, menu bar visibility.
 - [ ] **6.13 Notifications panel & unread nav** (M2) — Alt+Shift+↓ next unread,
   mentions/keywords list.

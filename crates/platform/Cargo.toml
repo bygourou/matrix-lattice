@@ -24,7 +24,6 @@ keyring.workspace = true
 directories.workspace = true
 notify-rust.workspace = true
 auto-launch.workspace = true
-single-instance.workspace = true
 dark-light.workspace = true
 rfd.workspace = true
 arboard.workspace = true
