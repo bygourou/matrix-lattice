@@ -84,6 +84,113 @@ pub enum RoomsCmd {
         /// Also ignore the user who invited us.
         ignore_inviter: bool,
     },
+    /// Creates a room, answered by [`RoomsEvt::RoomCreated`].
+    CreateRoom {
+        /// Request echoed in the answer.
+        request: RequestId,
+        /// What to create.
+        options: CreateRoomOptions,
+    },
+    /// Opens a DM with `user`, reusing an existing one; answered by [`RoomsEvt::DmReady`].
+    CreateDm {
+        /// Request echoed in the answer.
+        request: RequestId,
+        /// The other person.
+        user: UserId,
+    },
+    /// Joins a room by ID, alias or `matrix.to` link; answered by [`RoomsEvt::Joined`].
+    JoinRoom {
+        /// Request echoed in the answer.
+        request: RequestId,
+        /// Room ID, alias, or `https://matrix.to/#/...` link (via servers in the link are used).
+        target: String,
+        /// Extra servers to try (server names).
+        via: Vec<String>,
+    },
+    /// Asks to join a room that allows knocking; answered by [`RoomsEvt::ActionDone`].
+    Knock {
+        /// Request answered by [`RoomsEvt::ActionDone`].
+        request: RequestId,
+        /// Room ID, alias or `matrix.to` link.
+        target: String,
+        /// Extra servers to try.
+        via: Vec<String>,
+        /// Optional message to the admins.
+        reason: Option<String>,
+    },
+    /// Previews a room we are not in, answered by [`RoomsEvt::RoomPreview`].
+    GetRoomPreview {
+        /// Request echoed in the answer.
+        request: RequestId,
+        /// Room ID, alias or `matrix.to` link.
+        target: String,
+        /// Extra servers to try.
+        via: Vec<String>,
+    },
+    /// Searches the public room directory, answered by [`RoomsEvt::DirectoryPage`].
+    SearchDirectory {
+        /// Request echoed in the answer.
+        request: RequestId,
+        /// Server whose directory to query; `None` is our homeserver.
+        server: Option<String>,
+        /// Search term; empty lists everything.
+        term: String,
+        /// `next_batch` of the previous page; `None` for the first page.
+        since: Option<String>,
+        /// Page size.
+        limit: u32,
+    },
+    /// Invites a user to a room.
+    InviteUser {
+        /// Request answered by [`RoomsEvt::ActionDone`].
+        request: RequestId,
+        /// Target room.
+        room: RoomId,
+        /// Who to invite.
+        user: UserId,
+    },
+    /// Kicks a member.
+    KickUser {
+        /// Request answered by [`RoomsEvt::ActionDone`].
+        request: RequestId,
+        /// Target room.
+        room: RoomId,
+        /// Who to kick.
+        user: UserId,
+        /// Optional reason shown to them.
+        reason: Option<String>,
+    },
+    /// Bans a user.
+    BanUser {
+        /// Request answered by [`RoomsEvt::ActionDone`].
+        request: RequestId,
+        /// Target room.
+        room: RoomId,
+        /// Who to ban.
+        user: UserId,
+        /// Optional reason shown to them.
+        reason: Option<String>,
+    },
+    /// Lifts a ban.
+    UnbanUser {
+        /// Request answered by [`RoomsEvt::ActionDone`].
+        request: RequestId,
+        /// Target room.
+        room: RoomId,
+        /// Who to unban.
+        user: UserId,
+        /// Optional reason.
+        reason: Option<String>,
+    },
+    /// Searches the user directory, answered by [`RoomsEvt::UserSearchResults`].
+    SearchUsers {
+        /// Request echoed in the answer.
+        request: RequestId,
+        /// Search term.
+        term: String,
+        /// Maximum number of results.
+        limit: u64,
+    },
 }
 
 /// Events from the rooms area.
@@ -109,6 +216,52 @@ pub enum RoomsEvt {
         request: RequestId,
         /// What the invite is about.
         preview: InvitePreview,
+    },
+    /// Answer to [`RoomsCmd::CreateRoom`].
+    RoomCreated {
+        /// The request being answered.
+        request: RequestId,
+        /// The new room.
+        room: RoomId,
+    },
+    /// Answer to [`RoomsCmd::CreateDm`].
+    DmReady {
+        /// The request being answered.
+        request: RequestId,
+        /// The DM room.
+        room: RoomId,
+        /// `true` when an existing DM was reused.
+        existed: bool,
+    },
+    /// Answer to [`RoomsCmd::JoinRoom`].
+    Joined {
+        /// The request being answered.
+        request: RequestId,
+        /// The joined room.
+        room: RoomId,
+    },
+    /// Answer to [`RoomsCmd::GetRoomPreview`].
+    RoomPreview {
+        /// The request being answered.
+        request: RequestId,
+        /// What we can see of the room.
+        preview: RoomPreviewInfo,
+    },
+    /// Answer to [`RoomsCmd::SearchDirectory`].
+    DirectoryPage {
+        /// The request being answered.
+        request: RequestId,
+        /// Rooms of this page.
+        rooms: Vec<DirectoryRoom>,
+        /// Pass as `since` to get the next page; `None` at the end.
+        next_batch: Option<String>,
+    },
+    /// Answer to [`RoomsCmd::SearchUsers`].
+    UserSearchResults {
+        /// The request being answered.
+        request: RequestId,
+        /// Matching users.
+        users: Vec<UserHit>,
     },
 }
 
@@ -251,4 +404,118 @@ pub struct InvitePreview {
     pub member_count: Option<u64>,
     /// Who invited us, if known.
     pub inviter: Option<Inviter>,
+}
+
+/// Who may join a new room.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum RoomAccess {
+    /// Invite only.
+    #[default]
+    Private,
+    /// Anyone can join and the room is in the directory.
+    Public,
+    /// Anyone can ask to join (knock).
+    Knock,
+}
+
+/// Options of [`RoomsCmd::CreateRoom`].
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CreateRoomOptions {
+    /// Room name.
+    pub name: String,
+    /// Topic.
+    pub topic: Option<String>,
+    /// Who may join.
+    pub access: RoomAccess,
+    /// Turn on end-to-end encryption.
+    pub encrypted: bool,
+    /// Local part of the public alias (`#alias:server`), without `#` or server.
+    pub alias: Option<String>,
+    /// Users to invite at creation.
+    pub invite: Vec<UserId>,
+}
+
+/// What can be seen of a room we are not in.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct RoomPreviewInfo {
+    /// Room ID.
+    pub room: RoomId,
+    /// Name.
+    pub name: Option<String>,
+    /// Topic.
+    pub topic: Option<String>,
+    /// Canonical alias.
+    pub alias: Option<String>,
+    /// Avatar.
+    pub avatar: Option<MxcUri>,
+    /// Joined members, if known.
+    pub member_count: Option<u64>,
+    /// Our relation to the room.
+    pub membership: Option<Membership>,
+    /// Anyone can join it.
+    pub can_join: bool,
+    /// Knocking is allowed.
+    pub can_knock: bool,
+}
+
+/// One public room of the directory.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct DirectoryRoom {
+    /// Room ID.
+    pub room: RoomId,
+    /// Name.
+    pub name: Option<String>,
+    /// Topic.
+    pub topic: Option<String>,
+    /// Canonical alias.
+    pub alias: Option<String>,
+    /// Avatar.
+    pub avatar: Option<MxcUri>,
+    /// Joined members.
+    pub member_count: u64,
+    /// Guests may join.
+    pub guest_can_join: bool,
+    /// History readable without joining.
+    pub world_readable: bool,
+}
+
+/// A user found by [`RoomsCmd::SearchUsers`].
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct UserHit {
+    /// User ID.
+    pub id: UserId,
+    /// Display name.
+    pub display_name: Option<String>,
+    /// Avatar.
+    pub avatar: Option<MxcUri>,
+}
+
+/// A member's membership state.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum MemberState {
+    /// In the room.
+    Joined,
+    /// Invited, not answered.
+    Invited,
+    /// Asked to join (knock).
+    Knocking,
+    /// Banned.
+    Banned,
+    /// Left or kicked.
+    Left,
+}
+
+/// One row of the member list (`ListKey::Members`).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Member {
+    /// User ID.
+    pub id: UserId,
+    /// Display name, if set.
+    pub display_name: Option<String>,
+    /// Avatar.
+    pub avatar: Option<MxcUri>,
+    /// Power level (0 default, 50 moderator, 100 admin).
+    pub power_level: i64,
+    /// Membership state.
+    pub state: MemberState,
 }
