@@ -1,11 +1,27 @@
 //! Timeline area (W3). The handler only dispatches; features live in sibling files.
 
-use crate::api::{Event, TimelineCmd, TimelineEvt};
+mod compose;
+mod edit;
+mod error;
+mod item;
+mod key;
+mod queue;
+mod reactions;
+mod receipts;
+mod registry;
+mod send;
+mod state;
+
+use crate::api::{Event, ListSubscription, TimelineCmd, TimelineEvt};
 use crate::ctx::{AreaHandler, CoreCtx};
+
+pub use error::TimelineError;
 
 /// Handles [`TimelineCmd`].
 #[derive(Debug, Default)]
-pub struct TimelineHandler;
+pub struct TimelineHandler {
+    registry: registry::Registry,
+}
 
 impl AreaHandler for TimelineHandler {
     type Cmd = TimelineCmd;
@@ -15,6 +31,92 @@ impl AreaHandler for TimelineHandler {
             TimelineCmd::Ping { request } => {
                 ctx.emit(Event::Timeline(TimelineEvt::Pong { request }))
             }
+            TimelineCmd::Close { room } => registry::close(&self.registry, ctx, &room),
+            TimelineCmd::PaginateBackwards {
+                request,
+                room,
+                num_events,
+            } => registry::paginate(&self.registry, request, room, num_events, ctx).await,
+            TimelineCmd::Focus {
+                request,
+                room,
+                event,
+            } => registry::focus(&self.registry, request, room, event, ctx).await,
+            TimelineCmd::SendText {
+                request,
+                room,
+                body,
+                format,
+                kind,
+            } => send::handle(&self.registry, request, room, body, format, kind, ctx).await,
+            TimelineCmd::RetrySend { request, room, key } => {
+                queue::retry(&self.registry, request, room, key, ctx).await
+            }
+            TimelineCmd::CancelSend { request, room, key } => {
+                queue::cancel(&self.registry, request, room, key, ctx).await
+            }
+            TimelineCmd::Reply {
+                request,
+                room,
+                to,
+                body,
+                format,
+                kind,
+            } => {
+                let args = edit::Reply {
+                    request,
+                    room,
+                    to,
+                    body,
+                    format,
+                    kind,
+                };
+                edit::reply(&self.registry, args, ctx).await
+            }
+            TimelineCmd::Edit {
+                request,
+                room,
+                key,
+                body,
+                format,
+            } => edit::edit(&self.registry, request, room, key, body, format, ctx).await,
+            TimelineCmd::Redact {
+                request,
+                room,
+                key,
+                reason,
+            } => edit::redact(&self.registry, request, room, key, reason, ctx).await,
+            TimelineCmd::FetchEditHistory {
+                request,
+                room,
+                event,
+            } => edit::history(&self.registry, request, room, event, ctx).await,
+            TimelineCmd::ToggleReaction {
+                request,
+                room,
+                key,
+                reaction,
+            } => reactions::toggle(&self.registry, request, room, key, reaction, ctx).await,
+            TimelineCmd::MarkRead {
+                room,
+                event,
+                private,
+            } => receipts::mark_read(&self.registry, room, event, private, ctx).await,
+            TimelineCmd::SetTyping { room, typing } => {
+                receipts::set_typing(&self.registry, room, typing, ctx).await
+            }
+            TimelineCmd::WatchTyping { room } => {
+                receipts::watch_typing(&self.registry, room, ctx).await
+            }
+            TimelineCmd::StopWatchTyping => receipts::stop_watch_typing(ctx),
         }
+    }
+
+    fn start(&self, ctx: &CoreCtx) {
+        queue::start(ctx);
+    }
+
+    async fn subscribe_list(&self, sub: ListSubscription, ctx: &CoreCtx) {
+        registry::subscribe(&self.registry, sub, ctx).await;
     }
 }

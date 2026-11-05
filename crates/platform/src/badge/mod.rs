@@ -6,14 +6,21 @@
 //! formatting and the pieces shared by every OS: [`NoopBadge`] (OS without a badge),
 //! [`MemoryBadge`] (tests) and [`Deduplicating`] (skips unchanged updates).
 //!
-//! The per-OS implementations (macOS dock tile, Windows taskbar overlay, Linux Unity
-//! launcher entry) are task 7.5b2. They need the dependencies requested in
-//! `plan/contract-requests/w7-4.md`, so they are not written yet.
+//! The per-OS implementations are in `linux.rs` (Unity launcher entry, D-Bus signal),
+//! `macos.rs` (Dock tile label) and `windows.rs` (taskbar overlay icon). Only the file for
+//! the target OS is compiled. `macos.rs` and `windows.rs` cannot be built on Linux.
 
 use std::sync::Mutex;
 use std::sync::PoisonError;
 
 use lattice_core::ports::PortError;
+
+#[cfg(target_os = "linux")]
+pub mod linux;
+#[cfg(target_os = "macos")]
+pub mod macos;
+#[cfg(target_os = "windows")]
+pub mod windows;
 
 /// Largest count shown as a number. Above it the label is `"99+"`.
 pub const MAX_LABEL: u32 = 99;

@@ -28,6 +28,9 @@ Needs from W5: every screen 5.1–5.3c; room list 5.4a; 6.4a 5.4b; 6.4b1 5.5a/5.
   indicator, drag & drop upload, invite preview / join screen for non-joined rooms.
 - [ ] **6.4b1 Event tiles: messages** (M1) — text, emote, notice, image, file tiles,
   sender grouping, date separators, read marker.
+  W9 note (D22, W3): media arrives as `MediaEvt::Fetched{path}` (unencrypted) or
+  `FetchedBytes{bytes}` (encrypted, in memory only): handle both. Fetch bytes only for
+  images/thumbnails; files go through `MediaCmd::SaveTo` (save dialog), never fetched whole.
 - [ ] **6.4b2 Event tiles: state & UTD** (M1) — state events with grouped membership
   summary, UTD tiles with reason, redacted tiles (+ W0.7 tile overlays).
 - [ ] **6.4c1 Tile actions** (M1) — hover action bar, context menu (+ W0.7 entries).
