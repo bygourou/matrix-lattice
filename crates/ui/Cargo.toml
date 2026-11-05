@@ -35,11 +35,19 @@ serde_json.workspace = true
 url.workspace = true
 gstreamer = { workspace = true, optional = true }
 
+# Rich text (5.5a, w5-2): parses the ammonia-sanitised HTML bodies from core::api.
+html5ever.workspace = true
+
 [dev-dependencies]
 # Feature unification for checks (tools/gen-hack); never in release builds.
 hack = { workspace = true, features = ["ui"] }
 iced_test.workspace = true
 criterion.workspace = true
+
+# Virtualised list benchmark (5.4c, w5-3).
+[[bench]]
+name = "virtual_list"
+harness = false
 
 [lints]
 workspace = true

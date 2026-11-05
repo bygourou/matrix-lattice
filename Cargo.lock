@@ -12462,6 +12462,7 @@ dependencies = [
  "futures-util",
  "gstreamer",
  "hack",
+ "html5ever 0.40.1",
  "iced",
  "iced_aw",
  "iced_test",
