@@ -6,6 +6,8 @@ pub mod avatar_buttons;
 pub mod display_basics;
 pub mod emoji;
 pub mod inputs;
+pub mod overlays_dialogs;
+pub mod overlays_menu;
 pub mod virtual_list;
 
 /// Every widgets page, in display order.
@@ -16,5 +18,9 @@ pub fn all() -> Vec<Page> {
         avatar_buttons::page(),
         display_basics::page(),
         inputs::page(),
+        overlays_dialogs::page(),
+        overlays_menu::page(),
     ]
 }
+#[cfg(test)]
+mod virtual_list_perf;

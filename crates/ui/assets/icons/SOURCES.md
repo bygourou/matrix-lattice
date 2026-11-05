@@ -9,6 +9,8 @@ package, `reference/compound-tokens/package/icons/`:
   "Copyright and License"): either the GNU Affero General Public License v3 or later, or a
   paid Element Commercial License. The `LICENSE` file of the package is the AGPL-3.0 text.
   The package's `package.json` says "SEE LICENSE IN README.md".
+  Lattice is AGPL-3.0-or-later (D25, `docs/decisions.md`), so the icons are used under the
+  AGPL option.
 - Each file is a 24x24 SVG with `fill="currentColor"`, so `ui::widgets::icon` tints it.
 
 Files taken (file name without `.svg`; the Icon variant is in `crates/ui/src/widgets/icon.rs`):

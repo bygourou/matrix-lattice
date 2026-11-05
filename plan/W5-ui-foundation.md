@@ -66,16 +66,19 @@ Every widget gets a gallery page with light + dark variants, verified with
   Deviations: 52 Compound icons (names in `ui/assets/icons/SOURCES.md`); licence: Compound icons are AGPL-3.0-or-later, settled by D25 (Lattice is AGPL-3.0-or-later); icons carry no accessible name yet (5.13); buttons have no focus ring (iced 0.14); `close-circle` has no Compound equivalent; avatar initials grapheme handling is approximate (no unicode-segmentation dep).
 - [x] **5.3b Base widgets: inputs** (M1) — text field, toggle, checkbox, radio, dropdown.
   Deviations: only `text_field` is keyboard reachable: iced 0.14 checkbox/toggler/radio/pick_list have no focus/key handling (known gap, 5.13); radio and dropdown cannot be disabled; a disabled text field still takes focus on click; labels are not linked to inputs (5.13). Toggle/radio/dropdown labels are not clickable by `ui-dump` scripts.
-- [ ] **5.3c Base widgets: overlays** (M1) — tooltip, menu/context menu, modal dialog,
+- [x] **5.3c Base widgets: overlays** (M1) — tooltip, menu/context menu, modal dialog,
   toast, tabs.
+  Deviations: keyboard gap (D24): tooltip is pointer-only, menus cannot be opened from Tab/Enter and have no arrow navigation (Escape and press-outside close), modal has no Escape/focus trap (the screen maps Escape via a key subscription); all closed by 5.13. `context_menu` takes `on_open`/`on_close` messages; `menu_button` takes `enabled`. Right-click opening is tested at state level only (harness cannot right-click). Toasts: max 4 visible, errors sticky, so 4 sticky errors block timed toasts; queued timers start when visible (intended). No `i18n` keys (gallery text is plain English like the inputs page).
 - [x] **5.4a Virtualised list: core** (M1) — variable-height rows, measured lazily,
   `ListDiff` applied without full relayout, scroll-to-item.
   Deviation: structural diffs rebuild the Fenwick height trees (O(n), no relayout); on-screen scrolling/measuring not verified (no `ui-dump` yet, gallery page is static).
 - [x] **5.4b Virtualised list: timeline mode** (M1) — bottom-anchored, load-more
   callbacks at both edges, keeps scroll position on prepend.
   Verified by unit tests and gallery dump only, not on screen: the screen must run the first `scroll_to_end()` task and forward `apply_diff_task()`'s task (gallery has no runtime); edge requests are data (`take_edge_request`/`finish_edge`), not callbacks. Open for 5.4c: structural diffs rebuild the height trees (O(n)).
-- [ ] **5.4c Virtualised list: benchmark** (M1) — 10k mixed-height items: scroll at
+- [x] **5.4c Virtualised list: benchmark** (M1) — 10k mixed-height items: scroll at
   60 fps, prepend 50 items without jump; criterion bench + numbers in this file.
+  Deviation: no criterion bench yet (needs `[[bench]]` + ownership, contract request w5-3); interim `#[ignore]` timing tests (`widgets/virtual_list/perf.rs`, gallery `virtual_list_perf.rs`), run with `tools/cargo test --release -p ui virtual_list::perf -- --include-ignored --nocapture`.
+  Numbers (release, Ryzen 7 7735HS, tiny-skia CPU raster at 800x600, so a GPU window differs): plain scroll frame n=500 mean 4.9 / p95 6.4 / max 12.0 ms (layout 1.7, raster+readback 3.2); timeline at bottom n=300 mean 7.4 / p95 8.7 / max 10.7 ms (raster 7.3); 50 PushFront on 10k: 3.3 ms mean (O(n) tree rebuild per diff, as known); measured burst of 100 rows 0.03 ms; prepend jump max 0.002 px (asserted <= 1 px, height model not real layouts). 16 ms target met.
 - [ ] **5.5a Rich text: structure** (M1) — sanitised HTML subset → iced rich text spans:
   bold/italic/strike/code/links, lists, blockquote, headings, pre.
 - [ ] **5.5b Rich text: extras** (M1) — syntect highlighting in pre/code, spoilers,
