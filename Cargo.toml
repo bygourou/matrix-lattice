@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/brand", "crates/core", "crates/ui", "crates/platform", "crates/app", "crates/gallery"]
+members = ["crates/brand", "crates/core", "crates/ui", "crates/platform", "crates/app", "crates/gallery", "crates/hack"]
 
 [workspace.package]
 version = "0.1.0"
@@ -17,6 +17,7 @@ brand = { path = "crates/brand" }
 core = { path = "crates/core" }
 ui = { path = "crates/ui" }
 platform = { path = "crates/platform" }
+hack = { path = "crates/hack" }
 
 # Matrix (D2). OAuth/OIDC is always on in 0.19 (no feature); QR login = `qrcode`.
 matrix-sdk = { version = "=0.19.1", features = ["e2e-encryption", "sqlite", "sso-login", "qrcode"] }

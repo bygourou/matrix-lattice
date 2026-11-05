@@ -68,6 +68,8 @@ objc2-foundation.workspace = true
 windows.workspace = true
 
 [dev-dependencies]
+# Feature unification for checks (tools/gen-hack); never in release builds.
+hack.workspace = true
 tempfile.workspace = true
 
 # Same as [workspace.lints] except unsafe code, which is allowed here only (FFI).

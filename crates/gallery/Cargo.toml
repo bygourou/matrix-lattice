@@ -18,5 +18,9 @@ serde.workspace = true
 serde_json.workspace = true
 anyhow.workspace = true
 
+[dev-dependencies]
+# Feature unification for checks (tools/gen-hack); never in release builds.
+hack = { workspace = true, features = ["ui"] }
+
 [lints]
 workspace = true
