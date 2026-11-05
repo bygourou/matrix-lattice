@@ -3,6 +3,9 @@
 mod backup;
 mod error;
 mod identity_reset;
+mod keys;
+mod members;
+mod qr;
 mod recovery;
 mod restore;
 mod sas;
@@ -77,6 +80,23 @@ impl AreaHandler for CryptoHandler {
             CryptoCmd::WithdrawVerification { request, user } => {
                 trust::withdraw(request, user, ctx).await;
             }
+            CryptoCmd::ExportRoomKeys {
+                request,
+                path,
+                passphrase,
+            } => keys::export(request, path, passphrase, ctx).await,
+            CryptoCmd::ImportRoomKeys {
+                request,
+                path,
+                passphrase,
+            } => keys::import(request, path, passphrase, ctx).await,
+            CryptoCmd::GetRoomIdentities { request, room } => {
+                members::room_identities(request, room, ctx).await;
+            }
+            CryptoCmd::ShowQr { flow } => qr::show(flow, ctx).await,
+            CryptoCmd::ScanQrBytes { flow, data } => qr::scan_bytes(flow, data, ctx).await,
+            CryptoCmd::ScanQrImage { flow, path } => qr::scan_image(flow, path, ctx).await,
+            CryptoCmd::ConfirmQr { flow } => qr::confirm(flow, ctx).await,
         }
     }
 }

@@ -9,8 +9,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use futures_util::StreamExt;
 use matrix_sdk::Client;
 use matrix_sdk::encryption::identities::RequestVerificationError;
-use matrix_sdk::encryption::verification::VerificationRequest;
 use matrix_sdk::encryption::verification::VerificationRequestState;
+use matrix_sdk::encryption::verification::{Verification, VerificationRequest};
 use matrix_sdk::event_handler::EventHandlerHandle;
 use matrix_sdk::ruma::events::key::verification::request::ToDeviceKeyVerificationRequestEvent;
 use matrix_sdk::ruma::events::room::message::{MessageType, OriginalSyncRoomMessageEvent};
@@ -21,7 +21,7 @@ use crate::api::{Area, DeviceId, ErrorKind, Event, RequestId, UserId};
 use crate::ctx::CoreCtx;
 
 use super::CryptoError;
-use super::sas;
+use super::{qr, sas};
 
 /// In-room requests older than this are history (replayed by the first sync), not a dialog.
 const MAX_REQUEST_AGE: Duration = Duration::from_secs(10 * 60);
@@ -349,13 +349,13 @@ fn follow(
     last: &mut Option<VerificationPhase>,
 ) -> Step {
     if let VerificationRequestState::Transitioned { verification, .. } = state {
-        return match verification.sas() {
-            Some(sas) => {
-                sas::track(ctx, flow.clone(), sas);
-                Step::HandedOff
-            }
-            None => Step::Continue,
-        };
+        match verification {
+            Verification::SasV1(sas) => sas::track(ctx, flow.clone(), sas),
+            Verification::QrV1(qr) => qr::track(ctx, flow.clone(), qr),
+            // A method this client does not know: keep following the request.
+            _ => return Step::Continue,
+        }
+        return Step::HandedOff;
     }
     let over = matches!(
         state,
