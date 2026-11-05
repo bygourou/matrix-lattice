@@ -33,7 +33,7 @@ pub use media::{MediaCmd, MediaEvt};
 pub use rooms::{RoomsCmd, RoomsEvt};
 pub use search::{SearchCmd, SearchEvt};
 pub use session::{SessionCmd, SessionEvt};
-pub use settings::{SettingsCmd, SettingsEvt};
+pub use settings::{SettingLevel, SettingsCmd, SettingsEvt};
 pub use timeline::{TimelineCmd, TimelineEvt};
 
 /// A request from the UI to the core, routed to the area's handler.
