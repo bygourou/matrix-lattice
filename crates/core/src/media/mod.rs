@@ -4,6 +4,9 @@ mod blurhash;
 mod cache;
 mod error;
 mod fetch;
+mod save;
+#[cfg(test)]
+mod test_support;
 
 pub use error::MediaError;
 
@@ -25,6 +28,11 @@ impl AreaHandler for MediaHandler {
                 source,
                 thumbnail,
             } => fetch::handle(request, source, thumbnail, ctx).await,
+            MediaCmd::SaveTo {
+                request,
+                source,
+                destination,
+            } => save::handle(request, source, destination, ctx).await,
             MediaCmd::DecodeBlurhash {
                 request,
                 hash,

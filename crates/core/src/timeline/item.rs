@@ -26,12 +26,20 @@ use crate::api::{EventId, MxcUri, UserId};
 
 use super::state;
 
-/// Converts one SDK item. `own_user` is the logged-in user (for `is_own`, `reacted_by_me`
-/// and the read receipts shown).
+/// Converts one SDK item with the default shield (`strict` false), for the tests that
+/// do not set the device setting. `own_user` is the logged-in user (for `is_own`,
+/// `reacted_by_me` and the read receipts shown).
+#[cfg(test)]
 pub(super) fn to_vm(item: &SdkItem, own_user: &SdkUserId) -> TimelineItem {
+    to_vm_strict(item, own_user, false)
+}
+
+/// Converts one SDK item. `strict` is the "exclude insecure devices" setting: it decides
+/// the shield of encrypted events (see `event_to_vm`).
+pub(super) fn to_vm_strict(item: &SdkItem, own_user: &SdkUserId, strict: bool) -> TimelineItem {
     let kind = match item.kind() {
         SdkItemKind::Event(event) => {
-            TimelineItemKind::Event(Box::new(event_to_vm(event, own_user)))
+            TimelineItemKind::Event(Box::new(event_to_vm(event, own_user, strict)))
         }
         SdkItemKind::Virtual(virtual_item) => {
             TimelineItemKind::Virtual(virtual_to_vm(virtual_item))
@@ -53,7 +61,7 @@ fn virtual_to_vm(item: &VirtualTimelineItem) -> VirtualItem {
     }
 }
 
-fn event_to_vm(event: &EventTimelineItem, own_user: &SdkUserId) -> EventItem {
+fn event_to_vm(event: &EventTimelineItem, own_user: &SdkUserId, strict: bool) -> EventItem {
     let content = event.content();
     let reactions = content
         .reactions()
@@ -85,8 +93,7 @@ fn event_to_vm(event: &EventTimelineItem, own_user: &SdkUserId) -> EventItem {
             replies: summary.num_replies,
         }),
         // Only encrypted events have a shield; a plain event has none.
-        // `strict` is false: the "exclude insecure devices" setting is builder-only (w4-4).
-        shield: encrypted.then(|| crate::crypto::shield_to_vm(event.get_shield(false))),
+        shield: encrypted.then(|| crate::crypto::shield_to_vm(event.get_shield(strict))),
         can_edit: event.is_editable(),
         can_reply: event.can_be_replied_to(),
     }
