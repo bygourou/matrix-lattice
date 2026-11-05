@@ -21,13 +21,9 @@ pub const MAX_KEY_LEN: usize = 200;
 
 /// Sub-directory of the core cache directory that holds the media files.
 const SUBDIR: &str = "media";
-/// Sub-directory of the core cache directory for decrypted files, outside the LRU bound.
-const DECRYPTED_SUBDIR: &str = "media-tmp";
 /// Suffix of the cache file of an encrypted download. Plain and encrypted copies never share a
 /// name.
 const CIPHERTEXT_SUFFIX: &str = ".enc";
-/// A decrypted file not used for this long is removed by the next sweep.
-const DECRYPTED_TTL: Duration = Duration::from_secs(60 * 60);
 /// Suffix of the files written before their rename. Only hex names are cache files, so a
 /// `.tmp` name never clashes with a key.
 const TMP_SUFFIX: &str = ".tmp";
@@ -37,11 +33,6 @@ const STALE_TMP: Duration = Duration::from_secs(60 * 60);
 /// The media directory under the core cache directory.
 pub fn dir(cache_dir: &Path) -> PathBuf {
     cache_dir.join(SUBDIR)
-}
-
-/// The directory of decrypted files, under the core cache directory.
-pub fn decrypted_dir(cache_dir: &Path) -> PathBuf {
-    cache_dir.join(DECRYPTED_SUBDIR)
 }
 
 /// Cache key of the ciphertext of an encrypted download, from the plain key of its request.
@@ -160,37 +151,22 @@ pub fn evict(dir: &Path, max_bytes: u64, keep: &Path) -> io::Result<()> {
     Ok(())
 }
 
-/// Decrypts the ciphertext file `cipher` with `info` into a new file under `dir` and returns
-/// its path. The result is plaintext on disk: it is only for [`sweep_decrypted`] to remove, so
-/// callers must not keep it. A failed decryption leaves no file behind.
-pub fn decrypt(
+/// Decrypts the ciphertext file `cipher` with `info`, streaming the plaintext into `output` in
+/// blocks. The plaintext is never stored here: the caller decides where it goes (memory, or a
+/// file the user asked for). A failed read is a decryption failure (wrong key, hash mismatch);
+/// a failed write is an I/O failure.
+pub fn decrypt_into(
     cipher: &Path,
     info: MediaEncryptionInfo,
-    dir: &Path,
-) -> Result<PathBuf, MediaError> {
-    static NEXT: AtomicU64 = AtomicU64::new(0);
+    output: &mut impl Write,
+) -> Result<(), MediaError> {
     let mut input = std::fs::File::open(cipher)?;
     let mut reader = AttachmentDecryptor::new(&mut input, info)
         .map_err(|err| MediaError::Decrypt(err.to_string()))?;
-    std::fs::create_dir_all(dir)?;
-    let unique = NEXT.fetch_add(1, Ordering::Relaxed);
-    let path = dir.join(format!("{}.{unique}.bin", std::process::id()));
-    let copied = std::fs::File::create(&path)
-        .map_err(MediaError::from)
-        .and_then(|mut output| copy_decrypted(&mut reader, &mut output));
-    if let Err(err) = copied {
-        let _ = std::fs::remove_file(&path);
-        return Err(err);
-    }
-    // A handed-out file counts as in use: the sweep leaves it alone for the TTL.
-    if let Err(err) = touch(&path) {
-        tracing::debug!(error = %err, "cannot touch decrypted media");
-    }
-    Ok(path)
+    copy_decrypted(&mut reader, output)
 }
 
-/// Streams the plaintext of `reader` into `output`, in blocks. A failed read is a decryption
-/// failure (wrong key, hash mismatch); a failed write is an I/O failure.
+/// Copies the plaintext of `reader` into `output`, in blocks.
 fn copy_decrypted(reader: &mut impl Read, output: &mut impl Write) -> Result<(), MediaError> {
     let mut block = vec![0_u8; 64 * 1024];
     loop {
@@ -211,35 +187,6 @@ pub fn discard(path: &Path) -> io::Result<()> {
         Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(()),
         other => other,
     }
-}
-
-/// Removes the decrypted files of `dir` not used for [`DECRYPTED_TTL`]. A missing directory has
-/// nothing to remove. An entry whose metadata cannot be read is skipped.
-pub fn sweep_decrypted(dir: &Path) -> io::Result<()> {
-    let entries = match std::fs::read_dir(dir) {
-        Ok(entries) => entries,
-        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(()),
-        Err(err) => return Err(err),
-    };
-    let now = SystemTime::now();
-    for entry in entries.flatten() {
-        let Ok(meta) = entry.metadata() else {
-            continue;
-        };
-        let Ok(modified) = meta.modified() else {
-            continue;
-        };
-        if !meta.is_file() {
-            continue;
-        }
-        let expired = now
-            .duration_since(modified)
-            .is_ok_and(|age| age > DECRYPTED_TTL);
-        if expired && let Err(err) = std::fs::remove_file(entry.path()) {
-            tracing::debug!(error = %err, "cannot remove decrypted media");
-        }
-    }
-    Ok(())
 }
 
 /// Sets the modification time of `path` to now.
@@ -395,20 +342,6 @@ mod tests {
             .filter(|name| name.to_string_lossy().ends_with(TMP_SUFFIX))
             .collect();
         assert!(leftovers.is_empty(), "{leftovers:?}");
-    }
-
-    #[test]
-    fn sweep_removes_only_expired_decrypted_files() {
-        let dir = tempfile::tempdir().unwrap();
-        let old = file_used_at(dir.path(), "old.bin", 3, 1);
-        let fresh = dir.path().join("fresh.bin");
-        std::fs::write(&fresh, b"new").unwrap();
-
-        sweep_decrypted(dir.path()).unwrap();
-
-        assert!(!old.exists());
-        assert!(fresh.exists());
-        sweep_decrypted(&dir.path().join("missing")).unwrap();
     }
 
     #[test]

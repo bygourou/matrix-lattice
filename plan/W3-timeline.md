@@ -14,7 +14,7 @@ passed sanitised (ammonia allow-list from element-web `HtmlUtils`), rendering is
   back-pagination, focus mode on an event (jump to event / permalink); keep the 3 most
   recent timelines warm for fast room switching.
   Deviation: `Focus` is a command (ListKey has no focus param). SendText goes to the live timeline (`ReturnedToLive` event when it was focused); paginate acts on the current one; registry drops warm timelines on logout/relogin (3.1c). read_by keeps the sender's implicit receipt.
-  w4-1 (UTD hook, one `UtdHookManager` per client) and w4-3 (`EventItem.shield: Option<EventShield>`, `crypto::shield_to_vm(get_shield(false))`: `strict` has no accessor yet, see w4-4) done.
+  w4-1 (UTD hook, one `UtdHookManager` per client) and w4-3 (`EventItem.shield: Option<EventShield>`, `crypto::shield_to_vm(get_shield(strict))`, `strict` = device setting EXCLUDE_INSECURE_DEVICES read when a list producer (re)starts) done.
 - [x] **3.2a Send text** (M1) — plain + markdown (pulldown-cmark → `formatted_body`),
   emote, notice.
   Needs `#![recursion_limit = "256"]` in core/src/lib.rs (w3-1, done on main by W9, uncommitted there when checked): without it the crate does not compile.
@@ -30,7 +30,7 @@ passed sanitised (ammonia allow-list from element-web `HtmlUtils`), rendering is
   Read receipt and fully-read marker go in one `/read_markers` request; `MarkRead{None}` uses the live timeline even while focused. Typing watch is for one room at a time (`WatchTyping`).
 - [x] **3.6 Media download** (M1) — `MediaCmd::Fetch{source, thumbnail size}` with
   encrypted media decryption, disk cache (LRU, size-bounded), blurhash.
-  D22 applied (3.6b): encrypted media cached as ciphertext, decrypted per read into `cache_dir/media-tmp` (1 h TTL, swept on fetch): location conflicts with D22's wording, awaiting Em's call. Encrypted thumbnails return the full file. A file above 500 MiB is kept until the next eviction pass.
+  D22 (amended, Em): encrypted media is cached as ciphertext, decrypted in memory and returned as `MediaEvt::FetchedBytes`; `MediaCmd::SaveTo` is the only path to disk for decrypted content (3.6c). Encrypted thumbnails return the full file; no size guard on the in-memory decrypt. A file above 500 MiB is kept until the next eviction pass.
 - [ ] **3.7 Media upload** (M2) — images (thumbnail + dimensions + blurhash), video
   (first frame via `ffmpeg`-free path: send without thumbnail if unavailable), audio,
   files; progress evt, cancel; size limit from `/media/config`.

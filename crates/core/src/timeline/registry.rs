@@ -513,6 +513,8 @@ async fn produce(reg: Registry, ctx: CoreCtx, room: RoomId, mut sink: ListSink<T
         // Read before the timeline is looked up: a focus change from here on is seen by
         // `relay`, which then restarts the loop.
         let generation = *run.requested.borrow_and_update();
+        // Read on every (re)subscribe, so a changed setting applies from the next snapshot.
+        let strict = exclude_insecure_devices(&ctx).await;
         let opened = async {
             let timeline = open(&reg, &ctx, &room).await?;
             let own = own_user(&ctx)?;
@@ -529,15 +531,24 @@ async fn produce(reg: Registry, ctx: CoreCtx, room: RoomId, mut sink: ListSink<T
             }
         };
         // `_timeline` stays alive for the whole relay: the diff stream ends with it.
-        let snapshot = items.iter().map(|item| item::to_vm(item, &own)).collect();
+        let snapshot = items
+            .iter()
+            .map(|item| item::to_vm_strict(item, &own, strict))
+            .collect();
         if sink.reset(snapshot).await == SinkState::Closed {
             return;
         }
         run.applied.send_replace(generation);
-        if relay(&mut sink, diffs, &mut run.requested, &own).await == Next::Stop {
+        if relay(&mut sink, diffs, &mut run.requested, &own, strict).await == Next::Stop {
             return;
         }
     }
+}
+
+/// The "exclude insecure devices" setting: it decides the shield of encrypted events.
+/// `false` when unset.
+async fn exclude_insecure_devices(ctx: &CoreCtx) -> bool {
+    crate::settings::device_bool(ctx, crate::api::settings::EXCLUDE_INSECURE_DEVICES, false).await
 }
 
 /// What the producer does after a relay ends.
@@ -555,6 +566,7 @@ async fn relay(
     diffs: impl Stream<Item = Vec<VectorDiff<Arc<SdkItem>>>>,
     focus: &mut watch::Receiver<u64>,
     own: &OwnedUserId,
+    strict: bool,
 ) -> Next {
     let mut diffs = pin!(diffs);
     loop {
@@ -564,7 +576,7 @@ async fn relay(
                     return Next::Stop;
                 };
                 for diff in batch {
-                    match sink.send(list_diff(diff, own)) {
+                    match sink.send(list_diff(diff, own, strict)) {
                         SinkState::Sent => {}
                         // The sink's snapshot could not be taken from `items()`: it would
                         // already hold the diffs still queued here. A fresh subscription
@@ -583,28 +595,33 @@ async fn relay(
 }
 
 /// Maps one SDK diff to the list contract, variant by variant.
-fn list_diff(diff: VectorDiff<Arc<SdkItem>>, own: &OwnedUserId) -> ListDiff<TimelineItem> {
+fn list_diff(
+    diff: VectorDiff<Arc<SdkItem>>,
+    own: &OwnedUserId,
+    strict: bool,
+) -> ListDiff<TimelineItem> {
+    let convert = |item: &SdkItem| item::to_vm_strict(item, own, strict);
     match diff {
         VectorDiff::Append { values } => {
-            ListDiff::Append(values.iter().map(|item| item::to_vm(item, own)).collect())
+            ListDiff::Append(values.iter().map(|item| convert(item)).collect())
         }
         VectorDiff::Clear => ListDiff::Clear,
-        VectorDiff::PushFront { value } => ListDiff::PushFront(item::to_vm(&value, own)),
-        VectorDiff::PushBack { value } => ListDiff::PushBack(item::to_vm(&value, own)),
+        VectorDiff::PushFront { value } => ListDiff::PushFront(convert(&value)),
+        VectorDiff::PushBack { value } => ListDiff::PushBack(convert(&value)),
         VectorDiff::PopFront => ListDiff::PopFront,
         VectorDiff::PopBack => ListDiff::PopBack,
         VectorDiff::Insert { index, value } => ListDiff::Insert {
             index,
-            value: item::to_vm(&value, own),
+            value: convert(&value),
         },
         VectorDiff::Set { index, value } => ListDiff::Set {
             index,
-            value: item::to_vm(&value, own),
+            value: convert(&value),
         },
         VectorDiff::Remove { index } => ListDiff::Remove { index },
         VectorDiff::Truncate { length } => ListDiff::Truncate { length },
         VectorDiff::Reset { values } => {
-            ListDiff::Reset(values.iter().map(|item| item::to_vm(item, own)).collect())
+            ListDiff::Reset(values.iter().map(|item| convert(item)).collect())
         }
     }
 }
@@ -1498,5 +1515,25 @@ mod tests {
             .await
             .expect("stream ends in time");
         assert_eq!(end, None);
+    }
+
+    #[tokio::test]
+    async fn producer_reads_exclude_insecure_devices_setting() {
+        let dir = tempfile::tempdir().unwrap();
+        let (events, _rx) = broadcast::channel(16);
+        let ctx = CoreCtx::new(test_util::test_config(dir.path()), events);
+        // Unset: the shield stays non-strict.
+        assert!(!exclude_insecure_devices(&ctx).await);
+
+        let store = ctx.settings().await.expect("settings store opens");
+        store
+            .set(
+                &crate::api::settings::SettingLevel::Device,
+                crate::api::settings::EXCLUDE_INSECURE_DEVICES,
+                json!(true),
+            )
+            .expect("setting is written");
+        // Read again on each call, as the producer does on every (re)subscribe.
+        assert!(exclude_insecure_devices(&ctx).await);
     }
 }

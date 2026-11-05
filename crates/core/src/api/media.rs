@@ -54,6 +54,16 @@ pub enum MediaCmd {
         /// `None` for the full file.
         thumbnail: Option<ThumbnailSize>,
     },
+    /// Saves the full file (decrypted if needed) to `destination`, on an explicit user
+    /// action: the only way decrypted media reaches the disk; answers [`MediaEvt::Saved`].
+    SaveTo {
+        /// Echoed back in the answer.
+        request: RequestId,
+        /// What to save.
+        source: MediaRef,
+        /// Where to write it; an existing file is overwritten.
+        destination: PathBuf,
+    },
     /// Decodes a blurhash to RGBA pixels; answers [`MediaEvt::Blurhash`].
     DecodeBlurhash {
         /// Echoed back in the answer.
@@ -75,11 +85,27 @@ pub enum MediaEvt {
         /// The request being answered.
         request: RequestId,
     },
-    /// Answer to [`MediaCmd::Fetch`]: the file is in the cache, read it from `path`.
+    /// Answer to [`MediaCmd::Fetch`] for unencrypted media: the file is in the cache, read
+    /// it from `path`. Encrypted media answers [`MediaEvt::FetchedBytes`] instead (D22).
     Fetched {
         /// The request being answered.
         request: RequestId,
         /// Cache file; stays valid until evicted by the size bound.
+        path: PathBuf,
+    },
+    /// Answer to [`MediaCmd::Fetch`] for encrypted media: the decrypted content, in memory
+    /// only. Nothing decrypted is written to disk (D22).
+    FetchedBytes {
+        /// The request being answered.
+        request: RequestId,
+        /// The decrypted file (or thumbnail).
+        bytes: Vec<u8>,
+    },
+    /// Answer to [`MediaCmd::SaveTo`]: the file was written to `path`.
+    Saved {
+        /// The request being answered.
+        request: RequestId,
+        /// The destination, as given.
         path: PathBuf,
     },
     /// Answer to [`MediaCmd::DecodeBlurhash`].
