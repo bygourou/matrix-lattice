@@ -19,7 +19,9 @@ Owns `crates/app/`, `testing/e2e/`, `Cargo.lock` bumps, merges into `main`,
   and menu labels passed in translated by app (platform has no i18n; TrayLabels,
   MenuLabels; macOS finds Window/Help by title, so they must differ). Never put rfd or
   gtk in the hack crate.
-- [ ] **9.2 Merge train** (each milestone) — merge `ws/*` branches into `main` in order
+- [ ] **9.2 Merge train** (each milestone) — after any merge that touches `core/src/api/`,
+  check every crate (core, platform, ui, gallery, app), not only the merged one: ui and
+  gallery build `api` structs literally. Merge `ws/*` branches into `main` in order
   W1→W2→W3→W4→W7→W5→W6→W10, resolve conflicts, full `cargo test --workspace`, CI green on 3
   OSes.
 - [ ] **9.3 E2E harness** (M1) — `tools/e2e <test>` (starts `testing/` if needed, prints
