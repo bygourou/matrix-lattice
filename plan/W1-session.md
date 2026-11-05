@@ -15,6 +15,12 @@ Reference (in `reference/element-web/`, see `docs/reference-map.md`): `apps/web/
   if it still fails write a `pending_erase` marker that `Core::start` honours before
   opening any store. Test the marker-then-erase logic with a temp dir (Windows CI covers
   the real case). Decided with Em.
+- [ ] **1.2c Client builder settings** (M1) — one `build_client` for login, restore and
+  OIDC calls `.with_encryption_settings(crate::crypto::encryption_settings())` (w4-2,
+  urgent: SDK defaults disable automatic key backup). Until W4 is on main, a local stub
+  with the same signature. w4-4 (`with_room_key_recipient_strategy` /
+  `with_decryption_settings` from the "exclude insecure devices" setting) follows once W4
+  decides 4.7b and provides `crypto::sharing_settings`.
 - [ ] **1.3 Session restore** (M1) — on start, restore from keyring, emit `Restored` or
   `LoginRequired`; handle soft logout (token invalidated → re-auth keeps store).
 - [ ] **1.4 SSO login** (M1) — SDK `login_sso` loopback redirect, browser opened by core
