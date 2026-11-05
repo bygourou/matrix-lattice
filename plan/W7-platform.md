@@ -39,8 +39,16 @@ All OS-specific code lives here behind traits so other crates have no `#[cfg]`.
   for the session (cap 16).
 - [ ] **7.5a Tray** (M1) — tray icon with unread state, menu (show/hide, quit),
   close-to-tray.
+  Split: [x] 7.5a1 model (`tray/mod.rs`: state, events, close policy, `toggle_action`, Noop/Memory
+  impls; `tray/icon.rs`: procedural placeholder icon, max 512 px; setting key
+  `Electron.showTrayIcon`, same as Element; no tray on macOS);
+  [ ] 7.5a2 tray-icon/muda implementations (feature `tray`; Linux needs `gtk::init` and its own
+  GTK thread; deps declared by W9, `plan/contract-requests/w7-5.md`).
 - [ ] **7.5b Unread badges** (M1) — dock badge (macOS), taskbar overlay (Windows), Unity
   launcher count (Linux).
+  Split: [x] 7.5b1 `badge/mod.rs` (`Badge`, `label`, `UnreadBadge`, Noop/Memory/Deduplicating);
+  [ ] 7.5b2 OS implementations (zbus Linux, objc2 macOS, windows crate; deps declared by W9,
+  `plan/contract-requests/w7-4.md`).
 - [x] **7.6 Single instance & deep links** (M1) — second launch focuses first and
   forwards args; handle `matrix:` and our own OIDC redirect scheme (D17, registered by 7.8a).
   Decided (Em): local socket (tokio `UnixListener` / `named_pipe`), no `single-instance`
@@ -54,14 +62,31 @@ All OS-specific code lives here behind traits so other crates have no `#[cfg]`.
   stale socket is narrowed (reconnect before remove, inode-checked Drop), not eliminated.
 - [ ] **7.7 Window management** (M1) — persist size/position/maximised, zoom
   (Ctrl +/−/0), fullscreen, start minimised, menu bar (macOS app menu).
-- [ ] **7.8a Packaging: shared + Linux** (M1) — `cargo-packager` config with the app
+  Split: [x] 7.7a `window.rs` model (state file, `sanitise`, zoom steps, `start_hidden`;
+  start-minimised key is Lattice's own, `Lattice.startMinimised`); the iced glue is W9's;
+  [ ] 7.7b menu bar (macOS app menu via `muda`, feature `tray`/muda deps).
+- [x] **7.8a Packaging: shared + Linux** (M1) — `cargo-packager` config with the app
   name/ID/scheme from `docs/decisions.md` (not `io.element.*`, not "Element":
   trademark, and it would collide with an installed Element Desktop), icons, `matrix:` +
   own OIDC scheme registration; .deb/.rpm/.AppImage.
-- [ ] **7.8b Packaging: Windows** (M1) — MSI + NSIS, AUMID, URL scheme in registry.
-- [ ] **7.8c Packaging: macOS + release workflow** (M1) — .app/.dmg (signing &
+  Deviations: **no .rpm** (cargo-packager has no rpm format; deb, appimage and pacman
+  instead; rpm is a follow-up, e.g. cargo-generate-rpm); icons are generated placeholders
+  (`packaging/tools/make_icons.py`), real logo pending (Em); category `SocialNetworking`
+  (maps to `Network;`), the deb desktop template adds `InstantMessaging`; no LICENSE file
+  in the repo at the time (see D25); runtime deps inferred from winit/wgpu, to verify with
+  `ldd` after the first release build. Paths in `packager.json` are relative to
+  `packaging/` (cargo-packager uses the config's directory as cwd).
+- [x] **7.8b Packaging: Windows** (M1) — MSI + NSIS, AUMID, URL scheme in registry.
+  NSIS per-user (English, French), WiX en-US; AUMID is already set by cargo-packager's
+  templates; the WiX UpgradeCode is derived by cargo-packager (pinned in a test), not
+  configurable; WiX registers schemes machine-wide, NSIS per-user. Never run here.
+- [x] **7.8c Packaging: macOS + release workflow** (M1) — .app/.dmg (signing &
   notarisation via env secrets, unsigned dev build), GitHub release workflow on tag
   building all three.
+  `packaging/ci/release.yml` (W9 copies it to `.github/workflows/`, `plan/contract-requests/w7-6.md`);
+  signing only on tags, notarisation with the Apple ID trio (API key not wired), macOS arm64
+  only (macos-15), cargo-packager pinned to 0.11.8, softprops/action-gh-release pinned by
+  exact tag (not SHA), linuxdeploy downloaded unpinned. Nothing of it ran: CI only.
 - [ ] **7.9 Audio I/O** (M2) — `cpal` recorder → opus/ogg + waveform for voice
   messages; playback; device list & selection (shared with calls).
 - [ ] **7.10 Autostart** (M2) — `auto-launch`, start hidden flag.

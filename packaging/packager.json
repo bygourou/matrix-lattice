@@ -13,24 +13,24 @@
       "main": true
     }
   ],
-  "binariesDir": "target/release",
-  "outDir": "target/packages",
-  "beforePackagingCommand": "tools/cargo build --release -p app --locked",
+  "binariesDir": "../target/release",
+  "outDir": "../target/packages",
+  "beforePackagingCommand": "cargo build --release -p app --locked",
   "formats": [
     "deb",
     "appimage",
     "pacman"
   ],
   "icons": [
-    "packaging/icons/16x16.png",
-    "packaging/icons/32x32.png",
-    "packaging/icons/48x48.png",
-    "packaging/icons/64x64.png",
-    "packaging/icons/128x128.png",
-    "packaging/icons/256x256.png",
-    "packaging/icons/512x512.png",
-    "packaging/icons/icon.ico",
-    "packaging/icons/icon.icns"
+    "icons/16x16.png",
+    "icons/32x32.png",
+    "icons/48x48.png",
+    "icons/64x64.png",
+    "icons/128x128.png",
+    "icons/256x256.png",
+    "icons/512x512.png",
+    "icons/icon.ico",
+    "icons/icon.icns"
   ],
   "deepLinkProtocols": [
     {
@@ -41,6 +41,20 @@
       ]
     }
   ],
+  "nsis": {
+    "installMode": "currentUser",
+    "languages": [
+      "English",
+      "French"
+    ],
+    "displayLanguageSelector": true,
+    "installerIcon": "icons/icon.ico"
+  },
+  "wix": {
+    "languages": [
+      "en-US"
+    ]
+  },
   "linux": {
     "generateDesktopEntry": true
   },
@@ -52,7 +66,7 @@
       "libvulkan1",
       "libgl1"
     ],
-    "desktopTemplate": "packaging/linux/lattice.desktop"
+    "desktopTemplate": "linux/lattice.desktop"
   },
   "pacman": {
     "depends": [
@@ -62,5 +76,23 @@
       "vulkan-icd-loader",
       "libglvnd"
     ]
+  },
+  "macos": {
+    "minimumSystemVersion": "13.0",
+    "entitlements": "macos/entitlements.plist"
+  },
+  "dmg": {
+    "windowSize": {
+      "width": 540,
+      "height": 380
+    },
+    "appPosition": {
+      "x": 140,
+      "y": 190
+    },
+    "appFolderPosition": {
+      "x": 400,
+      "y": 190
+    }
   }
 }
