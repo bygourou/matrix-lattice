@@ -1,0 +1,1539 @@
+//! Open timelines: one per room, the 3 most recent kept warm (W3.1).
+//!
+//! The registry is shared: the producer task of a list holds a clone, so every clone
+//! reads and writes the same state.
+
+use std::collections::{HashMap, VecDeque};
+use std::pin::pin;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
+
+use eyeball_im::VectorDiff;
+use futures_util::{Stream, StreamExt};
+use matrix_sdk::Client;
+use matrix_sdk::ruma::{OwnedEventId, OwnedUserId};
+use matrix_sdk_ui::timeline::{
+    RoomExt, Timeline, TimelineEventFocusThreadMode, TimelineFocus, TimelineItem as SdkItem,
+};
+use matrix_sdk_ui::unable_to_decrypt_hook::UtdHookManager;
+use tokio::sync::watch;
+
+use crate::api::timeline::{TimelineEvt, TimelineItem};
+use crate::api::{
+    Area, ErrorKind, Event, EventId, ListDiff, ListKey, ListSink, ListSubscription, RequestId,
+    RoomId, SinkState,
+};
+use crate::crypto::UtdHook;
+use crate::ctx::CoreCtx;
+
+use super::{TimelineError, item};
+
+/// How many timelines stay open, most recent first. Rooms with a running list do not
+/// count against it: they are never evicted.
+const WARM: usize = 3;
+
+/// Events loaded on each side of a focused event.
+const FOCUS_CONTEXT: u16 = 20;
+
+/// How long `focus` waits for the running list to send its new `Reset`.
+const ACK_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// Shared state of the timeline area. Clones share the same state.
+#[derive(Debug, Clone, Default)]
+pub(super) struct Registry {
+    state: Arc<Mutex<State>>,
+}
+
+#[derive(Debug)]
+struct State {
+    /// The open timelines, most recent first.
+    open: Lru<RoomId, Arc<Timeline>>,
+    /// Rooms whose timeline is focused on an event. Absent: the live timeline.
+    focus: HashMap<RoomId, OwnedEventId>,
+    /// Rooms with a running list. Entries exist only while the list runs.
+    producers: HashMap<RoomId, Producer>,
+    /// Source of `Producer::id`, so a stopping list cannot remove a newer one.
+    next_id: u64,
+    /// Whether the logout watcher runs. It is started on first use.
+    watching: bool,
+    /// Bumped by every `drop_all`. A timeline built under an older generation belongs to
+    /// a client that is gone, so it is not stored.
+    generation: u64,
+    /// The undecryptable-event hook shared by the timelines of the current client. Built
+    /// on first use, dropped with the client.
+    utd: Option<Arc<UtdHookManager>>,
+}
+
+impl Default for State {
+    fn default() -> Self {
+        Self {
+            open: Lru::new(WARM),
+            focus: HashMap::new(),
+            producers: HashMap::new(),
+            next_id: 0,
+            watching: false,
+            generation: 0,
+            utd: None,
+        }
+    }
+}
+
+impl State {
+    /// Stores `timeline` as the open timeline of `room`. Rooms with a running list are
+    /// pinned: their producer keeps relaying the timeline stored here.
+    fn store(&mut self, room: &RoomId, timeline: Arc<Timeline>) {
+        let producers = &self.producers;
+        self.open
+            .insert(room.clone(), timeline, |key| producers.contains_key(key));
+    }
+}
+
+/// The bookkeeping of one running list of a room.
+#[derive(Debug)]
+struct Producer {
+    id: u64,
+    /// Bumped by `replace`: the list must re-subscribe.
+    requested: watch::Sender<u64>,
+    /// Last `requested` generation the list has sent a `Reset` for.
+    applied: Arc<watch::Sender<u64>>,
+}
+
+/// What a running list gets from `Registry::start`.
+struct Run {
+    id: u64,
+    requested: watch::Receiver<u64>,
+    applied: Arc<watch::Sender<u64>>,
+}
+
+/// Removes a list's `Producer` when the list ends, however it ends.
+struct Running {
+    reg: Registry,
+    room: RoomId,
+    id: u64,
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        self.reg.stop(&self.room, self.id);
+    }
+}
+
+/// Waits until the running list has sent the `Reset` for a focus change.
+struct Ack {
+    generation: u64,
+    applied: watch::Receiver<u64>,
+}
+
+impl Ack {
+    async fn wait(mut self) {
+        let generation = self.generation;
+        let confirmed = tokio::time::timeout(
+            ACK_TIMEOUT,
+            self.applied.wait_for(|applied| *applied >= generation),
+        )
+        .await;
+        if confirmed.is_err() {
+            tracing::warn!("the list did not confirm the focus change in time");
+        }
+    }
+}
+
+fn lock(state: &Mutex<State>) -> MutexGuard<'_, State> {
+    state.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+impl Registry {
+    /// The open timeline of `room`, if any. Marks it most recent.
+    fn cached(&self, room: &RoomId) -> Option<Arc<Timeline>> {
+        lock(&self.state).open.get(room)
+    }
+
+    /// The focus `room`'s timeline must be built with: an event, or live when `None`.
+    fn focus_of(&self, room: &RoomId) -> Option<OwnedEventId> {
+        lock(&self.state).focus.get(room).cloned()
+    }
+
+    /// The current generation. Read it before building a timeline, and pass it to `keep`.
+    fn generation(&self) -> u64 {
+        lock(&self.state).generation
+    }
+
+    /// The undecryptable-event hook every timeline of `client` is built with: one manager
+    /// per client, reported on the core's event channel. A client change drops it.
+    fn utd_hook(&self, ctx: &CoreCtx, client: &Client) -> Arc<UtdHookManager> {
+        let mut state = lock(&self.state);
+        let utd = state.utd.get_or_insert_with(|| {
+            Arc::new(UtdHookManager::new(
+                Arc::new(UtdHook::new(ctx.clone())),
+                client.clone(),
+            ))
+        });
+        Arc::clone(utd)
+    }
+
+    /// Keeps `timeline` as the open timeline of `room` and returns the one kept: a
+    /// concurrent build may have stored one already. A timeline built under another
+    /// generation (the client was dropped meanwhile) is returned but not stored.
+    fn keep(&self, room: &RoomId, timeline: Arc<Timeline>, generation: u64) -> Arc<Timeline> {
+        let mut state = lock(&self.state);
+        if state.generation != generation {
+            return timeline;
+        }
+        if let Some(existing) = state.open.get(room) {
+            return existing;
+        }
+        state.store(room, Arc::clone(&timeline));
+        timeline
+    }
+
+    /// Makes `timeline` the open timeline of `room` with focus `target`. When a list of
+    /// `room` runs, it is asked to re-subscribe, and the returned ack tells when it has.
+    fn replace(
+        &self,
+        room: &RoomId,
+        target: Option<OwnedEventId>,
+        timeline: Arc<Timeline>,
+    ) -> Option<Ack> {
+        let mut state = lock(&self.state);
+        match target {
+            Some(target) => state.focus.insert(room.clone(), target),
+            None => state.focus.remove(room),
+        };
+        state.store(room, timeline);
+        let producer = state.producers.get(room)?;
+        let applied = producer.applied.subscribe();
+        let mut generation = 0;
+        producer.requested.send_modify(|requested| {
+            *requested = requested.wrapping_add(1);
+            generation = *requested;
+        });
+        Some(Ack {
+            generation,
+            applied,
+        })
+    }
+
+    /// Registers a running list of `room`, replacing the bookkeeping of an older one.
+    fn start(&self, room: &RoomId) -> Run {
+        let mut state = lock(&self.state);
+        state.next_id += 1;
+        let id = state.next_id;
+        let requested = watch::Sender::new(0);
+        let applied = Arc::new(watch::Sender::new(0));
+        let run = Run {
+            id,
+            requested: requested.subscribe(),
+            applied: Arc::clone(&applied),
+        };
+        state.producers.insert(
+            room.clone(),
+            Producer {
+                id,
+                requested,
+                applied,
+            },
+        );
+        run
+    }
+
+    /// Forgets the list `id` of `room`, unless a newer list has replaced it.
+    fn stop(&self, room: &RoomId, id: u64) {
+        let mut state = lock(&self.state);
+        if state.producers.get(room).is_some_and(|p| p.id == id) {
+            state.producers.remove(room);
+        }
+    }
+
+    /// Starts the task that drops every timeline on each client change, so a logout, a
+    /// login, or a switch of account all start from nothing. Started once per registry,
+    /// on first use.
+    ///
+    /// The task is registered with the core under `timeline.watch`: it is aborted when
+    /// the core stops, so it lives as long as the core, not longer.
+    fn ensure_watcher(&self, ctx: &CoreCtx) {
+        {
+            let mut state = lock(&self.state);
+            if state.watching {
+                return;
+            }
+            state.watching = true;
+        }
+        let mut changes = ctx.client_changes();
+        let reg = self.clone();
+        let watch_ctx = ctx.clone();
+        let task = tokio::spawn(async move {
+            // A watch keeps only the latest value: a logout then a login between two
+            // polls shows up as one change, which must still drop everything.
+            while changes.changed().await.is_ok() {
+                reg.drop_all(&watch_ctx);
+            }
+        });
+        ctx.replace_task("timeline.watch", task.abort_handle());
+    }
+
+    /// Drops every warm timeline and focus, cancels the lists of the running ones, and
+    /// aborts the typing watch: all of them belong to the account that is gone.
+    fn drop_all(&self, ctx: &CoreCtx) {
+        let rooms: Vec<RoomId> = {
+            let mut state = lock(&self.state);
+            state.generation = state.generation.wrapping_add(1);
+            state.open = Lru::new(WARM);
+            state.focus.clear();
+            state.utd = None;
+            state.producers.drain().map(|(room, _)| room).collect()
+        };
+        for room in rooms {
+            ctx.lists().cancel(&ListKey::Timeline(room));
+        }
+        // Registered by receipts::watch_typing under this key.
+        ctx.abort_task("timeline.typing");
+    }
+}
+
+/// Most-recent-first cache of entries. It holds at most `capacity` entries that are
+/// not pinned.
+#[derive(Debug)]
+struct Lru<K, V> {
+    entries: VecDeque<(K, V)>,
+    capacity: usize,
+}
+
+impl<K: PartialEq, V: Clone> Lru<K, V> {
+    fn new(capacity: usize) -> Self {
+        Self {
+            entries: VecDeque::new(),
+            capacity,
+        }
+    }
+
+    /// The value under `key`, which becomes the most recent.
+    fn get(&mut self, key: &K) -> Option<V> {
+        let index = self.entries.iter().position(|(k, _)| k == key)?;
+        let entry = self.entries.remove(index)?;
+        let value = entry.1.clone();
+        self.entries.push_front(entry);
+        Some(value)
+    }
+
+    /// Stores `value` under `key` as the most recent. When that makes the cache too big,
+    /// removes and returns the least recent entry that `pinned` does not hold.
+    fn insert(&mut self, key: K, value: V, pinned: impl Fn(&K) -> bool) -> Option<(K, V)> {
+        if let Some(index) = self.entries.iter().position(|(k, _)| *k == key) {
+            self.entries.remove(index);
+        }
+        self.entries.push_front((key, value));
+        if self.entries.len() <= self.capacity {
+            return None;
+        }
+        // Index 0 is the entry just stored: it is never the one evicted.
+        let index = (1..self.entries.len())
+            .rev()
+            .find(|&index| !pinned(&self.entries[index].0))?;
+        self.entries.remove(index)
+    }
+}
+
+/// Why a timeline could not be served.
+#[derive(Debug)]
+enum Failure {
+    Timeline(TimelineError),
+    InvalidRoomId,
+}
+
+impl From<TimelineError> for Failure {
+    fn from(err: TimelineError) -> Self {
+        Self::Timeline(err)
+    }
+}
+
+impl Failure {
+    fn kind(&self) -> ErrorKind {
+        match self {
+            Self::Timeline(err) => err.kind(),
+            Self::InvalidRoomId => ErrorKind::Other("invalid room id".to_owned()),
+        }
+    }
+}
+
+/// The logged-in client, or `NotLoggedIn`.
+fn client(ctx: &CoreCtx) -> Result<Client, TimelineError> {
+    ctx.client().ok_or(TimelineError::NotLoggedIn)
+}
+
+/// The logged-in user, or `NotLoggedIn`.
+fn own_user(ctx: &CoreCtx) -> Result<OwnedUserId, TimelineError> {
+    client(ctx)?
+        .user_id()
+        .map(ToOwned::to_owned)
+        .ok_or(TimelineError::NotLoggedIn)
+}
+
+/// The SDK room of `room`: `InvalidRoomId` when the id is malformed, `RoomNotFound`
+/// when the client does not know the room.
+fn sdk_room(client: &Client, room: &RoomId) -> Result<matrix_sdk::Room, Failure> {
+    let id = matrix_sdk::ruma::RoomId::parse(room.as_str()).map_err(|_| Failure::InvalidRoomId)?;
+    client
+        .get_room(&id)
+        .ok_or(Failure::Timeline(TimelineError::RoomNotFound))
+}
+
+/// Builds a timeline of `sdk_room`: focused on `target`, or live when `None`. Undecryptable
+/// events are reported through `utd` (see `Registry::utd_hook`).
+async fn build(
+    sdk_room: &matrix_sdk::Room,
+    target: Option<OwnedEventId>,
+    utd: Arc<UtdHookManager>,
+) -> Result<Arc<Timeline>, TimelineError> {
+    let focus = match target {
+        Some(target) => TimelineFocus::Event {
+            target,
+            num_context_events: FOCUS_CONTEXT,
+            thread_mode: TimelineEventFocusThreadMode::Automatic {
+                hide_threaded_events: false,
+            },
+        },
+        None => TimelineFocus::Live {
+            hide_threaded_events: false,
+        },
+    };
+    let timeline = sdk_room
+        .timeline_builder()
+        .with_focus(focus)
+        .with_unable_to_decrypt_hook(utd)
+        .build()
+        .await?;
+    Ok(Arc::new(timeline))
+}
+
+/// The open timeline of `room`, building it if needed.
+async fn open(reg: &Registry, ctx: &CoreCtx, room: &RoomId) -> Result<Arc<Timeline>, Failure> {
+    reg.ensure_watcher(ctx);
+    // Read before the client: a logout after this point makes `keep` refuse the result.
+    let generation = reg.generation();
+    let client = client(ctx)?;
+    if let Some(timeline) = reg.cached(room) {
+        return Ok(timeline);
+    }
+    let sdk_room = sdk_room(&client, room)?;
+    let timeline = build(&sdk_room, reg.focus_of(room), reg.utd_hook(ctx, &client)).await?;
+    Ok(reg.keep(room, timeline, generation))
+}
+
+/// The timeline of `room` to send into: always the live one. A room focused on an event
+/// is first returned to live, and the list waits until it sent the new `Reset`. The flag
+/// tells whether that happened.
+pub(super) async fn live_for_send(
+    reg: &Registry,
+    ctx: &CoreCtx,
+    room: &RoomId,
+) -> Result<(Arc<Timeline>, bool), TimelineError> {
+    live(reg, ctx, room).await.map_err(to_error)
+}
+
+/// The timeline `room` is shown with: the focused one, or the live one when no focus is
+/// set. Built if needed, and marked most recent.
+pub(super) async fn current(
+    reg: &Registry,
+    ctx: &CoreCtx,
+    room: &RoomId,
+) -> Result<Arc<Timeline>, TimelineError> {
+    open(reg, ctx, room).await.map_err(to_error)
+}
+
+/// The live timeline of `room`, whatever its focus. Without a focus it is the open one,
+/// so it is cached and marked recent. With a focus the open timeline is the focused one:
+/// a fresh live timeline is built and not stored, so the room keeps one open timeline and
+/// one list producer. Used by commands that only need the live state (mark read).
+pub(super) async fn live_peek(
+    reg: &Registry,
+    ctx: &CoreCtx,
+    room: &RoomId,
+) -> Result<Arc<Timeline>, TimelineError> {
+    if reg.focus_of(room).is_none() {
+        return current(reg, ctx, room).await;
+    }
+    reg.ensure_watcher(ctx);
+    let client = client(ctx)?;
+    let sdk_room = sdk_room(&client, room).map_err(to_error)?;
+    build(&sdk_room, None, reg.utd_hook(ctx, &client)).await
+}
+
+/// The error a caller sees. A malformed room id is reported as an unknown room.
+fn to_error(failure: Failure) -> TimelineError {
+    match failure {
+        Failure::Timeline(err) => err,
+        Failure::InvalidRoomId => TimelineError::RoomNotFound,
+    }
+}
+
+async fn live(
+    reg: &Registry,
+    ctx: &CoreCtx,
+    room: &RoomId,
+) -> Result<(Arc<Timeline>, bool), Failure> {
+    if reg.focus_of(room).is_none() {
+        return Ok((open(reg, ctx, room).await?, false));
+    }
+    reg.ensure_watcher(ctx);
+    if let Some(ack) = set_focus(reg, ctx, room, None).await? {
+        ack.wait().await;
+    }
+    Ok((open(reg, ctx, room).await?, true))
+}
+
+/// Serves `ListKey::Timeline(room)`: snapshot as a `Reset`, then every diff.
+pub(super) async fn subscribe(reg: &Registry, sub: ListSubscription, ctx: &CoreCtx) {
+    let ListKey::Timeline(room) = sub.key.clone() else {
+        tracing::warn!(key = ?sub.key, "timeline area asked for another list");
+        return;
+    };
+    let sink = match sub.into_sink::<TimelineItem>() {
+        Ok(sink) => sink,
+        Err(sub) => {
+            tracing::warn!(key = ?sub.key, "timeline subscription with the wrong item type");
+            return;
+        }
+    };
+    ctx.lists().spawn(
+        ListKey::Timeline(room.clone()),
+        produce(reg.clone(), ctx.clone(), room, sink),
+    );
+}
+
+/// The producer of `room`'s list. It re-opens the timeline and sends a fresh `Reset`
+/// whenever the focus changes or the sink asks for a reset.
+async fn produce(reg: Registry, ctx: CoreCtx, room: RoomId, mut sink: ListSink<TimelineItem>) {
+    let mut run = reg.start(&room);
+    let _running = Running {
+        reg: reg.clone(),
+        room: room.clone(),
+        id: run.id,
+    };
+    loop {
+        // Read before the timeline is looked up: a focus change from here on is seen by
+        // `relay`, which then restarts the loop.
+        let generation = *run.requested.borrow_and_update();
+        // Read on every (re)subscribe, so a changed setting applies from the next snapshot.
+        let strict = exclude_insecure_devices(&ctx).await;
+        let opened = async {
+            let timeline = open(&reg, &ctx, &room).await?;
+            let own = own_user(&ctx)?;
+            let (items, diffs) = timeline.subscribe().await;
+            Ok::<_, Failure>((timeline, own, items, diffs))
+        }
+        .await;
+        let (_timeline, own, items, diffs) = match opened {
+            Ok(opened) => opened,
+            Err(failure) => {
+                tracing::warn!(error = ?failure, "timeline list stopped");
+                ctx.error(Area::Timeline, None, failure.kind());
+                return;
+            }
+        };
+        // `_timeline` stays alive for the whole relay: the diff stream ends with it.
+        let snapshot = items
+            .iter()
+            .map(|item| item::to_vm_strict(item, &own, strict))
+            .collect();
+        if sink.reset(snapshot).await == SinkState::Closed {
+            return;
+        }
+        run.applied.send_replace(generation);
+        if relay(&mut sink, diffs, &mut run.requested, &own, strict).await == Next::Stop {
+            return;
+        }
+    }
+}
+
+/// The "exclude insecure devices" setting: it decides the shield of encrypted events.
+/// `false` when unset.
+async fn exclude_insecure_devices(ctx: &CoreCtx) -> bool {
+    crate::settings::device_bool(ctx, crate::api::settings::EXCLUDE_INSECURE_DEVICES, false).await
+}
+
+/// What the producer does after a relay ends.
+#[derive(Debug, PartialEq, Eq)]
+enum Next {
+    /// Open the timeline again and send a `Reset`.
+    Restart,
+    /// The list is over.
+    Stop,
+}
+
+/// Sends the diffs of one subscription until it must restart or the list is over.
+async fn relay(
+    sink: &mut ListSink<TimelineItem>,
+    diffs: impl Stream<Item = Vec<VectorDiff<Arc<SdkItem>>>>,
+    focus: &mut watch::Receiver<u64>,
+    own: &OwnedUserId,
+    strict: bool,
+) -> Next {
+    let mut diffs = pin!(diffs);
+    loop {
+        tokio::select! {
+            batch = diffs.next() => {
+                let Some(batch) = batch else {
+                    return Next::Stop;
+                };
+                for diff in batch {
+                    match sink.send(list_diff(diff, own, strict)) {
+                        SinkState::Sent => {}
+                        // The sink's snapshot could not be taken from `items()`: it would
+                        // already hold the diffs still queued here. A fresh subscription
+                        // gives a consistent snapshot and stream.
+                        SinkState::NeedsReset => return Next::Restart,
+                        SinkState::Closed => return Next::Stop,
+                    }
+                }
+            }
+            changed = focus.changed() => {
+                return if changed.is_ok() { Next::Restart } else { Next::Stop };
+            }
+            () = sink.closed() => return Next::Stop,
+        }
+    }
+}
+
+/// Maps one SDK diff to the list contract, variant by variant.
+fn list_diff(
+    diff: VectorDiff<Arc<SdkItem>>,
+    own: &OwnedUserId,
+    strict: bool,
+) -> ListDiff<TimelineItem> {
+    let convert = |item: &SdkItem| item::to_vm_strict(item, own, strict);
+    match diff {
+        VectorDiff::Append { values } => {
+            ListDiff::Append(values.iter().map(|item| convert(item)).collect())
+        }
+        VectorDiff::Clear => ListDiff::Clear,
+        VectorDiff::PushFront { value } => ListDiff::PushFront(convert(&value)),
+        VectorDiff::PushBack { value } => ListDiff::PushBack(convert(&value)),
+        VectorDiff::PopFront => ListDiff::PopFront,
+        VectorDiff::PopBack => ListDiff::PopBack,
+        VectorDiff::Insert { index, value } => ListDiff::Insert {
+            index,
+            value: convert(&value),
+        },
+        VectorDiff::Set { index, value } => ListDiff::Set {
+            index,
+            value: convert(&value),
+        },
+        VectorDiff::Remove { index } => ListDiff::Remove { index },
+        VectorDiff::Truncate { length } => ListDiff::Truncate { length },
+        VectorDiff::Reset { values } => {
+            ListDiff::Reset(values.iter().map(|item| convert(item)).collect())
+        }
+    }
+}
+
+/// Stops the producer of `room`'s list. The timeline stays open in the cache.
+pub(super) fn close(_reg: &Registry, ctx: &CoreCtx, room: &RoomId) {
+    ctx.lists().cancel(&ListKey::Timeline(room.clone()));
+}
+
+/// Handles `TimelineCmd::PaginateBackwards`.
+pub(super) async fn paginate(
+    reg: &Registry,
+    request: RequestId,
+    room: RoomId,
+    num_events: u16,
+    ctx: &CoreCtx,
+) {
+    match paginate_once(reg, ctx, &room, num_events).await {
+        Ok(hit_start) => ctx.emit(Event::Timeline(TimelineEvt::Paginated {
+            request,
+            room,
+            hit_start,
+        })),
+        Err(failure) => {
+            tracing::warn!(error = ?failure, "paginate failed");
+            ctx.error(Area::Timeline, Some(request), failure.kind());
+        }
+    }
+}
+
+/// Loads older events of `room`'s timeline. `true` when the start of the room was reached.
+async fn paginate_once(
+    reg: &Registry,
+    ctx: &CoreCtx,
+    room: &RoomId,
+    num_events: u16,
+) -> Result<bool, Failure> {
+    let timeline = open(reg, ctx, room).await?;
+    timeline
+        .paginate_backwards(num_events)
+        .await
+        .map_err(|err| Failure::Timeline(err.into()))
+}
+
+/// Handles `TimelineCmd::Focus`. `Focused` is sent once the running list, if any, has
+/// sent its new `Reset`.
+pub(super) async fn focus(
+    reg: &Registry,
+    request: RequestId,
+    room: RoomId,
+    event: Option<EventId>,
+    ctx: &CoreCtx,
+) {
+    let target = match event
+        .map(|id| OwnedEventId::try_from(id.as_str()))
+        .transpose()
+    {
+        Ok(target) => target,
+        Err(err) => {
+            ctx.error(
+                Area::Timeline,
+                Some(request),
+                ErrorKind::Other(format!("invalid event id: {err}")),
+            );
+            return;
+        }
+    };
+    match set_focus(reg, ctx, &room, target).await {
+        Ok(ack) => {
+            if let Some(ack) = ack {
+                ack.wait().await;
+            }
+            ctx.emit(Event::Timeline(TimelineEvt::Focused { request, room }));
+        }
+        Err(failure) => {
+            tracing::warn!(error = ?failure, "focus failed");
+            ctx.error(Area::Timeline, Some(request), failure.kind());
+        }
+    }
+}
+
+/// Builds `room`'s timeline with the new focus and makes it the open one.
+async fn set_focus(
+    reg: &Registry,
+    ctx: &CoreCtx,
+    room: &RoomId,
+    target: Option<OwnedEventId>,
+) -> Result<Option<Ack>, Failure> {
+    let client = client(ctx)?;
+    let sdk_room = sdk_room(&client, room)?;
+    let timeline = build(&sdk_room, target.clone(), reg.utd_hook(ctx, &client)).await?;
+    Ok(reg.replace(room, target, timeline))
+}
+
+#[cfg(test)]
+mod tests {
+    use futures_util::FutureExt;
+    use matrix_sdk::ruma::{event_id, room_id};
+    use matrix_sdk::test_utils::mocks::MatrixMockServer;
+    use serde_json::{Value, json};
+    use tokio::sync::broadcast;
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, ResponseTemplate};
+
+    use super::super::TimelineHandler;
+    use super::*;
+    use crate::api::timeline::{EventKey, TextFormat, TextKind, TimelineCmd};
+    use crate::api::{LIST_CAPACITY, ListStream, list_channel};
+    use crate::ctx::AreaHandler;
+    use crate::test_util::{self, await_event};
+
+    /// Upper bound for any wait in these tests. A passing test never comes close.
+    const TIMEOUT: Duration = Duration::from_secs(5);
+
+    const ROOM: &str = "!room:localhost";
+
+    /// A logged-in client that has joined `ROOM`.
+    async fn logged_in_room() -> (MatrixMockServer, Client) {
+        let server = MatrixMockServer::new().await;
+        let client = server.client_builder().build().await;
+        server
+            .sync_joined_room(&client, room_id!("!room:localhost"))
+            .await;
+        (server, client)
+    }
+
+    /// A core context holding `client`, with a temporary data directory.
+    fn context(client: &Client) -> (tempfile::TempDir, CoreCtx, broadcast::Receiver<Event>) {
+        let dir = tempfile::tempdir().unwrap();
+        let (events, rx) = broadcast::channel(64);
+        let ctx = CoreCtx::new(test_util::test_config(dir.path()), events);
+        ctx.set_client(Some(client.clone()));
+        (dir, ctx, rx)
+    }
+
+    /// Syncs `events` into `ROOM`, with a back-pagination token.
+    async fn sync_events(server: &MatrixMockServer, client: &Client, events: Value) {
+        Mock::given(method("GET"))
+            .and(path("/_matrix/client/v3/sync"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "next_batch": "s2",
+                "rooms": { "join": { ROOM: {
+                    "timeline": { "events": events, "limited": false, "prev_batch": "t1" },
+                    "state": { "events": [] }
+                } } }
+            })))
+            .mount(server.server())
+            .await;
+        client
+            .sync_once(Default::default())
+            .await
+            .expect("sync succeeds");
+    }
+
+    fn text(id: &str, body: &str) -> Value {
+        json!({
+            "type": "m.room.message",
+            "event_id": id,
+            "sender": "@alice:localhost",
+            "origin_server_ts": 1_700_000_000_000u64,
+            "content": { "msgtype": "m.text", "body": body },
+        })
+    }
+
+    /// The next diff of `stream`, within `TIMEOUT`.
+    /// Waits until the list ends, i.e. its producer was cancelled. Diffs before that are
+    /// read and dropped.
+    async fn wait_for_end(stream: &mut ListStream<TimelineItem>) {
+        tokio::time::timeout(TIMEOUT, async { while stream.next().await.is_some() {} })
+            .await
+            .expect("the list ends in time");
+    }
+
+    async fn next_diff(stream: &mut ListStream<TimelineItem>) -> ListDiff<TimelineItem> {
+        tokio::time::timeout(TIMEOUT, stream.next())
+            .await
+            .expect("diff arrives in time")
+            .expect("stream still open")
+    }
+
+    /// The error event of `request`, within `TIMEOUT`.
+    async fn error_of(rx: &mut broadcast::Receiver<Event>, request: RequestId) -> ErrorKind {
+        let got = await_event(
+            rx,
+            TIMEOUT,
+            |evt| matches!(evt, Event::Error { request: Some(got), .. } if *got == request),
+        )
+        .await;
+        match got {
+            Some(Event::Error { kind, .. }) => kind,
+            other => panic!("no error event: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn fourth_timeline_evicts_least_recent() {
+        let mut lru = Lru::new(WARM);
+        assert_eq!(lru.insert("a", 1, |_| false), None);
+        assert_eq!(lru.insert("b", 2, |_| false), None);
+        assert_eq!(lru.insert("c", 3, |_| false), None);
+        // Using "a" makes "b" the least recent.
+        assert_eq!(lru.get(&"a"), Some(1));
+
+        assert_eq!(lru.insert("d", 4, |_| false), Some(("b", 2)));
+        assert_eq!(lru.get(&"b"), None);
+        assert_eq!(lru.get(&"a"), Some(1));
+        assert_eq!(lru.get(&"c"), Some(3));
+        assert_eq!(lru.get(&"d"), Some(4));
+    }
+
+    #[test]
+    fn pinned_entries_are_not_evicted() {
+        let mut lru = Lru::new(WARM);
+        lru.insert("a", 1, |_| false);
+        lru.insert("b", 2, |_| false);
+        lru.insert("c", 3, |_| false);
+
+        // "a" is the least recent, but a running list pins it: "b" goes instead.
+        assert_eq!(lru.insert("d", 4, |k| *k == "a"), Some(("b", 2)));
+        assert_eq!(lru.get(&"a"), Some(1));
+    }
+
+    #[test]
+    fn reinserting_a_room_does_not_evict() {
+        let mut lru = Lru::new(WARM);
+        lru.insert("a", 1, |_| false);
+        lru.insert("b", 2, |_| false);
+        lru.insert("c", 3, |_| false);
+
+        assert_eq!(lru.insert("a", 10, |_| false), None);
+        assert_eq!(lru.get(&"a"), Some(10));
+        assert_eq!(lru.get(&"b"), Some(2));
+    }
+
+    #[tokio::test]
+    async fn unknown_room_reports_not_found() {
+        let server = MatrixMockServer::new().await;
+        let client = server.client_builder().build().await;
+        let (_dir, ctx, _rx) = context(&client);
+        let reg = Registry::default();
+
+        let err = open(&reg, &ctx, &RoomId::from("!nowhere:localhost"))
+            .await
+            .unwrap_err();
+
+        assert!(
+            matches!(err, Failure::Timeline(TimelineError::RoomNotFound)),
+            "{err:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn invalid_room_id_reports_other_kind() {
+        let (_server, client) = logged_in_room().await;
+        let (_dir, ctx, mut rx) = context(&client);
+        let reg = Registry::default();
+        let request = RequestId::next();
+
+        paginate(&reg, request, RoomId::from("not a room"), 20, &ctx).await;
+
+        let kind = error_of(&mut rx, request).await;
+        assert!(
+            matches!(&kind, ErrorKind::Other(msg) if msg == "invalid room id"),
+            "{kind:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn invalid_event_id_reports_other_kind() {
+        let (_server, client) = logged_in_room().await;
+        let (_dir, ctx, mut rx) = context(&client);
+        let reg = Registry::default();
+        let request = RequestId::next();
+
+        focus(
+            &reg,
+            request,
+            RoomId::from(ROOM),
+            Some(EventId::from("not an event id")),
+            &ctx,
+        )
+        .await;
+
+        let kind = error_of(&mut rx, request).await;
+        assert!(
+            matches!(&kind, ErrorKind::Other(msg) if msg.starts_with("invalid event id")),
+            "{kind:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn subscribe_sends_snapshot_then_diffs_after_sync() {
+        let (server, client) = logged_in_room().await;
+        let (_dir, ctx, _rx) = context(&client);
+        let reg = Registry::default();
+        let room = RoomId::from(ROOM);
+        let (sink, mut stream) = list_channel::<TimelineItem>(LIST_CAPACITY);
+
+        subscribe(
+            &reg,
+            ListSubscription::new(ListKey::Timeline(room.clone()), sink),
+            &ctx,
+        )
+        .await;
+
+        // The snapshot shows the producer has built and subscribed the timeline, so the
+        // sync below reaches it.
+        let snapshot = next_diff(&mut stream).await;
+        let ListDiff::Reset(items) = snapshot else {
+            panic!("expected a snapshot, got {snapshot:?}");
+        };
+        let mut list = items;
+        sync_events(&server, &client, json!([text("$hi:localhost", "hi")])).await;
+
+        let own = client.user_id().expect("logged in").to_owned();
+        tokio::time::timeout(TIMEOUT, async {
+            loop {
+                let timeline = open(&reg, &ctx, &room).await.expect("open");
+                let expected: Vec<TimelineItem> = timeline
+                    .items()
+                    .await
+                    .iter()
+                    .map(|item| item::to_vm(item, &own))
+                    .collect();
+                let has_message = list.iter().any(|item| {
+                    matches!(&item.kind, crate::api::timeline::TimelineItemKind::Event(event)
+                        if event.key == crate::api::timeline::EventKey::Remote(EventId::from("$hi:localhost")))
+                });
+                if has_message && list == expected {
+                    return;
+                }
+                let diff = next_diff(&mut stream).await;
+                diff.apply(&mut list).expect("diff applies to the snapshot");
+            }
+        })
+        .await
+        .expect("message arrives as a diff");
+    }
+
+    #[tokio::test]
+    async fn paginate_backwards_reports_hit_start() {
+        let (server, client) = logged_in_room().await;
+        let (_dir, ctx, mut rx) = context(&client);
+        let reg = Registry::default();
+        let room = RoomId::from(ROOM);
+        // Built before the sync, as the item tests do: events synced earlier never reach it.
+        open(&reg, &ctx, &room).await.expect("timeline builds");
+        sync_events(&server, &client, json!([])).await;
+        server
+            .mock_room_messages()
+            .ok(matrix_sdk::test_utils::mocks::RoomMessagesResponseTemplate::default())
+            .expect(1)
+            .mount()
+            .await;
+        let request = RequestId::next();
+
+        paginate(&reg, request, room.clone(), 20, &ctx).await;
+
+        let got = await_event(&mut rx, TIMEOUT, |evt| {
+            matches!(evt, Event::Timeline(TimelineEvt::Paginated { request: got, .. }) if *got == request)
+        })
+        .await;
+        let Some(Event::Timeline(TimelineEvt::Paginated {
+            hit_start,
+            room: got_room,
+            ..
+        })) = got
+        else {
+            panic!("no Paginated event: {got:?}");
+        };
+        assert!(hit_start, "a room with no end token is at its start");
+        assert_eq!(got_room, room);
+    }
+
+    #[tokio::test]
+    async fn focus_resets_the_list_before_focused() {
+        let (_server, client) = logged_in_room().await;
+        let (_dir, ctx, mut rx) = context(&client);
+        let reg = Registry::default();
+        let room = RoomId::from(ROOM);
+        let (sink, mut stream) = list_channel::<TimelineItem>(LIST_CAPACITY);
+        subscribe(
+            &reg,
+            ListSubscription::new(ListKey::Timeline(room.clone()), sink),
+            &ctx,
+        )
+        .await;
+        assert!(matches!(next_diff(&mut stream).await, ListDiff::Reset(_)));
+        let request = RequestId::next();
+
+        // Live focus needs no network: the new timeline is built at once.
+        focus(&reg, request, room.clone(), None, &ctx).await;
+
+        // `focus` returns only after the list confirmed: its new Reset is already queued.
+        let queued = stream.next().now_or_never();
+        assert!(
+            matches!(queued, Some(Some(ListDiff::Reset(_)))),
+            "no Reset queued before Focused: {queued:?}"
+        );
+        let got = await_event(&mut rx, TIMEOUT, |evt| {
+            matches!(evt, Event::Timeline(TimelineEvt::Focused { request: got, .. }) if *got == request)
+        })
+        .await;
+        assert!(got.is_some(), "no Focused event");
+    }
+
+    #[tokio::test]
+    async fn evicted_room_with_running_list_keeps_one_timeline() {
+        let server = MatrixMockServer::new().await;
+        let client = server.client_builder().build().await;
+        server
+            .sync_joined_room(&client, room_id!("!a:localhost"))
+            .await;
+        server
+            .sync_joined_room(&client, room_id!("!b:localhost"))
+            .await;
+        server
+            .sync_joined_room(&client, room_id!("!c:localhost"))
+            .await;
+        server
+            .sync_joined_room(&client, room_id!("!d:localhost"))
+            .await;
+        let (_dir, ctx, _rx) = context(&client);
+        let reg = Registry::default();
+        let room_a = RoomId::from("!a:localhost");
+        let (sink, mut stream) = list_channel::<TimelineItem>(LIST_CAPACITY);
+        subscribe(
+            &reg,
+            ListSubscription::new(ListKey::Timeline(room_a.clone()), sink),
+            &ctx,
+        )
+        .await;
+        assert!(matches!(next_diff(&mut stream).await, ListDiff::Reset(_)));
+        let running = open(&reg, &ctx, &room_a).await.expect("open");
+
+        // Three more rooms push "a" out of the warm cache, but its list still runs.
+        for id in ["!b:localhost", "!c:localhost", "!d:localhost"] {
+            open(&reg, &ctx, &RoomId::from(id)).await.expect("open");
+        }
+
+        let again = open(&reg, &ctx, &room_a).await.expect("open");
+        assert!(Arc::ptr_eq(&running, &again), "a second Timeline was built");
+    }
+
+    #[tokio::test]
+    async fn send_while_focused_returns_to_live_and_emits_event() {
+        let server = MatrixMockServer::new().await;
+        let client = server.client_builder().build().await;
+        server
+            .sync_joined_room(&client, room_id!("!room:localhost"))
+            .await;
+        // The room is not encrypted: the send queue asks for its encryption state first.
+        server.mock_room_state_encryption().plain().mount().await;
+        server
+            .mock_room_send()
+            .ok_with_delay(event_id!("$sent:localhost"), Duration::from_millis(0))
+            .mount()
+            .await;
+        let (_dir, ctx, mut rx) = context(&client);
+        let reg = Registry::default();
+        let room = RoomId::from(ROOM);
+        let (sink, mut stream) = list_channel::<TimelineItem>(LIST_CAPACITY);
+        subscribe(
+            &reg,
+            ListSubscription::new(ListKey::Timeline(room.clone()), sink),
+            &ctx,
+        )
+        .await;
+        let mut list = match next_diff(&mut stream).await {
+            ListDiff::Reset(items) => items,
+            other => panic!("expected a snapshot, got {other:?}"),
+        };
+        // Focus is set directly: an event-focused timeline needs a context endpoint that
+        // these tests do not mock.
+        lock(&reg.state)
+            .focus
+            .insert(room.clone(), event_id!("$old:localhost").to_owned());
+        let request = RequestId::next();
+
+        crate::timeline::send::handle(
+            &reg,
+            request,
+            room.clone(),
+            "hello".to_owned(),
+            TextFormat::Plain,
+            TextKind::Text,
+            &ctx,
+        )
+        .await;
+
+        let returned = await_event(&mut rx, TIMEOUT, |evt| {
+            matches!(evt, Event::Timeline(TimelineEvt::ReturnedToLive { room: got }) if *got == room)
+        })
+        .await;
+        assert!(returned.is_some(), "no ReturnedToLive event");
+        let queued = await_event(&mut rx, TIMEOUT, |evt| {
+            matches!(evt, Event::Timeline(TimelineEvt::Queued { request: got, .. }) if *got == request)
+        })
+        .await;
+        assert!(queued.is_some(), "the message was not queued");
+        assert!(reg.focus_of(&room).is_none(), "the room is still focused");
+        // The message went into the live timeline, as a local echo. The send queue adds it
+        // in the background: the list of the live timeline shows it when it arrives.
+        let is_echo = |item: &TimelineItem| {
+            matches!(&item.kind, crate::api::timeline::TimelineItemKind::Event(event)
+                if event.send_state.is_some())
+        };
+        tokio::time::timeout(TIMEOUT, async {
+            while !list.iter().any(is_echo) {
+                let diff = next_diff(&mut stream).await;
+                diff.apply(&mut list).expect("diff applies to the list");
+            }
+        })
+        .await
+        .expect("the message reaches the live list");
+    }
+
+    #[tokio::test]
+    async fn logout_drops_warm_timelines() {
+        let (_server, client) = logged_in_room().await;
+        let (_dir, ctx, _rx) = context(&client);
+        let reg = Registry::default();
+        let room = RoomId::from(ROOM);
+        let key = ListKey::Timeline(room.clone());
+        let (sink, mut stream) = list_channel::<TimelineItem>(LIST_CAPACITY);
+        subscribe(&reg, ListSubscription::new(key.clone(), sink), &ctx).await;
+        assert!(matches!(next_diff(&mut stream).await, ListDiff::Reset(_)));
+        assert!(reg.cached(&room).is_some());
+
+        ctx.set_client(None);
+
+        wait_for_end(&mut stream).await;
+        assert!(reg.cached(&room).is_none(), "logout keeps the timeline");
+        assert!(!ctx.lists().is_active(&key), "logout keeps the list");
+        assert!(reg.focus_of(&room).is_none());
+    }
+
+    #[tokio::test]
+    async fn relogin_drops_old_timelines() {
+        let (server, client) = logged_in_room().await;
+        let (_dir, ctx, _rx) = context(&client);
+        let reg = Registry::default();
+        let room = RoomId::from(ROOM);
+        let key = ListKey::Timeline(room.clone());
+        let (sink, mut stream) = list_channel::<TimelineItem>(LIST_CAPACITY);
+        subscribe(&reg, ListSubscription::new(key.clone(), sink), &ctx).await;
+        assert!(matches!(next_diff(&mut stream).await, ListDiff::Reset(_)));
+
+        // None then Some before the watcher runs: the watch shows only the last value,
+        // and the change must still drop the old timeline.
+        ctx.set_client(None);
+        ctx.set_client(Some(client.clone()));
+        wait_for_end(&mut stream).await;
+        assert!(reg.cached(&room).is_none(), "login kept the old timeline");
+        assert!(!ctx.lists().is_active(&key));
+
+        // Some(A) then Some(B): another account, same process.
+        let (sink, mut stream) = list_channel::<TimelineItem>(LIST_CAPACITY);
+        subscribe(&reg, ListSubscription::new(key.clone(), sink), &ctx).await;
+        assert!(matches!(next_diff(&mut stream).await, ListDiff::Reset(_)));
+        let other = server.client_builder().build().await;
+        ctx.set_client(Some(other));
+        wait_for_end(&mut stream).await;
+        assert!(
+            reg.cached(&room).is_none(),
+            "account switch kept the old timeline"
+        );
+        assert!(!ctx.lists().is_active(&key));
+    }
+
+    #[tokio::test]
+    async fn open_during_logout_does_not_store_old_timeline() {
+        let (_server, client) = logged_in_room().await;
+        let (_dir, ctx, _rx) = context(&client);
+        let reg = Registry::default();
+        let room = RoomId::from(ROOM);
+        // What `open` does around its build: the generation is read first, the build
+        // runs while a logout drops everything, then the result is kept.
+        let generation = reg.generation();
+        let sdk_room = sdk_room(&client, &room).expect("room is known");
+        let utd = reg.utd_hook(&ctx, &client);
+        let timeline = build(&sdk_room, None, utd).await.expect("timeline builds");
+        ctx.set_client(None);
+        reg.drop_all(&ctx);
+
+        let kept = reg.keep(&room, Arc::clone(&timeline), generation);
+        assert!(
+            Arc::ptr_eq(&kept, &timeline),
+            "the caller gets its timeline"
+        );
+        assert!(
+            reg.cached(&room).is_none(),
+            "the old-account timeline was stored"
+        );
+
+        // Control: with the current generation the same timeline is stored.
+        reg.keep(&room, Arc::clone(&timeline), reg.generation());
+        assert!(
+            reg.cached(&room).is_some(),
+            "a current timeline is not stored"
+        );
+    }
+
+    #[tokio::test]
+    async fn watcher_stops_with_the_core() {
+        let (_server, client) = logged_in_room().await;
+        let (_dir, ctx, _rx) = context(&client);
+        let reg = Registry::default();
+        let room = RoomId::from(ROOM);
+        let (sink, mut stream) = list_channel::<TimelineItem>(LIST_CAPACITY);
+        subscribe(
+            &reg,
+            ListSubscription::new(ListKey::Timeline(room.clone()), sink),
+            &ctx,
+        )
+        .await;
+        assert!(matches!(next_diff(&mut stream).await, ListDiff::Reset(_)));
+
+        // The watcher is a core task: once the core's tasks are aborted, a client change
+        // must drop nothing. Yielding lets the runtime run whatever is still alive.
+        ctx.abort_all_tasks();
+        ctx.set_client(None);
+        for _ in 0..10 {
+            tokio::task::yield_now().await;
+        }
+        assert!(reg.cached(&room).is_some(), "the watcher outlived the core");
+    }
+
+    #[tokio::test]
+    async fn current_is_the_open_timeline() {
+        let (_server, client) = logged_in_room().await;
+        let (_dir, ctx, _rx) = context(&client);
+        let reg = Registry::default();
+        let room = RoomId::from(ROOM);
+
+        let first = current(&reg, &ctx, &room).await.expect("timeline builds");
+        let again = current(&reg, &ctx, &room)
+            .await
+            .expect("timeline is cached");
+        assert!(Arc::ptr_eq(&first, &again), "a second timeline was built");
+
+        let unknown = RoomId::from("!unknown:localhost");
+        assert!(matches!(
+            current(&reg, &ctx, &unknown).await,
+            Err(TimelineError::RoomNotFound)
+        ));
+        let malformed = RoomId::from("not a room id");
+        assert!(matches!(
+            current(&reg, &ctx, &malformed).await,
+            Err(TimelineError::RoomNotFound)
+        ));
+
+        ctx.set_client(None);
+        assert!(matches!(
+            current(&reg, &ctx, &room).await,
+            Err(TimelineError::NotLoggedIn)
+        ));
+    }
+
+    /// One request-carrying command per kind, all aimed at `room`, each with a fresh id.
+    fn commands(room: &RoomId) -> Vec<(RequestId, TimelineCmd)> {
+        let event = || EventId::from("$event:localhost");
+        let key = || EventKey::Local("txn".to_owned());
+        let text = || "hello".to_owned();
+        let cmd = |request| (request, room.clone());
+        let mut out = Vec::new();
+        let (request, room2) = cmd(RequestId::next());
+        out.push((
+            request,
+            TimelineCmd::PaginateBackwards {
+                request,
+                room: room2,
+                num_events: 20,
+            },
+        ));
+        let (request, room2) = cmd(RequestId::next());
+        out.push((
+            request,
+            TimelineCmd::Focus {
+                request,
+                room: room2,
+                event: None,
+            },
+        ));
+        let (request, room2) = cmd(RequestId::next());
+        out.push((
+            request,
+            TimelineCmd::SendText {
+                request,
+                room: room2,
+                body: text(),
+                format: TextFormat::Plain,
+                kind: TextKind::Text,
+            },
+        ));
+        let (request, room2) = cmd(RequestId::next());
+        out.push((
+            request,
+            TimelineCmd::RetrySend {
+                request,
+                room: room2,
+                key: key(),
+            },
+        ));
+        let (request, room2) = cmd(RequestId::next());
+        out.push((
+            request,
+            TimelineCmd::CancelSend {
+                request,
+                room: room2,
+                key: key(),
+            },
+        ));
+        let (request, room2) = cmd(RequestId::next());
+        out.push((
+            request,
+            TimelineCmd::Reply {
+                request,
+                room: room2,
+                to: event(),
+                body: text(),
+                format: TextFormat::Plain,
+                kind: TextKind::Text,
+            },
+        ));
+        let (request, room2) = cmd(RequestId::next());
+        out.push((
+            request,
+            TimelineCmd::Edit {
+                request,
+                room: room2,
+                key: key(),
+                body: text(),
+                format: TextFormat::Plain,
+            },
+        ));
+        let (request, room2) = cmd(RequestId::next());
+        out.push((
+            request,
+            TimelineCmd::Redact {
+                request,
+                room: room2,
+                key: key(),
+                reason: None,
+            },
+        ));
+        let (request, room2) = cmd(RequestId::next());
+        out.push((
+            request,
+            TimelineCmd::FetchEditHistory {
+                request,
+                room: room2,
+                event: event(),
+            },
+        ));
+        let (request, room2) = cmd(RequestId::next());
+        out.push((
+            request,
+            TimelineCmd::ToggleReaction {
+                request,
+                room: room2,
+                key: EventKey::Remote(event()),
+                reaction: "+1".to_owned(),
+            },
+        ));
+        out
+    }
+
+    /// Asserts exactly one `Error` answers `request`.
+    fn assert_one_answer(rx: &mut broadcast::Receiver<Event>, request: RequestId) {
+        let mut answers = 0;
+        while let Ok(evt) = rx.try_recv() {
+            if matches!(evt, Event::Error { request: Some(got), .. } if got == request) {
+                answers += 1;
+            }
+        }
+        assert_eq!(answers, 1, "{request:?} must get exactly one answer");
+    }
+
+    #[tokio::test]
+    async fn commands_with_a_request_always_get_an_answer() {
+        let (_server, client) = logged_in_room().await;
+        let (_dir, ctx, mut rx) = context(&client);
+        let reg = Registry::default();
+        let handler = TimelineHandler {
+            registry: reg.clone(),
+        };
+        let unknown = RoomId::from("!unknown:localhost");
+
+        // Commands on an unknown room change nothing: each must still answer, once.
+        for (request, cmd) in commands(&unknown) {
+            handler.handle(cmd, &ctx).await;
+            assert_one_answer(&mut rx, request);
+        }
+
+        // The same without a client.
+        ctx.set_client(None);
+        for (request, cmd) in commands(&unknown) {
+            handler.handle(cmd, &ctx).await;
+            assert_one_answer(&mut rx, request);
+        }
+    }
+
+    #[tokio::test]
+    async fn utd_manager_is_shared_per_client() {
+        let (_server, client) = logged_in_room().await;
+        let (_dir, ctx, _rx) = context(&client);
+        let reg = Registry::default();
+
+        let first = reg.utd_hook(&ctx, &client);
+        let again = reg.utd_hook(&ctx, &client);
+        assert!(
+            Arc::ptr_eq(&first, &again),
+            "a second manager for the same client"
+        );
+
+        reg.drop_all(&ctx);
+        let next = reg.utd_hook(&ctx, &client);
+        assert!(
+            !Arc::ptr_eq(&first, &next),
+            "the previous client's manager survived"
+        );
+    }
+
+    #[tokio::test]
+    async fn live_peek_leaves_the_focus_and_the_open_timeline_alone() {
+        let (_server, client) = logged_in_room().await;
+        let (_dir, ctx, _rx) = context(&client);
+        let reg = Registry::default();
+        let room = RoomId::from(ROOM);
+        let open = current(&reg, &ctx, &room).await.expect("timeline opens");
+
+        // Without a focus the open timeline is the live one.
+        let peeked = live_peek(&reg, &ctx, &room).await.expect("live timeline");
+        assert!(
+            Arc::ptr_eq(&open, &peeked),
+            "a second live timeline was built"
+        );
+
+        // With a focus, peeking builds a live timeline that is not stored.
+        lock(&reg.state)
+            .focus
+            .insert(room.clone(), event_id!("$old:localhost").to_owned());
+        let peeked = live_peek(&reg, &ctx, &room).await.expect("live timeline");
+        assert!(
+            !Arc::ptr_eq(&open, &peeked),
+            "the live timeline is the focused one"
+        );
+        let cached = reg.cached(&room).expect("the room is still open");
+        assert!(
+            Arc::ptr_eq(&open, &cached),
+            "live_peek replaced the open timeline"
+        );
+        assert!(reg.focus_of(&room).is_some(), "live_peek cleared the focus");
+    }
+
+    #[tokio::test]
+    async fn client_change_aborts_the_typing_watch() {
+        let (_server, client) = logged_in_room().await;
+        let (_dir, ctx, _rx) = context(&client);
+        let reg = Registry::default();
+        reg.ensure_watcher(&ctx);
+        let typing = tokio::spawn(std::future::pending::<()>());
+        ctx.replace_task("timeline.typing", typing.abort_handle());
+
+        ctx.set_client(None);
+
+        let end = tokio::time::timeout(TIMEOUT, typing)
+            .await
+            .expect("the typing watch ends in time");
+        assert!(end.unwrap_err().is_cancelled(), "the typing watch survived");
+    }
+
+    #[tokio::test]
+    async fn close_stops_producer() {
+        let (_server, client) = logged_in_room().await;
+        let (_dir, ctx, _rx) = context(&client);
+        let reg = Registry::default();
+        let room = RoomId::from(ROOM);
+        let key = ListKey::Timeline(room.clone());
+        let (sink, mut stream) = list_channel::<TimelineItem>(LIST_CAPACITY);
+        subscribe(&reg, ListSubscription::new(key.clone(), sink), &ctx).await;
+        assert!(matches!(next_diff(&mut stream).await, ListDiff::Reset(_)));
+        assert!(ctx.lists().is_active(&key));
+
+        close(&reg, &ctx, &room);
+
+        assert!(!ctx.lists().is_active(&key));
+        // The aborted producer drops its sink, so the stream ends.
+        let end = tokio::time::timeout(TIMEOUT, stream.next())
+            .await
+            .expect("stream ends in time");
+        assert_eq!(end, None);
+    }
+
+    #[tokio::test]
+    async fn producer_reads_exclude_insecure_devices_setting() {
+        let dir = tempfile::tempdir().unwrap();
+        let (events, _rx) = broadcast::channel(16);
+        let ctx = CoreCtx::new(test_util::test_config(dir.path()), events);
+        // Unset: the shield stays non-strict.
+        assert!(!exclude_insecure_devices(&ctx).await);
+
+        let store = ctx.settings().await.expect("settings store opens");
+        store
+            .set(
+                &crate::api::settings::SettingLevel::Device,
+                crate::api::settings::EXCLUDE_INSECURE_DEVICES,
+                json!(true),
+            )
+            .expect("setting is written");
+        // Read again on each call, as the producer does on every (re)subscribe.
+        assert!(exclude_insecure_devices(&ctx).await);
+    }
+}

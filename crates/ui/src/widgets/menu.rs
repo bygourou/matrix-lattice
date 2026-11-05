@@ -1,0 +1,645 @@
+//! Menus (W5.3c): a list of actions that opens from a trigger ([`menu_button`]) or from a
+//! right click on a region ([`context_menu`]). Both draw the same list, as an overlay on
+//! top of the page, with the active tokens ([`theme::active`], read when the menu is built).
+//!
+//! - [`Menu`] is the data: [`Item::Action`] (label, optional icon, `on_select`, destructive),
+//!   [`Item::Separator`] and [`Item::Header`]. An action with `on_select: None` is disabled:
+//!   it is drawn with `text_disabled` and sends nothing.
+//! - The caller owns the open state. [`menu_button`] takes `open` and sends `on_toggle`;
+//!   [`context_menu`] takes a [`ContextMenuState`] and sends `on_open` with the pointer
+//!   position, then `on_close`.
+//! - The list closes on Escape, on a press outside the list and the trigger, and after an
+//!   action is chosen (the action's message is sent first, then the close message).
+//! - The list is placed below its trigger (or at the pointer), flipped above when it would
+//!   leave the window, and kept inside the window horizontally (see [`place`]). It scrolls
+//!   when it is taller than [`MAX_HEIGHT`].
+//!
+//! Keyboard gap (D24): in iced 0.14 a button cannot take keyboard focus, so a menu cannot be
+//! opened with Tab and Enter, and the arrow keys do not move between items. Escape does close
+//! an open menu. Tracked in plan W5 5.13.
+
+use iced::advanced::layout::{self, Layout};
+use iced::advanced::widget::{Operation, Tree};
+use iced::advanced::{Clipboard, Shell, Widget, mouse, overlay, renderer};
+use iced::keyboard::{self, Key, key::Named};
+use iced::widget::button::{self as button_style, Status};
+use iced::widget::{Button, Space, button, column, container, row, scrollable, text};
+use iced::{
+    Alignment, Border, Element, Event, Length, Point, Rectangle, Renderer, Size, Theme, Vector,
+};
+
+use super::icon::{self, Icon};
+use super::separator;
+use crate::theme::{self, Tokens};
+
+/// Width of the list, in logical pixels.
+pub const MENU_WIDTH: f32 = 240.0;
+
+/// Height above which the list scrolls, in logical pixels.
+pub const MAX_HEIGHT: f32 = 360.0;
+
+/// Size of an action's icon, in logical pixels.
+const ICON_SIZE: f32 = 16.0;
+
+/// One entry of a menu.
+#[derive(Clone)]
+pub enum Item<M> {
+    /// An action. `on_select: None` disables it. `destructive` draws it in the critical
+    /// colour (delete, leave).
+    Action {
+        label: String,
+        icon: Option<Icon>,
+        on_select: Option<M>,
+        destructive: bool,
+    },
+    /// A thin rule between groups of actions.
+    Separator,
+    /// A non-interactive heading above a group of actions.
+    Header(String),
+}
+
+/// The entries of a menu, in order.
+#[derive(Clone)]
+pub struct Menu<M> {
+    items: Vec<Item<M>>,
+}
+
+impl<M> Menu<M> {
+    /// A menu of `items`, in order.
+    pub fn new(items: Vec<Item<M>>) -> Self {
+        Self { items }
+    }
+
+    /// The entries of the menu.
+    pub fn items(&self) -> &[Item<M>] {
+        &self.items
+    }
+}
+
+/// Whether an item can be chosen: only an action with a message can.
+pub fn item_enabled<M>(item: &Item<M>) -> bool {
+    matches!(
+        item,
+        Item::Action {
+            on_select: Some(_),
+            ..
+        }
+    )
+}
+
+/// The open state of a context menu: the window position it opened at, if open.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct ContextMenuState {
+    /// Where the menu opened, in window coordinates. `None` when closed.
+    pub open_at: Option<Point>,
+}
+
+impl ContextMenuState {
+    /// Opens the menu at `at`, replacing any position it had.
+    pub fn open(&mut self, at: Point) {
+        self.open_at = Some(at);
+    }
+
+    /// Closes the menu.
+    pub fn close(&mut self) {
+        self.open_at = None;
+    }
+
+    /// Whether the menu is open.
+    pub fn is_open(&self) -> bool {
+        self.open_at.is_some()
+    }
+}
+
+/// Where a list of `size` goes in a window of `viewport`, for an `anchor` rectangle (the
+/// trigger, or a zero-size rectangle at the pointer).
+///
+/// Vertically: below the anchor when it fits; otherwise above it when that fits; otherwise
+/// at the bottom of the window. Horizontally: at the anchor's left edge, moved left when it
+/// would leave the window. Never negative.
+pub fn place(anchor: Rectangle, size: Size, viewport: Size) -> Point {
+    let x = anchor.x.min(viewport.width - size.width).max(0.0);
+    let below = anchor.y + anchor.height;
+    let y = if below + size.height <= viewport.height {
+        below
+    } else if anchor.y - size.height >= 0.0 {
+        anchor.y - size.height
+    } else {
+        (viewport.height - size.height).max(0.0)
+    };
+    Point::new(x, y)
+}
+
+/// The style of a row in `status`. Hover and press fill the row with a subtle token; a
+/// destructive action is drawn in the critical text colour; a disabled one in
+/// `text_disabled`.
+pub fn row_style(tokens: &Tokens, status: Status, destructive: bool) -> button_style::Style {
+    let c = &tokens.colors;
+    let ink = if destructive {
+        c.text_critical_primary
+    } else {
+        c.text_primary
+    };
+    let (background, text_color) = match status {
+        Status::Disabled => (c.transparent, c.text_disabled),
+        Status::Pressed => (c.bg_subtle_tertiary, ink),
+        Status::Hovered => (c.bg_subtle_secondary, ink),
+        Status::Active => (c.transparent, ink),
+    };
+    button_style::Style {
+        background: Some(background.into()),
+        text_color,
+        border: Border {
+            radius: tokens.radius.sm.into(),
+            ..Border::default()
+        },
+        ..button_style::Style::default()
+    }
+}
+
+/// The surface of the list: canvas fill, an outline, rounded corners.
+fn panel_style(tokens: &Tokens) -> container::Style {
+    container::Style {
+        background: Some(tokens.colors.bg_canvas_default.into()),
+        text_color: Some(tokens.colors.text_primary),
+        border: Border {
+            color: tokens.colors.border_interactive_secondary,
+            width: 1.0,
+            radius: tokens.radius.md.into(),
+        },
+        ..container::Style::default()
+    }
+}
+
+/// Menu button: `trigger` opens and closes the list of `items`. `open` says whether the list
+/// is shown; `on_toggle(open)` is sent to ask for the new state.
+///
+/// `enabled: false` disables the trigger (it sends nothing and the list cannot open). The
+/// trigger is drawn from its own build: build it with the same `enabled` (for example
+/// `button::secondary(label, enabled.then_some(..))`), because a button fixes its look when it
+/// is built and this function cannot change it.
+pub fn menu_button<'a, M: Clone + 'a>(
+    trigger: Button<'a, M>,
+    items: Menu<M>,
+    open: bool,
+    enabled: bool,
+    on_toggle: impl Fn(bool) -> M,
+) -> Element<'a, M> {
+    let open = open && enabled;
+    let trigger = trigger.on_press_maybe(enabled.then(|| on_toggle(!open)));
+    Element::new(Popover {
+        base: trigger.into(),
+        list: list_or_space(open, items),
+        open: open.then_some(Anchor::Trigger),
+        dismiss: on_toggle(false),
+        on_open: None,
+    })
+}
+
+/// Context menu: a right click on `content` sends `on_open(position)`. While `state` is open,
+/// the list of `items` shows at that position. Closing (Escape, a press outside, a chosen
+/// action) sends `on_close`.
+pub fn context_menu<'a, M: Clone + 'a>(
+    content: impl Into<Element<'a, M>>,
+    items: Menu<M>,
+    state: &ContextMenuState,
+    on_open: impl Fn(Point) -> M + 'a,
+    on_close: M,
+) -> Element<'a, M> {
+    Element::new(Popover {
+        base: content.into(),
+        list: list_or_space(state.is_open(), items),
+        open: state.open_at.map(Anchor::Point),
+        dismiss: on_close,
+        on_open: Some(Box::new(on_open)),
+    })
+}
+
+/// The list when open, an empty element when closed (the list keeps its tree slot).
+fn list_or_space<'a, M: Clone + 'a>(open: bool, items: Menu<M>) -> Element<'a, M> {
+    if open {
+        list(items)
+    } else {
+        Space::new().into()
+    }
+}
+
+/// The list of `menu`, drawn with the active tokens. Shared by [`menu_button`] and
+/// [`context_menu`].
+fn list<'a, M: Clone + 'a>(menu: Menu<M>) -> Element<'a, M> {
+    let tokens = theme::active();
+    let c = &tokens.colors;
+    let rows: Vec<Element<'a, M>> = menu
+        .items
+        .into_iter()
+        .map(|item| match item {
+            Item::Action {
+                label,
+                icon: glyph,
+                on_select,
+                destructive,
+            } => {
+                let enabled = on_select.is_some();
+                let tint = if !enabled {
+                    c.text_disabled
+                } else if destructive {
+                    c.text_critical_primary
+                } else {
+                    c.text_primary
+                };
+                let mut parts: Vec<Element<'a, M>> = Vec::new();
+                if let Some(glyph) = glyph {
+                    parts.push(icon::icon(glyph, ICON_SIZE, tint));
+                }
+                parts.push(text(label).size(tokens.font.size_body_md).into());
+                let style_tokens = tokens.clone();
+                button(
+                    row(parts)
+                        .spacing(tokens.space.x2)
+                        .align_y(Alignment::Center),
+                )
+                .width(Length::Fill)
+                .padding([tokens.space.x2, tokens.space.x3])
+                .on_press_maybe(on_select)
+                .style(move |_, status| row_style(&style_tokens, status, destructive))
+                .into()
+            }
+            Item::Separator => container(separator::horizontal())
+                .padding([tokens.space.x1, tokens.space.x2])
+                .into(),
+            Item::Header(label) => container(
+                text(label)
+                    .size(tokens.font.size_body_xs)
+                    .color(tokens.colors.text_secondary),
+            )
+            .padding([tokens.space.x2, tokens.space.x3])
+            .into(),
+        })
+        .collect();
+    let panel = tokens.clone();
+    let padding = tokens.space.x1;
+    container(scrollable(column(rows).width(Length::Fill)))
+        .width(MENU_WIDTH)
+        .padding(padding)
+        .style(move |_| panel_style(&panel))
+        .into()
+}
+
+/// Where the list opens: below the trigger, or at a point.
+#[derive(Clone, Copy)]
+enum Anchor {
+    Trigger,
+    Point(Point),
+}
+
+/// A base control with a list that is shown as an overlay while `open` is set. The list is
+/// always a child of the widget, so its state survives while it is open.
+struct Popover<'a, M> {
+    base: Element<'a, M>,
+    list: Element<'a, M>,
+    open: Option<Anchor>,
+    /// Sent when the list asks to close (Escape, a press outside, an action chosen).
+    dismiss: M,
+    /// Sent with the pointer position on a right click on the base (context menus only).
+    on_open: Option<Box<dyn Fn(Point) -> M + 'a>>,
+}
+
+impl<'a, M: Clone + 'a> Widget<M, Theme, Renderer> for Popover<'a, M> {
+    fn size(&self) -> Size<Length> {
+        self.base.as_widget().size()
+    }
+
+    fn layout(
+        &mut self,
+        tree: &mut Tree,
+        renderer: &Renderer,
+        limits: &layout::Limits,
+    ) -> layout::Node {
+        let base = self
+            .base
+            .as_widget_mut()
+            .layout(&mut tree.children[0], renderer, limits);
+        layout::Node::with_children(base.size(), vec![base])
+    }
+
+    fn draw(
+        &self,
+        tree: &Tree,
+        renderer: &mut Renderer,
+        theme: &Theme,
+        style: &renderer::Style,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        viewport: &Rectangle,
+    ) {
+        self.base.as_widget().draw(
+            &tree.children[0],
+            renderer,
+            theme,
+            style,
+            layout.child(0),
+            cursor,
+            viewport,
+        );
+    }
+
+    fn children(&self) -> Vec<Tree> {
+        vec![
+            Tree::new(self.base.as_widget()),
+            Tree::new(self.list.as_widget()),
+        ]
+    }
+
+    fn diff(&self, tree: &mut Tree) {
+        tree.diff_children(&[self.base.as_widget(), self.list.as_widget()]);
+    }
+
+    fn operate(
+        &mut self,
+        tree: &mut Tree,
+        layout: Layout<'_>,
+        renderer: &Renderer,
+        operation: &mut dyn Operation,
+    ) {
+        self.base.as_widget_mut().operate(
+            &mut tree.children[0],
+            layout.child(0),
+            renderer,
+            operation,
+        );
+    }
+
+    fn update(
+        &mut self,
+        tree: &mut Tree,
+        event: &Event,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        renderer: &Renderer,
+        clipboard: &mut dyn Clipboard,
+        shell: &mut Shell<'_, M>,
+        viewport: &Rectangle,
+    ) {
+        self.base.as_widget_mut().update(
+            &mut tree.children[0],
+            event,
+            layout.child(0),
+            cursor,
+            renderer,
+            clipboard,
+            shell,
+            viewport,
+        );
+        if shell.is_event_captured() {
+            return;
+        }
+        if let (Some(on_open), Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Right))) =
+            (&self.on_open, event)
+            && let Some(position) = cursor.position_over(layout.bounds())
+        {
+            shell.publish(on_open(position));
+            shell.capture_event();
+        }
+    }
+
+    fn mouse_interaction(
+        &self,
+        tree: &Tree,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        viewport: &Rectangle,
+        renderer: &Renderer,
+    ) -> mouse::Interaction {
+        self.base.as_widget().mouse_interaction(
+            &tree.children[0],
+            layout.child(0),
+            cursor,
+            viewport,
+            renderer,
+        )
+    }
+
+    fn overlay<'b>(
+        &'b mut self,
+        tree: &'b mut Tree,
+        layout: Layout<'b>,
+        renderer: &Renderer,
+        viewport: &Rectangle,
+        translation: Vector,
+    ) -> Option<overlay::Element<'b, M, Theme, Renderer>> {
+        let (base_tree, list_tree) = tree.children.split_at_mut(1);
+        let Some(anchor) = self.open else {
+            return self.base.as_widget_mut().overlay(
+                &mut base_tree[0],
+                layout.child(0),
+                renderer,
+                viewport,
+                translation,
+            );
+        };
+        let anchor = match anchor {
+            Anchor::Trigger => layout.bounds() + translation,
+            Anchor::Point(point) => Rectangle::new(point, Size::ZERO),
+        };
+        Some(overlay::Element::new(Box::new(PopoverOverlay {
+            list: &mut self.list,
+            tree: &mut list_tree[0],
+            anchor,
+            dismiss: self.dismiss.clone(),
+        })))
+    }
+}
+
+/// The open list: laid out at [`place`] next to its anchor, and handling the events that
+/// close it.
+struct PopoverOverlay<'a, 'b, M> {
+    list: &'b mut Element<'a, M>,
+    tree: &'b mut Tree,
+    /// The trigger's bounds, or a zero-size rectangle at the pointer.
+    anchor: Rectangle,
+    dismiss: M,
+}
+
+impl<M: Clone> overlay::Overlay<M, Theme, Renderer> for PopoverOverlay<'_, '_, M> {
+    fn layout(&mut self, renderer: &Renderer, bounds: Size) -> layout::Node {
+        let limits = layout::Limits::new(Size::ZERO, Size::new(MENU_WIDTH, MAX_HEIGHT));
+        let node = self
+            .list
+            .as_widget_mut()
+            .layout(self.tree, renderer, &limits);
+        let position = place(self.anchor, node.size(), bounds);
+        layout::Node::with_children(bounds, vec![node.move_to(position)])
+    }
+
+    fn draw(
+        &self,
+        renderer: &mut Renderer,
+        theme: &Theme,
+        style: &renderer::Style,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+    ) {
+        self.list.as_widget().draw(
+            &*self.tree,
+            renderer,
+            theme,
+            style,
+            layout.child(0),
+            cursor,
+            &layout.bounds(),
+        );
+    }
+
+    fn operate(&mut self, layout: Layout<'_>, renderer: &Renderer, operation: &mut dyn Operation) {
+        self.list
+            .as_widget_mut()
+            .operate(self.tree, layout.child(0), renderer, operation);
+    }
+
+    fn update(
+        &mut self,
+        event: &Event,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        renderer: &Renderer,
+        clipboard: &mut dyn Clipboard,
+        shell: &mut Shell<'_, M>,
+    ) {
+        if let Event::Keyboard(keyboard::Event::KeyPressed {
+            key: Key::Named(Named::Escape),
+            ..
+        }) = event
+        {
+            shell.publish(self.dismiss.clone());
+            shell.capture_event();
+            return;
+        }
+        let list_bounds = layout.child(0).bounds();
+        if let Event::Mouse(mouse::Event::ButtonPressed(_)) = event
+            && !cursor.is_over(list_bounds)
+            && !cursor.is_over(self.anchor)
+        {
+            shell.publish(self.dismiss.clone());
+        }
+        self.list.as_widget_mut().update(
+            self.tree,
+            event,
+            layout.child(0),
+            cursor,
+            renderer,
+            clipboard,
+            shell,
+            &layout.bounds(),
+        );
+        // The list captures the release of a chosen action: close after its message.
+        if let Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) = event
+            && shell.is_event_captured()
+            && cursor.is_over(list_bounds)
+        {
+            shell.publish(self.dismiss.clone());
+        }
+    }
+
+    fn mouse_interaction(
+        &self,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        renderer: &Renderer,
+    ) -> mouse::Interaction {
+        self.list.as_widget().mouse_interaction(
+            &*self.tree,
+            layout.child(0),
+            cursor,
+            &layout.bounds(),
+            renderer,
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use iced::Background;
+    use iced::Color;
+
+    use super::*;
+
+    /// The fill of a style, when it is a plain colour.
+    fn fill(style: &button_style::Style) -> Option<Color> {
+        match style.background {
+            Some(Background::Color(colour)) => Some(colour),
+            _ => None,
+        }
+    }
+
+    fn action(on_select: Option<u8>) -> Item<u8> {
+        Item::Action {
+            label: "Rename".to_owned(),
+            icon: None,
+            on_select,
+            destructive: false,
+        }
+    }
+
+    #[test]
+    fn item_enabled_follows_message() {
+        assert!(item_enabled(&action(Some(1))));
+        assert!(!item_enabled(&action(None)));
+        assert!(!item_enabled::<u8>(&Item::Separator));
+        assert!(!item_enabled::<u8>(&Item::Header("Room".to_owned())));
+    }
+
+    #[test]
+    fn menu_hover_and_destructive_colours_use_tokens() {
+        let tokens = Tokens::default();
+        let c = &tokens.colors;
+
+        let hovered = row_style(&tokens, Status::Hovered, false);
+        assert_eq!(fill(&hovered), Some(c.bg_subtle_secondary));
+        assert_eq!(hovered.text_color, c.text_primary);
+
+        let destructive = row_style(&tokens, Status::Active, true);
+        assert_eq!(destructive.text_color, c.text_critical_primary);
+        assert_eq!(fill(&destructive), Some(c.transparent));
+
+        let disabled = row_style(&tokens, Status::Disabled, true);
+        assert_eq!(disabled.text_color, c.text_disabled);
+    }
+
+    #[test]
+    fn context_menu_state_open_close() {
+        let mut state = ContextMenuState::default();
+        assert!(!state.is_open());
+        state.open(Point::new(12.0, 34.0));
+        assert!(state.is_open());
+        assert_eq!(state.open_at, Some(Point::new(12.0, 34.0)));
+        state.open(Point::new(5.0, 6.0));
+        assert_eq!(state.open_at, Some(Point::new(5.0, 6.0)));
+        state.close();
+        assert!(!state.is_open());
+        assert_eq!(state, ContextMenuState::default());
+    }
+
+    #[test]
+    fn popover_position_flips_when_it_would_overflow() {
+        let viewport = Size::new(800.0, 600.0);
+        let list = Size::new(200.0, 300.0);
+
+        // Room below the trigger: the list opens under it.
+        let trigger = Rectangle::new(Point::new(100.0, 20.0), Size::new(80.0, 30.0));
+        assert_eq!(place(trigger, list, viewport), Point::new(100.0, 50.0));
+
+        // No room below, room above: the list flips above the trigger.
+        let low = Rectangle::new(Point::new(100.0, 500.0), Size::new(80.0, 30.0));
+        assert_eq!(place(low, list, viewport), Point::new(100.0, 200.0));
+
+        // Right edge: the list moves left to stay in the window.
+        let right = Rectangle::new(Point::new(700.0, 20.0), Size::new(80.0, 30.0));
+        assert_eq!(place(right, list, viewport), Point::new(600.0, 50.0));
+
+        // A pointer where neither side fits in a short window: pinned to the bottom, never
+        // negative.
+        let pointer = Rectangle::new(Point::new(10.0, 150.0), Size::ZERO);
+        let short = Size::new(800.0, 200.0);
+        assert_eq!(place(pointer, list, short), Point::new(10.0, 0.0));
+    }
+}

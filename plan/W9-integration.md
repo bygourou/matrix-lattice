@@ -8,6 +8,16 @@ Owns `crates/app/`, `testing/e2e/`, `Cargo.lock` bumps, merges into `main`,
 - [ ] **9.1 App wiring** (M1) — `app` main: load config (W7), start `Core`, start
   platform services, run iced `App`, route platform events (deep link, tray click,
   notification click) into UI messages, graceful shutdown.
+  W7 wiring notes (read the module docs): window state load/sanitise at start, save on
+  change (7.7a); `platform::menu::install_event_handlers(menu_cb, tray_cb)` exactly once
+  (muda keeps the first handler); AppMenu macOS-only, alive for the process, installed
+  after the first `resumed`; MenuAction::Quit and TrayEvent::Quit quit unconditionally;
+  LinuxTray (own GTK thread), WindowsTray on the event-loop thread, NoopTray on macOS;
+  badges wrapped in Deduplicating (LauncherBadge via spawn_blocking, DockBadge main
+  thread, TaskbarBadge COM on caller thread); ForwardedArgs from instance::acquire;
+  secrets via system_store_with_fallback + PassphraseProvider (prompt UI from W6); tray
+  and menu labels passed in translated by app (platform has no i18n). Never put rfd or
+  gtk in the hack crate.
 - [ ] **9.2 Merge train** (each milestone) — merge `ws/*` branches into `main` in order
   W1→W2→W3→W4→W7→W5→W6→W10, resolve conflicts, full `cargo test --workspace`, CI green on 3
   OSes.

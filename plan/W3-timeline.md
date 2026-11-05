@@ -10,26 +10,33 @@ send state, edited, thread summary, in_reply_to, encryption shield) or virtual (
 divider, read marker, timeline start). Content enum covers every type below; HTML is
 passed sanitised (ammonia allow-list from element-web `HtmlUtils`), rendering is W6.
 
-- [ ] **3.1 Open/close timeline** (M1) — `Timeline` per room, `ListDiff<TimelineItem>`,
+- [x] **3.1 Open/close timeline** (M1) — `Timeline` per room, `ListDiff<TimelineItem>`,
   back-pagination, focus mode on an event (jump to event / permalink); keep the 3 most
   recent timelines warm for fast room switching.
-- [ ] **3.2a Send text** (M1) — plain + markdown (pulldown-cmark → `formatted_body`),
+  Deviation: `Focus` is a command (ListKey has no focus param). SendText goes to the live timeline (`ReturnedToLive` event when it was focused); paginate acts on the current one; registry drops warm timelines on logout/relogin (3.1c). read_by keeps the sender's implicit receipt.
+  w4-1 (UTD hook, one `UtdHookManager` per client) and w4-3 (`EventItem.shield: Option<EventShield>`, `crypto::shield_to_vm(get_shield(strict))`, `strict` = device setting EXCLUDE_INSECURE_DEVICES read when a list producer (re)starts) done.
+- [x] **3.2a Send text** (M1) — plain + markdown (pulldown-cmark → `formatted_body`),
   emote, notice.
-- [ ] **3.2b Send queue** (M1) — local echo, failed send + retry/cancel, send queue state
+  Needs `#![recursion_limit = "256"]` in core/src/lib.rs (w3-1, done on main by W9, uncommitted there when checked): without it the crate does not compile.
+- [x] **3.2b Send queue** (M1) — local echo, failed send + retry/cancel, send queue state
   per room.
-- [ ] **3.3 Replies, edits, redactions** (M1) — reply (incl. in thread), edit + edit
+  Send queue state is per room (`SendQueue{room, enabled}`); retry re-enables the room queue, error watch restarts on each client set.
+- [x] **3.3 Replies, edits, redactions** (M1) — reply (incl. in thread), edit + edit
   history fetch, redact with reason.
-- [ ] **3.4 Reactions** (M1) — toggle, aggregated counts with senders.
-- [ ] **3.5 Receipts, read marker, typing** (M1) — send read receipt / fully-read,
+  Replies always go to the live timeline (like SendText); edit/redact/history act on the room's current timeline. Edits keep the msgtype.
+- [x] **3.4 Reactions** (M1) — toggle, aggregated counts with senders.
+- [x] **3.5 Receipts, read marker, typing** (M1) — send read receipt / fully-read,
   private receipts setting, read-by avatars per event, typing notices in/out.
-- [ ] **3.6 Media download** (M1) — `MediaCmd::Fetch{source, thumbnail size}` with
+  Read receipt and fully-read marker go in one `/read_markers` request; `MarkRead{None}` uses the live timeline even while focused. Typing watch is for one room at a time (`WatchTyping`).
+- [x] **3.6 Media download** (M1) — `MediaCmd::Fetch{source, thumbnail size}` with
   encrypted media decryption, disk cache (LRU, size-bounded), blurhash.
+  D22 (amended, Em): encrypted media is cached as ciphertext, decrypted in memory and returned as `MediaEvt::FetchedBytes`; `MediaCmd::SaveTo` is the only path to disk for decrypted content (3.6c). Encrypted thumbnails return the full file; no size guard on the in-memory decrypt. A file above 500 MiB is kept until the next eviction pass.
 - [ ] **3.7 Media upload** (M2) — images (thumbnail + dimensions + blurhash), video
   (first frame via `ffmpeg`-free path: send without thumbnail if unavailable), audio,
   files; progress evt, cancel; size limit from `/media/config`.
 - [ ] **3.8 Threads** (M2) — thread list per room (all/mine), thread timeline, thread
   summaries on root events, thread read receipts.
-- [ ] **3.9 State events rendering data** (M1) — membership/name/topic/avatar/power/
+- [x] **3.9 State events rendering data** (M1) — membership/name/topic/avatar/power/
   encryption/ACL changes as content variants; grouping hints for "N joined/left".
 - [ ] **3.10 Polls** (M2) — start (disclosed/undisclosed), vote, end, results.
 - [ ] **3.11 Location** (M2) — static location send/receive (geo URI); live location

@@ -31,7 +31,9 @@ decision in `plan/contract-requests/` (or ask Em).
   matrix-sdk (Em, 2026-11-04).
 - **D22** Media cache: unencrypted media is cached as-is; encrypted media is cached as the
   downloaded ciphertext and decrypted on each read (AES-CTR is cheap), so no decrypted
-  content is ever written to disk outside the encrypted stores (Em, 2026-11-04).
+  content is ever written to disk outside the encrypted stores (Em, 2026-11-04). The UI
+  gets encrypted media as decrypted bytes in memory, never a path; it reaches the disk
+  only when the user saves it (Em, 2026-11-05).
 - **D23** Fonts: Inter (SIL OFL) and Twemoji COLR (graphics CC-BY 4.0, the emoji font
   Element ships) bundled in `ui/assets/fonts/` from their official releases, with their
   licence files and an attribution in Help & About. If iced can't render Twemoji's COLR

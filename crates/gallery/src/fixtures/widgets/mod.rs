@@ -4,4 +4,6 @@ pub mod avatar_buttons;
 pub mod display_basics;
 pub mod emoji;
 pub mod inputs;
+pub mod overlays_dialogs;
+pub mod overlays_menu;
 pub mod virtual_list;
