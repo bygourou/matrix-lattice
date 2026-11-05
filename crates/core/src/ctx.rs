@@ -5,12 +5,13 @@ use std::future::Future;
 use std::sync::{Arc, Mutex};
 
 use matrix_sdk::Client;
-use tokio::sync::{broadcast, watch};
+use tokio::sync::{OnceCell, broadcast, watch};
 use tokio::task::AbortHandle;
 
 use crate::api::{Area, ErrorKind, Event, EventId, ListSubscription, RequestId, RoomId, UserId};
 use crate::lists::ListRegistry;
 use crate::ports::{CoreConfig, SecretStore, UrlOpener};
+use crate::settings::{SettingsError, SettingsStore};
 
 /// Capacity of the internal taps broadcast.
 pub const TAP_CAPACITY: usize = 1024;
@@ -23,6 +24,12 @@ pub trait AreaHandler: Send + Sync + 'static {
 
     /// Runs one command. Answers and failures go out through `ctx.emit`/`ctx.error`.
     fn handle(&self, cmd: Self::Cmd, ctx: &CoreCtx) -> impl Future<Output = ()> + Send;
+
+    /// Called once by `Core::start`, inside the runtime, before any command: start the
+    /// area's background tasks here (through `ctx.replace_task`). The default does nothing.
+    fn start(&self, ctx: &CoreCtx) {
+        let _ = ctx;
+    }
 
     /// Serves a list subscription routed to this area (see `ListKey`). Return quickly:
     /// run the producer through `ctx.lists().spawn(key, …)` so logout and shutdown
@@ -81,6 +88,8 @@ struct Inner {
     taps: broadcast::Sender<Tap>,
     lists: ListRegistry,
     tasks: Mutex<HashMap<&'static str, AbortHandle>>,
+    /// Device settings, opened on first use from `<data_dir>/settings.json`.
+    settings: OnceCell<Arc<SettingsStore>>,
 }
 
 impl Drop for Inner {
@@ -106,6 +115,7 @@ impl CoreCtx {
                 taps: broadcast::Sender::new(TAP_CAPACITY),
                 lists: ListRegistry::default(),
                 tasks: Mutex::default(),
+                settings: OnceCell::new(),
             }),
         }
     }
@@ -118,6 +128,23 @@ impl CoreCtx {
     /// The keyring port.
     pub fn secrets(&self) -> &Arc<dyn SecretStore> {
         &self.inner.config.secrets
+    }
+
+    /// The settings store, opened on first use in a blocking task. A failed open is
+    /// retried on the next call.
+    pub async fn settings(&self) -> Result<Arc<SettingsStore>, SettingsError> {
+        let store = self
+            .inner
+            .settings
+            .get_or_try_init(|| async {
+                let path = self.config().data_dir.join(crate::settings::FILE_NAME);
+                tokio::task::spawn_blocking(move || SettingsStore::open(path))
+                    .await
+                    .map_err(crate::settings::task_failed)?
+                    .map(Arc::new)
+            })
+            .await?;
+        Ok(Arc::clone(store))
     }
 
     /// The URL opener port.

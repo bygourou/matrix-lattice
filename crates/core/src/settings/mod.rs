@@ -6,41 +6,19 @@ mod store;
 pub use error::SettingsError;
 pub use store::SettingsStore;
 
-use std::sync::Arc;
-
-use tokio::sync::OnceCell;
-
 use crate::api::settings::SettingLevel;
 use crate::api::{Area, Event, RequestId, SettingsCmd, SettingsEvt};
 use crate::ctx::{AreaHandler, CoreCtx};
 
 /// Name of the device settings file, in the data directory.
-const FILE_NAME: &str = "settings.json";
+pub(crate) const FILE_NAME: &str = "settings.json";
 
-/// Handles [`SettingsCmd`].
+/// Handles [`SettingsCmd`]. The store itself lives in [`CoreCtx::settings`], shared with
+/// the areas that read settings at startup.
 #[derive(Debug, Default)]
-pub struct SettingsHandler {
-    /// Opened on the first command, from `<data_dir>/settings.json`.
-    store: OnceCell<Arc<SettingsStore>>,
-}
+pub struct SettingsHandler;
 
 impl SettingsHandler {
-    /// The store, opened on first use in a blocking task. A failed open is retried on the
-    /// next command.
-    async fn open_store(&self, ctx: &CoreCtx) -> Result<Arc<SettingsStore>, SettingsError> {
-        let store = self
-            .store
-            .get_or_try_init(|| async {
-                let path = ctx.config().data_dir.join(FILE_NAME);
-                tokio::task::spawn_blocking(move || SettingsStore::open(path))
-                    .await
-                    .map_err(task_failed)?
-                    .map(Arc::new)
-            })
-            .await?;
-        Ok(Arc::clone(store))
-    }
-
     /// Runs `op` on the store in a blocking task. The store's lock and the file IO never run
     /// on an async worker, and no lock guard is held across an await.
     async fn run<T: Send + 'static>(
@@ -48,7 +26,7 @@ impl SettingsHandler {
         ctx: &CoreCtx,
         op: impl FnOnce(&SettingsStore) -> T + Send + 'static,
     ) -> Result<T, SettingsError> {
-        let store = self.open_store(ctx).await?;
+        let store = ctx.settings().await?;
         tokio::task::spawn_blocking(move || op(&store))
             .await
             .map_err(task_failed)
@@ -93,8 +71,26 @@ impl SettingsHandler {
 }
 
 /// Maps a failed blocking task (panic or cancellation) to an I/O error.
-fn task_failed(err: tokio::task::JoinError) -> SettingsError {
+pub(crate) fn task_failed(err: tokio::task::JoinError) -> SettingsError {
     SettingsError::Io(err.to_string())
+}
+
+/// Reads a boolean device-level setting, `default` when it is unset, not a boolean, or the
+/// store cannot be opened (logged).
+pub async fn device_bool(ctx: &CoreCtx, key: &'static str, default: bool) -> bool {
+    let store = match ctx.settings().await {
+        Ok(store) => store,
+        Err(err) => {
+            tracing::warn!(%err, key, "settings store unavailable, using the default");
+            return default;
+        }
+    };
+    tokio::task::spawn_blocking(move || store.get(&SettingLevel::Device, key))
+        .await
+        .ok()
+        .flatten()
+        .and_then(|value| value.as_bool())
+        .unwrap_or(default)
 }
 
 impl AreaHandler for SettingsHandler {
@@ -201,6 +197,24 @@ mod tests {
     use crate::test_util::{self, await_event};
 
     use super::*;
+
+    #[tokio::test]
+    async fn device_bool_reads_value_or_default() {
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = CoreCtx::new(
+            test_util::test_config(dir.path()),
+            tokio::sync::broadcast::Sender::new(16),
+        );
+        let key = crate::api::settings::EXCLUDE_INSECURE_DEVICES;
+        assert!(!device_bool(&ctx, key, false).await);
+
+        let store = ctx.settings().await.unwrap();
+        store.set(&SettingLevel::Device, key, json!(true)).unwrap();
+        assert!(device_bool(&ctx, key, false).await);
+
+        store.set(&SettingLevel::Device, key, json!("yes")).unwrap();
+        assert!(!device_bool(&ctx, key, false).await);
+    }
 
     #[tokio::test]
     async fn handler_set_emits_changed_then_get_returns_value() {

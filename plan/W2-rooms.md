@@ -4,17 +4,22 @@ Owns `crates/core/src/rooms/`, `crates/core/src/api/rooms.rs`.
 Reference (in `reference/element-web/`, see `docs/reference-map.md`): `apps/web/src/stores/room-list-v3/`, `apps/web/src/stores/spaces/`,
 `apps/web/src/components/views/rooms/RoomListPanel/`, `apps/web/src/components/views/settings/tabs/room/`.
 
-- [ ] **2.1 Sync service** (M1) — start/stop `SyncService`, offline/online/error state
+- [x] **2.1 Sync service** (M1) — start/stop `SyncService`, offline/online/error state
   evt, retry with backoff.
-- [ ] **2.2 Room list** (M1) — `RoomListService` all rooms → `ListDiff<RoomSummary>`
+  Deviation: backoff resets to 1s only after >= 60s of Running (start() sets Running at once). `Offline` is never emitted (needs `with_offline_mode`). Sync starts/stops by itself on `client_changes()` (watcher started lazily by the first rooms command or list subscription until W9 adds the start hook, `contract-requests/w2-1.md`); `StartSync`/`StopSync` stay for W7.17 (restart after sleep). Client swap Some(A)→Some(B) without None does not restart sync.
+- [x] **2.2 Room list** (M1) — `RoomListService` all rooms → `ListDiff<RoomSummary>`
   (id, name, avatar, last message preview, timestamp, unread/highlight counts, is_dm,
   is_encrypted, tags, membership). Lazy range loading for virtualised list.
-- [ ] **2.3 Filters & sorting** (M1) — unread, people, rooms, favourites, mentions,
+  Deviation: no end-to-end producer test (needs a sliding-sync mock). The SDK names rooms during sync, so late-joining rooms show under a text query; a `room_info_notable_update` arm re-filters as a fallback (no mock reproduces the unnamed case, so the arm itself is untested). End-to-end test: `room_list_stream_shows_late_room_matching_query`.
+- [x] **2.3 Filters & sorting** (M1) — unread, people, rooms, favourites, mentions,
   invites, low priority; sort by activity / A–Z; text filter.
-- [ ] **2.4 Room actions** (M1) — favourite/low-priority tags, mark read/unread,
+  Deviation (decided by Em): `RoomSort::Name` falls back to activity, A–Z is task 2.19. Spaces are always excluded; `All` includes invited and knocked rooms; `Mentions` = unread mentions only (marked-unread rooms are under `Unread`); positive mention-count case untested (counts come from the event cache).
+- [x] **2.4 Room actions** (M1) — favourite/low-priority tags, mark read/unread,
   leave, forget.
-- [ ] **2.5 Invites** (M1) — accept/decline/decline+ignore inviter, invite preview
+  Note: mark read sends an unthreaded read receipt for the latest event (SDK clears the unread flag itself); falls back to clearing the flag when no latest event id.
+- [x] **2.5 Invites** (M1) — accept/decline/decline+ignore inviter, invite preview
   (inviter, room info).
+  Note: if ignoring the inviter fails, decline stops and reports the error (room not left).
 - [ ] **2.6 Create room / DM** (M2) — name, topic, public/private/knock, encryption,
   alias; DM to user (reuse existing DM).
 - [ ] **2.7 Join** (M2) — join by alias/ID/matrix.to link with via servers, knock,
@@ -43,3 +48,5 @@ Reference (in `reference/element-web/`, see `docs/reference-map.md`): `apps/web/
   mentions, per-type (DM/group/encrypted/calls/invites), email notifications toggle.
 - [ ] **2.18 Moderation extras** (M3) — report room/user, server ACL view, bridges info
   (`m.bridge` state).
+- [ ] **2.19 Sort A–Z** (M2) — `RoomSort::Name` for the room list: a custom pipeline over
+  `client.rooms_stream()` (the SDK's dynamic adapters hard-code the activity sort).

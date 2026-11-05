@@ -76,7 +76,7 @@ pub fn new_filter(identifiers: Vec<OwnedRoomId>) -> impl Filter          // new_
 pub fn new_filter(filter: BoxedFilterFn) -> impl Filter                  // new_filter_not - not.rs:21 - negates one filter
 ```
 
-Unread filter: there is no `new_filter_unread` in 0.19.1. Use `new_filter_read_receipts(ReadReceiptsCategory::Notifications)` (formula `num_unread > 0 || is_marked_unread`, read_receipts.rs:60-80). Use `Mentions` for mention counts.
+Unread filter: there is no `new_filter_unread` in 0.19.1. Use `new_filter_read_receipts(ReadReceiptsCategory::Notifications)` (formula `num_unread > 0 || is_marked_unread`, read_receipts.rs:60-80). For mention counts use `Room::num_unread_mentions()` (`new_filter_read_receipts(Mentions)` also matches rooms marked unread by hand).
 
 Filter trait: `pub trait Filter: Fn(&RoomListItem) -> bool {}` (filters/mod.rs, just after the `pub use` block). Any `Fn(&RoomListItem) -> bool` closure is a filter. Check the doc example at filters/mod.rs:30-50 for `Box::new(...)` usage.
 

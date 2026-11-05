@@ -1,18 +1,109 @@
 //! Rooms area (W2). The handler only dispatches; features live in sibling files.
 
-use crate::api::{Event, RoomsCmd, RoomsEvt};
+mod actions;
+mod error;
+mod filters;
+mod invites;
+mod room_list;
+mod state;
+mod sync;
+
+pub use error::RoomsError;
+pub use state::RoomsState;
+
+use std::sync::{Arc, OnceLock};
+
+use crate::api::{Area, Event, ListKey, ListSubscription, RoomsCmd, RoomsEvt};
 use crate::ctx::{AreaHandler, CoreCtx};
+
+/// Key of the task that starts and stops sync with the client, in the core's task registry.
+const CLIENT_WATCH_TASK: &str = "rooms.client_watch";
 
 /// Handles [`RoomsCmd`].
 #[derive(Debug, Default)]
-pub struct RoomsHandler;
+pub struct RoomsHandler {
+    /// Shared with the client watcher task, which outlives any single command.
+    state: Arc<RoomsState>,
+    /// Set once the client watcher is running; its value is unused.
+    watcher: OnceLock<()>,
+}
+
+impl RoomsHandler {
+    /// Starts the task that runs sync while a client exists. Only the first call starts it:
+    /// the handler has no context at construction, so the first command or list
+    /// subscription does it.
+    fn ensure_watcher(&self, ctx: &CoreCtx) {
+        self.watcher.get_or_init(|| {
+            // Subscribe here, not in the task: a client set before the task runs is still seen.
+            let changes = ctx.client_changes();
+            let state = Arc::clone(&self.state);
+            let task_ctx = ctx.clone();
+            let task = tokio::spawn(async move {
+                sync::watch_client(&state, &task_ctx, changes).await;
+            });
+            ctx.replace_task(CLIENT_WATCH_TASK, task.abort_handle());
+        });
+    }
+}
 
 impl AreaHandler for RoomsHandler {
     type Cmd = RoomsCmd;
 
+    fn start(&self, ctx: &CoreCtx) {
+        self.ensure_watcher(ctx);
+    }
+
     async fn handle(&self, cmd: RoomsCmd, ctx: &CoreCtx) {
+        self.ensure_watcher(ctx);
         match cmd {
             RoomsCmd::Ping { request } => ctx.emit(Event::Rooms(RoomsEvt::Pong { request })),
+            RoomsCmd::StartSync => sync::start(&self.state, ctx).await,
+            RoomsCmd::StopSync => sync::stop(&self.state, ctx).await,
+            RoomsCmd::SetRoomListQuery(query) => {
+                self.state.query.send_replace(query);
+            }
+            RoomsCmd::LoadMoreRooms => self.state.more_rooms.notify_one(),
+            RoomsCmd::SetFavourite {
+                request,
+                room,
+                value,
+            } => actions::set_favourite(request, room, value, ctx).await,
+            RoomsCmd::SetLowPriority {
+                request,
+                room,
+                value,
+            } => actions::set_low_priority(request, room, value, ctx).await,
+            RoomsCmd::SetUnread {
+                request,
+                room,
+                unread,
+            } => actions::set_unread(request, room, unread, ctx).await,
+            RoomsCmd::Leave { request, room } => actions::leave(request, room, ctx).await,
+            RoomsCmd::Forget { request, room } => actions::forget(request, room, ctx).await,
+            RoomsCmd::GetInvitePreview { request, room } => {
+                invites::preview(request, room, ctx).await;
+            }
+            RoomsCmd::AcceptInvite { request, room } => {
+                invites::accept(request, room, ctx).await;
+            }
+            RoomsCmd::DeclineInvite {
+                request,
+                room,
+                ignore_inviter,
+            } => invites::decline(request, room, ignore_inviter, ctx).await,
         }
     }
+
+    async fn subscribe_list(&self, sub: ListSubscription, ctx: &CoreCtx) {
+        self.ensure_watcher(ctx);
+        match sub.key {
+            ListKey::RoomList => room_list::subscribe(sub, &self.state, ctx),
+            _ => tracing::warn!(key = ?sub.key, "list not served by the rooms area yet"),
+        }
+    }
+}
+
+/// Reports a failed command on the event channel.
+fn report(request: crate::api::RequestId, err: &RoomsError, ctx: &CoreCtx) {
+    ctx.error(Area::Rooms, Some(request), err.kind());
 }
