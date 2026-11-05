@@ -148,8 +148,11 @@ impl PageView for ServerInfoPage {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::PoisonError;
+
     use super::*;
-    use crate::harness;
+    use crate::harness::{self, ACTIVE_TOKENS};
+    use ui::theme::{Tokens, set_active};
 
     fn dump(fixture: &str) -> String {
         let mut page = build(fixture);
@@ -231,5 +234,20 @@ mod tests {
         let out = scripted("click \"text_input\"\ntype \"fail.example.org\"\nclick \"Continue\"\n");
         assert!(out.contains("Can't reach the server"), "{out}");
         assert!(!out.contains("Single sign-on"), "{out}");
+    }
+
+    #[test]
+    fn dark_theme_changes_shot_pixels() {
+        let _serial = ACTIVE_TOKENS.lock().unwrap_or_else(PoisonError::into_inner);
+        let page = build("loaded");
+        set_active(Tokens::light());
+        let light = harness::pixels(page.as_ref());
+        set_active(Tokens::dark());
+        let dark = harness::pixels(page.as_ref());
+        set_active(Tokens::default());
+        let (light, dark) = (light.expect("light shot"), dark.expect("dark shot"));
+        assert_eq!((light.0, light.1), (dark.0, dark.1));
+        // The top-left pixel is the screen canvas, painted from the active tokens.
+        assert_ne!(&light.2[..4], &dark.2[..4]);
     }
 }

@@ -13,7 +13,8 @@ use std::path::Path;
 use anyhow::anyhow;
 use iced::advanced::clipboard::{Clipboard, Kind};
 use iced::advanced::renderer::Headless;
-use iced::{Element, Event, Font, Pixels, Point, Size, Theme, mouse};
+use iced::time::Instant;
+use iced::{Element, Event, Font, Pixels, Point, Size, Theme, mouse, window};
 use iced_test::runtime::user_interface::{Cache, UserInterface};
 
 use crate::registry::{PageMsg, PageView};
@@ -27,6 +28,10 @@ fn viewport() -> Size {
 
 #[cfg(test)]
 pub(crate) use render::pixels;
+
+/// Serialises the tests that set the process-wide active tokens, so they do not race.
+#[cfg(test)]
+pub(crate) static ACTIVE_TOKENS: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 /// Loads the bundled fonts into the process-wide font system, so the headless renderer
 /// finds Inter and Twemoji by family name (as the windowed app does through `font`).
@@ -53,9 +58,9 @@ pub fn transcript(page: &mut dyn PageView, script: Option<&str>) -> anyhow::Resu
     }
 }
 
-/// Writes a PNG of `page`, 800 px wide.
-pub fn shot(page: &dyn PageView, path: &Path, dark: bool) -> anyhow::Result<()> {
-    render::shot(page, path, dark)
+/// Writes a PNG of `page`, 800 px wide, drawn with the active tokens.
+pub fn shot(page: &dyn PageView, path: &Path) -> anyhow::Result<()> {
+    render::shot(page, path)
 }
 
 /// Clipboard kept in memory, so scripts can copy and paste without a display.
@@ -125,6 +130,21 @@ impl Session {
         let text = dump::text(&dump::collect(&mut ui, &self.renderer));
         self.keep(ui);
         text
+    }
+
+    /// Sends one redraw event to `ui`, as the windowed app does before it draws. Widgets take
+    /// their status (enabled, hovered, focused) from that event: until it is processed they
+    /// draw in the `Disabled` style, so a shot must not be drawn without it.
+    fn settle(&mut self, ui: &mut UserInterface<'_, PageMsg, Theme, Renderer>) {
+        let redraw = Event::Window(window::Event::RedrawRequested(Instant::now()));
+        let mut messages = Vec::new();
+        let _ = ui.update(
+            std::slice::from_ref(&redraw),
+            mouse::Cursor::Unavailable,
+            &mut self.renderer,
+            &mut self.clipboard,
+            &mut messages,
+        );
     }
 
     /// Delivers `events` to the UI built from the page's current view, and returns the

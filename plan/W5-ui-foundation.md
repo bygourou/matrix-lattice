@@ -59,17 +59,21 @@ Every widget gets a gallery page with light + dark variants, verified with
   scaling, bundled Inter + emoji font (Twemoji/Noto Color Emoji) in `ui/assets/fonts/`.
   - 5.2a/c: Compound has no radius tokens, so `Radius` is ours (0/4/8/12/16/full), accepted; gradients, border widths, font families not generated. Overriding a primitive cascades to semantics (5.2c); regenerate with `python3 -I tools/gen_tokens.py` (`--check` in CI).
   - 5.2b: fonts per D23 from official releases (`ui/assets/fonts/SOURCES.md`); colour emoji proven (gallery `emoji` page + test; fallback reaches Twemoji, system Noto not needed). Open: flag sequences (🇫🇷) render as boxed letters, not joined; `system_theme_changes` untested live; Help & About must show `w5-emoji-attribution` (W6).
-  - **5.2d (todo, M1)**: a way for views to read the active `Tokens` (no mechanism yet: `server_info/view.rs` still uses local consts, marked in a comment) and migrate that view.
-- [ ] **5.3a Base widgets: display** (M1) — avatar (image/initials, presence dot),
+  - 5.2d done: `theme::active()`/`set_active()` (process-wide, cached iced Theme), gallery `--theme light|dark|light-hc|dark-hc` (`--dark` = alias, no longer needs `--shot`), `server_info` migrated to tokens.
+  - 5.1d/e done: shots use the `png` crate; harness sends a redraw before drawing so controls show their real state.
+- [x] **5.3a Base widgets: display** (M1) — avatar (image/initials, presence dot),
   badge/counter, button variants, icon set (Compound icons as SVG), separator, spinner.
-- [ ] **5.3b Base widgets: inputs** (M1) — text field, toggle, checkbox, radio, dropdown.
+  Deviations: 52 Compound icons (names in `ui/assets/icons/SOURCES.md`); **licence: Compound icons are AGPL-3.0-or-later or a paid Element Commercial License, the workspace is Apache-2.0 — decision needed before release/merge**; icons carry no accessible name yet (5.13); buttons have no focus ring (iced 0.14); `close-circle` has no Compound equivalent; avatar initials grapheme handling is approximate (no unicode-segmentation dep).
+- [x] **5.3b Base widgets: inputs** (M1) — text field, toggle, checkbox, radio, dropdown.
+  Deviations: only `text_field` is keyboard reachable: iced 0.14 checkbox/toggler/radio/pick_list have no focus/key handling (known gap, 5.13); radio and dropdown cannot be disabled; a disabled text field still takes focus on click; labels are not linked to inputs (5.13). Toggle/radio/dropdown labels are not clickable by `ui-dump` scripts.
 - [ ] **5.3c Base widgets: overlays** (M1) — tooltip, menu/context menu, modal dialog,
   toast, tabs.
 - [x] **5.4a Virtualised list: core** (M1) — variable-height rows, measured lazily,
   `ListDiff` applied without full relayout, scroll-to-item.
   Deviation: structural diffs rebuild the Fenwick height trees (O(n), no relayout); on-screen scrolling/measuring not verified (no `ui-dump` yet, gallery page is static).
-- [ ] **5.4b Virtualised list: timeline mode** (M1) — bottom-anchored, load-more
+- [x] **5.4b Virtualised list: timeline mode** (M1) — bottom-anchored, load-more
   callbacks at both edges, keeps scroll position on prepend.
+  Verified by unit tests and gallery dump only, not on screen: the screen must run the first `scroll_to_end()` task and forward `apply_diff_task()`'s task (gallery has no runtime); edge requests are data (`take_edge_request`/`finish_edge`), not callbacks. Open for 5.4c: structural diffs rebuild the height trees (O(n)).
 - [ ] **5.4c Virtualised list: benchmark** (M1) — 10k mixed-height items: scroll at
   60 fps, prepend 50 items without jump; criterion bench + numbers in this file.
 - [ ] **5.5a Rich text: structure** (M1) — sanitised HTML subset → iced rich text spans:
