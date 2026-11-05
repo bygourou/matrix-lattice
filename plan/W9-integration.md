@@ -16,7 +16,8 @@ Owns `crates/app/`, `testing/e2e/`, `Cargo.lock` bumps, merges into `main`,
   badges wrapped in Deduplicating (LauncherBadge via spawn_blocking, DockBadge main
   thread, TaskbarBadge COM on caller thread); ForwardedArgs from instance::acquire;
   secrets via system_store_with_fallback + PassphraseProvider (prompt UI from W6); tray
-  and menu labels passed in translated by app (platform has no i18n). Never put rfd or
+  and menu labels passed in translated by app (platform has no i18n; TrayLabels,
+  MenuLabels; macOS finds Window/Help by title, so they must differ). Never put rfd or
   gtk in the hack crate.
 - [ ] **9.2 Merge train** (each milestone) — merge `ws/*` branches into `main` in order
   W1→W2→W3→W4→W7→W5→W6→W10, resolve conflicts, full `cargo test --workspace`, CI green on 3
