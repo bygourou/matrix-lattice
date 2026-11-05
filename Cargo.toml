@@ -6,7 +6,7 @@ members = ["crates/brand", "crates/core", "crates/ui", "crates/platform", "crate
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.99"
-license = "Apache-2.0"
+license = "AGPL-3.0-or-later"
 publish = false
 
 # Every dependency any workstream may use (W0.1). Member crates opt in with

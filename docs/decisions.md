@@ -36,6 +36,13 @@ decision in `plan/contract-requests/` (or ask Em).
   Element ships) bundled in `ui/assets/fonts/` from their official releases, with their
   licence files and an attribution in Help & About. If iced can't render Twemoji's COLR
   glyphs, Noto Color Emoji (OFL) instead; system emoji font as the last fallback.
+- **D24** Keyboard reach (iced 0.14 gap): only text inputs and our own widgets take focus;
+  iced's checkbox/toggler/radio/pick_list and buttons have no focus or key handling. Accepted
+  for M1; each widget documents the gap and W5.13 closes it (own focus handling or a newer
+  iced). Not a reason to block a screen.
+- **D25** Licence: Lattice is AGPL-3.0-or-later (`LICENSE`), like Element, so Compound
+  icons (AGPL) and Element's UX and strings can be reused. New assets and deps must be
+  AGPL-compatible (MIT, Apache-2.0, BSD, OFL, CC-BY are fine) (Em, 2026-11-05).
 - **D13** Builds: `sccache` shared across worktrees, `mold` linker on Linux (W0.1
   `.cargo/config.toml`). A shared `CARGO_TARGET_DIR` is forbidden: it serialises agents.
 - **D14** References pinned: element-web commit `2bde9ff` (develop, 2026-11-04),
