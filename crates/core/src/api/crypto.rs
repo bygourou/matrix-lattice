@@ -157,6 +157,10 @@ pub enum VerificationPhase {
     /// Ended because the SAS did not match (`MismatchedSas`, from either side): warn that the
     /// other party may not be who they claim.
     Mismatched,
+    /// A QR verification is running.
+    Qr,
+    /// The other side scanned our QR code: the user confirms (`ConfirmQr`) or cancels.
+    QrScanned,
     /// Ended without success.
     Cancelled {
         /// Why, for the UI copy and logs.
@@ -164,6 +168,15 @@ pub enum VerificationPhase {
         /// `true`: we cancelled.
         by_us: bool,
     },
+}
+
+/// The trust of one room member (4.10).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MemberIdentity {
+    /// The member.
+    pub user: UserId,
+    /// Their trust.
+    pub trust: IdentityTrust,
 }
 
 /// One emoji of the short authentication string.
@@ -348,6 +361,56 @@ pub enum CryptoCmd {
         /// The user.
         user: UserId,
     },
+    /// 4.9: export the room keys to an encrypted file. Answers `RoomKeysExported`.
+    ExportRoomKeys {
+        /// The request being answered.
+        request: RequestId,
+        /// The file to write.
+        path: String,
+        /// Encrypts the file.
+        passphrase: SecretString,
+    },
+    /// 4.9: import room keys from an encrypted file. Answers `RoomKeysImported`.
+    ImportRoomKeys {
+        /// The request being answered.
+        request: RequestId,
+        /// The file to read.
+        path: String,
+        /// Decrypts the file.
+        passphrase: SecretString,
+    },
+    /// 4.10: trust of every member of a room. Answers `RoomIdentities`.
+    GetRoomIdentities {
+        /// The request being answered.
+        request: RequestId,
+        /// The room.
+        room: RoomId,
+    },
+    /// 4.5: the flow is `Ready`: produce our QR code. Answers `QrCode` (or an error when the
+    /// other side cannot scan).
+    ShowQr {
+        /// The flow.
+        flow: VerificationFlow,
+    },
+    /// 4.5: we scanned the other side's QR code (payload bytes decoded by the platform).
+    ScanQrBytes {
+        /// The flow.
+        flow: VerificationFlow,
+        /// The decoded payload.
+        data: Vec<u8>,
+    },
+    /// 4.5: we have a screenshot or photo of the other side's QR code: decode and scan it.
+    ScanQrImage {
+        /// The flow.
+        flow: VerificationFlow,
+        /// The image file.
+        path: String,
+    },
+    /// 4.5: the other side scanned our code and the user confirms it matches.
+    ConfirmQr {
+        /// The flow.
+        flow: VerificationFlow,
+    },
 }
 
 /// Events from the crypto area.
@@ -469,5 +532,35 @@ pub enum CryptoEvt {
         user: UserId,
         /// Their trust now.
         trust: IdentityTrust,
+    },
+    /// 4.9: answer to `ExportRoomKeys`.
+    RoomKeysExported {
+        /// The request being answered.
+        request: RequestId,
+    },
+    /// 4.9: answer to `ImportRoomKeys`.
+    RoomKeysImported {
+        /// The request being answered.
+        request: RequestId,
+        /// Keys that were new to this device.
+        imported: u64,
+        /// Keys in the file.
+        total: u64,
+    },
+    /// 4.10: answer to `GetRoomIdentities`.
+    RoomIdentities {
+        /// The request being answered.
+        request: RequestId,
+        /// The room.
+        room: RoomId,
+        /// One entry per joined or invited member.
+        members: Vec<MemberIdentity>,
+    },
+    /// 4.5: our QR code, to render (answer to `ShowQr`).
+    QrCode {
+        /// The flow.
+        flow: VerificationFlow,
+        /// The QR payload bytes.
+        data: Vec<u8>,
     },
 }

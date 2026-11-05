@@ -20,11 +20,14 @@ the brief needs. The W file checkboxes are the state: start a **fresh session pe
    `haiku-implementer` subagents: disjoint file lists, preferably different crates or
    modules (they share the worktree; a red check caused by a sibling's half-done edit
    is rerun, not fixed).
-4. For each result (also when an implementer was interrupted or reports "not verified"):
-   run `tools/check -p <crate>` yourself (once), then `haiku-reviewer`
-   with the brief and the file list (run `git add -N <new files>` first so
-   `git diff -- <files>` shows them). Failing → send the failure
-   lines back to the same implementer (SendMessage), max 2 rounds, then fix or re-split.
+4. Builds are the bottleneck (one machine-wide build lock), so check per wave, not per
+   task: when all the wave's implementers are done, run `tools/check -p <crate>` once per
+   touched crate (also when one was interrupted or reports "not verified"). Then
+   `haiku-reviewer` per task with the brief and the file list (run `git add -N <new files>`
+   first so `git diff -- <files>` shows them); skip the reviewer for docs-only or
+   < 30-line mechanical changes. Failing → send the failure lines back to the same
+   implementer (SendMessage), max 2 rounds, then fix or re-split. Ask implementers for one
+   fix round covering all findings, not one build per finding.
 5. `tools/check-ownership`, then commit `<task-id>: <title>` on your `ws/` branch (D20; no
    push, no AI attribution), tick `- [x]` in the W file, write any deviation as one
    indented line under the task.

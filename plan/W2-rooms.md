@@ -20,13 +20,17 @@ Reference (in `reference/element-web/`, see `docs/reference-map.md`): `apps/web/
 - [x] **2.5 Invites** (M1) — accept/decline/decline+ignore inviter, invite preview
   (inviter, room info).
   Note: if ignoring the inviter fails, decline stops and reports the error (room not left).
-- [ ] **2.6 Create room / DM** (M2) — name, topic, public/private/knock, encryption,
+- [x] **2.6 Create room / DM** (M2) — name, topic, public/private/knock, encryption,
   alias; DM to user (reuse existing DM).
-- [ ] **2.7 Join** (M2) — join by alias/ID/matrix.to link with via servers, knock,
+  Note: empty name/topic/alias are not sent; Knock = private preset + `m.room.join_rules` knock (needs room version >= 7, server default assumed); DM reuse only among joined rooms.
+- [x] **2.7 Join** (M2) — join by alias/ID/matrix.to link with via servers, knock,
   room preview for non-joined rooms.
-- [ ] **2.8 Room directory** (M2) — public rooms search, server picker, pagination.
-- [ ] **2.9 Members** (M2) — member list as `ListDiff<Member>` (power, membership,
+  Note: `parse_target` accepts IDs, aliases and matrix.to links (https/http/scheme-less, event permalinks resolve to the room); a bad `via` rejects the request; `can_knock` also covers knock-restricted.
+- [x] **2.8 Room directory** (M2) — public rooms search, server picker, pagination.
+  Note: limit 0 -> 20, clamped to 100; the SDK retry policy is not overridden.
+- [x] **2.9 Members** (M2) — member list as `ListDiff<Member>` (power, membership,
   presence), invite users, kick/ban/unban with reason, user directory search.
+  Deviation: presence is not in the contract (`Member` has no presence field) and is not implemented; every roster change (member or power-levels event) re-sends a full `Reset` instead of minimal diffs; a subscription for a room absent after the next sync ends with an empty Reset + NotFound.
 - [ ] **2.10 Room settings: general** (M2) — name, topic, avatar, aliases (local +
   published, canonical), URL previews toggle.
 - [ ] **2.11 Room settings: security** (M2) — join rules (incl. restricted to spaces),

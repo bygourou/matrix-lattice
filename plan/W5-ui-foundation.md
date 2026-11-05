@@ -63,7 +63,7 @@ Every widget gets a gallery page with light + dark variants, verified with
   - 5.1d/e done: shots use the `png` crate; harness sends a redraw before drawing so controls show their real state.
 - [x] **5.3a Base widgets: display** (M1) — avatar (image/initials, presence dot),
   badge/counter, button variants, icon set (Compound icons as SVG), separator, spinner.
-  Deviations: 52 Compound icons (names in `ui/assets/icons/SOURCES.md`); **licence: Compound icons are AGPL-3.0-or-later or a paid Element Commercial License, the workspace is Apache-2.0 — decision needed before release/merge**; icons carry no accessible name yet (5.13); buttons have no focus ring (iced 0.14); `close-circle` has no Compound equivalent; avatar initials grapheme handling is approximate (no unicode-segmentation dep).
+  Deviations: 52 Compound icons (names in `ui/assets/icons/SOURCES.md`); licence: Compound icons are AGPL-3.0-or-later, settled by D25 (Lattice is AGPL-3.0-or-later); icons carry no accessible name yet (5.13); buttons have no focus ring (iced 0.14); `close-circle` has no Compound equivalent; avatar initials grapheme handling is approximate (no unicode-segmentation dep).
 - [x] **5.3b Base widgets: inputs** (M1) — text field, toggle, checkbox, radio, dropdown.
   Deviations: only `text_field` is keyboard reachable: iced 0.14 checkbox/toggler/radio/pick_list have no focus/key handling (known gap, 5.13); radio and dropdown cannot be disabled; a disabled text field still takes focus on click; labels are not linked to inputs (5.13). Toggle/radio/dropdown labels are not clickable by `ui-dump` scripts.
 - [ ] **5.3c Base widgets: overlays** (M1) — tooltip, menu/context menu, modal dialog,

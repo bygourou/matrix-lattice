@@ -379,4 +379,26 @@ mod tests {
             .expect("service of the second client");
         assert!(!Arc::ptr_eq(&before, &after));
     }
+
+    #[tokio::test]
+    async fn sync_starts_for_a_client_set_before_any_command() {
+        let (_server, client) = sliding_sync_client().await;
+        let dir = tempfile::tempdir().unwrap();
+        let (events, mut rx) = broadcast::channel(64);
+        let ctx = CoreCtx::new(test_util::test_config(dir.path()), events);
+        ctx.set_client(Some(client));
+        let handler = RoomsHandler::default();
+        let running = Event::Rooms(RoomsEvt::SyncState(SyncStatus::Running));
+        let idle = Event::Rooms(RoomsEvt::SyncState(SyncStatus::Idle));
+
+        // Start hook only: no command or list subscription reaches the handler.
+        AreaHandler::start(&handler, &ctx);
+        let got = await_event(&mut rx, Duration::from_secs(5), |evt| *evt == running).await;
+        assert_eq!(got, Some(running));
+
+        ctx.set_client(None);
+        let got = await_event(&mut rx, Duration::from_secs(5), |evt| *evt == idle).await;
+        assert_eq!(got, Some(idle));
+        assert!(handler.state.sync.borrow().is_none());
+    }
 }
