@@ -61,6 +61,9 @@ async fn run(mut endpoint: CoreEndpoint, ctx: CoreCtx, handlers: Handlers) {
         }
     }
     ctx.lists().cancel_all();
+    // Background tasks hold `CoreCtx` clones, so dropping the context alone would never
+    // abort them: stop them here, when the last `CoreHandle` is gone.
+    ctx.abort_all_tasks();
     tracing::debug!("core dispatch loop stopped");
 }
 
@@ -176,6 +179,24 @@ mod tests {
             let got = await_event(&mut rx, Duration::from_secs(1), |evt| evt == want).await;
             assert_eq!(got.as_ref(), Some(want));
         }
+    }
+
+    #[tokio::test]
+    async fn dropping_every_handle_aborts_registered_tasks() {
+        let dir = tempfile::tempdir().unwrap();
+        let (handle, endpoint) = CoreHandle::channel();
+        let ctx = CoreCtx::new(test_util::test_config(dir.path()), endpoint.events.clone());
+        // The task holds a context clone, as real watchers do.
+        let held = ctx.clone();
+        let task = tokio::spawn(async move {
+            let _held = held;
+            std::future::pending::<()>().await
+        });
+        ctx.replace_task("test.watch", task.abort_handle());
+        let loop_task = tokio::spawn(run(endpoint, ctx, Handlers::default()));
+        drop(handle);
+        loop_task.await.unwrap();
+        assert!(task.await.unwrap_err().is_cancelled());
     }
 
     #[tokio::test]

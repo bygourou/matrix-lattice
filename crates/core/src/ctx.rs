@@ -171,12 +171,20 @@ impl CoreCtx {
 
     /// Registers a long-lived background task (a watcher, a backup loop…) under `key`,
     /// aborting the task previously registered there. Tasks belong to this core: they are
-    /// aborted when it is dropped, so several cores (e.g. parallel tests) never share one.
+    /// aborted when the core stops (its last `CoreHandle` is dropped), even if they hold a
+    /// `CoreCtx` clone, so several cores (e.g. parallel tests) never share one.
     /// Use a key prefixed by the area, e.g. `"crypto.status"`.
     pub fn replace_task(&self, key: &'static str, task: AbortHandle) {
         let previous = self.tasks().insert(key, task);
         if let Some(previous) = previous {
             previous.abort();
+        }
+    }
+
+    /// Aborts every registered task. Called by the dispatch loop when the core stops.
+    pub fn abort_all_tasks(&self) {
+        for (_, task) in self.tasks().drain() {
+            task.abort();
         }
     }
 
