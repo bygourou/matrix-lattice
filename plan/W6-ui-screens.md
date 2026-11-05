@@ -17,6 +17,8 @@ Needs from W5: every screen 5.1–5.3c; room list 5.4a; 6.4a 5.4b; 6.4b1 5.5a/5.
   right panel (collapsible, resizable splitters, width persisted), top-level banners
   (offline, verify session, set up recovery), toasts. No quick-settings menu: the
   settings gear opens the Settings dialog directly. Space bar renders W0.7 slots.
+  W9 note (W2): the first rooms command emits one `SyncState(Idle)` even before sync ran,
+  and `SyncStatus::Offline` is never emitted yet: don't show the offline banner on Idle.
 - [ ] **6.3a Room list** (M1) — header (filter chips, sort menu, compose menu), rows
   (avatar, name, preview, time, badges, context menu actions), invites section,
   keyboard navigation.

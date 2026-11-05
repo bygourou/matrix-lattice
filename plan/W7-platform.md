@@ -11,23 +11,32 @@ All OS-specific code lives here behind traits so other crates have no `#[cfg]`.
   `config.json` compatible with element's (`default_server_config`, `brand`,
   `map_style_url`, feature flags), profile switch (`--profile` like Element Desktop).
   Deviation: profile dirs are `<dir>/profile-<name>`, not Element's sibling `userData-<name>`.
-- [ ] **7.2 Settings store** (M1) — typed settings with levels (device / account via
+- [x] **7.2 Settings store** (M1) — typed settings with levels (device / account via
   account data `im.vector.web.settings` for compatibility / room) and change events.
   Split: [x] 7.2a local store + contract (device file, account/room in memory, events);
-  [ ] 7.2b account-data sync through matrix-sdk (read-merge-write, echo → `Changed`);
-  `SettingLevel` still needs a re-export in `api/mod.rs` (W0/W9).
-- [ ] **7.3 Secret storage** (M1) — `keyring` wrapper; Linux fallback when Secret
+  [x] 7.2b account-data sync through matrix-sdk (read-merge-write, echo → `Changed`).
+  Every Set/Unset gets exactly one answer (`SettingsEvt::Done`, or an Error). The sync only
+  starts at core start through the `AreaHandler::start` hook (and on the first command
+  otherwise; `plan/contract-requests/w7-3.md` is moot). The sync task outlives logout (waits for the next client, clears account state and drops its handler).
+  Known trade-off: a stale in-flight fetch that began before our own PUT can briefly revert
+  a value until the next echo.
+- [x] **7.3 Secret storage** (M1) — `keyring` wrapper; Linux fallback when Secret
   Service missing (encrypted file with user passphrase, warn).
-  Blocked until W9 merges main with the crypto deps (`plan/contract-requests/w7-1.md`: `pbkdf2`
-  600 000 iterations SHA-256 instead of argon2, `chacha20poly1305`, `sha2`, `getrandom`,
-  `zeroize`); they are uncommitted in the root checkout, absent from this branch.
+  `secrets/encrypted_file.rs`: LSEC1 header, ChaCha20-Poly1305, PBKDF2-SHA256 600 000
+  (pbkdf2 instead of argon2, Em), sidecar lock file for cross-process safety. On Windows the
+  0600 mode is a no-op (profile ACL applies). The passphrase prompt itself is a UI concern
+  (`PassphraseProvider`); `system_store_with_fallback` is not wired in `app` yet (W9).
 - [x] **7.4 Notifications** (M1) — show notification (sender avatar, room, body),
   click → focus window + open room, sound, respect DND; Windows AUMID, macOS bundle
   requirement documented.
   Split into `notifications/{mod,linux,macos,windows}.rs` (Em, 2026-11-05); click callback
   on Linux/BSD only; Windows/macOS not compiled or run.
-- [ ] **7.4b Notification click on macOS and Windows** (M1) — click opens the room (only
+- [x] **7.4b Notification click on macOS and Windows** (M1) — click opens the room (only
   Linux does today); needs the per-OS activation APIs, untested here (CI runs the 3 OSes).
+  Written against the notify-rust 4.18.2 sources, never compiled or run. macOS shows an
+  "Open" action button (notify-rust only waits for a response when an action is set):
+  a visible change for Em to confirm. A waiter that never gets a response keeps its slot
+  for the session (cap 16).
 - [ ] **7.5a Tray** (M1) — tray icon with unread state, menu (show/hide, quit),
   close-to-tray.
 - [ ] **7.5b Unread badges** (M1) — dock badge (macOS), taskbar overlay (Windows), Unity
@@ -36,6 +45,9 @@ All OS-specific code lives here behind traits so other crates have no `#[cfg]`.
   forwards args; handle `matrix:` and our own OIDC redirect scheme (D17, registered by 7.8a).
   Decided (Em): local socket (tokio `UnixListener` / `named_pipe`), no `single-instance`
   crate (removal requested in `plan/contract-requests/w7-2.md`).
+  TODO (decision for Em, raised by W9; not blocking): restrict the Windows named pipe to the
+  current user (explicit security descriptor: needs `unsafe` + a security-descriptor crate,
+  or a Windows API call); today it has the default DACL.
   Deviations: fallback dir is `<cache>/instance` (0700, ownership checked); forwarding has a 5 s
   timeout. Open risks: Windows pipe uses the default DACL (hardening needs unsafe + a
   security-descriptor dep); windows.rs never compiled here (CI only); a two-starter race on a

@@ -1,10 +1,16 @@
-//! Secret storage backed by the OS keyring (Secret Service, Keychain, Credential
-//! Manager). Implements the `core` [`SecretStore`] port.
+//! Secret storage: the OS keyring (Secret Service, Keychain, Credential Manager) or,
+//! when no keyring is usable, an encrypted file protected by a passphrase (see
+//! [`encrypted_file`]). Implements the `core` [`SecretStore`] port.
 
+pub mod encrypted_file;
+
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use keyring::Entry;
 use lattice_core::ports::{PortError, SecretStore};
+
+pub use encrypted_file::{EncryptedFileSecrets, PassphraseProvider};
 
 /// OS keyring implementation of [`SecretStore`].
 ///
@@ -72,10 +78,10 @@ pub fn to_port_error(err: keyring::Error) -> PortError {
     }
 }
 
-/// Secret store used when no keyring backend works. Every call returns
-/// `PortError::Unavailable`.
+/// Disabled secret store: every call returns `PortError::Unavailable`.
 ///
-/// Stub: W7.3 replaces it with the encrypted-file fallback.
+/// [`system_store`] uses it when the OS keyring is unusable; the app then runs without
+/// stored secrets. [`system_store_with_fallback`] uses the encrypted file instead.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct UnavailableSecrets;
 
@@ -101,6 +107,25 @@ pub fn system_store() -> Arc<dyn SecretStore> {
         Err(err) => {
             tracing::warn!("OS keyring unavailable, secrets disabled: {err}");
             Arc::new(UnavailableSecrets)
+        }
+    }
+}
+
+/// Returns the OS keyring when it is usable. Otherwise returns an
+/// [`EncryptedFileSecrets`] at `fallback_path`, protected by `passphrase` (a warning is
+/// logged).
+pub fn system_store_with_fallback(
+    fallback_path: PathBuf,
+    passphrase: Arc<dyn PassphraseProvider>,
+) -> Arc<dyn SecretStore> {
+    match Entry::store_status() {
+        Ok(()) => Arc::new(KeyringSecrets::new()),
+        Err(err) => {
+            tracing::warn!(
+                "OS keyring unavailable, using encrypted secrets file {}: {err}",
+                fallback_path.display()
+            );
+            Arc::new(EncryptedFileSecrets::new(fallback_path, passphrase))
         }
     }
 }
