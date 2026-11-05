@@ -5,6 +5,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use super::crypto::EventShield;
 use super::media::MediaRef;
 use super::{EventId, MxcUri, RequestId, RoomId, UserId};
 
@@ -85,8 +86,8 @@ pub struct EventItem {
     pub thread_root: Option<EventId>,
     /// Summary when this event is a thread root.
     pub thread_summary: Option<ThreadSummary>,
-    /// Trust shield for end-to-end encrypted events.
-    pub shield: Option<EncryptionShield>,
+    /// Trust shield for end-to-end encrypted events (w4-3); `None` for plain events.
+    pub shield: Option<EventShield>,
     /// The user can edit this event.
     pub can_edit: bool,
     /// The user can reply to this event.
@@ -272,17 +273,6 @@ pub struct ReplyPreview {
 pub struct ThreadSummary {
     /// Number of replies.
     pub replies: u32,
-}
-
-/// Whether the sender of an encrypted event can be trusted.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub enum EncryptionShield {
-    /// Sent from a verified device; nothing to show.
-    None,
-    /// The sender is not verified.
-    Red,
-    /// A warning (unsigned device, sent before verification…).
-    Grey,
 }
 
 /// A membership change.

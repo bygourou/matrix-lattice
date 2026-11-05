@@ -14,6 +14,7 @@ passed sanitised (ammonia allow-list from element-web `HtmlUtils`), rendering is
   back-pagination, focus mode on an event (jump to event / permalink); keep the 3 most
   recent timelines warm for fast room switching.
   Deviation: `Focus` is a command (ListKey has no focus param). SendText goes to the live timeline (`ReturnedToLive` event when it was focused); paginate acts on the current one; registry drops warm timelines on logout/relogin (3.1c). read_by keeps the sender's implicit receipt.
+  w4-1 (UTD hook, one `UtdHookManager` per client) and w4-3 (`EventItem.shield: Option<EventShield>`, `crypto::shield_to_vm(get_shield(false))`: `strict` has no accessor yet, see w4-4) done.
 - [x] **3.2a Send text** (M1) — plain + markdown (pulldown-cmark → `formatted_body`),
   emote, notice.
   Needs `#![recursion_limit = "256"]` in core/src/lib.rs (w3-1, done on main by W9, uncommitted there when checked): without it the crate does not compile.

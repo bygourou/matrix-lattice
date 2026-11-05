@@ -12,15 +12,15 @@ use matrix_sdk_base::crypto::types::events::UtdCause;
 use matrix_sdk_ui::timeline::{
     EncryptedMessage, EventSendState, EventTimelineItem, InReplyToDetails, Message, MsgLikeKind,
     Profile, ReactionsByKeyBySender, Sticker, TimelineDetails, TimelineEventItemId,
-    TimelineEventShieldState, TimelineItem as SdkItem, TimelineItemContent,
-    TimelineItemKind as SdkItemKind, VirtualTimelineItem,
+    TimelineItem as SdkItem, TimelineItemContent, TimelineItemKind as SdkItemKind,
+    VirtualTimelineItem,
 };
 
 use crate::api::media::MediaRef;
 use crate::api::timeline::{
-    EncryptionShield, EventItem, EventKey, FileInfo, ImageInfo, MessageContent, MessageKind,
-    ReactionGroup, ReplyDetails, ReplyPreview, SendState, ThreadSummary, TimelineContent,
-    TimelineItem, TimelineItemId, TimelineItemKind, VideoInfo, VirtualItem,
+    EventItem, EventKey, FileInfo, ImageInfo, MessageContent, MessageKind, ReactionGroup,
+    ReplyDetails, ReplyPreview, SendState, ThreadSummary, TimelineContent, TimelineItem,
+    TimelineItemId, TimelineItemKind, VideoInfo, VirtualItem,
 };
 use crate::api::{EventId, MxcUri, UserId};
 
@@ -85,7 +85,8 @@ fn event_to_vm(event: &EventTimelineItem, own_user: &SdkUserId) -> EventItem {
             replies: summary.num_replies,
         }),
         // Only encrypted events have a shield; a plain event has none.
-        shield: encrypted.then(|| shield_to_vm(event.get_shield(false))),
+        // `strict` is false: the "exclude insecure devices" setting is builder-only (w4-4).
+        shield: encrypted.then(|| crate::crypto::shield_to_vm(event.get_shield(false))),
         can_edit: event.is_editable(),
         can_reply: event.can_be_replied_to(),
     }
@@ -129,14 +130,6 @@ fn send_state_to_vm(state: &EventSendState) -> SendState {
             reason: error.to_string(),
         },
         EventSendState::Sent { .. } => SendState::Sent,
-    }
-}
-
-fn shield_to_vm(state: TimelineEventShieldState) -> EncryptionShield {
-    match state {
-        TimelineEventShieldState::None => EncryptionShield::None,
-        TimelineEventShieldState::Red { .. } => EncryptionShield::Red,
-        TimelineEventShieldState::Grey { .. } => EncryptionShield::Grey,
     }
 }
 
@@ -423,7 +416,7 @@ mod tests {
     use matrix_sdk::ruma::events::room::message::RoomMessageEventContent;
     use matrix_sdk::ruma::{event_id, room_id};
     use matrix_sdk::test_utils::mocks::MatrixMockServer;
-    use matrix_sdk_ui::timeline::{RoomExt, Timeline, TimelineEventShieldStateCode};
+    use matrix_sdk_ui::timeline::{RoomExt, Timeline};
     use serde_json::{Value, json};
     use wiremock::matchers::{method, path, path_regex};
     use wiremock::{Mock, ResponseTemplate};
@@ -832,27 +825,12 @@ mod tests {
         let [event] = events.as_slice() else {
             panic!("expected one event, got {events:?}");
         };
+        // A shield needs encryption info, which only a decrypted event has: none here.
+        assert_eq!(event.shield, None);
         assert!(
             matches!(&event.content, TimelineContent::UnableToDecrypt { reason } if !reason.is_empty()),
             "{:?}",
             event.content
-        );
-    }
-
-    #[test]
-    fn shield_states_map_to_their_levels() {
-        let code = TimelineEventShieldStateCode::UnknownDevice;
-        assert_eq!(
-            shield_to_vm(TimelineEventShieldState::None),
-            EncryptionShield::None
-        );
-        assert_eq!(
-            shield_to_vm(TimelineEventShieldState::Red { code }),
-            EncryptionShield::Red
-        );
-        assert_eq!(
-            shield_to_vm(TimelineEventShieldState::Grey { code }),
-            EncryptionShield::Grey
         );
     }
 

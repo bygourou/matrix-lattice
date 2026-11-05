@@ -15,6 +15,7 @@ use matrix_sdk::ruma::{OwnedEventId, OwnedUserId};
 use matrix_sdk_ui::timeline::{
     RoomExt, Timeline, TimelineEventFocusThreadMode, TimelineFocus, TimelineItem as SdkItem,
 };
+use matrix_sdk_ui::unable_to_decrypt_hook::UtdHookManager;
 use tokio::sync::watch;
 
 use crate::api::timeline::{TimelineEvt, TimelineItem};
@@ -22,6 +23,7 @@ use crate::api::{
     Area, ErrorKind, Event, EventId, ListDiff, ListKey, ListSink, ListSubscription, RequestId,
     RoomId, SinkState,
 };
+use crate::crypto::UtdHook;
 use crate::ctx::CoreCtx;
 
 use super::{TimelineError, item};
@@ -57,6 +59,9 @@ struct State {
     /// Bumped by every `drop_all`. A timeline built under an older generation belongs to
     /// a client that is gone, so it is not stored.
     generation: u64,
+    /// The undecryptable-event hook shared by the timelines of the current client. Built
+    /// on first use, dropped with the client.
+    utd: Option<Arc<UtdHookManager>>,
 }
 
 impl Default for State {
@@ -68,6 +73,7 @@ impl Default for State {
             next_id: 0,
             watching: false,
             generation: 0,
+            utd: None,
         }
     }
 }
@@ -150,6 +156,19 @@ impl Registry {
     /// The current generation. Read it before building a timeline, and pass it to `keep`.
     fn generation(&self) -> u64 {
         lock(&self.state).generation
+    }
+
+    /// The undecryptable-event hook every timeline of `client` is built with: one manager
+    /// per client, reported on the core's event channel. A client change drops it.
+    fn utd_hook(&self, ctx: &CoreCtx, client: &Client) -> Arc<UtdHookManager> {
+        let mut state = lock(&self.state);
+        let utd = state.utd.get_or_insert_with(|| {
+            Arc::new(UtdHookManager::new(
+                Arc::new(UtdHook::new(ctx.clone())),
+                client.clone(),
+            ))
+        });
+        Arc::clone(utd)
     }
 
     /// Keeps `timeline` as the open timeline of `room` and returns the one kept: a
@@ -260,6 +279,7 @@ impl Registry {
             state.generation = state.generation.wrapping_add(1);
             state.open = Lru::new(WARM);
             state.focus.clear();
+            state.utd = None;
             state.producers.drain().map(|(room, _)| room).collect()
         };
         for room in rooms {
@@ -357,10 +377,12 @@ fn sdk_room(client: &Client, room: &RoomId) -> Result<matrix_sdk::Room, Failure>
         .ok_or(Failure::Timeline(TimelineError::RoomNotFound))
 }
 
-/// Builds a timeline of `sdk_room`: focused on `target`, or live when `None`.
+/// Builds a timeline of `sdk_room`: focused on `target`, or live when `None`. Undecryptable
+/// events are reported through `utd` (see `Registry::utd_hook`).
 async fn build(
     sdk_room: &matrix_sdk::Room,
     target: Option<OwnedEventId>,
+    utd: Arc<UtdHookManager>,
 ) -> Result<Arc<Timeline>, TimelineError> {
     let focus = match target {
         Some(target) => TimelineFocus::Event {
@@ -377,6 +399,7 @@ async fn build(
     let timeline = sdk_room
         .timeline_builder()
         .with_focus(focus)
+        .with_unable_to_decrypt_hook(utd)
         .build()
         .await?;
     Ok(Arc::new(timeline))
@@ -392,7 +415,7 @@ async fn open(reg: &Registry, ctx: &CoreCtx, room: &RoomId) -> Result<Arc<Timeli
         return Ok(timeline);
     }
     let sdk_room = sdk_room(&client, room)?;
-    let timeline = build(&sdk_room, reg.focus_of(room)).await?;
+    let timeline = build(&sdk_room, reg.focus_of(room), reg.utd_hook(ctx, &client)).await?;
     Ok(reg.keep(room, timeline, generation))
 }
 
@@ -432,7 +455,7 @@ pub(super) async fn live_peek(
     reg.ensure_watcher(ctx);
     let client = client(ctx)?;
     let sdk_room = sdk_room(&client, room).map_err(to_error)?;
-    build(&sdk_room, None).await
+    build(&sdk_room, None, reg.utd_hook(ctx, &client)).await
 }
 
 /// The error a caller sees. A malformed room id is reported as an unknown room.
@@ -672,7 +695,7 @@ async fn set_focus(
 ) -> Result<Option<Ack>, Failure> {
     let client = client(ctx)?;
     let sdk_room = sdk_room(&client, room)?;
-    let timeline = build(&sdk_room, target.clone()).await?;
+    let timeline = build(&sdk_room, target.clone(), reg.utd_hook(ctx, &client)).await?;
     Ok(reg.replace(room, target, timeline))
 }
 
@@ -1162,7 +1185,8 @@ mod tests {
         // runs while a logout drops everything, then the result is kept.
         let generation = reg.generation();
         let sdk_room = sdk_room(&client, &room).expect("room is known");
-        let timeline = build(&sdk_room, None).await.expect("timeline builds");
+        let utd = reg.utd_hook(&ctx, &client);
+        let timeline = build(&sdk_room, None, utd).await.expect("timeline builds");
         ctx.set_client(None);
         reg.drop_all(&ctx);
 
@@ -1382,6 +1406,27 @@ mod tests {
             handler.handle(cmd, &ctx).await;
             assert_one_answer(&mut rx, request);
         }
+    }
+
+    #[tokio::test]
+    async fn utd_manager_is_shared_per_client() {
+        let (_server, client) = logged_in_room().await;
+        let (_dir, ctx, _rx) = context(&client);
+        let reg = Registry::default();
+
+        let first = reg.utd_hook(&ctx, &client);
+        let again = reg.utd_hook(&ctx, &client);
+        assert!(
+            Arc::ptr_eq(&first, &again),
+            "a second manager for the same client"
+        );
+
+        reg.drop_all(&ctx);
+        let next = reg.utd_hook(&ctx, &client);
+        assert!(
+            !Arc::ptr_eq(&first, &next),
+            "the previous client's manager survived"
+        );
     }
 
     #[tokio::test]
