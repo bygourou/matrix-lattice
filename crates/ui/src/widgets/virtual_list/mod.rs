@@ -1,0 +1,536 @@
+//! Virtualised list (W5.4a): a scrollable that lays out and draws only the rows in view
+//! plus [`OVERSCAN`] rows either side, so 10k-row lists stay smooth.
+//!
+//! - Rows are measured lazily. Each rendered row is wrapped in iced's `sensor` widget,
+//!   keyed by its index: it reports its laid-out height when it first appears and when
+//!   that height changes. The reports come back as [`Message::Measured`] and feed
+//!   [`Heights`]; unmeasured rows use the running mean of the measured ones.
+//! - A row measured above the viewport shifts the content, so the scroll offset is
+//!   corrected by the same amount (scroll anchoring) to avoid a jump.
+//! - [`State::apply_diff`] applies a [`ListDiff`] to the items and mirrors it on the
+//!   heights (only the changed rows lose their measure).
+//! - The screen owns a [`State`], forwards [`Message`]s to [`State::update`] and renders
+//!   with [`virtual_list`]; the row closure may produce the screen's own messages.
+
+mod heights;
+
+use std::ops::Range;
+use std::rc::Rc;
+
+use iced::widget::operation;
+use iced::widget::scrollable::{AbsoluteOffset, Viewport};
+use iced::widget::{Column, Id, scrollable, sensor, space};
+use iced::{Element, Length, Size, Task};
+use lattice_core::api::ListDiff;
+
+pub use heights::Heights;
+
+/// Rows rendered above and below the visible ones.
+pub const OVERSCAN: usize = 5;
+
+/// Viewport height assumed until the scrollable reports its real one (first frame).
+const FALLBACK_VIEWPORT_HEIGHT: f32 = 800.0;
+
+/// Distance in logical pixels within which a rendered row counts as shown, so that
+/// overscan rows are measured too.
+const MEASURE_MARGIN: f32 = 1000.0;
+
+/// Messages of the list. Rows and the scrollable report through [`virtual_list`]'s `wrap`.
+#[derive(Debug, Clone)]
+pub enum Message {
+    /// The scrollable's viewport moved or was resized.
+    Scrolled(Viewport),
+    /// A rendered row was laid out with this height.
+    Measured {
+        /// [`State`] generation the row was rendered for; older reports are dropped.
+        generation: u64,
+        /// Position of the row in the list.
+        index: usize,
+        /// Laid-out height of the row.
+        height: f32,
+    },
+}
+
+/// State of one virtualised list: the items, their heights, and the viewport.
+#[derive(Debug)]
+pub struct State<T> {
+    items: Vec<T>,
+    heights: Heights,
+    /// Vertical scroll offset, from the last viewport report.
+    offset: f32,
+    /// Viewport height, from the last viewport report (0 before the first one).
+    viewport_height: f32,
+    /// Bumped by every diff. Rows are keyed by it, so a diff re-measures rows whose index
+    /// now holds another item, and reports from before the diff are dropped.
+    generation: u64,
+    id: Id,
+}
+
+impl<T> State<T> {
+    /// A list over `items`, nothing measured yet.
+    pub fn new(items: Vec<T>) -> Self {
+        Self {
+            heights: Heights::with_len(items.len()),
+            items,
+            offset: 0.0,
+            viewport_height: 0.0,
+            generation: 0,
+            id: Id::unique(),
+        }
+    }
+
+    /// The items, in list order.
+    pub fn items(&self) -> &[T] {
+        &self.items
+    }
+
+    /// Applies a list diff. Items and heights stay aligned; a rejected diff (index out of
+    /// bounds, pop on an empty list) is dropped and the list is left unchanged.
+    /// Every diff bumps the generation, including a rejected one (harmless: rows are only
+    /// re-measured).
+    pub fn apply_diff(&mut self, diff: ListDiff<T>) {
+        self.generation += 1;
+        let heights_diff = shape(&diff);
+        if let Err(err) = diff.apply(&mut self.items) {
+            tracing::warn!("virtual list: dropped diff: {err}");
+            return;
+        }
+        let aligned = self.heights.apply(heights_diff).is_ok();
+        if !aligned || self.heights.len() != self.items.len() {
+            // Not expected: the heights mirror the items. Rebuild rather than misplace measures.
+            tracing::warn!("virtual list: heights out of step with items, resetting");
+            self.heights = Heights::with_len(self.items.len());
+        }
+    }
+
+    /// Scrolls so that row `index` starts at the top. Returns the task that moves the
+    /// scrollable; does nothing past the end.
+    pub fn scroll_to(&mut self, index: usize) -> Task<Message> {
+        if index >= self.items.len() {
+            return Task::none();
+        }
+        self.offset = self.heights.offset_of(index);
+        operation::scroll_to(
+            self.id.clone(),
+            AbsoluteOffset {
+                x: None,
+                y: Some(self.offset),
+            },
+        )
+    }
+
+    /// Handles a message from the list's view.
+    pub fn update(&mut self, message: Message) -> Task<Message> {
+        match message {
+            Message::Scrolled(viewport) => {
+                self.offset = viewport.absolute_offset().y.max(0.0);
+                self.viewport_height = viewport.bounds().height;
+                Task::none()
+            }
+            Message::Measured {
+                generation,
+                index,
+                height,
+            } => {
+                if generation != self.generation {
+                    return Task::none();
+                }
+                // Scroll anchoring: the row at the top of the viewport keeps its place on
+                // screen. Measuring can move it (a measure above it, or a new running mean
+                // that changes every unmeasured row above it), so the offset follows.
+                let anchor = self.heights.index_at(self.offset);
+                let anchor_top = self.heights.offset_of(anchor);
+                if !self.heights.set(index, height) {
+                    return Task::none();
+                }
+                let delta = self.heights.offset_of(anchor) - anchor_top;
+                if delta == 0.0 {
+                    return Task::none();
+                }
+                self.offset += delta;
+                operation::scroll_by(self.id.clone(), AbsoluteOffset { x: 0.0, y: delta })
+            }
+        }
+    }
+
+    /// Rows to render: the visible ones plus [`OVERSCAN`] on each side. Empty for an
+    /// empty list; always within `0..len`.
+    pub fn visible_range(&self) -> Range<usize> {
+        let len = self.items.len();
+        if len == 0 {
+            return 0..0;
+        }
+        let height = if self.viewport_height > 0.0 {
+            self.viewport_height
+        } else {
+            FALLBACK_VIEWPORT_HEIGHT
+        };
+        let first = self.heights.index_at(self.offset);
+        let last = self.heights.index_at(self.offset + height);
+        first.saturating_sub(OVERSCAN)..(last + 1 + OVERSCAN).min(len)
+    }
+}
+
+/// The same diff applied to the heights: every row it inserts or replaces is unmeasured.
+fn shape<T>(diff: &ListDiff<T>) -> ListDiff<Option<f32>> {
+    match diff {
+        ListDiff::Append(items) => ListDiff::Append(vec![None; items.len()]),
+        ListDiff::Clear => ListDiff::Clear,
+        ListDiff::PushFront(_) => ListDiff::PushFront(None),
+        ListDiff::PushBack(_) => ListDiff::PushBack(None),
+        ListDiff::PopFront => ListDiff::PopFront,
+        ListDiff::PopBack => ListDiff::PopBack,
+        ListDiff::Insert { index, .. } => ListDiff::Insert {
+            index: *index,
+            value: None,
+        },
+        ListDiff::Set { index, .. } => ListDiff::Set {
+            index: *index,
+            value: None,
+        },
+        ListDiff::Remove { index } => ListDiff::Remove { index: *index },
+        ListDiff::Truncate { length } => ListDiff::Truncate { length: *length },
+        ListDiff::Reset(items) => ListDiff::Reset(vec![None; items.len()]),
+    }
+}
+
+/// Renders the list. `row` builds the element of one item; `wrap` turns the list's
+/// [`Message`]s into the caller's message type. Only the visible range is built.
+///
+/// The row element may borrow from the item (`'a`). The scrollable is `Fill` in both
+/// directions: give the list a height from its parent.
+pub fn virtual_list<'a, T, M>(
+    state: &'a State<T>,
+    row: impl Fn(&'a T) -> Element<'a, M> + 'a,
+    wrap: impl Fn(Message) -> M + 'a,
+) -> Element<'a, M>
+where
+    M: 'a,
+{
+    let range = state.visible_range();
+    let top = state.heights.offset_of(range.start);
+    let bottom = (state.heights.total() - state.heights.offset_of(range.end)).max(0.0);
+
+    let wrap = Rc::new(wrap);
+    let generation = state.generation;
+    let mut rows = Column::new().width(Length::Fill);
+    rows = rows.push(space().height(top));
+    for index in range {
+        let Some(item) = state.items.get(index) else {
+            continue;
+        };
+        let on_show = Rc::clone(&wrap);
+        let on_resize = Rc::clone(&wrap);
+        rows = rows.push(
+            sensor(row(item))
+                // Keyed by generation too: a new item at the same index gets a fresh
+                // sensor, so on_show fires again.
+                .key((index, generation))
+                .anticipate(MEASURE_MARGIN)
+                .on_show(move |size: Size| {
+                    (*on_show)(Message::Measured {
+                        generation,
+                        index,
+                        height: size.height,
+                    })
+                })
+                .on_resize(move |size: Size| {
+                    (*on_resize)(Message::Measured {
+                        generation,
+                        index,
+                        height: size.height,
+                    })
+                }),
+        );
+    }
+    rows = rows.push(space().height(bottom));
+
+    scrollable::Scrollable::new(rows)
+        .id(state.id.clone())
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .on_scroll(move |viewport| (*wrap)(Message::Scrolled(viewport)))
+        .into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A list of `len` items, the first `measured` of them measured to `height`.
+    fn list(len: usize, measured: usize, height: f32) -> State<u32> {
+        let mut state = State::new((0..len as u32).collect());
+        for index in 0..measured {
+            state.heights.set(index, height);
+        }
+        state
+    }
+
+    #[test]
+    fn offset_of_and_index_at_agree_after_measures() {
+        let mut state = list(6, 0, 0.0);
+        state.heights.set(1, 40.0);
+        state.heights.set(4, 12.5);
+        for index in 0..6 {
+            let top = state.heights.offset_of(index);
+            assert_eq!(state.heights.index_at(top), index);
+        }
+        assert_eq!(state.heights.offset_of(6), state.heights.total());
+    }
+
+    #[test]
+    fn apply_diff_insert_keeps_heights_aligned() {
+        let mut state = list(3, 0, 0.0);
+        state.heights.set(0, 10.0);
+        state.heights.set(2, 30.0);
+        state.apply_diff(ListDiff::Insert { index: 1, value: 9 });
+        assert_eq!(state.items, [0, 9, 1, 2]);
+        assert_eq!(state.heights.len(), 4);
+        assert_eq!(state.heights.measured(0), Some(10.0));
+        assert_eq!(state.heights.measured(1), None);
+        assert_eq!(state.heights.measured(3), Some(30.0));
+    }
+
+    #[test]
+    fn apply_diff_reset_clears_heights() {
+        let mut state = list(3, 3, 20.0);
+        state.apply_diff(ListDiff::Reset(vec![7, 8]));
+        assert_eq!(state.items, [7, 8]);
+        assert_eq!(state.heights.len(), 2);
+        assert_eq!(state.heights.measured(0), None);
+        assert_eq!(
+            state.heights.height_of(0),
+            Heights::with_len(1).height_of(0)
+        );
+    }
+
+    #[test]
+    fn out_of_bounds_diff_is_ignored() {
+        let mut state = list(2, 2, 10.0);
+        state.apply_diff(ListDiff::Remove { index: 5 });
+        state.apply_diff(ListDiff::Set { index: 2, value: 1 });
+        state.apply_diff(ListDiff::Insert { index: 3, value: 1 });
+        state.apply_diff(ListDiff::Truncate { length: 9 });
+        assert_eq!(state.items, [0, 1]);
+        assert_eq!(state.heights.measured(0), Some(10.0));
+        assert_eq!(state.heights.measured(1), Some(10.0));
+    }
+
+    #[test]
+    fn pop_on_empty_list_is_ignored() {
+        let mut state = list(0, 0, 0.0);
+        state.apply_diff(ListDiff::PopFront);
+        state.apply_diff(ListDiff::PopBack);
+        assert!(state.items.is_empty());
+        assert!(state.heights.is_empty());
+    }
+
+    #[test]
+    fn scroll_to_index_returns_offset_of_index() {
+        let mut state = list(10, 10, 20.0);
+        let _task = state.scroll_to(4);
+        assert_eq!(state.offset, state.heights.offset_of(4));
+        assert_eq!(state.offset, 80.0);
+        let _task = state.scroll_to(99);
+        assert_eq!(state.offset, 80.0);
+    }
+
+    #[test]
+    fn visible_range_includes_overscan_of_5() {
+        let mut state = list(100, 100, 10.0);
+        state.viewport_height = 100.0;
+        // Rows 0..=9 are on screen; row 10 starts exactly at the bottom edge and is
+        // rendered with the overscan below it: 0..=15.
+        assert_eq!(state.visible_range(), 0..16);
+        state.offset = 500.0;
+        // Rows 50..=59 on screen; 45..=60 is the on-screen rows plus the touching row,
+        // and the 5 overscan rows above and below.
+        assert_eq!(state.visible_range(), 45..66);
+    }
+
+    #[test]
+    fn visible_range_clamped_at_ends() {
+        let mut state = list(20, 20, 10.0);
+        state.viewport_height = 100.0;
+        state.offset = 0.0;
+        assert_eq!(state.visible_range().start, 0);
+        state.offset = 10_000.0;
+        let range = state.visible_range();
+        assert_eq!(range.end, 20);
+        assert!(range.start < range.end);
+    }
+
+    #[test]
+    fn empty_list_has_empty_range() {
+        let state = list(0, 0, 0.0);
+        assert_eq!(state.visible_range(), 0..0);
+        assert_eq!(state.heights.total(), 0.0);
+    }
+
+    #[test]
+    fn range_uses_fallback_viewport_before_first_report() {
+        // 100 unmeasured rows at the default estimate of 48 px.
+        let mut state = list(100, 0, 0.0);
+        state.offset = 0.0;
+        state.viewport_height = 0.0;
+        // 800 px fallback: row 16 (top at 768) touches the bottom, plus 5 overscan.
+        assert_eq!(state.visible_range(), 0..22);
+        state.offset = 50.0;
+        state.viewport_height = 200.0;
+        // Row 1 at the top, row 5 touching the bottom (250 px): 0..=11 after overscan.
+        assert_eq!(state.visible_range(), 0..11);
+    }
+
+    /// A measure for the current generation of `state`.
+    fn measure(state: &State<u32>, index: usize, height: f32) -> Message {
+        Message::Measured {
+            generation: state.generation,
+            index,
+            height,
+        }
+    }
+
+    #[test]
+    fn measure_above_viewport_moves_offset_by_the_difference() {
+        let mut state = list(10, 0, 0.0);
+        state.viewport_height = 100.0;
+        state.offset = 200.0;
+        // Row 4 (top 192) holds the viewport. Measuring row 1 turns the estimate into 60,
+        // so row 4 moves from 192 to 240 and the offset follows: 200 + 48 = 248.
+        let _task = state.update(measure(&state, 1, 60.0));
+        assert_eq!(state.heights.measured(1), Some(60.0));
+        assert_eq!(state.offset, 248.0);
+        assert_eq!(state.heights.offset_of(4), 240.0);
+    }
+
+    #[test]
+    fn measure_below_viewport_keeps_the_anchor_on_screen() {
+        let mut state = list(10, 0, 0.0);
+        state.viewport_height = 100.0;
+        state.offset = 200.0;
+        let anchor_on_screen = state.heights.offset_of(4) - state.offset;
+        // Row 8 is below the viewport, but its measure changes the estimate, which moves
+        // the unmeasured rows above the viewport. The offset follows so that row 4 does
+        // not move on screen: 200 + 48 = 248.
+        let _task = state.update(measure(&state, 8, 60.0));
+        assert_eq!(state.heights.measured(8), Some(60.0));
+        assert_eq!(state.offset, 248.0);
+        assert_eq!(state.heights.offset_of(4) - state.offset, anchor_on_screen);
+    }
+
+    #[test]
+    fn measure_of_the_anchor_row_keeps_it_on_screen() {
+        let mut state = list(10, 0, 0.0);
+        state.viewport_height = 100.0;
+        state.offset = 200.0;
+        let anchor_on_screen = state.heights.offset_of(4) - state.offset;
+        // Row 4 is the anchor. Its own measure (90) becomes the new running mean, which
+        // moves the unmeasured rows above it: 4 * 90 = 360, so the offset goes to 368.
+        let _task = state.update(measure(&state, 4, 90.0));
+        assert_eq!(state.offset, 368.0);
+        assert_eq!(state.heights.offset_of(4) - state.offset, anchor_on_screen);
+    }
+
+    #[test]
+    fn measure_below_viewport_keeps_offset() {
+        let mut state = list(10, 10, 48.0);
+        state.viewport_height = 100.0;
+        state.offset = 0.0;
+        let _task = state.update(measure(&state, 5, 90.0));
+        assert_eq!(state.heights.measured(5), Some(90.0));
+        assert_eq!(state.offset, 0.0);
+    }
+
+    #[test]
+    fn apply_diff_bumps_generation_for_every_variant() {
+        let diffs: Vec<ListDiff<u32>> = vec![
+            ListDiff::Append(vec![7]),
+            ListDiff::Clear,
+            ListDiff::PushFront(7),
+            ListDiff::PushBack(7),
+            ListDiff::PopFront,
+            ListDiff::PopBack,
+            ListDiff::Insert { index: 0, value: 7 },
+            ListDiff::Set { index: 0, value: 7 },
+            ListDiff::Remove { index: 0 },
+            ListDiff::Truncate { length: 1 },
+            ListDiff::Reset(vec![7, 8]),
+        ];
+        let mut state = list(2, 0, 0.0);
+        for diff in diffs {
+            let before = state.generation;
+            state.apply_diff(diff);
+            assert_eq!(state.generation, before + 1);
+        }
+    }
+
+    #[test]
+    fn stale_measure_is_dropped() {
+        let mut state = list(3, 0, 0.0);
+        let stale = state.generation;
+        state.apply_diff(ListDiff::Set { index: 0, value: 9 });
+        // Rendered before the diff: its height belongs to the previous item.
+        let _task = state.update(Message::Measured {
+            generation: stale,
+            index: 0,
+            height: 30.0,
+        });
+        assert_eq!(state.heights.measured(0), None);
+        let _task = state.update(measure(&state, 0, 30.0));
+        assert_eq!(state.heights.measured(0), Some(30.0));
+    }
+
+    /// Items 0, 1, 2 measured at 10, 20, 30 px, then `diff` applied. Returns each item
+    /// with the height its row now carries.
+    fn after_diff(diff: ListDiff<u32>) -> Vec<(u32, Option<f32>)> {
+        let mut state = State::new(vec![0, 1, 2]);
+        for index in 0..3 {
+            let height = 10.0 * (index as f32 + 1.0);
+            let _task = state.update(measure(&state, index, height));
+        }
+        state.apply_diff(diff);
+        state
+            .items
+            .iter()
+            .enumerate()
+            .map(|(index, item)| (*item, state.heights.measured(index)))
+            .collect()
+    }
+
+    #[test]
+    fn measures_follow_their_item_through_structural_diffs() {
+        assert_eq!(
+            after_diff(ListDiff::PushFront(9)),
+            [(9, None), (0, Some(10.0)), (1, Some(20.0)), (2, Some(30.0))]
+        );
+        assert_eq!(
+            after_diff(ListDiff::PopFront),
+            [(1, Some(20.0)), (2, Some(30.0))]
+        );
+        assert_eq!(
+            after_diff(ListDiff::Set { index: 1, value: 7 }),
+            [(0, Some(10.0)), (7, None), (2, Some(30.0))]
+        );
+        assert_eq!(
+            after_diff(ListDiff::Remove { index: 0 }),
+            [(1, Some(20.0)), (2, Some(30.0))]
+        );
+        assert_eq!(
+            after_diff(ListDiff::Truncate { length: 2 }),
+            [(0, Some(10.0)), (1, Some(20.0))]
+        );
+        assert_eq!(
+            after_diff(ListDiff::Insert { index: 3, value: 9 }),
+            [(0, Some(10.0)), (1, Some(20.0)), (2, Some(30.0)), (9, None)]
+        );
+    }
+
+    #[test]
+    fn invalid_measure_is_ignored() {
+        let mut state = list(3, 0, 0.0);
+        let _task = state.update(measure(&state, 3, 10.0));
+        let _task = state.update(measure(&state, 0, f32::NAN));
+        assert_eq!(state.heights.measured(0), None);
+        assert_eq!(state.offset, 0.0);
+    }
+}

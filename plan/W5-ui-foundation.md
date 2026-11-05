@@ -43,26 +43,31 @@ Every widget gets a gallery page with light + dark variants, verified with
     ~16–18 ms/frame layout plus ~22 ms draw (misses 60 fps, 0.4–0.9 s cold build).
     Windowed (visible ±5 rows + spacers) costs 0.1 ms/frame layout and 4–7 ms draw incl.
     readback, flat at 100k rows. 5.4 must virtualise.
-- [ ] **5.1 Gallery + agent UI tools** (M1) — page registry with fixtures; scripts
+- [x] **5.1 Gallery + agent UI tools** (M1) — page registry with fixtures; scripts
   `tools/ui-dump <page> [--state <fixture>] [--script <file>]` (headless via `iced_test`:
   prints an indented text tree of widgets with labels, values, enabled/focus state;
   `--script` replays clicks/keys and dumps after each step) and
-  `tools/shot <page> [--dark]` (800 px PNG to `target/shots/`). Output contract in
+  `tools/shot <page> [--fixture <name>] [--dark]` (800 px PNG to `target/shots/`). Output contract in
   `docs/testing.md`: short, stable, diffable. First page: the server-info screen of the
   W0.9 reference slice (screen + fixtures + a test asserting its `ui-dump`), which
   becomes the UI reference slice named in `docs/rules/ui.md`.
-- [ ] **5.2 Theme & tokens** (M1) — in `ui/src/theme/{mod.rs,tokens/,fonts/}`: runtime `Tokens` struct (colour, type scale,
+  Done in 5.1a harness / 5.1b slice / 5.1c review fixes. Deviations: flag is `--fixture` (not `--state`); `ui-dump` can't show buttons (iced `Operation` doesn't report them: they appear as containers, `click "<label>"` hits the label) nor their disabled state; `t!` takes no arguments yet ("and N more" is assembled in Rust, fix in 5.11a); PNGs are uncompressed (~5 MB for tall pages, height capped at 2400 px; `png` isn't a declared gallery dep); screens can't read `Tokens` yet (5.2d).
+- [x] **5.2 Theme & tokens** (M1) — done as 5.2a tokens, 5.2c cascade + generator, 5.2b fonts/system theme/scaling. In `ui/src/theme/{mod.rs,tokens/,fonts/}`: runtime `Tokens` struct (colour, type scale,
   spacing, radii) generated from the Compound CSS files, with light/dark/high-contrast
   defaults as consts; widgets read the active `Tokens` value, never consts, so themes
   (W10.13) can override any token. System theme follow (`dark-light`), font size
   scaling, bundled Inter + emoji font (Twemoji/Noto Color Emoji) in `ui/assets/fonts/`.
+  - 5.2a/c: Compound has no radius tokens, so `Radius` is ours (0/4/8/12/16/full), accepted; gradients, border widths, font families not generated. Overriding a primitive cascades to semantics (5.2c); regenerate with `python3 -I tools/gen_tokens.py` (`--check` in CI).
+  - 5.2b: fonts per D23 from official releases (`ui/assets/fonts/SOURCES.md`); colour emoji proven (gallery `emoji` page + test; fallback reaches Twemoji, system Noto not needed). Open: flag sequences (🇫🇷) render as boxed letters, not joined; `system_theme_changes` untested live; Help & About must show `w5-emoji-attribution` (W6).
+  - **5.2d (todo, M1)**: a way for views to read the active `Tokens` (no mechanism yet: `server_info/view.rs` still uses local consts, marked in a comment) and migrate that view.
 - [ ] **5.3a Base widgets: display** (M1) — avatar (image/initials, presence dot),
   badge/counter, button variants, icon set (Compound icons as SVG), separator, spinner.
 - [ ] **5.3b Base widgets: inputs** (M1) — text field, toggle, checkbox, radio, dropdown.
 - [ ] **5.3c Base widgets: overlays** (M1) — tooltip, menu/context menu, modal dialog,
   toast, tabs.
-- [ ] **5.4a Virtualised list: core** (M1) — variable-height rows, measured lazily,
+- [x] **5.4a Virtualised list: core** (M1) — variable-height rows, measured lazily,
   `ListDiff` applied without full relayout, scroll-to-item.
+  Deviation: structural diffs rebuild the Fenwick height trees (O(n), no relayout); on-screen scrolling/measuring not verified (no `ui-dump` yet, gallery page is static).
 - [ ] **5.4b Virtualised list: timeline mode** (M1) — bottom-anchored, load-more
   callbacks at both edges, keeps scroll position on prepend.
 - [ ] **5.4c Virtualised list: benchmark** (M1) — 10k mixed-height items: scroll at

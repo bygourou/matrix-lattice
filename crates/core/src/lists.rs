@@ -82,11 +82,21 @@ impl ListRegistry {
         }
     }
 
-    /// Aborts every producer and refuses new ones (logout, shutdown).
+    /// Aborts every producer and refuses new ones (core shutdown only).
     pub fn cancel_all(&self) {
+        self.abort_producers(true);
+    }
+
+    /// Aborts every producer but keeps accepting new ones (logout: a later login in the
+    /// same process subscribes again).
+    pub fn reset(&self) {
+        self.abort_producers(false);
+    }
+
+    fn abort_producers(&self, close: bool) {
         let drained: Vec<AbortHandle> = {
             let mut state = lock(&self.state);
-            state.closed = true;
+            state.closed |= close;
             state.tasks.drain().map(|(_, (_, handle))| handle).collect()
         };
         for handle in drained {
@@ -176,6 +186,24 @@ mod tests {
             .get(&ListKey::RoomList)
             .map(|(generation, _)| *generation);
         assert_eq!(generation, Some(u64::MAX));
+        registry.cancel_all();
+    }
+
+    #[tokio::test]
+    async fn reset_aborts_producers_and_stays_open() {
+        let registry = ListRegistry::default();
+        let (tx, rx) = oneshot::channel::<()>();
+        registry.spawn(ListKey::RoomList, async move {
+            let _keep_open = tx;
+            std::future::pending::<()>().await;
+        });
+
+        registry.reset();
+        // The aborted producer drops its sender.
+        assert!(rx.await.is_err());
+
+        registry.spawn(ListKey::RoomList, std::future::pending::<()>());
+        assert!(registry.is_active(&ListKey::RoomList));
         registry.cancel_all();
     }
 
