@@ -469,6 +469,9 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 #[cfg(test)]
 mod tests {
     use matrix_sdk::ruma::events::key::verification::VerificationMethod;
+    use matrix_sdk::test_utils::mocks::MatrixMockServer;
+    use serde_json::{Value, json};
+    use wiremock::ResponseTemplate;
 
     use super::*;
     use crate::Core;
@@ -702,5 +705,178 @@ mod tests {
         // A client replaced by another one, with no None in between: handlers follow it.
         ctx.set_client(Some(client));
         assert_registration(&flows, Some(2)).await;
+    }
+
+    const ALICE: &str = "@alice:example.org";
+    const BOB: &str = "@bob:example.org";
+    const BOB_DEVICE: &str = "B0B0B0B0B";
+    const ROOM: &str = "!room:example.org";
+
+    /// The current time in milliseconds since the Unix epoch, `ago` before now.
+    fn ms_ago(ago: Duration) -> u64 {
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default();
+        u64::try_from(now.saturating_sub(ago).as_millis()).unwrap_or(u64::MAX)
+    }
+
+    /// A to-device verification request from `sender`'s device `BOB_DEVICE`.
+    fn to_device_request(sender: &str, flow_id: &str, sent_ms: u64) -> Value {
+        json!({
+            "type": "m.key.verification.request",
+            "sender": sender,
+            "content": {
+                "from_device": BOB_DEVICE,
+                "methods": ["m.sas.v1"],
+                "timestamp": sent_ms,
+                "transaction_id": flow_id,
+            }
+        })
+    }
+
+    /// An in-room verification request sent by `sender` in `ROOM`.
+    fn room_request(sender: &str, event_id: &str, sent_ms: u64) -> Value {
+        json!({
+            "type": "m.room.message",
+            "event_id": event_id,
+            "room_id": ROOM,
+            "sender": sender,
+            "origin_server_ts": sent_ms,
+            "content": {
+                "msgtype": "m.key.verification.request",
+                "body": "Verification request",
+                "from_device": BOB_DEVICE,
+                "methods": ["m.sas.v1"],
+                "to": ALICE,
+            }
+        })
+    }
+
+    /// Runs one sync of `client` delivering `to_device` events and `room_events` in `ROOM`.
+    /// The handlers run inside `sync_once`, so their events are sent when it returns.
+    async fn sync_with(
+        server: &MatrixMockServer,
+        client: &Client,
+        to_device: Vec<Value>,
+        room_events: Vec<Value>,
+    ) {
+        let body = json!({
+            "next_batch": "s2",
+            "to_device": { "events": to_device },
+            "rooms": {
+                "join": {
+                    ROOM: {
+                        "timeline": { "events": room_events, "prev_batch": "t0", "limited": false },
+                        "state": { "events": [] }
+                    }
+                }
+            }
+        });
+        let _scope = server
+            .mock_sync()
+            .respond_with(ResponseTemplate::new(200).set_body_json(body))
+            .mount_as_scoped()
+            .await;
+        client.sync_once(Default::default()).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn to_device_request_emits_requested_then_state() {
+        let server = MatrixMockServer::new().await;
+        server.mock_crypto_endpoints_preset().await;
+        let (alice, _bob) = server.set_up_alice_and_bob_for_encryption().await;
+        let dir = tempfile::tempdir().unwrap();
+        let (ctx, mut rx) = ctx_with_client(dir.path(), Some(alice.clone()));
+        let flows = Flows::default();
+        watch(&flows, &ctx).await;
+
+        sync_with(
+            &server,
+            &alice,
+            vec![to_device_request(BOB, "$txn", ms_ago(Duration::ZERO))],
+            vec![],
+        )
+        .await;
+
+        let flow = VerificationFlow {
+            user: UserId::from(BOB),
+            flow_id: "$txn".to_owned(),
+        };
+        assert_eq!(
+            drain(&mut rx),
+            vec![
+                Event::Crypto(CryptoEvt::VerificationRequested {
+                    flow: flow.clone(),
+                    we_started: false,
+                    self_verification: false,
+                    other_device: Some(DeviceId::from(BOB_DEVICE)),
+                }),
+                Event::Crypto(CryptoEvt::VerificationState {
+                    flow,
+                    phase: VerificationPhase::Requested,
+                }),
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn old_in_room_request_emits_nothing() {
+        let server = MatrixMockServer::new().await;
+        server.mock_crypto_endpoints_preset().await;
+        let (alice, _bob) = server.set_up_alice_and_bob_for_encryption().await;
+        let dir = tempfile::tempdir().unwrap();
+        let (ctx, mut rx) = ctx_with_client(dir.path(), Some(alice.clone()));
+        let flows = Flows::default();
+        watch(&flows, &ctx).await;
+        let thirty_minutes = Duration::from_secs(30 * 60);
+
+        sync_with(
+            &server,
+            &alice,
+            vec![],
+            vec![room_request(BOB, "$old", ms_ago(thirty_minutes))],
+        )
+        .await;
+
+        assert_eq!(drain(&mut rx), Vec::<Event>::new());
+    }
+
+    #[tokio::test]
+    async fn fresh_in_room_request_emits_requested() {
+        let server = MatrixMockServer::new().await;
+        server.mock_crypto_endpoints_preset().await;
+        let (alice, _bob) = server.set_up_alice_and_bob_for_encryption().await;
+        let dir = tempfile::tempdir().unwrap();
+        let (ctx, mut rx) = ctx_with_client(dir.path(), Some(alice.clone()));
+        let flows = Flows::default();
+        watch(&flows, &ctx).await;
+
+        sync_with(
+            &server,
+            &alice,
+            vec![],
+            vec![room_request(BOB, "$fresh", ms_ago(Duration::ZERO))],
+        )
+        .await;
+
+        let flow = VerificationFlow {
+            user: UserId::from(BOB),
+            flow_id: "$fresh".to_owned(),
+        };
+        assert_eq!(
+            drain(&mut rx),
+            vec![
+                Event::Crypto(CryptoEvt::VerificationRequested {
+                    flow: flow.clone(),
+                    we_started: false,
+                    self_verification: false,
+                    other_device: None,
+                }),
+                Event::Crypto(CryptoEvt::VerificationState {
+                    flow,
+                    phase: VerificationPhase::Requested,
+                }),
+            ]
+        );
     }
 }
