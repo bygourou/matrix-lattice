@@ -2,15 +2,73 @@
 //!
 //! The palette is chosen from the user's [`Mode`] and the OS setting ([`detect_system`],
 //! or [`system_theme_changes`] to follow it live). Bundled fonts live in [`fonts`].
+//! Views read the active tokens ([`active`]), set by the app ([`set_active`]).
 
 pub mod fonts;
 pub mod tokens;
+
+use std::sync::{Arc, LazyLock, PoisonError, RwLock};
 
 use iced::Subscription;
 use iced::futures::channel::mpsc;
 use iced::futures::{SinkExt, Stream};
 
 pub use tokens::Tokens;
+
+/// The active tokens and the iced theme built from them, kept together so that
+/// [`active_iced_theme`] clones a cached value.
+#[derive(Clone)]
+struct Active {
+    tokens: Arc<Tokens>,
+    iced: iced::Theme,
+}
+
+impl Active {
+    /// The active state for `tokens`: builds the iced theme once, here.
+    fn of(tokens: Tokens) -> Self {
+        let iced = tokens.iced_theme(ICED_THEME_NAME);
+        Self {
+            tokens: Arc::new(tokens),
+            iced,
+        }
+    }
+}
+
+/// Name of the iced theme built from the active tokens.
+const ICED_THEME_NAME: &str = "Lattice";
+
+/// The active tokens: what every view reads. Process-wide, starts as [`Tokens::default`].
+static ACTIVE: LazyLock<RwLock<Active>> =
+    LazyLock::new(|| RwLock::new(Active::of(Tokens::default())));
+
+/// The active tokens. A cheap clone of an `Arc`: views call it once per `view()` and pass
+/// the value down. A poisoned lock is recovered (the value is replaced whole, never half
+/// written), so this never panics.
+pub fn active() -> Arc<Tokens> {
+    ACTIVE
+        .read()
+        .unwrap_or_else(PoisonError::into_inner)
+        .tokens
+        .clone()
+}
+
+/// Makes `tokens` the active tokens. The app calls it on startup and whenever the theme,
+/// the font scale or the system variant changes; views built after the call see it.
+/// The iced theme is built here, once, not on every read.
+pub fn set_active(tokens: Tokens) {
+    let next = Active::of(tokens);
+    *ACTIVE.write().unwrap_or_else(PoisonError::into_inner) = next;
+}
+
+/// The iced theme of the active tokens (see [`Tokens::iced_theme`]). A clone of the value
+/// cached by [`set_active`].
+pub fn active_iced_theme() -> iced::Theme {
+    ACTIVE
+        .read()
+        .unwrap_or_else(PoisonError::into_inner)
+        .iced
+        .clone()
+}
 
 /// Smallest font scale [`Tokens::scaled`] applies.
 const MIN_SCALE: f32 = 0.5;
@@ -134,11 +192,89 @@ impl Tokens {
         }
         tokens
     }
+
+    /// An iced theme whose palette is these tokens: stock iced widgets (text inputs,
+    /// buttons, scrollbars) then match the screens. `name` is shown in iced's theme list.
+    pub fn iced_theme(&self, name: &'static str) -> iced::Theme {
+        let colors = &self.colors;
+        iced::Theme::custom(
+            name,
+            iced::theme::Palette {
+                background: colors.bg_canvas_default,
+                text: colors.text_primary,
+                primary: colors.bg_action_primary_rest,
+                success: colors.text_success_primary,
+                warning: colors.text_warning_primary,
+                danger: colors.text_critical_primary,
+            },
+        )
+    }
+}
+
+/// The tests share the process-wide active tokens: they run one at a time.
+#[cfg(test)]
+static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+#[cfg(test)]
+fn serial() -> std::sync::MutexGuard<'static, ()> {
+    SERIAL.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn active_defaults_to_light_tokens() {
+        let _serial = serial();
+        assert_eq!(*active(), Tokens::light());
+    }
+
+    #[test]
+    fn set_active_is_seen_by_active() {
+        let _serial = serial();
+        set_active(Tokens::dark());
+        assert_eq!(*active(), Tokens::dark());
+        set_active(Tokens::default());
+        assert_eq!(*active(), Tokens::light());
+    }
+
+    #[test]
+    fn active_survives_poisoned_lock() {
+        let _serial = serial();
+        let poisoner = std::thread::spawn(|| {
+            let _held = ACTIVE.write();
+            panic!("poison the active tokens");
+        });
+        assert!(poisoner.join().is_err());
+        assert!(ACTIVE.is_poisoned());
+        assert_eq!(*active(), Tokens::light());
+        set_active(Tokens::dark());
+        assert_eq!(*active(), Tokens::dark());
+        set_active(Tokens::default());
+    }
+
+    #[test]
+    fn active_iced_theme_follows_set_active() {
+        let _serial = serial();
+        set_active(Tokens::dark());
+        let palette = active_iced_theme().palette();
+        assert_eq!(palette.background, Tokens::dark().colors.bg_canvas_default);
+        set_active(Tokens::default());
+        let palette = active_iced_theme().palette();
+        assert_eq!(palette.background, Tokens::light().colors.bg_canvas_default);
+    }
+
+    #[test]
+    fn iced_theme_palette_uses_token_colours() {
+        let _serial = serial();
+        let tokens = Tokens::light();
+        let palette = tokens.iced_theme("test").palette();
+        assert_eq!(palette.background, tokens.colors.bg_canvas_default);
+        assert_eq!(palette.text, tokens.colors.text_primary);
+        assert_eq!(palette.primary, tokens.colors.bg_action_primary_rest);
+        assert_eq!(palette.danger, tokens.colors.text_critical_primary);
+    }
 
     #[test]
     fn mode_defaults_to_system() {

@@ -147,7 +147,7 @@ fn report(request: RequestId, ctx: &CoreCtx, err: CryptoError) {
 }
 
 /// The trust of an identity, or `NoIdentity` when there is none.
-fn trust_of_identity(identity: Option<&UserIdentity>) -> IdentityTrust {
+pub(super) fn trust_of_identity(identity: Option<&UserIdentity>) -> IdentityTrust {
     match identity {
         Some(identity) => trust_of(
             identity.is_verified(),
@@ -158,7 +158,7 @@ fn trust_of_identity(identity: Option<&UserIdentity>) -> IdentityTrust {
 }
 
 /// The trust from the two SDK flags. A verification violation wins over being verified.
-fn trust_of(is_verified: bool, violation: bool) -> IdentityTrust {
+pub(super) fn trust_of(is_verified: bool, violation: bool) -> IdentityTrust {
     match (is_verified, violation) {
         (_, true) => IdentityTrust::VerificationViolation,
         (true, false) => IdentityTrust::Verified,
@@ -192,9 +192,14 @@ fn reason_of(code: TimelineEventShieldStateCode) -> ShieldReason {
 
 #[cfg(test)]
 mod tests {
+    use matrix_sdk::ruma::OwnedDeviceId;
+    use matrix_sdk::test_utils::mocks::MatrixMockServer;
+
     use super::*;
 
     use super::super::test_support::{AccountData, ctx_with_client, drain, logged_in};
+
+    const BOB: &str = "@bob:example.org";
 
     const CODES: [TimelineEventShieldStateCode; 7] = [
         TimelineEventShieldStateCode::AuthenticityNotGuaranteed,
@@ -331,6 +336,144 @@ mod tests {
             withdraw(request, UserId::from("@unknown:localhost"), &ctx).await;
         })
         .await;
+    }
+
+    /// Alice and Bob on one mock server, each with cross-signing set up. Returns the server,
+    /// which must stay alive as long as the clients are used.
+    async fn alice_and_bob() -> (MatrixMockServer, Client, Client) {
+        let server = MatrixMockServer::new().await;
+        server.mock_crypto_endpoints_preset().await;
+        let (alice, bob) = server.set_up_alice_and_bob_for_encryption().await;
+        alice
+            .encryption()
+            .bootstrap_cross_signing(None)
+            .await
+            .unwrap();
+        bob.encryption()
+            .bootstrap_cross_signing(None)
+            .await
+            .unwrap();
+        (server, alice, bob)
+    }
+
+    /// Bob's identity as `alice` sees it, fetched from the server into her store.
+    async fn fetch_bob(alice: &Client) -> UserIdentity {
+        let bob = OwnedUserId::try_from(BOB).unwrap();
+        alice
+            .encryption()
+            .request_user_identity(&bob)
+            .await
+            .unwrap()
+            .unwrap()
+    }
+
+    /// Alice verifies Bob, then Bob resets his cross-signing from a second device, so his master
+    /// key changes. The SDK sets the "previously verified" latch only when our own identity turns
+    /// verified with Bob's signature already in place, which is why our own keys are queried
+    /// between the two steps.
+    async fn verify_then_replace(server: &MatrixMockServer, alice: &Client) {
+        let alice_id = alice.user_id().unwrap().to_owned();
+        let bob_id = OwnedUserId::try_from(BOB).unwrap();
+        fetch_bob(alice).await.verify().await.unwrap();
+        server
+            .mock_sync()
+            .ok_and_run(alice, |builder| {
+                builder.add_change_device(&alice_id);
+            })
+            .await;
+        let bob_second_device = server
+            .client_builder_for_crypto_end_to_end(&bob_id, &OwnedDeviceId::from("B0B0B0B0C"))
+            .build()
+            .await;
+        bob_second_device
+            .encryption()
+            .bootstrap_cross_signing(None)
+            .await
+            .unwrap();
+    }
+
+    /// The event `get`, `pin` or `withdraw` emits for Bob.
+    fn identity_event(request: RequestId, trust: IdentityTrust) -> Event {
+        Event::Crypto(CryptoEvt::UserIdentity {
+            request,
+            user: UserId::from(BOB),
+            trust,
+        })
+    }
+
+    #[tokio::test]
+    async fn get_reports_unverified_for_a_known_identity() {
+        let (_server, alice, _bob) = alice_and_bob().await;
+        let dir = tempfile::tempdir().unwrap();
+        let (ctx, mut rx) = ctx_with_client(dir.path(), Some(alice));
+        let request = RequestId::next();
+
+        get(request, UserId::from(BOB), &ctx).await;
+
+        assert_eq!(
+            drain(&mut rx),
+            vec![identity_event(request, IdentityTrust::Unverified)]
+        );
+    }
+
+    #[tokio::test]
+    async fn get_reports_verified_after_we_verify_the_identity() {
+        let (_server, alice, _bob) = alice_and_bob().await;
+        fetch_bob(&alice).await.verify().await.unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let (ctx, mut rx) = ctx_with_client(dir.path(), Some(alice));
+        let request = RequestId::next();
+
+        get(request, UserId::from(BOB), &ctx).await;
+
+        assert_eq!(
+            drain(&mut rx),
+            vec![identity_event(request, IdentityTrust::Verified)]
+        );
+    }
+
+    #[tokio::test]
+    async fn get_reports_violation_after_the_verified_identity_is_replaced() {
+        let (server, alice, _bob) = alice_and_bob().await;
+        verify_then_replace(&server, &alice).await;
+        let dir = tempfile::tempdir().unwrap();
+        let (ctx, mut rx) = ctx_with_client(dir.path(), Some(alice));
+        let request = RequestId::next();
+
+        get(request, UserId::from(BOB), &ctx).await;
+
+        assert_eq!(
+            drain(&mut rx),
+            vec![identity_event(
+                request,
+                IdentityTrust::VerificationViolation
+            )]
+        );
+    }
+
+    #[tokio::test]
+    async fn withdraw_clears_the_violation_of_a_replaced_identity() {
+        let (server, alice, _bob) = alice_and_bob().await;
+        verify_then_replace(&server, &alice).await;
+        let dir = tempfile::tempdir().unwrap();
+        let (ctx, mut rx) = ctx_with_client(dir.path(), Some(alice));
+        let request = RequestId::next();
+        get(request, UserId::from(BOB), &ctx).await;
+        assert_eq!(
+            drain(&mut rx),
+            vec![identity_event(
+                request,
+                IdentityTrust::VerificationViolation
+            )],
+            "precondition: the replaced identity is in violation"
+        );
+
+        withdraw(request, UserId::from(BOB), &ctx).await;
+
+        assert_eq!(
+            drain(&mut rx),
+            vec![identity_event(request, IdentityTrust::Unverified)]
+        );
     }
 
     /// Runs `command` without a client and checks that it answers `Auth`.

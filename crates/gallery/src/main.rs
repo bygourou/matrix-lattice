@@ -1,11 +1,14 @@
 //! Dev gallery: lists every registered page and renders the selected one with a
 //! fixture. No network.
 //!
-//! Usage: `gallery [--page <name>] [--fixture <name>]`
+//! Usage: `gallery [--page <name>] [--fixture <name>] [--theme <name>]`
+//!
+//! `--theme` picks the active tokens (`light`, `dark`, `light-hc`, `dark-hc`; default
+//! `light`), for the windowed gallery and the headless modes. `--dark` is `--theme dark`.
 //!
 //! Headless modes, for agents (no window, no network), need `--page`:
 //! - `--dump [--script <file>]`: prints the widget tree, or the transcript of the script;
-//! - `--shot <path> [--dark]`: writes the page as an 800 px wide PNG.
+//! - `--shot <path>`: writes the page as an 800 px wide PNG.
 
 mod fixtures {
     pub mod call;
@@ -31,6 +34,7 @@ use anyhow::{Context as _, anyhow, bail};
 use iced::widget::{button, column, container, row, text};
 use iced::{Element, Length};
 use registry::{Page, PageMsg, PageView};
+use ui::theme::Tokens;
 
 /// Gallery state: the registered pages, the selection and the built page.
 struct Gallery {
@@ -153,7 +157,41 @@ fn view(state: &Gallery) -> Element<'_, Message> {
 }
 
 const USAGE: &str = "usage: gallery [--page <name>] [--fixture <name>] \
-[--dump [--script <file>] | --shot <path> [--dark]]";
+[--theme light|dark|light-hc|dark-hc] [--dump [--script <file>] | --shot <path>]";
+
+/// The theme the gallery renders with: its tokens become the active ones, for the windowed
+/// gallery and the headless modes alike.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum ThemeArg {
+    #[default]
+    Light,
+    Dark,
+    LightHc,
+    DarkHc,
+}
+
+impl ThemeArg {
+    /// The theme called `name` on the command line, if any.
+    fn parse(name: &str) -> Option<Self> {
+        match name {
+            "light" => Some(Self::Light),
+            "dark" => Some(Self::Dark),
+            "light-hc" => Some(Self::LightHc),
+            "dark-hc" => Some(Self::DarkHc),
+            _ => None,
+        }
+    }
+
+    /// The tokens of this theme.
+    fn tokens(self) -> Tokens {
+        match self {
+            Self::Light => Tokens::light(),
+            Self::Dark => Tokens::dark(),
+            Self::LightHc => Tokens::light_hc(),
+            Self::DarkHc => Tokens::dark_hc(),
+        }
+    }
+}
 
 /// Command-line options.
 #[derive(Default)]
@@ -162,7 +200,7 @@ struct Cli {
     fixture: Option<String>,
     dump: bool,
     shot: Option<PathBuf>,
-    dark: bool,
+    theme: ThemeArg,
     script: Option<PathBuf>,
 }
 
@@ -182,7 +220,13 @@ impl Cli {
                     );
                 }
                 "--dump" => cli.dump = true,
-                "--dark" => cli.dark = true,
+                "--dark" => cli.theme = ThemeArg::Dark,
+                "--theme" => {
+                    let name = args.next().ok_or_else(|| anyhow!("--theme needs a name"))?;
+                    cli.theme = ThemeArg::parse(&name).ok_or_else(|| {
+                        anyhow!("unknown theme `{name}`; use light, dark, light-hc or dark-hc")
+                    })?;
+                }
                 "--shot" => {
                     cli.shot = Some(PathBuf::from(
                         args.next().ok_or_else(|| anyhow!("--shot needs a path"))?,
@@ -209,9 +253,6 @@ impl Cli {
         }
         if cli.script.is_some() && !cli.dump {
             bail!("--script needs --dump");
-        }
-        if cli.dark && cli.shot.is_none() {
-            bail!("--dark needs --shot");
         }
         Ok(cli)
     }
@@ -254,6 +295,7 @@ fn resolve(pages: &[Page], name: &str, fixture: Option<&str>) -> anyhow::Result<
 
 fn main() -> anyhow::Result<()> {
     let cli = Cli::parse(std::env::args().skip(1))?;
+    ui::theme::set_active(cli.theme.tokens());
     let pages = registry::all();
     let start = match &cli.page {
         None => None,
@@ -266,7 +308,7 @@ fn main() -> anyhow::Result<()> {
         let mut built = (page.build)(page.fixtures.get(fixture).copied().unwrap_or_default());
         match &cli.shot {
             Some(path) => {
-                harness::shot(built.as_ref(), path, cli.dark)?;
+                harness::shot(built.as_ref(), path)?;
                 println!("{}", path.display());
             }
             None => {
@@ -289,6 +331,7 @@ fn main() -> anyhow::Result<()> {
 
     let mut app = iced::application(move || Gallery::new(pages.clone(), start), update, view)
         .title(|_: &Gallery| format!("{} gallery", brand::APP_NAME))
+        .theme(|_: &Gallery| ui::theme::active_iced_theme())
         .default_font(ui::theme::fonts::SANS);
     for bytes in ui::theme::fonts::bundled() {
         app = app.font(bytes);
@@ -301,7 +344,7 @@ fn main() -> anyhow::Result<()> {
 mod tests {
     use std::path::PathBuf;
 
-    use super::Cli;
+    use super::{Cli, ThemeArg};
 
     fn parse(args: &[&str]) -> Result<Cli, String> {
         Cli::parse(args.iter().map(|arg| arg.to_string())).map_err(|error| error.to_string())
@@ -325,7 +368,11 @@ mod tests {
                 &["--page", "a", "--script", "s.txt"],
                 "--script needs --dump",
             ),
-            (&["--page", "a", "--dark"], "--dark needs --shot"),
+            (&["--page", "a", "--theme"], "--theme needs a name"),
+            (
+                &["--page", "a", "--theme", "sepia"],
+                "unknown theme `sepia`",
+            ),
             (&["--page", "a", "--frob"], "unknown argument `--frob`"),
         ];
         for (args, wanted) in cases {
@@ -348,8 +395,28 @@ mod tests {
         else {
             panic!("shot refused");
         };
-        assert!(shot.dark && !shot.dump);
+        assert_eq!(shot.theme, ThemeArg::Dark);
+        assert!(!shot.dump);
         assert_eq!(shot.shot, Some(PathBuf::from("x.png")));
         assert_eq!(shot.fixture.as_deref(), Some("b"));
+    }
+
+    #[test]
+    fn theme_option_and_dark_alias_pick_the_theme() {
+        let cases: &[(&[&str], ThemeArg)] = &[
+            (&["--page", "a", "--theme", "dark-hc"], ThemeArg::DarkHc),
+            (&["--page", "a", "--theme", "light-hc"], ThemeArg::LightHc),
+            (&["--page", "a", "--dark"], ThemeArg::Dark),
+            (
+                &["--page", "a", "--theme", "light", "--dark"],
+                ThemeArg::Dark,
+            ),
+        ];
+        for (args, wanted) in cases {
+            let Ok(cli) = parse(args) else {
+                panic!("refused {args:?}");
+            };
+            assert_eq!(cli.theme, *wanted, "{args:?}");
+        }
     }
 }

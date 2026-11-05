@@ -1,60 +1,73 @@
 //! The server-info view: the address field, the Continue button and the status of the last
-//! check. Spacing and sizes are constants here until the Tokens wiring (a later W5 task)
-//! reads them from the active theme.
+//! check. Colours, spacing and sizes come from the active tokens ([`theme::active`]), read
+//! once per frame.
 
-use iced::widget::{button, column, container, row, text, text_input};
-use iced::{Element, Length};
+use std::sync::Arc;
+
+use iced::widget::{column, container, row, text};
+use iced::{Color, Element, Length};
 use lattice_core::api::ErrorKind;
 use lattice_core::api::session::{LoginFlow, ServerInfo};
 
 use super::{Message, State, Status};
 use crate::t;
+use crate::theme::{self, Tokens};
+use crate::widgets::button;
+use crate::widgets::text_field::text_field;
 
-/// Gap between the blocks of the screen.
-const SPACING: f32 = 16.0;
-/// Gap between the lines of a list.
-const LINE_SPACING: f32 = 4.0;
-/// Indent of the items under a login flow.
-const INDENT: f32 = 16.0;
-/// Title size.
-const TITLE_SIZE: f32 = 24.0;
-/// Body text size.
-const TEXT_SIZE: f32 = 16.0;
 /// Newest spec versions listed; the older ones are counted as "and N more".
 const VERSIONS_SHOWN: usize = 6;
 
 /// Renders the screen.
 pub fn view(state: &State) -> Element<'_, Message> {
+    let tokens: Arc<Tokens> = theme::active();
+    let colors = &tokens.colors;
     let loading = matches!(state.status, Status::Loading { .. });
     let blank = state.server.trim().is_empty();
 
     let placeholder = t!("w5-server-info-placeholder");
-    let field = text_input(&placeholder, &state.server)
-        .on_input(Message::ServerChanged)
+    let field = text_field(None, &state.server, &placeholder, Message::ServerChanged)
         .on_submit(Message::Submit);
-    let continue_button = button(text(t!("w5-server-info-continue")).size(TEXT_SIZE))
-        .on_press_maybe((!loading && !blank).then_some(Message::Submit));
+    let continue_button = button::primary(
+        &t!("w5-server-info-continue"),
+        (!loading && !blank).then_some(Message::Submit),
+    );
 
     let body: Element<'_, Message> = match &state.status {
-        Status::Idle => line(t!("w5-server-info-hint")),
-        Status::Loading { .. } => line(t!("w5-server-info-checking")),
-        Status::Failed(kind) => line(failure(kind)),
-        Status::Loaded(info) => loaded(info),
+        Status::Idle => line(&tokens, colors.text_secondary, t!("w5-server-info-hint")),
+        Status::Loading { .. } => line(
+            &tokens,
+            colors.text_secondary,
+            t!("w5-server-info-checking"),
+        ),
+        Status::Failed(kind) => line(&tokens, colors.text_critical_primary, failure(kind)),
+        Status::Loaded(info) => loaded(info, &tokens),
     };
 
-    column![
-        text(t!("w5-server-info-title")).size(TITLE_SIZE),
-        row![field.width(Length::Fill), continue_button].spacing(SPACING),
+    let canvas = colors.bg_canvas_default;
+    let screen = column![
+        text(t!("w5-server-info-title"))
+            .size(tokens.font.size_heading_md)
+            .color(colors.text_primary),
+        row![field.width(Length::Fill), continue_button].spacing(tokens.space.x4),
         body,
     ]
-    .spacing(SPACING)
-    .padding(SPACING)
-    .into()
+    .spacing(tokens.space.x4);
+    container(screen)
+        .padding(tokens.space.x4)
+        .style(move |_| container::Style {
+            background: Some(canvas.into()),
+            ..container::Style::default()
+        })
+        .into()
 }
 
-/// One line of body text.
-fn line<'a>(content: impl Into<String>) -> Element<'a, Message> {
-    text(content.into()).size(TEXT_SIZE).into()
+/// One line of text in `color`, at the body size.
+fn line<'a>(tokens: &Tokens, color: Color, content: impl Into<String>) -> Element<'a, Message> {
+    text(content.into())
+        .size(tokens.font.size_root)
+        .color(color)
+        .into()
 }
 
 /// The text of a failed check: a network failure gets its own message.
@@ -66,21 +79,26 @@ fn failure(kind: &ErrorKind) -> String {
 }
 
 /// What a homeserver answered: URL, spec versions and login flows.
-fn loaded(info: &ServerInfo) -> Element<'_, Message> {
-    let mut items: Vec<Element<'_, Message>> = vec![
-        line(format!(
-            "{}: {}",
-            t!("w5-server-info-homeserver"),
-            info.homeserver_url
-        )),
-        line(versions(&info.versions)),
-        line(t!("w5-server-info-login-flows")),
+fn loaded<'a>(info: &'a ServerInfo, tokens: &Tokens) -> Element<'a, Message> {
+    let primary = tokens.colors.text_primary;
+    let mut items: Vec<Element<'a, Message>> = vec![
+        line(
+            tokens,
+            primary,
+            format!(
+                "{}: {}",
+                t!("w5-server-info-homeserver"),
+                info.homeserver_url
+            ),
+        ),
+        line(tokens, primary, versions(&info.versions)),
+        line(tokens, primary, t!("w5-server-info-login-flows")),
     ];
     if info.login_flows.is_empty() {
-        items.push(line(t!("w5-server-info-flows-none")));
+        items.push(line(tokens, primary, t!("w5-server-info-flows-none")));
     }
-    items.extend(info.login_flows.iter().map(flow));
-    column(items).spacing(LINE_SPACING).into()
+    items.extend(info.login_flows.iter().map(|item| flow(item, tokens)));
+    column(items).spacing(tokens.space.x1).into()
 }
 
 /// The spec versions, newest last, with the older ones counted as "and N more".
@@ -108,25 +126,26 @@ fn versions(versions: &[String]) -> String {
 }
 
 /// One login flow. SSO lists its identity providers under it.
-fn flow(flow: &LoginFlow) -> Element<'_, Message> {
+fn flow<'a>(flow: &'a LoginFlow, tokens: &Tokens) -> Element<'a, Message> {
+    let primary = tokens.colors.text_primary;
     match flow {
-        LoginFlow::Password => line(t!("w5-server-info-flow-password")),
-        LoginFlow::Token => line(t!("w5-server-info-flow-token")),
-        LoginFlow::Other(name) => line(name.clone()),
+        LoginFlow::Password => line(tokens, primary, t!("w5-server-info-flow-password")),
+        LoginFlow::Token => line(tokens, primary, t!("w5-server-info-flow-token")),
+        LoginFlow::Other(name) => line(tokens, primary, name.clone()),
         LoginFlow::Sso { providers } => {
-            let names: Vec<Element<'_, Message>> = if providers.is_empty() {
-                vec![line(t!("w5-server-info-sso-none"))]
+            let names: Vec<Element<'a, Message>> = if providers.is_empty() {
+                vec![line(tokens, primary, t!("w5-server-info-sso-none"))]
             } else {
                 providers
                     .iter()
-                    .map(|provider| line(provider.name.clone()))
+                    .map(|provider| line(tokens, primary, provider.name.clone()))
                     .collect()
             };
             column![
-                line(t!("w5-server-info-flow-sso")),
-                container(column(names).spacing(LINE_SPACING)).padding([0.0, INDENT]),
+                line(tokens, primary, t!("w5-server-info-flow-sso")),
+                container(column(names).spacing(tokens.space.x1)).padding([0.0, tokens.space.x4]),
             ]
-            .spacing(LINE_SPACING)
+            .spacing(tokens.space.x1)
             .into()
         }
     }

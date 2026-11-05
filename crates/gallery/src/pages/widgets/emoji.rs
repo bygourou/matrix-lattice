@@ -65,7 +65,7 @@ mod tests {
     #[test]
     fn emoji_page_renders_colour_glyphs() {
         let big = build("big");
-        let (_, _, rgba) = harness::pixels(big.as_ref(), false).expect("render emoji/big");
+        let (_, _, rgba) = harness::pixels(big.as_ref()).expect("render emoji/big");
         let coloured = coloured_pixels(&rgba);
         assert!(
             coloured >= MIN_COLOURED,
@@ -79,7 +79,7 @@ mod tests {
                 size: 48.0,
             }],
         };
-        let (_, _, rgba) = harness::pixels(&plain, false).expect("render plain ASCII");
+        let (_, _, rgba) = harness::pixels(&plain).expect("render plain ASCII");
         assert_eq!(coloured_pixels(&rgba), 0, "plain ASCII has coloured pixels");
     }
 }
