@@ -2,15 +2,11 @@
 //! A click on the notification calls the `on_click` callback with the room id.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
 
 use lattice_core::ports::PortError;
 
+use super::watchers::Watchers;
 use super::{Dnd, Notification, Notifier, base_notification};
-
-/// Most click-watcher threads alive at once. Beyond this, notifications are still shown
-/// but their click is not handled.
-const MAX_WATCHERS: usize = 16;
 
 /// Shows notifications with the freedesktop notification service.
 ///
@@ -18,8 +14,8 @@ const MAX_WATCHERS: usize = 16;
 pub struct DesktopNotifier {
     on_click: Arc<dyn Fn(String) + Send + Sync>,
     dnd: Dnd,
-    /// Click-watcher threads alive now, at most [`MAX_WATCHERS`].
-    watchers: Arc<AtomicUsize>,
+    /// Click-watcher threads alive now, at most `MAX_WATCHERS`.
+    watchers: Watchers,
 }
 
 impl DesktopNotifier {
@@ -29,7 +25,7 @@ impl DesktopNotifier {
         Self {
             on_click: Arc::new(on_click),
             dnd: Dnd::default(),
-            watchers: Arc::new(AtomicUsize::new(0)),
+            watchers: Watchers::default(),
         }
     }
 }
@@ -46,32 +42,30 @@ impl Notifier for DesktopNotifier {
             .show()
             .map_err(|err| PortError::Failed(format!("cannot show notification: {err}")))?;
 
-        if self.watchers.fetch_add(1, Ordering::AcqRel) >= MAX_WATCHERS {
-            self.watchers.fetch_sub(1, Ordering::AcqRel);
-            tracing::warn!(
+        match self.watchers.acquire() {
+            None => tracing::warn!(
                 room_id = %n.room_id,
                 "too many notifications waiting for a click, this click is not handled"
-            );
-        } else {
-            let on_click = Arc::clone(&self.on_click);
-            let watchers = Arc::clone(&self.watchers);
-            let room_id = n.room_id.clone();
-            let spawned = std::thread::Builder::new()
-                .name("lattice-notification".to_owned())
-                .spawn(move || {
-                    handle.wait_for_action(|action| {
-                        if action == "default" {
-                            on_click(room_id);
-                        }
+            ),
+            Some(slot) => {
+                let on_click = Arc::clone(&self.on_click);
+                let room_id = n.room_id.clone();
+                let spawned = std::thread::Builder::new()
+                    .name("lattice-notification".to_owned())
+                    .spawn(move || {
+                        handle.wait_for_action(|action| {
+                            if action == "default" {
+                                on_click(room_id);
+                            }
+                        });
+                        drop(slot);
                     });
-                    watchers.fetch_sub(1, Ordering::AcqRel);
-                });
-            if let Err(err) = spawned {
-                self.watchers.fetch_sub(1, Ordering::AcqRel);
-                tracing::warn!(
-                    %err,
-                    "cannot watch notification clicks, notification shown without click handling"
-                );
+                if let Err(err) = spawned {
+                    tracing::warn!(
+                        %err,
+                        "cannot watch notification clicks, notification shown without click handling"
+                    );
+                }
             }
         }
 
