@@ -8,6 +8,7 @@ use matrix_sdk::encryption::CrossSigningResetAuthType;
 use matrix_sdk::encryption::recovery::{IdentityResetHandle, RecoveryError};
 use matrix_sdk::ruma::api::client::uiaa::{AuthData, Password};
 use matrix_sdk::ruma::api::error::ErrorKind as MatrixErrorKind;
+use tokio::sync::watch;
 use tokio::task::AbortHandle;
 use url::Url;
 
@@ -41,6 +42,9 @@ enum Step {
 
 /// Handles `CryptoCmd::ResetIdentity`.
 pub(super) async fn start(request: RequestId, pending: &Pending, ctx: &CoreCtx) {
+    // Subscribed before the client is read: any later change (logout, new client) ends the reset.
+    let mut changes = ctx.client_changes();
+    drop(changes.borrow_and_update());
     let Some(client) = client_or_report(request, ctx) else {
         return;
     };
@@ -70,9 +74,15 @@ pub(super) async fn start(request: RequestId, pending: &Pending, ctx: &CoreCtx) 
             ctx.emit(Event::Crypto(CryptoEvt::IdentityResetNeedsPassword {
                 request,
             }));
+            // The handle belongs to the old client: forget it when the client changes.
+            let pending = pending.clone();
+            tokio::spawn(async move {
+                client_changed(changes).await;
+                pending.remove(request);
+            });
         }
         CrossSigningResetAuthType::OAuth(info) => {
-            start_browser(request, handle, &info.approval_url, pending, ctx).await;
+            start_browser(request, handle, &info.approval_url, changes, pending, ctx).await;
         }
     }
 }
@@ -82,6 +92,7 @@ async fn start_browser(
     request: RequestId,
     handle: Arc<IdentityResetHandle>,
     url: &Url,
+    changes: watch::Receiver<Option<Client>>,
     pending: &Pending,
     ctx: &CoreCtx,
 ) {
@@ -105,7 +116,7 @@ async fn start_browser(
     ctx.emit(Event::Crypto(CryptoEvt::IdentityResetNeedsBrowser {
         request,
     }));
-    let poll = spawn_poll(request, handle, pending.clone(), ctx.clone());
+    let poll = spawn_poll(request, handle, changes, pending.clone(), ctx.clone());
     if !pending.attach_poll(request, poll.clone()) {
         // Cancelled while the task was being spawned: nothing must keep polling.
         poll.abort();
@@ -117,13 +128,14 @@ async fn start_browser(
 fn spawn_poll(
     request: RequestId,
     handle: Arc<IdentityResetHandle>,
+    changes: watch::Receiver<Option<Client>>,
     pending: Pending,
     ctx: CoreCtx,
 ) -> AbortHandle {
     tokio::spawn(async move {
         let outcome = tokio::select! {
             outcome = handle.reset(None) => outcome,
-            () = logged_out(&ctx) => {
+            () = client_changed(changes) => {
                 pending.remove(request);
                 return;
             }
@@ -140,11 +152,10 @@ fn spawn_poll(
     .abort_handle()
 }
 
-/// Resolves once the client is cleared (logout). Returns at once if it already is.
-async fn logged_out(ctx: &CoreCtx) {
-    let mut changes = ctx.client_changes();
-    // The watch channel only closes with the ctx, which this task holds: no error to handle.
-    let _ = changes.wait_for(Option::is_none).await;
+/// Resolves when the client is cleared or replaced since `changes` was last marked seen.
+async fn client_changed(mut changes: watch::Receiver<Option<Client>>) {
+    // An error means the channel closed (core gone): the reset is over too.
+    let _ = changes.changed().await;
 }
 
 /// Handles `CryptoCmd::ResetIdentityPassword`.
@@ -660,6 +671,27 @@ mod tests {
 
         let late = await_event(&mut rx, Duration::from_secs(2), |evt| *evt == done(request)).await;
         assert_eq!(late, None);
+        assert!(!pending.is_pending(request));
+    }
+
+    #[tokio::test]
+    async fn replacing_the_client_forgets_a_reset_waiting_for_the_password() {
+        let dir = tempfile::tempdir().unwrap();
+        let (_server, client) = client_answering_uploads(PasswordGate {
+            password: PASSWORD,
+            bodies: Arc::default(),
+        })
+        .await;
+        let (ctx, mut rx) = ctx_with_client(dir.path(), Some(client.clone()));
+        let pending = Pending::default();
+        let request = RequestId::next();
+        start(request, &pending, &ctx).await;
+        drain(&mut rx);
+        assert!(pending.is_pending(request));
+
+        ctx.set_client(Some(client));
+        tokio::task::yield_now().await;
+
         assert!(!pending.is_pending(request));
     }
 

@@ -25,9 +25,11 @@ Reference (in `reference/element-web/`, see `docs/reference-map.md`): `apps/web/
 - [x] **4.6 Key backup** (M1) — automatic backup upload, download keys on UTD, backup
   progress evt.
   Deviation: W1 must call `crypto::encryption_settings()` on the client builder (contract request w4-2). Download tested for the no-backup path only.
-- [ ] **4.7 Trust & shields** (M1) — **4.7a done** (identity trust/pin/withdraw, `shield_to_vm`, w4-3); **4.7b open** (per-room and global settings, w4-4, waiting for a decision): — per-event shield (unverified device, unsigned,
+- [ ] **4.7 Trust & shields** (M1) — **4.7a done** (identity trust/pin/withdraw, `shield_to_vm`, w4-3); **4.7b open** (global setting only, via w4-4): — per-event shield (unverified device, unsigned,
   authenticity unknown), user identity changed warning + "withdraw verification" / pin,
   per-room "never send to unverified" setting, global exclude-insecure-devices setting.
+  Non-parity (decided by W9): the per-room setting is dropped. The SDK stores it but never
+  applies it when sharing keys, so a toggle would mislead users.
 - [x] **4.8 UTD handling** (M1) — classify unable-to-decrypt reasons for UI copy, retry
   on new keys.
   Deviation: retry on new keys is done by the SDK timeline itself (W3); W4 gives the classification and `UtdHook` (contract request w4-1).
