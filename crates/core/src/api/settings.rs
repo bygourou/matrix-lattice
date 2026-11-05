@@ -6,6 +6,10 @@ use serde::{Deserialize, Serialize};
 
 use super::{RequestId, RoomId};
 
+/// Device-level boolean, default `false`: share room keys only with cross-signed devices
+/// (MSC4153). Read when the client is built, so a change applies on the next login or start.
+pub const EXCLUDE_INSECURE_DEVICES: &str = "feature_exclude_insecure_devices";
+
 /// Where a setting is stored.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum SettingLevel {
