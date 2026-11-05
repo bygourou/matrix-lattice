@@ -114,13 +114,11 @@ impl AreaHandler for SettingsHandler {
                 let result = self
                     .run(ctx, move |store| store.get(&lookup_level, &lookup_key))
                     .await
-                    .map(|value| {
-                        Some(SettingsEvt::Value {
-                            request,
-                            key,
-                            level,
-                            value,
-                        })
+                    .map(|value| SettingsEvt::Value {
+                        request,
+                        key,
+                        level,
+                        value,
                     });
                 answer(ctx, request, result);
             }
@@ -131,7 +129,7 @@ impl AreaHandler for SettingsHandler {
                 value,
             } => {
                 let result = self.set(ctx, key, level, value).await;
-                answer(ctx, request, result);
+                answer_write(ctx, request, result);
             }
             SettingsCmd::Unset {
                 request,
@@ -139,19 +137,17 @@ impl AreaHandler for SettingsHandler {
                 level,
             } => {
                 let result = self.unset(ctx, key, level).await;
-                answer(ctx, request, result);
+                answer_write(ctx, request, result);
             }
             SettingsCmd::GetAll { request, level } => {
                 let lookup_level = level.clone();
                 let result = self
                     .run(ctx, move |store| store.all(&lookup_level))
                     .await
-                    .map(|values| {
-                        Some(SettingsEvt::All {
-                            request,
-                            level,
-                            values,
-                        })
+                    .map(|values| SettingsEvt::All {
+                        request,
+                        level,
+                        values,
                     });
                 answer(ctx, request, result);
             }
@@ -159,17 +155,36 @@ impl AreaHandler for SettingsHandler {
     }
 }
 
-/// Emits the answer of a command, or its failure tagged with the request. `Ok(None)` is a
-/// write that changed nothing: no event at all.
-fn answer(ctx: &CoreCtx, request: RequestId, result: Result<Option<SettingsEvt>, SettingsError>) {
+/// Emits the answer of a read, or its failure tagged with the request.
+fn answer(ctx: &CoreCtx, request: RequestId, result: Result<SettingsEvt, SettingsError>) {
     match result {
-        Ok(Some(evt)) => ctx.emit(Event::Settings(evt)),
-        Ok(None) => {}
-        Err(err) => {
-            tracing::warn!(error = %err, "settings command failed");
-            ctx.error(Area::Settings, Some(request), err.kind());
-        }
+        Ok(evt) => ctx.emit(Event::Settings(evt)),
+        Err(err) => fail(ctx, request, &err),
     }
+}
+
+/// Emits the answer of a write: `Changed` when something changed, then `Done`, which every
+/// write gets exactly once. A failure is the one answer instead (`Event::Error`, no `Done`).
+fn answer_write(
+    ctx: &CoreCtx,
+    request: RequestId,
+    result: Result<Option<SettingsEvt>, SettingsError>,
+) {
+    match result {
+        Ok(changed) => {
+            if let Some(evt) = changed {
+                ctx.emit(Event::Settings(evt));
+            }
+            ctx.emit(Event::Settings(SettingsEvt::Done { request }));
+        }
+        Err(err) => fail(ctx, request, &err),
+    }
+}
+
+/// Emits `Event::Error` for a failed command.
+fn fail(ctx: &CoreCtx, request: RequestId, err: &SettingsError) {
+    tracing::warn!(error = %err, "settings command failed");
+    ctx.error(Area::Settings, Some(request), err.kind());
 }
 
 #[cfg(test)]
@@ -318,14 +333,94 @@ mod tests {
         );
     }
 
+    /// A context whose events are read back from the returned receiver.
+    fn recording_ctx(
+        dir: &tempfile::TempDir,
+    ) -> (CoreCtx, tokio::sync::broadcast::Receiver<Event>) {
+        let (events, rx) = tokio::sync::broadcast::channel(8);
+        (CoreCtx::new(test_util::test_config(dir.path()), events), rx)
+    }
+
     #[tokio::test]
-    async fn unchanged_write_emits_no_event() {
+    async fn unchanged_write_emits_done_without_changed() {
         let dir = tempfile::tempdir().unwrap();
-        let (events, mut rx) = tokio::sync::broadcast::channel(8);
-        let ctx = CoreCtx::new(test_util::test_config(dir.path()), events);
+        let (ctx, mut rx) = recording_ctx(&dir);
+        let request = RequestId::next();
 
-        answer(&ctx, RequestId::next(), Ok(None));
+        answer_write(&ctx, request, Ok(None));
 
+        assert_eq!(
+            rx.try_recv().unwrap(),
+            Event::Settings(SettingsEvt::Done { request })
+        );
         assert!(rx.try_recv().is_err());
+    }
+
+    #[tokio::test]
+    async fn changed_write_emits_changed_then_done() {
+        let dir = tempfile::tempdir().unwrap();
+        let (ctx, mut rx) = recording_ctx(&dir);
+        let request = RequestId::next();
+        let changed = SettingsEvt::Changed {
+            key: "zoom".to_owned(),
+            level: SettingLevel::Device,
+            value: Some(json!(3)),
+        };
+
+        answer_write(&ctx, request, Ok(Some(changed.clone())));
+
+        assert_eq!(rx.try_recv().unwrap(), Event::Settings(changed));
+        assert_eq!(
+            rx.try_recv().unwrap(),
+            Event::Settings(SettingsEvt::Done { request })
+        );
+        assert!(rx.try_recv().is_err());
+    }
+
+    #[tokio::test]
+    async fn failed_write_answers_with_error_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let (ctx, mut rx) = recording_ctx(&dir);
+        let request = RequestId::next();
+
+        answer_write(&ctx, request, Err(SettingsError::Io("disk".to_owned())));
+
+        assert_eq!(
+            rx.try_recv().unwrap(),
+            Event::Error {
+                area: Area::Settings,
+                request: Some(request),
+                kind: ErrorKind::Other("settings file I/O failed: disk".to_owned()),
+            }
+        );
+        assert!(rx.try_recv().is_err());
+    }
+
+    #[tokio::test]
+    async fn handler_set_answers_done_after_changed() {
+        let dir = tempfile::tempdir().unwrap();
+        let handle = Core::start(test_util::test_config(dir.path()));
+        let mut rx = handle.subscribe();
+        let request = RequestId::next();
+
+        handle
+            .send(Command::Settings(SettingsCmd::Set {
+                request,
+                key: "theme".to_owned(),
+                level: SettingLevel::Device,
+                value: json!("dark"),
+            }))
+            .unwrap();
+        let changed = await_event(&mut rx, Duration::from_secs(5), |evt| {
+            matches!(evt, Event::Settings(SettingsEvt::Changed { .. }))
+        })
+        .await;
+        let done = await_event(&mut rx, Duration::from_secs(5), |evt| {
+            matches!(evt, Event::Settings(SettingsEvt::Done { request: got }) if *got == request)
+        })
+        .await;
+
+        assert!(changed.is_some(), "no Changed event");
+        assert_eq!(done, Some(Event::Settings(SettingsEvt::Done { request })));
     }
 }

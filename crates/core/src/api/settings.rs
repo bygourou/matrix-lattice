@@ -34,9 +34,9 @@ pub enum SettingsCmd {
         /// Level to read from.
         level: SettingLevel,
     },
-    /// Writes one setting. Emits [`SettingsEvt::Changed`] when the value changes. A write
-    /// that changes nothing gets no answer at all (no `Changed`, no error): do not wait on
-    /// its request. A failure emits `Event::Error` with the request.
+    /// Writes one setting. Emits [`SettingsEvt::Changed`] when the value changes, then
+    /// [`SettingsEvt::Done`] with the same request, even when nothing changed. A failure
+    /// emits `Event::Error` with the request instead of `Done`.
     Set {
         /// Correlates the command with its errors.
         request: RequestId,
@@ -47,9 +47,9 @@ pub enum SettingsCmd {
         /// New value.
         value: serde_json::Value,
     },
-    /// Removes one setting. Emits [`SettingsEvt::Changed`] when it was present. A removal
-    /// of an absent key gets no answer at all (no `Changed`, no error): do not wait on its
-    /// request. A failure emits `Event::Error` with the request.
+    /// Removes one setting. Emits [`SettingsEvt::Changed`] when it was present, then
+    /// [`SettingsEvt::Done`] with the same request, even when the key was absent. A failure
+    /// emits `Event::Error` with the request instead of `Done`.
     Unset {
         /// Correlates the command with its errors.
         request: RequestId,
@@ -95,8 +95,8 @@ pub enum SettingsEvt {
         /// Every setting of that level, by name.
         values: BTreeMap<String, serde_json::Value>,
     },
-    /// A setting changed, after a [`SettingsCmd::Set`] or [`SettingsCmd::Unset`].
-    /// Never sent for a write that changes nothing.
+    /// A setting changed, after a [`SettingsCmd::Set`] or [`SettingsCmd::Unset`], before
+    /// their [`SettingsEvt::Done`]. Never sent for a write that changes nothing.
     Changed {
         /// Setting name.
         key: String,
@@ -104,5 +104,11 @@ pub enum SettingsEvt {
         level: SettingLevel,
         /// The new value, or `None` when the setting was removed.
         value: Option<serde_json::Value>,
+    },
+    /// Answer to [`SettingsCmd::Set`] and [`SettingsCmd::Unset`], sent after any `Changed`.
+    /// Sent also when nothing changed.
+    Done {
+        /// The request being answered.
+        request: RequestId,
     },
 }
