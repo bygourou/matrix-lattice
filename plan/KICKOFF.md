@@ -4,7 +4,6 @@
 ```
 cargo install sccache --locked      # D13: shared compile cache across worktrees
 sudo apt install mold docker.io docker-compose-v2 jq build-essential pkg-config libssl-dev
-rustup target add aarch64-apple-darwin   # clippy-only checks of macOS code (Windows: x86_64-pc-windows-msvc, already installed)
 ```
 `reference/` is already fetched (`tools/fetch-reference` re-fetches it).
 
@@ -34,12 +33,14 @@ the number:
 
 > Orchestrate workstream W<n>. Work only in ../lattice-w<n> (branch ws/w<n>-…). Read
 > AGENTS.md, docs/roles/orchestrator.md, plan/00-overview.md and plan/W<n>-*.md, then
-> do the next wave of unchecked M1 tasks whose dependencies are met. Stop at the end of
-> the wave and report: tasks done, deviations, contract requests, questions.
+> do the next wave of unchecked M1 tasks whose dependencies are met. At the end of the
+> wave, send your report to the lead session "Rust Element client rewrite" with
+> SendMessage (docs/roles/orchestrator.md step 6) and wait for its answer.
 
 Next wave = a **new** session with the same prompt (the checkboxes carry the state).
 
 ## 4. What you do along the way
-- Answer the "stop and ask Em" questions (decisions, user-visible ambiguity).
+- Workstreams report to the lead session, which answers them, merges and commits on
+  `main` as W9 (never pushes). It brings you only product decisions, settings and pushes.
 - At each milestone, tell W9 to run the merge train (9.2).
 - When an agent goes wrong the same way twice, tell W9 to fix the docs (9.9).
