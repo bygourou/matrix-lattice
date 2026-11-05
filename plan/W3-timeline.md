@@ -17,13 +17,16 @@ passed sanitised (ammonia allow-list from element-web `HtmlUtils`), rendering is
 - [x] **3.2a Send text** (M1) — plain + markdown (pulldown-cmark → `formatted_body`),
   emote, notice.
   Needs `#![recursion_limit = "256"]` in core/src/lib.rs (w3-1, done on main by W9, uncommitted there when checked): without it the crate does not compile.
-- [ ] **3.2b Send queue** (M1) — local echo, failed send + retry/cancel, send queue state
+- [x] **3.2b Send queue** (M1) — local echo, failed send + retry/cancel, send queue state
   per room.
-- [ ] **3.3 Replies, edits, redactions** (M1) — reply (incl. in thread), edit + edit
+  Send queue state is per room (`SendQueue{room, enabled}`); retry re-enables the room queue, error watch restarts on each client set.
+- [x] **3.3 Replies, edits, redactions** (M1) — reply (incl. in thread), edit + edit
   history fetch, redact with reason.
-- [ ] **3.4 Reactions** (M1) — toggle, aggregated counts with senders.
-- [ ] **3.5 Receipts, read marker, typing** (M1) — send read receipt / fully-read,
+  Replies always go to the live timeline (like SendText); edit/redact/history act on the room's current timeline. Edits keep the msgtype.
+- [x] **3.4 Reactions** (M1) — toggle, aggregated counts with senders.
+- [x] **3.5 Receipts, read marker, typing** (M1) — send read receipt / fully-read,
   private receipts setting, read-by avatars per event, typing notices in/out.
+  Read receipt and fully-read marker go in one `/read_markers` request; `MarkRead{None}` uses the live timeline even while focused. Typing watch is for one room at a time (`WatchTyping`).
 - [x] **3.6 Media download** (M1) — `MediaCmd::Fetch{source, thumbnail size}` with
   encrypted media decryption, disk cache (LRU, size-bounded), blurhash.
   D22 applied (3.6b): encrypted media cached as ciphertext, decrypted per read into `cache_dir/media-tmp` (1 h TTL, swept on fetch): location conflicts with D22's wording, awaiting Em's call. Encrypted thumbnails return the full file. A file above 500 MiB is kept until the next eviction pass.

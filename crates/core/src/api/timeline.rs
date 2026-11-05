@@ -446,6 +446,111 @@ pub enum TimelineCmd {
         /// The `msgtype`.
         kind: TextKind,
     },
+    /// Retries a failed send (also re-enables the send queue); answers [`TimelineEvt::Done`].
+    RetrySend {
+        /// Echoed back in the answer.
+        request: RequestId,
+        /// The room.
+        room: RoomId,
+        /// The local echo (`EventKey::Local`).
+        key: EventKey,
+    },
+    /// Cancels a queued or failed local echo; answers [`TimelineEvt::Done`].
+    CancelSend {
+        /// Echoed back in the answer.
+        request: RequestId,
+        /// The room.
+        room: RoomId,
+        /// The local echo (`EventKey::Local`).
+        key: EventKey,
+    },
+    /// Replies to an event (in the room's live timeline); answers [`TimelineEvt::Queued`].
+    Reply {
+        /// Echoed back in the answer.
+        request: RequestId,
+        /// The room.
+        room: RoomId,
+        /// The event replied to.
+        to: EventId,
+        /// The text typed by the user.
+        body: String,
+        /// How to interpret `body`.
+        format: TextFormat,
+        /// The `msgtype`.
+        kind: TextKind,
+    },
+    /// Replaces the text of one of the user's messages; answers [`TimelineEvt::Done`].
+    Edit {
+        /// Echoed back in the answer.
+        request: RequestId,
+        /// The room.
+        room: RoomId,
+        /// The message to edit.
+        key: EventKey,
+        /// The new text.
+        body: String,
+        /// How to interpret `body`.
+        format: TextFormat,
+    },
+    /// Redacts an event, with an optional reason; answers [`TimelineEvt::Done`].
+    Redact {
+        /// Echoed back in the answer.
+        request: RequestId,
+        /// The room.
+        room: RoomId,
+        /// The event to redact.
+        key: EventKey,
+        /// Reason shown to the room.
+        reason: Option<String>,
+    },
+    /// Fetches the edit history of a message; answers [`TimelineEvt::EditHistory`].
+    FetchEditHistory {
+        /// Echoed back in the answer.
+        request: RequestId,
+        /// The room.
+        room: RoomId,
+        /// The edited event.
+        event: EventId,
+    },
+    /// Adds the user's reaction `reaction` to an event, or removes it if already there;
+    /// answers [`TimelineEvt::ReactionToggled`].
+    ToggleReaction {
+        /// Echoed back in the answer.
+        request: RequestId,
+        /// The room.
+        room: RoomId,
+        /// The event reacted to.
+        key: EventKey,
+        /// The emoji (or other key).
+        reaction: String,
+    },
+    /// Marks the room as read up to `event` (the latest event when `None`): a fully-read
+    /// marker and a read receipt, public or private. No answer; failures go to
+    /// `Event::Error` with no request.
+    MarkRead {
+        /// The room.
+        room: RoomId,
+        /// Up to which event; `None` = the latest one.
+        event: Option<EventId>,
+        /// Send a private receipt instead of a public one.
+        private: bool,
+    },
+    /// Tells the room the user is typing (or stopped). Call on each keystroke: a no-op
+    /// while a notice is active. No answer.
+    SetTyping {
+        /// The room.
+        room: RoomId,
+        /// Typing now.
+        typing: bool,
+    },
+    /// Starts reporting who is typing in `room` as [`TimelineEvt::Typing`] (replaces the
+    /// watch of the previously watched room). No answer.
+    WatchTyping {
+        /// The room.
+        room: RoomId,
+    },
+    /// Stops the typing watch. No answer.
+    StopWatchTyping,
 }
 
 /// Events from the timeline area.
@@ -479,6 +584,41 @@ pub enum TimelineEvt {
         /// The room.
         room: RoomId,
     },
+    /// Answer to [`TimelineCmd::RetrySend`], `CancelSend`, `Edit` and `Redact`: done.
+    Done {
+        /// The request being answered.
+        request: RequestId,
+    },
+    /// Answer to [`TimelineCmd::FetchEditHistory`], oldest first.
+    EditHistory {
+        /// The request being answered.
+        request: RequestId,
+        /// The edited event.
+        event: EventId,
+        /// Every version of the message.
+        revisions: Vec<EditRevision>,
+    },
+    /// Answer to [`TimelineCmd::ToggleReaction`].
+    ReactionToggled {
+        /// The request being answered.
+        request: RequestId,
+        /// `true` if the reaction was added, `false` if it was removed.
+        added: bool,
+    },
+    /// Who is typing in the watched room (the user excluded).
+    Typing {
+        /// The room.
+        room: RoomId,
+        /// Users typing now.
+        users: Vec<UserId>,
+    },
+    /// The send queue of `room` stopped after a send error, or was re-enabled by a retry.
+    SendQueue {
+        /// The room whose queue changed.
+        room: RoomId,
+        /// `false` while sending is suspended.
+        enabled: bool,
+    },
     /// A message was sent while the room's timeline was focused on an older event: the
     /// core sent it to the live timeline and re-opened the list there (the list stream gets a
     /// `Reset` when a list of the room is open).
@@ -486,4 +626,15 @@ pub enum TimelineEvt {
         /// The room.
         room: RoomId,
     },
+}
+
+/// One version of an edited message.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct EditRevision {
+    /// Plain-text body of this version.
+    pub body: String,
+    /// Sanitised HTML of this version, if any.
+    pub formatted_html: Option<String>,
+    /// When this version was sent, ms since the epoch.
+    pub timestamp_ms: u64,
 }

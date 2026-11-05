@@ -229,9 +229,8 @@ impl Registry {
     /// login, or a switch of account all start from nothing. Started once per registry,
     /// on first use.
     ///
-    /// By design the task lives as long as the process: it holds a `CoreCtx` clone and
-    /// ends only when the client watch's sender is dropped with the context. It costs
-    /// one parked task, and it is what makes every account change reach the registry.
+    /// The task is registered with the core under `timeline.watch`: it is aborted when
+    /// the core stops, so it lives as long as the core, not longer.
     fn ensure_watcher(&self, ctx: &CoreCtx) {
         {
             let mut state = lock(&self.state);
@@ -242,17 +241,19 @@ impl Registry {
         }
         let mut changes = ctx.client_changes();
         let reg = self.clone();
-        let ctx = ctx.clone();
-        tokio::spawn(async move {
+        let watch_ctx = ctx.clone();
+        let task = tokio::spawn(async move {
             // A watch keeps only the latest value: a logout then a login between two
             // polls shows up as one change, which must still drop everything.
             while changes.changed().await.is_ok() {
-                reg.drop_all(&ctx);
+                reg.drop_all(&watch_ctx);
             }
         });
+        ctx.replace_task("timeline.watch", task.abort_handle());
     }
 
-    /// Drops every warm timeline and focus, and cancels the lists of the running ones.
+    /// Drops every warm timeline and focus, cancels the lists of the running ones, and
+    /// aborts the typing watch: all of them belong to the account that is gone.
     fn drop_all(&self, ctx: &CoreCtx) {
         let rooms: Vec<RoomId> = {
             let mut state = lock(&self.state);
@@ -264,6 +265,8 @@ impl Registry {
         for room in rooms {
             ctx.lists().cancel(&ListKey::Timeline(room));
         }
+        // Registered by receipts::watch_typing under this key.
+        ctx.abort_task("timeline.typing");
     }
 }
 
@@ -401,10 +404,43 @@ pub(super) async fn live_for_send(
     ctx: &CoreCtx,
     room: &RoomId,
 ) -> Result<(Arc<Timeline>, bool), TimelineError> {
-    live(reg, ctx, room).await.map_err(|failure| match failure {
+    live(reg, ctx, room).await.map_err(to_error)
+}
+
+/// The timeline `room` is shown with: the focused one, or the live one when no focus is
+/// set. Built if needed, and marked most recent.
+pub(super) async fn current(
+    reg: &Registry,
+    ctx: &CoreCtx,
+    room: &RoomId,
+) -> Result<Arc<Timeline>, TimelineError> {
+    open(reg, ctx, room).await.map_err(to_error)
+}
+
+/// The live timeline of `room`, whatever its focus. Without a focus it is the open one,
+/// so it is cached and marked recent. With a focus the open timeline is the focused one:
+/// a fresh live timeline is built and not stored, so the room keeps one open timeline and
+/// one list producer. Used by commands that only need the live state (mark read).
+pub(super) async fn live_peek(
+    reg: &Registry,
+    ctx: &CoreCtx,
+    room: &RoomId,
+) -> Result<Arc<Timeline>, TimelineError> {
+    if reg.focus_of(room).is_none() {
+        return current(reg, ctx, room).await;
+    }
+    reg.ensure_watcher(ctx);
+    let client = client(ctx)?;
+    let sdk_room = sdk_room(&client, room).map_err(to_error)?;
+    build(&sdk_room, None).await
+}
+
+/// The error a caller sees. A malformed room id is reported as an unknown room.
+fn to_error(failure: Failure) -> TimelineError {
+    match failure {
         Failure::Timeline(err) => err,
         Failure::InvalidRoomId => TimelineError::RoomNotFound,
-    })
+    }
 }
 
 async fn live(
@@ -650,9 +686,11 @@ mod tests {
     use wiremock::matchers::{method, path};
     use wiremock::{Mock, ResponseTemplate};
 
+    use super::super::TimelineHandler;
     use super::*;
-    use crate::api::timeline::{TextFormat, TextKind};
+    use crate::api::timeline::{EventKey, TextFormat, TextKind, TimelineCmd};
     use crate::api::{LIST_CAPACITY, ListStream, list_channel};
+    use crate::ctx::AreaHandler;
     use crate::test_util::{self, await_event};
 
     /// Upper bound for any wait in these tests. A passing test never comes close.
@@ -1144,6 +1182,255 @@ mod tests {
             reg.cached(&room).is_some(),
             "a current timeline is not stored"
         );
+    }
+
+    #[tokio::test]
+    async fn watcher_stops_with_the_core() {
+        let (_server, client) = logged_in_room().await;
+        let (_dir, ctx, _rx) = context(&client);
+        let reg = Registry::default();
+        let room = RoomId::from(ROOM);
+        let (sink, mut stream) = list_channel::<TimelineItem>(LIST_CAPACITY);
+        subscribe(
+            &reg,
+            ListSubscription::new(ListKey::Timeline(room.clone()), sink),
+            &ctx,
+        )
+        .await;
+        assert!(matches!(next_diff(&mut stream).await, ListDiff::Reset(_)));
+
+        // The watcher is a core task: once the core's tasks are aborted, a client change
+        // must drop nothing. Yielding lets the runtime run whatever is still alive.
+        ctx.abort_all_tasks();
+        ctx.set_client(None);
+        for _ in 0..10 {
+            tokio::task::yield_now().await;
+        }
+        assert!(reg.cached(&room).is_some(), "the watcher outlived the core");
+    }
+
+    #[tokio::test]
+    async fn current_is_the_open_timeline() {
+        let (_server, client) = logged_in_room().await;
+        let (_dir, ctx, _rx) = context(&client);
+        let reg = Registry::default();
+        let room = RoomId::from(ROOM);
+
+        let first = current(&reg, &ctx, &room).await.expect("timeline builds");
+        let again = current(&reg, &ctx, &room)
+            .await
+            .expect("timeline is cached");
+        assert!(Arc::ptr_eq(&first, &again), "a second timeline was built");
+
+        let unknown = RoomId::from("!unknown:localhost");
+        assert!(matches!(
+            current(&reg, &ctx, &unknown).await,
+            Err(TimelineError::RoomNotFound)
+        ));
+        let malformed = RoomId::from("not a room id");
+        assert!(matches!(
+            current(&reg, &ctx, &malformed).await,
+            Err(TimelineError::RoomNotFound)
+        ));
+
+        ctx.set_client(None);
+        assert!(matches!(
+            current(&reg, &ctx, &room).await,
+            Err(TimelineError::NotLoggedIn)
+        ));
+    }
+
+    /// One request-carrying command per kind, all aimed at `room`, each with a fresh id.
+    fn commands(room: &RoomId) -> Vec<(RequestId, TimelineCmd)> {
+        let event = || EventId::from("$event:localhost");
+        let key = || EventKey::Local("txn".to_owned());
+        let text = || "hello".to_owned();
+        let cmd = |request| (request, room.clone());
+        let mut out = Vec::new();
+        let (request, room2) = cmd(RequestId::next());
+        out.push((
+            request,
+            TimelineCmd::PaginateBackwards {
+                request,
+                room: room2,
+                num_events: 20,
+            },
+        ));
+        let (request, room2) = cmd(RequestId::next());
+        out.push((
+            request,
+            TimelineCmd::Focus {
+                request,
+                room: room2,
+                event: None,
+            },
+        ));
+        let (request, room2) = cmd(RequestId::next());
+        out.push((
+            request,
+            TimelineCmd::SendText {
+                request,
+                room: room2,
+                body: text(),
+                format: TextFormat::Plain,
+                kind: TextKind::Text,
+            },
+        ));
+        let (request, room2) = cmd(RequestId::next());
+        out.push((
+            request,
+            TimelineCmd::RetrySend {
+                request,
+                room: room2,
+                key: key(),
+            },
+        ));
+        let (request, room2) = cmd(RequestId::next());
+        out.push((
+            request,
+            TimelineCmd::CancelSend {
+                request,
+                room: room2,
+                key: key(),
+            },
+        ));
+        let (request, room2) = cmd(RequestId::next());
+        out.push((
+            request,
+            TimelineCmd::Reply {
+                request,
+                room: room2,
+                to: event(),
+                body: text(),
+                format: TextFormat::Plain,
+                kind: TextKind::Text,
+            },
+        ));
+        let (request, room2) = cmd(RequestId::next());
+        out.push((
+            request,
+            TimelineCmd::Edit {
+                request,
+                room: room2,
+                key: key(),
+                body: text(),
+                format: TextFormat::Plain,
+            },
+        ));
+        let (request, room2) = cmd(RequestId::next());
+        out.push((
+            request,
+            TimelineCmd::Redact {
+                request,
+                room: room2,
+                key: key(),
+                reason: None,
+            },
+        ));
+        let (request, room2) = cmd(RequestId::next());
+        out.push((
+            request,
+            TimelineCmd::FetchEditHistory {
+                request,
+                room: room2,
+                event: event(),
+            },
+        ));
+        let (request, room2) = cmd(RequestId::next());
+        out.push((
+            request,
+            TimelineCmd::ToggleReaction {
+                request,
+                room: room2,
+                key: EventKey::Remote(event()),
+                reaction: "+1".to_owned(),
+            },
+        ));
+        out
+    }
+
+    /// Asserts exactly one `Error` answers `request`.
+    fn assert_one_answer(rx: &mut broadcast::Receiver<Event>, request: RequestId) {
+        let mut answers = 0;
+        while let Ok(evt) = rx.try_recv() {
+            if matches!(evt, Event::Error { request: Some(got), .. } if got == request) {
+                answers += 1;
+            }
+        }
+        assert_eq!(answers, 1, "{request:?} must get exactly one answer");
+    }
+
+    #[tokio::test]
+    async fn commands_with_a_request_always_get_an_answer() {
+        let (_server, client) = logged_in_room().await;
+        let (_dir, ctx, mut rx) = context(&client);
+        let reg = Registry::default();
+        let handler = TimelineHandler {
+            registry: reg.clone(),
+        };
+        let unknown = RoomId::from("!unknown:localhost");
+
+        // Commands on an unknown room change nothing: each must still answer, once.
+        for (request, cmd) in commands(&unknown) {
+            handler.handle(cmd, &ctx).await;
+            assert_one_answer(&mut rx, request);
+        }
+
+        // The same without a client.
+        ctx.set_client(None);
+        for (request, cmd) in commands(&unknown) {
+            handler.handle(cmd, &ctx).await;
+            assert_one_answer(&mut rx, request);
+        }
+    }
+
+    #[tokio::test]
+    async fn live_peek_leaves_the_focus_and_the_open_timeline_alone() {
+        let (_server, client) = logged_in_room().await;
+        let (_dir, ctx, _rx) = context(&client);
+        let reg = Registry::default();
+        let room = RoomId::from(ROOM);
+        let open = current(&reg, &ctx, &room).await.expect("timeline opens");
+
+        // Without a focus the open timeline is the live one.
+        let peeked = live_peek(&reg, &ctx, &room).await.expect("live timeline");
+        assert!(
+            Arc::ptr_eq(&open, &peeked),
+            "a second live timeline was built"
+        );
+
+        // With a focus, peeking builds a live timeline that is not stored.
+        lock(&reg.state)
+            .focus
+            .insert(room.clone(), event_id!("$old:localhost").to_owned());
+        let peeked = live_peek(&reg, &ctx, &room).await.expect("live timeline");
+        assert!(
+            !Arc::ptr_eq(&open, &peeked),
+            "the live timeline is the focused one"
+        );
+        let cached = reg.cached(&room).expect("the room is still open");
+        assert!(
+            Arc::ptr_eq(&open, &cached),
+            "live_peek replaced the open timeline"
+        );
+        assert!(reg.focus_of(&room).is_some(), "live_peek cleared the focus");
+    }
+
+    #[tokio::test]
+    async fn client_change_aborts_the_typing_watch() {
+        let (_server, client) = logged_in_room().await;
+        let (_dir, ctx, _rx) = context(&client);
+        let reg = Registry::default();
+        reg.ensure_watcher(&ctx);
+        let typing = tokio::spawn(std::future::pending::<()>());
+        ctx.replace_task("timeline.typing", typing.abort_handle());
+
+        ctx.set_client(None);
+
+        let end = tokio::time::timeout(TIMEOUT, typing)
+            .await
+            .expect("the typing watch ends in time");
+        assert!(end.unwrap_err().is_cancelled(), "the typing watch survived");
     }
 
     #[tokio::test]

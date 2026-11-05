@@ -1,8 +1,13 @@
 //! Timeline area (W3). The handler only dispatches; features live in sibling files.
 
 mod compose;
+mod edit;
 mod error;
 mod item;
+mod key;
+mod queue;
+mod reactions;
+mod receipts;
 mod registry;
 mod send;
 mod state;
@@ -44,7 +49,71 @@ impl AreaHandler for TimelineHandler {
                 format,
                 kind,
             } => send::handle(&self.registry, request, room, body, format, kind, ctx).await,
+            TimelineCmd::RetrySend { request, room, key } => {
+                queue::retry(&self.registry, request, room, key, ctx).await
+            }
+            TimelineCmd::CancelSend { request, room, key } => {
+                queue::cancel(&self.registry, request, room, key, ctx).await
+            }
+            TimelineCmd::Reply {
+                request,
+                room,
+                to,
+                body,
+                format,
+                kind,
+            } => {
+                let args = edit::Reply {
+                    request,
+                    room,
+                    to,
+                    body,
+                    format,
+                    kind,
+                };
+                edit::reply(&self.registry, args, ctx).await
+            }
+            TimelineCmd::Edit {
+                request,
+                room,
+                key,
+                body,
+                format,
+            } => edit::edit(&self.registry, request, room, key, body, format, ctx).await,
+            TimelineCmd::Redact {
+                request,
+                room,
+                key,
+                reason,
+            } => edit::redact(&self.registry, request, room, key, reason, ctx).await,
+            TimelineCmd::FetchEditHistory {
+                request,
+                room,
+                event,
+            } => edit::history(&self.registry, request, room, event, ctx).await,
+            TimelineCmd::ToggleReaction {
+                request,
+                room,
+                key,
+                reaction,
+            } => reactions::toggle(&self.registry, request, room, key, reaction, ctx).await,
+            TimelineCmd::MarkRead {
+                room,
+                event,
+                private,
+            } => receipts::mark_read(&self.registry, room, event, private, ctx).await,
+            TimelineCmd::SetTyping { room, typing } => {
+                receipts::set_typing(&self.registry, room, typing, ctx).await
+            }
+            TimelineCmd::WatchTyping { room } => {
+                receipts::watch_typing(&self.registry, room, ctx).await
+            }
+            TimelineCmd::StopWatchTyping => receipts::stop_watch_typing(ctx),
         }
+    }
+
+    fn start(&self, ctx: &CoreCtx) {
+        queue::start(ctx);
     }
 
     async fn subscribe_list(&self, sub: ListSubscription, ctx: &CoreCtx) {

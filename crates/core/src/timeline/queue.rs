@@ -1,0 +1,536 @@
+//! Send queue: retry and cancel of local echoes (W3.2b), and the watch on queue errors.
+
+use matrix_sdk::send_queue::SendHandle;
+use tokio::sync::broadcast::error::RecvError;
+
+use crate::api::timeline::{EventKey, TimelineEvt};
+use crate::api::{Area, ErrorKind, Event, RequestId, RoomId};
+use crate::ctx::CoreCtx;
+
+use super::TimelineError;
+use super::key::item_id;
+use super::registry::{self, Registry};
+
+/// Handles `TimelineCmd::RetrySend`: answers `Done`, or an error.
+pub(super) async fn retry(
+    reg: &Registry,
+    request: RequestId,
+    room: RoomId,
+    key: EventKey,
+    ctx: &CoreCtx,
+) {
+    match unwedge_echo(reg, ctx, &room, &key).await {
+        Ok(()) => ctx.emit(Event::Timeline(TimelineEvt::Done { request })),
+        Err(kind) => ctx.error(Area::Timeline, Some(request), kind),
+    }
+}
+
+/// Handles `TimelineCmd::CancelSend`: answers `Done`, or an error.
+pub(super) async fn cancel(
+    reg: &Registry,
+    request: RequestId,
+    room: RoomId,
+    key: EventKey,
+    ctx: &CoreCtx,
+) {
+    match abort_echo(reg, ctx, &room, &key).await {
+        Ok(()) => ctx.emit(Event::Timeline(TimelineEvt::Done { request })),
+        Err(kind) => ctx.error(Area::Timeline, Some(request), kind),
+    }
+}
+
+/// Called by `TimelineHandler::start`: (re)starts the queue error watch whenever a client
+/// is set (login, restore). Registered under `timeline.queue_client`.
+pub(super) fn start(ctx: &CoreCtx) {
+    let watch_ctx = ctx.clone();
+    let mut changes = ctx.client_changes();
+    let task = tokio::spawn(async move {
+        loop {
+            start_error_watch(&watch_ctx).await;
+            if changes.changed().await.is_err() {
+                break;
+            }
+        }
+    });
+    ctx.replace_task("timeline.queue_client", task.abort_handle());
+}
+
+/// Starts reporting the client's send queue errors: each one disables the queue, so each
+/// emits `SendQueue { enabled: false }`. Registered under `timeline.queue_errors`; a later
+/// call replaces the watch. Does nothing without a logged-in client.
+pub(super) async fn start_error_watch(ctx: &CoreCtx) {
+    let Some(client) = ctx.client() else {
+        // Logged out: the previous account's watch must not outlive it.
+        ctx.abort_task("timeline.queue_errors");
+        return;
+    };
+    let mut errors = client.send_queue().subscribe_errors();
+    let watch_ctx = ctx.clone();
+    let task = tokio::spawn(async move {
+        loop {
+            match errors.recv().await {
+                Ok(error) => watch_ctx.emit(Event::Timeline(TimelineEvt::SendQueue {
+                    room: RoomId::from(error.room_id.to_string()),
+                    enabled: false,
+                })),
+                Err(RecvError::Lagged(missed)) => {
+                    tracing::warn!(missed, "send queue errors were missed");
+                }
+                Err(RecvError::Closed) => break,
+            }
+        }
+    });
+    ctx.replace_task("timeline.queue_errors", task.abort_handle());
+}
+
+/// The SDK room of `room`, for its own send queue.
+fn sdk_room(ctx: &CoreCtx, room: &RoomId) -> Result<matrix_sdk::Room, ErrorKind> {
+    let client = ctx
+        .client()
+        .ok_or_else(|| TimelineError::NotLoggedIn.kind())?;
+    let id = matrix_sdk::ruma::RoomId::parse(room.as_str()).map_err(|_| ErrorKind::NotFound)?;
+    client.get_room(&id).ok_or(ErrorKind::NotFound)
+}
+
+/// The send handle of the local echo `key` points to, in the room's open timeline.
+async fn local_echo(
+    reg: &Registry,
+    ctx: &CoreCtx,
+    room: &RoomId,
+    key: &EventKey,
+) -> Result<SendHandle, ErrorKind> {
+    if matches!(key, EventKey::Remote(_)) {
+        return Err(ErrorKind::Other("not a local echo".to_owned()));
+    }
+    let id = item_id(key)?;
+    let timeline = registry::current(reg, ctx, room)
+        .await
+        .map_err(|err| err.kind())?;
+    let items = timeline.items().await;
+    let handle = items
+        .iter()
+        .filter_map(|item| item.as_event())
+        .find(|event| event.identifier() == id)
+        .and_then(|event| event.local_echo_send_handle());
+    handle.ok_or(ErrorKind::NotFound)
+}
+
+/// Retries the echo, then re-enables the send queue of its room (a failed send disables
+/// that room's queue only). The queue is announced as enabled once the retry was accepted.
+async fn unwedge_echo(
+    reg: &Registry,
+    ctx: &CoreCtx,
+    room: &RoomId,
+    key: &EventKey,
+) -> Result<(), ErrorKind> {
+    let handle = local_echo(reg, ctx, room, key).await?;
+    handle
+        .unwedge()
+        .await
+        .map_err(|err| ErrorKind::Other(err.to_string()))?;
+    sdk_room(ctx, room)?.send_queue().set_enabled(true);
+    ctx.emit(Event::Timeline(TimelineEvt::SendQueue {
+        room: room.clone(),
+        enabled: true,
+    }));
+    Ok(())
+}
+
+/// Removes the echo from the queue. Fails when the server already has the event.
+async fn abort_echo(
+    reg: &Registry,
+    ctx: &CoreCtx,
+    room: &RoomId,
+    key: &EventKey,
+) -> Result<(), ErrorKind> {
+    let handle = local_echo(reg, ctx, room, key).await?;
+    match handle.abort().await {
+        Ok(true) => Ok(()),
+        Ok(false) => Err(ErrorKind::Other("already sent".to_owned())),
+        Err(err) => Err(ErrorKind::Other(err.to_string())),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::pin::pin;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::time::Duration;
+
+    use futures_util::StreamExt;
+    use matrix_sdk::Client;
+    use matrix_sdk::ruma::{event_id, room_id};
+    use matrix_sdk::test_utils::mocks::MatrixMockServer;
+    use matrix_sdk_ui::timeline::{EventSendState, Timeline, TimelineItem};
+    use serde_json::json;
+    use tokio::sync::broadcast;
+    use wiremock::{Request, ResponseTemplate};
+
+    use super::*;
+    use crate::api::EventId;
+    use crate::api::timeline::{TextFormat, TextKind};
+    use crate::test_util::{self, await_event};
+    use crate::timeline::send;
+
+    const TIMEOUT: Duration = Duration::from_secs(5);
+
+    const ROOM: &str = "!room:localhost";
+
+    /// A logged-in client that has joined `ROOM`.
+    async fn logged_in_room() -> (MatrixMockServer, Client) {
+        let server = MatrixMockServer::new().await;
+        let client = server.client_builder().build().await;
+        server
+            .sync_joined_room(&client, room_id!("!room:localhost"))
+            .await;
+        (server, client)
+    }
+
+    /// A core context holding `client`, with a temporary data directory.
+    fn context(client: &Client) -> (tempfile::TempDir, CoreCtx, broadcast::Receiver<Event>) {
+        let dir = tempfile::tempdir().unwrap();
+        let (events, rx) = broadcast::channel(64);
+        let ctx = CoreCtx::new(test_util::test_config(dir.path()), events);
+        ctx.set_client(Some(client.clone()));
+        (dir, ctx, rx)
+    }
+
+    /// The homeserver refuses the send for good: the echo wedges and the queue stops.
+    fn forbidden() -> ResponseTemplate {
+        ResponseTemplate::new(403)
+            .set_body_json(json!({ "errcode": "M_FORBIDDEN", "error": "refused" }))
+    }
+
+    /// The homeserver accepts the send.
+    fn sent() -> ResponseTemplate {
+        ResponseTemplate::new(200).set_body_json(json!({ "event_id": "$sent:localhost" }))
+    }
+
+    /// The items of `timeline` now.
+    async fn items_of(timeline: &Timeline) -> Vec<Arc<TimelineItem>> {
+        timeline.items().await.iter().cloned().collect()
+    }
+
+    /// The send state of every local echo in `items`.
+    fn local_states(items: &[Arc<TimelineItem>]) -> Vec<EventSendState> {
+        items
+            .iter()
+            .filter_map(|item| item.as_event()?.send_state().cloned())
+            .collect()
+    }
+
+    /// The key of the first local echo in `items`.
+    fn local_key(items: &[Arc<TimelineItem>]) -> Option<EventKey> {
+        items
+            .iter()
+            .filter_map(|item| item.as_event())
+            .find_map(|event| {
+                event
+                    .transaction_id()
+                    .map(|txn| EventKey::Local(txn.to_string()))
+            })
+    }
+
+    /// Follows the timeline's diffs until `done` holds for its items, or the test times out.
+    async fn wait_for(timeline: &Timeline, done: impl Fn(&[Arc<TimelineItem>]) -> bool) -> bool {
+        let (_, diffs) = timeline.subscribe().await;
+        let mut diffs = pin!(diffs);
+        tokio::time::timeout(TIMEOUT, async {
+            loop {
+                let items = items_of(timeline).await;
+                if done(&items) {
+                    return true;
+                }
+                if diffs.next().await.is_none() {
+                    return false;
+                }
+            }
+        })
+        .await
+        .unwrap_or(false)
+    }
+
+    #[tokio::test]
+    async fn retry_unwedges_failed_echo() {
+        let (server, client) = logged_in_room().await;
+        let (_dir, ctx, mut rx) = context(&client);
+        // The room is not encrypted: the send queue asks for its encryption state first.
+        server.mock_room_state_encryption().plain().mount().await;
+        // The first send is refused, the next ones succeed.
+        let sends = Arc::new(AtomicUsize::new(0));
+        let count = sends.clone();
+        server
+            .mock_room_send()
+            .respond_with(move |_: &Request| {
+                if count.fetch_add(1, Ordering::SeqCst) == 0 {
+                    forbidden()
+                } else {
+                    sent()
+                }
+            })
+            .mount()
+            .await;
+        let reg = Registry::default();
+        let room = RoomId::from(ROOM);
+        send::handle(
+            &reg,
+            RequestId::next(),
+            room.clone(),
+            "hello".to_owned(),
+            TextFormat::Plain,
+            TextKind::Text,
+            &ctx,
+        )
+        .await;
+        let timeline = registry::current(&reg, &ctx, &room).await.unwrap();
+        let failed = |items: &[Arc<TimelineItem>]| {
+            local_states(items)
+                .iter()
+                .any(|state| matches!(state, EventSendState::SendingFailed { .. }))
+        };
+        assert!(wait_for(&timeline, failed).await, "the echo never failed");
+        let key = local_key(&items_of(&timeline).await).expect("a local echo");
+
+        let request = RequestId::next();
+        retry(&reg, request, room.clone(), key, &ctx).await;
+
+        let queue_on = await_event(&mut rx, TIMEOUT, |evt| {
+            matches!(
+                evt,
+                Event::Timeline(TimelineEvt::SendQueue { enabled: true, .. })
+            )
+        })
+        .await;
+        assert_eq!(
+            queue_on,
+            Some(Event::Timeline(TimelineEvt::SendQueue {
+                room: RoomId::from(ROOM),
+                enabled: true,
+            })),
+            "the room's send queue was not re-enabled"
+        );
+        let done = await_event(&mut rx, TIMEOUT, |evt| {
+            matches!(evt, Event::Timeline(TimelineEvt::Done { .. }))
+        })
+        .await;
+        assert_eq!(done, Some(Event::Timeline(TimelineEvt::Done { request })));
+        let sent_state = |items: &[Arc<TimelineItem>]| {
+            local_states(items)
+                .iter()
+                .any(|state| matches!(state, EventSendState::Sent { .. }))
+        };
+        assert!(
+            wait_for(&timeline, sent_state).await,
+            "the echo was not sent"
+        );
+        assert_eq!(sends.load(Ordering::SeqCst), 2);
+    }
+
+    #[tokio::test]
+    async fn cancel_aborts_queued_echo() {
+        let (server, client) = logged_in_room().await;
+        let (_dir, ctx, mut rx) = context(&client);
+        server.mock_room_state_encryption().plain().mount().await;
+        // With the queue off the echo stays queued: the server must never see it.
+        client.send_queue().set_enabled(false).await;
+        server
+            .mock_room_send()
+            .ok(event_id!("$never:localhost"))
+            .expect(0)
+            .mount()
+            .await;
+        let reg = Registry::default();
+        let room = RoomId::from(ROOM);
+        send::handle(
+            &reg,
+            RequestId::next(),
+            room.clone(),
+            "hello".to_owned(),
+            TextFormat::Plain,
+            TextKind::Text,
+            &ctx,
+        )
+        .await;
+        let timeline = registry::current(&reg, &ctx, &room).await.unwrap();
+        let queued = |items: &[Arc<TimelineItem>]| !local_states(items).is_empty();
+        assert!(
+            wait_for(&timeline, queued).await,
+            "the echo was never queued"
+        );
+        let key = local_key(&items_of(&timeline).await).expect("a local echo");
+
+        let request = RequestId::next();
+        cancel(&reg, request, room.clone(), key, &ctx).await;
+
+        let done = await_event(&mut rx, TIMEOUT, |evt| {
+            matches!(evt, Event::Timeline(TimelineEvt::Done { .. }))
+        })
+        .await;
+        assert_eq!(done, Some(Event::Timeline(TimelineEvt::Done { request })));
+        let gone = |items: &[Arc<TimelineItem>]| local_states(items).is_empty();
+        assert!(wait_for(&timeline, gone).await, "the echo is still there");
+    }
+
+    #[tokio::test]
+    async fn retry_unknown_key_reports_not_found() {
+        let (_server, client) = logged_in_room().await;
+        let (_dir, ctx, mut rx) = context(&client);
+        let request = RequestId::next();
+
+        retry(
+            &Registry::default(),
+            request,
+            RoomId::from(ROOM),
+            EventKey::Local("unknown".to_owned()),
+            &ctx,
+        )
+        .await;
+
+        let got = await_event(&mut rx, TIMEOUT, |evt| {
+            matches!(
+                evt,
+                Event::Error {
+                    area: Area::Timeline,
+                    ..
+                }
+            )
+        })
+        .await;
+        assert_eq!(
+            got,
+            Some(Event::Error {
+                area: Area::Timeline,
+                request: Some(request),
+                kind: ErrorKind::NotFound,
+            })
+        );
+    }
+
+    #[tokio::test]
+    async fn remote_key_is_rejected() {
+        let dir = tempfile::tempdir().unwrap();
+        let (events, mut rx) = broadcast::channel(16);
+        let ctx = CoreCtx::new(test_util::test_config(dir.path()), events);
+        let key = EventKey::Remote(EventId::from("$abc:localhost"));
+        let reg = Registry::default();
+
+        let retried = RequestId::next();
+        retry(&reg, retried, RoomId::from(ROOM), key.clone(), &ctx).await;
+        let cancelled = RequestId::next();
+        cancel(&reg, cancelled, RoomId::from(ROOM), key, &ctx).await;
+
+        for request in [retried, cancelled] {
+            let got = await_event(&mut rx, TIMEOUT, |evt| {
+                matches!(
+                    evt,
+                    Event::Error {
+                        area: Area::Timeline,
+                        ..
+                    }
+                )
+            })
+            .await;
+            assert_eq!(
+                got,
+                Some(Event::Error {
+                    area: Area::Timeline,
+                    request: Some(request),
+                    kind: ErrorKind::Other("not a local echo".to_owned()),
+                })
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn refused_send_reports_queue_disabled() {
+        let (server, client) = logged_in_room().await;
+        let (_dir, ctx, mut rx) = context(&client);
+        server.mock_room_state_encryption().plain().mount().await;
+        server
+            .mock_room_send()
+            .respond_with(|_: &Request| forbidden())
+            .mount()
+            .await;
+        start_error_watch(&ctx).await;
+
+        send::handle(
+            &Registry::default(),
+            RequestId::next(),
+            RoomId::from(ROOM),
+            "hello".to_owned(),
+            TextFormat::Plain,
+            TextKind::Text,
+            &ctx,
+        )
+        .await;
+
+        let got = await_event(&mut rx, TIMEOUT, |evt| {
+            matches!(
+                evt,
+                Event::Timeline(TimelineEvt::SendQueue { enabled: false, .. })
+            )
+        })
+        .await;
+        assert_eq!(
+            got,
+            Some(Event::Timeline(TimelineEvt::SendQueue {
+                room: RoomId::from(ROOM),
+                enabled: false,
+            })),
+            "the queue error was not reported for its room"
+        );
+    }
+
+    #[tokio::test]
+    async fn queue_start_restarts_watch_on_client_change() {
+        let (_server_a, client_a) = logged_in_room().await;
+        let (_dir, ctx, mut rx) = context(&client_a);
+        start(&ctx);
+        // The watch of the first client is running before the account changes.
+        tokio::task::yield_now().await;
+
+        // A second account whose sends are refused.
+        let server_b = MatrixMockServer::new().await;
+        let client_b = server_b.client_builder().build().await;
+        server_b
+            .sync_joined_room(&client_b, room_id!("!room:localhost"))
+            .await;
+        server_b.mock_room_state_encryption().plain().mount().await;
+        server_b
+            .mock_room_send()
+            .respond_with(|_: &Request| forbidden())
+            .mount()
+            .await;
+        ctx.set_client(Some(client_b));
+        // The restarted watch subscribes to the new client's errors before its send fails.
+        tokio::task::yield_now().await;
+
+        send::handle(
+            &Registry::default(),
+            RequestId::next(),
+            RoomId::from(ROOM),
+            "hello".to_owned(),
+            TextFormat::Plain,
+            TextKind::Text,
+            &ctx,
+        )
+        .await;
+
+        let got = await_event(&mut rx, TIMEOUT, |evt| {
+            matches!(
+                evt,
+                Event::Timeline(TimelineEvt::SendQueue { enabled: false, .. })
+            )
+        })
+        .await;
+        assert_eq!(
+            got,
+            Some(Event::Timeline(TimelineEvt::SendQueue {
+                room: RoomId::from(ROOM),
+                enabled: false,
+            })),
+            "the new account's queue errors were not watched"
+        );
+    }
+}
