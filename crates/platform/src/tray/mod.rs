@@ -9,12 +9,20 @@
 //!
 //! Events (click, menu items) reach the app through a [`TrayCallback`] given to the OS
 //! implementation at construction.
+//!
+//! With the `tray` feature, `linux.rs` (GTK thread) and `windows.rs` (event loop thread)
+//! implement [`Tray`] with tray-icon and muda.
 
 pub mod icon;
+#[cfg(all(feature = "tray", target_os = "linux"))]
+pub mod linux;
+#[cfg(all(feature = "tray", target_os = "windows"))]
+pub mod windows;
 
 use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::PoisonError;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use lattice_core::ports::PortError;
 
@@ -59,12 +67,58 @@ pub enum TrayEvent {
     Quit,
 }
 
+/// Menu item id of "Show/Hide" in the tray menu. The app's menu handler routes it with
+/// [`event_for_menu_id`].
+pub const MENU_ID_TOGGLE: &str = "tray.toggle";
+/// Menu item id of "Quit" in the tray menu.
+pub const MENU_ID_QUIT: &str = "tray.quit";
+
+/// Maps a menu item id to the tray event it sends. Returns `None` for any other id.
+pub fn event_for_menu_id(id: &str) -> Option<TrayEvent> {
+    match id {
+        MENU_ID_TOGGLE => Some(TrayEvent::ToggleWindow),
+        MENU_ID_QUIT => Some(TrayEvent::Quit),
+        _ => None,
+    }
+}
+
+/// Claims the one-tray slot `slot` of the process. Fails when it is already taken.
+#[cfg_attr(
+    not(all(feature = "tray", any(target_os = "linux", target_os = "windows"))),
+    allow(dead_code)
+)]
+pub(crate) fn claim(slot: &AtomicBool) -> Result<(), PortError> {
+    if slot.swap(true, Ordering::SeqCst) {
+        Err(PortError::Failed("a tray icon already exists".to_owned()))
+    } else {
+        Ok(())
+    }
+}
+
+/// Frees the one-tray slot `slot`, after [`claim`].
+#[cfg_attr(
+    not(all(feature = "tray", any(target_os = "linux", target_os = "windows"))),
+    allow(dead_code)
+)]
+pub(crate) fn release(slot: &AtomicBool) {
+    slot.store(false, Ordering::SeqCst);
+}
+
 /// Receives the [`TrayEvent`]s of an OS tray. Given to the OS implementation at
-/// construction and called from the OS event thread.
+/// construction.
+///
+/// It runs on the OS event thread (the GTK thread on Linux, the event loop on Windows), so
+/// it must return quickly: blocking there freezes the tray. It must not drop the tray that
+/// sent the event.
 pub type TrayCallback = Arc<dyn Fn(TrayEvent) + Send + Sync>;
 
 /// Shows the tray icon and its tooltip. Implemented per OS, by [`NoopTray`] and by
 /// [`MemoryTray`] for tests.
+///
+/// The calls come from the app thread. The Windows tray applies them on the event-loop
+/// thread that created it and fails with [`PortError::Unavailable`] anywhere else. The
+/// Linux tray queues them for its GTK thread and returns at once, so an error that happens
+/// there is logged, not returned.
 pub trait Tray: Send + Sync + 'static {
     /// Sets the icon for `state` and the tooltip. The tooltip is the app name, or the
     /// window title when Element shows one (unread count).
@@ -233,6 +287,25 @@ mod tests {
                 },
             ]
         );
+    }
+
+    #[test]
+    fn menu_ids_map_to_events() {
+        assert_eq!(
+            event_for_menu_id(MENU_ID_TOGGLE),
+            Some(TrayEvent::ToggleWindow)
+        );
+        assert_eq!(event_for_menu_id(MENU_ID_QUIT), Some(TrayEvent::Quit));
+        assert_eq!(event_for_menu_id("menu.app.quit"), None);
+    }
+
+    #[test]
+    fn one_tray_per_slot() {
+        let slot = AtomicBool::new(false);
+        assert!(claim(&slot).is_ok());
+        assert!(claim(&slot).is_err());
+        release(&slot);
+        assert!(claim(&slot).is_ok());
     }
 
     #[test]
