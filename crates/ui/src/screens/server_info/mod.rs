@@ -115,6 +115,7 @@ mod tests {
 
     fn info() -> ServerInfo {
         ServerInfo {
+            oidc_issuer: None,
             homeserver_url: "https://matrix.example.org".to_owned(),
             versions: vec!["v1.11".to_owned()],
             login_flows: vec![LoginFlow::Sso {

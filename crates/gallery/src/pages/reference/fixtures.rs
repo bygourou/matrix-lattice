@@ -6,6 +6,7 @@ use lattice_core::api::session::{LoginFlow, ServerInfo, SsoProvider};
 /// A small homeserver: three spec versions, password and SSO with two providers.
 pub fn loaded() -> ServerInfo {
     ServerInfo {
+        oidc_issuer: None,
         homeserver_url: "https://matrix.example.org".to_owned(),
         versions: ["v1.9", "v1.10", "v1.11"]
             .map(str::to_owned)
@@ -25,6 +26,7 @@ pub fn loaded() -> ServerInfo {
 /// name.
 pub fn loaded_long() -> ServerInfo {
     ServerInfo {
+        oidc_issuer: None,
         homeserver_url: "https://matrix.long-example-organisation.example.net:8448".to_owned(),
         versions: (1..=20).map(|minor| format!("v1.{minor}")).collect(),
         login_flows: vec![
@@ -51,6 +53,7 @@ pub fn loaded_long() -> ServerInfo {
 /// A homeserver that lists no spec version and no login flow.
 pub fn loaded_empty() -> ServerInfo {
     ServerInfo {
+        oidc_issuer: None,
         homeserver_url: "https://matrix.example.org".to_owned(),
         versions: Vec::new(),
         login_flows: Vec::new(),
@@ -61,6 +64,7 @@ pub fn loaded_empty() -> ServerInfo {
 /// A homeserver whose only login flow is SSO, with no identity provider listed.
 pub fn sso_no_providers() -> ServerInfo {
     ServerInfo {
+        oidc_issuer: None,
         homeserver_url: "https://matrix.example.org".to_owned(),
         versions: vec!["v1.11".to_owned()],
         login_flows: vec![LoginFlow::Sso {
