@@ -5,9 +5,18 @@
 //! by every OS. Each OS has its own file that provides [`DesktopNotifier`]:
 //! - `linux.rs`: Linux and the BSDs (click callback through `wait_for_action`).
 //! - `macos.rs`: notifications are attributed to the app bundle, so they only show from
-//!   a packaged `.app` whose bundle identifier is [`brand::APP_ID`]. No click callback.
+//!   a packaged `.app` whose bundle identifier is [`brand::APP_ID`]. Clicks reach the app
+//!   only in that case: otherwise the notification is attributed to Finder and the click
+//!   is not routed to us. The notification has an "Open" button: macOS does report a
+//!   click, but notify-rust (through mac-notification-sys) only waits for a response when
+//!   the notification has an action button. `on_click` gets `"default"` for the body and
+//!   for the button alike.
 //! - `windows.rs`: notifications are attributed through the AUMID [`brand::APP_ID`],
-//!   which must match the Start menu shortcut made by the installer. No click callback.
+//!   which must match the Start menu shortcut made by the installer. A body click is
+//!   routed back to the app only with that AUMID registered.
+//!
+//! Each OS notifier waits for its click on a thread of its own, one per shown
+//! notification, counted by the `watchers` module (cap: 16 threads).
 
 #[cfg(any(
     target_os = "linux",
@@ -74,6 +83,107 @@ const DEFAULT_SOUND: &str = "NSUserNotificationDefaultSoundName";
 ))]
 fn sound_for(silent: bool) -> Option<&'static str> {
     if silent { None } else { Some(DEFAULT_SOUND) }
+}
+
+/// Click-watcher bookkeeping for the OS notifiers: a cap on the threads alive at once.
+#[cfg(any(
+    target_os = "linux",
+    target_os = "freebsd",
+    target_os = "openbsd",
+    target_os = "netbsd",
+    target_os = "dragonfly",
+    target_os = "windows",
+    target_os = "macos"
+))]
+mod watchers {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    /// Most click-watcher threads alive at once. Beyond this, notifications are still shown
+    /// but their click is not handled.
+    const MAX_WATCHERS: usize = 16;
+
+    /// Counts the click-watcher threads alive now, at most [`MAX_WATCHERS`]. A waiter that
+    /// never gets a response keeps its slot for the rest of the session, so after
+    /// `MAX_WATCHERS` such waiters clicks are no longer handled.
+    #[derive(Debug, Default)]
+    pub(super) struct Watchers(Arc<AtomicUsize>);
+
+    impl Watchers {
+        /// Takes a slot for a new watcher, or returns `None` when `MAX_WATCHERS` are taken.
+        pub(super) fn acquire(&self) -> Option<WatcherSlot> {
+            if self.0.fetch_add(1, Ordering::AcqRel) >= MAX_WATCHERS {
+                self.0.fetch_sub(1, Ordering::AcqRel);
+                return None;
+            }
+            Some(WatcherSlot(Arc::clone(&self.0)))
+        }
+    }
+
+    /// A slot taken from [`Watchers`], released when dropped. The watcher thread owns it, so
+    /// a thread that never starts, or panics, releases it too.
+    #[derive(Debug)]
+    pub(super) struct WatcherSlot(Arc<AtomicUsize>);
+
+    impl Drop for WatcherSlot {
+        fn drop(&mut self) {
+            self.0.fetch_sub(1, Ordering::AcqRel);
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn watcher_cap_skips_beyond_limit() {
+            let watchers = Watchers::default();
+            let mut slots: Vec<WatcherSlot> = (0..MAX_WATCHERS)
+                .filter_map(|_| watchers.acquire())
+                .collect();
+            assert_eq!(slots.len(), MAX_WATCHERS);
+            assert!(watchers.acquire().is_none());
+            assert!(
+                watchers.acquire().is_none(),
+                "refused attempts take no slot"
+            );
+
+            slots.pop();
+            assert!(watchers.acquire().is_some());
+        }
+
+        #[test]
+        fn watcher_slot_released_on_drop() {
+            let watchers = Watchers::default();
+            let slot = watchers.acquire();
+            assert!(slot.is_some());
+            drop(slot);
+
+            let all: Vec<WatcherSlot> = (0..MAX_WATCHERS)
+                .filter_map(|_| watchers.acquire())
+                .collect();
+            assert_eq!(all.len(), MAX_WATCHERS);
+        }
+
+        #[test]
+        fn watcher_slot_released_after_panic() {
+            let watchers = Watchers::default();
+            let mut held: Vec<WatcherSlot> = (0..MAX_WATCHERS - 1)
+                .filter_map(|_| watchers.acquire())
+                .collect();
+            let slot = watchers.acquire().expect("the last slot is free");
+            assert!(watchers.acquire().is_none());
+
+            // The guarded closure owns the slot, as the watcher thread does.
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
+                let _slot = slot;
+                panic!("watcher panicked");
+            }));
+            assert!(result.is_err());
+            assert!(watchers.acquire().is_some());
+            held.clear();
+        }
+    }
 }
 
 /// Do-not-disturb switch, shared by every notifier.
