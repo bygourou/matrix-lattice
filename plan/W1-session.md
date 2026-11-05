@@ -10,11 +10,12 @@ Reference (in `reference/element-web/`, see `docs/reference-map.md`): `apps/web/
 - [x] **1.2 Password login + logout** (M1) — store session (keyring for tokens, sqlite
   store in data dir per account), logout clears both. Test with mock server.
   Deviations: `LoginPassword.password` is a `Password` newtype (redacted `Debug`); contract request w1-1 (`cancel_all` closes the list registry for good, so re-login cannot spawn lists).
-- [ ] **1.2b Erase on logout, robust on Windows** (M1) — drop every client clone
+- [x] **1.2b Erase on logout, robust on Windows** (M1) — drop every client clone
   (sync, room list, timelines) before deleting the store dir, retry with a short backoff;
   if it still fails write a `pending_erase` marker that `Core::start` honours before
   opening any store. Test the marker-then-erase logic with a temp dir (Windows CI covers
   the real case). Decided with Em.
+  Deviations: `erase_pending` runs lazily before the first store open (password login, restore) rather than in `Core::start` (W9 may also call it there). Known gap: sync tasks of W2 may still hold a client clone when the erase starts; the retry and the marker cover it.
 - [x] **1.2c Client builder settings** (M1) — one `build_client` for login, restore and
   OIDC calls `.with_encryption_settings(crate::crypto::encryption_settings())` (w4-2,
   urgent: SDK defaults disable automatic key backup). Until W4 is on main, a local stub

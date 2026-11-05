@@ -41,10 +41,12 @@ async fn password_login(
     if ctx.client().is_some() {
         return Err(SessionError::AlreadyLoggedIn);
     }
+    // Before any store is opened: finish the erases a previous logout could not do.
+    store::erase_pending(&ctx.config().data_dir).await;
     // The store directory is named after the user ID, which the server only reveals in the
     // login answer. So log in on a throwaway in-memory client, then restore the same session
     // (same device, no second login) on the persistent client of that account.
-    let login_client = store::client_builder()
+    let login_client = store::client_builder(exclude_insecure_devices(ctx).await)
         .homeserver_url(homeserver_url)
         .build()
         .await?;
@@ -83,7 +85,14 @@ async fn store_session(
     store::erase(ctx, &saved.user_id).await?;
     let passphrase = store::new_passphrase();
     match open_and_save(ctx, &saved, &passphrase, session).await {
-        Ok(client) => Ok((client, account_of(&saved))),
+        Ok(client) => {
+            // The store is live now: a marker left by an earlier logout must never erase it.
+            let dir = store::store_dir(&ctx.config().data_dir, &saved.user_id);
+            if let Err(err) = store::forget_pending_erase(&ctx.config().data_dir, &dir).await {
+                tracing::warn!(error = %err, "updating the pending-erase marker failed");
+            }
+            Ok((client, account_of(&saved)))
+        }
         Err(err) => {
             erase_or_warn(ctx, &saved.user_id).await;
             Err(err)
@@ -99,10 +108,21 @@ async fn open_and_save(
     session: AuthSession,
 ) -> Result<Client, SessionError> {
     let store_dir = store::store_dir(&ctx.config().data_dir, &saved.user_id);
-    let client = store::build_client(&saved.homeserver_url, &store_dir, passphrase).await?;
+    let client = store::build_client(
+        &saved.homeserver_url,
+        &store_dir,
+        passphrase,
+        exclude_insecure_devices(ctx).await,
+    )
+    .await?;
     client.restore_session(session).await?;
     store::save(ctx, saved, passphrase).await?;
     Ok(client)
+}
+
+/// The "exclude insecure devices" setting, read at client build time (`false` by default).
+async fn exclude_insecure_devices(ctx: &CoreCtx) -> bool {
+    crate::settings::device_bool(ctx, crate::api::settings::EXCLUDE_INSECURE_DEVICES, false).await
 }
 
 /// The view-model of a saved session.
@@ -116,41 +136,61 @@ fn account_of(saved: &SavedSession) -> Account {
 
 /// Handles `SessionCmd::Logout`. Answers `LoggedOut` even when nobody was logged in.
 pub(super) async fn logout(request: RequestId, ctx: &CoreCtx) {
+    logout_with_backoff(request, ctx, store::ERASE_BACKOFF).await;
+}
+
+/// [`logout`] with the retry schedule of the local erase given, so tests can skip the waits.
+async fn logout_with_backoff(request: RequestId, ctx: &CoreCtx, backoff: &[Duration]) {
     match ctx.client() {
-        Some(client) => logout_client(&client, ctx).await,
-        None => erase_saved_accounts(ctx).await,
+        Some(client) => logout_client(client, ctx, backoff).await,
+        None => erase_saved_accounts(ctx, backoff).await,
     }
     ctx.emit(Event::Session(SessionEvt::LoggedOut {
         request: Some(request),
     }));
 }
 
-/// Ends the running session: stops the list producers, drops the client and erases the local
-/// data first, then revokes the session on the server (a failure is only logged).
-async fn logout_client(client: &Client, ctx: &CoreCtx) {
+/// Ends the running session: stops the list producers, drops the app's client, revokes the
+/// session on the server (a failure is only logged), drops our own client so the store is no
+/// longer open, then erases the local data. Windows releases file handles late, so the erase
+/// comes last and retries (see `store::erase_at_logout`).
+async fn logout_client(client: Client, ctx: &CoreCtx, backoff: &[Duration]) {
     ctx.lists().reset();
     ctx.set_client(None);
-    if let Some(user_id) = client.user_id() {
-        erase_or_warn(ctx, user_id.as_str()).await;
+    let user_id = client.user_id().map(|id| id.to_string());
+    revoke(&client).await;
+    drop(client);
+    match user_id {
+        Some(user_id) => erase_at_logout_or_warn(ctx, &user_id, backoff).await,
+        None => {
+            tracing::warn!("logged-in client has no user ID, erasing every saved account");
+            erase_saved_accounts(ctx, backoff).await;
+        }
     }
-    revoke(client).await;
 }
 
 /// Without a running client, erases every account of the index.
-async fn erase_saved_accounts(ctx: &CoreCtx) {
+async fn erase_saved_accounts(ctx: &CoreCtx, backoff: &[Duration]) {
     match store::saved_user_ids(ctx).await {
         Ok(user_ids) => {
             for user_id in user_ids {
-                erase_or_warn(ctx, &user_id).await;
+                erase_at_logout_or_warn(ctx, &user_id, backoff).await;
             }
         }
         Err(err) => tracing::warn!(error = %err, "reading the saved accounts failed"),
     }
 }
 
-/// Erases the local data of `user_id`, logging a failure instead of returning it.
+/// Erases the local data of `user_id` after a failed login, logging a failure instead of returning it.
 async fn erase_or_warn(ctx: &CoreCtx, user_id: &str) {
     if let Err(err) = store::erase(ctx, user_id).await {
+        tracing::warn!(error = %err, "erasing the local session failed");
+    }
+}
+
+/// Erases the local data of `user_id` at logout, logging a failure instead of returning it.
+async fn erase_at_logout_or_warn(ctx: &CoreCtx, user_id: &str, backoff: &[Duration]) {
+    if let Err(err) = store::erase_at_logout(ctx, user_id, backoff).await {
         tracing::warn!(error = %err, "erasing the local session failed");
     }
 }
@@ -546,5 +586,85 @@ mod tests {
         };
         let key = format!("{}/session", account.user_id.as_str());
         assert!(secrets.get(&key).unwrap().is_some());
+    }
+
+    #[tokio::test]
+    async fn login_succeeds_with_exclude_insecure_devices_on() {
+        let server = server_with_login().await;
+        let dir = tempfile::tempdir().unwrap();
+        let (ctx, mut rx) = ctx_in(dir.path());
+        let key = crate::api::settings::EXCLUDE_INSECURE_DEVICES;
+        let settings = ctx.settings().await.unwrap();
+        settings
+            .set(
+                &crate::api::settings::SettingLevel::Device,
+                key,
+                json!(true),
+            )
+            .unwrap();
+        assert!(crate::settings::device_bool(&ctx, key, false).await);
+
+        let account = login(&ctx, &mut rx, &server).await;
+
+        assert!(ctx.client().is_some());
+        assert!(!account.device_id.as_str().is_empty());
+    }
+
+    #[tokio::test]
+    async fn login_runs_erase_pending_first() {
+        let server = server_with_login().await;
+        let dir = tempfile::tempdir().unwrap();
+        let (ctx, mut rx) = ctx_in(dir.path());
+        let data = ctx.config().data_dir.clone();
+        let stale = store::store_dir(&data, "@someone:example.org");
+        tokio::fs::create_dir_all(&stale).await.unwrap();
+        tokio::fs::write(stale.join("state.db"), b"keys")
+            .await
+            .unwrap();
+        let marker = serde_json::to_vec(&vec![stale.clone()]).unwrap();
+        tokio::fs::write(data.join("pending_erase.json"), marker)
+            .await
+            .unwrap();
+
+        login(&ctx, &mut rx, &server).await;
+
+        assert!(!stale.exists());
+        assert!(!data.join("pending_erase.json").exists());
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn logout_records_pending_erase_when_dir_cannot_be_removed() {
+        let server = server_with_login().await;
+        expect_logout(&server, 1).await;
+        let dir = tempfile::tempdir().unwrap();
+        let (ctx, mut rx) = ctx_in(dir.path());
+        let account = login(&ctx, &mut rx, &server).await;
+        let user = account.user_id.as_str();
+        let data = ctx.config().data_dir.clone();
+        let store_dir = store::store_dir(&data, user);
+        // A read-only subdirectory makes the recursive removal fail, as an open handle does on Windows.
+        let locked = store::tests::lock_dir(&store_dir);
+        let request = RequestId::next();
+
+        logout_with_backoff(request, &ctx, &[]).await;
+        let got = await_event(&mut rx, TIMEOUT, |evt| {
+            matches!(evt, Event::Session(SessionEvt::LoggedOut { request: Some(r) }) if *r == request)
+        })
+        .await;
+
+        assert!(got.is_some());
+        assert!(ctx.client().is_none());
+        assert_eq!(ctx.secrets().get(&format!("{user}/session")).unwrap(), None);
+        assert!(store::load_all(&ctx).await.unwrap().is_empty());
+        assert!(store_dir.exists());
+        let pending: Vec<std::path::PathBuf> = serde_json::from_slice(
+            &tokio::fs::read(data.join("pending_erase.json"))
+                .await
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(pending, vec![store_dir.clone()]);
+        store::tests::unlock_dir(&locked);
     }
 }

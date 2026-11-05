@@ -6,8 +6,10 @@ mod server_info;
 mod store;
 
 pub use error::SessionError;
+/// Finishes the erases a previous logout could not do. Call before any store is opened.
+pub use store::erase_pending;
 
-use crate::api::{Event, SessionCmd, SessionEvt};
+use crate::api::{Area, ErrorKind, Event, SessionCmd, SessionEvt};
 use crate::ctx::{AreaHandler, CoreCtx};
 
 /// Handles [`SessionCmd`].
@@ -39,6 +41,17 @@ impl AreaHandler for SessionHandler {
                 let _guard = self.lock.lock().await;
                 login::logout(request, ctx).await;
             }
+            // Temporary: replaced by the features of tasks 1.3 to 1.5.
+            SessionCmd::ReauthPassword { request, .. }
+            | SessionCmd::RestoreSession { request }
+            | SessionCmd::LoginSso { request, .. }
+            | SessionCmd::LoginOidc { request, .. } => ctx.error(
+                Area::Session,
+                Some(request),
+                ErrorKind::Other("not implemented".to_owned()),
+            ),
+            // No RequestId, so no answer is owed.
+            SessionCmd::CancelLogin { .. } => {}
         }
     }
 }

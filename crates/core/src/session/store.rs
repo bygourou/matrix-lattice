@@ -8,6 +8,7 @@ use std::fmt;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
 
 use matrix_sdk::ruma::TransactionId;
 use matrix_sdk::{AuthSession, Client, ClientBuilder};
@@ -22,6 +23,15 @@ use super::SessionError;
 const INDEX_FILE: &str = "accounts.json";
 /// Directory of the per-account stores, in the data dir.
 const ACCOUNTS_DIR: &str = "accounts";
+/// Marker of store directories that could not be erased at logout, in the data dir.
+const PENDING_ERASE_FILE: &str = "pending_erase.json";
+/// Delays before each retry of a failed directory erase (5 attempts in all).
+pub(super) const ERASE_BACKOFF: &[Duration] = &[
+    Duration::from_millis(50),
+    Duration::from_millis(100),
+    Duration::from_millis(200),
+    Duration::from_millis(400),
+];
 /// Characters taken from each `TransactionId` to build a passphrase (2 x 24 = 48).
 const PASSPHRASE_HALF: usize = 24;
 
@@ -201,22 +211,183 @@ pub(super) async fn load_all(
 /// Erases everything saved for `user_id`: keyring entries, index entry and store directory.
 /// Every step runs even when an earlier one fails; the first failure is returned.
 pub(super) async fn erase(ctx: &CoreCtx, user_id: &str) -> Result<(), SessionError> {
+    let dir_result = erase_store_dir(ctx, user_id).await;
+    erase_entries(ctx, user_id).await.and(dir_result)
+}
+
+/// Erases the local data of a logged-out account. Keyring and index entries are always
+/// removed. A store directory that still cannot be removed after the retries is recorded in
+/// the pending-erase marker, so the logout goes on and [`erase_pending`] retries it later.
+pub(super) async fn erase_at_logout(
+    ctx: &CoreCtx,
+    user_id: &str,
+    backoff: &[Duration],
+) -> Result<(), SessionError> {
+    let entries_result = erase_entries(ctx, user_id).await;
+    let data_dir = &ctx.config().data_dir;
+    let dir = store_dir(data_dir, user_id);
+    if let Err(err) = erase_dir_with_retry(&dir, backoff).await {
+        tracing::warn!(error = %err, dir = %dir.display(), "store directory not erased, marked for the next start");
+        if let Err(err) = record_pending_erase(data_dir, &dir).await {
+            tracing::warn!(error = %err, "writing the pending-erase marker failed");
+        }
+    }
+    entries_result
+}
+
+/// Removes the keyring entries and the index entry of `user_id`. Both steps run.
+async fn erase_entries(ctx: &CoreCtx, user_id: &str) -> Result<(), SessionError> {
     let (session_key, passphrase_key) = (session_secret(user_id), passphrase_secret(user_id));
     let keyring_result = keyring(ctx, move |secrets| {
         secrets.delete(&session_key)?;
         secrets.delete(&passphrase_key)
     })
     .await;
+    let index_result = remove_from_index(&ctx.config().data_dir, user_id).await;
+    keyring_result.and(index_result)
+}
 
-    let data_dir = &ctx.config().data_dir;
-    let index_result = remove_from_index(data_dir, user_id).await;
-    let dir_result: Result<(), SessionError> =
-        match tokio::fs::remove_dir_all(store_dir(data_dir, user_id)).await {
-            Ok(()) => Ok(()),
-            Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(()),
-            Err(err) => Err(err.into()),
+/// Removes the store directory of `user_id`, with retries.
+async fn erase_store_dir(ctx: &CoreCtx, user_id: &str) -> Result<(), SessionError> {
+    let dir = store_dir(&ctx.config().data_dir, user_id);
+    erase_dir_with_retry(&dir, ERASE_BACKOFF)
+        .await
+        .map_err(SessionError::from)
+}
+
+/// Removes a directory tree. A failure (on Windows, a file handle still open) is retried after
+/// each delay of `backoff`; a directory that is already gone counts as erased.
+pub(super) async fn erase_dir_with_retry(dir: &Path, backoff: &[Duration]) -> io::Result<()> {
+    let mut delays = backoff.iter();
+    loop {
+        match tokio::fs::remove_dir_all(dir).await {
+            Ok(()) => return Ok(()),
+            Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(()),
+            Err(err) => match delays.next() {
+                Some(delay) => tokio::time::sleep(*delay).await,
+                None => return Err(err),
+            },
+        }
+    }
+}
+
+/// Erases the store directories listed in the pending-erase marker, then rewrites the marker
+/// with the ones that still fail. A corrupt marker is removed. Only directories directly under
+/// `<data_dir>/accounts/` are erased; other paths are dropped from the marker with a warning.
+/// Called before any store is opened (login, restore).
+pub async fn erase_pending(data_dir: &Path) {
+    let dirs = match read_pending_erase(data_dir).await {
+        Ok(dirs) => dirs,
+        Err(err) if err.kind() == io::ErrorKind::InvalidData => {
+            tracing::warn!(error = %err, "pending-erase marker is corrupt, removed");
+            if let Err(err) = write_pending_erase(data_dir, &[]).await {
+                tracing::warn!(error = %err, "removing the pending-erase marker failed");
+            }
+            return;
+        }
+        Err(err) => {
+            tracing::warn!(error = %err, "reading the pending-erase marker failed");
+            return;
+        }
+    };
+
+    let accounts_dir = data_dir.join(ACCOUNTS_DIR);
+    let mut still_pending = Vec::new();
+    for dir in dirs {
+        if !is_account_store_dir(&accounts_dir, &dir).await {
+            tracing::warn!(path = %dir.display(), "pending erase outside the accounts dir, ignored");
+            continue;
+        }
+        if let Err(err) = erase_dir_with_retry(&dir, ERASE_BACKOFF).await {
+            tracing::warn!(error = %err, path = %dir.display(), "pending erase failed, kept for the next start");
+            still_pending.push(dir);
+        }
+    }
+    if let Err(err) = write_pending_erase(data_dir, &still_pending).await {
+        tracing::warn!(error = %err, "rewriting the pending-erase marker failed");
+    }
+}
+
+/// Reads the pending-erase marker. A missing marker is an empty list; a marker that does not
+/// parse fails with `InvalidData`.
+async fn read_pending_erase(data_dir: &Path) -> io::Result<Vec<PathBuf>> {
+    match tokio::fs::read(data_dir.join(PENDING_ERASE_FILE)).await {
+        Ok(bytes) => serde_json::from_slice(&bytes)
+            .map_err(|err| io::Error::new(io::ErrorKind::InvalidData, err)),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(Vec::new()),
+        Err(err) => Err(err),
+    }
+}
+
+/// Replaces the pending-erase marker, or removes it when `dirs` is empty. Written to a
+/// temporary file first, like the index.
+async fn write_pending_erase(data_dir: &Path, dirs: &[PathBuf]) -> io::Result<()> {
+    let marker = data_dir.join(PENDING_ERASE_FILE);
+    if dirs.is_empty() {
+        return match tokio::fs::remove_file(&marker).await {
+            Err(err) if err.kind() != io::ErrorKind::NotFound => Err(err),
+            _ => Ok(()),
         };
-    keyring_result.and(index_result).and(dir_result)
+    }
+    tokio::fs::create_dir_all(data_dir).await?;
+    let tmp = data_dir.join(format!("{PENDING_ERASE_FILE}.tmp"));
+    let json = serde_json::to_vec_pretty(dirs).map_err(io::Error::from)?;
+    tokio::fs::write(&tmp, json).await?;
+    tokio::fs::rename(&tmp, &marker).await
+}
+
+/// Whether `dir` is exactly one level under `accounts_dir`. The parent is compared canonicalised,
+/// so `.`, `..` and symlinks cannot widen the erase to the data dir or anything else.
+async fn is_account_store_dir(accounts_dir: &Path, dir: &Path) -> bool {
+    if dir.file_name().is_none() {
+        return false;
+    }
+    let Some(parent) = dir.parent() else {
+        return false;
+    };
+    match (
+        tokio::fs::canonicalize(parent).await,
+        tokio::fs::canonicalize(accounts_dir).await,
+    ) {
+        (Ok(parent), Ok(accounts)) => parent == accounts,
+        _ => false,
+    }
+}
+
+/// Reads the marker to rewrite it. A corrupt marker is warned about and read as empty, so the
+/// rewrite replaces it.
+async fn read_pending_for_rewrite(data_dir: &Path) -> io::Result<Vec<PathBuf>> {
+    match read_pending_erase(data_dir).await {
+        Ok(dirs) => Ok(dirs),
+        Err(err) if err.kind() == io::ErrorKind::InvalidData => {
+            tracing::warn!(error = %err, "pending-erase marker is corrupt, replaced");
+            Ok(Vec::new())
+        }
+        Err(err) => Err(err),
+    }
+}
+
+/// Adds `dir` to the pending-erase marker, for a store whose erase failed at logout.
+/// If the marker cannot be written the dir stays, but its store passphrase is already gone from
+/// the keyring, so it stays encrypted.
+async fn record_pending_erase(data_dir: &Path, dir: &Path) -> io::Result<()> {
+    let mut dirs = read_pending_for_rewrite(data_dir).await?;
+    if !dirs.iter().any(|known| known == dir) {
+        dirs.push(dir.to_path_buf());
+    }
+    write_pending_erase(data_dir, &dirs).await
+}
+
+/// Drops `dir` from the pending-erase marker: the store is live again (login), so a later
+/// [`erase_pending`] must not remove it.
+pub(super) async fn forget_pending_erase(data_dir: &Path, dir: &Path) -> io::Result<()> {
+    let mut dirs = read_pending_for_rewrite(data_dir).await?;
+    let before = dirs.len();
+    dirs.retain(|known| known.as_path() != dir);
+    if dirs.len() == before {
+        return Ok(());
+    }
+    write_pending_erase(data_dir, &dirs).await
 }
 
 /// Drops `user_id` from the index, writing it only when the entry was there.
@@ -231,9 +402,14 @@ async fn remove_from_index(data_dir: &Path, user_id: &str) -> Result<(), Session
 }
 
 /// The builder of every client the session area opens, with Lattice's encryption settings
-/// (W4) already set. Restore and OIDC login reuse it.
-pub(super) fn client_builder() -> ClientBuilder {
-    Client::builder().with_encryption_settings(crate::crypto::encryption_settings())
+/// (W4) and sharing settings for the "exclude insecure devices" value already set. Restore and
+/// OIDC login reuse it. The sharing settings are builder-only: a change needs a new client.
+pub(super) fn client_builder(exclude_insecure: bool) -> ClientBuilder {
+    let sharing = crate::crypto::sharing_settings(exclude_insecure);
+    Client::builder()
+        .with_encryption_settings(crate::crypto::encryption_settings())
+        .with_room_key_recipient_strategy(sharing.room_key_recipient_strategy)
+        .with_decryption_settings(sharing.decryption)
 }
 
 /// Opens the persistent client of an account: the store at `store_dir`, opened with
@@ -242,9 +418,10 @@ pub(super) async fn build_client(
     homeserver_url: &str,
     store_dir: &Path,
     passphrase: &str,
+    exclude_insecure: bool,
 ) -> Result<Client, SessionError> {
     tokio::fs::create_dir_all(store_dir).await?;
-    Ok(client_builder()
+    Ok(client_builder(exclude_insecure)
         .homeserver_url(homeserver_url)
         .sqlite_store(store_dir, Some(passphrase))
         .handle_refresh_tokens()
@@ -269,7 +446,7 @@ pub(super) fn saved_from_client(client: &Client) -> Result<SavedSession, Session
 }
 
 #[cfg(test)]
-mod tests {
+pub(in crate::session) mod tests {
     use tokio::sync::broadcast;
 
     use super::*;
@@ -281,18 +458,190 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn client_builder_enables_backup_settings() {
-        // matrix-sdk 0.19.1 exposes no getter for the encryption settings: this only checks
-        // that the helper builds a client against a server.
+    async fn client_builder_builds_with_exclude_insecure_on_and_off() {
+        // matrix-sdk 0.19.1 exposes no getter for the encryption or sharing settings: this only
+        // checks that the helper builds a client against a server, with either value.
         let server = matrix_sdk::test_utils::mocks::MatrixMockServer::new().await;
 
-        let client = client_builder()
-            .homeserver_url(server.uri())
-            .build()
+        for exclude_insecure in [false, true] {
+            let client = client_builder(exclude_insecure)
+                .homeserver_url(server.uri())
+                .build()
+                .await
+                .unwrap();
+
+            assert!(client.homeserver().as_str().starts_with(&server.uri()));
+        }
+    }
+
+    /// A store directory with one file in it, under `data_dir/accounts/`.
+    async fn account_dir_with_file(data_dir: &Path, name: &str) -> PathBuf {
+        let dir = data_dir.join(ACCOUNTS_DIR).join(name);
+        tokio::fs::create_dir_all(&dir).await.unwrap();
+        tokio::fs::write(dir.join("state.db"), b"keys")
+            .await
+            .unwrap();
+        dir
+    }
+
+    /// Makes `dir` impossible to remove (unix only, a read-only subdirectory holding a file).
+    /// Returns the subdirectory, to make writable again before the temp dir is dropped.
+    #[cfg(unix)]
+    pub(in crate::session) fn lock_dir(dir: &Path) -> PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+
+        let locked = dir.join("locked");
+        std::fs::create_dir_all(&locked).unwrap();
+        std::fs::write(locked.join("file"), b"x").unwrap();
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o555)).unwrap();
+        assert!(
+            std::fs::remove_file(locked.join("file")).is_err(),
+            "the tests need a non-root user"
+        );
+        locked
+    }
+
+    #[cfg(unix)]
+    pub(in crate::session) fn unlock_dir(locked: &Path) {
+        use std::os::unix::fs::PermissionsExt;
+
+        std::fs::set_permissions(locked, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    #[tokio::test]
+    async fn erase_dir_with_retry_removes_dir_and_accepts_missing_dir() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = account_dir_with_file(dir.path(), "a").await;
+
+        erase_dir_with_retry(&store, &[]).await.unwrap();
+        assert!(!store.exists());
+        erase_dir_with_retry(&store, &[]).await.unwrap();
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn erase_dir_with_retry_gives_up_after_the_backoff() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = account_dir_with_file(dir.path(), "a").await;
+        let locked = lock_dir(&store);
+
+        let result = erase_dir_with_retry(&store, &[Duration::ZERO, Duration::ZERO]).await;
+
+        assert!(result.is_err());
+        assert!(store.exists());
+        unlock_dir(&locked);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn erase_pending_removes_marked_dirs_and_marker() {
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path();
+        let store = account_dir_with_file(data, "a").await;
+        write_pending_erase(data, std::slice::from_ref(&store))
             .await
             .unwrap();
 
-        assert!(client.homeserver().as_str().starts_with(&server.uri()));
+        erase_pending(data).await;
+
+        assert!(!store.exists());
+        assert!(!data.join(PENDING_ERASE_FILE).exists());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn erase_pending_ignores_paths_outside_accounts_dir() {
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path();
+        let outside = dir.path().join("elsewhere");
+        tokio::fs::create_dir_all(&outside).await.unwrap();
+        let escape = data.join(ACCOUNTS_DIR).join("..").join("elsewhere");
+        write_pending_erase(data, &[outside.clone(), escape])
+            .await
+            .unwrap();
+
+        erase_pending(data).await;
+
+        assert!(outside.exists());
+        assert!(!data.join(PENDING_ERASE_FILE).exists());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn erase_pending_never_erases_the_data_dir_through_dot_entries() {
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path();
+        let store = account_dir_with_file(data, "a").await;
+        let sibling = data.join("settings.json");
+        tokio::fs::write(&sibling, b"{}").await.unwrap();
+        let parent_of_accounts = data.join(ACCOUNTS_DIR).join("..");
+        let accounts_itself = data.join(ACCOUNTS_DIR).join(".");
+        write_pending_erase(data, &[parent_of_accounts, accounts_itself])
+            .await
+            .unwrap();
+
+        erase_pending(data).await;
+
+        assert!(data.is_dir());
+        assert!(sibling.exists());
+        assert!(store.exists());
+        assert!(!data.join(PENDING_ERASE_FILE).exists());
+    }
+
+    #[tokio::test]
+    async fn forget_pending_erase_drops_only_that_dir() {
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path();
+        let live = data.join(ACCOUNTS_DIR).join("a");
+        let other = data.join(ACCOUNTS_DIR).join("b");
+        record_pending_erase(data, &live).await.unwrap();
+        record_pending_erase(data, &other).await.unwrap();
+
+        forget_pending_erase(data, &live).await.unwrap();
+
+        assert_eq!(read_pending_erase(data).await.unwrap(), vec![other]);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test(start_paused = true)]
+    async fn erase_pending_keeps_dirs_it_cannot_remove() {
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path();
+        let store = account_dir_with_file(data, "a").await;
+        let locked = lock_dir(&store);
+        write_pending_erase(data, std::slice::from_ref(&store))
+            .await
+            .unwrap();
+
+        erase_pending(data).await;
+
+        assert!(store.exists());
+        assert_eq!(read_pending_erase(data).await.unwrap(), vec![store.clone()]);
+        unlock_dir(&locked);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn erase_pending_removes_corrupt_marker() {
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path();
+        tokio::fs::write(data.join(PENDING_ERASE_FILE), b"[ not json")
+            .await
+            .unwrap();
+
+        erase_pending(data).await;
+
+        assert!(!data.join(PENDING_ERASE_FILE).exists());
+    }
+
+    #[tokio::test]
+    async fn record_pending_erase_keeps_earlier_entries_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path();
+        let first = data.join(ACCOUNTS_DIR).join("a");
+        let second = data.join(ACCOUNTS_DIR).join("b");
+
+        record_pending_erase(data, &first).await.unwrap();
+        record_pending_erase(data, &second).await.unwrap();
+        record_pending_erase(data, &first).await.unwrap();
+
+        assert_eq!(read_pending_erase(data).await.unwrap(), vec![first, second]);
     }
 
     fn sample(user_id: &str) -> SavedSession {

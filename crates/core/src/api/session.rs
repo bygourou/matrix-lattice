@@ -41,6 +41,44 @@ pub enum SessionCmd {
         /// The account password.
         password: Password,
     },
+    /// Re-authenticates the soft-logged-out account (see [`SessionEvt::SoftLogout`]) with its
+    /// password, keeping its store and device ID. The answer is [`SessionEvt::LoggedIn`].
+    ReauthPassword {
+        /// Echoed back in the answer.
+        request: RequestId,
+        /// The account password.
+        password: Password,
+    },
+    /// Restores the saved session at app start. The answer is [`SessionEvt::Restored`] or
+    /// [`SessionEvt::LoginRequired`].
+    RestoreSession {
+        /// Echoed back in the answer.
+        request: RequestId,
+    },
+    /// Logs in through the browser with an SSO identity provider. The core opens the
+    /// browser, then answers [`SessionEvt::LoggedIn`], an error, or [`SessionEvt::LoginCancelled`].
+    LoginSso {
+        /// Echoed back in the answer.
+        request: RequestId,
+        /// The homeserver URL from [`ServerInfo::homeserver_url`].
+        homeserver_url: String,
+        /// The chosen [`SsoProvider::id`], or `None` for the server's default.
+        provider_id: Option<String>,
+    },
+    /// Logs in through the browser with the homeserver's OIDC provider (MAS). Same answers as
+    /// [`SessionCmd::LoginSso`].
+    LoginOidc {
+        /// Echoed back in the answer.
+        request: RequestId,
+        /// The homeserver URL from [`ServerInfo::homeserver_url`].
+        homeserver_url: String,
+    },
+    /// Cancels a browser login in progress. The cancelled login is answered with
+    /// [`SessionEvt::LoginCancelled`]; cancelling nothing is a no-op.
+    CancelLogin {
+        /// The `request` of the `LoginSso` or `LoginOidc` to cancel.
+        login: RequestId,
+    },
     /// Logs out of the current session and erases its local data. The answer is [`SessionEvt::LoggedOut`].
     Logout {
         /// Echoed back in the answer.
@@ -69,6 +107,46 @@ pub enum SessionEvt {
         request: RequestId,
         /// Who is logged in.
         account: Account,
+    },
+    /// Answer to [`SessionCmd::RestoreSession`]: the saved session is back and the core has a client.
+    Restored {
+        /// The restore request being answered.
+        request: RequestId,
+        /// Who is logged in.
+        account: Account,
+    },
+    /// Answer to [`SessionCmd::RestoreSession`] when the user must log in: nothing saved, or the
+    /// saved session was rejected for good (its local data is erased).
+    LoginRequired {
+        /// The restore request being answered.
+        request: RequestId,
+    },
+    /// The server invalidated the token but kept the device (soft logout): the store is kept.
+    /// Answer with [`SessionCmd::ReauthPassword`]. Sent in answer to a restore (instead of
+    /// `Restored`) or at any time while running.
+    SoftLogout {
+        /// The restore request, when this answers one.
+        request: Option<RequestId>,
+        /// The account to re-authenticate.
+        account: Account,
+    },
+    /// A browser login is waiting for the user to finish in the browser: show a waiting
+    /// screen with a Cancel button ([`SessionCmd::CancelLogin`]).
+    LoginWaitingForBrowser {
+        /// The login request.
+        request: RequestId,
+    },
+    /// The system browser could not be opened: show the URL so the user can copy it.
+    LoginBrowserOpenFailed {
+        /// The login request.
+        request: RequestId,
+        /// The URL to open by hand.
+        url: String,
+    },
+    /// A browser login was cancelled by [`SessionCmd::CancelLogin`] (the login's answer).
+    LoginCancelled {
+        /// The login request.
+        request: RequestId,
     },
     /// The session ended and its local data (keyring entries, store) is gone.
     LoggedOut {
