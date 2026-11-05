@@ -43,6 +43,10 @@ decision in `plan/contract-requests/` (or ask Em).
 - **D25** Licence: Lattice is AGPL-3.0-or-later (`LICENSE`), like Element, so Compound
   icons (AGPL) and Element's UX and strings can be reused. New assets and deps must be
   AGPL-compatible (MIT, Apache-2.0, BSD, OFL, CC-BY are fine) (Em, 2026-11-05).
+- **D26** Feature unification: `crates/hack` (dev-dependency of every member, Linux only)
+  pins the union of shared dependency features, so `-p core`, `-p ui`, `-p app` checks
+  reuse one build instead of one per crate. W9 runs `tools/gen-hack` after every
+  dependency or feature change in a `Cargo.toml`. Release builds don't include it.
 - **D13** Builds: `sccache` shared across worktrees, `mold` linker on Linux (W0.1
   `.cargo/config.toml`). A shared `CARGO_TARGET_DIR` is forbidden: it serialises agents.
 - **D14** References pinned: element-web commit `2bde9ff` (develop, 2026-11-04),

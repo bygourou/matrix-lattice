@@ -12,6 +12,7 @@ crates/ui        iced screens + widgets; depends on core::api only, never on mat
 crates/platform  OS integration (the only place with #[cfg(target_os)] and unsafe)
 crates/app       binary wiring core <-> ui <-> platform
 crates/gallery   renders every screen with fixtures, no network (UI tests, screenshots)
+crates/hack      no code: pins shared dependency features so all checks reuse one build (W9)
 plan/            W*.md task lists (checkboxes = state), sdk-notes/, contract-requests/
 docs/            rules, roles, knowledge base, decisions
 reference/       element-web checkout, read-only (tools/fetch-reference)
