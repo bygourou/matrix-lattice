@@ -15,7 +15,7 @@ Reference (in `reference/element-web/`, see `docs/reference-map.md`): `apps/web/
   if it still fails write a `pending_erase` marker that `Core::start` honours before
   opening any store. Test the marker-then-erase logic with a temp dir (Windows CI covers
   the real case). Decided with Em.
-- [ ] **1.2c Client builder settings** (M1) — one `build_client` for login, restore and
+- [x] **1.2c Client builder settings** (M1) — one `build_client` for login, restore and
   OIDC calls `.with_encryption_settings(crate::crypto::encryption_settings())` (w4-2,
   urgent: SDK defaults disable automatic key backup). Until W4 is on main, a local stub
   with the same signature. w4-4 (`with_room_key_recipient_strategy` /

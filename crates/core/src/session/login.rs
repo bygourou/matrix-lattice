@@ -44,7 +44,7 @@ async fn password_login(
     // The store directory is named after the user ID, which the server only reveals in the
     // login answer. So log in on a throwaway in-memory client, then restore the same session
     // (same device, no second login) on the persistent client of that account.
-    let login_client = Client::builder()
+    let login_client = store::client_builder()
         .homeserver_url(homeserver_url)
         .build()
         .await?;
@@ -128,7 +128,7 @@ pub(super) async fn logout(request: RequestId, ctx: &CoreCtx) {
 /// Ends the running session: stops the list producers, drops the client and erases the local
 /// data first, then revokes the session on the server (a failure is only logged).
 async fn logout_client(client: &Client, ctx: &CoreCtx) {
-    ctx.lists().cancel_all();
+    ctx.lists().reset();
     ctx.set_client(None);
     if let Some(user_id) = client.user_id() {
         erase_or_warn(ctx, user_id.as_str()).await;
@@ -463,6 +463,10 @@ mod tests {
             .await;
 
         assert!(!ctx.lists().is_active(&ListKey::RoomList));
+        // The registry stays open after logout: a later login can subscribe again.
+        ctx.lists()
+            .spawn(ListKey::RoomList, std::future::pending::<()>());
+        assert!(ctx.lists().is_active(&ListKey::RoomList));
     }
 
     #[tokio::test]

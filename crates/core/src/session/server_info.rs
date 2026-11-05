@@ -1,8 +1,11 @@
 //! Server info: the spec versions and login flows of a homeserver, read before logging in.
 //! Uses a throwaway client with no store and no login.
 
+use std::collections::BTreeSet;
+
 use matrix_sdk::Client;
 use matrix_sdk::config::RequestConfig;
+use matrix_sdk::ruma::api::MatrixVersion;
 use matrix_sdk::ruma::api::client::session::get_login_types::v3::LoginType;
 
 use crate::api::session::{LoginFlow, ServerInfo, SsoProvider};
@@ -21,12 +24,7 @@ pub(super) async fn fetch(server: &str) -> Result<ServerInfo, SessionError> {
         .request_config(RequestConfig::new().disable_retry())
         .build()
         .await?;
-    let versions = client
-        .server_versions()
-        .await?
-        .iter()
-        .map(|version| version.as_str().unwrap_or(V1_0).to_owned())
-        .collect();
+    let versions = versions_to_vm(&client.server_versions().await?);
     let login = client.matrix_auth().get_login_types().await?;
     let oidc_issuer = oidc_issuer(&client).await;
     Ok(to_vm(
@@ -35,6 +33,17 @@ pub(super) async fn fetch(server: &str) -> Result<ServerInfo, SessionError> {
         &login.flows,
         oidc_issuer,
     ))
+}
+
+/// Names the SDK versions, ascending and without duplicates.
+/// The set is ordered by `MatrixVersion`'s `Ord` (release order), not by the names, so
+/// `v1.9` comes before `v1.10`. Several legacy `r0.*` versions share `V1_0`, and the set
+/// keeps it once.
+fn versions_to_vm(versions: &BTreeSet<MatrixVersion>) -> Vec<String> {
+    versions
+        .iter()
+        .map(|version| version.as_str().unwrap_or(V1_0).to_owned())
+        .collect()
 }
 
 /// Reads the issuer of the OIDC provider (MAS) the server delegates auth to.
@@ -168,6 +177,34 @@ mod tests {
         let err = fetch(UNREACHABLE).await.unwrap_err();
 
         assert_eq!(err.kind(), ErrorKind::Network);
+    }
+
+    #[test]
+    fn versions_to_vm_sorted_ascending_for_double_digit_minor() {
+        let versions = BTreeSet::from([
+            MatrixVersion::V1_11,
+            MatrixVersion::V1_2,
+            MatrixVersion::V1_10,
+            MatrixVersion::V1_0,
+            MatrixVersion::V1_9,
+        ]);
+
+        assert_eq!(
+            versions_to_vm(&versions),
+            vec!["v1.0", "v1.2", "v1.9", "v1.10", "v1.11"]
+        );
+    }
+
+    #[test]
+    fn versions_to_vm_legacy_r0_versions_collapse_to_v1_0() {
+        let versions = BTreeSet::from([
+            MatrixVersion::try_from("r0.6.1").unwrap(),
+            MatrixVersion::try_from("r0.5.0").unwrap(),
+            MatrixVersion::try_from("r0.2.0").unwrap(),
+            MatrixVersion::V1_1,
+        ]);
+
+        assert_eq!(versions_to_vm(&versions), vec!["v1.0", "v1.1"]);
     }
 
     #[test]

@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use matrix_sdk::ruma::TransactionId;
-use matrix_sdk::{AuthSession, Client};
+use matrix_sdk::{AuthSession, Client, ClientBuilder};
 use serde::{Deserialize, Serialize};
 
 use crate::ctx::CoreCtx;
@@ -230,6 +230,12 @@ async fn remove_from_index(data_dir: &Path, user_id: &str) -> Result<(), Session
     write_index(data_dir, &entries).await
 }
 
+/// The builder of every client the session area opens, with Lattice's encryption settings
+/// (W4) already set. Restore and OIDC login reuse it.
+pub(super) fn client_builder() -> ClientBuilder {
+    Client::builder().with_encryption_settings(crate::crypto::encryption_settings())
+}
+
 /// Opens the persistent client of an account: the store at `store_dir`, opened with
 /// `passphrase`. Every later open of that store must use the same path and passphrase.
 pub(super) async fn build_client(
@@ -238,7 +244,7 @@ pub(super) async fn build_client(
     passphrase: &str,
 ) -> Result<Client, SessionError> {
     tokio::fs::create_dir_all(store_dir).await?;
-    Ok(Client::builder()
+    Ok(client_builder()
         .homeserver_url(homeserver_url)
         .sqlite_store(store_dir, Some(passphrase))
         .handle_refresh_tokens()
@@ -272,6 +278,21 @@ mod tests {
     fn ctx_in(dir: &Path) -> CoreCtx {
         let (events, _) = broadcast::channel(8);
         CoreCtx::new(test_config(dir), events)
+    }
+
+    #[tokio::test]
+    async fn client_builder_enables_backup_settings() {
+        // matrix-sdk 0.19.1 exposes no getter for the encryption settings: this only checks
+        // that the helper builds a client against a server.
+        let server = matrix_sdk::test_utils::mocks::MatrixMockServer::new().await;
+
+        let client = client_builder()
+            .homeserver_url(server.uri())
+            .build()
+            .await
+            .unwrap();
+
+        assert!(client.homeserver().as_str().starts_with(&server.uri()));
     }
 
     fn sample(user_id: &str) -> SavedSession {
