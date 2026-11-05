@@ -9,6 +9,7 @@ use crate::api::{Area, DeviceId, Event, RequestId, SessionEvt, UserId};
 use crate::ctx::CoreCtx;
 
 use super::SessionError;
+use super::SessionLock;
 use super::store::{self, SavedSession};
 
 /// How long the server gets to revoke a session before logout goes on without it.
@@ -21,8 +22,9 @@ pub(super) async fn login_password(
     username: String,
     password: Password,
     ctx: &CoreCtx,
+    lock: &SessionLock,
 ) {
-    match password_login(&homeserver_url, &username, &password, ctx).await {
+    match password_login(&homeserver_url, &username, &password, ctx, lock).await {
         Ok(account) => ctx.emit(Event::Session(SessionEvt::LoggedIn { request, account })),
         Err(err) => {
             tracing::warn!(error = %err, "login failed");
@@ -37,6 +39,7 @@ async fn password_login(
     username: &str,
     password: &Password,
     ctx: &CoreCtx,
+    lock: &SessionLock,
 ) -> Result<Account, SessionError> {
     if ctx.client().is_some() {
         return Err(SessionError::AlreadyLoggedIn);
@@ -61,7 +64,9 @@ async fn password_login(
 
     match store_session(ctx, &login_client).await {
         Ok((client, account)) => {
-            ctx.set_client(Some(client));
+            let changes = client.subscribe_to_session_changes();
+            ctx.set_client(Some(client.clone()));
+            super::restore::watch(ctx, client, changes, lock.clone());
             Ok(account)
         }
         Err(err) => {
@@ -121,12 +126,12 @@ async fn open_and_save(
 }
 
 /// The "exclude insecure devices" setting, read at client build time (`false` by default).
-async fn exclude_insecure_devices(ctx: &CoreCtx) -> bool {
+pub(super) async fn exclude_insecure_devices(ctx: &CoreCtx) -> bool {
     crate::settings::device_bool(ctx, crate::api::settings::EXCLUDE_INSECURE_DEVICES, false).await
 }
 
 /// The view-model of a saved session.
-fn account_of(saved: &SavedSession) -> Account {
+pub(super) fn account_of(saved: &SavedSession) -> Account {
     Account {
         user_id: UserId::from(saved.user_id.as_str()),
         device_id: DeviceId::from(saved.device_id.as_str()),
@@ -153,9 +158,11 @@ async fn logout_with_backoff(request: RequestId, ctx: &CoreCtx, backoff: &[Durat
 /// Ends the running session: stops the list producers, drops the app's client, revokes the
 /// session on the server (a failure is only logged), drops our own client so the store is no
 /// longer open, then erases the local data. Windows releases file handles late, so the erase
-/// comes last and retries (see `store::erase_at_logout`).
+/// comes last and retries (see `store::erase_at_logout`). Runs under the session lock, which
+/// keeps the session watcher from applying a change in the middle of it.
 async fn logout_client(client: Client, ctx: &CoreCtx, backoff: &[Duration]) {
     ctx.lists().reset();
+    super::restore::stop_watch(ctx);
     ctx.set_client(None);
     let user_id = client.user_id().map(|id| id.to_string());
     revoke(&client).await;
@@ -196,7 +203,7 @@ async fn erase_at_logout_or_warn(ctx: &CoreCtx, user_id: &str, backoff: &[Durati
 }
 
 /// Logs a client out on the server, giving up after [`SERVER_LOGOUT_TIMEOUT`]. Failures are logged.
-async fn revoke(client: &Client) {
+pub(super) async fn revoke(client: &Client) {
     match tokio::time::timeout(SERVER_LOGOUT_TIMEOUT, client.logout()).await {
         Ok(Ok(())) => {}
         Ok(Err(err)) => tracing::warn!(error = %err, "server logout failed"),

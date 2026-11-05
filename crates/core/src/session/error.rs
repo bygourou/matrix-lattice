@@ -29,6 +29,15 @@ pub enum SessionError {
     /// The session is not a native Matrix session (OIDC sessions are not stored yet).
     #[error("unsupported session type")]
     UnsupportedSession,
+    /// No account is saved, so there is nothing to restore or re-authenticate.
+    #[error("no saved account")]
+    NoSavedAccount,
+    /// The saved session is an OAuth one, which restore does not support yet (task 1.5).
+    #[error("oauth session restore not supported yet")]
+    OauthRestoreUnsupported,
+    /// The saved session holds a user or device ID that is not valid.
+    #[error("saved session is invalid: {0}")]
+    InvalidSaved(String),
     /// The keyring failed.
     #[error(transparent)]
     Port(#[from] PortError),
@@ -58,8 +67,11 @@ impl SessionError {
             }
             Self::Login(err) | Self::Sdk(err) => sdk_kind(err),
             Self::AlreadyLoggedIn => ErrorKind::Other("already logged in".to_owned()),
+            Self::NoSavedAccount => ErrorKind::NotFound,
             Self::NotLoggedIn
             | Self::UnsupportedSession
+            | Self::OauthRestoreUnsupported
+            | Self::InvalidSaved(_)
             | Self::Port(_)
             | Self::Io(_)
             | Self::Json(_)

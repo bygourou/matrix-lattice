@@ -22,8 +22,9 @@ Reference (in `reference/element-web/`, see `docs/reference-map.md`): `apps/web/
   with the same signature. w4-4 (`with_room_key_recipient_strategy` /
   `with_decryption_settings` from the "exclude insecure devices" setting) follows once W4
   decides 4.7b and provides `crypto::sharing_settings`.
-- [ ] **1.3 Session restore** (M1) — on start, restore from keyring, emit `Restored` or
+- [x] **1.3 Session restore** (M1) — on start, restore from keyring, emit `Restored` or
   `LoginRequired`; handle soft logout (token invalidated → re-auth keeps store).
+  Deviations: restore checks for a live client before `erase_pending` (never erases a live store); hard-invalid token erases only the saved account; OAuth sessions are refused until 1.5; SSO/OIDC re-auth after a soft logout is not covered (only `ReauthPassword`); a missing store dir with a saved token means `LoginRequired` (old token without its E2EE keys is not reused). New contract: `RestoreSession`, `ReauthPassword`, `SoftLogout`, `LoginRequired`, `Restored`.
 - [ ] **1.4 SSO login** (M1) — SDK `login_sso` loopback redirect, browser opened by core
   through the `UrlOpener` port (no `OpenUrl` event). Events: `SsoWaitingForBrowser` (UI
   shows a waiting screen with Cancel), and when `open()` fails an event carrying the URL

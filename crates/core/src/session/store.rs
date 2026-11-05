@@ -181,9 +181,31 @@ pub(super) async fn save(
     write_index(data_dir, &entries).await
 }
 
+/// The saved session of `user_id` from the keyring, `None` when nothing is saved.
+pub(super) async fn read_session(
+    ctx: &CoreCtx,
+    user_id: &str,
+) -> Result<Option<SavedSession>, SessionError> {
+    let key = session_secret(user_id);
+    match keyring(ctx, move |secrets| secrets.get(&key)).await? {
+        Some(json) => Ok(Some(serde_json::from_str(&json)?)),
+        None => Ok(None),
+    }
+}
+
+/// Replaces the saved session of its account in the keyring: the tokens only. The passphrase
+/// and the index entry are left as they are.
+pub(super) async fn update_session(
+    ctx: &CoreCtx,
+    session: &SavedSession,
+) -> Result<(), SessionError> {
+    let json = serde_json::to_string(session)?;
+    let key = session_secret(&session.user_id);
+    keyring(ctx, move |secrets| secrets.set(&key, &json)).await
+}
+
 /// Every saved account, with its store passphrase and store directory. An account whose
-/// keyring entries are missing is skipped with a warning.
-#[allow(dead_code)] // Used by session restore (W1.3), next task.
+/// keyring entries are missing, or whose saved session does not parse, is skipped with a warning.
 pub(super) async fn load_all(
     ctx: &CoreCtx,
 ) -> Result<Vec<(SavedSession, String, PathBuf)>, SessionError> {
@@ -202,7 +224,13 @@ pub(super) async fn load_all(
             tracing::warn!(user = %entry.user_id, "saved account has no keyring entry, skipped");
             continue;
         };
-        let session: SavedSession = serde_json::from_str(&json)?;
+        let session: SavedSession = match serde_json::from_str(&json) {
+            Ok(session) => session,
+            Err(err) => {
+                tracing::warn!(user = %entry.user_id, error = %err, "saved session is corrupt, skipped");
+                continue;
+            }
+        };
         accounts.push((session, passphrase, data_dir.join(&entry.store_dir)));
     }
     Ok(accounts)
@@ -729,6 +757,26 @@ pub(in crate::session) mod tests {
         let accounts = load_all(&ctx).await.unwrap();
         assert_eq!(accounts.len(), 1);
         assert_eq!(accounts[0].0.user_id, "@alice:example.org");
+    }
+
+    #[tokio::test]
+    async fn load_all_skips_corrupt_session_entry() {
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = ctx_in(dir.path());
+        save(&ctx, &sample("@alice:example.org"), "pass-a")
+            .await
+            .unwrap();
+        save(&ctx, &sample("@bob:example.org"), "pass-b")
+            .await
+            .unwrap();
+        ctx.secrets()
+            .set(&session_secret("@alice:example.org"), "{ not json")
+            .unwrap();
+
+        let accounts = load_all(&ctx).await.unwrap();
+
+        assert_eq!(accounts.len(), 1);
+        assert_eq!(accounts[0].0.user_id, "@bob:example.org");
     }
 
     #[test]
