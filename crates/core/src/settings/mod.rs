@@ -1,5 +1,6 @@
 //! Settings area (W7). The handler only dispatches; features live in sibling files.
 
+mod account_sync;
 mod error;
 mod store;
 
@@ -14,6 +15,8 @@ use crate::api::settings::SettingLevel;
 use crate::api::{Area, Event, RequestId, SettingsCmd, SettingsEvt};
 use crate::ctx::{AreaHandler, CoreCtx};
 
+use account_sync::AccountSync;
+
 /// Name of the device settings file, in the data directory.
 const FILE_NAME: &str = "settings.json";
 
@@ -22,11 +25,13 @@ const FILE_NAME: &str = "settings.json";
 pub struct SettingsHandler {
     /// Opened on the first command, from `<data_dir>/settings.json`.
     store: OnceCell<Arc<SettingsStore>>,
+    /// Account settings sync with the server (started with the store).
+    account: Arc<AccountSync>,
 }
 
 impl SettingsHandler {
     /// The store, opened on first use in a blocking task. A failed open is retried on the
-    /// next command.
+    /// next command. The account sync is started with the store.
     async fn open_store(&self, ctx: &CoreCtx) -> Result<Arc<SettingsStore>, SettingsError> {
         let store = self
             .store
@@ -38,6 +43,7 @@ impl SettingsHandler {
                     .map(Arc::new)
             })
             .await?;
+        self.account.ensure_started(ctx, Arc::clone(store));
         Ok(Arc::clone(store))
     }
 
@@ -63,9 +69,13 @@ impl SettingsHandler {
         value: serde_json::Value,
     ) -> Result<Option<SettingsEvt>, SettingsError> {
         let (event_key, event_level, event_value) = (key.clone(), level.clone(), value.clone());
-        let changed = self
-            .run(ctx, move |store| store.set(&level, &key, value))
-            .await??;
+        let changed = match level {
+            SettingLevel::Account => self.write_account(ctx, &key, Some(value)).await?,
+            level => {
+                self.run(ctx, move |store| store.set(&level, &key, value))
+                    .await??
+            }
+        };
         Ok(changed.then_some(SettingsEvt::Changed {
             key: event_key,
             level: event_level,
@@ -81,14 +91,84 @@ impl SettingsHandler {
         level: SettingLevel,
     ) -> Result<Option<SettingsEvt>, SettingsError> {
         let (event_key, event_level) = (key.clone(), level.clone());
-        let changed = self
-            .run(ctx, move |store| store.unset(&level, &key))
-            .await??;
+        let changed = match level {
+            SettingLevel::Account => self.write_account(ctx, &key, None).await?,
+            level => {
+                self.run(ctx, move |store| store.unset(&level, &key))
+                    .await??
+            }
+        };
         Ok(changed.then_some(SettingsEvt::Changed {
             key: event_key,
             level: event_level,
             value: None,
         }))
+    }
+
+    /// Writes an account setting (`None` removes it): the store, then the server. The write is
+    /// pending until the server echoes it. A failed push rolls the store and the pending write
+    /// back (with a `Changed` for the store when it moved) and fails the command.
+    async fn write_account(
+        &self,
+        ctx: &CoreCtx,
+        key: &str,
+        value: Option<serde_json::Value>,
+    ) -> Result<bool, SettingsError> {
+        let store = self.open_store(ctx).await?;
+        let recorded = self.account.record(key, value.clone());
+        let write_key = key.to_owned();
+        let written = self
+            .run(ctx, move |store| {
+                let previous = store.get(&SettingLevel::Account, &write_key);
+                let changed = match value {
+                    Some(value) => store.set(&SettingLevel::Account, &write_key, value),
+                    None => store.unset(&SettingLevel::Account, &write_key),
+                };
+                changed.map(|changed| (changed, previous))
+            })
+            .await
+            .and_then(|written| written);
+        let (changed, previous) = match written {
+            Ok(written) => written,
+            Err(err) => {
+                self.account.restore(key, recorded);
+                return Err(err);
+            }
+        };
+        if let Err(err) = self.account.push(ctx, &store).await {
+            self.account.restore(key, recorded);
+            let (back_key, back) = (key.to_owned(), previous.clone());
+            let restored = self
+                .run(ctx, move |store| match back {
+                    Some(value) => store.set(&SettingLevel::Account, &back_key, value),
+                    None => store.unset(&SettingLevel::Account, &back_key),
+                })
+                .await
+                .and_then(|restored| restored);
+            if let Ok(true) = restored {
+                ctx.emit(Event::Settings(SettingsEvt::Changed {
+                    key: key.to_owned(),
+                    level: SettingLevel::Account,
+                    value: previous,
+                }));
+            }
+            return Err(err);
+        }
+        Ok(changed)
+    }
+
+    /// Opens the store and starts the account sync in the background, without a command.
+    /// Meant to be called once when the core starts, so the account sync runs from login on.
+    #[allow(dead_code)] // Called from `Core::start` once W9 wires it (not yet on this branch).
+    pub(crate) fn start(self: &Arc<Self>, ctx: &CoreCtx) {
+        let handler = Arc::clone(self);
+        let task_ctx = ctx.clone();
+        let task = tokio::spawn(async move {
+            if let Err(err) = handler.open_store(&task_ctx).await {
+                tracing::warn!(error = %err, "settings store failed to open at start");
+            }
+        });
+        ctx.replace_task("settings.start", task.abort_handle());
     }
 }
 
