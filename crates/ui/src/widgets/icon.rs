@@ -1,0 +1,217 @@
+//! Icons (W5.3a): the Compound icons the screens use, drawn as SVG and tinted with a colour
+//! from the active tokens. Each icon is a file in `ui/assets/icons/` (Compound, 24x24,
+//! `fill="currentColor"`), so the tint applies to the whole glyph.
+
+use std::sync::OnceLock;
+
+use iced::widget::{button, svg};
+use iced::{Background, Border, Color, Element};
+
+use crate::theme;
+
+/// Declares [`Icon`]: one variant per icon, its Compound file name (without `.svg`), and the
+/// bytes of that file. The variants are in [`Icon::ALL`] order, so `self as usize` indexes
+/// the handle cache.
+macro_rules! icons {
+    ($($variant:ident => $file:literal,)*) => {
+        /// An icon of the Compound set, by its name in the set.
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+        pub enum Icon {
+            $(
+                #[doc = concat!("The `", $file, "` icon.")]
+                $variant,
+            )*
+        }
+
+        impl Icon {
+            /// Every icon, in declaration order.
+            pub const ALL: &'static [Icon] = &[$(Icon::$variant,)*];
+
+            /// The Compound name of the icon, the file name without `.svg`.
+            pub const fn name(self) -> &'static str {
+                match self {
+                    $(Icon::$variant => $file,)*
+                }
+            }
+
+            /// The SVG file of the icon, as compiled in.
+            fn bytes(self) -> &'static [u8] {
+                match self {
+                    $(Icon::$variant => include_bytes!(concat!("../../assets/icons/", $file, ".svg")),)*
+                }
+            }
+        }
+    };
+}
+
+icons! {
+    Chat => "chat",
+    Close => "close",
+    Check => "check",
+    CheckCircle => "check-circle",
+    Error => "error",
+    Info => "info",
+    Search => "search",
+    Settings => "settings",
+    User => "user",
+    UserAdd => "user-add",
+    Leave => "leave",
+    Lock => "lock",
+    LockOff => "lock-off",
+    Key => "key",
+    Notifications => "notifications",
+    NotificationsOff => "notifications-off",
+    Plus => "plus",
+    Minus => "minus",
+    Copy => "copy",
+    Delete => "delete",
+    Edit => "edit",
+    Reply => "reply",
+    Share => "share",
+    Threads => "threads",
+    Room => "room",
+    Home => "home",
+    Space => "space",
+    ChevronDown => "chevron-down",
+    ChevronUp => "chevron-up",
+    ChevronLeft => "chevron-left",
+    ChevronRight => "chevron-right",
+    OverflowHorizontal => "overflow-horizontal",
+    VisibilityOn => "visibility-on",
+    VisibilityOff => "visibility-off",
+    Link => "link",
+    Download => "download",
+    Attachment => "attachment",
+    Reaction => "reaction-add",
+    MicOn => "mic-on",
+    VideoCall => "video-call",
+    Pin => "pin",
+    Favourite => "favourite",
+    Warning => "warning",
+    Send => "send",
+    History => "history",
+    Devices => "devices",
+    SignOut => "sign-out",
+    Document => "document",
+    Image => "image",
+    Play => "play",
+    Pause => "pause",
+    Mention => "mention",
+}
+
+/// Handles built so far, one per icon: a handle is built from the bytes once, then cloned.
+static HANDLES: [OnceLock<svg::Handle>; Icon::ALL.len()] =
+    [const { OnceLock::new() }; Icon::ALL.len()];
+
+impl Icon {
+    /// The SVG handle of the icon, built on first use.
+    pub fn handle(self) -> svg::Handle {
+        HANDLES[self as usize]
+            .get_or_init(|| svg::Handle::from_memory(self.bytes()))
+            .clone()
+    }
+}
+
+/// The icon at `size` logical pixels square, drawn in `color`. The file is `currentColor`,
+/// so `color` tints the whole glyph.
+pub fn icon<'a, M: 'a>(icon: Icon, size: f32, color: Color) -> Element<'a, M> {
+    svg(icon.handle())
+        .width(size)
+        .height(size)
+        .style(move |_: &iced::Theme, _| svg::Style { color: Some(color) })
+        .into()
+}
+
+/// An icon-only button. The background is a secondary action background on hover and press,
+/// the glyph is `icon_primary`, or `icon_disabled` when `on_press` is `None` (the button is
+/// then disabled). It takes the keyboard focus like any button.
+///
+/// It has no accessible name yet: iced 0.14 has no accessibility tree, so the name of an icon
+/// button comes with accessibility (tracked in task 5.13). Until then, a screen that needs
+/// the meaning of the button shows it next to the button.
+pub fn icon_button<'a, M: Clone + 'a>(
+    icon: Icon,
+    size: f32,
+    on_press: Option<M>,
+) -> Element<'a, M> {
+    let tokens = theme::active();
+    let colors = &tokens.colors;
+    let glyph = if on_press.is_some() {
+        colors.icon_primary
+    } else {
+        colors.icon_disabled
+    };
+    let hovered = colors.bg_action_secondary_hovered;
+    let pressed = colors.bg_action_secondary_pressed;
+    let radius = tokens.radius.md;
+    let button = button(self::icon(icon, size, glyph))
+        .padding(tokens.space.x2)
+        .on_press_maybe(on_press)
+        .style(move |_: &iced::Theme, status| {
+            let background = match status {
+                button::Status::Hovered => Some(Background::Color(hovered)),
+                button::Status::Pressed => Some(Background::Color(pressed)),
+                button::Status::Active | button::Status::Disabled => None,
+            };
+            button::Style {
+                background,
+                text_color: glyph,
+                border: Border {
+                    radius: radius.into(),
+                    ..Border::default()
+                },
+                ..button::Style::default()
+            }
+        });
+    button.into()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashSet;
+
+    use super::*;
+
+    #[test]
+    fn every_icon_is_an_svg_on_the_24_grid() {
+        for icon in Icon::ALL {
+            let bytes = icon.bytes();
+            assert!(bytes.starts_with(b"<svg"), "{} is not an svg", icon.name());
+            let text = String::from_utf8_lossy(bytes);
+            assert!(
+                text.contains(r#"viewBox="0 0 24 24""#),
+                "{} has no 24x24 viewBox",
+                icon.name()
+            );
+        }
+    }
+
+    #[test]
+    fn icon_names_are_unique() {
+        let names: HashSet<&str> = Icon::ALL.iter().map(|icon| icon.name()).collect();
+        assert_eq!(names.len(), Icon::ALL.len());
+        assert!(Icon::ALL.iter().all(|icon| !icon.name().is_empty()));
+    }
+
+    #[test]
+    fn handle_cache_gives_the_bytes_of_each_icon_and_keeps_them() {
+        for icon in Icon::ALL {
+            assert_eq!(icon.handle(), svg::Handle::from_memory(icon.bytes()));
+            assert_eq!(
+                icon.handle(),
+                icon.handle(),
+                "{} changes handle",
+                icon.name()
+            );
+        }
+    }
+
+    #[test]
+    fn different_icons_have_different_handles() {
+        for (i, first) in Icon::ALL.iter().enumerate() {
+            for second in &Icon::ALL[i + 1..] {
+                assert_ne!(first.handle(), second.handle(), "{first:?} == {second:?}");
+            }
+        }
+    }
+}

@@ -1,0 +1,24 @@
+# Icon sources
+
+The 52 SVG files in this directory are copied unchanged from the Compound design tokens
+package, `reference/compound-tokens/package/icons/`:
+
+- Package: `@vector-im/compound-design-tokens`, version 11.3.1 (`package.json` of the
+  checkout in `reference/compound-tokens/`).
+- Licence: the package is dual licensed by Element Creations Ltd. (see its `README.md`,
+  "Copyright and License"): either the GNU Affero General Public License v3 or later, or a
+  paid Element Commercial License. The `LICENSE` file of the package is the AGPL-3.0 text.
+  The package's `package.json` says "SEE LICENSE IN README.md".
+- Each file is a 24x24 SVG with `fill="currentColor"`, so `ui::widgets::icon` tints it.
+
+Files taken (file name without `.svg`; the Icon variant is in `crates/ui/src/widgets/icon.rs`):
+
+attachment, chat, check, check-circle, chevron-down, chevron-left, chevron-right,
+chevron-up, close, copy, delete, devices, document, download, edit, error, favourite,
+history, home, image, info, key, leave, link, lock, lock-off, mention, mic-on, minus,
+notifications, notifications-off, overflow-horizontal, pause, pin, play, plus,
+reaction-add, reply, room, search, send, settings, share, sign-out, space, threads, user,
+user-add, video-call, visibility-off, visibility-on, warning
+
+Not taken: the other icons of the package (about 196 more), which no screen uses yet. To add
+one, copy it from the package and add a line to the `icons!` list in `icon.rs`.

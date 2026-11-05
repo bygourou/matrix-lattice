@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+# Regenerates crates/hack/Cargo.toml (W9 only, after any dependency or feature change).
+# Without it, `-p core`, `-p ui`, `-p app`… resolve shared crates (matrix-sdk, tokio, ruma…)
+# with different features, and every check rebuilds them. The hack crate is a
+# dev-dependency of every member that pins the union of those features, so all checks
+# (clippy --all-targets, test) share one build. Release builds don't include it.
+# Method: list each member's resolved features with `cargo tree` (no build), keep the crates
+# whose features still differ between members, add their union to the existing entries
+# (entries whose version left Cargo.lock are dropped). Repeats until nothing changes.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+hack=crates/hack/Cargo.toml
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+target=$(rustc -vV | sed -n 's/^host: //p')
+members=(core platform ui gallery app)
+
+tree() {
+    cargo tree -p "$1" --target "$target" -f '{p}|{f}' --prefix none -e "$2" 2>/dev/null \
+        | sed 's/ (\*)$//' | grep -v '(/' | sort -u
+}
+
+for round in 1 2 3 4; do
+    for p in "${members[@]}"; do
+        tree "$p" normal,dev,no-proc-macro > "$tmp/tgt-$p.txt"
+        tree "$p" normal,build,dev > "$tmp/all-$p.txt"
+        comm -23 "$tmp/all-$p.txt" "$tmp/tgt-$p.txt" > "$tmp/host-$p.txt"
+    done
+    status=0
+    python3 "$(dirname "$0")/gen-hack.py" "$tmp" "$hack" "${members[@]}" || status=$?
+    [ "$status" -eq 0 ] && exit 0
+    [ "$status" -eq 3 ] || exit "$status"
+done
+echo "gen-hack: still changing after 4 rounds" >&2
+exit 1

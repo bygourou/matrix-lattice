@@ -1,0 +1,98 @@
+{
+  "$schema": "https://raw.githubusercontent.com/crabnebula-dev/cargo-packager/main/crates/packager/schema.json",
+  "name": "lattice",
+  "productName": "Lattice",
+  "identifier": "io.github.bygourou.lattice",
+  "version": "0.1.0",
+  "description": "Lattice, a native Matrix client",
+  "longDescription": "Lattice is a native Matrix client: fast and smooth, with no Electron and no web view.",
+  "category": "SocialNetworking",
+  "binaries": [
+    {
+      "path": "lattice",
+      "main": true
+    }
+  ],
+  "binariesDir": "../target/release",
+  "outDir": "../target/packages",
+  "beforePackagingCommand": "cargo build --release -p app --locked",
+  "formats": [
+    "deb",
+    "appimage",
+    "pacman"
+  ],
+  "icons": [
+    "icons/16x16.png",
+    "icons/32x32.png",
+    "icons/48x48.png",
+    "icons/64x64.png",
+    "icons/128x128.png",
+    "icons/256x256.png",
+    "icons/512x512.png",
+    "icons/icon.ico",
+    "icons/icon.icns"
+  ],
+  "deepLinkProtocols": [
+    {
+      "schemes": [
+        "matrix",
+        "lattice",
+        "io.github.bygourou.lattice"
+      ]
+    }
+  ],
+  "nsis": {
+    "installMode": "currentUser",
+    "languages": [
+      "English",
+      "French"
+    ],
+    "displayLanguageSelector": true,
+    "installerIcon": "icons/icon.ico"
+  },
+  "wix": {
+    "languages": [
+      "en-US"
+    ]
+  },
+  "linux": {
+    "generateDesktopEntry": true
+  },
+  "deb": {
+    "depends": [
+      "libwayland-client0",
+      "libx11-6",
+      "libxkbcommon0",
+      "libvulkan1",
+      "libgl1"
+    ],
+    "desktopTemplate": "linux/lattice.desktop"
+  },
+  "pacman": {
+    "depends": [
+      "wayland",
+      "libx11",
+      "libxkbcommon",
+      "vulkan-icd-loader",
+      "libglvnd"
+    ]
+  },
+  "macos": {
+    "minimumSystemVersion": "13.0",
+    "entitlements": "macos/entitlements.plist"
+  },
+  "dmg": {
+    "windowSize": {
+      "width": 540,
+      "height": 380
+    },
+    "appPosition": {
+      "x": 140,
+      "y": 190
+    },
+    "appFolderPosition": {
+      "x": 400,
+      "y": 190
+    }
+  }
+}

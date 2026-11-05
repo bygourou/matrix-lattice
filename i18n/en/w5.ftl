@@ -23,3 +23,6 @@ w5-server-info-flow-token = Login token
 
 # Help & About attribution for the bundled emoji font (CC-BY 4.0, must be shown).
 w5-emoji-attribution = Emoji graphics: Twemoji, © Twitter, Inc. and other contributors, licensed under CC-BY 4.0; font by Mozilla (twemoji-colr).
+
+# Display widgets (W5.3a): the text shown next to a spinner. Element: "Loading".
+w5-spinner-label = Loading
