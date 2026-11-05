@@ -1,26 +1,49 @@
 //! Desktop notifications. Implements the [`Notifier`] port: one notification per
 //! new message, with a click callback that opens the room.
 //!
-//! Platform requirements:
-//! - Windows: notifications are attributed to the app through the AUMID
-//!   [`brand::APP_ID`], which must match the Start menu shortcut made by the installer.
-//! - macOS: notifications are attributed to the app bundle, so they only show from a
-//!   packaged `.app` whose bundle identifier is [`brand::APP_ID`].
-//! - Click handling (`wait_for_action`) is only wired on Linux and BSD. On Windows and
-//!   macOS the notification is shown without a click callback.
+//! This file holds the plain data, the port, the text formatting and the pieces shared
+//! by every OS. Each OS has its own file that provides [`DesktopNotifier`]:
+//! - `linux.rs`: Linux and the BSDs (click callback through `wait_for_action`).
+//! - `macos.rs`: notifications are attributed to the app bundle, so they only show from
+//!   a packaged `.app` whose bundle identifier is [`brand::APP_ID`]. No click callback.
+//! - `windows.rs`: notifications are attributed through the AUMID [`brand::APP_ID`],
+//!   which must match the Start menu shortcut made by the installer. No click callback.
+
+#[cfg(any(
+    target_os = "linux",
+    target_os = "freebsd",
+    target_os = "openbsd",
+    target_os = "netbsd",
+    target_os = "dragonfly"
+))]
+mod linux;
+#[cfg(any(
+    target_os = "linux",
+    target_os = "freebsd",
+    target_os = "openbsd",
+    target_os = "netbsd",
+    target_os = "dragonfly"
+))]
+pub use linux::DesktopNotifier;
+
+#[cfg(target_os = "macos")]
+mod macos;
+#[cfg(target_os = "macos")]
+pub use macos::DesktopNotifier;
+
+#[cfg(target_os = "windows")]
+mod windows;
+#[cfg(target_os = "windows")]
+pub use windows::DesktopNotifier;
 
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, PoisonError};
 
 use lattice_core::ports::PortError;
 
 /// Longest message body shown, in characters. Longer bodies are cut and get `…`.
 const MAX_BODY_CHARS: usize = 200;
-
-/// Most click-watcher threads alive at once. Beyond this, notifications are still shown
-/// but their click is not handled.
-const MAX_WATCHERS: usize = 16;
 
 /// Sound played for a non-silent notification, as the OS names it.
 #[cfg(any(
@@ -30,15 +53,17 @@ const MAX_WATCHERS: usize = 16;
     target_os = "netbsd",
     target_os = "dragonfly"
 ))]
-const DEFAULT_SOUND: Option<&str> = Some("message-new-instant");
+const DEFAULT_SOUND: &str = "message-new-instant";
 /// Sound played for a non-silent notification, as the OS names it.
 #[cfg(target_os = "windows")]
-const DEFAULT_SOUND: Option<&str> = Some("Default");
+const DEFAULT_SOUND: &str = "Default";
 /// Sound played for a non-silent notification, as the OS names it.
 #[cfg(target_os = "macos")]
-const DEFAULT_SOUND: Option<&str> = Some("NSUserNotificationDefaultSoundName");
-/// Sound played for a non-silent notification, as the OS names it.
-#[cfg(not(any(
+const DEFAULT_SOUND: &str = "NSUserNotificationDefaultSoundName";
+
+/// Returns the sound name to set on a notification, or `None` when it must be silent.
+/// Only the OS `show` implementations use it.
+#[cfg(any(
     target_os = "linux",
     target_os = "freebsd",
     target_os = "openbsd",
@@ -46,15 +71,12 @@ const DEFAULT_SOUND: Option<&str> = Some("NSUserNotificationDefaultSoundName");
     target_os = "dragonfly",
     target_os = "windows",
     target_os = "macos"
-)))]
-const DEFAULT_SOUND: Option<&str> = None;
-
-/// Returns the sound name to set on a notification, or `None` when it must be silent.
+))]
 fn sound_for(silent: bool) -> Option<&'static str> {
-    if silent { None } else { DEFAULT_SOUND }
+    if silent { None } else { Some(DEFAULT_SOUND) }
 }
 
-/// Do-not-disturb switch, shared by both notifiers.
+/// Do-not-disturb switch, shared by every notifier.
 #[derive(Debug, Default)]
 struct Dnd(AtomicBool);
 
@@ -116,118 +138,36 @@ fn truncate(s: &str, max: usize) -> String {
     }
 }
 
-/// Shows notifications with the OS notification service.
-///
-/// `on_click` receives the `room_id` of a notification the user clicked (Linux and BSD
-/// only, see the module doc).
-pub struct DesktopNotifier {
-    on_click: Arc<dyn Fn(String) + Send + Sync>,
-    dnd: Dnd,
-    /// Click-watcher threads alive now, at most [`MAX_WATCHERS`].
-    watchers: Arc<AtomicUsize>,
-}
-
-impl DesktopNotifier {
-    /// Creates a notifier. `on_click` is called with the room id when the user clicks
-    /// the notification.
-    pub fn new(on_click: impl Fn(String) + Send + Sync + 'static) -> Self {
-        Self {
-            on_click: Arc::new(on_click),
-            dnd: Dnd::default(),
-            watchers: Arc::new(AtomicUsize::new(0)),
-        }
-    }
-}
-
-impl Notifier for DesktopNotifier {
-    fn show(&self, n: &Notification) -> Result<(), PortError> {
-        if self.dnd.is_on() {
-            return Ok(());
-        }
-        let (title, body) = format(n);
-        let mut note = notify_rust::Notification::new();
-        note.appname(brand::APP_NAME).summary(&title).body(&body);
-        if let Some(path) = &n.avatar_path {
-            match path.to_str() {
-                Some(path) => {
-                    note.image_path(path);
-                }
-                None => tracing::warn!(
-                    path = %path.display(),
-                    "avatar path is not valid UTF-8, notification shown without it"
-                ),
+/// Builds the OS notification fields shared by every platform: title, body, avatar
+/// and sound. Each OS `show` adds its own fields and then shows it.
+#[cfg(any(
+    target_os = "linux",
+    target_os = "freebsd",
+    target_os = "openbsd",
+    target_os = "netbsd",
+    target_os = "dragonfly",
+    target_os = "macos",
+    target_os = "windows"
+))]
+fn base_notification(n: &Notification) -> notify_rust::Notification {
+    let (title, body) = format(n);
+    let mut note = notify_rust::Notification::new();
+    note.appname(brand::APP_NAME).summary(&title).body(&body);
+    if let Some(path) = &n.avatar_path {
+        match path.to_str() {
+            Some(path) => {
+                note.image_path(path);
             }
+            None => tracing::warn!(
+                path = %path.display(),
+                "avatar path is not valid UTF-8, notification shown without it"
+            ),
         }
-        if let Some(sound) = sound_for(n.silent) {
-            note.sound_name(sound);
-        }
-        #[cfg(any(
-            target_os = "linux",
-            target_os = "freebsd",
-            target_os = "openbsd",
-            target_os = "netbsd",
-            target_os = "dragonfly"
-        ))]
-        note.action("default", "Open");
-        #[cfg(target_os = "windows")]
-        note.app_id(brand::APP_ID);
-
-        let handle = note
-            .show()
-            .map_err(|err| PortError::Failed(format!("cannot show notification: {err}")))?;
-
-        #[cfg(any(
-            target_os = "linux",
-            target_os = "freebsd",
-            target_os = "openbsd",
-            target_os = "netbsd",
-            target_os = "dragonfly"
-        ))]
-        {
-            if self.watchers.fetch_add(1, Ordering::AcqRel) >= MAX_WATCHERS {
-                self.watchers.fetch_sub(1, Ordering::AcqRel);
-                tracing::warn!(
-                    room_id = %n.room_id,
-                    "too many notifications waiting for a click, this click is not handled"
-                );
-            } else {
-                let on_click = Arc::clone(&self.on_click);
-                let watchers = Arc::clone(&self.watchers);
-                let room_id = n.room_id.clone();
-                let spawned = std::thread::Builder::new()
-                    .name("lattice-notification".to_owned())
-                    .spawn(move || {
-                        handle.wait_for_action(|action| {
-                            if action == "default" {
-                                on_click(room_id);
-                            }
-                        });
-                        watchers.fetch_sub(1, Ordering::AcqRel);
-                    });
-                if let Err(err) = spawned {
-                    self.watchers.fetch_sub(1, Ordering::AcqRel);
-                    tracing::warn!(
-                        %err,
-                        "cannot watch notification clicks, notification shown without click handling"
-                    );
-                }
-            }
-        }
-        #[cfg(not(any(
-            target_os = "linux",
-            target_os = "freebsd",
-            target_os = "openbsd",
-            target_os = "netbsd",
-            target_os = "dragonfly"
-        )))]
-        drop(handle);
-
-        Ok(())
     }
-
-    fn set_dnd(&self, on: bool) {
-        self.dnd.set(on);
+    if let Some(sound) = sound_for(n.silent) {
+        note.sound_name(sound);
     }
+    note
 }
 
 /// Keeps shown notifications in memory. For tests and for other crates that need a
@@ -308,9 +248,18 @@ mod tests {
     }
 
     #[test]
+    #[cfg(any(
+        target_os = "linux",
+        target_os = "freebsd",
+        target_os = "openbsd",
+        target_os = "netbsd",
+        target_os = "dragonfly",
+        target_os = "windows",
+        target_os = "macos"
+    ))]
     fn sound_is_none_when_silent() {
         assert_eq!(sound_for(true), None);
-        assert_eq!(sound_for(false), DEFAULT_SOUND);
+        assert_eq!(sound_for(false), Some(DEFAULT_SOUND));
     }
 
     #[test]
