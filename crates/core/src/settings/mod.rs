@@ -9,8 +9,6 @@ pub use store::SettingsStore;
 
 use std::sync::Arc;
 
-use tokio::sync::OnceCell;
-
 use crate::api::settings::SettingLevel;
 use crate::api::{Area, Event, RequestId, SettingsCmd, SettingsEvt};
 use crate::ctx::{AreaHandler, CoreCtx};
@@ -18,33 +16,22 @@ use crate::ctx::{AreaHandler, CoreCtx};
 use account_sync::AccountSync;
 
 /// Name of the device settings file, in the data directory.
-const FILE_NAME: &str = "settings.json";
+pub(crate) const FILE_NAME: &str = "settings.json";
 
-/// Handles [`SettingsCmd`].
+/// Handles [`SettingsCmd`]. The store itself lives in [`CoreCtx::settings`], shared with
+/// the areas that read settings at startup.
 #[derive(Debug, Default)]
 pub struct SettingsHandler {
-    /// Opened on the first command, from `<data_dir>/settings.json`.
-    store: OnceCell<Arc<SettingsStore>>,
     /// Account settings sync with the server (started with the store).
     account: Arc<AccountSync>,
 }
 
 impl SettingsHandler {
-    /// The store, opened on first use in a blocking task. A failed open is retried on the
-    /// next command. The account sync is started with the store.
+    /// The shared store (opened by [`CoreCtx::settings`]), with the account sync started.
     async fn open_store(&self, ctx: &CoreCtx) -> Result<Arc<SettingsStore>, SettingsError> {
-        let store = self
-            .store
-            .get_or_try_init(|| async {
-                let path = ctx.config().data_dir.join(FILE_NAME);
-                tokio::task::spawn_blocking(move || SettingsStore::open(path))
-                    .await
-                    .map_err(task_failed)?
-                    .map(Arc::new)
-            })
-            .await?;
-        self.account.ensure_started(ctx, Arc::clone(store));
-        Ok(Arc::clone(store))
+        let store = ctx.settings().await?;
+        self.account.ensure_started(ctx, Arc::clone(&store));
+        Ok(store)
     }
 
     /// Runs `op` on the store in a blocking task. The store's lock and the file IO never run
@@ -156,29 +143,47 @@ impl SettingsHandler {
         }
         Ok(changed)
     }
-
-    /// Opens the store and starts the account sync in the background, without a command.
-    /// Meant to be called once when the core starts, so the account sync runs from login on.
-    #[allow(dead_code)] // Called from `Core::start` once W9 wires it (not yet on this branch).
-    pub(crate) fn start(self: &Arc<Self>, ctx: &CoreCtx) {
-        let handler = Arc::clone(self);
-        let task_ctx = ctx.clone();
-        let task = tokio::spawn(async move {
-            if let Err(err) = handler.open_store(&task_ctx).await {
-                tracing::warn!(error = %err, "settings store failed to open at start");
-            }
-        });
-        ctx.replace_task("settings.start", task.abort_handle());
-    }
 }
 
 /// Maps a failed blocking task (panic or cancellation) to an I/O error.
-fn task_failed(err: tokio::task::JoinError) -> SettingsError {
+pub(crate) fn task_failed(err: tokio::task::JoinError) -> SettingsError {
     SettingsError::Io(err.to_string())
+}
+
+/// Reads a boolean device-level setting, `default` when it is unset, not a boolean, or the
+/// store cannot be opened (logged).
+pub async fn device_bool(ctx: &CoreCtx, key: &'static str, default: bool) -> bool {
+    let store = match ctx.settings().await {
+        Ok(store) => store,
+        Err(err) => {
+            tracing::warn!(%err, key, "settings store unavailable, using the default");
+            return default;
+        }
+    };
+    tokio::task::spawn_blocking(move || store.get(&SettingLevel::Device, key))
+        .await
+        .ok()
+        .flatten()
+        .and_then(|value| value.as_bool())
+        .unwrap_or(default)
 }
 
 impl AreaHandler for SettingsHandler {
     type Cmd = SettingsCmd;
+
+    /// Opens the store and starts the account sync without waiting for a command, so it
+    /// runs from login on.
+    fn start(&self, ctx: &CoreCtx) {
+        let account = Arc::clone(&self.account);
+        let task_ctx = ctx.clone();
+        let task = tokio::spawn(async move {
+            match task_ctx.settings().await {
+                Ok(store) => account.ensure_started(&task_ctx, store),
+                Err(err) => tracing::warn!(error = %err, "settings store failed to open at start"),
+            }
+        });
+        ctx.replace_task("settings.start", task.abort_handle());
+    }
 
     async fn handle(&self, cmd: SettingsCmd, ctx: &CoreCtx) {
         match cmd {
@@ -281,6 +286,24 @@ mod tests {
     use crate::test_util::{self, await_event};
 
     use super::*;
+
+    #[tokio::test]
+    async fn device_bool_reads_value_or_default() {
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = CoreCtx::new(
+            test_util::test_config(dir.path()),
+            tokio::sync::broadcast::Sender::new(16),
+        );
+        let key = crate::api::settings::EXCLUDE_INSECURE_DEVICES;
+        assert!(!device_bool(&ctx, key, false).await);
+
+        let store = ctx.settings().await.unwrap();
+        store.set(&SettingLevel::Device, key, json!(true)).unwrap();
+        assert!(device_bool(&ctx, key, false).await);
+
+        store.set(&SettingLevel::Device, key, json!("yes")).unwrap();
+        assert!(!device_bool(&ctx, key, false).await);
+    }
 
     #[tokio::test]
     async fn handler_set_emits_changed_then_get_returns_value() {

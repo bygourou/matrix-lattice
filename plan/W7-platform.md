@@ -16,9 +16,8 @@ All OS-specific code lives here behind traits so other crates have no `#[cfg]`.
   Split: [x] 7.2a local store + contract (device file, account/room in memory, events);
   [x] 7.2b account-data sync through matrix-sdk (read-merge-write, echo → `Changed`).
   Every Set/Unset gets exactly one answer (`SettingsEvt::Done`, or an Error). The sync only
-  starts once W9 calls `settings::start` from `Core::start` (`plan/contract-requests/w7-3.md`;
-  `start` carries `#[allow(dead_code)]` until then: remove it with that wiring). The sync task
-  outlives logout (waits for the next client, clears account state and drops its handler).
+  starts at core start through the `AreaHandler::start` hook (and on the first command
+  otherwise; `plan/contract-requests/w7-3.md` is moot). The sync task outlives logout (waits for the next client, clears account state and drops its handler).
   Known trade-off: a stale in-flight fetch that began before our own PUT can briefly revert
   a value until the next echo.
 - [x] **7.3 Secret storage** (M1) — `keyring` wrapper; Linux fallback when Secret
