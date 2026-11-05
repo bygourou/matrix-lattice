@@ -37,18 +37,22 @@ All OS-specific code lives here behind traits so other crates have no `#[cfg]`.
   "Open" action button (notify-rust only waits for a response when an action is set):
   a visible change for Em to confirm. A waiter that never gets a response keeps its slot
   for the session (cap 16).
-- [ ] **7.5a Tray** (M1) — tray icon with unread state, menu (show/hide, quit),
+- [x] **7.5a Tray** (M1) — tray icon with unread state, menu (show/hide, quit),
   close-to-tray.
   Split: [x] 7.5a1 model (`tray/mod.rs`: state, events, close policy, `toggle_action`, Noop/Memory
   impls; `tray/icon.rs`: procedural placeholder icon, max 512 px; setting key
   `Electron.showTrayIcon`, same as Element; no tray on macOS);
-  [ ] 7.5a2 tray-icon/muda implementations (feature `tray`; Linux needs `gtk::init` and its own
-  GTK thread; deps declared by W9, `plan/contract-requests/w7-5.md`).
-- [ ] **7.5b Unread badges** (M1) — dock badge (macOS), taskbar overlay (Windows), Unity
+  [x] 7.5a2 `tray/{linux,windows}.rs` (feature `tray`). Linux: one GTK thread per process (gtk::init
+  cannot run twice), Drop only hides the icon; no tooltip on AppIndicator. Windows: calls only from
+  the event-loop thread. The tray never installs the global muda handler (first call wins):
+  the app calls `menu::install_event_handlers` once. Labels are English literals (i18n open).
+  Never compiled on Windows; Linux tested headless only (no display).
+- [x] **7.5b Unread badges** (M1) — dock badge (macOS), taskbar overlay (Windows), Unity
   launcher count (Linux).
   Split: [x] 7.5b1 `badge/mod.rs` (`Badge`, `label`, `UnreadBadge`, Noop/Memory/Deduplicating);
-  [ ] 7.5b2 OS implementations (zbus Linux, objc2 macOS, windows crate; deps declared by W9,
-  `plan/contract-requests/w7-4.md`).
+  [x] 7.5b2 `badge/{linux,macos,windows}.rs`. Linux Unity signal is best effort (path hash
+  unverified on a real dock) and `set` blocks: call it off the UI thread. macOS needs the main
+  thread. macOS/Windows never compiled here (CI).
 - [x] **7.6 Single instance & deep links** (M1) — second launch focuses first and
   forwards args; handle `matrix:` and our own OIDC redirect scheme (D17, registered by 7.8a).
   Decided (Em): local socket (tokio `UnixListener` / `named_pipe`), no `single-instance`
@@ -60,11 +64,13 @@ All OS-specific code lives here behind traits so other crates have no `#[cfg]`.
   timeout. Open risks: Windows pipe uses the default DACL (hardening needs unsafe + a
   security-descriptor dep); windows.rs never compiled here (CI only); a two-starter race on a
   stale socket is narrowed (reconnect before remove, inode-checked Drop), not eliminated.
-- [ ] **7.7 Window management** (M1) — persist size/position/maximised, zoom
+- [x] **7.7 Window management** (M1) — persist size/position/maximised, zoom
   (Ctrl +/−/0), fullscreen, start minimised, menu bar (macOS app menu).
   Split: [x] 7.7a `window.rs` model (state file, `sanitise`, zoom steps, `start_hidden`;
   start-minimised key is Lattice's own, `Lattice.startMinimised`); the iced glue is W9's;
-  [ ] 7.7b menu bar (macOS app menu via `muda`, feature `tray`/muda deps).
+  [x] 7.7b `menu.rs`: spec + muda `AppMenu` (macOS only) + `install_event_handlers`. Zoom In is
+  `CmdOrCtrl+=` (muda has no "Plus"); Help is empty (open choice); Edit items rely on responders
+  winit may not implement (check on macOS); Quit is a custom action.
 - [x] **7.8a Packaging: shared + Linux** (M1) — `cargo-packager` config with the app
   name/ID/scheme from `docs/decisions.md` (not `io.element.*`, not "Element":
   trademark, and it would collide with an installed Element Desktop), icons, `matrix:` +

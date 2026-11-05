@@ -7,6 +7,7 @@
   "description": "Lattice, a native Matrix client",
   "longDescription": "Lattice is a native Matrix client: fast and smooth, with no Electron and no web view.",
   "category": "SocialNetworking",
+  "licenseFile": "../LICENSE",
   "binaries": [
     {
       "path": "lattice",
