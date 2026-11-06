@@ -8,6 +8,7 @@ mod filters;
 mod invites;
 mod join;
 mod members;
+mod notify;
 mod room_list;
 mod state;
 mod sync;
@@ -22,6 +23,8 @@ use crate::ctx::{AreaHandler, CoreCtx};
 
 /// Key of the task that starts and stops sync with the client, in the core's task registry.
 const CLIENT_WATCH_TASK: &str = "rooms.client_watch";
+/// Key of the task that turns sync notifications into `RoomsEvt::Notification`.
+const NOTIFY_TASK: &str = "rooms.notify";
 
 /// Handles [`RoomsCmd`].
 #[derive(Debug, Default)]
@@ -46,6 +49,13 @@ impl RoomsHandler {
                 sync::watch_client(&state, &task_ctx, changes).await;
             });
             ctx.replace_task(CLIENT_WATCH_TASK, task.abort_handle());
+
+            let notify_changes = ctx.client_changes();
+            let notify_ctx = ctx.clone();
+            let notify = tokio::spawn(async move {
+                notify::watch_clients(&notify_ctx, notify_changes).await;
+            });
+            ctx.replace_task(NOTIFY_TASK, notify.abort_handle());
         });
     }
 }

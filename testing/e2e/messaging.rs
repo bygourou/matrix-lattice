@@ -121,4 +121,13 @@ async fn encrypted_message_reaches_the_other_user() {
         |item| message_from(item, &user(2)),
     )
     .await;
+
+    // And the push rules made it a desktop notification, with the decrypted body.
+    bob.wait("the notification of the message", |event| {
+        matches!(
+            event,
+            Event::Rooms(RoomsEvt::Notification(item)) if item.room == room && item.body == BODY
+        )
+    })
+    .await;
 }

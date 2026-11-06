@@ -23,10 +23,14 @@ Owns `crates/app/`, `testing/e2e/`, `Cargo.lock` bumps, merges into `main`,
   callbacks, close_to_tray); app does single instance (non-fatal), window state load + 500 ms
   debounced save, Linux launcher badge, Linux tray (`app` default feature `tray`; show/hide,
   quit, unread icon; close hides to tray when the tray started), clipboard images.
-  Left: Windows tray, tray/menu label i18n, close-to-tray setting,
-  start-minimised setting, monitor-aware `sanitise` (now `&[]`), macOS/Windows badges,
-  macOS AppMenu, notifications + click routing, deep-link routing (only logged),
-  encrypted-file secrets fallback (needs a passphrase prompt UI), fullscreen/zoom restore.
+  Then: desktop notifications (core `rooms/notify.rs` → `RoomsEvt::Notification`, shown
+  unless the window is focused on that room; click opens the room), deep links (room IDs via
+  matrix.to / `matrix:`; aliases and users only logged), start-minimised and close-to-tray
+  settings read at start (`settings::read_device_bool`).
+  Left: Windows tray, tray/menu label i18n, monitor-aware `sanitise` (iced gives no monitor
+  origin), macOS/Windows badges, macOS AppMenu, invite notifications (stripped invites have
+  no event ID), notification avatars, encrypted-file secrets fallback (needs a passphrase
+  prompt UI), fullscreen/zoom restore.
 - [ ] **9.2 Merge train** (each milestone) — after any merge that touches `core/src/api/`,
   check every crate (core, platform, ui, gallery, app), not only the merged one: ui and
   gallery build `api` structs literally. Merge `ws/*` branches into `main` in order
