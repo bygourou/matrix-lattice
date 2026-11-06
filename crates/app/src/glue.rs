@@ -1,6 +1,7 @@
 //! Glue between the platform services and the UI host: the main window state, the launches
-//! a second instance forwards, the unread badge and the clipboard image. Only the binary
-//! sees both sides; `ui` gets plain data and callbacks through [`ui::host`].
+//! a second instance forwards, the unread badge, the desktop notifications and the clipboard
+//! image. Only the binary sees both sides; `ui` gets plain data and callbacks through
+//! [`ui::host`].
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -14,11 +15,12 @@ use platform::badge::{Badge, UnreadBadge};
 use platform::badge::{Deduplicating, linux::LauncherBadge};
 use platform::clipboard::{Clipboard, SystemClipboard};
 use platform::instance::ForwardedArgs;
+use platform::notifications::{DesktopNotifier, Notification, Notifier};
 use platform::tray::{Tray, TrayEvent, TrayState};
 use platform::window::WindowState;
 use tokio::runtime::Handle;
 use tokio::sync::{mpsc, watch};
-use ui::host::{ClipboardImage, HostEvent, WindowGeometry, WindowInit};
+use ui::host::{ClipboardImage, HostEvent, HostNotification, WindowGeometry, WindowInit};
 
 /// How long the window must stay still before its state is written. Moves and resizes come in
 /// bursts while the user drags or resizes.
@@ -128,6 +130,39 @@ pub fn unread_reporter(
     Arc::new(move |count, highlight| {
         // Fails only once the worker has ended, which is when the app is closing.
         let _ = tx.send(Badge { count, highlight });
+    })
+}
+
+/// The desktop notification callback: each notification is handed to one blocking worker, which
+/// shows it, so the UI thread never waits for the desktop. A click on a notification sends its
+/// room to the UI as [`HostEvent::OpenRoom`].
+pub fn notification_reporter(
+    runtime: &Handle,
+    events: mpsc::UnboundedSender<HostEvent>,
+) -> Arc<dyn Fn(HostNotification) + Send + Sync> {
+    let (tx, rx) = std_mpsc::channel::<HostNotification>();
+    // The worker ends when the sender is dropped, when the app closes.
+    let _worker = runtime.spawn_blocking(move || {
+        let notifier = DesktopNotifier::new(move |room_id| {
+            let _ = events.send(HostEvent::OpenRoom(room_id));
+        });
+        for host in rx {
+            let note = Notification {
+                room_id: host.room_id,
+                room_name: host.room_name,
+                sender_name: host.sender_name,
+                body: host.body,
+                avatar_path: None,
+                silent: host.silent,
+            };
+            if let Err(err) = notifier.show(&note) {
+                tracing::warn!(%err, "cannot show the desktop notification");
+            }
+        }
+    });
+    Arc::new(move |notification| {
+        // Fails only once the worker has ended, which is when the app is closing.
+        let _ = tx.send(notification);
     })
 }
 

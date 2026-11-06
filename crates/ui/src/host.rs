@@ -47,7 +47,7 @@ pub struct ClipboardImage {
     pub rgba: Vec<u8>,
 }
 
-/// An event from the OS layer (tray, second launch) for the UI.
+/// An event from the OS layer (tray, second launch, notification click) for the UI.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HostEvent {
     /// Show the window when hidden, hide it when shown (tray click or menu item).
@@ -58,6 +58,23 @@ pub enum HostEvent {
     Quit,
     /// Deep links received from the command line or from a second launch.
     DeepLinks(Vec<String>),
+    /// Show the window and open this room: the user clicked its desktop notification.
+    OpenRoom(String),
+}
+
+/// A desktop notification the UI asks the OS to show. Plain text only.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HostNotification {
+    /// The room the message is in, so a click can open it.
+    pub room_id: String,
+    /// The room's display name, shown as the title.
+    pub room_name: String,
+    /// The sender's display name.
+    pub sender_name: String,
+    /// The message body as plain text.
+    pub body: String,
+    /// When `true`, the notification plays no sound.
+    pub silent: bool,
 }
 
 /// The OS services the UI uses, given to [`crate::run`]. Headless when built with
@@ -73,6 +90,8 @@ pub struct Host {
     pub on_unread: Arc<dyn Fn(u32, bool) + Send + Sync>,
     /// Reads the clipboard image. Blocking: the UI calls it off the UI thread.
     pub read_clipboard_image: Arc<dyn Fn() -> Option<ClipboardImage> + Send + Sync>,
+    /// Called with each desktop notification the UI wants shown. Must not block the UI thread.
+    pub on_notification: Arc<dyn Fn(HostNotification) + Send + Sync>,
     /// Whether closing the window hides it (the app keeps running) instead of quitting.
     pub close_to_tray: bool,
 }
@@ -91,6 +110,7 @@ impl Default for Host {
             on_geometry: Arc::new(|_| {}),
             on_unread: Arc::new(|_, _| {}),
             read_clipboard_image: Arc::new(|| None),
+            on_notification: Arc::new(|_| {}),
             close_to_tray: false,
         }
     }

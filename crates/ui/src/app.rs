@@ -8,15 +8,17 @@ use std::sync::{Arc, Mutex, PoisonError};
 use futures_util::stream::{self, Stream, StreamExt};
 use iced::keyboard::{self, Key};
 use iced::{Element, Point, Size, Subscription, Task, window};
-use lattice_core::api::rooms::{Membership, RoomSummary};
+use lattice_core::api::rooms::{Membership, NotificationItem, RoomSummary};
 use lattice_core::api::timeline::TimelineItem;
-use lattice_core::api::{Command, CoreHandle, Event, ListDiff, ListKey, RoomId, RoomsCmd};
+use lattice_core::api::{
+    Command, CoreHandle, Event, ListDiff, ListKey, RoomId, RoomsCmd, RoomsEvt,
+};
 use tokio::sync::broadcast;
 use tokio::sync::broadcast::error::RecvError;
 use tokio::sync::mpsc;
 
 use crate::extensions::{ExtCtx, Extensions, SpaceBarTarget};
-use crate::host::{ClipboardImage, Host, HostEvent, WindowGeometry, WindowInit};
+use crate::host::{ClipboardImage, Host, HostEvent, HostNotification, WindowGeometry, WindowInit};
 use crate::screens;
 use crate::screens::auth::Outcome as AuthOutcome;
 use crate::screens::dialogs::quick_switcher::Outcome as SwitcherOutcome;
@@ -161,6 +163,8 @@ pub struct App {
     host_events: HostEvents,
     /// Whether the main window is shown, as the app last set it.
     window_visible: bool,
+    /// Whether the main window has focus, from the window events.
+    window_focused: bool,
     /// Last known geometry of the main window, reported to the host on each change.
     window_geometry: WindowGeometry,
     /// The unread count and highlight state last reported to the host.
@@ -252,6 +256,7 @@ impl App {
             host,
             host_events,
             window_visible,
+            window_focused: false,
             window_geometry,
             last_unread: None,
             next_toast_id: 0,
@@ -341,6 +346,9 @@ impl App {
         match message {
             Message::Core(event) => {
                 tracing::trace!(?event, "core event");
+                if let Event::Rooms(RoomsEvt::Notification(item)) = &event {
+                    self.show_notification(item);
+                }
                 self.server_info.on_event(&event);
                 self.auth.on_event(&event);
                 self.shell.on_event(&event);
@@ -600,12 +608,67 @@ impl App {
             HostEvent::ToggleWindow if self.window_visible => self.hide_window(),
             HostEvent::ToggleWindow | HostEvent::ShowWindow => self.show_window(),
             HostEvent::Quit => iced::exit(),
-            HostEvent::DeepLinks(links) => {
-                // No handler for incoming links yet: they are logged and dropped.
-                tracing::info!(count = links.len(), "deep links received, not handled yet");
-                Task::none()
+            // The window is not shown here: a second launch shows it itself, unless it was --hidden.
+            HostEvent::DeepLinks(links) => self.deep_links(&links),
+            HostEvent::OpenRoom(room) => {
+                Task::batch([self.show_window(), self.open_room(&RoomId::from(room))])
             }
         }
+    }
+
+    /// Handles the deep links of the command line or of a second launch. A room opens as a
+    /// notification click does. Aliases and users are not supported yet.
+    fn deep_links(&mut self, links: &[String]) -> Task<Message> {
+        let mut tasks = Vec::new();
+        for link in links {
+            match parse_deep_link(link) {
+                Some(DeepLink::Room(room)) => tasks.push(self.open_room(&RoomId::from(room))),
+                Some(DeepLink::Alias(_)) => {
+                    tracing::info!("alias deep link: not supported yet");
+                }
+                Some(DeepLink::User(_)) => {
+                    tracing::info!("user deep link: not supported yet");
+                }
+                None => tracing::info!("deep link not recognised, ignored"),
+            }
+        }
+        Task::batch(tasks)
+    }
+
+    /// Opens `room` the way a click on its room-list row does. Logs and does nothing else when
+    /// the room is not in the room list (not joined, or not loaded yet).
+    fn open_room(&mut self, room: &RoomId) -> Task<Message> {
+        if !self
+            .room_list
+            .rooms()
+            .iter()
+            .any(|summary| &summary.id == room)
+        {
+            tracing::info!(
+                room = room.as_str(),
+                "the room is not in the room list, not opened"
+            );
+            return Task::none();
+        }
+        self.room_list
+            .update(screens::room_list::Message::Open(room.clone()))
+            .map(Message::RoomList)
+    }
+
+    /// Asks the host for a desktop notification of a new message. Skipped when the window has
+    /// focus and the message is in the open room: the user is already reading it.
+    fn show_notification(&self, item: &NotificationItem) {
+        let reading = self.window_focused && self.room.current() == Some(&item.room);
+        if reading {
+            return;
+        }
+        (self.host.on_notification)(HostNotification {
+            room_id: item.room.as_str().to_owned(),
+            room_name: item.room_name.clone(),
+            sender_name: item.sender_name.clone(),
+            body: item.body.clone(),
+            silent: !item.is_noisy,
+        });
     }
 
     /// Handles an event of the window: reports moves and resizes, asks for the maximised state
@@ -624,6 +687,14 @@ impl App {
             }
             window::Event::Resized(size) => window::is_maximized(id)
                 .map(move |maximised| Message::WindowResized(size, maximised)),
+            window::Event::Focused => {
+                self.window_focused = true;
+                Task::none()
+            }
+            window::Event::Unfocused => {
+                self.window_focused = false;
+                Task::none()
+            }
             window::Event::CloseRequested if self.host.close_to_tray => self.hide_window(),
             window::Event::CloseRequested => iced::exit(),
             _ => Task::none(),
@@ -912,6 +983,80 @@ fn host_sub(source: &HostSource) -> impl Stream<Item = Message> + use<> {
         let event = events.recv().await?;
         Some((Message::Host(event), Some(events)))
     })
+}
+
+/// A Matrix link the app understands. Aliases and users are parsed but not opened yet.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum DeepLink {
+    /// A room ID, `!id:server`. An event in the link is dropped: the room opens, not the event.
+    Room(String),
+    /// A room alias, `#alias:server`.
+    Alias(String),
+    /// A user ID, `@user:server`.
+    User(String),
+}
+
+/// Parses a `https://matrix.to/#/…` permalink or a `matrix:` URI (MSC2312, where the sigil is
+/// left out: `matrix:roomid/abc:server`). Query strings (`?via=…`) and event IDs are ignored.
+/// `None` for anything else.
+fn parse_deep_link(link: &str) -> Option<DeepLink> {
+    let link = link.trim();
+    if let Some(rest) = link.strip_prefix("https://matrix.to/#/") {
+        let target = percent_decode(rest.split(['?', '/']).next()?)?;
+        return classify_id(&target);
+    }
+    let rest = link.strip_prefix("matrix:")?;
+    let mut parts = rest.split(['?', '/']);
+    let sigil = match parts.next()? {
+        "roomid" => '!',
+        "r" => '#',
+        "u" => '@',
+        _ => return None,
+    };
+    let id = percent_decode(parts.next()?)?;
+    if id.starts_with(['!', '#', '@']) {
+        return None;
+    }
+    classify_id(&format!("{sigil}{id}"))
+}
+
+/// The kind of a Matrix identifier, from its sigil. Needs a local part and a server name.
+fn classify_id(id: &str) -> Option<DeepLink> {
+    let mut chars = id.chars();
+    let sigil = chars.next()?;
+    let (local, server) = chars.as_str().split_once(':')?;
+    if local.is_empty() || server.is_empty() || id.chars().any(char::is_whitespace) {
+        return None;
+    }
+    match sigil {
+        '!' => Some(DeepLink::Room(id.to_owned())),
+        '#' => Some(DeepLink::Alias(id.to_owned())),
+        '@' => Some(DeepLink::User(id.to_owned())),
+        _ => None,
+    }
+}
+
+/// Decodes the `%XX` escapes of a link part (matrix.to encodes `!` and `:`). `None` for a bad
+/// escape or for bytes that are not UTF-8.
+fn percent_decode(text: &str) -> Option<String> {
+    let bytes = text.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' {
+            let hex = bytes.get(i + 1..i + 3)?;
+            if !hex.iter().all(u8::is_ascii_hexdigit) {
+                return None;
+            }
+            let hex = std::str::from_utf8(hex).ok()?;
+            out.push(u8::from_str_radix(hex, 16).ok()?);
+            i += 3;
+        } else {
+            out.push(bytes[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8(out).ok()
 }
 
 /// The unread count of the joined rooms (saturated at `u32::MAX`), and whether one of them has
@@ -1764,5 +1909,223 @@ mod tests {
             "got {next:?}"
         );
         assert!(app.host_events.lock().unwrap().is_none());
+    }
+
+    /// The desktop notifications a test host received, in order.
+    type NotificationReports = Arc<Mutex<Vec<HostNotification>>>;
+
+    /// A host whose desktop notifications are collected in the returned list.
+    fn host_with_notifications() -> (Host, NotificationReports) {
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let sink = seen.clone();
+        let host = Host {
+            on_notification: Arc::new(move |notification| {
+                sink.lock().unwrap().push(notification);
+            }),
+            ..Host::default()
+        };
+        (host, seen)
+    }
+
+    /// An app on the shell whose room list holds `room`, with nothing open.
+    fn shell_with_room(host: Host, room: &str) -> App {
+        let mut app = App::with_host(None, host);
+        app.screen = Screen::Shell;
+        let _ = app.room_list.on_diff(ListDiff::Reset(vec![room_summary(
+            room,
+            Membership::Joined,
+        )]));
+        app
+    }
+
+    /// A core event saying a message of `room` should notify.
+    fn notification_event(room: &str, noisy: bool) -> Event {
+        Event::Rooms(RoomsEvt::Notification(NotificationItem {
+            room: RoomId::from(room),
+            room_name: "Design".to_owned(),
+            event: EventId::from("$event:lattice.test"),
+            sender_name: "Alice".to_owned(),
+            body: "hi".to_owned(),
+            is_dm: false,
+            is_noisy: noisy,
+            is_highlight: false,
+        }))
+    }
+
+    #[test]
+    fn notification_is_skipped_while_the_window_is_focused_on_its_room() {
+        let (host, reports) = host_with_notifications();
+        let mut app = shell_with_room(host, "!design:lattice.test");
+        app.room
+            .open(room_summary("!design:lattice.test", Membership::Joined));
+        let id = window::Id::unique();
+        let _ = app.update(Message::WindowEvent(id, window::Event::Focused));
+        let _ = app.update(Message::Core(notification_event(
+            "!design:lattice.test",
+            true,
+        )));
+        assert!(reports.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn notification_is_shown_when_unfocused_or_in_another_room() {
+        let (host, reports) = host_with_notifications();
+        let mut app = shell_with_room(host, "!design:lattice.test");
+        app.room
+            .open(room_summary("!design:lattice.test", Membership::Joined));
+        let id = window::Id::unique();
+        // Not focused yet: the open room's message is shown.
+        let _ = app.update(Message::Core(notification_event(
+            "!design:lattice.test",
+            true,
+        )));
+        let _ = app.update(Message::WindowEvent(id, window::Event::Focused));
+        // Focused, but the message is in another room.
+        let _ = app.update(Message::Core(notification_event(
+            "!other:lattice.test",
+            false,
+        )));
+        let _ = app.update(Message::WindowEvent(id, window::Event::Unfocused));
+        // Unfocused again, back in the open room.
+        let _ = app.update(Message::Core(notification_event(
+            "!design:lattice.test",
+            true,
+        )));
+
+        let reports = reports.lock().unwrap();
+        assert_eq!(reports.len(), 3);
+        assert_eq!(reports[0].room_id, "!design:lattice.test");
+        assert_eq!(reports[0].room_name, "Design");
+        assert_eq!(reports[0].sender_name, "Alice");
+        assert_eq!(reports[0].body, "hi");
+        assert!(!reports[0].silent);
+        assert_eq!(reports[1].room_id, "!other:lattice.test");
+        assert!(reports[1].silent, "a non-noisy event is silent");
+    }
+
+    #[test]
+    fn open_room_event_opens_the_room() {
+        let mut app = shell_with_room(Host::default(), "!design:lattice.test");
+        let _ = app.update(Message::Host(HostEvent::OpenRoom(
+            "!design:lattice.test".to_owned(),
+        )));
+        assert_eq!(
+            app.room.current().map(RoomId::as_str),
+            Some("!design:lattice.test")
+        );
+    }
+
+    #[test]
+    fn open_room_event_shows_a_hidden_window() {
+        let mut host = Host::default();
+        host.window.start_hidden = true;
+        let mut app = shell_with_room(host, "!design:lattice.test");
+        assert!(!app.window_visible);
+        let _ = app.update(Message::Host(HostEvent::OpenRoom(
+            "!design:lattice.test".to_owned(),
+        )));
+        assert!(app.window_visible);
+    }
+
+    #[test]
+    fn open_room_event_for_a_room_not_in_the_list_opens_nothing() {
+        let mut app = shell_with_room(Host::default(), "!design:lattice.test");
+        let _ = app.update(Message::Host(HostEvent::OpenRoom(
+            "!unknown:lattice.test".to_owned(),
+        )));
+        assert!(app.room.current().is_none());
+    }
+
+    #[test]
+    fn deep_link_opens_a_listed_room_without_showing_the_window() {
+        let mut host = Host::default();
+        host.window.start_hidden = true;
+        let mut app = shell_with_room(host, "!design:lattice.test");
+        let links = vec![
+            "https://matrix.to/#/!design:lattice.test/$event:lattice.test?via=lattice.test"
+                .to_owned(),
+            "https://matrix.to/#/#general:lattice.test".to_owned(),
+        ];
+        let _ = app.update(Message::Host(HostEvent::DeepLinks(links)));
+        assert_eq!(
+            app.room.current().map(RoomId::as_str),
+            Some("!design:lattice.test")
+        );
+        assert!(!app.window_visible);
+    }
+
+    #[test]
+    fn matrix_to_permalinks_give_rooms_aliases_and_users() {
+        let room = Some(DeepLink::Room("!abc:example.org".to_owned()));
+        assert_eq!(
+            parse_deep_link("https://matrix.to/#/!abc:example.org"),
+            room
+        );
+        assert_eq!(
+            parse_deep_link(
+                "https://matrix.to/#/!abc:example.org/$ev:example.org?via=example.org&via=b.org"
+            ),
+            room
+        );
+        assert_eq!(
+            parse_deep_link("https://matrix.to/#/%21abc%3Aexample.org"),
+            room
+        );
+        assert_eq!(
+            parse_deep_link("https://matrix.to/#/#general:example.org"),
+            Some(DeepLink::Alias("#general:example.org".to_owned()))
+        );
+        assert_eq!(
+            parse_deep_link("https://matrix.to/#/@alice:example.org"),
+            Some(DeepLink::User("@alice:example.org".to_owned()))
+        );
+    }
+
+    #[test]
+    fn matrix_uris_add_the_omitted_sigil() {
+        let room = Some(DeepLink::Room("!abc:example.org".to_owned()));
+        assert_eq!(parse_deep_link("matrix:roomid/abc:example.org"), room);
+        assert_eq!(
+            parse_deep_link("matrix:roomid/abc:example.org/e/xyz?via=example.org"),
+            room
+        );
+        assert_eq!(
+            parse_deep_link("matrix:r/general:example.org"),
+            Some(DeepLink::Alias("#general:example.org".to_owned()))
+        );
+        assert_eq!(
+            parse_deep_link("matrix:u/alice:example.org"),
+            Some(DeepLink::User("@alice:example.org".to_owned()))
+        );
+    }
+
+    #[test]
+    fn surrounding_space_is_ignored() {
+        assert_eq!(
+            parse_deep_link("  matrix:roomid/abc:example.org \n"),
+            Some(DeepLink::Room("!abc:example.org".to_owned()))
+        );
+    }
+
+    #[test]
+    fn other_links_are_refused() {
+        for link in [
+            "",
+            "not a link",
+            "https://example.org/#/!abc:example.org",
+            "https://matrix.to/#/",
+            "https://matrix.to/#/!abc",
+            "https://matrix.to/#/!:example.org",
+            "https://matrix.to/#/!abc:",
+            "https://matrix.to/#/%2",
+            "https://matrix.to/#/%zz",
+            "https://matrix.to/#/!ab%20c:example.org",
+            "matrix:roomid/!abc:example.org",
+            "matrix:roomid/",
+            "matrix:roomid",
+            "matrix:x/abc:example.org",
+        ] {
+            assert_eq!(parse_deep_link(link), None, "{link:?}");
+        }
     }
 }

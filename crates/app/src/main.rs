@@ -55,8 +55,19 @@ fn main() -> anyhow::Result<()> {
         glue::forward_launches(guard.incoming(), host_tx.clone());
     }
 
+    // Device settings the window needs before it opens (Element's defaults when unset).
+    let start_minimised = lattice_core::settings::read_device_bool(
+        &paths.data_dir,
+        platform::window::SETTING_START_MINIMISED,
+        false,
+    );
+    let minimise_to_tray = lattice_core::settings::read_device_bool(
+        &paths.data_dir,
+        platform::tray::SETTING_MINIMISE_TO_TRAY,
+        true,
+    );
     let state_file = platform::window::state_path(&config_dir);
-    let start_hidden = platform::window::start_hidden(cli.start_hidden, false);
+    let start_hidden = platform::window::start_hidden(cli.start_hidden, start_minimised);
     let initial = platform::window::sanitise(platform::window::load(&state_file), &[]);
     let (state_tx, state_rx) = watch::channel(initial.clone());
     let last_state = state_rx.clone();
@@ -70,7 +81,12 @@ fn main() -> anyhow::Result<()> {
     };
     let core = Core::start(config);
     tracing::info!("{} started", brand::APP_NAME);
+    let on_notification = glue::notification_reporter(runtime.handle(), host_tx.clone());
     let tray = glue::start_tray(host_tx);
+    let close_to_tray = matches!(
+        platform::tray::on_close_requested(minimise_to_tray, tray.is_some()),
+        platform::tray::CloseAction::Hide
+    );
 
     let host = Host {
         window: glue::window_init(&initial, start_hidden),
@@ -80,8 +96,8 @@ fn main() -> anyhow::Result<()> {
         }),
         on_unread: glue::unread_reporter(runtime.handle(), tray.clone()),
         read_clipboard_image: glue::clipboard_reader(),
-        // With a tray, closing the window hides it (Element's default); the setting comes later.
-        close_to_tray: tray.is_some(),
+        on_notification,
+        close_to_tray,
     };
     ui::run(core, host)?;
 
