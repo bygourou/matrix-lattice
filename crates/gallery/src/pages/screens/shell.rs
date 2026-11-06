@@ -1,0 +1,166 @@
+//! Gallery page of the shell (W6, task 6.2). The page keeps the screen state: the shell
+//! messages (splitter drags, toggles, toast dismissals) are applied to it, and the commands
+//! and intents the screen queues are logged. The panes are placeholders: the room list and
+//! the room have their own pages. Fixtures are plain `lattice_core::api` data; no network.
+
+use iced::Element;
+use iced::widget::text;
+use lattice_core::api::{CryptoEvt, Event, RoomsEvt};
+use ui::app;
+use ui::screens::shell::{Message, Panes, State};
+use ui::widgets::toast::{self, Toast};
+
+use crate::fixtures::screens::shell as fixtures;
+use crate::registry::{Page, PageMsg, PageView};
+
+/// The page, with fixtures `default` (running, every crypto step done), `offline` (the sync
+/// is offline), `error` (the sync failed), `verify` (this device is not verified), `recovery`
+/// (recovery is not set up), `right_panel_open` (the right panel is open) and `toasts` (three
+/// toasts).
+pub fn page() -> Page {
+    Page {
+        name: "shell",
+        fixtures: &[
+            "default",
+            "offline",
+            "error",
+            "verify",
+            "recovery",
+            "right_panel_open",
+            "toasts",
+        ],
+        build,
+    }
+}
+
+fn build(fixture: &str) -> Box<dyn PageView> {
+    let mut state = State::default();
+    state.init();
+    // The fixture is already loaded: the first queries are not logged.
+    let _ = state.take_outbox();
+    state.on_event(&Event::Rooms(RoomsEvt::SyncState(fixtures::sync(fixture))));
+    state.on_event(&Event::Crypto(CryptoEvt::Status(fixtures::crypto(fixture))));
+    if fixture == "right_panel_open" {
+        let _ = state.update(Message::ToggleRightPanel);
+    }
+    if fixture == "toasts" {
+        state.push_toast(Toast::new(1, toast::Kind::Info, "Message sent"));
+        state.push_toast(Toast::new(2, toast::Kind::Success, "Backup is up to date"));
+        state.push_toast(Toast::new(3, toast::Kind::Error, "Could not load the room"));
+    }
+    Box::new(ShellPage {
+        state,
+        log: Vec::new(),
+    })
+}
+
+/// The page: the screen, its messages wrapped as [`PageMsg`], and the log of its commands.
+struct ShellPage {
+    state: State,
+    /// Commands and intents queued since the last [`PageView::take_log`].
+    log: Vec<String>,
+}
+
+impl PageView for ShellPage {
+    fn view(&self) -> Element<'_, PageMsg> {
+        let panes = Panes {
+            space_bar_slots: Vec::new(),
+            room_list: text("room list").into(),
+            room: text("room").into(),
+            right_panel: self
+                .state
+                .right_panel_open()
+                .then(|| text("right panel").into()),
+        };
+        self.state.view(panes).map(PageMsg::new)
+    }
+
+    /// Applies a shell message. The commands and intents it queued are logged; nothing
+    /// answers them.
+    fn update(&mut self, msg: &PageMsg) {
+        let Some(app::Message::Shell(message)) = msg.downcast::<app::Message>() else {
+            return;
+        };
+        // The drag's follow-up task is not run: the gallery has no runtime.
+        let _ = self.state.update(message.clone());
+        for command in self.state.take_outbox() {
+            self.log.push(format!("cmd: {command:?}"));
+        }
+        for intent in self.state.take_intents() {
+            self.log.push(format!("intent: {intent:?}"));
+        }
+    }
+
+    fn take_log(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.log)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::harness;
+
+    fn dump(fixture: &str) -> String {
+        let mut page = build(fixture);
+        harness::transcript(page.as_mut(), None).expect("dump")
+    }
+
+    #[test]
+    fn every_fixture_renders() {
+        for fixture in page().fixtures {
+            let out = dump(fixture);
+            assert!(out.contains("room list"), "{fixture} has no panes:\n{out}");
+        }
+    }
+
+    #[test]
+    fn default_shows_no_banner() {
+        let out = dump("default");
+        for unwanted in ["Offline", "Verify this device", "Set up Secure Backup"] {
+            assert!(!out.contains(unwanted), "{unwanted} shown in:\n{out}");
+        }
+    }
+
+    #[test]
+    fn offline_shows_the_offline_banner() {
+        let out = dump("offline");
+        assert!(out.contains("Offline"), "{out}");
+    }
+
+    #[test]
+    fn error_shows_the_offline_banner() {
+        let out = dump("error");
+        assert!(out.contains("Offline"), "{out}");
+    }
+
+    #[test]
+    fn verify_shows_the_verify_banner() {
+        let out = dump("verify");
+        assert!(out.contains("Verify this device"), "{out}");
+    }
+
+    #[test]
+    fn recovery_shows_the_recovery_banner() {
+        let out = dump("recovery");
+        assert!(out.contains("Set up Secure Backup"), "{out}");
+    }
+
+    #[test]
+    fn right_panel_open_shows_the_right_panel() {
+        let out = dump("right_panel_open");
+        assert!(out.contains("right panel"), "{out}");
+    }
+
+    #[test]
+    fn toasts_show_their_text() {
+        let out = dump("toasts");
+        for wanted in [
+            "Message sent",
+            "Backup is up to date",
+            "Could not load the room",
+        ] {
+            assert!(out.contains(wanted), "{wanted} missing from:\n{out}");
+        }
+    }
+}
