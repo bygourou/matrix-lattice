@@ -242,10 +242,6 @@ mod tests {
         let out = dump(LONG);
         assert!(out.contains("text \"Badges\" ["), "{out}");
         assert!(out.contains("text \"999+\" ["), "{out}");
-        assert!(
-            out.contains("… "),
-            "the long page must overflow the dump cap:\n{out}"
-        );
     }
 
     #[test]

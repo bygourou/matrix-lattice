@@ -8,6 +8,8 @@ mod dump;
 mod render;
 mod script;
 
+pub use dump::DEFAULT_MAX_LINES;
+
 use std::path::Path;
 
 use anyhow::anyhow;
@@ -48,10 +50,22 @@ fn load_bundled_fonts() -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Prints the widget tree of `page`, or the transcript of `script` run on it. A script
-/// changes the page's state, hence the mutable page.
+/// Prints the widget tree of `page`, or the transcript of `script` run on it, with the default
+/// cap of printed nodes. A script changes the page's state, hence the mutable page.
+/// The binary calls [`transcript_capped`] (`--max-lines`); this form is for tests.
+#[cfg(test)]
 pub fn transcript(page: &mut dyn PageView, script: Option<&str>) -> anyhow::Result<String> {
+    transcript_capped(page, script, dump::DEFAULT_MAX_LINES)
+}
+
+/// Like [`transcript`], printing at most `max_lines` nodes per tree (`0` prints them all).
+pub fn transcript_capped(
+    page: &mut dyn PageView,
+    script: Option<&str>,
+    max_lines: usize,
+) -> anyhow::Result<String> {
     let mut session = Session::new(viewport())?;
+    session.max_lines = max_lines;
     match script {
         None => Ok(session.dump(page.view())),
         Some(text) => script::run(&mut session, page, &script::parse(text)?),
@@ -84,6 +98,8 @@ struct Session {
     size: Size,
     cursor: mouse::Cursor,
     clipboard: MemClipboard,
+    /// Nodes printed per tree before the `… N more` line; `0` prints all.
+    max_lines: usize,
 }
 
 impl Session {
@@ -102,6 +118,7 @@ impl Session {
             size,
             cursor: mouse::Cursor::Available(centre),
             clipboard: MemClipboard::default(),
+            max_lines: dump::DEFAULT_MAX_LINES,
         })
     }
 
@@ -127,7 +144,7 @@ impl Session {
     /// The widget tree of `view`, as text.
     fn dump(&mut self, view: Element<'_, PageMsg>) -> String {
         let mut ui = self.build(view);
-        let text = dump::text(&dump::collect(&mut ui, &self.renderer));
+        let text = dump::text(&dump::collect(&mut ui, &self.renderer), self.max_lines);
         self.keep(ui);
         text
     }

@@ -1,0 +1,1195 @@
+//! The composer's text editor (W5.6c): a fork of iced's `text_editor` widget, with three changes.
+//!
+//! 1. Decorations. [`Mark`]s are painted under ranges of the text in the same draw pass as the
+//!    text, so they follow the editor's internal scroll. Their rectangles come from the live
+//!    cosmic-text buffer that the text is drawn from (the concrete editor exposes it), limited to
+//!    the visible lines. Nothing is moved and no shadow editor is kept, so the caret, the
+//!    selection and the scroll are never disturbed by a measurement.
+//! 2. Clicks. A left press on a mark, released without a drag, publishes a [`MarkClick`] with the
+//!    rectangle of the clicked segment in window coordinates. The stock click (caret, selection,
+//!    focus) still runs.
+//! 3. IME. [`KeyPress::preedit`] says whether an IME preedit is open, so the key binding can leave
+//!    Enter to the IME (the stock editor keeps the preedit private).
+//!
+//! Everything else is the stock widget: its actions, bindings, scrolling, IME events, focus,
+//! cursor blink and styling. The stock code is copied, not linked, because its state and content
+//! are private. Only public iced APIs are used. The fork is for the composer only.
+//!
+//! Forked from iced_widget 0.14.2 `text_editor.rs`, MIT License, Copyright 2019 Héctor Ramón and
+//! the iced contributors (https://github.com/iced-rs/iced).
+//!
+//! Limits: the marks are computed from the layout of the visible lines, so a range is drawn only
+//! where its lines are laid out. Line starts assume one byte per line break, which holds because
+//! the composer keeps only `\n` (see `normalise_paste`).
+//!
+//! Not verified: real IME behaviour (fcitx5, IBus, macOS input sources), the placement of the IME
+//! candidate window next to a mark, and a click on a mark during an open preedit. The tooltip of
+//! a decoration is not drawn here (see `decorations.rs`).
+
+use std::cell::RefCell;
+use std::ops::Range;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use iced::advanced::clipboard::{self, Clipboard};
+use iced::advanced::graphics::text::Editor as Engine;
+use iced::advanced::graphics::text::cosmic_text;
+use iced::advanced::input_method;
+use iced::advanced::layout::{self, Layout};
+use iced::advanced::mouse;
+use iced::advanced::renderer::{self, Quad, Renderer as _};
+use iced::advanced::text::Renderer as _;
+use iced::advanced::text::editor::{Editor as _, LineEnding};
+use iced::advanced::text::highlighter::{self, PlainText};
+use iced::advanced::text::{self, LineHeight, Text, Wrapping};
+use iced::advanced::widget::{self, Widget, operation};
+use iced::advanced::{Shell, text as core_text};
+use iced::widget::text_editor::{Binding, Catalog, Cursor, Edit, Status, Style, StyleFn};
+use iced::{
+    Color, Event, Font, Length, Padding, Pixels, Point, Rectangle, Size, Theme, Vector, keyboard,
+    window,
+};
+
+pub use iced::widget::text_editor::Action;
+
+/// The thickness of an underline or of a squiggle stroke, in px.
+const UNDERLINE_THICKNESS: f32 = 1.5;
+
+/// The length of one squiggle segment, in px.
+const SQUIGGLE_STEP: f32 = 3.0;
+
+/// The most quads one squiggle segment is drawn with (see `paint_mark`).
+const SQUIGGLE_MAX_SEGMENTS: f32 = 64.0;
+
+/// How far the odd squiggle segments sit below the even ones, in px.
+const SQUIGGLE_HEIGHT: f32 = 2.0;
+
+/// A decoration to paint under a range of the text.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Mark {
+    /// The source that owns the decoration; with `id`, it identifies the decoration in clicks.
+    pub source: &'static str,
+    /// The id of the decoration within its source.
+    pub id: u64,
+    /// The byte range of the text it covers. The caller keeps it on character boundaries.
+    pub range: Range<usize>,
+    /// The colour of the stroke.
+    pub color: Color,
+    /// A squiggle when true, a straight underline when false.
+    pub squiggly: bool,
+}
+
+/// A left click on a [`Mark`] that did not drag.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct MarkClick {
+    /// The source of the clicked mark.
+    pub source: &'static str,
+    /// The id of the clicked mark.
+    pub id: u64,
+    /// The rectangle of the clicked segment, in window coordinates.
+    pub anchor: Rectangle,
+}
+
+/// The text of the editor and its caret. Its API is the subset of the stock `Content` that the
+/// composer uses.
+pub struct Content(RefCell<Internal>);
+
+struct Internal {
+    editor: Engine,
+}
+
+impl Content {
+    /// Creates an empty [`Content`].
+    pub fn new() -> Self {
+        Self::with_text("")
+    }
+
+    /// Creates a [`Content`] with the given text.
+    pub fn with_text(text: &str) -> Self {
+        Self(RefCell::new(Internal {
+            editor: Engine::with_text(text),
+        }))
+    }
+
+    /// Performs an [`Action`] on the [`Content`].
+    pub fn perform(&mut self, action: Action) {
+        self.0.get_mut().editor.perform(action);
+    }
+
+    /// Moves the caret to `cursor`.
+    pub fn move_to(&mut self, cursor: Cursor) {
+        self.0.get_mut().editor.move_to(cursor);
+    }
+
+    /// The caret position.
+    pub fn cursor(&self) -> Cursor {
+        self.0.borrow().editor.cursor()
+    }
+
+    /// The selected text, if any.
+    pub fn selection(&self) -> Option<String> {
+        self.0.borrow().editor.copy()
+    }
+
+    /// Whether the [`Content`] is empty.
+    pub fn is_empty(&self) -> bool {
+        self.0.borrow().editor.is_empty()
+    }
+
+    /// The text of the [`Content`], with `\n` between lines.
+    pub fn text(&self) -> String {
+        let internal = self.0.borrow();
+        let count = internal.editor.line_count();
+        let mut contents = String::new();
+
+        for index in 0..count {
+            let Some(line) = internal.editor.line(index) else {
+                break;
+            };
+            contents.push_str(&line.text);
+
+            if index + 1 < count {
+                contents.push_str(if line.ending == LineEnding::None {
+                    LineEnding::default().as_str()
+                } else {
+                    line.ending.as_str()
+                });
+            }
+        }
+
+        contents
+    }
+}
+
+impl Default for Content {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// A key press, as the key binding of the composer sees it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KeyPress {
+    /// The key pressed without modifiers applied.
+    pub key: keyboard::Key,
+    /// The key pressed with modifiers applied.
+    pub modified_key: keyboard::Key,
+    /// The physical key pressed.
+    pub physical_key: keyboard::key::Physical,
+    /// The modifiers held.
+    pub modifiers: keyboard::Modifiers,
+    /// The text the key produced.
+    pub text: Option<String>,
+    /// The status of the editor.
+    pub status: Status,
+    /// Whether an IME composition holds text: the IME is composing and may use the key. An open
+    /// IME with an empty preedit does not count.
+    pub preedit: bool,
+}
+
+impl KeyPress {
+    /// The same press as the stock editor's, for its default binding.
+    pub(super) fn into_stock(self) -> iced::widget::text_editor::KeyPress {
+        iced::widget::text_editor::KeyPress {
+            key: self.key,
+            modified_key: self.modified_key,
+            physical_key: self.physical_key,
+            modifiers: self.modifiers,
+            text: self.text.map(Into::into),
+            status: self.status,
+        }
+    }
+}
+
+/// The key binding of the composer: maps a press to a binding, or `None` to leave it to the
+/// editor.
+type KeyBinding<'a, Message> = Box<dyn Fn(KeyPress) -> Option<Binding<Message>> + 'a>;
+
+/// The text editor widget of the composer.
+pub struct TextEditor<'a, Message> {
+    id: Option<widget::Id>,
+    content: &'a Content,
+    placeholder: Option<text::Fragment<'a>>,
+    font: Option<Font>,
+    text_size: Option<Pixels>,
+    line_height: LineHeight,
+    width: Length,
+    height: Length,
+    min_height: f32,
+    max_height: f32,
+    padding: Padding,
+    wrapping: Wrapping,
+    class: StyleFn<'a, Theme>,
+    key_binding: Option<KeyBinding<'a, Message>>,
+    on_edit: Option<Box<dyn Fn(Action) -> Message + 'a>>,
+    marks: Vec<Mark>,
+    on_mark_click: Option<Box<dyn Fn(MarkClick) -> Message + 'a>>,
+    last_status: Option<Status>,
+}
+
+/// Creates a [`TextEditor`] over `content`.
+pub fn text_editor<'a, Message>(content: &'a Content) -> TextEditor<'a, Message> {
+    TextEditor::new(content)
+}
+
+impl<'a, Message> TextEditor<'a, Message> {
+    /// Creates a [`TextEditor`] over `content`.
+    pub fn new(content: &'a Content) -> Self {
+        Self {
+            id: None,
+            content,
+            placeholder: None,
+            font: None,
+            text_size: None,
+            line_height: LineHeight::default(),
+            width: Length::Fill,
+            height: Length::Shrink,
+            min_height: 0.0,
+            max_height: f32::INFINITY,
+            padding: Padding::new(5.0),
+            wrapping: Wrapping::default(),
+            class: <Theme as Catalog>::default(),
+            key_binding: None,
+            on_edit: None,
+            marks: Vec::new(),
+            on_mark_click: None,
+            last_status: None,
+        }
+    }
+
+    /// Sets the [`widget::Id`] of the editor.
+    pub fn id(mut self, id: impl Into<widget::Id>) -> Self {
+        self.id = Some(id.into());
+        self
+    }
+
+    /// Sets the placeholder, shown while the editor is empty.
+    pub fn placeholder(mut self, placeholder: impl text::IntoFragment<'a>) -> Self {
+        self.placeholder = Some(placeholder.into_fragment());
+        self
+    }
+
+    /// Sets the width of the editor.
+    pub fn width(mut self, width: impl Into<Pixels>) -> Self {
+        self.width = Length::from(width.into());
+        self
+    }
+
+    /// Sets the height of the editor.
+    pub fn height(mut self, height: impl Into<Length>) -> Self {
+        self.height = height.into();
+        self
+    }
+
+    /// Sets the minimum height of the editor.
+    pub fn min_height(mut self, min_height: impl Into<Pixels>) -> Self {
+        self.min_height = min_height.into().0;
+        self
+    }
+
+    /// Sets the maximum height of the editor.
+    pub fn max_height(mut self, max_height: impl Into<Pixels>) -> Self {
+        self.max_height = max_height.into().0;
+        self
+    }
+
+    /// Sets the message for each action. Without it, the editor is disabled.
+    pub fn on_action(mut self, on_edit: impl Fn(Action) -> Message + 'a) -> Self {
+        self.on_edit = Some(Box::new(on_edit));
+        self
+    }
+
+    /// Sets the font.
+    pub fn font(mut self, font: impl Into<Font>) -> Self {
+        self.font = Some(font.into());
+        self
+    }
+
+    /// Sets the text size.
+    pub fn size(mut self, size: impl Into<Pixels>) -> Self {
+        self.text_size = Some(size.into());
+        self
+    }
+
+    /// Sets the line height.
+    pub fn line_height(mut self, line_height: impl Into<LineHeight>) -> Self {
+        self.line_height = line_height.into();
+        self
+    }
+
+    /// Sets the padding.
+    pub fn padding(mut self, padding: impl Into<Padding>) -> Self {
+        self.padding = padding.into();
+        self
+    }
+
+    /// Sets the wrapping strategy.
+    pub fn wrapping(mut self, wrapping: Wrapping) -> Self {
+        self.wrapping = wrapping;
+        self
+    }
+
+    /// Sets the closure that turns key presses into bindings.
+    pub fn key_binding(
+        mut self,
+        key_binding: impl Fn(KeyPress) -> Option<Binding<Message>> + 'a,
+    ) -> Self {
+        self.key_binding = Some(Box::new(key_binding));
+        self
+    }
+
+    /// Sets the style of the editor.
+    pub fn style(mut self, style: impl Fn(&Theme, Status) -> Style + 'a) -> Self {
+        self.class = Box::new(style);
+        self
+    }
+
+    /// Sets the decorations to paint, replacing the previous ones.
+    pub fn marks(mut self, marks: Vec<Mark>) -> Self {
+        self.marks = marks;
+        self
+    }
+
+    /// Sets the message for a click on a mark.
+    pub fn on_mark_click(mut self, on_click: impl Fn(MarkClick) -> Message + 'a) -> Self {
+        self.on_mark_click = Some(Box::new(on_click));
+        self
+    }
+
+    /// The window rectangle of the text, and the translation from the text's own coordinates
+    /// to the window's.
+    fn origin(&self, bounds: Rectangle) -> Point {
+        bounds.position() + Vector::new(self.padding.left, self.padding.top)
+    }
+
+    /// The mark under `cursor`, if any, with the rectangle of its segment.
+    fn mark_under(&self, layout: Layout<'_>, cursor: mouse::Cursor) -> Option<PressedMark> {
+        if self.marks.is_empty() {
+            return None;
+        }
+        let bounds = layout.bounds();
+        let inside = cursor.position_in(bounds)?;
+        let relative = inside - Vector::new(self.padding.left, self.padding.top);
+        let internal = self.content.0.borrow();
+        let origin = self.origin(bounds);
+
+        mark_segments(internal.editor.buffer(), &self.marks)
+            .into_iter()
+            .find(|(_, rect)| rect.contains(relative))
+            .map(|(index, rect)| {
+                let mark = &self.marks[index];
+                PressedMark {
+                    source: mark.source,
+                    id: mark.id,
+                    anchor: rect + (origin - Point::ORIGIN),
+                }
+            })
+    }
+
+    fn input_method<'b>(
+        &self,
+        state: &'b State,
+        renderer: &iced::Renderer,
+        layout: Layout<'_>,
+    ) -> input_method::InputMethod<&'b str> {
+        let Some(Focus {
+            is_window_focused: true,
+            ..
+        }) = &state.focus
+        else {
+            return input_method::InputMethod::Disabled;
+        };
+
+        let bounds = layout.bounds();
+        let internal = self.content.0.borrow_mut();
+
+        let text_bounds = bounds.shrink(self.padding);
+        let translation = text_bounds.position() - Point::ORIGIN;
+
+        let cursor = match internal.editor.selection() {
+            iced::advanced::text::editor::Selection::Caret(position) => position,
+            iced::advanced::text::editor::Selection::Range(ranges) => {
+                ranges.first().cloned().unwrap_or_default().position()
+            }
+        };
+
+        let line_height = self.line_height.to_absolute(
+            self.text_size
+                .unwrap_or_else(|| core_text::Renderer::default_size(renderer)),
+        );
+
+        let position = cursor + translation;
+
+        input_method::InputMethod::Enabled {
+            cursor: Rectangle::new(position, Size::new(1.0, f32::from(line_height))),
+            purpose: input_method::Purpose::Normal,
+            preedit: state.preedit.as_ref().map(input_method::Preedit::as_ref),
+        }
+    }
+}
+
+/// The rectangles of the marks on the visible lines, relative to the top left of the text. Each
+/// entry is the index of its mark and the rectangle of one of its segments.
+fn mark_segments(buffer: &cosmic_text::Buffer, marks: &[Mark]) -> Vec<(usize, Rectangle)> {
+    // Line starts in the document: the composer keeps one `\n` per line break.
+    let mut starts = Vec::with_capacity(buffer.lines.len());
+    let mut at = 0;
+    for line in &buffer.lines {
+        starts.push(at);
+        at += line.text().len() + 1;
+    }
+
+    let mut segments = Vec::new();
+    for run in buffer.layout_runs() {
+        let Some(line) = buffer.lines.get(run.line_i) else {
+            continue;
+        };
+        let start = starts[run.line_i];
+        let end = start + line.text().len();
+
+        for (index, mark) in marks.iter().enumerate() {
+            let from = mark.range.start.max(start);
+            let to = mark.range.end.min(end);
+            if from >= to {
+                continue;
+            }
+            let (lo, hi) = (from - start, to - start);
+
+            let mut span: Option<(f32, f32)> = None;
+            for glyph in run.glyphs {
+                if glyph.start < hi && glyph.end > lo {
+                    let (left, right) = (glyph.x, glyph.x + glyph.w);
+                    span = Some(match span {
+                        None => (left, right),
+                        Some((a, b)) => (a.min(left), b.max(right)),
+                    });
+                }
+            }
+            if let Some((left, right)) = span.filter(|(a, b)| b > a) {
+                segments.push((
+                    index,
+                    Rectangle::new(
+                        Point::new(left, run.line_top),
+                        Size::new(right - left, run.line_height),
+                    ),
+                ));
+            }
+        }
+    }
+    segments
+}
+
+/// Paints one segment of a mark along its bottom edge.
+fn paint_mark(renderer: &mut iced::Renderer, mark: &Mark, rect: Rectangle) {
+    let bottom = rect.y + rect.height - UNDERLINE_THICKNESS;
+
+    if !mark.squiggly {
+        renderer.fill_quad(
+            Quad {
+                bounds: Rectangle::new(
+                    Point::new(rect.x, bottom),
+                    Size::new(rect.width, UNDERLINE_THICKNESS),
+                ),
+                ..Quad::default()
+            },
+            mark.color,
+        );
+        return;
+    }
+
+    // At most SQUIGGLE_MAX_SEGMENTS quads per segment: a very long segment gets a coarser zigzag
+    // rather than one quad per SQUIGGLE_STEP. Each segment is one visible line of one mark.
+    let end = rect.x + rect.width;
+    let step = (rect.width / SQUIGGLE_MAX_SEGMENTS).max(SQUIGGLE_STEP);
+    let mut x = rect.x;
+    let mut odd = false;
+    while x < end {
+        let width = step.min(end - x);
+        let y = if odd {
+            bottom - SQUIGGLE_HEIGHT
+        } else {
+            bottom
+        };
+        renderer.fill_quad(
+            Quad {
+                bounds: Rectangle::new(Point::new(x, y), Size::new(width, UNDERLINE_THICKNESS)),
+                ..Quad::default()
+            },
+            mark.color,
+        );
+        x += step;
+        odd = !odd;
+    }
+}
+
+/// The state of a [`TextEditor`].
+struct State {
+    focus: Option<Focus>,
+    preedit: Option<input_method::Preedit>,
+    last_click: Option<mouse::Click>,
+    drag_click: Option<mouse::click::Kind>,
+    partial_scroll: f32,
+    /// The mark pressed, until the button is released or the pointer drags.
+    pressed_mark: Option<PressedMark>,
+}
+
+#[derive(Debug, Clone)]
+struct PressedMark {
+    source: &'static str,
+    id: u64,
+    anchor: Rectangle,
+}
+
+#[derive(Debug, Clone)]
+struct Focus {
+    updated_at: Instant,
+    now: Instant,
+    is_window_focused: bool,
+}
+
+impl Focus {
+    const CURSOR_BLINK_INTERVAL_MILLIS: u128 = 500;
+
+    fn now() -> Self {
+        let now = Instant::now();
+
+        Self {
+            updated_at: now,
+            now,
+            is_window_focused: true,
+        }
+    }
+
+    fn is_cursor_visible(&self) -> bool {
+        self.is_window_focused
+            && ((self.now - self.updated_at).as_millis() / Self::CURSOR_BLINK_INTERVAL_MILLIS)
+                .is_multiple_of(2)
+    }
+}
+
+impl operation::Focusable for State {
+    fn is_focused(&self) -> bool {
+        self.focus.is_some()
+    }
+
+    fn focus(&mut self) {
+        self.focus = Some(Focus::now());
+    }
+
+    fn unfocus(&mut self) {
+        self.focus = None;
+    }
+}
+
+impl<Message> Widget<Message, Theme, iced::Renderer> for TextEditor<'_, Message> {
+    fn tag(&self) -> widget::tree::Tag {
+        widget::tree::Tag::of::<State>()
+    }
+
+    fn state(&self) -> widget::tree::State {
+        widget::tree::State::new(State {
+            focus: None,
+            preedit: None,
+            last_click: None,
+            drag_click: None,
+            partial_scroll: 0.0,
+            pressed_mark: None,
+        })
+    }
+
+    fn size(&self) -> Size<Length> {
+        Size {
+            width: self.width,
+            height: self.height,
+        }
+    }
+
+    fn layout(
+        &mut self,
+        _tree: &mut widget::Tree,
+        renderer: &iced::Renderer,
+        limits: &layout::Limits,
+    ) -> layout::Node {
+        let mut internal = self.content.0.borrow_mut();
+
+        let limits = limits
+            .width(self.width)
+            .height(self.height)
+            .min_height(self.min_height)
+            .max_height(self.max_height);
+
+        internal.editor.update(
+            limits.shrink(self.padding).max(),
+            self.font
+                .unwrap_or_else(|| core_text::Renderer::default_font(renderer)),
+            self.text_size
+                .unwrap_or_else(|| core_text::Renderer::default_size(renderer)),
+            self.line_height,
+            self.wrapping,
+            &mut PlainText,
+        );
+
+        match self.height {
+            Length::Fill | Length::FillPortion(_) | Length::Fixed(_) => {
+                layout::Node::new(limits.max())
+            }
+            Length::Shrink => {
+                let min_bounds = internal.editor.min_bounds();
+
+                layout::Node::new(
+                    limits
+                        .height(min_bounds.height)
+                        .max()
+                        .expand(Size::new(0.0, self.padding.y())),
+                )
+            }
+        }
+    }
+
+    fn update(
+        &mut self,
+        tree: &mut widget::Tree,
+        event: &Event,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        renderer: &iced::Renderer,
+        clipboard: &mut dyn Clipboard,
+        shell: &mut Shell<'_, Message>,
+        _viewport: &Rectangle,
+    ) {
+        let Some(on_edit) = self.on_edit.as_ref() else {
+            return;
+        };
+
+        let state = tree.state.downcast_mut::<State>();
+        let is_redraw = matches!(event, Event::Window(window::Event::RedrawRequested(_now)),);
+
+        match event {
+            Event::Window(window::Event::Unfocused) => {
+                if let Some(focus) = &mut state.focus {
+                    focus.is_window_focused = false;
+                }
+            }
+            Event::Window(window::Event::Focused) => {
+                if let Some(focus) = &mut state.focus {
+                    focus.is_window_focused = true;
+                    focus.updated_at = Instant::now();
+
+                    shell.request_redraw();
+                }
+            }
+            Event::Window(window::Event::RedrawRequested(now)) => {
+                if let Some(focus) = &mut state.focus
+                    && focus.is_window_focused
+                {
+                    focus.now = *now;
+
+                    let millis_until_redraw = Focus::CURSOR_BLINK_INTERVAL_MILLIS
+                        - (focus.now - focus.updated_at).as_millis()
+                            % Focus::CURSOR_BLINK_INTERVAL_MILLIS;
+
+                    shell.request_redraw_at(
+                        focus.now + Duration::from_millis(millis_until_redraw as u64),
+                    );
+                }
+            }
+            Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => {
+                state.pressed_mark = self.mark_under(layout, cursor);
+            }
+            Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => {
+                if let (Some(pressed), Some(on_click)) =
+                    (state.pressed_mark.take(), self.on_mark_click.as_ref())
+                {
+                    shell.publish(on_click(MarkClick {
+                        source: pressed.source,
+                        id: pressed.id,
+                        anchor: pressed.anchor,
+                    }));
+                }
+            }
+            _ => {}
+        }
+
+        if let Some(update) = Update::from_event(
+            event,
+            state,
+            layout.bounds(),
+            self.padding,
+            cursor,
+            self.key_binding.as_deref(),
+        ) {
+            match update {
+                Update::Click(click) => {
+                    let action = match click.kind() {
+                        mouse::click::Kind::Single => Action::Click(click.position()),
+                        mouse::click::Kind::Double => Action::SelectWord,
+                        mouse::click::Kind::Triple => Action::SelectLine,
+                    };
+
+                    state.focus = Some(Focus::now());
+                    state.last_click = Some(click);
+                    state.drag_click = Some(click.kind());
+
+                    shell.publish(on_edit(action));
+                    shell.capture_event();
+                }
+                Update::Drag(position) => {
+                    state.pressed_mark = None;
+                    shell.publish(on_edit(Action::Drag(position)));
+                }
+                Update::Release => {
+                    state.drag_click = None;
+                }
+                Update::Scroll(lines) => {
+                    let bounds = self.content.0.borrow().editor.bounds();
+
+                    if bounds.height >= i32::MAX as f32 {
+                        return;
+                    }
+
+                    let lines = lines + state.partial_scroll;
+                    state.partial_scroll = lines.fract();
+
+                    shell.publish(on_edit(Action::Scroll {
+                        lines: lines as i32,
+                    }));
+                    shell.capture_event();
+                }
+                Update::InputMethod(update) => match update {
+                    Ime::Toggle(is_open) => {
+                        state.preedit = is_open.then(input_method::Preedit::new);
+
+                        shell.request_redraw();
+                    }
+                    Ime::Preedit { content, selection } => {
+                        state.preedit = Some(input_method::Preedit {
+                            content,
+                            selection,
+                            text_size: self.text_size,
+                        });
+
+                        shell.request_redraw();
+                    }
+                    Ime::Commit(text) => {
+                        // The composition is over once committed: Enter is the editor's again,
+                        // even if the IME sends no closing event.
+                        state.preedit = None;
+                        shell.publish(on_edit(Action::Edit(Edit::Paste(Arc::new(text)))));
+                    }
+                },
+                Update::Binding(binding) => {
+                    if !matches!(binding, Binding::Unfocus) {
+                        shell.capture_event();
+                    }
+
+                    apply_binding(binding, self.content, state, on_edit, clipboard, shell);
+
+                    if let Some(focus) = &mut state.focus {
+                        focus.updated_at = Instant::now();
+                    }
+                }
+            }
+        }
+
+        let status = {
+            let is_disabled = self.on_edit.is_none();
+            let is_hovered = cursor.is_over(layout.bounds());
+
+            if is_disabled {
+                Status::Disabled
+            } else if state.focus.is_some() {
+                Status::Focused { is_hovered }
+            } else if is_hovered {
+                Status::Hovered
+            } else {
+                Status::Active
+            }
+        };
+
+        if is_redraw {
+            self.last_status = Some(status);
+
+            shell.request_input_method(&self.input_method(state, renderer, layout));
+        } else if self
+            .last_status
+            .is_some_and(|last_status| status != last_status)
+        {
+            shell.request_redraw();
+        }
+    }
+
+    fn draw(
+        &self,
+        tree: &widget::Tree,
+        renderer: &mut iced::Renderer,
+        theme: &Theme,
+        _defaults: &renderer::Style,
+        layout: Layout<'_>,
+        _cursor: mouse::Cursor,
+        _viewport: &Rectangle,
+    ) {
+        let bounds = layout.bounds();
+
+        let mut internal = self.content.0.borrow_mut();
+        let state = tree.state.downcast_ref::<State>();
+
+        let font = self
+            .font
+            .unwrap_or_else(|| core_text::Renderer::default_font(renderer));
+
+        internal.editor.highlight(font, &mut PlainText, |_: &()| {
+            highlighter::Format::default()
+        });
+
+        let style = Catalog::style(
+            theme,
+            &self.class,
+            self.last_status.unwrap_or(Status::Active),
+        );
+
+        renderer.fill_quad(
+            Quad {
+                bounds,
+                border: style.border,
+                ..Quad::default()
+            },
+            style.background,
+        );
+
+        let text_bounds = bounds.shrink(self.padding);
+
+        if internal.editor.is_empty() {
+            if let Some(placeholder) = self.placeholder.clone() {
+                renderer.fill_text(
+                    Text {
+                        content: placeholder.into_owned(),
+                        bounds: text_bounds.size(),
+                        size: self
+                            .text_size
+                            .unwrap_or_else(|| core_text::Renderer::default_size(renderer)),
+                        line_height: self.line_height,
+                        font,
+                        align_x: text::Alignment::Default,
+                        align_y: iced::alignment::Vertical::Top,
+                        shaping: text::Shaping::Advanced,
+                        wrapping: self.wrapping,
+                    },
+                    text_bounds.position(),
+                    style.placeholder,
+                    text_bounds,
+                );
+            }
+        } else {
+            renderer.fill_editor(
+                &internal.editor,
+                text_bounds.position(),
+                style.value,
+                text_bounds,
+            );
+
+            if !self.marks.is_empty() {
+                let translation = text_bounds.position() - Point::ORIGIN;
+                let segments = mark_segments(internal.editor.buffer(), &self.marks);
+                renderer.with_layer(text_bounds, |renderer| {
+                    for (index, rect) in segments {
+                        paint_mark(renderer, &self.marks[index], rect + translation);
+                    }
+                });
+            }
+        }
+
+        let translation = text_bounds.position() - Point::ORIGIN;
+
+        if let Some(focus) = state.focus.as_ref() {
+            match internal.editor.selection() {
+                iced::advanced::text::editor::Selection::Caret(position)
+                    if focus.is_cursor_visible() =>
+                {
+                    let cursor = Rectangle::new(
+                        position + translation,
+                        Size::new(
+                            1.0,
+                            f32::from(
+                                self.line_height
+                                    .to_absolute(self.text_size.unwrap_or_else(|| {
+                                        core_text::Renderer::default_size(renderer)
+                                    })),
+                            ),
+                        ),
+                    );
+
+                    if let Some(clipped_cursor) = text_bounds.intersection(&cursor) {
+                        renderer.fill_quad(
+                            Quad {
+                                bounds: clipped_cursor,
+                                ..Quad::default()
+                            },
+                            style.value,
+                        );
+                    }
+                }
+                iced::advanced::text::editor::Selection::Range(ranges) => {
+                    for range in ranges
+                        .into_iter()
+                        .filter_map(|range| text_bounds.intersection(&(range + translation)))
+                    {
+                        renderer.fill_quad(
+                            Quad {
+                                bounds: range,
+                                ..Quad::default()
+                            },
+                            style.selection,
+                        );
+                    }
+                }
+                iced::advanced::text::editor::Selection::Caret(_) => {}
+            }
+        }
+    }
+
+    fn mouse_interaction(
+        &self,
+        _tree: &widget::Tree,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        _viewport: &Rectangle,
+        _renderer: &iced::Renderer,
+    ) -> mouse::Interaction {
+        let is_disabled = self.on_edit.is_none();
+
+        if cursor.is_over(layout.bounds()) {
+            if is_disabled {
+                mouse::Interaction::NotAllowed
+            } else {
+                mouse::Interaction::Text
+            }
+        } else {
+            mouse::Interaction::default()
+        }
+    }
+
+    fn operate(
+        &mut self,
+        tree: &mut widget::Tree,
+        layout: Layout<'_>,
+        _renderer: &iced::Renderer,
+        operation: &mut dyn widget::Operation,
+    ) {
+        let state = tree.state.downcast_mut::<State>();
+
+        operation.focusable(self.id.as_ref(), layout.bounds(), state);
+    }
+}
+
+impl<'a, Message> From<TextEditor<'a, Message>> for iced::Element<'a, Message>
+where
+    Message: 'a,
+{
+    fn from(text_editor: TextEditor<'a, Message>) -> Self {
+        Self::new(text_editor)
+    }
+}
+
+/// Runs `binding` on the editor, as the stock widget does.
+fn apply_binding<Message>(
+    binding: Binding<Message>,
+    content: &Content,
+    state: &mut State,
+    on_edit: &dyn Fn(Action) -> Message,
+    clipboard: &mut dyn Clipboard,
+    shell: &mut Shell<'_, Message>,
+) {
+    let mut publish = |action| shell.publish(on_edit(action));
+
+    match binding {
+        Binding::Unfocus => {
+            state.focus = None;
+            state.drag_click = None;
+        }
+        Binding::Copy => {
+            if let Some(selection) = content.selection() {
+                clipboard.write(clipboard::Kind::Standard, selection);
+            }
+        }
+        Binding::Cut => {
+            if let Some(selection) = content.selection() {
+                clipboard.write(clipboard::Kind::Standard, selection);
+
+                publish(Action::Edit(Edit::Delete));
+            }
+        }
+        Binding::Paste => {
+            if let Some(contents) = clipboard.read(clipboard::Kind::Standard) {
+                publish(Action::Edit(Edit::Paste(Arc::new(contents))));
+            }
+        }
+        Binding::Move(motion) => publish(Action::Move(motion)),
+        Binding::Select(motion) => publish(Action::Select(motion)),
+        Binding::SelectWord => publish(Action::SelectWord),
+        Binding::SelectLine => publish(Action::SelectLine),
+        Binding::SelectAll => publish(Action::SelectAll),
+        Binding::Insert(c) => publish(Action::Edit(Edit::Insert(c))),
+        Binding::Enter => publish(Action::Edit(Edit::Enter)),
+        Binding::Backspace => publish(Action::Edit(Edit::Backspace)),
+        Binding::Delete => publish(Action::Edit(Edit::Delete)),
+        Binding::Sequence(sequence) => {
+            for binding in sequence {
+                apply_binding(binding, content, state, on_edit, clipboard, shell);
+            }
+        }
+        Binding::Custom(message) => shell.publish(message),
+    }
+}
+
+/// Whether an IME composition holds text. An IME that is switched on with nothing typed yet has
+/// an empty preedit, and that must not take Enter from the editor.
+fn preedit_is_open(preedit: Option<&input_method::Preedit>) -> bool {
+    preedit.is_some_and(|preedit| !preedit.content.is_empty())
+}
+
+enum Update<Message> {
+    Click(mouse::Click),
+    Drag(Point),
+    Release,
+    Scroll(f32),
+    InputMethod(Ime),
+    Binding(Binding<Message>),
+}
+
+enum Ime {
+    Toggle(bool),
+    Preedit {
+        content: String,
+        selection: Option<Range<usize>>,
+    },
+    Commit(String),
+}
+
+impl<Message> Update<Message> {
+    fn from_event(
+        event: &Event,
+        state: &State,
+        bounds: Rectangle,
+        padding: Padding,
+        cursor: mouse::Cursor,
+        key_binding: Option<&dyn Fn(KeyPress) -> Option<Binding<Message>>>,
+    ) -> Option<Self> {
+        let binding = |binding| Some(Update::Binding(binding));
+
+        match event {
+            Event::Mouse(event) => match event {
+                mouse::Event::ButtonPressed(mouse::Button::Left) => {
+                    if let Some(cursor_position) = cursor.position_in(bounds) {
+                        let cursor_position =
+                            cursor_position - Vector::new(padding.left, padding.top);
+
+                        let click = mouse::Click::new(
+                            cursor_position,
+                            mouse::Button::Left,
+                            state.last_click,
+                        );
+
+                        Some(Update::Click(click))
+                    } else if state.focus.is_some() {
+                        binding(Binding::Unfocus)
+                    } else {
+                        None
+                    }
+                }
+                mouse::Event::ButtonReleased(mouse::Button::Left) => Some(Update::Release),
+                mouse::Event::CursorMoved { .. } => match state.drag_click {
+                    Some(mouse::click::Kind::Single) => {
+                        let cursor_position =
+                            cursor.position_in(bounds)? - Vector::new(padding.left, padding.top);
+
+                        Some(Update::Drag(cursor_position))
+                    }
+                    _ => None,
+                },
+                mouse::Event::WheelScrolled { delta } if cursor.is_over(bounds) => {
+                    Some(Update::Scroll(match delta {
+                        mouse::ScrollDelta::Lines { y, .. } => {
+                            if y.abs() > 0.0 {
+                                y.signum() * -(y.abs() * 4.0).max(1.0)
+                            } else {
+                                0.0
+                            }
+                        }
+                        mouse::ScrollDelta::Pixels { y, .. } => -y / 4.0,
+                    }))
+                }
+                _ => None,
+            },
+            Event::InputMethod(event) => match event {
+                input_method::Event::Opened | input_method::Event::Closed => Some(
+                    Update::InputMethod(Ime::Toggle(matches!(event, input_method::Event::Opened))),
+                ),
+                input_method::Event::Preedit(content, selection) if state.focus.is_some() => {
+                    Some(Update::InputMethod(Ime::Preedit {
+                        content: content.clone(),
+                        selection: selection.clone(),
+                    }))
+                }
+                input_method::Event::Commit(content) if state.focus.is_some() => {
+                    Some(Update::InputMethod(Ime::Commit(content.clone())))
+                }
+                _ => None,
+            },
+            Event::Keyboard(keyboard::Event::KeyPressed {
+                key,
+                modified_key,
+                physical_key,
+                modifiers,
+                text,
+                ..
+            }) => {
+                let status = if state.focus.is_some() {
+                    Status::Focused {
+                        is_hovered: cursor.is_over(bounds),
+                    }
+                } else {
+                    Status::Active
+                };
+
+                let key_press = KeyPress {
+                    key: key.clone(),
+                    modified_key: modified_key.clone(),
+                    physical_key: *physical_key,
+                    modifiers: *modifiers,
+                    text: text.as_ref().map(|text| text.to_string()),
+                    status,
+                    preedit: preedit_is_open(state.preedit.as_ref()),
+                };
+
+                if let Some(key_binding) = key_binding {
+                    key_binding(key_press)
+                } else {
+                    Binding::from_key_press(key_press.into_stock())
+                }
+                .map(Self::Binding)
+            }
+            _ => None,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_open_ime_with_an_empty_preedit_is_not_a_composition() {
+        assert!(!preedit_is_open(None));
+        assert!(!preedit_is_open(Some(&input_method::Preedit::new())));
+    }
+
+    #[test]
+    fn a_preedit_with_text_is_a_composition() {
+        let preedit = input_method::Preedit {
+            content: "a".to_owned(),
+            selection: None,
+            text_size: None,
+        };
+        assert!(preedit_is_open(Some(&preedit)));
+    }
+}

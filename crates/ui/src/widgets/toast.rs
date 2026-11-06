@@ -39,6 +39,9 @@ const ICON_SIZE: f32 = 20.0;
 /// Gap from the window edges (px).
 const MARGIN: f32 = 16.0;
 
+/// Most actions a toast takes. [`Toast::action`] ignores the ones past it.
+pub const MAX_ACTIONS: usize = 2;
+
 /// What a toast says, which sets its icon.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
@@ -66,8 +69,9 @@ pub struct Toast<M> {
     pub id: u64,
     pub kind: Kind,
     pub text: String,
-    /// An action button after the text: its label and the message it sends.
-    pub action: Option<(String, M)>,
+    /// The action buttons after the text, in order: their labels and the messages they send.
+    /// At most [`MAX_ACTIONS`].
+    pub actions: Vec<(String, M)>,
     /// How long the toast stays once shown. `None` keeps it until it is dismissed.
     pub duration: Option<Duration>,
 }
@@ -79,14 +83,17 @@ impl<M> Toast<M> {
             id,
             kind,
             text: text.into(),
-            action: None,
+            actions: Vec::new(),
             duration: kind.default_duration(),
         }
     }
 
-    /// Adds an action button that sends `message`.
+    /// Adds an action button after the existing ones, sending `message` when pressed. A toast
+    /// takes at most [`MAX_ACTIONS`]: an action past that is ignored.
     pub fn action(mut self, label: impl Into<String>, message: M) -> Self {
-        self.action = Some((label.into(), message));
+        if self.actions.len() < MAX_ACTIONS {
+            self.actions.push((label.into(), message));
+        }
         self
     }
 
@@ -227,7 +234,9 @@ pub fn overlay<'a, M: Clone + 'a>(base: Element<'a, M>, toasts: &Toasts<M>) -> E
     stack([base.into(), layer]).into()
 }
 
-/// One toast: its icon, text, the action (if any) and the close button.
+/// One toast: its icon, text, the actions (if any) and the close button. Every action is a
+/// link button, as a single action always was: the first and the second look alike, and each
+/// sends its own message. The toast does not close itself on an action: the screen does.
 fn card<'a, M: Clone + 'a>(
     tokens: &Tokens,
     toast: &Toast<M>,
@@ -249,7 +258,7 @@ fn card<'a, M: Clone + 'a>(
     ]
     .spacing(tokens.space.x3)
     .align_y(iced::alignment::Vertical::Center);
-    if let Some((label, message)) = &toast.action {
+    for (label, message) in &toast.actions {
         line = line.push(button::link(label, Some(message.clone())));
     }
     line = line.push(icon_button(
@@ -283,6 +292,9 @@ mod tests {
     #[derive(Debug, Clone, PartialEq)]
     enum Msg {
         Dismiss(u64),
+        Verify,
+        Decline,
+        Later,
     }
 
     fn state() -> Toasts<Msg> {
@@ -392,6 +404,38 @@ mod tests {
         assert!(!toasts.needs_ticks(), "sticky toast, no tick");
         toasts.push(Toast::<Msg>::new(2, Kind::Info, "timed"));
         assert!(toasts.needs_ticks(), "timed toast needs ticks");
+    }
+
+    #[test]
+    fn toast_two_actions_keep_their_order_and_messages() {
+        let toast = Toast::new(1, Kind::Info, "Verify this session?")
+            .action("Verify", Msg::Verify)
+            .action("Decline", Msg::Decline);
+        let labels: Vec<&str> = toast
+            .actions
+            .iter()
+            .map(|(label, _)| label.as_str())
+            .collect();
+        assert_eq!(labels, ["Verify", "Decline"]);
+        assert_eq!(toast.actions[0].1, Msg::Verify);
+        assert_eq!(toast.actions[1].1, Msg::Decline);
+    }
+
+    #[test]
+    fn toast_third_action_is_ignored() {
+        let toast = Toast::new(1, Kind::Info, "x")
+            .action("Verify", Msg::Verify)
+            .action("Decline", Msg::Decline)
+            .action("Later", Msg::Later);
+        assert_eq!(toast.actions.len(), MAX_ACTIONS);
+        assert!(toast.actions.iter().all(|(label, _)| label != "Later"));
+    }
+
+    #[test]
+    fn toast_single_action_call_still_works() {
+        let toast = Toast::new(1, Kind::Success, "Room created").action("View", Msg::Later);
+        assert_eq!(toast.actions, vec![("View".to_owned(), Msg::Later)]);
+        assert_eq!(Toast::<Msg>::new(2, Kind::Info, "x").actions.len(), 0);
     }
 
     #[test]

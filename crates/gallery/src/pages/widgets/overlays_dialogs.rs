@@ -35,8 +35,8 @@ fn build(fixture: &str) -> Box<dyn PageView> {
     let mut toasts = Toasts::new(Msg::Dismiss);
     for (id, toast) in (0_u64..).zip(&spec.toasts) {
         let mut built = Toast::new(id, toast.kind, toast.text);
-        if let Some(label) = toast.action {
-            built = built.action(label, Msg::ToastAction(id));
+        for label in toast.actions {
+            built = built.action(*label, Msg::ToastAction(id, label));
         }
         toasts.push(built);
     }
@@ -60,8 +60,8 @@ enum Msg {
     Tab(usize),
     /// The close button of a toast.
     Dismiss(u64),
-    /// The action button of a toast.
-    ToastAction(u64),
+    /// An action button of a toast: the toast's id, then the button's label.
+    ToastAction(u64, &'static str),
 }
 
 /// The page: the fixture, and what the user did with it.
@@ -129,7 +129,7 @@ impl PageView for OverlaysPage {
             }
             Msg::Tab(index) => self.selected = *index,
             Msg::Dismiss(id) => self.toasts.dismiss(*id),
-            Msg::ToastAction(id) => self.log.push(format!("toast {id}: action")),
+            Msg::ToastAction(id, label) => self.log.push(format!("toast {id}: {label}")),
         }
     }
 
@@ -185,7 +185,7 @@ mod tests {
             "Invitation sent",
             "Room created",
             "Could not reach the server",
-            "Sync resumed",
+            "Verification requested from another device",
         ] {
             assert!(out.contains(wanted), "{wanted} missing:\n{out}");
         }
@@ -235,6 +235,30 @@ mod tests {
         assert!(out.contains("dialog dismissed"), "{out}");
         let after = out.rsplit("dialog dismissed").next().unwrap_or_default();
         assert!(!after.contains("You will no longer receive"), "{out}");
+    }
+
+    #[test]
+    fn each_action_of_a_toast_sends_its_own_message() {
+        let verify = scripted("toasts", "click \"Verify\"\n");
+        assert!(
+            verify.contains("msg: ToastAction(3, \"Verify\")"),
+            "{verify}"
+        );
+        assert!(verify.contains("toast 3: Verify"), "{verify}");
+
+        let decline = scripted("toasts", "click \"Decline\"\n");
+        assert!(
+            decline.contains("msg: ToastAction(3, \"Decline\")"),
+            "{decline}"
+        );
+        assert!(decline.contains("toast 3: Decline"), "{decline}");
+    }
+
+    #[test]
+    fn single_action_toasts_still_send_their_action() {
+        let out = scripted("toasts", "click \"View\"\n");
+        assert!(out.contains("msg: ToastAction(1, \"View\")"), "{out}");
+        assert!(out.contains("toast 1: View"), "{out}");
     }
 
     #[test]
