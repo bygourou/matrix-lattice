@@ -129,8 +129,8 @@ mod tests {
 
     #[test]
     fn empty_shows_the_composer_without_banner() {
+        // Send and emoji are icon buttons: their labels are tooltips, not in the transcript.
         let out = dump("empty");
-        assert!(out.contains("Send"), "{out}");
         assert!(!out.contains("Replying to"), "{out}");
         assert!(!out.contains("Editing message"), "{out}");
     }
@@ -153,7 +153,6 @@ mod tests {
         let out = dump("replying");
         assert!(out.contains("Replying to"), "{out}");
         assert!(out.contains("Hi, how are you?"), "{out}");
-        assert!(out.contains("Cancel"), "{out}");
     }
 
     #[test]

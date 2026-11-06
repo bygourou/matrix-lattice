@@ -117,6 +117,8 @@ w6-app-quick-switcher = Quick switcher
 w6-app-verify = Verify
 w6-app-decline = Decline
 w6-app-upload-unavailable = Sending files is not available yet: the files were not sent.
+w6-app-files-unreadable = These files could not be attached (unreadable or larger than 100 MB): { $names }
+w6-app-not-available = This is not available yet.
 w6-app-verify-request = Verification request from { $from }
 
 ## state, UTD and redacted tiles (6.4b2)
@@ -370,3 +372,27 @@ w6-composer-editing = Editing message
 w6-composer-cancel = Cancel
 w6-composer-emoji = Emoji
 w6-composer-send = Send
+
+## 6.5b composer extras (autocomplete, emoji picker, attach menu)
+w6-composer-cmd-me = Send an emote
+
+## 6.7 right panel
+w6-panel-people = People
+w6-panel-members =
+    { $count ->
+        [one] 1 member
+       *[other] { $count } members
+    }
+w6-panel-back = Back
+w6-panel-filter = Filter people
+w6-panel-invite = Invite
+w6-panel-section-joined = Joined
+w6-panel-section-invited = Invited
+w6-panel-no-matches = No one matches this filter
+w6-panel-power-admin = Admin
+w6-panel-power-moderator = Moderator
+w6-panel-send-message = Send message
+w6-panel-verify = Verify
+w6-panel-remove = Remove from room
+w6-panel-ban = Ban from room
+w6-panel-error-action = The action failed. Try again.

@@ -5,7 +5,7 @@
 //! has nothing to show. Clicks produce a [`Message`], which the tiles turn into a core command
 //! with [`command`].
 
-use iced::widget::{button as iced_button, column, container, row, space, text};
+use iced::widget::{column, container, row, space, text};
 use iced::{Alignment, Border, Color, Element, Length};
 use lattice_core::api::crypto::{EventShield, ShieldReason};
 use lattice_core::api::timeline::{
@@ -83,19 +83,7 @@ pub fn above<'a>(event: &EventItem, tokens: &Tokens) -> Option<Element<'a, app::
             .color(tokens.colors.text_secondary)
             .into(),
     };
-    let hovered = tokens.colors.bg_action_tertiary_hovered;
-    let ink = tokens.colors.text_primary;
-    let jump = iced_button(content)
-        .padding(0)
-        .on_press(wrap(Message::JumpTo(reply.event.clone())))
-        .style(move |_: &iced::Theme, status| iced_button::Style {
-            background: match status {
-                iced_button::Status::Hovered => Some(hovered.into()),
-                _ => None,
-            },
-            text_color: ink,
-            ..iced_button::Style::default()
-        });
+    let jump = button::content(content, Some(wrap(Message::JumpTo(reply.event.clone()))));
     Some(jump.into())
 }
 
@@ -147,7 +135,7 @@ pub fn inline<'a>(event: &EventItem, tokens: &Tokens) -> Option<Element<'a, app:
     }
     if let Some((colour, reason)) = shield_look(event.shield, tokens) {
         parts.push(tooltip::tooltip(
-            icon::icon(Icon::Warning, ICON_SIZE, colour),
+            icon::icon(Icon::Shield, ICON_SIZE, colour),
             &shield_text(reason),
             Position::Top,
         ));
