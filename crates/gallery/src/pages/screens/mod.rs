@@ -1,14 +1,28 @@
 //! Gallery pages for screens (W6): register each page in [`all`].
 //!
-//! One `mod` line and one `pages.push` line per screen; each task edits only its own lines.
+//! One `mod` line and one entry in [`all`] per screen; each task edits only its own lines.
 
 use crate::registry::Page;
 
 pub mod auth;
+pub mod quick_switcher;
+pub mod room;
+pub mod room_actions;
 pub mod room_list;
+pub mod room_tiles;
 pub mod shell;
+pub mod verification;
 
 /// Every screens page, in display order.
 pub fn all() -> Vec<Page> {
-    vec![auth::page(), shell::page(), room_list::page()]
+    vec![
+        auth::page(),
+        shell::page(),
+        room_list::page(),
+        quick_switcher::page(),
+        room::page(),
+        room_tiles::page(),
+        room_actions::page(),
+        verification::page(),
+    ]
 }

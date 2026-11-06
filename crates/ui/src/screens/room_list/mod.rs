@@ -111,6 +111,16 @@ impl State {
         std::mem::take(&mut self.outbox)
     }
 
+    /// The selected room, `None` when nothing is selected. The app opens it in the room view.
+    pub fn selected(&self) -> Option<&RoomId> {
+        self.selected.as_ref()
+    }
+
+    /// The rooms loaded so far, in list order (the quick switcher searches them).
+    pub fn rooms(&self) -> &[RoomSummary] {
+        self.list.items()
+    }
+
     /// Renders the screen.
     pub fn view(&self) -> Element<'_, Message> {
         let now = time::now_ms();

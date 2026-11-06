@@ -348,7 +348,7 @@ impl App {
         let panes = screens::shell::Panes {
             space_bar_slots: self.extensions.space_bar.views(&ctx, &SpaceBarTarget),
             room_list: self.room_list.view().map(Message::RoomList),
-            room: self.room.view().map(Message::Room),
+            room: self.room.view(&self.extensions, &ctx),
             right_panel: self
                 .shell
                 .right_panel_open()
@@ -382,7 +382,13 @@ impl App {
             Screen::Auth => self.auth.view().map(Message::Auth),
             Screen::Shell => self.shell_view(),
             Screen::RoomList => self.room_list.view().map(Message::RoomList),
-            Screen::Room => self.room.view().map(Message::Room),
+            Screen::Room => self.room.view(
+                &self.extensions,
+                &ExtCtx {
+                    extras: &self.extras,
+                    call: &self.call,
+                },
+            ),
             Screen::Composer => self.composer.view().map(Message::Composer),
             Screen::Verification => self.verification.view().map(Message::Verification),
             Screen::RightPanel => self.right_panel.view().map(Message::RightPanel),

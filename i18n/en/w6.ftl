@@ -65,3 +65,15 @@ w6-room-list-month-sep = Sep
 w6-room-list-month-oct = Oct
 w6-room-list-month-nov = Nov
 w6-room-list-month-dec = Dec
+
+## room list header and context menu (6.3a2)
+
+## quick switcher (6.3b)
+
+## room view (6.4a)
+
+## state, UTD and redacted tiles (6.4b2)
+
+## tile actions (6.4c1)
+
+## verification and recovery (6.6)
