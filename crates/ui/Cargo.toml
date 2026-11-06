@@ -37,6 +37,8 @@ gstreamer = { workspace = true, optional = true }
 
 # Rich text (5.5a, w5-2): parses the ammonia-sanitised HTML bodies from core::api.
 html5ever.workspace = true
+# Local-time formatting of timestamps (shared helper in W5).
+chrono.workspace = true
 
 [dev-dependencies]
 # Feature unification for checks (tools/gen-hack); never in release builds.
