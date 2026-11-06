@@ -41,8 +41,11 @@ Owns `crates/app/`, `testing/e2e/`, `Cargo.lock` bumps, merges into `main`,
   clashing one-time keys); MAS login rate limit lifted in `testing/mas-overrides.yaml`.
   Gap: on servers without MAS, the first cross-signing upload needs the password (UIA) and
   the persistent client restores without it, so it is not set up at login there.
-- [ ] **9.4 UI smoke tests** (M1) — iced headless test runner (`iced_test`) for login →
+- [x] **9.4 UI smoke tests** (M1) — iced headless test runner (`iced_test`) for login →
   room list → send message using fixtures.
+  `crates/ui/tests/smoke.rs`: the whole `App` on a fake core (`CoreHandle::channel`); clicks
+  and typing go through the simulator, core answers are fed as events. Fields are found by
+  position (no labels/ids on the login form yet).
 - [ ] **9.5 Performance budget** (M1) — benchmarks: cold start < 1 s to cached room
   list, room switch < 100 ms, scroll 10k events at 60 fps, idle RAM < 200 MB with 500
   rooms. Tracked in CI as warnings.
