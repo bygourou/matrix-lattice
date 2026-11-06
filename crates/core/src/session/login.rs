@@ -49,7 +49,7 @@ async fn password_login(
     // The store directory is named after the user ID, which the server only reveals in the
     // login answer. So log in on a throwaway in-memory client, then restore the same session
     // (same device, no second login) on the persistent client of that account.
-    let login_client = store::client_builder(exclude_insecure_devices(ctx).await)
+    let login_client = store::login_client_builder(exclude_insecure_devices(ctx).await)
         .homeserver_url(homeserver_url)
         .build()
         .await?;

@@ -32,9 +32,15 @@ Owns `crates/app/`, `testing/e2e/`, `Cargo.lock` bumps, merges into `main`,
   gallery build `api` structs literally. Merge `ws/*` branches into `main` in order
   W1→W2→W3→W4→W7→W5→W6→W10, resolve conflicts, full `cargo test --workspace`, CI green on 3
   OSes.
-- [ ] **9.3 E2E harness** (M1) — `tools/e2e <test>` (starts `testing/` if needed, prints
+- [x] **9.3 E2E harness** (M1) — `tools/e2e <test>` (starts `testing/` if needed, prints
   one line per test, log in `target/e2e.log`); tests driving `CoreHandle` against Synapse:
   login, send/receive encrypted message between two clients, verification, recovery.
+  Tests in `testing/e2e/` (core `[[test]] e2e`, ignored by default), fresh users per run.
+  Also covers OIDC client registration with MAS (browser step not driven). Found and fixed:
+  the throwaway login client ran the SDK's encryption set-up (lost cross-signing keys,
+  clashing one-time keys); MAS login rate limit lifted in `testing/mas-overrides.yaml`.
+  Gap: on servers without MAS, the first cross-signing upload needs the password (UIA) and
+  the persistent client restores without it, so it is not set up at login there.
 - [ ] **9.4 UI smoke tests** (M1) — iced headless test runner (`iced_test`) for login →
   room list → send message using fixtures.
 - [ ] **9.5 Performance budget** (M1) — benchmarks: cold start < 1 s to cached room
