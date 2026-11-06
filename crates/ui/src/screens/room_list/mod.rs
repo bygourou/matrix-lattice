@@ -7,16 +7,27 @@
 //!
 //! The rows are a plain [`virtual_list`]. One row is selected at a time (kept by room ID, so
 //! a diff that moves it keeps it selected); Alt+ArrowUp and Alt+ArrowDown move the selection.
+//!
+//! Above the rows, [`header`] holds the filter chips, the sort menu and the compose menu. A
+//! right click on a row opens its [`context_menu`]; Leave asks for a confirmation first.
 
+mod context_menu;
+mod header;
 mod row;
-mod time;
 
 use iced::keyboard::{self, Key, Modifiers, key::Named};
-use iced::{Element, Subscription, Task};
-use lattice_core::api::rooms::{RoomListQuery, RoomSummary, RoomsCmd};
-use lattice_core::api::{Command, Event, ListDiff, RoomId};
+use iced::widget::{column, container, text};
+use iced::{Element, Length, Point, Subscription, Task};
+use lattice_core::api::rooms::{RoomListFilter, RoomListQuery, RoomSort, RoomSummary, RoomsCmd};
+use lattice_core::api::{Command, Event, ListDiff, RequestId, RoomId};
 
+use crate::t;
+use crate::widgets::menu::{self, ContextMenuState, Menu};
+use crate::widgets::modal;
+use crate::widgets::time;
 use crate::widgets::virtual_list::{self, State as ListState};
+
+pub use context_menu::Action as RoomAction;
 
 /// How many rows before the end of the list the viewport may be when more rooms are asked.
 const LOAD_MORE_MARGIN: usize = 20;
@@ -28,12 +39,24 @@ pub struct State {
     list: ListState<RoomSummary>,
     /// The selected room, by ID; `None` when nothing is selected.
     selected: Option<RoomId>,
-    /// The query the list starts with (see [`State::init`]).
+    /// The query the list starts with (see [`State::init`]), then the one the header changes.
     query: RoomListQuery,
     /// Commands waiting for the app to send them.
     outbox: Vec<Command>,
     /// The list length when more rooms were last asked for; `None` before the first request.
     load_more_len: Option<usize>,
+    /// Whether the sort menu is open.
+    sort_menu_open: bool,
+    /// Whether the compose menu is open.
+    compose_menu_open: bool,
+    /// The room whose context menu is open (its row shows the menu).
+    context_room: Option<RoomId>,
+    /// The open state of the context menu, at the pointer position it opened at.
+    context_menu: ContextMenuState,
+    /// What the compose menu asked for, waiting for the app (see [`State::take_intents`]).
+    intents: Vec<Intent>,
+    /// The room waiting for the leave confirmation, with its name.
+    leave: Option<(RoomId, String)>,
 }
 
 impl Default for State {
@@ -44,6 +67,12 @@ impl Default for State {
             query: RoomListQuery::default(),
             outbox: Vec::new(),
             load_more_len: None,
+            sort_menu_open: false,
+            compose_menu_open: false,
+            context_room: None,
+            context_menu: ContextMenuState::default(),
+            intents: Vec::new(),
+            leave: None,
         }
     }
 }
@@ -59,6 +88,37 @@ pub enum Message {
     SelectPrevious,
     /// Selects the row below the selected one (the first row when nothing is selected).
     SelectNext,
+    /// A filter chip was clicked: selects its filter, or back to All when it was selected.
+    Filter(RoomListFilter),
+    /// A sort was chosen from the sort menu.
+    Sort(RoomSort),
+    /// The sort menu opens (`true`) or closes (`false`).
+    SortMenu(bool),
+    /// The compose menu opens (`true`) or closes (`false`).
+    ComposeMenu(bool),
+    /// An entry of the compose menu was chosen.
+    Compose(Intent),
+    /// A row was right-clicked at a window position: its context menu opens there.
+    OpenMenu(RoomId, Point),
+    /// The context menu closes.
+    CloseMenu,
+    /// An entry of a room's context menu was chosen.
+    MenuAction(RoomId, RoomAction),
+    /// The leave confirmation was confirmed: the room is left.
+    ConfirmLeave,
+    /// The leave confirmation was cancelled (its buttons, the scrim, or Escape).
+    CancelLeave,
+}
+
+/// What the room list asks the app to do: the compose menu's entries, whose dialogs are 6.10a.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Intent {
+    /// "Start new chat" (start DM / invite dialog).
+    StartChat,
+    /// "New room" (create room dialog).
+    NewRoom,
+    /// "Explore public rooms" (room directory).
+    ExploreRooms,
 }
 
 impl State {
@@ -76,17 +136,139 @@ impl State {
             }
             Message::SelectPrevious => self.move_selection(false),
             Message::SelectNext => self.move_selection(true),
+            Message::Filter(filter) => {
+                // A second click on the selected chip goes back to All.
+                self.query.filter = if self.query.filter == filter {
+                    RoomListFilter::All
+                } else {
+                    filter
+                };
+                self.query_changed();
+                Task::none()
+            }
+            Message::Sort(sort) => {
+                if self.query.sort != sort {
+                    self.query.sort = sort;
+                    self.query_changed();
+                }
+                Task::none()
+            }
+            Message::SortMenu(open) => {
+                self.sort_menu_open = open;
+                Task::none()
+            }
+            Message::ComposeMenu(open) => {
+                self.compose_menu_open = open;
+                Task::none()
+            }
+            Message::Compose(intent) => {
+                self.intents.push(intent);
+                Task::none()
+            }
+            Message::OpenMenu(room, at) => {
+                self.open_context_menu(room, at);
+                Task::none()
+            }
+            Message::CloseMenu => {
+                self.close_context_menu();
+                Task::none()
+            }
+            Message::MenuAction(room, action) => {
+                // Choosing an entry closes the menu (the leave dialog opens over the list).
+                self.close_context_menu();
+                self.room_action(room, action);
+                Task::none()
+            }
+            Message::ConfirmLeave => {
+                if let Some((room, _name)) = self.leave.take() {
+                    self.outbox.push(Command::Rooms(RoomsCmd::Leave {
+                        request: RequestId::next(),
+                        room,
+                    }));
+                }
+                Task::none()
+            }
+            Message::CancelLeave => {
+                self.leave = None;
+                Task::none()
+            }
         }
     }
 
     /// Queues the commands that start the list (its first query) and clears the selection and
     /// the load-more mark. The app calls it when the shell is entered, again for each session.
     pub fn init(&mut self) {
+        self.query_changed();
+    }
+
+    /// Clears the selection, the load-more mark and the context menu, and queues the query.
+    /// Shared by [`init`] and the header's changes of filter and sort.
+    ///
+    /// [`init`]: State::init
+    fn query_changed(&mut self) {
         self.selected = None;
         self.load_more_len = None;
+        self.close_context_menu();
         self.outbox.push(Command::Rooms(RoomsCmd::SetRoomListQuery(
             self.query.clone(),
         )));
+    }
+
+    /// Closes the context menu, if one is open.
+    fn close_context_menu(&mut self) {
+        self.context_menu.close();
+        self.context_room = None;
+    }
+
+    /// Opens the context menu of `room` at `at`. A room with no entries (an invite) gets none.
+    fn open_context_menu(&mut self, room: RoomId, at: Point) {
+        let has_menu = self
+            .list
+            .items()
+            .iter()
+            .find(|candidate| candidate.id == room)
+            .is_some_and(context_menu::offers_menu);
+        if has_menu {
+            self.context_room = Some(room);
+            self.context_menu.open(at);
+        }
+    }
+
+    /// Does the context-menu entry `action` on `room`. Leave asks for a confirmation first.
+    fn room_action(&mut self, room: RoomId, action: RoomAction) {
+        match action {
+            RoomAction::SetUnread(unread) => {
+                self.outbox.push(Command::Rooms(RoomsCmd::SetUnread {
+                    request: RequestId::next(),
+                    room,
+                    unread,
+                }))
+            }
+            RoomAction::SetFavourite(value) => {
+                self.outbox.push(Command::Rooms(RoomsCmd::SetFavourite {
+                    request: RequestId::next(),
+                    room,
+                    value,
+                }))
+            }
+            RoomAction::SetLowPriority(value) => {
+                self.outbox.push(Command::Rooms(RoomsCmd::SetLowPriority {
+                    request: RequestId::next(),
+                    room,
+                    value,
+                }))
+            }
+            RoomAction::Leave => {
+                let name = self
+                    .list
+                    .items()
+                    .iter()
+                    .find(|candidate| candidate.id == room)
+                    .map(|candidate| candidate.name.clone())
+                    .unwrap_or_default();
+                self.leave = Some((room, name));
+            }
+        }
     }
 
     /// Keyboard shortcuts of the list. The app subscribes to it while the shell is shown.
@@ -95,10 +277,12 @@ impl State {
     }
 
     /// Applies one diff of the room list stream. A reset or a clear starts the list again, so
-    /// the next load-more request is allowed.
+    /// the next load-more request is allowed and an open context menu closes (its room may be
+    /// gone).
     pub fn on_diff(&mut self, diff: ListDiff<RoomSummary>) -> Task<Message> {
         if matches!(diff, ListDiff::Reset(_) | ListDiff::Clear) {
             self.load_more_len = None;
+            self.close_context_menu();
         }
         self.list.apply_diff_task(diff).map(Message::List)
     }
@@ -111,18 +295,69 @@ impl State {
         std::mem::take(&mut self.outbox)
     }
 
+    /// Takes what the room list asks the app to do (compose menu). The app calls this after
+    /// each update.
+    pub fn take_intents(&mut self) -> Vec<Intent> {
+        std::mem::take(&mut self.intents)
+    }
+
+    /// The selected room, `None` when nothing is selected. The app opens it in the room view.
+    pub fn selected(&self) -> Option<&RoomId> {
+        self.selected.as_ref()
+    }
+
+    /// The rooms loaded so far, in list order (the quick switcher searches them).
+    pub fn rooms(&self) -> &[RoomSummary] {
+        self.list.items()
+    }
+
     /// Renders the screen.
     pub fn view(&self) -> Element<'_, Message> {
         let now = time::now_ms();
         let selected = self.selected.as_ref();
-        virtual_list::virtual_list(
+        let context_room = self.context_room.as_ref();
+        let context_state = self.context_menu;
+        let rows = virtual_list::virtual_list(
             &self.list,
             move |room| {
                 let on_press = Message::Open(room.id.clone());
-                row::view(room, selected == Some(&room.id), now, on_press)
+                let row = row::view(room, selected == Some(&room.id), now, on_press);
+                if !context_menu::offers_menu(room) {
+                    return row;
+                }
+                // Only the open row builds its entries and shows them. The other rows keep the
+                // right click with an empty menu that stays closed.
+                let is_open = context_room == Some(&room.id);
+                let items = match is_open.then(|| context_menu::items(room)).flatten() {
+                    Some(items) => items,
+                    None => Menu::new(Vec::new()),
+                };
+                let state = if is_open {
+                    context_state
+                } else {
+                    ContextMenuState::default()
+                };
+                let id = room.id.clone();
+                menu::context_menu(
+                    row,
+                    items,
+                    &state,
+                    move |at| Message::OpenMenu(id.clone(), at),
+                    Message::CloseMenu,
+                )
             },
             Message::List,
-        )
+        );
+        let base: Element<'_, Message> = column![
+            header::view(&self.query, self.sort_menu_open, self.compose_menu_open),
+            container(rows).height(Length::Fill)
+        ]
+        .height(Length::Fill)
+        .into();
+        match &self.leave {
+            None => base,
+            Some((_, name)) => modal::modal(base, leave_dialog(name), Some(Message::CancelLeave)),
+        }
     }
 
     /// Index of the selected row, `None` when nothing is selected or the selected room left
@@ -164,13 +399,22 @@ impl State {
     }
 }
 
+/// The leave confirmation for the room called `name`. Its buttons: Cancel, then Leave.
+fn leave_dialog<'a>(name: &str) -> modal::Dialog<'a, Message> {
+    let body = text(t!("w6-room-list-leave-body", room = name));
+    modal::Dialog::new(t!("w6-room-list-leave-title"), body)
+        .secondary(t!("w6-room-list-cancel"), Some(Message::CancelLeave))
+        .primary(t!("w6-room-list-leave"), Some(Message::ConfirmLeave))
+        .destructive_primary(true)
+}
+
 /// Whether to ask for more rooms: the list is not empty, its visible rows end within
 /// [`LOAD_MORE_MARGIN`] of its end, and no request was made for this length (`last`).
 fn wants_more(visible_end: usize, len: usize, last: Option<usize>) -> bool {
     len > 0 && visible_end + LOAD_MORE_MARGIN >= len && last != Some(len)
 }
 
-/// The subscription's handler: Alt+ArrowUp and Alt+ArrowDown, unless a widget already took
+/// The subscription's handler: the keys of [`shortcut_message`], unless a widget already took
 /// the key press.
 fn shortcut(
     event: iced::Event,
@@ -188,9 +432,12 @@ fn shortcut(
     }
 }
 
-/// The message of a key press: Alt with ArrowUp or ArrowDown selects a row, anything else
-/// means nothing.
+/// The message of a key press: Escape cancels the leave dialog (a no-op when none is open),
+/// Alt with ArrowUp or ArrowDown selects a row, anything else means nothing.
 fn shortcut_message(key: &Key, modifiers: Modifiers) -> Option<Message> {
+    if matches!(key, Key::Named(Named::Escape)) {
+        return Some(Message::CancelLeave);
+    }
     if !modifiers.alt() {
         return None;
     }
@@ -206,6 +453,18 @@ mod tests {
     use lattice_core::api::rooms::Membership;
 
     use super::*;
+    use crate::widgets::menu::{Item, Menu};
+
+    /// The labels of the actions of `menu`, in order (separators are skipped).
+    fn labels(menu: &Menu<Message>) -> Vec<String> {
+        menu.items()
+            .iter()
+            .filter_map(|item| match item {
+                Item::Action { label, .. } => Some(label.clone()),
+                _ => None,
+            })
+            .collect()
+    }
 
     /// A joined room with the given ID.
     fn room(id: &str) -> RoomSummary {
@@ -413,5 +672,319 @@ mod tests {
         ));
         assert!(shortcut_message(&Key::Named(Named::ArrowDown), Modifiers::empty()).is_none());
         assert!(shortcut_message(&Key::Named(Named::Enter), alt).is_none());
+    }
+
+    #[test]
+    fn escape_cancels_the_leave_dialog() {
+        assert!(matches!(
+            shortcut_message(&Key::Named(Named::Escape), Modifiers::empty()),
+            Some(Message::CancelLeave)
+        ));
+    }
+
+    #[test]
+    fn chip_click_queues_query_with_filter() {
+        let mut state = with_rooms(&["!a:x"]);
+        let _task = state.update(Message::Filter(RoomListFilter::Unread));
+        assert_eq!(
+            state.take_outbox(),
+            [Command::Rooms(RoomsCmd::SetRoomListQuery(RoomListQuery {
+                filter: RoomListFilter::Unread,
+                ..RoomListQuery::default()
+            }))]
+        );
+    }
+
+    #[test]
+    fn selected_chip_click_resets_to_all() {
+        let mut state = with_rooms(&["!a:x"]);
+        let _task = state.update(Message::Filter(RoomListFilter::Unread));
+        let _task = state.update(Message::Filter(RoomListFilter::Unread));
+        assert_eq!(state.query.filter, RoomListFilter::All);
+        let outbox = state.take_outbox();
+        assert_eq!(
+            outbox.last(),
+            Some(&Command::Rooms(RoomsCmd::SetRoomListQuery(
+                RoomListQuery::default()
+            )))
+        );
+    }
+
+    #[test]
+    fn sort_change_queues_query() {
+        let mut state = with_rooms(&["!a:x"]);
+        let _task = state.update(Message::Sort(RoomSort::Name));
+        assert_eq!(
+            state.take_outbox(),
+            [Command::Rooms(RoomsCmd::SetRoomListQuery(RoomListQuery {
+                sort: RoomSort::Name,
+                ..RoomListQuery::default()
+            }))]
+        );
+    }
+
+    #[test]
+    fn compose_entries_queue_intents() {
+        let mut state = State::default();
+        let _task = state.update(Message::Compose(Intent::StartChat));
+        let _task = state.update(Message::Compose(Intent::NewRoom));
+        let _task = state.update(Message::Compose(Intent::ExploreRooms));
+        assert_eq!(
+            state.take_intents(),
+            [Intent::StartChat, Intent::NewRoom, Intent::ExploreRooms]
+        );
+        assert!(state.take_intents().is_empty());
+    }
+
+    #[test]
+    fn context_menu_unread_room_offers_mark_as_read() {
+        let unread = RoomSummary {
+            unread_count: 2,
+            ..room("!a:x")
+        };
+        let read = room("!b:x");
+        let unread_labels = labels(&context_menu::items(&unread).expect("a menu"));
+        assert!(
+            unread_labels.contains(&"Mark as read".to_owned()),
+            "{unread_labels:?}"
+        );
+        assert!(!unread_labels.contains(&"Mark as unread".to_owned()));
+        let read_labels = labels(&context_menu::items(&read).expect("a menu"));
+        assert!(
+            read_labels.contains(&"Mark as unread".to_owned()),
+            "{read_labels:?}"
+        );
+        assert!(read_labels.contains(&"Leave".to_owned()));
+    }
+
+    #[test]
+    fn favourite_toggle_queues_set_favourite() {
+        let mut state = with_rooms(&["!a:x"]);
+        let _task = state.update(Message::MenuAction(
+            RoomId::from("!a:x"),
+            RoomAction::SetFavourite(true),
+        ));
+        let outbox = state.take_outbox();
+        assert!(matches!(
+            outbox.as_slice(),
+            [Command::Rooms(RoomsCmd::SetFavourite { room, value: true, .. })]
+                if room.as_str() == "!a:x"
+        ));
+    }
+
+    #[test]
+    fn leave_needs_confirmation() {
+        let mut state = with_rooms(&["!a:x"]);
+        let _task = state.update(Message::OpenMenu(
+            RoomId::from("!a:x"),
+            Point::new(10.0, 20.0),
+        ));
+        let _task = state.update(Message::MenuAction(RoomId::from("!a:x"), RoomAction::Leave));
+        assert!(state.take_outbox().is_empty());
+        let _task = state.update(Message::ConfirmLeave);
+        let outbox = state.take_outbox();
+        assert!(matches!(
+            outbox.as_slice(),
+            [Command::Rooms(RoomsCmd::Leave { room, .. })] if room.as_str() == "!a:x"
+        ));
+    }
+
+    #[test]
+    fn cancel_leave_queues_nothing() {
+        let mut state = with_rooms(&["!a:x"]);
+        let _task = state.update(Message::MenuAction(RoomId::from("!a:x"), RoomAction::Leave));
+        let _task = state.update(Message::CancelLeave);
+        let _task = state.update(Message::ConfirmLeave);
+        assert!(state.take_outbox().is_empty());
+    }
+
+    #[test]
+    fn invite_row_has_no_context_menu() {
+        let invite = RoomSummary {
+            membership: Membership::Invited,
+            ..room("!i:x")
+        };
+        assert!(context_menu::items(&invite).is_none());
+        let mut state = State::default();
+        let _task = state.on_diff(ListDiff::Reset(vec![invite]));
+        let _task = state.update(Message::OpenMenu(
+            RoomId::from("!i:x"),
+            Point::new(1.0, 1.0),
+        ));
+        assert_eq!(state.context_room, None);
+        assert!(!state.context_menu.is_open());
+    }
+
+    #[test]
+    fn only_joined_rooms_have_a_context_menu() {
+        let with_membership = |membership| RoomSummary {
+            membership,
+            ..room("!m:x")
+        };
+        assert!(context_menu::items(&with_membership(Membership::Joined)).is_some());
+        for membership in [
+            Membership::Invited,
+            Membership::Knocked,
+            Membership::Left,
+            Membership::Banned,
+        ] {
+            let room = with_membership(membership);
+            assert!(context_menu::items(&room).is_none(), "{membership:?}");
+            assert!(!context_menu::offers_menu(&room), "{membership:?}");
+        }
+    }
+
+    #[test]
+    fn leave_dialog_labels_resolve() {
+        let dialog = leave_dialog("Team Lattice");
+        let labels = dialog.button_labels();
+        assert!(labels.contains(&"Leave"), "{labels:?}");
+        assert!(labels.contains(&"Cancel"), "{labels:?}");
+    }
+
+    #[test]
+    fn filter_change_resets_selection_and_load_more() {
+        let mut state = with_rooms(&["!a:x", "!b:x", "!c:x"]);
+        let _task = state.update(Message::SelectNext);
+        state.request_more_if_near_end();
+        let _ = state.take_outbox();
+        let _task = state.update(Message::Filter(RoomListFilter::Unread));
+        assert_eq!(selected(&state), None);
+        assert_eq!(state.load_more_len, None);
+        // The load-more mark is gone, so the next pass asks again.
+        state.request_more_if_near_end();
+        assert_eq!(
+            state.take_outbox(),
+            [
+                Command::Rooms(RoomsCmd::SetRoomListQuery(RoomListQuery {
+                    filter: RoomListFilter::Unread,
+                    ..RoomListQuery::default()
+                })),
+                Command::Rooms(RoomsCmd::LoadMoreRooms),
+            ]
+        );
+    }
+
+    #[test]
+    fn sort_change_resets_selection_and_load_more() {
+        let mut state = with_rooms(&["!a:x", "!b:x", "!c:x"]);
+        let _task = state.update(Message::SelectNext);
+        state.request_more_if_near_end();
+        let _ = state.take_outbox();
+        let _task = state.update(Message::Sort(RoomSort::Name));
+        assert_eq!(selected(&state), None);
+        assert_eq!(state.load_more_len, None);
+        state.request_more_if_near_end();
+        assert_eq!(
+            state.take_outbox().last(),
+            Some(&Command::Rooms(RoomsCmd::LoadMoreRooms))
+        );
+    }
+
+    #[test]
+    fn choosing_the_current_sort_queues_nothing() {
+        let mut state = with_rooms(&["!a:x", "!b:x"]);
+        let _task = state.update(Message::SelectNext);
+        let current = state.query.sort;
+        let _task = state.update(Message::Sort(current));
+        assert!(state.take_outbox().is_empty());
+        assert_eq!(selected(&state), Some("!a:x"));
+    }
+
+    #[test]
+    fn set_unread_queues_both_values() {
+        let mut state = with_rooms(&["!a:x"]);
+        let _task = state.update(Message::MenuAction(
+            RoomId::from("!a:x"),
+            RoomAction::SetUnread(true),
+        ));
+        let _task = state.update(Message::MenuAction(
+            RoomId::from("!a:x"),
+            RoomAction::SetUnread(false),
+        ));
+        let outbox = state.take_outbox();
+        assert!(matches!(
+            outbox.as_slice(),
+            [
+                Command::Rooms(RoomsCmd::SetUnread { room: first, unread: true, .. }),
+                Command::Rooms(RoomsCmd::SetUnread { room: second, unread: false, .. }),
+            ] if first.as_str() == "!a:x" && second.as_str() == "!a:x"
+        ));
+    }
+
+    #[test]
+    fn set_low_priority_queues_its_value() {
+        let mut state = with_rooms(&["!a:x"]);
+        let _task = state.update(Message::MenuAction(
+            RoomId::from("!a:x"),
+            RoomAction::SetLowPriority(true),
+        ));
+        let outbox = state.take_outbox();
+        assert!(matches!(
+            outbox.as_slice(),
+            [Command::Rooms(RoomsCmd::SetLowPriority { room, value: true, .. })]
+                if room.as_str() == "!a:x"
+        ));
+        let _task = state.update(Message::MenuAction(
+            RoomId::from("!a:x"),
+            RoomAction::SetLowPriority(false),
+        ));
+        assert!(matches!(
+            state.take_outbox().as_slice(),
+            [Command::Rooms(RoomsCmd::SetLowPriority {
+                value: false,
+                ..
+            })]
+        ));
+    }
+
+    #[test]
+    fn filter_or_reset_closes_the_context_menu() {
+        let mut state = with_rooms(&["!a:x"]);
+        let open = |state: &mut State| {
+            let _task = state.update(Message::OpenMenu(
+                RoomId::from("!a:x"),
+                Point::new(5.0, 5.0),
+            ));
+            assert!(state.context_menu.is_open());
+        };
+        let closed = |state: &State| {
+            assert!(!state.context_menu.is_open());
+            assert_eq!(state.context_room, None);
+        };
+
+        open(&mut state);
+        let _task = state.update(Message::Filter(RoomListFilter::Unread));
+        closed(&state);
+
+        // A second click on the chip clears the filter; that closes the menu too.
+        open(&mut state);
+        let _task = state.update(Message::Filter(RoomListFilter::Unread));
+        closed(&state);
+
+        open(&mut state);
+        let _task = state.update(Message::Sort(RoomSort::Name));
+        closed(&state);
+
+        open(&mut state);
+        let _task = state.on_diff(ListDiff::Reset(vec![room("!a:x")]));
+        closed(&state);
+
+        open(&mut state);
+        let _task = state.on_diff(ListDiff::Clear);
+        closed(&state);
+    }
+
+    #[test]
+    fn choosing_an_entry_closes_the_context_menu() {
+        let mut state = with_rooms(&["!a:x"]);
+        let _task = state.update(Message::OpenMenu(
+            RoomId::from("!a:x"),
+            Point::new(5.0, 5.0),
+        ));
+        let _task = state.update(Message::MenuAction(RoomId::from("!a:x"), RoomAction::Leave));
+        assert!(!state.context_menu.is_open());
+        assert_eq!(state.context_room, None);
+        assert!(state.leave.is_some());
     }
 }
