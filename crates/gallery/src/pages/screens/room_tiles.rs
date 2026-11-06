@@ -2,6 +2,8 @@
 //! tile state: the Expand / Collapse clicks are applied to it. Fixtures are plain
 //! `lattice_core::api` rows; no network.
 
+use std::sync::Arc;
+
 use iced::Element;
 use iced::widget::column;
 use lattice_core::api::RoomId;
@@ -12,19 +14,22 @@ use ui::screens::call;
 use ui::screens::extras;
 use ui::screens::room;
 use ui::screens::room::tiles;
+use ui::widgets::rich_text::parse;
 
 use crate::fixtures::screens::room_tiles as fixtures;
 use crate::registry::{Page, PageMsg, PageView};
 
-/// The page, with fixtures `state` (room events, a kick with its reason, a profile change),
-/// `memberships` (five membership changes in a row, collapsed), `memberships_expanded` (the
-/// same, expanded), `utd` (a message that could not be decrypted), `redacted` (a deleted
+/// The page, with fixtures `messages` (text, formatted text, emote, notice, picture, file,
+/// video, a run of three messages), `state` (room events, a kick with its reason, a profile
+/// change), `memberships` (five membership changes in a row, collapsed), `memberships_expanded`
+/// (the same, expanded), `utd` (a message that could not be decrypted), `redacted` (a deleted
 /// message), `long` (many people in one summary, a long reason, a long body) and `empty`
 /// (no rows).
 pub fn page() -> Page {
     Page {
         name: "room_tiles",
         fixtures: &[
+            "messages",
             "state",
             "memberships",
             "memberships_expanded",
@@ -44,13 +49,21 @@ fn build(fixture: &str) -> Box<dyn PageView> {
 /// The page of `fixture`, with the tile state of its rows and the extensions `ext`.
 fn tiles_page(fixture: &str, ext: Extensions) -> TilesPage {
     let items = fixtures::items(fixture);
+    let room = RoomId::from("!room:example.org");
     let mut state = tiles::State::default();
-    state.regroup(&items);
+    // The room view starts the parses and the fetches on sync; here the parses are fed at
+    // once, and the fetches are not sent anywhere.
+    let _ = state.sync(&items, &room);
+    state.take_outbox();
+    for (id, html) in fixtures::formatted_bodies(&items) {
+        let doc = Arc::new(parse(&html));
+        let _ = state.update(tiles::Message::Parsed { id, html, doc });
+    }
     if fixture == "memberships_expanded" {
-        state.update(tiles::Message::ToggleGroup(fixtures::group_first()));
+        let _ = state.update(tiles::Message::ToggleGroup(fixtures::group_first()));
     }
     TilesPage {
-        room: RoomId::from("!room:example.org"),
+        room,
         items,
         state,
         ext,
@@ -94,7 +107,7 @@ impl PageView for TilesPage {
             return;
         };
         self.log.push(format!("tile: {message:?}"));
-        self.state.update(message.clone());
+        let _ = self.state.update(message.clone());
     }
 
     fn take_log(&mut self) -> Vec<String> {
@@ -242,5 +255,28 @@ mod tests {
     fn redacted_shows_the_notice() {
         let out = dump("redacted");
         assert!(out.contains("Message deleted"), "{out}");
+    }
+
+    #[test]
+    fn messages_draw_their_bodies() {
+        // The formatted row ("Bold and italic") is drawn with its parsed rich text, whose
+        // spans the text dump does not print: it is checked by eye in the screenshot.
+        let out = dump("messages");
+        for expected in [
+            "Plain text message",
+            "* Carol waves",
+            "Automated notice",
+            "report.pdf",
+        ] {
+            assert!(out.contains(expected), "{expected} missing in:\n{out}");
+        }
+    }
+
+    #[test]
+    fn a_run_shows_the_sender_on_its_first_row_only() {
+        let out = dump("messages");
+        assert_eq!(out.matches("First of a run").count(), 1, "{out}");
+        assert_eq!(out.matches("Second of the run").count(), 1, "{out}");
+        assert_eq!(out.matches("Bob").count(), 1, "{out}");
     }
 }
