@@ -21,6 +21,7 @@ use std::time::Duration;
 
 use iced::widget::{Column, column, container, row, text};
 use iced::{Element, Task};
+use lattice_core::api::session::SessionCmd;
 use lattice_core::api::timeline::{
     EventItem, EventKey, FileInfo as CoreFileInfo, MessageKind, TimelineContent, TimelineItem,
     TimelineItemId, TimelineItemKind, VirtualItem,
@@ -59,6 +60,11 @@ pub struct State {
     room: Option<RoomId>,
     /// Commands to send to the core, taken by the room view after each update.
     outbox: Vec<Command>,
+}
+
+/// Whether `url` is a matrix.to permalink (a pill or a link to an event), which opens in the app.
+fn is_permalink(url: &str) -> bool {
+    url.starts_with("https://matrix.to/") || url.starts_with("matrix:")
 }
 
 /// Tile messages.
@@ -112,7 +118,13 @@ impl State {
             Message::Parsed { id, html, doc } => self.rich.parsed(id, html, doc),
             Message::RevealSpoiler(id, spoiler) => self.rich.reveal(id, spoiler),
             Message::OpenLink(url) => {
-                tracing::debug!(%url, "link clicked: the core has no command to open a URL yet");
+                if is_permalink(&url) {
+                    // Pills and permalinks stay in the app; navigation to them comes later.
+                    tracing::debug!(%url, "permalink clicked: in-app navigation not wired yet");
+                } else {
+                    self.outbox
+                        .push(Command::Session(SessionCmd::OpenUrl { url }));
+                }
             }
             Message::Image(id, message) => self.media.update(&id, message),
             Message::FileRead(id, bytes) => return self.media.decode(id, bytes.0),
@@ -524,6 +536,24 @@ mod tests {
 
     fn room() -> RoomId {
         RoomId::from("!room:example.org")
+    }
+
+    #[test]
+    fn open_link_pushes_open_url() {
+        let mut state = State::default();
+        let _ = state.update(Message::OpenLink("https://example.org/a".into()));
+        assert!(matches!(
+            state.take_outbox().as_slice(),
+            [Command::Session(SessionCmd::OpenUrl { url })] if url == "https://example.org/a"
+        ));
+    }
+
+    #[test]
+    fn open_link_keeps_permalinks_in_app() {
+        let mut state = State::default();
+        let _ = state.update(Message::OpenLink("https://matrix.to/#/@a:b.c".into()));
+        let _ = state.update(Message::OpenLink("matrix:u/a:b.c".into()));
+        assert!(state.take_outbox().is_empty());
     }
 
     #[test]

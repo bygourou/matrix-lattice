@@ -3,15 +3,16 @@
 
 use std::hash::{Hash, Hasher};
 use std::io::Cursor;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use futures_util::stream::{self, Stream, StreamExt};
 use iced::keyboard::{self, Key};
 use iced::{Element, Point, Size, Subscription, Task, window};
-use lattice_core::api::rooms::{Membership, NotificationItem, RoomSummary};
+use lattice_core::api::rooms::{Member, Membership, NotificationItem, RoomSummary};
 use lattice_core::api::timeline::TimelineItem;
 use lattice_core::api::{
-    Command, CoreHandle, Event, ListDiff, ListKey, RoomId, RoomsCmd, RoomsEvt,
+    Command, CoreHandle, Event, ListDiff, ListKey, RoomId, RoomsCmd, RoomsEvt, SessionEvt,
 };
 use tokio::sync::broadcast;
 use tokio::sync::broadcast::error::RecvError;
@@ -23,7 +24,8 @@ use crate::screens;
 use crate::screens::auth::Outcome as AuthOutcome;
 use crate::screens::dialogs::quick_switcher::Outcome as SwitcherOutcome;
 use crate::t;
-use crate::widgets::composer::Attachment;
+use crate::widgets::composer::{Attachment, MAX_ATTACHMENT_BYTES};
+use crate::widgets::emoji_picker;
 use crate::widgets::modal::{self, Dialog};
 use crate::widgets::toast::{Kind, Toast};
 
@@ -105,9 +107,14 @@ pub enum Message {
     WindowResized(iced::Size, bool),
     /// The clipboard image read for the composer, as PNG bytes; `None` when there is none.
     ClipboardImage(Option<Vec<u8>>),
+    /// Dropped files were read: the attachments, then the names of the files that could not be
+    /// read or are too big.
+    FilesRead(Vec<Attachment>, Vec<String>),
     /// A diff of a room's timeline stream, with the room it belongs to. The app drops it unless
     /// that room is the open, joined one.
     TimelineDiff(RoomId, ListDiff<TimelineItem>),
+    /// A diff of the member list of a room (the open one, unless it just changed).
+    MembersDiff(RoomId, ListDiff<Member>),
     /// The quick switcher shortcut (Ctrl+K, Cmd+K on macOS) was pressed.
     OpenQuickSwitcher,
     /// An action of the toast with this id: the toast is dismissed, then the message routed.
@@ -338,7 +345,13 @@ impl App {
         self.send(Command::Rooms(RoomsCmd::StartSync));
         self.shell.init();
         self.room_list.init();
-        self.flush()
+        self.composer.load_prefs();
+        // The emoji catalogue is parsed off the UI thread, before the first `:` or picker.
+        let prewarm = Task::future(async {
+            let _ = tokio::task::spawn_blocking(emoji_picker::data::prewarm).await;
+        })
+        .discard();
+        Task::batch([prewarm, self.flush()])
     }
 
     /// Passes a message to the screen it is for.
@@ -349,6 +362,13 @@ impl App {
                 if let Event::Rooms(RoomsEvt::Notification(item)) = &event {
                     self.show_notification(item);
                 }
+                // The people list needs the own user's power level for kick and ban.
+                if let Event::Session(
+                    SessionEvt::Restored { account, .. } | SessionEvt::LoggedIn { account, .. },
+                ) = &event
+                {
+                    self.right_panel.set_own_user(Some(account.user_id.clone()));
+                }
                 self.server_info.on_event(&event);
                 self.auth.on_event(&event);
                 self.shell.on_event(&event);
@@ -356,6 +376,8 @@ impl App {
                 let room = self.room.on_event(&event).map(Message::Room);
                 self.dialogs.quick_switcher.on_event(&event);
                 self.verification.on_event(&event);
+                self.composer.on_event(&event);
+                self.right_panel.on_event(&event);
                 room
             }
             Message::ToastAction(id, message) => {
@@ -395,8 +417,26 @@ impl App {
                 .composer
                 .add_attachment(Attachment::new("clipboard.png", "image/png", png))
                 .map(Message::Composer),
+            Message::FilesRead(read, failed) => {
+                if !failed.is_empty() {
+                    let names = failed.join(", ");
+                    self.error_toast(t!("w6-app-files-unreadable", names = names.as_str()));
+                }
+                let tasks: Vec<_> = read
+                    .into_iter()
+                    .map(|file| self.composer.add_attachment(file).map(Message::Composer))
+                    .collect();
+                Task::batch(tasks)
+            }
             Message::ClipboardImage(None) => {
                 tracing::debug!("the clipboard has no image");
+                Task::none()
+            }
+            // Like timeline diffs, a member diff of the previous room is dropped.
+            Message::MembersDiff(room, diff) => {
+                if self.right_panel.room() == Some(&room) {
+                    self.right_panel.on_members(diff);
+                }
                 Task::none()
             }
             // A diff of a room that is no longer the open one can still arrive after a switch.
@@ -455,6 +495,8 @@ impl App {
     fn flush(&mut self) -> Task<Message> {
         let mut tasks = Vec::new();
         self.open_selected_room();
+        // Before the composer intents: its suggestions read the panel's member list.
+        self.sync_right_panel();
         for intent in self.room.take_intents() {
             tasks.push(self.room_intent(intent));
         }
@@ -474,6 +516,10 @@ impl App {
             tasks.push(self.quick_switcher_outcome(outcome));
         }
         self.open_selected_room();
+        self.sync_right_panel();
+        for intent in self.right_panel.take_intents() {
+            self.right_panel_intent(intent);
+        }
         let open = self.room.timeline_room().cloned();
         if self.composer.room() != open.as_ref() {
             self.composer.set_room(open);
@@ -498,6 +544,9 @@ impl App {
             self.send(cmd);
         }
         for cmd in self.composer.take_outbox() {
+            self.send(cmd);
+        }
+        for cmd in self.right_panel.take_outbox() {
             self.send(cmd);
         }
         for cmd in self.verification.take_outbox() {
@@ -548,13 +597,7 @@ impl App {
                 .shell
                 .update(screens::shell::Message::ToggleRightPanel)
                 .map(Message::Shell),
-            Intent::UploadFiles(paths) => {
-                tracing::debug!(
-                    count = paths.len(),
-                    "upload requested: the upload dialog is 6.5b"
-                );
-                Task::none()
-            }
+            Intent::UploadFiles(paths) => read_files(paths),
             Intent::Reply(key) => match self.room.event(&key) {
                 Some(event) => self.composer.reply_to(event).map(Message::Composer),
                 None => Task::none(),
@@ -588,6 +631,31 @@ impl App {
                 self.error_toast(text);
                 Task::none()
             }
+            Intent::Suggest { kind, query } => {
+                self.composer.suggest(
+                    kind,
+                    query,
+                    self.right_panel.members(),
+                    self.room_list.rooms(),
+                );
+                Task::none()
+            }
+        }
+    }
+
+    /// Handles what the right panel asks for. Its dialogs are 6.10a and 6.6.
+    fn right_panel_intent(&mut self, intent: screens::right_panel::Intent) {
+        tracing::debug!(?intent, "right panel intent: its dialog is not wired yet");
+        self.error_toast(t!("w6-app-not-available"));
+    }
+
+    /// Gives the right panel the open room and its summary from the room list. Also on a summary
+    /// change of the same room (name, topic): the panel then keeps its page and members.
+    fn sync_right_panel(&mut self) {
+        let open = self.room.timeline_room();
+        let summary = open.and_then(|id| self.room_list.rooms().iter().find(|room| &room.id == id));
+        if self.right_panel.room() != open || self.right_panel.summary() != summary {
+            self.right_panel.set_room(open.cloned(), summary.cloned());
         }
     }
 
@@ -936,6 +1004,7 @@ impl App {
             subs.push(self.shell.subscription().map(Message::Shell));
             subs.push(self.room_list.subscription().map(Message::RoomList));
             subs.push(self.room.subscription().map(Message::Room));
+            subs.push(self.composer.subscription().map(Message::Composer));
             subs.push(iced::event::listen_with(quick_switcher_shortcut));
             subs.push(
                 self.dialogs
@@ -948,7 +1017,8 @@ impl App {
                     core: core.clone(),
                     room: room.clone(),
                 };
-                subs.push(Subscription::run_with(source, timeline_sub));
+                subs.push(Subscription::run_with(source.clone(), timeline_sub));
+                subs.push(Subscription::run_with(MembersSource(source), members_sub));
             }
         }
         Subscription::batch(subs)
@@ -1074,6 +1144,60 @@ fn unread_state(rooms: &[RoomSummary]) -> (u32, bool) {
     (u32::try_from(count).unwrap_or(u32::MAX), highlight)
 }
 
+/// Reads dropped files on the blocking pool; they come back as [`Message::FilesRead`] and go to
+/// the composer as attachments. A file that cannot be read, or is above the attachment limit
+/// (checked from its metadata, so it is never read whole), is named in a toast instead.
+fn read_files(paths: Vec<PathBuf>) -> Task<Message> {
+    let job = tokio::task::spawn_blocking(move || {
+        let mut read = Vec::new();
+        let mut failed = Vec::new();
+        for path in paths {
+            let name = path
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_else(|| path.display().to_string());
+            let too_big = std::fs::metadata(&path)
+                .map(|meta| meta.len() > MAX_ATTACHMENT_BYTES as u64)
+                .unwrap_or(false);
+            match (too_big, std::fs::read(&path)) {
+                (false, Ok(bytes)) => read.push(Attachment::new(name, mime_for(&path), bytes)),
+                _ => failed.push(name),
+            }
+        }
+        (read, failed)
+    });
+    Task::perform(
+        async move { job.await.unwrap_or_default() },
+        |(read, failed)| Message::FilesRead(read, failed),
+    )
+}
+
+/// The MIME type of a file from its extension; `application/octet-stream` when unknown.
+fn mime_for(path: &Path) -> &'static str {
+    let ext = path
+        .extension()
+        .map(|ext| ext.to_string_lossy().to_ascii_lowercase())
+        .unwrap_or_default();
+    match ext.as_str() {
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        "svg" => "image/svg+xml",
+        "mp4" => "video/mp4",
+        "webm" => "video/webm",
+        "mov" => "video/quicktime",
+        "mp3" => "audio/mpeg",
+        "ogg" | "oga" => "audio/ogg",
+        "m4a" => "audio/mp4",
+        "wav" => "audio/wav",
+        "pdf" => "application/pdf",
+        "txt" => "text/plain",
+        "zip" => "application/zip",
+        _ => "application/octet-stream",
+    }
+}
+
 /// Encodes a clipboard image as PNG bytes. `None` when the pixels do not match the size.
 fn encode_png(image: ClipboardImage) -> Option<Vec<u8>> {
     let buffer = image::RgbaImage::from_raw(image.width, image.height, image.rgba)?;
@@ -1133,6 +1257,28 @@ fn timeline_sub(source: &TimelineSource) -> impl Stream<Item = Message> + use<> 
         .core
         .subscribe_list::<TimelineItem>(ListKey::Timeline(source.room.clone()))
         .map(move |diff| Message::TimelineDiff(room.clone(), diff))
+}
+
+/// The core handle and the open room as the input of the member list subscription (the people
+/// list and the composer's autocomplete). Its identity is the room.
+#[derive(Clone)]
+struct MembersSource(TimelineSource);
+
+impl Hash for MembersSource {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        "lattice-members".hash(state);
+        self.0.room.hash(state);
+    }
+}
+
+/// Builder for the member list subscription (`run_with` needs a fn taking the data).
+fn members_sub(source: &MembersSource) -> impl Stream<Item = Message> + use<> {
+    let room = source.0.room.clone();
+    source
+        .0
+        .core
+        .subscribe_list::<Member>(ListKey::Members(room.clone()))
+        .map(move |diff| Message::MembersDiff(room.clone(), diff))
 }
 
 /// The quick switcher shortcut: Ctrl+K, or Cmd+K on macOS. The status is not checked: a
@@ -1346,7 +1492,10 @@ mod tests {
             .iter()
             .filter(|cmd| matches!(cmd, Command::Settings(SettingsCmd::Get { .. })))
             .count();
-        assert_eq!(gets, 3, "one get per saved shell layout setting");
+        assert_eq!(
+            gets, 5,
+            "one get per saved shell layout setting and per composer emoji preference"
+        );
     }
 
     #[test]
@@ -1684,6 +1833,30 @@ mod tests {
             Banner::VerifySession,
         )));
         assert_eq!(app.overlay, Some(Overlay::Verification));
+    }
+
+    #[test]
+    fn members_diff_of_another_room_is_dropped() {
+        let mut app = App::new(None);
+        let member = Member {
+            id: UserId::from("@bob:example.org"),
+            display_name: None,
+            avatar: None,
+            power_level: 0,
+            state: lattice_core::api::rooms::MemberState::Joined,
+        };
+        let _ = app.update(Message::MembersDiff(
+            RoomId::from("!other:example.org"),
+            ListDiff::Reset(vec![member]),
+        ));
+        assert!(app.right_panel.members().is_empty());
+    }
+
+    #[test]
+    fn mime_for_known_and_unknown_extensions() {
+        assert_eq!(mime_for(Path::new("a/B.JPG")), "image/jpeg");
+        assert_eq!(mime_for(Path::new("notes.pdf")), "application/pdf");
+        assert_eq!(mime_for(Path::new("blob")), "application/octet-stream");
     }
 
     #[test]
