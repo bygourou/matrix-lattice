@@ -9,7 +9,8 @@ and a short excerpt when red; the full output is in a log file you grep, never c
 | 2 | `tools/ui-dump <page> [--fixture <name>]` | ~20–80 lines | UI: text tree of the rendered gallery page (widgets, labels, values, focus) |
 | 3 | `tools/ui-dump <page> --script <file>` | same | UI interaction: scripted clicks/keys via `iced_test`, dump after each step |
 | 4 | `tools/shot <page> [--dark]` | ~1k tokens | only when the task is about looks; 800 px PNG, look once |
-| 5 | `tools/e2e <test>` | minutes | orchestrators/W9 only: real Synapse in docker (`testing/`) |
+| 5 | `tools/e2e [test]` | minutes | orchestrators/W9 only: real Synapse + MAS in docker (`testing/`), tests in `testing/e2e/`. Log: `target/e2e.log` |
+| 6 | `tools/perf [ui\|core]` | ~2 min | W9: performance budgets as `PERF` lines (over budget = warning, not failure) |
 
 Never run the app by hand, `cargo build --workspace`, or bare `cargo test` (W9 and CI
 do the full runs). Heavy commands share one machine-wide build lock (`tools/cargo`):

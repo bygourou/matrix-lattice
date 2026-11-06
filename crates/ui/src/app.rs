@@ -2,28 +2,37 @@
 //! events into the UI as subscriptions.
 
 use std::hash::{Hash, Hasher};
-use std::sync::{Arc, Mutex};
+use std::io::Cursor;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use futures_util::stream::{self, Stream, StreamExt};
 use iced::keyboard::{self, Key};
-use iced::{Element, Subscription, Task};
-use lattice_core::api::rooms::RoomSummary;
+use iced::{Element, Point, Size, Subscription, Task, window};
+use lattice_core::api::rooms::{Membership, NotificationItem, RoomSummary};
 use lattice_core::api::timeline::TimelineItem;
-use lattice_core::api::{Command, CoreHandle, Event, ListDiff, ListKey, RoomId, RoomsCmd};
+use lattice_core::api::{
+    Command, CoreHandle, Event, ListDiff, ListKey, RoomId, RoomsCmd, RoomsEvt,
+};
 use tokio::sync::broadcast;
 use tokio::sync::broadcast::error::RecvError;
+use tokio::sync::mpsc;
 
 use crate::extensions::{ExtCtx, Extensions, SpaceBarTarget};
+use crate::host::{ClipboardImage, Host, HostEvent, HostNotification, WindowGeometry, WindowInit};
 use crate::screens;
 use crate::screens::auth::Outcome as AuthOutcome;
 use crate::screens::dialogs::quick_switcher::Outcome as SwitcherOutcome;
 use crate::t;
+use crate::widgets::composer::Attachment;
 use crate::widgets::modal::{self, Dialog};
 use crate::widgets::toast::{Kind, Toast};
 
 /// A core event receiver subscribed when the app is built, before its first command, so that
 /// the events answering the first commands are not lost. Taken once by the event stream.
 type EarlyEvents = Arc<Mutex<Option<broadcast::Receiver<Event>>>>;
+
+/// The host event receiver of the app. Taken once by the host events stream.
+type HostEvents = Arc<Mutex<Option<mpsc::UnboundedReceiver<HostEvent>>>>;
 
 /// The screens of the app. Each variant has a module of the same name under `screens`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -87,6 +96,15 @@ pub enum Message {
     CoreStopped,
     /// A diff of the room list stream.
     RoomListDiff(ListDiff<RoomSummary>),
+    /// An event from the OS layer (tray, second launch).
+    Host(HostEvent),
+    /// An event of the window, with its id: moved, resized, close requested.
+    WindowEvent(window::Id, window::Event),
+    /// A resize of the main window, with whether it is maximised (asked before recording, so a
+    /// maximised size never replaces the normal one).
+    WindowResized(iced::Size, bool),
+    /// The clipboard image read for the composer, as PNG bytes; `None` when there is none.
+    ClipboardImage(Option<Vec<u8>>),
     /// A diff of a room's timeline stream, with the room it belongs to. The app drops it unless
     /// that room is the open, joined one.
     TimelineDiff(RoomId, ListDiff<TimelineItem>),
@@ -139,6 +157,18 @@ pub struct App {
     core: Option<CoreHandle>,
     early_events: EarlyEvents,
     core_stopped: bool,
+    /// The OS services. Its event receiver moved to `host_events` at start-up.
+    host: Host,
+    /// The host event receiver, taken once by the host subscription.
+    host_events: HostEvents,
+    /// Whether the main window is shown, as the app last set it.
+    window_visible: bool,
+    /// Whether the main window has focus, from the window events.
+    window_focused: bool,
+    /// Last known geometry of the main window, reported to the host on each change.
+    window_geometry: WindowGeometry,
+    /// The unread count and highlight state last reported to the host.
+    last_unread: Option<(u32, bool)>,
     /// The id of the next toast this app raises (toasts need unique ids).
     next_toast_id: u64,
     /// The screen currently shown.
@@ -195,13 +225,40 @@ impl std::fmt::Debug for App {
 }
 
 impl App {
-    /// A new app on the auth screen, connected to `core` when there is one.
+    /// A new app on the auth screen, connected to `core` when there is one, with no OS services.
     pub fn new(core: Option<CoreHandle>) -> Self {
+        Self::with_host(core, Host::default())
+    }
+
+    /// A new app on the auth screen, connected to `core` when there is one, with the OS services
+    /// of `host`. Takes the host event receiver out of `host`.
+    pub fn with_host(core: Option<CoreHandle>, mut host: Host) -> Self {
         let early_events = Arc::new(Mutex::new(core.as_ref().map(CoreHandle::subscribe)));
+        let host_events = Arc::new(Mutex::new(
+            host.events
+                .get_mut()
+                .unwrap_or_else(PoisonError::into_inner)
+                .take(),
+        ));
+        let init = &host.window;
+        let window_geometry = WindowGeometry {
+            x: init.position.map(|(x, _)| x.round() as i32),
+            y: init.position.map(|(_, y)| y.round() as i32),
+            width: init.width.round() as u32,
+            height: init.height.round() as u32,
+            maximised: init.maximised,
+        };
+        let window_visible = !init.start_hidden;
         let mut app = Self {
             core,
             early_events,
             core_stopped: false,
+            host,
+            host_events,
+            window_visible,
+            window_focused: false,
+            window_geometry,
+            last_unread: None,
             next_toast_id: 0,
             screen: Screen::default(),
             overlay: None,
@@ -289,6 +346,9 @@ impl App {
         match message {
             Message::Core(event) => {
                 tracing::trace!(?event, "core event");
+                if let Event::Rooms(RoomsEvt::Notification(item)) = &event {
+                    self.show_notification(item);
+                }
                 self.server_info.on_event(&event);
                 self.auth.on_event(&event);
                 self.shell.on_event(&event);
@@ -313,7 +373,31 @@ impl App {
             Message::RoomListDiff(diff) => {
                 let task = self.room_list.on_diff(diff).map(Message::RoomList);
                 self.refresh_open_room();
+                self.notify_unread();
                 task
+            }
+            Message::Host(event) => self.host_event(event),
+            Message::WindowEvent(id, event) => self.window_event(id, event),
+            Message::WindowResized(size, maximised) => {
+                // A minimised window reports 0x0: keep the last real size.
+                if size.width < 1.0 || size.height < 1.0 {
+                    return Task::none();
+                }
+                if !maximised {
+                    self.window_geometry.width = size.width.round() as u32;
+                    self.window_geometry.height = size.height.round() as u32;
+                }
+                self.window_geometry.maximised = maximised;
+                self.report_geometry();
+                Task::none()
+            }
+            Message::ClipboardImage(Some(png)) => self
+                .composer
+                .add_attachment(Attachment::new("clipboard.png", "image/png", png))
+                .map(Message::Composer),
+            Message::ClipboardImage(None) => {
+                tracing::debug!("the clipboard has no image");
+                Task::none()
             }
             // A diff of a room that is no longer the open one can still arrive after a switch.
             Message::TimelineDiff(room, diff) => {
@@ -490,10 +574,7 @@ impl App {
                 Some(event) => self.composer.edit(event).map(Message::Composer),
                 None => Task::none(),
             },
-            Intent::ReadClipboard => {
-                tracing::debug!("clipboard files requested: no clipboard file access in ui yet");
-                Task::none()
-            }
+            Intent::ReadClipboard => self.read_clipboard_image(),
             // The user is told the files were not sent rather than losing them silently.
             Intent::Upload(attachments) => {
                 tracing::debug!(
@@ -507,6 +588,153 @@ impl App {
                 self.error_toast(text);
                 Task::none()
             }
+        }
+    }
+
+    /// Reads the clipboard image on a blocking thread and encodes it as PNG. The result comes back
+    /// as [`Message::ClipboardImage`]. Needs the tokio runtime of the binary on the UI thread.
+    fn read_clipboard_image(&self) -> Task<Message> {
+        let read = self.host.read_clipboard_image.clone();
+        let job = tokio::task::spawn_blocking(move || read().and_then(encode_png));
+        Task::perform(
+            async move { job.await.ok().flatten() },
+            Message::ClipboardImage,
+        )
+    }
+
+    /// Handles an event from the OS layer.
+    fn host_event(&mut self, event: HostEvent) -> Task<Message> {
+        match event {
+            HostEvent::ToggleWindow if self.window_visible => self.hide_window(),
+            HostEvent::ToggleWindow | HostEvent::ShowWindow => self.show_window(),
+            HostEvent::Quit => iced::exit(),
+            // The window is not shown here: a second launch shows it itself, unless it was --hidden.
+            HostEvent::DeepLinks(links) => self.deep_links(&links),
+            HostEvent::OpenRoom(room) => {
+                Task::batch([self.show_window(), self.open_room(&RoomId::from(room))])
+            }
+        }
+    }
+
+    /// Handles the deep links of the command line or of a second launch. A room opens as a
+    /// notification click does. Aliases and users are not supported yet.
+    fn deep_links(&mut self, links: &[String]) -> Task<Message> {
+        let mut tasks = Vec::new();
+        for link in links {
+            match parse_deep_link(link) {
+                Some(DeepLink::Room(room)) => tasks.push(self.open_room(&RoomId::from(room))),
+                Some(DeepLink::Alias(_)) => {
+                    tracing::info!("alias deep link: not supported yet");
+                }
+                Some(DeepLink::User(_)) => {
+                    tracing::info!("user deep link: not supported yet");
+                }
+                None => tracing::info!("deep link not recognised, ignored"),
+            }
+        }
+        Task::batch(tasks)
+    }
+
+    /// Opens `room` the way a click on its room-list row does. Logs and does nothing else when
+    /// the room is not in the room list (not joined, or not loaded yet).
+    fn open_room(&mut self, room: &RoomId) -> Task<Message> {
+        if !self
+            .room_list
+            .rooms()
+            .iter()
+            .any(|summary| &summary.id == room)
+        {
+            tracing::info!(
+                room = room.as_str(),
+                "the room is not in the room list, not opened"
+            );
+            return Task::none();
+        }
+        self.room_list
+            .update(screens::room_list::Message::Open(room.clone()))
+            .map(Message::RoomList)
+    }
+
+    /// Asks the host for a desktop notification of a new message. Skipped when the window has
+    /// focus and the message is in the open room: the user is already reading it.
+    fn show_notification(&self, item: &NotificationItem) {
+        let reading = self.window_focused && self.room.current() == Some(&item.room);
+        if reading {
+            return;
+        }
+        (self.host.on_notification)(HostNotification {
+            room_id: item.room.as_str().to_owned(),
+            room_name: item.room_name.clone(),
+            sender_name: item.sender_name.clone(),
+            body: item.body.clone(),
+            silent: !item.is_noisy,
+        });
+    }
+
+    /// Handles an event of the window: reports moves and resizes, asks for the maximised state
+    /// after a resize, and hides or quits on close.
+    fn window_event(&mut self, id: window::Id, event: window::Event) -> Task<Message> {
+        match event {
+            // Moves while maximised, and the far-off position Windows gives a minimised window,
+            // are not the normal position.
+            window::Event::Moved(point) => {
+                if !self.window_geometry.maximised && point.x > -10_000.0 && point.y > -10_000.0 {
+                    self.window_geometry.x = Some(point.x.round() as i32);
+                    self.window_geometry.y = Some(point.y.round() as i32);
+                    self.report_geometry();
+                }
+                Task::none()
+            }
+            window::Event::Resized(size) => window::is_maximized(id)
+                .map(move |maximised| Message::WindowResized(size, maximised)),
+            window::Event::Focused => {
+                self.window_focused = true;
+                Task::none()
+            }
+            window::Event::Unfocused => {
+                self.window_focused = false;
+                Task::none()
+            }
+            window::Event::CloseRequested if self.host.close_to_tray => self.hide_window(),
+            window::Event::CloseRequested => iced::exit(),
+            _ => Task::none(),
+        }
+    }
+
+    /// Shows the main window and gives it focus.
+    /// Only a hidden window gets its mode set, so showing never drops fullscreen.
+    fn show_window(&mut self) -> Task<Message> {
+        let was_hidden = !self.window_visible;
+        self.window_visible = true;
+        window::latest().and_then(move |id| {
+            if was_hidden {
+                Task::batch([
+                    window::set_mode(id, window::Mode::Windowed),
+                    window::gain_focus(id),
+                ])
+            } else {
+                window::gain_focus(id)
+            }
+        })
+    }
+
+    /// Hides the main window; the app keeps running.
+    fn hide_window(&mut self) -> Task<Message> {
+        self.window_visible = false;
+        window::latest().and_then(|id| window::set_mode(id, window::Mode::Hidden))
+    }
+
+    /// Reports the geometry of the main window to the host.
+    fn report_geometry(&self) {
+        (self.host.on_geometry)(self.window_geometry);
+    }
+
+    /// Reports the unread state to the host, when it changed since the last report.
+    fn notify_unread(&mut self) {
+        let state = unread_state(self.room_list.rooms());
+        if self.last_unread != Some(state) {
+            self.last_unread = Some(state);
+            (self.host.on_unread)(state.0, state.1);
         }
     }
 
@@ -688,17 +916,22 @@ impl App {
         }
     }
 
-    /// Core events and core shutdown, as subscriptions. None without a core.
+    /// Host events and window events, then core events and core shutdown when there is a core.
     pub fn subscription(&self) -> Subscription<Message> {
+        let mut subs = vec![
+            Subscription::run_with(HostSource(self.host_events.clone()), host_sub),
+            window::events().map(|(id, event)| Message::WindowEvent(id, event)),
+        ];
         let Some(core) = &self.core else {
-            return Subscription::none();
+            return Subscription::batch(subs);
         };
         let source = CoreSource(core.clone(), self.early_events.clone());
-        let mut subs = vec![
-            Subscription::run_with(source.clone(), core_events_sub),
-            Subscription::run_with(source, core_stopped_sub),
-            Subscription::run_with(RoomListSource(core.clone()), room_list_sub),
-        ];
+        subs.push(Subscription::run_with(source.clone(), core_events_sub));
+        subs.push(Subscription::run_with(source, core_stopped_sub));
+        subs.push(Subscription::run_with(
+            RoomListSource(core.clone()),
+            room_list_sub,
+        ));
         if self.screen == Screen::Shell {
             subs.push(self.shell.subscription().map(Message::Shell));
             subs.push(self.room_list.subscription().map(Message::RoomList));
@@ -725,6 +958,128 @@ impl App {
     pub fn title(&self) -> String {
         brand::APP_NAME.to_owned()
     }
+}
+
+/// The host event receiver as the input of the host subscription. Its identity is a constant.
+#[derive(Clone)]
+struct HostSource(HostEvents);
+
+impl Hash for HostSource {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        "lattice-host".hash(state);
+    }
+}
+
+/// Builder for the host subscription (`run_with` needs a fn taking the data). Takes the receiver
+/// once; a stream built later, or with no receiver, ends at once.
+fn host_sub(source: &HostSource) -> impl Stream<Item = Message> + use<> {
+    let taken = source
+        .0
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .take();
+    stream::unfold(taken, |events| async move {
+        let mut events = events?;
+        let event = events.recv().await?;
+        Some((Message::Host(event), Some(events)))
+    })
+}
+
+/// A Matrix link the app understands. Aliases and users are parsed but not opened yet.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum DeepLink {
+    /// A room ID, `!id:server`. An event in the link is dropped: the room opens, not the event.
+    Room(String),
+    /// A room alias, `#alias:server`.
+    Alias(String),
+    /// A user ID, `@user:server`.
+    User(String),
+}
+
+/// Parses a `https://matrix.to/#/…` permalink or a `matrix:` URI (MSC2312, where the sigil is
+/// left out: `matrix:roomid/abc:server`). Query strings (`?via=…`) and event IDs are ignored.
+/// `None` for anything else.
+fn parse_deep_link(link: &str) -> Option<DeepLink> {
+    let link = link.trim();
+    if let Some(rest) = link.strip_prefix("https://matrix.to/#/") {
+        let target = percent_decode(rest.split(['?', '/']).next()?)?;
+        return classify_id(&target);
+    }
+    let rest = link.strip_prefix("matrix:")?;
+    let mut parts = rest.split(['?', '/']);
+    let sigil = match parts.next()? {
+        "roomid" => '!',
+        "r" => '#',
+        "u" => '@',
+        _ => return None,
+    };
+    let id = percent_decode(parts.next()?)?;
+    if id.starts_with(['!', '#', '@']) {
+        return None;
+    }
+    classify_id(&format!("{sigil}{id}"))
+}
+
+/// The kind of a Matrix identifier, from its sigil. Needs a local part and a server name.
+fn classify_id(id: &str) -> Option<DeepLink> {
+    let mut chars = id.chars();
+    let sigil = chars.next()?;
+    let (local, server) = chars.as_str().split_once(':')?;
+    if local.is_empty() || server.is_empty() || id.chars().any(char::is_whitespace) {
+        return None;
+    }
+    match sigil {
+        '!' => Some(DeepLink::Room(id.to_owned())),
+        '#' => Some(DeepLink::Alias(id.to_owned())),
+        '@' => Some(DeepLink::User(id.to_owned())),
+        _ => None,
+    }
+}
+
+/// Decodes the `%XX` escapes of a link part (matrix.to encodes `!` and `:`). `None` for a bad
+/// escape or for bytes that are not UTF-8.
+fn percent_decode(text: &str) -> Option<String> {
+    let bytes = text.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' {
+            let hex = bytes.get(i + 1..i + 3)?;
+            if !hex.iter().all(u8::is_ascii_hexdigit) {
+                return None;
+            }
+            let hex = std::str::from_utf8(hex).ok()?;
+            out.push(u8::from_str_radix(hex, 16).ok()?);
+            i += 3;
+        } else {
+            out.push(bytes[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8(out).ok()
+}
+
+/// The unread count of the joined rooms (saturated at `u32::MAX`), and whether one of them has
+/// a highlight.
+fn unread_state(rooms: &[RoomSummary]) -> (u32, bool) {
+    let mut count: u64 = 0;
+    let mut highlight = false;
+    for room in rooms
+        .iter()
+        .filter(|room| room.membership == Membership::Joined)
+    {
+        count = count.saturating_add(room.unread_count);
+        highlight |= room.highlight_count > 0;
+    }
+    (u32::try_from(count).unwrap_or(u32::MAX), highlight)
+}
+
+/// Encodes a clipboard image as PNG bytes. `None` when the pixels do not match the size.
+fn encode_png(image: ClipboardImage) -> Option<Vec<u8>> {
+    let buffer = image::RgbaImage::from_raw(image.width, image.height, image.rgba)?;
+    let mut png = Cursor::new(Vec::new());
+    buffer.write_to(&mut png, image::ImageFormat::Png).ok()?;
+    Some(png.into_inner())
 }
 
 /// The core handle, and the receiver subscribed at startup, as subscription inputs. Their
@@ -841,12 +1196,42 @@ fn core_stopped(core: CoreHandle) -> impl Stream<Item = Message> {
     })
 }
 
-/// Runs the app on `core` until the window closes.
-pub fn run(core: CoreHandle) -> iced::Result {
-    iced::application(move || App::new(Some(core.clone())), App::update, App::view)
-        .title(App::title)
-        .subscription(App::subscription)
-        .run()
+/// Runs the app on `core`, with the OS services of `host`, until the window closes. The window
+/// does not close by itself on a close request: the app hides it (tray) or quits.
+pub fn run(core: CoreHandle, host: Host) -> iced::Result {
+    let settings = window_settings(&host.window);
+    let host = Mutex::new(Some(host));
+    iced::application(
+        move || App::with_host(Some(core.clone()), take_host(&host)),
+        App::update,
+        App::view,
+    )
+    .window(settings)
+    .title(App::title)
+    .subscription(App::subscription)
+    .exit_on_close_request(false)
+    .run()
+}
+
+/// The main window settings from the start-up settings of the host.
+fn window_settings(init: &WindowInit) -> window::Settings {
+    window::Settings {
+        size: Size::new(init.width, init.height),
+        maximized: init.maximised,
+        visible: !init.start_hidden,
+        position: init.position.map_or(window::Position::Default, |(x, y)| {
+            window::Position::Specific(Point::new(x, y))
+        }),
+        ..window::Settings::default()
+    }
+}
+
+/// Takes the host out of its slot. The boot function runs once; a second call gets the default.
+fn take_host(slot: &Mutex<Option<Host>>) -> Host {
+    slot.lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .take()
+        .unwrap_or_default()
 }
 
 #[cfg(test)]
@@ -1376,5 +1761,371 @@ mod tests {
         let mut stream = Box::pin(core_events(handle, app.early_events.clone()));
         let next = tokio::time::timeout(WAIT, stream.next()).await.unwrap();
         assert!(matches!(next, Some(Message::Core(_))), "got {next:?}");
+    }
+
+    /// The unread reports a test host received, in order.
+    type UnreadReports = Arc<Mutex<Vec<(u32, bool)>>>;
+
+    /// A host whose unread reports are collected in the returned list.
+    fn host_with_unread() -> (Host, UnreadReports) {
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let sink = seen.clone();
+        let host = Host {
+            on_unread: Arc::new(move |count, highlight| {
+                sink.lock().unwrap().push((count, highlight));
+            }),
+            ..Host::default()
+        };
+        (host, seen)
+    }
+
+    fn room_with_unread(
+        id: &str,
+        membership: Membership,
+        unread: u64,
+        highlights: u64,
+    ) -> RoomSummary {
+        RoomSummary {
+            unread_count: unread,
+            highlight_count: highlights,
+            ..room_summary(id, membership)
+        }
+    }
+
+    #[test]
+    fn unread_state_counts_joined_rooms_only() {
+        let rooms = [
+            room_with_unread("!a:x", Membership::Joined, 3, 0),
+            room_with_unread("!b:x", Membership::Joined, 2, 1),
+            room_with_unread("!c:x", Membership::Invited, 9, 4),
+        ];
+        assert_eq!(unread_state(&rooms), (5, true));
+        assert_eq!(unread_state(&[]), (0, false));
+    }
+
+    #[test]
+    fn unread_is_reported_only_when_it_changes() {
+        let (host, seen) = host_with_unread();
+        let mut app = App::with_host(None, host);
+        let joined = vec![room_with_unread("!a:x", Membership::Joined, 1, 0)];
+        let _ = app.update(Message::RoomListDiff(ListDiff::Reset(joined.clone())));
+        let _ = app.update(Message::RoomListDiff(ListDiff::Reset(joined)));
+        assert_eq!(*seen.lock().unwrap(), vec![(1, false)]);
+
+        let highlighted = vec![room_with_unread("!a:x", Membership::Joined, 1, 2)];
+        let _ = app.update(Message::RoomListDiff(ListDiff::Reset(highlighted)));
+        assert_eq!(*seen.lock().unwrap(), vec![(1, false), (1, true)]);
+    }
+
+    #[test]
+    fn toggle_window_hides_then_shows() {
+        let mut app = App::new(None);
+        assert!(app.window_visible);
+        let _ = app.update(Message::Host(HostEvent::ToggleWindow));
+        assert!(!app.window_visible);
+        let _ = app.update(Message::Host(HostEvent::ToggleWindow));
+        assert!(app.window_visible);
+    }
+
+    #[test]
+    fn start_hidden_starts_with_the_window_hidden() {
+        let mut host = Host::default();
+        host.window.start_hidden = true;
+        let app = App::with_host(None, host);
+        assert!(!app.window_visible);
+    }
+
+    #[test]
+    fn close_request_hides_the_window_when_closing_to_tray() {
+        let host = Host {
+            close_to_tray: true,
+            ..Host::default()
+        };
+        let mut app = App::with_host(None, host);
+        let id = window::Id::unique();
+        let _ = app.update(Message::WindowEvent(id, window::Event::CloseRequested));
+        assert!(!app.window_visible);
+    }
+
+    #[test]
+    fn maximising_keeps_the_normal_size_and_position() {
+        let mut app = App::new(None);
+        let id = window::Id::unique();
+        let _ = app.update(Message::WindowEvent(
+            id,
+            window::Event::Moved(iced::Point::new(40.0, 30.0)),
+        ));
+        let _ = app.update(Message::WindowResized(iced::Size::new(900.0, 700.0), false));
+        let _ = app.update(Message::WindowResized(
+            iced::Size::new(1920.0, 1080.0),
+            true,
+        ));
+        let _ = app.update(Message::WindowEvent(
+            id,
+            window::Event::Moved(iced::Point::new(0.0, 0.0)),
+        ));
+        let _ = app.update(Message::WindowResized(iced::Size::new(0.0, 0.0), false));
+        let geometry = app.window_geometry;
+        assert_eq!((geometry.width, geometry.height), (900, 700));
+        assert_eq!((geometry.x, geometry.y), (Some(40), Some(30)));
+        assert!(geometry.maximised);
+    }
+
+    #[test]
+    fn clipboard_image_encodes_to_png() {
+        let image = ClipboardImage {
+            width: 2,
+            height: 1,
+            rgba: vec![255, 0, 0, 255, 0, 255, 0, 255],
+        };
+        let png = encode_png(image).expect("a PNG of a valid image");
+        assert!(png.starts_with(&[0x89, b'P', b'N', b'G']));
+    }
+
+    #[test]
+    fn clipboard_image_with_the_wrong_size_is_refused() {
+        let image = ClipboardImage {
+            width: 2,
+            height: 2,
+            rgba: vec![0; 4],
+        };
+        assert_eq!(encode_png(image), None);
+    }
+
+    #[tokio::test]
+    async fn host_events_reach_the_stream_once() {
+        let (tx, rx) = mpsc::unbounded_channel();
+        let host = Host {
+            events: Mutex::new(Some(rx)),
+            ..Host::default()
+        };
+        let app = App::with_host(None, host);
+        tx.send(HostEvent::ShowWindow).unwrap();
+
+        let mut stream = Box::pin(host_sub(&HostSource(app.host_events.clone())));
+        let next = tokio::time::timeout(WAIT, stream.next()).await.unwrap();
+        assert!(
+            matches!(next, Some(Message::Host(HostEvent::ShowWindow))),
+            "got {next:?}"
+        );
+        assert!(app.host_events.lock().unwrap().is_none());
+    }
+
+    /// The desktop notifications a test host received, in order.
+    type NotificationReports = Arc<Mutex<Vec<HostNotification>>>;
+
+    /// A host whose desktop notifications are collected in the returned list.
+    fn host_with_notifications() -> (Host, NotificationReports) {
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let sink = seen.clone();
+        let host = Host {
+            on_notification: Arc::new(move |notification| {
+                sink.lock().unwrap().push(notification);
+            }),
+            ..Host::default()
+        };
+        (host, seen)
+    }
+
+    /// An app on the shell whose room list holds `room`, with nothing open.
+    fn shell_with_room(host: Host, room: &str) -> App {
+        let mut app = App::with_host(None, host);
+        app.screen = Screen::Shell;
+        let _ = app.room_list.on_diff(ListDiff::Reset(vec![room_summary(
+            room,
+            Membership::Joined,
+        )]));
+        app
+    }
+
+    /// A core event saying a message of `room` should notify.
+    fn notification_event(room: &str, noisy: bool) -> Event {
+        Event::Rooms(RoomsEvt::Notification(NotificationItem {
+            room: RoomId::from(room),
+            room_name: "Design".to_owned(),
+            event: EventId::from("$event:lattice.test"),
+            sender_name: "Alice".to_owned(),
+            body: "hi".to_owned(),
+            is_dm: false,
+            is_noisy: noisy,
+            is_highlight: false,
+        }))
+    }
+
+    #[test]
+    fn notification_is_skipped_while_the_window_is_focused_on_its_room() {
+        let (host, reports) = host_with_notifications();
+        let mut app = shell_with_room(host, "!design:lattice.test");
+        app.room
+            .open(room_summary("!design:lattice.test", Membership::Joined));
+        let id = window::Id::unique();
+        let _ = app.update(Message::WindowEvent(id, window::Event::Focused));
+        let _ = app.update(Message::Core(notification_event(
+            "!design:lattice.test",
+            true,
+        )));
+        assert!(reports.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn notification_is_shown_when_unfocused_or_in_another_room() {
+        let (host, reports) = host_with_notifications();
+        let mut app = shell_with_room(host, "!design:lattice.test");
+        app.room
+            .open(room_summary("!design:lattice.test", Membership::Joined));
+        let id = window::Id::unique();
+        // Not focused yet: the open room's message is shown.
+        let _ = app.update(Message::Core(notification_event(
+            "!design:lattice.test",
+            true,
+        )));
+        let _ = app.update(Message::WindowEvent(id, window::Event::Focused));
+        // Focused, but the message is in another room.
+        let _ = app.update(Message::Core(notification_event(
+            "!other:lattice.test",
+            false,
+        )));
+        let _ = app.update(Message::WindowEvent(id, window::Event::Unfocused));
+        // Unfocused again, back in the open room.
+        let _ = app.update(Message::Core(notification_event(
+            "!design:lattice.test",
+            true,
+        )));
+
+        let reports = reports.lock().unwrap();
+        assert_eq!(reports.len(), 3);
+        assert_eq!(reports[0].room_id, "!design:lattice.test");
+        assert_eq!(reports[0].room_name, "Design");
+        assert_eq!(reports[0].sender_name, "Alice");
+        assert_eq!(reports[0].body, "hi");
+        assert!(!reports[0].silent);
+        assert_eq!(reports[1].room_id, "!other:lattice.test");
+        assert!(reports[1].silent, "a non-noisy event is silent");
+    }
+
+    #[test]
+    fn open_room_event_opens_the_room() {
+        let mut app = shell_with_room(Host::default(), "!design:lattice.test");
+        let _ = app.update(Message::Host(HostEvent::OpenRoom(
+            "!design:lattice.test".to_owned(),
+        )));
+        assert_eq!(
+            app.room.current().map(RoomId::as_str),
+            Some("!design:lattice.test")
+        );
+    }
+
+    #[test]
+    fn open_room_event_shows_a_hidden_window() {
+        let mut host = Host::default();
+        host.window.start_hidden = true;
+        let mut app = shell_with_room(host, "!design:lattice.test");
+        assert!(!app.window_visible);
+        let _ = app.update(Message::Host(HostEvent::OpenRoom(
+            "!design:lattice.test".to_owned(),
+        )));
+        assert!(app.window_visible);
+    }
+
+    #[test]
+    fn open_room_event_for_a_room_not_in_the_list_opens_nothing() {
+        let mut app = shell_with_room(Host::default(), "!design:lattice.test");
+        let _ = app.update(Message::Host(HostEvent::OpenRoom(
+            "!unknown:lattice.test".to_owned(),
+        )));
+        assert!(app.room.current().is_none());
+    }
+
+    #[test]
+    fn deep_link_opens_a_listed_room_without_showing_the_window() {
+        let mut host = Host::default();
+        host.window.start_hidden = true;
+        let mut app = shell_with_room(host, "!design:lattice.test");
+        let links = vec![
+            "https://matrix.to/#/!design:lattice.test/$event:lattice.test?via=lattice.test"
+                .to_owned(),
+            "https://matrix.to/#/#general:lattice.test".to_owned(),
+        ];
+        let _ = app.update(Message::Host(HostEvent::DeepLinks(links)));
+        assert_eq!(
+            app.room.current().map(RoomId::as_str),
+            Some("!design:lattice.test")
+        );
+        assert!(!app.window_visible);
+    }
+
+    #[test]
+    fn matrix_to_permalinks_give_rooms_aliases_and_users() {
+        let room = Some(DeepLink::Room("!abc:example.org".to_owned()));
+        assert_eq!(
+            parse_deep_link("https://matrix.to/#/!abc:example.org"),
+            room
+        );
+        assert_eq!(
+            parse_deep_link(
+                "https://matrix.to/#/!abc:example.org/$ev:example.org?via=example.org&via=b.org"
+            ),
+            room
+        );
+        assert_eq!(
+            parse_deep_link("https://matrix.to/#/%21abc%3Aexample.org"),
+            room
+        );
+        assert_eq!(
+            parse_deep_link("https://matrix.to/#/#general:example.org"),
+            Some(DeepLink::Alias("#general:example.org".to_owned()))
+        );
+        assert_eq!(
+            parse_deep_link("https://matrix.to/#/@alice:example.org"),
+            Some(DeepLink::User("@alice:example.org".to_owned()))
+        );
+    }
+
+    #[test]
+    fn matrix_uris_add_the_omitted_sigil() {
+        let room = Some(DeepLink::Room("!abc:example.org".to_owned()));
+        assert_eq!(parse_deep_link("matrix:roomid/abc:example.org"), room);
+        assert_eq!(
+            parse_deep_link("matrix:roomid/abc:example.org/e/xyz?via=example.org"),
+            room
+        );
+        assert_eq!(
+            parse_deep_link("matrix:r/general:example.org"),
+            Some(DeepLink::Alias("#general:example.org".to_owned()))
+        );
+        assert_eq!(
+            parse_deep_link("matrix:u/alice:example.org"),
+            Some(DeepLink::User("@alice:example.org".to_owned()))
+        );
+    }
+
+    #[test]
+    fn surrounding_space_is_ignored() {
+        assert_eq!(
+            parse_deep_link("  matrix:roomid/abc:example.org \n"),
+            Some(DeepLink::Room("!abc:example.org".to_owned()))
+        );
+    }
+
+    #[test]
+    fn other_links_are_refused() {
+        for link in [
+            "",
+            "not a link",
+            "https://example.org/#/!abc:example.org",
+            "https://matrix.to/#/",
+            "https://matrix.to/#/!abc",
+            "https://matrix.to/#/!:example.org",
+            "https://matrix.to/#/!abc:",
+            "https://matrix.to/#/%2",
+            "https://matrix.to/#/%zz",
+            "https://matrix.to/#/!ab%20c:example.org",
+            "matrix:roomid/!abc:example.org",
+            "matrix:roomid/",
+            "matrix:roomid",
+            "matrix:x/abc:example.org",
+        ] {
+            assert_eq!(parse_deep_link(link), None, "{link:?}");
+        }
     }
 }
