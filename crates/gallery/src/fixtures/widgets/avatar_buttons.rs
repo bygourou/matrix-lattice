@@ -33,6 +33,48 @@ pub struct ButtonSpec {
     pub label: String,
 }
 
+/// One content button of the page: an avatar and a name, with a line of text under it.
+pub struct ContentSpec {
+    /// Matrix id of the avatar.
+    pub id: &'static str,
+    /// Display name, shown next to the avatar and sent with the press.
+    pub name: &'static str,
+    /// The line of text under the name.
+    pub body: &'static str,
+    /// Enabled content buttons have a message; disabled ones have none.
+    pub enabled: bool,
+}
+
+/// The content buttons of `fixture`. `content_buttons`: an enabled row, a disabled one, and a
+/// row with a very long name and text. Other names: none.
+pub fn content_buttons(fixture: &str) -> Vec<ContentSpec> {
+    match fixture {
+        "content_buttons" => vec![
+            ContentSpec {
+                id: "@alice:example.org",
+                name: "Alice Martin",
+                body: "See you at ten.",
+                enabled: true,
+            },
+            ContentSpec {
+                id: "@bob:example.org",
+                name: "Bob",
+                body: "Left the room",
+                enabled: false,
+            },
+            ContentSpec {
+                id: "@marguerite:example.org",
+                name: "Marguerite-\u{00C9}l\u{00E9}onore de la Fontaine-Vasquez-Okonkwo-Abernathy",
+                body: "A very long quoted message that keeps going well past the width of one \
+                    line, so that the content button has to wrap its text and grow in height \
+                    without moving the avatar away from the name it belongs to.",
+                enabled: true,
+            },
+        ],
+        _ => Vec::new(),
+    }
+}
+
 /// The avatars of `fixture`. `light`: every size, presence, square, initials variants and an
 /// image. `long`: very long and CJK display names. `all_states` and unknown names: none.
 pub fn avatars(fixture: &str) -> Vec<AvatarSpec> {

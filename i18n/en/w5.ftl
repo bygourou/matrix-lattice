@@ -135,6 +135,12 @@ w5-emoji-tone-3 = Medium skin tone
 w5-emoji-tone-4 = Medium-dark skin tone
 w5-emoji-tone-5 = Dark skin tone
 
+w5-autocomplete-header-users = People
+w5-autocomplete-header-rooms = Rooms
+w5-autocomplete-header-emoji = Emoji
+w5-autocomplete-header-commands = Commands
+w5-autocomplete-no-results = No results
+
 # Tests of the Fluent arguments (ui i18n tests only, not shown to users).
 w5-test-greeting = Hello { $name }
 w5-test-count =

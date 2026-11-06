@@ -2,6 +2,7 @@
 
 use crate::registry::Page;
 
+pub mod autocomplete;
 pub mod avatar_buttons;
 pub mod composer;
 pub mod display_basics;
@@ -30,6 +31,7 @@ pub fn all() -> Vec<Page> {
         rich_text::page(),
         time::page(),
         composer::page(),
+        autocomplete::page(),
     ]
 }
 #[cfg(test)]

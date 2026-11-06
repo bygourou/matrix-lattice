@@ -1,5 +1,6 @@
 //! Shared widgets (W5). Screens use these only.
 
+pub mod autocomplete;
 pub mod avatar;
 pub mod badge;
 pub mod button;
