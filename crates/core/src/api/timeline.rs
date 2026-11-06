@@ -5,7 +5,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::crypto::EventShield;
+use super::crypto::{EventShield, UtdReason};
 use super::media::MediaRef;
 use super::{EventId, MxcUri, RequestId, RoomId, UserId};
 
@@ -113,6 +113,8 @@ pub enum TimelineContent {
     UnableToDecrypt {
         /// Why, for display and logs.
         reason: String,
+        /// The typed cause, for the UI's wording.
+        cause: UtdReason,
     },
     /// A join, leave, invite, kick, ban… of a user.
     Membership(MembershipChange),
@@ -284,6 +286,8 @@ pub struct MembershipChange {
     pub change: MembershipKind,
     /// Reason given, if any.
     pub reason: Option<String>,
+    /// Display name of `user` from the event's `displayname`, if any.
+    pub user_name: Option<String>,
 }
 
 /// Kinds of membership change; also the grouping key for "N joined" (3.9).

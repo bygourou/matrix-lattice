@@ -457,7 +457,7 @@ pub(super) async fn build_client(
         .await?)
 }
 
-/// The saved form of a logged-in client's session. Native Matrix sessions only for now.
+/// The saved form of a logged-in client's session: native Matrix or OAuth (OIDC) sessions.
 pub(super) fn saved_from_client(client: &Client) -> Result<SavedSession, SessionError> {
     match client.session() {
         Some(AuthSession::Matrix(session)) => Ok(SavedSession {
@@ -467,6 +467,14 @@ pub(super) fn saved_from_client(client: &Client) -> Result<SavedSession, Session
             access_token: session.tokens.access_token,
             refresh_token: session.tokens.refresh_token,
             oauth_client_id: None,
+        }),
+        Some(AuthSession::OAuth(session)) => Ok(SavedSession {
+            user_id: session.user.meta.user_id.to_string(),
+            device_id: session.user.meta.device_id.to_string(),
+            homeserver_url: client.homeserver().to_string(),
+            access_token: session.user.tokens.access_token,
+            refresh_token: session.user.tokens.refresh_token,
+            oauth_client_id: Some(session.client_id.as_str().to_owned()),
         }),
         Some(_) => Err(SessionError::UnsupportedSession),
         None => Err(SessionError::NotLoggedIn),
@@ -803,5 +811,43 @@ pub(in crate::session) mod tests {
         let dir = store_dir(Path::new("data"), "@a:b");
 
         assert_eq!(dir, Path::new("data").join("accounts").join("40613a62"));
+    }
+
+    #[tokio::test]
+    async fn saved_from_client_maps_oauth_session() {
+        use matrix_sdk::SessionTokens;
+        use matrix_sdk::authentication::oauth::{ClientId, OAuthSession, UserSession};
+
+        let server = matrix_sdk::test_utils::mocks::MatrixMockServer::new().await;
+        let client = client_builder(false)
+            .homeserver_url(server.uri())
+            .build()
+            .await
+            .unwrap();
+        let session = OAuthSession {
+            client_id: ClientId::new("client-1".to_owned()),
+            user: UserSession {
+                meta: matrix_sdk_base::SessionMeta {
+                    user_id: "@alice:example.org".try_into().unwrap(),
+                    device_id: "DEV1".into(),
+                },
+                tokens: SessionTokens {
+                    access_token: "access-secret".to_owned(),
+                    refresh_token: Some("refresh-secret".to_owned()),
+                },
+            },
+        };
+        client
+            .restore_session(AuthSession::OAuth(Box::new(session)))
+            .await
+            .unwrap();
+
+        let saved = saved_from_client(&client).unwrap();
+
+        assert_eq!(saved.user_id, "@alice:example.org");
+        assert_eq!(saved.device_id, "DEV1");
+        assert_eq!(saved.access_token, "access-secret");
+        assert_eq!(saved.refresh_token.as_deref(), Some("refresh-secret"));
+        assert_eq!(saved.oauth_client_id.as_deref(), Some("client-1"));
     }
 }

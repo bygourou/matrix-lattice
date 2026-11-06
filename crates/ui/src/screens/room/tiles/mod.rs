@@ -187,7 +187,7 @@ fn notice_text(event: &EventItem) -> Option<(String, Option<String>)> {
     let notice = match &event.content {
         TimelineContent::Message(_) | TimelineContent::Sticker { .. } => return None,
         TimelineContent::Redacted => (t!("w6-tile-redacted"), None),
-        TimelineContent::UnableToDecrypt { reason } => {
+        TimelineContent::UnableToDecrypt { reason, .. } => {
             (t!("w6-tile-utd"), notice::detail_of(reason))
         }
         TimelineContent::Membership(_)
@@ -318,6 +318,7 @@ mod tests {
                 user: UserId::from(user),
                 change: MembershipKind::Joined,
                 reason: None,
+                user_name: None,
             }),
         )
     }
@@ -444,6 +445,7 @@ mod tests {
             None,
             TimelineContent::UnableToDecrypt {
                 reason: "no key".to_owned(),
+                cause: lattice_core::api::crypto::UtdReason::Unknown,
             },
         );
         let text_message = item(

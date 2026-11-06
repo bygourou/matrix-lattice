@@ -49,6 +49,12 @@ pub enum SessionCmd {
         /// The account password.
         password: Password,
     },
+    /// Re-authenticates a soft-logged-out OIDC account through the browser, keeping its store and
+    /// device ID. Same answers as [`SessionCmd::LoginOidc`].
+    ReauthOidc {
+        /// Echoed back in the answer.
+        request: RequestId,
+    },
     /// Restores the saved session at app start. The answer is [`SessionEvt::Restored`] or
     /// [`SessionEvt::LoginRequired`].
     RestoreSession {

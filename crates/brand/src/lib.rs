@@ -16,6 +16,9 @@ pub const ORG_NAME: &str = "bygourou";
 /// URL scheme for deep links and the OIDC redirect (`<APP_ID>:/callback`).
 pub const APP_SCHEME: &str = "lattice";
 
+/// Project homepage, sent as `client_uri` in OIDC client registration (w1-2).
+pub const APP_URL: &str = "https://github.com/jere344/matrix-lattice";
+
 /// OIDC redirect URI registered with the homeserver's auth service.
 pub const OIDC_REDIRECT_URI: &str = "io.github.bygourou.lattice:/callback";
 

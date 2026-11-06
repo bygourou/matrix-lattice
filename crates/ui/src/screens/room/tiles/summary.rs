@@ -335,6 +335,7 @@ mod tests {
                 user: UserId::from(user),
                 change: kind,
                 reason: None,
+                user_name: None,
             }),
         )
     }

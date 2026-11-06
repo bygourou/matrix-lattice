@@ -188,6 +188,7 @@ mod tests {
                 user: UserId::from(user),
                 change: kind,
                 reason: None,
+                user_name: None,
             }),
         )
     }
@@ -220,6 +221,7 @@ mod tests {
                 user: UserId::from("@bob:x"),
                 change: MembershipKind::Kicked,
                 reason: Some("spam".to_owned()),
+                user_name: None,
             }),
         );
         assert_eq!(line(&e), "Alice removed @bob:x");
@@ -280,6 +282,7 @@ mod tests {
                 user: UserId::from("@bob:x"),
                 change: MembershipKind::Banned,
                 reason: Some(String::new()),
+                user_name: None,
             }),
         );
         assert_eq!(detail(&e), None);

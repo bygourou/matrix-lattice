@@ -329,6 +329,8 @@ pub struct RoomSummary {
     pub is_space: bool,
     /// Our membership.
     pub membership: Membership,
+    /// Plain-text topic (`m.room.topic`), `None` when unset or empty.
+    pub topic: Option<String>,
 }
 
 /// Which rooms the list shows.
