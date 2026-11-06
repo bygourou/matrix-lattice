@@ -49,6 +49,11 @@ rqrr.workspace = true
 livekit = { workspace = true, optional = true }
 webrtc = { workspace = true, optional = true }
 
+# End-to-end tests against testing/ (W9.3): ignored by default, run with tools/e2e.
+[[test]]
+name = "e2e"
+path = "../../testing/e2e/main.rs"
+
 [dev-dependencies]
 # Feature unification for checks (tools/gen-hack); never in release builds.
 hack.workspace = true

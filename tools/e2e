@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+# End-to-end tests (W9.3): the core against the local Synapse + MAS of testing/.
+# Usage: tools/e2e [test-filter]
+# Starts testing/ if needed, registers fresh users for this run, runs the ignored `e2e`
+# test binary of core one test at a time, prints one line per test.
+# Full output: target/e2e.log (grep it, don't cat it).
+set -uo pipefail
+cd "$(dirname "$0")/.."
+root=$PWD
+log=target/e2e.log
+mkdir -p target; : > "$log"
+hs=http://localhost:8008
+
+cd testing
+[ -d data/mas ] || ./setup.sh >>"$root/$log" 2>&1 || { echo "FAIL e2e: testing/setup.sh (see $log)"; exit 1; }
+if ! curl -fsS "$hs/_matrix/client/versions" >/dev/null 2>&1; then
+  docker compose up -d >>"$root/$log" 2>&1 || { echo "FAIL e2e: docker compose up (see $log)"; exit 1; }
+  for _ in $(seq 1 90); do curl -fsS "$hs/_matrix/client/versions" >/dev/null 2>&1 && break; sleep 1; done
+fi
+curl -fsS "$hs/_matrix/client/versions" >/dev/null 2>&1 || { echo "FAIL e2e: homeserver not up at $hs"; exit 1; }
+
+# Fresh users per run, so no test sees the cross-signing or rooms of an earlier run.
+prefix="e2e$(date +%s)"
+password=e2e-password
+for i in 1 2 3 4 5 6; do
+  docker compose exec -T mas mas-cli manage register-user --yes --ignore-password-complexity \
+    --password "$password" "${prefix}u$i" >>"$root/$log" 2>&1 \
+    || { echo "FAIL e2e: cannot register users (see $log)"; exit 1; }
+done
+cd "$root"
+
+export LATTICE_E2E_HS="$hs" LATTICE_E2E_PREFIX="$prefix" LATTICE_E2E_PASSWORD="$password"
+tools/cargo test -p core --test e2e -- --ignored --test-threads=1 ${1:+"$1"} >>"$log" 2>&1
+status=$?
+[ "$status" -eq 75 ] && { echo "BUSY: build lock held by another agent, run tools/e2e again"; exit 75; }
+grep -E '^test [^ ]+ \.\.\. ' "$log" | sed -E 's/^test ([^ ]+) \.\.\. (.*)$/\2 \1/'
+if [ "$status" -ne 0 ]; then
+  grep -qE '^test [^ ]+ \.\.\. ' "$log" || grep -E '^error' "$log" | head -20
+  echo "FAIL e2e (see $log)"; exit 1
+fi
+echo "OK e2e"

@@ -429,6 +429,19 @@ async fn remove_from_index(data_dir: &Path, user_id: &str) -> Result<(), Session
     write_index(data_dir, &entries).await
 }
 
+/// The builder of the throwaway in-memory client a login runs on before the persistent client
+/// takes the session over. The SDK starts its encryption set-up as soon as a login answers;
+/// on this client that would upload device keys and create the cross-signing identity with
+/// keys only this client holds, then drop them with it: the persistent client would then
+/// upload clashing one-time keys and find an identity it cannot use. So nothing is set up
+/// here; the persistent client sets up encryption when it restores the session.
+pub(super) fn login_client_builder(exclude_insecure: bool) -> ClientBuilder {
+    let mut settings = crate::crypto::encryption_settings();
+    settings.auto_enable_cross_signing = false;
+    settings.auto_enable_backups = false;
+    client_builder(exclude_insecure).with_encryption_settings(settings)
+}
+
 /// The builder of every client the session area opens, with Lattice's encryption settings
 /// (W4) and sharing settings for the "exclude insecure devices" value already set. Restore and
 /// OIDC login reuse it. The sharing settings are builder-only: a change needs a new client.

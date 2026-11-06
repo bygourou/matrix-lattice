@@ -52,7 +52,7 @@ fn main() -> anyhow::Result<()> {
         let _ = host_tx.send(HostEvent::DeepLinks(cli.deep_links.clone()));
     }
     if let Some(guard) = instance.as_mut() {
-        glue::forward_launches(guard.incoming(), host_tx);
+        glue::forward_launches(guard.incoming(), host_tx.clone());
     }
 
     let state_file = platform::window::state_path(&config_dir);
@@ -70,6 +70,7 @@ fn main() -> anyhow::Result<()> {
     };
     let core = Core::start(config);
     tracing::info!("{} started", brand::APP_NAME);
+    let tray = glue::start_tray(host_tx);
 
     let host = Host {
         window: glue::window_init(&initial, start_hidden),
@@ -77,10 +78,10 @@ fn main() -> anyhow::Result<()> {
         on_geometry: Arc::new(move |geometry| {
             state_tx.send_modify(|state| glue::apply_geometry(state, geometry));
         }),
-        on_unread: glue::unread_reporter(runtime.handle()),
+        on_unread: glue::unread_reporter(runtime.handle(), tray.clone()),
         read_clipboard_image: glue::clipboard_reader(),
-        // No tray yet: closing the window quits the app.
-        close_to_tray: false,
+        // With a tray, closing the window hides it (Element's default); the setting comes later.
+        close_to_tray: tray.is_some(),
     };
     ui::run(core, host)?;
 
