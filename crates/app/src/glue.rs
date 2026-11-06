@@ -14,6 +14,7 @@ use platform::badge::{Badge, UnreadBadge};
 use platform::badge::{Deduplicating, linux::LauncherBadge};
 use platform::clipboard::{Clipboard, SystemClipboard};
 use platform::instance::ForwardedArgs;
+use platform::tray::{Tray, TrayEvent, TrayState};
 use platform::window::WindowState;
 use tokio::runtime::Handle;
 use tokio::sync::{mpsc, watch};
@@ -104,7 +105,11 @@ pub fn forward_launches(
 
 /// The unread callback: each report is handed to one blocking worker, so the desktop receives
 /// them in order and the UI thread never waits for the desktop.
-pub fn unread_reporter(runtime: &Handle) -> Arc<dyn Fn(u32, bool) + Send + Sync> {
+/// The tray, when there is one, shows the same state.
+pub fn unread_reporter(
+    runtime: &Handle,
+    tray: Option<Arc<dyn Tray>>,
+) -> Arc<dyn Fn(u32, bool) + Send + Sync> {
     let badge = platform_badge();
     let (tx, rx) = std_mpsc::channel::<Badge>();
     // The worker ends when the sender is dropped, when the app closes.
@@ -112,6 +117,11 @@ pub fn unread_reporter(runtime: &Handle) -> Arc<dyn Fn(u32, bool) + Send + Sync>
         for state in rx {
             if let Err(err) = badge.set(state) {
                 tracing::warn!(%err, "cannot update the unread badge");
+            }
+            if let Some(tray) = &tray
+                && let Err(err) = tray.set_state(TrayState::from_badge(state), brand::APP_NAME)
+            {
+                tracing::warn!(%err, "cannot update the tray icon");
             }
         }
     });
@@ -131,6 +141,53 @@ fn platform_badge() -> Box<dyn UnreadBadge> {
 #[cfg(not(target_os = "linux"))]
 fn platform_badge() -> Box<dyn UnreadBadge> {
     Box::new(NoopBadge)
+}
+
+/// The tray event a host event stands for.
+fn tray_host_event(event: TrayEvent) -> HostEvent {
+    match event {
+        TrayEvent::ToggleWindow => HostEvent::ToggleWindow,
+        TrayEvent::ShowWindow => HostEvent::ShowWindow,
+        TrayEvent::Quit => HostEvent::Quit,
+    }
+}
+
+/// Shows the tray icon and routes its menu (and the menu bar's Quit) to the UI. `None` when
+/// this build or desktop has no tray: closing the window then quits.
+#[cfg(all(feature = "tray", target_os = "linux"))]
+pub fn start_tray(events: mpsc::UnboundedSender<HostEvent>) -> Option<Arc<dyn Tray>> {
+    use platform::menu::{MenuAction, MenuCallback};
+    use platform::tray::{TrayCallback, TrayLabels, linux::LinuxTray};
+
+    let tray_events = events.clone();
+    let on_tray: TrayCallback = Arc::new(move |event| {
+        let _ = tray_events.send(tray_host_event(event));
+    });
+    // The other menu actions (zoom, fullscreen, settings) come with the menu bar (macOS).
+    let on_menu: MenuCallback = Arc::new(move |action| {
+        if action == MenuAction::Quit {
+            let _ = events.send(HostEvent::Quit);
+        }
+    });
+    platform::menu::install_event_handlers(on_menu, on_tray.clone());
+    // English until the app has i18n of its own (platform takes translated labels).
+    let labels = TrayLabels {
+        toggle: "Show/Hide".to_owned(),
+        quit: "Quit".to_owned(),
+    };
+    match LinuxTray::new(on_tray, labels) {
+        Ok(tray) => Some(Arc::new(tray)),
+        Err(err) => {
+            tracing::warn!(%err, "no tray icon: closing the window quits");
+            None
+        }
+    }
+}
+
+/// Shows the tray icon. This build or OS has none yet: closing the window quits.
+#[cfg(not(all(feature = "tray", target_os = "linux")))]
+pub fn start_tray(_events: mpsc::UnboundedSender<HostEvent>) -> Option<Arc<dyn Tray>> {
+    None
 }
 
 /// The clipboard image reader: the system clipboard, read when the UI asks.

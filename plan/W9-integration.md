@@ -21,8 +21,9 @@ Owns `crates/app/`, `testing/e2e/`, `Cargo.lock` bumps, merges into `main`,
   gtk in the hack crate.
   Done so far: `ui::host::Host` (window init, host events, geometry/unread/clipboard
   callbacks, close_to_tray); app does single instance (non-fatal), window state load + 500 ms
-  debounced save, Linux launcher badge, clipboard images into the composer.
-  Left: tray (needs the `tray` feature + appindicator dev package), close-to-tray setting,
+  debounced save, Linux launcher badge, Linux tray (`app` default feature `tray`; show/hide,
+  quit, unread icon; close hides to tray when the tray started), clipboard images.
+  Left: Windows tray, tray/menu label i18n, close-to-tray setting,
   start-minimised setting, monitor-aware `sanitise` (now `&[]`), macOS/Windows badges,
   macOS AppMenu, notifications + click routing, deep-link routing (only logged),
   encrypted-file secrets fallback (needs a passphrase prompt UI), fullscreen/zoom restore.

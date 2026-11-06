@@ -12,7 +12,8 @@ name = "lattice"
 path = "src/main.rs"
 
 [features]
-default = []
+# The tray is part of the desktop app (9.1); builds without it quit on window close.
+default = ["tray"]
 tray = ["platform/tray"]
 audio = ["platform/audio"]
 camera = ["platform/camera"]
