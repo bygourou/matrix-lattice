@@ -628,12 +628,21 @@ fn person_row(user: &UserHit) -> Row {
     }
 }
 
-/// The row of a public room: its name (or alias), with the alias under it.
+/// The row of a public room: its name (or alias), with the alias and the member count under it.
 fn public_row(room: &DirectoryRoom) -> Row {
+    let members = t!("w6-quick-switcher-members", count = room.member_count);
     let (name, detail) = match (&room.name, &room.alias) {
-        (Some(name), alias) => (name.clone(), alias.clone().unwrap_or_default()),
-        (None, Some(alias)) => (alias.clone(), String::new()),
-        (None, None) => (room.room.as_str().to_owned(), String::new()),
+        (Some(name), Some(alias)) => (
+            name.clone(),
+            t!(
+                "w6-quick-switcher-alias-members",
+                alias = alias.as_str(),
+                members = members.as_str()
+            ),
+        ),
+        (Some(name), None) => (name.clone(), members),
+        (None, Some(alias)) => (alias.clone(), members),
+        (None, None) => (room.room.as_str().to_owned(), members),
     };
     Row {
         choice: Choice::Public(room.room.clone()),
@@ -1134,6 +1143,17 @@ mod tests {
         let rooms: Vec<DirectoryRoom> = (0..7).map(|i| public(&format!("!p{i}:x"), None)).collect();
         state.on_event(&directory_answer(directory, rooms));
         assert_eq!(choices(&state).len(), MAX_PUBLIC);
+    }
+
+    #[test]
+    fn public_row_shows_the_member_count_next_to_the_alias() {
+        let mut room = public("!p1:x", Some("#lounge:x"));
+        room.member_count = 1;
+        assert_eq!(public_row(&room).detail, "#lounge:x · 1 member");
+        room.member_count = 12;
+        assert_eq!(public_row(&room).detail, "#lounge:x · 12 members");
+        room.alias = None;
+        assert_eq!(public_row(&room).detail, "12 members");
     }
 
     #[test]

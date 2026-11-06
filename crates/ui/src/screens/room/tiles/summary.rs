@@ -182,56 +182,136 @@ pub fn text(run: &Run) -> String {
         .iter()
         .map(|(bucket, changes)| clause(*bucket, changes))
         .collect();
-    format!(
-        "{} {}: {}",
-        run.ids.len(),
-        t!("w6-tile-membership-changes"),
-        clauses.join(", ")
+    let separator = t!("w6-tile-summary-separator");
+    t!(
+        "w6-tile-summary",
+        count = run.ids.len(),
+        details = clauses.join(separator.as_str())
     )
 }
 
-/// "Bob and 2 others joined", "Erin was removed", "Bob and Carol were invited".
+/// "Bob and 2 others joined", "Erin was removed", "Bob and Carol were invited". One message
+/// per kind of change: the names are its arguments, and its plural forms follow the count.
 fn clause(bucket: Bucket, changes: &[&Change]) -> String {
     let names: Vec<&str> = changes.iter().map(|change| change.name.as_str()).collect();
-    let who = match names.as_slice() {
-        [] => String::new(),
-        [only] => (*only).to_owned(),
-        [first, second] => format!("{first} {} {second}", t!("w6-tile-and")),
-        [first, rest @ ..] => format!(
-            "{first} {} {} {}",
-            t!("w6-tile-and"),
-            rest.len(),
-            t!("w6-tile-others")
+    let count = names.len();
+    let first = names.first().copied().unwrap_or_default();
+    let second = names.get(1).copied().unwrap_or_default();
+    let others = count.saturating_sub(1);
+    match bucket {
+        Bucket::Joined => t!(
+            "w6-tile-summary-joined",
+            count = count,
+            first = first,
+            second = second,
+            others = others
         ),
-    };
-    let plural = names.len() > 1;
-    let verb = match (bucket, plural) {
-        (Bucket::Joined, _) => t!("w6-tile-verb-joined"),
-        (Bucket::Left, _) => t!("w6-tile-verb-left"),
-        (Bucket::Invited, false) => t!("w6-tile-verb-invited"),
-        (Bucket::Invited, true) => t!("w6-tile-verb-invited-many"),
-        (Bucket::Accepted, _) => t!("w6-tile-verb-accepted-invite"),
-        (Bucket::Rejected, _) => t!("w6-tile-verb-rejected-invite"),
-        (Bucket::Revoked, false) => t!("w6-tile-verb-revoked"),
-        (Bucket::Revoked, true) => t!("w6-tile-verb-revoked-many"),
-        (Bucket::Removed, false) => t!("w6-tile-verb-removed"),
-        (Bucket::Removed, true) => t!("w6-tile-verb-removed-many"),
-        (Bucket::Banned, false) => t!("w6-tile-verb-banned"),
-        (Bucket::Banned, true) => t!("w6-tile-verb-banned-many"),
-        (Bucket::KickedAndBanned, false) => t!("w6-tile-verb-removed-and-banned"),
-        (Bucket::KickedAndBanned, true) => t!("w6-tile-verb-removed-and-banned-many"),
-        (Bucket::Unbanned, false) => t!("w6-tile-verb-unbanned"),
-        (Bucket::Unbanned, true) => t!("w6-tile-verb-unbanned-many"),
-        (Bucket::Knocked, _) => t!("w6-tile-verb-knocked"),
-        (Bucket::KnockWithdrawn, _) => t!("w6-tile-verb-knock-withdrawn"),
-        (Bucket::KnockAccepted, false) => t!("w6-tile-verb-knock-accepted"),
-        (Bucket::KnockAccepted, true) => t!("w6-tile-verb-knock-accepted-many"),
-        (Bucket::KnockDenied, false) => t!("w6-tile-verb-knock-denied"),
-        (Bucket::KnockDenied, true) => t!("w6-tile-verb-knock-denied-many"),
-        (Bucket::Membership, _) => t!("w6-tile-verb-membership"),
-        (Bucket::Profile, _) => t!("w6-tile-verb-profile"),
-    };
-    format!("{who} {verb}")
+        Bucket::Left => t!(
+            "w6-tile-summary-left",
+            count = count,
+            first = first,
+            second = second,
+            others = others
+        ),
+        Bucket::Invited => t!(
+            "w6-tile-summary-invited",
+            count = count,
+            first = first,
+            second = second,
+            others = others
+        ),
+        Bucket::Accepted => t!(
+            "w6-tile-summary-accepted",
+            count = count,
+            first = first,
+            second = second,
+            others = others
+        ),
+        Bucket::Rejected => t!(
+            "w6-tile-summary-rejected",
+            count = count,
+            first = first,
+            second = second,
+            others = others
+        ),
+        Bucket::Revoked => t!(
+            "w6-tile-summary-revoked",
+            count = count,
+            first = first,
+            second = second,
+            others = others
+        ),
+        Bucket::Removed => t!(
+            "w6-tile-summary-removed",
+            count = count,
+            first = first,
+            second = second,
+            others = others
+        ),
+        Bucket::Banned => t!(
+            "w6-tile-summary-banned",
+            count = count,
+            first = first,
+            second = second,
+            others = others
+        ),
+        Bucket::KickedAndBanned => t!(
+            "w6-tile-summary-removed-and-banned",
+            count = count,
+            first = first,
+            second = second,
+            others = others
+        ),
+        Bucket::Unbanned => t!(
+            "w6-tile-summary-unbanned",
+            count = count,
+            first = first,
+            second = second,
+            others = others
+        ),
+        Bucket::Knocked => t!(
+            "w6-tile-summary-knocked",
+            count = count,
+            first = first,
+            second = second,
+            others = others
+        ),
+        Bucket::KnockWithdrawn => t!(
+            "w6-tile-summary-knock-withdrawn",
+            count = count,
+            first = first,
+            second = second,
+            others = others
+        ),
+        Bucket::KnockAccepted => t!(
+            "w6-tile-summary-knock-accepted",
+            count = count,
+            first = first,
+            second = second,
+            others = others
+        ),
+        Bucket::KnockDenied => t!(
+            "w6-tile-summary-knock-denied",
+            count = count,
+            first = first,
+            second = second,
+            others = others
+        ),
+        Bucket::Membership => t!(
+            "w6-tile-summary-membership",
+            count = count,
+            first = first,
+            second = second,
+            others = others
+        ),
+        Bucket::Profile => t!(
+            "w6-tile-summary-profile",
+            count = count,
+            first = first,
+            second = second,
+            others = others
+        ),
+    }
 }
 
 #[cfg(test)]
@@ -412,6 +492,37 @@ mod tests {
         assert_eq!(
             groups.group_of(&items[2].id).map(|run| &run.first),
             Some(&first)
+        );
+    }
+
+    #[test]
+    fn summary_plural_uses_others_count() {
+        // Four users: the first is named, the other three are counted.
+        let four = vec![
+            joined("@b:x"),
+            joined("@c:x"),
+            joined("@d:x"),
+            joined("@e:x"),
+        ];
+        assert_eq!(
+            summary_of(&four),
+            "4 membership changes: @b:x and 3 others joined"
+        );
+        // Three users invited: the plural verb, two others.
+        let three = vec![
+            membership("@b:x", MembershipKind::Invited),
+            membership("@c:x", MembershipKind::Invited),
+            membership("@d:x", MembershipKind::Invited),
+        ];
+        assert_eq!(
+            summary_of(&three),
+            "3 membership changes: @b:x and 2 others were invited"
+        );
+        // Two users are both named, with no count.
+        let two = vec![joined("@b:x"), joined("@c:x")];
+        assert_eq!(
+            summary_of(&two),
+            "2 membership changes: @b:x and @c:x joined"
         );
     }
 }

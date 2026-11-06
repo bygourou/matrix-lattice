@@ -5,6 +5,7 @@
 //! The name and the preview take the free width and clip what does not fit; the time and the
 //! badges keep their own width, so a long name never runs under them.
 
+use chrono::TimeZone;
 use iced::alignment::Vertical;
 use iced::widget::button::{self, Status};
 use iced::widget::text::Wrapping;
@@ -12,11 +13,14 @@ use iced::widget::{button as button_widget, column, container, row, text};
 use iced::{Background, Element, Font, Length};
 use lattice_core::api::rooms::{Membership, RoomSummary};
 
-use super::time;
 use crate::t;
 use crate::theme::{self, fonts};
 use crate::widgets::avatar::Avatar;
 use crate::widgets::badge::{self, Kind};
+use crate::widgets::time::{self, ClockFormat};
+
+/// The clock format of the times of the room list. Settings do not carry it yet, so 24 hours.
+const CLOCK_FORMAT: ClockFormat = ClockFormat::H24;
 
 /// Renders the row of `room`. `selected` gives it the selection background; `now_ms` is the
 /// clock the time is shown against. The whole row is a button that sends `on_press`.
@@ -45,7 +49,7 @@ pub fn view<'a, M: Clone + 'a>(
     let name = container(name).width(Length::Fill).clip(true);
 
     let stamp = match room.timestamp_ms {
-        Some(timestamp) if !invite => time::format_time(timestamp, now_ms),
+        Some(timestamp) if !invite => stamp_label(timestamp, now_ms, &time::local_zone()),
         _ => String::new(),
     };
     let stamp = text(stamp)
@@ -112,6 +116,11 @@ pub fn view<'a, M: Clone + 'a>(
     .into()
 }
 
+/// The time shown on a row whose last activity is at `timestamp`, seen at `now_ms`, in `zone`.
+fn stamp_label<Tz: TimeZone>(timestamp: u64, now_ms: u64, zone: &Tz) -> String {
+    time::room_list_label(timestamp, now_ms, zone, CLOCK_FORMAT)
+}
+
 /// The unread marker of `room`, as Element shows it: the highlight count (red) when there are
 /// mentions, else the unread count (green), else a dot when the room is flagged unread.
 /// Nothing otherwise.
@@ -130,4 +139,22 @@ fn badges<'a, M: 'a>(room: &RoomSummary) -> Element<'a, M> {
 /// A count as the badges take it: saturates at `u32::MAX`, which the badge shows as `999+`.
 fn count(value: u64) -> u32 {
     u32::try_from(value).unwrap_or(u32::MAX)
+}
+
+#[cfg(test)]
+mod tests {
+    use chrono::Utc;
+
+    use super::*;
+    use crate::widgets::time::fixed_zone;
+
+    #[test]
+    fn room_list_label_is_local() {
+        // 15 Oct 23:30 UTC is 16 Oct 01:30 in +02:00, seen at noon on 16 Oct UTC.
+        let ts = 1_729_035_000_000;
+        let now = 1_729_080_000_000;
+        assert_eq!(stamp_label(ts, now, &fixed_zone(2)), "01:30");
+        // In UTC the same message is from yesterday: the weekday.
+        assert_eq!(stamp_label(ts, now, &Utc), "Tue");
+    }
 }

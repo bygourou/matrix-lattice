@@ -1,13 +1,14 @@
 //! Notice rows: one line of text with an optional detail line under it, and the centred
 //! separator rows (day, read marker, beginning of the room).
 
-use chrono::{DateTime, Local};
+use chrono::TimeZone;
 use iced::alignment::Horizontal;
 use iced::widget::{column, container, text};
 use iced::{Element, Length};
 
 use crate::app;
 use crate::theme::Tokens;
+use crate::widgets::time::date_separator;
 
 /// A notice: `main` in the secondary colour, `detail` (the reason, the core's explanation)
 /// under it.
@@ -42,19 +43,27 @@ pub fn detail_of(text: &str) -> Option<String> {
     (!text.is_empty()).then(|| text.to_owned())
 }
 
-/// The local calendar day of a timestamp (ms since the epoch), as `YYYY-MM-DD`. Empty when
-/// the timestamp is out of range.
-pub fn day_label(timestamp_ms: u64) -> String {
-    i64::try_from(timestamp_ms)
-        .ok()
-        .and_then(DateTime::from_timestamp_millis)
-        .map(|utc| utc.with_timezone(&Local).format("%Y-%m-%d").to_string())
-        .unwrap_or_default()
+/// The label of a day divider: the shared date separator of `timestamp_ms`, read at `now` (ms
+/// since the epoch) in `tz`. The view passes `now_ms()` and `local_zone()`.
+pub fn day_label<Tz: TimeZone>(timestamp_ms: u64, now: u64, tz: &Tz) -> String {
+    date_separator(timestamp_ms, now, tz)
 }
 
 #[cfg(test)]
 mod tests {
+    use chrono::{TimeZone, Utc};
+
     use super::{day_label, detail_of};
+    use crate::widgets::time::fixed_zone;
+
+    /// Milliseconds since the epoch of a UTC wall-clock time.
+    fn at(y: i32, mo: u32, d: u32, h: u32, mi: u32) -> u64 {
+        let utc = Utc
+            .with_ymd_and_hms(y, mo, d, h, mi, 0)
+            .single()
+            .expect("valid date");
+        u64::try_from(utc.timestamp_millis()).expect("after 1970")
+    }
 
     #[test]
     fn empty_text_has_no_detail_line() {
@@ -63,14 +72,19 @@ mod tests {
     }
 
     #[test]
-    fn day_label_is_a_calendar_day() {
-        let label = day_label(1_800_000_000_000);
-        assert_eq!(label.len(), 10, "{label}");
-        assert_eq!(label.matches('-').count(), 2, "{label}");
+    fn day_divider_says_today_for_now() {
+        let tz = fixed_zone(2);
+        // 12:00 on 16 Oct in +02:00.
+        let now = at(2024, 10, 16, 10, 0);
+        assert_eq!(day_label(now, now, &tz), "Today");
+        // 09:30 the same day, in the same zone.
+        assert_eq!(day_label(at(2024, 10, 16, 7, 30), now, &tz), "Today");
+        assert_eq!(day_label(at(2024, 10, 15, 10, 0), now, &tz), "Yesterday");
     }
 
     #[test]
-    fn day_label_of_an_out_of_range_timestamp_is_empty() {
-        assert_eq!(day_label(u64::MAX), "");
+    fn day_divider_of_an_out_of_range_timestamp_is_empty() {
+        let tz = fixed_zone(2);
+        assert_eq!(day_label(u64::MAX, at(2024, 10, 16, 10, 0), &tz), "");
     }
 }

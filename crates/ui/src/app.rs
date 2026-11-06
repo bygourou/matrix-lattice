@@ -508,7 +508,7 @@ impl App {
     ) {
         let id = self.next_toast_id;
         self.next_toast_id = self.next_toast_id.wrapping_add(1);
-        let text = format!("{}: {from}", t!("w6-app-verify-request"));
+        let text = t!("w6-app-verify-request", from = from);
         let accept = Message::Verification(screens::verification::Message::AcceptIncoming(flow));
         self.shell.push_toast(
             Toast::new(id, Kind::Info, text)

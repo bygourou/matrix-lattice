@@ -163,7 +163,11 @@ mod tests {
     #[test]
     fn leave_confirm_fixture_asks_before_leaving() {
         let out = dump("leave_confirm");
-        for wanted in ["Leave room?", "Cancel"] {
+        for wanted in [
+            "Leave room?",
+            "Are you sure you want to leave Alice Martin?",
+            "Cancel",
+        ] {
             assert!(out.contains(wanted), "{wanted} missing from:\n{out}");
         }
     }

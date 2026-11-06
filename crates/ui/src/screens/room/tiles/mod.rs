@@ -27,6 +27,7 @@ use crate::screens::room;
 use crate::t;
 use crate::theme::{self, Tokens};
 use crate::widgets::button;
+use crate::widgets::time::{local_zone, now_ms};
 
 /// Tile state: the membership groups and which of them are expanded.
 #[derive(Debug, Default)]
@@ -133,9 +134,10 @@ fn wrap(message: Message) -> app::Message {
 /// The row of a timeline separator: a day, the read marker or the beginning of the room.
 fn virtual_row<'a>(separator: &VirtualItem, tokens: &Tokens) -> Element<'a, app::Message> {
     match separator {
-        VirtualItem::DayDivider { timestamp_ms } => {
-            notice::centred(notice::day_label(*timestamp_ms), tokens)
-        }
+        VirtualItem::DayDivider { timestamp_ms } => notice::centred(
+            notice::day_label(*timestamp_ms, now_ms(), &local_zone()),
+            tokens,
+        ),
         VirtualItem::ReadMarker => notice::centred(t!("w6-tile-read-marker"), tokens),
         VirtualItem::TimelineStart => notice::centred(t!("w6-tile-timeline-start"), tokens),
     }

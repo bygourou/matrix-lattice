@@ -7,7 +7,7 @@ use std::sync::Arc;
 use iced::widget::{column, container, row, text};
 use iced::{Color, Element, Length};
 use lattice_core::api::ErrorKind;
-use lattice_core::api::session::{Account, Password, ServerInfo};
+use lattice_core::api::session::{Account, Password, ServerInfo, SsoProvider};
 
 use super::{Message, Method, Picker, State, Step, methods};
 use crate::t;
@@ -186,10 +186,7 @@ fn methods_view<'a>(
     for method in offered {
         if let Method::Sso(provider) = method {
             let (label, provider_id) = match provider {
-                Some(provider) => (
-                    format!("{} {}", t!("auth-continue-with"), provider.name),
-                    Some(provider.id),
-                ),
+                Some(provider) => (continue_with(&provider), Some(provider.id)),
                 None => (t!("auth-sso-button"), None),
             };
             items.push(
@@ -198,6 +195,11 @@ fn methods_view<'a>(
         }
     }
     items
+}
+
+/// The label of the button of an SSO `provider`: "Continue with GitHub".
+fn continue_with(provider: &SsoProvider) -> String {
+    t!("auth-continue-with", name = provider.name.as_str())
 }
 
 /// The server picker over the login form: a server name, Cancel and Continue.
@@ -276,11 +278,25 @@ fn soft_logout<'a>(state: &'a State, account: &Account, tokens: &Tokens) -> Elem
         line(
             tokens,
             tokens.colors.text_primary,
-            format!("{} {}", t!("auth-signed-in-as"), account.user_id),
+            t!("auth-signed-in-as", user = account.user_id.as_str()),
         ),
         field.width(Length::Fill).into(),
     ];
     items.extend(error_line(tokens, state.error.as_ref(), true));
     items.push(button::primary(&t!("auth-sign-in"), ready.then_some(Message::Submit)).into());
     column(items).spacing(tokens.space.x4).into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn continue_with_names_the_provider() {
+        let provider = SsoProvider {
+            id: "github".to_owned(),
+            name: "GitHub".to_owned(),
+        };
+        assert_eq!(continue_with(&provider), "Continue with GitHub");
+    }
 }

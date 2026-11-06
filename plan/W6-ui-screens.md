@@ -13,18 +13,18 @@ Needs from W5: every screen 5.1–5.3c; room list 5.4a; 6.4a 5.4b; 6.4b1 5.5a/5.
 
 - [x] **6.1 Auth screens** (M1) — server picker, login (password/SSO buttons/OIDC
   continue), loading/restore, soft-logout re-auth. M2: registration, forgot password.
-  Deviation: default server hard-coded `matrix.org` (no config.json reader yet); soft-logout re-auth is password-only (contract has only `ReauthPassword`); "Continue with {name}" concatenates two t! strings (t! takes no arguments yet).
+  Deviation: default server hard-coded `matrix.org` (no config.json reader yet); soft-logout re-auth is password-only (contract has only `ReauthPassword`).
 - [x] **6.2 App shell** (M1) — 3-pane layout: space bar | room list | room view |
   right panel (collapsible, resizable splitters, width persisted), top-level banners
   (offline, verify session, set up recovery), toasts. No quick-settings menu: the
   settings gear opens the Settings dialog directly. Space bar renders W0.7 slots.
   W9 note (W2): the first rooms command emits one `SyncState(Idle)` even before sync ran,
   and `SyncStatus::Offline` is never emitted yet: don't show the offline banner on Idle.
-  Deviation: offline banner on `Offline` and `Error{..}`; right-panel toggle sits in the space bar until the room header (6.4a); settings/verification overlays show the still-empty 6.12a/6.6 screens; splitters are mouse-only.
+  Deviation: offline banner on `Offline` and `Error{..}`; settings/verification overlays show the still-empty 6.12a/6.6 screens; splitters are mouse-only.
 - [x] **6.3a Room list** (M1) — header (filter chips, sort menu, compose menu), rows
   (avatar, name, preview, time, badges, context menu actions), invites section,
   keyboard navigation.
-  - [x] 6.3a1 rows, list, selection (click, Alt+↑/↓), load-more. Invites come first by core sort (no separate section); times are UTC (ui has no time-zone dep).
+  - [x] 6.3a1 rows, list, selection (click, Alt+↑/↓), load-more. Invites come first by core sort (no separate section). Times are local (widgets::time), 24-hour clock until a setting exists.
   - [x] 6.3a2 header (filter chips incl. Invites, sort menu, compose menu), row context menu (+ W0.7 room_menu).
     Deviation: W0.7 room_menu entries not hosted (menu items are data, the registry returns Elements; raised with W9); compose entries are intents the app logs until 6.10a; only joined rooms get a context menu.
 - [x] **6.3b Quick switcher** (M1) — Ctrl+K "spotlight": rooms, people, public rooms.

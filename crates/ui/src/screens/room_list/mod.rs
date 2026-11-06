@@ -14,7 +14,6 @@
 mod context_menu;
 mod header;
 mod row;
-mod time;
 
 use iced::keyboard::{self, Key, Modifiers, key::Named};
 use iced::widget::{column, container, text};
@@ -23,9 +22,9 @@ use lattice_core::api::rooms::{RoomListFilter, RoomListQuery, RoomSort, RoomSumm
 use lattice_core::api::{Command, Event, ListDiff, RequestId, RoomId};
 
 use crate::t;
-use crate::theme;
 use crate::widgets::menu::{self, ContextMenuState, Menu};
 use crate::widgets::modal;
+use crate::widgets::time;
 use crate::widgets::virtual_list::{self, State as ListState};
 
 pub use context_menu::Action as RoomAction;
@@ -402,9 +401,7 @@ impl State {
 
 /// The leave confirmation for the room called `name`. Its buttons: Cancel, then Leave.
 fn leave_dialog<'a>(name: &str) -> modal::Dialog<'a, Message> {
-    let tokens = theme::active();
-    let body = column![text(t!("w6-room-list-leave-body")), text(name.to_owned())]
-        .spacing(tokens.space.x2);
+    let body = text(t!("w6-room-list-leave-body", room = name));
     modal::Dialog::new(t!("w6-room-list-leave-title"), body)
         .secondary(t!("w6-room-list-cancel"), Some(Message::CancelLeave))
         .primary(t!("w6-room-list-leave"), Some(Message::ConfirmLeave))

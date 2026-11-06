@@ -12,7 +12,7 @@ auth-username = Username
 auth-password = Password
 auth-sign-in = Sign in
 auth-continue = Continue
-auth-continue-with = Continue with
+auth-continue-with = Continue with { $name }
 auth-sso-button = Sign in with single sign-on
 auth-no-flows = The server offers no login method.
 auth-cancel = Cancel
@@ -31,7 +31,7 @@ auth-browser-failed-title = Couldn't open your browser
 auth-browser-failed-body = Open this link in your browser to continue signing in.
 auth-soft-logout-title = You're signed out
 auth-soft-logout-intro = Enter your password to sign in and regain access to your account.
-auth-signed-in-as = Signed in as
+auth-signed-in-as = Signed in as { $user }
 
 ## shell (6.2)
 shell-settings = Settings
@@ -45,25 +45,6 @@ shell-banner-enter-recovery-key = Enter recovery key.
 
 ## room list (6.3a)
 w6-room-list-invited = Invited
-w6-room-list-weekday-sun = Sun
-w6-room-list-weekday-mon = Mon
-w6-room-list-weekday-tue = Tue
-w6-room-list-weekday-wed = Wed
-w6-room-list-weekday-thu = Thu
-w6-room-list-weekday-fri = Fri
-w6-room-list-weekday-sat = Sat
-w6-room-list-month-jan = Jan
-w6-room-list-month-feb = Feb
-w6-room-list-month-mar = Mar
-w6-room-list-month-apr = Apr
-w6-room-list-month-may = May
-w6-room-list-month-jun = Jun
-w6-room-list-month-jul = Jul
-w6-room-list-month-aug = Aug
-w6-room-list-month-sep = Sep
-w6-room-list-month-oct = Oct
-w6-room-list-month-nov = Nov
-w6-room-list-month-dec = Dec
 
 ## room list header and context menu (6.3a2)
 w6-room-list-filter-all = All
@@ -88,7 +69,7 @@ w6-room-list-menu-low-priority = Low priority
 w6-room-list-menu-remove-low-priority = Remove from low priority
 w6-room-list-menu-leave = Leave
 w6-room-list-leave-title = Leave room?
-w6-room-list-leave-body = Are you sure you want to leave this room?
+w6-room-list-leave-body = Are you sure you want to leave { $room }?
 w6-room-list-cancel = Cancel
 w6-room-list-leave = Leave
 w6-room-list-compose = Add
@@ -100,20 +81,27 @@ w6-quick-switcher-people = People
 w6-quick-switcher-public = Public rooms
 w6-quick-switcher-no-results = No results
 w6-quick-switcher-error = Couldn't open this. Please try again.
+w6-quick-switcher-members =
+    { $count ->
+        [one] 1 member
+       *[other] { $count } members
+    }
+w6-quick-switcher-alias-members = { $alias } · { $members }
 
 ## room view (6.4a)
 w6-room-no-room = No room selected
 w6-room-encrypted = Encrypted
 w6-room-calls-unavailable = Calls are not available yet
-w6-room-voice-call = Voice call
-w6-room-video-call = Video call
 w6-room-info = Room info
 w6-room-jump-unread = Jump to first unread message
 w6-room-jump-bottom = Jump to latest
-w6-room-typing-one = is typing…
-w6-room-typing-many = are typing…
-w6-room-typing-and = and
-w6-room-typing-others = others
+w6-room-typing-one = { $name } is typing…
+w6-room-typing-two = { $first } and { $second } are typing…
+w6-room-typing-many =
+    { $first } and { $count ->
+        [one] 1 other
+       *[other] { $count } others
+    } are typing…
 w6-room-invited-by = Invited by
 w6-room-loading-invite = Loading the invite…
 w6-room-accept = Accept
@@ -127,70 +115,150 @@ w6-room-error-action = The request failed. Try again.
 ## app wiring (6.4a)
 w6-app-quick-switcher = Quick switcher
 w6-app-verify = Verify
-w6-app-verify-request = Verification request
+w6-app-verify-request = Verification request from { $from }
 
 ## state, UTD and redacted tiles (6.4b2)
-# State sentences: "{sender} {fragment} {name}". Names are filled in by the code.
-w6-tile-joined-room = joined the room
-w6-tile-left-room = left the room
-w6-tile-invited = invited
-w6-tile-accepted-invite = accepted the invitation
-w6-tile-rejected-invite = rejected the invitation
-w6-tile-withdrew-invite = withdrew the invitation for
-w6-tile-removed = removed
-w6-tile-banned = banned
-w6-tile-unbanned = unbanned
-w6-tile-removed-and-banned = removed and banned
-w6-tile-knocked = asked to join the room
-w6-tile-knock-accepted = accepted the request to join from
-w6-tile-knock-withdrawn = withdrew the request to join
-w6-tile-knock-denied = denied the request to join from
-w6-tile-membership-changed = changed the membership of
-w6-tile-reason = Reason:
-w6-tile-display-name-changed = changed their display name to
-w6-tile-display-name-removed = removed their display name
-w6-tile-avatar-changed = changed their profile picture
-w6-tile-avatar-removed = removed their profile picture
-w6-tile-name-changed = changed the room name to
-w6-tile-name-removed = removed the room name
-w6-tile-topic-changed = changed the topic to
-w6-tile-topic-removed = removed the room topic
-w6-tile-room-avatar-changed = changed the room avatar
-w6-tile-room-avatar-removed = removed the room avatar
-w6-tile-alias-changed = set the main address of this room to
-w6-tile-alias-removed = removed the main address of this room
-w6-tile-created = created and configured the room
-w6-tile-encryption-enabled = enabled end-to-end encryption
-w6-tile-settings-changed = changed the room settings
-w6-tile-upgraded = upgraded this room to a new version
-# Summary of a run: "5 membership changes", "Alice and 2 others joined, Bob left".
-w6-tile-membership-changes = membership changes
-w6-tile-and = and
-w6-tile-others = others
-w6-tile-verb-joined = joined
-w6-tile-verb-left = left
-w6-tile-verb-invited = was invited
-w6-tile-verb-invited-many = were invited
-w6-tile-verb-removed = was removed
-w6-tile-verb-removed-many = were removed
-w6-tile-verb-banned = was banned
-w6-tile-verb-banned-many = were banned
-w6-tile-verb-unbanned = was unbanned
-w6-tile-verb-unbanned-many = were unbanned
-w6-tile-verb-accepted-invite = accepted the invitation
-w6-tile-verb-rejected-invite = rejected the invitation
-w6-tile-verb-revoked = had their invitation withdrawn
-w6-tile-verb-revoked-many = had their invitations withdrawn
-w6-tile-verb-removed-and-banned = was removed and banned
-w6-tile-verb-removed-and-banned-many = were removed and banned
-w6-tile-verb-knocked = asked to join
-w6-tile-verb-knock-withdrawn = withdrew their request to join
-w6-tile-verb-knock-accepted = had their request to join accepted
-w6-tile-verb-knock-accepted-many = had their requests to join accepted
-w6-tile-verb-knock-denied = had their request to join denied
-w6-tile-verb-knock-denied-many = had their requests to join denied
-w6-tile-verb-membership = changed their membership
-w6-tile-verb-profile = changed their profile
+# State sentences, one message each. `$user` is the target of the event, `$actor` the one who
+# did it. The names are filled in by the code.
+w6-tile-joined-room = { $user } joined the room
+w6-tile-left-room = { $user } left the room
+w6-tile-invited = { $actor } invited { $user }
+w6-tile-accepted-invite = { $user } accepted the invitation
+w6-tile-rejected-invite = { $user } rejected the invitation
+w6-tile-withdrew-invite = { $actor } withdrew the invitation for { $user }
+w6-tile-removed = { $actor } removed { $user }
+w6-tile-banned = { $actor } banned { $user }
+w6-tile-unbanned = { $actor } unbanned { $user }
+w6-tile-removed-and-banned = { $actor } removed and banned { $user }
+w6-tile-knocked = { $user } asked to join the room
+w6-tile-knock-accepted = { $actor } accepted the request to join from { $user }
+w6-tile-knock-withdrawn = { $user } withdrew the request to join
+w6-tile-knock-denied = { $actor } denied the request to join from { $user }
+w6-tile-membership-changed = { $actor } changed the membership of { $user }
+w6-tile-reason = Reason: { $reason }
+w6-tile-display-name-changed = { $user } changed their display name to { $name }
+w6-tile-display-name-removed = { $user } removed their display name
+w6-tile-avatar-changed = { $user } changed their profile picture
+w6-tile-avatar-removed = { $user } removed their profile picture
+# A display name change and a profile picture change in the same event.
+w6-tile-name-and-avatar-changed = { $user } changed their display name to { $name } and changed their profile picture
+w6-tile-name-and-avatar-removed = { $user } changed their display name to { $name } and removed their profile picture
+w6-tile-name-removed-and-avatar-changed = { $user } removed their display name and changed their profile picture
+w6-tile-name-removed-and-avatar-removed = { $user } removed their display name and removed their profile picture
+w6-tile-profile-changed = { $user } changed their profile
+w6-tile-name-changed = { $actor } changed the room name to { $name }
+w6-tile-name-removed = { $actor } removed the room name
+w6-tile-topic-changed = { $actor } changed the topic to { $topic }
+w6-tile-topic-removed = { $actor } removed the room topic
+w6-tile-room-avatar-changed = { $actor } changed the room avatar
+w6-tile-room-avatar-removed = { $actor } removed the room avatar
+w6-tile-alias-changed = { $actor } set the main address of this room to { $alias }
+w6-tile-alias-removed = { $actor } removed the main address of this room
+w6-tile-created = { $actor } created and configured the room
+w6-tile-encryption-enabled = { $actor } enabled end-to-end encryption
+w6-tile-settings-changed = { $actor } changed the room settings
+w6-tile-upgraded = { $actor } upgraded this room to a new version
+# Summary of a run: "5 membership changes: Alice and 2 others joined, Bob left". One message per
+# kind of change. `$count` is the number of users, `$first` the first one, `$second` the second
+# one (used when there are two), `$others` the users after the first (`$count` minus one).
+w6-tile-summary = { $count } membership changes: { $details }
+w6-tile-summary-separator = {", "}
+w6-tile-summary-joined =
+    { $count ->
+        [one] { $first } joined
+        [2] { $first } and { $second } joined
+       *[other] { $first } and { $others } others joined
+    }
+w6-tile-summary-left =
+    { $count ->
+        [one] { $first } left
+        [2] { $first } and { $second } left
+       *[other] { $first } and { $others } others left
+    }
+w6-tile-summary-invited =
+    { $count ->
+        [one] { $first } was invited
+        [2] { $first } and { $second } were invited
+       *[other] { $first } and { $others } others were invited
+    }
+w6-tile-summary-accepted =
+    { $count ->
+        [one] { $first } accepted the invitation
+        [2] { $first } and { $second } accepted the invitation
+       *[other] { $first } and { $others } others accepted the invitation
+    }
+w6-tile-summary-rejected =
+    { $count ->
+        [one] { $first } rejected the invitation
+        [2] { $first } and { $second } rejected the invitation
+       *[other] { $first } and { $others } others rejected the invitation
+    }
+w6-tile-summary-revoked =
+    { $count ->
+        [one] { $first } had their invitation withdrawn
+        [2] { $first } and { $second } had their invitations withdrawn
+       *[other] { $first } and { $others } others had their invitations withdrawn
+    }
+w6-tile-summary-removed =
+    { $count ->
+        [one] { $first } was removed
+        [2] { $first } and { $second } were removed
+       *[other] { $first } and { $others } others were removed
+    }
+w6-tile-summary-banned =
+    { $count ->
+        [one] { $first } was banned
+        [2] { $first } and { $second } were banned
+       *[other] { $first } and { $others } others were banned
+    }
+w6-tile-summary-unbanned =
+    { $count ->
+        [one] { $first } was unbanned
+        [2] { $first } and { $second } were unbanned
+       *[other] { $first } and { $others } others were unbanned
+    }
+w6-tile-summary-removed-and-banned =
+    { $count ->
+        [one] { $first } was removed and banned
+        [2] { $first } and { $second } were removed and banned
+       *[other] { $first } and { $others } others were removed and banned
+    }
+w6-tile-summary-knocked =
+    { $count ->
+        [one] { $first } asked to join
+        [2] { $first } and { $second } asked to join
+       *[other] { $first } and { $others } others asked to join
+    }
+w6-tile-summary-knock-withdrawn =
+    { $count ->
+        [one] { $first } withdrew their request to join
+        [2] { $first } and { $second } withdrew their request to join
+       *[other] { $first } and { $others } others withdrew their request to join
+    }
+w6-tile-summary-knock-accepted =
+    { $count ->
+        [one] { $first } had their request to join accepted
+        [2] { $first } and { $second } had their requests to join accepted
+       *[other] { $first } and { $others } others had their requests to join accepted
+    }
+w6-tile-summary-knock-denied =
+    { $count ->
+        [one] { $first } had their request to join denied
+        [2] { $first } and { $second } had their requests to join denied
+       *[other] { $first } and { $others } others had their requests to join denied
+    }
+w6-tile-summary-membership =
+    { $count ->
+        [one] { $first } changed their membership
+        [2] { $first } and { $second } changed their membership
+       *[other] { $first } and { $others } others changed their membership
+    }
+w6-tile-summary-profile =
+    { $count ->
+        [one] { $first } changed their profile
+        [2] { $first } and { $second } changed their profile
+       *[other] { $first } and { $others } others changed their profile
+    }
 w6-tile-expand = Expand
 w6-tile-collapse = Collapse
 # Undecryptable, removed and unsupported events.
@@ -231,6 +299,8 @@ w6-verify-waiting = Waiting for the other device to accept…
 w6-verify-working = Working…
 w6-verify-emoji-intro = Check that the other device shows the same emoji, in the same order.
 w6-verify-decimals-intro = Check that the other device shows the same numbers.
+w6-verify-decimals = { $first } { $second } { $third }
+w6-verify-from-device = { $user } ({ $device })
 w6-verify-match = They match
 w6-verify-mismatch = They don't match
 w6-verify-done = This session is verified.
@@ -248,8 +318,7 @@ w6-recovery-change-title = Change recovery key
 w6-recovery-progress-starting = Starting…
 w6-recovery-progress-backup = Creating the key backup…
 w6-recovery-progress-key = Creating the recovery key…
-w6-recovery-progress-upload = Backing up keys:
-w6-recovery-progress-of = of
+w6-recovery-progress-upload = Backing up keys: { $uploaded } of { $total }
 w6-recovery-key-title = Recovery key
 w6-recovery-key-intro = Store this key somewhere safe. You will need it to recover your messages if you lose access to your devices. It is shown only once.
 w6-recovery-copy = Copy

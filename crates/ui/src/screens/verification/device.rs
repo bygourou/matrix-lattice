@@ -46,9 +46,13 @@ pub fn view(state: &State) -> Element<'_, Message> {
                 }
                 None => {
                     body.push(hint(t!("w6-verify-decimals-intro")));
-                    body.push(line(format!(
-                        "{} {} {}",
-                        decimals.0, decimals.1, decimals.2
+                    // Strings, not numbers: Fluent groups digits (1,234), and the user
+                    // compares these numbers digit by digit.
+                    body.push(line(t!(
+                        "w6-verify-decimals",
+                        first = decimals.0.to_string(),
+                        second = decimals.1.to_string(),
+                        third = decimals.2.to_string(),
                     )));
                 }
             }

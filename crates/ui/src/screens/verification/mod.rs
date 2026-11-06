@@ -653,7 +653,11 @@ fn entry_title(entry: Option<Entry>) -> String {
 /// What an incoming request says about its sender: the user, and the device when known.
 fn incoming_text(user: &UserId, device: Option<&DeviceId>) -> String {
     match device {
-        Some(device) => format!("{user} ({device})"),
+        Some(device) => t!(
+            "w6-verify-from-device",
+            user = user.as_str(),
+            device = device.as_str(),
+        ),
         None => user.to_string(),
     }
 }

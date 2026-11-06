@@ -541,22 +541,20 @@ impl State {
 }
 
 /// The typing line for `names`: "Alice is typing…", "Alice and Bob are typing…", or
-/// "Alice, Bob and 2 others are typing…". `None` when nobody types.
+/// "Alice and 2 others are typing…" (the others than the first). `None` when nobody types.
 fn typing_text(names: &[String]) -> Option<String> {
     match names {
         [] => None,
-        [one] => Some(format!("{one} {}", t!("w6-room-typing-one"))),
-        [first, second] => Some(format!(
-            "{first} {} {second} {}",
-            t!("w6-room-typing-and"),
-            t!("w6-room-typing-many")
+        [name] => Some(t!("w6-room-typing-one", name = name.as_str())),
+        [first, second] => Some(t!(
+            "w6-room-typing-two",
+            first = first.as_str(),
+            second = second.as_str()
         )),
-        [first, second, rest @ ..] => Some(format!(
-            "{first}, {second} {} {} {} {}",
-            t!("w6-room-typing-and"),
-            rest.len(),
-            t!("w6-room-typing-others"),
-            t!("w6-room-typing-many")
+        [first, rest @ ..] => Some(t!(
+            "w6-room-typing-many",
+            first = first.as_str(),
+            count = rest.len()
         )),
     }
 }
@@ -729,11 +727,24 @@ mod tests {
             typing_text(&names(&["Alice", "Bob"])).as_deref(),
             Some("Alice and Bob are typing…")
         );
+        assert_eq!(typing_text(&[]), None);
+    }
+
+    #[test]
+    fn typing_many_uses_plural() {
+        let names = |list: &[&str]| list.iter().map(|name| name.to_string()).collect::<Vec<_>>();
+        assert_eq!(
+            typing_text(&names(&["Alice", "Bob", "Carol"])).as_deref(),
+            Some("Alice and 2 others are typing…")
+        );
         assert_eq!(
             typing_text(&names(&["Alice", "Bob", "Carol", "Dan"])).as_deref(),
-            Some("Alice, Bob and 2 others are typing…")
+            Some("Alice and 3 others are typing…")
         );
-        assert_eq!(typing_text(&[]), None);
+        assert_eq!(
+            crate::t!("w6-room-typing-many", first = "Alice", count = 1usize),
+            "Alice and 1 other are typing…"
+        );
     }
 
     #[test]

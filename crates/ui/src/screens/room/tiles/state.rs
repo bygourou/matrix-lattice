@@ -1,7 +1,8 @@
 //! One-line text of the membership, profile and room state events.
 //!
-//! The text is "{who} {what}": the actor first, then the target. Names come from the event
-//! only: the sender's display name when the sender is the subject, the user id otherwise.
+//! Each sentence is one Fluent message with the names as arguments (`$actor` first, then
+//! `$user`). Names come from the event only: the sender's display name when the sender is the
+//! subject, the user id otherwise.
 
 use lattice_core::api::UserId;
 use lattice_core::api::timeline::{
@@ -36,7 +37,7 @@ pub fn detail(event: &EventItem) -> Option<String> {
         TimelineContent::Membership(MembershipChange {
             reason: Some(reason),
             ..
-        }) if !reason.is_empty() => Some(format!("{} {reason}", t!("w6-tile-reason"))),
+        }) if !reason.is_empty() => Some(t!("w6-tile-reason", reason = reason.as_str())),
         TimelineContent::State(StateChange::Tombstone { body }) if !body.is_empty() => {
             Some(body.clone())
         }
@@ -47,30 +48,29 @@ pub fn detail(event: &EventItem) -> Option<String> {
 fn membership(event: &EventItem, change: &MembershipChange) -> String {
     let user = name(event, &change.user);
     let actor = name(event, &event.sender);
-    let fragment = match change.change {
-        MembershipKind::Joined => return format!("{user} {}", t!("w6-tile-joined-room")),
-        MembershipKind::Left => return format!("{user} {}", t!("w6-tile-left-room")),
-        MembershipKind::InvitationAccepted => {
-            return format!("{user} {}", t!("w6-tile-accepted-invite"));
+    match change.change {
+        MembershipKind::Joined => t!("w6-tile-joined-room", user = user),
+        MembershipKind::Left => t!("w6-tile-left-room", user = user),
+        MembershipKind::InvitationAccepted => t!("w6-tile-accepted-invite", user = user),
+        MembershipKind::InvitationRejected => t!("w6-tile-rejected-invite", user = user),
+        MembershipKind::Knocked => t!("w6-tile-knocked", user = user),
+        MembershipKind::KnockRetracted => t!("w6-tile-knock-withdrawn", user = user),
+        MembershipKind::Invited => t!("w6-tile-invited", actor = actor, user = user),
+        MembershipKind::InvitationRevoked => {
+            t!("w6-tile-withdrew-invite", actor = actor, user = user)
         }
-        MembershipKind::InvitationRejected => {
-            return format!("{user} {}", t!("w6-tile-rejected-invite"));
+        MembershipKind::Kicked => t!("w6-tile-removed", actor = actor, user = user),
+        MembershipKind::Banned => t!("w6-tile-banned", actor = actor, user = user),
+        MembershipKind::Unbanned => t!("w6-tile-unbanned", actor = actor, user = user),
+        MembershipKind::KickedAndBanned => {
+            t!("w6-tile-removed-and-banned", actor = actor, user = user)
         }
-        MembershipKind::Knocked => return format!("{user} {}", t!("w6-tile-knocked")),
-        MembershipKind::KnockRetracted => {
-            return format!("{user} {}", t!("w6-tile-knock-withdrawn"));
+        MembershipKind::KnockAccepted => t!("w6-tile-knock-accepted", actor = actor, user = user),
+        MembershipKind::KnockDenied => t!("w6-tile-knock-denied", actor = actor, user = user),
+        MembershipKind::NotImplemented => {
+            t!("w6-tile-membership-changed", actor = actor, user = user)
         }
-        MembershipKind::Invited => t!("w6-tile-invited"),
-        MembershipKind::InvitationRevoked => t!("w6-tile-withdrew-invite"),
-        MembershipKind::Kicked => t!("w6-tile-removed"),
-        MembershipKind::Banned => t!("w6-tile-banned"),
-        MembershipKind::Unbanned => t!("w6-tile-unbanned"),
-        MembershipKind::KickedAndBanned => t!("w6-tile-removed-and-banned"),
-        MembershipKind::KnockAccepted => t!("w6-tile-knock-accepted"),
-        MembershipKind::KnockDenied => t!("w6-tile-knock-denied"),
-        MembershipKind::NotImplemented => t!("w6-tile-membership-changed"),
-    };
-    format!("{actor} {fragment} {user}")
+    }
 }
 
 /// "Alice changed their display name to Alice", "Alice removed their profile picture". When
@@ -78,51 +78,77 @@ fn membership(event: &EventItem, change: &MembershipChange) -> String {
 /// profile picture".
 fn profile(event: &EventItem, change: &ProfileChange) -> String {
     let user = name(event, &change.user);
-    let display = match &change.display_name {
-        Some((_, Some(new))) => Some(format!("{} {new}", t!("w6-tile-display-name-changed"))),
-        Some((_, None)) => Some(t!("w6-tile-display-name-removed")),
-        None => None,
-    };
-    let avatar = match &change.avatar {
-        Some(Some(_)) => Some(t!("w6-tile-avatar-changed")),
-        Some(None) => Some(t!("w6-tile-avatar-removed")),
-        None => None,
-    };
-    let fragment = match (display, avatar) {
-        (Some(display), Some(avatar)) => {
-            format!("{display} {} {avatar}", t!("w6-tile-and"))
+    match (&change.display_name, &change.avatar) {
+        (Some((_, Some(new))), Some(Some(_))) => {
+            t!(
+                "w6-tile-name-and-avatar-changed",
+                user = user,
+                name = new.as_str()
+            )
         }
-        (Some(only), None) | (None, Some(only)) => only,
-        (None, None) => t!("w6-tile-verb-profile"),
-    };
-    format!("{user} {fragment}")
+        (Some((_, Some(new))), Some(None)) => {
+            t!(
+                "w6-tile-name-and-avatar-removed",
+                user = user,
+                name = new.as_str()
+            )
+        }
+        (Some((_, None)), Some(Some(_))) => {
+            t!("w6-tile-name-removed-and-avatar-changed", user = user)
+        }
+        (Some((_, None)), Some(None)) => {
+            t!("w6-tile-name-removed-and-avatar-removed", user = user)
+        }
+        (Some((_, Some(new))), None) => {
+            t!(
+                "w6-tile-display-name-changed",
+                user = user,
+                name = new.as_str()
+            )
+        }
+        (Some((_, None)), None) => t!("w6-tile-display-name-removed", user = user),
+        (None, Some(Some(_))) => t!("w6-tile-avatar-changed", user = user),
+        (None, Some(None)) => t!("w6-tile-avatar-removed", user = user),
+        (None, None) => t!("w6-tile-profile-changed", user = user),
+    }
 }
 
 fn state(event: &EventItem, change: &StateChange) -> String {
-    let who = name(event, &event.sender);
-    let fragment = match change {
-        StateChange::Name(Some(name)) => format!("{} {name}", t!("w6-tile-name-changed")),
-        StateChange::Name(None) => t!("w6-tile-name-removed"),
-        StateChange::Topic(Some(topic)) => format!("{} {topic}", t!("w6-tile-topic-changed")),
-        StateChange::Topic(None) => t!("w6-tile-topic-removed"),
-        StateChange::Avatar(Some(_)) => t!("w6-tile-room-avatar-changed"),
-        StateChange::Avatar(None) => t!("w6-tile-room-avatar-removed"),
-        StateChange::CanonicalAlias(Some(alias)) => {
-            format!("{} {alias}", t!("w6-tile-alias-changed"))
+    let actor = name(event, &event.sender);
+    match change {
+        StateChange::Name(Some(name)) => {
+            t!("w6-tile-name-changed", actor = actor, name = name.as_str())
         }
-        StateChange::CanonicalAlias(None) => t!("w6-tile-alias-removed"),
-        StateChange::Created => t!("w6-tile-created"),
-        StateChange::Encryption => t!("w6-tile-encryption-enabled"),
-        StateChange::Tombstone { .. } => t!("w6-tile-upgraded"),
+        StateChange::Name(None) => t!("w6-tile-name-removed", actor = actor),
+        StateChange::Topic(Some(topic)) => {
+            t!(
+                "w6-tile-topic-changed",
+                actor = actor,
+                topic = topic.as_str()
+            )
+        }
+        StateChange::Topic(None) => t!("w6-tile-topic-removed", actor = actor),
+        StateChange::Avatar(Some(_)) => t!("w6-tile-room-avatar-changed", actor = actor),
+        StateChange::Avatar(None) => t!("w6-tile-room-avatar-removed", actor = actor),
+        StateChange::CanonicalAlias(Some(alias)) => {
+            t!(
+                "w6-tile-alias-changed",
+                actor = actor,
+                alias = alias.as_str()
+            )
+        }
+        StateChange::CanonicalAlias(None) => t!("w6-tile-alias-removed", actor = actor),
+        StateChange::Created => t!("w6-tile-created", actor = actor),
+        StateChange::Encryption => t!("w6-tile-encryption-enabled", actor = actor),
+        StateChange::Tombstone { .. } => t!("w6-tile-upgraded", actor = actor),
         StateChange::PowerLevels
         | StateChange::ServerAcl
         | StateChange::JoinRules
         | StateChange::HistoryVisibility
         | StateChange::GuestAccess
         | StateChange::PinnedEvents
-        | StateChange::Other(_) => t!("w6-tile-settings-changed"),
-    };
-    format!("{who} {fragment}")
+        | StateChange::Other(_) => t!("w6-tile-settings-changed", actor = actor),
+    }
 }
 
 #[cfg(test)]

@@ -124,19 +124,16 @@ fn show_key(state: &State) -> Vec<Element<'_, Message>> {
     ]
 }
 
-/// The progress line of enabling recovery. The counts are formatted here; the words are
-/// translated.
+/// The progress line of enabling recovery. The counts are arguments of the translated message.
 fn progress_text(step: Option<&RecoveryStep>) -> String {
     match step {
         None | Some(RecoveryStep::Starting) => t!("w6-recovery-progress-starting"),
         Some(RecoveryStep::CreatingBackup) => t!("w6-recovery-progress-backup"),
         Some(RecoveryStep::CreatingRecoveryKey) => t!("w6-recovery-progress-key"),
-        Some(RecoveryStep::BackingUp { uploaded, total }) => format!(
-            "{} {} {} {}",
-            t!("w6-recovery-progress-upload"),
-            uploaded,
-            t!("w6-recovery-progress-of"),
-            total
+        Some(RecoveryStep::BackingUp { uploaded, total }) => t!(
+            "w6-recovery-progress-upload",
+            uploaded = *uploaded,
+            total = *total,
         ),
     }
 }
