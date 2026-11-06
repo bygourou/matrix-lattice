@@ -1,5 +1,6 @@
 //! Errors of the session area, and how they map to what the UI can show.
 
+use matrix_sdk::authentication::oauth::OAuthError;
 use matrix_sdk::{ClientBuildError, HttpError};
 
 use crate::api::ErrorKind;
@@ -29,15 +30,31 @@ pub enum SessionError {
     /// There is no session to save or log out of.
     #[error("not logged in")]
     NotLoggedIn,
-    /// The session is not a native Matrix session (OIDC sessions are not stored yet).
+    /// The session is of a type this build does not store.
     #[error("unsupported session type")]
     UnsupportedSession,
+    /// The redirect of a browser login does not carry the state of that login.
+    #[error("the login response does not match this login")]
+    OidcStateMismatch,
+    /// The user or the provider refused the OIDC login (the redirect carries an `error`).
+    #[error("the login was refused: {0}")]
+    OidcDenied(String),
+    /// Registering the OIDC client or starting the authorization failed.
+    #[error("OIDC login failed: {0}")]
+    Oidc(#[from] OAuthError),
     /// No account is saved, so there is nothing to restore or re-authenticate.
     #[error("no saved account")]
     NoSavedAccount,
-    /// The saved session is an OAuth one, which restore does not support yet (task 1.5).
-    #[error("oauth session restore not supported yet")]
-    OauthRestoreUnsupported,
+    /// The account signs in through the browser, so a password cannot re-authenticate it.
+    #[error("this account signs in through the browser: use ReauthOidc")]
+    OidcAccount,
+    /// The account signs in with a password, so the browser cannot re-authenticate it.
+    #[error("this account signs in with a password: use ReauthPassword")]
+    PasswordAccount,
+    /// The browser re-login got another device than the saved account has: its store does not
+    /// belong to that device, so the login is refused.
+    #[error("the server issued another device for this login")]
+    DeviceChanged,
     /// The saved session holds a user or device ID that is not valid.
     #[error("saved session is invalid: {0}")]
     InvalidSaved(String),
@@ -71,10 +88,15 @@ impl SessionError {
             Self::Login(err) | Self::Sdk(err) => sdk_kind(err),
             Self::AlreadyLoggedIn => ErrorKind::Other("already logged in".to_owned()),
             Self::NoSavedAccount => ErrorKind::NotFound,
+            Self::OidcDenied(_) => ErrorKind::Auth,
             Self::NotLoggedIn
             | Self::LoginTimedOut
             | Self::UnsupportedSession
-            | Self::OauthRestoreUnsupported
+            | Self::OidcStateMismatch
+            | Self::Oidc(_)
+            | Self::OidcAccount
+            | Self::PasswordAccount
+            | Self::DeviceChanged
             | Self::InvalidSaved(_)
             | Self::Port(_)
             | Self::Io(_)

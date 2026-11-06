@@ -2,6 +2,7 @@
 //! running client's session changes (refreshed tokens, rejected tokens).
 
 use matrix_sdk::authentication::matrix::MatrixSession;
+use matrix_sdk::authentication::oauth::{ClientId, OAuthSession, UserSession};
 use matrix_sdk::ruma::api::error::{ErrorKind as MatrixErrorKind, UnknownTokenErrorData};
 use matrix_sdk::ruma::{OwnedDeviceId, OwnedUserId};
 use matrix_sdk::{AuthSession, Client, HttpError, SessionChange, SessionMeta, SessionTokens};
@@ -56,9 +57,6 @@ async fn restore_session(ctx: &CoreCtx, lock: &SessionLock) -> Result<Answer, Se
     let Some((saved, passphrase, store_dir)) = first_saved(ctx).await? else {
         return Ok(Answer::LoginRequired);
     };
-    if saved.oauth_client_id.is_some() {
-        return Err(SessionError::OauthRestoreUnsupported);
-    }
     // Checked before the store is opened, since opening creates the directory. Without its store
     // the device keys are gone, so the account cannot be used: it is erased.
     if !store_dir.is_dir() {
@@ -70,7 +68,7 @@ async fn restore_session(ctx: &CoreCtx, lock: &SessionLock) -> Result<Answer, Se
     let client = open_client(ctx, &saved, &passphrase, &store_dir).await?;
     // Subscribed before the first request, so a rejection during it is not missed.
     let mut changes = client.subscribe_to_session_changes();
-    client.restore_session(matrix_session(&saved)?).await?;
+    client.restore_session(auth_session(&saved)?).await?;
     match client.whoami().await {
         Ok(_) => {}
         Err(err) => {
@@ -91,8 +89,9 @@ async fn restore_session(ctx: &CoreCtx, lock: &SessionLock) -> Result<Answer, Se
     Ok(Answer::Restored(account_of(&saved)))
 }
 
-/// The server rejected the saved token. A soft logout keeps the store for a password re-login;
-/// a hard one erases the account, which then needs a fresh login.
+/// The server rejected the saved token. A soft logout keeps the store for a re-login; a hard one
+/// erases the account, which then needs a fresh login. An OAuth account is always soft: the SDK's
+/// flag is not reliable for OAuth servers, and the account can be re-logged in through the browser.
 async fn reject(
     ctx: &CoreCtx,
     saved: &SavedSession,
@@ -100,7 +99,7 @@ async fn reject(
     soft: bool,
 ) -> Result<Answer, SessionError> {
     drop(client);
-    if soft {
+    if soft || saved.oauth_client_id.is_some() {
         return Ok(Answer::SoftLogout(account_of(saved)));
     }
     erase_account(ctx, &saved.user_id).await;
@@ -146,7 +145,7 @@ async fn reauth_session(
         return Err(SessionError::NoSavedAccount);
     };
     if saved.oauth_client_id.is_some() {
-        return Err(SessionError::OauthRestoreUnsupported);
+        return Err(SessionError::OidcAccount);
     }
 
     let client = open_client(ctx, &saved, &passphrase, &store_dir).await?;
@@ -233,6 +232,8 @@ async fn on_unknown_token(ctx: &CoreCtx, client: Client, soft: bool) {
     ctx.lists().reset();
     ctx.set_client(None);
     let saved = store::saved_from_client(&client);
+    // An OAuth account is always soft, as in `reject`.
+    let soft = soft || matches!(&saved, Ok(saved) if saved.oauth_client_id.is_some());
     let user_id = client.user_id().map(|id| id.to_string());
     drop(client);
     match saved {
@@ -245,7 +246,7 @@ async fn on_unknown_token(ctx: &CoreCtx, client: Client, soft: bool) {
         }
         Ok(saved) => erase_account(ctx, &saved.user_id).await,
         Err(err) => {
-            tracing::warn!(error = %err, "rejected session is not a native Matrix session");
+            tracing::warn!(error = %err, "the rejected session cannot be saved");
             if let (false, Some(user_id)) = (soft, user_id) {
                 erase_account(ctx, &user_id).await;
             }
@@ -276,7 +277,7 @@ async fn save_tokens(ctx: &CoreCtx, client: &Client) -> Result<(), SessionError>
 }
 
 /// The first saved account, with its store passphrase and store directory.
-async fn first_saved(
+pub(super) async fn first_saved(
     ctx: &CoreCtx,
 ) -> Result<Option<(SavedSession, String, std::path::PathBuf)>, SessionError> {
     Ok(store::load_all(ctx).await?.into_iter().next())
@@ -293,20 +294,26 @@ async fn open_client(
     store::build_client(&saved.homeserver_url, store_dir, passphrase, exclude).await
 }
 
-/// The matrix-sdk session of a saved account.
-fn matrix_session(saved: &SavedSession) -> Result<AuthSession, SessionError> {
+/// The matrix-sdk session of a saved account: an OAuth session when the account has a client ID,
+/// a native Matrix one otherwise.
+fn auth_session(saved: &SavedSession) -> Result<AuthSession, SessionError> {
     let user_id = OwnedUserId::try_from(saved.user_id.as_str())
         .map_err(|err| SessionError::InvalidSaved(err.to_string()))?;
-    Ok(AuthSession::Matrix(MatrixSession {
-        meta: SessionMeta {
-            user_id,
-            device_id: OwnedDeviceId::from(saved.device_id.as_str()),
-        },
-        tokens: SessionTokens {
-            access_token: saved.access_token.clone(),
-            refresh_token: saved.refresh_token.clone(),
-        },
-    }))
+    let meta = SessionMeta {
+        user_id,
+        device_id: OwnedDeviceId::from(saved.device_id.as_str()),
+    };
+    let tokens = SessionTokens {
+        access_token: saved.access_token.clone(),
+        refresh_token: saved.refresh_token.clone(),
+    };
+    Ok(match &saved.oauth_client_id {
+        Some(client_id) => AuthSession::OAuth(Box::new(OAuthSession {
+            client_id: ClientId::new(client_id.clone()),
+            user: UserSession { meta, tokens },
+        })),
+        None => AuthSession::Matrix(MatrixSession { meta, tokens }),
+    })
 }
 
 /// Whether the request never got an answer (no network, refused connection). The SDK may wrap
@@ -904,28 +911,176 @@ mod tests {
         shut_down(&ctx);
     }
 
+    /// The saved OAuth session of [`USER`] on `homeserver`, without a refresh token.
+    fn saved_oauth_session(homeserver: &str) -> SavedSession {
+        SavedSession {
+            oauth_client_id: Some("client-id".to_owned()),
+            ..saved_session(homeserver)
+        }
+    }
+
     #[tokio::test]
-    async fn restore_with_oauth_session_is_refused() {
+    async fn restore_with_oauth_session_emits_restored_and_sets_client() {
+        let server = bare_server().await;
+        mock_whoami(
+            &server,
+            200,
+            json!({ "user_id": USER, "device_id": DEVICE }),
+        )
+        .await;
+        let dir = tempfile::tempdir().unwrap();
+        let (ctx, mut rx) = ctx_with(test_util::test_config(dir.path()));
+        seed_saved(&ctx, saved_oauth_session(&server.server().uri())).await;
+        let request = RequestId::next();
+
+        restore(&ctx, request).await;
+
+        let got = answer(&mut rx).await;
+        assert!(
+            matches!(
+                &got,
+                Some(Event::Session(SessionEvt::Restored { request: r, .. })) if *r == request
+            ),
+            "{got:?}"
+        );
+        let client = ctx.client().unwrap();
+        assert!(matches!(client.session(), Some(AuthSession::OAuth(_))));
+        shut_down(&ctx);
+    }
+
+    #[tokio::test]
+    async fn oauth_refresh_persists_tokens_and_keeps_client_id() {
+        let server = bare_server().await;
+        mock_whoami(
+            &server,
+            200,
+            json!({ "user_id": USER, "device_id": DEVICE }),
+        )
+        .await;
+        server.oauth().mock_server_metadata().ok().mount().await;
+        server
+            .oauth()
+            .mock_token()
+            .ok_with_tokens("refreshed-access", "refreshed-refresh")
+            .mount()
+            .await;
         let dir = tempfile::tempdir().unwrap();
         let (ctx, mut rx) = ctx_with(test_util::test_config(dir.path()));
         seed_saved(
             &ctx,
             SavedSession {
-                oauth_client_id: Some("client-id".to_owned()),
-                ..saved_session("http://127.0.0.1:9")
+                refresh_token: Some("old-refresh".to_owned()),
+                ..saved_oauth_session(&server.server().uri())
             },
         )
         .await;
+        restore(&ctx, RequestId::next()).await;
+        answer(&mut rx).await;
+        let client = ctx.client().unwrap();
+
+        client.refresh_access_token().await.unwrap();
+
+        assert!(
+            saved_token_is(&ctx, "refreshed-access").await,
+            "tokens not saved"
+        );
+        let saved = store::read_session(&ctx, USER).await.unwrap().unwrap();
+        assert_eq!(saved.oauth_client_id.as_deref(), Some("client-id"));
+        assert_eq!(saved.refresh_token.as_deref(), Some("refreshed-refresh"));
+        shut_down(&ctx);
+    }
+
+    #[tokio::test]
+    async fn restore_with_rejected_oauth_session_is_soft_logout_and_keeps_store() {
+        let server = bare_server().await;
+        // The SDK reads the server metadata before it tries a refresh, so it is mocked too.
+        server.oauth().mock_server_metadata().ok().mount().await;
+        // Hard rejection: the flag says the account is gone, but an OAuth account is never erased.
+        mock_whoami(&server, 401, unknown_token_body(false)).await;
+        let dir = tempfile::tempdir().unwrap();
+        let (ctx, mut rx) = ctx_with(test_util::test_config(dir.path()));
+        seed_saved(&ctx, saved_oauth_session(&server.server().uri())).await;
         let request = RequestId::next();
 
         restore(&ctx, request).await;
+
+        let got = answer(&mut rx).await;
+        assert!(
+            matches!(
+                &got,
+                Some(Event::Session(SessionEvt::SoftLogout { request: Some(r), account }))
+                    if *r == request && account.user_id.as_str() == USER
+            ),
+            "{got:?}"
+        );
+        assert!(ctx.client().is_none());
+        assert_eq!(store::load_all(&ctx).await.unwrap().len(), 1);
+        assert!(saved_token_is(&ctx, "saved-token").await);
+        shut_down(&ctx);
+    }
+
+    #[tokio::test]
+    async fn running_oauth_unknown_token_is_soft_logout_and_keeps_store() {
+        let server = bare_server().await;
+        server.oauth().mock_server_metadata().ok().mount().await;
+        // Accepted once, for the restore; every later call is rejected.
+        Mock::given(method("GET"))
+            .and(path("/_matrix/client/v3/account/whoami"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "user_id": USER,
+                "device_id": DEVICE,
+            })))
+            .up_to_n_times(1)
+            .mount(server.server())
+            .await;
+        mock_whoami(&server, 401, unknown_token_body(false)).await;
+        let dir = tempfile::tempdir().unwrap();
+        let (ctx, mut rx) = ctx_with(test_util::test_config(dir.path()));
+        seed_saved(&ctx, saved_oauth_session(&server.server().uri())).await;
+        restore(&ctx, RequestId::next()).await;
+        answer(&mut rx).await;
+        let client = ctx.client().unwrap();
+
+        assert!(client.whoami().await.is_err());
+
+        let got = await_event(&mut rx, TIMEOUT, |evt| {
+            matches!(
+                evt,
+                Event::Session(SessionEvt::SoftLogout { request: None, .. })
+            )
+        })
+        .await;
+        assert!(got.is_some(), "no SoftLogout event");
+        assert!(ctx.client().is_none());
+        assert_eq!(store::load_all(&ctx).await.unwrap().len(), 1);
+        assert!(saved_token_is(&ctx, "saved-token").await);
+    }
+
+    #[tokio::test]
+    async fn reauth_password_on_oauth_account_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let (ctx, mut rx) = ctx_with(test_util::test_config(dir.path()));
+        seed_saved(&ctx, saved_oauth_session("http://127.0.0.1:9")).await;
+        let request = RequestId::next();
+
+        SessionHandler::default()
+            .handle(
+                SessionCmd::ReauthPassword {
+                    request,
+                    password: Password("secret".to_owned()),
+                },
+                &ctx,
+            )
+            .await;
 
         assert_eq!(
             answer(&mut rx).await,
             Some(Event::Error {
                 area: Area::Session,
                 request: Some(request),
-                kind: SessionError::OauthRestoreUnsupported.kind(),
+                kind: ErrorKind::Other(
+                    "this account signs in through the browser: use ReauthOidc".to_owned()
+                ),
             })
         );
         assert!(ctx.client().is_none());
@@ -933,12 +1088,13 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn restore_with_server_error_emits_error_once() {
+    async fn restore_with_rejected_request_emits_error_once() {
         let server = bare_server().await;
+        // A 400 is not retried by the SDK (5xx is), so the answer comes at once.
         mock_whoami(
             &server,
-            500,
-            json!({ "errcode": "M_UNKNOWN", "error": "boom" }),
+            400,
+            json!({ "errcode": "M_BAD_JSON", "error": "boom" }),
         )
         .await;
         let dir = tempfile::tempdir().unwrap();
