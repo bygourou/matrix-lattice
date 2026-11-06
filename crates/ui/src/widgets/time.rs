@@ -1,0 +1,479 @@
+//! Local-time labels of timestamps: the room list rows, the timeline and its date separators,
+//! and the tooltip of a timestamp (shared helper, W5).
+//!
+//! Every function takes the zone explicitly (`tz`, usually [`local_zone`]), so the labels are
+//! testable with a fixed offset. Days are local calendar days of `tz`. A timestamp that chrono
+//! cannot represent gives an empty string, never a panic.
+//!
+//! The rules:
+//! - room list ([`room_list_label`]): today the clock; 1 to 6 days ago the short weekday
+//!   (`Mon`); otherwise `12 Oct`, or `12 Oct 2024` when the year differs from now's.
+//! - date separator ([`date_separator`]): `Today`, `Yesterday`, the weekday for 2 to 6 days
+//!   ago (`Monday`), otherwise `Wednesday, 12 October`, with the year when it differs.
+//! - timeline ([`timeline_time`], the clock) and tooltip ([`full_timestamp`],
+//!   `Wed, 12 Oct 2024, 14:07:09`).
+//! - a timestamp after now (clock skew) is never "Yesterday": the same day shows the clock
+//!   (or `Today`), any other day its date.
+//!
+//! W6's `screens/room_list/time.rs` (UTC-only `format_time`) should switch to
+//! [`room_list_label`] with [`local_zone`] and [`now_ms`], then drop its own weekday and month
+//! keys (`w6-room-list-*`). The names and clock parts are Fluent messages in `i18n/en/w5.ftl`
+//! (`w5-time-*`).
+
+use chrono::{DateTime, Datelike, FixedOffset, Local, Offset, TimeZone, Timelike, Utc, Weekday};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use crate::t;
+
+/// How clock times are written.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ClockFormat {
+    /// `14:07`, the 24-hour clock.
+    H24,
+    /// `2:07 PM`, the 12-hour clock.
+    H12,
+}
+
+/// Days back from today that still show a weekday in the room list.
+const WEEKDAY_DAYS: i64 = 6;
+
+/// The current time, milliseconds since the Unix epoch. A clock before 1970 reads as 0.
+pub fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|elapsed| u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX))
+        .unwrap_or(0)
+}
+
+/// The zone of this machine.
+pub fn local_zone() -> Local {
+    Local
+}
+
+/// A zone with a fixed offset of `hours` from UTC, for tests and the gallery (which has no
+/// chrono dependency). Hours out of range give UTC.
+pub fn fixed_zone(hours: i32) -> FixedOffset {
+    FixedOffset::east_opt(hours.saturating_mul(3600)).unwrap_or_else(|| Utc.fix())
+}
+
+/// The clock of `ts_ms` in `tz`: `14:07` or `2:07 PM`. Empty when out of range.
+pub fn clock<Tz: TimeZone>(ts_ms: u64, tz: &Tz, format: ClockFormat) -> String {
+    at(ts_ms, tz)
+        .map(|dt| clock_of(&dt, format, false))
+        .unwrap_or_default()
+}
+
+/// The clock of a message in a timeline. Same as [`clock`].
+pub fn timeline_time<Tz: TimeZone>(ts_ms: u64, tz: &Tz, format: ClockFormat) -> String {
+    clock(ts_ms, tz, format)
+}
+
+/// The room list label of a last activity at `ts_ms`, seen at `now_ms`, in `tz`:
+/// the clock today, the short weekday within the last 6 days, otherwise `12 Oct`, or
+/// `12 Oct 2024` when the year differs from now's. Empty when out of range.
+pub fn room_list_label<Tz: TimeZone>(
+    ts_ms: u64,
+    now_ms: u64,
+    tz: &Tz,
+    format: ClockFormat,
+) -> String {
+    let Some((dt, now)) = pair(ts_ms, now_ms, tz) else {
+        return String::new();
+    };
+    match days_before(&now, &dt) {
+        0 => clock_of(&dt, format, false),
+        days if (1..=WEEKDAY_DAYS).contains(&days) => weekday_short(dt.weekday()),
+        _ => short_date(&dt, &now),
+    }
+}
+
+/// The date separator above the timeline messages of `ts_ms`, seen at `now_ms`, in `tz`:
+/// `Today`, `Yesterday`, the weekday for 2 to 6 days ago, otherwise `Wednesday, 12 October`
+/// (with the year when it differs from now's). Empty when out of range.
+pub fn date_separator<Tz: TimeZone>(ts_ms: u64, now_ms: u64, tz: &Tz) -> String {
+    let Some((dt, now)) = pair(ts_ms, now_ms, tz) else {
+        return String::new();
+    };
+    match days_before(&now, &dt) {
+        0 => t!("w5-time-today"),
+        1 => t!("w5-time-yesterday"),
+        days if (2..=WEEKDAY_DAYS).contains(&days) => weekday_long(dt.weekday()),
+        _ => long_date(&dt, &now),
+    }
+}
+
+/// The full timestamp of `ts_ms` in `tz`, for tooltips: `Wed, 12 Oct 2024, 14:07:09`. Empty
+/// when out of range.
+pub fn full_timestamp<Tz: TimeZone>(ts_ms: u64, tz: &Tz, format: ClockFormat) -> String {
+    let Some(dt) = at(ts_ms, tz) else {
+        return String::new();
+    };
+    let date = t!(
+        "w5-time-timestamp-date",
+        weekday = weekday_short(dt.weekday()),
+        day = dt.day(),
+        month = month_short(dt.month()),
+        year = dt.year(),
+    );
+    let time = clock_of(&dt, format, true);
+    t!("w5-time-timestamp", date = date, time = time)
+}
+
+/// `ts_ms` in `tz`, or `None` when chrono cannot represent it.
+fn at<Tz: TimeZone>(ts_ms: u64, tz: &Tz) -> Option<DateTime<Tz>> {
+    let ms = i64::try_from(ts_ms).ok()?;
+    DateTime::<Utc>::from_timestamp_millis(ms).map(|utc| utc.with_timezone(tz))
+}
+
+/// `ts_ms` and `now_ms` in `tz`, when both are in range.
+fn pair<Tz: TimeZone>(ts_ms: u64, now_ms: u64, tz: &Tz) -> Option<(DateTime<Tz>, DateTime<Tz>)> {
+    Some((at(ts_ms, tz)?, at(now_ms, tz)?))
+}
+
+/// Local calendar days from `dt` back to `now`: 0 is today, 1 yesterday, negative the future.
+fn days_before<Tz: TimeZone>(now: &DateTime<Tz>, dt: &DateTime<Tz>) -> i64 {
+    now.date_naive()
+        .signed_duration_since(dt.date_naive())
+        .num_days()
+}
+
+/// The clock of `dt`, with the seconds when asked.
+fn clock_of<Tz: TimeZone>(dt: &DateTime<Tz>, format: ClockFormat, seconds: bool) -> String {
+    let minute = format!("{:02}", dt.minute());
+    let second = format!("{:02}", dt.second());
+    match format {
+        ClockFormat::H24 => {
+            let hour = format!("{:02}", dt.hour());
+            if seconds {
+                t!(
+                    "w5-time-clock-24-seconds",
+                    hour = hour,
+                    minute = minute,
+                    second = second
+                )
+            } else {
+                t!("w5-time-clock-24", hour = hour, minute = minute)
+            }
+        }
+        ClockFormat::H12 => {
+            let period = if dt.hour() < 12 {
+                t!("w5-time-am")
+            } else {
+                t!("w5-time-pm")
+            };
+            let hour = match dt.hour() % 12 {
+                0 => 12,
+                h => h,
+            };
+            if seconds {
+                t!(
+                    "w5-time-clock-12-seconds",
+                    hour = hour,
+                    minute = minute,
+                    second = second,
+                    period = period,
+                )
+            } else {
+                t!(
+                    "w5-time-clock-12",
+                    hour = hour,
+                    minute = minute,
+                    period = period
+                )
+            }
+        }
+    }
+}
+
+/// `12 Oct`, or `12 Oct 2024` when the year of `dt` differs from `now`'s.
+fn short_date<Tz: TimeZone>(dt: &DateTime<Tz>, now: &DateTime<Tz>) -> String {
+    let day = dt.day();
+    let month = month_short(dt.month());
+    if dt.year() == now.year() {
+        t!("w5-time-date-short", day = day, month = month)
+    } else {
+        t!(
+            "w5-time-date-short-year",
+            day = day,
+            month = month,
+            year = dt.year()
+        )
+    }
+}
+
+/// `Wednesday, 12 October`, or with the year when it differs from `now`'s.
+fn long_date<Tz: TimeZone>(dt: &DateTime<Tz>, now: &DateTime<Tz>) -> String {
+    let weekday = weekday_long(dt.weekday());
+    let day = dt.day();
+    let month = month_long(dt.month());
+    if dt.year() == now.year() {
+        t!(
+            "w5-time-date-long",
+            weekday = weekday,
+            day = day,
+            month = month
+        )
+    } else {
+        t!(
+            "w5-time-date-long-year",
+            weekday = weekday,
+            day = day,
+            month = month,
+            year = dt.year(),
+        )
+    }
+}
+
+/// The full weekday name, e.g. `Wednesday`.
+fn weekday_long(day: Weekday) -> String {
+    match day {
+        Weekday::Sun => t!("w5-time-weekday-sun"),
+        Weekday::Mon => t!("w5-time-weekday-mon"),
+        Weekday::Tue => t!("w5-time-weekday-tue"),
+        Weekday::Wed => t!("w5-time-weekday-wed"),
+        Weekday::Thu => t!("w5-time-weekday-thu"),
+        Weekday::Fri => t!("w5-time-weekday-fri"),
+        Weekday::Sat => t!("w5-time-weekday-sat"),
+    }
+}
+
+/// The short weekday name, e.g. `Wed`.
+fn weekday_short(day: Weekday) -> String {
+    match day {
+        Weekday::Sun => t!("w5-time-weekday-short-sun"),
+        Weekday::Mon => t!("w5-time-weekday-short-mon"),
+        Weekday::Tue => t!("w5-time-weekday-short-tue"),
+        Weekday::Wed => t!("w5-time-weekday-short-wed"),
+        Weekday::Thu => t!("w5-time-weekday-short-thu"),
+        Weekday::Fri => t!("w5-time-weekday-short-fri"),
+        Weekday::Sat => t!("w5-time-weekday-short-sat"),
+    }
+}
+
+/// The full month name for `month` (1 to 12), e.g. `October`.
+fn month_long(month: u32) -> String {
+    match month {
+        1 => t!("w5-time-month-jan"),
+        2 => t!("w5-time-month-feb"),
+        3 => t!("w5-time-month-mar"),
+        4 => t!("w5-time-month-apr"),
+        5 => t!("w5-time-month-may"),
+        6 => t!("w5-time-month-jun"),
+        7 => t!("w5-time-month-jul"),
+        8 => t!("w5-time-month-aug"),
+        9 => t!("w5-time-month-sep"),
+        10 => t!("w5-time-month-oct"),
+        11 => t!("w5-time-month-nov"),
+        _ => t!("w5-time-month-dec"),
+    }
+}
+
+/// The short month name for `month` (1 to 12), e.g. `Oct`.
+fn month_short(month: u32) -> String {
+    match month {
+        1 => t!("w5-time-month-short-jan"),
+        2 => t!("w5-time-month-short-feb"),
+        3 => t!("w5-time-month-short-mar"),
+        4 => t!("w5-time-month-short-apr"),
+        5 => t!("w5-time-month-short-may"),
+        6 => t!("w5-time-month-short-jun"),
+        7 => t!("w5-time-month-short-jul"),
+        8 => t!("w5-time-month-short-aug"),
+        9 => t!("w5-time-month-short-sep"),
+        10 => t!("w5-time-month-short-oct"),
+        11 => t!("w5-time-month-short-nov"),
+        _ => t!("w5-time-month-short-dec"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use chrono::{FixedOffset, NaiveDate};
+
+    use super::*;
+
+    /// The zone of most tests: +02:00.
+    fn plus_two() -> FixedOffset {
+        fixed_zone(2)
+    }
+
+    /// The zone of the midnight test: +10:00.
+    fn plus_ten() -> FixedOffset {
+        fixed_zone(10)
+    }
+
+    /// Milliseconds since the epoch of a wall-clock time in `tz`.
+    fn local_ms<Tz: TimeZone>(tz: &Tz, y: i32, mo: u32, d: u32, h: u32, mi: u32, s: u32) -> u64 {
+        let naive = NaiveDate::from_ymd_opt(y, mo, d)
+            .unwrap()
+            .and_hms_opt(h, mi, s)
+            .unwrap();
+        let ms = naive
+            .and_local_timezone(tz.clone())
+            .single()
+            .unwrap()
+            .timestamp_millis();
+        u64::try_from(ms).unwrap()
+    }
+
+    /// Milliseconds of a UTC wall-clock time.
+    fn utc_ms(y: i32, mo: u32, d: u32, h: u32, mi: u32, s: u32) -> u64 {
+        local_ms(&Utc, y, mo, d, h, mi, s)
+    }
+
+    #[test]
+    fn clock_in_24_and_12_hours() {
+        let tz = plus_two();
+        let at = local_ms(&tz, 2024, 10, 16, 14, 7, 9);
+        assert_eq!(clock(at, &tz, ClockFormat::H24), "14:07");
+        assert_eq!(clock(at, &tz, ClockFormat::H12), "2:07 PM");
+        let midnight = local_ms(&tz, 2024, 10, 16, 0, 5, 0);
+        assert_eq!(clock(midnight, &tz, ClockFormat::H24), "00:05");
+        assert_eq!(clock(midnight, &tz, ClockFormat::H12), "12:05 AM");
+        let noon = local_ms(&tz, 2024, 10, 16, 12, 30, 0);
+        assert_eq!(clock(noon, &tz, ClockFormat::H12), "12:30 PM");
+        assert_eq!(timeline_time(at, &tz, ClockFormat::H24), "14:07");
+    }
+
+    #[test]
+    fn zone_moves_the_midnight_boundary() {
+        // Seen at 12:00 on 16 Oct in +10:00, which is 02:00 UTC.
+        let now = utc_ms(2024, 10, 16, 2, 0, 0);
+        // 15 Oct 14:30 UTC is 16 Oct 00:30 in +10:00: today there, yesterday in UTC.
+        let ts = utc_ms(2024, 10, 15, 14, 30, 0);
+        assert_eq!(
+            room_list_label(ts, now, &plus_ten(), ClockFormat::H24),
+            "00:30"
+        );
+        assert_eq!(date_separator(ts, now, &plus_ten()), "Today");
+        assert_eq!(room_list_label(ts, now, &Utc, ClockFormat::H24), "Tue");
+        assert_eq!(date_separator(ts, now, &Utc), "Yesterday");
+    }
+
+    #[test]
+    fn year_boundary_shows_weekday_then_date_with_year() {
+        let tz = plus_two();
+        // Tuesday 31 Dec 2024 12:00, seen on Thursday 2 Jan 2025.
+        let ts = local_ms(&tz, 2024, 12, 31, 12, 0, 0);
+        let now = local_ms(&tz, 2025, 1, 2, 10, 0, 0);
+        assert_eq!(room_list_label(ts, now, &tz, ClockFormat::H24), "Tue");
+        assert_eq!(date_separator(ts, now, &tz), "Tuesday");
+        // Seen on 10 Jan 2025: the date, with the year of the message.
+        let later = local_ms(&tz, 2025, 1, 10, 10, 0, 0);
+        assert_eq!(
+            room_list_label(ts, later, &tz, ClockFormat::H24),
+            "31 Dec 2024"
+        );
+        assert_eq!(date_separator(ts, later, &tz), "Tuesday, 31 December 2024");
+    }
+
+    #[test]
+    fn six_and_seven_days_ago_at_the_edge() {
+        let tz = plus_two();
+        // Monday 14 Oct 2024 10:00, the now of the test.
+        let now = local_ms(&tz, 2024, 10, 14, 10, 0, 0);
+        // Tuesday 8 Oct: six days back, the weekday.
+        let six = local_ms(&tz, 2024, 10, 8, 9, 0, 0);
+        assert_eq!(room_list_label(six, now, &tz, ClockFormat::H24), "Tue");
+        assert_eq!(date_separator(six, now, &tz), "Tuesday");
+        // Monday 7 Oct: seven days back, the date.
+        let seven = local_ms(&tz, 2024, 10, 7, 9, 0, 0);
+        assert_eq!(room_list_label(seven, now, &tz, ClockFormat::H24), "7 Oct");
+        assert_eq!(date_separator(seven, now, &tz), "Monday, 7 October");
+    }
+
+    #[test]
+    fn separator_names_today_and_yesterday() {
+        let tz = plus_two();
+        let now = local_ms(&tz, 2024, 10, 16, 12, 0, 0);
+        let today_midnight = local_ms(&tz, 2024, 10, 16, 0, 0, 0);
+        let yesterday_late = local_ms(&tz, 2024, 10, 15, 23, 59, 0);
+        let two_days = local_ms(&tz, 2024, 10, 14, 8, 0, 0);
+        assert_eq!(date_separator(today_midnight, now, &tz), "Today");
+        assert_eq!(date_separator(yesterday_late, now, &tz), "Yesterday");
+        assert_eq!(date_separator(two_days, now, &tz), "Monday");
+        assert_eq!(
+            room_list_label(yesterday_late, now, &tz, ClockFormat::H24),
+            "Tue"
+        );
+    }
+
+    #[test]
+    fn future_timestamps_are_never_yesterday() {
+        let tz = plus_two();
+        let now = local_ms(&tz, 2024, 10, 16, 12, 0, 0);
+        // Later the same day: the clock, or Today in the separator.
+        let later_today = local_ms(&tz, 2024, 10, 16, 20, 0, 0);
+        assert_eq!(
+            room_list_label(later_today, now, &tz, ClockFormat::H24),
+            "20:00"
+        );
+        assert_eq!(date_separator(later_today, now, &tz), "Today");
+        // Tomorrow: the date, both in the room list and the separator.
+        let tomorrow = local_ms(&tz, 2024, 10, 17, 9, 0, 0);
+        assert_eq!(
+            room_list_label(tomorrow, now, &tz, ClockFormat::H24),
+            "17 Oct"
+        );
+        assert_eq!(date_separator(tomorrow, now, &tz), "Thursday, 17 October");
+    }
+
+    #[test]
+    fn room_list_label_follows_the_clock_format() {
+        let tz = plus_two();
+        let now = local_ms(&tz, 2024, 10, 16, 18, 0, 0);
+        let ts = local_ms(&tz, 2024, 10, 16, 14, 7, 0);
+        assert_eq!(room_list_label(ts, now, &tz, ClockFormat::H12), "2:07 PM");
+    }
+
+    #[test]
+    fn full_timestamp_has_the_date_and_the_seconds() {
+        let tz = plus_two();
+        let ts = local_ms(&tz, 2024, 10, 12, 14, 7, 9);
+        assert_eq!(
+            full_timestamp(ts, &tz, ClockFormat::H24),
+            "Sat, 12 Oct 2024, 14:07:09"
+        );
+        assert_eq!(
+            full_timestamp(ts, &tz, ClockFormat::H12),
+            "Sat, 12 Oct 2024, 2:07:09 PM"
+        );
+    }
+
+    #[test]
+    fn out_of_range_timestamps_give_empty_labels() {
+        let tz = plus_two();
+        let now = local_ms(&tz, 2024, 10, 16, 12, 0, 0);
+        let huge = [u64::MAX, i64::MAX as u64, 1 << 62];
+        for ts in huge {
+            assert_eq!(clock(ts, &tz, ClockFormat::H24), "");
+            assert_eq!(timeline_time(ts, &tz, ClockFormat::H12), "");
+            assert_eq!(room_list_label(ts, now, &tz, ClockFormat::H24), "");
+            assert_eq!(date_separator(ts, now, &tz), "");
+            assert_eq!(full_timestamp(ts, &tz, ClockFormat::H24), "");
+        }
+        // An out-of-range "now" gives the same empty label.
+        let ts = local_ms(&tz, 2024, 10, 16, 9, 0, 0);
+        assert_eq!(room_list_label(ts, u64::MAX, &tz, ClockFormat::H24), "");
+        assert_eq!(date_separator(ts, u64::MAX, &tz), "");
+    }
+
+    #[test]
+    fn edge_of_the_representable_range_does_not_panic() {
+        // The last millisecond chrono represents (9999-12-31 23:59:59.999 UTC), then the next.
+        let last = 253_402_300_799_999_u64;
+        let tz = plus_two();
+        let _ = clock(last, &tz, ClockFormat::H12);
+        let _ = room_list_label(last, last, &tz, ClockFormat::H24);
+        let _ = date_separator(last, 0, &tz);
+        let _ = full_timestamp(last, &Utc, ClockFormat::H24);
+        let _ = full_timestamp(last + 1, &Utc, ClockFormat::H24);
+    }
+
+    #[test]
+    fn local_zone_and_now_are_usable() {
+        assert!(now_ms() > utc_ms(2024, 1, 1, 0, 0, 0));
+        let label = room_list_label(now_ms(), now_ms(), &local_zone(), ClockFormat::H24);
+        assert_eq!(label.len(), 5, "clock of today, got {label:?}");
+    }
+}
