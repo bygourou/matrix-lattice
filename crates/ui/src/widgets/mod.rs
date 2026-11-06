@@ -14,6 +14,7 @@ pub mod separator;
 pub mod spinner;
 pub mod tabs;
 pub mod text_field;
+pub mod time;
 pub mod toast;
 pub mod toggle;
 pub mod tooltip;

@@ -26,3 +26,66 @@ w5-emoji-attribution = Emoji graphics: Twemoji, © Twitter, Inc. and other contr
 
 # Display widgets (W5.3a): the text shown next to a spinner. Element: "Loading".
 w5-spinner-label = Loading
+
+# Local time (ui::widgets::time). The parts of a clock or a date are passed in as arguments,
+# so a language can reorder them; the zero padding of the minutes is done in code.
+w5-time-today = Today
+w5-time-yesterday = Yesterday
+w5-time-am = AM
+w5-time-pm = PM
+w5-time-clock-24 = { $hour }:{ $minute }
+w5-time-clock-24-seconds = { $hour }:{ $minute }:{ $second }
+w5-time-clock-12 = { $hour }:{ $minute } { $period }
+w5-time-clock-12-seconds = { $hour }:{ $minute }:{ $second } { $period }
+w5-time-weekday-sun = Sunday
+w5-time-weekday-mon = Monday
+w5-time-weekday-tue = Tuesday
+w5-time-weekday-wed = Wednesday
+w5-time-weekday-thu = Thursday
+w5-time-weekday-fri = Friday
+w5-time-weekday-sat = Saturday
+w5-time-weekday-short-sun = Sun
+w5-time-weekday-short-mon = Mon
+w5-time-weekday-short-tue = Tue
+w5-time-weekday-short-wed = Wed
+w5-time-weekday-short-thu = Thu
+w5-time-weekday-short-fri = Fri
+w5-time-weekday-short-sat = Sat
+w5-time-month-jan = January
+w5-time-month-feb = February
+w5-time-month-mar = March
+w5-time-month-apr = April
+w5-time-month-may = May
+w5-time-month-jun = June
+w5-time-month-jul = July
+w5-time-month-aug = August
+w5-time-month-sep = September
+w5-time-month-oct = October
+w5-time-month-nov = November
+w5-time-month-dec = December
+w5-time-month-short-jan = Jan
+w5-time-month-short-feb = Feb
+w5-time-month-short-mar = Mar
+w5-time-month-short-apr = Apr
+w5-time-month-short-may = May
+w5-time-month-short-jun = Jun
+w5-time-month-short-jul = Jul
+w5-time-month-short-aug = Aug
+w5-time-month-short-sep = Sep
+w5-time-month-short-oct = Oct
+w5-time-month-short-nov = Nov
+w5-time-month-short-dec = Dec
+w5-time-date-short = { $day } { $month }
+w5-time-date-short-year = { $day } { $month } { $year }
+w5-time-date-long = { $weekday }, { $day } { $month }
+w5-time-date-long-year = { $weekday }, { $day } { $month } { $year }
+w5-time-timestamp-date = { $weekday }, { $day } { $month } { $year }
+w5-time-timestamp = { $date }, { $time }
+
+# Tests of the Fluent arguments (ui i18n tests only, not shown to users).
+w5-test-greeting = Hello { $name }
+w5-test-count =
+    { $count ->
+        [one] { $count } item
+       *[other] { $count } items
+    }

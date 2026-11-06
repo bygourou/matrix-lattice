@@ -3,8 +3,12 @@
 //! English-only for now; W5.11 adds languages, a runtime switch and RTL behind the
 //! same [`t!`](crate::t) macro. Call sites never change when that lands.
 
-use fluent::{FluentBundle, FluentResource};
+use fluent::{FluentArgs, FluentBundle, FluentResource};
 use unic_langid::LanguageIdentifier;
+
+/// A value of a Fluent argument: a string or a number (`i64`, `u64`, `usize`, `f64`, ...).
+/// `t!` converts its `name = value` pairs with `From`, so call sites pass the value as is.
+pub use fluent::FluentValue;
 
 /// The Fluent sources compiled into the binary, as (file name, contents), one per workstream.
 const SOURCES: [(&str, &str); 4] = [
@@ -57,25 +61,44 @@ fn report(errors: &mut Vec<String>, message: String) {
     errors.push(message);
 }
 
+/// Formats the message `key` for the current language, with `args` when there are some.
+/// Returns the key itself when the message is missing, so a gap shows up on screen instead
+/// of crashing. Fluent errors (a missing argument, say) are logged and the text is kept.
+fn format_message(
+    bundle: &FluentBundle<FluentResource>,
+    key: &str,
+    args: Option<&FluentArgs>,
+) -> String {
+    let Some(message) = bundle.get_message(key) else {
+        tracing::debug!(key, "missing translation key");
+        return key.to_owned();
+    };
+    let Some(pattern) = message.value() else {
+        tracing::debug!(key, "translation message has no value");
+        return key.to_owned();
+    };
+    let mut errors = Vec::new();
+    let text = bundle.format_pattern(pattern, args, &mut errors);
+    if !errors.is_empty() {
+        tracing::debug!(key, ?errors, "translation formatting errors");
+    }
+    text.into_owned()
+}
+
 /// Formats the message `key` for the current language. Returns the key itself when the
 /// message is missing, so a gap shows up on screen instead of crashing.
 pub fn tr(key: &str) -> String {
-    LOADED.with(|loaded| {
-        let Some(message) = loaded.bundle.get_message(key) else {
-            tracing::debug!(key, "missing translation key");
-            return key.to_owned();
-        };
-        let Some(pattern) = message.value() else {
-            tracing::debug!(key, "translation message has no value");
-            return key.to_owned();
-        };
-        let mut errors = Vec::new();
-        let text = loaded.bundle.format_pattern(pattern, None, &mut errors);
-        if !errors.is_empty() {
-            tracing::debug!(key, ?errors, "translation formatting errors");
-        }
-        text.into_owned()
-    })
+    LOADED.with(|loaded| format_message(&loaded.bundle, key, None))
+}
+
+/// Formats the message `key` with the named arguments `args` (`{ $name }` in the message).
+/// Prefer the [`t!`](crate::t) macro, which builds `args` from `name = value` pairs.
+pub fn tr_args<'a, const N: usize>(key: &str, args: [(&'a str, FluentValue<'a>); N]) -> String {
+    let mut fluent_args = FluentArgs::with_capacity(N);
+    for (name, value) in args {
+        fluent_args.set(name, value);
+    }
+    LOADED.with(|loaded| format_message(&loaded.bundle, key, Some(&fluent_args)))
 }
 
 /// Parse and overlap errors found while building the bundle. Empty when all is well.
@@ -85,10 +108,19 @@ pub fn load_errors() -> Vec<String> {
 
 /// Looks up a user-visible string by its Fluent key, e.g. `t!("w5-placeholder")`.
 /// Every string shown to the user goes through this macro.
+///
+/// With arguments: `t!("w5-test-greeting", name = "Ada")`, `t!("w6-x", count = 3usize)`.
+/// Numbers select plural variants in the message (`{ $count -> [one] ... *[other] ... }`).
 #[macro_export]
 macro_rules! t {
     ($key:literal) => {
         $crate::i18n::tr($key)
+    };
+    ($key:literal, $($name:ident = $value:expr),+ $(,)?) => {
+        $crate::i18n::tr_args(
+            $key,
+            [$((stringify!($name), $crate::i18n::FluentValue::from($value))),+],
+        )
     };
 }
 
@@ -107,6 +139,32 @@ mod tests {
     #[test]
     fn missing_key_returns_key() {
         assert_eq!(tr("no-such-key"), "no-such-key");
+    }
+
+    #[test]
+    fn string_argument_is_interpolated() {
+        assert_eq!(crate::t!("w5-test-greeting", name = "Ada"), "Hello Ada");
+        let owned = String::from("Grace");
+        assert_eq!(crate::t!("w5-test-greeting", name = owned), "Hello Grace");
+    }
+
+    #[test]
+    fn number_argument_selects_the_plural_variant() {
+        assert_eq!(crate::t!("w5-test-count", count = 1usize), "1 item");
+        assert_eq!(crate::t!("w5-test-count", count = 3usize), "3 items");
+        assert_eq!(crate::t!("w5-test-count", count = 0i64), "0 items");
+        assert_eq!(crate::t!("w5-test-count", count = 1u32,), "1 item");
+    }
+
+    #[test]
+    fn missing_argument_keeps_the_text() {
+        // Fluent reports the missing variable and writes it as `{$name}`: no panic.
+        assert_eq!(tr_args("w5-test-greeting", []), "Hello {$name}");
+    }
+
+    #[test]
+    fn missing_key_with_arguments_returns_key() {
+        assert_eq!(crate::t!("no-such-key", name = "Ada"), "no-such-key");
     }
 
     #[test]
