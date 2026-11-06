@@ -1,21 +1,32 @@
-//! Gallery page of the room list (W6, task 6.3a1). The page keeps the screen state: its
-//! messages (selection moves, the list's scroll and measures) are applied to it, and the
-//! commands the screen queues are logged. Fixtures are plain `lattice_core::api` data; no
-//! network.
+//! Gallery page of the room list (W6, tasks 6.3a1 and 6.3a2). The page keeps the screen state:
+//! its messages (selection moves, the list's scroll and measures, the header and the context
+//! menu) are applied to it, and the commands the screen queues are logged. Fixtures are plain
+//! `lattice_core::api` data; no network.
 
-use iced::Element;
+use iced::{Element, Point};
 use lattice_core::api::ListDiff;
-use ui::screens::room_list::{Message, State};
+use lattice_core::api::rooms::RoomListFilter;
+use ui::screens::room_list::{Message, RoomAction, State};
 
 use crate::fixtures::screens::room_list as fixtures;
 use crate::registry::{Page, PageMsg, PageView};
 
-/// The page, with fixtures `default`, `selected` (the second row selected), `long` (500
-/// rows, to check that only the visible rows are drawn) and `empty` (no rows).
+/// The page, with fixtures `default`, `selected` (the second row selected), `filtered` (the
+/// Unread chip selected), `context_menu` (the context menu open on the first row),
+/// `leave_confirm` (the leave confirmation open on the first row), `long` (500 rows, to check
+/// that only the visible rows are drawn) and `empty` (no rows).
 pub fn page() -> Page {
     Page {
         name: "room_list",
-        fixtures: &["default", "selected", "long", "empty"],
+        fixtures: &[
+            "default",
+            "selected",
+            "filtered",
+            "context_menu",
+            "leave_confirm",
+            "long",
+            "empty",
+        ],
         build,
     }
 }
@@ -25,10 +36,27 @@ fn build(fixture: &str) -> Box<dyn PageView> {
     state.init();
     // The fixture is already loaded: the first query is not logged.
     let _ = state.take_outbox();
-    let _ = state.on_diff(ListDiff::Reset(fixtures::rooms(fixture)));
+    let rooms = fixtures::rooms(fixture);
+    let first = rooms.first().map(|room| room.id.clone());
+    let _ = state.on_diff(ListDiff::Reset(rooms));
     if fixture == "selected" {
         let _ = state.update(Message::SelectNext);
         let _ = state.update(Message::SelectNext);
+    }
+    if fixture == "filtered" {
+        let _ = state.update(Message::Filter(RoomListFilter::Unread));
+        let _ = state.take_outbox();
+    }
+    if let Some(first) = first {
+        match fixture {
+            "context_menu" => {
+                let _ = state.update(Message::OpenMenu(first, Point::new(40.0, 120.0)));
+            }
+            "leave_confirm" => {
+                let _ = state.update(Message::MenuAction(first, RoomAction::Leave));
+            }
+            _ => {}
+        }
     }
     Box::new(RoomListPage {
         state,
@@ -114,5 +142,29 @@ mod tests {
     fn empty_list_draws_no_room() {
         let out = dump("empty");
         assert!(!out.contains("Alice Martin"), "{out}");
+    }
+
+    #[test]
+    fn default_shows_the_header_chips() {
+        let out = dump("default");
+        for wanted in ["Favourites", "Unread"] {
+            assert!(out.contains(wanted), "{wanted} missing from:\n{out}");
+        }
+    }
+
+    #[test]
+    fn context_menu_fixture_lists_the_room_entries() {
+        let out = dump("context_menu");
+        for wanted in ["Mark as read", "Leave"] {
+            assert!(out.contains(wanted), "{wanted} missing from:\n{out}");
+        }
+    }
+
+    #[test]
+    fn leave_confirm_fixture_asks_before_leaving() {
+        let out = dump("leave_confirm");
+        for wanted in ["Leave room?", "Cancel"] {
+            assert!(out.contains(wanted), "{wanted} missing from:\n{out}");
+        }
     }
 }
