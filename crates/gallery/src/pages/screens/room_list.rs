@@ -6,7 +6,10 @@
 use iced::{Element, Point};
 use lattice_core::api::ListDiff;
 use lattice_core::api::rooms::RoomListFilter;
+use ui::app;
+use ui::extensions::{ExtCtx, Extensions};
 use ui::screens::room_list::{Message, RoomAction, State};
+use ui::screens::{call, extras};
 
 use crate::fixtures::screens::room_list as fixtures;
 use crate::registry::{Page, PageMsg, PageView};
@@ -60,20 +63,31 @@ fn build(fixture: &str) -> Box<dyn PageView> {
     }
     Box::new(RoomListPage {
         state,
+        extensions: Extensions::new(),
+        extras: extras::State,
+        call: call::State,
         log: Vec::new(),
     })
 }
 
-/// The page: the screen, its messages wrapped as [`PageMsg`], and the log of its commands.
+/// The page: the screen, the extension registries it draws its menus from, its messages
+/// wrapped as [`PageMsg`], and the log of its commands.
 struct RoomListPage {
     state: State,
+    extensions: Extensions,
+    extras: extras::State,
+    call: call::State,
     /// Commands queued since the last [`PageView::take_log`].
     log: Vec<String>,
 }
 
 impl PageView for RoomListPage {
     fn view(&self) -> Element<'_, PageMsg> {
-        self.state.view().map(PageMsg::new)
+        let ctx = ExtCtx {
+            extras: &self.extras,
+            call: &self.call,
+        };
+        self.state.view(&self.extensions, &ctx).map(map_message)
     }
 
     /// Applies a screen message. The commands it queued are logged; nothing answers them.
@@ -92,6 +106,19 @@ impl PageView for RoomListPage {
         std::mem::take(&mut self.log)
     }
 }
+
+/// Wraps an app message the screen emits: the room list's own messages keep their type, the
+/// others (none is drawn by this page) become [`Other`].
+fn map_message(message: app::Message) -> PageMsg {
+    match message {
+        app::Message::RoomList(message) => PageMsg::new(message),
+        _ => PageMsg::new(Other),
+    }
+}
+
+/// An app message the room list page does not handle.
+#[derive(Debug)]
+struct Other;
 
 #[cfg(test)]
 mod tests {

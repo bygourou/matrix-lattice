@@ -277,10 +277,7 @@ impl State {
     /// Handles a message.
     pub fn update(&mut self, message: Message) -> Task<Message> {
         match message {
-            Message::Tile(m) => {
-                self.tiles.update(m);
-                Task::none()
-            }
+            Message::Tile(m) => self.tiles.update(m).map(Message::Tile),
             Message::Action(m) => {
                 self.actions.update(m);
                 self.actions

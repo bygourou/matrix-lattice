@@ -494,20 +494,27 @@ impl App {
                 tracing::debug!("clipboard files requested: no clipboard file access in ui yet");
                 Task::none()
             }
+            // The user is told the files were not sent rather than losing them silently.
             Intent::Upload(attachments) => {
                 tracing::debug!(
                     count = attachments.len(),
                     "upload requested: the upload flow is 6.5b"
                 );
+                self.error_toast(t!("w6-app-upload-unavailable"));
                 Task::none()
             }
             Intent::Notify(text) => {
-                let id = self.next_toast_id;
-                self.next_toast_id = self.next_toast_id.wrapping_add(1);
-                self.shell.push_toast(Toast::new(id, Kind::Error, text));
+                self.error_toast(text);
                 Task::none()
             }
         }
+    }
+
+    /// Shows an error toast.
+    fn error_toast(&mut self, text: String) {
+        let id = self.next_toast_id;
+        self.next_toast_id = self.next_toast_id.wrapping_add(1);
+        self.shell.push_toast(Toast::new(id, Kind::Error, text));
     }
 
     /// Opens what the shell asked for: the user settings, or a verification flow.
@@ -592,7 +599,7 @@ impl App {
         };
         let panes = screens::shell::Panes {
             space_bar_slots: self.extensions.space_bar.views(&ctx, &SpaceBarTarget),
-            room_list: self.room_list.view().map(Message::RoomList),
+            room_list: self.room_list.view(&self.extensions, &ctx),
             room: self.room.view(
                 &self.extensions,
                 &ctx,
@@ -641,7 +648,13 @@ impl App {
             Screen::ServerInfo => self.server_info.view().map(Message::ServerInfo),
             Screen::Auth => self.auth.view().map(Message::Auth),
             Screen::Shell => self.shell_view(),
-            Screen::RoomList => self.room_list.view().map(Message::RoomList),
+            Screen::RoomList => self.room_list.view(
+                &self.extensions,
+                &ExtCtx {
+                    extras: &self.extras,
+                    call: &self.call,
+                },
+            ),
             Screen::Room => {
                 let ctx = ExtCtx {
                     extras: &self.extras,

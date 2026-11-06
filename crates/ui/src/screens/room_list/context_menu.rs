@@ -8,6 +8,8 @@
 use lattice_core::api::rooms::{Membership, RoomSummary};
 
 use super::Message;
+use crate::app;
+use crate::extensions::MenuItem;
 use crate::t;
 use crate::widgets::menu::{Item, Menu};
 
@@ -70,7 +72,6 @@ pub(super) fn items(room: &RoomSummary) -> Option<Menu<Message>> {
         on_select: Some(Message::MenuAction(room.id.clone(), action)),
         destructive,
     };
-    // W0.7 room_menu extension entries (`extensions.room_menu`) would be appended here.
     Some(Menu::new(vec![
         entry(read_label, read_action, false),
         entry(favourite_label, favourite_action, false),
@@ -78,4 +79,28 @@ pub(super) fn items(room: &RoomSummary) -> Option<Menu<Message>> {
         Item::Separator,
         entry(t!("w6-room-list-menu-leave"), Action::Leave, true),
     ]))
+}
+
+/// The entries of `menu` as entries of the app: each message is wrapped as
+/// [`app::Message::RoomList`], so they can sit next to the extension entries.
+pub(super) fn to_app(menu: Menu<Message>) -> Vec<MenuItem> {
+    menu.items()
+        .iter()
+        .cloned()
+        .map(|item| match item {
+            Item::Action {
+                label,
+                icon,
+                on_select,
+                destructive,
+            } => Item::Action {
+                label,
+                icon,
+                on_select: on_select.map(app::Message::RoomList),
+                destructive,
+            },
+            Item::Separator => Item::Separator,
+            Item::Header(label) => Item::Header(label),
+        })
+        .collect()
 }
