@@ -15,7 +15,7 @@ use iced::widget::{Column, container, stack, text};
 use iced::{Element, Length, Subscription, Task, event, window};
 use lattice_core::api::rooms::{Membership, RoomSummary};
 use lattice_core::api::timeline::{
-    EventKey, TimelineCmd, TimelineEvt, TimelineItem, TimelineItemKind, VirtualItem,
+    EventItem, EventKey, TimelineCmd, TimelineEvt, TimelineItem, TimelineItemKind, VirtualItem,
 };
 use lattice_core::api::{Command, Event, ListDiff, RequestId, RoomId, UserId};
 
@@ -179,17 +179,46 @@ impl State {
     /// Applies one diff of the open room's timeline stream. Diffs are ignored while no joined
     /// room is open.
     pub fn on_diff(&mut self, diff: ListDiff<TimelineItem>) -> Task<Message> {
-        if self.timeline_room().is_none() {
+        let Some(room) = self.timeline_room().cloned() else {
             return Task::none();
-        }
+        };
         let task = self.list.apply_diff_task(diff).map(Message::Timeline);
-        self.tiles.regroup(self.list.items());
+        let tiles = self.tiles.sync(self.list.items(), &room).map(Message::Tile);
         self.refresh_derived();
-        self.after_list_change(task)
+        Task::batch([self.after_list_change(task), tiles])
+    }
+
+    /// The event of the open timeline with this key, if loaded.
+    pub fn event(&self, key: &EventKey) -> Option<&EventItem> {
+        self.list.items().iter().find_map(|item| match &item.kind {
+            TimelineItemKind::Event(event) if &event.key == key => Some(event.as_ref()),
+            _ => None,
+        })
+    }
+
+    /// The newest event of the open timeline the user can edit (Up in an empty composer).
+    pub fn last_editable(&self) -> Option<&EventItem> {
+        self.list
+            .items()
+            .iter()
+            .rev()
+            .find_map(|item| match &item.kind {
+                TimelineItemKind::Event(event) if event.is_own && event.can_edit => {
+                    Some(event.as_ref())
+                }
+                _ => None,
+            })
     }
 
     /// Applies a core event.
-    pub fn on_event(&mut self, event: &Event) {
+    pub fn on_event(&mut self, event: &Event) -> Task<Message> {
+        let tiles = self.tiles.on_event(event).map(Message::Tile);
+        self.on_own_event(event);
+        tiles
+    }
+
+    /// The core events the room view itself handles.
+    fn on_own_event(&mut self, event: &Event) {
         self.invite.on_event(event);
         match event {
             Event::Timeline(TimelineEvt::Paginated {
@@ -219,6 +248,7 @@ impl State {
     /// Takes the commands to send to the core. The app calls this after each update.
     pub fn take_outbox(&mut self) -> Vec<Command> {
         let mut commands = std::mem::take(&mut self.outbox);
+        commands.extend(self.tiles.take_outbox());
         commands.extend(self.actions.take_outbox());
         commands
     }
@@ -295,7 +325,13 @@ impl State {
 
     /// Renders the screen. Extension entries (tile overlays) render as app messages, so the
     /// whole view is in `app::Message`; the room's own messages are `app::Message::Room`.
-    pub fn view<'a>(&'a self, ext: &'a Extensions, ctx: &ExtCtx<'a>) -> Element<'a, app::Message> {
+    /// `composer` is drawn under the timeline of a joined room (6.5a; the app builds it).
+    pub fn view<'a>(
+        &'a self,
+        ext: &'a Extensions,
+        ctx: &ExtCtx<'a>,
+        composer: Element<'a, app::Message>,
+    ) -> Element<'a, app::Message> {
         let Some(room) = self.room.as_ref() else {
             let tokens = theme::active();
             return container(text(t!("w6-room-no-room")).color(tokens.colors.text_secondary))
@@ -303,17 +339,21 @@ impl State {
                 .into();
         };
         let header = header::view(room, Message::ToggleRightPanel).map(app::Message::Room);
-        let body = if room.membership == Membership::Joined {
+        let joined = room.membership == Membership::Joined;
+        let body = if joined {
             self.timeline_view(room, ext, ctx)
         } else {
             invite::view(room, &self.invite).map(|m| app::Message::Room(Message::Invite(m)))
         };
-        let content: Element<'a, app::Message> = Column::new()
+        let mut content = Column::new()
             .width(Length::Fill)
             .height(Length::Fill)
             .push(header)
-            .push(body)
-            .into();
+            .push(body);
+        if joined {
+            content = content.push(composer);
+        }
+        let content: Element<'a, app::Message> = content.into();
         match self.actions.overlay() {
             Some(overlay) => stack(vec![content, overlay]).into(),
             None => content,
@@ -349,7 +389,7 @@ impl State {
         self.typing.clear();
         self.paginate_request = None;
         self.marked = None;
-        self.tiles.regroup(&[]);
+        self.tiles.clear();
         self.actions.forget_room();
         self.refresh_derived();
     }
@@ -701,7 +741,7 @@ mod tests {
                 _ => None,
             })
             .expect("a pagination request");
-        state.on_event(&Event::Timeline(TimelineEvt::Paginated {
+        let _ = state.on_event(&Event::Timeline(TimelineEvt::Paginated {
             request,
             room: RoomId::from("!design:lattice.test"),
             hit_start: true,
@@ -901,7 +941,7 @@ mod tests {
                 _ => None,
             })
             .expect("a pagination request");
-        state.on_event(&Event::Error {
+        let _ = state.on_event(&Event::Error {
             area: Area::Timeline,
             request: Some(request),
             kind: ErrorKind::Network,

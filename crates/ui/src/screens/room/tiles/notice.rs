@@ -6,7 +6,10 @@ use iced::alignment::Horizontal;
 use iced::widget::{column, container, text};
 use iced::{Element, Length};
 
+use lattice_core::api::crypto::UtdReason;
+
 use crate::app;
+use crate::t;
 use crate::theme::Tokens;
 use crate::widgets::time::date_separator;
 
@@ -23,6 +26,13 @@ pub fn view<'a>(
         lines = lines.push(text(detail).size(tokens.font.size_body_xs).color(colour));
     }
     container(lines).padding(tokens.space.x1).into()
+}
+
+/// The line and detail of an undecryptable event, worded from its typed cause; `reason` is
+/// the core's explanation.
+pub fn utd(cause: &UtdReason, reason: &str) -> (String, Option<String>) {
+    let _ = cause;
+    (t!("w6-tile-utd"), detail_of(reason))
 }
 
 /// A separator row: `label` centred on the line.

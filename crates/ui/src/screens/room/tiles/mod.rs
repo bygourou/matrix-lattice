@@ -6,6 +6,7 @@
 //! placeholder until 6.4b1 (`message`). Every event tile is followed by the W0.7 tile
 //! overlays. The room view calls `regroup` after each diff and `view` for each visible row.
 
+mod decorations;
 mod message;
 mod notice;
 mod state;
@@ -13,13 +14,13 @@ mod summary;
 
 use std::collections::HashSet;
 
-use iced::Element;
 use iced::widget::{Column, column, container, row, text};
-use lattice_core::api::RoomId;
+use iced::{Element, Task};
 use lattice_core::api::timeline::{
     EventItem, EventKey, TimelineContent, TimelineItem, TimelineItemId, TimelineItemKind,
     VirtualItem,
 };
+use lattice_core::api::{Command, Event, RoomId};
 
 use crate::app;
 use crate::extensions::{ExtCtx, Extensions, TileTarget};
@@ -37,6 +38,10 @@ pub struct State {
     /// this set, so it stays expanded when a diff changes its extent (rows prepended,
     /// appended, or split by a message).
     expanded: HashSet<TimelineItemId>,
+    /// The room of the timeline, set by `sync`.
+    room: Option<RoomId>,
+    /// Commands to send to the core, taken by the room view after each update.
+    outbox: Vec<Command>,
 }
 
 /// Tile messages.
@@ -44,12 +49,19 @@ pub struct State {
 pub enum Message {
     /// Expands or collapses the group whose first row has this id.
     ToggleGroup(TimelineItemId),
+    /// A click on a decoration of a message tile (6.4c2).
+    Decoration(decorations::Message),
 }
 
 impl State {
     /// Handles a message.
     pub fn update(&mut self, message: Message) {
         match message {
+            Message::Decoration(m) => {
+                if let Some(room) = &self.room {
+                    self.outbox.push(decorations::command(m, room));
+                }
+            }
             Message::ToggleGroup(first) => {
                 let Some(run) = self
                     .groups
@@ -67,6 +79,30 @@ impl State {
                 }
             }
         }
+    }
+
+    /// Updates the tiles after the timeline of `room` changed: the groups, and the work the
+    /// new rows need. The room view calls it after each diff with the whole list.
+    pub fn sync(&mut self, items: &[TimelineItem], room: &RoomId) -> Task<Message> {
+        self.room = Some(room.clone());
+        self.regroup(items);
+        Task::none()
+    }
+
+    /// Applies a core event.
+    pub fn on_event(&mut self, event: &Event) -> Task<Message> {
+        let _ = event;
+        Task::none()
+    }
+
+    /// Takes the commands to send to the core.
+    pub fn take_outbox(&mut self) -> Vec<Command> {
+        std::mem::take(&mut self.outbox)
+    }
+
+    /// Forgets everything of the previous room (the room view switched rooms).
+    pub fn clear(&mut self) {
+        *self = Self::default();
     }
 
     /// Recomputes the groups of consecutive membership / profile events from the whole list.
@@ -187,9 +223,7 @@ fn notice_text(event: &EventItem) -> Option<(String, Option<String>)> {
     let notice = match &event.content {
         TimelineContent::Message(_) | TimelineContent::Sticker { .. } => return None,
         TimelineContent::Redacted => (t!("w6-tile-redacted"), None),
-        TimelineContent::UnableToDecrypt { reason, .. } => {
-            (t!("w6-tile-utd"), notice::detail_of(reason))
-        }
+        TimelineContent::UnableToDecrypt { reason, cause } => notice::utd(cause, reason),
         TimelineContent::Membership(_)
         | TimelineContent::ProfileChange(_)
         | TimelineContent::State(_) => (state::line(event), state::detail(event)),

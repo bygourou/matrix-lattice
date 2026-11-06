@@ -2,10 +2,10 @@
 //! (rich text, media, reply, edit) is task 6.4b1.
 
 use iced::Element;
-use iced::widget::{column, text};
+use iced::widget::{column, row, text};
 use lattice_core::api::timeline::{EventItem, MessageKind, TimelineContent};
 
-use super::state;
+use super::{decorations, state};
 use crate::app;
 use crate::t;
 use crate::theme::Tokens;
@@ -13,14 +13,20 @@ use crate::theme::Tokens;
 /// The sender above the body of a message or sticker.
 pub fn view<'a>(event: &EventItem, tokens: &Tokens) -> Element<'a, app::Message> {
     let colours = &tokens.colors;
-    column![
-        text(state::name(event, &event.sender))
-            .size(tokens.font.size_body_xs)
-            .color(colours.text_secondary),
+    let body_line = row![
         text(body(event))
             .size(tokens.font.size_body_md)
             .color(colours.text_primary),
     ]
+    .push(decorations::inline(event, tokens));
+    column![
+        text(state::name(event, &event.sender))
+            .size(tokens.font.size_body_xs)
+            .color(colours.text_secondary),
+    ]
+    .push(decorations::above(event, tokens))
+    .push(body_line)
+    .push(decorations::below(event, tokens))
     .into()
 }
 

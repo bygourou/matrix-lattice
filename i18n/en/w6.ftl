@@ -115,6 +115,7 @@ w6-room-error-action = The request failed. Try again.
 ## app wiring (6.4a)
 w6-app-quick-switcher = Quick switcher
 w6-app-verify = Verify
+w6-app-decline = Decline
 w6-app-verify-request = Verification request from { $from }
 
 ## state, UTD and redacted tiles (6.4b2)
