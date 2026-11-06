@@ -24,6 +24,8 @@ pub struct Scene {
     /// Where the context menu starts open, in window coordinates. `None` when closed.
     pub context_at: Option<(f32, f32)>,
     pub entries: Vec<Entry>,
+    /// Whether the menu is opened by an icon-only trigger instead of a labelled button.
+    pub icon_only_trigger: bool,
 }
 
 /// The entries of the default menu.
@@ -113,29 +115,39 @@ const LONG: &[Entry] = &[
     },
 ];
 
-/// The scene of the named fixture: `closed` (default), `menu_open`, `context_open`, `long`.
-/// Unknown names fall back to `closed`.
+/// The scene of the named fixture: `closed` (default), `menu_open`, `context_open`, `long`,
+/// `icon_trigger` (the menu opened by an icon-only button). Unknown names fall back to `closed`.
 pub fn scene(fixture: &str) -> Scene {
     match fixture {
         "menu_open" => Scene {
             menu_open: true,
             context_at: None,
             entries: SHORT.to_vec(),
+            icon_only_trigger: false,
         },
         "context_open" => Scene {
             menu_open: false,
             context_at: Some((160.0, 260.0)),
             entries: SHORT.to_vec(),
+            icon_only_trigger: false,
         },
         "long" => Scene {
             menu_open: true,
             context_at: None,
             entries: LONG.to_vec(),
+            icon_only_trigger: false,
+        },
+        "icon_trigger" => Scene {
+            menu_open: false,
+            context_at: None,
+            entries: SHORT.to_vec(),
+            icon_only_trigger: true,
         },
         _ => Scene {
             menu_open: false,
             context_at: None,
             entries: SHORT.to_vec(),
+            icon_only_trigger: false,
         },
     }
 }

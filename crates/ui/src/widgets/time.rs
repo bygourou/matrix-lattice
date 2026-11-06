@@ -15,10 +15,10 @@
 //! - a timestamp after now (clock skew) is never "Yesterday": the same day shows the clock
 //!   (or `Today`), any other day its date.
 //!
-//! W6's `screens/room_list/time.rs` (UTC-only `format_time`) should switch to
-//! [`room_list_label`] with [`local_zone`] and [`now_ms`], then drop its own weekday and month
-//! keys (`w6-room-list-*`). The names and clock parts are Fluent messages in `i18n/en/w5.ftl`
-//! (`w5-time-*`).
+//! This module is the single source of local time formatting: every screen that shows a time
+//! or a date calls it (room list through [`room_list_label`], timeline and separators, tooltips),
+//! and none formats one on its own. The names and clock parts are Fluent messages in
+//! `i18n/en/w5.ftl` (`w5-time-*`).
 
 use chrono::{DateTime, Datelike, FixedOffset, Local, Offset, TimeZone, Timelike, Utc, Weekday};
 use std::time::{SystemTime, UNIX_EPOCH};
