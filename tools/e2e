@@ -30,7 +30,10 @@ done
 cd "$root"
 
 export LATTICE_E2E_HS="$hs" LATTICE_E2E_PREFIX="$prefix" LATTICE_E2E_PASSWORD="$password"
-tools/cargo test -p core --test e2e -- --ignored --test-threads=1 ${1:+"$1"} >>"$log" 2>&1
+# E2E_TEST_ARGS: extra test-harness flags (tools/perf passes --nocapture for its PERF lines).
+# The perf test (500 rooms, ~1 min) runs only when asked for by name (tools/perf).
+select=(--skip perf::); [ $# -gt 0 ] && select=("$1")
+tools/cargo test -p core --test e2e -- --ignored --test-threads=1 ${E2E_TEST_ARGS:-} "${select[@]}" >>"$log" 2>&1
 status=$?
 [ "$status" -eq 75 ] && { echo "BUSY: build lock held by another agent, run tools/e2e again"; exit 75; }
 grep -E '^test [^ ]+ \.\.\. ' "$log" | sed -E 's/^test ([^ ]+) \.\.\. (.*)$/\2 \1/'

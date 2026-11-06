@@ -46,9 +46,14 @@ Owns `crates/app/`, `testing/e2e/`, `Cargo.lock` bumps, merges into `main`,
   `crates/ui/tests/smoke.rs`: the whole `App` on a fake core (`CoreHandle::channel`); clicks
   and typing go through the simulator, core answers are fed as events. Fields are found by
   position (no labels/ids on the login form yet).
-- [ ] **9.5 Performance budget** (M1) — benchmarks: cold start < 1 s to cached room
+- [x] **9.5 Performance budget** (M1) — benchmarks: cold start < 1 s to cached room
   list, room switch < 100 ms, scroll 10k events at 60 fps, idle RAM < 200 MB with 500
   rooms. Tracked in CI as warnings.
+  `tools/perf`: ui bench `crates/ui/benches/perf.rs` (also a CI job, warnings) and the e2e
+  test `testing/e2e/perf.rs`. First run: cold start 282 ms, idle RSS 92 MB (core + test
+  process, not the full app), room switch 54 ms, 10k open 51 ms, all OK; 10k scroll frame
+  57 ms OVER (headless simulator costs ~28 ms of each sample, so ~29 ms is real: profile it,
+  W5 virtual list / W6 tiles).
 - [ ] **9.6 Contract arbitration** (continuous) — process `plan/contract-requests/`,
   approve breaking changes, update all consumers.
 - [ ] **9.7 Parity audit** (M2, M3) — go through element-web features (settings tabs,

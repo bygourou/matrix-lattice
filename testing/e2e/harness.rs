@@ -5,10 +5,13 @@ use std::time::Duration;
 
 use lattice_core::Core;
 use lattice_core::api::crypto::{CrossSigningStatus, CryptoEvt, CryptoStatus};
+use lattice_core::api::rooms::SyncStatus;
 use lattice_core::api::session::{Account, Password};
 use lattice_core::api::{
-    Command, CoreHandle, CryptoCmd, Event, ListDiff, ListStream, RequestId, SessionCmd, SessionEvt,
+    Command, CoreHandle, CryptoCmd, Event, ListDiff, ListStream, RequestId, RoomsCmd, RoomsEvt,
+    SessionCmd, SessionEvt,
 };
+use lattice_core::ports::CoreConfig;
 use lattice_core::test_util;
 use tempfile::TempDir;
 use tokio::sync::broadcast;
@@ -44,21 +47,59 @@ pub struct Device {
     pub core: CoreHandle,
     pub events: broadcast::Receiver<Event>,
     pub account: Option<Account>,
-    _dir: TempDir,
+    /// Kept so that [`Device::restart`] starts the new core on the same stores and secrets.
+    config: CoreConfig,
+    dir: TempDir,
 }
 
 impl Device {
     /// Starts a core with fresh stores and no session.
     pub fn new() -> Self {
         let dir = tempfile::tempdir().expect("temp dir");
-        let core = Core::start(test_util::test_config(dir.path()));
+        let config = test_util::test_config(dir.path());
+        Self::start(config, dir)
+    }
+
+    fn start(config: CoreConfig, dir: TempDir) -> Self {
+        let core = Core::start(config.clone());
         let events = core.subscribe();
         Self {
             core,
             events,
             account: None,
-            _dir: dir,
+            config,
+            dir,
         }
+    }
+
+    /// Stops this device's core and starts a new one on the same data directory and the same
+    /// config, as a restarted app. The new core has no session: it must restore the saved one.
+    pub async fn restart(mut self) -> Self {
+        // The SDK does not stop sync when its handles go: stop it first.
+        self.send(Command::Rooms(RoomsCmd::StopSync));
+        self.wait("the sync stop", |event| {
+            matches!(event, Event::Rooms(RoomsEvt::SyncState(SyncStatus::Idle)))
+        })
+        .await;
+        let Self {
+            core,
+            mut events,
+            config,
+            dir,
+            ..
+        } = self;
+        drop(core);
+        // The core stops once its last handle is gone. Its event sender stops with it, so
+        // the broadcast closes.
+        tokio::time::timeout(STEP, async {
+            while !matches!(
+                events.recv().await,
+                Err(broadcast::error::RecvError::Closed)
+            ) {}
+        })
+        .await
+        .expect("the core did not stop");
+        Self::start(config, dir)
     }
 
     /// Starts a core and logs user `n` in with a password, as a new device.

@@ -7,5 +7,6 @@
 mod harness;
 mod login;
 mod messaging;
+mod perf;
 mod recovery;
 mod verification;

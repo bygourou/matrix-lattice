@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+# Performance budgets (W9.5), as warnings: prints one `PERF <name> <value> (budget ..) OK|OVER`
+# line per budget and exits 0 when over budget (non-zero only when a measurement failed).
+# Usage: tools/perf [ui|core]   (default: both)
+# - ui:   room switch, 10k-event timeline frame and open (crates/ui/benches/perf.rs, no network)
+# - core: cold start and idle RAM with 500 rooms, against testing/ (testing/e2e/perf.rs)
+# Full output: target/perf-ui.log and target/e2e.log.
+set -uo pipefail
+cd "$(dirname "$0")/.."
+what=${1:-all}
+mkdir -p target
+status=0
+
+if [ "$what" = all ] || [ "$what" = ui ]; then
+  tools/cargo bench -p ui --bench perf > target/perf-ui.log 2>&1
+  rc=$?
+  [ "$rc" -eq 75 ] && { echo "BUSY: build lock held by another agent, run tools/perf again"; exit 75; }
+  grep -E '^PERF ' target/perf-ui.log
+  [ "$rc" -eq 0 ] || { echo "FAIL perf ui (see target/perf-ui.log)"; status=1; }
+fi
+
+if [ "$what" = all ] || [ "$what" = core ]; then
+  E2E_TEST_ARGS=--nocapture tools/e2e perf > /dev/null
+  rc=$?
+  [ "$rc" -eq 75 ] && { echo "BUSY: build lock held by another agent, run tools/perf again"; exit 75; }
+  # With --nocapture the first line follows the harness's `test name ... ` on the same line.
+  grep -oE 'PERF .*' target/e2e.log
+  [ "$rc" -eq 0 ] || { echo "FAIL perf core (see target/e2e.log)"; status=1; }
+fi
+
+if [ "$status" -eq 0 ]; then
+  if grep -hqE 'PERF .* OVER$' target/perf-ui.log target/e2e.log 2>/dev/null; then
+    echo "WARN perf: over budget (warnings only)"
+  else
+    echo "OK perf"
+  fi
+fi
+exit "$status"
