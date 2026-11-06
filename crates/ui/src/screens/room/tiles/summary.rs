@@ -107,15 +107,23 @@ fn change_of(item: &TimelineItem) -> Option<Change> {
     let TimelineItemKind::Event(event) = &item.kind else {
         return None;
     };
-    let (bucket, user) = match &event.content {
-        TimelineContent::Membership(change) => (bucket_of(change.change), &change.user),
-        TimelineContent::ProfileChange(change) => (Bucket::Profile, &change.user),
+    let (bucket, user, name) = match &event.content {
+        TimelineContent::Membership(change) => (
+            bucket_of(change.change),
+            &change.user,
+            state::target_name(event, change),
+        ),
+        TimelineContent::ProfileChange(change) => (
+            Bucket::Profile,
+            &change.user,
+            state::name(event, &change.user),
+        ),
         _ => return None,
     };
     Some(Change {
         bucket,
         user: user.clone(),
-        name: state::name(event, user),
+        name,
     })
 }
 

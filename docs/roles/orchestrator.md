@@ -16,7 +16,10 @@ the brief needs. The W file checkboxes are the state: start a **fresh session pe
    touch > 6 files, > ~800 lines, or has more than 3 distinct deliverables.
 2. Check `plan/sdk-notes/<area>.md` covers the SDK calls the task needs; if not, have a
    `haiku-explorer` add the missing signatures first (≤ 40 lines per addition).
-3. Write one brief per task (template below) and run independent tasks as parallel
+3. Do small work yourself, with no brief or subagent: a fix of a few lines, a doc or plan
+   edit, a one-line wiring change, applying a review finding you already understand.
+   Delegate only real tasks (new module, many files, or > ~100 lines). For those, write
+   one brief per task (template below) and run independent tasks as parallel
    `haiku-implementer` subagents: disjoint file lists, preferably different crates or
    modules (they share the worktree; a red check caused by a sibling's half-done edit
    is rerun, not fixed).

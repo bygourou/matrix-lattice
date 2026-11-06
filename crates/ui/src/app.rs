@@ -92,6 +92,8 @@ pub enum Message {
     TimelineDiff(RoomId, ListDiff<TimelineItem>),
     /// The quick switcher shortcut (Ctrl+K, Cmd+K on macOS) was pressed.
     OpenQuickSwitcher,
+    /// An action of the toast with this id: the toast is dismissed, then the message routed.
+    ToastAction(u64, Box<Message>),
     /// The open overlay is closed (scrim, close button).
     CloseOverlay,
     /// A message for the server info screen.
@@ -291,10 +293,17 @@ impl App {
                 self.auth.on_event(&event);
                 self.shell.on_event(&event);
                 self.room_list.on_event(&event);
-                self.room.on_event(&event);
+                let room = self.room.on_event(&event).map(Message::Room);
                 self.dialogs.quick_switcher.on_event(&event);
                 self.verification.on_event(&event);
-                Task::none()
+                room
+            }
+            Message::ToastAction(id, message) => {
+                let dismissed = self
+                    .shell
+                    .update(screens::shell::Message::DismissToast(id))
+                    .map(Message::Shell);
+                Task::batch([dismissed, self.route(*message)])
             }
             Message::CoreStopped => {
                 self.core_stopped = true;
@@ -371,6 +380,9 @@ impl App {
         for intent in self.shell.take_intents() {
             self.open_intent(intent);
         }
+        for intent in self.composer.take_intents() {
+            tasks.push(self.composer_intent(intent));
+        }
         for intent in self.verification.take_intents() {
             self.verification_intent(intent);
         }
@@ -378,6 +390,10 @@ impl App {
             tasks.push(self.quick_switcher_outcome(outcome));
         }
         self.open_selected_room();
+        let open = self.room.timeline_room().cloned();
+        if self.composer.room() != open.as_ref() {
+            self.composer.set_room(open);
+        }
 
         for cmd in self.server_info.take_outbox() {
             self.send(cmd);
@@ -395,6 +411,9 @@ impl App {
             self.send(cmd);
         }
         for cmd in self.dialogs.quick_switcher.take_outbox() {
+            self.send(cmd);
+        }
+        for cmd in self.composer.take_outbox() {
             self.send(cmd);
         }
         for cmd in self.verification.take_outbox() {
@@ -452,15 +471,50 @@ impl App {
                 );
                 Task::none()
             }
-            Intent::Reply(key) => {
-                tracing::debug!(?key, "reply requested: the composer is 6.5a");
+            Intent::Reply(key) => match self.room.event(&key) {
+                Some(event) => self.composer.reply_to(event).map(Message::Composer),
+                None => Task::none(),
+            },
+            Intent::Edit(key) => match self.room.event(&key) {
+                Some(event) => self.composer.edit(event).map(Message::Composer),
+                None => Task::none(),
+            },
+        }
+    }
+
+    /// Handles what the composer asks for. Clipboard files and uploads are 6.5b.
+    fn composer_intent(&mut self, intent: screens::composer::Intent) -> Task<Message> {
+        use screens::composer::Intent;
+        match intent {
+            Intent::EditLast => match self.room.last_editable() {
+                Some(event) => self.composer.edit(event).map(Message::Composer),
+                None => Task::none(),
+            },
+            Intent::ReadClipboard => {
+                tracing::debug!("clipboard files requested: no clipboard file access in ui yet");
                 Task::none()
             }
-            Intent::Edit(key) => {
-                tracing::debug!(?key, "edit requested: the composer is 6.5a");
+            // The user is told the files were not sent rather than losing them silently.
+            Intent::Upload(attachments) => {
+                tracing::debug!(
+                    count = attachments.len(),
+                    "upload requested: the upload flow is 6.5b"
+                );
+                self.error_toast(t!("w6-app-upload-unavailable"));
+                Task::none()
+            }
+            Intent::Notify(text) => {
+                self.error_toast(text);
                 Task::none()
             }
         }
+    }
+
+    /// Shows an error toast.
+    fn error_toast(&mut self, text: String) {
+        let id = self.next_toast_id;
+        self.next_toast_id = self.next_toast_id.wrapping_add(1);
+        self.shell.push_toast(Toast::new(id, Kind::Error, text));
     }
 
     /// Opens what the shell asked for: the user settings, or a verification flow.
@@ -509,10 +563,13 @@ impl App {
         let id = self.next_toast_id;
         self.next_toast_id = self.next_toast_id.wrapping_add(1);
         let text = t!("w6-app-verify-request", from = from);
-        let accept = Message::Verification(screens::verification::Message::AcceptIncoming(flow));
+        let answer = |message| Message::ToastAction(id, Box::new(Message::Verification(message)));
+        let accept = answer(screens::verification::Message::AcceptIncoming(flow.clone()));
+        let decline = answer(screens::verification::Message::DeclineIncoming(flow));
         self.shell.push_toast(
             Toast::new(id, Kind::Info, text)
                 .action(t!("w6-app-verify"), accept)
+                .action(t!("w6-app-decline"), decline)
                 .duration(None),
         );
     }
@@ -542,8 +599,12 @@ impl App {
         };
         let panes = screens::shell::Panes {
             space_bar_slots: self.extensions.space_bar.views(&ctx, &SpaceBarTarget),
-            room_list: self.room_list.view().map(Message::RoomList),
-            room: self.room.view(&self.extensions, &ctx),
+            room_list: self.room_list.view(&self.extensions, &ctx),
+            room: self.room.view(
+                &self.extensions,
+                &ctx,
+                self.composer.view(&self.extensions, &ctx),
+            ),
             right_panel: self
                 .shell
                 .right_panel_open()
@@ -587,15 +648,31 @@ impl App {
             Screen::ServerInfo => self.server_info.view().map(Message::ServerInfo),
             Screen::Auth => self.auth.view().map(Message::Auth),
             Screen::Shell => self.shell_view(),
-            Screen::RoomList => self.room_list.view().map(Message::RoomList),
-            Screen::Room => self.room.view(
+            Screen::RoomList => self.room_list.view(
                 &self.extensions,
                 &ExtCtx {
                     extras: &self.extras,
                     call: &self.call,
                 },
             ),
-            Screen::Composer => self.composer.view().map(Message::Composer),
+            Screen::Room => {
+                let ctx = ExtCtx {
+                    extras: &self.extras,
+                    call: &self.call,
+                };
+                self.room.view(
+                    &self.extensions,
+                    &ctx,
+                    self.composer.view(&self.extensions, &ctx),
+                )
+            }
+            Screen::Composer => self.composer.view(
+                &self.extensions,
+                &ExtCtx {
+                    extras: &self.extras,
+                    call: &self.call,
+                },
+            ),
             Screen::Verification => self.verification.view().map(Message::Verification),
             Screen::RightPanel => self.right_panel.view().map(Message::RightPanel),
             Screen::Thread => self.thread.view().map(Message::Thread),

@@ -3,9 +3,11 @@
 //! One `pub mod` line per screen; each task edits only its own line.
 
 pub mod auth;
+pub mod composer;
 pub mod quick_switcher;
 pub mod room;
 pub mod room_actions;
+pub mod room_decorations;
 pub mod room_list;
 pub mod room_tiles;
 pub mod shell;

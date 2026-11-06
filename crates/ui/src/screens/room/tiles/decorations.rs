@@ -1,0 +1,508 @@
+//! Decorations of a message tile (6.4c2): reply preview above the body, edited marker and
+//! shield next to it, reactions row, send status and read receipt avatars under it.
+//!
+//! The message tile calls `above`, `inline` and `below`; each returns `None` when the event
+//! has nothing to show. Clicks produce a [`Message`], which the tiles turn into a core command
+//! with [`command`].
+
+use iced::widget::{button as iced_button, column, container, row, space, text};
+use iced::{Alignment, Border, Color, Element, Length};
+use lattice_core::api::crypto::{EventShield, ShieldReason};
+use lattice_core::api::timeline::{
+    EventItem, EventKey, ReactionGroup, ReplyPreview, SendState, TimelineCmd,
+};
+use lattice_core::api::{Command, EventId, RequestId, RoomId, UserId};
+
+use super::Message as TileMessage;
+use crate::app;
+use crate::screens::room;
+use crate::t;
+use crate::theme::Tokens;
+use crate::widgets::avatar::{self, Avatar};
+use crate::widgets::button::{self, Kind, Size};
+use crate::widgets::icon::{self, Icon};
+use crate::widgets::tooltip::{self, Position};
+
+/// Longest reply excerpt, in characters, before the ellipsis.
+const EXCERPT_CHARS: usize = 80;
+/// Read receipt avatars shown before the "+N".
+const RECEIPT_AVATARS: usize = 3;
+/// Senders listed in a reaction tooltip before "and N others".
+const REACTION_SENDERS: usize = 5;
+/// Size of the small status icons (shield) in px.
+const ICON_SIZE: f32 = 16.0;
+/// Width of the bar on the left of a reply quote in px.
+const QUOTE_BAR: f32 = 2.0;
+
+/// What a click on a decoration asks for.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Message {
+    /// Adds or removes the user's reaction `key` on the event.
+    ToggleReaction(EventKey, String),
+    /// Retries a failed local echo.
+    RetrySend(EventKey),
+    /// Cancels a failed local echo.
+    CancelSend(EventKey),
+    /// Opens the replied-to event (the reply preview was clicked).
+    JumpTo(EventId),
+}
+
+/// The core command for `message` in `room`.
+pub fn command(message: Message, room: &RoomId) -> Command {
+    let request = RequestId::next();
+    let room = room.clone();
+    Command::Timeline(match message {
+        Message::ToggleReaction(key, reaction) => TimelineCmd::ToggleReaction {
+            request,
+            room,
+            key,
+            reaction,
+        },
+        Message::RetrySend(key) => TimelineCmd::RetrySend { request, room, key },
+        Message::CancelSend(key) => TimelineCmd::CancelSend { request, room, key },
+        Message::JumpTo(event) => TimelineCmd::Focus {
+            request,
+            room,
+            event: Some(event),
+        },
+    })
+}
+
+/// Wraps a decoration message as an app message, the way the room view forwards it.
+fn wrap(message: Message) -> app::Message {
+    app::Message::Room(room::Message::Tile(TileMessage::Decoration(message)))
+}
+
+/// The reply preview, drawn above the body. A button: a click opens the replied-to event.
+pub fn above<'a>(event: &EventItem, tokens: &Tokens) -> Option<Element<'a, app::Message>> {
+    let reply = event.in_reply_to.as_ref()?;
+    let content: Element<'a, app::Message> = match &reply.preview {
+        Some(preview) => quote(preview, tokens),
+        None => text(t!("w6-deco-reply-unloaded"))
+            .size(tokens.font.size_body_xs)
+            .color(tokens.colors.text_secondary)
+            .into(),
+    };
+    let hovered = tokens.colors.bg_action_tertiary_hovered;
+    let ink = tokens.colors.text_primary;
+    let jump = iced_button(content)
+        .padding(0)
+        .on_press(wrap(Message::JumpTo(reply.event.clone())))
+        .style(move |_: &iced::Theme, status| iced_button::Style {
+            background: match status {
+                iced_button::Status::Hovered => Some(hovered.into()),
+                _ => None,
+            },
+            text_color: ink,
+            ..iced_button::Style::default()
+        });
+    Some(jump.into())
+}
+
+/// The quote of a loaded reply: a bar on the left, the sender and a one-line excerpt.
+fn quote<'a>(preview: &ReplyPreview, tokens: &Tokens) -> Element<'a, app::Message> {
+    let name = preview
+        .sender_name
+        .clone()
+        .unwrap_or_else(|| preview.sender.as_str().to_owned());
+    let lines = column![
+        text(name)
+            .size(tokens.font.size_body_xs)
+            .color(tokens.colors.text_primary),
+        text(reply_excerpt(&preview.body))
+            .size(tokens.font.size_body_sm)
+            .color(tokens.colors.text_secondary),
+    ];
+    let bar_colour = tokens.colors.border_interactive_primary;
+    let bar =
+        container(space().width(QUOTE_BAR).height(Length::Fill)).style(move |_| container::Style {
+            background: Some(bar_colour.into()),
+            ..container::Style::default()
+        });
+    let surface = tokens.colors.bg_subtle_secondary;
+    let radius = tokens.radius.sm;
+    let space_x2 = tokens.space.x2;
+    container(row![bar, container(lines).padding([0.0, space_x2])].height(Length::Shrink))
+        .style(move |_| container::Style {
+            background: Some(surface.into()),
+            border: Border {
+                radius: radius.into(),
+                ..Border::default()
+            },
+            ..container::Style::default()
+        })
+        .into()
+}
+
+/// The edited marker and the shield, drawn on the line of the body.
+pub fn inline<'a>(event: &EventItem, tokens: &Tokens) -> Option<Element<'a, app::Message>> {
+    let mut parts: Vec<Element<'a, app::Message>> = Vec::new();
+    if event.edited {
+        parts.push(
+            text(t!("w6-deco-edited"))
+                .size(tokens.font.size_body_xs)
+                .color(tokens.colors.text_secondary)
+                .into(),
+        );
+    }
+    if let Some((colour, reason)) = shield_look(event.shield, tokens) {
+        parts.push(tooltip::tooltip(
+            icon::icon(Icon::Warning, ICON_SIZE, colour),
+            &shield_text(reason),
+            Position::Top,
+        ));
+    }
+    if parts.is_empty() {
+        return None;
+    }
+    Some(
+        row(parts)
+            .spacing(tokens.space.x1)
+            .align_y(Alignment::Center)
+            .into(),
+    )
+}
+
+/// The colour and the reason of the shield to draw, or `None` for no shield. A red shield is
+/// untrusted, a grey one informational; both are drawn, the red one in the critical colour.
+fn shield_look(shield: Option<EventShield>, tokens: &Tokens) -> Option<(Color, ShieldReason)> {
+    match shield? {
+        EventShield::Red(reason) => Some((tokens.colors.icon_critical_primary, reason)),
+        EventShield::Grey(reason) => Some((tokens.colors.icon_secondary, reason)),
+        EventShield::None => None,
+    }
+}
+
+/// The tooltip text of a shield reason.
+fn shield_text(reason: ShieldReason) -> String {
+    match reason {
+        ShieldReason::AuthenticityNotGuaranteed => t!("w6-deco-shield-authenticity"),
+        ShieldReason::UnknownDevice => t!("w6-deco-shield-unknown-device"),
+        ShieldReason::UnsignedDevice => t!("w6-deco-shield-unsigned-device"),
+        ShieldReason::UnverifiedIdentity => t!("w6-deco-shield-unverified-identity"),
+        ShieldReason::VerificationViolation => t!("w6-deco-shield-verification-violation"),
+        ShieldReason::MismatchedSender => t!("w6-deco-shield-mismatched-sender"),
+        ShieldReason::SentInClear => t!("w6-deco-shield-sent-in-clear"),
+    }
+}
+
+/// The reactions row, the send status and the read receipt avatars, drawn under the body.
+pub fn below<'a>(event: &EventItem, tokens: &Tokens) -> Option<Element<'a, app::Message>> {
+    let mut lines: Vec<Element<'a, app::Message>> = Vec::new();
+    if !event.reactions.is_empty() {
+        lines.push(reactions(&event.key, &event.reactions, tokens));
+    }
+    if let Some(line) =
+        visible_send_state(event).and_then(|state| send_status(event, state, tokens))
+    {
+        lines.push(line);
+    }
+    if !event.read_by.is_empty() {
+        lines.push(receipts(&event.read_by, tokens));
+    }
+    if lines.is_empty() {
+        return None;
+    }
+    Some(column(lines).spacing(tokens.space.x1).into())
+}
+
+/// The reactions row: one pill per group.
+fn reactions<'a>(
+    key: &EventKey,
+    groups: &[ReactionGroup],
+    tokens: &Tokens,
+) -> Element<'a, app::Message> {
+    let pills: Vec<Element<'a, app::Message>> = groups
+        .iter()
+        .map(|group| reaction_pill(key, group))
+        .collect();
+    row(pills).spacing(tokens.space.x1).into()
+}
+
+/// One reaction: `key count`, highlighted when the user reacted with it.
+fn reaction_pill<'a>(key: &EventKey, group: &ReactionGroup) -> Element<'a, app::Message> {
+    let label = format!("{} {}", group.key, group.senders.len());
+    let kind = if group.reacted_by_me {
+        Kind::Primary
+    } else {
+        Kind::Secondary
+    };
+    let toggle = wrap(Message::ToggleReaction(key.clone(), group.key.clone()));
+    let pill = button::sized(kind, &label, Some(toggle), Size::Small);
+    tooltip::tooltip(pill, &reactions_tooltip(&group.senders), Position::Top)
+}
+
+/// The tooltip of a reaction: up to five senders, then "and N others".
+pub fn reactions_tooltip(senders: &[UserId]) -> String {
+    let separator = t!("w6-deco-separator");
+    let shown: Vec<&str> = senders
+        .iter()
+        .take(REACTION_SENDERS)
+        .map(UserId::as_str)
+        .collect();
+    let list = shown.join(separator.as_str());
+    let more = senders.len().saturating_sub(REACTION_SENDERS);
+    if more == 0 {
+        return list;
+    }
+    let others = t!("w6-deco-reactions-more", count = more);
+    t!(
+        "w6-deco-reactions-with-more",
+        list = list.as_str(),
+        others = others.as_str()
+    )
+}
+
+/// The delivery state to show under an event: only for the user's own events, and only while
+/// they are being sent or have failed.
+fn visible_send_state(event: &EventItem) -> Option<&SendState> {
+    if !event.is_own {
+        return None;
+    }
+    match event.send_state.as_ref()? {
+        SendState::Sent => None,
+        state => Some(state),
+    }
+}
+
+/// The actions of a failed send as `(retry, cancel)`: Retry only when the failure is
+/// recoverable (network, rate limit), Cancel always.
+pub fn failed_actions(recoverable: bool) -> (bool, bool) {
+    (recoverable, true)
+}
+
+/// The send status line: "Sending…", or "Failed to send" with Retry and Cancel.
+fn send_status<'a>(
+    event: &EventItem,
+    state: &SendState,
+    tokens: &Tokens,
+) -> Option<Element<'a, app::Message>> {
+    match state {
+        SendState::Sending => Some(
+            text(t!("w6-deco-sending"))
+                .size(tokens.font.size_body_xs)
+                .color(tokens.colors.text_secondary)
+                .into(),
+        ),
+        SendState::Failed {
+            reason,
+            recoverable,
+        } => {
+            let failed = text(t!("w6-deco-failed"))
+                .size(tokens.font.size_body_xs)
+                .color(tokens.colors.text_critical_primary);
+            let failed: Element<'a, app::Message> = if reason.is_empty() {
+                failed.into()
+            } else {
+                tooltip::tooltip(failed, reason, Position::Top)
+            };
+            let (retry, cancel) = failed_actions(*recoverable);
+            let mut line: Vec<Element<'a, app::Message>> = vec![failed];
+            if retry {
+                line.push(
+                    button::link(
+                        &t!("w6-deco-retry"),
+                        Some(wrap(Message::RetrySend(event.key.clone()))),
+                    )
+                    .into(),
+                );
+            }
+            if cancel {
+                line.push(
+                    button::link(
+                        &t!("w6-deco-cancel"),
+                        Some(wrap(Message::CancelSend(event.key.clone()))),
+                    )
+                    .into(),
+                );
+            }
+            Some(
+                row(line)
+                    .spacing(tokens.space.x2)
+                    .align_y(Alignment::Center)
+                    .into(),
+            )
+        }
+        SendState::Sent => None,
+    }
+}
+
+/// The read receipts: up to three small avatars, then "+N" for the others, right-aligned.
+fn receipts<'a>(readers: &[UserId], tokens: &Tokens) -> Element<'a, app::Message> {
+    let (shown, more) = receipt_overflow(readers.len());
+    let mut line: Vec<Element<'a, app::Message>> = vec![space().width(Length::Fill).into()];
+    for reader in readers.iter().take(shown) {
+        line.push(Avatar::new(reader.as_str(), None).size(avatar::XS).view());
+    }
+    if more > 0 {
+        line.push(
+            text(t!("w6-deco-receipts-more", count = more))
+                .size(tokens.font.size_body_xs)
+                .color(tokens.colors.text_secondary)
+                .into(),
+        );
+    }
+    row(line)
+        .spacing(tokens.space.x1)
+        .align_y(Alignment::Center)
+        .into()
+}
+
+/// The text of a reply excerpt: the body on one line, cut to [`EXCERPT_CHARS`] characters
+/// with an ellipsis when longer.
+pub fn reply_excerpt(body: &str) -> String {
+    let line = body.split_whitespace().collect::<Vec<_>>().join(" ");
+    if line.chars().count() <= EXCERPT_CHARS {
+        return line;
+    }
+    let mut excerpt: String = line.chars().take(EXCERPT_CHARS).collect();
+    excerpt.truncate(excerpt.trim_end().len());
+    excerpt.push('…');
+    excerpt
+}
+
+/// How many read receipt avatars to show for `count` readers, and how many are left for "+N".
+pub fn receipt_overflow(count: usize) -> (usize, usize) {
+    let shown = count.min(RECEIPT_AVATARS);
+    (shown, count - shown)
+}
+
+#[cfg(test)]
+mod tests {
+    use lattice_core::api::timeline::{
+        MessageContent, MessageKind, ReplyDetails, TimelineContent, TimelineItemKind,
+    };
+
+    use super::super::testing::item;
+    use super::*;
+
+    /// A plain text message of alice, edited by the test as needed.
+    fn event_with(configure: impl FnOnce(&mut EventItem)) -> EventItem {
+        let row = item(
+            "@alice:x",
+            Some("Alice"),
+            TimelineContent::Message(MessageContent {
+                body: "Hello".to_owned(),
+                formatted_html: None,
+                kind: MessageKind::Text,
+            }),
+        );
+        let TimelineItemKind::Event(mut event) = row.kind else {
+            panic!("not an event");
+        };
+        configure(&mut event);
+        *event
+    }
+
+    fn reply(preview: Option<ReplyPreview>) -> ReplyDetails {
+        ReplyDetails {
+            event: EventId::from("$original"),
+            preview,
+        }
+    }
+
+    #[test]
+    fn above_none_without_reply() {
+        let tokens = Tokens::light();
+        let plain = event_with(|_| {});
+        assert!(above(&plain, &tokens).is_none());
+        let replying = event_with(|event| event.in_reply_to = Some(reply(None)));
+        assert!(above(&replying, &tokens).is_some());
+    }
+
+    #[test]
+    fn reply_excerpt_truncates_long_body() {
+        let long = "a".repeat(200);
+        let excerpt = reply_excerpt(&long);
+        assert_eq!(excerpt.chars().count(), EXCERPT_CHARS + 1);
+        assert!(excerpt.ends_with('…'));
+        assert_eq!(reply_excerpt("short  body\nline"), "short body line");
+        assert_eq!(
+            reply_excerpt(&"b".repeat(EXCERPT_CHARS)).len(),
+            EXCERPT_CHARS
+        );
+    }
+
+    #[test]
+    fn receipt_overflow_caps_at_three() {
+        assert_eq!(receipt_overflow(0), (0, 0));
+        assert_eq!(receipt_overflow(2), (2, 0));
+        assert_eq!(receipt_overflow(3), (3, 0));
+        assert_eq!(receipt_overflow(5), (3, 2));
+    }
+
+    #[test]
+    fn send_status_only_for_own_events() {
+        let own_sending = event_with(|event| {
+            event.is_own = true;
+            event.send_state = Some(SendState::Sending);
+        });
+        assert_eq!(visible_send_state(&own_sending), Some(&SendState::Sending));
+
+        let own_failed = event_with(|event| {
+            event.is_own = true;
+            event.send_state = Some(SendState::Failed {
+                recoverable: true,
+                reason: "offline".to_owned(),
+            });
+        });
+        assert!(visible_send_state(&own_failed).is_some());
+
+        let own_sent = event_with(|event| {
+            event.is_own = true;
+            event.send_state = Some(SendState::Sent);
+        });
+        assert!(visible_send_state(&own_sent).is_none());
+
+        let other_failed = event_with(|event| {
+            event.send_state = Some(SendState::Failed {
+                recoverable: false,
+                reason: "offline".to_owned(),
+            });
+        });
+        assert!(visible_send_state(&other_failed).is_none());
+
+        let no_state = event_with(|event| event.is_own = true);
+        assert!(visible_send_state(&no_state).is_none());
+    }
+
+    #[test]
+    fn failed_unrecoverable_offers_no_retry() {
+        assert_eq!(failed_actions(true), (true, true));
+        assert_eq!(failed_actions(false), (false, true));
+    }
+
+    #[test]
+    fn reactions_tooltip_lists_five_then_others() {
+        let senders: Vec<UserId> = (1..=7).map(|n| UserId::from(format!("@u{n}:x"))).collect();
+        let tooltip = reactions_tooltip(&senders);
+        for n in 1..=5 {
+            assert!(tooltip.contains(&format!("@u{n}:x")), "{tooltip}");
+        }
+        assert!(!tooltip.contains("@u6:x"), "{tooltip}");
+        assert!(tooltip.contains("and 2 others"), "{tooltip}");
+
+        let few = reactions_tooltip(&senders[..2]);
+        assert!(few.contains("@u2:x"), "{few}");
+        assert!(!few.contains("others"), "{few}");
+    }
+
+    #[test]
+    fn command_toggle_reaction_targets_event() {
+        let key = EventKey::Remote(EventId::from("$event"));
+        let room = RoomId::from("!room:x");
+        let message = Message::ToggleReaction(key.clone(), "👍".to_owned());
+        let Command::Timeline(TimelineCmd::ToggleReaction {
+            room: target,
+            key: event,
+            reaction,
+            ..
+        }) = command(message, &room)
+        else {
+            panic!("not a toggle reaction command");
+        };
+        assert_eq!(target, room);
+        assert_eq!(event, key);
+        assert_eq!(reaction, "👍");
+    }
+}
