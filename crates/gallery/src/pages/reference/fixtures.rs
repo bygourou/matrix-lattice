@@ -18,7 +18,6 @@ pub fn loaded() -> ServerInfo {
                 providers: vec![provider("github", "GitHub"), provider("google", "Google")],
             },
         ],
-        oidc_issuer: None,
     }
 }
 
@@ -46,7 +45,6 @@ pub fn loaded_long() -> ServerInfo {
                     .to_owned(),
             ),
         ],
-        oidc_issuer: None,
     }
 }
 
@@ -57,7 +55,6 @@ pub fn loaded_empty() -> ServerInfo {
         homeserver_url: "https://matrix.example.org".to_owned(),
         versions: Vec::new(),
         login_flows: Vec::new(),
-        oidc_issuer: None,
     }
 }
 
@@ -70,7 +67,6 @@ pub fn sso_no_providers() -> ServerInfo {
         login_flows: vec![LoginFlow::Sso {
             providers: Vec::new(),
         }],
-        oidc_issuer: None,
     }
 }
 

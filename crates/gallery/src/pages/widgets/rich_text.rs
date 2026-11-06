@@ -1,31 +1,51 @@
-//! Gallery page of the rich text (5.5a): one formatted body, drawn with `ui::widgets::rich_text`.
-//! The page keeps the last link the user clicked, and shows the body's plain text, so that a
-//! test (and a reader of the dump) can see what the body says. Fixtures are plain data (see
+//! Gallery page of the rich text (5.5a, 5.5b): one formatted body, drawn with
+//! `ui::widgets::rich_text`. The page keeps the spoilers the user revealed and the last link
+//! the user clicked, and shows the body's plain text with its hidden spoilers, so that a test
+//! (and a reader of the dump) can see what the body says. Fixtures are plain data (see
 //! `fixtures::widgets::rich_text`); no network.
 //!
 //! The dump does not see iced rich text, only the plain `text` widgets (list markers, code
-//! blocks, the lines above). Links are checked by a simulator click in the tests.
+//! blocks, the lines above). Links and spoilers are checked by a simulator click in the tests.
+
+use std::collections::BTreeSet;
 
 use iced::Element;
 use iced::widget::{column, text};
 use ui::theme;
-use ui::widgets::rich_text::{Doc, parse, rich_text};
+use ui::widgets::rich_text::{Doc, Target, parse, rich_text};
 
 use crate::fixtures::widgets::rich_text::body;
 use crate::registry::{Page, PageMsg, PageView};
 
-/// The page, with fixtures `simple` (default), `blocks`, `long`, `hostile` and `empty`.
+/// The page, with fixtures `simple` (default), `blocks`, `long`, `hostile`, `spoilers`,
+/// `pills`, `emoji`, `emoji_only`, `code` and `empty`.
 pub fn page() -> Page {
     Page {
         name: "rich_text",
-        fixtures: &["simple", "blocks", "long", "hostile", "empty"],
+        fixtures: &[
+            "simple",
+            "blocks",
+            "long",
+            "hostile",
+            "spoilers",
+            "pills",
+            "emoji",
+            "emoji_only",
+            "code",
+            "empty",
+        ],
         build,
     }
 }
 
 fn build(fixture: &str) -> Box<dyn PageView> {
+    let doc = parse(&body(fixture));
+    // Computed once here: the text does not depend on the revealed spoilers.
+    let plain_line = format!("Plain text: {}", doc.plain_text_hiding_spoilers());
     Box::new(RichTextPage {
-        doc: parse(&body(fixture)),
+        doc,
+        plain_line,
+        revealed: BTreeSet::new(),
         last_link: None,
         log: Vec::new(),
     })
@@ -34,13 +54,17 @@ fn build(fixture: &str) -> Box<dyn PageView> {
 /// A message of the page, as its controls send it.
 #[derive(Debug, Clone)]
 enum Msg {
-    /// A link of the body was clicked, with its target.
-    Link(String),
+    /// A link, a pill or a hidden spoiler of the body was clicked.
+    Clicked(Target),
 }
 
-/// The page: the parsed body, and the last link the user clicked.
+/// The page: the parsed body, its plain text line, the spoilers revealed so far, and the last
+/// link clicked.
 struct RichTextPage {
     doc: Doc,
+    /// `Plain text: ...` with the hidden spoilers, computed at build.
+    plain_line: String,
+    revealed: BTreeSet<u32>,
     last_link: Option<String>,
     /// Events since the last [`PageView::take_log`].
     log: Vec<String>,
@@ -51,21 +75,34 @@ impl PageView for RichTextPage {
         let spacing = theme::active().space.x3;
         let last = self.last_link.as_deref().unwrap_or("none");
         column![
-            rich_text(&self.doc, |href| PageMsg::new(Msg::Link(href))),
+            rich_text(
+                &self.doc,
+                |id| self.revealed.contains(&id),
+                |target| PageMsg::new(Msg::Clicked(target)),
+            ),
             text(format!("Last link: {last}")),
-            text(format!("Plain text: {}", self.doc.plain_text())),
+            text(self.plain_line.as_str()),
+            text(format!("Revealed spoilers: {}", self.revealed.len())),
         ]
         .spacing(spacing)
         .into()
     }
 
-    /// Applies a message to the page's state, and logs the link.
+    /// Applies a message to the page's state, and logs it.
     fn update(&mut self, msg: &PageMsg) {
-        let Some(Msg::Link(href)) = msg.downcast::<Msg>() else {
+        let Some(Msg::Clicked(target)) = msg.downcast::<Msg>() else {
             return;
         };
-        self.log.push(format!("link: {href}"));
-        self.last_link = Some(href.clone());
+        match target {
+            Target::Href(href) => {
+                self.log.push(format!("link: {href}"));
+                self.last_link = Some(href.clone());
+            }
+            Target::Spoiler(id) => {
+                self.log.push(format!("spoiler {id} revealed"));
+                self.revealed.insert(*id);
+            }
+        }
     }
 
     fn take_log(&mut self) -> Vec<String> {
@@ -76,6 +113,7 @@ impl PageView for RichTextPage {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ui::widgets::rich_text::Block;
 
     fn dump(fixture: &str) -> String {
         let mut page = build(fixture);
@@ -100,6 +138,22 @@ mod tests {
             .and_then(|size| size.split('x').nth(1))
             .and_then(|height| height.parse::<f32>().ok())
             .expect("a height")
+    }
+
+    /// Clicks at the top left of `fixture`, and feeds the messages to its page.
+    fn click_top_left(fixture: &str) -> Box<dyn PageView> {
+        let doc = parse(&body(fixture));
+        let element = rich_text(&doc, |_| false, |target| PageMsg::new(Msg::Clicked(target)));
+        let mut sim = iced_test::simulator(element);
+        sim.point_at((4.0, 4.0));
+        let _ = sim.simulate(iced_test::simulator::click());
+        let messages: Vec<PageMsg> = sim.into_messages().collect();
+
+        let mut page = build(fixture);
+        for message in &messages {
+            page.update(message);
+        }
+        page
     }
 
     #[test]
@@ -168,11 +222,95 @@ mod tests {
     }
 
     #[test]
+    fn hidden_spoilers_read_as_the_placeholder() {
+        let out = dump("spoilers");
+        assert!(
+            out.contains("Plain text: [spoiler] then [spoiler].\\nNot hidden: a link."),
+            "{out}"
+        );
+        assert!(!out.contains("secret"), "{out}");
+        assert!(out.contains("Revealed spoilers: 0"), "{out}");
+    }
+
+    #[test]
+    fn a_click_on_a_hidden_spoiler_reveals_it() {
+        let mut page = click_top_left("spoilers");
+        assert_eq!(page.take_log(), vec!["spoiler 0 revealed".to_owned()]);
+        let out = crate::harness::transcript(page.as_mut(), None).expect("dump");
+        assert!(out.contains("Revealed spoilers: 1"), "{out}");
+    }
+
+    #[test]
+    fn pills_show_their_labels_in_the_plain_text() {
+        let out = dump("pills");
+        assert!(
+            out.contains(
+                "Plain text: Alice pinged #lattice, see the room, and this message. Also a normal link."
+            ),
+            "{out}"
+        );
+    }
+
+    #[test]
+    fn a_click_on_a_pill_sends_its_matrix_to_link() {
+        let mut page = click_top_left("pills");
+        assert_eq!(
+            page.take_log(),
+            vec!["link: https://matrix.to/#/@alice:example.org".to_owned()]
+        );
+    }
+
+    #[test]
+    fn a_custom_emoji_is_drawn_as_its_name_in_the_text() {
+        let out = dump("emoji");
+        assert!(out.contains("Plain text: Hi :party: there"), "{out}");
+    }
+
+    #[test]
+    fn an_emoji_only_body_is_big() {
+        let doc = parse(&body("emoji_only"));
+        assert!(doc.is_emoji_only());
+        assert!(!parse(&body("simple")).is_emoji_only());
+    }
+
+    #[test]
+    fn code_blocks_keep_their_text_and_only_known_languages_are_highlighted() {
+        let doc = parse(&body("code"));
+        let highlights: Vec<bool> = doc
+            .blocks
+            .iter()
+            .map(|block| {
+                matches!(
+                    block,
+                    Block::Code {
+                        highlight: Some(_),
+                        ..
+                    }
+                )
+            })
+            .collect();
+        assert_eq!(highlights, vec![true, true, false]);
+        let out = dump("code");
+        assert!(out.contains("def add(a, b):"), "{out}");
+        assert!(out.contains("plain text here"), "{out}");
+    }
+
+    #[test]
+    fn a_click_on_the_first_link_sends_its_href() {
+        // The link is the first run of the body, at the top left of the rich text.
+        let mut page = click_top_left("simple");
+        assert_eq!(
+            page.take_log(),
+            vec!["link: https://example.org/docs".to_owned()]
+        );
+    }
+
+    #[test]
     fn a_link_click_is_recorded_and_logged() {
         let mut page = build("simple");
-        page.update(&PageMsg::new(Msg::Link(
+        page.update(&PageMsg::new(Msg::Clicked(Target::Href(
             "https://example.org/docs".to_owned(),
-        )));
+        ))));
         assert_eq!(
             page.take_log(),
             vec!["link: https://example.org/docs".to_owned()]
@@ -180,25 +318,5 @@ mod tests {
         assert!(page.take_log().is_empty());
         let out = crate::harness::transcript(page.as_mut(), None).expect("dump");
         assert!(out.contains("Last link: https://example.org/docs"), "{out}");
-    }
-
-    #[test]
-    fn a_click_on_the_first_link_sends_its_href() {
-        // The link is the first run of the body, at the top left of the rich text.
-        let doc = parse(&body("simple"));
-        let element = rich_text(&doc, |href| PageMsg::new(Msg::Link(href)));
-        let mut sim = iced_test::simulator(element);
-        sim.point_at((4.0, 4.0));
-        let _ = sim.simulate(iced_test::simulator::click());
-        let messages: Vec<PageMsg> = sim.into_messages().collect();
-
-        let mut page = build("simple");
-        for message in &messages {
-            page.update(message);
-        }
-        assert_eq!(
-            page.take_log(),
-            vec!["link: https://example.org/docs".to_owned()]
-        );
     }
 }

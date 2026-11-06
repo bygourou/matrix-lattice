@@ -10,11 +10,15 @@
 //! with their content. Any other element renders its children. Links keep their `href` only
 //! with the scheme `http`, `https`, `mailto` or `matrix`.
 //!
-//! Hooks for 5.5b, not implemented here: spoilers (`data-mx-spoiler`), pills (matrix.to
-//! links) and custom emoji (`img[data-mx-emoticon]`). An `img` is skipped, its alt text kept.
+//! 5.5b: `span[data-mx-spoiler]` is a spoiler (its text is numbered in document order); an `a`
+//! to a matrix.to user, room or event is a pill; `img[data-mx-emoticon]` with an `mxc://` source
+//! is a custom emoji, drawn as its `:name:` text (as plain text inside a spoiler or a link, so
+//! that the link keeps its target). A `pre` in a spoiler is text, not a code
+//! block, and a `pre` with a known language is highlighted here (see `highlight`). Other `img`
+//! elements are skipped, their alt text kept.
 
 use std::borrow::Cow;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 
 use html5ever::tendril::TendrilSink;
 use html5ever::tree_builder::{ElemName, ElementFlags, NodeOrText, QuirksMode, TreeSink};
@@ -22,7 +26,8 @@ use html5ever::{
     Attribute, LocalName, Namespace, ParseOpts, QualName, local_name, ns, parse_fragment,
 };
 
-use super::model::{Block, Doc, Inline, Style};
+use super::highlight::highlight;
+use super::model::{Block, Doc, Inline, PillKind, Style};
 
 /// Most bytes of HTML read (256 KiB). A longer body is cut at a char boundary.
 const MAX_INPUT: usize = 256 * 1024;
@@ -44,9 +49,17 @@ const SKIPPED: [&str; 10] = [
 const LINK_SCHEMES: [&str; 4] = ["http", "https", "mailto", "matrix"];
 
 /// Parses a sanitised HTML body into a [`Doc`]. Never fails.
+///
+/// Parsing highlights the code blocks with a known language, and the first highlight loads the
+/// syntaxes, which takes a noticeable time (see [`prewarm`](super::prewarm)). So a caller parses
+/// off the UI thread, and caches the `Doc` per event: the view draws a `Doc` without parsing.
 pub fn parse(html: &str) -> Doc {
     let nodes = build(html);
-    Walk { nodes: &nodes }.document()
+    Walk {
+        nodes: &nodes,
+        spoilers: Cell::new(0),
+    }
+    .document()
 }
 
 /// The arena of the parsed tree of `html`, at most [`MAX_NODES`] long.
@@ -411,11 +424,12 @@ fn insert_child(nodes: &mut [Node], parent: Id, index: usize, child: Id) {
     }
 }
 
-/// The character style and link of the text being read.
+/// The character style, link and spoiler of the text being read.
 #[derive(Debug, Clone, Default)]
 struct Ctx {
     style: Style,
     link: Option<String>,
+    spoiler: Option<u32>,
 }
 
 /// A copy of `ctx` with the style changed by `change`.
@@ -450,11 +464,12 @@ impl Flow {
     }
 
     /// Whether the paragraph being read ends with a space, or has no text yet, so that a space
-    /// added now would be a leading one.
+    /// added now would be a leading one. A pill or an emoji is not blank.
     fn ends_blank(&self) -> bool {
         match self.inlines.last() {
             None | Some(Inline::Break) => true,
             Some(Inline::Text { text, .. }) => text.ends_with(' '),
+            Some(Inline::Pill { .. } | Inline::Emoji { .. }) => false,
         }
     }
 
@@ -479,29 +494,50 @@ impl Flow {
         if out.starts_with(' ') && self.ends_blank() {
             out.remove(0);
         }
-        if out.is_empty() {
+        self.push_text(out, ctx);
+    }
+
+    /// Appends text as it is, in the style of `ctx`, merged into the last run when that has the
+    /// same style, link and spoiler. Nothing is added to an empty text.
+    fn push_text(&mut self, text: String, ctx: &Ctx) {
+        if text.is_empty() {
             return;
         }
-        if let Some(Inline::Text { text, style, link }) = self.inlines.last_mut()
+        if let Some(Inline::Text {
+            text: last,
+            style,
+            link,
+            spoiler,
+        }) = self.inlines.last_mut()
             && *style == ctx.style
             && link.as_deref() == ctx.link.as_deref()
+            && *spoiler == ctx.spoiler
         {
-            text.push_str(&out);
+            last.push_str(&text);
             return;
         }
         self.inlines.push(Inline::Text {
-            text: out,
+            text,
             style: ctx.style,
             link: ctx.link.clone(),
+            spoiler: ctx.spoiler,
         });
     }
 
     fn line_break(&mut self) {
         self.inlines.push(Inline::Break);
     }
+
+    fn pill(&mut self, kind: PillKind, label: String, href: String) {
+        self.inlines.push(Inline::Pill { kind, label, href });
+    }
+
+    fn emoji(&mut self, label: String, mxc: String) {
+        self.inlines.push(Inline::Emoji { label, mxc });
+    }
 }
 
-/// Drops the trailing breaks and spaces of a paragraph.
+/// Drops the trailing breaks and spaces of a paragraph. A pill or an emoji ends the trim.
 fn trim_end(inlines: &mut Vec<Inline>) {
     loop {
         match inlines.last_mut() {
@@ -517,7 +553,7 @@ fn trim_end(inlines: &mut Vec<Inline>) {
                     break;
                 }
             }
-            None => break,
+            Some(Inline::Pill { .. } | Inline::Emoji { .. }) | None => break,
         }
     }
 }
@@ -525,15 +561,22 @@ fn trim_end(inlines: &mut Vec<Inline>) {
 /// The nodes of a parsed tree, read into a [`Doc`].
 struct Walk<'a> {
     nodes: &'a [Node],
+    /// Spoilers numbered so far: the id of the next one.
+    spoilers: Cell<u32>,
 }
 
 impl Walk<'_> {
     fn document(&self) -> Doc {
         let mut flow = Flow::default();
         self.children(DOCUMENT, 0, &Ctx::default(), &mut flow);
-        Doc {
-            blocks: flow.finish(),
-        }
+        Doc::new(flow.finish(), self.spoilers.get())
+    }
+
+    /// The id of a new spoiler. Ids count up from zero, so they are unique in a body.
+    fn new_spoiler(&self) -> u32 {
+        let id = self.spoilers.get();
+        self.spoilers.set(id.saturating_add(1));
+        id
     }
 
     /// Reads the children of `id`, which is at element depth `depth`.
@@ -566,9 +609,6 @@ impl Walk<'_> {
             self.flatten(id, ctx, flow);
             return;
         }
-        // 5.5b hooks, not implemented yet: a `span` with `data-mx-spoiler` (spoiler), an `a`
-        // to a matrix.to link (pill) and `img[data-mx-emoticon]` (custom emoji). Today they
-        // read as a transparent span, a plain link and an image with its alt text.
         match local {
             "b" | "strong" => self.children(id, depth, &with(ctx, |s| s.bold = true), flow),
             "i" | "em" => self.children(id, depth, &with(ctx, |s| s.italic = true), flow),
@@ -578,21 +618,51 @@ impl Walk<'_> {
             "u" => self.children(id, depth, &with(ctx, |s| s.underline = true), flow),
             "code" => self.children(id, depth, &with(ctx, |s| s.code = true), flow),
             "a" => {
-                let link_ctx = match attr(attrs, "href").and_then(safe_href) {
-                    Some(href) => Ctx {
-                        style: ctx.style,
-                        link: Some(href),
-                    },
-                    None => ctx.clone(),
-                };
-                self.children(id, depth, &link_ctx, flow);
-            }
-            "br" => flow.line_break(),
-            "img" => {
-                if let Some(alt) = attr(attrs, "alt") {
-                    flow.text(alt, ctx);
+                let href = attr(attrs, "href").and_then(safe_href);
+                let pill = href
+                    .as_deref()
+                    .filter(|_| ctx.spoiler.is_none() && !self.has_spoiler(id))
+                    .and_then(matrix_to_target);
+                match (pill, href) {
+                    (Some((kind, target)), Some(href)) => {
+                        let label = self.raw_text(id);
+                        let label = label.split_ascii_whitespace().collect::<Vec<_>>().join(" ");
+                        let label = if label.is_empty() { target } else { label };
+                        flow.pill(kind, label, href);
+                    }
+                    (_, Some(href)) => {
+                        let link_ctx = Ctx {
+                            link: Some(href),
+                            ..ctx.clone()
+                        };
+                        self.children(id, depth, &link_ctx, flow);
+                    }
+                    (_, None) => self.children(id, depth, ctx, flow),
                 }
             }
+            "br" => flow.line_break(),
+            "img" => match attr(attrs, "src").filter(|src| src.starts_with("mxc://")) {
+                Some(mxc) if attr(attrs, "data-mx-emoticon").is_some() => {
+                    let label = [attr(attrs, "alt"), attr(attrs, "title")]
+                        .into_iter()
+                        .flatten()
+                        .map(str::trim)
+                        .find(|label| !label.is_empty())
+                        .unwrap_or(":emoji:");
+                    if ctx.spoiler.is_some() || ctx.link.is_some() {
+                        // Under a spoiler the emoji is hidden with its text. In a link it is text
+                        // too, so that the link keeps its target: an emoji has no link of its own.
+                        flow.text(label, ctx);
+                    } else {
+                        flow.emoji(label.to_owned(), mxc.to_owned());
+                    }
+                }
+                _ => {
+                    if let Some(alt) = attr(attrs, "alt") {
+                        flow.text(alt, ctx);
+                    }
+                }
+            },
             "p" | "div" | "li" => {
                 flow.close();
                 self.children(id, depth, ctx, flow);
@@ -610,10 +680,18 @@ impl Walk<'_> {
                 let start = attr(attrs, "start").and_then(|value| value.trim().parse().ok());
                 self.list(id, depth, true, start, ctx, flow);
             }
-            "pre" => self.code_block(id, flow),
+            "pre" => self.code_block(id, depth, ctx, flow),
             "hr" => {
                 flow.close();
                 flow.blocks.push(Block::Rule);
+            }
+            // A spoiler inside a spoiler is the outer one: its text is hidden either way.
+            "span" if ctx.spoiler.is_none() && attr(attrs, "data-mx-spoiler").is_some() => {
+                let inner = Ctx {
+                    spoiler: Some(self.new_spoiler()),
+                    ..ctx.clone()
+                };
+                self.children(id, depth, &inner, flow);
             }
             // `span`, and any element this reader does not know: its children, as they are.
             _ => self.children(id, depth, ctx, flow),
@@ -635,14 +713,21 @@ impl Walk<'_> {
     /// kept as a line break. Block structure and inner styles are lost there. Iterative, so
     /// the depth of the tree cannot exhaust the stack.
     fn flatten(&self, id: Id, ctx: &Ctx, flow: &mut Flow) {
-        let mut stack = vec![id];
-        while let Some(current) = stack.pop() {
+        // Each node with the spoiler it is in: spoilers stay hidden past the depth limit too.
+        let mut stack = vec![(id, ctx.spoiler)];
+        while let Some((current, spoiler)) = stack.pop() {
             let Some(node) = self.nodes.get(current) else {
                 continue;
             };
             match &node.kind {
-                Kind::Text(text) => flow.text(text, ctx),
-                Kind::Element { .. } => {
+                Kind::Text(text) => flow.text(
+                    text,
+                    &Ctx {
+                        spoiler,
+                        ..ctx.clone()
+                    },
+                ),
+                Kind::Element { attrs, .. } => {
                     let Some((local, _)) = self.element_info(current) else {
                         continue;
                     };
@@ -652,11 +737,34 @@ impl Walk<'_> {
                     if local == "br" {
                         flow.line_break();
                     }
-                    stack.extend(node.children.iter().rev());
+                    let spoiler = match spoiler {
+                        None if attr(attrs, "data-mx-spoiler").is_some() => {
+                            Some(self.new_spoiler())
+                        }
+                        inside => inside,
+                    };
+                    stack.extend(node.children.iter().rev().map(|&child| (child, spoiler)));
                 }
                 Kind::Document | Kind::Other => {}
             }
         }
+    }
+
+    /// Whether a spoiler lies anywhere below `id`, or is `id`. Iterative, as the other walks.
+    fn has_spoiler(&self, id: Id) -> bool {
+        let mut stack = vec![id];
+        while let Some(current) = stack.pop() {
+            let Some(node) = self.nodes.get(current) else {
+                continue;
+            };
+            if let Kind::Element { attrs, .. } = &node.kind
+                && attr(attrs, "data-mx-spoiler").is_some()
+            {
+                return true;
+            }
+            stack.extend(node.children.iter().copied());
+        }
+        false
     }
 
     fn heading(&self, id: Id, depth: usize, level: u8, ctx: &Ctx, flow: &mut Flow) {
@@ -733,8 +841,15 @@ impl Walk<'_> {
 
     /// `pre`: all its text as a block, whitespace kept. The language comes from a `code` child
     /// with a `language-xxx` class, when there is one.
-    fn code_block(&self, id: Id, flow: &mut Flow) {
+    fn code_block(&self, id: Id, depth: usize, ctx: &Ctx, flow: &mut Flow) {
         flow.close();
+        if ctx.spoiler.is_none() && self.has_spoiler(id) {
+            // A spoiler inside the block: the block is read as its children, so the spoiler
+            // stays hidden. Its whitespace is not kept.
+            self.children(id, depth, ctx, flow);
+            flow.close();
+            return;
+        }
         let code = self.nodes.get(id).and_then(|node| {
             node.children.iter().copied().find(|&child| {
                 self.element_info(child)
@@ -752,9 +867,18 @@ impl Walk<'_> {
         if text.trim().is_empty() {
             return;
         }
+        if ctx.spoiler.is_some() {
+            // Under a spoiler the code is hidden text, not a block: it stays in the paragraph,
+            // as one run, its newlines kept. One spoiler then reads as one placeholder.
+            flow.push_text(text.to_owned(), ctx);
+            flow.close();
+            return;
+        }
+        let highlighted = language.as_deref().and_then(|name| highlight(name, text));
         flow.blocks.push(Block::Code {
             language,
             text: text.to_owned(),
+            highlight: highlighted,
         });
     }
 
@@ -830,6 +954,53 @@ fn safe_href(href: &str) -> Option<String> {
     LINK_SCHEMES.contains(&scheme.as_str()).then_some(cleaned)
 }
 
+/// The kind and target id of a matrix.to link to a user, a room or an event:
+/// `https://matrix.to/#/<id>[/<event>][?via=...]`. `None` for any other link.
+fn matrix_to_target(href: &str) -> Option<(PillKind, String)> {
+    let rest = href.strip_prefix("https://matrix.to/#/")?;
+    let path = rest.split('?').next()?;
+    // The path is split on its raw `/`, then each part is decoded: an escaped `%2F` inside a
+    // part stays inside it, and cannot make a new part (an event) out of the id.
+    let mut parts = path.split('/');
+    let id = percent_decode(parts.next()?)?;
+    // A second part must decode, and it is the event when it starts with `$`.
+    let event = match parts.next() {
+        None => false,
+        Some(part) => percent_decode(part)?.starts_with('$'),
+    };
+    let kind = match id.chars().next()? {
+        '@' if !event => PillKind::User,
+        '#' | '!' if event => PillKind::Event,
+        '#' | '!' => PillKind::Room,
+        _ => return None,
+    };
+    // A matrix id is `sigil localpart:server`, and has no `/` of its own.
+    (id.contains(':') && !id.contains('/')).then_some((kind, id))
+}
+
+/// `text` with its `%XX` escapes decoded. `None` for an escape that is not two hex digits
+/// (`%`, `%+1`, `%é`), or for bytes that are not UTF-8.
+fn percent_decode(text: &str) -> Option<String> {
+    let bytes = text.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+    while index < bytes.len() {
+        if bytes[index] == b'%' {
+            let digits = bytes.get(index + 1..index + 3)?;
+            if !digits.iter().all(u8::is_ascii_hexdigit) {
+                return None;
+            }
+            let hex = std::str::from_utf8(digits).ok()?;
+            out.push(u8::from_str_radix(hex, 16).ok()?);
+            index += 3;
+        } else {
+            out.push(bytes[index]);
+            index += 1;
+        }
+    }
+    String::from_utf8(out).ok()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -850,7 +1021,9 @@ mod tests {
         first_runs(doc)
             .iter()
             .map(|inline| match inline {
-                Inline::Text { text, style, link } => (
+                Inline::Text {
+                    text, style, link, ..
+                } => (
                     text.clone(),
                     style.bold,
                     style.italic,
@@ -860,6 +1033,24 @@ mod tests {
                     link.clone(),
                 ),
                 Inline::Break => ("<br>".to_owned(), false, false, false, false, false, None),
+                Inline::Pill { label, .. } => (
+                    format!("<pill {label}>"),
+                    false,
+                    false,
+                    false,
+                    false,
+                    false,
+                    None,
+                ),
+                Inline::Emoji { label, .. } => (
+                    format!("<emoji {label}>"),
+                    false,
+                    false,
+                    false,
+                    false,
+                    false,
+                    None,
+                ),
             })
             .collect()
     }
@@ -873,6 +1064,7 @@ mod tests {
             text: text.to_owned(),
             style: Style::default(),
             link: None,
+            spoiler: None,
         }
     }
 
@@ -887,9 +1079,7 @@ mod tests {
     fn plain_text_is_a_single_paragraph() {
         assert_eq!(
             parse("hello world"),
-            Doc {
-                blocks: vec![Block::Paragraph(vec![text_run("hello world")])]
-            }
+            Doc::new(vec![Block::Paragraph(vec![text_run("hello world")])], 0)
         );
     }
 
@@ -1188,20 +1378,37 @@ mod tests {
             vec![Block::Code {
                 language: None,
                 text: "fn main() {\n    run();\n}".to_owned(),
+                highlight: None,
             }]
         );
     }
 
     #[test]
-    fn code_inside_pre_gives_the_language() {
+    fn code_inside_pre_gives_the_language_and_its_highlight() {
         let doc = parse("<pre><code class=\"language-rust extra\">let x = 1;\n</code></pre>");
-        assert_eq!(
-            doc.blocks,
-            vec![Block::Code {
-                language: Some("rust".to_owned()),
-                text: "let x = 1;".to_owned(),
-            }]
-        );
+        let Block::Code {
+            language,
+            text,
+            highlight,
+        } = &doc.blocks[0]
+        else {
+            panic!("not a code block: {:?}", doc.blocks);
+        };
+        assert_eq!(language.as_deref(), Some("rust"));
+        assert_eq!(text, "let x = 1;");
+        assert!(highlight.is_some());
+    }
+
+    #[test]
+    fn code_of_an_unknown_language_is_not_highlighted() {
+        let doc = parse("<pre><code class=\"language-nosuch\">x</code></pre>");
+        assert!(matches!(
+            &doc.blocks[0],
+            Block::Code {
+                highlight: None,
+                ..
+            }
+        ));
     }
 
     #[test]
@@ -1450,5 +1657,239 @@ mod tests {
     #[test]
     fn plain_text_of_a_break_is_a_newline() {
         assert_eq!(plain("one<br>two"), "one\ntwo");
+    }
+
+    #[test]
+    fn spoilers_are_numbered_in_document_order() {
+        let doc = parse("<span data-mx-spoiler>a</span> b <span data-mx-spoiler>c</span>");
+        assert_eq!(doc.spoiler_count, 2);
+        let inlines = first_runs(&doc);
+        assert!(matches!(&inlines[0], Inline::Text { text, spoiler: Some(0), .. } if text == "a"));
+        assert!(matches!(&inlines[1], Inline::Text { spoiler: None, .. }));
+        assert!(matches!(
+            inlines.last(),
+            Some(Inline::Text { text, spoiler: Some(1), .. }) if text == "c"
+        ));
+    }
+
+    #[test]
+    fn a_hidden_spoiler_reads_as_the_placeholder() {
+        let doc = parse("x <span data-mx-spoiler>secret</span>");
+        assert_eq!(doc.plain_text(), "x secret");
+        assert_eq!(doc.plain_text_hiding_spoilers(), "x [spoiler]");
+    }
+
+    #[test]
+    fn a_spoiler_past_the_depth_limit_stays_hidden() {
+        let html = format!(
+            "{}<span data-mx-spoiler>secret</span>{}",
+            "<b>".repeat(40),
+            "</b>".repeat(40)
+        );
+        let doc = parse(&html);
+        assert_eq!(doc.spoiler_count, 1);
+        assert_eq!(doc.plain_text_hiding_spoilers(), "[spoiler]");
+    }
+
+    #[test]
+    fn a_pre_under_a_spoiler_is_hidden_text_not_a_block() {
+        let doc = parse("<span data-mx-spoiler><pre>x\ny</pre></span>");
+        assert!(
+            !doc.blocks
+                .iter()
+                .any(|block| matches!(block, Block::Code { .. }))
+        );
+        assert_eq!(doc.plain_text_hiding_spoilers(), "[spoiler]");
+    }
+
+    #[test]
+    fn nested_spoilers_read_as_one_placeholder() {
+        let doc = parse("<span data-mx-spoiler>a<span data-mx-spoiler>b</span></span>");
+        assert_eq!(doc.spoiler_count, 1);
+        assert_eq!(doc.plain_text_hiding_spoilers(), "[spoiler]");
+        assert_eq!(doc.plain_text(), "ab");
+    }
+
+    #[test]
+    fn spoilers_inside_a_blockquote_and_a_list_are_hidden() {
+        let html = "<blockquote><p><span data-mx-spoiler>q</span></p></blockquote>\
+            <ul><li><span data-mx-spoiler>l</span></li></ul>";
+        let doc = parse(html);
+        assert_eq!(doc.spoiler_count, 2);
+        assert_eq!(doc.plain_text_hiding_spoilers(), "[spoiler]\n[spoiler]");
+        assert_eq!(doc.plain_text(), "q\nl");
+    }
+
+    #[test]
+    fn a_link_with_an_emoji_keeps_the_link() {
+        let out = runs(&parse(
+            "<a href=\"https://example.org/x\">hi <img data-mx-emoticon src=\"mxc://x/ok\" alt=\":ok:\"></a>",
+        ));
+        assert!(out.iter().all(|run| run.0 != "<emoji :ok:>"), "{out:?}");
+        assert!(
+            out.iter()
+                .any(|run| run.0.contains(":ok:")
+                    && run.6.as_deref() == Some("https://example.org/x")),
+            "{out:?}"
+        );
+    }
+
+    #[test]
+    fn a_spoiler_inside_a_pre_stays_hidden() {
+        let doc = parse("a<pre>b<span data-mx-spoiler>c</span></pre>");
+        assert!(
+            !doc.blocks
+                .iter()
+                .any(|block| matches!(block, Block::Code { .. }))
+        );
+        assert_eq!(doc.plain_text_hiding_spoilers(), "a\nb[spoiler]");
+    }
+
+    #[test]
+    fn matrix_to_links_are_pills() {
+        let doc = parse("<a href=\"https://matrix.to/#/@alice:example.org\">Alice</a>");
+        assert!(matches!(
+            first_runs(&doc),
+            [Inline::Pill { kind: PillKind::User, label, href }]
+                if label == "Alice" && href == "https://matrix.to/#/@alice:example.org"
+        ));
+    }
+
+    #[test]
+    fn matrix_to_rooms_aliases_and_events_are_pills() {
+        let room =
+            parse("<a href=\"https://matrix.to/#/%23room%3Aexample.org?via=example.org\">room</a>");
+        assert!(matches!(
+            first_runs(&room),
+            [Inline::Pill { kind: PillKind::Room, label, .. }] if label == "room"
+        ));
+        let alias = parse("<a href=\"https://matrix.to/#/#room:example.org\"></a>");
+        assert!(matches!(
+            first_runs(&alias),
+            [Inline::Pill { kind: PillKind::Room, label, .. }] if label == "#room:example.org"
+        ));
+        let event =
+            parse("<a href=\"https://matrix.to/#/!room:example.org/%24event:example.org\">e</a>");
+        assert!(matches!(
+            first_runs(&event),
+            [Inline::Pill {
+                kind: PillKind::Event,
+                ..
+            }]
+        ));
+    }
+
+    #[test]
+    fn other_links_are_not_pills() {
+        for href in [
+            "https://example.org/#/@alice:example.org",
+            "https://matrix.to/#/@alice",
+            "https://matrix.to/#/x:example.org",
+        ] {
+            let html = format!("<a href=\"{href}\">x</a>");
+            let out = runs(&parse(&html));
+            assert_eq!(out[0].6.as_deref(), Some(href), "{html}");
+        }
+    }
+
+    #[test]
+    fn malformed_matrix_to_links_are_plain_links() {
+        for href in [
+            "https://matrix.to/#/@a%:s",
+            "https://matrix.to/#/@a%é:s",
+            "https://matrix.to/#/@a%+1:s",
+            "https://matrix.to/#/@alice:example.org/$e",
+            "http://matrix.to/#/@alice:example.org",
+            "https://matrix.to/#/!room:example.org%2F$event:example.org",
+            "https://matrix.to/#/!room:example.org/%",
+            "https://matrix.to/#/!room:example.org/%+4",
+        ] {
+            let html = format!("<a href=\"{href}\">x</a>");
+            let out = runs(&parse(&html));
+            assert_eq!(out.len(), 1, "{html}: {out:?}");
+            assert_eq!(out[0].0, "x", "{html}");
+            assert_eq!(
+                out[0].6.as_deref(),
+                Some(href),
+                "{html} is not a plain link"
+            );
+        }
+    }
+
+    #[test]
+    fn an_escaped_slash_does_not_make_an_event() {
+        // `%2F` is part of the id, not a separator: the id has a `/`, so it is no pill.
+        let doc = parse("<a href=\"https://matrix.to/#/!r:s%2F%24e\">x</a>");
+        assert!(matches!(first_runs(&doc), [Inline::Text { .. }]));
+    }
+
+    #[test]
+    fn percent_decode_takes_exactly_two_hex_digits() {
+        assert_eq!(percent_decode("%24ev").as_deref(), Some("$ev"));
+        assert_eq!(percent_decode("%2f").as_deref(), Some("/"));
+        assert_eq!(percent_decode("%+1"), None);
+        assert_eq!(percent_decode("%4"), None);
+        assert_eq!(percent_decode("%"), None);
+        assert_eq!(percent_decode("%é"), None);
+        assert_eq!(percent_decode("%zz"), None);
+        assert_eq!(percent_decode("%FF"), None);
+    }
+
+    #[test]
+    fn a_pill_inside_a_spoiler_is_a_hidden_link() {
+        let doc = parse("<span data-mx-spoiler><a href=\"https://matrix.to/#/@a:b\">A</a></span>");
+        assert!(matches!(
+            first_runs(&doc),
+            [Inline::Text { text, spoiler: Some(0), .. }] if text == "A"
+        ));
+    }
+
+    #[test]
+    fn custom_emoji_is_an_emoji_inline() {
+        let doc = parse("<img data-mx-emoticon src=\"mxc://x/ok\" alt=\":ok:\" title=\"ok\">");
+        assert!(matches!(
+            first_runs(&doc),
+            [Inline::Emoji { label, mxc }] if label == ":ok:" && mxc == "mxc://x/ok"
+        ));
+        let titled = parse("<img data-mx-emoticon src=\"mxc://x/ok\" title=\":t:\">");
+        assert!(matches!(
+            first_runs(&titled),
+            [Inline::Emoji { label, .. }] if label == ":t:"
+        ));
+        let bare = parse("<img data-mx-emoticon src=\"mxc://x/ok\">");
+        assert!(matches!(
+            first_runs(&bare),
+            [Inline::Emoji { label, .. }] if label == ":emoji:"
+        ));
+        assert!(doc.is_emoji_only());
+    }
+
+    #[test]
+    fn emoji_images_without_an_mxc_source_keep_their_alt_text() {
+        assert_eq!(
+            plain("<img data-mx-emoticon src=\"https://x/ok.png\" alt=\":ok:\">"),
+            ":ok:"
+        );
+    }
+
+    #[test]
+    fn a_custom_emoji_under_a_spoiler_is_hidden_text() {
+        let doc = parse(
+            "<span data-mx-spoiler><img data-mx-emoticon src=\"mxc://x/ok\" alt=\":ok:\"></span>",
+        );
+        assert!(doc.emoji_mxc_uris().is_empty());
+        assert!(matches!(
+            first_runs(&doc),
+            [Inline::Text { text, spoiler: Some(0), .. }] if text == ":ok:"
+        ));
+    }
+
+    #[test]
+    fn known_code_blocks_carry_their_highlight() {
+        let doc = parse("<pre><code class=\"language-rust\">let x = 1;</code></pre>");
+        assert!(matches!(
+            &doc.blocks[0],
+            Block::Code { highlight: Some(lines), .. } if lines.len() == 1
+        ));
     }
 }

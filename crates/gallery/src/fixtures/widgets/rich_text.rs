@@ -1,4 +1,4 @@
-//! Fixtures of the rich text page (5.5a): sanitised HTML bodies, as core puts them in
+//! Fixtures of the rich text page (5.5a, 5.5b): sanitised HTML bodies, as core puts them in
 //! `formatted_html`. Plain data, no network.
 
 /// The body of a fixture. Unknown names give the `simple` body.
@@ -7,6 +7,11 @@ pub fn body(fixture: &str) -> String {
         "blocks" => BLOCKS,
         "long" => LONG,
         "hostile" => HOSTILE,
+        "spoilers" => SPOILERS,
+        "pills" => PILLS,
+        "emoji" => EMOJI,
+        "emoji_only" => EMOJI_ONLY,
+        "code" => CODE,
         "empty" => "",
         _ => SIMPLE,
     }
@@ -43,3 +48,28 @@ const HOSTILE: &str = "<script>alert(1)</script><style>body{}</style>\
     <img src=\"https://example.org/x.png\" onerror=\"alert(1)\" alt=\"pic\">\
     <mx-reply><blockquote>Old quoted text</blockquote></mx-reply>\
     <div><span><b>unclosed <i>tags</div>";
+
+/// Two spoilers. The first one starts the body, so a click at the top left reveals it.
+const SPOILERS: &str = "<p><span data-mx-spoiler>secret one</span> then \
+    <span data-mx-spoiler>secret <b>two</b></span>.</p>\
+    <p>Not hidden: <a href=\"https://example.org/open\">a link</a>.</p>";
+
+/// A pill to a user, to a room alias and to a room, and one to an event. The user pill starts
+/// the body, so a click at the top left, on its label, reaches it.
+const PILLS: &str = "<p><a href=\"https://matrix.to/#/@alice:example.org\">Alice</a> pinged \
+    <a href=\"https://matrix.to/#/%23lattice:example.org\">#lattice</a>, see \
+    <a href=\"https://matrix.to/#/!room:example.org?via=example.org\">the room</a>, and \
+    <a href=\"https://matrix.to/#/!room:example.org/%24event:example.org\">this message</a>. \
+    Also <a href=\"https://example.org/x\">a normal link</a>.</p>";
+
+/// A custom emoji between words.
+const EMOJI: &str = "<p>Hi <img data-mx-emoticon src=\"mxc://example.org/party\" alt=\":party:\"> \
+    there</p>";
+
+/// Emoji only: drawn big.
+const EMOJI_ONLY: &str = "<p>\u{1F980} \u{1F389} \u{2764}\u{FE0F}</p>";
+
+/// Code in three languages: Rust and Python are highlighted, the last one is not known.
+const CODE: &str = "<pre><code class=\"language-rust\">fn main() {\n    let answer = 42; // the answer\n    println!(\"{answer}\");\n}</code></pre>\
+    <pre><code class=\"language-python\">def add(a, b):\n    return a + b  # sum\n</code></pre>\
+    <pre><code class=\"language-nosuch\">plain text here</code></pre>";

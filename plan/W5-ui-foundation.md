@@ -85,8 +85,9 @@ Every widget gets a gallery page with light + dark variants, verified with
 - [ ] **5.5c Rich text: selection** (M1) — custom selectable text widget from the 5.0 spike
   (Paragraph per hard line, drag across blocks, Ctrl+C + primary selection, double-click word
   select, fix the highlight starting ~1 glyph early at span edges), used by the `rich_text` view.
-- [ ] **5.5b Rich text: extras** (M1) — syntect highlighting in pre/code, spoilers,
+- [x] **5.5b Rich text: extras** (M1) — syntect highlighting in pre/code, spoilers,
   pills (user/room mentions), custom emoji images, emoji-only big render.
+  Deviations: custom emoji are drawn as their `:shortcode:` (iced rich text spans cannot embed images; inline images move to 5.5c, `Doc::emoji_mxc_uris()` lets the screen prefetch). Syntect highlighting maps scopes to Tokens colours (not syntect themes, which carry RGB literals), runs at parse time (callers parse off the UI thread and cache the `Doc`; `highlight::prewarm()` loads the syntax set), bounded to 20 000 bytes / 500 lines, only for an explicit language. View signature: `rich_text(doc, revealed, on_click)` with `Target::{Href, Spoiler}`; notifications must use `Doc::plain_text_hiding_spoilers`. Spoiler reason is not stored; hidden spoilers keep their width as a solid block. Pills have no "mentions me" highlight (screen concern). Big emoji: 3x body, capped at 48 px (constants, no token).
 - [ ] **5.6a Composer: editing** (M1) — multi-line editor with IME, selection,
   undo/redo, Enter sends / Shift+Enter newline, Up in empty composer = edit last.
 - [ ] **5.6b Composer: paste & markdown** (M1) — paste text and images (image → upload
