@@ -1,0 +1,417 @@
+//! Runs of consecutive membership and profile events, and the one-line summary of each run.
+//!
+//! A run is at least two membership or profile events in a row, with no other row between
+//! them (virtual rows included). Its first row shows the summary and the Expand / Collapse
+//! button; the others are hidden while the run is collapsed.
+//!
+//! `Groups::new` runs on every timeline diff and stores no formatted text: per run it keeps
+//! the ids of its rows and, per row, the kind of change and the user. `text` builds the
+//! summary, and it is only called for the header on screen.
+
+use std::collections::HashMap;
+
+use lattice_core::api::UserId;
+use lattice_core::api::timeline::{
+    MembershipKind, TimelineContent, TimelineItem, TimelineItemId, TimelineItemKind,
+};
+
+use super::state;
+use crate::t;
+
+/// A run of grouped rows.
+#[derive(Debug, Clone)]
+pub struct Run {
+    /// Id of the first row of the run.
+    pub first: TimelineItemId,
+    /// Ids of all the rows of the run, in order.
+    pub ids: Vec<TimelineItemId>,
+    /// One change per row, in order.
+    changes: Vec<Change>,
+}
+
+/// What one row of a run did, and to whom.
+#[derive(Debug, Clone)]
+struct Change {
+    bucket: Bucket,
+    user: UserId,
+    /// The name shown for `user` in this row.
+    name: String,
+}
+
+/// The runs of a timeline, and the run each grouped row belongs to.
+#[derive(Debug, Default)]
+pub struct Groups {
+    runs: Vec<Run>,
+    member_of: HashMap<TimelineItemId, usize>,
+}
+
+impl Groups {
+    /// Finds the runs of `items`.
+    pub fn new(items: &[TimelineItem]) -> Self {
+        let mut groups = Self::default();
+        let mut run: Vec<&TimelineItem> = Vec::new();
+        for item in items {
+            if is_grouped(item) {
+                run.push(item);
+            } else {
+                groups.close(&mut run);
+            }
+        }
+        groups.close(&mut run);
+        groups
+    }
+
+    /// The runs, in timeline order.
+    pub fn runs(&self) -> &[Run] {
+        &self.runs
+    }
+
+    /// The run `id` belongs to, if it is grouped.
+    pub fn group_of(&self, id: &TimelineItemId) -> Option<&Run> {
+        self.member_of
+            .get(id)
+            .and_then(|&index| self.runs.get(index))
+    }
+
+    /// Stores the run being read as a group when it has at least two rows.
+    fn close(&mut self, run: &mut Vec<&TimelineItem>) {
+        if run.len() >= 2 {
+            let index = self.runs.len();
+            for item in run.iter() {
+                self.member_of.insert(item.id.clone(), index);
+            }
+            self.runs.push(Run {
+                first: run[0].id.clone(),
+                ids: run.iter().map(|item| item.id.clone()).collect(),
+                changes: run.iter().filter_map(|item| change_of(item)).collect(),
+            });
+        }
+        run.clear();
+    }
+}
+
+/// Whether the row can be part of a run.
+fn is_grouped(item: &TimelineItem) -> bool {
+    matches!(
+        &item.kind,
+        TimelineItemKind::Event(event)
+            if matches!(
+                event.content,
+                TimelineContent::Membership(_) | TimelineContent::ProfileChange(_)
+            )
+    )
+}
+
+/// The change a grouped row made. `None` for the other rows.
+fn change_of(item: &TimelineItem) -> Option<Change> {
+    let TimelineItemKind::Event(event) = &item.kind else {
+        return None;
+    };
+    let (bucket, user) = match &event.content {
+        TimelineContent::Membership(change) => (bucket_of(change.change), &change.user),
+        TimelineContent::ProfileChange(change) => (Bucket::Profile, &change.user),
+        _ => return None,
+    };
+    Some(Change {
+        bucket,
+        user: user.clone(),
+        name: state::name(event, user),
+    })
+}
+
+/// The kinds of change a summary counts apart, in the order they are written.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Bucket {
+    Joined,
+    Left,
+    Invited,
+    Accepted,
+    Rejected,
+    Revoked,
+    Removed,
+    Banned,
+    KickedAndBanned,
+    Unbanned,
+    Knocked,
+    KnockWithdrawn,
+    KnockAccepted,
+    KnockDenied,
+    Membership,
+    Profile,
+}
+
+fn bucket_of(kind: MembershipKind) -> Bucket {
+    match kind {
+        MembershipKind::Joined => Bucket::Joined,
+        MembershipKind::Left => Bucket::Left,
+        MembershipKind::Invited => Bucket::Invited,
+        MembershipKind::InvitationAccepted => Bucket::Accepted,
+        MembershipKind::InvitationRejected => Bucket::Rejected,
+        MembershipKind::InvitationRevoked => Bucket::Revoked,
+        MembershipKind::Kicked => Bucket::Removed,
+        MembershipKind::Banned => Bucket::Banned,
+        MembershipKind::Unbanned => Bucket::Unbanned,
+        MembershipKind::KickedAndBanned => Bucket::KickedAndBanned,
+        MembershipKind::Knocked => Bucket::Knocked,
+        MembershipKind::KnockRetracted => Bucket::KnockWithdrawn,
+        MembershipKind::KnockAccepted => Bucket::KnockAccepted,
+        MembershipKind::KnockDenied => Bucket::KnockDenied,
+        MembershipKind::NotImplemented => Bucket::Membership,
+    }
+}
+
+/// "5 membership changes: Bob and 2 others joined, Erin left". Each user is named once per
+/// kind of change.
+pub fn text(run: &Run) -> String {
+    let mut buckets: Vec<(Bucket, Vec<&Change>)> = Vec::new();
+    for change in &run.changes {
+        match buckets
+            .iter_mut()
+            .find(|(bucket, _)| *bucket == change.bucket)
+        {
+            Some((_, changes)) => {
+                if !changes.iter().any(|known| known.user == change.user) {
+                    changes.push(change);
+                }
+            }
+            None => buckets.push((change.bucket, vec![change])),
+        }
+    }
+    buckets.sort_by_key(|(bucket, _)| *bucket);
+    let clauses: Vec<String> = buckets
+        .iter()
+        .map(|(bucket, changes)| clause(*bucket, changes))
+        .collect();
+    format!(
+        "{} {}: {}",
+        run.ids.len(),
+        t!("w6-tile-membership-changes"),
+        clauses.join(", ")
+    )
+}
+
+/// "Bob and 2 others joined", "Erin was removed", "Bob and Carol were invited".
+fn clause(bucket: Bucket, changes: &[&Change]) -> String {
+    let names: Vec<&str> = changes.iter().map(|change| change.name.as_str()).collect();
+    let who = match names.as_slice() {
+        [] => String::new(),
+        [only] => (*only).to_owned(),
+        [first, second] => format!("{first} {} {second}", t!("w6-tile-and")),
+        [first, rest @ ..] => format!(
+            "{first} {} {} {}",
+            t!("w6-tile-and"),
+            rest.len(),
+            t!("w6-tile-others")
+        ),
+    };
+    let plural = names.len() > 1;
+    let verb = match (bucket, plural) {
+        (Bucket::Joined, _) => t!("w6-tile-verb-joined"),
+        (Bucket::Left, _) => t!("w6-tile-verb-left"),
+        (Bucket::Invited, false) => t!("w6-tile-verb-invited"),
+        (Bucket::Invited, true) => t!("w6-tile-verb-invited-many"),
+        (Bucket::Accepted, _) => t!("w6-tile-verb-accepted-invite"),
+        (Bucket::Rejected, _) => t!("w6-tile-verb-rejected-invite"),
+        (Bucket::Revoked, false) => t!("w6-tile-verb-revoked"),
+        (Bucket::Revoked, true) => t!("w6-tile-verb-revoked-many"),
+        (Bucket::Removed, false) => t!("w6-tile-verb-removed"),
+        (Bucket::Removed, true) => t!("w6-tile-verb-removed-many"),
+        (Bucket::Banned, false) => t!("w6-tile-verb-banned"),
+        (Bucket::Banned, true) => t!("w6-tile-verb-banned-many"),
+        (Bucket::KickedAndBanned, false) => t!("w6-tile-verb-removed-and-banned"),
+        (Bucket::KickedAndBanned, true) => t!("w6-tile-verb-removed-and-banned-many"),
+        (Bucket::Unbanned, false) => t!("w6-tile-verb-unbanned"),
+        (Bucket::Unbanned, true) => t!("w6-tile-verb-unbanned-many"),
+        (Bucket::Knocked, _) => t!("w6-tile-verb-knocked"),
+        (Bucket::KnockWithdrawn, _) => t!("w6-tile-verb-knock-withdrawn"),
+        (Bucket::KnockAccepted, false) => t!("w6-tile-verb-knock-accepted"),
+        (Bucket::KnockAccepted, true) => t!("w6-tile-verb-knock-accepted-many"),
+        (Bucket::KnockDenied, false) => t!("w6-tile-verb-knock-denied"),
+        (Bucket::KnockDenied, true) => t!("w6-tile-verb-knock-denied-many"),
+        (Bucket::Membership, _) => t!("w6-tile-verb-membership"),
+        (Bucket::Profile, _) => t!("w6-tile-verb-profile"),
+    };
+    format!("{who} {verb}")
+}
+
+#[cfg(test)]
+mod tests {
+    use lattice_core::api::UserId;
+    use lattice_core::api::timeline::{MembershipChange, ProfileChange, VirtualItem};
+
+    use super::*;
+    use crate::screens::room::tiles::testing::item;
+
+    fn joined(user: &str) -> TimelineItem {
+        membership(user, MembershipKind::Joined)
+    }
+
+    /// A membership event of `user`, sent by someone else: the names are the user ids.
+    fn membership(user: &str, kind: MembershipKind) -> TimelineItem {
+        item(
+            "@actor:x",
+            None,
+            TimelineContent::Membership(MembershipChange {
+                user: UserId::from(user),
+                change: kind,
+                reason: None,
+            }),
+        )
+    }
+
+    fn message() -> TimelineItem {
+        item("@carol:x", None, TimelineContent::Redacted)
+    }
+
+    fn separator(id: &str, separator: VirtualItem) -> TimelineItem {
+        TimelineItem {
+            id: TimelineItemId(id.to_owned()),
+            kind: TimelineItemKind::Virtual(separator),
+        }
+    }
+
+    fn divider() -> TimelineItem {
+        separator("day", VirtualItem::DayDivider { timestamp_ms: 0 })
+    }
+
+    /// The summary of the run that starts with the first row of `items`.
+    fn summary_of(items: &[TimelineItem]) -> String {
+        let groups = Groups::new(items);
+        groups.group_of(&items[0].id).map(text).unwrap_or_default()
+    }
+
+    #[test]
+    fn two_membership_events_form_a_group() {
+        let items = vec![joined("@a:x"), joined("@b:x")];
+        let groups = Groups::new(&items);
+        assert_eq!(
+            groups.group_of(&items[0].id).map(|run| &run.first),
+            Some(&items[0].id)
+        );
+        assert!(groups.group_of(&items[1].id).is_some());
+    }
+
+    #[test]
+    fn single_event_is_not_grouped() {
+        let items = vec![joined("@a:x"), message()];
+        let groups = Groups::new(&items);
+        assert!(groups.group_of(&items[0].id).is_none());
+    }
+
+    #[test]
+    fn message_and_divider_break_the_run() {
+        let items = vec![
+            joined("@a:x"),
+            message(),
+            joined("@b:x"),
+            divider(),
+            joined("@c:x"),
+        ];
+        let groups = Groups::new(&items);
+        for item in &items {
+            assert!(groups.group_of(&item.id).is_none(), "{:?} grouped", item.id);
+        }
+    }
+
+    #[test]
+    fn read_marker_and_timeline_start_break_the_run() {
+        let items = vec![
+            joined("@a:x"),
+            separator("read", VirtualItem::ReadMarker),
+            joined("@b:x"),
+            separator("start", VirtualItem::TimelineStart),
+            joined("@c:x"),
+        ];
+        let groups = Groups::new(&items);
+        for item in &items {
+            assert!(groups.group_of(&item.id).is_none(), "{:?} grouped", item.id);
+        }
+    }
+
+    #[test]
+    fn summary_counts_the_events_and_names_the_members() {
+        let items = vec![
+            joined("@b:x"),
+            joined("@c:x"),
+            joined("@d:x"),
+            membership("@e:x", MembershipKind::Left),
+            membership("@f:x", MembershipKind::Left),
+        ];
+        assert_eq!(
+            summary_of(&items),
+            "5 membership changes: @b:x and 2 others joined, @e:x and @f:x left"
+        );
+    }
+
+    #[test]
+    fn plural_verb_for_several_users() {
+        let items = vec![
+            membership("@b:x", MembershipKind::Invited),
+            membership("@c:x", MembershipKind::Invited),
+        ];
+        assert_eq!(
+            summary_of(&items),
+            "2 membership changes: @b:x and @c:x were invited"
+        );
+    }
+
+    #[test]
+    fn a_user_is_named_once_per_kind_of_change() {
+        let items = vec![joined("@b:x"), joined("@b:x")];
+        assert_eq!(summary_of(&items), "2 membership changes: @b:x joined");
+    }
+
+    #[test]
+    fn kicked_and_banned_has_its_own_verb() {
+        let items = vec![
+            membership("@b:x", MembershipKind::KickedAndBanned),
+            membership("@c:x", MembershipKind::Kicked),
+        ];
+        assert_eq!(
+            summary_of(&items),
+            "2 membership changes: @c:x was removed, @b:x was removed and banned"
+        );
+    }
+
+    #[test]
+    fn invitation_and_knock_changes_have_their_own_verbs() {
+        let items = vec![
+            membership("@b:x", MembershipKind::InvitationAccepted),
+            membership("@c:x", MembershipKind::KnockDenied),
+        ];
+        assert_eq!(
+            summary_of(&items),
+            "2 membership changes: @b:x accepted the invitation, @c:x had their request to join denied"
+        );
+    }
+
+    #[test]
+    fn profile_changes_join_the_run() {
+        let profile = item(
+            "@b:x",
+            Some("Bob"),
+            TimelineContent::ProfileChange(ProfileChange {
+                user: UserId::from("@b:x"),
+                display_name: None,
+                avatar: Some(None),
+            }),
+        );
+        let items = vec![joined("@a:x"), profile];
+        let groups = Groups::new(&items);
+        let run = groups.group_of(&items[0].id).expect("grouped");
+        let line = text(run);
+        assert!(line.ends_with("changed their profile"), "{line}");
+    }
+
+    #[test]
+    fn first_row_is_kept_when_the_run_grows() {
+        let mut items = vec![joined("@a:x"), joined("@b:x")];
+        let first = items[0].id.clone();
+        items.push(joined("@c:x"));
+        let groups = Groups::new(&items);
+        assert_eq!(
+            groups.group_of(&items[2].id).map(|run| &run.first),
+            Some(&first)
+        );
+    }
+}
