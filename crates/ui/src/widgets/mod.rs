@@ -6,6 +6,7 @@ pub mod button;
 pub mod checkbox;
 pub mod composer;
 pub mod dropdown;
+pub mod emoji_picker;
 pub mod icon;
 pub mod media;
 pub mod menu;

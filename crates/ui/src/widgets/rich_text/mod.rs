@@ -7,10 +7,13 @@
 //! an emoji-only body is drawn big, and code blocks with a known language are highlighted
 //! (see `highlight`). Emoji recognition lives in `emoji`.
 
+mod doc_widget;
 mod emoji;
+mod flow;
 mod highlight;
 mod model;
 mod parse;
+mod select;
 mod view;
 
 pub use highlight::prewarm;

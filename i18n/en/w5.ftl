@@ -112,6 +112,29 @@ w5-time-date-long-year = { $weekday }, { $day } { $month } { $year }
 w5-time-timestamp-date = { $weekday }, { $day } { $month } { $year }
 w5-time-timestamp = { $date }, { $time }
 
+# Emoji picker (W5.9)
+w5-emoji-search = Search emoji
+w5-emoji-no-results = No emoji found
+w5-emoji-recent-empty = Emoji you use often appear here
+w5-emoji-select-hint = Choose an emoji
+w5-emoji-shortcode = :{ $name }:
+w5-emoji-recent = Frequently used
+w5-emoji-group-smileys = Smileys and emotion
+w5-emoji-group-people = People and body
+w5-emoji-group-animals = Animals and nature
+w5-emoji-group-food = Food and drink
+w5-emoji-group-travel = Travel and places
+w5-emoji-group-activities = Activities
+w5-emoji-group-objects = Objects
+w5-emoji-group-symbols = Symbols
+w5-emoji-group-flags = Flags
+w5-emoji-tone-default = Default skin tone
+w5-emoji-tone-1 = Light skin tone
+w5-emoji-tone-2 = Medium-light skin tone
+w5-emoji-tone-3 = Medium skin tone
+w5-emoji-tone-4 = Medium-dark skin tone
+w5-emoji-tone-5 = Dark skin tone
+
 # Tests of the Fluent arguments (ui i18n tests only, not shown to users).
 w5-test-greeting = Hello { $name }
 w5-test-count =

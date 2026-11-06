@@ -1,0 +1,583 @@
+//! Emoji picker (W5.9): a popover panel of emoji, with a search field, a tab per group plus
+//! "Frequently used", a skin tone choice, and a footer that names the emoji under the pointer.
+//!
+//! - [`State`] holds the query, the tab, the skin tone, the recent glyphs and the list.
+//!   [`State::update`] applies a [`Message`] and returns the task of the list (the list goes
+//!   back to the top on a new tab or query).
+//! - What the user chose comes out of [`State::take_outbox`]: [`Out::Picked`] with the glyph
+//!   (already moved to the front of the recent list), or [`Out::Closed`] on Escape. The screen
+//!   closes the panel and inserts the glyph.
+//! - Keyboard: the search field takes the focus ([`State::focus_task`]). Enter picks the first
+//!   result of a search, Escape closes ([`State::subscription`]). Buttons take no keyboard focus
+//!   (D24), so the tabs, the cells and the tones are pointer only for now (W5.13).
+//! - The grid is a [`virtual_list`] of rows of [`COLUMNS`] cells: only the visible rows are
+//!   drawn, so the catalogue stays smooth to scroll.
+//! - The strings, the tone swatches and the footer are made when the state changes, not per
+//!   frame. The catalogue is parsed on first use: call [`prewarm`] off the UI thread at startup,
+//!   otherwise the first [`State::new`] parses it.
+//! - Data and the recent list: see [`data`] and [`recent`].
+
+pub mod data;
+pub mod recent;
+mod view;
+
+use iced::widget;
+use iced::widget::operation;
+use iced::{Subscription, Task, event, keyboard};
+use lattice_core::api::ListDiff;
+
+pub use data::{Emoji, Group, prewarm};
+pub use view::{HEIGHT, WIDTH, view};
+
+use crate::t;
+use crate::widgets::virtual_list;
+
+/// Cells in one row of the grid.
+pub const COLUMNS: usize = 8;
+
+/// Stable ID of the search field, so the app can focus it (see [`State::focus_task`]).
+const FIELD_ID: &str = "w5-emoji-search";
+
+/// The waving hand, the emoji the skin tone swatches show.
+const HAND: &str = "\u{1F44B}";
+
+/// A tab of the picker: the recent glyphs, or one group of the catalogue.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Category {
+    /// "Frequently used": the recent glyphs.
+    Recent,
+    /// One group of the catalogue.
+    Group(Group),
+}
+
+/// One cell of the grid: the emoji, and the glyph it is drawn with (its skin tone, or the
+/// glyph stored for a recent one).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Cell {
+    pub emoji: &'static Emoji,
+    pub glyph: &'static str,
+}
+
+impl Cell {
+    /// The cell of `emoji` in skin tone `tone` (0 for the default).
+    fn of(emoji: &'static Emoji, tone: u8) -> Self {
+        Self {
+            emoji,
+            glyph: emoji.glyph_for(tone),
+        }
+    }
+}
+
+/// One row of the grid: up to [`COLUMNS`] cells.
+pub type Line = Vec<Cell>;
+
+/// Messages of the picker. The view sends them; [`State::update`] applies them.
+#[derive(Debug, Clone)]
+pub enum Message {
+    /// The search field changed. The text is the whole query.
+    Search(String),
+    /// Enter in the search field: picks the first result of a search.
+    Submit,
+    /// A tab was chosen. Clears the query.
+    Select(Category),
+    /// A cell was clicked.
+    Pick(Cell),
+    /// The pointer entered (`Some`) or left (`None`) a cell.
+    Hover(Option<&'static Emoji>),
+    /// A skin tone was chosen: 0 for the default, 1 to 5 for the tones.
+    Tone(u8),
+    /// A message of the grid.
+    List(virtual_list::Message),
+    /// Escape: close the picker.
+    Escape,
+}
+
+/// What the picker reports to the screen. Taken with [`State::take_outbox`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Out {
+    /// The user chose this glyph (in the skin tone shown).
+    Picked(String),
+    /// The user closed the picker without a choice.
+    Closed,
+}
+
+/// The strings and the glyphs the view draws, made once when the state is built.
+#[derive(Debug)]
+struct Labels {
+    search: String,
+    no_results: String,
+    recent_empty: String,
+    select_hint: String,
+    recent_tab: String,
+    /// The tab names, in [`Group::ALL`] order.
+    groups: [String; 9],
+    /// One swatch per tone, 0 (the default) to [`data::TONES`].
+    swatches: Vec<Swatch>,
+}
+
+impl Labels {
+    fn new() -> Self {
+        let hand = data::lookup(HAND).map(|(emoji, _)| emoji);
+        Self {
+            search: t!("w5-emoji-search"),
+            no_results: t!("w5-emoji-no-results"),
+            recent_empty: t!("w5-emoji-recent-empty"),
+            select_hint: t!("w5-emoji-select-hint"),
+            recent_tab: t!("w5-emoji-recent"),
+            groups: Group::ALL.map(Group::label),
+            swatches: (0..=data::TONES)
+                .map(|tone| Swatch {
+                    tone,
+                    glyph: hand.map_or(HAND, |emoji| emoji.glyph_for(tone)),
+                    label: tone_label(tone),
+                })
+                .collect(),
+        }
+    }
+}
+
+/// A skin tone swatch of the footer.
+#[derive(Debug)]
+struct Swatch {
+    tone: u8,
+    /// The hand in the tone.
+    glyph: &'static str,
+    /// The name of the tone, shown as a tooltip.
+    label: String,
+}
+
+/// The footer: the emoji under the pointer, or the hint when there is none.
+#[derive(Debug, Default)]
+struct Footer {
+    glyph: &'static str,
+    label: String,
+}
+
+/// The state of the picker.
+#[derive(Debug)]
+pub struct State {
+    query: String,
+    category: Category,
+    tone: u8,
+    recent: Vec<String>,
+    hovered: Option<&'static Emoji>,
+    labels: Labels,
+    footer: Footer,
+    list: virtual_list::State<Line>,
+    outbox: Vec<Out>,
+}
+
+impl State {
+    /// A picker showing the "Frequently used" tab, with the stored recent glyphs (checked by
+    /// [`recent::load`]) and the default skin tone.
+    pub fn new(recent: &[String]) -> Self {
+        let mut state = Self {
+            query: String::new(),
+            category: Category::Recent,
+            tone: 0,
+            recent: recent::load(recent),
+            hovered: None,
+            labels: Labels::new(),
+            footer: Footer::default(),
+            list: virtual_list::State::new(Vec::new()),
+            outbox: Vec::new(),
+        };
+        state.refresh_footer();
+        state.rebuild();
+        state
+    }
+
+    /// The search text (empty when the tabs are shown).
+    pub fn query(&self) -> &str {
+        &self.query
+    }
+
+    /// The tab shown.
+    pub fn category(&self) -> Category {
+        self.category
+    }
+
+    /// The skin tone chosen: 0 for the default, 1 to 5 for the tones.
+    pub fn tone(&self) -> u8 {
+        self.tone
+    }
+
+    /// The recent glyphs, most recent first.
+    pub fn recent(&self) -> &[String] {
+        &self.recent
+    }
+
+    /// The emoji under the pointer, if any.
+    pub fn hovered(&self) -> Option<&'static Emoji> {
+        self.hovered
+    }
+
+    /// The grid: its rows, and the list state that scrolls them.
+    pub fn list(&self) -> &virtual_list::State<Line> {
+        &self.list
+    }
+
+    /// The task that gives the search field the keyboard focus. The app runs it when the
+    /// picker opens.
+    pub fn focus_task() -> Task<Message> {
+        operation::focus(field_id())
+    }
+
+    /// The keyboard of the picker: Escape, whatever widget has the focus. The app keeps it
+    /// while the picker is open.
+    pub fn subscription(&self) -> Subscription<Message> {
+        event::listen_with(key_message)
+    }
+
+    /// The reports since the last call, oldest first.
+    pub fn take_outbox(&mut self) -> Vec<Out> {
+        std::mem::take(&mut self.outbox)
+    }
+
+    /// Applies a message. The returned task moves the grid (back to the top after a new tab
+    /// or query).
+    pub fn update(&mut self, message: Message) -> Task<Message> {
+        match message {
+            Message::Search(query) => {
+                self.query = query;
+                self.rebuild();
+                self.list.scroll_to(0).map(Message::List)
+            }
+            Message::Submit => {
+                if data::is_blank(&self.query) {
+                    return Task::none();
+                }
+                let first = self.list.items().first().and_then(|line| line.first());
+                if let Some(cell) = first.copied() {
+                    self.pick(cell);
+                }
+                Task::none()
+            }
+            Message::Select(category) => {
+                self.category = category;
+                self.query.clear();
+                self.rebuild();
+                self.list.scroll_to(0).map(Message::List)
+            }
+            Message::Pick(cell) => {
+                self.pick(cell);
+                Task::none()
+            }
+            Message::Hover(hovered) => {
+                self.hovered = hovered;
+                self.refresh_footer();
+                Task::none()
+            }
+            Message::Tone(tone) => {
+                if tone <= data::TONES {
+                    self.tone = tone;
+                    self.refresh_footer();
+                    self.rebuild();
+                }
+                Task::none()
+            }
+            Message::List(message) => {
+                if matches!(message, virtual_list::Message::Scrolled(_)) {
+                    self.grid_moved();
+                }
+                self.list.update(message).map(Message::List)
+            }
+            Message::Escape => {
+                self.outbox.push(Out::Closed);
+                Task::none()
+            }
+        }
+    }
+
+    /// Records a pick: the glyph goes to the front of the recent list, and is reported.
+    fn pick(&mut self, cell: Cell) {
+        recent::push(&mut self.recent, cell.glyph);
+        self.outbox.push(Out::Picked(cell.glyph.to_owned()));
+        self.grid_moved();
+        self.rebuild();
+    }
+
+    /// The grid moved under the pointer (a pick, a scroll): the emoji under it is no longer
+    /// known, so the footer shows the hint until the pointer enters a cell again.
+    fn grid_moved(&mut self) {
+        self.hovered = None;
+        self.refresh_footer();
+    }
+
+    /// Sets the footer from the hovered emoji and the tone.
+    fn refresh_footer(&mut self) {
+        self.footer = match self.hovered {
+            Some(emoji) => Footer {
+                glyph: emoji.glyph_for(self.tone),
+                label: t!("w5-emoji-shortcode", name = emoji.shortcode.as_str()),
+            },
+            None => Footer {
+                glyph: "",
+                label: self.labels.select_hint.clone(),
+            },
+        };
+    }
+
+    /// Rebuilds the rows for the query, the tab, the tone and the recent list. The list keeps
+    /// its scroll position; the caller moves it when the content is new.
+    fn rebuild(&mut self) {
+        let rows = self.rows();
+        self.list.apply_diff(ListDiff::Reset(rows));
+    }
+
+    /// The rows of the grid: the search hits when there is a query, else the tab's emoji.
+    fn rows(&self) -> Vec<Line> {
+        let cells: Vec<Cell> = if data::is_blank(&self.query) {
+            match self.category {
+                Category::Recent => self
+                    .recent
+                    .iter()
+                    .filter_map(|glyph| data::lookup(glyph))
+                    .map(|(emoji, glyph)| Cell { emoji, glyph })
+                    .collect(),
+                Category::Group(group) => data::group(group)
+                    .map(|emoji| Cell::of(emoji, self.tone))
+                    .collect(),
+            }
+        } else {
+            data::search(&self.query)
+                .into_iter()
+                .map(|emoji| Cell::of(emoji, self.tone))
+                .collect()
+        };
+        cells.chunks(COLUMNS).map(<[Cell]>::to_vec).collect()
+    }
+}
+
+/// The name of a skin tone (0 is the default).
+fn tone_label(tone: u8) -> String {
+    match tone {
+        1 => t!("w5-emoji-tone-1"),
+        2 => t!("w5-emoji-tone-2"),
+        3 => t!("w5-emoji-tone-3"),
+        4 => t!("w5-emoji-tone-4"),
+        5 => t!("w5-emoji-tone-5"),
+        _ => t!("w5-emoji-tone-default"),
+    }
+}
+
+/// The stable ID of the search field.
+pub(crate) fn field_id() -> widget::Id {
+    widget::Id::new(FIELD_ID)
+}
+
+/// The keyboard of the picker: Escape closes it.
+fn key_message(
+    event: iced::Event,
+    _status: event::Status,
+    _window: iced::window::Id,
+) -> Option<Message> {
+    let iced::Event::Keyboard(keyboard::Event::KeyPressed {
+        key: keyboard::Key::Named(keyboard::key::Named::Escape),
+        ..
+    }) = event
+    else {
+        return None;
+    };
+    Some(Message::Escape)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const WAVING_HAND: &str = "\u{1F44B}";
+
+    fn cells(state: &State) -> Vec<Cell> {
+        state.list().items().iter().flatten().copied().collect()
+    }
+
+    fn picked(state: &mut State) -> Vec<Out> {
+        state.take_outbox()
+    }
+
+    #[test]
+    fn starts_on_the_recent_tab_with_the_stored_glyphs() {
+        let stored = vec![WAVING_HAND.to_owned(), "not an emoji".to_owned()];
+        let state = State::new(&stored);
+        assert_eq!(state.category(), Category::Recent);
+        assert_eq!(state.recent(), [WAVING_HAND.to_owned()]);
+        assert_eq!(cells(&state).len(), 1);
+    }
+
+    #[test]
+    fn an_empty_recent_tab_has_no_rows() {
+        let state = State::new(&[]);
+        assert!(state.list().items().is_empty());
+    }
+
+    #[test]
+    fn a_group_tab_lists_its_emoji_in_rows_of_columns() {
+        let mut state = State::new(&[]);
+        let _ = state.update(Message::Select(Category::Group(Group::Flags)));
+        let count = data::group(Group::Flags).count();
+        assert_eq!(cells(&state).len(), count);
+        assert!(
+            state
+                .list()
+                .items()
+                .iter()
+                .all(|line| line.len() <= COLUMNS)
+        );
+        assert_eq!(state.list().items().len(), count.div_ceil(COLUMNS));
+    }
+
+    #[test]
+    fn a_search_shows_the_hits_and_a_blank_one_the_tab() {
+        let mut state = State::new(&[]);
+        let _ = state.update(Message::Select(Category::Group(Group::PeopleBody)));
+        let tab = cells(&state).len();
+
+        let _ = state.update(Message::Search("smile".to_owned()));
+        let hits = data::search("smile");
+        assert_eq!(cells(&state).len(), hits.len());
+        assert_eq!(state.query(), "smile");
+
+        let _ = state.update(Message::Search("zzqxqz".to_owned()));
+        assert!(state.list().items().is_empty());
+
+        for blank in [" ", "_", " _ : "] {
+            let _ = state.update(Message::Search(blank.to_owned()));
+            assert_eq!(cells(&state).len(), tab, "{blank:?} shows the tab");
+        }
+        let _ = state.update(Message::Select(Category::Recent));
+        assert!(state.query().is_empty());
+    }
+
+    #[test]
+    fn a_pick_is_reported_and_moves_to_the_recent_tab() {
+        let mut state = State::new(&[]);
+        let _ = state.update(Message::Select(Category::Group(Group::PeopleBody)));
+        let first = cells(&state)[0];
+        let _ = state.update(Message::Pick(first));
+        assert_eq!(
+            picked(&mut state),
+            vec![Out::Picked(first.glyph.to_owned())]
+        );
+        assert_eq!(state.recent(), [first.glyph.to_owned()]);
+        assert!(state.take_outbox().is_empty());
+    }
+
+    #[test]
+    fn a_tone_changes_the_glyphs_of_a_group() {
+        let mut state = State::new(&[]);
+        let _ = state.update(Message::Select(Category::Group(Group::PeopleBody)));
+        let _ = state.update(Message::Tone(3));
+        assert_eq!(state.tone(), 3);
+        let hand = cells(&state)
+            .into_iter()
+            .find(|cell| cell.emoji.glyph == WAVING_HAND)
+            .expect("the waving hand is in people");
+        assert_eq!(hand.glyph, "\u{1F44B}\u{1F3FD}");
+    }
+
+    #[test]
+    fn a_tone_out_of_range_is_ignored() {
+        let mut state = State::new(&[]);
+        let _ = state.update(Message::Tone(6));
+        assert_eq!(state.tone(), 0);
+    }
+
+    #[test]
+    fn a_recent_glyph_keeps_its_tone() {
+        let stored = vec!["\u{1F44B}\u{1F3FD}".to_owned()];
+        let mut state = State::new(&stored);
+        let _ = state.update(Message::Tone(5));
+        assert_eq!(cells(&state)[0].glyph, "\u{1F44B}\u{1F3FD}");
+    }
+
+    #[test]
+    fn submit_picks_the_first_hit_of_a_search_only() {
+        let mut state = State::new(&[]);
+        let _ = state.update(Message::Submit);
+        assert!(picked(&mut state).is_empty());
+
+        let _ = state.update(Message::Select(Category::Group(Group::PeopleBody)));
+        let _ = state.update(Message::Search(" _ ".to_owned()));
+        let _ = state.update(Message::Submit);
+        assert!(picked(&mut state).is_empty(), "a blank query picks nothing");
+
+        let _ = state.update(Message::Search("smile".to_owned()));
+        let first = cells(&state)[0];
+        let _ = state.update(Message::Submit);
+        assert_eq!(
+            picked(&mut state),
+            vec![Out::Picked(first.glyph.to_owned())]
+        );
+    }
+
+    #[test]
+    fn escape_closes_the_picker() {
+        let mut state = State::new(&[]);
+        let _ = state.update(Message::Escape);
+        assert_eq!(picked(&mut state), vec![Out::Closed]);
+    }
+
+    #[test]
+    fn hover_names_the_emoji_under_the_pointer() {
+        let mut state = State::new(&[]);
+        let emoji = data::search("smile")[0];
+        let _ = state.update(Message::Hover(Some(emoji)));
+        assert_eq!(state.hovered(), Some(emoji));
+        assert_eq!(state.footer.glyph, emoji.glyph_for(0));
+        assert!(state.footer.label.contains(emoji.shortcode.as_str()));
+        let _ = state.update(Message::Hover(None));
+        assert_eq!(state.hovered(), None);
+        assert!(state.footer.glyph.is_empty());
+    }
+
+    #[test]
+    fn the_footer_follows_the_tone_of_the_hovered_emoji() {
+        let mut state = State::new(&[]);
+        let hand = data::lookup(WAVING_HAND).map(|(emoji, _)| emoji);
+        let _ = state.update(Message::Hover(hand));
+        let _ = state.update(Message::Tone(2));
+        assert_eq!(state.footer.glyph, "\u{1F44B}\u{1F3FC}");
+    }
+
+    #[test]
+    fn a_pick_clears_the_hovered_emoji() {
+        let mut state = State::new(&[]);
+        let _ = state.update(Message::Select(Category::Group(Group::PeopleBody)));
+        let first = cells(&state)[0];
+        let _ = state.update(Message::Hover(Some(first.emoji)));
+        let _ = state.update(Message::Pick(first));
+        assert_eq!(state.hovered(), None);
+        assert!(state.footer.glyph.is_empty());
+    }
+
+    #[test]
+    fn a_scroll_clears_the_hovered_emoji() {
+        let mut state = State::new(&[]);
+        let _ = state.update(Message::Select(Category::Group(Group::PeopleBody)));
+        let first = cells(&state)[0];
+        let _ = state.update(Message::Hover(Some(first.emoji)));
+        state.grid_moved();
+        assert_eq!(state.hovered(), None);
+        assert!(state.footer.glyph.is_empty());
+    }
+
+    #[test]
+    fn every_tone_has_a_name_and_a_swatch() {
+        let state = State::new(&[]);
+        assert_eq!(state.labels.swatches.len(), usize::from(data::TONES) + 1);
+        for swatch in &state.labels.swatches {
+            assert!(!swatch.label.is_empty(), "tone {}", swatch.tone);
+            assert!(!swatch.glyph.is_empty(), "tone {}", swatch.tone);
+        }
+    }
+
+    #[test]
+    fn the_grid_draws_only_part_of_a_large_group() {
+        let mut state = State::new(&[]);
+        let _ = state.update(Message::Select(Category::Group(Group::PeopleBody)));
+        let range = state.list().visible_range();
+        assert!(range.end <= state.list().items().len());
+        assert!(range.len() < state.list().items().len());
+    }
+}

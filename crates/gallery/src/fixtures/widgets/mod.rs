@@ -4,6 +4,7 @@ pub mod avatar_buttons;
 pub mod composer;
 pub mod display_basics;
 pub mod emoji;
+pub mod emoji_picker;
 pub mod inputs;
 pub mod media;
 pub mod overlays_dialogs;
