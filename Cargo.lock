@@ -12455,6 +12455,7 @@ version = "0.1.0"
 dependencies = [
  "blurhash",
  "brand",
+ "chrono",
  "core",
  "criterion",
  "dark-light",
