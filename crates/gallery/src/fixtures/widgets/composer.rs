@@ -1,12 +1,14 @@
 //! Fixtures of the composer page (W5.6a, W5.6b): the starting text, whether the composer takes
 //! input, its format and its attachments, for each fixture. Plain data, no network.
 
+use std::ops::Range;
+
 use iced::widget::image::Handle;
 use lattice_core::api::timeline::TextFormat;
-use ui::widgets::composer::Attachment;
+use ui::widgets::composer::{Attachment, Decoration, Severity, Stroke};
 
 /// What the page starts with.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Start {
     /// The text in the composer when the page opens.
     pub text: String,
@@ -18,24 +20,25 @@ pub struct Start {
     /// decoded ahead of time: the gallery has no runtime to run the decode task, so a fixture
     /// that wants a thumbnail gives it here (`None` keeps the generic icon).
     pub attachments: Vec<(Attachment, Option<Handle>)>,
+    /// The decorations the composer starts with, per source, in the order they are set.
+    pub decorations: Vec<(&'static str, Vec<Decoration>)>,
 }
 
 /// The starting state of the named fixture: `empty` (default), `draft`, `long`, `disabled`,
-/// `multibyte`, `with_images` (an image with its thumbnail, a broken image and a file) and
-/// `markdown_off` (plain text by default).
+/// `multibyte`, `with_images` (an image with its thumbnail, a broken image and a file),
+/// `markdown_off` (plain text by default), `decorated` (a misspelling, a warning and a hint,
+/// on the first lines) and `decorated_scrolled` (the long text, scrolled to its end, with marks
+/// above and below the visible lines).
 pub fn start(fixture: &str) -> Start {
     let (text, enabled) = match fixture {
         "draft" => (
             "Are we still on for lunch?\nI can do 12:30 if that works for you.".to_owned(),
             true,
         ),
-        "long" => (
-            (1..=14)
-                .map(|n| {
-                    format!("Line {n} of a long draft that wraps onto more than one row when the window is narrow.")
-                })
-                .collect::<Vec<_>>()
-                .join("\n"),
+        "long" | "decorated_scrolled" => (long_text(), true),
+        "decorated" => (
+            "Teh quick brown fox jumps over the lazy dog.\nThis sentnce has a typo and a warning."
+                .to_owned(),
             true,
         ),
         "disabled" => (
@@ -55,12 +58,71 @@ pub fn start(fixture: &str) -> Start {
         "with_images" => images(),
         _ => Vec::new(),
     };
+    let decorations = match fixture {
+        "decorated" => marks(&text, &["Teh", "sentnce"], &["lazy"], &["fox"]),
+        "decorated_scrolled" => marks(&text, &["Line 2 "], &["Line 13 "], &["Line 14"]),
+        _ => Vec::new(),
+    };
     Start {
         text,
         enabled,
         format,
         attachments,
+        decorations,
     }
+}
+
+/// The long draft: fourteen numbered lines that wrap in a narrow window.
+fn long_text() -> String {
+    (1..=14)
+        .map(|n| {
+            format!("Line {n} of a long draft that wraps onto more than one row when the window is narrow.")
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// The marks of a fixture: each word of `spelling` is a misspelling (red squiggle), of
+/// `grammar` a warning (solid amber line) and of `style` a hint (solid accent line). A word
+/// that is not in `text` gives an empty range, which the composer refuses, so the fixture
+/// tests catch it.
+fn marks(
+    text: &str,
+    spelling: &[&str],
+    grammar: &[&str],
+    style: &[&str],
+) -> Vec<(&'static str, Vec<Decoration>)> {
+    let groups = [
+        ("spelling", spelling, Severity::Error, Stroke::Squiggly),
+        ("grammar", grammar, Severity::Warning, Stroke::Solid),
+        ("style", style, Severity::Info, Stroke::Solid),
+    ];
+    let mut next_id = 0;
+    groups
+        .into_iter()
+        .map(|(source, words, severity, stroke)| {
+            let items: Vec<Decoration> = words
+                .iter()
+                .map(|word| {
+                    next_id += 1;
+                    Decoration {
+                        id: next_id,
+                        range: span(text, word),
+                        severity,
+                        stroke,
+                        tooltip: None,
+                    }
+                })
+                .collect();
+            (source, items)
+        })
+        .collect()
+}
+
+/// The byte range of the first `word` in `text`, or an empty range when it is missing.
+fn span(text: &str, word: &str) -> Range<usize> {
+    text.find(word)
+        .map_or(0..0, |start| start..start + word.len())
 }
 
 /// An image with its thumbnail, an image that does not decode, and a file.

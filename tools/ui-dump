@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # Prints the widget tree of a gallery page, no window, no network.
-# Usage: tools/ui-dump <page> [--fixture <name>] [--script <file>]
+# Usage: tools/ui-dump <page> [--fixture <name>] [--script <file>] [--max-lines N]
 # --script runs the steps of <file> (click, type, key, scroll, dump) and prints the transcript.
+# --max-lines caps the nodes printed per tree (default 400, 0 for all).
 set -euo pipefail
-usage() { echo "usage: tools/ui-dump <page> [--fixture <name>] [--script <file>]" >&2; exit 2; }
+usage() { echo "usage: tools/ui-dump <page> [--fixture <name>] [--script <file>] [--max-lines N]" >&2; exit 2; }
 [ $# -ge 1 ] || usage
 page=$1; shift
 args=()
@@ -16,6 +17,7 @@ while [ $# -gt 0 ]; do
       script=$2
       [[ $script == /* ]] || script="$PWD/$script"
       args+=("$1" "$script"); shift 2 ;;
+    --max-lines) [ $# -ge 2 ] || usage; args+=("$1" "$2"); shift 2 ;;
     *) echo "unknown argument: $1" >&2; usage ;;
   esac
 done

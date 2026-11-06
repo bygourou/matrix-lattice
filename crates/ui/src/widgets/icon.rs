@@ -4,7 +4,7 @@
 
 use std::sync::OnceLock;
 
-use iced::widget::{button, svg};
+use iced::widget::{Button, button, svg};
 use iced::{Background, Border, Color, Element};
 
 use crate::theme;
@@ -122,18 +122,28 @@ pub fn icon<'a, M: 'a>(icon: Icon, size: f32, color: Color) -> Element<'a, M> {
         .into()
 }
 
-/// An icon-only button. The background is a secondary action background on hover and press,
-/// the glyph is `icon_primary`, or `icon_disabled` when `on_press` is `None` (the button is
-/// then disabled). It takes the keyboard focus like any button.
-///
-/// It has no accessible name yet: iced 0.14 has no accessibility tree, so the name of an icon
-/// button comes with accessibility (tracked in task 5.13). Until then, a screen that needs
-/// the meaning of the button shows it next to the button.
+/// An icon-only button, as an element. The look is [`icon_trigger`]'s.
 pub fn icon_button<'a, M: Clone + 'a>(
     icon: Icon,
     size: f32,
     on_press: Option<M>,
 ) -> Element<'a, M> {
+    icon_trigger(icon, size, on_press).into()
+}
+
+/// An icon-only button as a [`Button`], so it can be the trigger of [`super::menu::menu_button`]
+/// (which takes a `Button`). The background is a secondary action background on hover and
+/// press, the glyph is `icon_primary`, or `icon_disabled` when `on_press` is `None` (the button
+/// is then disabled). It takes the keyboard focus like any button.
+///
+/// It has no accessible name yet: iced 0.14 has no accessibility tree, so the name of an icon
+/// button comes with accessibility (tracked in task 5.13). Until then, a screen that needs
+/// the meaning of the button shows it next to the button, or wraps it in a tooltip.
+pub fn icon_trigger<'a, M: Clone + 'a>(
+    icon: Icon,
+    size: f32,
+    on_press: Option<M>,
+) -> Button<'a, M> {
     let tokens = theme::active();
     let colors = &tokens.colors;
     let glyph = if on_press.is_some() {
@@ -144,7 +154,7 @@ pub fn icon_button<'a, M: Clone + 'a>(
     let hovered = colors.bg_action_secondary_hovered;
     let pressed = colors.bg_action_secondary_pressed;
     let radius = tokens.radius.md;
-    let button = button(self::icon(icon, size, glyph))
+    button(self::icon(icon, size, glyph))
         .padding(tokens.space.x2)
         .on_press_maybe(on_press)
         .style(move |_: &iced::Theme, status| {
@@ -162,8 +172,7 @@ pub fn icon_button<'a, M: Clone + 'a>(
                 },
                 ..button::Style::default()
             }
-        });
-    button.into()
+        })
 }
 
 #[cfg(test)]

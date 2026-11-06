@@ -14,8 +14,8 @@ use iced_test::runtime::user_interface::UserInterface;
 
 use super::Renderer;
 
-/// Node lines printed before the `… N more` line.
-pub const MAX_LINES: usize = 120;
+/// Node lines printed before the `… N more` line, unless the caller asks for another cap.
+pub const DEFAULT_MAX_LINES: usize = 400;
 
 /// The kind of a node, as printed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -137,16 +137,25 @@ pub(super) fn collect<M>(
     collect.nodes
 }
 
-/// The printed tree: one line per node, indented two spaces per depth, then `… N more`
-/// when the tree is longer than [`MAX_LINES`].
-pub(super) fn text(nodes: &[Node]) -> String {
+/// The printed tree: one line per node, indented two spaces per depth, then a `… N more` line
+/// when the tree is longer than `max_lines` nodes. `max_lines == 0` prints every node.
+pub(super) fn text(nodes: &[Node], max_lines: usize) -> String {
+    let shown = if max_lines == 0 {
+        nodes.len()
+    } else {
+        max_lines.min(nodes.len())
+    };
     let mut out = String::new();
-    for node in nodes.iter().take(MAX_LINES) {
+    for node in nodes.iter().take(shown) {
         out.push_str(&line(node));
         out.push('\n');
     }
-    if nodes.len() > MAX_LINES {
-        let _ = writeln!(out, "… {} more", nodes.len() - MAX_LINES);
+    if shown < nodes.len() {
+        let _ = writeln!(
+            out,
+            "… {} more (raise the cap with --max-lines N, 0 for all)",
+            nodes.len() - shown
+        );
     }
     out
 }
@@ -182,9 +191,11 @@ fn px(value: f32) -> i64 {
 
 #[cfg(test)]
 mod tests {
+    use iced::{Rectangle, Size};
+
     use super::super::fake::Fake;
-    use super::super::transcript;
-    use super::MAX_LINES;
+    use super::super::{transcript, transcript_capped};
+    use super::{DEFAULT_MAX_LINES, Kind, Node, text};
 
     #[test]
     fn dump_shows_button_and_text_labels() {
@@ -201,12 +212,71 @@ mod tests {
         assert_eq!(first, second);
     }
 
+    /// `count` text nodes, `line 0` to `line <count - 1>`, for the cap tests.
+    fn line_nodes(count: usize) -> Vec<Node> {
+        (0..count)
+            .map(|index| Node {
+                kind: Kind::Text,
+                depth: 0,
+                label: Some(format!("line {index}")),
+                bounds: Rectangle::with_size(Size::new(1.0, 1.0)),
+                focused: false,
+                offset: None,
+            })
+            .collect()
+    }
+
     #[test]
-    fn dump_caps_long_output() {
+    fn default_cap_truncates_a_longer_tree_to_400_lines() {
         let out = transcript(&mut Fake { rows: 300 }, None).expect("dump");
+        assert!(
+            !out.contains("more ("),
+            "300 rows fit in the default cap:\n{out}"
+        );
+
+        let total = transcript_capped(&mut Fake { rows: 500 }, None, 0)
+            .expect("dump")
+            .lines()
+            .count();
+        assert!(
+            total > DEFAULT_MAX_LINES,
+            "{total} nodes is not over the cap"
+        );
+        let out = transcript(&mut Fake { rows: 500 }, None).expect("dump");
         let lines: Vec<&str> = out.lines().collect();
-        assert_eq!(lines.len(), MAX_LINES + 1, "{out}");
-        // 1 column + 1 button + its text + "Hello" + 300 rows.
-        assert_eq!(lines[MAX_LINES], "… 184 more");
+        assert_eq!(lines.len(), DEFAULT_MAX_LINES + 1, "{out}");
+        let notice = format!(
+            "… {} more (raise the cap with --max-lines N, 0 for all)",
+            total - DEFAULT_MAX_LINES
+        );
+        assert_eq!(lines[DEFAULT_MAX_LINES], notice);
+    }
+
+    #[test]
+    fn truncation_keeps_the_cap_and_says_how_to_raise_it() {
+        let nodes = line_nodes(9);
+        let out = text(&nodes, 5);
+        let lines: Vec<&str> = out.lines().collect();
+        assert_eq!(lines.len(), 6, "{out}");
+        assert_eq!(lines[0], "text \"line 0\" [0,0 1x1]");
+        assert_eq!(
+            lines[5],
+            "… 4 more (raise the cap with --max-lines N, 0 for all)"
+        );
+    }
+
+    #[test]
+    fn zero_cap_prints_every_node_without_a_notice() {
+        let nodes = line_nodes(9);
+        let out = text(&nodes, 0);
+        assert_eq!(out.lines().count(), nodes.len(), "{out}");
+        assert!(!out.contains("more ("), "{out}");
+    }
+
+    #[test]
+    fn cap_at_or_above_the_node_count_prints_everything() {
+        let nodes = line_nodes(2);
+        assert_eq!(text(&nodes, nodes.len()).lines().count(), nodes.len());
+        assert!(!text(&nodes, nodes.len() + 3).contains("more ("));
     }
 }

@@ -16,12 +16,12 @@ pub struct DialogSpec {
     pub dismissable: bool,
 }
 
-/// A toast to show: its kind, text and action label.
+/// A toast to show: its kind, text and action labels, in order (at most two are drawn).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ToastSpec {
     pub kind: Kind,
     pub text: &'static str,
-    pub action: Option<&'static str>,
+    pub actions: &'static [&'static str],
 }
 
 /// A tab to show: its label, its icon, and whether it can be chosen.
@@ -116,33 +116,33 @@ fn plain() -> Overlays {
     }
 }
 
-/// Five toasts: the fifth waits in the queue, so it is not drawn.
+/// Five toasts: the fifth waits in the queue, so it is not drawn. The fourth has two actions.
 fn five_toasts() -> Vec<ToastSpec> {
     vec![
         ToastSpec {
             kind: Kind::Info,
             text: "Invitation sent",
-            action: None,
+            actions: &[],
         },
         ToastSpec {
             kind: Kind::Success,
             text: "Room created",
-            action: Some("View"),
+            actions: &["View"],
         },
         ToastSpec {
             kind: Kind::Error,
             text: "Could not reach the server",
-            action: Some("Retry"),
+            actions: &["Retry"],
         },
         ToastSpec {
             kind: Kind::Info,
-            text: "Sync resumed",
-            action: None,
+            text: "Verification requested from another device",
+            actions: &["Verify", "Decline"],
         },
         ToastSpec {
             kind: Kind::Success,
             text: "Settings saved",
-            action: None,
+            actions: &[],
         },
     ]
 }
@@ -154,12 +154,12 @@ fn six_toasts() -> Vec<ToastSpec> {
     toasts.push(ToastSpec {
         kind: Kind::Error,
         text: "The message could not be decrypted because the key backup it needs is not available on this device, so it stays hidden until the backup is restored",
-        action: Some("Restore"),
+        actions: &["Restore"],
     });
     toasts.push(ToastSpec {
         kind: Kind::Info,
         text: "Two rooms were hidden by the filter you set last week and are now listed again",
-        action: None,
+        actions: &[],
     });
     toasts
 }

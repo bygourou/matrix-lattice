@@ -17,41 +17,57 @@
 //! the text with [`State::set_text`] or [`State::clear`] (those two do not emit
 //! [`Out::TextChanged`]). [`view`] draws it from the active tokens.
 //!
+//! Decorations (spelling marks and the like) are set per source with
+//! [`State::set_decorations`]: they are drawn under the text and a left click on one sends
+//! [`Out::DecorationClicked`]. They follow the text across edits and undo, and [`State::replace_range`]
+//! replaces a range (one undo step). At most [`MAX_DECORATIONS`] per source.
+//!
 //! Limits: the text is capped at [`MAX_BYTES`] (set_text and paste are cut at the cap, typing
 //! is refused past it). Undo is the composer's own; the stock editor has none. An IME commit
-//! arrives as a paste, so it is subject to the cap and to undo as one step. Known gap: Enter
-//! pressed while an IME preedit is open sends the message, because the stock editor keeps the
-//! preedit private and it cannot be checked from a key binding (5.6c, fork). Accessibility is
+//! arrives as a paste, so it is subject to the cap and to undo as one step. While an IME
+//! preedit is open, Enter belongs to the IME and neither sends nor breaks the line (the editor
+//! is a fork of the stock one, see `editor.rs`, which exposes the preedit). Accessibility is
 //! not covered here (5.13). The IME candidate window is placed by the editor, and fcitx5 and
 //! IBus were not tested. Attachments are capped by [`MAX_ATTACHMENTS`], by
 //! [`MAX_ATTACHMENT_BYTES`] each and by [`MAX_TOTAL_BYTES`] in all. Pasted text and set text
 //! are normalised: line endings become `\n` and control characters other than tab and newline
 //! are dropped.
 //!
-//! Cost: typing copies no text, except once when a typing run starts (its undo snapshot).
+//! Cost: typing copies no text, except once when a typing run starts (its undo snapshot). While
+//! decorations exist, every typed character copies the text before and after, to move them.
 //! Other edits (deletions, newlines, pastes, undo) copy the text before and after, because
-//! the undo entry needs it. An image attachment's thumbnail is decoded once, on the blocking
+//! the undo entry needs it.
+//!
+//! Decorations are not part of the undo history: undo and redo move the decorations that are
+//! there, but do not bring back the ones that [`State::set_decorations`] replaced or the cap
+//! dropped, nor those an edit deleted. An image attachment's thumbnail is decoded once, on the blocking
 //! pool, after it is added (see `attachments.rs`).
 
 mod attachments;
+mod decorations;
+mod editor;
 mod history;
 mod keys;
 mod view;
 
+use std::ops::Range;
 use std::sync::Arc;
 
-use iced::Task;
 use iced::widget::Id;
 use iced::widget::image::Handle;
-use iced::widget::text_editor::{self, Action, Cursor, Edit, Motion};
+use iced::widget::text_editor::{Action, Cursor, Edit, Motion, Position};
+use iced::{Rectangle, Task};
 use lattice_core::api::timeline::TextFormat;
 
 pub use attachments::{
     AttachError, Attachment, AttachmentKind, MAX_ATTACHMENT_BYTES, MAX_ATTACHMENTS, MAX_TOTAL_BYTES,
 };
+pub use decorations::{CAP as MAX_DECORATIONS, Decoration, DecorationError, Severity, Stroke};
 pub use view::{attachment_remove_id, format_toggle_id, view};
 
 use attachments::{Chip, thumbnail_task, validate};
+use decorations::{Change, Decorations, change_between};
+use editor::Content;
 use history::History;
 
 /// Largest text the composer holds, in bytes. `set_text` and pastes past it are cut at a
@@ -65,10 +81,11 @@ pub fn editor_id() -> Id {
 
 /// The composer's state: the text, its undo history, the attachments and the outbox.
 pub struct State {
-    content: text_editor::Content,
+    content: Content,
     /// The length of the text in bytes, kept without reading the whole text on each key.
     len: usize,
     history: History<Snapshot>,
+    decorations: Decorations,
     attachments: Vec<Chip>,
     /// The id the next attachment gets. Ids are not reused, so a late thumbnail answer cannot
     /// reach another attachment.
@@ -110,10 +127,16 @@ pub enum Message {
     RemoveAttachment(usize),
     /// Switch between Markdown and plain text for the next sends.
     ToggleFormat,
+    /// A left click on a decoration (no drag). Sent by the editor; see [`Out::DecorationClicked`].
+    DecorationClicked {
+        source: &'static str,
+        id: u64,
+        anchor: Rectangle,
+    },
 }
 
 /// What the user did, for the app to act on. Read with [`State::take_outbox`].
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Out {
     /// A message to send: the text without its format prefix and trimmed (empty when only the
     /// attachments are sent), its format, and the attachments. The composer keeps the text and
@@ -132,6 +155,14 @@ pub enum Out {
     PasteRequested,
     /// An attachment was refused. The app shows [`AttachError::user_message`].
     AttachmentRejected(AttachError),
+    /// The user clicked a decoration (a left click that did not drag). `anchor` is its
+    /// rectangle in window coordinates: the segment of the text it covers, on its line. A popover
+    /// opens at its bottom-left corner (`anchor.position() + Vector::new(0.0, anchor.height)`).
+    DecorationClicked {
+        source: &'static str,
+        id: u64,
+        anchor: Rectangle,
+    },
 }
 
 impl Default for State {
@@ -144,9 +175,10 @@ impl State {
     /// An empty, enabled composer.
     pub fn new() -> Self {
         Self {
-            content: text_editor::Content::new(),
+            content: Content::new(),
             len: 0,
             history: History::default(),
+            decorations: Decorations::default(),
             attachments: Vec::new(),
             next_id: 0,
             format: TextFormat::Markdown,
@@ -166,7 +198,8 @@ impl State {
     }
 
     /// Replaces the text, normalised as a paste is (line endings, control characters) and cut at
-    /// [`MAX_BYTES`]. Puts the caret at its end and forgets the undo history.
+    /// [`MAX_BYTES`]. Puts the caret at its end and forgets the undo history. The decorations
+    /// move as they do for an edit; the app sets them again when it has new ones.
     pub fn set_text(&mut self, text: &str) {
         let normalised = normalise_paste(text);
         self.replace(cut(&normalised, MAX_BYTES));
@@ -238,6 +271,81 @@ impl State {
         (index < self.attachments.len()).then(|| self.attachments.remove(index).attachment)
     }
 
+    /// Sets the decorations of `source`, replacing its previous ones; an empty list clears it.
+    /// The ranges are byte ranges of the text, on character boundaries and inside the text, with
+    /// ids unique within the source, at most [`MAX_DECORATIONS`] per source. On error nothing
+    /// changes. Decorations of other sources are kept. The replaced decorations are not kept in
+    /// the undo history: undo does not bring them back.
+    pub fn set_decorations(
+        &mut self,
+        source: &'static str,
+        items: Vec<Decoration>,
+    ) -> Result<(), DecorationError> {
+        let text = self.text();
+        self.decorations.set(source, items, &text)
+    }
+
+    /// Removes the decorations of `source`.
+    pub fn clear_decorations(&mut self, source: &'static str) {
+        self.decorations.clear(source);
+    }
+
+    /// The decorations of `source`, in the order they were set.
+    pub fn decorations(&self, source: &str) -> &[Decoration] {
+        self.decorations.of(source)
+    }
+
+    /// Replaces the bytes `range` of the text with `with`, as one undoable edit: the caret ends
+    /// after the new text, and the decorations move with it. A decoration that covers replaced
+    /// text is dropped (its text is gone), even when the source is at [`MAX_DECORATIONS`]:
+    /// removing text never fails. `with` is normalised and cut at the cap as a paste is. Returns
+    /// `false`, and changes nothing, when the range is not on character boundaries inside the
+    /// text, when it is empty and `with` is empty, or when the composer is disabled.
+    pub fn replace_range(&mut self, range: Range<usize>, with: &str) -> bool {
+        if !self.enabled {
+            return false;
+        }
+        let before = snapshot_of(&self.content);
+        let text = &before.text;
+        let valid = range.start <= range.end
+            && range.end <= text.len()
+            && text.is_char_boundary(range.start)
+            && text.is_char_boundary(range.end);
+        if !valid || (range.is_empty() && with.is_empty()) {
+            return false;
+        }
+        let kept = text.len() - range.len();
+        let with = cut(&normalise_paste(with), MAX_BYTES.saturating_sub(kept)).to_owned();
+
+        self.history.break_run();
+        self.content.move_to(Cursor {
+            position: position_of(text, range.end),
+            selection: Some(position_of(text, range.start)),
+        });
+        if with.is_empty() {
+            self.content.perform(Action::Edit(Edit::Delete));
+        } else {
+            self.content
+                .perform(Action::Edit(Edit::Paste(Arc::new(with))));
+        }
+        let after = self.content.text();
+        self.len = after.len();
+        if after != before.text {
+            // The change is known exactly here: a comparison of the texts could not tell which
+            // of several identical bytes was replaced.
+            if !self.decorations.is_empty() {
+                self.decorations.remap(Change {
+                    start: range.start,
+                    removed: range.len(),
+                    inserted: after.len().saturating_sub(kept),
+                });
+            }
+            self.history.record(before);
+            self.outbox.push(Out::TextChanged);
+        }
+        true
+    }
+
     /// Enables or disables the composer. A disabled composer takes no input and keeps its text.
     ///
     /// The view stops passing editor actions on, and [`State::update`] drops edits, undo, redo,
@@ -290,12 +398,18 @@ impl State {
                     };
                 }
             }
+            Message::DecorationClicked { source, id, anchor } => {
+                if self.enabled {
+                    self.outbox
+                        .push(Out::DecorationClicked { source, id, anchor });
+                }
+            }
         }
         Task::none()
     }
 
     /// The editor content, for the view.
-    pub(super) fn content(&self) -> &text_editor::Content {
+    pub(super) fn content(&self) -> &Content {
         &self.content
     }
 
@@ -352,9 +466,45 @@ impl State {
 
     /// Replaces the content with `text` and the caret at its end; the length follows.
     fn replace(&mut self, text: &str) {
-        self.content = text_editor::Content::with_text(text);
+        let old = self.text_if_decorated();
+        self.content = Content::with_text(text);
         self.content.perform(Action::Move(Motion::DocumentEnd));
         self.len = text.len();
+        if let Some(old) = old {
+            self.remap_decorations(&old, text);
+        }
+    }
+
+    /// The text, when decorations exist and must follow the next change; `None` otherwise, so
+    /// typing copies nothing.
+    fn text_if_decorated(&self) -> Option<String> {
+        (!self.decorations.is_empty()).then(|| self.text())
+    }
+
+    /// Moves the decorations across the edit made at `cursor`, from `old` to the text now.
+    fn follow_decorations(&mut self, old: Option<String>, cursor: Cursor, edit: &Edit) {
+        if let Some(old) = old {
+            let new = self.text();
+            self.remap_for_edit(&old, cursor, edit, &new);
+        }
+    }
+
+    /// Moves the decorations across an edit made at `cursor`, from `old` to `new`. The change is
+    /// taken from the edit; the texts are compared only when the edit does not explain them.
+    fn remap_for_edit(&mut self, old: &str, cursor: Cursor, edit: &Edit, new: &str) {
+        if !self.decorations.is_empty() {
+            let change =
+                exact_change(old, cursor, edit, new).unwrap_or_else(|| change_between(old, new));
+            self.decorations.remap(change);
+        }
+    }
+
+    /// Moves the decorations across the one change from `old` to `new`, found by comparing the
+    /// texts. Used where no edit is known: undo, redo and set_text.
+    fn remap_decorations(&mut self, old: &str, new: &str) {
+        if !self.decorations.is_empty() {
+            self.decorations.remap(change_between(old, new));
+        }
     }
 
     fn edit(&mut self, action: Action) {
@@ -377,20 +527,26 @@ impl State {
         };
 
         if let (Edit::Insert(c), 0) = (&edit, selected) {
-            // A typed character always changes the text: no comparison, no copy.
+            // A typed character always changes the text: no comparison. The text is copied
+            // only when decorations exist, before and after, so that they can follow it.
             let bytes = c.len_utf8();
             self.history.record_typing(|| snapshot_of(&self.content));
-            self.content.perform(Action::Edit(edit));
+            let old = self.text_if_decorated();
+            let cursor = self.content.cursor();
+            self.content.perform(Action::Edit(edit.clone()));
             self.len += bytes;
+            self.follow_decorations(old, cursor, &edit);
             self.outbox.push(Out::TextChanged);
             return;
         }
 
         let before = snapshot_of(&self.content);
-        self.content.perform(Action::Edit(edit));
+        let cursor = self.content.cursor();
+        self.content.perform(Action::Edit(edit.clone()));
         let after = self.content.text();
         self.len = after.len();
         if after != before.text {
+            self.remap_for_edit(&before.text, cursor, &edit, &after);
             self.history.record(before);
             self.outbox.push(Out::TextChanged);
         } else {
@@ -486,10 +642,74 @@ fn normalise_paste(text: &str) -> String {
 }
 
 /// The text and caret of `content`, for an undo entry.
-fn snapshot_of(content: &text_editor::Content) -> Snapshot {
+fn snapshot_of(content: &Content) -> Snapshot {
     Snapshot {
         text: content.text(),
         cursor: content.cursor(),
+    }
+}
+
+/// The editor position (line, and column in bytes) of byte `offset` of `text`.
+/// The change an edit made to `before`, from the place it acted on: `cursor` is the cursor
+/// before the edit, and `after` the text after it. `None` when the effect is not known from the
+/// edit (indent, unindent) or when `after` is not `before` with that change, so the caller
+/// compares the texts instead.
+fn exact_change(before: &str, cursor: Cursor, edit: &Edit, after: &str) -> Option<Change> {
+    let caret = offset_of(before, cursor.position)?;
+    let (lo, hi) = match cursor.selection {
+        Some(anchor) => {
+            let anchor = offset_of(before, anchor)?;
+            (anchor.min(caret), anchor.max(caret))
+        }
+        None => (caret, caret),
+    };
+    let selected = lo != hi;
+    let (start, end, inserted) = match edit {
+        Edit::Insert(c) => (lo, hi, c.to_string()),
+        Edit::Paste(text) => (lo, hi, text.to_string()),
+        Edit::Enter => (lo, hi, "\n".to_owned()),
+        Edit::Backspace if selected => (lo, hi, String::new()),
+        Edit::Backspace => {
+            let previous = before.get(..caret)?.chars().next_back()?;
+            (caret - previous.len_utf8(), caret, String::new())
+        }
+        Edit::Delete if selected => (lo, hi, String::new()),
+        Edit::Delete => {
+            let next = before.get(caret..)?.chars().next()?;
+            (caret, caret + next.len_utf8(), String::new())
+        }
+        Edit::Indent | Edit::Unindent => return None,
+    };
+    let head = before.get(..start)?;
+    let tail = before.get(end..)?;
+    let inserted_at = head.len()..head.len() + inserted.len();
+    let matches = after.starts_with(head)
+        && after.get(inserted_at.clone()) == Some(inserted.as_str())
+        && after.get(inserted_at.end..) == Some(tail);
+    matches.then_some(Change {
+        start,
+        removed: end - start,
+        inserted: inserted.len(),
+    })
+}
+
+/// The byte offset of `at` in `text`: lines end at `\n`, and the column counts bytes.
+fn offset_of(text: &str, at: Position) -> Option<usize> {
+    let mut line_start = 0;
+    for _ in 0..at.line {
+        line_start += text.get(line_start..)?.find('\n')? + 1;
+    }
+    let offset = line_start + at.column;
+    text.is_char_boundary(offset).then_some(offset)
+}
+
+fn position_of(text: &str, offset: usize) -> Position {
+    let before = &text[..offset];
+    let line = before.matches('\n').count();
+    let line_start = before.rfind('\n').map_or(0, |at| at + 1);
+    Position {
+        line,
+        column: offset - line_start,
     }
 }
 
@@ -1182,5 +1402,298 @@ mod tests {
         assert_eq!(cut("éé", 3), "é");
         assert_eq!(cut("éé", 1), "");
         assert_eq!(cut("日本", 4), "日");
+    }
+
+    fn spelling(id: u64, range: Range<usize>) -> Decoration {
+        Decoration {
+            id,
+            range,
+            severity: Severity::Error,
+            stroke: Stroke::Squiggly,
+            tooltip: None,
+        }
+    }
+
+    #[test]
+    fn decorations_are_set_checked_and_cleared_per_source() {
+        let mut state = State::new();
+        state.set_text("hello");
+        assert_eq!(
+            state.set_decorations("spell", vec![spelling(1, 3..9)]),
+            Err(DecorationError::OutOfText { id: 1 })
+        );
+        assert!(state.decorations("spell").is_empty());
+        state
+            .set_decorations("spell", vec![spelling(1, 0..2)])
+            .expect("valid");
+        assert_eq!(state.decorations("spell").len(), 1);
+        state.clear_decorations("spell");
+        assert!(state.decorations("spell").is_empty());
+    }
+
+    #[test]
+    fn typing_moves_the_decorations_after_the_caret() {
+        let mut state = State::new();
+        state.set_text("abc def");
+        state
+            .set_decorations("spell", vec![spelling(1, 4..7)])
+            .expect("valid");
+        // The caret is at the end: typing there leaves the range alone.
+        typed(&mut state, "!");
+        assert_eq!(state.decorations("spell")[0].range, 4..7);
+        // Typing at the start shifts it by the inserted bytes.
+        motion(&mut state, Motion::DocumentStart);
+        typed(&mut state, "xx");
+        assert_eq!(state.text(), "xxabc def!");
+        assert_eq!(state.decorations("spell")[0].range, 6..9);
+    }
+
+    #[test]
+    fn typing_inside_a_range_keeps_it_covering_the_text() {
+        let mut state = State::new();
+        state.set_text("abcdef");
+        state
+            .set_decorations("spell", vec![spelling(1, 1..5)])
+            .expect("valid");
+        motion(&mut state, Motion::DocumentStart);
+        motion(&mut state, Motion::Right);
+        motion(&mut state, Motion::Right);
+        typed(&mut state, "Z");
+        assert_eq!(state.text(), "abZcdef");
+        assert_eq!(state.decorations("spell")[0].range, 1..6);
+    }
+
+    #[test]
+    fn deleting_the_decorated_text_drops_the_decoration() {
+        let mut state = State::new();
+        state.set_text("abcdef");
+        state
+            .set_decorations("spell", vec![spelling(1, 2..4)])
+            .expect("valid");
+        let _ = state.update(Message::Edit(Action::Select(Motion::DocumentStart)));
+        let _ = state.update(Message::Edit(Action::Edit(Edit::Delete)));
+        assert_eq!(state.text(), "");
+        assert!(state.decorations("spell").is_empty());
+    }
+
+    #[test]
+    fn undo_moves_the_decorations_back() {
+        let mut state = State::new();
+        state.set_text("abc");
+        state
+            .set_decorations("spell", vec![spelling(1, 1..3)])
+            .expect("valid");
+        motion(&mut state, Motion::DocumentStart);
+        paste(&mut state, "xx");
+        assert_eq!(state.decorations("spell")[0].range, 3..5);
+        let _ = state.update(Message::Undo);
+        assert_eq!(state.text(), "abc");
+        assert_eq!(state.decorations("spell")[0].range, 1..3);
+    }
+
+    #[test]
+    fn replace_range_replaces_the_text_and_moves_the_decorations() {
+        let mut state = State::new();
+        state.set_text("teh cat sat");
+        state
+            .set_decorations("spell", vec![spelling(1, 0..3), spelling(2, 8..11)])
+            .expect("valid");
+        assert!(state.replace_range(0..3, "the"));
+        assert_eq!(state.text(), "the cat sat");
+        // The decorated word was replaced, so its decoration is gone; the other one stays put.
+        assert_eq!(state.decorations("spell").len(), 1);
+        assert_eq!(state.decorations("spell")[0].id, 2);
+        assert_eq!(state.decorations("spell")[0].range, 8..11);
+        assert!(state.take_outbox().contains(&Out::TextChanged));
+    }
+
+    #[test]
+    fn replace_range_with_a_longer_text_moves_the_later_decorations() {
+        let mut state = State::new();
+        state.set_text("a bad b");
+        state
+            .set_decorations("spell", vec![spelling(1, 2..5), spelling(2, 6..7)])
+            .expect("valid");
+        assert!(state.replace_range(2..5, "good"));
+        assert_eq!(state.text(), "a good b");
+        // The replaced word loses its decoration; the later one moves by the difference.
+        assert_eq!(state.decorations("spell").len(), 1);
+        assert_eq!(state.decorations("spell")[0].id, 2);
+        assert_eq!(state.decorations("spell")[0].range, 7..8);
+    }
+
+    #[test]
+    fn replace_range_is_one_undo_step() {
+        let mut state = State::new();
+        state.set_text("one two");
+        assert!(state.replace_range(4..7, "2"));
+        let _ = state.update(Message::Undo);
+        assert_eq!(state.text(), "one two");
+    }
+
+    #[test]
+    fn replace_range_refuses_what_is_not_text() {
+        let mut state = State::new();
+        state.set_text("é!");
+        assert!(!state.replace_range(1..2, "x"), "inside a character");
+        assert!(!state.replace_range(0..9, "x"), "past the end");
+        let (start, end) = (2, 1);
+        assert!(!state.replace_range(start..end, "x"), "reversed");
+        assert!(!state.replace_range(1..1, ""), "nothing to do");
+        assert_eq!(state.text(), "é!");
+        assert!(state.take_outbox().is_empty());
+    }
+
+    #[test]
+    fn replace_range_is_refused_while_disabled() {
+        let mut state = State::new();
+        state.set_text("abc");
+        state.set_enabled(false);
+        assert!(!state.replace_range(0..1, "x"));
+        assert_eq!(state.text(), "abc");
+    }
+
+    #[test]
+    fn replace_range_with_empty_text_deletes() {
+        let mut state = State::new();
+        state.set_text("a-b");
+        assert!(state.replace_range(1..2, ""));
+        assert_eq!(state.text(), "ab");
+        assert_eq!(state.len, 2);
+    }
+
+    #[test]
+    fn replace_range_with_empty_text_at_the_cap_drops_only_the_covered_decorations() {
+        let mut state = State::new();
+        state.set_text(&"x".repeat(1000));
+        // The source is full: decoration i covers the byte 2i, the odd bytes are plain.
+        let items = (0..MAX_DECORATIONS)
+            .map(|i| spelling(i as u64 + 1, 2 * i..2 * i + 1))
+            .collect();
+        state
+            .set_decorations("spell", items)
+            .expect("500 is the cap");
+
+        // Deleting byte 0 removes decoration 1, the only one it covers: removing text never
+        // fails, even at the cap.
+        assert!(state.replace_range(0..1, ""));
+        let left = state.decorations("spell");
+        assert_eq!(left.len(), MAX_DECORATIONS - 1);
+        assert_eq!(left[0].id, 2);
+        assert_eq!(left[0].range, 1..2);
+
+        // A replacement of plain text moves every decoration and drops none.
+        assert!(state.replace_range(0..1, "yy"));
+        assert_eq!(state.decorations("spell").len(), MAX_DECORATIONS - 1);
+        assert_eq!(state.decorations("spell")[0].range, 2..3);
+    }
+
+    /// A composer with `text` and the decorations `items` (id and range), all in "spell".
+    fn decorated_with(text: &str, items: &[(u64, Range<usize>)]) -> State {
+        let mut state = State::new();
+        state.set_text(text);
+        let items = items
+            .iter()
+            .map(|(id, range)| spelling(*id, range.clone()))
+            .collect();
+        state.set_decorations("spell", items).expect("valid");
+        state
+    }
+
+    /// The (id, range) of every decoration of "spell", in order.
+    fn ranges(state: &State) -> Vec<(u64, Range<usize>)> {
+        state
+            .decorations("spell")
+            .iter()
+            .map(|item| (item.id, item.range.clone()))
+            .collect()
+    }
+
+    /// Puts the caret at byte `offset` of an ASCII text, from the start.
+    fn caret_at_ascii(state: &mut State, offset: usize) {
+        motion(state, Motion::DocumentStart);
+        for _ in 0..offset {
+            motion(state, Motion::Right);
+        }
+    }
+
+    /// "ab" before the edit, "hello" and the repeated "ll" on it, "world" after.
+    fn repeated_letters() -> State {
+        decorated_with(
+            "ab hello world",
+            &[(1, 0..2), (2, 3..8), (3, 5..7), (4, 9..14)],
+        )
+    }
+
+    #[test]
+    fn typing_inside_a_repeated_letter_moves_each_decoration_exactly() {
+        let mut state = repeated_letters();
+        caret_at_ascii(&mut state, 5);
+        typed(&mut state, "l");
+        assert_eq!(state.text(), "ab helllo world");
+        // The inserted "l" is at 5: the decoration of "ll" moves past it, the others follow
+        // the text they cover. A comparison of the texts would have put it at 7.
+        assert_eq!(
+            ranges(&state),
+            vec![(1, 0..2), (2, 3..9), (3, 6..8), (4, 10..15)]
+        );
+    }
+
+    #[test]
+    fn typing_over_a_selection_drops_the_decoration_it_replaces() {
+        let mut state = repeated_letters();
+        caret_at_ascii(&mut state, 5);
+        let _ = state.update(Message::Edit(Action::Select(Motion::Right)));
+        let _ = state.update(Message::Edit(Action::Select(Motion::Right)));
+        typed(&mut state, "X");
+        assert_eq!(state.text(), "ab heXo world");
+        // The selected "ll" is replaced, so its decoration goes; "hello" and "world" follow.
+        assert_eq!(ranges(&state), vec![(1, 0..2), (2, 3..7), (4, 8..13)]);
+    }
+
+    #[test]
+    fn backspace_in_a_run_of_letters_moves_each_decoration_exactly() {
+        // "x aaa y": "x" before, "aa" and the middle "a" on the edit, "y" after.
+        let mut state = decorated_with("x aaa y", &[(1, 0..1), (2, 2..4), (3, 3..4), (4, 6..7)]);
+        caret_at_ascii(&mut state, 4);
+        let _ = state.update(Message::Edit(Action::Edit(Edit::Backspace)));
+        assert_eq!(state.text(), "x aa y");
+        // The deleted byte is the middle "a" (3..4), which drops; "aa" shrinks; "y" moves.
+        assert_eq!(ranges(&state), vec![(1, 0..1), (2, 2..3), (4, 5..6)]);
+    }
+
+    #[test]
+    fn offsets_count_lines_and_bytes() {
+        assert_eq!(
+            offset_of("ab\ncé\nd", Position { line: 1, column: 3 }),
+            Some(6)
+        );
+        assert_eq!(offset_of("ab", Position { line: 1, column: 0 }), None);
+    }
+
+    #[test]
+    fn a_decoration_click_is_forwarded_as_an_out() {
+        let mut state = State::new();
+        let anchor = Rectangle::new(iced::Point::new(1.0, 2.0), iced::Size::new(3.0, 4.0));
+        let _ = state.update(Message::DecorationClicked {
+            source: "spell",
+            id: 9,
+            anchor,
+        });
+        assert_eq!(
+            state.take_outbox(),
+            vec![Out::DecorationClicked {
+                source: "spell",
+                id: 9,
+                anchor,
+            }]
+        );
+    }
+
+    #[test]
+    fn position_of_counts_lines_and_bytes() {
+        // "é" is two bytes: the byte after it is the third byte of line 1.
+        assert_eq!(position_of("ab\ncé\nd", 6), Position { line: 1, column: 3 });
+        assert_eq!(position_of("ab", 0), Position { line: 0, column: 0 });
     }
 }

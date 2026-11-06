@@ -7,13 +7,18 @@
 //! editor has bindings.
 
 use iced::keyboard::{Key, Modifiers, key::Named};
-use iced::widget::text_editor::{Binding, KeyPress, Status};
+use iced::widget::text_editor::{Binding, Status};
 
 use super::Message;
+use super::editor::KeyPress;
 
 /// The binding for `press`. `is_empty` says whether the composer has no text.
 pub(super) fn binding(press: KeyPress, is_empty: bool) -> Option<Binding<Message>> {
     if !matches!(press.status, Status::Focused { .. }) {
+        return None;
+    }
+    if enter_is_for_ime(press.preedit, &press.modified_key) {
+        // Enter confirms the IME composition: it must neither send nor break the line.
         return None;
     }
     let modifiers = press.modifiers;
@@ -43,7 +48,13 @@ pub(super) fn binding(press: KeyPress, is_empty: bool) -> Option<Binding<Message
         _ => {}
     }
 
-    Binding::from_key_press(press)
+    Binding::from_key_press(press.into_stock())
+}
+
+/// Whether Enter belongs to the IME: while a preedit is open, Enter commits the composition, so
+/// the composer must not send or break the line on it.
+pub(super) fn enter_is_for_ime(preedit: bool, key: &Key) -> bool {
+    preedit && matches!(key, Key::Named(Named::Enter))
 }
 
 /// The stock paste of the text from iced's window clipboard, then a request for the clipboard's
@@ -75,7 +86,36 @@ mod tests {
             modifiers,
             text: None,
             status,
+            preedit: false,
         }
+    }
+
+    #[test]
+    fn enter_during_a_preedit_is_left_to_the_ime() {
+        let mut during = enter(Modifiers::empty());
+        during.preedit = true;
+        assert_eq!(binding(during, false), None);
+    }
+
+    #[test]
+    fn the_ime_guard_only_takes_enter_while_a_preedit_is_open() {
+        let enter_key = Key::Named(Named::Enter);
+        assert!(enter_is_for_ime(true, &enter_key));
+        assert!(!enter_is_for_ime(false, &enter_key));
+        assert!(!enter_is_for_ime(true, &Key::Named(Named::Escape)));
+        assert!(!enter_is_for_ime(true, &Key::Character("a".into())));
+    }
+
+    #[test]
+    fn keys_other_than_enter_keep_working_during_a_preedit() {
+        let mut arrow = press(
+            Key::Named(Named::ArrowLeft),
+            Code::ArrowLeft,
+            Modifiers::empty(),
+            FOCUSED,
+        );
+        arrow.preedit = true;
+        assert_eq!(binding(arrow, false), Some(Binding::Move(Motion::Left)));
     }
 
     const FOCUSED: Status = Status::Focused { is_hovered: false };

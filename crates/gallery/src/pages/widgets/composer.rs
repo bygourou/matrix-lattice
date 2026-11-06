@@ -1,22 +1,25 @@
-//! Gallery page of the composer (W5.6a, W5.6b): the message box with its undo history, the
-//! attachments as chips, the format toggle, and the events it reports (sends, edit-last requests
-//! and paste requests). Like the app, the page clears the composer after a send. Fixtures are
-//! plain data (see `fixtures::widgets::composer`); no network.
+//! Gallery page of the composer (W5.6a, W5.6b, W5.6c): the message box with its undo history,
+//! the attachments as chips, the format toggle, and the events it reports (sends, edit-last
+//! requests and paste requests). Like the app, the page clears the composer after a send. A left
+//! click on a decoration logs it and opens a popover at its bottom-left, with "Replace with X"
+//! (the range is replaced through [`State::replace_range`]) and "Ignore" (the decoration is
+//! dropped). Fixtures are plain data (see `fixtures::widgets::composer`); no network.
 //!
 //! Exception to the "no literal strings" rule: the page's own labels ("Edit last requested",
-//! "Paste requested", "Sent: ...") are gallery scaffolding, not app UI, so they are literals and
-//! not `t!` strings.
+//! "Paste requested", "Sent: ...", "Replace with X", "Ignore") are gallery scaffolding, not app
+//! UI, so they are literals and not `t!` strings.
 
-use iced::Element;
 use iced::widget::{column, text};
+use iced::{Element, Point};
 use ui::theme;
-use ui::widgets::composer::{self, Message, Out, State};
+use ui::widgets::composer::{self, Decoration, Message, Out, State};
+use ui::widgets::menu::{ContextMenuState, Item, Menu, context_menu};
 
 use crate::fixtures::widgets::composer::start;
 use crate::registry::{Page, PageMsg, PageView};
 
 /// The page, with fixtures `empty` (default), `draft`, `long`, `disabled`, `multibyte`,
-/// `with_images` and `markdown_off`.
+/// `with_images`, `markdown_off`, `decorated` and `decorated_scrolled`.
 pub fn page() -> Page {
     Page {
         name: "composer",
@@ -28,6 +31,8 @@ pub fn page() -> Page {
             "multibyte",
             "with_images",
             "markdown_off",
+            "decorated",
+            "decorated_scrolled",
         ],
         build,
     }
@@ -37,14 +42,28 @@ fn build(fixture: &str) -> Box<dyn PageView> {
     Box::new(ComposerPage::new(fixture))
 }
 
-/// The page: the composer, the counts of edit-last and paste requests and the sends logged so
-/// far.
+/// The choices of the decoration popover, and its dismissal.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Popup {
+    /// Replace the decorated text with "X".
+    Replace,
+    /// Drop the decoration, keep the text.
+    Ignore,
+    /// Close the popover without a choice (also a right click on the composer).
+    Close,
+}
+
+/// The page: the composer, the counts of edit-last and paste requests, the sends logged so far,
+/// and the decoration popover with the decoration it is for.
 struct ComposerPage {
     state: State,
     edit_last: u32,
     paste_requested: u32,
     /// Sends since the last [`PageView::take_log`].
     log: Vec<String>,
+    popup: ContextMenuState,
+    /// The source and id of the decoration the popover is open for.
+    target: Option<(&'static str, u64)>,
 }
 
 impl ComposerPage {
@@ -64,37 +83,79 @@ impl ComposerPage {
                 log.push(format!("Rejected: {err}"));
             }
         }
+        for (source, decorations) in start.decorations {
+            if let Err(err) = state.set_decorations(source, decorations) {
+                log.push(format!("Rejected: {err}"));
+            }
+        }
         state.set_enabled(start.enabled);
         Self {
             state,
             edit_last: 0,
             paste_requested: 0,
             log,
+            popup: ContextMenuState::default(),
+            target: None,
         }
     }
-}
 
-impl PageView for ComposerPage {
-    fn view(&self) -> Element<'_, PageMsg> {
-        let tokens = theme::active();
-        let spacing = tokens.space.x3;
-        let editor = composer::view(&self.state, tokens).map(PageMsg::new);
-        column![
-            editor,
-            text(format!("Edit last requested: {}", self.edit_last)),
-            text(format!("Paste requested: {}", self.paste_requested)),
-        ]
-        .spacing(spacing)
-        .into()
+    /// The popover's choices: none when it is not open for a decoration.
+    fn popup_items(&self) -> Menu<PageMsg> {
+        if self.target.is_none() {
+            return Menu::new(Vec::new());
+        }
+        Menu::new(vec![
+            Item::Action {
+                label: "Replace with X".to_owned(),
+                icon: None,
+                on_select: Some(PageMsg::new(Popup::Replace)),
+                destructive: false,
+            },
+            Item::Action {
+                label: "Ignore".to_owned(),
+                icon: None,
+                on_select: Some(PageMsg::new(Popup::Ignore)),
+                destructive: false,
+            },
+        ])
     }
 
-    /// Applies a composer message, then the events it caused.
-    fn update(&mut self, msg: &PageMsg) {
-        let Some(message) = msg.downcast::<Message>() else {
+    /// Applies the popover's choice to the decoration it was opened for.
+    fn popup_chosen(&mut self, popup: Popup) {
+        self.popup.close();
+        let Some((source, id)) = self.target.take() else {
             return;
         };
-        // The task of a decoded thumbnail is dropped: the gallery has no runtime to run it.
-        let _ = self.state.update(message.clone());
+        if popup == Popup::Close {
+            return;
+        }
+        let Some(decoration) = self
+            .state
+            .decorations(source)
+            .iter()
+            .find(|d| d.id == id)
+            .cloned()
+        else {
+            return;
+        };
+        if popup == Popup::Replace {
+            let _ = self.state.replace_range(decoration.range, "X");
+        }
+        let rest: Vec<Decoration> = self
+            .state
+            .decorations(source)
+            .iter()
+            .filter(|d| d.id != id)
+            .cloned()
+            .collect();
+        if let Err(err) = self.state.set_decorations(source, rest) {
+            self.log.push(format!("Rejected: {err}"));
+        }
+        self.drain_outbox();
+    }
+
+    /// Logs and acts on what the composer reported since the last call.
+    fn drain_outbox(&mut self) {
         for out in self.state.take_outbox() {
             match out {
                 Out::Submit {
@@ -111,8 +172,53 @@ impl PageView for ComposerPage {
                 Out::PasteRequested => self.paste_requested += 1,
                 Out::AttachmentRejected(err) => self.log.push(format!("Rejected: {err}")),
                 Out::TextChanged => {}
+                Out::DecorationClicked { source, id, anchor } => {
+                    self.log.push(format!(
+                        "Decoration clicked: {source}/{id} at ({:.0},{:.0})",
+                        anchor.x, anchor.y
+                    ));
+                    self.target = Some((source, id));
+                    self.popup
+                        .open(Point::new(anchor.x, anchor.y + anchor.height));
+                }
             }
         }
+    }
+}
+
+impl PageView for ComposerPage {
+    fn view(&self) -> Element<'_, PageMsg> {
+        let tokens = theme::active();
+        let spacing = tokens.space.x3;
+        let editor = composer::view(&self.state, tokens).map(PageMsg::new);
+        let editor = context_menu(
+            editor,
+            self.popup_items(),
+            &self.popup,
+            |_| PageMsg::new(Popup::Close),
+            PageMsg::new(Popup::Close),
+        );
+        column![
+            editor,
+            text(format!("Edit last requested: {}", self.edit_last)),
+            text(format!("Paste requested: {}", self.paste_requested)),
+        ]
+        .spacing(spacing)
+        .into()
+    }
+
+    /// Applies a composer message or a popover choice, then the events it caused.
+    fn update(&mut self, msg: &PageMsg) {
+        if let Some(popup) = msg.downcast::<Popup>() {
+            self.popup_chosen(*popup);
+            return;
+        }
+        let Some(message) = msg.downcast::<Message>() else {
+            return;
+        };
+        // The task of a decoded thumbnail is dropped: the gallery has no runtime to run it.
+        let _ = self.state.update(message.clone());
+        self.drain_outbox();
     }
 
     fn take_log(&mut self) -> Vec<String> {
@@ -131,7 +237,7 @@ mod tests {
 
     use super::*;
 
-    const FIXTURES: [&str; 7] = [
+    const FIXTURES: [&str; 9] = [
         "empty",
         "draft",
         "long",
@@ -139,6 +245,8 @@ mod tests {
         "multibyte",
         "with_images",
         "markdown_off",
+        "decorated",
+        "decorated_scrolled",
     ];
 
     fn dump(fixture: &str) -> String {
@@ -393,5 +501,81 @@ mod tests {
     #[test]
     fn long_text_stops_at_eight_lines() {
         assert_height("long", 8.0);
+    }
+
+    fn anchor() -> iced::Rectangle {
+        iced::Rectangle::new(Point::new(10.0, 20.0), iced::Size::new(30.0, 4.0))
+    }
+
+    #[test]
+    fn decorated_fixtures_carry_their_marks() {
+        let mut page = ComposerPage::new("decorated");
+        assert_eq!(page.state.decorations("spelling").len(), 2);
+        assert_eq!(page.state.decorations("grammar").len(), 1);
+        assert_eq!(page.state.decorations("style").len(), 1);
+        let scrolled = ComposerPage::new("decorated_scrolled");
+        assert_eq!(scrolled.state.decorations("spelling").len(), 1);
+        assert_eq!(scrolled.state.decorations("grammar").len(), 1);
+        assert_eq!(scrolled.state.decorations("style").len(), 1);
+        assert!(page.take_log().is_empty());
+    }
+
+    #[test]
+    fn a_decoration_click_logs_it_and_opens_the_popover() {
+        let mut page = ComposerPage::new("decorated");
+        let click = Message::DecorationClicked {
+            source: "spelling",
+            id: 1,
+            anchor: anchor(),
+        };
+        page.update(&PageMsg::new(click));
+        assert_eq!(
+            page.take_log(),
+            vec!["Decoration clicked: spelling/1 at (10,20)".to_owned()]
+        );
+        assert!(page.popup.is_open());
+        assert_eq!(page.popup.open_at, Some(Point::new(10.0, 24.0)));
+    }
+
+    #[test]
+    fn replace_with_x_replaces_the_decorated_text() {
+        let mut page = ComposerPage::new("decorated");
+        page.update(&PageMsg::new(Message::DecorationClicked {
+            source: "spelling",
+            id: 1,
+            anchor: anchor(),
+        }));
+        page.update(&PageMsg::new(Popup::Replace));
+        assert!(page.state.text().starts_with("X quick brown"));
+        assert_eq!(page.state.decorations("spelling").len(), 1);
+        assert!(!page.popup.is_open());
+    }
+
+    #[test]
+    fn ignore_drops_the_decoration_and_keeps_the_text() {
+        let mut page = ComposerPage::new("decorated");
+        let before = page.state.text();
+        page.update(&PageMsg::new(Message::DecorationClicked {
+            source: "spelling",
+            id: 1,
+            anchor: anchor(),
+        }));
+        page.update(&PageMsg::new(Popup::Ignore));
+        assert_eq!(page.state.text(), before);
+        assert_eq!(page.state.decorations("spelling").len(), 1);
+        assert!(!page.popup.is_open());
+    }
+
+    #[test]
+    fn closing_the_popover_keeps_the_decoration() {
+        let mut page = ComposerPage::new("decorated");
+        page.update(&PageMsg::new(Message::DecorationClicked {
+            source: "spelling",
+            id: 1,
+            anchor: anchor(),
+        }));
+        page.update(&PageMsg::new(Popup::Close));
+        assert_eq!(page.state.decorations("spelling").len(), 2);
+        assert!(!page.popup.is_open());
     }
 }

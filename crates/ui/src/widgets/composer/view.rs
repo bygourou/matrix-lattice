@@ -10,13 +10,15 @@
 use std::sync::Arc;
 
 use iced::advanced::text::LineHeight;
-use iced::widget::text_editor::{self, Status};
+use iced::widget::text_editor::{Status, Style};
 use iced::widget::{Column, container, image, row, text, text_input};
 use iced::{Alignment, Border, ContentFit, Element, Length, Padding, Pixels};
 use lattice_core::api::timeline::TextFormat;
 
 use super::attachments::{AttachmentKind, Chip, MAX_ATTACHMENTS, THUMBNAIL_PX};
-use super::{Message, State, editor_id, keys};
+use super::decorations::Severity;
+use super::editor::{self, Mark};
+use super::{Message, State, Stroke, editor_id, keys};
 use crate::t;
 use crate::theme::{Tokens, fonts};
 use crate::widgets::button;
@@ -80,7 +82,7 @@ pub fn view(state: &State, tokens: Arc<Tokens>) -> Element<'_, Message> {
 
     // iced adds the vertical padding to the height it gets from these bounds, so they bound
     // the text alone: one line at least, MAX_LINES at most.
-    let editor = iced::widget::text_editor(state.content())
+    let editor = editor::text_editor(state.content())
         .id(editor_id())
         .placeholder(placeholder)
         .font(fonts::SANS)
@@ -89,6 +91,12 @@ pub fn view(state: &State, tokens: Arc<Tokens>) -> Element<'_, Message> {
         .min_height(line)
         .max_height(line * MAX_LINES)
         .key_binding(move |press| keys::binding(press, is_empty))
+        .marks(marks(state, &tokens))
+        .on_mark_click(|click| Message::DecorationClicked {
+            source: click.source,
+            id: click.id,
+            anchor: click.anchor,
+        })
         .style({
             let tokens = Arc::clone(&tokens);
             move |_, status| style(&tokens, status)
@@ -197,8 +205,29 @@ fn toolbar<'a>(state: &State, tokens: &Tokens) -> Element<'a, Message> {
     .into()
 }
 
+/// The decorations of every source as editor marks. The colour comes from the tokens: an error
+/// is critical, a warning is warning, and an info uses the accent colour.
+fn marks(state: &State, tokens: &Tokens) -> Vec<Mark> {
+    let colours = &tokens.colors;
+    state
+        .decorations
+        .iter()
+        .map(|(source, item)| Mark {
+            source,
+            id: item.id,
+            range: item.range.clone(),
+            color: match item.severity {
+                Severity::Error => colours.text_critical_primary,
+                Severity::Warning => colours.text_warning_primary,
+                Severity::Info => colours.text_action_accent,
+            },
+            squiggly: item.stroke == Stroke::Squiggly,
+        })
+        .collect()
+}
+
 /// The editor's look for `status`. Its border and background are those of the text field.
-fn style(tokens: &Tokens, status: Status) -> text_editor::Style {
+fn style(tokens: &Tokens, status: Status) -> Style {
     let colours = &tokens.colors;
     let (input_status, disabled) = match status {
         Status::Active => (text_input::Status::Active, false),
@@ -212,7 +241,7 @@ fn style(tokens: &Tokens, status: Status) -> text_editor::Style {
     } else {
         colours.text_primary
     };
-    text_editor::Style {
+    Style {
         background: background.into(),
         border: Border {
             color: border,
@@ -227,10 +256,15 @@ fn style(tokens: &Tokens, status: Status) -> text_editor::Style {
 
 #[cfg(test)]
 mod tests {
+    use iced::advanced::input_method;
+    use iced::keyboard::key::{Code, Named, Physical};
+    use iced::keyboard::{self, Key, Modifiers};
+    use iced::{Event, Point, mouse};
     use iced_test::selector;
 
     use super::super::Attachment;
     use super::super::attachments::png_bytes;
+    use super::super::{Decoration, editor_id};
     use super::*;
 
     #[test]
@@ -300,5 +334,237 @@ mod tests {
             sim.into_messages().collect()
         };
         assert!(messages.is_empty(), "{messages:?}");
+    }
+
+    /// A composer with "hello world", and "hello" decorated as an error with id 7.
+    fn decorated_state() -> State {
+        let mut state = State::new();
+        state.set_text("hello world");
+        state
+            .set_decorations(
+                "spell",
+                vec![Decoration {
+                    id: 7,
+                    range: 0..5,
+                    severity: Severity::Error,
+                    stroke: Stroke::Squiggly,
+                    tooltip: None,
+                }],
+            )
+            .expect("valid");
+        state
+    }
+
+    /// A point inside the first glyphs of the editor's first line, in window coordinates.
+    fn first_glyphs(sim: &mut iced_test::Simulator<'_, Message>, tokens: &Tokens) -> Point {
+        let bounds = sim
+            .find(selector::id(editor_id()))
+            .expect("the editor is found")
+            .bounds();
+        Point::new(
+            bounds.x + tokens.space.x3 + 2.0,
+            bounds.y + tokens.space.x2 + 2.0,
+        )
+    }
+
+    #[test]
+    fn a_click_on_a_decorated_range_sends_its_id_and_anchor() {
+        let mut state = decorated_state();
+        let tokens = Tokens::light();
+        let messages: Vec<Message> = {
+            let mut sim = iced_test::simulator(view(&state, Arc::new(Tokens::light())));
+            let point = first_glyphs(&mut sim, &tokens);
+            sim.point_at(point);
+            let _ = sim.simulate(iced_test::simulator::click());
+            sim.into_messages().collect()
+        };
+        let clicked = messages.iter().find_map(|message| match message {
+            Message::DecorationClicked { source, id, anchor } => Some((*source, *id, *anchor)),
+            _ => None,
+        });
+        let (source, id, anchor) = clicked.expect("a decoration click is sent");
+        assert_eq!((source, id), ("spell", 7));
+        assert!(anchor.width > 0.0 && anchor.height > 0.0, "{anchor:?}");
+
+        // The decorated range is exactly "hello", and the click also places the caret in it
+        // (no selection, first column of the first line: the point is in the left half of "h").
+        assert_eq!(marks(&state, &tokens)[0].range, 0..5);
+        for message in messages {
+            let _ = state.update(message);
+        }
+        let cursor = state.content().cursor();
+        assert_eq!(cursor.selection, None);
+        assert_eq!((cursor.position.line, cursor.position.column), (0, 0));
+    }
+
+    #[test]
+    fn a_click_on_plain_text_sends_no_decoration_click() {
+        let mut state = decorated_state();
+        let tokens = Tokens::light();
+        let messages: Vec<Message> = {
+            let mut sim = iced_test::simulator(view(&state, Arc::new(Tokens::light())));
+            let point = first_glyphs(&mut sim, &tokens);
+            // Past the decorated "hello": the space and "world" are plain.
+            sim.point_at(Point::new(point.x + 120.0, point.y));
+            let _ = sim.simulate(iced_test::simulator::click());
+            sim.into_messages().collect()
+        };
+        assert!(
+            !messages
+                .iter()
+                .any(|message| matches!(message, Message::DecorationClicked { .. })),
+            "{messages:?}"
+        );
+        for message in messages {
+            let _ = state.update(message);
+        }
+        assert_eq!(state.content().selection(), None);
+        assert_eq!(
+            state.content().cursor().position.column,
+            11,
+            "caret at the end"
+        );
+    }
+
+    #[test]
+    fn a_drag_from_a_decoration_is_not_a_click_and_selects_the_text() {
+        let mut state = decorated_state();
+        let tokens = Tokens::light();
+        let messages: Vec<Message> = {
+            let mut sim = iced_test::simulator(view(&state, Arc::new(Tokens::light())));
+            let start = first_glyphs(&mut sim, &tokens);
+            sim.point_at(start);
+            let _ = sim.simulate([Event::Mouse(mouse::Event::ButtonPressed(
+                mouse::Button::Left,
+            ))]);
+            sim.point_at(Point::new(start.x + 120.0, start.y));
+            let _ = sim.simulate([Event::Mouse(mouse::Event::CursorMoved {
+                position: Point::new(start.x + 120.0, start.y),
+            })]);
+            let _ = sim.simulate([Event::Mouse(mouse::Event::ButtonReleased(
+                mouse::Button::Left,
+            ))]);
+            sim.into_messages().collect()
+        };
+        assert!(
+            !messages
+                .iter()
+                .any(|message| matches!(message, Message::DecorationClicked { .. })),
+            "{messages:?}"
+        );
+        for message in messages {
+            let _ = state.update(message);
+        }
+        // From the start of "hello" to the end of the line: the whole text is selected.
+        assert_eq!(state.content().selection().as_deref(), Some("hello world"));
+    }
+
+    /// The messages of a composer where the editor is focused and then gets `events`.
+    fn messages_after_focus(events: Vec<Event>) -> Vec<Message> {
+        let state = decorated_state();
+        let tokens = Tokens::light();
+        let mut sim = iced_test::simulator(view(&state, Arc::new(Tokens::light())));
+        let point = first_glyphs(&mut sim, &tokens);
+        sim.point_at(point);
+        let _ = sim.simulate(iced_test::simulator::click());
+        let _ = sim.simulate(events);
+        sim.into_messages().collect()
+    }
+
+    fn enter_press() -> Event {
+        Event::Keyboard(keyboard::Event::KeyPressed {
+            key: Key::Named(Named::Enter),
+            modified_key: Key::Named(Named::Enter),
+            physical_key: Physical::Code(Code::Enter),
+            location: keyboard::Location::Standard,
+            modifiers: Modifiers::empty(),
+            text: None,
+            repeat: false,
+        })
+    }
+
+    #[test]
+    fn enter_during_an_open_composition_does_not_submit() {
+        let messages = messages_after_focus(vec![
+            Event::InputMethod(input_method::Event::Opened),
+            Event::InputMethod(input_method::Event::Preedit("a".to_owned(), None)),
+            enter_press(),
+        ]);
+        assert!(
+            !messages.iter().any(|m| matches!(m, Message::Submit)),
+            "{messages:?}"
+        );
+    }
+
+    #[test]
+    fn enter_after_a_committed_composition_submits() {
+        let messages = messages_after_focus(vec![
+            Event::InputMethod(input_method::Event::Opened),
+            Event::InputMethod(input_method::Event::Preedit("a".to_owned(), None)),
+            Event::InputMethod(input_method::Event::Commit("a".to_owned())),
+            enter_press(),
+        ]);
+        assert!(
+            messages.iter().any(|m| matches!(m, Message::Submit)),
+            "{messages:?}"
+        );
+    }
+
+    #[test]
+    fn enter_with_an_open_but_empty_preedit_submits() {
+        let messages = messages_after_focus(vec![
+            Event::InputMethod(input_method::Event::Opened),
+            Event::InputMethod(input_method::Event::Preedit(String::new(), None)),
+            enter_press(),
+        ]);
+        assert!(
+            messages.iter().any(|m| matches!(m, Message::Submit)),
+            "{messages:?}"
+        );
+    }
+
+    #[test]
+    fn a_disabled_composer_sends_no_decoration_click() {
+        let mut state = decorated_state();
+        state.set_enabled(false);
+        let tokens = Tokens::light();
+        let messages: Vec<Message> = {
+            let mut sim = iced_test::simulator(view(&state, Arc::new(Tokens::light())));
+            let point = first_glyphs(&mut sim, &tokens);
+            sim.point_at(point);
+            let _ = sim.simulate(iced_test::simulator::click());
+            sim.into_messages().collect()
+        };
+        assert!(messages.is_empty(), "{messages:?}");
+    }
+
+    #[test]
+    fn decorations_map_to_token_colours() {
+        let mut state = State::new();
+        state.set_text("abcdef");
+        let items = [
+            (Severity::Error, Stroke::Squiggly, 0..1),
+            (Severity::Warning, Stroke::Solid, 1..2),
+            (Severity::Info, Stroke::Solid, 2..3),
+        ];
+        let set: Vec<Decoration> = items
+            .iter()
+            .enumerate()
+            .map(|(id, (severity, stroke, range))| Decoration {
+                id: id as u64,
+                range: range.clone(),
+                severity: *severity,
+                stroke: *stroke,
+                tooltip: None,
+            })
+            .collect();
+        state.set_decorations("spell", set).expect("valid");
+        let tokens = Tokens::light();
+        let marks = marks(&state, &tokens);
+        assert_eq!(marks.len(), 3);
+        assert_eq!(marks[0].color, tokens.colors.text_critical_primary);
+        assert_eq!(marks[1].color, tokens.colors.text_warning_primary);
+        assert_eq!(marks[2].color, tokens.colors.text_action_accent);
+        assert!(marks[0].squiggly && !marks[1].squiggly);
     }
 }
