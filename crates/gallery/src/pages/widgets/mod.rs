@@ -8,6 +8,7 @@ pub mod composer;
 pub mod display_basics;
 pub mod emoji;
 pub mod emoji_picker;
+pub mod i18n;
 pub mod inputs;
 pub mod media;
 pub mod overlays_dialogs;
@@ -32,6 +33,7 @@ pub fn all() -> Vec<Page> {
         time::page(),
         composer::page(),
         autocomplete::page(),
+        i18n::page(),
     ]
 }
 #[cfg(test)]
