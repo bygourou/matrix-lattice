@@ -126,3 +126,19 @@ Every widget gets a gallery page with light + dark variants, verified with
   rings, screen reader labels on every widget; document gaps.
 - [ ] **5.14 Themes extra** (M3) — high contrast, custom theme JSON import (element
   format), layouts: modern / IRC / bubble, compact mode, font override.
+
+## Open and known items (end of M1/M2-early, W5 paused)
+
+Held until W9 asks: 5.7 WYSIWYG composer, 5.10b (lightbox, in-app video, audio/voice), 5.11b (Element i18n import), 5.12 (keymap). M3: 5.13, 5.14.
+
+Cross-cutting gaps (all land in 5.13 unless noted):
+- Keyboard and screen readers (D24): tooltip, menus (no Tab/Enter open, no arrow nav), modal (no Escape/focus trap: the screen maps Escape), tabs, emoji picker cells/tabs, autocomplete rows (keys go through the composer), links and code blocks in rich text, clickable image/play buttons, composer editor: no accessible labels, no focus rings (iced 0.14 has no AccessKit).
+- Real IME (fcitx5/IBus) and macOS/Windows behaviour of the composer, decorations and selection are unverified.
+- RTL is a flag only (`i18n::is_rtl`): no layout mirroring; revisit `set_use_isolating(false)` with the first RTL language.
+- Rich text: inline custom-emoji images are impossible with iced paragraphs (drawn as `:shortcode:`); mixed LTR/RTL selections highlight per logical run; `flatten` runs per view call; `ui-dump` cannot show buttons; the `tools/shot --script` label click aims at the row centre, not the glyphs.
+- Composer: undo/redo/`set_text` reset scroll; decorations are not restored by undo; decoration tooltips are stored, not drawn; `size_label` in `composer/attachments.rs` shows "1024 KB" at 1 MiB-1 (fixed in `media`).
+- Emoji picker: footer can name a stale cell after a search/category change; one default skin tone; English data only until 5.11b.
+- i18n: only English ships; `set_language` global write path has no test (would race English-asserting tests); no CLDR aliases in negotiation.
+- Media: lightbox, in-app video and audio are 5.10b; WebP decoding has no allocation limit in image 0.25.
+- Theme: no selection-colour or monospace-font token (rich text selection uses `bg_accent_selected`, code uses `Font::MONOSPACE`); no text-selection token for W10.13.
+- List: structural diffs rebuild the height trees (O(n) per diff; 50 prepends on 10k = 1.7 ms).
