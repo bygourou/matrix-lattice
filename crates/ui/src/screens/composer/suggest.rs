@@ -1,0 +1,204 @@
+//! The completions the composer's autocomplete shows (W6 6.5b): the joined members of the open
+//! room for `@`, the joined rooms for `#`, and the commands for `/`. Emoji need no answer: the
+//! widget answers them itself.
+
+use lattice_core::api::rooms::{Member, MemberState, Membership, RoomSummary};
+
+use crate::t;
+use crate::widgets::autocomplete::{Item, Leading, MAX_ROWS};
+
+/// The command offered after `/`, without the slash.
+const COMMAND_ME: &str = "me";
+
+/// The joined members whose display name or ID contains `query` (any case), names starting with
+/// the query first. At most [`MAX_ROWS`] rows.
+pub fn users(query: &str, members: &[Member]) -> Vec<Item> {
+    let needle = query.to_lowercase();
+    let mut hits: Vec<(bool, Item)> = members
+        .iter()
+        .filter(|member| matches!(member.state, MemberState::Joined))
+        .filter_map(|member| {
+            let id = member.id.as_str().to_lowercase();
+            let name = member
+                .display_name
+                .as_deref()
+                .unwrap_or_default()
+                .to_lowercase();
+            let prefix = id.starts_with(&needle) || name.starts_with(&needle);
+            let contains = prefix || id.contains(&needle) || name.contains(&needle);
+            contains.then(|| (prefix, user_item(member)))
+        })
+        .collect();
+    // A stable sort keeps the member order inside each group.
+    hits.sort_by_key(|(prefix, _)| !prefix);
+    hits.into_iter()
+        .map(|(_, item)| item)
+        .take(MAX_ROWS)
+        .collect()
+}
+
+/// The row of a member: the ID is inserted, the display name is the label.
+fn user_item(member: &Member) -> Item {
+    let id = member.id.as_str();
+    let name = member.display_name.clone().filter(|name| !name.is_empty());
+    let label = name.clone().unwrap_or_else(|| id.to_owned());
+    let detail = if label == id {
+        String::new()
+    } else {
+        id.to_owned()
+    };
+    Item::new(id, label)
+        .with_detail(detail)
+        .with_leading(Leading::Avatar {
+            id: id.to_owned(),
+            name,
+        })
+}
+
+/// The joined rooms whose name contains `query` (any case), names starting with the query first.
+/// At most [`MAX_ROWS`] rows. A row inserts the room ID: a room has no alias in the contract yet.
+pub fn rooms(query: &str, rooms: &[RoomSummary]) -> Vec<Item> {
+    let needle = query.to_lowercase();
+    let mut hits: Vec<(bool, Item)> = rooms
+        .iter()
+        .filter(|room| room.membership == Membership::Joined)
+        .filter_map(|room| {
+            let name = room.name.to_lowercase();
+            let contains = name.contains(&needle);
+            contains.then(|| (name.starts_with(&needle), room_item(room)))
+        })
+        .collect();
+    hits.sort_by_key(|(prefix, _)| !prefix);
+    hits.into_iter()
+        .map(|(_, item)| item)
+        .take(MAX_ROWS)
+        .collect()
+}
+
+/// The row of a room: its ID is inserted, its name is the label.
+fn room_item(room: &RoomSummary) -> Item {
+    let id = room.id.as_str();
+    Item::new(id, room.name.as_str())
+        .with_detail(id)
+        .with_leading(Leading::Avatar {
+            id: id.to_owned(),
+            name: Some(room.name.clone()),
+        })
+}
+
+/// The commands `/` offers that start with `query`: `/me` for an emote.
+pub fn commands(query: &str) -> Vec<Item> {
+    if !COMMAND_ME.starts_with(&query.to_lowercase()) {
+        return Vec::new();
+    }
+    vec![Item::new(format!("/{COMMAND_ME}"), COMMAND_ME).with_detail(t!("w6-composer-cmd-me"))]
+}
+
+#[cfg(test)]
+mod tests {
+    use lattice_core::api::RoomId;
+    use lattice_core::api::UserId;
+    use lattice_core::api::rooms::MemberState;
+
+    use super::*;
+
+    fn member(id: &str, name: Option<&str>, state: MemberState) -> Member {
+        Member {
+            id: UserId::from(id),
+            display_name: name.map(str::to_owned),
+            avatar: None,
+            power_level: 0,
+            state,
+        }
+    }
+
+    fn room(id: &str, name: &str, membership: Membership) -> RoomSummary {
+        RoomSummary {
+            id: RoomId::from(id),
+            name: name.to_owned(),
+            avatar: None,
+            last_message: None,
+            timestamp_ms: None,
+            unread_count: 0,
+            highlight_count: 0,
+            marked_unread: false,
+            is_dm: false,
+            is_encrypted: false,
+            is_favourite: false,
+            is_low_priority: false,
+            is_space: false,
+            membership,
+            topic: None,
+        }
+    }
+
+    #[test]
+    fn users_matches_display_name_and_id() {
+        let members = [
+            member("@alice:example.org", Some("Alice"), MemberState::Joined),
+            member("@bob:example.org", Some("Robert"), MemberState::Joined),
+            member("@alfred:example.org", None, MemberState::Joined),
+            member("@carol:example.org", Some("Carol"), MemberState::Invited),
+        ];
+        let by_name: Vec<String> = users("ali", &members)
+            .into_iter()
+            .map(|item| item.text)
+            .collect();
+        assert_eq!(by_name, ["@alice:example.org"]);
+
+        let by_id: Vec<String> = users("alf", &members)
+            .into_iter()
+            .map(|item| item.text)
+            .collect();
+        assert_eq!(by_id, ["@alfred:example.org"]);
+
+        // Invited members are not offered.
+        assert!(users("carol", &members).is_empty());
+
+        // The name is the label and the ID the detail, unless they are the same.
+        let items = users("bob", &members);
+        assert_eq!(items[0].label, "Robert");
+        assert_eq!(items[0].detail, "@bob:example.org");
+        let items = users("alf", &members);
+        assert_eq!(items[0].label, "@alfred:example.org");
+        assert!(items[0].detail.is_empty());
+    }
+
+    #[test]
+    fn users_caps_at_max_rows() {
+        let members: Vec<Member> = (0..20)
+            .map(|i| member(&format!("@user{i}:example.org"), None, MemberState::Joined))
+            .collect();
+        assert_eq!(users("user", &members).len(), MAX_ROWS);
+        assert_eq!(users("", &members).len(), MAX_ROWS);
+    }
+
+    #[test]
+    fn rooms_matches_name() {
+        let rooms = [
+            room("!general:example.org", "General", Membership::Joined),
+            room("!random:example.org", "Random", Membership::Joined),
+            room("!gen-old:example.org", "Old general", Membership::Left),
+        ];
+        let items = rooms_items("gen", &rooms);
+        assert_eq!(items.len(), 1, "a left room is not offered");
+        assert_eq!(items[0].label, "General");
+        assert_eq!(items[0].text, "!general:example.org");
+        assert!(rooms_items("zzz", &rooms).is_empty());
+    }
+
+    fn rooms_items(query: &str, rooms: &[RoomSummary]) -> Vec<Item> {
+        super::rooms(query, rooms)
+    }
+
+    #[test]
+    fn commands_offers_me() {
+        let items = commands("");
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].text, "/me");
+        assert_eq!(commands("m").len(), 1);
+        assert_eq!(commands("me").len(), 1);
+        assert!(commands("mex").is_empty());
+        assert!(commands("shrug").is_empty());
+    }
+}

@@ -5,6 +5,7 @@
 pub mod auth;
 pub mod composer;
 pub mod quick_switcher;
+pub mod right_panel;
 pub mod room;
 pub mod room_actions;
 pub mod room_decorations;

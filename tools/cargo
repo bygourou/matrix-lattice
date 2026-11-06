@@ -10,14 +10,22 @@ set -uo pipefail
 slots=${LATTICE_BUILD_SLOTS:-1}
 wait_s=${LATTICE_LOCK_WAIT:-540}
 lockdir="${XDG_RUNTIME_DIR:-/tmp}/lattice-build"
-mkdir -p "$lockdir"
+# Sandboxed sessions see $lockdir read-only: flock works on a read-only open, so the slot
+# files are created when writable and only opened for reading otherwise.
+mkdir -p "$lockdir" 2>/dev/null
+for ((i = 0; i < slots; i++)); do
+  [ -e "$lockdir/slot$i.lock" ] || : 2>/dev/null > "$lockdir/slot$i.lock" || {
+    echo "tools/cargo: cannot create $lockdir/slot$i.lock (read-only); run once outside the sandbox" >&2
+    exit 1
+  }
+done
 
 deadline=$((SECONDS + wait_s)); announced=0
 while :; do
   for ((i = 0; i < slots; i++)); do
-    exec {fd}>"$lockdir/slot$i.lock"
+    exec {fd}<"$lockdir/slot$i.lock"
     if flock -n "$fd"; then
-      printf '%s %s\n' "$PWD" "$*" > "$lockdir/slot$i.owner"
+      printf '%s %s\n' "$PWD" "$*" 2>/dev/null > "$lockdir/slot$i.owner"
       export CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS:-${LATTICE_BUILD_JOBS:-8}}
       cmd=(nice -n 10 ionice -c 3 cargo "$@")
       if command -v systemd-run >/dev/null && systemd-run --user --scope -q true 2>/dev/null; then

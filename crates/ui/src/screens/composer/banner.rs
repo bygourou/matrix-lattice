@@ -7,7 +7,11 @@ use super::{Message, Mode};
 use crate::app;
 use crate::t;
 use crate::theme;
-use crate::widgets::button;
+use crate::widgets::icon::{self, Icon};
+use crate::widgets::tooltip::{self, Position};
+
+/// The size of the close icon.
+const CLOSE_SIZE: f32 = 16.0;
 
 /// The banner for `mode`, or `None` for a new message.
 pub fn view(mode: &Mode) -> Option<Element<'_, app::Message>> {
@@ -24,9 +28,14 @@ pub fn view(mode: &Mode) -> Option<Element<'_, app::Message>> {
 
     let tokens = theme::active();
     let colors = &tokens.colors;
-    let cancel = button::tertiary(
+    let cancel = tooltip::tooltip(
+        icon::icon_button(
+            Icon::Close,
+            CLOSE_SIZE,
+            Some(app::Message::Composer(Message::CancelMode)),
+        ),
         &t!("w6-composer-cancel"),
-        Some(app::Message::Composer(Message::CancelMode)),
+        Position::Top,
     );
 
     let mut labels: Column<'_, app::Message> = column![

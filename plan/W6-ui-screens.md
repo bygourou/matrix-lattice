@@ -38,7 +38,7 @@ Needs from W5: every screen 5.1–5.3c; room list 5.4a; 6.4a 5.4b; 6.4b1 5.5a/5.
   W9 note (D22, W3): media arrives as `MediaEvt::Fetched{path}` (unencrypted) or
   `FetchedBytes{bytes}` (encrypted, in memory only): handle both. Fetch bytes only for
   images/thumbnails; files go through `MediaCmd::SaveTo` (save dialog), never fetched whole.
-  Deviation: file download disabled (no save dialog reachable from ui) and no video playback; link clicks only logged (no open-URL command, contract request w6-4); animated images stay on their first frame; avatars are initials (no avatar images yet); every picture of the loaded timeline is fetched, not only visible ones.
+  Deviation: file download disabled (no save dialog reachable from ui) and no video playback; matrix.to/matrix: links are only logged (no in-app permalink navigation yet); animated images stay on their first frame; avatars are initials (no avatar images yet); every picture of the loaded timeline is fetched, not only visible ones.
 - [x] **6.4b2 Event tiles: state & UTD** (M1) — state events with grouped membership
   summary, UTD tiles with reason, redacted tiles (+ W0.7 tile overlays).
   Deviation: overlays of hidden rows in a collapsed group are not drawn.
@@ -52,6 +52,13 @@ Needs from W5: every screen 5.1–5.3c; room list 5.4a; 6.4a 5.4b; 6.4b1 5.5a/5.
   Deviation: emoji button disabled (no picker); send/cancel are text buttons (no send/close icon); attachments and clipboard files are intents the app logs until 6.5b (no clipboard file access in ui); no per-room drafts.
 - [ ] **6.5b Composer extras** (M2) — attach menu (file, poll, location, voice),
   formatting toggle, autocomplete, upload confirm dialog with progress.
+  Wave 4 (partial): autocomplete (@ members, # joined rooms, : emoji, / only `/me`), emoji picker
+  (recents + tone in device settings `composer.emoji_recent`/`composer.emoji_tone`), icon buttons
+  (send, emoji, close), dropped files become attachments. Left: attach menu (needs a file picker on
+  `Host`, asked to W9), sending attachments + upload dialog/progress (contract request w6-5).
+  Deviation: `#` inserts the room id (RoomSummary has no canonical alias); editing an emote sends
+  "/me …" as plain text (`TimelineCmd::Edit` has no kind); icon buttons have tooltips but no
+  accessible label (W5 icon_button has none).
 - [x] **6.6 Verification & recovery dialogs** (M1) — verify this device (other device /
   recovery key), SAS emoji screen, incoming verification toast, set up / change / reset
   recovery, show recovery key with copy/save to file.
@@ -59,7 +66,14 @@ Needs from W5: every screen 5.1–5.3c; room list 5.4a; 6.4a 5.4b; 6.4b1 5.5a/5.
 - [ ] **6.7 Right panel: room info** (M2) — summary, people list (filter, invite),
   member info (verify, DM, ignore, kick/ban/power), files list, pinned messages,
   threads list, search results, extensions placeholder.
+  Wave 4 (partial): summary, people list (filter, Joined then Invited), member info (DM, kick/ban
+  gated by power level, never self). Left: files list, pinned, threads list, search results,
+  extensions placeholder, ignore/power editing.
+  Deviation: Invite and Verify show a "not available yet" toast (dialogs 6.10a / user verification);
+  kick/ban have no confirm dialog or reason; the people list is a plain scrollable column (perf debt
+  for big rooms).
 - [ ] **6.8 Thread view** (M2) — thread panel with own timeline + composer.
+  Blocked: no thread list or thread send in core (contract request w6-6).
 - [ ] **6.9 Spaces UI** (M2) — space bar (icons, nesting, drag reorder, context menu),
   space home (hierarchy explore), create space wizard, space settings.
 - [ ] **6.10a Dialogs: rooms & people** (M2) — create room, start DM / invite (user
