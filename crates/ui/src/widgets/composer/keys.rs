@@ -11,6 +11,38 @@ use iced::widget::text_editor::{Binding, Status};
 
 use super::Message;
 use super::editor::KeyPress;
+use crate::widgets::autocomplete;
+
+/// The binding of `press` for the autocomplete popup, which takes the keys `routing` gives it
+/// (see [`autocomplete::Routing`]). Up, and Shift+Tab, move its choice up, Down moves it down,
+/// Tab and Enter accept it, Escape closes it. Only plain keys in a focused editor, and no key at
+/// all during an IME preedit. `None` for every other key, and for the keys the popup does not
+/// take: [`binding`] applies then.
+pub(super) fn autocomplete(
+    press: &KeyPress,
+    routing: autocomplete::Routing,
+) -> Option<Binding<Message>> {
+    if routing == autocomplete::Routing::Closed
+        || press.preedit
+        || !matches!(press.status, Status::Focused { .. })
+    {
+        return None;
+    }
+    let key = match (&press.modified_key, press.modifiers) {
+        (Key::Named(Named::Tab), modifiers) if modifiers == Modifiers::SHIFT => {
+            autocomplete::Key::Up
+        }
+        (_, modifiers) if !no_modifiers(modifiers) => return None,
+        (Key::Named(Named::ArrowUp), _) => autocomplete::Key::Up,
+        (Key::Named(Named::ArrowDown), _) => autocomplete::Key::Down,
+        (Key::Named(Named::Tab | Named::Enter), _) => autocomplete::Key::Accept,
+        (Key::Named(Named::Escape), _) => autocomplete::Key::Dismiss,
+        _ => return None,
+    };
+    routing
+        .takes(key)
+        .then_some(Binding::Custom(Message::Autocomplete(key)))
+}
 
 /// The binding for `press`. `is_empty` says whether the composer has no text.
 pub(super) fn binding(press: KeyPress, is_empty: bool) -> Option<Binding<Message>> {
@@ -300,5 +332,135 @@ mod tests {
             FOCUSED,
         );
         assert_eq!(binding(left, false), Some(Binding::Move(Motion::Left)));
+    }
+
+    fn custom(key: autocomplete::Key) -> Option<Binding<Message>> {
+        Some(Binding::Custom(Message::Autocomplete(key)))
+    }
+
+    fn tab(modifiers: Modifiers) -> KeyPress {
+        press(Key::Named(Named::Tab), Code::Tab, modifiers, FOCUSED)
+    }
+
+    fn escape() -> KeyPress {
+        press(
+            Key::Named(Named::Escape),
+            Code::Escape,
+            Modifiers::empty(),
+            FOCUSED,
+        )
+    }
+
+    #[test]
+    fn an_open_popup_with_rows_takes_up_down_tab_enter_and_escape() {
+        let cases = [
+            (Named::ArrowUp, autocomplete::Key::Up),
+            (Named::ArrowDown, autocomplete::Key::Down),
+            (Named::Tab, autocomplete::Key::Accept),
+            (Named::Enter, autocomplete::Key::Accept),
+            (Named::Escape, autocomplete::Key::Dismiss),
+        ];
+        for (named, key) in cases {
+            let press = press(Key::Named(named), Code::Enter, Modifiers::empty(), FOCUSED);
+            assert_eq!(
+                autocomplete(&press, autocomplete::Routing::Navigation),
+                custom(key),
+                "{named:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn shift_tab_moves_the_choice_up() {
+        assert_eq!(
+            autocomplete(&tab(Modifiers::SHIFT), autocomplete::Routing::Navigation),
+            custom(autocomplete::Key::Up)
+        );
+        assert_eq!(
+            autocomplete(&tab(Modifiers::empty()), autocomplete::Routing::Navigation),
+            custom(autocomplete::Key::Accept)
+        );
+    }
+
+    #[test]
+    fn a_popup_without_rows_takes_only_escape() {
+        let routing = autocomplete::Routing::EscapeOnly;
+        assert_eq!(
+            autocomplete(&escape(), routing),
+            custom(autocomplete::Key::Dismiss)
+        );
+        assert_eq!(autocomplete(&enter(Modifiers::empty()), routing), None);
+        assert_eq!(autocomplete(&up(Modifiers::empty()), routing), None);
+        assert_eq!(autocomplete(&tab(Modifiers::empty()), routing), None);
+        assert_eq!(autocomplete(&tab(Modifiers::SHIFT), routing), None);
+    }
+
+    #[test]
+    fn a_closed_popup_takes_no_key() {
+        let routing = autocomplete::Routing::Closed;
+        assert_eq!(autocomplete(&enter(Modifiers::empty()), routing), None);
+        assert_eq!(autocomplete(&up(Modifiers::empty()), routing), None);
+        assert_eq!(autocomplete(&escape(), routing), None);
+    }
+
+    #[test]
+    fn the_popup_leaves_other_keys_and_modified_keys_alone() {
+        let routing = autocomplete::Routing::Navigation;
+        let letter = press(
+            Key::Character("a".into()),
+            Code::KeyA,
+            Modifiers::empty(),
+            FOCUSED,
+        );
+        assert_eq!(autocomplete(&letter, routing), None);
+        assert_eq!(autocomplete(&up(Modifiers::SHIFT), routing), None);
+        assert_eq!(autocomplete(&enter(Modifiers::SHIFT), routing), None);
+        assert_eq!(autocomplete(&tab(Modifiers::CTRL), routing), None);
+    }
+
+    #[test]
+    fn the_popup_takes_no_key_during_a_preedit() {
+        let routing = autocomplete::Routing::Navigation;
+        for key in [
+            press(
+                Key::Named(Named::ArrowUp),
+                Code::ArrowUp,
+                Modifiers::empty(),
+                FOCUSED,
+            ),
+            press(
+                Key::Named(Named::ArrowDown),
+                Code::ArrowDown,
+                Modifiers::empty(),
+                FOCUSED,
+            ),
+            tab(Modifiers::empty()),
+            tab(Modifiers::SHIFT),
+            enter(Modifiers::empty()),
+            escape(),
+        ] {
+            let mut during = key;
+            during.preedit = true;
+            assert_eq!(
+                autocomplete(&during, routing),
+                None,
+                "{:?}",
+                during.modified_key
+            );
+        }
+    }
+
+    #[test]
+    fn the_popup_takes_no_key_in_an_unfocused_editor() {
+        let unfocused = press(
+            Key::Named(Named::Escape),
+            Code::Escape,
+            Modifiers::empty(),
+            Status::Active,
+        );
+        assert_eq!(
+            autocomplete(&unfocused, autocomplete::Routing::Navigation),
+            None
+        );
     }
 }

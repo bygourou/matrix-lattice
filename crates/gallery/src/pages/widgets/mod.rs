@@ -2,10 +2,13 @@
 
 use crate::registry::Page;
 
+pub mod autocomplete;
 pub mod avatar_buttons;
 pub mod composer;
 pub mod display_basics;
 pub mod emoji;
+pub mod emoji_picker;
+pub mod i18n;
 pub mod inputs;
 pub mod media;
 pub mod overlays_dialogs;
@@ -19,6 +22,7 @@ pub fn all() -> Vec<Page> {
     vec![
         virtual_list::page(),
         emoji::page(),
+        emoji_picker::page(),
         avatar_buttons::page(),
         display_basics::page(),
         inputs::page(),
@@ -28,6 +32,8 @@ pub fn all() -> Vec<Page> {
         rich_text::page(),
         time::page(),
         composer::page(),
+        autocomplete::page(),
+        i18n::page(),
     ]
 }
 #[cfg(test)]

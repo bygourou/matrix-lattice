@@ -6,6 +6,7 @@
 //! - [`sized`] takes the [`Kind`] and the [`Size`] explicitly (the other functions are
 //!   shortcuts for it).
 //! - [`link`]: an inline text link, no background.
+//! - [`content`]: any content as a button, transparent at rest (reply quotes, rows, tiles).
 //!
 //! The label is already translated by the caller. A button without a message is disabled:
 //! it is drawn with the `*_disabled` tokens and sends nothing.
@@ -16,7 +17,7 @@
 use iced::alignment::Vertical;
 use iced::widget::button::{self, Status};
 use iced::widget::{Button, button as button_widget, container, text};
-use iced::{Border, Color, Length};
+use iced::{Border, Color, Element, Length};
 
 use crate::theme::{self, Tokens};
 
@@ -147,6 +148,61 @@ pub fn link<'a, M: Clone + 'a>(label: &str, on_press: Option<M>) -> Button<'a, M
                 ..button::Style::default()
             }
         })
+}
+
+/// A button around any content (an avatar and a name, a quoted reply, a list row, a tile), with
+/// no look of its own: transparent at rest, the subtle fill on hover, a darker one when pressed,
+/// the radius of the medium tokens, small padding, no border. `None` disables it: it then has no
+/// hover and sends nothing. The text colour of the content is the button's `text_primary`, or
+/// `text_disabled` when disabled, for the text that does not set its own colour.
+///
+/// Use it where a whole block must be clickable and a button look would be wrong: the reply quote
+/// of a message, a room or member row, a tile.
+pub fn content<'a, M: Clone + 'a>(
+    content: impl Into<Element<'a, M>>,
+    on_press: Option<M>,
+) -> Button<'a, M> {
+    let tokens = theme::active();
+    let enabled = is_enabled(&on_press);
+    let hovered = tokens.colors.bg_subtle_secondary;
+    let pressed = content_pressed(&tokens);
+    let ink = tokens.colors.text_primary;
+    let disabled_ink = tokens.colors.text_disabled;
+    let radius = tokens.radius.md;
+    button_widget(content.into())
+        .padding([tokens.space.x1, tokens.space.x2])
+        .on_press_maybe(on_press)
+        .style(move |_, status| {
+            let status = effective(enabled, status);
+            let (background, text_color) = match status {
+                Status::Hovered => (Some(hovered), ink),
+                Status::Pressed => (Some(pressed), ink),
+                Status::Active => (None, ink),
+                Status::Disabled => (None, disabled_ink),
+            };
+            button::Style {
+                background: background.map(Into::into),
+                text_color,
+                border: Border {
+                    radius: radius.into(),
+                    ..Border::default()
+                },
+                ..button::Style::default()
+            }
+        })
+}
+
+/// The pressed fill of a [`content`] button: the darker of the two subtle surfaces. Compound's
+/// light `bg_subtle_tertiary` is lighter than its `bg_subtle_secondary` (the hover fill), so
+/// only the primary one is darker there; in the dark theme it is the tertiary one.
+fn content_pressed(tokens: &Tokens) -> Color {
+    let c = &tokens.colors;
+    let brightness = |colour: Color| colour.r + colour.g + colour.b;
+    if brightness(c.bg_subtle_primary) <= brightness(c.bg_subtle_tertiary) {
+        c.bg_subtle_primary
+    } else {
+        c.bg_subtle_tertiary
+    }
 }
 
 /// Whether a button with this message can be pressed.
@@ -447,6 +503,16 @@ mod tests {
                 expected,
                 "{kind:?} {status:?}"
             );
+        }
+    }
+
+    #[test]
+    fn content_pressed_is_darker_than_hover_in_both_themes() {
+        for tokens in [Tokens::light(), Tokens::dark()] {
+            let hovered = tokens.colors.bg_subtle_secondary;
+            let pressed = content_pressed(&tokens);
+            let sum = |c: Color| c.r + c.g + c.b;
+            assert!(sum(pressed) < sum(hovered), "{pressed:?} vs {hovered:?}");
         }
     }
 

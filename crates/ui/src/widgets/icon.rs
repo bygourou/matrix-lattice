@@ -97,6 +97,22 @@ icons! {
     Play => "play",
     Pause => "pause",
     Mention => "mention",
+    Shield => "shield",
+    Emoji => "reaction",
+    SendSolid => "send-solid",
+    LockSolid => "lock-solid",
+    Sticker => "sticker",
+    Block => "block",
+    LeftPanelClose => "left-panel-close",
+    ErrorSolid => "error-solid",
+    CheckCircleSolid => "check-circle-solid",
+    InfoSolid => "info-solid",
+    Help => "help",
+    Explore => "explore",
+    Public => "public",
+    VideoCallSolid => "video-call-solid",
+    VoiceCall => "voice-call",
+    Unpin => "unpin",
 }
 
 /// Handles built so far, one per icon: a handle is built from the bytes once, then cloned.
@@ -190,6 +206,16 @@ mod tests {
             assert!(
                 text.contains(r#"viewBox="0 0 24 24""#),
                 "{} has no 24x24 viewBox",
+                icon.name()
+            );
+            assert!(
+                text.trim_end().ends_with("</svg>"),
+                "{} is not a closed svg",
+                icon.name()
+            );
+            assert!(
+                text.contains(r#"fill="currentColor""#),
+                "{} is not tinted by currentColor",
                 icon.name()
             );
         }

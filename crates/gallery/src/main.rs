@@ -9,7 +9,8 @@
 //! Headless modes, for agents (no window, no network), need `--page`:
 //! - `--dump [--script <file>] [--max-lines N]`: prints the widget tree, or the transcript of
 //!   the script. `--max-lines` caps the nodes printed per tree (default 400, `0` for all);
-//! - `--shot <path>`: writes the page as an 800 px wide PNG.
+//! - `--shot <path> [--script <file>]`: writes the page as an 800 px wide PNG, after the
+//!   script (if any) has run on it.
 
 mod fixtures {
     pub mod call;
@@ -158,7 +159,7 @@ fn view(state: &Gallery) -> Element<'_, Message> {
 }
 
 const USAGE: &str = "usage: gallery [--page <name>] [--fixture <name>] \
-[--theme light|dark|light-hc|dark-hc] [--dump [--script <file>] [--max-lines N] | --shot <path>]";
+[--theme light|dark|light-hc|dark-hc] [--dump [--max-lines N] | --shot <path>] [--script <file>]";
 
 /// The theme the gallery renders with: its tokens become the active ones, for the windowed
 /// gallery and the headless modes alike.
@@ -263,8 +264,8 @@ impl Cli {
         if cli.dump && cli.shot.is_some() {
             bail!("--dump and --shot are exclusive");
         }
-        if cli.script.is_some() && !cli.dump {
-            bail!("--script needs --dump");
+        if cli.script.is_some() && !(cli.dump || cli.shot.is_some()) {
+            bail!("--script needs --dump or --shot");
         }
         if cli.max_lines.is_some() && !cli.dump {
             bail!("--max-lines needs --dump");
@@ -321,20 +322,23 @@ fn main() -> anyhow::Result<()> {
         let (index, fixture) = start.ok_or_else(|| anyhow!("--dump and --shot need --page"))?;
         let page = &pages[index];
         let mut built = (page.build)(page.fixtures.get(fixture).copied().unwrap_or_default());
+        let script = cli
+            .script
+            .as_ref()
+            .map(|path| {
+                std::fs::read_to_string(path)
+                    .with_context(|| format!("reading script {}", path.display()))
+            })
+            .transpose()?;
         match &cli.shot {
             Some(path) => {
-                harness::shot(built.as_ref(), path)?;
+                match script.as_deref() {
+                    Some(text) => harness::shot_scripted(built.as_mut(), text, path)?,
+                    None => harness::shot(built.as_ref(), path)?,
+                }
                 println!("{}", path.display());
             }
             None => {
-                let script = cli
-                    .script
-                    .as_ref()
-                    .map(|path| {
-                        std::fs::read_to_string(path)
-                            .with_context(|| format!("reading script {}", path.display()))
-                    })
-                    .transpose()?;
                 let max_lines = cli.max_lines.unwrap_or(harness::DEFAULT_MAX_LINES);
                 print!(
                     "{}",
@@ -382,7 +386,7 @@ mod tests {
             ),
             (
                 &["--page", "a", "--script", "s.txt"],
-                "--script needs --dump",
+                "--script needs --dump or --shot",
             ),
             (&["--page", "a", "--theme"], "--theme needs a name"),
             (
@@ -427,6 +431,10 @@ mod tests {
         assert!(!shot.dump);
         assert_eq!(shot.shot, Some(PathBuf::from("x.png")));
         assert_eq!(shot.fixture.as_deref(), Some("b"));
+        let Ok(scripted) = parse(&["--page", "a", "--shot", "x.png", "--script", "s.txt"]) else {
+            panic!("scripted shot refused");
+        };
+        assert_eq!(scripted.script, Some(PathBuf::from("s.txt")));
     }
 
     #[test]

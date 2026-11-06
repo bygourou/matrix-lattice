@@ -5,6 +5,11 @@
 //!   label is its text). A button cannot be told apart from its label through iced's
 //!   operations, so the click lands on the label, which the button covers. An empty text
 //!   field has no text to find: `click "text_input"` clicks the first field instead;
+//! - `double "<label>"`: two clicks on the centre of that label (a word, in rich text);
+//! - `drag "<from>" "<to>"`: presses at the centre of the first label, moves to the centre of
+//!   the second and releases. A label must not contain `" "` (the two are split on it);
+//! - `copy`: presses Ctrl+C (Cmd+C on macOS), then prints the clipboard as `clipboard: "…"`
+//!   (`none` when it is empty);
 //! - `type "<text>"`: types the text into the focused widget;
 //! - `key <enter|tab|escape|up|down|backspace>`: presses and releases a key;
 //! - `scroll <lines>`: wheel scroll by `lines` at the cursor (the last click, or the centre);
@@ -18,13 +23,13 @@
 use std::fmt::Write as _;
 
 use anyhow::{anyhow, bail};
+use iced::advanced::clipboard::{Clipboard as _, Kind as ClipboardKind};
 use iced::keyboard::key::Named;
 use iced::{Event, Point, Rectangle, keyboard, mouse};
 use iced_test::simulator::{click, tap_key, typewrite};
 
-use super::Session;
 use super::dump::{self, Kind, Node};
-use super::viewport;
+use super::{Session, copy_events, viewport};
 use crate::registry::PageView;
 
 /// The label that addresses the first text field when no text has that label.
@@ -43,6 +48,9 @@ pub enum Step {
 #[derive(Debug, Clone)]
 pub enum Action {
     Click(String),
+    Double(String),
+    Drag(String, String),
+    Copy,
     Type(String),
     Key(Named),
     Scroll(f32),
@@ -70,6 +78,12 @@ fn parse_step(line: &str) -> anyhow::Result<Step> {
     };
     let action = match command {
         "click" => Action::Click(quoted(rest)?),
+        "double" => Action::Double(quoted(rest)?),
+        "drag" => {
+            let (from, to) = two_quoted(rest)?;
+            Action::Drag(from, to)
+        }
+        "copy" if rest.is_empty() => Action::Copy,
         "type" => Action::Type(quoted(rest)?),
         "key" => Action::Key(named_key(rest)?),
         "scroll" => Action::Scroll(
@@ -87,6 +101,17 @@ fn quoted(rest: &str) -> anyhow::Result<String> {
         .and_then(|inner| inner.strip_suffix('"'))
         .map(str::to_owned)
         .ok_or_else(|| anyhow!("expected a \"quoted\" text, got `{rest}`"))
+}
+
+/// Two quoted texts, `"a" "b"`, split on the space between them.
+fn two_quoted(rest: &str) -> anyhow::Result<(String, String)> {
+    let (first, second) = rest
+        .split_once("\" \"")
+        .ok_or_else(|| anyhow!("expected two \"quoted\" texts, got `{rest}`"))?;
+    Ok((
+        quoted(&format!("{first}\""))?,
+        quoted(&format!("\"{second}"))?,
+    ))
 }
 
 fn named_key(name: &str) -> anyhow::Result<Named> {
@@ -117,6 +142,7 @@ pub(super) fn run(
                     .map_err(|error| anyhow!("script line {line}: {error}"))?;
                 let mut produced = 0;
                 for event in events {
+                    session.follow(&event);
                     for message in session.dispatch(page, std::slice::from_ref(&event)) {
                         produced += 1;
                         let _ = writeln!(out, "msg: {}", message.text);
@@ -128,6 +154,14 @@ pub(super) fn run(
                 }
                 if matches!(action, Action::Click(_)) && produced == 0 {
                     out.push_str("(no message)\n");
+                }
+                if matches!(action, Action::Copy) {
+                    match session.clipboard.read(ClipboardKind::Standard) {
+                        Some(text) => {
+                            let _ = writeln!(out, "clipboard: {text:?}");
+                        }
+                        None => out.push_str("clipboard: none\n"),
+                    }
                 }
                 out.push_str(&session.dump(page.view()));
             }
@@ -151,12 +185,34 @@ fn action_events(
             events.extend(click());
             events
         }
+        Action::Double(label) => {
+            let centre = click_target(session, page, label)?;
+            let mut events = vec![cursor_moved(centre)];
+            events.extend(click());
+            events.extend(click());
+            events
+        }
+        Action::Drag(from, to) => {
+            let start = click_target(session, page, from)?;
+            let end = click_target(session, page, to)?;
+            vec![
+                cursor_moved(start),
+                Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)),
+                cursor_moved(end),
+                Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)),
+            ]
+        }
+        Action::Copy => copy_events(),
         Action::Type(text) => typewrite(text).collect(),
         Action::Key(key) => tap_key(keyboard::Key::Named(*key), None).collect(),
         Action::Scroll(lines) => vec![Event::Mouse(mouse::Event::WheelScrolled {
             delta: mouse::ScrollDelta::Lines { x: 0.0, y: *lines },
         })],
     })
+}
+
+fn cursor_moved(position: Point) -> Event {
+    Event::Mouse(mouse::Event::CursorMoved { position })
 }
 
 /// The centre of the first widget labelled `label` whose centre is inside the viewport.
@@ -259,5 +315,27 @@ mod tests {
         assert!(parse("key nope\n").is_err());
         assert!(parse("scroll far\n").is_err());
         assert!(parse("dump now\n").is_err());
+        assert!(parse("copy now\n").is_err());
+        assert!(parse("drag \"a\"\n").is_err());
+        assert!(parse("drag a b\n").is_err());
+        assert!(parse("double word\n").is_err());
+    }
+
+    #[test]
+    fn parses_double_drag_and_copy() {
+        let steps =
+            parse("double \"Release\"\ndrag \"Top line\" \"Bottom line\"\ncopy\n").expect("parse");
+        assert!(matches!(&steps[0].1, Step::Act(Action::Double(label)) if label == "Release"));
+        assert!(matches!(
+            &steps[1].1,
+            Step::Act(Action::Drag(from, to)) if from == "Top line" && to == "Bottom line"
+        ));
+        assert!(matches!(steps[2].1, Step::Act(Action::Copy)));
+    }
+
+    #[test]
+    fn copy_prints_the_empty_clipboard() {
+        let out = run(0, "copy\n").expect("script");
+        assert!(out.contains("clipboard: none\n"), "{out}");
     }
 }
