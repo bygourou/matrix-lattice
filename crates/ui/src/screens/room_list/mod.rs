@@ -21,8 +21,10 @@ use iced::{Element, Length, Point, Subscription, Task};
 use lattice_core::api::rooms::{RoomListFilter, RoomListQuery, RoomSort, RoomSummary, RoomsCmd};
 use lattice_core::api::{Command, Event, ListDiff, RequestId, RoomId};
 
+use crate::app;
+use crate::extensions::{ExtCtx, Extensions, MenuItem, RoomTarget};
 use crate::t;
-use crate::widgets::menu::{self, ContextMenuState, Menu};
+use crate::widgets::menu::{self, ContextMenuState, Item, Menu};
 use crate::widgets::modal;
 use crate::widgets::time;
 use crate::widgets::virtual_list::{self, State as ListState};
@@ -311,52 +313,61 @@ impl State {
         self.list.items()
     }
 
-    /// Renders the screen.
-    pub fn view(&self) -> Element<'_, Message> {
+    /// Renders the screen. Its messages are wrapped as [`app::Message::RoomList`]. The context
+    /// menu of the open row lists its own entries, then the entries of the room menu
+    /// extensions (`ext.room_menu`) after a separator.
+    pub fn view<'a>(&'a self, ext: &'a Extensions, ctx: &ExtCtx<'a>) -> Element<'a, app::Message> {
         let now = time::now_ms();
         let selected = self.selected.as_ref();
         let context_room = self.context_room.as_ref();
         let context_state = self.context_menu;
+        // The entries of the open menu are built once here; the rows only clone them.
+        let open_entries = context_room
+            .and_then(|id| self.list.items().iter().find(|room| &room.id == id))
+            .map(|room| menu_entries(room, ext, ctx))
+            .unwrap_or_default();
         let rows = virtual_list::virtual_list(
             &self.list,
             move |room| {
                 let on_press = Message::Open(room.id.clone());
-                let row = row::view(room, selected == Some(&room.id), now, on_press);
+                let row = row::view(room, selected == Some(&room.id), now, on_press)
+                    .map(app::Message::RoomList);
                 if !context_menu::offers_menu(room) {
                     return row;
                 }
-                // Only the open row builds its entries and shows them. The other rows keep the
-                // right click with an empty menu that stays closed.
+                // Only the open row shows its entries. The other rows keep the right click with
+                // an empty menu that stays closed.
                 let is_open = context_room == Some(&room.id);
-                let items = match is_open.then(|| context_menu::items(room)).flatten() {
-                    Some(items) => items,
-                    None => Menu::new(Vec::new()),
-                };
-                let state = if is_open {
-                    context_state
+                let (items, state): (Vec<MenuItem>, ContextMenuState) = if is_open {
+                    (open_entries.clone(), context_state)
                 } else {
-                    ContextMenuState::default()
+                    (Vec::new(), ContextMenuState::default())
                 };
                 let id = room.id.clone();
                 menu::context_menu(
                     row,
-                    items,
+                    Menu::new(items),
                     &state,
-                    move |at| Message::OpenMenu(id.clone(), at),
-                    Message::CloseMenu,
+                    move |at| app::Message::RoomList(Message::OpenMenu(id.clone(), at)),
+                    app::Message::RoomList(Message::CloseMenu),
                 )
             },
-            Message::List,
+            |message| app::Message::RoomList(Message::List(message)),
         );
-        let base: Element<'_, Message> = column![
-            header::view(&self.query, self.sort_menu_open, self.compose_menu_open),
+        let base: Element<'a, app::Message> = column![
+            header::view(&self.query, self.sort_menu_open, self.compose_menu_open)
+                .map(app::Message::RoomList),
             container(rows).height(Length::Fill)
         ]
         .height(Length::Fill)
         .into();
         match &self.leave {
             None => base,
-            Some((_, name)) => modal::modal(base, leave_dialog(name), Some(Message::CancelLeave)),
+            Some((_, name)) => modal::modal(
+                base,
+                leave_dialog(name),
+                Some(app::Message::RoomList(Message::CancelLeave)),
+            ),
         }
     }
 
@@ -399,12 +410,37 @@ impl State {
     }
 }
 
+/// The entries of the context menu of `room`, an offered room: its own, then the entries of
+/// the room menu extensions after a separator (none when there are no extension entries).
+fn menu_entries(room: &RoomSummary, ext: &Extensions, ctx: &ExtCtx<'_>) -> Vec<MenuItem> {
+    let mut entries = context_menu::items(room)
+        .map(context_menu::to_app)
+        .unwrap_or_default();
+    let extra = ext.room_menu.menu_items(
+        ctx,
+        &RoomTarget {
+            room: room.id.clone(),
+        },
+    );
+    if !extra.is_empty() {
+        entries.push(Item::Separator);
+        entries.extend(extra);
+    }
+    entries
+}
+
 /// The leave confirmation for the room called `name`. Its buttons: Cancel, then Leave.
-fn leave_dialog<'a>(name: &str) -> modal::Dialog<'a, Message> {
+fn leave_dialog<'a>(name: &str) -> modal::Dialog<'a, app::Message> {
     let body = text(t!("w6-room-list-leave-body", room = name));
     modal::Dialog::new(t!("w6-room-list-leave-title"), body)
-        .secondary(t!("w6-room-list-cancel"), Some(Message::CancelLeave))
-        .primary(t!("w6-room-list-leave"), Some(Message::ConfirmLeave))
+        .secondary(
+            t!("w6-room-list-cancel"),
+            Some(app::Message::RoomList(Message::CancelLeave)),
+        )
+        .primary(
+            t!("w6-room-list-leave"),
+            Some(app::Message::RoomList(Message::ConfirmLeave)),
+        )
         .destructive_primary(true)
 }
 
@@ -453,6 +489,8 @@ mod tests {
     use lattice_core::api::rooms::Membership;
 
     use super::*;
+    use crate::extensions::Extension;
+    use crate::screens::{call, extras};
     use crate::widgets::menu::{Item, Menu};
 
     /// The labels of the actions of `menu`, in order (separators are skipped).
@@ -987,5 +1025,72 @@ mod tests {
         assert!(!state.context_menu.is_open());
         assert_eq!(state.context_room, None);
         assert!(state.leave.is_some());
+    }
+
+    /// A room menu extension with one entry, as a host registers it.
+    struct TestRoomMenu;
+
+    impl Extension<RoomTarget> for TestRoomMenu {
+        fn key(&self) -> &'static str {
+            "test.room_menu"
+        }
+
+        fn menu_items(&self, _ctx: &ExtCtx<'_>, _target: &RoomTarget) -> Vec<MenuItem> {
+            vec![Item::Action {
+                label: "Extra".to_owned(),
+                icon: None,
+                on_select: None,
+                destructive: false,
+            }]
+        }
+    }
+
+    /// The labels of `items`, separators as `---`.
+    fn entry_labels(items: &[MenuItem]) -> Vec<String> {
+        items
+            .iter()
+            .map(|item| match item {
+                Item::Action { label, .. } => label.clone(),
+                Item::Separator => "---".to_owned(),
+                Item::Header(label) => label.clone(),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn room_list_menu_appends_extension_items_after_separator() {
+        let mut ext = Extensions::default();
+        ext.room_menu.register(Box::new(TestRoomMenu));
+        let extras = extras::State;
+        let call = call::State;
+        let ctx = ExtCtx {
+            extras: &extras,
+            call: &call,
+        };
+        let target = room("!a:x");
+        let own = context_menu::items(&target)
+            .map(context_menu::to_app)
+            .unwrap_or_default();
+        let mut expected = entry_labels(&own);
+        expected.extend(["---".to_owned(), "Extra".to_owned()]);
+        assert_eq!(entry_labels(&menu_entries(&target, &ext, &ctx)), expected);
+    }
+
+    #[test]
+    fn room_list_menu_without_extension_items_has_no_separator() {
+        let ext = Extensions::default();
+        let extras = extras::State;
+        let call = call::State;
+        let ctx = ExtCtx {
+            extras: &extras,
+            call: &call,
+        };
+        let target = room("!a:x");
+        let own = context_menu::items(&target)
+            .map(context_menu::to_app)
+            .unwrap_or_default();
+        let entries = menu_entries(&target, &ext, &ctx);
+        assert_eq!(entry_labels(&entries), entry_labels(&own));
+        assert!(!matches!(entries.last(), Some(Item::Separator)));
     }
 }

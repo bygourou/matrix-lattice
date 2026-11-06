@@ -1,0 +1,188 @@
+//! Gallery page of the composer (W6, task 6.5a): the reply and edit banners over the composer
+//! widget, the emoji and send buttons. The page keeps the composer state: its messages are
+//! applied to it, and the commands and intents they queue are logged. Fixtures are plain
+//! `lattice_core::api` data; no network.
+
+use std::sync::Arc;
+
+use iced::Element;
+use iced::widget::text_editor::{Action, Edit};
+use ui::app;
+use ui::extensions::{ExtCtx, Extensions};
+use ui::screens::call;
+use ui::screens::composer::{Message as ComposerMessage, State};
+use ui::screens::extras;
+use ui::widgets::composer::Message as EditorMessage;
+
+use crate::fixtures::screens::composer as fixtures;
+use crate::registry::{Page, PageMsg, PageView};
+
+/// The page, with fixtures `empty` (an open room, nothing typed), `with_text` (a draft),
+/// `replying` (the banner of a reply to another user's message), `editing` (the banner of an
+/// edit, with the message in the editor) and `no_room` (no joined room open: nothing shown).
+pub fn page() -> Page {
+    Page {
+        name: "composer_area",
+        fixtures: &["empty", "with_text", "replying", "editing", "no_room"],
+        build,
+    }
+}
+
+fn build(fixture: &str) -> Box<dyn PageView> {
+    let mut state = State::default();
+    if fixture != "no_room" {
+        state.set_room(Some(fixtures::room()));
+    }
+    match fixture {
+        "with_text" => type_text(&mut state, "Draft, not sent yet"),
+        "replying" => {
+            let _ = state.reply_to(&fixtures::alice_message());
+        }
+        "editing" => {
+            let _ = state.edit(&fixtures::own_message());
+        }
+        _ => {}
+    }
+    // The setup is not a user action: its commands are not logged.
+    let _ = state.take_outbox();
+    let _ = state.take_intents();
+    Box::new(ComposerPage {
+        state,
+        extensions: Extensions::new(),
+        extras: extras::State,
+        call: call::State,
+        log: Vec::new(),
+    })
+}
+
+/// Fills the composer with `text`, as a paste does.
+fn type_text(state: &mut State, text: &str) {
+    let _ = state.update(ComposerMessage::Editor(EditorMessage::Edit(Action::Edit(
+        Edit::Paste(Arc::new(text.to_owned())),
+    ))));
+}
+
+/// The page: the composer, the extension registry it draws with, and the log of the commands
+/// and intents the composer queued.
+struct ComposerPage {
+    state: State,
+    extensions: Extensions,
+    extras: extras::State,
+    call: call::State,
+    /// Commands and intents queued since the last [`PageView::take_log`].
+    log: Vec<String>,
+}
+
+/// The messages of the page: the composer's own, and the others the page can receive (none).
+#[derive(Debug, Clone)]
+enum Msg {
+    Composer(ComposerMessage),
+    Other,
+}
+
+impl PageView for ComposerPage {
+    fn view(&self) -> Element<'_, PageMsg> {
+        let ctx = ExtCtx {
+            extras: &self.extras,
+            call: &self.call,
+        };
+        self.state.view(&self.extensions, &ctx).map(map_message)
+    }
+
+    /// Applies a composer message. The copy and the uploads are not run (the gallery has no
+    /// runtime); the commands and intents the composer queued are logged.
+    fn update(&mut self, msg: &PageMsg) {
+        let Some(Msg::Composer(message)) = msg.downcast::<Msg>() else {
+            return;
+        };
+        let _ = self.state.update(message.clone());
+        for command in self.state.take_outbox() {
+            self.log.push(format!("cmd: {command:?}"));
+        }
+        for intent in self.state.take_intents() {
+            self.log.push(format!("intent: {intent:?}"));
+        }
+    }
+
+    fn take_log(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.log)
+    }
+}
+
+/// Turns an app message of the page into a page message.
+fn map_message(message: app::Message) -> PageMsg {
+    match message {
+        app::Message::Composer(message) => PageMsg::new(Msg::Composer(message)),
+        _ => PageMsg::new(Msg::Other),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::harness;
+
+    fn dump(fixture: &str) -> String {
+        let mut page = build(fixture);
+        harness::transcript(page.as_mut(), None).expect("dump")
+    }
+
+    #[test]
+    fn empty_shows_the_composer_without_banner() {
+        let out = dump("empty");
+        assert!(out.contains("Send"), "{out}");
+        assert!(!out.contains("Replying to"), "{out}");
+        assert!(!out.contains("Editing message"), "{out}");
+    }
+
+    #[test]
+    fn with_text_has_the_draft_in_the_editor() {
+        // The editor draws as a canvas, so the transcript does not show its text: sending it
+        // shows what the composer holds.
+        let mut page = build("with_text");
+        page.update(&PageMsg::new(Msg::Composer(ComposerMessage::Send)));
+        let log = page.take_log();
+        assert!(
+            log.iter().any(|line| line.contains("Draft, not sent yet")),
+            "{log:?}"
+        );
+    }
+
+    #[test]
+    fn replying_shows_the_banner_with_the_excerpt() {
+        let out = dump("replying");
+        assert!(out.contains("Replying to"), "{out}");
+        assert!(out.contains("Hi, how are you?"), "{out}");
+        assert!(out.contains("Cancel"), "{out}");
+    }
+
+    #[test]
+    fn editing_shows_the_banner_and_sends_the_edit() {
+        let out = dump("editing");
+        assert!(out.contains("Editing message"), "{out}");
+        // The message body is in the editor (a canvas, not in the transcript): sending it
+        // shows the edit the composer queues.
+        let mut page = build("editing");
+        page.update(&PageMsg::new(Msg::Composer(ComposerMessage::Send)));
+        let log = page.take_log();
+        assert!(
+            log.iter()
+                .any(|line| line.contains("Edit") && line.contains("Fine, thanks! And you?")),
+            "{log:?}"
+        );
+    }
+
+    #[test]
+    fn no_room_shows_nothing() {
+        let out = dump("no_room");
+        assert!(!out.contains("Send"), "{out}");
+    }
+
+    #[test]
+    fn sending_logs_a_send_text() {
+        let mut page = build("with_text");
+        page.update(&PageMsg::new(Msg::Composer(ComposerMessage::Send)));
+        let log = page.take_log();
+        assert!(log.iter().any(|line| line.contains("SendText")), "{log:?}");
+    }
+}

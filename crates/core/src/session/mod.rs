@@ -2,6 +2,7 @@
 
 mod browser_login;
 mod error;
+mod links;
 mod login;
 mod loopback;
 mod oidc;
@@ -20,6 +21,7 @@ use crate::api::{Event, SessionCmd, SessionEvt};
 use crate::ctx::{AreaHandler, CoreCtx};
 
 use browser_login::PendingLogins;
+use links::open_url;
 
 /// The session lock: held by every command that changes the session, and by the session watcher
 /// for each change it applies, so those changes never interleave.
@@ -106,6 +108,7 @@ impl AreaHandler for SessionHandler {
                 )
                 .await;
             }
+            SessionCmd::OpenUrl { url } => open_url(&url, ctx),
             // No RequestId, so no answer is owed: the cancelled login answers LoginCancelled.
             // Cancelling a login that is not in flight does nothing.
             SessionCmd::CancelLogin { login } => {

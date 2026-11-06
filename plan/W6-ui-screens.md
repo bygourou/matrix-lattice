@@ -26,33 +26,36 @@ Needs from W5: every screen 5.1–5.3c; room list 5.4a; 6.4a 5.4b; 6.4b1 5.5a/5.
   keyboard navigation.
   - [x] 6.3a1 rows, list, selection (click, Alt+↑/↓), load-more. Invites come first by core sort (no separate section). Times are local (widgets::time), 24-hour clock until a setting exists.
   - [x] 6.3a2 header (filter chips incl. Invites, sort menu, compose menu), row context menu (+ W0.7 room_menu).
-    Deviation: W0.7 room_menu entries not hosted (menu items are data, the registry returns Elements; raised with W9); compose entries are intents the app logs until 6.10a; only joined rooms get a context menu.
+    Deviation: compose entries are intents the app logs until 6.10a; only joined rooms get a context menu.
 - [x] **6.3b Quick switcher** (M1) — Ctrl+K "spotlight": rooms, people, public rooms.
   Lives in screens/dialogs/quick_switcher.rs. Deviation: no member count on public rooms and no field label (t! args / a11y).
 - [x] **6.4a Room view frame** (M1) — header (avatar, name, topic, e2e shield, call
   buttons, info), timeline container (virtualised list), jump-to-bottom/unread, typing
   indicator, drag & drop upload, invite preview / join screen for non-joined rooms.
-  Deviation: no topic (contract request w6-1); shield = lock when encrypted (no identity trust yet); call buttons disabled; dropped files and Reply/Edit are intents the app logs until 6.5a/6.5b; right-panel toggle moved from the space bar to the header.
-- [ ] **6.4b1 Event tiles: messages** (M1) — text, emote, notice, image, file tiles,
+  Deviation: shield = lock when encrypted (no identity trust yet); call buttons disabled; dropped files are an intent the app logs until 6.5b; right-panel toggle moved from the space bar to the header.
+- [x] **6.4b1 Event tiles: messages** (M1) — text, emote, notice, image, file tiles,
   sender grouping, date separators, read marker.
   W9 note (D22, W3): media arrives as `MediaEvt::Fetched{path}` (unencrypted) or
   `FetchedBytes{bytes}` (encrypted, in memory only): handle both. Fetch bytes only for
   images/thumbnails; files go through `MediaCmd::SaveTo` (save dialog), never fetched whole.
+  Deviation: file download disabled (no save dialog reachable from ui) and no video playback; link clicks only logged (no open-URL command, contract request w6-4); animated images stay on their first frame; avatars are initials (no avatar images yet); every picture of the loaded timeline is fetched, not only visible ones.
 - [x] **6.4b2 Event tiles: state & UTD** (M1) — state events with grouped membership
   summary, UTD tiles with reason, redacted tiles (+ W0.7 tile overlays).
-  Deviation: UTD shows the core's reason string (typed reason: contract request w6-2); membership targets by user id (w6-3); tiles/message.rs is a placeholder for 6.4b1; overlays of hidden rows in a collapsed group are not drawn.
+  Deviation: overlays of hidden rows in a collapsed group are not drawn.
 - [x] **6.4c1 Tile actions** (M1) — hover action bar, context menu (+ W0.7 entries).
-  Deviation: W0.7 message_menu entries not hosted (same gap as room_menu); no emoji picker (3 quick reactions); options trigger is a locally styled button (W5 widget gap).
-- [ ] **6.4c2 Tile decorations** (M1) — reactions row, reply preview, edited marker,
+  Deviation: no emoji picker (3 quick reactions).
+- [x] **6.4c2 Tile decorations** (M1) — reactions row, reply preview, edited marker,
   send status, read receipt avatars, shields.
-- [ ] **6.5a Composer area** (M1) — reply/edit banner, composer widget, send button,
+  Deviation: shield drawn with Icon::Warning (no shield icon), grey shields shown too; reaction tooltips are pointer-only.
+- [x] **6.5a Composer area** (M1) — reply/edit banner, composer widget, send button,
   emoji button, composer buttons from W0.7.
+  Deviation: emoji button disabled (no picker); send/cancel are text buttons (no send/close icon); attachments and clipboard files are intents the app logs until 6.5b (no clipboard file access in ui); no per-room drafts.
 - [ ] **6.5b Composer extras** (M2) — attach menu (file, poll, location, voice),
   formatting toggle, autocomplete, upload confirm dialog with progress.
 - [x] **6.6 Verification & recovery dialogs** (M1) — verify this device (other device /
   recovery key), SAS emoji screen, incoming verification toast, set up / change / reset
   recovery, show recovery key with copy/save to file.
-  Deviation: no save to file (no file dialog in ui); no QR; toast has Verify only (W5 toast has one action slot; declining = ignoring); emoji names untranslated; static "Working…" text; SAS glare rule is an approximation (start_sent).
+  Deviation: no save to file (no file dialog in ui); no QR; emoji names untranslated; static "Working…" text.
 - [ ] **6.7 Right panel: room info** (M2) — summary, people list (filter, invite),
   member info (verify, DM, ignore, kick/ban/power), files list, pinned messages,
   threads list, search results, extensions placeholder.

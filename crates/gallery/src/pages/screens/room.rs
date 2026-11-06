@@ -53,7 +53,7 @@ fn build(fixture: &str) -> Box<dyn PageView> {
             };
             let _ = state.on_diff(ListDiff::Reset(rows));
             if fixture == "typing" {
-                state.on_event(&Event::Timeline(TimelineEvt::Typing {
+                let _ = state.on_event(&Event::Timeline(TimelineEvt::Typing {
                     room: RoomId::from(fixtures::ROOM_ID),
                     users: fixtures::typing_users(),
                 }));
@@ -62,7 +62,7 @@ fn build(fixture: &str) -> Box<dyn PageView> {
         "long" => {
             state.open(fixtures::long_room());
             let _ = state.on_diff(ListDiff::Reset(fixtures::timeline_tail(TYPING_ROWS)));
-            state.on_event(&Event::Timeline(TimelineEvt::Typing {
+            let _ = state.on_event(&Event::Timeline(TimelineEvt::Typing {
                 room: RoomId::from(fixtures::ROOM_ID),
                 users: fixtures::many_typers(),
             }));
@@ -80,7 +80,7 @@ fn build(fixture: &str) -> Box<dyn PageView> {
                     _ => None,
                 });
             if let Some(request) = request {
-                match fixture {
+                let _ = match fixture {
                     "invite" => state.on_event(&Event::Rooms(RoomsEvt::InvitePreview {
                         request,
                         preview: fixtures::invite_preview(),
@@ -90,8 +90,8 @@ fn build(fixture: &str) -> Box<dyn PageView> {
                         request: Some(request),
                         kind: ErrorKind::Network,
                     }),
-                    _ => {}
-                }
+                    _ => iced::Task::none(),
+                };
             }
         }
         "left" => state.open(fixtures::left_room()),
@@ -143,7 +143,9 @@ impl PageView for RoomPage {
             extras: &self.extras,
             call: &self.call,
         };
-        self.state.view(&self.ext, &ctx).map(map_message)
+        self.state
+            .view(&self.ext, &ctx, iced::widget::Column::new().into())
+            .map(map_message)
     }
 
     /// Applies a room message. The task it returns is not run (the gallery has no runtime).

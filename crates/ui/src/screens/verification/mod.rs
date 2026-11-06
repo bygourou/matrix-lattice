@@ -68,9 +68,7 @@ pub struct State {
     flow: Option<VerificationFlow>,
     /// We sent the request, so we propose the SAS once the other side is ready.
     we_started: bool,
-    /// We proposed the SAS (`StartSas` sent). The other side's SAS is then left to the core.
-    start_sent: bool,
-    /// We already accepted the SAS the other side started.
+    /// We already accepted the SAS.
     sas_accepted: bool,
     /// Requests from other devices or users, waiting for the toast's answer, by flow. A
     /// request that is cancelled before the answer leaves the map.
@@ -442,18 +440,17 @@ impl State {
         match phase {
             VerificationPhase::Waiting => self.step = Step::Waiting,
             VerificationPhase::Ready => {
-                // We asked for the verification: we propose the SAS, once. Otherwise the other
-                // side starts it, and the `Sas` phase below accepts it.
-                if self.we_started && !self.start_sent {
-                    self.start_sent = true;
+                // We asked for the verification: we propose the SAS, once.
+                if std::mem::take(&mut self.we_started) {
                     self.queue_on_flow(|flow| CryptoCmd::StartSas { flow });
                 }
                 self.working();
             }
             VerificationPhase::Sas => {
-                // The other side started the SAS: accept it, once. When we proposed ours
-                // (`start_sent`), the core settles which SAS stands. The keys follow in `SasKeys`.
-                if !self.start_sent && !self.sas_accepted {
+                // The SAS is running: accept it, once. The core and matrix-sdk settle which SAS
+                // stands when both sides start one, so the phase alone decides here. The keys
+                // follow in `SasKeys`.
+                if !self.sas_accepted {
                     self.sas_accepted = true;
                     self.queue_on_flow(|flow| CryptoCmd::AcceptSas { flow });
                 }
@@ -629,7 +626,6 @@ impl State {
         self.entry = None;
         self.flow = None;
         self.we_started = false;
-        self.start_sent = false;
         self.sas_accepted = false;
         self.pending = None;
         self.progress = None;
@@ -924,14 +920,39 @@ mod tests {
     }
 
     #[test]
-    fn our_sas_is_not_accepted_back() {
-        let mut state = in_sas();
-        state.on_event(&Event::Crypto(CryptoEvt::VerificationState {
+    fn sas_event_shows_the_sas_screen_whether_we_started_or_not() {
+        // We started it: the SAS phase keeps the emoji on screen.
+        let mut ours = in_sas();
+        ours.on_event(&Event::Crypto(CryptoEvt::VerificationState {
             flow: flow(),
             phase: VerificationPhase::Sas,
         }));
-        assert!(state.take_outbox().is_empty());
-        assert!(matches!(state.step, Step::Sas { .. }), "the emoji stay");
+        assert!(matches!(ours.step, Step::Sas { .. }), "the emoji stay");
+
+        // They started it: it is accepted, then the emoji come with the keys.
+        let mut theirs = with_incoming();
+        let _ = theirs.update(Message::AcceptIncoming(flow()));
+        let _ = theirs.take_outbox();
+        for phase in [VerificationPhase::Ready, VerificationPhase::Sas] {
+            theirs.on_event(&Event::Crypto(CryptoEvt::VerificationState {
+                flow: flow(),
+                phase,
+            }));
+        }
+        theirs.on_event(&Event::Crypto(CryptoEvt::SasKeys {
+            flow: flow(),
+            emojis: Some(emoji()),
+            decimals: (1, 2, 3),
+        }));
+        assert!(matches!(theirs.step, Step::Sas { .. }));
+        let outbox = theirs.take_outbox();
+        assert!(
+            matches!(
+                outbox.as_slice(),
+                [Command::Crypto(CryptoCmd::AcceptSas { flow: sent })] if *sent == flow()
+            ),
+            "{outbox:?}"
+        );
     }
 
     #[test]
