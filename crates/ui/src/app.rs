@@ -5,17 +5,21 @@ use std::hash::{Hash, Hasher};
 use std::sync::{Arc, Mutex};
 
 use futures_util::stream::{self, Stream, StreamExt};
+use iced::keyboard::{self, Key};
 use iced::{Element, Subscription, Task};
 use lattice_core::api::rooms::RoomSummary;
-use lattice_core::api::{Command, CoreHandle, Event, ListDiff, ListKey, RoomsCmd};
+use lattice_core::api::timeline::TimelineItem;
+use lattice_core::api::{Command, CoreHandle, Event, ListDiff, ListKey, RoomId, RoomsCmd};
 use tokio::sync::broadcast;
 use tokio::sync::broadcast::error::RecvError;
 
 use crate::extensions::{ExtCtx, Extensions, SpaceBarTarget};
 use crate::screens;
 use crate::screens::auth::Outcome as AuthOutcome;
+use crate::screens::dialogs::quick_switcher::Outcome as SwitcherOutcome;
 use crate::t;
 use crate::widgets::modal::{self, Dialog};
+use crate::widgets::toast::{Kind, Toast};
 
 /// A core event receiver subscribed when the app is built, before its first command, so that
 /// the events answering the first commands are not lost. Taken once by the event stream.
@@ -70,6 +74,8 @@ pub enum Overlay {
     UserSettings,
     /// Device verification.
     Verification,
+    /// The Ctrl+K quick switcher (`screens::dialogs::quick_switcher`).
+    QuickSwitcher,
 }
 
 /// A message for the app: a core event, the core stopping, or a message for one screen.
@@ -81,6 +87,11 @@ pub enum Message {
     CoreStopped,
     /// A diff of the room list stream.
     RoomListDiff(ListDiff<RoomSummary>),
+    /// A diff of a room's timeline stream, with the room it belongs to. The app drops it unless
+    /// that room is the open, joined one.
+    TimelineDiff(RoomId, ListDiff<TimelineItem>),
+    /// The quick switcher shortcut (Ctrl+K, Cmd+K on macOS) was pressed.
+    OpenQuickSwitcher,
     /// The open overlay is closed (scrim, close button).
     CloseOverlay,
     /// A message for the server info screen.
@@ -126,6 +137,8 @@ pub struct App {
     core: Option<CoreHandle>,
     early_events: EarlyEvents,
     core_stopped: bool,
+    /// The id of the next toast this app raises (toasts need unique ids).
+    next_toast_id: u64,
     /// The screen currently shown.
     pub screen: Screen,
     /// The dialog open over the shell, if any.
@@ -187,6 +200,7 @@ impl App {
             core,
             early_events,
             core_stopped: false,
+            next_toast_id: 0,
             screen: Screen::default(),
             overlay: None,
             extensions: Extensions::new(),
@@ -211,7 +225,8 @@ impl App {
         };
         if app.core.is_some() {
             app.auth.init();
-            app.flush();
+            // No intent can be queued before the first message, so the startup flush starts no task.
+            let _ = app.flush();
         }
         app
     }
@@ -233,8 +248,8 @@ impl App {
     pub fn update(&mut self, message: Message) -> Task<Message> {
         let task = self.route(message);
         let outcome = self.auth_outcome();
-        self.flush();
-        Task::batch([task, outcome])
+        let flushed = self.flush();
+        Task::batch([task, outcome, flushed])
     }
 
     /// Switches screen when the auth flow has ended: into the shell when signed in, back to
@@ -246,6 +261,8 @@ impl App {
                 self.screen = Screen::Auth;
                 self.overlay = None;
                 self.shell.reset_session();
+                self.room.close();
+                self.dialogs.quick_switcher.close();
                 Task::none()
             }
             None => Task::none(),
@@ -262,8 +279,7 @@ impl App {
         self.send(Command::Rooms(RoomsCmd::StartSync));
         self.shell.init();
         self.room_list.init();
-        self.flush();
-        Task::none()
+        self.flush()
     }
 
     /// Passes a message to the screen it is for.
@@ -275,6 +291,9 @@ impl App {
                 self.auth.on_event(&event);
                 self.shell.on_event(&event);
                 self.room_list.on_event(&event);
+                self.room.on_event(&event);
+                self.dialogs.quick_switcher.on_event(&event);
+                self.verification.on_event(&event);
                 Task::none()
             }
             Message::CoreStopped => {
@@ -282,9 +301,38 @@ impl App {
                 tracing::error!("the core has stopped");
                 Task::none()
             }
-            Message::RoomListDiff(diff) => self.room_list.on_diff(diff).map(Message::RoomList),
+            Message::RoomListDiff(diff) => {
+                let task = self.room_list.on_diff(diff).map(Message::RoomList);
+                self.refresh_open_room();
+                task
+            }
+            // A diff of a room that is no longer the open one can still arrive after a switch.
+            Message::TimelineDiff(room, diff) => {
+                if self.room.timeline_room() == Some(&room) {
+                    self.room.on_diff(diff).map(Message::Room)
+                } else {
+                    Task::none()
+                }
+            }
+            // Ignored while another dialog is open, so it is never replaced.
+            Message::OpenQuickSwitcher if self.overlay.is_none() => {
+                self.dialogs.quick_switcher.open(self.room_list.rooms());
+                self.overlay = Some(Overlay::QuickSwitcher);
+                screens::dialogs::quick_switcher::State::focus_task()
+                    .map(|m| Message::Dialogs(screens::dialogs::Message::QuickSwitcher(m)))
+            }
+            Message::OpenQuickSwitcher => Task::none(),
             Message::CloseOverlay => {
-                self.overlay = None;
+                match self.overlay {
+                    Some(Overlay::QuickSwitcher) => {
+                        self.dialogs.quick_switcher.close();
+                        self.overlay = None;
+                    }
+                    // The dialog decides: it cancels the flow, and its close intent (flushed
+                    // after this message) hides it. While a recovery key is shown, it stays.
+                    Some(Overlay::Verification) => self.verification.dismiss(),
+                    _ => self.overlay = None,
+                }
                 Task::none()
             }
             Message::ServerInfo(m) => self.server_info.update(m).map(Message::ServerInfo),
@@ -308,8 +356,29 @@ impl App {
         }
     }
 
-    /// Sends the commands the screens queued and opens the dialogs they asked for.
-    fn flush(&mut self) {
+    /// Sends the commands the screens queued and opens the dialogs they asked for. Runs after
+    /// each update. The intents come first, since they may queue commands; the outboxes are
+    /// drained last. Returns the tasks the intents started.
+    fn flush(&mut self) -> Task<Message> {
+        let mut tasks = Vec::new();
+        self.open_selected_room();
+        for intent in self.room.take_intents() {
+            tasks.push(self.room_intent(intent));
+        }
+        for intent in self.room_list.take_intents() {
+            tracing::debug!(?intent, "room list intent: its dialogs are 6.10a");
+        }
+        for intent in self.shell.take_intents() {
+            self.open_intent(intent);
+        }
+        for intent in self.verification.take_intents() {
+            self.verification_intent(intent);
+        }
+        if let Some(outcome) = self.dialogs.quick_switcher.take_outcome() {
+            tasks.push(self.quick_switcher_outcome(outcome));
+        }
+        self.open_selected_room();
+
         for cmd in self.server_info.take_outbox() {
             self.send(cmd);
         }
@@ -322,21 +391,147 @@ impl App {
         for cmd in self.room_list.take_outbox() {
             self.send(cmd);
         }
-        for intent in self.shell.take_intents() {
-            self.open_intent(intent);
+        for cmd in self.room.take_outbox() {
+            self.send(cmd);
+        }
+        for cmd in self.dialogs.quick_switcher.take_outbox() {
+            self.send(cmd);
+        }
+        for cmd in self.verification.take_outbox() {
+            self.send(cmd);
+        }
+        Task::batch(tasks)
+    }
+
+    /// Opens the room selected in the room list, unless it is open already. Only on the shell:
+    /// after a logout the selection is left alone, and the next `enter_shell` clears it.
+    fn open_selected_room(&mut self) {
+        if self.screen != Screen::Shell {
+            return;
+        }
+        let Some(selected) = self.room_list.selected() else {
+            return;
+        };
+        if self.room.current() == Some(selected) {
+            return;
+        }
+        let Some(summary) = self
+            .room_list
+            .rooms()
+            .iter()
+            .find(|room| &room.id == selected)
+        else {
+            return;
+        };
+        self.room.open(summary.clone());
+    }
+
+    /// Refreshes the open room's summary from the room list, when the list holds it.
+    fn refresh_open_room(&mut self) {
+        let Some(open) = self.room.current().cloned() else {
+            return;
+        };
+        let Some(summary) = self.room_list.rooms().iter().find(|room| room.id == open) else {
+            return;
+        };
+        self.room.set_summary(summary.clone());
+    }
+
+    /// Handles what the room view asks for. Its composer and upload intents are 6.5.
+    fn room_intent(&mut self, intent: screens::room::Intent) -> Task<Message> {
+        use screens::room::Intent;
+        match intent {
+            Intent::ToggleRightPanel => self
+                .shell
+                .update(screens::shell::Message::ToggleRightPanel)
+                .map(Message::Shell),
+            Intent::UploadFiles(paths) => {
+                tracing::debug!(
+                    count = paths.len(),
+                    "upload requested: the upload dialog is 6.5b"
+                );
+                Task::none()
+            }
+            Intent::Reply(key) => {
+                tracing::debug!(?key, "reply requested: the composer is 6.5a");
+                Task::none()
+            }
+            Intent::Edit(key) => {
+                tracing::debug!(?key, "edit requested: the composer is 6.5a");
+                Task::none()
+            }
         }
     }
 
-    /// Opens what the shell asked for. The recovery intents open the verification dialog
-    /// until the recovery screens exist.
+    /// Opens what the shell asked for: the user settings, or a verification flow.
     fn open_intent(&mut self, intent: screens::shell::Intent) {
         use screens::shell::Intent;
+        use screens::verification::Entry;
         match intent {
             Intent::OpenUserSettings => self.overlay = Some(Overlay::UserSettings),
-            Intent::OpenVerification | Intent::OpenRecoverySetup | Intent::OpenRecoveryEnter => {
+            Intent::OpenVerification => self.open_verification(Entry::VerifyDevice),
+            Intent::OpenRecoverySetup => self.open_verification(Entry::SetUpRecovery),
+            Intent::OpenRecoveryEnter => self.open_verification(Entry::EnterRecoveryKey),
+        }
+    }
+
+    /// Starts a verification flow at `entry` and shows its dialog.
+    fn open_verification(&mut self, entry: screens::verification::Entry) {
+        self.verification.start(entry);
+        self.overlay = Some(Overlay::Verification);
+    }
+
+    /// Handles what the verification screen asks for.
+    fn verification_intent(&mut self, intent: screens::verification::Intent) {
+        use screens::verification::Intent;
+        match intent {
+            // Ignored while another dialog is open: it is never replaced.
+            Intent::Open if matches!(self.overlay, None | Some(Overlay::Verification)) => {
                 self.overlay = Some(Overlay::Verification);
             }
+            Intent::Open => {}
+            Intent::Close => {
+                if self.overlay == Some(Overlay::Verification) {
+                    self.overlay = None;
+                }
+            }
+            Intent::IncomingRequest { flow, from } => self.push_incoming_request(flow, &from),
         }
+    }
+
+    /// Shows a toast for an incoming verification request. Its action accepts that flow; the
+    /// toast's close button leaves the request waiting until it is cancelled or expires.
+    fn push_incoming_request(
+        &mut self,
+        flow: lattice_core::api::crypto::VerificationFlow,
+        from: &str,
+    ) {
+        let id = self.next_toast_id;
+        self.next_toast_id = self.next_toast_id.wrapping_add(1);
+        let text = format!("{}: {from}", t!("w6-app-verify-request"));
+        let accept = Message::Verification(screens::verification::Message::AcceptIncoming(flow));
+        self.shell.push_toast(
+            Toast::new(id, Kind::Info, text)
+                .action(t!("w6-app-verify"), accept)
+                .duration(None),
+        );
+    }
+
+    /// Applies the outcome of the quick switcher: opens the chosen room, then closes the
+    /// dialog whatever the outcome.
+    fn quick_switcher_outcome(&mut self, outcome: SwitcherOutcome) -> Task<Message> {
+        let task = match outcome {
+            SwitcherOutcome::OpenRoom(room) => self
+                .room_list
+                .update(screens::room_list::Message::Open(room))
+                .map(Message::RoomList),
+            SwitcherOutcome::Closed => Task::none(),
+        };
+        self.dialogs.quick_switcher.close();
+        if self.overlay == Some(Overlay::QuickSwitcher) {
+            self.overlay = None;
+        }
+        task
     }
 
     /// The shell with its panes, and the open dialog over it.
@@ -358,13 +553,24 @@ impl App {
         match self.overlay {
             None => base,
             Some(overlay) => {
-                let title = match overlay {
-                    Overlay::UserSettings => t!("shell-settings"),
-                    Overlay::Verification => t!("shell-verify-device"),
-                };
-                let body: Element<'_, Message> = match overlay {
-                    Overlay::UserSettings => self.user_settings.view().map(Message::UserSettings),
-                    Overlay::Verification => self.verification.view().map(Message::Verification),
+                let (title, body): (String, Element<'_, Message>) = match overlay {
+                    Overlay::UserSettings => (
+                        t!("shell-settings"),
+                        self.user_settings.view().map(Message::UserSettings),
+                    ),
+                    Overlay::Verification => {
+                        let title = self.verification.title();
+                        let title = if title.is_empty() {
+                            t!("shell-verify-device")
+                        } else {
+                            title
+                        };
+                        (title, self.verification.view().map(Message::Verification))
+                    }
+                    Overlay::QuickSwitcher => (
+                        t!("w6-app-quick-switcher"),
+                        self.dialogs.view().map(Message::Dialogs),
+                    ),
                 };
                 modal::modal(
                     base,
@@ -419,6 +625,21 @@ impl App {
         if self.screen == Screen::Shell {
             subs.push(self.shell.subscription().map(Message::Shell));
             subs.push(self.room_list.subscription().map(Message::RoomList));
+            subs.push(self.room.subscription().map(Message::Room));
+            subs.push(iced::event::listen_with(quick_switcher_shortcut));
+            subs.push(
+                self.dialogs
+                    .quick_switcher
+                    .subscription()
+                    .map(|m| Message::Dialogs(screens::dialogs::Message::QuickSwitcher(m))),
+            );
+            if let Some(room) = self.room.timeline_room() {
+                let source = TimelineSource {
+                    core: core.clone(),
+                    room: room.clone(),
+                };
+                subs.push(Subscription::run_with(source, timeline_sub));
+            }
         }
         Subscription::batch(subs)
     }
@@ -456,6 +677,49 @@ fn room_list_sub(source: &RoomListSource) -> impl Stream<Item = Message> + use<>
         .0
         .subscribe_list::<RoomSummary>(ListKey::RoomList)
         .map(Message::RoomListDiff)
+}
+
+/// The core handle and the open room as the input of the timeline subscription. Its identity
+/// is the room: switching rooms switches the stream.
+#[derive(Clone)]
+struct TimelineSource {
+    core: CoreHandle,
+    room: RoomId,
+}
+
+impl Hash for TimelineSource {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        "lattice-timeline".hash(state);
+        self.room.hash(state);
+    }
+}
+
+/// Builder for the timeline subscription (`run_with` needs a fn taking the data).
+fn timeline_sub(source: &TimelineSource) -> impl Stream<Item = Message> + use<> {
+    let room = source.room.clone();
+    source
+        .core
+        .subscribe_list::<TimelineItem>(ListKey::Timeline(source.room.clone()))
+        .map(move |diff| Message::TimelineDiff(room.clone(), diff))
+}
+
+/// The quick switcher shortcut: Ctrl+K, or Cmd+K on macOS. The status is not checked: a
+/// focused field does not take this key.
+fn quick_switcher_shortcut(
+    event: iced::Event,
+    _status: iced::event::Status,
+    _window: iced::window::Id,
+) -> Option<Message> {
+    match event {
+        iced::Event::Keyboard(keyboard::Event::KeyPressed {
+            key: Key::Character(key),
+            modifiers,
+            ..
+        }) if modifiers.command() && key.eq_ignore_ascii_case("k") => {
+            Some(Message::OpenQuickSwitcher)
+        }
+        _ => None,
+    }
 }
 
 /// Builder for the event subscription (`run_with` needs a fn taking the data).
@@ -516,11 +780,13 @@ mod tests {
     use lattice_core::api::crypto::{
         BackupStatus, CrossSigningStatus, CryptoStatus, DeviceVerification, RecoveryStatus,
     };
+    use lattice_core::api::rooms::Membership;
     use lattice_core::api::session::Account;
     use lattice_core::api::settings::SettingsCmd;
+    use lattice_core::api::timeline::TimelineCmd;
     use lattice_core::api::{
-        CryptoCmd, CryptoEvt, DeviceId, EVENT_CAPACITY, Event, RequestId, SessionCmd, SessionEvt,
-        UserId,
+        CryptoCmd, CryptoEvt, DeviceId, EVENT_CAPACITY, Event, EventId, RequestId, SessionCmd,
+        SessionEvt, UserId,
     };
     use screens::shell::{Banner, Message as ShellMessage};
 
@@ -748,6 +1014,275 @@ mod tests {
         })));
         assert_eq!(app.screen, Screen::Auth);
         assert_eq!(app.overlay, None);
+    }
+
+    fn room_summary(id: &str, membership: Membership) -> RoomSummary {
+        RoomSummary {
+            id: RoomId::from(id),
+            name: "Design review".to_owned(),
+            avatar: None,
+            last_message: None,
+            timestamp_ms: None,
+            unread_count: 0,
+            highlight_count: 0,
+            marked_unread: false,
+            is_dm: false,
+            is_encrypted: true,
+            is_favourite: false,
+            is_low_priority: false,
+            is_space: false,
+            membership,
+        }
+    }
+
+    /// A timeline item holding one message with the event ID `id`.
+    fn message_item(id: &str) -> TimelineItem {
+        use lattice_core::api::timeline::{
+            EventItem, EventKey, MessageContent, MessageKind, TimelineContent, TimelineItemId,
+            TimelineItemKind,
+        };
+        TimelineItem {
+            id: TimelineItemId(id.to_owned()),
+            kind: TimelineItemKind::Event(Box::new(EventItem {
+                key: EventKey::Remote(EventId::from(id)),
+                sender: UserId::from("@alice:lattice.test"),
+                sender_name: Some("Alice".to_owned()),
+                sender_avatar: None,
+                timestamp_ms: 0,
+                is_own: false,
+                content: TimelineContent::Message(MessageContent {
+                    body: "Hello".to_owned(),
+                    formatted_html: None,
+                    kind: MessageKind::Text,
+                }),
+                reactions: Vec::new(),
+                read_by: Vec::new(),
+                send_state: None,
+                edited: false,
+                in_reply_to: None,
+                thread_root: None,
+                thread_summary: None,
+                shield: None,
+                can_edit: false,
+                can_reply: true,
+            })),
+        }
+    }
+
+    fn marks_read(commands: &[Command], room: &str) -> bool {
+        commands.iter().any(|command| {
+            matches!(
+                command,
+                Command::Timeline(TimelineCmd::MarkRead { room: marked, .. })
+                    if marked.as_str() == room
+            )
+        })
+    }
+
+    #[test]
+    fn timeline_diff_of_the_open_room_reaches_the_room() {
+        let (handle, mut endpoint) = CoreHandle::channel();
+        let mut app = App::new(Some(handle));
+        let _ = sent(&mut endpoint);
+        app.room
+            .open(room_summary("!design:lattice.test", Membership::Joined));
+        let _ = app.update(Message::TimelineDiff(
+            RoomId::from("!design:lattice.test"),
+            ListDiff::Reset(vec![message_item("$one")]),
+        ));
+        assert!(marks_read(&sent(&mut endpoint), "!design:lattice.test"));
+    }
+
+    #[test]
+    fn stale_timeline_diff_is_ignored_after_switching_rooms() {
+        let (handle, mut endpoint) = CoreHandle::channel();
+        let mut app = App::new(Some(handle));
+        let _ = sent(&mut endpoint);
+        app.room
+            .open(room_summary("!old:lattice.test", Membership::Joined));
+        app.room
+            .open(room_summary("!new:lattice.test", Membership::Joined));
+        let _ = app.update(Message::TimelineDiff(
+            RoomId::from("!old:lattice.test"),
+            ListDiff::Reset(vec![message_item("$old")]),
+        ));
+        assert!(
+            !marks_read(&sent(&mut endpoint), "!old:lattice.test"),
+            "the diff of the old room is dropped"
+        );
+
+        let _ = app.update(Message::TimelineDiff(
+            RoomId::from("!new:lattice.test"),
+            ListDiff::Reset(vec![message_item("$new")]),
+        ));
+        assert!(
+            marks_read(&sent(&mut endpoint), "!new:lattice.test"),
+            "the diff of the open room is applied"
+        );
+    }
+
+    #[test]
+    fn logout_closes_the_open_room() {
+        let (handle, mut endpoint) = CoreHandle::channel();
+        let mut app = App::new(Some(handle));
+        let request = restore_request(&mut endpoint);
+        let _ = app.update(Message::Core(Event::Session(SessionEvt::Restored {
+            request,
+            account: account(),
+        })));
+        app.room
+            .open(room_summary("!design:lattice.test", Membership::Joined));
+        let _ = app.update(Message::Core(Event::Session(SessionEvt::SoftLogout {
+            request: None,
+            account: account(),
+        })));
+        assert_eq!(app.screen, Screen::Auth);
+        assert!(app.room.current().is_none());
+    }
+
+    #[test]
+    fn quick_switcher_choice_opens_the_room() {
+        let mut app = App::new(None);
+        app.screen = Screen::Shell;
+        let _ = app.room_list.on_diff(ListDiff::Reset(vec![room_summary(
+            "!design:lattice.test",
+            Membership::Joined,
+        )]));
+        let _ = app.quick_switcher_outcome(SwitcherOutcome::OpenRoom(RoomId::from(
+            "!design:lattice.test",
+        )));
+        let _ = app.flush();
+        assert_eq!(
+            app.room.current().map(RoomId::as_str),
+            Some("!design:lattice.test")
+        );
+    }
+
+    #[test]
+    fn ctrl_k_is_ignored_while_another_overlay_is_open() {
+        let mut app = App::new(None);
+        app.overlay = Some(Overlay::UserSettings);
+        let _ = app.update(Message::OpenQuickSwitcher);
+        assert_eq!(app.overlay, Some(Overlay::UserSettings));
+        assert!(!app.dialogs.quick_switcher.is_open());
+    }
+
+    #[test]
+    fn verification_open_opens_the_dialog() {
+        let mut app = App::new(None);
+        app.verification_intent(screens::verification::Intent::Open);
+        assert_eq!(app.overlay, Some(Overlay::Verification));
+    }
+
+    #[test]
+    fn verification_open_does_not_replace_user_settings() {
+        let mut app = App::new(None);
+        app.overlay = Some(Overlay::UserSettings);
+        app.verification_intent(screens::verification::Intent::Open);
+        assert_eq!(app.overlay, Some(Overlay::UserSettings));
+    }
+
+    #[test]
+    fn verification_close_closes_only_its_own_dialog() {
+        let mut app = App::new(None);
+        app.overlay = Some(Overlay::Verification);
+        app.verification_intent(screens::verification::Intent::Close);
+        assert_eq!(app.overlay, None);
+
+        app.overlay = Some(Overlay::UserSettings);
+        app.verification_intent(screens::verification::Intent::Close);
+        assert_eq!(app.overlay, Some(Overlay::UserSettings));
+    }
+
+    #[test]
+    fn quick_switcher_shortcut_opens_overlay() {
+        let mut app = App::new(None);
+        let _ = app.update(Message::OpenQuickSwitcher);
+        assert_eq!(app.overlay, Some(Overlay::QuickSwitcher));
+    }
+
+    #[test]
+    fn close_overlay_closes_quick_switcher() {
+        let mut app = App::new(None);
+        let _ = app.update(Message::OpenQuickSwitcher);
+        let _ = app.update(Message::CloseOverlay);
+        assert_eq!(app.overlay, None);
+        assert!(!app.dialogs.quick_switcher.is_open());
+    }
+
+    #[test]
+    fn verification_banner_starts_verify_device_flow() {
+        let mut app = App::new(None);
+        feed_crypto(
+            &mut app,
+            crypto(DeviceVerification::Unverified, RecoveryStatus::Enabled),
+        );
+        let _ = app.update(Message::Shell(ShellMessage::BannerAction(
+            Banner::VerifySession,
+        )));
+        assert_eq!(app.overlay, Some(Overlay::Verification));
+    }
+
+    #[test]
+    fn room_toggle_intent_toggles_right_panel() {
+        let mut app = App::new(None);
+        assert!(!app.shell.right_panel_open());
+        let _ = app.room_intent(screens::room::Intent::ToggleRightPanel);
+        assert!(app.shell.right_panel_open());
+        let _ = app.room_intent(screens::room::Intent::ToggleRightPanel);
+        assert!(!app.shell.right_panel_open());
+    }
+
+    #[test]
+    fn incoming_request_intent_does_not_open_the_dialog() {
+        let mut app = App::new(None);
+        app.verification_intent(screens::verification::Intent::IncomingRequest {
+            flow: incoming_flow(),
+            from: "@bob:example.org".to_owned(),
+        });
+        assert_eq!(app.overlay, None);
+    }
+
+    /// The flow of the incoming request the tests raise.
+    fn incoming_flow() -> lattice_core::api::crypto::VerificationFlow {
+        lattice_core::api::crypto::VerificationFlow {
+            user: lattice_core::api::UserId::from("@bob:example.org"),
+            flow_id: "$incoming".to_owned(),
+        }
+    }
+
+    #[test]
+    fn accepting_an_incoming_request_opens_its_flow() {
+        let mut app = App::new(None);
+        let _ = app.update(Message::Core(Event::Crypto(
+            CryptoEvt::VerificationRequested {
+                flow: incoming_flow(),
+                we_started: false,
+                self_verification: false,
+                other_device: None,
+            },
+        )));
+        assert_eq!(app.overlay, None, "the request only raises a toast");
+        let _ = app.update(Message::Verification(
+            screens::verification::Message::AcceptIncoming(incoming_flow()),
+        ));
+        assert_eq!(app.overlay, Some(Overlay::Verification));
+    }
+
+    #[test]
+    fn close_overlay_dismisses_the_verification_dialog() {
+        let mut app = App::new(None);
+        app.open_verification(screens::verification::Entry::VerifyDevice);
+        let _ = app.update(Message::CloseOverlay);
+        assert_eq!(app.overlay, None);
+    }
+
+    #[test]
+    fn close_overlay_keeps_the_verification_dialog_while_the_key_is_shown() {
+        let mut app = App::new(None);
+        app.open_verification(screens::verification::Entry::SetUpRecovery);
+        let _ = app.update(Message::CloseOverlay);
+        assert_eq!(app.overlay, Some(Overlay::Verification));
     }
 
     #[tokio::test]
