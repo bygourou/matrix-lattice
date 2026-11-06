@@ -1,21 +1,23 @@
-//! Performance budgets of the whole app (W9.5a), headless through `iced_test` with a fake core
+//! Performance budgets of the whole app (W9.5a), headless with a fake core
 //! (`CoreHandle::channel`), as in `tests/smoke.rs`. Public API only: `ui::app`,
 //! `lattice_core::api` and `iced_test`. Nothing touches the network.
+//!
+//! Frames are made as the windowed runtime makes them ([`Frames`]): one renderer and one widget
+//! cache kept across frames; each frame builds and lays out the view, delivers the input and a
+//! redraw, and draws (recording only: the GPU and the present are not measured). A fresh
+//! `iced_test` simulator per frame would instead pay a new renderer and cold text caches
+//! (~30 ms) every time. Simulators are only used, untimed, to click a room row.
 //!
 //! Each scenario runs [`WARM_UP`] times, then [`SAMPLES`] timed times; the median of the timed
 //! samples is printed on one `PERF` line. Budgets are warnings: the bench exits 0 when one is
 //! over.
 //!
-//! - `room_switch` (budget 100 ms): a sample switches the open room between two rooms of 50
-//!   messages, in a list of 500 joined rooms. Timed: the open messages of the target room (what
-//!   a click on its row produces; the click itself runs untimed through a simulator), the
-//!   timeline `Reset` of the room, and the next built frame (`iced_test::simulator(app.view())`).
-//! - `timeline_frame_10k` (budget 16.7 ms, 60 fps): a sample is one wheel step over the open
-//!   room of 10 000 messages (1 to 6 lines each) and the frame after it. Timed: the simulator
-//!   that delivers the wheel (it builds the view, which is needed to hit-test the wheel), the
-//!   wheel itself, the messages it produced fed to `app.update`, and the built frame.
-//! - `timeline_open_10k` (budget 100 ms): the same timed part as a room switch, to the room of
-//!   10 000 messages: the first frame after the room opens.
+//! - `room_switch` (budget 100 ms): switch the open room between two rooms of 50 messages, in
+//!   a list of 500 joined rooms. Timed: the open messages, the timeline `Reset`, the next frame.
+//! - `timeline_frame_10k` (budget 16.7 ms, 60 fps): one wheel step down the open room of
+//!   10 000 messages (1 to 6 lines each): the frame that takes the wheel, `app.update` on its
+//!   messages, and the next frame.
+//! - `timeline_open_10k` (budget 100 ms): a room switch to the room of 10 000 messages.
 //!
 //! Run: `tools/cargo bench -p ui --bench perf`
 
@@ -23,8 +25,11 @@
 
 use std::time::{Duration, Instant};
 
-use iced::Point;
+use iced::advanced::clipboard;
+use iced::advanced::renderer::{self, Headless};
+use iced::{Point, mouse, window};
 use iced_test::Simulator;
+use iced_test::runtime::user_interface::{Cache, UserInterface};
 use iced_test::selector::{Candidate, Selector, Target};
 use lattice_core::api::rooms::{Membership, RoomSummary};
 use lattice_core::api::session::{Account, LoginFlow, ServerInfo};
@@ -49,8 +54,9 @@ const LONG_TIMELINE: usize = 10_000;
 const WARM_UP: usize = 3;
 /// Timed samples per scenario.
 const SAMPLES: usize = 20;
-/// Lines of one wheel step.
-const WHEEL_LINES: f32 = 3.0;
+/// Lines of one wheel step: negative scrolls the content down, away from the top the timeline
+/// opens at (a step up from the top would move nothing).
+const WHEEL_LINES: f32 = -3.0;
 /// Where the wheel is pointed: inside the timeline of the default 1024x768 window.
 const CURSOR: Point = Point::new(640.0, 400.0);
 
@@ -98,10 +104,6 @@ fn main() {
     room_switch.print();
     frame.print();
     open.print();
-    println!(
-        "PERF simulator_baseline {:.2} ms (info)",
-        median_ms(&simulator_baseline())
-    );
 }
 
 /// The commands the app sent to the core so far are dropped: only the answers matter here.
@@ -341,7 +343,12 @@ fn logged_in() -> (App, CoreEndpoint) {
 /// Opens `room` the way a click on its row does, and builds the next frame. Returns the time
 /// from the open messages to the built frame; the click that produces the open messages, and
 /// the timeline's `Reset` clone, happen before the clock starts.
-fn open_room(app: &mut App, endpoint: &mut CoreEndpoint, room: &Room) -> Duration {
+fn open_room(
+    app: &mut App,
+    endpoint: &mut CoreEndpoint,
+    room: &Room,
+    frames: &mut Frames,
+) -> Duration {
     let opening: Vec<Message> = {
         let mut sim = iced_test::simulator(app.view());
         must(
@@ -358,20 +365,19 @@ fn open_room(app: &mut App, endpoint: &mut CoreEndpoint, room: &Room) -> Duratio
         let _ = app.update(message);
     }
     let _ = app.update(reset);
-    let frame = iced_test::simulator(app.view());
-    let elapsed = start.elapsed();
-    drop(frame);
-    elapsed
+    let _ = frames.frame(app, &[]);
+    start.elapsed()
 }
 
 /// Opens `first`, then switches between `first` and `second` for the warm-up and the timed
 /// runs. Returns the timed switches only.
 fn switch_samples(app: &mut App, endpoint: &mut CoreEndpoint, rooms: [&Room; 2]) -> Vec<Duration> {
-    let _ = open_room(app, endpoint, rooms[0]);
+    let mut frames = Frames::new();
+    let _ = open_room(app, endpoint, rooms[0], &mut frames);
     let mut timed = Vec::with_capacity(SAMPLES);
     for run in 0..WARM_UP + SAMPLES {
         let target = rooms[(run + 1) % 2];
-        let elapsed = open_room(app, endpoint, target);
+        let elapsed = open_room(app, endpoint, target, &mut frames);
         if run >= WARM_UP {
             timed.push(elapsed);
         }
@@ -401,16 +407,12 @@ fn timeline_open_10k() -> Vec<Duration> {
 fn timeline_frame_10k() -> Vec<Duration> {
     let (mut app, mut endpoint) = logged_in();
     let long = Room::new(2, LONG_TIMELINE);
-    let _ = open_room(&mut app, &mut endpoint, &long);
-
-    // One simulator per frame: the one built at the end of a sample delivers the next wheel
-    // step, then it is consumed, the messages are applied, and the next one is built.
-    let mut sim = frame_of(&app);
+    let mut frames = Frames::new();
+    let _ = open_room(&mut app, &mut endpoint, &long, &mut frames);
     let mut timed = Vec::with_capacity(SAMPLES);
     for run in 0..WARM_UP + SAMPLES {
         let start = Instant::now();
-        let _ = sim.simulate([wheel_step()]);
-        let messages: Vec<Message> = sim.into_messages().collect();
+        let messages = frames.frame(&app, &[wheel_step()]);
         assert!(
             messages
                 .iter()
@@ -420,7 +422,7 @@ fn timeline_frame_10k() -> Vec<Duration> {
         for message in messages {
             let _ = app.update(message);
         }
-        sim = frame_of(&app);
+        let _ = frames.frame(&app, &[]);
         let elapsed = start.elapsed();
         drain(&mut endpoint);
         if run >= WARM_UP {
@@ -430,11 +432,63 @@ fn timeline_frame_10k() -> Vec<Duration> {
     timed
 }
 
-/// A simulator on the app's view, with the cursor over the timeline.
-fn frame_of(app: &App) -> Simulator<'_, Message> {
-    let mut sim = iced_test::simulator(app.view());
-    sim.point_at(CURSOR);
-    sim
+/// Frames as the windowed app makes them: one renderer and one widget cache kept from frame to
+/// frame (text layouts, scroll offsets), unlike a fresh `iced_test` simulator per frame, which
+/// pays a new renderer and cold caches every time.
+struct Frames {
+    renderer: iced::Renderer,
+    cache: Cache,
+}
+
+impl Frames {
+    fn new() -> Self {
+        let renderer = iced::futures::executor::block_on(<iced::Renderer as Headless>::new(
+            // The same renderer set-up as `iced_test::simulator`.
+            iced::Font::with_name("Fira Sans"),
+            iced::Pixels(16.0),
+            None,
+        ))
+        .expect("headless renderer");
+        Self {
+            renderer,
+            cache: Cache::default(),
+        }
+    }
+
+    /// One frame of `app`: builds and lays out its view, delivers a redraw and `events` with
+    /// the cursor over the timeline, draws, and returns the messages the events produced.
+    fn frame(&mut self, app: &App, events: &[iced::Event]) -> Vec<Message> {
+        let mut ui = UserInterface::build(
+            app.view(),
+            window::Settings::default().size,
+            std::mem::take(&mut self.cache),
+            &mut self.renderer,
+        );
+        let cursor = mouse::Cursor::Available(CURSOR);
+        let mut messages = Vec::new();
+        // Input first, then the redraw before drawing, as the windowed runtime does.
+        let redraw =
+            iced::Event::Window(window::Event::RedrawRequested(iced::time::Instant::now()));
+        for batch in [events, std::slice::from_ref(&redraw)] {
+            let _ = ui.update(
+                batch,
+                cursor,
+                &mut self.renderer,
+                &mut clipboard::Null,
+                &mut messages,
+            );
+        }
+        ui.draw(
+            &mut self.renderer,
+            &iced::Theme::Light,
+            &renderer::Style {
+                text_color: iced::Color::BLACK,
+            },
+            cursor,
+        );
+        self.cache = ui.into_cache();
+        messages
+    }
 }
 
 /// One wheel step of `WHEEL_LINES` lines.
@@ -445,26 +499,6 @@ fn wheel_step() -> iced::Event {
             y: WHEEL_LINES,
         },
     })
-}
-
-/// The cost of building a simulator on a trivial view (one text): the headless renderer and
-/// the layout of nothing. Subtract it from the frame numbers to see the app's own cost.
-fn simulator_baseline() -> Vec<Duration> {
-    let mut timed = Vec::with_capacity(SAMPLES);
-    for run in 0..WARM_UP + SAMPLES {
-        let start = Instant::now();
-        let sim = iced_test::simulator(trivial_view());
-        let elapsed = start.elapsed();
-        drop(sim);
-        if run >= WARM_UP {
-            timed.push(elapsed);
-        }
-    }
-    timed
-}
-
-fn trivial_view() -> iced::Element<'static, Message> {
-    iced::widget::text("baseline").into()
 }
 
 /// The median of the samples, in milliseconds: the mean of the two middle samples when their
