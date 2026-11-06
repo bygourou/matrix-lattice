@@ -51,6 +51,12 @@ w5-composer-attach-too-large = { $name } is larger than the { $max } limit per f
 w5-composer-attach-too-many = A message can have at most { $max } attachments.
 w5-composer-attach-total-too-large = The attachments together would be larger than { $max }.
 
+# Media (W5.10): an image that does not show, the download button of a file tile, and a file of
+# unknown size. The size of a file reuses w5-composer-size-* (bytes, KB, MB).
+w5-media-image-failed = This picture could not be shown.
+w5-media-file-download = Download
+w5-media-file-unknown-size = Unknown size
+
 # Local time (ui::widgets::time). The parts of a clock or a date are passed in as arguments,
 # so a language can reorder them; the zero padding of the minutes is done in code.
 w5-time-today = Today

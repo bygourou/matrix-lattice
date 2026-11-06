@@ -7,6 +7,7 @@ pub mod composer;
 pub mod display_basics;
 pub mod emoji;
 pub mod inputs;
+pub mod media;
 pub mod overlays_dialogs;
 pub mod overlays_menu;
 pub mod rich_text;
@@ -21,6 +22,7 @@ pub fn all() -> Vec<Page> {
         avatar_buttons::page(),
         display_basics::page(),
         inputs::page(),
+        media::page(),
         overlays_dialogs::page(),
         overlays_menu::page(),
         rich_text::page(),

@@ -7,6 +7,7 @@ pub mod checkbox;
 pub mod composer;
 pub mod dropdown;
 pub mod icon;
+pub mod media;
 pub mod menu;
 pub mod modal;
 pub mod radio;
