@@ -30,6 +30,9 @@ impl State {
     /// Opens the dialog with an empty query; `rooms` is the room list to search locally.
     pub fn open(&mut self, _rooms: &[RoomSummary]) {}
 
+    /// Closes the dialog without an outcome (the app's modal was dismissed).
+    pub fn close(&mut self) {}
+
     /// Whether the dialog is open.
     pub fn is_open(&self) -> bool {
         false

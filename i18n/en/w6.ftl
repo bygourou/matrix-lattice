@@ -72,6 +72,8 @@ w6-room-list-month-dec = Dec
 
 ## room view (6.4a)
 
+## app wiring (6.4a)
+
 ## state, UTD and redacted tiles (6.4b2)
 
 ## tile actions (6.4c1)

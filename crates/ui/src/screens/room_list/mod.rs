@@ -61,6 +61,17 @@ pub enum Message {
     SelectNext,
 }
 
+/// What the room list asks the app to do: the compose menu's entries, whose dialogs are 6.10a.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Intent {
+    /// "Start new chat" (start DM / invite dialog).
+    StartChat,
+    /// "New room" (create room dialog).
+    NewRoom,
+    /// "Explore public rooms" (room directory).
+    ExploreRooms,
+}
+
 impl State {
     /// Handles a message.
     pub fn update(&mut self, message: Message) -> Task<Message> {
@@ -109,6 +120,11 @@ impl State {
     /// Takes the commands to send to the core. The app calls this after each update.
     pub fn take_outbox(&mut self) -> Vec<Command> {
         std::mem::take(&mut self.outbox)
+    }
+
+    /// Takes what the room list asks the app to do (compose menu). Stub until 6.3a2.
+    pub fn take_intents(&mut self) -> Vec<Intent> {
+        Vec::new()
     }
 
     /// The selected room, `None` when nothing is selected. The app opens it in the room view.
