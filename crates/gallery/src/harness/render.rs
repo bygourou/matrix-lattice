@@ -22,7 +22,18 @@ const MAX_HEIGHT: u32 = 2400;
 
 /// Lays out `page` at 800 px wide, draws it, and writes it to `path` as a PNG.
 pub fn shot(page: &dyn PageView, path: &Path) -> anyhow::Result<()> {
-    let (width, height, rgba) = pixels(page)?;
+    let mut session = Session::new(Size::new(WIDTH as f32, FIRST_PASS_HEIGHT))?;
+    write_shot(&mut session, page, path)
+}
+
+/// Like [`shot`], on `session`: the widget state the session holds (a selection made by a
+/// script, a scroll offset) is drawn as it is.
+pub(super) fn write_shot(
+    session: &mut Session,
+    page: &dyn PageView,
+    path: &Path,
+) -> anyhow::Result<()> {
+    let (width, height, rgba) = pixels_in(session, page)?;
     let png = encode_png(width, height, &rgba)?;
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)
@@ -35,11 +46,18 @@ pub fn shot(page: &dyn PageView, path: &Path) -> anyhow::Result<()> {
 /// Lays out `page` at 800 px wide and draws it with the active tokens: the width and height
 /// in pixels, then the RGBA pixels (8 bits per channel, row-major). The canvas is cleared
 /// with the active `bg_canvas_default`.
+#[cfg(test)]
 pub(crate) fn pixels(page: &dyn PageView) -> anyhow::Result<(u32, u32, Vec<u8>)> {
+    let mut session = Session::new(Size::new(WIDTH as f32, FIRST_PASS_HEIGHT))?;
+    pixels_in(&mut session, page)
+}
+
+/// [`pixels`] on `session`, whose widget state is kept.
+fn pixels_in(session: &mut Session, page: &dyn PageView) -> anyhow::Result<(u32, u32, Vec<u8>)> {
     let theme = active_iced_theme();
     let palette = theme.palette();
     let canvas = active().colors.bg_canvas_default;
-    let mut session = Session::new(Size::new(WIDTH as f32, FIRST_PASS_HEIGHT))?;
+    session.size = Size::new(WIDTH as f32, FIRST_PASS_HEIGHT);
 
     // First pass: the page's content height, from its laid-out widgets.
     let height = {

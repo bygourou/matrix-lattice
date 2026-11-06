@@ -87,7 +87,7 @@ pub enum PillKind {
 }
 
 /// The character style of a run. Nested tags add their style to the run inside them.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub struct Style {
     pub bold: bool,
     pub italic: bool,
@@ -104,7 +104,7 @@ pub struct Segment {
 }
 
 /// The syntax classes a code segment is drawn with. Anything else is [`Token::Plain`].
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub enum Token {
     #[default]
     Plain,

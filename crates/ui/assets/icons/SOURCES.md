@@ -1,6 +1,6 @@
 # Icon sources
 
-The 52 SVG files in this directory are copied unchanged from the Compound design tokens
+The 68 SVG files in this directory are copied unchanged from the Compound design tokens
 package, `reference/compound-tokens/package/icons/`:
 
 - Package: `@vector-im/compound-design-tokens`, version 11.3.1 (`package.json` of the
@@ -22,5 +22,14 @@ notifications, notifications-off, overflow-horizontal, pause, pin, play, plus,
 reaction-add, reply, room, search, send, settings, share, sign-out, space, threads, user,
 user-add, video-call, visibility-off, visibility-on, warning
 
-Not taken: the other icons of the package (about 196 more), which no screen uses yet. To add
+Added for the message tiles, the composer and the room list (W6 requests, same licence):
+
+block, check-circle-solid, error-solid, explore, help, info-solid, left-panel-close, lock-solid,
+public, reaction, send-solid, shield, sticker, unpin, video-call-solid, voice-call
+
+`reaction` is the Icon::Emoji variant (the emoji button glyph); `reaction-add` stays
+Icon::Reaction. The package has no `warning-solid` and no `shield-solid` (`shield` is the only
+shield); `reaction-solid` is not needed yet, so not taken.
+
+Not taken: the other icons of the package (about 180 more), which no screen uses yet. To add
 one, copy it from the package and add a line to the `icons!` list in `icon.rs`.

@@ -39,16 +39,20 @@ pub fn page() -> Page {
 }
 
 fn build(fixture: &str) -> Box<dyn PageView> {
+    Box::new(new_page(fixture))
+}
+
+fn new_page(fixture: &str) -> RichTextPage {
     let doc = parse(&body(fixture));
     // Computed once here: the text does not depend on the revealed spoilers.
     let plain_line = format!("Plain text: {}", doc.plain_text_hiding_spoilers());
-    Box::new(RichTextPage {
+    RichTextPage {
         doc,
         plain_line,
         revealed: BTreeSet::new(),
         last_link: None,
         log: Vec::new(),
-    })
+    }
 }
 
 /// A message of the page, as its controls send it.
@@ -112,6 +116,8 @@ impl PageView for RichTextPage {
 
 #[cfg(test)]
 mod tests {
+    use iced::{Event, Point, keyboard, mouse};
+
     use super::*;
     use ui::widgets::rich_text::Block;
 
@@ -318,5 +324,166 @@ mod tests {
         assert!(page.take_log().is_empty());
         let out = crate::harness::transcript(page.as_mut(), None).expect("dump");
         assert!(out.contains("Last link: https://example.org/docs"), "{out}");
+    }
+
+    fn at(x: f32, y: f32) -> Event {
+        Event::Mouse(mouse::Event::CursorMoved {
+            position: Point::new(x, y),
+        })
+    }
+
+    fn press() -> Event {
+        Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left))
+    }
+
+    fn release() -> Event {
+        Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left))
+    }
+
+    /// Runs `events` on a fresh page of `fixture`: the logged lines, then the clipboard.
+    fn drive_on(fixture: &str, events: &[Event]) -> (Vec<String>, Option<String>) {
+        let mut page = build(fixture);
+        crate::harness::drive(page.as_mut(), events).expect("drive")
+    }
+
+    #[test]
+    fn a_drag_across_paragraphs_copies_the_text_between() {
+        let mut events = vec![at(2.0, 2.0), press(), at(300.0, 400.0), release()];
+        events.extend(crate::harness::copy_events());
+        let (_, clipboard) = drive_on("blocks", &events);
+        assert_eq!(
+            clipboard.as_deref(),
+            Some(
+                "Release notes\nVersion 2.0 is out.\nTwo changes to note:\n• Faster room list\n\
+                 • New search bar\n3. Third step\n4. Fourth step\nQuoted reply text.\n\
+                 A second quoted paragraph.\nfn main() {\n    println!(\"hello\");\n}\n\
+                 Footnote\nRead the notes."
+            )
+        );
+    }
+
+    #[test]
+    fn a_drag_that_starts_on_a_link_selects_its_text() {
+        // The drag does not click the link, and the text it covers is copied.
+        let mut events = vec![at(4.0, 4.0), press(), at(300.0, 100.0), release()];
+        events.extend(crate::harness::copy_events());
+        let (logged, clipboard) = drive_on("simple", &events);
+        assert!(logged.is_empty(), "{logged:?}");
+        assert_eq!(
+            clipboard.as_deref(),
+            Some("The docs say: Hello bold, italic, struck, underlined and code. Or write to us.")
+        );
+    }
+
+    #[test]
+    fn select_all_needs_the_widget_to_be_focused() {
+        // Ctrl+A with no press on the text first: nothing is selected, nothing is copied.
+        let mut events = crate::harness::shortcut_events('a');
+        events.extend(crate::harness::copy_events());
+        let (_, clipboard) = drive_on("simple", &events);
+        assert_eq!(clipboard, None);
+    }
+
+    #[test]
+    fn select_all_after_a_click_copies_the_whole_body() {
+        let mut events = vec![at(2.0, 2.0), press(), release()];
+        events.extend(crate::harness::shortcut_events('a'));
+        events.extend(crate::harness::copy_events());
+        let (_, clipboard) = drive_on("simple", &events);
+        assert_eq!(
+            clipboard.as_deref(),
+            Some("The docs say: Hello bold, italic, struck, underlined and code. Or write to us.")
+        );
+    }
+
+    #[test]
+    fn a_press_outside_the_text_dismisses_the_selection() {
+        // The copy after the outside press writes nothing: the selection is gone, and the
+        // clipboard keeps the text of the first copy.
+        let mut events = vec![at(2.0, 2.0), press(), release()];
+        events.extend(crate::harness::shortcut_events('a'));
+        events.extend(crate::harness::copy_events());
+        events.extend([at(700.0, 580.0), press(), release()]);
+        events.extend(crate::harness::copy_events());
+        let (_, clipboard) = drive_on("simple", &events);
+        assert_eq!(
+            clipboard.as_deref(),
+            Some("The docs say: Hello bold, italic, struck, underlined and code. Or write to us.")
+        );
+    }
+
+    #[test]
+    fn shift_click_writes_the_selection_to_the_primary_clipboard() {
+        let shift = |modifiers| Event::Keyboard(keyboard::Event::ModifiersChanged(modifiers));
+        let events = [
+            at(2.0, 2.0),
+            press(),
+            release(),
+            shift(keyboard::Modifiers::SHIFT),
+            // Inside the heading, after the anchor: the click extends the caret to a selection.
+            at(60.0, 10.0),
+            press(),
+            release(),
+            shift(keyboard::Modifiers::empty()),
+        ];
+        let mut page = build("blocks");
+        let primary = crate::harness::drive_primary(page.as_mut(), &events).expect("drive");
+        let primary = primary.expect("a primary selection");
+        // The extended selection is the start of the heading, up to the click.
+        assert!(!primary.is_empty(), "{primary:?}");
+        assert!("Release notes".starts_with(&primary), "{primary:?}");
+    }
+
+    #[test]
+    fn a_copied_hidden_spoiler_is_its_placeholder() {
+        let mut events = vec![at(2.0, 2.0), press(), at(300.0, 400.0), release()];
+        events.extend(crate::harness::copy_events());
+        let (logged, clipboard) = drive_on("spoilers", &events);
+        assert!(logged.is_empty(), "{logged:?}");
+        let text = clipboard.expect("a copy");
+        assert!(text.starts_with("[spoiler]"), "{text:?}");
+        assert!(!text.contains("secret"), "{text:?}");
+    }
+
+    #[test]
+    fn a_copied_revealed_spoiler_is_its_text_until_it_is_hidden_again() {
+        let mut events = vec![at(2.0, 2.0), press(), at(300.0, 400.0), release()];
+        events.extend(crate::harness::copy_events());
+        let mut page = new_page("spoilers");
+        page.revealed.insert(0);
+        let (_, clipboard) = crate::harness::drive(&mut page, &events).expect("drive");
+        assert!(clipboard.expect("a copy").contains("secret"));
+
+        page.revealed.clear();
+        let (_, clipboard) = crate::harness::drive(&mut page, &events).expect("drive");
+        let text = clipboard.expect("a copy");
+        assert!(text.starts_with("[spoiler]"), "{text:?}");
+        assert!(!text.contains("secret"), "{text:?}");
+    }
+
+    #[test]
+    fn a_double_click_selects_a_word_and_copies_it() {
+        let mut events = vec![at(2.0, 2.0), press(), release(), press(), release()];
+        events.extend(crate::harness::copy_events());
+        let (_, clipboard) = drive_on("blocks", &events);
+        assert_eq!(clipboard.as_deref(), Some("Release"));
+    }
+
+    #[test]
+    fn a_triple_click_selects_the_block_and_copies_it() {
+        let mut events = vec![at(2.0, 2.0)];
+        for _ in 0..3 {
+            events.extend([press(), release()]);
+        }
+        events.extend(crate::harness::copy_events());
+        let (_, clipboard) = drive_on("blocks", &events);
+        assert_eq!(clipboard.as_deref(), Some("Release notes"));
+    }
+
+    #[test]
+    fn a_drag_that_starts_on_a_link_does_not_click_it() {
+        let events = [at(4.0, 4.0), press(), at(200.0, 100.0), release()];
+        let (logged, _) = drive_on("simple", &events);
+        assert!(logged.is_empty(), "{logged:?}");
     }
 }

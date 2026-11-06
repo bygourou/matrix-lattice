@@ -70,6 +70,8 @@ use decorations::{Change, Decorations, change_between};
 use editor::Content;
 use history::History;
 
+use crate::widgets::autocomplete;
+
 /// Largest text the composer holds, in bytes. `set_text` and pastes past it are cut at a
 /// character boundary; typing past it is refused.
 pub const MAX_BYTES: usize = 64 * 1024;
@@ -93,7 +95,16 @@ pub struct State {
     format: TextFormat,
     outbox: Vec<Out>,
     enabled: bool,
+    /// The keys the popup takes now (see [`State::set_autocomplete`]).
+    autocomplete: autocomplete::Routing,
+    /// The keys the popup took, oldest first, at most [`MAX_AUTOCOMPLETE_KEYS`]. Read with
+    /// [`State::take_autocomplete_keys`].
+    autocomplete_keys: Vec<autocomplete::Key>,
 }
+
+/// The most keys the autocomplete queue keeps. The app drains the queue after each update, so
+/// a longer queue means it is not drained: the oldest keys are dropped.
+const MAX_AUTOCOMPLETE_KEYS: usize = 16;
 
 /// The text and the caret, as undo needs them.
 #[derive(Debug, Clone)]
@@ -133,6 +144,9 @@ pub enum Message {
         id: u64,
         anchor: Rectangle,
     },
+    /// A key the autocomplete popup takes (see [`State::set_autocomplete`]). Sent by the editor;
+    /// see [`State::take_autocomplete_keys`].
+    Autocomplete(autocomplete::Key),
 }
 
 /// What the user did, for the app to act on. Read with [`State::take_outbox`].
@@ -184,12 +198,39 @@ impl State {
             format: TextFormat::Markdown,
             outbox: Vec::new(),
             enabled: true,
+            autocomplete: autocomplete::Routing::Closed,
+            autocomplete_keys: Vec::new(),
         }
     }
 
     /// The text.
     pub fn text(&self) -> String {
         self.content.text()
+    }
+
+    /// The byte offset of the caret in the text. The end of the text when the caret cannot be
+    /// placed in it.
+    pub fn caret_byte(&self) -> usize {
+        offset_of(&self.text(), self.content.cursor().position).unwrap_or(self.len)
+    }
+
+    /// Tells the composer which keys the autocomplete popup takes (see
+    /// [`autocomplete::State::routing`]). The keys it takes are queued for
+    /// [`State::take_autocomplete_keys`] instead of their usual meaning (Enter then does not
+    /// send). Closing the popup (`Routing::Closed`) drops the queue. Closed by default.
+    pub fn set_autocomplete(&mut self, routing: autocomplete::Routing) {
+        self.autocomplete = routing;
+        if routing == autocomplete::Routing::Closed {
+            self.autocomplete_keys.clear();
+        }
+    }
+
+    /// The keys the autocomplete popup took since the last call, oldest first. The app drains
+    /// it after each [`State::update`], like [`State::take_outbox`], and gives the keys to the
+    /// popup. The composer keeps its text: the app applies the choice with
+    /// [`autocomplete::apply`]. At most [`MAX_AUTOCOMPLETE_KEYS`] are kept.
+    pub fn take_autocomplete_keys(&mut self) -> Vec<autocomplete::Key> {
+        std::mem::take(&mut self.autocomplete_keys)
     }
 
     /// Whether the text is empty.
@@ -402,6 +443,14 @@ impl State {
                 if self.enabled {
                     self.outbox
                         .push(Out::DecorationClicked { source, id, anchor });
+                }
+            }
+            Message::Autocomplete(key) => {
+                if self.enabled && self.autocomplete.takes(key) {
+                    self.autocomplete_keys.push(key);
+                    if self.autocomplete_keys.len() > MAX_AUTOCOMPLETE_KEYS {
+                        self.autocomplete_keys.remove(0);
+                    }
                 }
             }
         }
@@ -1695,5 +1744,96 @@ mod tests {
         // "é" is two bytes: the byte after it is the third byte of line 1.
         assert_eq!(position_of("ab\ncé\nd", 6), Position { line: 1, column: 3 });
         assert_eq!(position_of("ab", 0), Position { line: 0, column: 0 });
+    }
+
+    #[test]
+    fn the_caret_byte_follows_the_caret() {
+        let mut state = State::new();
+        state.set_text("hé @al");
+        assert_eq!(state.caret_byte(), 7);
+        motion(&mut state, Motion::Left);
+        assert_eq!(state.caret_byte(), 6);
+        motion(&mut state, Motion::DocumentStart);
+        assert_eq!(state.caret_byte(), 0);
+    }
+
+    #[test]
+    fn the_caret_byte_counts_bytes_across_lines() {
+        let mut state = State::new();
+        state.set_text("ab\ncé");
+        assert_eq!(state.caret_byte(), "ab\ncé".len());
+    }
+
+    #[test]
+    fn escape_while_the_popup_is_open_keeps_the_text() {
+        let mut state = State::new();
+        state.set_text("hi @al");
+        state.set_autocomplete(autocomplete::Routing::EscapeOnly);
+        let _ = state.update(Message::Autocomplete(autocomplete::Key::Dismiss));
+        assert_eq!(
+            state.take_autocomplete_keys(),
+            vec![autocomplete::Key::Dismiss]
+        );
+        assert_eq!(state.text(), "hi @al");
+        assert!(state.take_outbox().is_empty());
+    }
+
+    #[test]
+    fn autocomplete_keys_are_queued_only_while_enabled() {
+        let mut state = State::new();
+        state.set_autocomplete(autocomplete::Routing::Navigation);
+        let _ = state.update(Message::Autocomplete(autocomplete::Key::Accept));
+        assert_eq!(
+            state.take_autocomplete_keys(),
+            vec![autocomplete::Key::Accept]
+        );
+        assert!(state.take_autocomplete_keys().is_empty());
+        state.set_enabled(false);
+        let _ = state.update(Message::Autocomplete(autocomplete::Key::Accept));
+        assert!(state.take_autocomplete_keys().is_empty());
+        assert!(state.take_outbox().is_empty());
+    }
+
+    #[test]
+    fn a_key_the_popup_does_not_take_is_not_queued() {
+        let mut state = State::new();
+        state.set_autocomplete(autocomplete::Routing::EscapeOnly);
+        let _ = state.update(Message::Autocomplete(autocomplete::Key::Accept));
+        assert!(state.take_autocomplete_keys().is_empty());
+    }
+
+    #[test]
+    fn a_closed_popup_queues_nothing() {
+        let mut state = State::new();
+        let _ = state.update(Message::Autocomplete(autocomplete::Key::Dismiss));
+        assert!(state.take_autocomplete_keys().is_empty());
+    }
+
+    #[test]
+    fn closing_the_popup_drops_the_queued_keys() {
+        let mut state = State::new();
+        state.set_autocomplete(autocomplete::Routing::Navigation);
+        let _ = state.update(Message::Autocomplete(autocomplete::Key::Down));
+        state.set_autocomplete(autocomplete::Routing::Closed);
+        assert!(state.take_autocomplete_keys().is_empty());
+    }
+
+    #[test]
+    fn the_queue_keeps_the_newest_keys_only() {
+        let mut state = State::new();
+        state.set_autocomplete(autocomplete::Routing::Navigation);
+        let _ = state.update(Message::Autocomplete(autocomplete::Key::Dismiss));
+        let _ = state.update(Message::Autocomplete(autocomplete::Key::Up));
+        for _ in 0..MAX_AUTOCOMPLETE_KEYS - 1 {
+            let _ = state.update(Message::Autocomplete(autocomplete::Key::Accept));
+        }
+        let keys = state.take_autocomplete_keys();
+        assert_eq!(keys.len(), MAX_AUTOCOMPLETE_KEYS);
+        assert_eq!(
+            keys.first(),
+            Some(&autocomplete::Key::Up),
+            "the oldest is dropped"
+        );
+        assert_eq!(keys.last(), Some(&autocomplete::Key::Accept));
     }
 }
