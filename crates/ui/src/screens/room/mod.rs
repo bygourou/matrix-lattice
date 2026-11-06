@@ -1,24 +1,934 @@
-//! Room view: header, timeline (W6).
+//! Room view (W6): header, timeline, jump-to-bottom and jump-to-unread pills, typing line, file
+//! drop, and the invite / join screen for a room we are not in. The room view owns the
+//! timeline list and the commands it needs; the app forwards core events and diffs to it and
+//! sends what it queues.
 
-use iced::widget::Column;
-use iced::{Element, Task};
+mod header;
+mod invite;
+
+pub mod actions;
+pub mod tiles;
+
+use std::path::PathBuf;
+
+use iced::widget::{Column, container, stack, text};
+use iced::{Element, Length, Subscription, Task, event, window};
+use lattice_core::api::rooms::{Membership, RoomSummary};
+use lattice_core::api::timeline::{
+    EventKey, TimelineCmd, TimelineEvt, TimelineItem, TimelineItemKind, VirtualItem,
+};
+use lattice_core::api::{Command, Event, ListDiff, RequestId, RoomId, UserId};
+
+use crate::app;
+use crate::extensions::{ExtCtx, Extensions};
+use crate::t;
+use crate::theme;
+use crate::widgets::button;
+use crate::widgets::virtual_list::{self, Anchor, Edge};
+
+/// Events requested per backwards pagination.
+const PAGE_SIZE: u16 = 50;
 
 /// Screen state.
-#[derive(Debug, Default)]
-pub struct State;
+#[derive(Debug)]
+pub struct State {
+    /// The tiles of the timeline (6.4b2).
+    pub tiles: tiles::State,
+    /// The tile actions: hover bar and context menu (6.4c1).
+    pub actions: actions::State,
+    /// The timeline of the open room, bottom-anchored.
+    list: virtual_list::State<TimelineItem>,
+    /// Users typing in the open room.
+    typing: Vec<UserId>,
+    /// The typing line, computed when the typing users or the timeline change.
+    typing_line: Option<String>,
+    /// Index of the read marker (the first unread message), computed when the timeline changes.
+    read_marker: Option<usize>,
+    /// The open room, as the room list last reported it.
+    room: Option<RoomSummary>,
+    /// The invite / join screen, for a room we are not in.
+    invite: invite::State,
+    /// The backwards pagination in flight.
+    paginate_request: Option<RequestId>,
+    /// The event up to which the timeline was last marked read.
+    marked: Option<EventKey>,
+    /// Commands to send to the core, taken by the app after each update.
+    outbox: Vec<Command>,
+    /// Requests to the app, taken by the app after each update.
+    intents: Vec<Intent>,
+}
+
+impl Default for State {
+    fn default() -> Self {
+        Self {
+            tiles: tiles::State::default(),
+            actions: actions::State::default(),
+            list: virtual_list::State::timeline(Vec::new()),
+            typing: Vec::new(),
+            typing_line: None,
+            read_marker: None,
+            room: None,
+            invite: invite::State::default(),
+            paginate_request: None,
+            marked: None,
+            outbox: Vec::new(),
+            intents: Vec::new(),
+        }
+    }
+}
 
 /// Screen messages.
 #[derive(Debug, Clone)]
-pub enum Message {}
+pub enum Message {
+    /// A message of a tile (6.4b2).
+    Tile(tiles::Message),
+    /// A message of the tile actions (6.4c1).
+    Action(actions::Message),
+    /// A message of the timeline list (scrolling, measures).
+    Timeline(virtual_list::Message),
+    /// A button of the invite / join screen.
+    Invite(invite::Message),
+    /// Scroll to the first unread message (its read marker).
+    JumpToUnread,
+    /// Scroll to the newest message.
+    JumpToBottom,
+    /// The header's room info button.
+    ToggleRightPanel,
+    /// A file was dropped on the window.
+    FileDropped(PathBuf),
+}
+
+/// What the room view asks the app to do.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Intent {
+    /// Open or close the right panel (the header's room info button).
+    ToggleRightPanel,
+    /// Files were dropped on the room: upload them (the upload dialog is 6.5b).
+    UploadFiles(Vec<std::path::PathBuf>),
+    /// Reply to an event (the composer is 6.5a).
+    Reply(EventKey),
+    /// Edit one of the user's events (the composer is 6.5a).
+    Edit(EventKey),
+}
 
 impl State {
-    /// Handles a message.
-    pub fn update(&mut self, message: Message) -> Task<Message> {
-        match message {}
+    /// Opens `room`: clears the previous room's timeline and queues the commands it needs.
+    /// Opening the room that is already open only refreshes its summary.
+    pub fn open(&mut self, room: RoomSummary) {
+        if self.current() == Some(&room.id) {
+            self.set_summary(room);
+            return;
+        }
+        self.close_room();
+        self.list.set_has_more(true, false);
+        match room.membership {
+            Membership::Joined => self
+                .outbox
+                .push(Command::Timeline(TimelineCmd::WatchTyping {
+                    room: room.id.clone(),
+                })),
+            Membership::Invited => {
+                let command = self.invite.request_preview(room.id.clone());
+                self.outbox.push(command);
+            }
+            Membership::Left | Membership::Knocked | Membership::Banned => {}
+        }
+        self.room = Some(room);
     }
 
-    /// Renders the screen.
-    pub fn view(&self) -> Element<'_, Message> {
-        Column::new().into()
+    /// Closes the open room (logout, room left).
+    pub fn close(&mut self) {
+        self.close_room();
+    }
+
+    /// The open room, `None` when no room is open.
+    pub fn current(&self) -> Option<&RoomId> {
+        self.room.as_ref().map(|room| &room.id)
+    }
+
+    /// The room whose timeline stream the app must subscribe to: the open room once joined.
+    pub fn timeline_room(&self) -> Option<&RoomId> {
+        self.room
+            .as_ref()
+            .filter(|room| room.membership == Membership::Joined)
+            .map(|room| &room.id)
+    }
+
+    /// Refreshes the open room's summary (name, avatar, membership) from the room list.
+    /// Other rooms are ignored.
+    pub fn set_summary(&mut self, room: RoomSummary) {
+        let Some(open) = self.room.as_ref() else {
+            return;
+        };
+        if open.id != room.id {
+            return;
+        }
+        let was_joined = open.membership == Membership::Joined;
+        let is_joined = room.membership == Membership::Joined;
+        let id = room.id.clone();
+        self.room = Some(room);
+        match (was_joined, is_joined) {
+            (true, false) => self.leave_timeline(id),
+            (false, true) => self
+                .outbox
+                .push(Command::Timeline(TimelineCmd::WatchTyping { room: id })),
+            _ => {}
+        }
+    }
+
+    /// Applies one diff of the open room's timeline stream. Diffs are ignored while no joined
+    /// room is open.
+    pub fn on_diff(&mut self, diff: ListDiff<TimelineItem>) -> Task<Message> {
+        if self.timeline_room().is_none() {
+            return Task::none();
+        }
+        let task = self.list.apply_diff_task(diff).map(Message::Timeline);
+        self.tiles.regroup(self.list.items());
+        self.refresh_derived();
+        self.after_list_change(task)
+    }
+
+    /// Applies a core event.
+    pub fn on_event(&mut self, event: &Event) {
+        self.invite.on_event(event);
+        match event {
+            Event::Timeline(TimelineEvt::Paginated {
+                request, hit_start, ..
+            }) if Some(*request) == self.paginate_request => {
+                self.paginate_request = None;
+                self.list.finish_edge(Edge::Start);
+                self.list.set_has_more(!hit_start, false);
+            }
+            Event::Error {
+                request: Some(request),
+                ..
+            } if Some(*request) == self.paginate_request => {
+                self.paginate_request = None;
+                self.list.finish_edge(Edge::Start);
+            }
+            Event::Timeline(TimelineEvt::Typing { room, users })
+                if self.current() == Some(room) =>
+            {
+                self.typing = users.clone();
+                self.refresh_derived();
+            }
+            _ => {}
+        }
+    }
+
+    /// Takes the commands to send to the core. The app calls this after each update.
+    pub fn take_outbox(&mut self) -> Vec<Command> {
+        let mut commands = std::mem::take(&mut self.outbox);
+        commands.extend(self.actions.take_outbox());
+        commands
+    }
+
+    /// Takes what the room view asks the app to do. The app calls this after each update.
+    pub fn take_intents(&mut self) -> Vec<Intent> {
+        let mut intents = std::mem::take(&mut self.intents);
+        intents.extend(
+            self.actions
+                .take_intents()
+                .into_iter()
+                .map(|intent| match intent {
+                    actions::Intent::Reply(key) => Intent::Reply(key),
+                    actions::Intent::Edit(key) => Intent::Edit(key),
+                }),
+        );
+        intents
+    }
+
+    /// Window events of the room view (file drops). The app subscribes to them for the whole
+    /// shell, and the room view ignores them while no joined room is open.
+    pub fn subscription(&self) -> Subscription<Message> {
+        event::listen_with(file_dropped)
+    }
+
+    /// Handles a message.
+    pub fn update(&mut self, message: Message) -> Task<Message> {
+        match message {
+            Message::Tile(m) => {
+                self.tiles.update(m);
+                Task::none()
+            }
+            Message::Action(m) => {
+                self.actions.update(m);
+                self.actions
+                    .take_task()
+                    .map_or_else(Task::none, |task| task.map(Message::Action))
+            }
+            Message::Timeline(m) => {
+                let task = self.list.update(m).map(Message::Timeline);
+                self.after_list_change(task)
+            }
+            Message::Invite(m) => {
+                if let Some(room) = self.room.as_ref()
+                    && let Some(command) = self.invite.command(m, room)
+                {
+                    self.outbox.push(command);
+                }
+                Task::none()
+            }
+            Message::JumpToUnread => match self.read_marker {
+                Some(index) => {
+                    let task = self.list.scroll_to(index).map(Message::Timeline);
+                    self.after_list_change(task)
+                }
+                None => Task::none(),
+            },
+            Message::JumpToBottom => {
+                let task = self.list.scroll_to_end().map(Message::Timeline);
+                self.after_list_change(task)
+            }
+            Message::ToggleRightPanel => {
+                self.intents.push(Intent::ToggleRightPanel);
+                Task::none()
+            }
+            Message::FileDropped(path) => {
+                if self.timeline_room().is_some() {
+                    self.intents.push(Intent::UploadFiles(vec![path]));
+                }
+                Task::none()
+            }
+        }
+    }
+
+    /// Renders the screen. Extension entries (tile overlays) render as app messages, so the
+    /// whole view is in `app::Message`; the room's own messages are `app::Message::Room`.
+    pub fn view<'a>(&'a self, ext: &'a Extensions, ctx: &ExtCtx<'a>) -> Element<'a, app::Message> {
+        let Some(room) = self.room.as_ref() else {
+            let tokens = theme::active();
+            return container(text(t!("w6-room-no-room")).color(tokens.colors.text_secondary))
+                .center(Length::Fill)
+                .into();
+        };
+        let header = header::view(room, Message::ToggleRightPanel).map(app::Message::Room);
+        let body = if room.membership == Membership::Joined {
+            self.timeline_view(room, ext, ctx)
+        } else {
+            invite::view(room, &self.invite).map(|m| app::Message::Room(Message::Invite(m)))
+        };
+        let content: Element<'a, app::Message> = Column::new()
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .push(header)
+            .push(body)
+            .into();
+        match self.actions.overlay() {
+            Some(overlay) => stack(vec![content, overlay]).into(),
+            None => content,
+        }
+    }
+
+    /// Forgets the open room: leaves its timeline if it was joined, and resets the screen.
+    fn close_room(&mut self) {
+        let Some(room) = self.room.take() else {
+            return;
+        };
+        if room.membership == Membership::Joined {
+            self.leave_timeline(room.id);
+        } else {
+            self.reset_timeline();
+        }
+        self.invite.reset();
+    }
+
+    /// Stops the typing watch and closes the timeline of `room`, then resets the timeline.
+    fn leave_timeline(&mut self, room: RoomId) {
+        self.outbox
+            .push(Command::Timeline(TimelineCmd::StopWatchTyping));
+        self.outbox
+            .push(Command::Timeline(TimelineCmd::Close { room }));
+        self.reset_timeline();
+    }
+
+    /// Empties the timeline, the typing users, the tiles, the tile actions and the requests of
+    /// the room. Open and close both come here.
+    fn reset_timeline(&mut self) {
+        self.list = virtual_list::State::timeline(Vec::new());
+        self.typing.clear();
+        self.paginate_request = None;
+        self.marked = None;
+        self.tiles.regroup(&[]);
+        self.actions.forget_room();
+        self.refresh_derived();
+    }
+
+    /// Recomputes the values the view reads: the typing line and the read marker. Called when
+    /// the timeline or the typing users change, not on each scroll.
+    fn refresh_derived(&mut self) {
+        self.read_marker = self.list.items().iter().position(|item| {
+            matches!(
+                item.kind,
+                TimelineItemKind::Virtual(VirtualItem::ReadMarker)
+            )
+        });
+        let names: Vec<String> = self
+            .typing
+            .iter()
+            .map(|user| self.display_name(user))
+            .collect();
+        self.typing_line = typing_text(&names);
+    }
+
+    /// Runs what a list change asks for: the edge requests and the read marker. Returns
+    /// `task` with them batched in.
+    fn after_list_change(&mut self, task: Task<Message>) -> Task<Message> {
+        while let Some(edge) = self.list.take_edge_request() {
+            self.request_edge(edge);
+        }
+        self.mark_read();
+        task
+    }
+
+    /// Answers a load-more request: backwards pagination at the start, nothing at the end.
+    fn request_edge(&mut self, edge: Edge) {
+        match edge {
+            Edge::End => self.list.finish_edge(Edge::End),
+            Edge::Start => {
+                let Some(room) = self.timeline_room().cloned() else {
+                    self.list.finish_edge(Edge::Start);
+                    return;
+                };
+                if self.paginate_request.is_some() {
+                    return;
+                }
+                let request = RequestId::next();
+                self.paginate_request = Some(request);
+                self.outbox
+                    .push(Command::Timeline(TimelineCmd::PaginateBackwards {
+                        request,
+                        room,
+                        num_events: PAGE_SIZE,
+                    }));
+            }
+        }
+    }
+
+    /// Marks the room read up to its newest event, while the list is at the bottom. Sends
+    /// nothing when that event was already marked.
+    fn mark_read(&mut self) {
+        let Some(room) = self.timeline_room().cloned() else {
+            return;
+        };
+        if self.list.anchor() != Anchor::Bottom {
+            return;
+        }
+        let newest = self
+            .list
+            .items()
+            .iter()
+            .rev()
+            .find_map(|item| match &item.kind {
+                TimelineItemKind::Event(event) => Some(event.key.clone()),
+                TimelineItemKind::Virtual(_) => None,
+            });
+        let Some(newest) = newest else {
+            return;
+        };
+        if self.marked.as_ref() == Some(&newest) {
+            return;
+        }
+        let event = match &newest {
+            EventKey::Remote(id) => Some(id.clone()),
+            EventKey::Local(_) => None,
+        };
+        self.marked = Some(newest);
+        self.outbox.push(Command::Timeline(TimelineCmd::MarkRead {
+            room,
+            event,
+            private: false,
+        }));
+    }
+
+    /// The timeline with its tiles, and the jump pills over it.
+    fn timeline_view<'a>(
+        &'a self,
+        room: &'a RoomSummary,
+        ext: &'a Extensions,
+        ctx: &ExtCtx<'a>,
+    ) -> Element<'a, app::Message> {
+        let tokens = theme::active();
+        let extras = ctx.extras;
+        let call = ctx.call;
+        let tile_state = &self.tiles;
+        let tile_actions = &self.actions;
+        let row = move |item: &'a TimelineItem| -> Element<'a, app::Message> {
+            let ctx = ExtCtx { extras, call };
+            let tile = tile_state.view(item, &room.id, ext, &ctx);
+            match &item.kind {
+                TimelineItemKind::Event(event) => {
+                    tile_actions.decorate(&room.id, event, tile, ext, &ctx)
+                }
+                TimelineItemKind::Virtual(_) => tile,
+            }
+        };
+        let list = virtual_list::virtual_list(&self.list, row, |message| {
+            app::Message::Room(Message::Timeline(message))
+        });
+        let pills = container(self.jump_pills())
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .align_x(iced::alignment::Horizontal::Center)
+            .align_y(iced::alignment::Vertical::Bottom)
+            .padding(tokens.space.x2);
+        let layers: Vec<Element<'a, app::Message>> = vec![list, pills.into()];
+        let mut body = Column::new()
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .push(stack(layers));
+        if let Some(line) = self.typing_line() {
+            body = body.push(line);
+        }
+        body.into()
+    }
+
+    /// The jump pills: to the first unread message while its marker is above the view, and
+    /// to the newest message once the user scrolled away from the bottom.
+    fn jump_pills<'a>(&'a self) -> Element<'a, app::Message> {
+        let tokens = theme::active();
+        let mut pills = Column::new()
+            .spacing(tokens.space.x2)
+            .align_x(iced::alignment::Horizontal::Center);
+        if let Some(index) = self.read_marker
+            && self.list.visible_range().start > index
+        {
+            pills = pills.push(button::secondary(
+                &t!("w6-room-jump-unread"),
+                Some(app::Message::Room(Message::JumpToUnread)),
+            ));
+        }
+        if self.list.anchor() == Anchor::Free {
+            pills = pills.push(button::secondary(
+                &t!("w6-room-jump-bottom"),
+                Some(app::Message::Room(Message::JumpToBottom)),
+            ));
+        }
+        pills.into()
+    }
+
+    /// The typing line, when someone is typing.
+    fn typing_line<'a>(&'a self) -> Option<Element<'a, app::Message>> {
+        let line = self.typing_line.as_deref()?;
+        let tokens = theme::active();
+        Some(
+            container(
+                text(line)
+                    .size(tokens.font.size_body_sm)
+                    .color(tokens.colors.text_secondary),
+            )
+            .padding([tokens.space.x1, tokens.space.x4])
+            .width(Length::Fill)
+            .into(),
+        )
+    }
+
+    /// The name of `user` as the timeline shows it: the sender name of its latest event, or
+    /// the user ID when the timeline has none.
+    fn display_name(&self, user: &UserId) -> String {
+        self.list
+            .items()
+            .iter()
+            .rev()
+            .find_map(|item| match &item.kind {
+                TimelineItemKind::Event(event) if &event.sender == user => {
+                    event.sender_name.clone()
+                }
+                _ => None,
+            })
+            .unwrap_or_else(|| user.as_str().to_owned())
+    }
+}
+
+/// The typing line for `names`: "Alice is typing…", "Alice and Bob are typing…", or
+/// "Alice and 2 others are typing…" (the others than the first). `None` when nobody types.
+fn typing_text(names: &[String]) -> Option<String> {
+    match names {
+        [] => None,
+        [name] => Some(t!("w6-room-typing-one", name = name.as_str())),
+        [first, second] => Some(t!(
+            "w6-room-typing-two",
+            first = first.as_str(),
+            second = second.as_str()
+        )),
+        [first, rest @ ..] => Some(t!(
+            "w6-room-typing-many",
+            first = first.as_str(),
+            count = rest.len()
+        )),
+    }
+}
+
+/// Maps the window events of the room view to messages: a file dropped on the window.
+fn file_dropped(
+    event: iced::Event,
+    _status: event::Status,
+    _window: window::Id,
+) -> Option<Message> {
+    match event {
+        iced::Event::Window(window::Event::FileDropped(path)) => Some(Message::FileDropped(path)),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use lattice_core::api::{Area, ErrorKind, EventId, RoomsCmd};
+
+    /// Page size of the backwards pagination in the tests.
+    const PAGE: u16 = PAGE_SIZE;
+
+    fn summary(id: &str, membership: Membership) -> RoomSummary {
+        RoomSummary {
+            id: RoomId::from(id),
+            name: "Design review".to_owned(),
+            avatar: None,
+            last_message: None,
+            timestamp_ms: None,
+            unread_count: 0,
+            highlight_count: 0,
+            marked_unread: false,
+            is_dm: false,
+            is_encrypted: true,
+            is_favourite: false,
+            is_low_priority: false,
+            is_space: false,
+            membership,
+        }
+    }
+
+    fn joined(id: &str) -> RoomSummary {
+        summary(id, Membership::Joined)
+    }
+
+    fn invited(id: &str) -> RoomSummary {
+        summary(id, Membership::Invited)
+    }
+
+    fn watches_typing(outbox: &[Command], room: &str) -> bool {
+        outbox.iter().any(|command| {
+            matches!(
+                command,
+                Command::Timeline(TimelineCmd::WatchTyping { room: watched })
+                    if watched.as_str() == room
+            )
+        })
+    }
+
+    #[test]
+    fn open_joined_room_watches_typing() {
+        let mut state = State::default();
+        state.open(joined("!design:lattice.test"));
+        assert!(watches_typing(&state.take_outbox(), "!design:lattice.test"));
+    }
+
+    #[test]
+    fn open_invite_asks_for_preview() {
+        let mut state = State::default();
+        state.open(invited("!team:lattice.test"));
+        let outbox = state.take_outbox();
+        assert!(
+            outbox.iter().any(|command| matches!(
+                command,
+                Command::Rooms(RoomsCmd::GetInvitePreview { .. })
+            )),
+            "{outbox:?}"
+        );
+    }
+
+    #[test]
+    fn switching_rooms_closes_previous_timeline() {
+        let mut state = State::default();
+        state.open(joined("!design:lattice.test"));
+        state.take_outbox();
+        state.open(joined("!other:lattice.test"));
+        let outbox = state.take_outbox();
+        assert!(
+            outbox.iter().any(|command| matches!(
+                command,
+                Command::Timeline(TimelineCmd::Close { room }) if room.as_str() == "!design:lattice.test"
+            )),
+            "{outbox:?}"
+        );
+        assert!(watches_typing(&outbox, "!other:lattice.test"));
+        assert_eq!(
+            state.current().map(RoomId::as_str),
+            Some("!other:lattice.test")
+        );
+    }
+
+    #[test]
+    fn timeline_room_is_none_for_invites() {
+        let mut state = State::default();
+        state.open(invited("!team:lattice.test"));
+        assert!(state.timeline_room().is_none());
+        assert_eq!(
+            state.current().map(RoomId::as_str),
+            Some("!team:lattice.test")
+        );
+    }
+
+    #[test]
+    fn start_edge_queues_pagination() {
+        let mut state = State::default();
+        state.open(joined("!design:lattice.test"));
+        state.take_outbox();
+        let _ = state.on_diff(ListDiff::Append(Vec::new()));
+        let outbox = state.take_outbox();
+        assert!(
+            outbox.iter().any(|command| matches!(
+                command,
+                Command::Timeline(TimelineCmd::PaginateBackwards { num_events, .. })
+                    if *num_events == PAGE
+            )),
+            "{outbox:?}"
+        );
+    }
+
+    #[test]
+    fn paginated_hit_start_stops_pagination() {
+        let mut state = State::default();
+        state.open(joined("!design:lattice.test"));
+        state.take_outbox();
+        let _ = state.on_diff(ListDiff::Append(Vec::new()));
+        let request = state
+            .take_outbox()
+            .into_iter()
+            .find_map(|command| match command {
+                Command::Timeline(TimelineCmd::PaginateBackwards { request, .. }) => Some(request),
+                _ => None,
+            })
+            .expect("a pagination request");
+        state.on_event(&Event::Timeline(TimelineEvt::Paginated {
+            request,
+            room: RoomId::from("!design:lattice.test"),
+            hit_start: true,
+        }));
+        let _ = state.on_diff(ListDiff::Append(Vec::new()));
+        let outbox = state.take_outbox();
+        assert!(
+            !outbox.iter().any(|command| matches!(
+                command,
+                Command::Timeline(TimelineCmd::PaginateBackwards { .. })
+            )),
+            "{outbox:?}"
+        );
+    }
+
+    #[test]
+    fn typing_text_for_one_two_and_many() {
+        let names = |list: &[&str]| list.iter().map(|name| name.to_string()).collect::<Vec<_>>();
+        assert_eq!(
+            typing_text(&names(&["Alice"])).as_deref(),
+            Some("Alice is typing…")
+        );
+        assert_eq!(
+            typing_text(&names(&["Alice", "Bob"])).as_deref(),
+            Some("Alice and Bob are typing…")
+        );
+        assert_eq!(typing_text(&[]), None);
+    }
+
+    #[test]
+    fn typing_many_uses_plural() {
+        let names = |list: &[&str]| list.iter().map(|name| name.to_string()).collect::<Vec<_>>();
+        assert_eq!(
+            typing_text(&names(&["Alice", "Bob", "Carol"])).as_deref(),
+            Some("Alice and 2 others are typing…")
+        );
+        assert_eq!(
+            typing_text(&names(&["Alice", "Bob", "Carol", "Dan"])).as_deref(),
+            Some("Alice and 3 others are typing…")
+        );
+        assert_eq!(
+            crate::t!("w6-room-typing-many", first = "Alice", count = 1usize),
+            "Alice and 1 other are typing…"
+        );
+    }
+
+    #[test]
+    fn set_summary_ignores_other_rooms() {
+        let mut state = State::default();
+        state.open(joined("!design:lattice.test"));
+        state.take_outbox();
+        state.set_summary(summary("!other:lattice.test", Membership::Left));
+        assert!(state.take_outbox().is_empty());
+        assert_eq!(
+            state.current().map(RoomId::as_str),
+            Some("!design:lattice.test")
+        );
+        assert!(state.timeline_room().is_some());
+    }
+
+    #[test]
+    fn invited_to_joined_watches_typing() {
+        let mut state = State::default();
+        state.open(invited("!team:lattice.test"));
+        state.take_outbox();
+        state.set_summary(joined("!team:lattice.test"));
+        assert!(watches_typing(&state.take_outbox(), "!team:lattice.test"));
+        assert!(state.timeline_room().is_some());
+    }
+
+    fn target(id: &str) -> actions::Target {
+        actions::Target {
+            room: RoomId::from("!design:lattice.test"),
+            key: EventKey::Remote(EventId::from(id)),
+        }
+    }
+
+    /// A timeline item of one message, with the event ID `id`.
+    fn message_item(id: &str) -> TimelineItem {
+        use lattice_core::api::timeline::{
+            EventItem, MessageContent, MessageKind, TimelineContent, TimelineItemId,
+        };
+        TimelineItem {
+            id: TimelineItemId(id.to_owned()),
+            kind: TimelineItemKind::Event(Box::new(EventItem {
+                key: EventKey::Remote(EventId::from(id)),
+                sender: UserId::from("@alice:lattice.test"),
+                sender_name: Some("Alice".to_owned()),
+                sender_avatar: None,
+                timestamp_ms: 0,
+                is_own: false,
+                content: TimelineContent::Message(MessageContent {
+                    body: "Hello".to_owned(),
+                    formatted_html: None,
+                    kind: MessageKind::Text,
+                }),
+                reactions: Vec::new(),
+                read_by: Vec::new(),
+                send_state: None,
+                edited: false,
+                in_reply_to: None,
+                thread_root: None,
+                thread_summary: None,
+                shield: None,
+                can_edit: false,
+                can_reply: true,
+            })),
+        }
+    }
+
+    #[test]
+    fn reply_action_shows_up_in_intents() {
+        let mut state = State::default();
+        state.open(joined("!design:lattice.test"));
+        let _ = state.update(Message::Action(actions::Message::Reply(target("$reply"))));
+        assert_eq!(
+            state.take_intents(),
+            vec![Intent::Reply(EventKey::Remote(EventId::from("$reply")))]
+        );
+    }
+
+    #[test]
+    fn confirm_remove_after_ask_queues_redact() {
+        let mut state = State::default();
+        state.open(joined("!design:lattice.test"));
+        state.take_outbox();
+        let _ = state.update(Message::Action(actions::Message::AskRemove(target(
+            "$gone",
+        ))));
+        let _ = state.update(Message::Action(actions::Message::ConfirmRemove));
+        let outbox = state.take_outbox();
+        assert!(
+            outbox.iter().any(|command| matches!(
+                command,
+                Command::Timeline(TimelineCmd::Redact { key, .. })
+                    if *key == EventKey::Remote(EventId::from("$gone"))
+            )),
+            "{outbox:?}"
+        );
+    }
+
+    #[test]
+    fn close_queues_close_and_stop_watching_typing() {
+        let mut state = State::default();
+        state.open(joined("!design:lattice.test"));
+        state.take_outbox();
+        state.close();
+        let outbox = state.take_outbox();
+        assert!(
+            outbox
+                .iter()
+                .any(|command| matches!(command, Command::Timeline(TimelineCmd::StopWatchTyping)))
+        );
+        assert!(outbox.iter().any(|command| matches!(
+            command,
+            Command::Timeline(TimelineCmd::Close { room }) if room.as_str() == "!design:lattice.test"
+        )));
+        assert!(state.current().is_none());
+    }
+
+    #[test]
+    fn on_diff_is_ignored_when_not_joined() {
+        let mut state = State::default();
+        state.open(invited("!team:lattice.test"));
+        state.take_outbox();
+        let _ = state.on_diff(ListDiff::Reset(vec![message_item("$stale")]));
+        assert!(state.list.items().is_empty());
+        assert!(state.take_outbox().is_empty());
+    }
+
+    #[test]
+    fn joined_to_left_closes_the_timeline() {
+        let mut state = State::default();
+        state.open(joined("!design:lattice.test"));
+        state.take_outbox();
+        state.set_summary(summary("!design:lattice.test", Membership::Left));
+        let outbox = state.take_outbox();
+        assert!(
+            outbox
+                .iter()
+                .any(|command| matches!(command, Command::Timeline(TimelineCmd::Close { .. })))
+        );
+        assert!(state.timeline_room().is_none());
+    }
+
+    #[test]
+    fn paginate_error_frees_the_edge() {
+        let mut state = State::default();
+        state.open(joined("!design:lattice.test"));
+        state.take_outbox();
+        let _ = state.on_diff(ListDiff::Append(Vec::new()));
+        let request = state
+            .take_outbox()
+            .into_iter()
+            .find_map(|command| match command {
+                Command::Timeline(TimelineCmd::PaginateBackwards { request, .. }) => Some(request),
+                _ => None,
+            })
+            .expect("a pagination request");
+        state.on_event(&Event::Error {
+            area: Area::Timeline,
+            request: Some(request),
+            kind: ErrorKind::Network,
+        });
+        assert!(state.paginate_request.is_none());
+        let _ = state.on_diff(ListDiff::Append(Vec::new()));
+        assert!(
+            state.take_outbox().iter().any(|command| matches!(
+                command,
+                Command::Timeline(TimelineCmd::PaginateBackwards { .. })
+            )),
+            "a failed page can be asked again"
+        );
+    }
+
+    #[test]
+    fn accept_invite_queues_command() {
+        let mut state = State::default();
+        state.open(invited("!team:lattice.test"));
+        state.take_outbox();
+        let _ = state.update(Message::Invite(invite::Message::Accept));
+        let outbox = state.take_outbox();
+        assert!(
+            outbox.iter().any(|command| matches!(
+                command,
+                Command::Rooms(RoomsCmd::AcceptInvite { room, .. }) if room.as_str() == "!team:lattice.test"
+            )),
+            "{outbox:?}"
+        );
     }
 }
