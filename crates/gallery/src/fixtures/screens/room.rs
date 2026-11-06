@@ -225,6 +225,7 @@ fn room(id: &str, name: &str, membership: Membership) -> RoomSummary {
         unread_count: 0,
         highlight_count: 0,
         marked_unread: false,
+        topic: None,
         is_dm: false,
         is_encrypted: true,
         is_favourite: false,
