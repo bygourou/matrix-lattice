@@ -27,6 +27,10 @@ w5-emoji-attribution = Emoji graphics: Twemoji, © Twitter, Inc. and other contr
 # Display widgets (W5.3a): the text shown next to a spinner. Element: "Loading".
 w5-spinner-label = Loading
 
+# Composer (W5.6a): the hint in the empty message box. Same text as Element's
+# composer.placeholder_encrypted (reference/element-web en_EN.json).
+w5-composer-placeholder = Send a message…
+
 # Local time (ui::widgets::time). The parts of a clock or a date are passed in as arguments,
 # so a language can reorder them; the zero padding of the minutes is done in code.
 w5-time-today = Today

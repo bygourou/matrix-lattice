@@ -3,6 +3,7 @@
 use crate::registry::Page;
 
 pub mod avatar_buttons;
+pub mod composer;
 pub mod display_basics;
 pub mod emoji;
 pub mod inputs;
@@ -24,6 +25,7 @@ pub fn all() -> Vec<Page> {
         overlays_menu::page(),
         rich_text::page(),
         time::page(),
+        composer::page(),
     ]
 }
 #[cfg(test)]
