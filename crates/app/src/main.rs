@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex};
 use lattice_core::Core;
 use lattice_core::ports::CoreConfig;
 use platform::cli::CliArgs;
+use platform::dialogs::{FileDialogs, SystemDialogs};
 use platform::instance::{Acquired, ForwardedArgs};
 use platform::open::SystemOpener;
 use platform::paths::AppPaths;
@@ -98,6 +99,8 @@ fn main() -> anyhow::Result<()> {
         read_clipboard_image: glue::clipboard_reader(),
         on_notification,
         close_to_tray,
+        pick_files: Arc::new(|title| SystemDialogs.pick_files(&title, &[])),
+        save_file: Arc::new(|title, name| SystemDialogs.save_file(&title, &name, &[])),
     };
     ui::run(core, host)?;
 
