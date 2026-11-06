@@ -213,11 +213,12 @@ async fn authorize(
     Ok(())
 }
 
-/// The metadata sent when registering the client. Built as JSON: the SDK's typed metadata needs a
-/// `client_uri`, which the brand crate does not define.
+/// The metadata sent when registering the client. Built as JSON so that the redirect and the
+/// native application type are exactly what we mean.
 fn client_metadata(redirect: &Url) -> Result<Raw<ClientMetadata>, SessionError> {
     let metadata = json!({
         "client_name": brand::APP_NAME,
+        "client_uri": brand::APP_URL,
         "application_type": "native",
         "redirect_uris": [redirect.as_str()],
         "grant_types": ["authorization_code", "refresh_token"],
