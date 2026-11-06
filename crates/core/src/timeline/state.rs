@@ -1,6 +1,7 @@
 //! State-event content → view-model (W3.9): membership, profile and other state changes
 //! shown as a line in the timeline.
 
+use matrix_sdk::ruma::events::room::member::RoomMemberEventContent;
 use matrix_sdk::ruma::events::{RedactContent, StateEventContentChange, StaticStateEventContent};
 use matrix_sdk_ui::timeline::{
     AnyOtherStateEventContentChange, MemberProfileChange, MembershipChange as SdkMembership,
@@ -28,17 +29,27 @@ pub(super) fn state_content(content: &TimelineItemContent) -> Option<TimelineCon
 }
 
 /// Membership change → line. The SDK gives no change when it cannot compute one; such
-/// events map to `NotImplemented`, which the UI hides. The reason is dropped by redaction.
+/// events map to `NotImplemented`, which the UI hides.
 fn membership_to_vm(change: &RoomMembershipChange) -> TimelineContent {
-    let reason = match change.content() {
-        StateEventContentChange::Original { content, .. } => content.reason.clone(),
-        StateEventContentChange::Redacted(_) => None,
-    };
+    let (reason, user_name) = member_fields(change.content());
     TimelineContent::Membership(MembershipChange {
         user: UserId::from(change.user_id().to_string()),
         change: membership_kind(change.change().unwrap_or(SdkMembership::None)),
         reason,
+        user_name,
     })
+}
+
+/// The reason and the display name a membership event gives. Redaction drops both.
+fn member_fields(
+    content: &StateEventContentChange<RoomMemberEventContent>,
+) -> (Option<String>, Option<String>) {
+    match content {
+        StateEventContentChange::Original { content, .. } => {
+            (content.reason.clone(), content.displayname.clone())
+        }
+        StateEventContentChange::Redacted(_) => (None, None),
+    }
 }
 
 /// Maps every SDK membership change. No `_` arm: a new SDK variant breaks the build.
@@ -150,7 +161,7 @@ mod tests {
     use matrix_sdk::ruma::events::StateEventContentChange;
     use matrix_sdk::ruma::events::room::{
         avatar::RoomAvatarEventContent, canonical_alias::RoomCanonicalAliasEventContent,
-        create::RoomCreateEventContent, name::RoomNameEventContent,
+        create::RoomCreateEventContent, member::MembershipState, name::RoomNameEventContent,
         tombstone::RoomTombstoneEventContent, topic::RoomTopicEventContent,
     };
     use matrix_sdk::ruma::{owned_mxc_uri, owned_room_alias_id, owned_room_id};
@@ -174,6 +185,22 @@ mod tests {
 
     fn state(content: Any) -> TimelineContent {
         other_state_to_vm(&content)
+    }
+
+    #[test]
+    fn join_keeps_the_display_name_of_the_event() {
+        let mut member = RoomMemberEventContent::new(MembershipState::Join);
+        member.displayname = Some("Alice".into());
+        assert_eq!(
+            member_fields(&original(member)),
+            (None, Some("Alice".into()))
+        );
+    }
+
+    #[test]
+    fn join_without_display_name_has_none() {
+        let member = RoomMemberEventContent::new(MembershipState::Join);
+        assert_eq!(member_fields(&original(member)), (None, None));
     }
 
     #[test]

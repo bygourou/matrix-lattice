@@ -7,11 +7,57 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use tokio::sync::oneshot;
+use url::Url;
 
-use crate::api::RequestId;
+use crate::api::{Event, RequestId, SessionEvt};
+use crate::ctx::CoreCtx;
+use crate::ports::UrlOpener;
 
 /// How long a browser login may wait for the user before it fails.
 pub(super) const LOGIN_TIMEOUT: Duration = Duration::from_secs(10 * 60);
+
+/// Opens the login page `url` in the system browser, then tells the UI to wait for the user. When
+/// the browser cannot be opened, the URL is sent so the user can copy it, and the login keeps
+/// waiting.
+pub(super) async fn open_browser(
+    ctx: &CoreCtx,
+    opener: Arc<dyn UrlOpener>,
+    request: RequestId,
+    url: String,
+) {
+    if !try_open(opener, url.clone()).await {
+        ctx.emit(Event::Session(SessionEvt::LoginBrowserOpenFailed {
+            request,
+            url,
+        }));
+    }
+    ctx.emit(Event::Session(SessionEvt::LoginWaitingForBrowser {
+        request,
+    }));
+}
+
+/// Whether the system browser was started on `url`. The URL must parse; the opener may block, so
+/// it runs on a blocking thread.
+async fn try_open(opener: Arc<dyn UrlOpener>, url: String) -> bool {
+    let url = match Url::parse(&url) {
+        Ok(url) => url,
+        Err(err) => {
+            tracing::warn!(error = %err, "the login URL is not valid");
+            return false;
+        }
+    };
+    match tokio::task::spawn_blocking(move || opener.open(&url)).await {
+        Ok(Ok(())) => true,
+        Ok(Err(err)) => {
+            tracing::warn!(error = %err, "opening the browser failed");
+            false
+        }
+        Err(err) => {
+            tracing::warn!(error = %err, "opening the browser failed");
+            false
+        }
+    }
+}
 
 /// The browser logins in flight, by request. Cheap to clone: the clones share the registry.
 #[derive(Debug, Default, Clone)]

@@ -888,6 +888,7 @@ mod tests {
             "$utd",
             TimelineContent::UnableToDecrypt {
                 reason: "missing key".to_owned(),
+                cause: lattice_core::api::crypto::UtdReason::Unknown,
             },
             false,
         );

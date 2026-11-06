@@ -16,6 +16,7 @@ use matrix_sdk_ui::timeline::{
     VirtualTimelineItem,
 };
 
+use crate::api::crypto::UtdReason;
 use crate::api::media::MediaRef;
 use crate::api::timeline::{
     EventItem, EventKey, FileInfo, ImageInfo, MessageContent, MessageKind, ReactionGroup,
@@ -23,6 +24,7 @@ use crate::api::timeline::{
     TimelineItemId, TimelineItemKind, VideoInfo, VirtualItem,
 };
 use crate::api::{EventId, MxcUri, UserId};
+use crate::crypto::classify_utd;
 
 use super::state;
 
@@ -184,9 +186,10 @@ pub(super) fn content_to_vm(content: &TimelineItemContent) -> TimelineContent {
             MsgLikeKind::Sticker(sticker) => sticker_to_vm(sticker),
             MsgLikeKind::Poll(_) => unsupported("m.poll.start"),
             MsgLikeKind::Redacted => TimelineContent::Redacted,
-            MsgLikeKind::UnableToDecrypt(encrypted) => TimelineContent::UnableToDecrypt {
-                reason: utd_reason(encrypted),
-            },
+            MsgLikeKind::UnableToDecrypt(encrypted) => {
+                let (reason, cause) = utd_reason(encrypted);
+                TimelineContent::UnableToDecrypt { reason, cause }
+            }
             MsgLikeKind::Other(other) => unsupported(&other.event_type().to_string()),
             MsgLikeKind::LiveLocation(_) => unsupported("org.matrix.msc3672.beacon_info"),
         },
@@ -220,15 +223,24 @@ fn unsupported(description: &str) -> TimelineContent {
     }
 }
 
-/// Why an event could not be decrypted, as a short sentence for the user.
-fn utd_reason(encrypted: &EncryptedMessage) -> String {
+/// Why an event could not be decrypted: a short sentence for the user, and the typed cause.
+fn utd_reason(encrypted: &EncryptedMessage) -> (String, UtdReason) {
     match encrypted {
-        EncryptedMessage::MegolmV1AesSha2 { cause, .. } => utd_cause_text(*cause).to_owned(),
-        EncryptedMessage::OlmV1Curve25519AesSha2 { .. } => {
-            "Encrypted with an Olm message this device cannot read".to_owned()
-        }
-        EncryptedMessage::Unknown => "Encrypted with an unknown algorithm".to_owned(),
+        EncryptedMessage::MegolmV1AesSha2 { cause, .. } => megolm_utd(cause),
+        EncryptedMessage::OlmV1Curve25519AesSha2 { .. } => (
+            "Encrypted with an Olm message this device cannot read".to_owned(),
+            UtdReason::Unknown,
+        ),
+        EncryptedMessage::Unknown => (
+            "Encrypted with an unknown algorithm".to_owned(),
+            UtdReason::Unknown,
+        ),
     }
+}
+
+/// A Megolm UTD: the sentence for the cause, and the reason the UI words.
+fn megolm_utd(cause: &UtdCause) -> (String, UtdReason) {
+    (utd_cause_text(*cause).to_owned(), classify_utd(cause))
 }
 
 fn utd_cause_text(cause: UtdCause) -> &'static str {
@@ -835,10 +847,48 @@ mod tests {
         // A shield needs encryption info, which only a decrypted event has: none here.
         assert_eq!(event.shield, None);
         assert!(
-            matches!(&event.content, TimelineContent::UnableToDecrypt { reason } if !reason.is_empty()),
+            matches!(&event.content, TimelineContent::UnableToDecrypt { reason, .. } if !reason.is_empty()),
             "{:?}",
             event.content
         );
+    }
+
+    #[tokio::test]
+    async fn join_gives_the_display_name() {
+        let (_server, client, timeline) = timeline_with(vec![json!({
+            "type": "m.room.member",
+            "event_id": "$join:localhost",
+            "sender": "@alice:localhost",
+            "origin_server_ts": 1_700_000_000_000u64,
+            "state_key": "@alice:localhost",
+            "content": {
+                "membership": "join",
+                "displayname": "Alice A."
+            }
+        })])
+        .await;
+        let own = client.user_id().expect("logged in").to_owned();
+
+        let events = event_items(&timeline, &own).await;
+
+        let [event] = events.as_slice() else {
+            panic!("expected one event, got {events:?}");
+        };
+        assert!(
+            matches!(&event.content, TimelineContent::Membership(m) if m.user_name.as_deref() == Some("Alice A.")),
+            "{:?}",
+            event.content
+        );
+    }
+
+    #[test]
+    fn megolm_utd_carries_typed_cause() {
+        let (text, reason) = megolm_utd(&UtdCause::SentBeforeWeJoined);
+        assert_eq!(reason, UtdReason::SentBeforeJoined);
+        assert_eq!(text, "Sent before you joined the room");
+
+        let (_, reason) = megolm_utd(&UtdCause::WithheldBySender);
+        assert_eq!(reason, UtdReason::WithheldBySender);
     }
 
     #[tokio::test]
