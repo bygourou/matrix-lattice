@@ -1,0 +1,119 @@
+//! Device verification steps: choose the method, wait for the other device, compare the SAS
+//! (emoji, or decimals), and the outcome. Layout and colours come from the active tokens.
+
+use iced::widget::{column, row, text};
+use iced::{Element, Length};
+use lattice_core::api::crypto::SasEmoji;
+
+use super::{Finished, Message, State, Step, actions, cancel, close, hint, line, warning};
+use crate::t;
+use crate::theme;
+use crate::widgets::button;
+
+/// Renders the verification step of `state`.
+pub fn view(state: &State) -> Element<'_, Message> {
+    let tokens = theme::active();
+    let body: Vec<Element<'_, Message>> = match &state.step {
+        Step::Choose => vec![
+            line(t!("w6-verify-choose")),
+            actions(vec![
+                button::primary(
+                    &t!("w6-verify-with-device"),
+                    Some(Message::VerifyWithDevice),
+                )
+                .into(),
+                button::secondary(&t!("w6-verify-with-key"), Some(Message::UseRecoveryKey)).into(),
+                cancel(),
+            ]),
+            // The way out when no other device can answer: reset the identity instead.
+            actions(vec![
+                button::link(&t!("w6-verify-cant-confirm"), Some(Message::CantConfirm)).into(),
+            ]),
+        ],
+        Step::Waiting | Step::Working => {
+            let status = match state.step {
+                Step::Waiting => t!("w6-verify-waiting"),
+                _ => t!("w6-verify-working"),
+            };
+            vec![hint(status), actions(vec![cancel()])]
+        }
+        Step::Sas { emojis, decimals } => {
+            let mut body = Vec::new();
+            match emojis {
+                Some(list) => {
+                    body.push(hint(t!("w6-verify-emoji-intro")));
+                    body.push(emoji_row(list));
+                }
+                None => {
+                    body.push(hint(t!("w6-verify-decimals-intro")));
+                    // Strings, not numbers: Fluent groups digits (1,234), and the user
+                    // compares these numbers digit by digit.
+                    body.push(line(t!(
+                        "w6-verify-decimals",
+                        first = decimals.0.to_string(),
+                        second = decimals.1.to_string(),
+                        third = decimals.2.to_string(),
+                    )));
+                }
+            }
+            body.push(actions(vec![
+                button::primary(&t!("w6-verify-match"), Some(Message::SasMatch)).into(),
+                button::destructive_secondary(
+                    &t!("w6-verify-mismatch"),
+                    Some(Message::SasMismatch),
+                )
+                .into(),
+            ]));
+            body
+        }
+        Step::Done(Finished::Verified) => {
+            vec![line(t!("w6-verify-done")), actions(vec![close(true)])]
+        }
+        Step::Mismatched => vec![
+            warning(t!("w6-verify-mismatched")),
+            actions(vec![close(false)]),
+        ],
+        Step::Cancelled { by_us } => {
+            let reason = if *by_us {
+                t!("w6-verify-cancelled-by-us")
+            } else {
+                t!("w6-verify-cancelled-by-them")
+            };
+            vec![hint(reason), actions(vec![close(false)])]
+        }
+        Step::Failed => vec![warning(t!("w6-verify-failed")), actions(vec![close(false)])],
+        // Recovery steps are rendered by `recovery`; `Idle` shows nothing.
+        Step::Idle
+        | Step::Done(Finished::Recovered | Finished::Reset)
+        | Step::EnterKey { .. }
+        | Step::RecoveryWorking
+        | Step::ShowKey
+        | Step::ResetWorking
+        | Step::ResetPassword { .. }
+        | Step::ResetBrowser => Vec::new(),
+    };
+    column(body)
+        .spacing(tokens.space.x2)
+        .width(Length::Fill)
+        .into()
+}
+
+/// The seven emoji of the SAS, each with its English name (untranslated for now).
+fn emoji_row<'a>(list: &[SasEmoji]) -> Element<'a, Message> {
+    let tokens = theme::active();
+    let cells: Vec<Element<'a, Message>> = list
+        .iter()
+        .map(|emoji| {
+            column![
+                text(emoji.symbol.clone())
+                    .size(tokens.font.size_heading_lg)
+                    .font(theme::fonts::EMOJI),
+                hint(emoji.description.clone()),
+            ]
+            .spacing(tokens.space.x1)
+            .align_x(iced::Center)
+            .into()
+        })
+        .collect();
+    row(cells).spacing(tokens.space.x2).into()
+}

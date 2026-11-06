@@ -63,20 +63,14 @@ pub fn layout<'a>(state: &'a State, panes: Panes<'a>) -> Element<'a, app::Messag
     column(stack).height(Length::Fill).into()
 }
 
-/// The left column: the slots of the space bar, then the right panel and settings buttons
-/// at the bottom.
+/// The left column: the slots of the space bar, then the settings button at the bottom. The
+/// right panel toggle is in the room header.
 fn space_bar<'a>(
     tokens: &Tokens,
     slots: Vec<Element<'a, app::Message>>,
 ) -> Element<'a, app::Message> {
     let mut items = slots;
     items.push(Space::new().height(Length::Fill).into());
-    items.push(tooltip::tooltip(
-        icon::icon_button(Icon::Info, ICON_SIZE, Some(Message::ToggleRightPanel))
-            .map(app::Message::Shell),
-        &t!("shell-toggle-right-panel"),
-        Position::Right,
-    ));
     items.push(tooltip::tooltip(
         icon::icon_button(Icon::Settings, ICON_SIZE, Some(Message::OpenSettings))
             .map(app::Message::Shell),
