@@ -7,8 +7,8 @@
 //! registering them in that file's `register` function.
 //!
 //! Rule for W6 screens: every registry a screen hosts must be rendered through
-//! [`Registry::views`]. A registry that is never queried silently hides every entry
-//! contributed to it.
+//! [`Registry::views`], or [`Registry::menu_items`] for the room and message menus. A
+//! registry that is never queried silently hides every entry contributed to it.
 //!
 //! Targets carry IDs only; an entry looks up whatever else it needs in its own state
 //! through [`ExtCtx`] (W6 may ask W9 to add fields to a target).
@@ -35,9 +35,26 @@ pub trait Extension<T> {
     fn key(&self) -> &'static str;
 
     /// Renders the entry for `target`, or returns `None` when it does not apply to it.
-    fn view<'a>(&'a self, ctx: &ExtCtx<'a>, target: &T)
-    -> Option<Element<'a, crate::app::Message>>;
+    /// Menu registries (room and message menus) use [`Extension::menu_items`] instead.
+    fn view<'a>(
+        &'a self,
+        ctx: &ExtCtx<'a>,
+        target: &T,
+    ) -> Option<Element<'a, crate::app::Message>> {
+        let _ = (ctx, target);
+        None
+    }
+
+    /// Menu items this entry adds for `target` (empty when it does not apply). Menus
+    /// stay plain data, so hosts render them with `widgets::menu` like their own items.
+    fn menu_items(&self, ctx: &ExtCtx<'_>, target: &T) -> Vec<MenuItem> {
+        let _ = (ctx, target);
+        Vec::new()
+    }
 }
+
+/// A menu item contributed by an extension.
+pub type MenuItem = crate::widgets::menu::Item<crate::app::Message>;
 
 /// Target of the room context menu. Hosted by the room list (one row per room).
 #[derive(Clone, Debug, PartialEq)]
@@ -145,6 +162,15 @@ impl<T> Registry<T> {
         self.entries
             .iter()
             .filter_map(|entry| entry.view(ctx, target))
+            .collect()
+    }
+
+    /// Menu items of every entry for `target`, in registration order. Hosts of a menu
+    /// registry append these to their own items (after a separator when not empty).
+    pub fn menu_items(&self, ctx: &ExtCtx<'_>, target: &T) -> Vec<MenuItem> {
+        self.entries
+            .iter()
+            .flat_map(|entry| entry.menu_items(ctx, target))
             .collect()
     }
 }
@@ -319,6 +345,43 @@ mod tests {
         assert_eq!(registry.views(&ctx, &SpaceBarTarget).len(), 1);
         assert_eq!(registry.len(), 2);
         assert_eq!(registry.keys(), vec!["test.hidden", Dummy::KEY]);
+    }
+
+    /// Dummy menu entry: one item, no view.
+    struct MenuEntry;
+
+    impl<T> Extension<T> for MenuEntry {
+        fn key(&self) -> &'static str {
+            "test.menu"
+        }
+
+        fn menu_items(&self, _ctx: &ExtCtx<'_>, _target: &T) -> Vec<MenuItem> {
+            vec![crate::widgets::menu::Item::Action {
+                label: "Extra".to_owned(),
+                icon: None,
+                on_select: None,
+                destructive: false,
+            }]
+        }
+    }
+
+    #[test]
+    fn menu_items_are_collected_in_order_and_views_default_to_none() {
+        let mut registry: Registry<RoomTarget> = Registry::default();
+        registry.register(Box::new(MenuEntry));
+        registry.register(Box::new(Dummy));
+        registry.register(Box::new(MenuEntry));
+        let extras: extras::State = Default::default();
+        let call: call::State = Default::default();
+        let ctx = ExtCtx {
+            extras: &extras,
+            call: &call,
+        };
+        let target = RoomTarget {
+            room: RoomId::from("!room:example.org"),
+        };
+        assert_eq!(registry.menu_items(&ctx, &target).len(), 2);
+        assert_eq!(registry.views(&ctx, &target).len(), 1);
     }
 
     #[test]

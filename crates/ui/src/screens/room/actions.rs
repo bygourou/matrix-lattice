@@ -1,0 +1,1027 @@
+//! Tile actions (W6): the hover action bar and the context menu of a timeline event.
+//!
+//! Interface stub written by the W6 orchestrator for wave 2: task 6.4c1 fills it in. The room
+//! view (6.4a) wraps each event tile with `decorate`, shows `overlay` over the room, and
+//! merges `take_outbox` / `take_intents` into its own: keep these signatures.
+//!
+//! The copy of a text or a link is a clipboard [`Task`], which only the app can run: the room
+//! view returns [`State::take_task`] from its `update`, after `update` of this module.
+
+use iced::alignment::{Horizontal, Vertical};
+use iced::widget::{Space, button as iced_button, container, hover, row, text};
+use iced::{Border, Element, Length, Point, Task};
+use lattice_core::api::timeline::{EventItem, EventKey, SendState, TimelineCmd, TimelineContent};
+use lattice_core::api::{Command, EventId, RequestId, RoomId};
+
+use crate::app;
+use crate::extensions::{ExtCtx, Extensions};
+use crate::i18n::tr;
+use crate::t;
+use crate::theme;
+use crate::widgets::button;
+use crate::widgets::icon::{self, Icon};
+use crate::widgets::menu::{self, ContextMenuState, Item, Menu};
+use crate::widgets::modal::{self, Dialog};
+use crate::widgets::tooltip::{self, Position};
+
+/// Size of the icons of the bar, in logical pixels.
+const ICON_SIZE: f32 = 16.0;
+
+/// The quick reactions of the bar: the emoji, and the key of its tooltip.
+const QUICK_REACTIONS: [(&str, &str); 3] = [
+    ("👍", "w6-actions-react-thumbs-up"),
+    ("❤️", "w6-actions-react-heart"),
+    ("😂", "w6-actions-react-laugh"),
+];
+
+/// The event an action applies to: its room and its key.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Target {
+    /// The room of the event.
+    pub room: RoomId,
+    /// The event (a local echo or a remote one).
+    pub key: EventKey,
+}
+
+/// Action state: the open context menu and the pending confirmation.
+#[derive(Debug, Default)]
+pub struct State {
+    /// Position of the right-click context menu. `menu_for` says which event it is open for.
+    menu: ContextMenuState,
+    /// The event whose right-click menu is open.
+    menu_for: Option<Target>,
+    /// The event whose options menu (opened from its bar) is open.
+    options_for: Option<Target>,
+    /// The event waiting for the remove confirmation.
+    pending_remove: Option<Target>,
+    /// Commands waiting for the app to send them.
+    outbox: Vec<Command>,
+    /// What the actions ask the app to do, waiting for the room view.
+    intents: Vec<Intent>,
+    /// The clipboard copy asked for, waiting for the app to run it.
+    task: Option<Task<Message>>,
+}
+
+/// Action messages.
+#[derive(Debug, Clone)]
+pub enum Message {
+    /// A quick reaction: toggles `reaction` on the event.
+    React {
+        /// The event reacted to.
+        target: Target,
+        /// The emoji.
+        reaction: String,
+    },
+    /// Reply to the event.
+    Reply(Target),
+    /// Edit the event.
+    Edit(Target),
+    /// Retry a failed local echo.
+    Retry(Target),
+    /// Cancel a failed local echo.
+    Cancel(Target),
+    /// A right click on the event, at this window position: opens the context menu.
+    OpenMenu {
+        /// The event the menu is for.
+        target: Target,
+        /// Where the pointer was.
+        at: Point,
+    },
+    /// The context menu closes (a press outside, Escape, an action chosen).
+    CloseMenu,
+    /// The options button was pressed (`open`) or its menu closed (`!open`).
+    Options {
+        /// The event the menu is for.
+        target: Target,
+        /// Whether the menu is shown.
+        open: bool,
+    },
+    /// Copies this text to the clipboard.
+    Copy(String),
+    /// The user asked to remove the event: the confirmation opens.
+    AskRemove(Target),
+    /// The user confirmed the removal.
+    ConfirmRemove,
+    /// The user cancelled the removal.
+    CancelRemove,
+}
+
+/// What an action asks the app to do (the room view forwards these as its own intents).
+#[derive(Debug, Clone, PartialEq)]
+pub enum Intent {
+    /// Reply to the event.
+    Reply(EventKey),
+    /// Edit the event.
+    Edit(EventKey),
+}
+
+/// One button of the hover bar.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum BarAction {
+    /// A quick reaction: the emoji, and the key of its tooltip.
+    React {
+        emoji: &'static str,
+        label: &'static str,
+    },
+    Reply,
+    Edit,
+    /// Opens the menu of the event from the bar.
+    Options,
+    Retry,
+    Cancel,
+}
+
+/// One entry of the context menu. The copied payloads (body, link) are read from the event
+/// when the menu is built, so a closed menu costs no copy.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum MenuEntry {
+    Reply,
+    Edit,
+    Retry,
+    Cancel,
+    /// Copies the body of a message.
+    CopyText,
+    /// Copies the `matrix.to` link of a remote event.
+    CopyLink,
+    Remove,
+    /// A rule between two groups of entries.
+    Separator,
+}
+
+/// The actions of one event: the bar, and the entries of the menu.
+#[derive(Debug, Default, PartialEq)]
+struct Actions {
+    bar: Vec<BarAction>,
+    menu: Vec<MenuEntry>,
+}
+
+impl State {
+    /// Handles a message.
+    pub fn update(&mut self, message: Message) {
+        match message {
+            Message::React { target, reaction } => {
+                self.outbox
+                    .push(Command::Timeline(TimelineCmd::ToggleReaction {
+                        request: RequestId::next(),
+                        room: target.room,
+                        key: target.key,
+                        reaction,
+                    }));
+            }
+            Message::Reply(target) => {
+                self.intents.push(Intent::Reply(target.key));
+                self.close_menus();
+            }
+            Message::Edit(target) => {
+                self.intents.push(Intent::Edit(target.key));
+                self.close_menus();
+            }
+            Message::Retry(target) => {
+                self.outbox.push(Command::Timeline(TimelineCmd::RetrySend {
+                    request: RequestId::next(),
+                    room: target.room,
+                    key: target.key,
+                }));
+            }
+            Message::Cancel(target) => {
+                self.outbox.push(Command::Timeline(TimelineCmd::CancelSend {
+                    request: RequestId::next(),
+                    room: target.room,
+                    key: target.key,
+                }));
+            }
+            Message::OpenMenu { target, at } => {
+                self.menu.open(at);
+                self.menu_for = Some(target);
+                self.options_for = None;
+            }
+            Message::CloseMenu => self.close_menus(),
+            Message::Options { target, open } => {
+                if open {
+                    self.menu.close();
+                    self.menu_for = None;
+                    self.options_for = Some(target);
+                } else if self.options_for.as_ref() == Some(&target) {
+                    self.options_for = None;
+                }
+            }
+            Message::Copy(text) => {
+                self.task = Some(iced::clipboard::write(text));
+            }
+            Message::AskRemove(target) => {
+                self.pending_remove = Some(target);
+                self.close_menus();
+            }
+            Message::ConfirmRemove => {
+                if let Some(target) = self.pending_remove.take() {
+                    self.outbox.push(Command::Timeline(TimelineCmd::Redact {
+                        request: RequestId::next(),
+                        room: target.room,
+                        key: target.key,
+                        reason: None,
+                    }));
+                }
+            }
+            Message::CancelRemove => self.pending_remove = None,
+        }
+    }
+
+    /// Takes the commands to send to the core.
+    pub fn take_outbox(&mut self) -> Vec<Command> {
+        std::mem::take(&mut self.outbox)
+    }
+
+    /// Takes what the actions ask the app to do.
+    pub fn take_intents(&mut self) -> Vec<Intent> {
+        std::mem::take(&mut self.intents)
+    }
+
+    /// Takes the clipboard task of the last copy, if any. The room view returns it from its
+    /// `update`, so the app runs it.
+    pub fn take_task(&mut self) -> Option<Task<Message>> {
+        self.task.take()
+    }
+
+    /// Forgets the room the view leaves: no context menu, options menu or removal
+    /// confirmation stays open for its events.
+    pub fn forget_room(&mut self) {
+        self.close_menus();
+        self.pending_remove = None;
+    }
+
+    /// Wraps the tile of `event` in `room` with the hover action bar and the context menu.
+    /// Events without actions (state events, redacted, undecryptable) get the tile as it is.
+    pub fn decorate<'a>(
+        &'a self,
+        room: &'a RoomId,
+        event: &'a EventItem,
+        tile: Element<'a, app::Message>,
+        _ext: &'a Extensions,
+        _ctx: &ExtCtx<'a>,
+    ) -> Element<'a, app::Message> {
+        // The W0.7 `message_menu` entries are not hosted here: menu items are data, and the
+        // registry returns elements.
+        let target = Target {
+            room: room.clone(),
+            key: event.key.clone(),
+        };
+        let actions = actions_for(event);
+        let options_open = self.options_for.as_ref() == Some(&target);
+        let base = if actions.bar.is_empty() {
+            tile
+        } else {
+            hover(tile, bar_view(&target, event, &actions, options_open))
+        };
+        if actions.menu.is_empty() {
+            return base;
+        }
+        // Only the menu of the event it is open for is built (its payloads are copied then).
+        let (state, items) = if self.menu_for.as_ref() == Some(&target) {
+            (self.menu, menu_items(&target, &actions.menu, event))
+        } else {
+            (ContextMenuState::default(), Menu::new(Vec::new()))
+        };
+        let opened = target.clone();
+        menu::context_menu(
+            base,
+            items,
+            &state,
+            move |at| {
+                wrap(Message::OpenMenu {
+                    target: opened.clone(),
+                    at,
+                })
+            },
+            wrap(Message::CloseMenu),
+        )
+    }
+
+    /// The hover bar of `event` on its own, for the gallery: the caller draws the tile.
+    /// `None` for events without a bar.
+    pub fn bar_preview<'a>(
+        &self,
+        room: &RoomId,
+        event: &EventItem,
+    ) -> Option<Element<'a, app::Message>> {
+        let target = Target {
+            room: room.clone(),
+            key: event.key.clone(),
+        };
+        let actions = actions_for(event);
+        if actions.bar.is_empty() {
+            return None;
+        }
+        let options_open = self.options_for.as_ref() == Some(&target);
+        Some(bar_content(&target, event, &actions, options_open))
+    }
+
+    /// A dialog to show over the room (the remove confirmation), if any.
+    pub fn overlay(&self) -> Option<Element<'_, app::Message>> {
+        self.pending_remove.as_ref()?;
+        let dialog = Dialog::new(
+            t!("w6-actions-remove-title"),
+            text(t!("w6-actions-remove-body")),
+        )
+        .primary(t!("w6-actions-remove"), Some(wrap(Message::ConfirmRemove)))
+        .secondary(t!("w6-actions-cancel"), Some(wrap(Message::CancelRemove)))
+        .destructive_primary(true);
+        let base: Element<'_, app::Message> =
+            Space::new().width(Length::Fill).height(Length::Fill).into();
+        Some(modal::modal(
+            base,
+            dialog,
+            Some(wrap(Message::CancelRemove)),
+        ))
+    }
+
+    /// Closes the right-click menu and the options menu.
+    fn close_menus(&mut self) {
+        self.menu.close();
+        self.menu_for = None;
+        self.options_for = None;
+    }
+}
+
+/// Wraps an action message as an app message, the way the room view forwards it.
+fn wrap(message: Message) -> app::Message {
+    app::Message::Room(crate::screens::room::Message::Action(message))
+}
+
+/// The `matrix.to` link of an event of a room. Ids are percent-encoded where they would
+/// break the link (`/`, `?`, `#`, `%`, spaces and the other characters outside the ones
+/// Matrix ids use).
+pub fn event_link(room: &RoomId, event: &EventId) -> String {
+    format!(
+        "https://matrix.to/#/{}/{}",
+        encode_id(&room.to_string()),
+        encode_id(&event.to_string())
+    )
+}
+
+/// Percent-encodes every byte of `id` but the unreserved characters and the `!$:@` of the
+/// Matrix id syntax.
+fn encode_id(id: &str) -> String {
+    let mut encoded = String::with_capacity(id.len());
+    for byte in id.bytes() {
+        match byte {
+            b'A'..=b'Z'
+            | b'a'..=b'z'
+            | b'0'..=b'9'
+            | b'-'
+            | b'.'
+            | b'_'
+            | b'~'
+            | b'!'
+            | b'$'
+            | b':'
+            | b'@' => encoded.push(char::from(byte)),
+            _ => encoded.push_str(&format!("%{byte:02X}")),
+        }
+    }
+    encoded
+}
+
+/// The actions of an event. Only messages and stickers have actions. A remote one has the
+/// quick reactions, reply and edit when allowed, and the options button; a local echo has
+/// retry and cancel when its send failed, and no bar while it is sent. Copy text is offered
+/// for messages, copy link for remote events, remove for the own remote ones.
+fn actions_for(event: &EventItem) -> Actions {
+    let is_message = match &event.content {
+        TimelineContent::Message(_) => true,
+        TimelineContent::Sticker { .. } => false,
+        _ => return Actions::default(),
+    };
+    let mut actions = Actions::default();
+    match &event.key {
+        EventKey::Local(_) => {
+            if matches!(event.send_state, Some(SendState::Failed { .. })) {
+                actions.bar = vec![BarAction::Retry, BarAction::Cancel];
+                actions.menu = vec![MenuEntry::Retry, MenuEntry::Cancel];
+            }
+        }
+        EventKey::Remote(_) => {
+            actions.bar = quick_reactions();
+            if event.can_reply {
+                actions.bar.push(BarAction::Reply);
+                actions.menu.push(MenuEntry::Reply);
+            }
+            if event.can_edit {
+                actions.bar.push(BarAction::Edit);
+                actions.menu.push(MenuEntry::Edit);
+            }
+            actions.bar.push(BarAction::Options);
+        }
+    }
+    if is_message {
+        actions.menu.push(MenuEntry::CopyText);
+    }
+    if let EventKey::Remote(_) = &event.key {
+        actions.menu.push(MenuEntry::CopyLink);
+        if event.is_own {
+            actions.menu.push(MenuEntry::Separator);
+            actions.menu.push(MenuEntry::Remove);
+        }
+    }
+    actions
+}
+
+/// The quick reactions as bar actions.
+fn quick_reactions() -> Vec<BarAction> {
+    QUICK_REACTIONS
+        .iter()
+        .map(|&(emoji, label)| BarAction::React { emoji, label })
+        .collect()
+}
+
+/// The hover action bar, at the top right of the tile.
+fn bar_view<'a>(
+    target: &Target,
+    event: &EventItem,
+    actions: &Actions,
+    options_open: bool,
+) -> Element<'a, app::Message> {
+    let spacing = theme::active().space.x1;
+    container(bar_content(target, event, actions, options_open))
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .align_x(Horizontal::Right)
+        .align_y(Vertical::Top)
+        .padding(spacing)
+        .into()
+}
+
+/// The bar itself, at its own size.
+fn bar_content<'a>(
+    target: &Target,
+    event: &EventItem,
+    actions: &Actions,
+    options_open: bool,
+) -> Element<'a, app::Message> {
+    let tokens = theme::active();
+    let spacing = tokens.space.x1;
+    let radius = tokens.radius.md;
+    let background = tokens.colors.bg_canvas_default;
+    let text_color = tokens.colors.text_primary;
+    let border_color = tokens.colors.border_interactive_secondary;
+    let buttons: Vec<Element<'a, app::Message>> = actions
+        .bar
+        .iter()
+        .map(|action| bar_button(target, event, *action, &actions.menu, options_open))
+        .collect();
+    container(row(buttons).spacing(spacing))
+        .padding(spacing)
+        .style(move |_| container::Style {
+            background: Some(background.into()),
+            text_color: Some(text_color),
+            border: Border {
+                color: border_color,
+                width: 1.0,
+                radius: radius.into(),
+            },
+            ..container::Style::default()
+        })
+        .into()
+}
+
+/// One button of the bar. `menu` is the entry list of the options menu, built only while
+/// that menu is open.
+fn bar_button<'a>(
+    target: &Target,
+    event: &EventItem,
+    action: BarAction,
+    menu: &[MenuEntry],
+    options_open: bool,
+) -> Element<'a, app::Message> {
+    match action {
+        BarAction::React { emoji, label } => {
+            let message = Message::React {
+                target: target.clone(),
+                reaction: emoji.to_owned(),
+            };
+            tooltip::tooltip(
+                button::tertiary(emoji, Some(wrap(message))),
+                &tr(label),
+                Position::Top,
+            )
+        }
+        BarAction::Reply => tooltip::tooltip(
+            icon::icon_button(
+                Icon::Reply,
+                ICON_SIZE,
+                Some(wrap(Message::Reply(target.clone()))),
+            ),
+            &t!("w6-actions-reply"),
+            Position::Top,
+        ),
+        BarAction::Edit => tooltip::tooltip(
+            icon::icon_button(
+                Icon::Edit,
+                ICON_SIZE,
+                Some(wrap(Message::Edit(target.clone()))),
+            ),
+            &t!("w6-actions-edit"),
+            Position::Top,
+        ),
+        BarAction::Options => {
+            let opened = target.clone();
+            let items = if options_open {
+                menu_items(target, menu, event)
+            } else {
+                Menu::new(Vec::new())
+            };
+            tooltip::tooltip(
+                options_button(items, options_open, move |open| {
+                    wrap(Message::Options {
+                        target: opened.clone(),
+                        open,
+                    })
+                }),
+                &t!("w6-actions-options"),
+                Position::Top,
+            )
+        }
+        BarAction::Retry => button::secondary(
+            &t!("w6-actions-retry"),
+            Some(wrap(Message::Retry(target.clone()))),
+        )
+        .into(),
+        BarAction::Cancel => button::tertiary(
+            &t!("w6-actions-cancel"),
+            Some(wrap(Message::Cancel(target.clone()))),
+        )
+        .into(),
+    }
+}
+
+/// The options button: its menu opens anchored to the button.
+fn options_button<'a>(
+    items: Menu<app::Message>,
+    open: bool,
+    on_toggle: impl Fn(bool) -> app::Message + 'a,
+) -> Element<'a, app::Message> {
+    let tokens = theme::active();
+    let colors = &tokens.colors;
+    let glyph = colors.icon_primary;
+    let hovered = colors.bg_action_secondary_hovered;
+    let pressed = colors.bg_action_secondary_pressed;
+    let radius = tokens.radius.md;
+    let trigger = iced_button(icon::icon(Icon::OverflowHorizontal, ICON_SIZE, glyph))
+        .padding(tokens.space.x2)
+        .style(move |_: &iced::Theme, status| iced_button::Style {
+            background: match status {
+                iced_button::Status::Hovered => Some(hovered.into()),
+                iced_button::Status::Pressed => Some(pressed.into()),
+                _ => None,
+            },
+            text_color: glyph,
+            border: Border {
+                radius: radius.into(),
+                ..Border::default()
+            },
+            ..iced_button::Style::default()
+        });
+    menu::menu_button(trigger, items, open, true, on_toggle)
+}
+
+/// The menu of `entries` for `event`: the entries as items, in order.
+fn menu_items(target: &Target, entries: &[MenuEntry], event: &EventItem) -> Menu<app::Message> {
+    Menu::new(
+        entries
+            .iter()
+            .filter_map(|entry| menu_item(target, *entry, event))
+            .collect(),
+    )
+}
+
+/// One entry of the menu. `None` when the event does not carry the payload the entry copies
+/// (not reachable for the entries `actions_for` gives).
+fn menu_item(target: &Target, entry: MenuEntry, event: &EventItem) -> Option<Item<app::Message>> {
+    let item =
+        |label: String, icon: Option<Icon>, message: Message, destructive: bool| Item::Action {
+            label,
+            icon,
+            on_select: Some(wrap(message)),
+            destructive,
+        };
+    Some(match entry {
+        MenuEntry::Reply => item(
+            t!("w6-actions-reply"),
+            Some(Icon::Reply),
+            Message::Reply(target.clone()),
+            false,
+        ),
+        MenuEntry::Edit => item(
+            t!("w6-actions-edit"),
+            Some(Icon::Edit),
+            Message::Edit(target.clone()),
+            false,
+        ),
+        MenuEntry::CopyText => match &event.content {
+            TimelineContent::Message(message) => item(
+                t!("w6-actions-copy-text"),
+                Some(Icon::Copy),
+                Message::Copy(message.body.clone()),
+                false,
+            ),
+            _ => return None,
+        },
+        MenuEntry::CopyLink => match &event.key {
+            EventKey::Remote(id) => item(
+                t!("w6-actions-copy-link"),
+                Some(Icon::Link),
+                Message::Copy(event_link(&target.room, id)),
+                false,
+            ),
+            EventKey::Local(_) => return None,
+        },
+        MenuEntry::Remove => item(
+            t!("w6-actions-remove"),
+            Some(Icon::Delete),
+            Message::AskRemove(target.clone()),
+            true,
+        ),
+        MenuEntry::Retry => item(
+            t!("w6-actions-retry"),
+            None,
+            Message::Retry(target.clone()),
+            false,
+        ),
+        MenuEntry::Cancel => item(
+            t!("w6-actions-cancel"),
+            None,
+            Message::Cancel(target.clone()),
+            false,
+        ),
+        MenuEntry::Separator => return Some(Item::Separator),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use lattice_core::api::media::MediaRef;
+    use lattice_core::api::timeline::{
+        EventItem, EventKey, MessageContent, MessageKind, SendState, StateChange, TimelineContent,
+    };
+    use lattice_core::api::{MxcUri, UserId};
+
+    use super::*;
+
+    const ROOM: &str = "!room:example.org";
+
+    fn room() -> RoomId {
+        RoomId::from(ROOM)
+    }
+
+    fn remote(id: &str, content: TimelineContent, own: bool) -> EventItem {
+        EventItem {
+            key: EventKey::Remote(EventId::from(id)),
+            sender: UserId::from("@alice:example.org"),
+            sender_name: None,
+            sender_avatar: None,
+            timestamp_ms: 0,
+            is_own: own,
+            content,
+            reactions: Vec::new(),
+            read_by: Vec::new(),
+            send_state: None,
+            edited: false,
+            in_reply_to: None,
+            thread_root: None,
+            thread_summary: None,
+            shield: None,
+            can_edit: own,
+            can_reply: true,
+        }
+    }
+
+    fn text_content(body: &str) -> TimelineContent {
+        TimelineContent::Message(MessageContent {
+            body: body.to_owned(),
+            formatted_html: None,
+            kind: MessageKind::Text,
+        })
+    }
+
+    fn local_failed() -> EventItem {
+        EventItem {
+            key: EventKey::Local("txn-1".to_owned()),
+            send_state: Some(SendState::Failed {
+                recoverable: true,
+                reason: "Network error".to_owned(),
+            }),
+            can_edit: false,
+            can_reply: false,
+            ..remote("$unused", text_content("Lost message"), true)
+        }
+    }
+
+    fn sticker() -> EventItem {
+        remote(
+            "$sticker",
+            TimelineContent::Sticker {
+                body: "wave".to_owned(),
+                source: MediaRef {
+                    uri: MxcUri::from("mxc://example.org/wave"),
+                    source_json: "{}".to_owned(),
+                },
+            },
+            true,
+        )
+    }
+
+    fn target(event: &EventItem) -> Target {
+        Target {
+            room: room(),
+            key: event.key.clone(),
+        }
+    }
+
+    fn own_message() -> EventItem {
+        remote("$own", text_content("Hello"), true)
+    }
+
+    fn other_message() -> EventItem {
+        remote("$other", text_content("Hi"), false)
+    }
+
+    /// The labels of the items of a menu, separators as `---`.
+    fn labels(menu: &Menu<app::Message>) -> Vec<String> {
+        menu.items()
+            .iter()
+            .map(|item| match item {
+                Item::Action { label, .. } => label.clone(),
+                Item::Separator => "---".to_owned(),
+                #[allow(unreachable_patterns)]
+                _ => String::new(),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn reply_queues_reply_intent() {
+        let event = own_message();
+        let mut state = State::default();
+        state.update(Message::Reply(target(&event)));
+        assert_eq!(state.take_intents(), vec![Intent::Reply(event.key.clone())]);
+        assert!(state.take_outbox().is_empty());
+    }
+
+    #[test]
+    fn edit_hidden_when_cannot_edit() {
+        let other = EventItem {
+            can_edit: false,
+            ..other_message()
+        };
+        let actions = actions_for(&other);
+        assert!(!actions.bar.contains(&BarAction::Edit));
+        assert!(!actions.menu.contains(&MenuEntry::Edit));
+
+        let actions = actions_for(&own_message());
+        assert!(actions.bar.contains(&BarAction::Edit));
+        assert!(actions.menu.contains(&MenuEntry::Edit));
+    }
+
+    #[test]
+    fn quick_reaction_queues_toggle() {
+        let event = own_message();
+        let mut state = State::default();
+        state.update(Message::React {
+            target: target(&event),
+            reaction: "👍".to_owned(),
+        });
+        let outbox = state.take_outbox();
+        assert_eq!(outbox.len(), 1);
+        match &outbox[0] {
+            Command::Timeline(TimelineCmd::ToggleReaction {
+                room,
+                key,
+                reaction,
+                ..
+            }) => {
+                assert_eq!(room, &self::room());
+                assert_eq!(key, &event.key);
+                assert_eq!(reaction, "👍");
+            }
+            other => panic!("unexpected command {other:?}"),
+        }
+    }
+
+    #[test]
+    fn remove_asks_confirmation() {
+        let event = own_message();
+        let mut state = State::default();
+        state.update(Message::AskRemove(target(&event)));
+        assert!(state.overlay().is_some());
+        assert!(state.take_outbox().is_empty());
+    }
+
+    #[test]
+    fn confirm_remove_queues_redact() {
+        let event = own_message();
+        let mut state = State::default();
+        state.update(Message::AskRemove(target(&event)));
+        state.update(Message::ConfirmRemove);
+        let outbox = state.take_outbox();
+        assert_eq!(outbox.len(), 1);
+        match &outbox[0] {
+            Command::Timeline(TimelineCmd::Redact { key, reason, .. }) => {
+                assert_eq!(key, &event.key);
+                assert_eq!(reason, &None);
+            }
+            other => panic!("unexpected command {other:?}"),
+        }
+        assert!(state.overlay().is_none());
+    }
+
+    #[test]
+    fn cancel_remove_queues_nothing() {
+        let event = own_message();
+        let mut state = State::default();
+        state.update(Message::AskRemove(target(&event)));
+        state.update(Message::CancelRemove);
+        assert!(state.take_outbox().is_empty());
+        assert!(state.overlay().is_none());
+    }
+
+    #[test]
+    fn failed_local_echo_offers_retry() {
+        let echo = local_failed();
+        let actions = actions_for(&echo);
+        assert_eq!(actions.bar, vec![BarAction::Retry, BarAction::Cancel]);
+        assert!(actions.menu.contains(&MenuEntry::Retry));
+        assert!(actions.menu.contains(&MenuEntry::Cancel));
+        assert!(!actions.bar.contains(&BarAction::Options));
+    }
+
+    #[test]
+    fn retry_and_cancel_queue_their_commands() {
+        let echo = local_failed();
+        let mut state = State::default();
+        state.update(Message::Retry(target(&echo)));
+        state.update(Message::Cancel(target(&echo)));
+        let outbox = state.take_outbox();
+        assert_eq!(outbox.len(), 2);
+        match &outbox[0] {
+            Command::Timeline(TimelineCmd::RetrySend { key, .. }) => assert_eq!(key, &echo.key),
+            other => panic!("unexpected command {other:?}"),
+        }
+        match &outbox[1] {
+            Command::Timeline(TimelineCmd::CancelSend { key, .. }) => assert_eq!(key, &echo.key),
+            other => panic!("unexpected command {other:?}"),
+        }
+    }
+
+    #[test]
+    fn state_event_has_no_actions() {
+        let state_event = remote(
+            "$state",
+            TimelineContent::State(StateChange::Topic(None)),
+            true,
+        );
+        assert_eq!(actions_for(&state_event), Actions::default());
+    }
+
+    #[test]
+    fn redacted_and_undecryptable_have_no_actions() {
+        let redacted = remote("$redacted", TimelineContent::Redacted, false);
+        let utd = remote(
+            "$utd",
+            TimelineContent::UnableToDecrypt {
+                reason: "missing key".to_owned(),
+            },
+            false,
+        );
+        assert_eq!(actions_for(&redacted), Actions::default());
+        assert_eq!(actions_for(&utd), Actions::default());
+    }
+
+    #[test]
+    fn remove_is_hidden_on_others_events() {
+        let actions = actions_for(&other_message());
+        assert!(!actions.menu.contains(&MenuEntry::Remove));
+        assert!(
+            actions_for(&own_message())
+                .menu
+                .contains(&MenuEntry::Remove)
+        );
+    }
+
+    #[test]
+    fn copy_link_is_absent_for_local_echoes() {
+        let actions = actions_for(&local_failed());
+        assert!(!actions.menu.contains(&MenuEntry::CopyLink));
+    }
+
+    #[test]
+    fn copy_link_uses_matrix_to() {
+        assert_eq!(
+            event_link(&room(), &EventId::from("$event")),
+            "https://matrix.to/#/!room:example.org/$event"
+        );
+        let event = own_message();
+        let actions = actions_for(&event);
+        assert!(actions.menu.contains(&MenuEntry::CopyLink));
+        let menu = menu_items(&target(&event), &actions.menu, &event);
+        assert!(labels(&menu).contains(&"Copy link".to_owned()));
+    }
+
+    #[test]
+    fn event_link_encodes_reserved_characters() {
+        let link = event_link(
+            &RoomId::from("!a/b?c:example.org"),
+            &EventId::from("$e#1 %"),
+        );
+        assert_eq!(
+            link,
+            "https://matrix.to/#/!a%2Fb%3Fc:example.org/$e%231%20%25"
+        );
+    }
+
+    #[test]
+    fn copy_gives_a_task() {
+        let mut state = State::default();
+        state.update(Message::Copy("text".to_owned()));
+        assert!(state.take_task().is_some());
+        assert!(state.take_task().is_none());
+    }
+
+    #[test]
+    fn sticker_gets_the_bar_but_no_copy_text() {
+        let event = sticker();
+        let actions = actions_for(&event);
+        assert!(!actions.bar.is_empty());
+        assert!(!actions.menu.contains(&MenuEntry::CopyText));
+        assert!(actions.menu.contains(&MenuEntry::CopyLink));
+    }
+
+    #[test]
+    fn open_menu_clears_the_options_menu() {
+        let event = own_message();
+        let mut state = State::default();
+        state.update(Message::Options {
+            target: target(&event),
+            open: true,
+        });
+        assert!(state.options_for.is_some());
+        state.update(Message::OpenMenu {
+            target: target(&event),
+            at: Point::new(1.0, 2.0),
+        });
+        assert!(state.options_for.is_none());
+        assert_eq!(state.menu_for, Some(target(&event)));
+    }
+
+    #[test]
+    fn options_open_closes_the_context_menu() {
+        let event = own_message();
+        let mut state = State::default();
+        state.update(Message::OpenMenu {
+            target: target(&event),
+            at: Point::new(1.0, 2.0),
+        });
+        state.update(Message::Options {
+            target: target(&event),
+            open: true,
+        });
+        assert!(state.menu_for.is_none());
+        assert!(!state.menu.is_open());
+        assert!(state.options_for.is_some());
+    }
+
+    #[test]
+    fn options_close_only_clears_its_own_event() {
+        let event = own_message();
+        let other = other_message();
+        let mut state = State::default();
+        state.update(Message::Options {
+            target: target(&event),
+            open: true,
+        });
+        state.update(Message::Options {
+            target: target(&other),
+            open: false,
+        });
+        assert_eq!(state.options_for, Some(target(&event)));
+        state.update(Message::Options {
+            target: target(&event),
+            open: false,
+        });
+        assert!(state.options_for.is_none());
+    }
+
+    #[test]
+    fn forget_room_closes_every_menu_and_confirmation() {
+        let event = own_message();
+        let mut state = State::default();
+        state.update(Message::AskRemove(target(&event)));
+        state.update(Message::OpenMenu {
+            target: target(&other_message()),
+            at: Point::new(1.0, 2.0),
+        });
+        state.forget_room();
+        assert!(state.overlay().is_none());
+        assert!(state.menu_for.is_none());
+        assert!(state.options_for.is_none());
+        assert!(!state.menu.is_open());
+    }
+}

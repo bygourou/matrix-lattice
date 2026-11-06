@@ -1,0 +1,81 @@
+//! Context menu of a room row (6.3a2): the entries that act on the room. Each entry sends
+//! [`Message::MenuAction`] with the room and what to do; the screen queues the command (or,
+//! for Leave, asks for confirmation first).
+//!
+//! The entries are data (a [`Menu`]). Only joined rooms have entries: an invite, a knock, a
+//! room left or a ban gets no menu, so its row gets none either.
+
+use lattice_core::api::rooms::{Membership, RoomSummary};
+
+use super::Message;
+use crate::t;
+use crate::widgets::menu::{Item, Menu};
+
+/// What an entry of a room's context menu does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Action {
+    /// Marks the room read (`false`) or flags it unread (`true`).
+    SetUnread(bool),
+    /// Adds (`true`) or removes the favourite tag.
+    SetFavourite(bool),
+    /// Adds (`true`) or removes the low-priority tag.
+    SetLowPriority(bool),
+    /// Leaves the room, after a confirmation.
+    Leave,
+}
+
+/// Whether `room` has a context menu at all. Cheap: the rows call it on every view, and only
+/// the open row builds its [`items`].
+pub(super) fn offers_menu(room: &RoomSummary) -> bool {
+    room.membership == Membership::Joined
+}
+
+/// The menu of `room`, `None` when the room has no entries (see [`offers_menu`]).
+pub(super) fn items(room: &RoomSummary) -> Option<Menu<Message>> {
+    if !offers_menu(room) {
+        return None;
+    }
+    let unread = room.unread_count > 0 || room.highlight_count > 0 || room.marked_unread;
+    let (read_label, read_action) = if unread {
+        (t!("w6-room-list-menu-mark-read"), Action::SetUnread(false))
+    } else {
+        (t!("w6-room-list-menu-mark-unread"), Action::SetUnread(true))
+    };
+    let (favourite_label, favourite_action) = if room.is_favourite {
+        (
+            t!("w6-room-list-menu-remove-favourite"),
+            Action::SetFavourite(false),
+        )
+    } else {
+        (
+            t!("w6-room-list-menu-favourite"),
+            Action::SetFavourite(true),
+        )
+    };
+    let (low_label, low_action) = if room.is_low_priority {
+        (
+            t!("w6-room-list-menu-remove-low-priority"),
+            Action::SetLowPriority(false),
+        )
+    } else {
+        (
+            t!("w6-room-list-menu-low-priority"),
+            Action::SetLowPriority(true),
+        )
+    };
+
+    let entry = |label: String, action: Action, destructive: bool| Item::Action {
+        label,
+        icon: None,
+        on_select: Some(Message::MenuAction(room.id.clone(), action)),
+        destructive,
+    };
+    // W0.7 room_menu extension entries (`extensions.room_menu`) would be appended here.
+    Some(Menu::new(vec![
+        entry(read_label, read_action, false),
+        entry(favourite_label, favourite_action, false),
+        entry(low_label, low_action, false),
+        Item::Separator,
+        entry(t!("w6-room-list-menu-leave"), Action::Leave, true),
+    ]))
+}
