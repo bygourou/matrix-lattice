@@ -2,6 +2,9 @@
 //! services and gives it to [`crate::run`]. Plain data and callbacks only: no platform type
 //! reaches this crate.
 
+use std::future::Future;
+use std::path::PathBuf;
+use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 
 use tokio::sync::mpsc;
@@ -77,6 +80,9 @@ pub struct HostNotification {
     pub silent: bool,
 }
 
+/// The answer of a native file dialog, awaited off the UI thread (`Task::perform`).
+pub type DialogFuture<T> = Pin<Box<dyn Future<Output = T> + Send + 'static>>;
+
 /// The OS services the UI uses, given to [`crate::run`]. Headless when built with
 /// [`Default`]: no events, no-op callbacks, no clipboard image.
 pub struct Host {
@@ -94,6 +100,10 @@ pub struct Host {
     pub on_notification: Arc<dyn Fn(HostNotification) + Send + Sync>,
     /// Whether closing the window hides it (the app keeps running) instead of quitting.
     pub close_to_tray: bool,
+    /// Opens the OS file picker with this title; the chosen files, empty when cancelled.
+    pub pick_files: Arc<dyn Fn(String) -> DialogFuture<Vec<PathBuf>> + Send + Sync>,
+    /// Opens the OS save dialog with `(title, suggested file name)`; `None` when cancelled.
+    pub save_file: Arc<dyn Fn(String, String) -> DialogFuture<Option<PathBuf>> + Send + Sync>,
 }
 
 impl Default for Host {
@@ -112,6 +122,8 @@ impl Default for Host {
             read_clipboard_image: Arc::new(|| None),
             on_notification: Arc::new(|_| {}),
             close_to_tray: false,
+            pick_files: Arc::new(|_| Box::pin(async { Vec::new() })),
+            save_file: Arc::new(|_, _| Box::pin(async { None })),
         }
     }
 }
