@@ -60,6 +60,7 @@ fn long() -> Vec<TimelineItem> {
                      message were never shared with this device, so its content cannot be \
                      read until the sender shares the room keys again from a verified session"
                 .to_owned(),
+            cause: lattice_core::api::crypto::UtdReason::Unknown,
         },
     ));
     items.push(message(
@@ -111,6 +112,7 @@ fn state() -> Vec<TimelineItem> {
                 user: UserId::from("@spam:example.org"),
                 change: MembershipKind::Kicked,
                 reason: Some("spam".to_owned()),
+                user_name: None,
             }),
         ),
         message(
@@ -193,6 +195,7 @@ fn utd() -> Vec<TimelineItem> {
             Some("Carol"),
             TimelineContent::UnableToDecrypt {
                 reason: "Sent from a device this session does not know".to_owned(),
+                cause: lattice_core::api::crypto::UtdReason::Unknown,
             },
         ),
         message(
@@ -237,6 +240,7 @@ fn membership(id: &str, sender: &str, name: &str, change: MembershipKind) -> Tim
             user: UserId::from(sender),
             change,
             reason: None,
+            user_name: None,
         }),
     )
 }
