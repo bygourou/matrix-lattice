@@ -305,6 +305,7 @@ fn to_vm(room: &Room) -> RoomSummary {
         is_low_priority: room.is_low_priority(),
         is_space: room.is_space(),
         membership: membership_of(room.state()),
+        topic: room.topic().filter(|topic| !topic.is_empty()),
     }
 }
 
@@ -416,6 +417,7 @@ mod tests {
             is_low_priority: false,
             is_space: false,
             membership: Membership::Joined,
+            topic: None,
         }
     }
 
