@@ -19,6 +19,13 @@ Owns `crates/app/`, `testing/e2e/`, `Cargo.lock` bumps, merges into `main`,
   and menu labels passed in translated by app (platform has no i18n; TrayLabels,
   MenuLabels; macOS finds Window/Help by title, so they must differ). Never put rfd or
   gtk in the hack crate.
+  Done so far: `ui::host::Host` (window init, host events, geometry/unread/clipboard
+  callbacks, close_to_tray); app does single instance (non-fatal), window state load + 500 ms
+  debounced save, Linux launcher badge, clipboard images into the composer.
+  Left: tray (needs the `tray` feature + appindicator dev package), close-to-tray setting,
+  start-minimised setting, monitor-aware `sanitise` (now `&[]`), macOS/Windows badges,
+  macOS AppMenu, notifications + click routing, deep-link routing (only logged),
+  encrypted-file secrets fallback (needs a passphrase prompt UI), fullscreen/zoom restore.
 - [ ] **9.2 Merge train** (each milestone) — after any merge that touches `core/src/api/`,
   check every crate (core, platform, ui, gallery, app), not only the merged one: ui and
   gallery build `api` structs literally. Merge `ws/*` branches into `main` in order
