@@ -1,12 +1,21 @@
-//! Composer (W5.6a): the multi-line box where a message is written. It grows from one line to
-//! about eight, then scrolls. Enter sends, Shift+Enter breaks the line, Ctrl/Cmd+Z and
+//! Composer (W5.6a, W5.6b): the multi-line box where a message is written. It grows from one
+//! line to about eight, then scrolls. Enter sends, Shift+Enter breaks the line, Ctrl/Cmd+Z and
 //! Ctrl+Shift+Z (or Ctrl+Y) undo and redo, and Up in an empty composer asks to edit the last
 //! message.
 //!
-//! [`State`] owns the text and its undo history. The app sends [`Message`]s to it with
-//! [`State::update`], reads what the user did with [`State::take_outbox`], and sets the text
-//! with [`State::set_text`] or [`State::clear`] (those two do not emit [`Out::TextChanged`]).
-//! [`view`] draws it from the active tokens.
+//! The text is Markdown by default; a format toggle switches it to plain text. A message can
+//! start with `/plain ` or `/markdown ` (lower case, at the very start) to pick the format for
+//! that one send only. Files and images are attachments (see [`Attachment`]); the app reads
+//! them and hands them over with [`Message::AttachmentAdded`]. Ctrl/Cmd+V, Ctrl+Shift+V and
+//! Shift+Insert paste text through the editor, from iced's window clipboard, and also send
+//! [`Out::PasteRequested`] so the app can look at the clipboard for an image or a file. The
+//! composer has no OS clipboard access of its own.
+//!
+//! [`State`] owns the text, its undo history and the attachments. The app sends [`Message`]s
+//! to it with [`State::update`], which returns the [`Task`] the app must run (the thumbnail
+//! decode of an added image). It reads what the user did with [`State::take_outbox`], and sets
+//! the text with [`State::set_text`] or [`State::clear`] (those two do not emit
+//! [`Out::TextChanged`]). [`view`] draws it from the active tokens.
 //!
 //! Limits: the text is capped at [`MAX_BYTES`] (set_text and paste are cut at the cap, typing
 //! is refused past it). Undo is the composer's own; the stock editor has none. An IME commit
@@ -14,23 +23,35 @@
 //! pressed while an IME preedit is open sends the message, because the stock editor keeps the
 //! preedit private and it cannot be checked from a key binding (5.6c, fork). Accessibility is
 //! not covered here (5.13). The IME candidate window is placed by the editor, and fcitx5 and
-//! IBus were not tested.
+//! IBus were not tested. Attachments are capped by [`MAX_ATTACHMENTS`], by
+//! [`MAX_ATTACHMENT_BYTES`] each and by [`MAX_TOTAL_BYTES`] in all. Pasted text and set text
+//! are normalised: line endings become `\n` and control characters other than tab and newline
+//! are dropped.
 //!
 //! Cost: typing copies no text, except once when a typing run starts (its undo snapshot).
 //! Other edits (deletions, newlines, pastes, undo) copy the text before and after, because
-//! the undo entry needs it.
+//! the undo entry needs it. An image attachment's thumbnail is decoded once, on the blocking
+//! pool, after it is added (see `attachments.rs`).
 
+mod attachments;
 mod history;
 mod keys;
 mod view;
 
 use std::sync::Arc;
 
+use iced::Task;
 use iced::widget::Id;
+use iced::widget::image::Handle;
 use iced::widget::text_editor::{self, Action, Cursor, Edit, Motion};
+use lattice_core::api::timeline::TextFormat;
 
-pub use view::view;
+pub use attachments::{
+    AttachError, Attachment, AttachmentKind, MAX_ATTACHMENT_BYTES, MAX_ATTACHMENTS, MAX_TOTAL_BYTES,
+};
+pub use view::{attachment_remove_id, format_toggle_id, view};
 
+use attachments::{Chip, thumbnail_task, validate};
 use history::History;
 
 /// Largest text the composer holds, in bytes. `set_text` and pastes past it are cut at a
@@ -42,12 +63,17 @@ pub fn editor_id() -> Id {
     Id::new("composer.input")
 }
 
-/// The composer's state: the text, its undo history and the outbox.
+/// The composer's state: the text, its undo history, the attachments and the outbox.
 pub struct State {
     content: text_editor::Content,
     /// The length of the text in bytes, kept without reading the whole text on each key.
     len: usize,
     history: History<Snapshot>,
+    attachments: Vec<Chip>,
+    /// The id the next attachment gets. Ids are not reused, so a late thumbnail answer cannot
+    /// reach another attachment.
+    next_id: u64,
+    format: TextFormat,
     outbox: Vec<Out>,
     enabled: bool,
 }
@@ -68,22 +94,44 @@ pub enum Message {
     Undo,
     /// Redo the last undone change.
     Redo,
-    /// Send the text, if it is not blank.
+    /// Send the text, if it is not blank or an attachment is there.
     Submit,
     /// Ask the app to edit the last message sent (Up in an empty composer).
     EditLast,
+    /// Ctrl/Cmd+V, Ctrl+Shift+V or Shift+Insert: the text was pasted if the clipboard had text;
+    /// the app reads the clipboard and sends [`Message::AttachmentAdded`] for an image or a file.
+    PasteRequested,
+    /// The app read an attachment (from the clipboard or a file dialog): add it.
+    AttachmentAdded(Attachment),
+    /// The thumbnail of attachment `id` is decoded, or failed (`None`). Sent by the task that
+    /// [`State::add_attachment`] returns; ignored if the attachment was removed meanwhile.
+    ThumbnailReady { id: u64, thumbnail: Option<Handle> },
+    /// Remove the attachment at this index (its × button).
+    RemoveAttachment(usize),
+    /// Switch between Markdown and plain text for the next sends.
+    ToggleFormat,
 }
 
 /// What the user did, for the app to act on. Read with [`State::take_outbox`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Out {
-    /// The trimmed text, to send. The composer keeps the text: the app calls
-    /// [`State::clear`] once the send went through.
-    Submit(String),
+    /// A message to send: the text without its format prefix and trimmed (empty when only the
+    /// attachments are sent), its format, and the attachments. The composer keeps the text and
+    /// the attachments: the app calls [`State::clear`] once the send went through.
+    Submit {
+        text: String,
+        format: TextFormat,
+        attachments: Vec<Attachment>,
+    },
     /// The user asked to edit the last message.
     EditLast,
     /// The text changed by typing, pasting, deleting or undo/redo.
     TextChanged,
+    /// The user pressed a paste key. The text part was already applied; the app should look at
+    /// the clipboard for an image or a file.
+    PasteRequested,
+    /// An attachment was refused. The app shows [`AttachError::user_message`].
+    AttachmentRejected(AttachError),
 }
 
 impl Default for State {
@@ -99,6 +147,9 @@ impl State {
             content: text_editor::Content::new(),
             len: 0,
             history: History::default(),
+            attachments: Vec::new(),
+            next_id: 0,
+            format: TextFormat::Markdown,
             outbox: Vec::new(),
             enabled: true,
         }
@@ -114,24 +165,83 @@ impl State {
         self.len == 0
     }
 
-    /// Replaces the text (cut at [`MAX_BYTES`]), puts the caret at its end and forgets the
-    /// undo history.
+    /// Replaces the text, normalised as a paste is (line endings, control characters) and cut at
+    /// [`MAX_BYTES`]. Puts the caret at its end and forgets the undo history.
     pub fn set_text(&mut self, text: &str) {
-        self.replace(cut(text, MAX_BYTES));
+        let normalised = normalise_paste(text);
+        self.replace(cut(&normalised, MAX_BYTES));
         self.history.clear();
     }
 
-    /// Empties the composer and forgets the undo history.
+    /// Empties the composer: the text, the undo history and the attachments. The format
+    /// stays as the user set it.
     pub fn clear(&mut self) {
         self.set_text("");
+        self.attachments.clear();
+    }
+
+    /// The format of the next sends, unless a `/plain` or `/markdown` prefix overrides it.
+    /// Markdown by default.
+    pub fn format(&self) -> TextFormat {
+        self.format
+    }
+
+    /// Sets the format of the next sends.
+    pub fn set_format(&mut self, format: TextFormat) {
+        self.format = format;
+    }
+
+    /// The attachments, oldest first. Cloning them shares the bytes.
+    pub fn attachments(&self) -> Vec<Attachment> {
+        self.attachments
+            .iter()
+            .map(|chip| chip.attachment.clone())
+            .collect()
+    }
+
+    /// Adds an attachment. For an image in the limit, the returned [`Task`] decodes its
+    /// thumbnail on the blocking pool and answers with [`Message::ThumbnailReady`]: the app
+    /// runs it (by returning it from its update). Until then the chip shows a generic icon.
+    /// Other attachments return [`Task::none`].
+    ///
+    /// Errors: [`AttachError::Disabled`] while disabled; empty; larger than
+    /// [`MAX_ATTACHMENT_BYTES`]; the message already has [`MAX_ATTACHMENTS`]; the total would
+    /// pass [`MAX_TOTAL_BYTES`]. The same file added twice is kept twice and sent twice.
+    pub fn add_attachment(&mut self, attachment: Attachment) -> Result<Task<Message>, AttachError> {
+        self.check(&attachment)?;
+        let id = self.next_id();
+        let task = thumbnail_task(id, &attachment);
+        self.attachments.push(Chip::new(id, attachment));
+        Ok(task)
+    }
+
+    /// Adds an attachment with its thumbnail already decoded, with no task. For fixtures and
+    /// previews, which have no runtime to run the decode. The app uses
+    /// [`State::add_attachment`].
+    ///
+    /// Errors: the same as [`State::add_attachment`].
+    pub fn with_thumbnail(
+        &mut self,
+        attachment: Attachment,
+        thumbnail: Handle,
+    ) -> Result<(), AttachError> {
+        self.check(&attachment)?;
+        let id = self.next_id();
+        let mut chip = Chip::new(id, attachment);
+        chip.thumbnail = Some(thumbnail);
+        self.attachments.push(chip);
+        Ok(())
+    }
+
+    /// Removes the attachment at `index` and returns it, or `None` when there is none there.
+    pub fn remove_attachment(&mut self, index: usize) -> Option<Attachment> {
+        (index < self.attachments.len()).then(|| self.attachments.remove(index).attachment)
     }
 
     /// Enables or disables the composer. A disabled composer takes no input and keeps its text.
     ///
-    /// The view stops listening to the editor, so it stops taking input. A focus it already
-    /// held is not released here, and I did not check in the iced 0.14 source whether the
-    /// editor drops it. The app should not rely on focus to keep input out: [`State::update`]
-    /// drops edits, undo, redo, sends and edit-last while disabled either way.
+    /// The view stops passing editor actions on, and [`State::update`] drops edits, undo, redo,
+    /// sends, edit-last, format and attachment changes while disabled. The text is kept.
     pub fn set_enabled(&mut self, enabled: bool) {
         self.enabled = enabled;
     }
@@ -146,8 +256,9 @@ impl State {
         std::mem::take(&mut self.outbox)
     }
 
-    /// Applies a message.
-    pub fn update(&mut self, message: Message) {
+    /// Applies a message. Returns the task the app must run: the thumbnail decode of an added
+    /// image. Every other message returns [`Task::none`].
+    pub fn update(&mut self, message: Message) -> Task<Message> {
         match message {
             Message::Edit(action) => self.edit(action),
             Message::Undo => self.step(Step::Undo),
@@ -159,12 +270,84 @@ impl State {
                     self.outbox.push(Out::EditLast);
                 }
             }
+            Message::PasteRequested => {
+                if self.enabled {
+                    self.outbox.push(Out::PasteRequested);
+                }
+            }
+            Message::AttachmentAdded(attachment) => return self.attach(attachment),
+            Message::ThumbnailReady { id, thumbnail } => self.set_thumbnail(id, thumbnail),
+            Message::RemoveAttachment(index) => {
+                if self.enabled {
+                    self.remove_attachment(index);
+                }
+            }
+            Message::ToggleFormat => {
+                if self.enabled {
+                    self.format = match self.format {
+                        TextFormat::Plain => TextFormat::Markdown,
+                        TextFormat::Markdown => TextFormat::Plain,
+                    };
+                }
+            }
         }
+        Task::none()
     }
 
     /// The editor content, for the view.
     pub(super) fn content(&self) -> &text_editor::Content {
         &self.content
+    }
+
+    /// Adds an attachment that came in as a message. A refusal is logged and reported to the
+    /// app through the outbox.
+    fn attach(&mut self, attachment: Attachment) -> Task<Message> {
+        match self.add_attachment(attachment) {
+            Ok(task) => task,
+            Err(err) => {
+                tracing::warn!(%err, "attachment refused");
+                self.outbox.push(Out::AttachmentRejected(err));
+                Task::none()
+            }
+        }
+    }
+
+    /// Gives the decoded thumbnail to attachment `id`. An id that is gone is ignored.
+    fn set_thumbnail(&mut self, id: u64, thumbnail: Option<Handle>) {
+        if let Some(chip) = self.attachments.iter_mut().find(|chip| chip.id == id) {
+            chip.thumbnail = thumbnail;
+        }
+    }
+
+    /// Whether `attachment` can be added now, and why not.
+    fn check(&self, attachment: &Attachment) -> Result<(), AttachError> {
+        if !self.enabled {
+            return Err(AttachError::Disabled);
+        }
+        if self.attachments.len() >= MAX_ATTACHMENTS {
+            return Err(AttachError::TooMany {
+                max: MAX_ATTACHMENTS,
+            });
+        }
+        validate(attachment)?;
+        let total = self
+            .attachments
+            .iter()
+            .fold(attachment.size(), |sum, chip| {
+                sum.saturating_add(chip.attachment.size())
+            });
+        if total > MAX_TOTAL_BYTES {
+            return Err(AttachError::TotalTooLarge {
+                max: MAX_TOTAL_BYTES,
+            });
+        }
+        Ok(())
+    }
+
+    fn next_id(&mut self) -> u64 {
+        let id = self.next_id;
+        self.next_id = self.next_id.wrapping_add(1);
+        id
     }
 
     /// Replaces the content with `text` and the caret at its end; the length follows.
@@ -223,7 +406,8 @@ impl State {
         match edit {
             Edit::Insert(c) => (c.len_utf8() <= room).then_some(Edit::Insert(c)),
             Edit::Paste(text) => {
-                let cut = cut(&text, room);
+                let normalised = normalise_paste(&text);
+                let cut = cut(&normalised, room);
                 (!cut.is_empty()).then(|| Edit::Paste(Arc::new(cut.to_owned())))
             }
             Edit::Enter => (room >= 1).then_some(Edit::Enter),
@@ -257,11 +441,48 @@ impl State {
         }
         self.history.break_run();
         let text = self.text();
-        let trimmed = text.trim();
-        if !trimmed.is_empty() {
-            self.outbox.push(Out::Submit(trimmed.to_owned()));
+        let (format, body) = split_format(&text, self.format);
+        if body.is_empty() && self.attachments.is_empty() {
+            return;
+        }
+        self.outbox.push(Out::Submit {
+            text: body.to_owned(),
+            format,
+            attachments: self.attachments(),
+        });
+    }
+}
+
+/// The format of a message and its text. A `/plain` or `/markdown` prefix at the very start of
+/// the text, in lower case and followed by whitespace or by nothing, picks the format for this
+/// send and is removed; the rest is trimmed, so a prefix with nothing after it leaves an empty
+/// body. Any other text keeps `default`, trimmed: `/me`, `/plainly`, `/PLAIN x` and a space
+/// before the prefix all stay literal.
+fn split_format(text: &str, default: TextFormat) -> (TextFormat, &str) {
+    const COMMANDS: [(&str, TextFormat); 2] = [
+        ("/plain", TextFormat::Plain),
+        ("/markdown", TextFormat::Markdown),
+    ];
+    for (command, format) in COMMANDS {
+        let Some(rest) = text.strip_prefix(command) else {
+            continue;
+        };
+        if rest.is_empty() || rest.starts_with(char::is_whitespace) {
+            return (format, rest.trim());
         }
     }
+    (default, text.trim())
+}
+
+/// Pasted or set text as the composer keeps it: line endings become `\n`, and control
+/// characters other than tab and newline are dropped. Format controls (bidi marks and the
+/// like) are not control characters for this purpose and are kept.
+fn normalise_paste(text: &str) -> String {
+    text.replace("\r\n", "\n")
+        .replace('\r', "\n")
+        .chars()
+        .filter(|&c| c == '\n' || c == '\t' || !c.is_control())
+        .collect()
 }
 
 /// The text and caret of `content`, for an undo entry.
@@ -297,16 +518,16 @@ mod tests {
 
     fn typed(state: &mut State, text: &str) {
         for c in text.chars() {
-            state.update(Message::Edit(Action::Edit(Edit::Insert(c))));
+            let _ = state.update(Message::Edit(Action::Edit(Edit::Insert(c))));
         }
     }
 
     fn motion(state: &mut State, motion: Motion) {
-        state.update(Message::Edit(Action::Move(motion)));
+        let _ = state.update(Message::Edit(Action::Move(motion)));
     }
 
     fn paste(state: &mut State, text: &str) {
-        state.update(Message::Edit(Action::Edit(Edit::Paste(Arc::new(
+        let _ = state.update(Message::Edit(Action::Edit(Edit::Paste(Arc::new(
             text.to_owned(),
         )))));
     }
@@ -342,6 +563,21 @@ mod tests {
         state.set_text("abc");
         typed(&mut state, "d");
         assert_eq!(state.text(), "abcd");
+    }
+
+    #[test]
+    fn set_text_normalises_like_a_paste() {
+        let mut state = State::new();
+        state.set_text("a\r\nb\rc\u{7}d\u{0}\te");
+        assert_eq!(state.text(), "a\nb\ncd\te");
+        assert_eq!(state.len, state.text().len());
+    }
+
+    #[test]
+    fn set_text_keeps_bidi_format_controls() {
+        let mut state = State::new();
+        state.set_text("\u{202e}abc\u{200f}");
+        assert_eq!(state.text(), "\u{202e}abc\u{200f}");
     }
 
     #[test]
@@ -388,11 +624,11 @@ mod tests {
         let mut state = State::new();
         typed(&mut state, "héllo");
         assert_eq!(state.len, state.text().len());
-        state.update(Message::Edit(Action::Edit(Edit::Backspace)));
+        let _ = state.update(Message::Edit(Action::Edit(Edit::Backspace)));
         assert_eq!(state.len, state.text().len());
-        state.update(Message::Undo);
+        let _ = state.update(Message::Undo);
         assert_eq!(state.len, state.text().len());
-        state.update(Message::Redo);
+        let _ = state.update(Message::Redo);
         assert_eq!(state.len, state.text().len());
     }
 
@@ -401,10 +637,22 @@ mod tests {
         let mut state = State::new();
         typed(&mut state, "abc");
         assert_eq!(state.text(), "abc");
-        state.update(Message::Undo);
+        let _ = state.update(Message::Undo);
         assert_eq!(state.text(), "");
-        state.update(Message::Redo);
+        let _ = state.update(Message::Redo);
         assert_eq!(state.text(), "abc");
+    }
+
+    #[test]
+    fn a_paste_is_one_undo_step() {
+        let mut state = State::new();
+        typed(&mut state, "ab");
+        paste(&mut state, "cd");
+        assert_eq!(state.text(), "abcd");
+        let _ = state.update(Message::Undo);
+        assert_eq!(state.text(), "ab");
+        let _ = state.update(Message::Redo);
+        assert_eq!(state.text(), "abcd");
     }
 
     #[test]
@@ -414,9 +662,9 @@ mod tests {
         motion(&mut state, Motion::Left);
         typed(&mut state, "x");
         assert_eq!(state.text(), "abxc");
-        state.update(Message::Undo);
+        let _ = state.update(Message::Undo);
         assert_eq!(state.text(), "abc");
-        state.update(Message::Undo);
+        let _ = state.update(Message::Undo);
         assert_eq!(state.text(), "");
     }
 
@@ -426,7 +674,7 @@ mod tests {
         typed(&mut state, "abc");
         motion(&mut state, Motion::Left);
         typed(&mut state, "x");
-        state.update(Message::Undo);
+        let _ = state.update(Message::Undo);
         // The caret is back between "b" and "c", where "x" was typed.
         typed(&mut state, "y");
         assert_eq!(state.text(), "abyc");
@@ -438,8 +686,8 @@ mod tests {
         typed(&mut state, "abc");
         motion(&mut state, Motion::Left);
         typed(&mut state, "x");
-        state.update(Message::Undo);
-        state.update(Message::Redo);
+        let _ = state.update(Message::Undo);
+        let _ = state.update(Message::Redo);
         typed(&mut state, "y");
         assert_eq!(state.text(), "abxyc");
     }
@@ -448,9 +696,9 @@ mod tests {
     fn a_new_edit_clears_redo() {
         let mut state = State::new();
         typed(&mut state, "a");
-        state.update(Message::Undo);
+        let _ = state.update(Message::Undo);
         typed(&mut state, "b");
-        state.update(Message::Redo);
+        let _ = state.update(Message::Redo);
         assert_eq!(state.text(), "b");
     }
 
@@ -459,15 +707,15 @@ mod tests {
         let mut state = State::new();
         typed(&mut state, "a");
         state.take_outbox();
-        state.update(Message::Undo);
+        let _ = state.update(Message::Undo);
         assert_eq!(state.take_outbox(), vec![Out::TextChanged]);
     }
 
     #[test]
     fn undo_with_nothing_to_undo_emits_nothing() {
         let mut state = State::new();
-        state.update(Message::Undo);
-        state.update(Message::Redo);
+        let _ = state.update(Message::Undo);
+        let _ = state.update(Message::Redo);
         assert!(state.take_outbox().is_empty());
     }
 
@@ -476,7 +724,7 @@ mod tests {
         let mut state = State::new();
         typed(&mut state, "a");
         state.set_text("b");
-        state.update(Message::Undo);
+        let _ = state.update(Message::Undo);
         assert_eq!(state.text(), "b");
     }
 
@@ -492,7 +740,7 @@ mod tests {
     #[test]
     fn a_backspace_at_the_start_changes_nothing() {
         let mut state = State::new();
-        state.update(Message::Edit(Action::Edit(Edit::Backspace)));
+        let _ = state.update(Message::Edit(Action::Edit(Edit::Backspace)));
         assert!(state.take_outbox().is_empty());
         assert!(state.is_empty());
     }
@@ -506,20 +754,383 @@ mod tests {
         assert!(state.is_empty());
     }
 
+    fn submitted(text: &str, format: TextFormat) -> Out {
+        Out::Submit {
+            text: text.into(),
+            format,
+            attachments: Vec::new(),
+        }
+    }
+
+    fn png_attachment(name: &str) -> Attachment {
+        Attachment::new(name, "image/png", attachments::png_bytes(4, 4))
+    }
+
+    /// What a send of `text` produces, from an empty composer in Markdown.
+    fn sent(text: &str) -> Vec<Out> {
+        let mut state = State::new();
+        state.set_text(text);
+        let _ = state.update(Message::Submit);
+        state.take_outbox()
+    }
+
     #[test]
     fn submit_sends_the_trimmed_text() {
         let mut state = State::new();
         state.set_text("  hi there \n");
-        state.update(Message::Submit);
-        assert_eq!(state.take_outbox(), vec![Out::Submit("hi there".into())]);
+        let _ = state.update(Message::Submit);
+        assert_eq!(
+            state.take_outbox(),
+            vec![submitted("hi there", TextFormat::Markdown)]
+        );
         assert_eq!(state.text(), "  hi there \n");
+    }
+
+    #[test]
+    fn markdown_is_the_default_and_the_toggle_switches_it() {
+        let mut state = State::new();
+        assert_eq!(state.format(), TextFormat::Markdown);
+        let _ = state.update(Message::ToggleFormat);
+        assert_eq!(state.format(), TextFormat::Plain);
+        state.set_text("hi");
+        let _ = state.update(Message::Submit);
+        assert_eq!(
+            state.take_outbox(),
+            vec![submitted("hi", TextFormat::Plain)]
+        );
+        let _ = state.update(Message::ToggleFormat);
+        assert_eq!(state.format(), TextFormat::Markdown);
+    }
+
+    #[test]
+    fn plain_prefix_sends_plain_for_one_send_only() {
+        let mut state = State::new();
+        state.set_text("/plain *not bold*");
+        let _ = state.update(Message::Submit);
+        assert_eq!(
+            state.take_outbox(),
+            vec![submitted("*not bold*", TextFormat::Plain)]
+        );
+        assert_eq!(state.format(), TextFormat::Markdown);
+        state.set_text("next");
+        let _ = state.update(Message::Submit);
+        assert_eq!(
+            state.take_outbox(),
+            vec![submitted("next", TextFormat::Markdown)]
+        );
+    }
+
+    #[test]
+    fn markdown_prefix_overrides_the_plain_toggle() {
+        let mut state = State::new();
+        state.set_format(TextFormat::Plain);
+        state.set_text("/markdown **bold**");
+        let _ = state.update(Message::Submit);
+        assert_eq!(
+            state.take_outbox(),
+            vec![submitted("**bold**", TextFormat::Markdown)]
+        );
+        assert_eq!(state.format(), TextFormat::Plain);
+    }
+
+    #[test]
+    fn a_prefix_is_literal_without_whitespace_in_lower_case_at_the_start() {
+        for (text, literal) in [
+            ("/plainly hi", "/plainly hi"),
+            ("/me waves", "/me waves"),
+            ("/plainfoo", "/plainfoo"),
+            ("/PLAIN x", "/PLAIN x"),
+            (" /plain x", "/plain x"),
+            ("/Markdown x", "/Markdown x"),
+        ] {
+            assert_eq!(
+                sent(text),
+                vec![submitted(literal, TextFormat::Markdown)],
+                "{text:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_dangling_prefix_sends_nothing_and_keeps_the_composer() {
+        for text in [
+            "/plain",
+            "/plain   ",
+            "/plain\u{a0}",
+            "/markdown\n",
+            "/markdown",
+        ] {
+            let mut state = State::new();
+            state.set_text(text);
+            let _ = state.update(Message::Submit);
+            assert!(state.take_outbox().is_empty(), "{text:?}");
+            assert_eq!(state.text(), text, "{text:?}");
+        }
+    }
+
+    #[test]
+    fn a_dangling_prefix_with_an_attachment_sends_an_empty_body() {
+        let mut state = State::new();
+        let _ = state
+            .add_attachment(png_attachment("a.png"))
+            .expect("added");
+        state.set_text("/plain   ");
+        let _ = state.update(Message::Submit);
+        assert_eq!(
+            state.take_outbox(),
+            vec![Out::Submit {
+                text: String::new(),
+                format: TextFormat::Plain,
+                attachments: vec![png_attachment("a.png")],
+            }]
+        );
+    }
+
+    #[test]
+    fn a_prefix_may_be_followed_by_a_line_break() {
+        let mut state = State::new();
+        state.set_text("/plain\nline");
+        let _ = state.update(Message::Submit);
+        assert_eq!(
+            state.take_outbox(),
+            vec![submitted("line", TextFormat::Plain)]
+        );
+    }
+
+    #[test]
+    fn an_attachment_alone_is_a_send() {
+        let mut state = State::new();
+        let _ = state
+            .add_attachment(png_attachment("a.png"))
+            .expect("added");
+        let _ = state.update(Message::Submit);
+        assert_eq!(
+            state.take_outbox(),
+            vec![Out::Submit {
+                text: String::new(),
+                format: TextFormat::Markdown,
+                attachments: vec![png_attachment("a.png")],
+            }]
+        );
+        // The composer keeps the attachment until the app clears it.
+        assert_eq!(state.attachments().len(), 1);
+        state.clear();
+        assert!(state.attachments().is_empty());
+    }
+
+    #[test]
+    fn at_most_ten_attachments_and_no_empty_ones() {
+        let mut state = State::new();
+        for i in 0..MAX_ATTACHMENTS {
+            let _ = state
+                .add_attachment(png_attachment(&format!("{i}.png")))
+                .expect("added");
+        }
+        assert_eq!(
+            state.add_attachment(png_attachment("extra.png")).err(),
+            Some(AttachError::TooMany {
+                max: MAX_ATTACHMENTS
+            })
+        );
+        assert_eq!(state.attachments().len(), MAX_ATTACHMENTS);
+
+        let mut state = State::new();
+        let empty = Attachment::new("e", "text/plain", Vec::new());
+        assert!(matches!(
+            state.add_attachment(empty),
+            Err(AttachError::Empty { .. })
+        ));
+        assert!(state.attachments().is_empty());
+    }
+
+    #[test]
+    fn duplicates_are_kept_and_sent_twice() {
+        let mut state = State::new();
+        let _ = state
+            .add_attachment(png_attachment("a.png"))
+            .expect("added");
+        let _ = state
+            .add_attachment(png_attachment("a.png"))
+            .expect("added");
+        assert_eq!(state.attachments().len(), 2);
+        let _ = state.update(Message::Submit);
+        let out = state.take_outbox();
+        let Some(Out::Submit { attachments, .. }) = out.first() else {
+            panic!("a submit was expected: {out:?}");
+        };
+        assert_eq!(attachments.len(), 2);
+    }
+
+    #[test]
+    fn the_total_of_the_attachments_is_capped() {
+        let shared = Arc::new(vec![0; MAX_ATTACHMENT_BYTES]);
+        let big = |name: &str| Attachment {
+            name: name.to_owned(),
+            mime: "application/octet-stream".to_owned(),
+            data: Arc::clone(&shared),
+        };
+        let mut state = State::new();
+        let _ = state.add_attachment(big("a")).expect("added");
+        let _ = state.add_attachment(big("b")).expect("added");
+        // Two of 100 MiB make exactly the total; one more byte does not fit.
+        let one_byte = Attachment::new("c", "application/octet-stream", vec![1]);
+        assert_eq!(
+            state.add_attachment(one_byte).err(),
+            Some(AttachError::TotalTooLarge {
+                max: MAX_TOTAL_BYTES
+            })
+        );
+        assert_eq!(state.attachments().len(), 2);
+    }
+
+    #[test]
+    fn remove_attachment_returns_it_by_index() {
+        let mut state = State::new();
+        let _ = state
+            .add_attachment(png_attachment("a.png"))
+            .expect("added");
+        let _ = state
+            .add_attachment(png_attachment("b.png"))
+            .expect("added");
+        assert_eq!(
+            state.remove_attachment(0).map(|a| a.name),
+            Some("a.png".to_owned())
+        );
+        assert_eq!(state.remove_attachment(5), None);
+        assert_eq!(state.attachments().len(), 1);
+    }
+
+    #[test]
+    fn attachment_messages_add_and_remove_while_enabled() {
+        let mut state = State::new();
+        let _ = state.update(Message::AttachmentAdded(png_attachment("a.png")));
+        assert_eq!(state.attachments().len(), 1);
+        let _ = state.update(Message::RemoveAttachment(0));
+        assert!(state.attachments().is_empty());
+    }
+
+    #[test]
+    fn a_refused_attachment_is_reported_to_the_app() {
+        let mut state = State::new();
+        let empty = Attachment::new("e.txt", "text/plain", Vec::new());
+        let _ = state.update(Message::AttachmentAdded(empty.clone()));
+        assert_eq!(
+            state.take_outbox(),
+            vec![Out::AttachmentRejected(AttachError::Empty {
+                name: "e.txt".to_owned()
+            })]
+        );
+        assert!(state.attachments().is_empty());
+    }
+
+    #[test]
+    fn disabled_takes_no_attachments_and_no_format_or_paste_input() {
+        let mut state = State::new();
+        state.set_enabled(false);
+        assert_eq!(
+            state.add_attachment(png_attachment("a.png")).err(),
+            Some(AttachError::Disabled)
+        );
+        let _ = state.update(Message::AttachmentAdded(png_attachment("a.png")));
+        assert_eq!(
+            state.take_outbox(),
+            vec![Out::AttachmentRejected(AttachError::Disabled)]
+        );
+        assert!(state.attachments().is_empty());
+        let _ = state.update(Message::ToggleFormat);
+        assert_eq!(state.format(), TextFormat::Markdown);
+        let _ = state.update(Message::PasteRequested);
+        assert!(state.take_outbox().is_empty());
+    }
+
+    #[test]
+    fn a_thumbnail_arrives_by_message_and_is_not_decoded_on_add() {
+        let mut state = State::new();
+        let attachment = png_attachment("a.png");
+        let data = Arc::clone(&attachment.data);
+        let _ = state.add_attachment(attachment).expect("added");
+        let id = state.attachments.first().map(|chip| chip.id);
+        assert!(state.attachments[0].thumbnail.is_none());
+        let Some(id) = id else {
+            panic!("the attachment was added");
+        };
+        let _ = state.update(Message::ThumbnailReady {
+            id,
+            thumbnail: attachments::thumbnail(data.as_slice()),
+        });
+        assert!(state.attachments[0].thumbnail.is_some());
+    }
+
+    #[test]
+    fn a_thumbnail_for_a_removed_attachment_is_ignored() {
+        let mut state = State::new();
+        let _ = state
+            .add_attachment(png_attachment("a.png"))
+            .expect("added");
+        let _ = state
+            .add_attachment(png_attachment("b.png"))
+            .expect("added");
+        let first = state.attachments[0].id;
+        let second = state.attachments[1].id;
+        let _ = state.update(Message::RemoveAttachment(0));
+        let ready = Handle::from_rgba(1, 1, vec![0, 0, 0, 0]);
+        let _ = state.update(Message::ThumbnailReady {
+            id: first,
+            thumbnail: Some(ready.clone()),
+        });
+        assert_eq!(state.attachments().len(), 1);
+        assert!(state.attachments[0].thumbnail.is_none());
+        let _ = state.update(Message::ThumbnailReady {
+            id: second,
+            thumbnail: Some(ready),
+        });
+        assert!(state.attachments[0].thumbnail.is_some());
+    }
+
+    #[test]
+    fn a_ready_thumbnail_is_added_without_a_task() {
+        let mut state = State::new();
+        let ready = Handle::from_rgba(1, 1, vec![0, 0, 0, 0]);
+        state
+            .with_thumbnail(png_attachment("a.png"), ready)
+            .expect("added");
+        assert!(state.attachments[0].thumbnail.is_some());
+    }
+
+    #[test]
+    fn paste_request_is_forwarded_to_the_app() {
+        let mut state = State::new();
+        let _ = state.update(Message::PasteRequested);
+        assert_eq!(state.take_outbox(), vec![Out::PasteRequested]);
+    }
+
+    #[test]
+    fn pasted_text_is_normalised() {
+        let mut state = State::new();
+        paste(&mut state, "a\r\nb\rc\u{7}d\te\u{0}");
+        assert_eq!(state.text(), "a\nb\ncd\te");
+        assert_eq!(state.len, state.text().len());
+    }
+
+    #[test]
+    fn a_paste_of_only_control_characters_changes_nothing() {
+        let mut state = State::new();
+        paste(&mut state, "\u{7}\u{1b}");
+        assert!(state.is_empty());
+        assert!(state.take_outbox().is_empty());
+    }
+
+    #[test]
+    fn normalise_paste_keeps_newlines_and_tabs() {
+        assert_eq!(normalise_paste("x\r\n\ty\n"), "x\n\ty\n");
+        assert_eq!(normalise_paste("\u{200b}é"), "\u{200b}é");
     }
 
     #[test]
     fn submit_blank_sends_nothing() {
         let mut state = State::new();
         state.set_text(" \n\t ");
-        state.update(Message::Submit);
+        let _ = state.update(Message::Submit);
         assert!(state.take_outbox().is_empty());
     }
 
@@ -527,16 +1138,16 @@ mod tests {
     fn submit_ends_the_typing_run() {
         let mut state = State::new();
         typed(&mut state, "ab");
-        state.update(Message::Submit);
+        let _ = state.update(Message::Submit);
         typed(&mut state, "c");
-        state.update(Message::Undo);
+        let _ = state.update(Message::Undo);
         assert_eq!(state.text(), "ab");
     }
 
     #[test]
     fn edit_last_is_forwarded() {
         let mut state = State::new();
-        state.update(Message::EditLast);
+        let _ = state.update(Message::EditLast);
         assert_eq!(state.take_outbox(), vec![Out::EditLast]);
     }
 
@@ -544,9 +1155,9 @@ mod tests {
     fn edit_last_ends_the_typing_run() {
         let mut state = State::new();
         typed(&mut state, "ab");
-        state.update(Message::EditLast);
+        let _ = state.update(Message::EditLast);
         typed(&mut state, "c");
-        state.update(Message::Undo);
+        let _ = state.update(Message::Undo);
         assert_eq!(state.text(), "ab");
     }
 
@@ -556,9 +1167,9 @@ mod tests {
         state.set_text("kept");
         state.set_enabled(false);
         typed(&mut state, "x");
-        state.update(Message::Undo);
-        state.update(Message::Submit);
-        state.update(Message::EditLast);
+        let _ = state.update(Message::Undo);
+        let _ = state.update(Message::Submit);
+        let _ = state.update(Message::EditLast);
         assert_eq!(state.text(), "kept");
         assert!(state.take_outbox().is_empty());
         assert!(!state.is_enabled());

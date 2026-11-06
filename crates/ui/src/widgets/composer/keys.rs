@@ -1,7 +1,10 @@
-//! Key bindings of the composer (W5.6a). Enter sends, Ctrl/Cmd+Z undoes, Ctrl+Shift+Z and
-//! Ctrl+Y redo, and Up in an empty composer asks to edit the last message. Enter with any
-//! modifier (Shift+Enter breaks the line) and every other key keep the stock binding of the
-//! editor. Only a focused editor has bindings.
+//! Key bindings of the composer (W5.6a, W5.6b). Enter sends, Ctrl/Cmd+Z undoes, Ctrl+Shift+Z and
+//! Ctrl+Y redo, and Up in an empty composer asks to edit the last message. Ctrl/Cmd+V,
+//! Ctrl+Shift+V and Shift+Insert paste the text through the editor, from iced's window clipboard
+//! (the stock paste), then send a request so the app can look at the clipboard for an image or a
+//! file. The composer does not read the OS clipboard itself. Enter with any modifier (Shift+Enter
+//! breaks the line) and every other key keep the stock binding of the editor. Only a focused
+//! editor has bindings.
 
 use iced::keyboard::{Key, Modifiers, key::Named};
 use iced::widget::text_editor::{Binding, KeyPress, Status};
@@ -24,6 +27,7 @@ pub(super) fn binding(press: KeyPress, is_empty: bool) -> Option<Binding<Message
             Some('z') if modifiers.shift() => return Some(Binding::Custom(Message::Redo)),
             Some('z') => return Some(Binding::Custom(Message::Undo)),
             Some('y') if !modifiers.shift() => return Some(Binding::Custom(Message::Redo)),
+            Some('v') => return Some(paste()),
             _ => {}
         }
     }
@@ -35,10 +39,21 @@ pub(super) fn binding(press: KeyPress, is_empty: bool) -> Option<Binding<Message
         Key::Named(Named::ArrowUp) if is_empty && no_modifiers(modifiers) => {
             return Some(Binding::Custom(Message::EditLast));
         }
+        Key::Named(Named::Insert) if modifiers == Modifiers::SHIFT => return Some(paste()),
         _ => {}
     }
 
     Binding::from_key_press(press)
+}
+
+/// The stock paste of the text from iced's window clipboard, then a request for the clipboard's
+/// image or file. The text paste comes first, so the text is applied before the app's answer
+/// comes back.
+fn paste() -> Binding<Message> {
+    Binding::Sequence(vec![
+        Binding::Paste,
+        Binding::Custom(Message::PasteRequested),
+    ])
 }
 
 fn no_modifiers(modifiers: Modifiers) -> bool {
@@ -179,6 +194,61 @@ mod tests {
             Status::Active,
         );
         assert_eq!(binding(unfocused, false), None);
+    }
+
+    fn key_v(modifiers: Modifiers) -> KeyPress {
+        press(Key::Character("v".into()), Code::KeyV, modifiers, FOCUSED)
+    }
+
+    fn insert(modifiers: Modifiers) -> KeyPress {
+        press(Key::Named(Named::Insert), Code::Insert, modifiers, FOCUSED)
+    }
+
+    fn paste_then_request() -> Option<Binding<Message>> {
+        Some(Binding::Sequence(vec![
+            Binding::Paste,
+            Binding::Custom(Message::PasteRequested),
+        ]))
+    }
+
+    #[test]
+    fn command_v_pastes_and_asks_for_the_clipboard() {
+        assert_eq!(binding(key_v(Modifiers::CTRL), false), paste_then_request());
+    }
+
+    /// The command key is Cmd (Logo) on macOS, Ctrl elsewhere.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn cmd_v_pastes_on_macos() {
+        assert_eq!(binding(key_v(Modifiers::LOGO), false), paste_then_request());
+    }
+
+    #[test]
+    fn shift_insert_pastes_and_asks_for_the_clipboard() {
+        assert_eq!(
+            binding(insert(Modifiers::SHIFT), false),
+            paste_then_request()
+        );
+    }
+
+    #[test]
+    fn ctrl_shift_v_pastes_and_asks_for_the_clipboard() {
+        assert_eq!(
+            binding(key_v(Modifiers::CTRL | Modifiers::SHIFT), false),
+            paste_then_request()
+        );
+    }
+
+    #[test]
+    fn other_paste_chords_keep_the_stock_binding() {
+        assert_ne!(
+            binding(key_v(Modifiers::empty()), false),
+            paste_then_request()
+        );
+        assert_ne!(
+            binding(insert(Modifiers::CTRL), false),
+            paste_then_request()
+        );
     }
 
     #[test]
