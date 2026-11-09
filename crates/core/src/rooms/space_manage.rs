@@ -1,6 +1,7 @@
 //! 2.14c Spaces: manage. A child is an `m.space.child` state event in the space, keyed by the
 //! child's room ID. A space is a room whose creation content has the `m.space` room type.
 
+use matrix_sdk::deserialized_responses::SyncOrStrippedState;
 use matrix_sdk::ruma::api::client::room::Visibility;
 use matrix_sdk::ruma::api::client::room::create_room::RoomPowerLevelsContentOverride;
 use matrix_sdk::ruma::api::client::room::create_room::v3::{CreationContent, Request, RoomPreset};
@@ -71,10 +72,21 @@ pub(super) async fn create_space(
 }
 
 /// Sets the `m.space.child` state of `child` in `space`, with the child's routing servers.
+/// The write replaces the whole content, so the child's current `order` is kept.
 async fn write_child(space: &Room, child: &RoomId, suggested: bool) -> Result<(), RoomsError> {
     let child_id = parse_room(child)?;
     let mut content = SpaceChildEventContent::new(route_of(space, &child_id).await);
     content.suggested = suggested;
+    if let Some(SyncOrStrippedState::Sync(event)) = space
+        .get_state_event_static_for_key::<SpaceChildEventContent, _>(&child_id)
+        .await
+        .ok()
+        .flatten()
+        .and_then(|raw| raw.deserialize().ok())
+        && let Some(original) = event.as_original()
+    {
+        content.order = original.content.order.clone();
+    }
     space
         .send_state_event_for_key(&child_id, content)
         .await
@@ -176,10 +188,11 @@ mod tests {
     use std::path::Path;
     use std::time::Duration;
 
+    use matrix_sdk::config::SyncSettings;
     use matrix_sdk::test_utils::mocks::MatrixMockServer;
     use serde_json::{Value, json};
     use tokio::sync::broadcast;
-    use wiremock::matchers::{method, path_regex};
+    use wiremock::matchers::{method, path, path_regex};
     use wiremock::{Mock, ResponseTemplate};
 
     use super::*;
@@ -271,6 +284,54 @@ mod tests {
         assert_eq!(bodies.len(), 1, "exactly one m.space.child write");
         // The child is not known locally, so its routing server is its room ID's server.
         assert_eq!(bodies[0]["via"], json!(["example.org"]));
+        assert_eq!(bodies[0]["suggested"], true);
+    }
+
+    #[tokio::test]
+    async fn add_child_keeps_existing_order() {
+        let server = MatrixMockServer::new().await;
+        let dir = tempfile::tempdir().unwrap();
+        let client = server.client_builder().build().await;
+        // The space already lists the child with an `order`.
+        Mock::given(method("GET"))
+            .and(path("/_matrix/client/v3/sync"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "next_batch": "s1",
+                "rooms": { "join": { SPACE: {
+                    "state": { "events": [{
+                        "type": "m.space.child",
+                        "state_key": CHILD,
+                        "event_id": "$child:localhost",
+                        "sender": "@alice:localhost",
+                        "origin_server_ts": 1,
+                        "content": { "via": ["example.org"], "order": "a1" },
+                    }] },
+                    "timeline": { "events": [], "limited": false, "prev_batch": "p" }
+                } } }
+            })))
+            .mount(server.server())
+            .await;
+        client.sync_once(SyncSettings::default()).await.unwrap();
+        let (tx, mut rx) = broadcast::channel(16);
+        let ctx = CoreCtx::new(test_util::test_config(dir.path()), tx);
+        ctx.set_client(Some(client));
+        mock_child_put(&server, 1).await;
+        let request = RequestId::next();
+
+        add_child(
+            request,
+            RoomId::from(SPACE),
+            RoomId::from(CHILD),
+            true,
+            &ctx,
+        )
+        .await;
+
+        let got = answer_of(&mut rx, request).await;
+        assert_eq!(got, Some(Event::Rooms(RoomsEvt::ActionDone { request })));
+        let bodies = bodies_of(&server, "/state/m.space.child/").await;
+        assert_eq!(bodies.len(), 1, "exactly one m.space.child write");
+        assert_eq!(bodies[0]["order"], "a1");
         assert_eq!(bodies[0]["suggested"], true);
     }
 

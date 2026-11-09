@@ -33,10 +33,20 @@ pub(super) fn set_scope(scope: SpaceScope, state: &RoomsState) {
 }
 
 /// Reads the direct children of every joined space from the local store. A space whose
-/// children cannot be read is left out, with a warning.
+/// read fails is left out, with a warning.
 pub(super) async fn space_children(client: &Client) -> SpaceChildren {
+    space_children_keeping(client, &SpaceChildren::new()).await
+}
+
+/// Like `space_children`, but a space whose read fails keeps its entry from `previous`, if it
+/// had one.
+pub(super) async fn space_children_keeping(
+    client: &Client,
+    previous: &SpaceChildren,
+) -> SpaceChildren {
     let mut children = SpaceChildren::new();
     for space in client.joined_space_rooms() {
+        let space_id = space.room_id().to_owned();
         match space
             .get_state_events_static::<SpaceChildEventContent>()
             .await
@@ -57,10 +67,13 @@ pub(super) async fn space_children(client: &Client) -> SpaceChildren {
                         }
                     })
                     .collect();
-                children.insert(space.room_id().to_owned(), rooms);
+                children.insert(space_id, rooms);
             }
             Err(err) => {
-                tracing::warn!(%err, room = %space.room_id(), "room list: space children unreadable");
+                tracing::warn!(%err, room = %space_id, "room list: space children unreadable");
+                if let Some(rooms) = previous.get(&space_id) {
+                    children.insert(space_id, rooms.clone());
+                }
             }
         }
     }
@@ -253,5 +266,22 @@ mod tests {
 
         assert!(home.keeps(&invite));
         assert!(!scope_filter(&in_space(WORK), &tree()).keeps(&invite));
+    }
+
+    #[test]
+    fn set_scope_with_an_equal_scope_does_not_notify() {
+        let state = RoomsState::default();
+        let rx = state.scope.subscribe();
+
+        set_scope(
+            SpaceScope::Home {
+                show_all_rooms: false,
+            },
+            &state,
+        );
+        assert!(!rx.has_changed().unwrap_or(false));
+
+        set_scope(in_space(WORK), &state);
+        assert!(rx.has_changed().unwrap_or(false));
     }
 }

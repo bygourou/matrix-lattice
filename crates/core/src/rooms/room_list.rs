@@ -19,7 +19,7 @@ use tokio::sync::{Notify, watch};
 use super::RoomsState;
 use super::error::RoomsError;
 use super::filters::build_filter;
-use super::spaces::{scope_filter, space_children};
+use super::spaces::{scope_filter, space_children, space_children_keeping};
 use crate::api::rooms::{Membership, RoomListQuery, RoomSummary, RoomsEvt, SpaceScope};
 use crate::api::{
     Area, Event, ListDiff, ListKey, ListSink, ListSubscription, MxcUri, RoomId, SinkState,
@@ -127,7 +127,8 @@ async fn produce(
                 }
                 scope = scope_rx.borrow_and_update().clone();
                 scope_rule = scope_filter(&scope, &children);
-                controller.set_filter(build_filter(&query_rx.borrow(), &scope_rule));
+                // Marks a pending query change as seen, so the query arm does not refilter it.
+                controller.set_filter(build_filter(&query_rx.borrow_and_update(), &scope_rule));
             }
             update = room_updates.recv() => {
                 // The children of a joined space come from its state, so a room update that
@@ -142,11 +143,12 @@ async fn produce(
                     Err(RecvError::Closed) => return,
                 };
                 if touched {
-                    let next = space_children(&client).await;
+                    let next = space_children_keeping(&client, &children).await;
                     if next != children {
                         children = next;
                         scope_rule = scope_filter(&scope, &children);
-                        controller.set_filter(build_filter(&query_rx.borrow(), &scope_rule));
+                        // Marks a pending query change as seen, so the query arm does not refilter it.
+                        controller.set_filter(build_filter(&query_rx.borrow_and_update(), &scope_rule));
                     }
                 }
             }
@@ -378,7 +380,7 @@ fn membership_of(state: RoomState) -> Membership {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::time::Duration;
 
     use eyeball_im::Vector;
@@ -706,6 +708,143 @@ mod tests {
         })
         .await
         .expect("the space scope lists its child within 5s");
+    }
+
+    /// A child synced into a space is listed by its scope and hidden from Home. A later sync
+    /// that empties the `m.space.child` state takes it out of the scope, and Home shows it.
+    /// Setting the scope it already has does not reset the list.
+    #[tokio::test]
+    async fn space_scope_follows_the_child_state_of_the_space() {
+        const WORK: &str = "!work:b.c";
+        const CHAT: &str = "!chat:b.c";
+        const LOOSE: &str = "!loose:b.c";
+        let server = MatrixMockServer::new().await;
+        server
+            .mock_versions()
+            .with_simplified_sliding_sync()
+            .ok()
+            .mount()
+            .await;
+        let create = json!({
+            "type": "m.room.create",
+            "event_id": "$create:b.c",
+            "sender": "@alice:b.c",
+            "origin_server_ts": 1,
+            "state_key": "",
+            "content": {"type": "m.space"},
+        });
+        let child = |content: serde_json::Value| {
+            json!({
+                "type": "m.space.child",
+                "event_id": "$child:b.c",
+                "sender": "@alice:b.c",
+                "origin_server_ts": 1,
+                "state_key": CHAT,
+                "content": content,
+            })
+        };
+        let response = |work_state: &[serde_json::Value]| {
+            sync_response_with_state(&[
+                (WORK, work_state.to_vec()),
+                (CHAT, vec![name_event("Chat")]),
+                (LOOSE, vec![name_event("Loose")]),
+            ])
+        };
+        // Stage 0: no child; stage 1: CHAT linked into WORK; stage 2: the link emptied.
+        let responses = [
+            response(std::slice::from_ref(&create)),
+            response(&[create.clone(), child(json!({"via": ["b.c"]}))]),
+            response(&[create.clone(), child(json!({}))]),
+        ];
+        let stage = Arc::new(AtomicUsize::new(0));
+        let answer = Arc::clone(&stage);
+        Mock::given(method("POST"))
+            .and(path(
+                "/_matrix/client/unstable/org.matrix.simplified_msc3575/sync",
+            ))
+            .respond_with(move |_: &wiremock::Request| {
+                let index = answer.load(Ordering::SeqCst);
+                ResponseTemplate::new(200).set_body_json(&responses[index])
+            })
+            .mount(server.server())
+            .await;
+        let client = server.client_builder().build().await;
+
+        let dir = tempfile::tempdir().unwrap();
+        let (events, _rx) = broadcast::channel(64);
+        let ctx = CoreCtx::new(test_util::test_config(dir.path()), events);
+        ctx.set_client(Some(client));
+
+        let handler = RoomsHandler::default();
+        let (sink, mut stream) = list_channel::<RoomSummary>(16);
+        handler
+            .subscribe_list(ListSubscription::new(ListKey::RoomList, sink), &ctx)
+            .await;
+
+        let ids =
+            |list: &[RoomSummary]| list.iter().map(|room| room.id.clone()).collect::<Vec<_>>();
+        let home = SpaceScope::Home {
+            show_all_rooms: false,
+        };
+        let work = SpaceScope::Space(RoomId::from(WORK));
+        let mut list = Vec::new();
+        tokio::time::timeout(Duration::from_secs(5), async {
+            // Home, no child yet: WORK is a space, so hidden; CHAT and LOOSE are listed.
+            fold_until(&mut stream, &mut list, |list| {
+                ids(list) == [RoomId::from(CHAT), RoomId::from(LOOSE)]
+            })
+            .await;
+            // The sync links CHAT into WORK: Home hides it.
+            stage.store(1, Ordering::SeqCst);
+            fold_until(&mut stream, &mut list, |list| {
+                ids(list) == [RoomId::from(LOOSE)]
+            })
+            .await;
+            // The space scope lists the linked child.
+            handler
+                .handle(
+                    RoomsCmd::SetSpaceScope {
+                        scope: work.clone(),
+                    },
+                    &ctx,
+                )
+                .await;
+            fold_until(&mut stream, &mut list, |list| {
+                ids(list) == [RoomId::from(CHAT)]
+            })
+            .await;
+            // The sync empties the link: the child leaves the space scope.
+            stage.store(2, Ordering::SeqCst);
+            fold_until(&mut stream, &mut list, |list| ids(list).is_empty()).await;
+            // Home shows CHAT again.
+            handler
+                .handle(
+                    RoomsCmd::SetSpaceScope {
+                        scope: home.clone(),
+                    },
+                    &ctx,
+                )
+                .await;
+            fold_until(&mut stream, &mut list, |list| {
+                ids(list) == [RoomId::from(CHAT), RoomId::from(LOOSE)]
+            })
+            .await;
+        })
+        .await
+        .expect("the child state changes reach the list within 5s");
+
+        // The scope it already has: no reset reaches the list. Ordinary room updates may still
+        // arrive as single-item diffs, so only a reset or a clear counts as a refilter.
+        handler
+            .handle(RoomsCmd::SetSpaceScope { scope: home }, &ctx)
+            .await;
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        while let Some(diff) = stream.try_next() {
+            assert!(
+                !matches!(diff, ListDiff::Reset(_) | ListDiff::Clear),
+                "an equal scope reset the list: {diff:?}"
+            );
+        }
     }
 
     #[test]

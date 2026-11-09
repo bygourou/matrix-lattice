@@ -25,6 +25,9 @@ const EMAIL_APP_ID: &str = "m.email";
 const PUSHER_LANG: &str = "en";
 /// The error for a default mode of `Default`: an account has no default of that kind.
 const DEFAULT_IS_NOT_A_MODE: &str = "default is not a valid account mode";
+/// The error for a default mode of `Mute`: the SDK writes no actions for it, as for mentions
+/// only, so it would not mute anything.
+const MUTE_IS_NOT_A_MODE: &str = "mute is not a valid account mode";
 
 /// Answers `RoomsEvt::NotificationSettings`.
 pub(super) async fn get(request: RequestId, ctx: &CoreCtx) {
@@ -41,6 +44,10 @@ pub(super) async fn get(request: RequestId, ctx: &CoreCtx) {
 }
 
 /// Sets the default mode of one kind of chat. Answers `RoomsEvt::ActionDone`.
+///
+/// Two writes, unencrypted then encrypted, with no rollback: if the second fails, the first
+/// stays applied and the error is reported, so the UI re-reads the settings after an error.
+/// Setting a default also re-enables the underride rule when it is disabled.
 pub(super) async fn set_default_mode(
     request: RequestId,
     category: ChatCategory,
@@ -174,7 +181,9 @@ async fn email_addresses(client: &Client) -> Result<Vec<String>, RoomsError> {
     let mut addresses: Vec<String> = response
         .pushers
         .into_iter()
-        .filter(|pusher| matches!(pusher.kind, PusherKind::Email(_)))
+        .filter(|pusher| {
+            matches!(pusher.kind, PusherKind::Email(_)) && pusher.ids.app_id == EMAIL_APP_ID
+        })
         .map(|pusher| pusher.ids.pushkey)
         .collect();
     addresses.sort();
@@ -257,13 +266,14 @@ fn trimmed<'a>(text: &'a str, empty: &str) -> Result<&'a str, RoomsError> {
     }
 }
 
-/// The SDK mode of a contract mode. `Default` is not a mode of an account default.
+/// The SDK mode of a contract mode that an account default can take. `Default` and `Mute`
+/// are refused: an account default is all messages or mentions only.
 fn to_sdk(mode: NotifyMode) -> Result<RoomNotificationMode, RoomsError> {
     match mode {
         NotifyMode::Default => Err(RoomsError::Sdk(DEFAULT_IS_NOT_A_MODE.to_owned())),
         NotifyMode::AllMessages => Ok(RoomNotificationMode::AllMessages),
         NotifyMode::MentionsOnly => Ok(RoomNotificationMode::MentionsAndKeywordsOnly),
-        NotifyMode::Mute => Ok(RoomNotificationMode::Mute),
+        NotifyMode::Mute => Err(RoomsError::Sdk(MUTE_IS_NOT_A_MODE.to_owned())),
     }
 }
 
@@ -327,8 +337,8 @@ mod tests {
         }
     }
 
-    /// Push rules: user mentions on, invites off (no `.m.rule.call`), the message rule notifies
-    /// and the one-to-one rule only mentions; keywords `alpha` and `beta` on, `gamma` off.
+    /// Push rules: user mentions on, room mentions, invites and calls off, the message rule
+    /// notifies and the one-to-one rule only mentions; keywords `alpha` and `beta` on, `gamma` off.
     fn account_rules() -> Value {
         json!({
             "type": "m.push_rules",
@@ -336,6 +346,8 @@ mod tests {
                 "override": [
                     { "rule_id": ".m.rule.is_user_mention", "default": true, "enabled": true,
                       "actions": ["notify"] },
+                    { "rule_id": ".m.rule.is_room_mention", "default": true, "enabled": false,
+                      "conditions": [], "actions": ["notify"] },
                     { "rule_id": ".m.rule.invite_for_me", "default": true, "enabled": false,
                       "conditions": [], "actions": ["notify"] },
                 ],
@@ -358,6 +370,8 @@ mod tests {
                       "conditions": [], "actions": [] },
                     { "rule_id": ".m.rule.encrypted_room_one_to_one", "default": true,
                       "enabled": true, "conditions": [], "actions": [] },
+                    { "rule_id": ".m.rule.call", "default": true, "enabled": false,
+                      "conditions": [], "actions": ["notify"] },
                 ],
             } },
         })
@@ -390,6 +404,9 @@ mod tests {
                 { "pushkey": "key", "kind": "http", "app_id": "app",
                   "app_display_name": "App", "device_display_name": "Dev", "lang": "en",
                   "data": { "url": "https://push.example.org" } },
+                { "pushkey": "other@example.org", "kind": "email", "app_id": "other.app",
+                  "app_display_name": "Other", "device_display_name": "Other", "lang": "en",
+                  "data": {} },
             ] })),
             )
             .expect(1)
@@ -412,11 +429,116 @@ mod tests {
                     invites: false,
                     calls: false,
                     keywords: vec!["alpha".to_owned(), "beta".to_owned()],
+                    // The email pusher of another app is not an address of ours.
                     email_addresses: vec!["me@example.org".to_owned()],
                 },
             }))
         );
         h.server.server().verify().await;
+    }
+
+    #[tokio::test]
+    async fn set_group_default_all_messages_sets_notify_and_sound() {
+        let mut h = harness().await;
+        Mock::given(method("PUT"))
+            .and(path_regex(
+                r"^/_matrix/client/v3/pushrules/global/underride/\.m\.rule\.(message|encrypted)/actions$",
+            ))
+            .and(body_partial_json(json!({
+                "actions": ["notify", { "set_tweak": "sound", "value": "default" }],
+            })))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
+            .expect(2)
+            .mount(h.server.server())
+            .await;
+        let request = RequestId::next();
+
+        set_default_mode(
+            request,
+            ChatCategory::GroupChats,
+            NotifyMode::AllMessages,
+            &h.ctx,
+        )
+        .await;
+
+        let got = answer_to(&mut h.rx, request).await;
+        assert_eq!(got, Some(Event::Rooms(RoomsEvt::ActionDone { request })));
+        h.server.server().verify().await;
+    }
+
+    #[tokio::test]
+    async fn set_default_mode_rejects_mute_without_writing() {
+        let mut h = harness().await;
+        Mock::given(method("PUT"))
+            .and(path_regex(r"^/_matrix/client/v3/pushrules/.*$"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
+            .expect(0)
+            .mount(h.server.server())
+            .await;
+        let request = RequestId::next();
+
+        set_default_mode(
+            request,
+            ChatCategory::DirectMessages,
+            NotifyMode::Mute,
+            &h.ctx,
+        )
+        .await;
+
+        let got = answer_to(&mut h.rx, request).await;
+        assert_eq!(
+            got,
+            Some(Event::Error {
+                area: crate::api::Area::Rooms,
+                request: Some(request),
+                kind: ErrorKind::Other(MUTE_IS_NOT_A_MODE.to_owned()),
+            })
+        );
+        h.server.server().verify().await;
+    }
+
+    #[tokio::test]
+    async fn set_rule_puts_the_enabled_flag_of_each_rule() {
+        let mut h = harness().await;
+        // The rule, its push rule path, and the value written.
+        let cases = [
+            (
+                NotifyRule::UserMentions,
+                "override/.m.rule.is_user_mention",
+                false,
+            ),
+            (
+                NotifyRule::RoomMentions,
+                "override/.m.rule.is_room_mention",
+                true,
+            ),
+            (NotifyRule::Calls, "underride/.m.rule.call", true),
+        ];
+        for (_, route, enabled) in cases {
+            Mock::given(method("PUT"))
+                .and(path_regex(format!(
+                    r"^/_matrix/client/v3/pushrules/global/{}/enabled$",
+                    regex_escape(route)
+                )))
+                .and(body_partial_json(json!({ "enabled": enabled })))
+                .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
+                .expect(1)
+                .mount(h.server.server())
+                .await;
+        }
+
+        for (rule, _, enabled) in cases {
+            let request = RequestId::next();
+            set_rule(request, rule, enabled, &h.ctx).await;
+            let got = answer_to(&mut h.rx, request).await;
+            assert_eq!(got, Some(Event::Rooms(RoomsEvt::ActionDone { request })));
+        }
+        h.server.server().verify().await;
+    }
+
+    /// Escapes the dots of a rule path for a regex.
+    fn regex_escape(route: &str) -> String {
+        route.replace('.', r"\.")
     }
 
     #[tokio::test]

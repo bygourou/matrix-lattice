@@ -43,12 +43,15 @@ Reference (in `reference/element-web/`, see `docs/reference-map.md`): `apps/web/
 - [x] **2.13 Room notifications** (M2) — per-room mode (default/all/mentions/mute)
   through `NotificationSettings`.
   Known: `get` right after `set` may read the old mode until the sync echoes the push rule.
-- [ ] **2.14a Spaces: list & filter** (M2) — space list (top-level + nesting), filter
+- [x] **2.14a Spaces: list & filter** (M2) — space list (top-level + nesting), filter
   room list by space, "Home" options (show all rooms).
-- [ ] **2.14b Spaces: hierarchy** (M2) — space hierarchy browse (paginated), join rooms
+  Contract: `SetSpaceScope` (room list scope: Home {show_all_rooms} or Space) and `ListKey::Spaces` (every joined space, `parents` = direct joined parents). Deviation: Home hides rooms listed by a joined space, invites included; a list-level full Reset on every change of the space tree (no minimal diffs, same for the Spaces list).
+- [x] **2.14b Spaces: hierarchy** (M2) — space hierarchy browse (paginated), join rooms
   from hierarchy.
-- [ ] **2.14c Spaces: manage** (M2) — add/remove child rooms, create space, space
+  Deviation: `LoadMoreSpaceChildren` reaches the producer through a process-global registry keyed by (CoreCtx, space) in space_hierarchy.rs (a `CoreCtx` registry field would be cleaner). Empty `via` for room v12+ IDs of rooms unknown locally.
+- [x] **2.14c Spaces: manage** (M2) — add/remove child rooms, create space, space
   settings (reuses 2.10/2.11).
+  Deviation: direct `m.space.child` state events (the SDK helper ignores `suggested`); `m.space.parent` is not written on the child; re-adding keeps `order`; create_space access mapping duplicated from create.rs.
 - [ ] **2.15 Room upgrade & tombstone** (M3) — upgrade room, follow tombstone, show
   predecessor link.
 - [ ] **2.15b Serialize room-state writes** (M3, W9) — one queue per room for aliases, power
@@ -56,8 +59,9 @@ Reference (in `reference/element-web/`, see `docs/reference-map.md`): `apps/web/
   echo; keep unknown power-level keys on write.
 - [x] **2.16 Pinned events** (M2) — list, pin/unpin.
   Deviation: pinned events that fail to load or have no sender are skipped; `body` is plain text only for `m.text`; an edited message previews its original body. Known: two quick pin/unpin commands can overwrite each other until the sync echo.
-- [ ] **2.17 Account notification rules** (M2) — push rules: global modes, keywords,
+- [x] **2.17 Account notification rules** (M2) — push rules: global modes, keywords,
   mentions, per-type (DM/group/encrypted/calls/invites), email notifications toggle.
+  Deviation: `Mute` is not a valid default mode (the SDK writes the same actions as mentions-only); email = pusher kind email, app_id `m.email`; `set_default_mode` writes unencrypted then encrypted rules with no rollback (UI re-reads after an error). Reads only the unencrypted default.
 - [ ] **2.18 Moderation extras** (M3) — report room/user, server ACL view, bridges info
   (`m.bridge` state).
 - [ ] **2.19 Sort A–Z** (M2) — `RoomSort::Name` for the room list: a custom pipeline over

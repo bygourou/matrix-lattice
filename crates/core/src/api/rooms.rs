@@ -420,7 +420,8 @@ pub enum RoomsCmd {
         request: RequestId,
         /// Which kind of chat.
         category: ChatCategory,
-        /// New mode. `NotifyMode::Default` is invalid here: answered with an error.
+        /// New mode. `Default` and `Mute` are invalid here (a default cannot mute): answered
+        /// with an error.
         mode: NotifyMode,
     },
     /// Turns one account rule on or off.
