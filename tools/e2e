@@ -10,6 +10,9 @@ root=$PWD
 log=target/e2e.log
 mkdir -p target; : > "$log"
 hs=http://localhost:8008
+# In the Claude Code sandbox each command has its own network: localhost is reachable only
+# through the sandbox proxy, so stop bypassing it for local addresses.
+[ -n "${HTTP_PROXY:-}" ] && export NO_PROXY= no_proxy=
 
 cd testing
 [ -d data/mas ] || ./setup.sh >>"$root/$log" 2>&1 || { echo "FAIL e2e: testing/setup.sh (see $log)"; exit 1; }

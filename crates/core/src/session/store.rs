@@ -11,7 +11,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use matrix_sdk::ruma::TransactionId;
-use matrix_sdk::{AuthSession, Client, ClientBuilder};
+use matrix_sdk::{AuthSession, Client, ClientBuilder, ThreadingSupport};
 use serde::{Deserialize, Serialize};
 
 use crate::ctx::CoreCtx;
@@ -445,9 +445,14 @@ pub(super) fn login_client_builder(exclude_insecure: bool) -> ClientBuilder {
 /// The builder of every client the session area opens, with Lattice's encryption settings
 /// (W4) and sharing settings for the "exclude insecure devices" value already set. Restore and
 /// OIDC login reuse it. The sharing settings are builder-only: a change needs a new client.
+/// Threading is on (threaded receipts and unreads, thread summaries); thread subscriptions
+/// (MSC4306) are off until servers support them.
 pub(super) fn client_builder(exclude_insecure: bool) -> ClientBuilder {
     let sharing = crate::crypto::sharing_settings(exclude_insecure);
     Client::builder()
+        .with_threading_support(ThreadingSupport::Enabled {
+            with_subscriptions: false,
+        })
         .with_encryption_settings(crate::crypto::encryption_settings())
         .with_room_key_recipient_strategy(sharing.room_key_recipient_strategy)
         .with_decryption_settings(sharing.decryption)
