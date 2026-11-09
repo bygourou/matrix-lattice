@@ -4,9 +4,18 @@
 use lattice_core::api::crypto::{EventShield, ShieldReason};
 use lattice_core::api::timeline::{
     EventItem, EventKey, MessageContent, MessageKind, ReactionGroup, ReplyDetails, ReplyPreview,
-    SendState, TimelineContent, TimelineItem, TimelineItemId, TimelineItemKind,
+    SendState, ThreadSummary, TimelineContent, TimelineItem, TimelineItemId, TimelineItemKind,
 };
 use lattice_core::api::{EventId, UserId};
+
+/// The upload progress of the fixture `name`, when it has one: the local echo, bytes sent and
+/// bytes total. The page gives it to the tile state.
+pub fn upload(name: &str) -> Option<(EventKey, u64, u64)> {
+    match name {
+        "uploading" => Some((EventKey::Local("txn-uploading".to_owned()), 40, 100)),
+        _ => None,
+    }
+}
 
 /// The rows of the fixture `name`: one message with its decorations. Unknown names get the
 /// plain message.
@@ -51,10 +60,13 @@ pub fn items(name: &str) -> Vec<TimelineItem> {
                 },
             ];
         }
-        "sending" => {
+        "sending" | "uploading" => {
             event.is_own = true;
-            event.key = EventKey::Local("txn-sending".to_owned());
+            event.key = EventKey::Local(format!("txn-{name}"));
             event.send_state = Some(SendState::Sending);
+        }
+        "thread_summary" => {
+            event.thread_summary = Some(ThreadSummary { replies: 3 });
         }
         "failed" => {
             event.is_own = true;
@@ -89,7 +101,7 @@ pub fn items(name: &str) -> Vec<TimelineItem> {
 
 /// The message of every fixture: sent by Alice, a plain text line, nothing decorated.
 fn base(name: &str) -> EventItem {
-    let (sender, sender_name) = if matches!(name, "sending" | "failed") {
+    let (sender, sender_name) = if matches!(name, "sending" | "uploading" | "failed") {
         ("@me:example.org", "Me")
     } else {
         ("@alice:example.org", "Alice")

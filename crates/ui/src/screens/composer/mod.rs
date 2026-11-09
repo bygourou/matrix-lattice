@@ -1,7 +1,7 @@
-//! Composer area (W6, 6.5a): the reply / edit banner over the W5 composer widget, the emoji
-//! button, the W0.7 composer buttons and the send button. Sending queues timeline commands for
-//! the open room; what needs the app (clipboard, uploads, the last editable event) goes out as
-//! intents.
+//! Composer area (W6, 6.5a, 6.5b): the reply / edit banner over the W5 composer widget, the
+//! attach button and its menu, the emoji button, the W0.7 composer buttons and the send button.
+//! Sending queues timeline commands for the open room (a thread's text goes to the thread);
+//! what needs the app (clipboard, the file picker, the last editable event) goes out as intents.
 
 mod banner;
 mod suggest;
@@ -9,7 +9,7 @@ mod suggest;
 use std::sync::Arc;
 
 use iced::widget::{Column, Row, container, operation};
-use iced::{Alignment, Element, Length, Subscription, Task};
+use iced::{Alignment, Background, Border, Element, Length, Subscription, Task};
 use lattice_core::api::rooms::{Member, RoomSummary};
 use lattice_core::api::settings::{SettingLevel, SettingsCmd, SettingsEvt};
 use lattice_core::api::timeline::{
@@ -20,11 +20,13 @@ use lattice_core::api::{Command, Event, EventId, RequestId, RoomId};
 use crate::app;
 use crate::extensions::{ComposerTarget, ExtCtx, Extensions};
 use crate::t;
-use crate::theme;
+use crate::theme::{self, Tokens};
 use crate::widgets::autocomplete;
+use crate::widgets::button;
 use crate::widgets::composer::{self as editor, Attachment, Out};
 use crate::widgets::emoji_picker;
 use crate::widgets::icon::{self, Icon};
+use crate::widgets::menu::MENU_WIDTH;
 use crate::widgets::tooltip::{self, Position};
 
 /// Longest excerpt of a replied-to message shown in the banner, in characters.
@@ -56,6 +58,10 @@ pub struct State {
     autocomplete: autocomplete::State,
     /// The emoji picker, while it is open.
     picker: Option<emoji_picker::State>,
+    /// The attach menu, while it is open (a column panel above the bar).
+    attach_open: bool,
+    /// The thread the composer writes to (its root), `None` for the main timeline.
+    thread: Option<EventId>,
     /// The saved emoji recents, most recent first.
     recent: Vec<String>,
     /// The saved emoji skin tone (0 for the default).
@@ -103,6 +109,8 @@ impl Default for State {
             typing: false,
             autocomplete: autocomplete::State::default(),
             picker: None,
+            attach_open: false,
+            thread: None,
             recent: Vec::new(),
             tone: 0,
             outbox: Vec::new(),
@@ -126,6 +134,10 @@ pub enum Message {
     Picker(emoji_picker::Message),
     /// The emoji button: opens the picker, or closes it when it is open.
     TogglePicker,
+    /// The attach button: opens the attach menu, or closes it when it is open.
+    ToggleAttachMenu,
+    /// "File" in the attach menu: closes the menu and asks the app to pick files.
+    PickFiles,
 }
 
 /// What the composer asks the app to do.
@@ -135,9 +147,11 @@ pub enum Intent {
     EditLast,
     /// A paste key was pressed: the app looks at the clipboard for an image or a file.
     ReadClipboard,
-    /// Attachments to upload with the message (the upload flow is 6.5b).
-    Upload(Vec<Attachment>),
-    /// A message for the user (an attachment was refused): the app shows it as a toast.
+    /// "File" was picked in the attach menu: the app opens the file dialog and hands the chosen
+    /// files to [`State::add_attachment`].
+    PickFiles,
+    /// A message for the user (an attachment was refused, or cannot be sent in a thread): the
+    /// app shows it as a toast.
     Notify(String),
     /// The autocomplete wants the completions of `query` for a user or room trigger: the app
     /// answers with [`State::suggest`].
@@ -158,12 +172,49 @@ impl State {
         self.stop_typing();
         self.editor.clear();
         self.mode = Mode::Normal;
-        // The popup and the picker belong to the old room's draft.
+        // The popup, the picker and the attach menu belong to the old room's draft.
         self.autocomplete = autocomplete::State::default();
         self.editor.set_autocomplete(autocomplete::Routing::Closed);
         self.picker = None;
+        self.attach_open = false;
+        self.thread = None;
         self.room = room;
         self.editor.set_enabled(self.room.is_some());
+    }
+
+    /// Sets the room and the thread the composer writes to: `root` is the thread root, `None`
+    /// for the main timeline. Switching rooms clears the thread (see [`State::set_room`]).
+    pub fn set_thread(&mut self, room: Option<RoomId>, root: Option<EventId>) {
+        if self.room == room && self.thread == root {
+            return;
+        }
+        self.set_room(room);
+        // Not dead: entering a thread from the main timeline (same room) changes the root too.
+        if self.thread != root {
+            self.attach_open = false;
+        }
+        self.thread = root;
+    }
+
+    /// Focuses the editor after a change of the composer. Not in a thread: the editor's id is
+    /// shared with the room composer, so a focus there would be ambiguous.
+    fn focus_editor(&self) -> Task<Message> {
+        if self.thread.is_some() {
+            Task::none()
+        } else {
+            operation::focus(editor::editor_id())
+        }
+    }
+
+    /// Whether the attach button is shown: only for a new message or a reply, outside a thread
+    /// (files cannot be sent in a thread yet).
+    fn can_attach(&self) -> bool {
+        self.thread.is_none() && matches!(self.mode, Mode::Normal | Mode::Reply { .. })
+    }
+
+    /// The thread the composer writes to (its root), `None` for the main timeline.
+    pub fn thread(&self) -> Option<&EventId> {
+        self.thread.as_ref()
     }
 
     /// The room the composer sends to.
@@ -195,7 +246,7 @@ impl State {
             sender,
             excerpt,
         };
-        operation::focus(editor::editor_id())
+        self.focus_editor()
     }
 
     /// Starts editing `event`: shows the banner, puts its body in the editor and focuses it.
@@ -212,13 +263,15 @@ impl State {
         self.mode = Mode::Edit {
             key: event.key.clone(),
         };
+        // An edit has no attach menu: the menu would reappear when the edit ends.
+        self.attach_open = false;
         let text = match content.kind {
             MessageKind::Emote => format!("/me {}", content.body),
             _ => content.body.clone(),
         };
         self.editor.set_text(&text);
         self.answer_autocomplete();
-        operation::focus(editor::editor_id())
+        self.focus_editor()
     }
 
     /// Hands an attachment read from the clipboard or a drop to the widget.
@@ -254,6 +307,12 @@ impl State {
             }
             Message::Picker(message) => self.picker_update(message),
             Message::TogglePicker => self.toggle_picker(),
+            Message::ToggleAttachMenu => self.toggle_attach_menu(),
+            Message::PickFiles => {
+                self.attach_open = false;
+                self.intents.push(Intent::PickFiles);
+                Task::none()
+            }
         };
         self.drain();
         task
@@ -339,6 +398,17 @@ impl State {
         let tokens = theme::active();
         let spacing = tokens.space.x2;
 
+        let attach = self.can_attach().then(|| {
+            tooltip::tooltip(
+                icon::icon_button(
+                    Icon::Attachment,
+                    ICON_SIZE,
+                    Some(app::Message::Composer(Message::ToggleAttachMenu)),
+                ),
+                &t!("w6-composer-attach"),
+                Position::Top,
+            )
+        });
         let emoji = tooltip::tooltip(
             icon::icon_button(
                 Icon::Emoji,
@@ -365,15 +435,15 @@ impl State {
             Position::Top,
         );
 
-        let mut bar = Row::new()
-            .spacing(spacing)
-            .align_y(Alignment::Center)
-            .push(emoji)
-            .push(input);
+        let mut bar = Row::new().spacing(spacing).align_y(Alignment::Center);
+        if let Some(attach) = attach {
+            bar = bar.push(attach);
+        }
+        bar = bar.push(emoji).push(input);
         if !ext.composer_buttons.is_empty() {
             let target = ComposerTarget {
                 room: room.clone(),
-                thread: None,
+                thread: self.thread.clone(),
                 text: self.editor.text(),
             };
             for button in ext.composer_buttons.views(ctx, &target) {
@@ -398,7 +468,37 @@ impl State {
                 .map(app::Message::Composer);
             stack = stack.push(panel);
         }
+        if self.attach_open && self.can_attach() {
+            stack = stack.push(self.attach_panel());
+        }
         stack.push(bar).into()
+    }
+
+    /// The attach menu: "File" (enabled) and the kinds not offered yet, shown disabled.
+    fn attach_panel(&self) -> Element<'_, app::Message> {
+        let tokens = theme::active();
+        let file = button::tertiary(
+            &t!("w6-composer-attach-file"),
+            Some(app::Message::Composer(Message::PickFiles)),
+        );
+        let entries: Vec<Element<'_, app::Message>> = vec![
+            file.width(Length::Fill).into(),
+            button::tertiary::<app::Message>(&t!("w6-composer-attach-poll"), None)
+                .width(Length::Fill)
+                .into(),
+            button::tertiary::<app::Message>(&t!("w6-composer-attach-location"), None)
+                .width(Length::Fill)
+                .into(),
+            button::tertiary::<app::Message>(&t!("w6-composer-attach-voice"), None)
+                .width(Length::Fill)
+                .into(),
+        ];
+        let panel = tokens.clone();
+        container(Column::with_children(entries).spacing(tokens.space.x1))
+            .padding(tokens.space.x1)
+            .width(Length::Fixed(MENU_WIDTH))
+            .style(move |_| attach_panel_style(&panel))
+            .into()
     }
 
     /// Applies what the widget and the popup did since the last drain: the widget's outputs and
@@ -468,15 +568,35 @@ impl State {
     /// Nothing opens while no room is open.
     fn toggle_picker(&mut self) -> Task<Message> {
         if self.picker.take().is_some() {
-            return operation::focus(editor::editor_id());
+            return self.focus_editor();
         }
         if self.room.is_none() {
             return Task::none();
         }
+        self.attach_open = false;
         let mut picker = emoji_picker::State::new(&self.recent);
         let _ = picker.update(emoji_picker::Message::Tone(self.tone));
         self.picker = Some(picker);
-        emoji_picker::State::focus_task().map(Message::Picker)
+        if self.thread.is_some() {
+            Task::none()
+        } else {
+            emoji_picker::State::focus_task().map(Message::Picker)
+        }
+    }
+
+    /// Opens the attach menu above the composer, or closes it when it is open. Opening it closes
+    /// the emoji picker. Nothing opens while no room is open or where the button is not shown.
+    fn toggle_attach_menu(&mut self) -> Task<Message> {
+        if self.attach_open {
+            self.attach_open = false;
+            return self.focus_editor();
+        }
+        if self.room.is_none() || !self.can_attach() {
+            return Task::none();
+        }
+        self.picker = None;
+        self.attach_open = true;
+        Task::none()
     }
 
     /// Applies a message of the open picker. A pick inserts the glyph at the caret and closes the
@@ -508,7 +628,7 @@ impl State {
             self.save(TONE_KEY, value);
         }
         if closed {
-            task = Task::batch([task, operation::focus(editor::editor_id())]);
+            task = Task::batch([task, self.focus_editor()]);
         } else {
             self.picker = Some(picker);
         }
@@ -578,25 +698,61 @@ impl State {
         }
     }
 
-    /// Sends the message of the composer to the open room, as the mode says, then resets the
-    /// composer. Nothing is sent without a room.
+    /// Sends the message of the composer to the open room (or its thread), as the mode says,
+    /// then the attachments, then resets the composer. Nothing is sent without a room.
     fn submit(&mut self, text: String, format: TextFormat, attachments: Vec<Attachment>) {
         let Some(room) = self.room.clone() else {
             return;
         };
+        // A reply with no text sends its reply with the first file, so the files answer it.
+        let reply_to = match &self.mode {
+            Mode::Reply { event, .. } if text.is_empty() => Some(event.clone()),
+            _ => None,
+        };
         if !text.is_empty() {
-            let command = self.message(room, text, format);
+            let command = self.message(room.clone(), text, format);
             self.outbox.push(Command::Timeline(command));
         }
         if !attachments.is_empty() {
-            self.intents.push(Intent::Upload(attachments));
+            if self.thread.is_some() {
+                self.intents
+                    .push(Intent::Notify(t!("w6-composer-thread-no-files")));
+            } else {
+                self.send_attachments(&room, attachments, reply_to);
+            }
         }
         self.editor.clear();
         self.mode = Mode::Normal;
+        self.attach_open = false;
         self.stop_typing();
     }
 
-    /// The command that sends `text` in the current mode: an edit, a reply, or a new text.
+    /// Queues one `SendAttachment` per file, in order. Only the first one answers `in_reply_to`.
+    /// The commands are not logged: their `Debug` prints the bytes.
+    fn send_attachments(
+        &mut self,
+        room: &RoomId,
+        attachments: Vec<Attachment>,
+        mut in_reply_to: Option<EventId>,
+    ) {
+        for attachment in attachments {
+            let Attachment { name, mime, data } = attachment;
+            let bytes = Arc::try_unwrap(data).unwrap_or_else(|arc| (*arc).clone());
+            self.outbox
+                .push(Command::Timeline(TimelineCmd::SendAttachment {
+                    request: RequestId::next(),
+                    room: room.clone(),
+                    name,
+                    mime,
+                    bytes,
+                    caption: None,
+                    in_reply_to: in_reply_to.take(),
+                }));
+        }
+    }
+
+    /// The command that sends `text` in the current mode: an edit, a reply, or a new text. In a
+    /// thread, a reply or a new text goes into the thread.
     fn message(&self, room: RoomId, text: String, format: TextFormat) -> TimelineCmd {
         let request = RequestId::next();
         // "/me waves" is an emote. An edit has no kind: its text is sent as typed.
@@ -604,15 +760,24 @@ impl State {
             Some(rest) if !rest.trim().is_empty() => (rest.to_owned(), TextKind::Emote),
             _ => (text.clone(), TextKind::Text),
         };
-        match &self.mode {
-            Mode::Edit { key } => TimelineCmd::Edit {
+        match (&self.mode, &self.thread) {
+            (Mode::Edit { key }, _) => TimelineCmd::Edit {
                 request,
                 room,
                 key: key.clone(),
                 body: text,
                 format,
             },
-            Mode::Reply { event, .. } => TimelineCmd::Reply {
+            (Mode::Reply { event, .. }, Some(root)) => TimelineCmd::SendThreadText {
+                request,
+                room,
+                root: root.clone(),
+                body,
+                format,
+                kind,
+                in_reply_to: Some(event.clone()),
+            },
+            (Mode::Reply { event, .. }, None) => TimelineCmd::Reply {
                 request,
                 room,
                 to: event.clone(),
@@ -620,7 +785,16 @@ impl State {
                 format,
                 kind,
             },
-            Mode::Normal => TimelineCmd::SendText {
+            (Mode::Normal, Some(root)) => TimelineCmd::SendThreadText {
+                request,
+                room,
+                root: root.clone(),
+                body,
+                format,
+                kind,
+                in_reply_to: None,
+            },
+            (Mode::Normal, None) => TimelineCmd::SendText {
                 request,
                 room,
                 body,
@@ -666,6 +840,20 @@ impl State {
             self.editor.set_text("");
             self.stop_typing();
         }
+    }
+}
+
+/// The surface of the attach menu: the same as the emoji picker's panel.
+fn attach_panel_style(tokens: &Tokens) -> container::Style {
+    let c = &tokens.colors;
+    container::Style {
+        background: Some(Background::Color(c.bg_canvas_default)),
+        border: Border {
+            color: c.border_interactive_secondary,
+            width: 1.0,
+            radius: tokens.radius.md.into(),
+        },
+        ..container::Style::default()
     }
 }
 
@@ -939,21 +1127,158 @@ mod tests {
         ));
     }
 
+    /// Two small files, `a.txt` then `b.txt`, in the composer.
+    fn two_files(state: &mut State) {
+        let _ = state.add_attachment(Attachment::new("a.txt", "text/plain", vec![1, 2]));
+        let _ = state.add_attachment(Attachment::new("b.txt", "text/plain", vec![3]));
+    }
+
+    /// The attachments sent, oldest first: the name and the event answered.
+    fn attachments_sent(state: &mut State) -> Vec<(String, Option<EventId>)> {
+        messages(state)
+            .into_iter()
+            .filter_map(|cmd| match cmd {
+                TimelineCmd::SendAttachment {
+                    name, in_reply_to, ..
+                } => Some((name, in_reply_to)),
+                _ => None,
+            })
+            .collect()
+    }
+
     #[test]
-    fn attachments_go_to_the_upload_intent() {
+    fn attachments_are_sent_as_send_attachment() {
         let mut state = open();
-        let _ = state.add_attachment(Attachment::new(
-            "notes.bin",
-            "application/octet-stream",
-            vec![1, 2],
-        ));
+        two_files(&mut state);
         send(&mut state);
+        let cmds = messages(&mut state);
+        assert!(
+            matches!(
+                cmds.as_slice(),
+                [
+                    TimelineCmd::SendAttachment { name: first, caption: None, .. },
+                    TimelineCmd::SendAttachment { name: second, caption: None, .. },
+                ] if first == "a.txt" && second == "b.txt"
+            ),
+            "{cmds:?}"
+        );
+        assert!(state.take_intents().is_empty());
+        assert!(state.editor.attachments().is_empty());
+    }
+
+    #[test]
+    fn attachment_replies_only_when_text_empty() {
+        // No text in reply mode: the first file answers the message, the others do not.
+        let mut state = open();
+        let _ = state.reply_to(&event("$alice", "@alice:example.org", "Hi", false));
+        two_files(&mut state);
+        send(&mut state);
+        assert_eq!(
+            attachments_sent(&mut state),
+            vec![
+                ("a.txt".to_owned(), Some(EventId::from("$alice"))),
+                ("b.txt".to_owned(), None),
+            ]
+        );
+
+        // Text in reply mode: the text is the reply, no file answers it.
+        let mut state = open();
+        let _ = state.reply_to(&event("$alice", "@alice:example.org", "Hi", false));
+        type_text(&mut state, "fine");
+        two_files(&mut state);
+        send(&mut state);
+        let cmds = messages(&mut state);
+        assert!(
+            matches!(
+                cmds.as_slice(),
+                [TimelineCmd::Reply { body, .. }, TimelineCmd::SendAttachment { .. }, TimelineCmd::SendAttachment { .. }]
+                    if body == "fine"
+            ),
+            "{cmds:?}"
+        );
+    }
+
+    #[test]
+    fn pick_files_menu_entry_queues_intent() {
+        let mut state = open();
+        let _ = state.update(Message::ToggleAttachMenu);
+        assert!(state.attach_open, "the attach button opens the menu");
+        let _ = state.update(Message::PickFiles);
+        assert!(!state.attach_open, "a pick closes the menu");
+        assert!(matches!(
+            state.take_intents().as_slice(),
+            [Intent::PickFiles]
+        ));
+    }
+
+    #[test]
+    fn opening_the_picker_closes_the_attach_menu() {
+        let mut state = open();
+        let _ = state.update(Message::ToggleAttachMenu);
+        let _ = state.update(Message::TogglePicker);
+        assert!(!state.attach_open);
+        assert!(state.picker.is_some());
+        let _ = state.update(Message::ToggleAttachMenu);
+        assert!(state.picker.is_none(), "the menu closes the picker");
+        assert!(state.attach_open);
+    }
+
+    #[test]
+    fn thread_mode_sends_thread_text() {
+        let mut state = open();
+        state.set_thread(Some(room()), Some(EventId::from("$root")));
+        type_text(&mut state, "hi");
+        send(&mut state);
+        let cmds = messages(&mut state);
+        assert!(
+            matches!(
+                cmds.as_slice(),
+                [TimelineCmd::SendThreadText { root, body, in_reply_to: None, .. }]
+                    if *root == EventId::from("$root") && body == "hi"
+            ),
+            "{cmds:?}"
+        );
+    }
+
+    #[test]
+    fn thread_mode_reply_sets_in_reply_to() {
+        let mut state = open();
+        state.set_thread(Some(room()), Some(EventId::from("$root")));
+        let _ = state.reply_to(&event("$inside", "@alice:example.org", "Hi", false));
+        type_text(&mut state, "fine");
+        send(&mut state);
+        let cmds = messages(&mut state);
+        assert!(
+            matches!(
+                cmds.as_slice(),
+                [TimelineCmd::SendThreadText { in_reply_to: Some(to), body, .. }]
+                    if *to == EventId::from("$inside") && body == "fine"
+            ),
+            "{cmds:?}"
+        );
+    }
+
+    #[test]
+    fn thread_mode_drops_attachments_with_notice() {
+        let mut state = open();
+        state.set_thread(Some(room()), Some(EventId::from("$root")));
+        two_files(&mut state);
+        send(&mut state);
+        assert!(messages(&mut state).is_empty());
         let intents = state.take_intents();
         assert!(
-            matches!(intents.as_slice(), [Intent::Upload(files)] if files.len() == 1),
+            matches!(intents.as_slice(), [Intent::Notify(text)] if *text == t!("w6-composer-thread-no-files")),
             "{intents:?}"
         );
-        assert!(messages(&mut state).is_empty());
+    }
+
+    #[test]
+    fn set_room_other_room_clears_thread() {
+        let mut state = open();
+        state.set_thread(Some(room()), Some(EventId::from("$root")));
+        assert_eq!(state.thread(), Some(&EventId::from("$root")));
+        state.set_room(Some(RoomId::from("!other:example.org")));
+        assert!(state.thread().is_none());
     }
 
     #[test]
@@ -1235,6 +1560,61 @@ mod tests {
         state.set_room(Some(RoomId::from("!other:example.org")));
         assert!(state.picker.is_none());
         assert!(!state.autocomplete.is_open());
+    }
+
+    #[test]
+    fn attach_hidden_in_edit_mode() {
+        let mut state = open();
+        assert!(state.can_attach());
+        let _ = state.reply_to(&event("$alice", "@alice:example.org", "Hi", false));
+        assert!(state.can_attach(), "a reply keeps the attach button");
+        let _ = state.edit(&event("$own", "@em:example.org", "Fine", true));
+        assert!(!state.can_attach());
+        let _ = state.update(Message::ToggleAttachMenu);
+        assert!(!state.attach_open, "the menu does not open in an edit");
+    }
+
+    #[test]
+    fn attach_hidden_in_thread_mode() {
+        let mut state = open();
+        state.set_thread(Some(room()), Some(EventId::from("$root")));
+        assert!(!state.can_attach());
+        let _ = state.update(Message::ToggleAttachMenu);
+        assert!(!state.attach_open, "the menu does not open in a thread");
+    }
+
+    #[test]
+    fn submit_closes_attach_menu() {
+        let mut state = open();
+        let _ = state.update(Message::ToggleAttachMenu);
+        assert!(state.attach_open);
+        type_text(&mut state, "hi");
+        send(&mut state);
+        assert!(!state.attach_open);
+    }
+
+    #[test]
+    fn set_thread_same_thread_keeps_draft() {
+        let mut state = open();
+        state.set_thread(Some(room()), Some(EventId::from("$root")));
+        let _ = state.reply_to(&event("$inside", "@alice:example.org", "Hi", false));
+        type_text(&mut state, "draft");
+        state.set_thread(Some(room()), Some(EventId::from("$root")));
+        assert_eq!(state.editor.text(), "draft");
+        assert!(matches!(state.mode, Mode::Reply { .. }), "{:?}", state.mode);
+        assert_eq!(state.thread(), Some(&EventId::from("$root")));
+    }
+
+    #[test]
+    fn entering_a_thread_closes_attach_menu() {
+        let mut state = open();
+        let _ = state.update(Message::ToggleAttachMenu);
+        state.set_thread(Some(room()), Some(EventId::from("$root")));
+        state.set_thread(Some(room()), None);
+        assert!(
+            !state.attach_open,
+            "the menu does not come back after a thread"
+        );
     }
 
     #[test]

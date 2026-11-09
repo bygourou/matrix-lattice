@@ -116,7 +116,13 @@ w6-room-error-action = The request failed. Try again.
 w6-app-quick-switcher = Quick switcher
 w6-app-verify = Verify
 w6-app-decline = Decline
-w6-app-upload-unavailable = Sending files is not available yet: the files were not sent.
+w6-app-files-pick-title = Choose files to attach
+w6-app-save-media-title = Save file
+w6-app-save-media-done = Saved { $name }
+w6-app-save-media-failed = The file could not be saved.
+w6-app-recovery-key-save-title = Save recovery key
+w6-app-recovery-key-saved = The recovery key was saved to a file. Keep that file somewhere safe.
+w6-app-recovery-key-failed = The recovery key could not be saved.
 w6-app-files-unreadable = These files could not be attached (unreadable or larger than 100 MB): { $names }
 w6-app-not-available = This is not available yet.
 w6-app-verify-request = Verification request from { $from }
@@ -332,6 +338,7 @@ w6-recovery-progress-upload = Backing up keys: { $uploaded } of { $total }
 w6-recovery-key-title = Recovery key
 w6-recovery-key-intro = Store this key somewhere safe. You will need it to recover your messages if you lose access to your devices. It is shown only once.
 w6-recovery-copy = Copy
+w6-recovery-save = Save
 w6-recovery-done = I've saved it
 w6-recovery-key-other = The recovery key could not be checked. Try again.
 w6-recovery-failed = Something went wrong with recovery. Close this and try again.
@@ -350,6 +357,13 @@ w6-deco-sending = Sending…
 w6-deco-failed = Failed to send
 w6-deco-retry = Retry
 w6-deco-cancel = Cancel
+w6-deco-uploading = Uploading { $percent }%
+w6-deco-thread-replies =
+    { $count ->
+        [one] 1 reply
+       *[other] { $count } replies
+    }
+w6-action-thread = Reply in thread
 w6-deco-separator = {", "}
 w6-deco-reactions-more =
     { $count ->
@@ -372,6 +386,12 @@ w6-composer-editing = Editing message
 w6-composer-cancel = Cancel
 w6-composer-emoji = Emoji
 w6-composer-send = Send
+w6-composer-attach = Attachment
+w6-composer-attach-file = File
+w6-composer-attach-poll = Poll
+w6-composer-attach-location = Location
+w6-composer-attach-voice = Voice message
+w6-composer-thread-no-files = Files cannot be sent in a thread yet.
 
 ## 6.5b composer extras (autocomplete, emoji picker, attach menu)
 w6-composer-cmd-me = Send an emote
@@ -396,3 +416,10 @@ w6-panel-verify = Verify
 w6-panel-remove = Remove from room
 w6-panel-ban = Ban from room
 w6-panel-error-action = The action failed. Try again.
+
+## 6.8 thread view
+w6-thread-title = Thread
+w6-thread-close = Close thread
+w6-thread-loading = Loading thread…
+w6-thread-load-failed = The thread could not be loaded.
+w6-thread-empty = No replies yet.

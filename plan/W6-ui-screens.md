@@ -54,15 +54,21 @@ Needs from W5: every screen 5.1–5.3c; room list 5.4a; 6.4a 5.4b; 6.4b1 5.5a/5.
   formatting toggle, autocomplete, upload confirm dialog with progress.
   Wave 4 (partial): autocomplete (@ members, # joined rooms, : emoji, / only `/me`), emoji picker
   (recents + tone in device settings `composer.emoji_recent`/`composer.emoji_tone`), icon buttons
-  (send, emoji, close), dropped files become attachments. Left: attach menu (needs a file picker on
-  `Host`, asked to W9), sending attachments + upload dialog/progress (contract request w6-5).
+  (send, emoji, close), dropped files become attachments.
+  Wave 5: attach menu (File via `Host::pick_files` → attachments; poll/location/voice disabled; hidden
+  in edit and thread mode), attachments sent as `SendAttachment` (reply on the first file only when
+  the text is empty), upload progress bar + percent + Cancel on the local echo, file download via
+  `Host::save_file` + `MediaCmd::SaveTo` (toast on done/failed). Left: formatting toggle.
+  Deviation: no separate upload confirm dialog (the composer's attachment tray is the confirmation);
+  attachments are refused in a thread (`SendAttachment` has no thread); no caption (text is sent as
+  its own message, like Element).
   Deviation: `#` inserts the room id (RoomSummary has no canonical alias); editing an emote sends
   "/me …" as plain text (`TimelineCmd::Edit` has no kind); icon buttons have tooltips but no
   accessible label (W5 icon_button has none).
 - [x] **6.6 Verification & recovery dialogs** (M1) — verify this device (other device /
   recovery key), SAS emoji screen, incoming verification toast, set up / change / reset
   recovery, show recovery key with copy/save to file.
-  Deviation: no save to file (no file dialog in ui); no QR; emoji names untranslated; static "Working…" text.
+  Deviation: no QR; (wave 5: recovery key "Save" via `Host::save_file`, written 0600 through `Host::write_private_file`, w6-7); emoji names untranslated; static "Working…" text.
 - [ ] **6.7 Right panel: room info** (M2) — summary, people list (filter, invite),
   member info (verify, DM, ignore, kick/ban/power), files list, pinned messages,
   threads list, search results, extensions placeholder.
@@ -72,8 +78,14 @@ Needs from W5: every screen 5.1–5.3c; room list 5.4a; 6.4a 5.4b; 6.4b1 5.5a/5.
   Deviation: Invite and Verify show a "not available yet" toast (dialogs 6.10a / user verification);
   kick/ban have no confirm dialog or reason; the people list is a plain scrollable column (perf debt
   for big rooms).
-- [ ] **6.8 Thread view** (M2) — thread panel with own timeline + composer.
-  Blocked: no thread list or thread send in core (contract request w6-6).
+- [x] **6.8 Thread view** (M2) — thread panel with own timeline + composer.
+  Wave 5: "N replies" link on roots and "Reply in thread" action open the thread in the right-panel
+  slot (`ListKey::Thread` + one `PaginateThread`), second composer in thread mode (`SendThreadText`),
+  closes on room switch / sign-out / close button; downloads work from the thread.
+  Deviation: no hover actions in the thread panel; no older-reply pagination beyond the list's start
+  edge; no files or clipboard images in a thread; the thread composer is not refocused after the
+  emoji picker (shared editor id, contract request w6-8). Main timeline still shows thread replies
+  (asked W9/W3 to hide them).
 - [ ] **6.9 Spaces UI** (M2) — space bar (icons, nesting, drag reorder, context menu),
   space home (hierarchy explore), create space wizard, space settings.
 - [ ] **6.10a Dialogs: rooms & people** (M2) — create room, start DM / invite (user

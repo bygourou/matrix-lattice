@@ -12,4 +12,5 @@ pub mod room_decorations;
 pub mod room_list;
 pub mod room_tiles;
 pub mod shell;
+pub mod thread;
 pub mod verification;

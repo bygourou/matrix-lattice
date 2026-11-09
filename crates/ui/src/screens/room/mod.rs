@@ -13,11 +13,13 @@ use std::path::PathBuf;
 
 use iced::widget::{Column, container, stack, text};
 use iced::{Element, Length, Subscription, Task, event, window};
+use lattice_core::api::media::MediaRef;
 use lattice_core::api::rooms::{Membership, RoomSummary};
 use lattice_core::api::timeline::{
-    EventItem, EventKey, TimelineCmd, TimelineEvt, TimelineItem, TimelineItemKind, VirtualItem,
+    EventItem, EventKey, SendState, TimelineCmd, TimelineEvt, TimelineItem, TimelineItemKind,
+    VirtualItem,
 };
-use lattice_core::api::{Command, Event, ListDiff, RequestId, RoomId, UserId};
+use lattice_core::api::{Command, Event, EventId, ListDiff, RequestId, RoomId, UserId};
 
 use crate::app;
 use crate::extensions::{ExtCtx, Extensions};
@@ -109,6 +111,15 @@ pub enum Intent {
     Reply(EventKey),
     /// Edit one of the user's events (the composer is 6.5a).
     Edit(EventKey),
+    /// Save a file of the timeline under `name` (the save dialog is the app's).
+    SaveMedia {
+        /// The file.
+        source: MediaRef,
+        /// The name it is saved under.
+        name: String,
+    },
+    /// Open the thread rooted on this event.
+    OpenThread(EventId),
 }
 
 impl State {
@@ -241,8 +252,27 @@ impl State {
                 self.typing = users.clone();
                 self.refresh_derived();
             }
+            Event::Timeline(TimelineEvt::UploadProgress {
+                room,
+                key,
+                sent,
+                total,
+            }) if self.current() == Some(room) && self.is_sending(key) => {
+                self.tiles.set_upload(key.clone(), *sent, *total);
+            }
             _ => {}
         }
+    }
+
+    /// Whether `key` is the local echo of an event of the open timeline that is being sent.
+    fn is_sending(&self, key: &EventKey) -> bool {
+        self.list.items().iter().any(|item| {
+            matches!(
+                &item.kind,
+                TimelineItemKind::Event(event)
+                    if &event.key == key && event.send_state == Some(SendState::Sending)
+            )
+        })
     }
 
     /// Takes the commands to send to the core. The app calls this after each update.
@@ -262,6 +292,7 @@ impl State {
                 .into_iter()
                 .map(|intent| match intent {
                     actions::Intent::Reply(key) => Intent::Reply(key),
+                    actions::Intent::OpenThread(root) => Intent::OpenThread(root),
                     actions::Intent::Edit(key) => Intent::Edit(key),
                 }),
         );
@@ -277,6 +308,18 @@ impl State {
     /// Handles a message.
     pub fn update(&mut self, message: Message) -> Task<Message> {
         match message {
+            Message::Tile(tiles::Message::Download(key)) => {
+                if let Some((source, name)) = self.event(&key).and_then(tiles::download_of) {
+                    self.intents.push(Intent::SaveMedia { source, name });
+                }
+                Task::none()
+            }
+            Message::Tile(tiles::Message::Decoration(tiles::decorations::Message::OpenThread(
+                root,
+            ))) => {
+                self.intents.push(Intent::OpenThread(root));
+                Task::none()
+            }
             Message::Tile(m) => self.tiles.update(m).map(Message::Tile),
             Message::Action(m) => {
                 self.actions.update(m);
@@ -857,6 +900,187 @@ mod tests {
         assert_eq!(
             state.take_intents(),
             vec![Intent::Reply(EventKey::Remote(EventId::from("$reply")))]
+        );
+    }
+
+    /// A local echo of a message sent in `txn`, still sending.
+    fn sending_item(txn: &str) -> TimelineItem {
+        use lattice_core::api::timeline::SendState;
+        let mut item = message_item(txn);
+        if let TimelineItemKind::Event(event) = &mut item.kind {
+            event.key = EventKey::Local(txn.to_owned());
+            event.is_own = true;
+            event.send_state = Some(SendState::Sending);
+        }
+        item
+    }
+
+    #[test]
+    fn upload_progress_is_kept_for_open_room() {
+        let mut state = State::default();
+        state.open(joined("!design:lattice.test"));
+        state.take_outbox();
+        let _ = state.on_diff(ListDiff::Reset(vec![sending_item("txn-1")]));
+        let _ = state.on_event(&Event::Timeline(TimelineEvt::UploadProgress {
+            room: RoomId::from("!design:lattice.test"),
+            key: EventKey::Local("txn-1".to_owned()),
+            sent: 40,
+            total: 100,
+        }));
+        let progress = state.tiles.upload(&EventKey::Local("txn-1".to_owned()));
+        assert_eq!(progress, Some(40));
+    }
+
+    #[test]
+    fn upload_progress_is_kept_across_a_reset_while_the_echo_sends() {
+        let mut state = State::default();
+        state.open(joined("!design:lattice.test"));
+        state.take_outbox();
+        let _ = state.on_diff(ListDiff::Reset(vec![sending_item("txn-1")]));
+        let _ = state.on_event(&Event::Timeline(TimelineEvt::UploadProgress {
+            room: RoomId::from("!design:lattice.test"),
+            key: EventKey::Local("txn-1".to_owned()),
+            sent: 40,
+            total: 100,
+        }));
+        let _ = state.on_diff(ListDiff::Reset(vec![sending_item("txn-1")]));
+        assert_eq!(
+            state.tiles.upload(&EventKey::Local("txn-1".to_owned())),
+            Some(40)
+        );
+    }
+
+    #[test]
+    fn upload_progress_for_an_echo_not_sending_is_ignored() {
+        let mut state = State::default();
+        state.open(joined("!design:lattice.test"));
+        state.take_outbox();
+        let _ = state.on_event(&Event::Timeline(TimelineEvt::UploadProgress {
+            room: RoomId::from("!design:lattice.test"),
+            key: EventKey::Local("txn-unknown".to_owned()),
+            sent: 40,
+            total: 100,
+        }));
+        assert!(
+            state
+                .tiles
+                .upload(&EventKey::Local("txn-unknown".to_owned()))
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn upload_progress_other_room_is_ignored() {
+        let mut state = State::default();
+        state.open(joined("!design:lattice.test"));
+        state.take_outbox();
+        let _ = state.on_diff(ListDiff::Reset(vec![sending_item("txn-1")]));
+        let _ = state.on_event(&Event::Timeline(TimelineEvt::UploadProgress {
+            room: RoomId::from("!other:lattice.test"),
+            key: EventKey::Local("txn-1".to_owned()),
+            sent: 40,
+            total: 100,
+        }));
+        assert!(
+            state
+                .tiles
+                .upload(&EventKey::Local("txn-1".to_owned()))
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn upload_entry_dropped_when_sent() {
+        let mut state = State::default();
+        state.open(joined("!design:lattice.test"));
+        state.take_outbox();
+        let _ = state.on_diff(ListDiff::Reset(vec![sending_item("txn-1")]));
+        let _ = state.on_event(&Event::Timeline(TimelineEvt::UploadProgress {
+            room: RoomId::from("!design:lattice.test"),
+            key: EventKey::Local("txn-1".to_owned()),
+            sent: 100,
+            total: 100,
+        }));
+        let _ = state.on_diff(ListDiff::Reset(vec![message_item("$sent")]));
+        assert!(
+            state
+                .tiles
+                .upload(&EventKey::Local("txn-1".to_owned()))
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn download_click_queues_save_media_intent() {
+        use lattice_core::api::MxcUri;
+        use lattice_core::api::timeline::{FileInfo, MessageContent, MessageKind, TimelineContent};
+        let mut state = State::default();
+        state.open(joined("!design:lattice.test"));
+        let source = MediaRef {
+            uri: MxcUri::from("mxc://lattice.test/notes"),
+            source_json: "{}".to_owned(),
+        };
+        let mut file = message_item("$file");
+        if let TimelineItemKind::Event(event) = &mut file.kind {
+            event.content = TimelineContent::Message(MessageContent {
+                body: "notes".to_owned(),
+                formatted_html: None,
+                kind: MessageKind::File(FileInfo {
+                    source: source.clone(),
+                    filename: Some("notes.pdf".to_owned()),
+                    size: None,
+                    mimetype: None,
+                }),
+            });
+        }
+        let _ = state.on_diff(ListDiff::Reset(vec![file]));
+        let _ = state.take_outbox();
+        let _ = state.update(Message::Tile(tiles::Message::Download(EventKey::Remote(
+            EventId::from("$file"),
+        ))));
+        assert_eq!(
+            state.take_intents(),
+            vec![Intent::SaveMedia {
+                source,
+                name: "notes.pdf".to_owned(),
+            }]
+        );
+        assert!(state.take_outbox().is_empty());
+    }
+
+    #[test]
+    fn download_of_an_unknown_event_queues_nothing() {
+        let mut state = State::default();
+        state.open(joined("!design:lattice.test"));
+        let _ = state.update(Message::Tile(tiles::Message::Download(EventKey::Remote(
+            EventId::from("$gone"),
+        ))));
+        assert!(state.take_intents().is_empty());
+    }
+
+    #[test]
+    fn thread_summary_link_queues_open_thread() {
+        let mut state = State::default();
+        state.open(joined("!design:lattice.test"));
+        let _ = state.update(Message::Tile(tiles::Message::Decoration(
+            tiles::decorations::Message::OpenThread(EventId::from("$root")),
+        )));
+        assert_eq!(
+            state.take_intents(),
+            vec![Intent::OpenThread(EventId::from("$root"))]
+        );
+    }
+
+    #[test]
+    fn reply_in_thread_action_forwards_open_thread() {
+        let mut state = State::default();
+        state.open(joined("!design:lattice.test"));
+        let _ = state.update(Message::Action(actions::Message::ReplyInThread(target(
+            "$root",
+        ))));
+        assert_eq!(
+            state.take_intents(),
+            vec![Intent::OpenThread(EventId::from("$root"))]
         );
     }
 

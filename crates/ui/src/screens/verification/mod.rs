@@ -55,6 +55,9 @@ pub enum Intent {
         /// Who asks (user and device, as shown).
         from: String,
     },
+    /// Save the recovery key shown: the app asks where to save it, and reads the key with
+    /// [`State::recovery_key`]. The key is not carried by the intent.
+    SaveRecoveryKey,
 }
 
 /// Screen state. Not `Debug`: it holds the recovery key and the password as typed.
@@ -194,6 +197,8 @@ pub enum Message {
     SasMismatch,
     /// "Copy" the recovery key.
     CopyRecoveryKey,
+    /// "Save" the recovery key: asks the app to save it to a file.
+    SaveRecoveryKey,
     /// Cancel the step in progress: ends the flow or the reset, then closes.
     Cancel,
     /// Close the dialog.
@@ -259,6 +264,14 @@ impl State {
         std::mem::take(&mut self.intents)
     }
 
+    /// The new recovery key, while the step that shows it is on screen. `None` otherwise.
+    pub fn recovery_key(&self) -> Option<&str> {
+        match (&self.step, &self.recovery_key) {
+            (Step::ShowKey, Some(key)) => Some(key.expose()),
+            _ => None,
+        }
+    }
+
     /// Handles a message.
     pub fn update(&mut self, message: Message) -> Task<Message> {
         match message {
@@ -286,6 +299,7 @@ impl State {
                 }
             }
             Message::CopyRecoveryKey => return self.copy_key(),
+            Message::SaveRecoveryKey => self.save_key(),
             Message::Cancel | Message::Close => self.close(),
         }
         Task::none()
@@ -591,6 +605,13 @@ impl State {
         match &self.recovery_key {
             Some(key) => iced::clipboard::write(key.expose().to_owned()),
             None => Task::none(),
+        }
+    }
+
+    /// Asks the app to save the recovery key shown. Nothing is queued while no key is shown.
+    fn save_key(&mut self) {
+        if self.recovery_key().is_some() {
+            self.intents.push(Intent::SaveRecoveryKey);
         }
     }
 
@@ -1277,6 +1298,26 @@ mod tests {
         });
         assert!(matches!(state.step, Step::Failed));
         assert_eq!(state.title(), t!("w6-recovery-reset-title"));
+    }
+
+    #[test]
+    fn save_recovery_key_queues_intent() {
+        let mut state = showing_key();
+        let _ = state.update(Message::SaveRecoveryKey);
+        assert_eq!(state.take_intents(), vec![Intent::SaveRecoveryKey]);
+        assert_eq!(state.recovery_key(), Some(KEY));
+    }
+
+    #[test]
+    fn recovery_key_is_none_when_not_shown() {
+        assert_eq!(State::default().recovery_key(), None);
+        let mut state = showing_key();
+        let _ = state.update(Message::Close);
+        assert_eq!(state.recovery_key(), None);
+        // Nothing is shown any more: saving queues nothing.
+        let _ = state.take_intents();
+        let _ = state.update(Message::SaveRecoveryKey);
+        assert!(state.take_intents().is_empty());
     }
 
     #[test]

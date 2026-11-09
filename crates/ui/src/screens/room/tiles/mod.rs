@@ -7,7 +7,7 @@
 //! followed by the W0.7 tile overlays. The room view calls `regroup` after each diff and `view`
 //! for each visible row.
 
-mod decorations;
+pub mod decorations;
 mod media;
 mod message;
 mod notice;
@@ -15,16 +15,17 @@ mod rich;
 mod state;
 mod summary;
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
 
 use iced::widget::{Column, column, container, row, text};
 use iced::{Element, Task};
+use lattice_core::api::media::MediaRef;
 use lattice_core::api::session::SessionCmd;
 use lattice_core::api::timeline::{
-    EventItem, EventKey, FileInfo as CoreFileInfo, MessageKind, TimelineContent, TimelineItem,
-    TimelineItemId, TimelineItemKind, VirtualItem,
+    EventItem, EventKey, FileInfo as CoreFileInfo, MessageKind, SendState, TimelineContent,
+    TimelineItem, TimelineItemId, TimelineItemKind, VirtualItem,
 };
 use lattice_core::api::{Command, Event, RoomId};
 
@@ -56,10 +57,29 @@ pub struct State {
     rich: rich::Cache,
     /// The pictures of the messages.
     media: media::Media,
+    /// The upload of the attachments being sent, by local echo: bytes sent (never more than the
+    /// total) and bytes total.
+    uploads: HashMap<EventKey, (u64, u64)>,
     /// The room of the timeline, set by `sync`.
     room: Option<RoomId>,
+    /// Whether the tiles draw the thread view: its rows get no thread summary link. Kept by
+    /// `clear`.
+    thread_view: bool,
     /// Commands to send to the core, taken by the room view after each update.
     outbox: Vec<Command>,
+}
+
+/// The percent of an upload of `sent` out of `total` bytes. 100 only once everything is sent;
+/// before that at most 99, so a finished upload shows 100 only when its last byte is sent. 0 for
+/// an empty upload.
+fn percent(sent: u64, total: u64) -> u32 {
+    if total == 0 {
+        return 0;
+    }
+    if sent >= total {
+        return 100;
+    }
+    (sent as u128 * 100 / total as u128).min(99) as u32
 }
 
 /// Whether `url` is a matrix.to permalink (a pill or a link to an event), which opens in the app.
@@ -74,6 +94,8 @@ pub enum Message {
     ToggleGroup(TimelineItemId),
     /// A click on a decoration of a message tile (6.4c2).
     Decoration(decorations::Message),
+    /// The Download button of a file: the room view (or the thread) saves the file of this event.
+    Download(EventKey),
     /// A formatted body was parsed. Kept only if the message still has this body.
     Parsed {
         id: TimelineItemId,
@@ -95,10 +117,14 @@ impl State {
     pub fn update(&mut self, message: Message) -> Task<Message> {
         match message {
             Message::Decoration(m) => {
-                if let Some(room) = &self.room {
-                    self.outbox.push(decorations::command(m, room));
+                if let Some(room) = &self.room
+                    && let Some(command) = decorations::command(m, room)
+                {
+                    self.outbox.push(command);
                 }
             }
+            // The room view (or the thread) takes the download before it reaches the tiles.
+            Message::Download(_) => {}
             Message::ToggleGroup(first) => {
                 let Some(run) = self
                     .groups
@@ -159,9 +185,19 @@ impl State {
         std::mem::take(&mut self.outbox)
     }
 
-    /// Forgets everything of the previous room (the room view switched rooms).
+    /// Forgets everything of the previous room (the room view switched rooms). The thread view
+    /// flag is kept.
     pub fn clear(&mut self) {
-        *self = Self::default();
+        let thread_view = self.thread_view;
+        *self = Self {
+            thread_view,
+            ..Self::default()
+        };
+    }
+
+    /// Tells the tiles whether they draw the thread view, where rows get no thread summary link.
+    pub fn set_thread_view(&mut self, on: bool) {
+        self.thread_view = on;
     }
 
     /// Recomputes the groups of consecutive membership / profile events and the runs of
@@ -178,6 +214,34 @@ impl State {
         }
         self.groups = groups;
         self.continuations = message::continuations(items);
+        // An upload ends with its local echo: its progress is kept while the echo is sending.
+        if !self.uploads.is_empty() {
+            let sending: HashSet<&EventKey> = items
+                .iter()
+                .filter_map(|item| match &item.kind {
+                    TimelineItemKind::Event(event)
+                        if event.send_state == Some(SendState::Sending) =>
+                    {
+                        Some(&event.key)
+                    }
+                    _ => None,
+                })
+                .collect();
+            self.uploads.retain(|key, _| sending.contains(key));
+        }
+    }
+
+    /// Records the upload progress of the attachment whose local echo is `key`: `sent` of
+    /// `total` bytes uploaded. `sent` is clamped to `total`.
+    pub fn set_upload(&mut self, key: EventKey, sent: u64, total: u64) {
+        self.uploads.insert(key, (sent.min(total), total));
+    }
+
+    /// The upload percent of the local echo `key`, if it is uploading. See [`percent`].
+    pub fn upload(&self, key: &EventKey) -> Option<u32> {
+        self.uploads
+            .get(key)
+            .map(|&(sent, total)| percent(sent, total))
     }
 
     /// Whether the row is hidden: a row of a collapsed group other than its first row.
@@ -237,7 +301,8 @@ impl State {
             None => {
                 let continuation = self.continuations.contains(&item.id);
                 let body = self.body(item, event, tokens).map(wrap);
-                message::view(event, continuation, body, tokens)
+                let upload = self.upload(&event.key);
+                message::view(event, continuation, body, upload, !self.thread_view, tokens)
             }
         };
         with_overlays(main, event, room, ext, ctx, is_redacted(event))
@@ -254,6 +319,8 @@ impl State {
         let TimelineContent::Message(message) = &event.content else {
             return self.picture_or_label(item, event, tokens);
         };
+        // A local echo has no file on the server yet: nothing to download.
+        let downloadable = matches!(event.key, EventKey::Remote(_));
         match &message.kind {
             MessageKind::Text | MessageKind::Notice => {
                 rich::body(&self.rich, &item.id, message, tokens)
@@ -264,9 +331,15 @@ impl State {
                 Some(poster) => {
                     video_tile(poster, info.duration_ms.map(Duration::from_millis), None)
                 }
-                None => file_row(&info.file, &message.body),
+                None => file_row(
+                    &info.file,
+                    &message.body,
+                    downloadable.then_some(&event.key),
+                ),
             },
-            MessageKind::File(info) | MessageKind::Audio(info) => file_row(info, &message.body),
+            MessageKind::File(info) | MessageKind::Audio(info) => {
+                file_row(info, &message.body, downloadable.then_some(&event.key))
+            }
             MessageKind::Emote | MessageKind::Other { .. } | MessageKind::Location { .. } => {
                 plain_body(event, tokens)
             }
@@ -292,17 +365,42 @@ fn wrap(message: Message) -> app::Message {
     app::Message::Room(room::Message::Tile(message))
 }
 
-/// The file tile of a file: its name from the event, else `fallback`, and its size.
-fn file_row<'a>(info: &CoreFileInfo, fallback: &str) -> Element<'a, Message> {
+/// The file tile of a file: its name from the event, else `fallback`, and its size. The
+/// Download button, for the event `download`, is offered when it is given.
+fn file_row<'a>(
+    info: &CoreFileInfo,
+    fallback: &str,
+    download: Option<&EventKey>,
+) -> Element<'a, Message> {
     let name = info.filename.clone().unwrap_or_else(|| fallback.to_owned());
+    let download = download.map(|key| Message::Download(key.clone()));
     file_tile(
         &FileInfo {
             name,
             size: info.size,
         },
         None,
-        None,
+        download,
     )
+}
+
+/// The file of a message and the name it is saved under: its file name from the event, else
+/// its body. `None` for the messages that are not files. The room view and the thread resolve
+/// a [`Message::Download`] with it.
+pub fn download_of(event: &EventItem) -> Option<(MediaRef, String)> {
+    let TimelineContent::Message(message) = &event.content else {
+        return None;
+    };
+    let file = match &message.kind {
+        MessageKind::File(info) | MessageKind::Audio(info) => info,
+        MessageKind::Video(info) => &info.file,
+        _ => return None,
+    };
+    let name = file
+        .filename
+        .clone()
+        .unwrap_or_else(|| message.body.clone());
+    Some((file.source.clone(), name))
 }
 
 /// The text of a message as one plain line: its body, or the label of its media.
@@ -471,8 +569,8 @@ pub(crate) mod testing {
 mod tests {
     use lattice_core::api::media::MediaRef;
     use lattice_core::api::timeline::{
-        ImageInfo, MembershipChange, MembershipKind, MessageContent, MessageKind, TimelineContent,
-        VirtualItem,
+        FileInfo, ImageInfo, MembershipChange, MembershipKind, MessageContent, MessageKind,
+        TimelineContent, VirtualItem,
     };
     use std::path::PathBuf;
 
@@ -819,5 +917,70 @@ mod tests {
         assert_eq!(state.media.counts(), (1, 1));
         state.clear();
         assert_eq!(state.media.counts(), (0, 0));
+    }
+
+    fn notes_source() -> MediaRef {
+        MediaRef {
+            uri: MxcUri::from("mxc://example.org/notes"),
+            source_json: "{}".to_owned(),
+        }
+    }
+
+    /// A file message of alice with the event ID `id`, named `filename` when given.
+    fn file(id: &str, filename: Option<&str>) -> TimelineItem {
+        item_with_id(
+            id,
+            "@alice:x",
+            Some("Alice"),
+            TimelineContent::Message(MessageContent {
+                body: "notes".to_owned(),
+                formatted_html: None,
+                kind: MessageKind::File(FileInfo {
+                    source: notes_source(),
+                    filename: filename.map(str::to_owned),
+                    size: Some(12),
+                    mimetype: None,
+                }),
+            }),
+        )
+    }
+
+    #[test]
+    fn download_of_a_file_is_its_source_and_name() {
+        let named = file("f1", Some("report.pdf"));
+        assert_eq!(
+            download_of(event_of(&named)),
+            Some((notes_source(), "report.pdf".to_owned()))
+        );
+        // Without a file name, the body names the file.
+        let unnamed = file("f2", None);
+        assert_eq!(
+            download_of(event_of(&unnamed)),
+            Some((notes_source(), "notes".to_owned()))
+        );
+        assert!(download_of(event_of(&image("img"))).is_none());
+    }
+
+    #[test]
+    fn upload_percent_is_99_until_everything_is_sent() {
+        let key = EventKey::Local("txn-1".to_owned());
+        let mut state = State::default();
+        state.set_upload(key.clone(), 995, 1000);
+        assert_eq!(state.upload(&key), Some(99));
+        state.set_upload(key.clone(), 1000, 1000);
+        assert_eq!(state.upload(&key), Some(100));
+        // Sent is clamped to the total.
+        state.set_upload(key.clone(), 2000, 1000);
+        assert_eq!(state.upload(&key), Some(100));
+        state.set_upload(key.clone(), 0, 0);
+        assert_eq!(state.upload(&key), Some(0));
+    }
+
+    #[test]
+    fn clear_keeps_the_thread_view_flag() {
+        let mut state = State::default();
+        state.set_thread_view(true);
+        state.clear();
+        assert!(state.thread_view);
     }
 }
