@@ -69,6 +69,9 @@ pub struct State {
     drag: Option<Drag>,
     /// The rows of the bar, cached: recomputed when the spaces or the expanded ones change.
     rows: Vec<Shown>,
+    /// The rows of the bar as a virtual list: `rows` fed with a reset on each recompute, so that
+    /// only the rows in view are built and measured.
+    bar_list: ListState<Shown>,
     /// Where each joined space is in `spaces`, by ID (rebuilt with `rows`).
     index: HashMap<RoomId, usize>,
     /// The space whose leave waits for the confirmation, if any.
@@ -115,6 +118,7 @@ impl Default for State {
             root_order: None,
             drag: None,
             rows: Vec::new(),
+            bar_list: ListState::new(Vec::new()),
             index: HashMap::new(),
             confirm_leave: None,
             leave_failed: false,
@@ -196,6 +200,9 @@ struct Shown {
     expandable: bool,
     /// The children are shown below the row.
     expanded: bool,
+    /// The place of the top-level row the row belongs to: its own place for a top-level row, its
+    /// parent's for a child (a drop on a child lands after that top-level row).
+    place: usize,
 }
 
 /// The context menu of the bar: the space it is about, `None` for the Home button.
@@ -336,6 +343,8 @@ pub enum Message {
     DragCancel,
     /// A message of the explore list (scroll, measures).
     List(virtual_list::Message),
+    /// A message of the bar's virtual list (scroll, measures).
+    BarList(virtual_list::Message),
     /// Opens the explore page of a space.
     Explore(RoomId),
     /// Closes the explore page.
@@ -621,7 +630,11 @@ impl State {
         // Scrolling and dragging are passive: they keep the menu and the failure line.
         let passive = matches!(
             message,
-            Message::List(_) | Message::DragStart(_) | Message::DragOver(_) | Message::DragCancel
+            Message::List(_)
+                | Message::BarList(_)
+                | Message::DragStart(_)
+                | Message::DragOver(_)
+                | Message::DragCancel
         );
         if !passive && !matches!(message, Message::OpenMenu(..)) {
             self.menu = None;
@@ -659,6 +672,7 @@ impl State {
             Message::DragDrop => self.drag_drop(),
             Message::DragCancel => self.drag = None,
             Message::List(list) => return self.scroll_list(list),
+            Message::BarList(list) => return self.bar_list.update(list).map(Message::BarList),
             Message::Explore(space) => self.explore(space),
             Message::CloseExplore => {
                 self.create = None;
@@ -1210,15 +1224,26 @@ impl State {
     /// or the expanded ones change.
     fn refresh_rows(&mut self) {
         let root_order = self.root_order.as_deref().unwrap_or(&[]);
+        // Top-level rows are numbered from 0; a child row carries the place of its top-level row.
+        let mut roots = 0;
+        let mut place = 0;
         self.rows = bar::rows(&self.spaces, &self.expanded, root_order)
             .iter()
-            .map(|row| Shown {
-                id: row.space.id.clone(),
-                depth: row.depth,
-                expandable: row.expandable,
-                expanded: row.expanded,
+            .map(|row| {
+                if row.depth == 0 {
+                    place = roots;
+                    roots += 1;
+                }
+                Shown {
+                    id: row.space.id.clone(),
+                    depth: row.depth,
+                    expandable: row.expandable,
+                    expanded: row.expanded,
+                    place,
+                }
             })
             .collect();
+        self.bar_list.apply_diff(ListDiff::Reset(self.rows.clone()));
         self.index = self
             .spaces
             .iter()
@@ -1997,6 +2022,55 @@ mod tests {
         assert_eq!(ids, vec![RoomId::from("!a:x"), RoomId::from("!b:x")]);
         assert!(state.rows[0].expanded);
         assert_eq!(state.index.get(&RoomId::from("!b:x")), Some(&1));
+    }
+
+    #[test]
+    fn bar_rows_carry_places() {
+        // Top-level spaces are numbered from 0; a child carries the place of its top-level space.
+        let mut state = State::default();
+        state.on_spaces(ListDiff::Reset(vec![
+            space("!a:x", &[]),
+            space("!b:x", &["!a:x"]),
+            space("!c:x", &[]),
+        ]));
+        let _ = state.update(Message::ToggleExpand(RoomId::from("!a:x")));
+        let places: Vec<(RoomId, usize)> = state
+            .rows
+            .iter()
+            .map(|row| (row.id.clone(), row.place))
+            .collect();
+        assert_eq!(
+            places,
+            vec![
+                (RoomId::from("!a:x"), 0),
+                (RoomId::from("!b:x"), 0),
+                (RoomId::from("!c:x"), 1),
+            ]
+        );
+    }
+
+    #[test]
+    fn refresh_rows_resets_bar_list() {
+        let mut state = three_roots();
+        assert_eq!(state.bar_list.items(), state.rows.as_slice());
+
+        // A move recomputes the rows: the list gets the new rows at once.
+        let _ = state.update(Message::Move(RoomId::from("!a:x"), 2));
+        assert_eq!(state.bar_list.items(), state.rows.as_slice());
+        let ids: Vec<RoomId> = state
+            .bar_list
+            .items()
+            .iter()
+            .map(|row| row.id.clone())
+            .collect();
+        assert_eq!(
+            ids,
+            vec![
+                RoomId::from("!b:x"),
+                RoomId::from("!c:x"),
+                RoomId::from("!a:x")
+            ]
+        );
     }
 
     #[test]

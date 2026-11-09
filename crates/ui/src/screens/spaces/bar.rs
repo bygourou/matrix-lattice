@@ -5,21 +5,19 @@
 //! space". A "+" tile at the foot of the bar also creates a space. Colours and
 //! sizes come from the active tokens ([`theme::active`]).
 //!
-//! The rows are a plain scrollable column: a space bar holds a few dozen rows at most, so it is
-//! not a virtual list (see the room list for one).
+//! The rows are a virtual list (see [`virtual_list`]): only the rows in view are built, and a drop
+//! line is drawn over a row, not as an item of its own.
 
 use std::collections::HashSet;
 
 use iced::alignment::{Horizontal, Vertical};
 use iced::widget::button::{self, Status};
-use iced::widget::{
-    Column, Space, button as button_widget, container, row, scrollable, stack, text,
-};
+use iced::widget::{Column, Space, button as button_widget, container, row, stack, text};
 use iced::{Background, Border, Element, Length};
 use lattice_core::api::RoomId;
 use lattice_core::api::rooms::{SpaceScope, SpaceSummary};
 
-use super::{Message, OpenMenu, State, drag};
+use super::{Message, OpenMenu, Shown, State, drag};
 use crate::t;
 use crate::theme;
 use crate::widgets::avatar::{self, Avatar};
@@ -29,6 +27,7 @@ use crate::widgets::icon::{self, Icon};
 use crate::widgets::menu::{self, ContextMenuState, Item, Menu};
 use crate::widgets::separator;
 use crate::widgets::tooltip::{self, Position};
+use crate::widgets::virtual_list;
 
 /// Side of the chevrons, in logical pixels (the icon button adds its own padding).
 const CHEVRON_SIZE: f32 = 16.0;
@@ -140,64 +139,34 @@ fn push<'a>(
     path.pop();
 }
 
-/// The bar: the Home button, a separator, the rows of the spaces (from the cached rows), then the
-/// status lines under them.
+/// The bar: the Home button and a separator above the rows of the spaces (a virtual list of the
+/// cached rows, see [`State::bar_list`]), then the "+" tile and the status lines under them.
 pub fn view(state: &State) -> Element<'_, Message> {
     let tokens = theme::active();
     let home = home_button(state);
-    let mut column = Column::new().spacing(tokens.space.x2).push(home);
+    let mut head = Column::new().spacing(tokens.space.x2).push(home);
     if !state.spaces.is_empty() {
-        column = column.push(separator::horizontal());
+        head = head.push(separator::horizontal());
     }
     let drop = state.drop_slot();
     let drag_slot = state.drag.as_ref().map(|drag| drag.slot);
     let dragged = state.drag.as_ref().map(|drag| drag.space.clone());
     let count = state.rows.iter().filter(|shown| shown.depth == 0).count();
-    let mut place: usize = 0;
-    for shown in &state.rows {
-        let Some(space) = state
-            .index
-            .get(&shown.id)
-            .and_then(|&at| state.spaces.get(at))
-        else {
-            continue;
-        };
-        let row = Row {
-            space,
-            depth: shown.depth,
-            expandable: shown.expandable,
-            expanded: shown.expanded,
-        };
-        if shown.depth > 0 {
-            // A child row belongs to the top-level row before it: hovering it drops after that row.
-            let content = space_row(state, row, None);
-            let part = drag::Part::Child;
-            column = column.push(drag::area(
-                content,
-                part,
-                place.saturating_sub(1),
-                drag_slot,
-            ));
-            continue;
-        }
-        if drop == Some(place) {
-            column = column.push(drop_line());
-        }
-        let content = space_row(state, row, Some(Place { at: place, count }));
-        let part = drag::Part::Root {
-            space: space.id.clone(),
-            dragging: dragged.as_ref() == Some(&space.id),
-        };
-        column = column.push(drag::area(content, part, place, drag_slot));
-        place += 1;
-    }
-    if drop == Some(place) {
-        column = column.push(drop_line());
-    }
+    let last = state.bar_list.items().last();
+    let rows = virtual_list::virtual_list(
+        &state.bar_list,
+        move |shown| {
+            let is_last = last.is_some_and(|last| std::ptr::eq(last, shown));
+            let lines = drop_lines(shown, is_last, drop, count);
+            bar_row(state, shown, dragged.as_ref(), drag_slot, lines, count)
+        },
+        Message::BarList,
+    );
     let mut body = Column::new()
         .spacing(tokens.space.x2)
         .height(Length::Fill)
-        .push(scrollable(column).height(Length::Fill))
+        .push(head)
+        .push(container(rows).width(Length::Fill).height(Length::Fill))
         .push(create_button());
     if let Some(status) = status(state) {
         body = body.push(status);
@@ -206,6 +175,87 @@ pub fn view(state: &State) -> Element<'_, Message> {
         .padding(tokens.space.x2)
         .height(Length::Fill);
     drag::bar(bar.into(), drag_slot.is_some())
+}
+
+/// The drop lines a row of the bar draws, as `(above, below)`. A drop in slot `drop` draws the
+/// line above the top-level row of that place. A drop in the last slot (`count`, after the last
+/// top-level row) draws the line below the last row of the list, `last` (a top-level row or its
+/// last child). The lines are drawn over the row, so the row keeps its size.
+fn drop_lines(shown: &Shown, last: bool, drop: Option<usize>, count: usize) -> (bool, bool) {
+    let above = shown.depth == 0 && drop == Some(shown.place);
+    let below = last && drop == Some(count);
+    (above, below)
+}
+
+/// The row of the bar at index `shown` of the list: the row of its space, with the drop lines
+/// `lines` drawn on it, as a drag source and target. A top-level row takes the place `count`
+/// counts from; a child row drops after its top-level row, see [`drag::Part`].
+fn bar_row<'a>(
+    state: &'a State,
+    shown: &'a Shown,
+    dragged: Option<&RoomId>,
+    drag_slot: Option<usize>,
+    lines: (bool, bool),
+    count: usize,
+) -> Element<'a, Message> {
+    let Some(space) = state
+        .index
+        .get(&shown.id)
+        .and_then(|&at| state.spaces.get(at))
+    else {
+        return Space::new()
+            .width(Length::Fill)
+            .height(Length::Fixed(0.0))
+            .into();
+    };
+    let row = Row {
+        space,
+        depth: shown.depth,
+        expandable: shown.expandable,
+        expanded: shown.expanded,
+    };
+    let root = shown.depth == 0;
+    let place = root.then_some(Place {
+        at: shown.place,
+        count,
+    });
+    let content = with_drop_lines(space_row(state, row, place), lines);
+    let part = if root {
+        drag::Part::Root {
+            space: space.id.clone(),
+            dragging: dragged == Some(&space.id),
+        }
+    } else {
+        drag::Part::Child
+    };
+    drag::area(content, part, shown.place, drag_slot)
+}
+
+/// The row `content` with the drop lines `lines` drawn over its top and bottom edges. They are
+/// overlays, so the row keeps its height and the drag bounds of the other rows do not move. A row
+/// with a line fills the width of the bar, so that the line spans the bar as before.
+fn with_drop_lines(content: Element<'_, Message>, lines: (bool, bool)) -> Element<'_, Message> {
+    let (above, below) = lines;
+    if !above && !below {
+        return content;
+    }
+    let mut layers = vec![content];
+    if above {
+        layers.push(edge_line(Vertical::Top));
+    }
+    if below {
+        layers.push(edge_line(Vertical::Bottom));
+    }
+    stack(layers).width(Length::Fill).into()
+}
+
+/// The drop line laid over the top or the bottom edge of a row.
+fn edge_line<'a>(edge: Vertical) -> Element<'a, Message> {
+    container(drop_line())
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .align_y(edge)
+        .into()
 }
 
 /// The status lines of the bar, also shown on the explore page: the question of a leave that
@@ -264,7 +314,8 @@ fn create_button() -> Element<'static, Message> {
     ))
     .width(Length::Fixed(avatar::MD))
     .height(Length::Fixed(avatar::MD))
-    .center(Length::Fill);
+    .align_x(Horizontal::Center)
+    .align_y(Vertical::Center);
     let tile = tile(icon.into(), false, Message::OpenCreateSpace);
     tooltip::tooltip(tile, &t!("w11-spaces-create-title"), Position::Right)
 }
@@ -280,7 +331,8 @@ fn home_button(state: &State) -> Element<'_, Message> {
     ))
     .width(Length::Fixed(avatar::MD))
     .height(Length::Fixed(avatar::MD))
-    .center(Length::Fill);
+    .align_x(Horizontal::Center)
+    .align_y(Vertical::Center);
     let tile = tile(icon.into(), selected, Message::SelectHome);
     let tile = tooltip::tooltip(tile, &t!("w6-spaces-home"), Position::Right);
     let open = menu_for(state, None);
@@ -656,5 +708,44 @@ mod tests {
                 ..
             })
         ));
+    }
+
+    fn shown(id: &str, depth: usize, place: usize) -> Shown {
+        Shown {
+            id: RoomId::from(id),
+            depth,
+            expandable: false,
+            expanded: false,
+            place,
+        }
+    }
+
+    #[test]
+    fn drop_line_on_last_slot_is_drawn_on_last_row() {
+        // Two top-level rows, the second with a child: the rows in list order.
+        let rows = [
+            shown("!a:x", 0, 0),
+            shown("!b:x", 0, 1),
+            shown("!c:x", 1, 1),
+        ];
+        let count = 2;
+        let decide = |drop: Option<usize>| -> Vec<(bool, bool)> {
+            rows.iter()
+                .enumerate()
+                .map(|(at, row)| drop_lines(row, at + 1 == rows.len(), drop, count))
+                .collect()
+        };
+        // No drag: no line.
+        assert_eq!(decide(None), vec![(false, false); 3]);
+        // Before the second top-level row: its top edge only.
+        assert_eq!(
+            decide(Some(1)),
+            vec![(false, false), (true, false), (false, false)]
+        );
+        // After the last top-level row: the bottom of the last row, its child, and nothing else.
+        assert_eq!(
+            decide(Some(2)),
+            vec![(false, false), (false, false), (false, true)]
+        );
     }
 }
