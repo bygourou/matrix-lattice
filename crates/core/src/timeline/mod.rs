@@ -1,5 +1,6 @@
 //! Timeline area (W3). The handler only dispatches; features live in sibling files.
 
+mod actions;
 mod attachment;
 mod compose;
 mod edit;
@@ -171,6 +172,23 @@ impl AreaHandler for TimelineHandler {
                 room,
                 from,
             } => room_lists::files(request, room, from, ctx).await,
+            TimelineCmd::GetEventSource {
+                request,
+                room,
+                event,
+            } => actions::event_source(&self.registry, request, room, event, ctx).await,
+            TimelineCmd::Forward {
+                request,
+                room,
+                event,
+                to,
+            } => actions::forward(&self.registry, request, room, event, to, ctx).await,
+            TimelineCmd::Report {
+                request,
+                room,
+                event,
+                reason,
+            } => actions::report(request, room, event, reason, ctx).await,
         }
     }
 

@@ -107,6 +107,8 @@ pub enum Overlay {
     QuickSwitcher,
     /// The settings of one room or space (`screens::room_settings`).
     RoomSettings,
+    /// The dialog of a message: forward, view source or report (`screens::message_dialogs`).
+    MessageDialog,
 }
 
 /// A message for the app: a core event, the core stopping, or a message for one screen.
@@ -190,6 +192,8 @@ pub enum Message {
     Spaces(screens::spaces::Message),
     /// A message for the dialogs screen.
     Dialogs(screens::dialogs::Message),
+    /// A message for the message dialogs (forward, view source, report).
+    MessageDialogs(screens::message_dialogs::Message),
     /// A message for the room settings screen.
     RoomSettings(screens::room_settings::Message),
     /// A message for the user settings screen.
@@ -270,6 +274,8 @@ pub struct App {
     pub spaces: screens::spaces::State,
     /// State of the dialogs screen.
     pub dialogs: screens::dialogs::State,
+    /// State of the message dialogs (forward, view source, report).
+    pub message_dialogs: screens::message_dialogs::State,
     /// State of the room settings screen.
     pub room_settings: screens::room_settings::State,
     /// State of the user settings screen.
@@ -362,6 +368,7 @@ impl App {
             thread: Default::default(),
             spaces: Default::default(),
             dialogs: Default::default(),
+            message_dialogs: Default::default(),
             room_settings: Default::default(),
             user_settings: Default::default(),
             notifications: Default::default(),
@@ -639,6 +646,7 @@ impl App {
                 let room = self.room.on_event(&event).map(Message::Room);
                 let thread = self.thread.on_event(&event).map(Message::Thread);
                 self.dialogs.quick_switcher.on_event(&event);
+                self.message_dialogs.on_event(&event);
                 self.verification.on_event(&event);
                 self.composer.on_event(&event);
                 self.thread_composer.on_event(&event);
@@ -814,6 +822,10 @@ impl App {
                         self.user_settings.close();
                         self.overlay = None;
                     }
+                    Some(Overlay::MessageDialog) => {
+                        self.message_dialogs.close();
+                        self.overlay = None;
+                    }
                     _ => self.overlay = None,
                 }
                 Task::none()
@@ -838,6 +850,10 @@ impl App {
             Message::Thread(m) => self.thread.update(m).map(Message::Thread),
             Message::Spaces(m) => self.spaces.update(m).map(Message::Spaces),
             Message::Dialogs(m) => self.dialogs.update(m).map(Message::Dialogs),
+            Message::MessageDialogs(m) => {
+                self.message_dialogs.update(m);
+                Task::none()
+            }
             Message::RoomSettings(m) => self.room_settings.update(m).map(Message::RoomSettings),
             Message::UserSettings(m) => self.user_settings.update(m).map(Message::UserSettings),
             Message::Notifications(m) => self.notifications.update(m).map(Message::Notifications),
@@ -948,6 +964,13 @@ impl App {
         for cmd in self.user_settings.take_outbox() {
             self.send(cmd);
         }
+        for cmd in self.message_dialogs.take_outbox() {
+            self.send(cmd);
+        }
+        // A report that was received closes its dialog.
+        if self.overlay == Some(Overlay::MessageDialog) && !self.message_dialogs.is_open() {
+            self.overlay = None;
+        }
         Task::batch(tasks)
     }
 
@@ -1008,6 +1031,24 @@ impl App {
             },
             Intent::SaveMedia { source, name } => self.save_media(source, name),
             Intent::OpenThread(root) => self.open_thread(root),
+            // Ignored while another overlay is open, so it is never replaced.
+            Intent::Forward(message) if self.overlay.is_none() => {
+                self.message_dialogs
+                    .open_forward(message, self.room_list.rooms());
+                self.overlay = Some(Overlay::MessageDialog);
+                Task::none()
+            }
+            Intent::ViewSource(message) if self.overlay.is_none() => {
+                self.message_dialogs.open_source(message);
+                self.overlay = Some(Overlay::MessageDialog);
+                Task::none()
+            }
+            Intent::Report { message, sender } if self.overlay.is_none() => {
+                self.message_dialogs.open_report(message, sender);
+                self.overlay = Some(Overlay::MessageDialog);
+                Task::none()
+            }
+            Intent::Forward(_) | Intent::ViewSource(_) | Intent::Report { .. } => Task::none(),
         }
     }
 
@@ -1623,6 +1664,10 @@ impl App {
                     Overlay::QuickSwitcher => (
                         t!("w6-app-quick-switcher"),
                         self.dialogs.view().map(Message::Dialogs),
+                    ),
+                    Overlay::MessageDialog => (
+                        self.message_dialogs.title(),
+                        self.message_dialogs.view().map(Message::MessageDialogs),
                     ),
                     Overlay::RoomSettings => {
                         let is_space = self.room_settings.is_space();
@@ -3294,6 +3339,32 @@ mod tests {
             toasts + 2,
             "a cancelled dialog says nothing"
         );
+    }
+
+    #[test]
+    fn forward_intent_opens_dialog() {
+        let mut app = App::new(None);
+        let _ = app.room_list.on_diff(ListDiff::Reset(vec![room_summary(
+            "!design:lattice.test",
+            Membership::Joined,
+        )]));
+        let message = screens::message_dialogs::MessageRef {
+            room: RoomId::from("!from:lattice.test"),
+            event: EventId::from("$msg"),
+        };
+        let _ = app.room_intent(screens::room::Intent::Forward(message.clone()));
+        assert_eq!(app.overlay, Some(Overlay::MessageDialog));
+        assert!(app.message_dialogs.is_open());
+        assert_eq!(app.message_dialogs.title(), t!("w11-forward-title"));
+
+        // An intent while the dialog is open does not replace it.
+        let _ = app.room_intent(screens::room::Intent::ViewSource(message));
+        assert_eq!(app.message_dialogs.title(), t!("w11-forward-title"));
+
+        // The dialog closes with the overlay.
+        let _ = app.update(Message::CloseOverlay);
+        assert_eq!(app.overlay, None);
+        assert!(!app.message_dialogs.is_open());
     }
 
     #[test]

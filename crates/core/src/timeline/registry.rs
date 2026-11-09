@@ -188,7 +188,7 @@ fn lock(state: &Mutex<State>) -> MutexGuard<'_, State> {
 
 impl Registry {
     /// The open timeline of `room`, if any. Marks it most recent.
-    fn cached(&self, room: &RoomId) -> Option<Arc<Timeline>> {
+    pub(super) fn cached(&self, room: &RoomId) -> Option<Arc<Timeline>> {
         lock(&self.state).open.get(room)
     }
 
