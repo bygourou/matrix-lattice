@@ -523,6 +523,32 @@ pub enum RoomsEvt {
         /// Pinned events, in pin order.
         events: Vec<PinnedEvent>,
     },
+    /// A new event the account's push rules say should notify (sync is running). The app
+    /// decides whether to show it (window focus, the open room); the core only filters by
+    /// push rules and drops the user's own events.
+    Notification(NotificationItem),
+}
+
+/// A message to show as a desktop notification. Plain text only.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct NotificationItem {
+    /// The room the event is in.
+    pub room: RoomId,
+    /// The room's display name.
+    pub room_name: String,
+    /// The event, so a click can open the room at it.
+    pub event: EventId,
+    /// The sender's display name, or user ID when it has none.
+    pub sender_name: String,
+    /// The body as plain text (spoilers hidden, formatting dropped). A generic text such as
+    /// "Encrypted message" when the event could not be decrypted.
+    pub body: String,
+    /// Whether the room is a direct chat.
+    pub is_dm: bool,
+    /// Whether the push rules ask for a sound.
+    pub is_noisy: bool,
+    /// Whether the push rules highlight it (a mention or keyword).
+    pub is_highlight: bool,
 }
 
 /// State of the sync loop, as the UI shows it (banner, spinner).

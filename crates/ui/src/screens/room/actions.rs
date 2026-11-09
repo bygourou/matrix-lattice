@@ -8,13 +8,13 @@
 //! view returns [`State::take_task`] from its `update`, after `update` of this module.
 
 use iced::alignment::{Horizontal, Vertical};
-use iced::widget::{Space, button as iced_button, container, hover, row, text};
+use iced::widget::{Space, container, hover, row, text};
 use iced::{Border, Element, Length, Point, Task};
 use lattice_core::api::timeline::{EventItem, EventKey, SendState, TimelineCmd, TimelineContent};
 use lattice_core::api::{Command, EventId, RequestId, RoomId};
 
 use crate::app;
-use crate::extensions::{ExtCtx, Extensions};
+use crate::extensions::{ExtCtx, Extensions, MenuItem, MessageTarget};
 use crate::i18n::tr;
 use crate::t;
 use crate::theme;
@@ -256,28 +256,43 @@ impl State {
         room: &'a RoomId,
         event: &'a EventItem,
         tile: Element<'a, app::Message>,
-        _ext: &'a Extensions,
-        _ctx: &ExtCtx<'a>,
+        ext: &'a Extensions,
+        ctx: &ExtCtx<'a>,
     ) -> Element<'a, app::Message> {
-        // The W0.7 `message_menu` entries are not hosted here: menu items are data, and the
-        // registry returns elements.
         let target = Target {
             room: room.clone(),
             key: event.key.clone(),
         };
         let actions = actions_for(event);
         let options_open = self.options_for.as_ref() == Some(&target);
+        let menu_open = self.menu_for.as_ref() == Some(&target);
+        // The extension entries are built only for the menu that is open (the bar's options
+        // menu or the context menu), since they share one list.
+        let extra = if options_open || menu_open {
+            extension_items(ext, ctx, &target)
+        } else {
+            Vec::new()
+        };
         let base = if actions.bar.is_empty() {
             tile
         } else {
-            hover(tile, bar_view(&target, event, &actions, options_open))
+            hover(
+                tile,
+                bar_view(&target, event, &actions, options_open, &extra),
+            )
         };
         if actions.menu.is_empty() {
             return base;
         }
         // Only the menu of the event it is open for is built (its payloads are copied then).
-        let (state, items) = if self.menu_for.as_ref() == Some(&target) {
-            (self.menu, menu_items(&target, &actions.menu, event))
+        let (state, items) = if menu_open {
+            (
+                self.menu,
+                Menu::new(with_extensions(
+                    menu_items(&target, &actions.menu, event),
+                    extra,
+                )),
+            )
         } else {
             (ContextMenuState::default(), Menu::new(Vec::new()))
         };
@@ -312,7 +327,7 @@ impl State {
             return None;
         }
         let options_open = self.options_for.as_ref() == Some(&target);
-        Some(bar_content(&target, event, &actions, options_open))
+        Some(bar_content(&target, event, &actions, options_open, &[]))
     }
 
     /// A dialog to show over the room (the remove confirmation), if any.
@@ -433,15 +448,17 @@ fn quick_reactions() -> Vec<BarAction> {
         .collect()
 }
 
-/// The hover action bar, at the top right of the tile.
+/// The hover action bar, at the top right of the tile. `extra` is the extension entries of the
+/// options menu (see [`bar_button`]).
 fn bar_view<'a>(
     target: &Target,
     event: &EventItem,
     actions: &Actions,
     options_open: bool,
+    extra: &[MenuItem],
 ) -> Element<'a, app::Message> {
     let spacing = theme::active().space.x1;
-    container(bar_content(target, event, actions, options_open))
+    container(bar_content(target, event, actions, options_open, extra))
         .width(Length::Fill)
         .height(Length::Fill)
         .align_x(Horizontal::Right)
@@ -456,6 +473,7 @@ fn bar_content<'a>(
     event: &EventItem,
     actions: &Actions,
     options_open: bool,
+    extra: &[MenuItem],
 ) -> Element<'a, app::Message> {
     let tokens = theme::active();
     let spacing = tokens.space.x1;
@@ -466,7 +484,7 @@ fn bar_content<'a>(
     let buttons: Vec<Element<'a, app::Message>> = actions
         .bar
         .iter()
-        .map(|action| bar_button(target, event, *action, &actions.menu, options_open))
+        .map(|action| bar_button(target, event, *action, &actions.menu, options_open, extra))
         .collect();
     container(row(buttons).spacing(spacing))
         .padding(spacing)
@@ -484,13 +502,14 @@ fn bar_content<'a>(
 }
 
 /// One button of the bar. `menu` is the entry list of the options menu, built only while
-/// that menu is open.
+/// that menu is open; `extra` are the extension entries appended to it.
 fn bar_button<'a>(
     target: &Target,
     event: &EventItem,
     action: BarAction,
     menu: &[MenuEntry],
     options_open: bool,
+    extra: &[MenuItem],
 ) -> Element<'a, app::Message> {
     match action {
         BarAction::React { emoji, label } => {
@@ -525,7 +544,10 @@ fn bar_button<'a>(
         BarAction::Options => {
             let opened = target.clone();
             let items = if options_open {
-                menu_items(target, menu, event)
+                Menu::new(with_extensions(
+                    menu_items(target, menu, event),
+                    extra.to_vec(),
+                ))
             } else {
                 Menu::new(Vec::new())
             };
@@ -553,44 +575,48 @@ fn bar_button<'a>(
     }
 }
 
-/// The options button: its menu opens anchored to the button.
+/// The options button: its menu opens anchored to the button. The trigger is an icon trigger
+/// (the look of the icon buttons); it is enabled, so its press is the menu's toggle.
 fn options_button<'a>(
     items: Menu<app::Message>,
     open: bool,
     on_toggle: impl Fn(bool) -> app::Message + 'a,
 ) -> Element<'a, app::Message> {
-    let tokens = theme::active();
-    let colors = &tokens.colors;
-    let glyph = colors.icon_primary;
-    let hovered = colors.bg_action_secondary_hovered;
-    let pressed = colors.bg_action_secondary_pressed;
-    let radius = tokens.radius.md;
-    let trigger = iced_button(icon::icon(Icon::OverflowHorizontal, ICON_SIZE, glyph))
-        .padding(tokens.space.x2)
-        .style(move |_: &iced::Theme, status| iced_button::Style {
-            background: match status {
-                iced_button::Status::Hovered => Some(hovered.into()),
-                iced_button::Status::Pressed => Some(pressed.into()),
-                _ => None,
-            },
-            text_color: glyph,
-            border: Border {
-                radius: radius.into(),
-                ..Border::default()
-            },
-            ..iced_button::Style::default()
-        });
+    // The press is replaced by `menu_button`; it is set only for the enabled glyph colour.
+    let trigger = icon::icon_trigger(Icon::OverflowHorizontal, ICON_SIZE, Some(on_toggle(!open)));
     menu::menu_button(trigger, items, open, true, on_toggle)
 }
 
 /// The menu of `entries` for `event`: the entries as items, in order.
-fn menu_items(target: &Target, entries: &[MenuEntry], event: &EventItem) -> Menu<app::Message> {
-    Menu::new(
-        entries
-            .iter()
-            .filter_map(|entry| menu_item(target, *entry, event))
-            .collect(),
-    )
+fn menu_items(target: &Target, entries: &[MenuEntry], event: &EventItem) -> Vec<MenuItem> {
+    entries
+        .iter()
+        .filter_map(|entry| menu_item(target, *entry, event))
+        .collect()
+}
+
+/// The entries the message menu extensions add for `target`. A local echo has none: the
+/// registry is keyed by remote event.
+fn extension_items(ext: &Extensions, ctx: &ExtCtx<'_>, target: &Target) -> Vec<MenuItem> {
+    match &target.key {
+        EventKey::Remote(event) => ext.message_menu.menu_items(
+            ctx,
+            &MessageTarget {
+                room: target.room.clone(),
+                event: event.clone(),
+            },
+        ),
+        EventKey::Local(_) => Vec::new(),
+    }
+}
+
+/// The entries `own` of a menu, then `extra` after a separator when there are some.
+fn with_extensions(mut own: Vec<MenuItem>, extra: Vec<MenuItem>) -> Vec<MenuItem> {
+    if !extra.is_empty() {
+        own.push(Item::Separator);
+        own.extend(extra);
+    }
+    own
 }
 
 /// One entry of the menu. `None` when the event does not carry the payload the entry copies
@@ -665,6 +691,8 @@ mod tests {
     use lattice_core::api::{MxcUri, UserId};
 
     use super::*;
+    use crate::extensions::Extension;
+    use crate::screens::{call, extras};
 
     const ROOM: &str = "!room:example.org";
 
@@ -745,9 +773,8 @@ mod tests {
     }
 
     /// The labels of the items of a menu, separators as `---`.
-    fn labels(menu: &Menu<app::Message>) -> Vec<String> {
-        menu.items()
-            .iter()
+    fn labels(menu: &[MenuItem]) -> Vec<String> {
+        menu.iter()
             .map(|item| match item {
                 Item::Action { label, .. } => label.clone(),
                 Item::Separator => "---".to_owned(),
@@ -888,6 +915,7 @@ mod tests {
             "$utd",
             TimelineContent::UnableToDecrypt {
                 reason: "missing key".to_owned(),
+                cause: lattice_core::api::crypto::UtdReason::Unknown,
             },
             false,
         );
@@ -1007,6 +1035,61 @@ mod tests {
             open: false,
         });
         assert!(state.options_for.is_none());
+    }
+
+    /// A message menu extension with one entry, as a host registers it.
+    struct TestMessageMenu;
+
+    impl Extension<MessageTarget> for TestMessageMenu {
+        fn key(&self) -> &'static str {
+            "test.message_menu"
+        }
+
+        fn menu_items(&self, _ctx: &ExtCtx<'_>, _target: &MessageTarget) -> Vec<MenuItem> {
+            vec![Item::Action {
+                label: "Extra".to_owned(),
+                icon: None,
+                on_select: None,
+                destructive: false,
+            }]
+        }
+    }
+
+    #[test]
+    fn message_menu_appends_extension_items() {
+        let event = own_message();
+        let mut ext = Extensions::default();
+        ext.message_menu.register(Box::new(TestMessageMenu));
+        let extras = extras::State;
+        let call = call::State;
+        let ctx = ExtCtx {
+            extras: &extras,
+            call: &call,
+        };
+        let target = target(&event);
+        let own = menu_items(&target, &actions_for(&event).menu, &event);
+        let extra = extension_items(&ext, &ctx, &target);
+        let items = with_extensions(
+            menu_items(&target, &actions_for(&event).menu, &event),
+            extra,
+        );
+        let mut expected = labels(&own);
+        expected.extend(["---".to_owned(), "Extra".to_owned()]);
+        assert_eq!(labels(&items), expected);
+    }
+
+    #[test]
+    fn local_echo_menu_has_no_extension_items() {
+        let echo = local_failed();
+        let mut ext = Extensions::default();
+        ext.message_menu.register(Box::new(TestMessageMenu));
+        let extras = extras::State;
+        let call = call::State;
+        let ctx = ExtCtx {
+            extras: &extras,
+            call: &call,
+        };
+        assert!(extension_items(&ext, &ctx, &target(&echo)).is_empty());
     }
 
     #[test]

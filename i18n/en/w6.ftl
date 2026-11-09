@@ -115,6 +115,10 @@ w6-room-error-action = The request failed. Try again.
 ## app wiring (6.4a)
 w6-app-quick-switcher = Quick switcher
 w6-app-verify = Verify
+w6-app-decline = Decline
+w6-app-upload-unavailable = Sending files is not available yet: the files were not sent.
+w6-app-files-unreadable = These files could not be attached (unreadable or larger than 100 MB): { $names }
+w6-app-not-available = This is not available yet.
 w6-app-verify-request = Verification request from { $from }
 
 ## state, UTD and redacted tiles (6.4b2)
@@ -263,6 +267,12 @@ w6-tile-expand = Expand
 w6-tile-collapse = Collapse
 # Undecryptable, removed and unsupported events.
 w6-tile-utd = Unable to decrypt message
+w6-tile-utd-sent-before-joined = You don't have access to this message
+w6-tile-utd-historical-no-backup = Historical messages are not available on this device
+w6-tile-utd-historical-unverified-device = You need to verify this device for access to historical messages
+w6-tile-utd-withheld-unverified-device = The sender has blocked you from receiving this message because your device is unverified
+w6-tile-utd-identity-changed = Sender's verified digital identity was reset
+w6-tile-utd-unsigned-device = Sent from an insecure device.
 w6-tile-redacted = Message deleted
 w6-tile-unsupported = Unsupported event
 w6-tile-timeline-start = This is the beginning of the room
@@ -332,3 +342,57 @@ w6-recovery-wrong-password = Wrong password. Try again.
 w6-recovery-reset-browser-intro = Continue the reset in your browser, then come back.
 w6-recovery-accepted = Recovery key accepted. Your encrypted messages can now be read.
 w6-recovery-reset-done = Your encryption identity was reset.
+
+# Tile decorations (6.4c2): reply preview, edited marker, shield, reactions, send status, receipts.
+w6-deco-reply-unloaded = In reply to a message
+w6-deco-edited = (edited)
+w6-deco-sending = Sending…
+w6-deco-failed = Failed to send
+w6-deco-retry = Retry
+w6-deco-cancel = Cancel
+w6-deco-separator = {", "}
+w6-deco-reactions-more =
+    { $count ->
+        [one] and { $count } other
+       *[other] and { $count } others
+    }
+w6-deco-reactions-with-more = { $list } { $others }
+w6-deco-receipts-more = +{ $count }
+w6-deco-shield-authenticity = The authenticity of this encrypted message cannot be guaranteed on this device.
+w6-deco-shield-unknown-device = Encrypted by an unknown or deleted device.
+w6-deco-shield-unsigned-device = Encrypted by a device not verified by its owner.
+w6-deco-shield-unverified-identity = Encrypted by a user you have not verified.
+w6-deco-shield-verification-violation = Encrypted by a user whose identity changed after you verified them.
+w6-deco-shield-mismatched-sender = The sender does not match the device that sent this message.
+w6-deco-shield-sent-in-clear = Sent in clear text.
+
+## Composer (6.5a)
+w6-composer-replying-to = Replying to { $name }
+w6-composer-editing = Editing message
+w6-composer-cancel = Cancel
+w6-composer-emoji = Emoji
+w6-composer-send = Send
+
+## 6.5b composer extras (autocomplete, emoji picker, attach menu)
+w6-composer-cmd-me = Send an emote
+
+## 6.7 right panel
+w6-panel-people = People
+w6-panel-members =
+    { $count ->
+        [one] 1 member
+       *[other] { $count } members
+    }
+w6-panel-back = Back
+w6-panel-filter = Filter people
+w6-panel-invite = Invite
+w6-panel-section-joined = Joined
+w6-panel-section-invited = Invited
+w6-panel-no-matches = No one matches this filter
+w6-panel-power-admin = Admin
+w6-panel-power-moderator = Moderator
+w6-panel-send-message = Send message
+w6-panel-verify = Verify
+w6-panel-remove = Remove from room
+w6-panel-ban = Ban from room
+w6-panel-error-action = The action failed. Try again.

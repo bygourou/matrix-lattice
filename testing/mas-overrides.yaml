@@ -32,3 +32,13 @@ passwords:
 
 account:
   password_registration_enabled: true
+
+# The e2e tests log many devices in from one IP within seconds: no login rate limit here.
+rate_limiting:
+  login:
+    per_ip:
+      burst: 1000
+      per_second: 100
+    per_account:
+      burst: 1000
+      per_second: 100

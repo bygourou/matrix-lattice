@@ -2,7 +2,10 @@
 
 mod browser_login;
 mod error;
+mod links;
 mod login;
+mod loopback;
+mod oidc;
 mod restore;
 mod server_info;
 mod sso;
@@ -14,10 +17,11 @@ pub use store::erase_pending;
 
 use std::sync::Arc;
 
-use crate::api::{Area, ErrorKind, Event, SessionCmd, SessionEvt};
+use crate::api::{Event, SessionCmd, SessionEvt};
 use crate::ctx::{AreaHandler, CoreCtx};
 
 use browser_login::PendingLogins;
+use links::open_url;
 
 /// The session lock: held by every command that changes the session, and by the session watcher
 /// for each change it applies, so those changes never interleave.
@@ -80,12 +84,31 @@ impl AreaHandler for SessionHandler {
                 )
                 .await;
             }
-            // Temporary: OIDC is not part of this change.
-            SessionCmd::LoginOidc { request, .. } => ctx.error(
-                Area::Session,
-                Some(request),
-                ErrorKind::Other("not implemented".to_owned()),
-            ),
+            SessionCmd::LoginOidc {
+                request,
+                homeserver_url,
+            } => {
+                oidc::login_oidc(
+                    request,
+                    homeserver_url,
+                    ctx,
+                    &self.lock,
+                    &self.pending,
+                    browser_login::LOGIN_TIMEOUT,
+                )
+                .await;
+            }
+            SessionCmd::ReauthOidc { request } => {
+                oidc::reauth_oidc(
+                    request,
+                    ctx,
+                    &self.lock,
+                    &self.pending,
+                    browser_login::LOGIN_TIMEOUT,
+                )
+                .await;
+            }
+            SessionCmd::OpenUrl { url } => open_url(&url, ctx),
             // No RequestId, so no answer is owed: the cancelled login answers LoginCancelled.
             // Cancelling a login that is not in flight does nothing.
             SessionCmd::CancelLogin { login } => {

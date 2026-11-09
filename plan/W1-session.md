@@ -31,11 +31,13 @@ Reference (in `reference/element-web/`, see `docs/reference-map.md`): `apps/web/
   (UI shows "copy this link"). Cancellable, with a timeout.
   Deviation: the plan said `Event::Session(OpenUrl)`; decided with Em: the port (W0.3) is the right design.
   Known gaps: a cancel or timeout landing during the final token POST can leave an unrevoked device; the JoinError (panic) path is untested; the SSO redirect query parameter is `redirectUrl` (SDK).
-- [ ] **1.5a OIDC: login** (M1) — MAS: dynamic client registration, PKCE, loopback
+- [x] **1.5a OIDC: login** (M1) — MAS: dynamic client registration, PKCE, loopback
   redirect on `tokio::net::TcpListener` bound to `127.0.0.1:0`, with timeout and cancellation (needs the tokio `net`/`io-util` features, added by W9: merge first) (RFC 8252, works without OS registration); the own-scheme redirect (D17) is
   added once 7.6 lands.
-- [ ] **1.5b OIDC: tokens** (M1) — token refresh, persisted in the keyring, refresh
+  Deviations: redirect is `http://127.0.0.1:<port>/callback`; dynamic registration sends `client_uri` = `brand::APP_URL` (contract request w1-2, done; no policy/tos URLs yet; MAS acceptance untested against a real MAS, left to W9's e2e 9.3); `state` is checked, `access_denied` maps to an auth error.
+- [x] **1.5b OIDC: tokens** (M1) — token refresh, persisted in the keyring, refresh
   failure → soft logout (1.3).
+  Deviations: an OAuth `UnknownToken`/whoami 401 is always a soft logout (MAS has no reliable `soft_logout` flag); new contract `ReauthOidc{request}` re-authenticates in the browser on the existing store; `ReauthPassword` on an OAuth account is refused. Gap: SSO re-auth after a soft logout is not covered.
 - [ ] **1.6 Registration** (M2) — UIA flows: dummy, terms, email, reCAPTCHA (open in
   browser fallback), OIDC registration via MAS.
 - [ ] **1.7 Forgot password** (M2) — email token flow, sign out other devices option.

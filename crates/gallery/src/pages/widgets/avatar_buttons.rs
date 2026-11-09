@@ -1,22 +1,26 @@
 //! Gallery page of the avatar and the buttons (W5.3a). `light` shows the avatars (sizes,
 //! presence, squares, initials, an image); `all_states` shows every button kind and size,
-//! enabled and disabled; `long` shows very long names, labels and CJK text. Buttons send a
-//! unit message, so the page logs nothing.
+//! enabled and disabled; `long` shows very long names, labels and CJK text; `content_buttons`
+//! shows content buttons (an avatar and a name), enabled, disabled and long. Buttons send a
+//! unit message; a content button logs the name of the row it was pressed on.
 
 use iced::widget::image::Handle;
 use iced::widget::{column, row, scrollable, text};
 use iced::{Element, Length};
-use ui::widgets::avatar::Avatar;
+use ui::widgets::avatar::{self, Avatar};
 use ui::widgets::button;
 
-use crate::fixtures::widgets::avatar_buttons::{AvatarSpec, ButtonSpec, avatars, buttons, image};
+use crate::fixtures::widgets::avatar_buttons::{
+    AvatarSpec, ButtonSpec, ContentSpec, avatars, buttons, content_buttons, image,
+};
 use crate::registry::{Page, PageMsg, PageView};
 
-/// The page, with fixtures `light` (avatars), `all_states` (buttons) and `long` (both).
+/// The page, with fixtures `light` (avatars), `all_states` (buttons), `long` (both) and
+/// `content_buttons` (content buttons).
 pub fn page() -> Page {
     Page {
         name: "avatar_buttons",
-        fixtures: &["light", "all_states", "long"],
+        fixtures: &["light", "all_states", "long", "content_buttons"],
         build,
     }
 }
@@ -25,16 +29,28 @@ fn build(fixture: &str) -> Box<dyn PageView> {
     Box::new(AvatarButtonsPage {
         avatars: avatars(fixture),
         buttons: buttons(fixture),
+        contents: content_buttons(fixture),
         picture: image(),
+        log: Vec::new(),
     })
 }
 
-/// The page: the avatars of the fixture, then its buttons, one row per kind.
+/// The messages of the page: an enabled content button was pressed on the row of `name`.
+#[derive(Debug, Clone)]
+enum Msg {
+    Opened(&'static str),
+}
+
+/// The page: the avatars of the fixture, then its buttons, one row per kind, then its content
+/// buttons.
 struct AvatarButtonsPage {
     avatars: Vec<AvatarSpec>,
     buttons: Vec<ButtonSpec>,
+    contents: Vec<ContentSpec>,
     /// The image of the image avatars.
     picture: Handle,
+    /// Log lines not taken yet.
+    log: Vec<String>,
 }
 
 impl PageView for AvatarButtonsPage {
@@ -48,7 +64,7 @@ impl PageView for AvatarButtonsPage {
             .buttons
             .chunk_by(|a, b| a.kind == b.kind)
             .map(button_row);
-        let content = column![
+        let mut sections = column![
             text("Avatars"),
             column(avatar_rows).spacing(8),
             text("Buttons"),
@@ -56,7 +72,22 @@ impl PageView for AvatarButtonsPage {
         ]
         .spacing(16)
         .width(Length::Fill);
-        scrollable(content).into()
+        if !self.contents.is_empty() {
+            let rows = self.contents.iter().map(content_row);
+            sections = sections.push(text("Content buttons"));
+            sections = sections.push(column(rows).spacing(8).width(Length::Fill));
+        }
+        scrollable(sections).into()
+    }
+
+    fn update(&mut self, msg: &PageMsg) {
+        if let Some(Msg::Opened(name)) = msg.downcast::<Msg>() {
+            self.log.push(format!("opened: {name}"));
+        }
+    }
+
+    fn take_log(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.log)
     }
 }
 
@@ -86,6 +117,22 @@ fn button_row(group: &[ButtonSpec]) -> Element<'_, PageMsg> {
         button::sized(spec.kind, &spec.label, message, spec.size)
     });
     row(buttons.map(Element::from)).spacing(8).into()
+}
+
+/// One content button: the avatar and the name, the text under the name. It fills the width, so
+/// long text wraps inside it. Pressing it logs its name; a disabled one sends nothing.
+fn content_row(spec: &ContentSpec) -> Element<'_, PageMsg> {
+    let avatar = Avatar::new(spec.id, Some(spec.name)).size(avatar::MD);
+    let body = column![text(spec.name), text(spec.body).size(12)].width(Length::Fill);
+    let message = spec.enabled.then(|| PageMsg::new(Msg::Opened(spec.name)));
+    button::content(
+        row![avatar.view::<PageMsg>(), body]
+            .spacing(12)
+            .align_y(iced::alignment::Vertical::Center),
+        message,
+    )
+    .width(Length::Fill)
+    .into()
 }
 
 #[cfg(test)]
@@ -148,5 +195,51 @@ mod tests {
     fn kinds_and_sizes_are_the_fixture_set() {
         assert_eq!(KINDS.len(), 5);
         assert_eq!(SIZES, [Size::Large, Size::Medium, Size::Small]);
+    }
+
+    #[test]
+    fn content_buttons_show_enabled_disabled_and_long_rows() {
+        let mut page = build("content_buttons");
+        let out = transcript(page.as_mut(), None).expect("dump");
+        assert!(out.contains("text \"Content buttons\" ["), "{out}");
+        assert!(out.contains("text \"Alice Martin\" ["), "{out}");
+        assert!(out.contains("text \"Bob\" ["), "{out}");
+        assert!(out.contains("text \"Marguerite-"), "{out}");
+    }
+
+    #[test]
+    fn pressing_an_enabled_content_button_logs_its_row() {
+        let mut page = build("content_buttons");
+        let messages: Vec<PageMsg> = {
+            let mut sim = iced_test::simulator(page.view());
+            sim.click("Alice Martin")
+                .expect("the Alice row is on the page");
+            sim.into_messages().collect()
+        };
+        for msg in &messages {
+            page.update(msg);
+        }
+        assert_eq!(page.take_log(), vec!["opened: Alice Martin".to_owned()]);
+    }
+
+    #[test]
+    fn pressing_a_disabled_content_button_sends_nothing() {
+        let page = build("content_buttons");
+        let messages: Vec<PageMsg> = {
+            let mut sim = iced_test::simulator(page.view());
+            sim.click("Bob").expect("the Bob row is on the page");
+            sim.into_messages().collect()
+        };
+        assert!(
+            messages.is_empty(),
+            "a disabled content button sent a message"
+        );
+    }
+
+    #[test]
+    fn other_fixtures_have_no_content_buttons() {
+        let mut page = build("light");
+        let out = transcript(page.as_mut(), None).expect("dump");
+        assert!(!out.contains("Content buttons"), "{out}");
     }
 }

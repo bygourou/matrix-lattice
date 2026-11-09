@@ -429,6 +429,19 @@ async fn remove_from_index(data_dir: &Path, user_id: &str) -> Result<(), Session
     write_index(data_dir, &entries).await
 }
 
+/// The builder of the throwaway in-memory client a login runs on before the persistent client
+/// takes the session over. The SDK starts its encryption set-up as soon as a login answers;
+/// on this client that would upload device keys and create the cross-signing identity with
+/// keys only this client holds, then drop them with it: the persistent client would then
+/// upload clashing one-time keys and find an identity it cannot use. So nothing is set up
+/// here; the persistent client sets up encryption when it restores the session.
+pub(super) fn login_client_builder(exclude_insecure: bool) -> ClientBuilder {
+    let mut settings = crate::crypto::encryption_settings();
+    settings.auto_enable_cross_signing = false;
+    settings.auto_enable_backups = false;
+    client_builder(exclude_insecure).with_encryption_settings(settings)
+}
+
 /// The builder of every client the session area opens, with Lattice's encryption settings
 /// (W4) and sharing settings for the "exclude insecure devices" value already set. Restore and
 /// OIDC login reuse it. The sharing settings are builder-only: a change needs a new client.
@@ -457,7 +470,7 @@ pub(super) async fn build_client(
         .await?)
 }
 
-/// The saved form of a logged-in client's session. Native Matrix sessions only for now.
+/// The saved form of a logged-in client's session: native Matrix or OAuth (OIDC) sessions.
 pub(super) fn saved_from_client(client: &Client) -> Result<SavedSession, SessionError> {
     match client.session() {
         Some(AuthSession::Matrix(session)) => Ok(SavedSession {
@@ -467,6 +480,14 @@ pub(super) fn saved_from_client(client: &Client) -> Result<SavedSession, Session
             access_token: session.tokens.access_token,
             refresh_token: session.tokens.refresh_token,
             oauth_client_id: None,
+        }),
+        Some(AuthSession::OAuth(session)) => Ok(SavedSession {
+            user_id: session.user.meta.user_id.to_string(),
+            device_id: session.user.meta.device_id.to_string(),
+            homeserver_url: client.homeserver().to_string(),
+            access_token: session.user.tokens.access_token,
+            refresh_token: session.user.tokens.refresh_token,
+            oauth_client_id: Some(session.client_id.as_str().to_owned()),
         }),
         Some(_) => Err(SessionError::UnsupportedSession),
         None => Err(SessionError::NotLoggedIn),
@@ -803,5 +824,43 @@ pub(in crate::session) mod tests {
         let dir = store_dir(Path::new("data"), "@a:b");
 
         assert_eq!(dir, Path::new("data").join("accounts").join("40613a62"));
+    }
+
+    #[tokio::test]
+    async fn saved_from_client_maps_oauth_session() {
+        use matrix_sdk::SessionTokens;
+        use matrix_sdk::authentication::oauth::{ClientId, OAuthSession, UserSession};
+
+        let server = matrix_sdk::test_utils::mocks::MatrixMockServer::new().await;
+        let client = client_builder(false)
+            .homeserver_url(server.uri())
+            .build()
+            .await
+            .unwrap();
+        let session = OAuthSession {
+            client_id: ClientId::new("client-1".to_owned()),
+            user: UserSession {
+                meta: matrix_sdk_base::SessionMeta {
+                    user_id: "@alice:example.org".try_into().unwrap(),
+                    device_id: "DEV1".into(),
+                },
+                tokens: SessionTokens {
+                    access_token: "access-secret".to_owned(),
+                    refresh_token: Some("refresh-secret".to_owned()),
+                },
+            },
+        };
+        client
+            .restore_session(AuthSession::OAuth(Box::new(session)))
+            .await
+            .unwrap();
+
+        let saved = saved_from_client(&client).unwrap();
+
+        assert_eq!(saved.user_id, "@alice:example.org");
+        assert_eq!(saved.device_id, "DEV1");
+        assert_eq!(saved.access_token, "access-secret");
+        assert_eq!(saved.refresh_token.as_deref(), Some("refresh-secret"));
+        assert_eq!(saved.oauth_client_id.as_deref(), Some("client-1"));
     }
 }

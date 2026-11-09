@@ -8,13 +8,15 @@ mod dump;
 mod render;
 mod script;
 
+pub use dump::DEFAULT_MAX_LINES;
+
 use std::path::Path;
 
 use anyhow::anyhow;
 use iced::advanced::clipboard::{Clipboard, Kind};
 use iced::advanced::renderer::Headless;
 use iced::time::Instant;
-use iced::{Element, Event, Font, Pixels, Point, Size, Theme, mouse, window};
+use iced::{Element, Event, Font, Pixels, Point, Size, Theme, keyboard, mouse, window};
 use iced_test::runtime::user_interface::{Cache, UserInterface};
 
 use crate::registry::{PageMsg, PageView};
@@ -48,10 +50,22 @@ fn load_bundled_fonts() -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Prints the widget tree of `page`, or the transcript of `script` run on it. A script
-/// changes the page's state, hence the mutable page.
+/// Prints the widget tree of `page`, or the transcript of `script` run on it, with the default
+/// cap of printed nodes. A script changes the page's state, hence the mutable page.
+/// The binary calls [`transcript_capped`] (`--max-lines`); this form is for tests.
+#[cfg(test)]
 pub fn transcript(page: &mut dyn PageView, script: Option<&str>) -> anyhow::Result<String> {
+    transcript_capped(page, script, dump::DEFAULT_MAX_LINES)
+}
+
+/// Like [`transcript`], printing at most `max_lines` nodes per tree (`0` prints them all).
+pub fn transcript_capped(
+    page: &mut dyn PageView,
+    script: Option<&str>,
+    max_lines: usize,
+) -> anyhow::Result<String> {
     let mut session = Session::new(viewport())?;
+    session.max_lines = max_lines;
     match script {
         None => Ok(session.dump(page.view())),
         Some(text) => script::run(&mut session, page, &script::parse(text)?),
@@ -63,17 +77,65 @@ pub fn shot(page: &dyn PageView, path: &Path) -> anyhow::Result<()> {
     render::shot(page, path)
 }
 
-/// Clipboard kept in memory, so scripts can copy and paste without a display.
+/// Writes a PNG of `page` after `script` has run on it, so the shot shows the state the script
+/// leaves (a selection, a revealed spoiler). The script and the shot share one session, so the
+/// widget state the script builds is the one drawn.
+pub fn shot_scripted(page: &mut dyn PageView, script: &str, path: &Path) -> anyhow::Result<()> {
+    let mut session = Session::new(viewport())?;
+    script::run(&mut session, page, &script::parse(script)?)?;
+    render::write_shot(&mut session, page, path)
+}
+
+/// The events of Ctrl+C (Cmd+C on macOS): the command modifier, then the C key.
+pub(crate) fn copy_events() -> Vec<Event> {
+    shortcut_events('c')
+}
+
+/// The events of the command shortcut `letter` (Cmd on macOS, Ctrl elsewhere): the modifier
+/// goes down, the key is pressed, then the modifier is released, as a keyboard does.
+pub(crate) fn shortcut_events(letter: char) -> Vec<Event> {
+    let modifiers = keyboard::Modifiers::COMMAND;
+    let key = keyboard::Key::Character(letter.to_string().into());
+    vec![
+        Event::Keyboard(keyboard::Event::ModifiersChanged(modifiers)),
+        Event::Keyboard(keyboard::Event::KeyPressed {
+            key: key.clone(),
+            modified_key: key,
+            physical_key: keyboard::key::Physical::Unidentified(
+                keyboard::key::NativeCode::Unidentified,
+            ),
+            location: keyboard::Location::Standard,
+            modifiers,
+            text: None,
+            repeat: false,
+        }),
+        Event::Keyboard(keyboard::Event::ModifiersChanged(
+            keyboard::Modifiers::empty(),
+        )),
+    ]
+}
+
+/// Clipboards kept in memory, so scripts can copy and paste without a display. The standard
+/// and the primary (selection) clipboards are kept apart, as on Linux.
 #[derive(Default)]
-struct MemClipboard(Option<String>);
+struct MemClipboard {
+    standard: Option<String>,
+    primary: Option<String>,
+}
 
 impl Clipboard for MemClipboard {
-    fn read(&self, _kind: Kind) -> Option<String> {
-        self.0.clone()
+    fn read(&self, kind: Kind) -> Option<String> {
+        match kind {
+            Kind::Standard => self.standard.clone(),
+            Kind::Primary => self.primary.clone(),
+        }
     }
 
-    fn write(&mut self, _kind: Kind, contents: String) {
-        self.0 = Some(contents);
+    fn write(&mut self, kind: Kind, contents: String) {
+        match kind {
+            Kind::Standard => self.standard = Some(contents),
+            Kind::Primary => self.primary = Some(contents),
+        }
     }
 }
 
@@ -84,6 +146,8 @@ struct Session {
     size: Size,
     cursor: mouse::Cursor,
     clipboard: MemClipboard,
+    /// Nodes printed per tree before the `… N more` line; `0` prints all.
+    max_lines: usize,
 }
 
 impl Session {
@@ -102,6 +166,7 @@ impl Session {
             size,
             cursor: mouse::Cursor::Available(centre),
             clipboard: MemClipboard::default(),
+            max_lines: dump::DEFAULT_MAX_LINES,
         })
     }
 
@@ -127,7 +192,7 @@ impl Session {
     /// The widget tree of `view`, as text.
     fn dump(&mut self, view: Element<'_, PageMsg>) -> String {
         let mut ui = self.build(view);
-        let text = dump::text(&dump::collect(&mut ui, &self.renderer));
+        let text = dump::text(&dump::collect(&mut ui, &self.renderer), self.max_lines);
         self.keep(ui);
         text
     }
@@ -147,6 +212,13 @@ impl Session {
         );
     }
 
+    /// Moves the cursor to where a pointer move puts it, so the next event sees it there.
+    fn follow(&mut self, event: &Event) {
+        if let Event::Mouse(mouse::Event::CursorMoved { position }) = event {
+            self.cursor = mouse::Cursor::Available(*position);
+        }
+    }
+
     /// Delivers `events` to the UI built from the page's current view, and returns the
     /// messages they produced.
     fn dispatch(&mut self, page: &dyn PageView, events: &[Event]) -> Vec<PageMsg> {
@@ -162,6 +234,42 @@ impl Session {
         self.keep(ui);
         messages
     }
+}
+
+/// Test helper: delivers `events` one at a time to `page`, the cursor following the pointer, and
+/// returns the lines the page logged and the standard clipboard afterwards.
+#[cfg(test)]
+pub(crate) fn drive(
+    page: &mut dyn PageView,
+    events: &[Event],
+) -> anyhow::Result<(Vec<String>, Option<String>)> {
+    let (logged, session) = run_events(page, events)?;
+    Ok((logged, session.clipboard.standard))
+}
+
+/// Test helper: like [`drive`], returns the primary (selection) clipboard afterwards.
+#[cfg(test)]
+pub(crate) fn drive_primary(
+    page: &mut dyn PageView,
+    events: &[Event],
+) -> anyhow::Result<Option<String>> {
+    let (_, session) = run_events(page, events)?;
+    Ok(session.clipboard.primary)
+}
+
+/// Delivers `events` one at a time, in one session, and returns the logged lines and the session.
+#[cfg(test)]
+fn run_events(page: &mut dyn PageView, events: &[Event]) -> anyhow::Result<(Vec<String>, Session)> {
+    let mut session = Session::new(viewport())?;
+    let mut logged = Vec::new();
+    for event in events {
+        session.follow(event);
+        for message in session.dispatch(page, std::slice::from_ref(event)) {
+            page.update(&message);
+            logged.extend(page.take_log());
+        }
+    }
+    Ok((logged, session))
 }
 
 #[cfg(test)]

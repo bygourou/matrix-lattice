@@ -27,6 +27,36 @@ w5-emoji-attribution = Emoji graphics: Twemoji, © Twitter, Inc. and other contr
 # Display widgets (W5.3a): the text shown next to a spinner. Element: "Loading".
 w5-spinner-label = Loading
 
+# Composer (W5.6a): the hint in the empty message box. Same text as Element's
+# composer.placeholder_encrypted (reference/element-web en_EN.json).
+w5-composer-placeholder = Send a message…
+
+# Composer (W5.6b): the format of the next sends, Markdown by default. The labels reuse
+# Element's "Enable Markdown" (reference/element-web en_EN.json, settings.enable_markdown).
+w5-composer-format-markdown = Markdown
+w5-composer-format-plain = Plain text
+w5-composer-enable-markdown = Enable Markdown
+w5-composer-disable-markdown = Disable Markdown
+
+# Composer (W5.6b): attachments. The × of a chip, and the size of a file, in bytes, KB or MB.
+w5-composer-attachment-remove = Remove attachment
+w5-composer-size-bytes = { $count } B
+w5-composer-size-kb = { $count } KB
+w5-composer-size-mb = { $count } MB
+
+# Composer (W5.6b): why an attachment was refused. Shown to the user by the app.
+w5-composer-attach-disabled = The composer is disabled, so the file was not attached.
+w5-composer-attach-empty = { $name } is empty and was not attached.
+w5-composer-attach-too-large = { $name } is larger than the { $max } limit per file.
+w5-composer-attach-too-many = A message can have at most { $max } attachments.
+w5-composer-attach-total-too-large = The attachments together would be larger than { $max }.
+
+# Media (W5.10): an image that does not show, the download button of a file tile, and a file of
+# unknown size. The size of a file reuses w5-composer-size-* (bytes, KB, MB).
+w5-media-image-failed = This picture could not be shown.
+w5-media-file-download = Download
+w5-media-file-unknown-size = Unknown size
+
 # Local time (ui::widgets::time). The parts of a clock or a date are passed in as arguments,
 # so a language can reorder them; the zero padding of the minutes is done in code.
 w5-time-today = Today
@@ -81,6 +111,35 @@ w5-time-date-long = { $weekday }, { $day } { $month }
 w5-time-date-long-year = { $weekday }, { $day } { $month } { $year }
 w5-time-timestamp-date = { $weekday }, { $day } { $month } { $year }
 w5-time-timestamp = { $date }, { $time }
+
+# Emoji picker (W5.9)
+w5-emoji-search = Search emoji
+w5-emoji-no-results = No emoji found
+w5-emoji-recent-empty = Emoji you use often appear here
+w5-emoji-select-hint = Choose an emoji
+w5-emoji-shortcode = :{ $name }:
+w5-emoji-recent = Frequently used
+w5-emoji-group-smileys = Smileys and emotion
+w5-emoji-group-people = People and body
+w5-emoji-group-animals = Animals and nature
+w5-emoji-group-food = Food and drink
+w5-emoji-group-travel = Travel and places
+w5-emoji-group-activities = Activities
+w5-emoji-group-objects = Objects
+w5-emoji-group-symbols = Symbols
+w5-emoji-group-flags = Flags
+w5-emoji-tone-default = Default skin tone
+w5-emoji-tone-1 = Light skin tone
+w5-emoji-tone-2 = Medium-light skin tone
+w5-emoji-tone-3 = Medium skin tone
+w5-emoji-tone-4 = Medium-dark skin tone
+w5-emoji-tone-5 = Dark skin tone
+
+w5-autocomplete-header-users = People
+w5-autocomplete-header-rooms = Rooms
+w5-autocomplete-header-emoji = Emoji
+w5-autocomplete-header-commands = Commands
+w5-autocomplete-no-results = No results
 
 # Tests of the Fluent arguments (ui i18n tests only, not shown to users).
 w5-test-greeting = Hello { $name }

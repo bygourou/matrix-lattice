@@ -10,16 +10,14 @@ const DAY_MS: u64 = 86_400_000;
 
 /// The rooms of the named fixture: `default` (seven rows of every kind, one with a very long
 /// name and preview), `selected` (the same rows; the page selects the second one), `filtered`
-/// (the same rows; the page sets the filter), `context_menu` and `leave_confirm` (the first two
-/// rows only, so the overlay fits in the dump, which stops after 120 lines; the page opens the
-/// menu, or asks to leave, on the first), `long` (500 rows) and `empty` (no rows). Unknown
-/// names give `default`.
+/// (the same rows; the page sets the filter), `context_menu` and `leave_confirm` (the same rows;
+/// the page opens the menu, or asks to leave, on the first), `long` (500 rows) and `empty` (no
+/// rows). Unknown names give `default`.
 pub fn rooms(fixture: &str) -> Vec<RoomSummary> {
     let now = now_ms();
     match fixture {
         "long" => (0..500).map(|index| long_room(index, now)).collect(),
         "empty" => Vec::new(),
-        "context_menu" | "leave_confirm" => default_rooms(now).into_iter().take(2).collect(),
         _ => default_rooms(now),
     }
 }
@@ -103,6 +101,7 @@ fn room(id: &str, name: &str) -> RoomSummary {
         unread_count: 0,
         highlight_count: 0,
         marked_unread: false,
+        topic: None,
         is_dm: false,
         is_encrypted: false,
         is_favourite: false,

@@ -7,17 +7,28 @@ use iced::alignment::Horizontal;
 use iced::widget::{column, container, row, text};
 use iced::{Element, Length, Point};
 use ui::widgets::button;
+use ui::widgets::icon::{Icon, icon_trigger};
 use ui::widgets::menu::{ContextMenuState, Item, Menu, context_menu, menu_button};
 use ui::widgets::tooltip::{Position, tooltip};
 
 use crate::fixtures::widgets::overlays_menu::{Entry, Scene, scene};
 use crate::registry::{Page, PageMsg, PageView};
 
-/// The page, with fixtures `closed` (default), `menu_open`, `context_open` and `long`.
+/// Glyph size of the icon-only trigger (px).
+const ICON_SIZE: f32 = 20.0;
+
+/// The page, with fixtures `closed` (default), `menu_open`, `context_open`, `long` and
+/// `icon_trigger` (the menu opened by an icon-only button, not a labelled one).
 pub fn page() -> Page {
     Page {
         name: "overlays_menu",
-        fixtures: &["closed", "menu_open", "context_open", "long"],
+        fixtures: &[
+            "closed",
+            "menu_open",
+            "context_open",
+            "long",
+            "icon_trigger",
+        ],
         build,
     }
 }
@@ -27,6 +38,7 @@ fn build(fixture: &str) -> Box<dyn PageView> {
         menu_open,
         context_at,
         entries,
+        icon_only_trigger,
     } = scene(fixture);
     let mut context = ContextMenuState::default();
     if let Some((x, y)) = context_at {
@@ -34,6 +46,7 @@ fn build(fixture: &str) -> Box<dyn PageView> {
     }
     Box::new(MenusPage {
         menu_open,
+        icon_only_trigger,
         context,
         entries,
         log: Vec::new(),
@@ -56,6 +69,8 @@ enum Msg {
 /// The page: the open state of both menus, the entries, and what the user did.
 struct MenusPage {
     menu_open: bool,
+    /// The menu is opened by an icon-only trigger.
+    icon_only_trigger: bool,
     context: ContextMenuState,
     entries: Vec<Entry>,
     /// Events since the last [`PageView::take_log`].
@@ -89,8 +104,17 @@ impl MenusPage {
 
 impl PageView for MenusPage {
     fn view(&self) -> Element<'_, PageMsg> {
-        let trigger = button::secondary("Room options", Some(Msg::Toggle(!self.menu_open)));
-        let menu = menu_button(trigger, self.items(), self.menu_open, true, Msg::Toggle);
+        let menu = if self.icon_only_trigger {
+            let trigger = icon_trigger(
+                Icon::OverflowHorizontal,
+                ICON_SIZE,
+                Some(Msg::Toggle(!self.menu_open)),
+            );
+            menu_button(trigger, self.items(), self.menu_open, true, Msg::Toggle)
+        } else {
+            let trigger = button::secondary("Room options", Some(Msg::Toggle(!self.menu_open)));
+            menu_button(trigger, self.items(), self.menu_open, true, Msg::Toggle)
+        };
 
         let area = container(text("Right-click this area for the context menu"))
             .padding(16)
@@ -135,6 +159,8 @@ impl PageView for MenusPage {
 
 #[cfg(test)]
 mod tests {
+    use iced_test::selector::{Candidate, Target};
+
     use super::*;
 
     fn dump(fixture: &str) -> String {
@@ -217,11 +243,50 @@ mod tests {
         assert!(out.contains("Leave room"), "{out}");
     }
 
+    /// The icon-only trigger has no label, so the harness cannot click it. This selects its
+    /// container by shape: a square of a few tens of pixels, the button around the glyph.
+    fn icon_trigger_container(candidate: Candidate<'_>) -> Option<Target> {
+        if let Candidate::Container { bounds, .. } = &candidate
+            && bounds.width > 0.0
+            && bounds.width < 64.0
+            && (bounds.width - bounds.height).abs() < 0.5
+        {
+            return Some(Target::from(candidate));
+        }
+        None
+    }
+
+    #[test]
+    fn clicking_the_icon_trigger_opens_the_menu() {
+        let mut page = build("icon_trigger");
+        let messages: Vec<PageMsg> = {
+            let mut sim = iced_test::simulator(page.view());
+            sim.click(icon_trigger_container)
+                .expect("the icon trigger is on the page");
+            sim.into_messages().collect()
+        };
+        assert!(
+            messages
+                .iter()
+                .any(|msg| matches!(msg.downcast::<Msg>(), Some(Msg::Toggle(true)))),
+            "no open message from the icon trigger"
+        );
+        for msg in &messages {
+            page.update(msg);
+        }
+        let out = crate::harness::transcript(page.as_mut(), Some("dump\n")).expect("dump");
+        assert!(out.contains("Rename"), "{out}");
+        assert!(out.contains("Leave room"), "{out}");
+    }
+
     #[test]
     fn every_fixture_builds() {
         for fixture in ["closed", "menu_open", "context_open", "long"] {
             let out = dump(fixture);
             assert!(out.contains("Room options"), "{fixture}:\n{out}");
         }
+        let out = dump("icon_trigger");
+        assert!(out.contains("Outside area"), "icon_trigger:\n{out}");
+        assert!(!out.contains("Room options"), "icon_trigger:\n{out}");
     }
 }

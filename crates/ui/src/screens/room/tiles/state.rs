@@ -1,8 +1,9 @@
 //! One-line text of the membership, profile and room state events.
 //!
 //! Each sentence is one Fluent message with the names as arguments (`$actor` first, then
-//! `$user`). Names come from the event only: the sender's display name when the sender is the
-//! subject, the user id otherwise.
+//! `$user`). Names come from the event only: the target's display name from the membership
+//! event when it has one, else the sender's display name when the sender is the subject, else
+//! the user id.
 
 use lattice_core::api::UserId;
 use lattice_core::api::timeline::{
@@ -45,8 +46,17 @@ pub fn detail(event: &EventItem) -> Option<String> {
     }
 }
 
+/// Name shown for the target of a membership change: its display name from the event when
+/// that is set and not blank, else [`name`].
+pub fn target_name(event: &EventItem, change: &MembershipChange) -> String {
+    match &change.user_name {
+        Some(name) if !name.trim().is_empty() => name.clone(),
+        _ => name(event, &change.user),
+    }
+}
+
 fn membership(event: &EventItem, change: &MembershipChange) -> String {
-    let user = name(event, &change.user);
+    let user = target_name(event, change);
     let actor = name(event, &event.sender);
     match change.change {
         MembershipKind::Joined => t!("w6-tile-joined-room", user = user),
@@ -188,8 +198,28 @@ mod tests {
                 user: UserId::from(user),
                 change: kind,
                 reason: None,
+                user_name: None,
             }),
         )
+    }
+
+    #[test]
+    fn membership_uses_user_name_then_id() {
+        let invite = |user_name: Option<&str>| {
+            event(
+                "@alice:x",
+                Some("Alice"),
+                TimelineContent::Membership(MembershipChange {
+                    user: UserId::from("@bob:x"),
+                    change: MembershipKind::Invited,
+                    reason: None,
+                    user_name: user_name.map(str::to_owned),
+                }),
+            )
+        };
+        assert_eq!(line(&invite(Some("Bobby"))), "Alice invited Bobby");
+        assert_eq!(line(&invite(None)), "Alice invited @bob:x");
+        assert_eq!(line(&invite(Some("  "))), "Alice invited @bob:x");
     }
 
     #[test]
@@ -220,6 +250,7 @@ mod tests {
                 user: UserId::from("@bob:x"),
                 change: MembershipKind::Kicked,
                 reason: Some("spam".to_owned()),
+                user_name: None,
             }),
         );
         assert_eq!(line(&e), "Alice removed @bob:x");
@@ -280,6 +311,7 @@ mod tests {
                 user: UserId::from("@bob:x"),
                 change: MembershipKind::Banned,
                 reason: Some(String::new()),
+                user_name: None,
             }),
         );
         assert_eq!(detail(&e), None);

@@ -149,10 +149,9 @@ fn event_for(flow: &VerificationFlow, state: &SasState) -> Option<Event> {
         SasState::Cancelled(info) => {
             cancelled_to_phase(info.reason(), info.cancelled_by_us(), info.cancel_code())
         }
-        SasState::Created { .. }
-        | SasState::Started { .. }
-        | SasState::Accepted { .. }
-        | SasState::Confirmed => return None,
+        // The other side started the SAS: the UI offers `AcceptSas` (our own start is `Created`).
+        SasState::Started { .. } => VerificationPhase::Sas,
+        SasState::Created { .. } | SasState::Accepted { .. } | SasState::Confirmed => return None,
     };
     Some(Event::Crypto(CryptoEvt::VerificationState {
         flow: flow.clone(),

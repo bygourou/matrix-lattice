@@ -136,9 +136,12 @@ const MANY_TYPING: &[&str] = &[
     "@heidi:lattice.test",
 ];
 
-/// The joined, encrypted room.
+/// The joined, encrypted room, with a topic under its name in the header.
 pub fn joined_room() -> RoomSummary {
-    room(ROOM_ID, ROOM_NAME, Membership::Joined)
+    RoomSummary {
+        topic: Some("Weekly sync of the Lattice team, notes in the pinned messages".to_owned()),
+        ..room(ROOM_ID, ROOM_NAME, Membership::Joined)
+    }
 }
 
 /// The room we are invited to.
@@ -225,6 +228,7 @@ fn room(id: &str, name: &str, membership: Membership) -> RoomSummary {
         unread_count: 0,
         highlight_count: 0,
         marked_unread: false,
+        topic: None,
         is_dm: false,
         is_encrypted: true,
         is_favourite: false,

@@ -7,8 +7,10 @@
 //! `light`), for the windowed gallery and the headless modes. `--dark` is `--theme dark`.
 //!
 //! Headless modes, for agents (no window, no network), need `--page`:
-//! - `--dump [--script <file>]`: prints the widget tree, or the transcript of the script;
-//! - `--shot <path>`: writes the page as an 800 px wide PNG.
+//! - `--dump [--script <file>] [--max-lines N]`: prints the widget tree, or the transcript of
+//!   the script. `--max-lines` caps the nodes printed per tree (default 400, `0` for all);
+//! - `--shot <path> [--script <file>]`: writes the page as an 800 px wide PNG, after the
+//!   script (if any) has run on it.
 
 mod fixtures {
     pub mod call;
@@ -157,7 +159,7 @@ fn view(state: &Gallery) -> Element<'_, Message> {
 }
 
 const USAGE: &str = "usage: gallery [--page <name>] [--fixture <name>] \
-[--theme light|dark|light-hc|dark-hc] [--dump [--script <file>] | --shot <path>]";
+[--theme light|dark|light-hc|dark-hc] [--dump [--max-lines N] | --shot <path>] [--script <file>]";
 
 /// The theme the gallery renders with: its tokens become the active ones, for the windowed
 /// gallery and the headless modes alike.
@@ -202,6 +204,8 @@ struct Cli {
     shot: Option<PathBuf>,
     theme: ThemeArg,
     script: Option<PathBuf>,
+    /// The node cap of `--dump`; `None` is the default, `Some(0)` is no cap.
+    max_lines: Option<usize>,
 }
 
 impl Cli {
@@ -238,6 +242,15 @@ impl Cli {
                             .ok_or_else(|| anyhow!("--script needs a file"))?,
                     ));
                 }
+                "--max-lines" => {
+                    let value = args
+                        .next()
+                        .ok_or_else(|| anyhow!("--max-lines needs a number"))?;
+                    let lines = value
+                        .parse::<usize>()
+                        .map_err(|_| anyhow!("--max-lines needs a whole number, got `{value}`"))?;
+                    cli.max_lines = Some(lines);
+                }
                 other => bail!("unknown argument `{other}`; {USAGE}"),
             }
         }
@@ -251,8 +264,11 @@ impl Cli {
         if cli.dump && cli.shot.is_some() {
             bail!("--dump and --shot are exclusive");
         }
-        if cli.script.is_some() && !cli.dump {
-            bail!("--script needs --dump");
+        if cli.script.is_some() && !(cli.dump || cli.shot.is_some()) {
+            bail!("--script needs --dump or --shot");
+        }
+        if cli.max_lines.is_some() && !cli.dump {
+            bail!("--max-lines needs --dump");
         }
         Ok(cli)
     }
@@ -306,23 +322,27 @@ fn main() -> anyhow::Result<()> {
         let (index, fixture) = start.ok_or_else(|| anyhow!("--dump and --shot need --page"))?;
         let page = &pages[index];
         let mut built = (page.build)(page.fixtures.get(fixture).copied().unwrap_or_default());
+        let script = cli
+            .script
+            .as_ref()
+            .map(|path| {
+                std::fs::read_to_string(path)
+                    .with_context(|| format!("reading script {}", path.display()))
+            })
+            .transpose()?;
         match &cli.shot {
             Some(path) => {
-                harness::shot(built.as_ref(), path)?;
+                match script.as_deref() {
+                    Some(text) => harness::shot_scripted(built.as_mut(), text, path)?,
+                    None => harness::shot(built.as_ref(), path)?,
+                }
                 println!("{}", path.display());
             }
             None => {
-                let script = cli
-                    .script
-                    .as_ref()
-                    .map(|path| {
-                        std::fs::read_to_string(path)
-                            .with_context(|| format!("reading script {}", path.display()))
-                    })
-                    .transpose()?;
+                let max_lines = cli.max_lines.unwrap_or(harness::DEFAULT_MAX_LINES);
                 print!(
                     "{}",
-                    harness::transcript(built.as_mut(), script.as_deref())?
+                    harness::transcript_capped(built.as_mut(), script.as_deref(), max_lines)?
                 );
             }
         }
@@ -366,7 +386,7 @@ mod tests {
             ),
             (
                 &["--page", "a", "--script", "s.txt"],
-                "--script needs --dump",
+                "--script needs --dump or --shot",
             ),
             (&["--page", "a", "--theme"], "--theme needs a name"),
             (
@@ -374,6 +394,18 @@ mod tests {
                 "unknown theme `sepia`",
             ),
             (&["--page", "a", "--frob"], "unknown argument `--frob`"),
+            (
+                &["--page", "a", "--dump", "--max-lines"],
+                "--max-lines needs a number",
+            ),
+            (
+                &["--page", "a", "--dump", "--max-lines", "many"],
+                "--max-lines needs a whole number, got `many`",
+            ),
+            (
+                &["--page", "a", "--max-lines", "5"],
+                "--max-lines needs --dump",
+            ),
         ];
         for (args, wanted) in cases {
             let Err(error) = parse(args) else {
@@ -399,6 +431,28 @@ mod tests {
         assert!(!shot.dump);
         assert_eq!(shot.shot, Some(PathBuf::from("x.png")));
         assert_eq!(shot.fixture.as_deref(), Some("b"));
+        let Ok(scripted) = parse(&["--page", "a", "--shot", "x.png", "--script", "s.txt"]) else {
+            panic!("scripted shot refused");
+        };
+        assert_eq!(scripted.script, Some(PathBuf::from("s.txt")));
+    }
+
+    #[test]
+    fn max_lines_is_optional_and_zero_means_no_cap() {
+        let Ok(default) = parse(&["--page", "a", "--dump"]) else {
+            panic!("dump refused");
+        };
+        assert_eq!(default.max_lines, None);
+
+        let Ok(capped) = parse(&["--page", "a", "--dump", "--max-lines", "25"]) else {
+            panic!("capped dump refused");
+        };
+        assert_eq!(capped.max_lines, Some(25));
+
+        let Ok(uncapped) = parse(&["--page", "a", "--dump", "--max-lines", "0"]) else {
+            panic!("uncapped dump refused");
+        };
+        assert_eq!(uncapped.max_lines, Some(0));
     }
 
     #[test]

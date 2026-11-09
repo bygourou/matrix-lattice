@@ -109,7 +109,7 @@ fn spawn_command<H: AreaHandler>(handler: &Arc<H>, ctx: &CoreCtx, cmd: H::Cmd) {
 fn list_area(key: &ListKey) -> Area {
     match key {
         ListKey::RoomList | ListKey::Members(_) => Area::Rooms,
-        ListKey::Timeline(_) => Area::Timeline,
+        ListKey::Timeline(_) | ListKey::Thread { .. } => Area::Timeline,
     }
 }
 

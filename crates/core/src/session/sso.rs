@@ -5,12 +5,9 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use url::Url;
-
 use crate::api::session::Account;
 use crate::api::{Area, ErrorKind, Event, RequestId, SessionEvt};
 use crate::ctx::CoreCtx;
-use crate::ports::UrlOpener;
 
 use super::browser_login::{self, Outcome, PendingLogins};
 use super::login;
@@ -92,7 +89,7 @@ async fn sso_login(
 
     // Registered before the client is built, so a cancel sent from now on is not lost.
     let (registration, cancelled) = pending.register(request);
-    let login_client = store::client_builder(login::exclude_insecure_devices(&ctx).await)
+    let login_client = store::login_client_builder(login::exclude_insecure_devices(&ctx).await)
         .homeserver_url(homeserver_url.as_str())
         .build()
         .await?;
@@ -102,7 +99,7 @@ async fn sso_login(
     let builder = login_client
         .matrix_auth()
         .login_sso(move |sso_url: String| async move {
-            open_browser(ctx_ref, opener, request, sso_url).await;
+            browser_login::open_browser(ctx_ref, opener, request, sso_url).await;
             Ok(())
         })
         .initial_device_display_name(brand::APP_NAME)
@@ -137,48 +134,6 @@ async fn sso_login(
     Ok(Finished::LoggedIn(account))
 }
 
-/// Opens the SSO page in the system browser, then tells the UI to wait for the user. When the
-/// browser cannot be opened, the URL is sent so the user can copy it, and the login keeps waiting.
-async fn open_browser(
-    ctx: &CoreCtx,
-    opener: Arc<dyn UrlOpener>,
-    request: RequestId,
-    sso_url: String,
-) {
-    if !try_open(opener, &sso_url).await {
-        ctx.emit(Event::Session(SessionEvt::LoginBrowserOpenFailed {
-            request,
-            url: sso_url,
-        }));
-    }
-    ctx.emit(Event::Session(SessionEvt::LoginWaitingForBrowser {
-        request,
-    }));
-}
-
-/// Whether the system browser was started on `url`. The opener may block, so it runs on a
-/// blocking thread.
-async fn try_open(opener: Arc<dyn UrlOpener>, url: &str) -> bool {
-    let url = match Url::parse(url) {
-        Ok(url) => url,
-        Err(err) => {
-            tracing::warn!(error = %err, "the SSO URL is not valid");
-            return false;
-        }
-    };
-    match tokio::task::spawn_blocking(move || opener.open(&url)).await {
-        Ok(Ok(())) => true,
-        Ok(Err(err)) => {
-            tracing::warn!(error = %err, "opening the browser failed");
-            false
-        }
-        Err(err) => {
-            tracing::warn!(error = %err, "opening the browser failed");
-            false
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
@@ -195,7 +150,7 @@ mod tests {
     use crate::api::session::Password;
     use crate::api::{ErrorKind, SessionCmd};
     use crate::ctx::AreaHandler;
-    use crate::ports::PortError;
+    use crate::ports::{PortError, UrlOpener};
     use crate::session::SessionHandler;
     use crate::test_util::{self, RecordingOpener, await_event};
 

@@ -49,6 +49,18 @@ pub enum SessionCmd {
         /// The account password.
         password: Password,
     },
+    /// Re-authenticates a soft-logged-out OIDC account through the browser, keeping its store and
+    /// device ID. Same answers as [`SessionCmd::LoginOidc`].
+    ReauthOidc {
+        /// Echoed back in the answer.
+        request: RequestId,
+    },
+    /// Opens `url` in the system browser (links in messages, w6-4). Only `http`, `https` and
+    /// `mailto` are accepted. No answer; a refused or failed open is an `Event::Error`.
+    OpenUrl {
+        /// The link target.
+        url: String,
+    },
     /// Restores the saved session at app start. The answer is [`SessionEvt::Restored`] or
     /// [`SessionEvt::LoginRequired`].
     RestoreSession {

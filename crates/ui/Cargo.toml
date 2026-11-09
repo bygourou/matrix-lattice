@@ -51,5 +51,10 @@ criterion.workspace = true
 name = "virtual_list"
 harness = false
 
+# Performance budgets (W9.5): room switch and a 10k-event timeline frame.
+[[bench]]
+name = "perf"
+harness = false
+
 [lints]
 workspace = true

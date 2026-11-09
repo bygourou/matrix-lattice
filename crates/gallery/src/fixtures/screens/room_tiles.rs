@@ -1,12 +1,16 @@
-//! Fixtures for the state, UTD and redacted tiles page (W6, task 6.4b2). Plain
-//! `lattice_core::api` rows, no network.
+//! Fixtures for the tiles page (W6, tasks 6.4b1 and 6.4b2): messages, state, UTD and redacted
+//! rows. Plain `lattice_core::api` rows, no network.
 
+use lattice_core::api::media::MediaRef;
 use lattice_core::api::timeline::{
-    EventItem, EventKey, MembershipChange, MembershipKind, MessageContent, MessageKind,
-    ProfileChange, StateChange, TimelineContent, TimelineItem, TimelineItemId, TimelineItemKind,
-    VirtualItem,
+    EventItem, EventKey, FileInfo, ImageInfo, MembershipChange, MembershipKind, MessageContent,
+    MessageKind, ProfileChange, StateChange, TimelineContent, TimelineItem, TimelineItemId,
+    TimelineItemKind, VideoInfo, VirtualItem,
 };
-use lattice_core::api::{EventId, UserId};
+use lattice_core::api::{EventId, MxcUri, UserId};
+
+/// A blurhash of a small gradient, for the picture placeholder.
+const BLURHASH: &str = "LEHV6nWB2yk8pyo0adR*.7kCMdnj";
 
 /// Id of the first row of the membership run of the `memberships` fixtures.
 pub fn group_first() -> TimelineItemId {
@@ -16,6 +20,7 @@ pub fn group_first() -> TimelineItemId {
 /// The rows of the fixture `name`. Unknown names get the `state` rows.
 pub fn items(name: &str) -> Vec<TimelineItem> {
     match name {
+        "messages" => messages(),
         "memberships" | "memberships_expanded" => memberships(),
         "utd" => utd(),
         "redacted" => redacted(),
@@ -23,6 +28,156 @@ pub fn items(name: &str) -> Vec<TimelineItem> {
         "empty" => Vec::new(),
         _ => state(),
     }
+}
+
+/// The formatted bodies of the rows, with the id of their row: the page parses them and feeds
+/// the parses to the tile state, as the room view does when they are ready.
+pub fn formatted_bodies(items: &[TimelineItem]) -> Vec<(TimelineItemId, String)> {
+    items
+        .iter()
+        .filter_map(|item| match &item.kind {
+            TimelineItemKind::Event(event) => match &event.content {
+                TimelineContent::Message(MessageContent {
+                    formatted_html: Some(html),
+                    ..
+                }) => Some((item.id.clone(), html.clone())),
+                _ => None,
+            },
+            TimelineItemKind::Virtual(_) => None,
+        })
+        .collect()
+}
+
+/// The message kinds: plain and formatted text, an emote, a notice, a picture with a
+/// blurhash and no bytes yet, a file, a video, and a run of three messages of one sender
+/// before a message of another one.
+fn messages() -> Vec<TimelineItem> {
+    vec![
+        day("day-1"),
+        message(
+            "plain",
+            "@alice:example.org",
+            Some("Alice"),
+            "Plain text message",
+        ),
+        formatted(
+            "formatted",
+            "@alice:example.org",
+            Some("Alice"),
+            "Bold and italic",
+            "<p><strong>Bold</strong> and <em>italic</em></p>",
+        ),
+        message("run-1", "@bob:example.org", Some("Bob"), "First of a run"),
+        message(
+            "run-2",
+            "@bob:example.org",
+            Some("Bob"),
+            "Second of the run",
+        ),
+        message("run-3", "@bob:example.org", Some("Bob"), "Third of the run"),
+        message_kind(
+            "emote",
+            "@carol:example.org",
+            Some("Carol"),
+            "waves",
+            MessageKind::Emote,
+        ),
+        message_kind(
+            "notice",
+            "@carol:example.org",
+            Some("Carol"),
+            "Automated notice",
+            MessageKind::Notice,
+        ),
+        message_kind(
+            "picture",
+            "@carol:example.org",
+            Some("Carol"),
+            "photo.png",
+            MessageKind::Image(ImageInfo {
+                source: media("photo"),
+                thumbnail: None,
+                width: Some(640),
+                height: Some(480),
+                blurhash: Some(BLURHASH.to_owned()),
+                mimetype: Some("image/png".to_owned()),
+            }),
+        ),
+        message_kind(
+            "file",
+            "@carol:example.org",
+            Some("Carol"),
+            "report.pdf",
+            MessageKind::File(FileInfo {
+                source: media("report"),
+                filename: Some("report.pdf".to_owned()),
+                size: Some(2_340_000),
+                mimetype: Some("application/pdf".to_owned()),
+            }),
+        ),
+        message_kind(
+            "video",
+            "@alice:example.org",
+            Some("Alice"),
+            "clip.mp4",
+            MessageKind::Video(VideoInfo {
+                file: FileInfo {
+                    source: media("clip"),
+                    filename: Some("clip.mp4".to_owned()),
+                    size: Some(15_000_000),
+                    mimetype: Some("video/mp4".to_owned()),
+                },
+                thumbnail: None,
+                width: Some(1280),
+                height: Some(720),
+                blurhash: None,
+                duration_ms: Some(83_000),
+            }),
+        ),
+    ]
+}
+
+/// An `mxc://` reference to `name`, with no encryption info.
+fn media(name: &str) -> MediaRef {
+    let uri = format!("mxc://example.org/{name}");
+    MediaRef {
+        uri: MxcUri::from(uri.as_str()),
+        source_json: "{}".to_owned(),
+    }
+}
+
+/// A message of the given kind, with the body as its plain text.
+fn message_kind(
+    id: &str,
+    sender: &str,
+    name: Option<&str>,
+    body: &str,
+    kind: MessageKind,
+) -> TimelineItem {
+    event(
+        id,
+        sender,
+        name,
+        TimelineContent::Message(MessageContent {
+            body: body.to_owned(),
+            formatted_html: None,
+            kind,
+        }),
+    )
+}
+
+/// A text message with a formatted body.
+fn formatted(id: &str, sender: &str, name: Option<&str>, body: &str, html: &str) -> TimelineItem {
+    event(
+        id,
+        sender,
+        name,
+        TimelineContent::Message(MessageContent {
+            body: body.to_owned(),
+            formatted_html: Some(html.to_owned()),
+            kind: MessageKind::Text,
+        }),
+    )
 }
 
 /// Thirteen membership changes naming many people, an undecryptable message with a long
@@ -60,6 +215,7 @@ fn long() -> Vec<TimelineItem> {
                      message were never shared with this device, so its content cannot be \
                      read until the sender shares the room keys again from a verified session"
                 .to_owned(),
+            cause: lattice_core::api::crypto::UtdReason::Unknown,
         },
     ));
     items.push(message(
@@ -111,6 +267,7 @@ fn state() -> Vec<TimelineItem> {
                 user: UserId::from("@spam:example.org"),
                 change: MembershipKind::Kicked,
                 reason: Some("spam".to_owned()),
+                user_name: None,
             }),
         ),
         message(
@@ -193,6 +350,7 @@ fn utd() -> Vec<TimelineItem> {
             Some("Carol"),
             TimelineContent::UnableToDecrypt {
                 reason: "Sent from a device this session does not know".to_owned(),
+                cause: lattice_core::api::crypto::UtdReason::Unknown,
             },
         ),
         message(
@@ -237,6 +395,7 @@ fn membership(id: &str, sender: &str, name: &str, change: MembershipKind) -> Tim
             user: UserId::from(sender),
             change,
             reason: None,
+            user_name: None,
         }),
     )
 }
