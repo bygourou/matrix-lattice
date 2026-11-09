@@ -1,6 +1,7 @@
 //! Rich text of the messages: the formatted body is parsed off the UI thread and the document
-//! is kept per event. A spoiler is hidden until the user reveals it; a link click is logged for
-//! now (the contract has no command to open a URL yet).
+//! is kept per event. A spoiler is hidden until the user reveals it. A link click opens the web
+//! link in the browser; a permalink (a pill or a link to an event) goes to the room view, which
+//! routes it in the app.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -148,6 +149,7 @@ pub fn body<'a>(
             move |spoiler| cache.is_revealed(id, spoiler),
             move |target| match target {
                 Target::Spoiler(spoiler) => Message::RevealSpoiler(id.clone(), spoiler),
+                Target::Href(url) if super::is_permalink(&url) => Message::OpenPermalink(url),
                 Target::Href(url) => Message::OpenLink(url),
             },
         );

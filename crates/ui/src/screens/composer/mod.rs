@@ -7,6 +7,8 @@ mod banner;
 mod commands;
 mod suggest;
 
+use std::collections::HashMap;
+use std::ops::Range;
 use std::sync::Arc;
 
 use commands::Slash;
@@ -18,7 +20,7 @@ use lattice_core::api::timeline::{
     Draft, DraftKind, EventItem, EventKey, MessageKind, TextFormat, TextKind, TimelineCmd,
     TimelineContent, TimelineEvt,
 };
-use lattice_core::api::{Command, Event, EventId, RequestId, RoomId};
+use lattice_core::api::{Command, Event, EventId, RequestId, RoomId, UserId};
 
 use crate::app;
 use crate::display_prefs::DisplayPrefs;
@@ -27,7 +29,9 @@ use crate::t;
 use crate::theme::{self, Tokens};
 use crate::widgets::autocomplete;
 use crate::widgets::button;
-use crate::widgets::composer::{self as editor, Attachment, FormatAction, Out};
+use crate::widgets::composer::{
+    self as editor, Attachment, Decoration, FormatAction, Out, Severity, Stroke,
+};
 use crate::widgets::emoji_picker;
 use crate::widgets::icon::{self, Icon};
 use crate::widgets::menu::MENU_WIDTH;
@@ -47,6 +51,9 @@ const THREAD_EDITOR_ID: &str = "thread.composer.input";
 
 /// Id of the emoji search field of the thread composer (the room's is `w5-emoji-search`).
 const THREAD_PICKER_ID: &str = "thread.emoji_picker.search";
+
+/// Decoration source of the mention pills: the labels of the users picked in the `@` popup.
+const PILLS: &str = "pills";
 
 /// Device setting of the emoji recents: a list of glyphs, most recent first.
 const RECENT_KEY: &str = "composer.emoji_recent";
@@ -99,6 +106,17 @@ pub struct State {
     command_error: Option<CommandError>,
     /// The next send is sent as typed, even when it starts with an unknown command name.
     send_unparsed: bool,
+    /// The mention pills of the text, by the id of their decoration in [`PILLS`].
+    pills: HashMap<u64, Pill>,
+    /// The id of the next pill's decoration.
+    next_pill: u64,
+}
+
+/// A user picked in the `@` popup, shown as a pill: the label is the text the pill covers.
+#[derive(Debug, Clone, PartialEq)]
+struct Pill {
+    user: UserId,
+    label: String,
 }
 
 /// What the composer sends.
@@ -166,6 +184,8 @@ impl State {
             pending_reply: None,
             command_error: None,
             send_unparsed: false,
+            pills: HashMap::new(),
+            next_pill: 0,
         }
     }
 }
@@ -244,6 +264,7 @@ impl State {
         self.stop_typing();
         self.save_draft();
         self.editor.clear();
+        self.clear_pills();
         self.mode = Mode::Normal;
         self.pending_reply = None;
         self.command_error = None;
@@ -333,6 +354,7 @@ impl State {
         if !shown || !self.editor.is_empty() || self.mode != Mode::Normal {
             return;
         }
+        self.clear_pills();
         self.editor.set_text(&draft.text);
         self.answer_autocomplete();
         if let DraftKind::Reply(event) = &draft.kind {
@@ -456,6 +478,7 @@ impl State {
             MessageKind::Emote => format!("{EMOTE_PREFIX}{}", content.body),
             _ => content.body.clone(),
         };
+        self.clear_pills();
         self.editor.set_text(&text);
         self.answer_autocomplete();
         self.focus_editor()
@@ -825,14 +848,69 @@ impl State {
                 self.intents.push(Intent::Suggest { kind, query });
             }
             autocomplete::Out::Accepted { trigger, item } => {
-                let _ = autocomplete::apply_with(
+                let start = trigger.range.start;
+                let applied = autocomplete::apply_with(
                     &mut self.editor,
                     &trigger,
                     &item,
                     self.prefs.insert_trailing_colon,
                 );
+                if let (true, Some(user)) = (applied, item.mention.as_deref()) {
+                    self.add_pill(start..start + item.text.len(), user, &item.text);
+                }
             }
         }
+    }
+
+    /// Marks `range` of the text as the pill of `user`, whose label is `label`. Nothing is marked
+    /// when the text at `range` is not `label` (the composer changed it), or when the source is
+    /// full: the label then stays plain text.
+    fn add_pill(&mut self, range: Range<usize>, user: &str, label: &str) {
+        if self.editor.text().get(range.clone()) != Some(label) {
+            return;
+        }
+        let id = self.next_pill;
+        self.next_pill = self.next_pill.wrapping_add(1);
+        let mut decorations = self.editor.decorations(PILLS).to_vec();
+        decorations.push(Decoration {
+            id,
+            range,
+            severity: Severity::Info,
+            stroke: Stroke::Solid,
+            tooltip: None,
+        });
+        if self.editor.set_decorations(PILLS, decorations).is_ok() {
+            self.pills.insert(
+                id,
+                Pill {
+                    user: UserId::from(user),
+                    label: label.to_owned(),
+                },
+            );
+        }
+    }
+
+    /// The pills still whole in `text`: the byte range of each one and the pill, in text order.
+    /// A pill counts only while its decoration exists and its range still reads its label.
+    fn live_pills(&self, text: &str) -> Vec<(Range<usize>, Pill)> {
+        let mut found: Vec<(Range<usize>, Pill)> = self
+            .editor
+            .decorations(PILLS)
+            .iter()
+            .filter_map(|decoration| {
+                let pill = self.pills.get(&decoration.id)?;
+                (text.get(decoration.range.clone()) == Some(pill.label.as_str()))
+                    .then(|| (decoration.range.clone(), pill.clone()))
+            })
+            .collect();
+        found.sort_by_key(|(range, _)| range.start);
+        found
+    }
+
+    /// Forgets the pills: their decorations and the map.
+    fn clear_pills(&mut self) {
+        self.editor.clear_decorations(PILLS);
+        self.pills.clear();
     }
 
     /// Opens the emoji picker above the composer with the saved recents and tone, or closes it.
@@ -1009,6 +1087,10 @@ impl State {
                 return;
             }
         }
+        if let Some((linked, linked_format)) = self.link_pills(&body, format, kind) {
+            body = linked;
+            format = linked_format;
+        }
         // A reply with no text sends its reply with the first file, so the files answer it.
         let reply_to = match &self.mode {
             Mode::Reply { event, .. } if body.is_empty() => Some(event.clone()),
@@ -1035,10 +1117,85 @@ impl State {
             }));
         }
         self.editor.clear();
+        self.clear_pills();
         self.mode = Mode::Normal;
         self.attach_open = false;
         self.command_error = None;
         self.stop_typing();
+    }
+
+    /// The body and the format of a message whose mention pills become links, or `None` when the
+    /// message is sent as typed. Only a plain text send links: not a command, not an edit, and
+    /// only in Markdown or plain format. A Markdown message gets Markdown links; a plain one is
+    /// sent as HTML. `body` is the text sent, the end of the editor text without its prefix.
+    fn link_pills(
+        &self,
+        body: &str,
+        format: TextFormat,
+        kind: TextKind,
+    ) -> Option<(String, TextFormat)> {
+        if body.is_empty()
+            || !matches!(kind, TextKind::Text)
+            || matches!(self.mode, Mode::Edit { .. })
+        {
+            return None;
+        }
+        let full = self.editor.text();
+        let body_end = full.trim_end().len();
+        let body_start = body_end.checked_sub(body.len())?;
+        if full.get(body_start..body_end) != Some(body) {
+            return None;
+        }
+        let pills: Vec<(Range<usize>, Pill)> = self
+            .live_pills(&full)
+            .into_iter()
+            .filter(|(range, _)| range.start >= body_start && range.end <= body_end)
+            .map(|(range, pill)| (range.start - body_start..range.end - body_start, pill))
+            .collect();
+        if pills.is_empty() {
+            return None;
+        }
+        let markdown = match format {
+            TextFormat::Markdown => true,
+            TextFormat::Plain => false,
+            _ => return None,
+        };
+        let mut linked = String::new();
+        let mut at = 0;
+        for (range, pill) in &pills {
+            if range.start < at {
+                continue;
+            }
+            let before = body.get(at..range.start)?;
+            let link = if markdown {
+                format!(
+                    "[{}](https://matrix.to/#/{})",
+                    markdown_label(&pill.label),
+                    pill.user.as_str()
+                )
+            } else {
+                format!(
+                    "<a href=\"https://matrix.to/#/{}\">{}</a>",
+                    html_escape(pill.user.as_str()),
+                    html_escape(&pill.label)
+                )
+            };
+            if markdown {
+                linked.push_str(before);
+            } else {
+                linked.push_str(&html_text(before));
+            }
+            linked.push_str(&link);
+            at = range.end;
+        }
+        let tail = body.get(at..)?;
+        if markdown {
+            linked.push_str(tail);
+            Some((linked, TextFormat::Markdown))
+        } else {
+            linked.push_str(&html_text(tail));
+            Some((linked, TextFormat::Html))
+        }
     }
 
     /// Queues one `SendAttachment` per file, in order. Only the first one answers `in_reply_to`.
@@ -1156,11 +1313,38 @@ impl State {
         self.mode = Mode::Normal;
         self.command_error = None;
         if editing {
+            self.clear_pills();
             self.editor.set_text("");
             self.stop_typing();
         }
         self.settle_format();
     }
+}
+
+/// The label of a Markdown link: the characters Markdown reads as markup (`\`, brackets, emphasis,
+/// code and strikethrough marks) are escaped, so that the link text is the label.
+fn markdown_label(label: &str) -> String {
+    let mut out = String::with_capacity(label.len());
+    for c in label.chars() {
+        if matches!(c, '\\' | '[' | ']' | '*' | '_' | '`' | '~') {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// `text` with the characters HTML would read as markup escaped.
+fn html_escape(text: &str) -> String {
+    text.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+}
+
+/// Plain `text` as HTML: escaped, with each newline as `<br>`.
+fn html_text(text: &str) -> String {
+    html_escape(text).replace('\n', "<br>")
 }
 
 /// The format bar (F14b): one labelled icon button per format, above the editor. Disabled
@@ -1760,7 +1944,7 @@ mod tests {
         let _ = asked(&mut state);
         state.suggest(autocomplete::Kind::User, "al".to_owned(), &[alice()], &[]);
         let _ = state.update(Message::Autocomplete(autocomplete::Message::Pick(0)));
-        assert_eq!(state.editor.text(), "hi @alice:example.org ");
+        assert_eq!(state.editor.text(), "hi Alice ");
         assert!(!state.autocomplete.is_open());
     }
 
@@ -1775,7 +1959,7 @@ mod tests {
         let _ = asked(&mut state);
         state.suggest(autocomplete::Kind::User, "al".to_owned(), &[alice()], &[]);
         let _ = state.update(Message::Autocomplete(autocomplete::Message::Pick(0)));
-        assert_eq!(state.editor.text(), "@alice:example.org: ");
+        assert_eq!(state.editor.text(), "Alice: ");
     }
 
     #[test]
@@ -1789,7 +1973,7 @@ mod tests {
         let _ = asked(&mut state);
         state.suggest(autocomplete::Kind::User, "al".to_owned(), &[alice()], &[]);
         let _ = state.update(Message::Autocomplete(autocomplete::Message::Pick(0)));
-        assert_eq!(state.editor.text(), "hi @alice:example.org ");
+        assert_eq!(state.editor.text(), "hi Alice ");
     }
 
     #[test]
@@ -1803,7 +1987,182 @@ mod tests {
         let _ = asked(&mut state);
         state.suggest(autocomplete::Kind::User, "al".to_owned(), &[alice()], &[]);
         let _ = state.update(Message::Autocomplete(autocomplete::Message::Pick(0)));
-        assert_eq!(state.editor.text(), "@alice:example.org ");
+        assert_eq!(state.editor.text(), "Alice ");
+    }
+
+    /// Types `text`, which ends with the trigger `@al`, and picks Alice from the popup.
+    fn pick_alice(state: &mut State, text: &str) {
+        type_text(state, text);
+        let _ = asked(state);
+        state.suggest(autocomplete::Kind::User, "al".to_owned(), &[alice()], &[]);
+        let _ = state.update(Message::Autocomplete(autocomplete::Message::Pick(0)));
+    }
+
+    #[test]
+    fn accepting_user_inserts_display_name_pill() {
+        let mut state = open();
+        pick_alice(&mut state, "hi @al");
+        assert_eq!(state.editor.text(), "hi Alice ");
+        let pills = state.editor.decorations(PILLS);
+        assert_eq!(pills.len(), 1);
+        assert_eq!(pills[0].range, 3..8);
+        assert!(matches!(pills[0].severity, Severity::Info));
+        assert!(matches!(pills[0].stroke, Stroke::Solid));
+        assert_eq!(state.pills.len(), 1);
+    }
+
+    #[test]
+    fn accepting_user_without_name_inserts_id() {
+        let mut state = open();
+        let bob = Member {
+            id: UserId::from("@bob:example.org"),
+            display_name: None,
+            avatar: None,
+            power_level: 0,
+            state: MemberState::Joined,
+        };
+        type_text(&mut state, "hi @bo");
+        let _ = asked(&mut state);
+        state.suggest(autocomplete::Kind::User, "bo".to_owned(), &[bob], &[]);
+        let _ = state.update(Message::Autocomplete(autocomplete::Message::Pick(0)));
+        assert_eq!(state.editor.text(), "hi @bob:example.org ");
+        let pills = state.editor.decorations(PILLS);
+        assert_eq!(pills.len(), 1);
+        assert_eq!(pills[0].range, 3..19);
+    }
+
+    #[test]
+    fn send_markdown_turns_pill_into_link() {
+        let mut state = open();
+        state.set_prefs(DisplayPrefs {
+            use_markdown: true,
+            ..DisplayPrefs::default()
+        });
+        pick_alice(&mut state, "hi @al");
+        send(&mut state);
+        let cmds = messages(&mut state);
+        let [TimelineCmd::SendText { body, format, .. }] = cmds.as_slice() else {
+            panic!("{cmds:?}");
+        };
+        assert_eq!(
+            body.as_str(),
+            "hi [Alice](https://matrix.to/#/@alice:example.org)"
+        );
+        assert_eq!(*format, TextFormat::Markdown);
+    }
+
+    #[test]
+    fn send_plain_turns_pill_into_html_link() {
+        let mut state = open();
+        state.set_prefs(DisplayPrefs {
+            use_markdown: false,
+            ..DisplayPrefs::default()
+        });
+        pick_alice(&mut state, "a <b> @al");
+        send(&mut state);
+        let cmds = messages(&mut state);
+        let [TimelineCmd::SendText { body, format, .. }] = cmds.as_slice() else {
+            panic!("{cmds:?}");
+        };
+        assert_eq!(
+            body.as_str(),
+            "a &lt;b&gt; <a href=\"https://matrix.to/#/@alice:example.org\">Alice</a>"
+        );
+        assert_eq!(*format, TextFormat::Html);
+    }
+
+    #[test]
+    fn send_plain_multi_line_keeps_line_breaks_next_to_pill() {
+        let mut state = open();
+        state.set_prefs(DisplayPrefs {
+            use_markdown: false,
+            ..DisplayPrefs::default()
+        });
+        type_text(&mut state, "a <b>");
+        let _ = state.update(Message::Editor(editor::Message::Edit(Action::Edit(
+            Edit::Enter,
+        ))));
+        pick_alice(&mut state, "b @al");
+        send(&mut state);
+        let cmds = messages(&mut state);
+        let [TimelineCmd::SendText { body, format, .. }] = cmds.as_slice() else {
+            panic!("{cmds:?}");
+        };
+        assert_eq!(
+            body.as_str(),
+            "a &lt;b&gt;<br>b <a href=\"https://matrix.to/#/@alice:example.org\">Alice</a>"
+        );
+        assert_eq!(*format, TextFormat::Html);
+    }
+
+    #[test]
+    fn markdown_label_escapes_markup() {
+        assert_eq!(markdown_label("Alice"), "Alice");
+        assert_eq!(
+            markdown_label(r"a*b_c`d~e[f]g\h"),
+            r"a\*b\_c\`d\~e\[f\]g\\h"
+        );
+    }
+
+    #[test]
+    fn html_escape_escapes_markup_and_quotes() {
+        assert_eq!(
+            html_escape(r#"a & <b> "c""#),
+            "a &amp; &lt;b&gt; &quot;c&quot;"
+        );
+        assert_eq!(html_text("x<\ny"), "x&lt;<br>y");
+    }
+
+    #[test]
+    fn edited_pill_label_sends_plain_text() {
+        let mut state = open();
+        state.set_prefs(DisplayPrefs {
+            use_markdown: true,
+            ..DisplayPrefs::default()
+        });
+        pick_alice(&mut state, "hi @al");
+        // The caret goes back into the label, and a letter goes in: "Alice " becomes "AlicXe ".
+        for _ in 0..2 {
+            let _ = state.update(Message::Editor(editor::Message::Edit(Action::Move(
+                Motion::Left,
+            ))));
+        }
+        type_text(&mut state, "X");
+        send(&mut state);
+        let cmds = messages(&mut state);
+        let [TimelineCmd::SendText { body, format, .. }] = cmds.as_slice() else {
+            panic!("{cmds:?}");
+        };
+        assert_eq!(body.as_str(), "hi AlicXe");
+        assert_eq!(*format, TextFormat::Markdown);
+    }
+
+    #[test]
+    fn send_without_pill_unchanged() {
+        let mut state = open();
+        state.set_prefs(DisplayPrefs {
+            use_markdown: true,
+            ..DisplayPrefs::default()
+        });
+        // The ID typed by hand is not a pill.
+        type_text(&mut state, "hi @alice:example.org");
+        send(&mut state);
+        let cmds = messages(&mut state);
+        let [TimelineCmd::SendText { body, format, .. }] = cmds.as_slice() else {
+            panic!("{cmds:?}");
+        };
+        assert_eq!(body.as_str(), "hi @alice:example.org");
+        assert_eq!(*format, TextFormat::Markdown);
+    }
+
+    #[test]
+    fn pills_cleared_after_send() {
+        let mut state = open();
+        pick_alice(&mut state, "hi @al");
+        send(&mut state);
+        let _ = messages(&mut state);
+        assert!(state.pills.is_empty());
+        assert!(state.editor.decorations(PILLS).is_empty());
     }
 
     #[test]
@@ -1969,7 +2328,7 @@ mod tests {
         let _ = asked(&mut state);
         state.suggest(autocomplete::Kind::User, "al".to_owned(), &[alice()], &[]);
         let _ = state.update(Message::Autocomplete(autocomplete::Message::Pick(0)));
-        assert_eq!(state.editor.text(), "  @alice:example.org: ");
+        assert_eq!(state.editor.text(), "  Alice: ");
     }
 
     #[test]
@@ -2100,7 +2459,7 @@ mod tests {
         let _ = state.update(Message::Editor(editor::Message::Autocomplete(
             autocomplete::Key::Accept,
         )));
-        assert_eq!(state.editor.text(), "hi @alice:example.org ");
+        assert_eq!(state.editor.text(), "hi Alice ");
         assert!(messages(&mut state).is_empty());
     }
 
@@ -2111,7 +2470,7 @@ mod tests {
         let _ = asked(&mut state);
         state.suggest(autocomplete::Kind::User, "al".to_owned(), &[alice()], &[]);
         send(&mut state);
-        assert_eq!(state.editor.text(), "hi @alice:example.org ");
+        assert_eq!(state.editor.text(), "hi Alice ");
         assert!(messages(&mut state).is_empty());
     }
 

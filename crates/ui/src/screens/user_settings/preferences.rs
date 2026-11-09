@@ -1,6 +1,7 @@
-//! User settings tabs "Preferences" and "Sidebar" (F8a): boolean account settings, stored at
-//! [`SettingLevel::Account`] under element-web's keys, so they sync with Element. Both tabs share
-//! one state, read each time either tab is selected.
+//! User settings tabs "Preferences" and "Sidebar" (F8a): boolean settings under element-web's keys.
+//! Most are account settings ([`SettingLevel::Account`]), synced with Element; the link previews
+//! are device settings ([`SettingLevel::Device`]). Both tabs share one state, read each time either
+//! tab is selected.
 //!
 //! A change is optimistic: the switch shows the new value at once and the write is kept in
 //! `pending` until the core answers it. A refused write shows the stored value again and the error
@@ -18,7 +19,8 @@ use lattice_core::api::settings::{
     SHOW_CODE_LINE_NUMBERS, SHOW_DISPLAYNAME_CHANGES, SHOW_JOIN_LEAVES, SHOW_NSFW_PUBLIC_ROOMS,
     SHOW_PILL_AVATAR, SHOW_READ_RECEIPTS, SHOW_REDACTIONS, SHOW_STICKERS_BUTTON,
     SHOW_TYPING_NOTIFICATIONS, SUGGEST_EMOJI, SURROUND_WITH, SYNTAX_HIGHLIGHT_DETECTION,
-    TWELVE_HOUR_TIMESTAMPS, USE_MARKDOWN, USE_ONLY_CURRENT_PROFILES,
+    TWELVE_HOUR_TIMESTAMPS, URL_PREVIEWS, URL_PREVIEWS_E2EE, USE_MARKDOWN,
+    USE_ONLY_CURRENT_PROFILES,
 };
 use lattice_core::api::settings::{SettingLevel, SettingsCmd, SettingsEvt};
 use lattice_core::api::{Command, Event, RequestId};
@@ -89,6 +91,14 @@ const SECTIONS: &[Section] = &[
         ],
     ),
     (
+        "w11-preferences-section-link-previews",
+        Some("w11-preferences-link-previews-explain"),
+        &[
+            (URL_PREVIEWS, "w11-preferences-url-previews"),
+            (URL_PREVIEWS_E2EE, "w11-preferences-url-previews-e2ee"),
+        ],
+    ),
+    (
         "w11-preferences-section-media",
         None,
         &[
@@ -131,6 +141,23 @@ const SECTIONS: &[Section] = &[
     ),
 ];
 
+/// The switches stored at [`SettingLevel::Device`]; the others are account settings.
+const DEVICE_SWITCHES: [BoolSetting; 2] = [URL_PREVIEWS, URL_PREVIEWS_E2EE];
+
+/// The level a switch is stored at.
+fn level_of(setting: BoolSetting) -> SettingLevel {
+    if DEVICE_SWITCHES.contains(&setting) {
+        SettingLevel::Device
+    } else {
+        SettingLevel::Account
+    }
+}
+
+/// The switch a switch depends on (element-web's `requires`): it is hidden while that one is off.
+fn requires(setting: BoolSetting) -> Option<BoolSetting> {
+    (setting == URL_PREVIEWS_E2EE).then_some(URL_PREVIEWS)
+}
+
 /// Tab state, shared by the Preferences and the Sidebar tabs.
 #[derive(Debug, Default)]
 pub struct State {
@@ -138,6 +165,8 @@ pub struct State {
     status: Status,
     /// The Account settings as the core stores them, from its answers and changes only, by key.
     values: BTreeMap<String, Value>,
+    /// The Device settings as the core stores them, from its answers and changes only, by key.
+    device_values: BTreeMap<String, Value>,
     /// The writes sent and not answered yet.
     pending: Vec<Pending>,
     /// Whether the core refused a write: shows the error line.
@@ -150,8 +179,8 @@ enum Status {
     /// Not read yet.
     #[default]
     Idle,
-    /// Waiting for the answer to `RequestId`.
-    Loading(RequestId),
+    /// Waiting for the answers to these reads: the Account and the Device settings.
+    Loading(Vec<RequestId>),
     /// The settings were read.
     Loaded,
     /// The read was refused.
@@ -181,14 +210,19 @@ impl State {
         Self::default()
     }
 
-    /// Queues the read of the Account settings.
+    /// Queues the reads of the Account and the Device settings.
     pub fn load(&mut self, outbox: &mut Vec<Command>) {
-        let request = RequestId::next();
-        self.status = Status::Loading(request);
+        let account = RequestId::next();
+        let device = RequestId::next();
+        self.status = Status::Loading(vec![account, device]);
         self.save_failed = false;
         outbox.push(Command::Settings(SettingsCmd::GetAll {
-            request,
+            request: account,
             level: SettingLevel::Account,
+        }));
+        outbox.push(Command::Settings(SettingsCmd::GetAll {
+            request: device,
+            level: SettingLevel::Device,
         }));
     }
 
@@ -196,12 +230,28 @@ impl State {
     pub fn value(&self, setting: BoolSetting) -> bool {
         match self.pending.iter().find(|write| write.key == setting.key) {
             Some(write) => write.value,
-            None => setting.read(self.values.get(setting.key)),
+            None => {
+                let stored = match level_of(setting) {
+                    SettingLevel::Device => &self.device_values,
+                    _ => &self.values,
+                };
+                setting.read(stored.get(setting.key))
+            }
         }
     }
 
-    /// Applies a core event: the answer to the read, the changes of the Account settings, and the
-    /// outcome of the writes. Other levels and answers to other requests are ignored.
+    /// Whether a switch is shown: a switch that depends on another one is hidden while that one is
+    /// off.
+    fn shown(&self, setting: BoolSetting) -> bool {
+        match requires(setting) {
+            Some(required) => self.value(required),
+            None => true,
+        }
+    }
+
+    /// Applies a core event: the answers to the reads, the changes of the Account and the Device
+    /// settings, and the outcome of the writes. Other levels and answers to other requests are
+    /// ignored.
     pub fn on_event(&mut self, event: &Event) {
         match event {
             Event::Settings(SettingsEvt::All {
@@ -210,20 +260,34 @@ impl State {
                 values,
             }) if self.is_loading(*request) => {
                 self.values = values.clone();
-                self.status = Status::Loaded;
+                self.answered(*request);
+            }
+            Event::Settings(SettingsEvt::All {
+                request,
+                level: SettingLevel::Device,
+                values,
+            }) if self.is_loading(*request) => {
+                self.device_values = values.clone();
+                self.answered(*request);
             }
             Event::Settings(SettingsEvt::Changed {
                 key,
-                level: SettingLevel::Account,
+                level: level @ (SettingLevel::Account | SettingLevel::Device),
                 value,
-            }) => match value {
-                Some(value) => {
-                    self.values.insert(key.clone(), value.clone());
+            }) => {
+                let stored = match level {
+                    SettingLevel::Device => &mut self.device_values,
+                    _ => &mut self.values,
+                };
+                match value {
+                    Some(value) => {
+                        stored.insert(key.clone(), value.clone());
+                    }
+                    None => {
+                        stored.remove(key);
+                    }
                 }
-                None => {
-                    self.values.remove(key);
-                }
-            },
+            }
             Event::Settings(SettingsEvt::Done { request }) => {
                 self.pending.retain(|write| write.request != *request);
             }
@@ -251,9 +315,19 @@ impl State {
         }
     }
 
-    /// Whether `request` is the pending read.
+    /// Whether `request` is one of the pending reads.
     fn is_loading(&self, request: RequestId) -> bool {
-        matches!(self.status, Status::Loading(pending) if pending == request)
+        matches!(&self.status, Status::Loading(pending) if pending.contains(&request))
+    }
+
+    /// Records the answer to a read; the tab is loaded once every read is answered.
+    fn answered(&mut self, request: RequestId) {
+        if let Status::Loading(pending) = &mut self.status {
+            pending.retain(|read| *read != request);
+            if pending.is_empty() {
+                self.status = Status::Loaded;
+            }
+        }
     }
 
     /// Whether a write of `key` is in flight.
@@ -288,7 +362,7 @@ impl State {
         outbox.push(Command::Settings(SettingsCmd::Set {
             request,
             key: setting.key.to_owned(),
-            level: SettingLevel::Account,
+            level: level_of(setting),
             value: json!(on),
         }));
     }
@@ -361,6 +435,7 @@ fn preferences_items<'a>(state: &'a State, tokens: &Tokens) -> Vec<Element<'a, M
             block.extend(
                 switches
                     .iter()
+                    .filter(|(setting, _)| state.shown(*setting))
                     .map(|(setting, label)| state.switch(*setting, label)),
             );
             column(block).spacing(tokens.space.x2).into()
@@ -416,44 +491,58 @@ mod tests {
         sets.into_iter().next().expect("one write")
     }
 
-    /// The request of the read queued in `outbox`, which must be the only command.
-    fn only_get_all(outbox: &[Command]) -> RequestId {
-        match outbox {
-            [
-                Command::Settings(SettingsCmd::GetAll {
-                    request,
-                    level: SettingLevel::Account,
-                }),
-            ] => *request,
-            other => panic!("expected one GetAll of the account, got {other:?}"),
-        }
+    /// The requests of the reads queued in `outbox`, with their levels. Every command must be a read.
+    fn get_alls(outbox: &[Command]) -> Vec<(RequestId, SettingLevel)> {
+        outbox
+            .iter()
+            .map(|command| match command {
+                Command::Settings(SettingsCmd::GetAll { request, level }) => {
+                    (*request, level.clone())
+                }
+                other => panic!("expected a GetAll, got {other:?}"),
+            })
+            .collect()
     }
 
-    /// A state with the read answered by `values`.
-    fn loaded(values: &[(&str, Value)]) -> State {
+    /// A state with the reads answered by `values` (Account) and `device` (Device).
+    fn loaded_with(values: &[(&str, Value)], device: &[(&str, Value)]) -> State {
         let mut state = State::new();
         let mut outbox = Vec::new();
         state.load(&mut outbox);
-        let request = only_get_all(&outbox);
-        state.on_event(&Event::Settings(SettingsEvt::All {
-            request,
-            level: SettingLevel::Account,
-            values: values
-                .iter()
-                .map(|(key, value)| ((*key).to_owned(), value.clone()))
-                .collect(),
-        }));
+        for (request, level) in get_alls(&outbox) {
+            let stored = match level {
+                SettingLevel::Device => device,
+                _ => values,
+            };
+            state.on_event(&Event::Settings(SettingsEvt::All {
+                request,
+                level,
+                values: stored
+                    .iter()
+                    .map(|(key, value)| ((*key).to_owned(), value.clone()))
+                    .collect(),
+            }));
+        }
         state
     }
 
+    /// A state with the reads answered by `values`, the device settings absent.
+    fn loaded(values: &[(&str, Value)]) -> State {
+        loaded_with(values, &[])
+    }
+
     #[test]
-    fn load_sends_get_all_account() {
+    fn load_sends_get_all_account_and_device() {
         let mut state = State::new();
         let mut outbox = Vec::new();
 
         state.load(&mut outbox);
 
-        only_get_all(&outbox);
+        let levels: Vec<SettingLevel> = get_alls(&outbox)
+            .into_iter()
+            .map(|(_, level)| level)
+            .collect();
+        assert_eq!(levels, [SettingLevel::Account, SettingLevel::Device]);
         assert!(matches!(state.status, Status::Loading(_)));
     }
 
@@ -464,6 +553,76 @@ mod tests {
         assert!(!state.value(SEND_READ_RECEIPTS), "stored value");
         assert!(state.value(SEND_TYPING_NOTIFICATIONS), "absent: default on");
         assert!(!state.value(ALL_ROOMS_IN_HOME), "absent: default off");
+    }
+
+    #[test]
+    fn preferences_url_switches_write_device_level() {
+        let mut state = loaded(&[]);
+        let mut outbox = Vec::new();
+
+        state.update(Message::Toggle(URL_PREVIEWS, false), &mut outbox);
+        let (_, key, level, value) = only_set(&outbox);
+        assert_eq!(key, URL_PREVIEWS.key);
+        assert_eq!(level, SettingLevel::Device);
+        assert_eq!(value, json!(false));
+        assert!(!state.value(URL_PREVIEWS), "optimistic");
+
+        outbox.clear();
+        state.update(Message::Toggle(URL_PREVIEWS_E2EE, true), &mut outbox);
+        let (_, key, level, value) = only_set(&outbox);
+        assert_eq!(key, URL_PREVIEWS_E2EE.key);
+        assert_eq!(level, SettingLevel::Device);
+        assert_eq!(value, json!(true));
+    }
+
+    #[test]
+    fn url_switches_read_device_values() {
+        let state = loaded_with(
+            &[(URL_PREVIEWS.key, json!(true))],
+            &[(URL_PREVIEWS.key, json!(false))],
+        );
+
+        assert!(!state.value(URL_PREVIEWS), "the device value");
+        assert!(!state.value(URL_PREVIEWS_E2EE), "absent: default off");
+    }
+
+    #[test]
+    fn device_change_updates_url_switch() {
+        let mut state = loaded(&[]);
+
+        state.on_event(&Event::Settings(SettingsEvt::Changed {
+            key: URL_PREVIEWS.key.to_owned(),
+            level: SettingLevel::Device,
+            value: Some(json!(false)),
+        }));
+        assert!(!state.value(URL_PREVIEWS));
+
+        // The same key at the Account level is not this switch.
+        state.on_event(&Event::Settings(SettingsEvt::Changed {
+            key: URL_PREVIEWS.key.to_owned(),
+            level: SettingLevel::Account,
+            value: Some(json!(true)),
+        }));
+        assert!(!state.value(URL_PREVIEWS));
+    }
+
+    #[test]
+    fn preferences_e2ee_hidden_when_previews_off() {
+        let mut state = loaded(&[]);
+        assert!(state.shown(URL_PREVIEWS_E2EE), "previews on by default");
+        assert!(state.shown(URL_PREVIEWS));
+
+        let mut outbox = Vec::new();
+        state.update(Message::Toggle(URL_PREVIEWS, false), &mut outbox);
+        assert!(
+            !state.shown(URL_PREVIEWS_E2EE),
+            "hidden while previews are off"
+        );
+        assert!(state.shown(URL_PREVIEWS));
+        assert!(
+            state.shown(SEND_READ_RECEIPTS),
+            "other switches are not hidden"
+        );
     }
 
     #[test]
@@ -543,7 +702,8 @@ mod tests {
         let mut state = State::new();
         let mut outbox = Vec::new();
         state.load(&mut outbox);
-        let request = only_get_all(&outbox);
+        let reads = get_alls(&outbox);
+        let (request, device) = (reads[0].0, reads[1].0);
 
         // An answer to another request, and an error of another request, change nothing.
         let stranger = RequestId::next();
@@ -564,10 +724,19 @@ mod tests {
         state.on_event(&Event::Settings(SettingsEvt::Done { request: stranger }));
         assert!(state.pending.is_empty());
 
-        // The read of this tab is still answered by its own request.
+        // The reads of this tab are still answered by their own requests: loaded once both are.
         state.on_event(&Event::Settings(SettingsEvt::All {
             request,
             level: SettingLevel::Account,
+            values: BTreeMap::new(),
+        }));
+        assert!(
+            matches!(state.status, Status::Loading(_)),
+            "device read pending"
+        );
+        state.on_event(&Event::Settings(SettingsEvt::All {
+            request: device,
+            level: SettingLevel::Device,
             values: BTreeMap::new(),
         }));
         assert!(matches!(state.status, Status::Loaded));
@@ -578,18 +747,20 @@ mod tests {
         let mut state = State::new();
         let mut outbox = Vec::new();
         state.load(&mut outbox);
-        let request = only_get_all(&outbox);
+        let first = get_alls(&outbox)[0].0;
 
         state.on_event(&Event::Error {
             area: Area::Settings,
-            request: Some(request),
+            request: Some(first),
             kind: ErrorKind::Network,
         });
         assert!(matches!(state.status, Status::Failed));
 
+        outbox.clear();
         state.update(Message::Retry, &mut outbox);
-        let retry = only_get_all(&outbox[1..]);
-        assert_ne!(retry, request);
+        let retry = get_alls(&outbox);
+        assert_eq!(retry.len(), 2, "{outbox:?}");
+        assert_ne!(retry[0].0, first);
         assert!(matches!(state.status, Status::Loading(_)));
     }
 
@@ -621,9 +792,9 @@ mod tests {
         let mut outbox = Vec::new();
         state.load(&mut outbox);
         state.update(Message::Toggle(AUTOPLAY_GIFS, false), &mut outbox);
-        assert_eq!(outbox.len(), 1, "only the read: {outbox:?}");
+        assert_eq!(outbox.len(), 2, "only the reads: {outbox:?}");
 
-        let request = only_get_all(&outbox);
+        let request = get_alls(&outbox)[0].0;
         state.on_event(&Event::Error {
             area: Area::Settings,
             request: Some(request),
@@ -632,7 +803,7 @@ mod tests {
         assert!(matches!(state.status, Status::Failed));
 
         state.update(Message::Toggle(AUTOPLAY_GIFS, false), &mut outbox);
-        assert_eq!(outbox.len(), 1, "no write when failed: {outbox:?}");
+        assert_eq!(outbox.len(), 2, "no write when failed: {outbox:?}");
         assert!(state.pending.is_empty());
     }
 

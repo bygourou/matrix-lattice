@@ -109,6 +109,10 @@ bool_settings! {
     /// Device level: show the hidden events in the timeline (the Labs tab's "Show hidden events in
     /// timeline", element-web's key).
     SHOW_HIDDEN_EVENTS = "showHiddenEventsInTimeline", false;
+    /// Device level, as in Element: show link previews in unencrypted rooms.
+    URL_PREVIEWS = "urlPreviewsEnabled", true;
+    /// Device level, as in Element: show link previews in encrypted rooms.
+    URL_PREVIEWS_E2EE = "urlPreviewsEnabled_e2ee", false;
 }
 
 /// Where a setting is stored.

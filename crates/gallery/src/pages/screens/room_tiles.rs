@@ -6,8 +6,8 @@ use std::sync::Arc;
 
 use iced::Element;
 use iced::widget::column;
-use lattice_core::api::RoomId;
 use lattice_core::api::timeline::TimelineItem;
+use lattice_core::api::{Command, Event, MediaCmd, MediaEvt, RoomId};
 use ui::app;
 use ui::display_prefs::DisplayPrefs;
 use ui::extensions::{ExtCtx, Extensions};
@@ -26,7 +26,10 @@ use crate::registry::{Page, PageMsg, PageView};
 /// (the same, expanded), `utd` (a message that could not be decrypted), `redacted` (a deleted
 /// message), `long` (many people in one summary, a long reason, a long body) and `empty`
 /// (no rows), `room_tiles_prefs_hidden` (the rows the account settings hide, with those
-/// settings off) and `room_tiles_twelve_hour_always` (12-hour times on every row).
+/// settings off), `room_tiles_twelve_hour_always` (12-hour times on every row), `link_previews`
+/// (link cards, with a hidden one behind the show button), `link_previews_disabled` (the same
+/// rows with the link previews turned off in the account settings) and `link_previews_image`
+/// (a card with the picture of its page, still loading).
 pub fn page() -> Page {
     Page {
         name: "room_tiles",
@@ -41,12 +44,15 @@ pub fn page() -> Page {
             "empty",
             "room_tiles_prefs_hidden",
             "room_tiles_twelve_hour_always",
+            "link_previews",
+            "link_previews_disabled",
+            "link_previews_image",
         ],
         build,
     }
 }
 
-/// The display settings of `fixture`: the defaults, except for the two prefs fixtures.
+/// The display settings of `fixture`: the defaults, except for the prefs fixtures.
 fn prefs_of(fixture: &str) -> DisplayPrefs {
     match fixture {
         "room_tiles_prefs_hidden" => DisplayPrefs {
@@ -58,6 +64,10 @@ fn prefs_of(fixture: &str) -> DisplayPrefs {
         "room_tiles_twelve_hour_always" => DisplayPrefs {
             twelve_hour_timestamps: true,
             always_show_timestamps: true,
+            ..DisplayPrefs::default()
+        },
+        "link_previews_disabled" => DisplayPrefs {
+            url_previews: false,
             ..DisplayPrefs::default()
         },
         _ => DisplayPrefs::default(),
@@ -76,8 +86,8 @@ fn tiles_page(fixture: &str, ext: Extensions) -> TilesPage {
     // The room view starts the parses and the fetches on sync; here the parses are fed at
     // once, and the fetches are not sent anywhere.
     let _ = state.sync(&items, &room);
-    state.take_outbox();
     state.set_prefs(prefs_of(fixture), &items);
+    answer_previews(&mut state);
     for (id, html) in fixtures::formatted_bodies(&items) {
         let doc = Arc::new(parse(&html));
         let _ = state.update(tiles::Message::Parsed { id, html, doc });
@@ -93,6 +103,21 @@ fn tiles_page(fixture: &str, ext: Extensions) -> TilesPage {
         extras: extras::State,
         call: call::State,
         log: Vec::new(),
+    }
+}
+
+/// Answers the link preview requests of the tile state with the fixture previews, as the core
+/// does. The other commands are not sent anywhere.
+fn answer_previews(state: &mut tiles::State) {
+    for command in state.take_outbox() {
+        if let Command::Media(MediaCmd::UrlPreview { request, url }) = command {
+            let preview = fixtures::preview_of(&url);
+            let _ = state.on_event(&Event::Media(MediaEvt::UrlPreview {
+                request,
+                url,
+                preview,
+            }));
+        }
     }
 }
 

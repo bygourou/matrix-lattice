@@ -524,10 +524,16 @@ mod tests {
         let outbox = state.take_outbox();
         assert!(matches!(
             outbox.as_slice(),
-            [Command::Settings(SettingsCmd::GetAll {
-                level: lattice_core::api::settings::SettingLevel::Account,
-                ..
-            })]
+            [
+                Command::Settings(SettingsCmd::GetAll {
+                    level: lattice_core::api::settings::SettingLevel::Account,
+                    ..
+                }),
+                Command::Settings(SettingsCmd::GetAll {
+                    level: lattice_core::api::settings::SettingLevel::Device,
+                    ..
+                })
+            ]
         ));
     }
 

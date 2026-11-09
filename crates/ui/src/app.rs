@@ -1,7 +1,7 @@
 //! The iced application: holds every screen, routes messages, and bridges the core's
 //! events into the UI as subscriptions.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::hash::{Hash, Hasher};
 use std::io::Cursor;
 use std::path::{Path, PathBuf};
@@ -269,6 +269,8 @@ pub struct App {
     display_prefs: DisplayPrefs,
     /// The read of the account settings sent after login, until it is answered.
     display_read: Option<RequestId>,
+    /// The read of the device settings (the link previews) sent after login, until it is answered.
+    display_device_read: Option<RequestId>,
     /// State of the verification screen.
     pub verification: screens::verification::State,
     /// State of the right panel screen.
@@ -368,6 +370,7 @@ impl App {
             indexing_sent: None,
             display_prefs: DisplayPrefs::default(),
             display_read: None,
+            display_device_read: None,
             verification: Default::default(),
             right_panel: Default::default(),
             thread: Default::default(),
@@ -535,8 +538,8 @@ impl App {
         self.send(Command::Search(SearchCmd::SetIndexing { enabled }));
     }
 
-    /// Asks the account display settings, once the account is known. Its answer, or a failed
-    /// read, sets them (see [`App::apply_display_prefs`]).
+    /// Asks the account and the device display settings, once the account is known. Their answers,
+    /// or failed reads, set them (see [`App::apply_display_prefs`]).
     fn read_display_prefs(&mut self) {
         let request = RequestId::next();
         self.display_read = Some(request);
@@ -544,11 +547,17 @@ impl App {
             request,
             level: SettingLevel::Account,
         }));
+        let request = RequestId::next();
+        self.display_device_read = Some(request);
+        self.send(Command::Settings(SettingsCmd::GetAll {
+            request,
+            level: SettingLevel::Device,
+        }));
     }
 
-    /// Applies an account display setting that a core event carries: the answer to
-    /// [`App::read_display_prefs`] (a failed read keeps the defaults) or a change of one setting.
-    /// The views get the new values at once.
+    /// Applies a display setting that a core event carries: the answers to
+    /// [`App::read_display_prefs`] (a failed read keeps the defaults of its fields) or a change of
+    /// one setting, of the account or of the device. The views get the new values at once.
     fn apply_display_prefs(&mut self, event: &Event) {
         match event {
             Event::Settings(SettingsEvt::All {
@@ -557,14 +566,29 @@ impl App {
                 values,
             }) if self.display_read == Some(*request) => {
                 self.display_read = None;
-                self.display_prefs = DisplayPrefs::from_values(values);
+                self.display_prefs.set_account_values(values);
+            }
+            Event::Settings(SettingsEvt::All {
+                request,
+                level: SettingLevel::Device,
+                values,
+            }) if self.display_device_read == Some(*request) => {
+                self.display_device_read = None;
+                self.display_prefs.from_device_values(values);
             }
             Event::Error {
                 request: Some(request),
                 ..
             } if self.display_read == Some(*request) => {
                 self.display_read = None;
-                self.display_prefs = DisplayPrefs::default();
+                self.display_prefs.set_account_values(&BTreeMap::new());
+            }
+            Event::Error {
+                request: Some(request),
+                ..
+            } if self.display_device_read == Some(*request) => {
+                self.display_device_read = None;
+                self.display_prefs.from_device_values(&BTreeMap::new());
             }
             Event::Settings(SettingsEvt::Changed {
                 key,
@@ -572,6 +596,15 @@ impl App {
                 value,
             }) => {
                 if !self.display_prefs.apply(key, value.as_ref()) {
+                    return;
+                }
+            }
+            Event::Settings(SettingsEvt::Changed {
+                key,
+                level: SettingLevel::Device,
+                value,
+            }) => {
+                if !self.display_prefs.apply_device(key, value.as_ref()) {
                     return;
                 }
             }
@@ -633,6 +666,7 @@ impl App {
                     self.indexing_sent = None;
                     self.display_prefs = DisplayPrefs::default();
                     self.display_read = None;
+                    self.display_device_read = None;
                     self.push_display_prefs();
                     // The results of the last account are not kept.
                     self.search = screens::search::State::default();
@@ -1111,6 +1145,7 @@ impl App {
                 Task::none()
             }
             Intent::OpenNotifications => self.open_notifications(),
+            Intent::OpenPermalink(link) => self.open_permalink(&link),
             Intent::UploadFiles(paths) => read_files(paths),
             Intent::Reply(key) => match self.room.event(&key) {
                 Some(event) => self.composer.reply_to(event).map(Message::Composer),
@@ -1194,10 +1229,13 @@ impl App {
     /// Shows the notifications page of the right panel, and shows the panel when it is hidden:
     /// the page takes its place, as the thread does. The panel is opened, never closed.
     fn open_notifications(&mut self) -> Task<Message> {
-        let page = self
-            .right_panel
-            .update(screens::right_panel::Message::OpenNotifications)
-            .map(Message::RightPanel);
+        self.open_right_panel_page(screens::right_panel::Message::OpenNotifications)
+    }
+
+    /// Applies `message` to the right panel, and shows the panel when it is hidden (see
+    /// [`Self::open_notifications`]).
+    fn open_right_panel_page(&mut self, message: screens::right_panel::Message) -> Task<Message> {
+        let page = self.right_panel.update(message).map(Message::RightPanel);
         if self.shell.right_panel_open() {
             page
         } else {
@@ -1518,6 +1556,26 @@ impl App {
         self.room_list
             .update(screens::room_list::Message::Open(room.clone()))
             .map(Message::RoomList)
+    }
+
+    /// Routes a permalink clicked in a timeline (a pill or a link to an event): a room opens the
+    /// room, a user opens its member page in the right panel. Aliases are not resolved yet, and
+    /// a link that is not a permalink is logged and ignored.
+    fn open_permalink(&mut self, link: &str) -> Task<Message> {
+        match parse_deep_link(link) {
+            Some(DeepLink::Room(room)) => self.open_room(&RoomId::from(room)),
+            Some(DeepLink::User(user)) => self.open_right_panel_page(
+                screens::right_panel::Message::OpenMember(UserId::from(user)),
+            ),
+            Some(DeepLink::Alias(_)) => {
+                tracing::info!("alias permalink: not supported yet");
+                Task::none()
+            }
+            None => {
+                tracing::info!("permalink not recognised, ignored");
+                Task::none()
+            }
+        }
     }
 
     /// Asks the host for a desktop notification of a new message. Skipped when the window has
@@ -2901,6 +2959,76 @@ mod tests {
             request: None,
         })));
         assert_eq!(app.room.prefs(), DisplayPrefs::default());
+    }
+
+    #[test]
+    fn device_link_previews_reach_room_prefs() {
+        let (handle, mut endpoint) = CoreHandle::channel();
+        let mut app = App::new(Some(handle));
+        let request = restore_request(&mut endpoint);
+        let _ = app.update(Message::Core(Event::Session(SessionEvt::Restored {
+            request,
+            account: account(),
+        })));
+        let reads: Vec<(RequestId, SettingLevel)> = sent(&mut endpoint)
+            .into_iter()
+            .filter_map(|cmd| match cmd {
+                Command::Settings(SettingsCmd::GetAll { request, level }) => Some((request, level)),
+                _ => None,
+            })
+            .collect();
+        let Some(device_read) = reads
+            .iter()
+            .find(|(_, level)| *level == SettingLevel::Device)
+            .map(|(request, _)| *request)
+        else {
+            panic!("the device settings were not read after login: {reads:?}");
+        };
+        let account_read = reads
+            .iter()
+            .find(|(_, level)| *level == SettingLevel::Account)
+            .map(|(request, _)| *request)
+            .expect("the account settings were not read after login");
+
+        let values = [("showJoinLeaves".to_owned(), serde_json::json!(false))]
+            .into_iter()
+            .collect();
+        let _ = app.update(Message::Core(Event::Settings(SettingsEvt::All {
+            request: account_read,
+            level: SettingLevel::Account,
+            values,
+        })));
+        let device_values: BTreeMap<String, serde_json::Value> =
+            [("urlPreviewsEnabled".to_owned(), serde_json::json!(false))]
+                .into_iter()
+                .collect();
+        let _ = app.update(Message::Core(Event::Settings(SettingsEvt::All {
+            request: device_read,
+            level: SettingLevel::Device,
+            values: device_values,
+        })));
+        assert!(!app.display_prefs.url_previews);
+        assert!(!app.display_prefs.url_previews_e2ee, "absent: the default");
+        assert!(!app.room.prefs().url_previews);
+        assert!(!app.room.prefs().show_join_leaves, "the account value");
+
+        // An account change keeps the device fields.
+        let _ = app.update(Message::Core(Event::Settings(SettingsEvt::Changed {
+            key: "showJoinLeaves".to_owned(),
+            level: SettingLevel::Account,
+            value: Some(serde_json::json!(true)),
+        })));
+        assert!(!app.room.prefs().url_previews);
+        assert!(app.room.prefs().show_join_leaves);
+
+        // A device change reaches the room.
+        let _ = app.update(Message::Core(Event::Settings(SettingsEvt::Changed {
+            key: "urlPreviewsEnabled".to_owned(),
+            level: SettingLevel::Device,
+            value: Some(serde_json::json!(true)),
+        })));
+        assert!(app.room.prefs().url_previews);
+        assert!(app.room.prefs().show_join_leaves);
     }
 
     /// An app that has asked for the account display settings after login. Returns the app,
@@ -4404,6 +4532,29 @@ mod tests {
             app.room.current().map(RoomId::as_str),
             Some("!design:lattice.test")
         );
+    }
+
+    #[test]
+    fn app_room_permalink_opens_room() {
+        let mut app = shell_with_room(Host::default(), "!design:lattice.test");
+        let _ = app.room_intent(screens::room::Intent::OpenPermalink(
+            "https://matrix.to/#/!design:lattice.test".to_owned(),
+        ));
+        let _ = app.flush();
+        assert_eq!(
+            app.room.current().map(RoomId::as_str),
+            Some("!design:lattice.test")
+        );
+    }
+
+    #[test]
+    fn app_user_permalink_opens_member_page() {
+        let mut app = shell_with_room(Host::default(), "!design:lattice.test");
+        assert!(!app.shell.right_panel_open());
+        let _ = app.room_intent(screens::room::Intent::OpenPermalink(
+            "https://matrix.to/#/@alice:lattice.test".to_owned(),
+        ));
+        assert!(app.shell.right_panel_open());
     }
 
     #[test]

@@ -253,6 +253,10 @@ w11-preferences-section-code = Code blocks
 w11-preferences-syntax-detect = Enable automatic language detection for syntax highlighting
 w11-preferences-expand-code = Expand code blocks by default
 w11-preferences-line-numbers = Show line numbers in code blocks
+w11-preferences-section-link-previews = Link previews
+w11-preferences-link-previews-explain = Shows information about links underneath messages
+w11-preferences-url-previews = Enable previews
+w11-preferences-url-previews-e2ee = Enable previews in encrypted rooms
 w11-preferences-section-media = Images, GIFs and videos
 w11-preferences-autoplay-gifs = Autoplay GIFs
 w11-preferences-autoplay-video = Autoplay videos
@@ -411,3 +415,11 @@ w11-a11y-video-call = Video call
 w11-a11y-cancel-reply = Cancel replying to a message
 w11-source-original = Original event source
 w11-source-decrypted = Decrypted event source
+
+# Link previews under the messages (F30c). Element has no en_EN string for these: new keys.
+w11-preview-close = Close link preview
+w11-preview-show-more =
+    { $count ->
+        [one] Show 1 other preview
+       *[other] Show { $count } other previews
+    }

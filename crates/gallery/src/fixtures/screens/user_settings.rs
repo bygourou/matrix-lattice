@@ -11,7 +11,7 @@ use lattice_core::api::search::IndexStats;
 use lattice_core::api::session::{OwnDevice, OwnDevices, Threepid, ThreepidMedium};
 use lattice_core::api::settings::{
     ALL_ROOMS_IN_HOME, ALWAYS_SHOW_TIMESTAMPS, AUTOPLAY_GIFS, AUTOPLAY_VIDEO, SEND_READ_RECEIPTS,
-    SHOW_JOIN_LEAVES, TWELVE_HOUR_TIMESTAMPS,
+    SHOW_JOIN_LEAVES, TWELVE_HOUR_TIMESTAMPS, URL_PREVIEWS, URL_PREVIEWS_E2EE,
 };
 use lattice_core::api::{DeviceId, MxcUri, RoomId, UserId};
 use serde_json::{Value, json};
@@ -89,6 +89,19 @@ pub fn account_settings(all_rooms_in_home: bool, switched: bool) -> BTreeMap<Str
         (AUTOPLAY_GIFS.key, json!(true)),
         (AUTOPLAY_VIDEO.key, json!(switched)),
         (SHOW_JOIN_LEAVES.key, json!(false)),
+    ]
+    .into_iter()
+    .map(|(key, value)| (key.to_owned(), value))
+    .collect()
+}
+
+/// The stored Device settings of the Preferences fixtures: the link previews, on and with the
+/// encrypted rooms off by default. `switched` turns the previews off, which hides the encrypted
+/// switch, and turns the encrypted one on.
+pub fn device_settings(switched: bool) -> BTreeMap<String, Value> {
+    [
+        (URL_PREVIEWS.key, json!(!switched)),
+        (URL_PREVIEWS_E2EE.key, json!(switched)),
     ]
     .into_iter()
     .map(|(key, value)| (key.to_owned(), value))

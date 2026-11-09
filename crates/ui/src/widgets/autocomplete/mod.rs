@@ -48,8 +48,8 @@ pub enum Leading {
 /// One completion.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Item {
-    /// The text that replaces the trigger: `@alice:example.org`, `#general:example.org`, an emoji
-    /// glyph, `/shrug`.
+    /// The text that replaces the trigger: the display name of a user (`Alice`), a room ID
+    /// (`!general:example.org`), an emoji glyph, `/shrug`.
     pub text: String,
     /// The main line of the row.
     pub label: String,
@@ -57,6 +57,8 @@ pub struct Item {
     pub detail: String,
     /// What the row shows before its label.
     pub leading: Leading,
+    /// The user ID behind a user row, so that the app can link the inserted text to the user.
+    pub mention: Option<String>,
 }
 
 impl Item {
@@ -67,6 +69,7 @@ impl Item {
             label: label.into(),
             detail: String::new(),
             leading: Leading::None,
+            mention: None,
         }
     }
 
@@ -79,6 +82,12 @@ impl Item {
     /// The same item with `leading` before its label.
     pub fn with_leading(mut self, leading: Leading) -> Self {
         self.leading = leading;
+        self
+    }
+
+    /// The same item, a mention of the user `id`.
+    pub fn with_mention(mut self, id: impl Into<String>) -> Self {
+        self.mention = Some(id.into());
         self
     }
 }

@@ -7,6 +7,7 @@ mod fetch;
 mod save;
 #[cfg(test)]
 mod test_support;
+mod url_preview;
 
 pub use error::MediaError;
 
@@ -15,7 +16,10 @@ use crate::ctx::{AreaHandler, CoreCtx};
 
 /// Handles [`MediaCmd`].
 #[derive(Debug, Default)]
-pub struct MediaHandler;
+pub struct MediaHandler {
+    /// Link previews answered so far (in memory only).
+    previews: url_preview::PreviewCache,
+}
 
 impl AreaHandler for MediaHandler {
     type Cmd = MediaCmd;
@@ -39,6 +43,9 @@ impl AreaHandler for MediaHandler {
                 width,
                 height,
             } => blurhash::handle(request, hash, width, height, ctx).await,
+            MediaCmd::UrlPreview { request, url } => {
+                url_preview::handle(&self.previews, request, url, ctx).await;
+            }
         }
     }
 }

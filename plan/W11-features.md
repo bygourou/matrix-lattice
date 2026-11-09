@@ -233,7 +233,7 @@ From wave 5's open items and gaps. Same rules as wave 5.
 W9 order: the missing user-visible features first (F30–F34), then the polish (F27, F28, F29, F25,
 F26, F21b), then the W3 signal.
 
-- [ ] **F30 Link previews and pills** (3.14, 3.17): URL previews under messages (respecting the
+- [x] **F30 Link previews and pills** (3.14, 3.17): URL previews under messages (respecting the
   preview settings and encrypted-room default off), user/room pills in messages and the composer.
 - [ ] **F31 Registration and forgot password** (1.6, 1.7, 6.1 M2): password registration with the
   server's UIA flows (terms, email; captcha shows a fallback link), password reset by email.
