@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 
 #[cfg(feature = "search-index")]
 use super::local;
-use super::{SearchError, ServerPage, server};
+use super::{SearchError, ServerPage, names, server};
 use crate::api::search::{SearchHit, SearchScope};
 use crate::api::{Area, ErrorKind, Event, EventId, RequestId, RoomId, SearchEvt};
 use crate::ctx::CoreCtx;
@@ -264,11 +264,16 @@ pub(super) async fn search(
         server_part(ctx, query, &scope, &cursor.server, context),
     );
     match combine(local, server, cursor) {
-        Ok((hits, cursor)) => ctx.emit(Event::Search(SearchEvt::Results {
-            request,
-            hits,
-            next_page: encode_token(&cursor),
-        })),
+        Ok((mut hits, cursor)) => {
+            if let Some(client) = ctx.client() {
+                names::fill(&client, &mut hits).await;
+            }
+            ctx.emit(Event::Search(SearchEvt::Results {
+                request,
+                hits,
+                next_page: encode_token(&cursor),
+            }));
+        }
         Err(kind) => ctx.error(Area::Search, Some(request), kind),
     }
 }
@@ -297,6 +302,7 @@ mod tests {
             room: RoomId::from(room),
             event: EventId::from(event),
             sender: UserId::from("@alice:example.org"),
+            sender_name: None,
             ts_ms,
             body: format!("body of {event}"),
             score: None,
@@ -664,6 +670,8 @@ mod tests {
             Some(Event::Search(SearchEvt::Results {
                 request: second,
                 hits: vec![SearchHit {
+                    // The room is not in the client's local state: no name, no request.
+                    sender_name: None,
                     body: "rust".to_owned(),
                     score: Some(1.0),
                     ..hit(ROOM, "$second", 50, HitSource::Server)

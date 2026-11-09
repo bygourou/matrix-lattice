@@ -171,26 +171,82 @@ From the gaps above and the unchecked items of W1–W3 and W6. Same rules as wav
 
 From wave 4's open items and gaps. Same rules as wave 4.
 
-- [ ] **F18 Notifications panel and unread navigation** (6.13).
-- [ ] **F19 Drafts and slash commands** (3.16, 3.13a/b).
-- [ ] **F20 Accessible labels everywhere** (D27, from F14): label every icon button (room header,
-  composer, tile hover bar, space bar, right panel, dialogs) with `icon_button_labelled`, and row
-  buttons with `button::labelled`; a ui-dump check that no icon button is unlabelled.
-- [ ] **F21 Wave 4 gaps, small**: Esc closes search and the create-space form; live "show hidden
-  events" (re-subscribe the open timeline on the Labs change); timestamps on hover when "always show"
-  is off; an edit keeps its original format; refused space move and failed first room shown to the
-  user; create-space address `:server` suffix and derived from the name; Knock/Restricted access in
-  the space Visibility tab, space addresses in Visibility; search senders by display name and paging
-  on scroll; Insert link unlinks.
-- [ ] **F22 Thread message actions**: Forward / View source / Report for thread replies (a thread
-  root on the three `TimelineCmd`s, looked up in the thread timeline); Forward for media, stickers
-  and polls in the UI; decrypted vs original source.
-- [ ] **F23 Jump to event, verified**: search hit and reply-quote jumps when the target room's
-  timeline is not open yet (the room screen has no `TimelineEvt::Focused` handling); e2e check.
-- [ ] **F24 Space bar on `virtual_list`** (perf debt, F13): keep drag reorder working with
-  measured rows.
-- Check for W3: timeline edit.rs tests reuse sync token "s2" (the SDK ignores a repeated
-  `next_batch`), so they may pass only through the local echo.
+- [x] **F18 Notifications panel and unread navigation** (6.13):
+  Done: core `RoomsCmd::ListNotifications` → `RoomsEvt::Notifications` (GET /notifications, 20 per page,
+  `only=highlight` option, names from local state). Room header bell opens a right panel Notifications
+  page (paged, unread dot, highlight accent, Element's empty state); a row opens the room at the event.
+  Alt+Shift+Down/Up open the next/previous unread room (wraps; also fires from the focused composer).
+  Gaps: encrypted notifications show "Encrypted message" (no decryption); no "mentions only" toggle in
+  the UI; the panel needs an open room (it lives in the right panel).
+- [x] **F19 Drafts and slash commands** (3.16, 3.13a/b):
+  Done: core `TimelineCmd::{SaveDraft, LoadDraft}` → `TimelineEvt::Draft` (SDK composer drafts, per room
+  and thread). Composer saves on room/thread switch, close and logout, clears on send, restores into an
+  empty editor (a reply draft restores its reply when the event is loaded); an edit is never a draft.
+  Slash commands (`screens::composer::commands`): /me /shrug /tableflip /unflip /lenny /plain /html
+  /rainbow /rainbowme /spoiler, /join /part /invite /kick /ban /unban /op /deop /nick /topic /roomname
+  /ignore /unignore, `//` escape; unknown/invalid → error row with "Send as message"; 23 `/` suggestions.
+  Core `TextFormat::{Html, Rainbow}` (sanitised HTML keeps `data-mx-spoiler`/colours). e2e green.
+  Gaps: drafts are not saved per keystroke (a crash loses the text) nor on app exit, attachments are not
+  part of a draft, a thread draft's reply is dropped (thread events not looked up); /invite reason
+  dropped (`InviteUser` has no reason); no /help, /myroomnick, /roomavatar, /converttodm,
+  /converttoroom, /devtools; the `/` popup has no row cap.
+- [x] **F20 Accessible labels everywhere** (D27, from F14):
+  Done: the unlabelled `icon::icon_button` is gone, so the compiler enforces labels;
+  `icon_button_labelled_at` keeps tooltip positions. Room header, hover bar, composer, banner, right
+  panel, space bar, shell and thread buttons labelled (Element wording); voice/video use
+  `button::labelled`.
+  Gaps: row buttons other than the new ones are not all `button::labelled` yet (no dump check for them).
+- [ ] **F21 Wave 4 gaps, small** — split; F21a done:
+  Done (F21a): Esc closes search, then the create-space form (a focused text field takes the first Esc);
+  refused space move shown as an error toast; create-space address shown `#local:server`, follows the
+  name until edited; search hits and context lines carry `sender_name` (local member state); search
+  pages on scroll near the end (button kept).
+  Left (F21b, wave 6): failed first room of a new space shown (core sends that error with no request:
+  needs a request or the room name on it); live "show hidden events"; timestamps on hover when "always
+  show" is off; an edit keeps its original format; Knock/Restricted access and space addresses in the
+  space Visibility tab; Insert link unlinks.
+- [x] **F22 Thread message actions**:
+  Done: `thread: Option<EventId>` on `GetEventSource`/`Forward` (thread timeline lookup);
+  `EventSource.decrypted` (encrypted event: original fetched with GET /event, decrypted from the
+  timeline). Thread tiles get Copy link / Forward / View source / Report; Forward offered for media,
+  stickers and polls; source dialog shows Original and Decrypted sections.
+  Gaps: the encrypted source path is tested by a helper test only (mocks cannot build megolm sessions).
+- [x] **F23 Jump to event, verified**:
+  Done: `room::State::jump_to` — a loaded event scrolls at once; otherwise `Focus` is sent (also for a
+  room not open yet) and the view scrolls once `Focused` and the event's `Reset` both arrived. Search
+  hits, reply quotes in the room and in the thread use it; an unlisted room stores no jump. Core test
+  `focus_before_subscribe_lists_the_focused_event`. No e2e (the jump is UI-side; the core focus path is
+  covered by mock tests).
+  Gaps: the target event is not highlighted; a jump whose event never loads is dropped silently.
+- [x] **F24 Space bar on `virtual_list`** (perf debt, F13):
+  Done: bar rows on `virtual_list` (Home and separator stay above), drop lines drawn inside rows
+  (no extra item), places carried by the rows; ui-dump text identical. Gaps: drag not tried by hand; no
+  auto-scroll while dragging near the bar's edges.
+- [x] Check for W3: edit.rs `sync_events` now uses a fresh `next_batch`; the edit test asserts the
+  history gains the server's revision. `redact_marks_event_redacted` still passes via the local echo:
+  `EventItem` cannot tell a local redaction from a remote one (needs a contract signal).
+- Not touched in wave 5: `list.rs`, `runtime.rs`, `Cargo.toml`, `crates/platform`.
+
+## Next features (wave 6)
+
+From wave 5's open items and gaps. Same rules as wave 5.
+
+- [ ] **F21b Wave 4 gaps, rest**: failed first room of a new space shown (core: answer the room
+  creations with a request or the room name); live "show hidden events"; timestamps on hover when
+  "always show" is off; an edit keeps its original format; Knock/Restricted access and space addresses
+  in the space Visibility tab; Insert link unlinks.
+- [ ] **F25 Drafts, rest**: save while typing (debounced) and on app exit; thread reply drafts restored
+  (thread event lookup); attachments in drafts if the SDK `DraftAttachment` fits.
+- [ ] **F26 Slash commands, rest**: /help (dialog), /myroomnick, /roomavatar, /converttodm,
+  /converttoroom; /invite reason (`InviteUser.reason`); cap and scroll the `/` popup.
+- [ ] **F27 Jump polish**: highlight the focused event (Element's selected tile), "Jump to present"
+  while the timeline is focused away from the live end, tell the user when the event cannot be loaded.
+- [ ] **F28 Notifications, rest**: decrypt encrypted notifications (SDK `NotificationClient` or
+  `Room::decrypt_event`), "mentions only" filter in the panel, panel reachable without an open room.
+- [ ] **F29 Keyboard reach for Escape**: one Esc closes search / forms even from a focused text field
+  (key subscription or text_field change), D24 follow-up.
+- [ ] W3 contract signal: tell a remote redaction from the local echo (`EventItem`), then make
+  `redact_marks_event_redacted` prove the remote one.
 - Later / elsewhere: 1.6 registration, 1.7 forgot password, 1.12 QR login, 1.13 multi-account,
   1.14 presence; 2.15 room upgrade, 2.18 moderation extras, 2.19 A–Z sort; 3.7 media upload,
   3.10 polls, 3.11 location, 3.12 voice, 3.14 link previews, 3.17 pills, 3.18 jump to date,

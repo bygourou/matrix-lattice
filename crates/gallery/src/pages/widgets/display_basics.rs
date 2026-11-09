@@ -164,7 +164,7 @@ fn icon_button_cell<'a>(button: Button) -> Element<'a, PageMsg> {
         "disabled"
     };
     column![
-        icon::icon_button(button.icon, ICON_SIZE, on_press),
+        icon::icon_button_labelled(button.icon, ICON_SIZE, on_press, button.icon.name()),
         text(button.icon.name()).size(12),
         text(state).size(12),
     ]

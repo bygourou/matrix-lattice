@@ -94,6 +94,8 @@ fn hit_of(
         room: RoomId::from(text.room),
         event: EventId::from(text.event),
         sender: UserId::from(text.sender),
+        // Filled by `names::fill` once the hits are merged.
+        sender_name: None,
         ts_ms: text.ts_ms,
         body: text.body,
         // The rank is only comparable inside this search, not across sources.
@@ -109,6 +111,7 @@ fn line_of(event: &Value) -> Option<SearchLine> {
     let text = text_of(event)?;
     Some(SearchLine {
         sender: UserId::from(text.sender),
+        sender_name: None,
         body: text.body,
     })
 }

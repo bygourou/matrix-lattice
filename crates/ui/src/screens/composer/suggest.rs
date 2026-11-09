@@ -7,8 +7,32 @@ use lattice_core::api::rooms::{Member, MemberState, Membership, RoomSummary};
 use crate::t;
 use crate::widgets::autocomplete::{Item, Leading, MAX_ROWS};
 
-/// The command offered after `/`, without the slash.
-const COMMAND_ME: &str = "me";
+/// The commands offered after `/`, without the slash, in element-web's order.
+const COMMANDS: [&str; 23] = [
+    "me",
+    "shrug",
+    "tableflip",
+    "unflip",
+    "lenny",
+    "plain",
+    "html",
+    "rainbow",
+    "rainbowme",
+    "spoiler",
+    "join",
+    "part",
+    "invite",
+    "kick",
+    "ban",
+    "unban",
+    "op",
+    "deop",
+    "nick",
+    "topic",
+    "roomname",
+    "ignore",
+    "unignore",
+];
 
 /// The joined members whose display name or ID contains `query` (any case), names starting with
 /// the query first. At most [`MAX_ROWS`] rows.
@@ -86,12 +110,44 @@ fn room_item(room: &RoomSummary) -> Item {
         })
 }
 
-/// The commands `/` offers that start with `query`: `/me` for an emote.
+/// The commands `/` offers that start with `query`, in element-web's order, each with its
+/// description.
 pub fn commands(query: &str) -> Vec<Item> {
-    if !COMMAND_ME.starts_with(&query.to_lowercase()) {
-        return Vec::new();
+    let needle = query.to_lowercase();
+    COMMANDS
+        .iter()
+        .filter(|name| name.starts_with(&needle))
+        .map(|name| Item::new(format!("/{name}"), *name).with_detail(description(name)))
+        .collect()
+}
+
+/// The description of the command `name`, translated.
+fn description(name: &str) -> String {
+    match name {
+        "me" => t!("w6-composer-cmd-me"),
+        "shrug" => t!("w11-slash-shrug"),
+        "tableflip" => t!("w11-slash-tableflip"),
+        "unflip" => t!("w11-slash-unflip"),
+        "lenny" => t!("w11-slash-lenny"),
+        "plain" => t!("w11-slash-plain"),
+        "html" => t!("w11-slash-html"),
+        "rainbow" => t!("w11-slash-rainbow"),
+        "rainbowme" => t!("w11-slash-rainbowme"),
+        "spoiler" => t!("w11-slash-spoiler"),
+        "join" => t!("w11-slash-join"),
+        "part" => t!("w11-slash-part"),
+        "invite" => t!("w11-slash-invite"),
+        "kick" => t!("w11-slash-kick"),
+        "ban" => t!("w11-slash-ban"),
+        "unban" => t!("w11-slash-unban"),
+        "op" => t!("w11-slash-op"),
+        "deop" => t!("w11-slash-deop"),
+        "nick" => t!("w11-slash-nick"),
+        "topic" => t!("w11-slash-topic"),
+        "roomname" => t!("w11-slash-roomname"),
+        "ignore" => t!("w11-slash-ignore"),
+        _ => t!("w11-slash-unignore"),
     }
-    vec![Item::new(format!("/{COMMAND_ME}"), COMMAND_ME).with_detail(t!("w6-composer-cmd-me"))]
 }
 
 #[cfg(test)]
@@ -194,11 +250,26 @@ mod tests {
     #[test]
     fn commands_offers_me() {
         let items = commands("");
-        assert_eq!(items.len(), 1);
+        assert_eq!(items.len(), COMMANDS.len());
         assert_eq!(items[0].text, "/me");
+        assert_eq!(items[0].label, "me");
         assert_eq!(commands("m").len(), 1);
         assert_eq!(commands("me").len(), 1);
         assert!(commands("mex").is_empty());
-        assert!(commands("shrug").is_empty());
+        assert!(commands("zzz").is_empty());
+    }
+
+    #[test]
+    fn commands_lists_matching() {
+        let texts = |query: &str| -> Vec<String> {
+            commands(query).into_iter().map(|item| item.text).collect()
+        };
+        assert_eq!(texts("un"), ["/unflip", "/unban", "/unignore"]);
+        assert_eq!(texts("rainbow"), ["/rainbow", "/rainbowme"]);
+        assert_eq!(texts("shrug"), ["/shrug"]);
+        // Every command has a description.
+        for item in commands("") {
+            assert!(!item.detail.is_empty(), "{}", item.text);
+        }
     }
 }

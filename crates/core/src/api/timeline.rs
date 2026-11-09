@@ -379,6 +379,11 @@ pub enum TextFormat {
     Plain,
     /// Markdown rendered to `formatted_body`; plain text when it has no markup.
     Markdown,
+    /// HTML typed by the user (`/html`): sanitised into `formatted_body`, its tags removed for
+    /// `body`.
+    Html,
+    /// Plain text coloured letter by letter as a rainbow (`/rainbow`): `formatted_body` only.
+    Rainbow,
 }
 
 /// The `msgtype` of an outgoing text message.
@@ -628,6 +633,8 @@ pub enum TimelineCmd {
         request: RequestId,
         /// The room.
         room: RoomId,
+        /// The thread root when the event is a thread reply; `None` = the main timeline.
+        thread: Option<EventId>,
         /// The event.
         event: EventId,
     },
@@ -638,6 +645,8 @@ pub enum TimelineCmd {
         request: RequestId,
         /// The room the event is in.
         room: RoomId,
+        /// The thread root when the event is a thread reply; `None` = the main timeline.
+        thread: Option<EventId>,
         /// The event to forward.
         event: EventId,
         /// The room the copy is sent to.
@@ -654,6 +663,27 @@ pub enum TimelineCmd {
         event: EventId,
         /// Why the event is reported.
         reason: String,
+    },
+    /// Saves the composer draft of `room` (the main timeline, or the thread `thread`), so it
+    /// survives room switches and restarts. `None`, or a new message without text, clears the
+    /// stored draft. No answer; failures are logged only.
+    SaveDraft {
+        /// The room.
+        room: RoomId,
+        /// The thread root; `None` = the main timeline.
+        thread: Option<EventId>,
+        /// The draft to store; `None` clears the stored one.
+        draft: Option<Draft>,
+    },
+    /// Loads the composer draft of `room` (or of `thread`); answers [`TimelineEvt::Draft`],
+    /// or an `Event::Error` with the request.
+    LoadDraft {
+        /// Echoed back in the answer.
+        request: RequestId,
+        /// The room.
+        room: RoomId,
+        /// The thread root; `None` = the main timeline.
+        thread: Option<EventId>,
     },
 }
 
@@ -767,11 +797,15 @@ pub enum TimelineEvt {
     },
     /// Answer to [`TimelineCmd::GetEventSource`]: the pretty-printed original JSON, or
     /// `None` when the event is not in the open timeline or has no JSON yet (local echo).
+    /// For an encrypted event, `json` is the event as the server stored it and `decrypted`
+    /// the event as the client shows it.
     EventSource {
         /// The request being answered.
         request: RequestId,
-        /// The event's JSON, indented.
+        /// The event's JSON, indented: the original (encrypted) one for an encrypted event.
         json: Option<String>,
+        /// The decrypted JSON, indented; `Some` only for an encrypted event.
+        decrypted: Option<String>,
     },
     /// Answer to [`TimelineCmd::Forward`]: the copy is sent to `to`.
     Forwarded {
@@ -784,6 +818,17 @@ pub enum TimelineEvt {
     Reported {
         /// The request being answered.
         request: RequestId,
+    },
+    /// Answer to [`TimelineCmd::LoadDraft`]: the stored draft, `None` when there is none.
+    Draft {
+        /// The request being answered.
+        request: RequestId,
+        /// The room.
+        room: RoomId,
+        /// The thread root; `None` = the main timeline.
+        thread: Option<EventId>,
+        /// The stored draft, if any.
+        draft: Option<Draft>,
     },
 }
 
@@ -830,4 +875,26 @@ pub struct EditRevision {
     pub formatted_html: Option<String>,
     /// When this version was sent, ms since the epoch.
     pub timestamp_ms: u64,
+}
+
+/// The unsent text of a composer, kept per room or thread.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Draft {
+    /// The text as typed.
+    pub text: String,
+    /// The HTML form of `text`, when the composer has one.
+    pub html: Option<String>,
+    /// What the text is for.
+    pub kind: DraftKind,
+}
+
+/// What a composer draft is for.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum DraftKind {
+    /// A new message.
+    NewMessage,
+    /// A reply to the event.
+    Reply(EventId),
+    /// An edit of the event.
+    Edit(EventId),
 }

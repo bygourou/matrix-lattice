@@ -356,3 +356,58 @@ w11-notif-empty-description = You have no visible notifications.
 w11-notif-loading = Loading notifications…
 w11-notif-failed = Failed to load notifications
 w11-notif-row-label = { $room } — { $sender }: { $body }
+w11-space-move-failed = Failed to move space
+
+# Slash commands (F19b): descriptions and usage lines, from element-web en_EN.json (slash_command).
+w11-slash-shrug = Prepends ¯\_(ツ)_/¯ to a plain-text message
+w11-slash-tableflip = Prepends (╯°□°）╯︵ ┻━┻ to a plain-text message
+w11-slash-unflip = Prepends ┬──┬ ノ( ゜-゜ノ) to a plain-text message
+w11-slash-lenny = Prepends ( ͡° ͜ʖ ͡°) to a plain-text message
+w11-slash-plain = Sends a message as plain text, without interpreting it as markdown
+w11-slash-html = Sends a message as html, without interpreting it as markdown
+w11-slash-rainbow = Sends the given message coloured as a rainbow
+w11-slash-rainbowme = Sends the given emote coloured as a rainbow
+w11-slash-spoiler = Sends the given message as a spoiler
+w11-slash-join = Joins room with given address
+w11-slash-part = Leaves the current room
+w11-slash-invite = Invites user with given id to current room
+w11-slash-kick = Kicks user with given id from the current room
+w11-slash-ban = Bans user with given id
+w11-slash-unban = Unbans user with given ID
+w11-slash-op = Sets the power level of a user
+w11-slash-deop = Deops user with given id
+w11-slash-nick = Changes your display nickname
+w11-slash-topic = Gets or sets the room topic
+w11-slash-roomname = Sets the room name
+w11-slash-ignore = Ignores a user, hiding their messages from you
+w11-slash-unignore = Stops ignoring a user, showing their messages going forward
+w11-slash-usage-plain = /plain <message>
+w11-slash-usage-html = /html <message>
+w11-slash-usage-rainbow = /rainbow <message>
+w11-slash-usage-rainbowme = /rainbowme <action>
+w11-slash-usage-spoiler = /spoiler <message>
+w11-slash-usage-join = /join <#alias:server | !room:server>
+w11-slash-usage-invite = /invite <@user:server> [reason]
+w11-slash-usage-kick = /kick <@user:server> [reason]
+w11-slash-usage-ban = /ban <@user:server> [reason]
+w11-slash-usage-unban = /unban <@user:server> [reason]
+w11-slash-usage-op = /op <@user:server> <power level>
+w11-slash-usage-deop = /deop <@user:server>
+w11-slash-usage-nick = /nick <name>
+w11-slash-usage-topic = /topic <text>
+w11-slash-usage-roomname = /roomname <name>
+w11-slash-usage-ignore = /ignore <@user:server>
+w11-slash-usage-unignore = /unignore <@user:server>
+
+# The composer's refusal of a command (F19b), from element-web slash_command.unknown_command.
+w11-composer-unknown-command = Unrecognised command: /{ $command }
+w11-composer-invalid-command = Usage: { $usage }
+w11-composer-send-as-message = Send as message
+
+# Accessible labels of icon buttons (F20, D27), from element-web en_EN.json. The other labels
+# reuse the keys that already hold their text.
+w11-a11y-voice-call = Voice call
+w11-a11y-video-call = Video call
+w11-a11y-cancel-reply = Cancel replying to a message
+w11-source-original = Original event source
+w11-source-decrypted = Decrypted event source

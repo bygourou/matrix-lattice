@@ -17,7 +17,7 @@ use crate::t;
 use crate::theme::{self, fonts};
 use crate::widgets::icon::{self, Icon};
 use crate::widgets::media::file_tile::size_label;
-use crate::widgets::tooltip::{self, Position};
+use crate::widgets::tooltip::Position;
 use crate::widgets::virtual_list;
 
 /// Renders the files page: the rows so far, the state of the page in flight, and the footer.
@@ -163,12 +163,10 @@ fn row_view<'a>(file: &'a RoomFile, members: &'a [Member]) -> Element<'a, Messag
     .align_y(Vertical::Center)
     .width(Length::Fill);
     if source_of(&file.kind).is_some() {
-        let save = tooltip::tooltip(
-            icon::icon_button(
-                Icon::Download,
-                ICON_SIZE,
-                Some(Message::SaveFile(file.event.clone())),
-            ),
+        let save = icon::icon_button_labelled_at(
+            Icon::Download,
+            ICON_SIZE,
+            Some(Message::SaveFile(file.event.clone())),
             &t!("w11-panel-files-save"),
             Position::Left,
         );

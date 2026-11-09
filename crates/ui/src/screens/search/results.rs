@@ -6,9 +6,9 @@ use iced::font::Weight;
 use iced::widget::text::Span;
 use iced::widget::{column, container, rich_text, space, span, text};
 use iced::{Element, Font, Length};
-use lattice_core::api::RoomId;
 use lattice_core::api::rooms::RoomSummary;
 use lattice_core::api::search::{SearchHit, SearchLine};
+use lattice_core::api::{RoomId, UserId};
 
 use super::Message;
 use crate::display_prefs::DisplayPrefs;
@@ -165,9 +165,13 @@ fn hit_view<'a>(
     let tokens = theme::active();
     let colors = &tokens.colors;
     let when = full_timestamp(hit.ts_ms, &local_zone(), clock(prefs));
-    let meta = text(format!("{} · {}", hit.sender.as_str(), when))
-        .size(tokens.font.size_body_sm)
-        .color(colors.text_secondary);
+    let meta = text(format!(
+        "{} · {}",
+        sender_label(hit.sender_name.as_deref(), &hit.sender),
+        when
+    ))
+    .size(tokens.font.size_body_sm)
+    .color(colors.text_secondary);
     let body = rich_text(highlighted(&hit.body, query, tokens.font.weight_semibold))
         .size(tokens.font.size_body_md)
         .color(colors.text_primary);
@@ -179,10 +183,16 @@ fn hit_view<'a>(
         .into()
 }
 
+/// The name shown for a sender: the display name in the room when known, else the user id.
+fn sender_label<'a>(name: Option<&'a str>, id: &'a UserId) -> &'a str {
+    name.unwrap_or(id.as_str())
+}
+
 /// One message around a hit: its sender and body, in the secondary colour.
 fn context_line(line: &SearchLine) -> Element<'_, Message> {
     let tokens = theme::active();
-    text(format!("{}: {}", line.sender.as_str(), line.body))
+    let sender = sender_label(line.sender_name.as_deref(), &line.sender);
+    text(format!("{}: {}", sender, line.body))
         .size(tokens.font.size_body_sm)
         .color(tokens.colors.text_secondary)
         .into()
@@ -211,11 +221,19 @@ mod tests {
 
     use super::*;
 
+    #[test]
+    fn sender_name_shown_or_user_id() {
+        let id = UserId::from("@ann:example.org");
+        assert_eq!(sender_label(Some("Ann"), &id), "Ann");
+        assert_eq!(sender_label(None, &id), "@ann:example.org");
+    }
+
     fn hit(room: &str, event: &str, body: &str) -> SearchHit {
         SearchHit {
             room: RoomId::from(room),
             event: EventId::from(event),
             sender: UserId::from("@ann:example.org"),
+            sender_name: None,
             ts_ms: 0,
             body: body.to_owned(),
             score: None,

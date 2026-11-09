@@ -14,7 +14,8 @@ use crate::fixtures::screens::message_dialogs as fixtures;
 use crate::registry::{Page, PageMsg, PageView};
 
 /// The page, with fixtures `forward` (the rooms to forward to), `forward_sent_failed` (one copy
-/// sent, one refused), `source` (the JSON of the message), `source_loading` (no answer yet),
+/// sent, one refused), `source` (the JSON of the message), `source_decrypted` (an encrypted
+/// message: its stored JSON and the decrypted one), `source_loading` (no answer yet),
 /// `source_unavailable` (the core has no JSON for the event), `report` (the empty form) and
 /// `report_error` (a reason typed, and the core refuses the report).
 pub fn page() -> Page {
@@ -24,6 +25,7 @@ pub fn page() -> Page {
             "forward",
             "forward_sent_failed",
             "source",
+            "source_decrypted",
             "source_loading",
             "source_unavailable",
             "report",
@@ -48,6 +50,10 @@ fn build(fixture: &str) -> Box<dyn PageView> {
         "source" => {
             state.open_source(fixtures::message());
             log = settle(&mut state, answer_ok);
+        }
+        "source_decrypted" => {
+            state.open_source(fixtures::message());
+            log = settle(&mut state, answer_decrypted);
         }
         "source_loading" => state.open_source(fixtures::message()),
         "source_unavailable" => {
@@ -102,6 +108,7 @@ fn answer_ok(command: &Command) -> Option<Event> {
             Some(Event::Timeline(TimelineEvt::EventSource {
                 request: *request,
                 json: Some(fixtures::source_json()),
+                decrypted: None,
             }))
         }
         _ => None,
@@ -115,6 +122,21 @@ fn answer_no_json(command: &Command) -> Option<Event> {
             Some(Event::Timeline(TimelineEvt::EventSource {
                 request: *request,
                 json: None,
+                decrypted: None,
+            }))
+        }
+        _ => answer_ok(command),
+    }
+}
+
+/// The core's answers for an encrypted event: the stored JSON, and the decrypted one.
+fn answer_decrypted(command: &Command) -> Option<Event> {
+    match command {
+        Command::Timeline(TimelineCmd::GetEventSource { request, .. }) => {
+            Some(Event::Timeline(TimelineEvt::EventSource {
+                request: *request,
+                json: Some(fixtures::encrypted_json()),
+                decrypted: Some(fixtures::source_json()),
             }))
         }
         _ => answer_ok(command),
@@ -196,6 +218,15 @@ mod tests {
     fn source_fixture_shows_the_json() {
         let out = dump("source");
         assert!(out.contains("Room ID: !team:example.org"), "{out}");
+        assert!(out.contains("Lunch at the usual place?"), "{out}");
+    }
+
+    #[test]
+    fn source_decrypted_fixture_shows_both_sections() {
+        let out = dump("source_decrypted");
+        assert!(out.contains("Original event source"), "{out}");
+        assert!(out.contains("Decrypted event source"), "{out}");
+        assert!(out.contains("m.megolm.v1.aes-sha2"), "{out}");
         assert!(out.contains("Lunch at the usual place?"), "{out}");
     }
 

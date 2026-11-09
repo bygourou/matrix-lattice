@@ -18,6 +18,7 @@ pub fn message() -> MessageRef {
     MessageRef {
         room: RoomId::from(MESSAGE_ROOM),
         event: EventId::from("$lunch:example.org"),
+        thread: None,
     }
 }
 
@@ -48,6 +49,25 @@ pub fn source_json() -> String {
         "  \"content\": {\n",
         "    \"msgtype\": \"m.text\",\n",
         "    \"body\": \"Lunch at the usual place?\"\n",
+        "  }\n",
+        "}"
+    )
+    .to_owned()
+}
+
+/// The stored JSON of an encrypted message, as the server holds it, pretty-printed.
+pub fn encrypted_json() -> String {
+    concat!(
+        "{\n",
+        "  \"type\": \"m.room.encrypted\",\n",
+        "  \"event_id\": \"$lunch:example.org\",\n",
+        "  \"room_id\": \"!team:example.org\",\n",
+        "  \"sender\": \"@alina:example.org\",\n",
+        "  \"origin_server_ts\": 1767960000000,\n",
+        "  \"content\": {\n",
+        "    \"algorithm\": \"m.megolm.v1.aes-sha2\",\n",
+        "    \"ciphertext\": \"AwgAEnACgAkLmt6qF84IK5\",\n",
+        "    \"session_id\": \"Xc4hG9bY0dK2jzAcA0nYp2cRjT\"\n",
         "  }\n",
         "}"
     )

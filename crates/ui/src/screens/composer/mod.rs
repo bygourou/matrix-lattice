@@ -4,16 +4,19 @@
 //! what needs the app (clipboard, the file picker, the last editable event) goes out as intents.
 
 mod banner;
+mod commands;
 mod suggest;
 
 use std::sync::Arc;
 
-use iced::widget::{Column, Id, Row, container, operation};
+use commands::Slash;
+use iced::widget::{Column, Id, Row, container, operation, text};
 use iced::{Alignment, Background, Border, Element, Length, Subscription, Task};
 use lattice_core::api::rooms::{Member, RoomSummary};
 use lattice_core::api::settings::{SettingLevel, SettingsCmd, SettingsEvt};
 use lattice_core::api::timeline::{
-    EventItem, EventKey, MessageKind, TextFormat, TextKind, TimelineCmd, TimelineContent,
+    Draft, DraftKind, EventItem, EventKey, MessageKind, TextFormat, TextKind, TimelineCmd,
+    TimelineContent, TimelineEvt,
 };
 use lattice_core::api::{Command, Event, EventId, RequestId, RoomId};
 
@@ -28,7 +31,7 @@ use crate::widgets::composer::{self as editor, Attachment, FormatAction, Out};
 use crate::widgets::emoji_picker;
 use crate::widgets::icon::{self, Icon};
 use crate::widgets::menu::MENU_WIDTH;
-use crate::widgets::tooltip::{self, Position};
+use crate::widgets::tooltip::Position;
 
 /// Longest excerpt of a replied-to message shown in the banner, in characters.
 const EXCERPT_CHARS: usize = 120;
@@ -86,6 +89,16 @@ pub struct State {
     /// The Markdown preference changed and the editor's default format is not set to it yet: an
     /// edit in progress keeps its format, so the change waits for the edit to end.
     format_pending: bool,
+    /// The load of the draft of the open room or thread that is awaited. An answer with another
+    /// request is stale and ignored.
+    draft_request: Option<RequestId>,
+    /// The reply a loaded draft was for, until the app takes it (see [`State::take_pending_reply`]).
+    pending_reply: Option<EventId>,
+    /// Why the last send was refused (an unknown command or bad arguments). Shown above the
+    /// editor until the text changes; the text stays in the editor.
+    command_error: Option<CommandError>,
+    /// The next send is sent as typed, even when it starts with an unknown command name.
+    send_unparsed: bool,
 }
 
 /// What the composer sends.
@@ -149,8 +162,21 @@ impl State {
             intents: Vec::new(),
             prefs: DisplayPrefs::default(),
             format_pending: false,
+            draft_request: None,
+            pending_reply: None,
+            command_error: None,
+            send_unparsed: false,
         }
     }
+}
+
+/// Why the composer refused a send: the text stays in the editor.
+#[derive(Debug, Clone, PartialEq)]
+enum CommandError {
+    /// A name that is no command. The text can still be sent as a message.
+    Unknown(String),
+    /// A command with missing or invalid arguments: the usage line.
+    Invalid(String),
 }
 
 /// Screen messages.
@@ -160,6 +186,8 @@ pub enum Message {
     Editor(editor::Message),
     /// The send button: the same as Enter in the composer.
     Send,
+    /// The button under an unknown command: sends the text as a message, as typed.
+    SendAsMessage,
     /// The close button of the banner: leaves the reply or the edit.
     CancelMode,
     /// A message of the autocomplete popup (a click on a row).
@@ -206,10 +234,19 @@ impl State {
         if self.room == room {
             return;
         }
+        self.switch(room, None);
+    }
+
+    /// Moves the composer to the (room, thread) pair: the draft of the old pair is saved, then the
+    /// text, the banner and the popups are cleared, and the draft of the new pair is loaded.
+    fn switch(&mut self, room: Option<RoomId>, thread: Option<EventId>) {
         // Told while the old room is still the current one.
         self.stop_typing();
+        self.save_draft();
         self.editor.clear();
         self.mode = Mode::Normal;
+        self.pending_reply = None;
+        self.command_error = None;
         // The popup, the picker and the attach menu belong to the old room's draft.
         self.autocomplete = autocomplete::State::default();
         self.autocomplete
@@ -217,10 +254,90 @@ impl State {
         self.editor.set_autocomplete(autocomplete::Routing::Closed);
         self.picker = None;
         self.attach_open = false;
-        self.thread = None;
         self.room = room;
+        self.thread = thread;
         self.editor.set_enabled(self.room.is_some());
         self.settle_format();
+        self.load_draft();
+    }
+
+    /// Queues the save of the draft of the open (room, thread) pair: its text, as a new message
+    /// or as a reply. An empty new message clears the stored draft. An edit saves nothing: its
+    /// text is not a draft.
+    fn save_draft(&mut self) {
+        let Some(room) = self.room.clone() else {
+            return;
+        };
+        let text = self.editor.text();
+        let draft = match &self.mode {
+            Mode::Edit { .. } => return,
+            Mode::Normal if text.is_empty() => None,
+            Mode::Normal => Some(Draft {
+                text,
+                html: None,
+                kind: DraftKind::NewMessage,
+            }),
+            Mode::Reply { event, .. } => Some(Draft {
+                text,
+                html: None,
+                kind: DraftKind::Reply(event.clone()),
+            }),
+        };
+        self.outbox.push(Command::Timeline(TimelineCmd::SaveDraft {
+            room,
+            thread: self.thread.clone(),
+            draft,
+        }));
+    }
+
+    /// Asks the core for the draft of the open (room, thread) pair, and awaits its answer. Without
+    /// a room there is nothing to load.
+    fn load_draft(&mut self) {
+        let Some(room) = self.room.clone() else {
+            self.draft_request = None;
+            return;
+        };
+        let request = RequestId::next();
+        self.draft_request = Some(request);
+        self.outbox.push(Command::Timeline(TimelineCmd::LoadDraft {
+            request,
+            room,
+            thread: self.thread.clone(),
+        }));
+    }
+
+    /// Takes the reply a loaded draft was for. The app starts it as a reply once that message is
+    /// loaded, and drops it otherwise.
+    pub fn take_pending_reply(&mut self) -> Option<EventId> {
+        self.pending_reply.take()
+    }
+
+    /// Applies the answer to a draft load. The text fills the editor only while the composer still
+    /// shows that pair, the editor is empty and no reply or edit is in progress. A reply draft
+    /// keeps its reply as pending. Any other answer just ends the wait.
+    fn draft_loaded(
+        &mut self,
+        request: RequestId,
+        room: &RoomId,
+        thread: &Option<EventId>,
+        draft: Option<&Draft>,
+    ) {
+        if self.draft_request != Some(request) {
+            return;
+        }
+        self.draft_request = None;
+        let Some(draft) = draft else {
+            return;
+        };
+        let shown = self.room.as_ref() == Some(room) && self.thread == *thread;
+        if !shown || !self.editor.is_empty() || self.mode != Mode::Normal {
+            return;
+        }
+        self.editor.set_text(&draft.text);
+        self.answer_autocomplete();
+        if let DraftKind::Reply(event) = &draft.kind {
+            self.pending_reply = Some(event.clone());
+        }
     }
 
     /// Hands the account display settings to the composer: the Ctrl+Enter send key, the default
@@ -265,12 +382,8 @@ impl State {
         if self.room == room && self.thread == root {
             return;
         }
-        self.set_room(room);
-        // Not dead: entering a thread from the main timeline (same room) changes the root too.
-        if self.thread != root {
-            self.attach_open = false;
-        }
-        self.thread = root;
+        // Also within the same room: each thread has a draft of its own.
+        self.switch(room, root);
     }
 
     /// Focuses the editor of this composer after a change of it. The editor has its own id (see
@@ -338,8 +451,9 @@ impl State {
         };
         // An edit has no attach menu: the menu would reappear when the edit ends.
         self.attach_open = false;
+        self.command_error = None;
         let text = match content.kind {
-            MessageKind::Emote => format!("/me {}", content.body),
+            MessageKind::Emote => format!("{EMOTE_PREFIX}{}", content.body),
             _ => content.body.clone(),
         };
         self.editor.set_text(&text);
@@ -369,6 +483,16 @@ impl State {
                         .update(editor::Message::Submit)
                         .map(Message::Editor)
                 }
+            }
+            Message::SendAsMessage => {
+                self.send_unparsed = true;
+                let task = self
+                    .editor
+                    .update(editor::Message::Submit)
+                    .map(Message::Editor);
+                self.drain();
+                self.send_unparsed = false;
+                task
             }
             Message::CancelMode => {
                 self.cancel_mode();
@@ -434,6 +558,19 @@ impl State {
 
     /// Applies a core event: the saved emoji recents and skin tone.
     pub fn on_event(&mut self, event: &Event) {
+        match event {
+            Event::Timeline(TimelineEvt::Draft {
+                request,
+                room,
+                thread,
+                draft,
+            }) => self.draft_loaded(*request, room, thread, draft.as_ref()),
+            Event::Error {
+                request: Some(request),
+                ..
+            } if self.draft_request == Some(*request) => self.draft_request = None,
+            _ => {}
+        }
         if let Event::Settings(
             SettingsEvt::Value {
                 key,
@@ -481,22 +618,18 @@ impl State {
         let spacing = tokens.space.x2;
 
         let attach = self.can_attach().then(|| {
-            tooltip::tooltip(
-                icon::icon_button(
-                    Icon::Attachment,
-                    ICON_SIZE,
-                    Some(app::Message::Composer(Message::ToggleAttachMenu)),
-                ),
+            icon::icon_button_labelled_at(
+                Icon::Attachment,
+                ICON_SIZE,
+                Some(app::Message::Composer(Message::ToggleAttachMenu)),
                 &t!("w6-composer-attach"),
                 Position::Top,
             )
         });
-        let emoji = tooltip::tooltip(
-            icon::icon_button(
-                Icon::Emoji,
-                ICON_SIZE,
-                Some(app::Message::Composer(Message::TogglePicker)),
-            ),
+        let emoji = icon::icon_button_labelled_at(
+            Icon::Emoji,
+            ICON_SIZE,
+            Some(app::Message::Composer(Message::TogglePicker)),
             &t!("w6-composer-emoji"),
             Position::Top,
         );
@@ -520,13 +653,11 @@ impl State {
         )
         .width(Length::Fill);
         let can_send = !self.editor.is_empty() || !self.editor.attachments().is_empty();
-        let send = tooltip::tooltip(
-            icon::icon_button(
-                Icon::SendSolid,
-                ICON_SIZE,
-                can_send.then_some(app::Message::Composer(Message::Send)),
-            ),
-            &t!("w6-composer-send"),
+        let send = icon::icon_button_labelled_at(
+            Icon::SendSolid,
+            ICON_SIZE,
+            can_send.then_some(app::Message::Composer(Message::Send)),
+            &t!("w6-panel-send-message"),
             Position::Top,
         );
 
@@ -551,6 +682,9 @@ impl State {
         if let Some(banner) = banner::view(&self.mode) {
             stack = stack.push(banner);
         }
+        if let Some(error) = self.command_error_view() {
+            stack = stack.push(error);
+        }
         if self.autocomplete.is_open() {
             let popup = autocomplete::view(&self.autocomplete, Arc::clone(&tokens))
                 .map(Message::Autocomplete)
@@ -570,6 +704,40 @@ impl State {
             stack = stack.push(format_bar(self.editor.is_enabled()));
         }
         stack.push(bar).into()
+    }
+
+    /// The line that says why the last send was refused, above the editor. An unknown command
+    /// has a button that sends the text as a message. `None` when nothing was refused.
+    fn command_error_view(&self) -> Option<Element<'_, app::Message>> {
+        let error = self.command_error.as_ref()?;
+        let tokens = theme::active();
+        let colors = &tokens.colors;
+        let mut line = Row::new()
+            .spacing(tokens.space.x2)
+            .align_y(Alignment::Center);
+        let message = match error {
+            CommandError::Unknown(name) => {
+                line = line.push(button::tertiary(
+                    &t!("w11-composer-send-as-message"),
+                    Some(app::Message::Composer(Message::SendAsMessage)),
+                ));
+                t!("w11-composer-unknown-command", command = name.as_str())
+            }
+            CommandError::Invalid(usage) => {
+                t!("w11-composer-invalid-command", usage = usage.as_str())
+            }
+        };
+        line = line.push(
+            text(message)
+                .size(tokens.font.size_root)
+                .color(colors.text_secondary),
+        );
+        Some(
+            container(line)
+                .width(Length::Fill)
+                .padding(tokens.space.x2)
+                .into(),
+        )
     }
 
     /// The attach menu: "File" (enabled) and the kinds not offered yet, shown disabled.
@@ -805,13 +973,49 @@ impl State {
         let Some(room) = self.room.clone() else {
             return;
         };
+        // A line starting with `/` is a command, except in an edit (its text is sent as typed) or
+        // when the user sends an unknown command as a message.
+        let parsed = match self.mode {
+            Mode::Edit { .. } => None,
+            _ if self.send_unparsed => None,
+            _ => commands::parse(&text, &room, format),
+        };
+        let mut body = text;
+        let mut format = format;
+        let mut kind = TextKind::Text;
+        match parsed {
+            None => {}
+            Some(Slash::Send {
+                body: sent,
+                format: sent_format,
+                kind: sent_kind,
+            }) => {
+                body = sent;
+                format = sent_format;
+                kind = sent_kind;
+            }
+            // A command runs; the attachments go out as usual, the text is not a message.
+            Some(Slash::Run(command)) => {
+                self.outbox.push(command);
+                body.clear();
+            }
+            // Refused: the text and the attachments stay in the composer.
+            Some(Slash::Unknown(name)) => {
+                self.command_error = Some(CommandError::Unknown(name));
+                return;
+            }
+            Some(Slash::Invalid { usage }) => {
+                self.command_error = Some(CommandError::Invalid(usage));
+                return;
+            }
+        }
         // A reply with no text sends its reply with the first file, so the files answer it.
         let reply_to = match &self.mode {
-            Mode::Reply { event, .. } if text.is_empty() => Some(event.clone()),
+            Mode::Reply { event, .. } if body.is_empty() => Some(event.clone()),
             _ => None,
         };
-        if !text.is_empty() {
-            let command = self.message(room.clone(), text, format);
+        if !body.is_empty() {
+            let command = self.message(room.clone(), body, format, kind);
             self.outbox.push(Command::Timeline(command));
         }
         if !attachments.is_empty() {
@@ -822,9 +1026,18 @@ impl State {
                 self.send_attachments(&room, attachments, reply_to);
             }
         }
+        // The message replaces the draft it was written in. An edit never had one.
+        if !matches!(self.mode, Mode::Edit { .. }) {
+            self.outbox.push(Command::Timeline(TimelineCmd::SaveDraft {
+                room,
+                thread: self.thread.clone(),
+                draft: None,
+            }));
+        }
         self.editor.clear();
         self.mode = Mode::Normal;
         self.attach_open = false;
+        self.command_error = None;
         self.stop_typing();
     }
 
@@ -852,21 +1065,23 @@ impl State {
         }
     }
 
-    /// The command that sends `text` in the current mode: an edit, a reply, or a new text. In a
-    /// thread, a reply or a new text goes into the thread.
-    fn message(&self, room: RoomId, text: String, format: TextFormat) -> TimelineCmd {
+    /// The command that sends `body` in the current mode: an edit, a reply, or a new text. In a
+    /// thread, a reply or a new text goes into the thread. An edit has no kind: its text is sent
+    /// as typed.
+    fn message(
+        &self,
+        room: RoomId,
+        body: String,
+        format: TextFormat,
+        kind: TextKind,
+    ) -> TimelineCmd {
         let request = RequestId::next();
-        // "/me waves" is an emote. An edit has no kind: its text is sent as typed.
-        let (body, kind) = match text.strip_prefix(EMOTE_PREFIX) {
-            Some(rest) if !rest.trim().is_empty() => (rest.to_owned(), TextKind::Emote),
-            _ => (text.clone(), TextKind::Text),
-        };
         match (&self.mode, &self.thread) {
             (Mode::Edit { key }, _) => TimelineCmd::Edit {
                 request,
                 room,
                 key: key.clone(),
-                body: text,
+                body,
                 format,
             },
             (Mode::Reply { event, .. }, Some(root)) => TimelineCmd::SendThreadText {
@@ -909,6 +1124,7 @@ impl State {
     /// one notice alive and ignores the repeats), and that they stopped when it empties. Nothing
     /// is sent for typing while the typing notifications are off.
     fn text_changed(&mut self) {
+        self.command_error = None;
         if self.room.is_none() {
             return;
         }
@@ -938,6 +1154,7 @@ impl State {
     fn cancel_mode(&mut self) {
         let editing = matches!(self.mode, Mode::Edit { .. });
         self.mode = Mode::Normal;
+        self.command_error = None;
         if editing {
             self.editor.set_text("");
             self.stop_typing();
@@ -1025,7 +1242,7 @@ fn excerpt(body: &str) -> String {
 mod tests {
     use iced::widget::text_editor::{Action, Edit, Motion};
     use lattice_core::api::UserId;
-    use lattice_core::api::rooms::MemberState;
+    use lattice_core::api::rooms::{MemberState, RoomsCmd};
     use lattice_core::api::timeline::MessageContent;
 
     use super::*;
@@ -1038,6 +1255,8 @@ mod tests {
     fn open() -> State {
         let mut state = State::default();
         state.set_room(Some(room()));
+        // The load of the room's draft is not what the tests below look at.
+        let _ = state.take_outbox();
         state
     }
 
@@ -1093,11 +1312,18 @@ mod tests {
             .collect()
     }
 
-    /// The timeline commands in the outbox, without the typing notices.
+    /// The timeline commands in the outbox, without the typing notices and the drafts.
     fn messages(state: &mut State) -> Vec<TimelineCmd> {
         timeline(state)
             .into_iter()
-            .filter(|cmd| !matches!(cmd, TimelineCmd::SetTyping { .. }))
+            .filter(|cmd| {
+                !matches!(
+                    cmd,
+                    TimelineCmd::SetTyping { .. }
+                        | TimelineCmd::SaveDraft { .. }
+                        | TimelineCmd::LoadDraft { .. }
+                )
+            })
             .collect()
     }
 
@@ -2064,5 +2290,327 @@ mod tests {
         }
         let _ = state.update(Message::Format(FormatAction::Bold));
         assert_eq!(state.editor.text(), "say **hello**");
+    }
+
+    /// The draft commands in the outbox, saves and loads, typing notices left out.
+    fn drafts(state: &mut State) -> Vec<TimelineCmd> {
+        timeline(state)
+            .into_iter()
+            .filter(|cmd| {
+                matches!(
+                    cmd,
+                    TimelineCmd::SaveDraft { .. } | TimelineCmd::LoadDraft { .. }
+                )
+            })
+            .collect()
+    }
+
+    /// The request of the draft load queued last. Drains the outbox.
+    fn load_request(state: &mut State) -> RequestId {
+        timeline(state)
+            .iter()
+            .rev()
+            .find_map(|cmd| match cmd {
+                TimelineCmd::LoadDraft { request, .. } => Some(*request),
+                _ => None,
+            })
+            .expect("a draft load was queued")
+    }
+
+    /// The answer of the core to the draft load `request` of the room `room`.
+    fn draft_answer(
+        request: RequestId,
+        room: &RoomId,
+        thread: Option<EventId>,
+        draft: Option<Draft>,
+    ) -> Event {
+        Event::Timeline(TimelineEvt::Draft {
+            request,
+            room: room.clone(),
+            thread,
+            draft,
+        })
+    }
+
+    fn new_message(text: &str) -> Draft {
+        Draft {
+            text: text.to_owned(),
+            html: None,
+            kind: DraftKind::NewMessage,
+        }
+    }
+
+    #[test]
+    fn switching_room_saves_draft_of_old_room() {
+        let mut state = open();
+        type_text(&mut state, "hello");
+        let _ = timeline(&mut state);
+        let other = RoomId::from("!other:example.org");
+        state.set_room(Some(other.clone()));
+        let cmds = drafts(&mut state);
+        assert!(
+            cmds.iter().any(|cmd| matches!(
+                cmd,
+                TimelineCmd::SaveDraft { room: sent, thread: None, draft: Some(draft) }
+                    if *sent == room() && *draft == new_message("hello")
+            )),
+            "{cmds:?}"
+        );
+    }
+
+    #[test]
+    fn switching_room_with_empty_editor_clears_draft() {
+        let mut state = open();
+        let _ = timeline(&mut state);
+        state.set_room(Some(RoomId::from("!other:example.org")));
+        let cmds = drafts(&mut state);
+        assert!(
+            cmds.iter().any(|cmd| matches!(
+                cmd,
+                TimelineCmd::SaveDraft { room: sent, draft: None, .. } if *sent == room()
+            )),
+            "{cmds:?}"
+        );
+    }
+
+    #[test]
+    fn opening_room_loads_its_draft() {
+        let mut state = State::default();
+        state.set_room(Some(room()));
+        let cmds = drafts(&mut state);
+        assert!(
+            matches!(
+                cmds.as_slice(),
+                [TimelineCmd::LoadDraft { room: sent, thread: None, .. }] if *sent == room()
+            ),
+            "{cmds:?}"
+        );
+    }
+
+    #[test]
+    fn loaded_draft_fills_empty_editor() {
+        let mut state = State::default();
+        state.set_room(Some(room()));
+        let request = load_request(&mut state);
+        state.on_event(&draft_answer(
+            request,
+            &room(),
+            None,
+            Some(new_message("half written")),
+        ));
+        assert_eq!(state.editor.text(), "half written");
+        assert_eq!(state.take_pending_reply(), None);
+    }
+
+    #[test]
+    fn loaded_draft_ignored_when_user_typed() {
+        let mut state = State::default();
+        state.set_room(Some(room()));
+        let request = load_request(&mut state);
+        type_text(&mut state, "mine");
+        state.on_event(&draft_answer(
+            request,
+            &room(),
+            None,
+            Some(new_message("stored")),
+        ));
+        assert_eq!(state.editor.text(), "mine");
+    }
+
+    #[test]
+    fn loaded_draft_ignored_when_stale_request() {
+        let mut state = State::default();
+        state.set_room(Some(room()));
+        let stale = load_request(&mut state);
+        let other = RoomId::from("!other:example.org");
+        state.set_room(Some(other.clone()));
+        let current = load_request(&mut state);
+
+        state.on_event(&draft_answer(
+            stale,
+            &room(),
+            None,
+            Some(new_message("old room")),
+        ));
+        assert!(state.editor.is_empty());
+
+        state.on_event(&draft_answer(
+            current,
+            &other,
+            None,
+            Some(new_message("new room")),
+        ));
+        assert_eq!(state.editor.text(), "new room");
+    }
+
+    #[test]
+    fn reply_draft_sets_pending_reply() {
+        let mut state = State::default();
+        state.set_room(Some(room()));
+        let request = load_request(&mut state);
+        let draft = Draft {
+            text: "fine".to_owned(),
+            html: None,
+            kind: DraftKind::Reply(EventId::from("$alice")),
+        };
+        state.on_event(&draft_answer(request, &room(), None, Some(draft)));
+        assert_eq!(state.editor.text(), "fine");
+        assert_eq!(state.take_pending_reply(), Some(EventId::from("$alice")));
+        assert_eq!(state.take_pending_reply(), None);
+    }
+
+    #[test]
+    fn edit_mode_saves_no_draft() {
+        let mut state = open();
+        let _ = state.edit(&event("$own", "@em:example.org", "Fine", true));
+        let _ = timeline(&mut state);
+        state.set_room(Some(RoomId::from("!other:example.org")));
+        let cmds = drafts(&mut state);
+        assert!(
+            !cmds
+                .iter()
+                .any(|cmd| matches!(cmd, TimelineCmd::SaveDraft { .. })),
+            "{cmds:?}"
+        );
+    }
+
+    #[test]
+    fn send_clears_draft() {
+        let mut state = open();
+        type_text(&mut state, "hi");
+        let _ = timeline(&mut state);
+        send(&mut state);
+        let cmds = timeline(&mut state);
+        assert!(
+            cmds.iter().any(|cmd| matches!(
+                cmd,
+                TimelineCmd::SaveDraft { room: sent, thread: None, draft: None } if *sent == room()
+            )),
+            "{cmds:?}"
+        );
+        assert!(
+            cmds.iter()
+                .any(|cmd| matches!(cmd, TimelineCmd::SendText { .. })),
+            "{cmds:?}"
+        );
+    }
+
+    #[test]
+    fn thread_switch_saves_thread_draft() {
+        let mut state = open();
+        state.set_thread(Some(room()), Some(EventId::from("$root")));
+        type_text(&mut state, "in thread");
+        let _ = timeline(&mut state);
+        state.set_thread(Some(room()), Some(EventId::from("$other")));
+        assert!(state.editor.is_empty());
+        let cmds = drafts(&mut state);
+        assert!(
+            cmds.iter().any(|cmd| matches!(
+                cmd,
+                TimelineCmd::SaveDraft { room: sent, thread: Some(root), draft: Some(draft) }
+                    if *sent == room() && *root == EventId::from("$root")
+                        && *draft == new_message("in thread")
+            )),
+            "{cmds:?}"
+        );
+        assert!(
+            cmds.iter().any(|cmd| matches!(
+                cmd,
+                TimelineCmd::LoadDraft { room: sent, thread: Some(root), .. }
+                    if *sent == room() && *root == EventId::from("$other")
+            )),
+            "{cmds:?}"
+        );
+    }
+
+    #[test]
+    fn unknown_command_shows_error_and_keeps_text() {
+        let mut state = open();
+        type_text(&mut state, "/frobnicate now");
+        send(&mut state);
+        assert!(messages(&mut state).is_empty());
+        assert_eq!(state.editor.text(), "/frobnicate now");
+        assert_eq!(
+            state.command_error,
+            Some(CommandError::Unknown("frobnicate".to_owned()))
+        );
+        // Changing the text clears the error.
+        type_text(&mut state, "!");
+        assert_eq!(state.command_error, None);
+    }
+
+    #[test]
+    fn send_as_message_sends_unparsed() {
+        let mut state = open();
+        type_text(&mut state, "/frobnicate now");
+        send(&mut state);
+        let _ = state.update(Message::SendAsMessage);
+        let cmds = messages(&mut state);
+        assert!(
+            matches!(
+                cmds.as_slice(),
+                [TimelineCmd::SendText { body, kind: TextKind::Text, .. }]
+                    if body == "/frobnicate now"
+            ),
+            "{cmds:?}"
+        );
+        assert!(state.editor.is_empty());
+        assert_eq!(state.command_error, None);
+        assert!(!state.send_unparsed);
+    }
+
+    #[test]
+    fn invalid_command_shows_usage_and_keeps_text() {
+        let mut state = open();
+        // "/ban bob": `bob` is no user ID. (A bare "/nick" would first accept the open row.)
+        type_text(&mut state, "/ban bob");
+        send(&mut state);
+        assert!(messages(&mut state).is_empty());
+        assert_eq!(state.editor.text(), "/ban bob");
+        assert!(matches!(
+            state.command_error,
+            Some(CommandError::Invalid(_))
+        ));
+    }
+
+    #[test]
+    fn room_command_runs_and_clears() {
+        let mut state = open();
+        type_text(&mut state, "/topic all hands");
+        send(&mut state);
+        let outbox = state.take_outbox();
+        assert!(
+            outbox.iter().any(|cmd| matches!(
+                cmd,
+                Command::Rooms(RoomsCmd::SetRoomTopic { topic, .. }) if topic == "all hands"
+            )),
+            "{outbox:?}"
+        );
+        assert!(
+            outbox.iter().any(|cmd| matches!(
+                cmd,
+                Command::Timeline(TimelineCmd::SaveDraft { draft: None, .. })
+            )),
+            "{outbox:?}"
+        );
+        assert!(state.editor.is_empty());
+        assert_eq!(state.command_error, None);
+    }
+
+    #[test]
+    fn edit_mode_does_not_parse() {
+        let mut state = open();
+        let mine = event("$own", "@em:example.org", "Fine", true);
+        let _ = state.edit(&mine);
+        state.editor.set_text("/shrug");
+        send(&mut state);
+        let cmds = messages(&mut state);
+        assert!(
+            matches!(
+                cmds.as_slice(),
+                [TimelineCmd::Edit { body, .. }] if body == "/shrug"
+            ),
+            "{cmds:?}"
+        );
     }
 }

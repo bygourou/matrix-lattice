@@ -23,7 +23,7 @@ use lattice_core::api::rooms::{
     SpaceChild, SpaceScope, SpaceSummary,
 };
 use lattice_core::api::settings::{ALL_ROOMS_IN_HOME, SettingLevel, SettingsCmd, SettingsEvt};
-use lattice_core::api::{Command, Event, ListDiff, RequestId, RoomId};
+use lattice_core::api::{Command, Event, ListDiff, RequestId, RoomId, UserId};
 
 use drag::Drag;
 
@@ -69,6 +69,9 @@ pub struct State {
     drag: Option<Drag>,
     /// The rows of the bar, cached: recomputed when the spaces or the expanded ones change.
     rows: Vec<Shown>,
+    /// The rows of the bar as a virtual list: `rows` fed with a reset on each recompute, so that
+    /// only the rows in view are built and measured.
+    bar_list: ListState<Shown>,
     /// Where each joined space is in `spaces`, by ID (rebuilt with `rows`).
     index: HashMap<RoomId, usize>,
     /// The space whose leave waits for the confirmation, if any.
@@ -92,6 +95,9 @@ pub struct State {
     /// own navigation (Home, a space, Explore, the create form) clears it: the selection no
     /// longer applies once the user has moved on.
     select_when_joined: Option<RoomId>,
+    /// The server part of the own user ID: the suffix of the address of a new public space.
+    /// `None` until the app gives the own user (see [`State::set_own_user`]).
+    own_server: Option<String>,
 }
 
 impl Default for State {
@@ -115,6 +121,7 @@ impl Default for State {
             root_order: None,
             drag: None,
             rows: Vec::new(),
+            bar_list: ListState::new(Vec::new()),
             index: HashMap::new(),
             confirm_leave: None,
             leave_failed: false,
@@ -124,6 +131,7 @@ impl Default for State {
             create: None,
             creating: None,
             select_when_joined: None,
+            own_server: None,
         }
     }
 }
@@ -147,8 +155,11 @@ struct CreateSpace {
     topic: String,
     /// The access chosen. Private by default.
     access: RoomAccess,
-    /// The address of a public space, as typed: the local part of the alias (trimmed when sent).
+    /// The address of a public space, as shown and typed: `#local:server` (see [`address`]). It
+    /// follows the name until the user edits it. The local part is what is sent.
     alias: String,
+    /// The user edited the address by hand: the name no longer changes it.
+    alias_edited: bool,
     /// The names of the first rooms, as typed (blank names are skipped when sent). Prefilled
     /// with General and Random, as Element does.
     rooms: [String; ROOM_COUNT],
@@ -167,6 +178,7 @@ impl Default for CreateSpace {
             topic: String::new(),
             access: RoomAccess::Private,
             alias: String::new(),
+            alias_edited: false,
             rooms: [
                 t!("w11-spaces-create-room-general"),
                 t!("w11-spaces-create-room-random"),
@@ -181,7 +193,7 @@ impl CreateSpace {
     /// Whether the name is given, and the address too when the space is public.
     fn details_valid(&self) -> bool {
         !self.name.trim().is_empty()
-            && (self.access == RoomAccess::Private || !self.alias.trim().is_empty())
+            && (self.access == RoomAccess::Private || !address_local(&self.alias).is_empty())
     }
 }
 
@@ -196,6 +208,9 @@ struct Shown {
     expandable: bool,
     /// The children are shown below the row.
     expanded: bool,
+    /// The place of the top-level row the row belongs to: its own place for a top-level row, its
+    /// parent's for a child (a drop on a child lands after that top-level row).
+    place: usize,
 }
 
 /// The context menu of the bar: the space it is about, `None` for the Home button.
@@ -336,6 +351,8 @@ pub enum Message {
     DragCancel,
     /// A message of the explore list (scroll, measures).
     List(virtual_list::Message),
+    /// A message of the bar's virtual list (scroll, measures).
+    BarList(virtual_list::Message),
     /// Opens the explore page of a space.
     Explore(RoomId),
     /// Closes the explore page.
@@ -403,6 +420,8 @@ pub enum Intent {
     /// Opens the picker of the rooms to add to the space: the app gives it the joined rooms
     /// (see [`State::open_add_existing`]).
     AddExisting(RoomId),
+    /// An action failed and the user should know: the app shows this text as an error toast.
+    Error(String),
 }
 
 impl State {
@@ -608,6 +627,8 @@ impl State {
                         tracing::warn!("space move refused, order reverted");
                         self.root_order = None;
                         self.refresh_rows();
+                        self.intents
+                            .push(Intent::Error(t!("w11-space-move-failed")));
                     }
                     None => {}
                 }
@@ -621,7 +642,11 @@ impl State {
         // Scrolling and dragging are passive: they keep the menu and the failure line.
         let passive = matches!(
             message,
-            Message::List(_) | Message::DragStart(_) | Message::DragOver(_) | Message::DragCancel
+            Message::List(_)
+                | Message::BarList(_)
+                | Message::DragStart(_)
+                | Message::DragOver(_)
+                | Message::DragCancel
         );
         if !passive && !matches!(message, Message::OpenMenu(..)) {
             self.menu = None;
@@ -659,6 +684,7 @@ impl State {
             Message::DragDrop => self.drag_drop(),
             Message::DragCancel => self.drag = None,
             Message::List(list) => return self.scroll_list(list),
+            Message::BarList(list) => return self.bar_list.update(list).map(Message::BarList),
             Message::Explore(space) => self.explore(space),
             Message::CloseExplore => {
                 self.create = None;
@@ -691,10 +717,21 @@ impl State {
             Message::AddConfirm => self.confirm_add(),
             Message::AddCancel => self.cancel_add(),
             Message::OpenCreateSpace => self.open_create(),
-            Message::CreateName(name) => self.edit_create(|create| create.name = name),
+            Message::CreateName(name) => {
+                let server = self.own_server.clone();
+                self.edit_create(|create| {
+                    create.name = name;
+                    if !create.alias_edited {
+                        create.alias = address(&address_from_name(&create.name), server.as_deref());
+                    }
+                });
+            }
             Message::CreateTopic(topic) => self.edit_create(|create| create.topic = topic),
             Message::CreateAccess(access) => self.edit_create(|create| create.access = access),
-            Message::CreateAlias(alias) => self.edit_create(|create| create.alias = alias),
+            Message::CreateAlias(alias) => self.edit_create(|create| {
+                create.alias = alias;
+                create.alias_edited = true;
+            }),
             Message::CreateRoom(index, name) => {
                 self.edit_create(|create| {
                     if let Some(room) = create.rooms.get_mut(index) {
@@ -1056,6 +1093,27 @@ impl State {
         }
     }
 
+    /// Whether the create form is open.
+    pub fn create_open(&self) -> bool {
+        self.create.is_some()
+    }
+
+    /// Closes the create form for the Escape key. Returns `false` when no form was open, or
+    /// when it stays open because a creation waits.
+    pub fn close_create(&mut self) -> bool {
+        if self.create.is_none() || self.creating.is_some() {
+            return false;
+        }
+        self.create = None;
+        true
+    }
+
+    /// Keeps the server of the own user ID, for the address of a new public space. Called at
+    /// login, with `None` when there is no user.
+    pub fn set_own_user(&mut self, user: Option<&UserId>) {
+        self.own_server = user.and_then(|user| server_name(&RoomId::from(user.as_str())));
+    }
+
     /// Goes to the next step of the form, when the step is complete. Nothing happens while a
     /// creation waits.
     fn next_create(&mut self) {
@@ -1098,7 +1156,7 @@ impl State {
         let name = create.name.trim().to_owned();
         let topic = Some(create.topic.trim().to_owned()).filter(|topic| !topic.is_empty());
         let access = create.access;
-        let alias = Some(create.alias.trim().to_owned())
+        let alias = Some(address_local(&create.alias).to_owned())
             .filter(|alias| !alias.is_empty() && access == RoomAccess::Public);
         let rooms = create
             .rooms
@@ -1210,15 +1268,26 @@ impl State {
     /// or the expanded ones change.
     fn refresh_rows(&mut self) {
         let root_order = self.root_order.as_deref().unwrap_or(&[]);
+        // Top-level rows are numbered from 0; a child row carries the place of its top-level row.
+        let mut roots = 0;
+        let mut place = 0;
         self.rows = bar::rows(&self.spaces, &self.expanded, root_order)
             .iter()
-            .map(|row| Shown {
-                id: row.space.id.clone(),
-                depth: row.depth,
-                expandable: row.expandable,
-                expanded: row.expanded,
+            .map(|row| {
+                if row.depth == 0 {
+                    place = roots;
+                    roots += 1;
+                }
+                Shown {
+                    id: row.space.id.clone(),
+                    depth: row.depth,
+                    expandable: row.expandable,
+                    expanded: row.expanded,
+                    place,
+                }
             })
             .collect();
+        self.bar_list.apply_diff(ListDiff::Reset(self.rows.clone()));
         self.index = self
             .spaces
             .iter()
@@ -1397,6 +1466,40 @@ fn server_name(id: &RoomId) -> Option<String> {
     id.as_str()
         .split_once(':')
         .map(|(_, server)| server.to_owned())
+}
+
+/// The address of a public space as shown: `#local:server`, or `#local` when the server is not
+/// known. Empty while there is no local part.
+fn address(local: &str, server: Option<&str>) -> String {
+    match (local.is_empty(), server) {
+        (true, _) => String::new(),
+        (false, Some(server)) => format!("#{local}:{server}"),
+        (false, None) => format!("#{local}"),
+    }
+}
+
+/// The local part of an address as typed: the `#` and everything from the first `:` (the
+/// server) are dropped.
+fn address_local(address: &str) -> &str {
+    let address = address.trim().trim_start_matches('#');
+    address
+        .split_once(':')
+        .map_or(address, |(local, _)| local)
+        .trim()
+}
+
+/// The local part a name suggests: lowercase, spaces become `-`, and only `a-z`, `0-9`, `.`,
+/// `_`, `=` and `-` are kept.
+fn address_from_name(name: &str) -> String {
+    name.trim()
+        .to_lowercase()
+        .chars()
+        .filter_map(|c| match c {
+            c if c.is_whitespace() => Some('-'),
+            'a'..='z' | '0'..='9' | '.' | '_' | '=' | '-' => Some(c),
+            _ => None,
+        })
+        .collect()
 }
 
 /// Whether our level in the room of `permissions` reaches the level that sends `m.space.child`
@@ -1997,6 +2100,55 @@ mod tests {
         assert_eq!(ids, vec![RoomId::from("!a:x"), RoomId::from("!b:x")]);
         assert!(state.rows[0].expanded);
         assert_eq!(state.index.get(&RoomId::from("!b:x")), Some(&1));
+    }
+
+    #[test]
+    fn bar_rows_carry_places() {
+        // Top-level spaces are numbered from 0; a child carries the place of its top-level space.
+        let mut state = State::default();
+        state.on_spaces(ListDiff::Reset(vec![
+            space("!a:x", &[]),
+            space("!b:x", &["!a:x"]),
+            space("!c:x", &[]),
+        ]));
+        let _ = state.update(Message::ToggleExpand(RoomId::from("!a:x")));
+        let places: Vec<(RoomId, usize)> = state
+            .rows
+            .iter()
+            .map(|row| (row.id.clone(), row.place))
+            .collect();
+        assert_eq!(
+            places,
+            vec![
+                (RoomId::from("!a:x"), 0),
+                (RoomId::from("!b:x"), 0),
+                (RoomId::from("!c:x"), 1),
+            ]
+        );
+    }
+
+    #[test]
+    fn refresh_rows_resets_bar_list() {
+        let mut state = three_roots();
+        assert_eq!(state.bar_list.items(), state.rows.as_slice());
+
+        // A move recomputes the rows: the list gets the new rows at once.
+        let _ = state.update(Message::Move(RoomId::from("!a:x"), 2));
+        assert_eq!(state.bar_list.items(), state.rows.as_slice());
+        let ids: Vec<RoomId> = state
+            .bar_list
+            .items()
+            .iter()
+            .map(|row| row.id.clone())
+            .collect();
+        assert_eq!(
+            ids,
+            vec![
+                RoomId::from("!b:x"),
+                RoomId::from("!c:x"),
+                RoomId::from("!a:x")
+            ]
+        );
     }
 
     #[test]
@@ -2913,6 +3065,8 @@ mod tests {
         let mut state = joined_state();
         let _ = state.update(Message::OpenCreateSpace);
         let _ = state.update(Message::CreateName("Team".to_owned()));
+        // The address follows the name, so the user clears it to have none.
+        let _ = state.update(Message::CreateAlias(String::new()));
         let _ = state.update(Message::CreateAccess(RoomAccess::Public));
         let _ = state.update(Message::CreateNext);
         let _ = state.update(Message::CreateNext);
@@ -3225,5 +3379,69 @@ mod tests {
             }
         );
         assert!(state.explored().is_none());
+    }
+
+    #[test]
+    fn refused_move_raises_error_intent() {
+        let mut state = three_roots();
+        let _ = state.update(Message::Move(RoomId::from("!a:x"), 2));
+        let (request, _, _) = move_requests(&state.take_outbox())[0].clone();
+        state.on_event(&Event::Error {
+            area: Area::Rooms,
+            request: Some(request),
+            kind: ErrorKind::Forbidden,
+        });
+        assert_eq!(
+            state.take_intents(),
+            vec![Intent::Error(t!("w11-space-move-failed"))]
+        );
+    }
+
+    #[test]
+    fn address_follows_name_until_edited() {
+        let mut state = State::default();
+        state.set_own_user(Some(&UserId::from("@me:example.org")));
+        let _ = state.update(Message::OpenCreateSpace);
+        let _ = state.update(Message::CreateAccess(RoomAccess::Public));
+        let _ = state.update(Message::CreateName("Team Ops!".to_owned()));
+        assert_eq!(address_of(&state), "#team-ops:example.org");
+        let _ = state.update(Message::CreateName("Team Ops 2".to_owned()));
+        assert_eq!(address_of(&state), "#team-ops-2:example.org");
+
+        // Once edited by hand, the name no longer changes the address.
+        let _ = state.update(Message::CreateAlias("#my-own:example.org".to_owned()));
+        let _ = state.update(Message::CreateName("Other".to_owned()));
+        assert_eq!(address_of(&state), "#my-own:example.org");
+        // The local part is what is sent.
+        let _ = state.update(Message::CreateNext);
+        let _ = state.update(Message::CreateNext);
+        let _ = state.update(Message::CreateConfirm);
+        let requests = create_requests(&state.take_outbox());
+        assert_eq!(requests[0].alias.as_deref(), Some("my-own"));
+    }
+
+    #[test]
+    fn address_shows_server_suffix() {
+        assert_eq!(address("team", Some("example.org")), "#team:example.org");
+        assert_eq!(address("team", None), "#team");
+        assert_eq!(address("", Some("example.org")), "");
+        assert_eq!(address_local("#team:example.org"), "team");
+        assert_eq!(address_local(" team "), "team");
+        assert_eq!(address_from_name("Ünïcode & Co."), "ncode--co.");
+
+        let mut state = State::default();
+        state.set_own_user(Some(&UserId::from("@me:example.org")));
+        let _ = state.update(Message::OpenCreateSpace);
+        let _ = state.update(Message::CreateName("Team".to_owned()));
+        assert_eq!(address_of(&state), "#team:example.org");
+    }
+
+    /// The address shown in the create form (empty when there is no form).
+    fn address_of(state: &State) -> String {
+        state
+            .create
+            .as_ref()
+            .map(|create| create.alias.clone())
+            .unwrap_or_default()
     }
 }

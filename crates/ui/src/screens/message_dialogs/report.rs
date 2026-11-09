@@ -220,6 +220,7 @@ mod tests {
         MessageRef {
             room: RoomId::from("!room:example.org"),
             event: EventId::from("$spam"),
+            thread: None,
         }
     }
 

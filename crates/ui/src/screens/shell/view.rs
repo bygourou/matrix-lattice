@@ -12,7 +12,7 @@ use crate::t;
 use crate::theme::{self, Tokens};
 use crate::widgets::button;
 use crate::widgets::icon::{self, Icon};
-use crate::widgets::tooltip::{self, Position};
+use crate::widgets::tooltip::Position;
 
 /// Width of the space bar column, in logical pixels.
 const SPACE_BAR_WIDTH: f32 = 72.0;
@@ -71,12 +71,16 @@ fn space_bar<'a>(
 ) -> Element<'a, app::Message> {
     let mut items = slots;
     items.push(Space::new().height(Length::Fill).into());
-    items.push(tooltip::tooltip(
-        icon::icon_button(Icon::Settings, ICON_SIZE, Some(Message::OpenSettings))
-            .map(app::Message::Shell),
-        &t!("shell-settings"),
-        Position::Right,
-    ));
+    items.push(
+        icon::icon_button_labelled_at(
+            Icon::Settings,
+            ICON_SIZE,
+            Some(Message::OpenSettings),
+            &t!("shell-settings"),
+            Position::Right,
+        )
+        .map(app::Message::Shell),
+    );
     let background = tokens.colors.bg_subtle_secondary;
     container(
         column(items)

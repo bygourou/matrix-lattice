@@ -11,6 +11,7 @@ use lattice_core::api::rooms::RoomSummary;
 use crate::t;
 use crate::theme::{self, fonts};
 use crate::widgets::avatar::Avatar;
+use crate::widgets::button;
 use crate::widgets::icon::{self, Icon};
 use crate::widgets::tooltip::{self, Position};
 
@@ -67,14 +68,21 @@ pub fn view<'a, M: Clone + 'a>(
     }
 
     // Calls are not available yet: the buttons show and do nothing. The voice call uses the
-    // microphone glyph until the set has a voice call icon.
+    // microphone glyph until the set has a voice call icon. Their tooltip says why they are
+    // disabled, so the label (D27) is not the tooltip here.
     let voice = tooltip::tooltip(
-        icon::icon_button::<M>(Icon::MicOn, ICON_SIZE, None),
+        button::labelled(
+            icon::icon_trigger::<M>(Icon::MicOn, ICON_SIZE, None),
+            &t!("w11-a11y-voice-call"),
+        ),
         &t!("w6-room-calls-unavailable"),
         Position::Bottom,
     );
     let video = tooltip::tooltip(
-        icon::icon_button::<M>(Icon::VideoCall, ICON_SIZE, None),
+        button::labelled(
+            icon::icon_trigger::<M>(Icon::VideoCall, ICON_SIZE, None),
+            &t!("w11-a11y-video-call"),
+        ),
         &t!("w6-room-calls-unavailable"),
         Position::Bottom,
     );
@@ -90,11 +98,8 @@ pub fn view<'a, M: Clone + 'a>(
         Some(on_search),
         &t!("w11-search-open"),
     );
-    let info = tooltip::tooltip(
-        icon::icon_button(Icon::Info, ICON_SIZE, Some(on_info)),
-        &t!("w6-room-info"),
-        Position::Bottom,
-    );
+    let info =
+        icon::icon_button_labelled(Icon::Info, ICON_SIZE, Some(on_info), &t!("w6-room-info"));
 
     let content = row![
         avatar,

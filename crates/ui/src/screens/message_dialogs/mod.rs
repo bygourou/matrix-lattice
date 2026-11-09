@@ -23,6 +23,8 @@ pub struct MessageRef {
     pub room: RoomId,
     /// The message (a remote event).
     pub event: EventId,
+    /// The thread root when the message is a thread reply; `None` = the main timeline.
+    pub thread: Option<EventId>,
 }
 
 /// Which dialog is shown.
@@ -156,6 +158,7 @@ mod tests {
         MessageRef {
             room: RoomId::from("!from:example.org"),
             event: EventId::from("$msg"),
+            thread: None,
         }
     }
 

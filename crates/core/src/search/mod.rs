@@ -4,6 +4,7 @@
 
 mod error;
 mod merge;
+mod names;
 mod server;
 
 #[cfg(feature = "search-index")]

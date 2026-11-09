@@ -27,6 +27,9 @@ pub enum HitSource {
 pub struct SearchLine {
     /// The sender.
     pub sender: UserId,
+    /// The sender's display name in the room, from the local state (no request). `None` when
+    /// the room or the member is not known locally: show the user id then.
+    pub sender_name: Option<String>,
     /// The message text (plain).
     pub body: String,
 }
@@ -40,6 +43,9 @@ pub struct SearchHit {
     pub event: EventId,
     /// Who sent it.
     pub sender: UserId,
+    /// The sender's display name in the room, from the local state (no request). `None` when
+    /// the room or the member is not known locally: show the user id then.
+    pub sender_name: Option<String>,
     /// When, in milliseconds since the Unix epoch.
     pub ts_ms: u64,
     /// The message text (plain).

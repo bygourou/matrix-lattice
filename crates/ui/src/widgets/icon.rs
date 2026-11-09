@@ -146,15 +146,6 @@ pub fn icon<'a, M: 'a>(icon: Icon, size: f32, color: Color) -> Element<'a, M> {
         .into()
 }
 
-/// An icon-only button, as an element. The look is [`icon_trigger`]'s.
-pub fn icon_button<'a, M: Clone + 'a>(
-    icon: Icon,
-    size: f32,
-    on_press: Option<M>,
-) -> Element<'a, M> {
-    icon_trigger(icon, size, on_press).into()
-}
-
 /// An icon-only button with the accessible name `label` (D27), shown as its tooltip below the
 /// button. The look is [`icon_trigger`]'s.
 pub fn icon_button_labelled<'a, M: Clone + 'a>(
@@ -163,10 +154,22 @@ pub fn icon_button_labelled<'a, M: Clone + 'a>(
     on_press: Option<M>,
     label: &str,
 ) -> Element<'a, M> {
+    icon_button_labelled_at(icon, size, on_press, label, Position::Bottom)
+}
+
+/// [`icon_button_labelled`] with its tooltip at `position` beside the button, for the controls
+/// whose tooltip is not below them.
+pub fn icon_button_labelled_at<'a, M: Clone + 'a>(
+    icon: Icon,
+    size: f32,
+    on_press: Option<M>,
+    label: &str,
+    position: Position,
+) -> Element<'a, M> {
     tooltip(
         accessible::labelled(icon_trigger(icon, size, on_press), label),
         label,
-        Position::Bottom,
+        position,
     )
 }
 
@@ -215,9 +218,52 @@ pub fn icon_trigger<'a, M: Clone + 'a>(
 
 #[cfg(test)]
 mod tests {
+    use std::any::Any;
     use std::collections::HashSet;
 
+    use iced::advanced::renderer::Headless;
+    use iced::advanced::widget::{Id, Operation};
+    use iced::{Font, Pixels, Rectangle};
+    use iced_test::runtime::user_interface::{Cache, UserInterface};
+
     use super::*;
+    use crate::widgets::accessible::AccessibleLabel;
+
+    /// The accessible names an operation reports, read as `tools/ui-dump` reads them.
+    #[derive(Default)]
+    struct Names(Vec<String>);
+
+    impl Operation for Names {
+        fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation)) {
+            operate(self);
+        }
+
+        fn custom(&mut self, _id: Option<&Id>, _bounds: Rectangle, state: &mut dyn Any) {
+            if let Some(label) = state.downcast_ref::<AccessibleLabel>() {
+                self.0.push(label.0.clone());
+            }
+        }
+    }
+
+    #[test]
+    fn icon_button_labelled_exposes_label() {
+        let mut renderer = iced::futures::executor::block_on(iced::Renderer::new(
+            Font::DEFAULT,
+            Pixels(16.0),
+            Some("tiny-skia"),
+        ))
+        .expect("a tiny-skia renderer");
+        let element: Element<'_, ()> = icon_button_labelled(Icon::Close, 16.0, Some(()), "Close");
+        let mut ui = UserInterface::build(
+            element,
+            iced::Size::new(64.0, 64.0),
+            Cache::default(),
+            &mut renderer,
+        );
+        let mut names = Names::default();
+        ui.operate(&renderer, &mut names);
+        assert_eq!(names.0, ["Close"]);
+    }
 
     #[test]
     fn every_icon_is_an_svg_on_the_24_grid() {

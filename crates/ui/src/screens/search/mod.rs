@@ -25,6 +25,9 @@ const CONTEXT: u8 = 1;
 /// Side of the close button's icon, in logical pixels.
 const ICON_SIZE: f32 = 20.0;
 
+/// Distance from the end of the results, in logical pixels, that asks the next page.
+const NEAR_END: f32 = 200.0;
+
 /// Which messages the search looks in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Scope {
@@ -249,7 +252,16 @@ impl State {
             Message::LoadMore => self.load_more(),
             Message::Open(index) => self.open_hit(index),
             Message::Close => self.close(),
-            Message::List(message) => return self.rows.update(message).map(Message::List),
+            Message::List(message) => {
+                if let virtual_list::Message::Scrolled(viewport) = &message {
+                    self.on_scroll(
+                        viewport.absolute_offset().y,
+                        viewport.bounds().height,
+                        viewport.content_bounds().height,
+                    );
+                }
+                return self.rows.update(message).map(Message::List);
+            }
         }
         Task::none()
     }
@@ -463,6 +475,19 @@ impl State {
         }));
     }
 
+    /// A scroll of the results: near their end, the next page is asked (once, since
+    /// [`State::load_more`] does nothing while a page is in flight). The button stays as well.
+    /// `offset`, `height` and `content` are the scroll offset, the viewport height and the
+    /// height of the whole list.
+    fn on_scroll(&mut self, offset: f32, height: f32, content: f32) {
+        if content <= 0.0 {
+            return;
+        }
+        if content - (offset + height) <= NEAR_END {
+            self.load_more();
+        }
+    }
+
     /// Takes the answer to the request in flight. An answer to another request is stale.
     fn on_results(&mut self, request: RequestId, hits: Vec<SearchHit>, next_page: Option<String>) {
         let Some(pending) = self.pending else {
@@ -558,6 +583,7 @@ mod tests {
             room: RoomId::from(room),
             event: EventId::from(event),
             sender: UserId::from("@ann:example.org"),
+            sender_name: None,
             ts_ms: 0,
             body: "hello there".to_owned(),
             score: None,
@@ -797,5 +823,42 @@ mod tests {
             kind: lattice_core::api::ErrorKind::Network,
         });
         assert_eq!(state.status(), Status::Failed);
+    }
+
+    #[test]
+    fn scroll_near_end_loads_more_once() {
+        let mut state = State::default();
+        state.open(Some(room()));
+        let _ = state.update(Message::Input("a".to_owned()));
+        let _ = state.update(Message::Submit);
+        let first = only_request(&mut state);
+        let _ = state.on_event(&results(
+            first,
+            vec![hit("!room:example.org", "$1")],
+            Some("page-2"),
+        ));
+
+        // Far from the end: no request.
+        state.on_scroll(0.0, 400.0, 5000.0);
+        assert!(take_searches(&mut state).is_empty());
+        // Near the end: one request for the next page, and no second one while it is in flight.
+        state.on_scroll(4500.0, 400.0, 5000.0);
+        state.on_scroll(4550.0, 400.0, 5000.0);
+        let searches = take_searches(&mut state);
+        assert!(
+            matches!(
+                searches.as_slice(),
+                [SearchCmd::Search { page: Some(page), .. }] if page == "page-2"
+            ),
+            "one page expected: {searches:?}"
+        );
+        // No next page: nothing to ask, wherever the scroll is.
+        let second = match &searches[0] {
+            SearchCmd::Search { request, .. } => *request,
+            other => panic!("not a search: {other:?}"),
+        };
+        let _ = state.on_event(&results(second, vec![hit("!room:example.org", "$2")], None));
+        state.on_scroll(4500.0, 400.0, 5000.0);
+        assert!(take_searches(&mut state).is_empty());
     }
 }

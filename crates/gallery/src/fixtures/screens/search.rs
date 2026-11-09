@@ -36,6 +36,7 @@ pub fn messages() -> Vec<SearchHit> {
             sender: UserId::from("@alina:example.org"),
             ts_ms: 1_767_960_000_000,
             body: "Lunch at the usual place?".to_owned(),
+            sender_name: None,
             score: None,
             source: HitSource::Local,
             before: vec![line("@bob:example.org", "Anyone hungry?")],
@@ -47,6 +48,7 @@ pub fn messages() -> Vec<SearchHit> {
             sender: UserId::from("@bob:example.org"),
             ts_ms: 1_767_963_600_000,
             body: "Lunch moved to 13:00".to_owned(),
+            sender_name: None,
             score: None,
             source: HitSource::Local,
             before: Vec::new(),
@@ -58,6 +60,7 @@ pub fn messages() -> Vec<SearchHit> {
             sender: UserId::from("@carol:example.org"),
             ts_ms: 1_767_967_200_000,
             body: "Lunch break before the design review".to_owned(),
+            sender_name: None,
             score: None,
             source: HitSource::Local,
             before: Vec::new(),
@@ -70,6 +73,7 @@ pub fn messages() -> Vec<SearchHit> {
 fn line(sender: &str, body: &str) -> SearchLine {
     SearchLine {
         sender: UserId::from(sender),
+        sender_name: None,
         body: body.to_owned(),
     }
 }

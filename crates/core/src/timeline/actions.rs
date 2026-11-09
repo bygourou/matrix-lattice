@@ -2,6 +2,7 @@
 
 use matrix_sdk::RoomState;
 use matrix_sdk::ruma::OwnedEventId;
+use matrix_sdk::ruma::api::client::room::get_room_event;
 use matrix_sdk::ruma::events::AnySyncTimelineEvent;
 use matrix_sdk::ruma::serde::Raw;
 use serde_json::Value;
@@ -19,26 +20,45 @@ const FORWARDABLE: [&str; 3] = ["m.room.message", "m.sticker", "m.poll.start"];
 
 /// What the open timeline knows of an event.
 struct Known {
-    /// The event as the server sent it (the decrypted one in an E2EE room). `None` for a
+    /// The event as the client shows it (the decrypted one in an E2EE room). `None` for a
     /// local echo, and for a redacted event: the SDK drops its JSON.
     original: Option<Raw<AnySyncTimelineEvent>>,
     /// The latest edit of the event, when it was edited.
     latest_edit: Option<Raw<AnySyncTimelineEvent>>,
     /// The event was redacted.
     redacted: bool,
+    /// The event was decrypted: the server stores it encrypted.
+    encrypted: bool,
+}
+
+/// The JSON the source dialog shows for an event, both indented.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct Sources {
+    /// The event as the server stores it: the encrypted one for an encrypted event.
+    original: Option<String>,
+    /// The event as the client shows it; `Some` only for an encrypted event.
+    decrypted: Option<String>,
 }
 
 /// Handles `TimelineCmd::GetEventSource`: answers `EventSource`, with `None` when the event
-/// is not in the open timeline or has no JSON yet.
+/// is not in the open timeline (or, for a thread reply, in the thread) or has no JSON yet.
 pub(super) async fn event_source(
     reg: &Registry,
     request: RequestId,
     room: RoomId,
+    thread: Option<EventId>,
     event: EventId,
     ctx: &CoreCtx,
 ) {
-    match source_of(reg, &room, &event).await {
-        Ok(json) => ctx.emit(Event::Timeline(TimelineEvt::EventSource { request, json })),
+    match source_of(reg, ctx, &room, thread.as_ref(), &event).await {
+        Ok(Sources {
+            original,
+            decrypted,
+        }) => ctx.emit(Event::Timeline(TimelineEvt::EventSource {
+            request,
+            json: original,
+            decrypted,
+        })),
         Err(kind) => reject(ctx, request, kind),
     }
 }
@@ -48,11 +68,12 @@ pub(super) async fn forward(
     reg: &Registry,
     request: RequestId,
     room: RoomId,
+    thread: Option<EventId>,
     event: EventId,
     to: RoomId,
     ctx: &CoreCtx,
 ) {
-    match forward_of(reg, ctx, &room, &event, &to).await {
+    match forward_of(reg, ctx, &room, thread.as_ref(), &event, &to).await {
         Ok(()) => ctx.emit(Event::Timeline(TimelineEvt::Forwarded { request, to })),
         Err(kind) => reject(ctx, request, kind),
     }
@@ -72,24 +93,64 @@ pub(super) async fn report(
     }
 }
 
-/// The pretty-printed original JSON of `event`, or `None` when it has none to show.
+/// The JSON to show for `event`: nothing when the timeline has no JSON for it. An encrypted
+/// event shows the server's copy (fetched; `None` when the fetch fails) and the decrypted one.
 async fn source_of(
     reg: &Registry,
+    ctx: &CoreCtx,
     room: &RoomId,
+    thread: Option<&EventId>,
     event: &EventId,
-) -> Result<Option<String>, ErrorKind> {
+) -> Result<Sources, ErrorKind> {
     let event = parse_event(event)?;
     let Some(Known {
-        original: Some(original),
+        original: Some(shown),
+        encrypted,
         ..
-    }) = known_event(reg, room, &event).await?
+    }) = known_event(reg, ctx, room, thread, &event).await?
     else {
-        return Ok(None);
+        return Ok(Sources::default());
     };
-    let value = json_value(&original)?;
-    serde_json::to_string_pretty(&value)
-        .map(Some)
-        .map_err(|err| ErrorKind::Other(err.to_string()))
+    let shown = pretty(&shown)?;
+    let stored = if encrypted {
+        fetch_stored(ctx, room, &event).await
+    } else {
+        None
+    };
+    Ok(sources(encrypted, shown, stored))
+}
+
+/// The pair of JSON the source dialog shows: an unencrypted event has only its JSON; an
+/// encrypted one has the stored JSON (`stored`) and the decrypted JSON (`shown`).
+fn sources(encrypted: bool, shown: String, stored: Option<String>) -> Sources {
+    if encrypted {
+        Sources {
+            original: stored,
+            decrypted: Some(shown),
+        }
+    } else {
+        Sources {
+            original: Some(shown),
+            decrypted: None,
+        }
+    }
+}
+
+/// The event as the server stores it, pretty-printed, from `get_room_event`. `None` when the
+/// request fails: the source dialog then shows the decrypted JSON alone.
+async fn fetch_stored(ctx: &CoreCtx, room: &RoomId, event: &OwnedEventId) -> Option<String> {
+    let client = ctx.client()?;
+    let room_id = matrix_sdk::ruma::RoomId::parse(room.as_str()).ok()?;
+    let request = get_room_event::v3::Request::new(room_id, event.clone());
+    let response = match client.send(request).await {
+        Ok(response) => response,
+        Err(err) => {
+            tracing::warn!(error = %err, "the stored event could not be fetched");
+            return None;
+        }
+    };
+    let value: Value = response.event.deserialize_as().ok()?;
+    serde_json::to_string_pretty(&value).ok()
 }
 
 /// Sends the type and content of `event` to `to`. An event the timeline does not hold is
@@ -98,11 +159,12 @@ async fn forward_of(
     reg: &Registry,
     ctx: &CoreCtx,
     room: &RoomId,
+    thread: Option<&EventId>,
     event: &EventId,
     to: &RoomId,
 ) -> Result<(), ErrorKind> {
     let event = parse_event(event)?;
-    let known = known_event(reg, room, &event)
+    let known = known_event(reg, ctx, room, thread, &event)
         .await?
         .ok_or(ErrorKind::NotFound)?;
     let (event_type, content) = forwarded(&known)?;
@@ -132,20 +194,34 @@ async fn report_of(
         .map_err(|err| TimelineError::Sdk(err).kind())
 }
 
-/// What the open timeline of `room` knows of `event`, `None` when the timeline is not open
-/// or the item is not there. Only an open timeline is read: it is never built here.
+/// What the timeline of `room` knows of `event`: the thread `thread` when it is a thread
+/// reply, else the main timeline. `None` when the timeline is not open or the item is not
+/// there. The main timeline is only read when open; a thread timeline is opened by
+/// `registry::thread` when it is not (the thread view that offers the action has it open).
 async fn known_event(
     reg: &Registry,
+    ctx: &CoreCtx,
     room: &RoomId,
+    thread: Option<&EventId>,
     event: &OwnedEventId,
 ) -> Result<Option<Known>, ErrorKind> {
-    let Some(timeline) = reg.cached(room) else {
+    let timeline = match thread {
+        Some(root) => registry::thread(reg, ctx, room, root)
+            .await
+            .map_err(|failure| failure.kind())?,
+        None => match reg.cached(room) {
+            Some(timeline) => timeline,
+            None => return Ok(None),
+        },
+    };
+    let Some(item) = timeline.item_by_event_id(event).await else {
         return Ok(None);
     };
-    Ok(timeline.item_by_event_id(event).await.map(|item| Known {
+    Ok(Some(Known {
         original: item.original_json().cloned(),
         latest_edit: item.latest_edit_json().cloned(),
         redacted: item.content().is_redacted(),
+        encrypted: item.encryption_info().is_some(),
     }))
 }
 
@@ -192,6 +268,12 @@ fn forwarded(known: &Known) -> Result<(String, Value), ErrorKind> {
 fn json_value(raw: &Raw<AnySyncTimelineEvent>) -> Result<Value, ErrorKind> {
     raw.deserialize_as()
         .map_err(|err| ErrorKind::Other(err.to_string()))
+}
+
+/// `raw` as indented JSON.
+fn pretty(raw: &Raw<AnySyncTimelineEvent>) -> Result<String, ErrorKind> {
+    let value = json_value(raw)?;
+    serde_json::to_string_pretty(&value).map_err(|err| ErrorKind::Other(err.to_string()))
 }
 
 /// The SDK form of `id`, or the error to report for a malformed one.
@@ -455,6 +537,7 @@ mod tests {
             &reg,
             request,
             room.clone(),
+            None,
             EventId::from("$orig:localhost"),
             &ctx,
         )
@@ -487,6 +570,7 @@ mod tests {
             &reg,
             request,
             room.clone(),
+            None,
             EventId::from("$unknown:localhost"),
             &ctx,
         )
@@ -498,6 +582,7 @@ mod tests {
             Some(Event::Timeline(TimelineEvt::EventSource {
                 request,
                 json: None,
+                decrypted: None,
             }))
         );
     }
@@ -539,6 +624,7 @@ mod tests {
             &reg,
             request,
             room.clone(),
+            None,
             EventId::from("$orig:localhost"),
             RoomId::from(TARGET),
             &ctx,
@@ -604,6 +690,7 @@ mod tests {
             &reg,
             request,
             room.clone(),
+            None,
             EventId::from("$orig:localhost"),
             RoomId::from(TARGET),
             &ctx,
@@ -637,6 +724,7 @@ mod tests {
             &reg,
             request,
             room.clone(),
+            None,
             EventId::from("$unknown:localhost"),
             RoomId::from(TARGET),
             &ctx,
@@ -677,6 +765,7 @@ mod tests {
             &reg,
             request,
             room.clone(),
+            None,
             EventId::from("$orig:localhost"),
             RoomId::from(TARGET),
             &ctx,
@@ -716,6 +805,7 @@ mod tests {
             &reg,
             request,
             room.clone(),
+            None,
             EventId::from("$orig:localhost"),
             RoomId::from("!nowhere:localhost"),
             &ctx,
@@ -757,6 +847,7 @@ mod tests {
             &reg,
             request,
             room.clone(),
+            None,
             EventId::from("$utd:localhost"),
             RoomId::from(TARGET),
             &ctx,
@@ -806,6 +897,7 @@ mod tests {
             &reg,
             request,
             room.clone(),
+            None,
             EventId::from("$topic:localhost"),
             RoomId::from(TARGET),
             &ctx,
@@ -865,6 +957,7 @@ mod tests {
             &reg,
             request,
             room.clone(),
+            None,
             EventId::from("$orig:localhost"),
             RoomId::from(TARGET),
             &ctx,
@@ -948,5 +1041,189 @@ mod tests {
         };
         assert_eq!(got, request);
         assert!(matches!(kind, ErrorKind::Other(_)), "{kind:?}");
+    }
+
+    const THREAD_ROOT: &str = "$root:localhost";
+    const THREAD_REPLY: &str = "$reply:localhost";
+
+    /// A reply to the thread of `THREAD_ROOT`, sent by `sender`.
+    fn thread_reply(sender: &str) -> Value {
+        json!({
+            "type": "m.room.message",
+            "event_id": THREAD_REPLY,
+            "sender": sender,
+            "origin_server_ts": 1_700_000_000_001u64,
+            "content": {
+                "msgtype": "m.text",
+                "body": "in the thread",
+                "m.relates_to": {
+                    "rel_type": "m.thread",
+                    "event_id": THREAD_ROOT,
+                    "is_falling_back": true,
+                    "m.in_reply_to": { "event_id": THREAD_ROOT },
+                },
+            },
+        })
+    }
+
+    /// Serves the root of the thread and its reply, for any room (what `registry::thread`
+    /// fetches).
+    async fn mount_thread(server: &MatrixMockServer, sender: &str) {
+        Mock::given(method("GET"))
+            .and(path_regex(r"/_matrix/client/v3/rooms/[^/]+/event/[^/]+$"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "type": "m.room.message",
+                "event_id": THREAD_ROOT,
+                "sender": sender,
+                "origin_server_ts": 1_700_000_000_000u64,
+                "content": { "msgtype": "m.text", "body": "root" },
+            })))
+            .mount(server.server())
+            .await;
+        Mock::given(method("GET"))
+            .and(path_regex(
+                r"/_matrix/client/v1/rooms/[^/]+/relations/[^/]+(/m\.thread)?$",
+            ))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "chunk": [thread_reply(sender)],
+                "prev_batch": null,
+            })))
+            .mount(server.server())
+            .await;
+    }
+
+    #[tokio::test]
+    async fn source_of_thread_reply_reads_thread_timeline() {
+        let (server, client) = logged_in_room().await;
+        let own = client.user_id().unwrap().to_owned();
+        let (_dir, ctx, mut rx) = context(&client);
+        let reg = Registry::default();
+        let room = RoomId::from(ROOM);
+        mount_thread(&server, own.as_str()).await;
+        registry::paginate_thread(
+            &reg,
+            RequestId::next(),
+            room.clone(),
+            EventId::from(THREAD_ROOT),
+            20,
+            &ctx,
+        )
+        .await;
+        let thread = registry::thread(&reg, &ctx, &room, &EventId::from(THREAD_ROOT))
+            .await
+            .unwrap();
+        wait_for_event(
+            &thread,
+            &own,
+            &EventKey::Remote(EventId::from(THREAD_REPLY)),
+            |_| true,
+        )
+        .await;
+        let request = RequestId::next();
+
+        event_source(
+            &reg,
+            request,
+            room.clone(),
+            Some(EventId::from(THREAD_ROOT)),
+            EventId::from(THREAD_REPLY),
+            &ctx,
+        )
+        .await;
+
+        let answer = answer_to(&mut rx, request).await;
+        let Some(Event::Timeline(TimelineEvt::EventSource {
+            json: Some(json), ..
+        })) = answer
+        else {
+            panic!("the thread reply has no source: {answer:?}");
+        };
+        let value: Value = serde_json::from_str(&json).expect("the source is JSON");
+        assert_eq!(value["event_id"], THREAD_REPLY);
+        assert_eq!(value["content"]["body"], "in the thread");
+    }
+
+    #[tokio::test]
+    async fn forward_thread_reply_sends_copy() {
+        let (server, client) = logged_in_room().await;
+        let own = client.user_id().unwrap().to_owned();
+        let (_dir, ctx, mut rx) = context(&client);
+        let reg = Registry::default();
+        let room = RoomId::from(ROOM);
+        mount_thread(&server, own.as_str()).await;
+        registry::paginate_thread(
+            &reg,
+            RequestId::next(),
+            room.clone(),
+            EventId::from(THREAD_ROOT),
+            20,
+            &ctx,
+        )
+        .await;
+        let thread = registry::thread(&reg, &ctx, &room, &EventId::from(THREAD_ROOT))
+            .await
+            .unwrap();
+        wait_for_event(
+            &thread,
+            &own,
+            &EventKey::Remote(EventId::from(THREAD_REPLY)),
+            |_| true,
+        )
+        .await;
+        server
+            .sync_joined_room(&client, room_id!("!target:localhost"))
+            .await;
+        mock_send(&server).await;
+        let request = RequestId::next();
+
+        forward(
+            &reg,
+            request,
+            room.clone(),
+            Some(EventId::from(THREAD_ROOT)),
+            EventId::from(THREAD_REPLY),
+            RoomId::from(TARGET),
+            &ctx,
+        )
+        .await;
+
+        assert_eq!(
+            answer_to(&mut rx, request).await,
+            Some(Event::Timeline(TimelineEvt::Forwarded {
+                request,
+                to: RoomId::from(TARGET),
+            }))
+        );
+        let sent = bodies_sent(&server, "PUT", "/send/m.room.message/").await;
+        assert_eq!(sent.len(), 1, "the copy was not sent once: {sent:?}");
+        assert_eq!(sent[0]["body"], "in the thread");
+        assert!(sent[0].get("m.relates_to").is_none(), "{}", sent[0]);
+    }
+
+    /// The JSON pair of an encrypted event: the stored one and the decrypted one. A decrypted
+    /// item needs a megolm session, which the mocks do not build; the pair is tested here.
+    #[test]
+    fn source_of_encrypted_event_has_both() {
+        assert_eq!(
+            sources(true, "decrypted".to_owned(), Some("stored".to_owned())),
+            Sources {
+                original: Some("stored".to_owned()),
+                decrypted: Some("decrypted".to_owned()),
+            }
+        );
+        assert_eq!(
+            sources(true, "decrypted".to_owned(), None),
+            Sources {
+                original: None,
+                decrypted: Some("decrypted".to_owned()),
+            }
+        );
+        assert_eq!(
+            sources(false, "plain".to_owned(), None),
+            Sources {
+                original: Some("plain".to_owned()),
+                decrypted: None,
+            }
+        );
     }
 }

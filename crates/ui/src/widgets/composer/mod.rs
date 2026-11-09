@@ -506,7 +506,11 @@ impl State {
             Message::ToggleFormat => {
                 if self.enabled {
                     self.format = match self.format {
-                        TextFormat::Plain => TextFormat::Markdown,
+                        // The slash formats (Html, Rainbow) are never the editor's own: they
+                        // toggle as Markdown.
+                        TextFormat::Plain | TextFormat::Html | TextFormat::Rainbow => {
+                            TextFormat::Markdown
+                        }
                         TextFormat::Markdown => TextFormat::Plain,
                     };
                 }

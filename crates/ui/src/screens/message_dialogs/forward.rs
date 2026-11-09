@@ -160,6 +160,7 @@ impl State {
         self.outbox.push(Command::Timeline(TimelineCmd::Forward {
             request,
             room: message.room,
+            thread: message.thread,
             event: message.event,
             to: to.clone(),
         }));
@@ -266,6 +267,7 @@ mod tests {
         MessageRef {
             room: RoomId::from("!from:example.org"),
             event: EventId::from("$msg"),
+            thread: None,
         }
     }
 
@@ -309,6 +311,25 @@ mod tests {
         }));
 
         assert_eq!(state.progress_for(&to), Some(Progress::Sent));
+    }
+
+    #[test]
+    fn forward_of_thread_reply_sends_the_thread_root() {
+        let mut state = State::default();
+        let thread = MessageRef {
+            thread: Some(EventId::from("$root")),
+            ..message()
+        };
+        state.open(thread, &[room("!design:example.org", "Design")]);
+        state.update(Message::Send(RoomId::from("!design:example.org")));
+        let commands = state.take_outbox();
+        match commands.as_slice() {
+            [Command::Timeline(TimelineCmd::Forward { thread, event, .. })] => {
+                assert_eq!(thread, &Some(EventId::from("$root")));
+                assert_eq!(event, &EventId::from("$msg"));
+            }
+            other => panic!("one forward expected: {other:?}"),
+        }
     }
 
     #[test]
