@@ -230,6 +230,17 @@ From wave 4's open items and gaps. Same rules as wave 4.
 ## Next features (wave 6)
 
 From wave 5's open items and gaps. Same rules as wave 5.
+W9 order: the missing user-visible features first (F30–F34), then the polish (F27, F28, F29, F25,
+F26, F21b), then the W3 signal.
+
+- [ ] **F30 Link previews and pills** (3.14, 3.17): URL previews under messages (respecting the
+  preview settings and encrypted-room default off), user/room pills in messages and the composer.
+- [ ] **F31 Registration and forgot password** (1.6, 1.7, 6.1 M2): password registration with the
+  server's UIA flows (terms, email; captcha shows a fallback link), password reset by email.
+- [ ] **F32 Room upgrade and moderation extras** (2.15, 2.18): upgrade dialog from room settings
+  Advanced, tombstone banner with "go to new room"; banned users list and unban.
+- [ ] **F33 Polls** (3.10): create, vote, end, results tiles.
+- [ ] **F34 Jump to date and A–Z sort** (3.18, 2.19).
 
 - [ ] **F21b Wave 4 gaps, rest**: failed first room of a new space shown (core: answer the room
   creations with a request or the room name); live "show hidden events"; timestamps on hover when
