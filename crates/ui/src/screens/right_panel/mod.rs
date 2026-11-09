@@ -1,21 +1,28 @@
 //! Right panel: room info (6.7). The summary of the open room, its people list and the info of one
-//! member, the pinned messages, the extensions (placeholder) and the link to the room settings.
+//! member, the pinned messages, the threads and the files of the room (from the server, one page
+//! at a time), the extensions (placeholder) and the link to the room settings.
 //! The app gives it the open room ([`State::set_room`]) and the diffs of the room's member list
 //! ([`State::on_members`]); the composer's autocomplete reads the same list through
 //! [`State::members`]. Commands to the core go out through [`State::take_outbox`], requests to
 //! the app through [`State::take_intents`].
 
+mod files;
 mod member;
 mod people;
 mod pinned;
 mod summary;
+mod threads;
 
 use std::collections::HashSet;
 
 use iced::widget::{column, container, text};
 use iced::{Element, Length, Task};
+use lattice_core::api::media::MediaRef;
 use lattice_core::api::rooms::{Member, MemberState, RoomSummary, RoomsCmd, RoomsEvt};
-use lattice_core::api::{Command, Event, EventId, ListDiff, RequestId, RoomId, UserId};
+use lattice_core::api::timeline::{RoomFile, ThreadRoot};
+use lattice_core::api::{
+    Command, Event, EventId, ListDiff, RequestId, RoomId, TimelineCmd, TimelineEvt, UserId,
+};
 
 use crate::t;
 use crate::theme::{self, fonts};
@@ -54,6 +61,16 @@ pub struct State {
     failed: bool,
     /// The pinned messages of the open room, and the unpins in flight.
     pinned: pinned::Pinned,
+    /// The threads of the open room, one page at a time.
+    threads: Paged<ThreadRoot>,
+    /// The files of the open room, one page at a time.
+    files: Paged<RoomFile>,
+    /// The users we ignore, as the core last listed them.
+    ignored: HashSet<UserId>,
+    /// The ignored-users list asked for, while its answer is awaited.
+    ignored_request: Option<RequestId>,
+    /// The ignore or unignore in flight. While it is, the ignore buttons are disabled.
+    ignoring: Option<IgnoreAction>,
     /// The kick or ban waiting for its confirmation.
     confirm: Option<Confirm>,
     /// The reason typed in the confirmation.
@@ -76,8 +93,155 @@ pub enum Page {
     Member(UserId),
     /// The pinned messages of the room.
     Pinned,
+    /// The threads of the room, from the server.
+    Threads,
+    /// The files of the room, from the server.
+    Files,
     /// The extensions (placeholder).
     Extensions,
+}
+
+/// A paginated list from the server: the rows so far, the token of the next page, and the page
+/// in flight. The first page replaces the rows, the next ones are appended. An answer for a
+/// request that is not the one awaited is ignored.
+#[derive(Debug)]
+pub struct Paged<T> {
+    /// The page whose answer is awaited.
+    pending: Option<Pending>,
+    /// The rows so far, in the server's order.
+    rows: Vec<T>,
+    /// The token of the next page; `None` at the end of the list.
+    next: Option<String>,
+    /// At least one page was answered, the empty ones included.
+    loaded: bool,
+    /// The last page asked failed.
+    failed: bool,
+}
+
+/// The page awaited: its request, and whether it is the first one (it replaces the rows).
+#[derive(Debug, Clone, Copy)]
+struct Pending {
+    request: RequestId,
+    first: bool,
+}
+
+impl<T> Default for Paged<T> {
+    fn default() -> Self {
+        Self {
+            pending: None,
+            rows: Vec::new(),
+            next: None,
+            loaded: false,
+            failed: false,
+        }
+    }
+}
+
+impl<T> Paged<T> {
+    /// Starts the list again with its first page, sent as `request`. The rows so far go, and the
+    /// answer of any previous request is ignored.
+    pub fn open(&mut self, request: RequestId) {
+        *self = Self {
+            pending: Some(Pending {
+                request,
+                first: true,
+            }),
+            ..Self::default()
+        };
+    }
+
+    /// Forgets the rows and the requests: the room changed, or the page closed.
+    pub fn clear(&mut self) {
+        *self = Self::default();
+    }
+
+    /// Whether the next page can be asked: there is one, and no page is in flight.
+    pub fn can_load_more(&self) -> bool {
+        self.pending.is_none() && self.next.is_some()
+    }
+
+    /// Starts the next page as `request`, from the token of the last answer. Returns the token,
+    /// or `None` when no page can be asked.
+    pub fn load_more(&mut self, request: RequestId) -> Option<String> {
+        if !self.can_load_more() {
+            return None;
+        }
+        self.pending = Some(Pending {
+            request,
+            first: false,
+        });
+        self.failed = false;
+        self.next.clone()
+    }
+
+    /// Takes the answer to `request`: its rows and the token of the next page. Returns whether
+    /// the answer was the one awaited.
+    pub fn answer(&mut self, request: RequestId, rows: Vec<T>, next: Option<String>) -> bool {
+        let Some(pending) = self.take_pending(request) else {
+            return false;
+        };
+        if pending.first {
+            self.rows = rows;
+        } else {
+            self.rows.extend(rows);
+        }
+        self.next = next;
+        self.loaded = true;
+        self.failed = false;
+        true
+    }
+
+    /// Takes the failure of `request` when it is the one awaited. Returns whether it was.
+    pub fn fail(&mut self, request: RequestId) -> bool {
+        if self.take_pending(request).is_none() {
+            return false;
+        }
+        self.failed = true;
+        true
+    }
+
+    /// Clears the page in flight when it is `request`.
+    fn take_pending(&mut self, request: RequestId) -> Option<Pending> {
+        match self.pending {
+            Some(pending) if pending.request == request => {
+                self.pending = None;
+                Some(pending)
+            }
+            _ => None,
+        }
+    }
+
+    /// The rows so far.
+    pub fn rows(&self) -> &[T] {
+        &self.rows
+    }
+
+    /// Whether a page is in flight.
+    pub fn loading(&self) -> bool {
+        self.pending.is_some()
+    }
+
+    /// Whether at least one page was answered.
+    pub fn loaded(&self) -> bool {
+        self.loaded
+    }
+
+    /// Whether the last page asked failed.
+    pub fn failed(&self) -> bool {
+        self.failed
+    }
+
+    /// Whether the server has more pages.
+    pub fn has_next(&self) -> bool {
+        self.next.is_some()
+    }
+}
+
+/// An ignore or unignore waiting for its answer: the request sent, and the user it is about.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct IgnoreAction {
+    request: RequestId,
+    user: UserId,
 }
 
 /// A kick or a ban waiting for its confirmation, with the member it is about.
@@ -135,6 +299,22 @@ pub enum Message {
     SetPower(UserId, i64),
     /// Removes a pinned message.
     Unpin(EventId),
+    /// Opens the threads of the room, first page.
+    OpenThreads,
+    /// Loads the next page of threads (or retries the failed one).
+    LoadMoreThreads,
+    /// Opens the files of the room, first page.
+    OpenFiles,
+    /// Loads the next page of files (or retries the failed one).
+    LoadMoreFiles,
+    /// Opens the thread rooted on this event.
+    OpenThreadRoot(EventId),
+    /// Asks where to save the file of this event, then downloads it.
+    SaveFile(EventId),
+    /// Ignores a user.
+    Ignore(UserId),
+    /// Stops ignoring a user.
+    Unignore(UserId),
 }
 
 /// What the panel asks the app to do.
@@ -146,12 +326,17 @@ pub enum Intent {
     Verify(UserId),
     /// Open the settings of the room.
     OpenSettings(RoomId),
+    /// Open the thread rooted on this event in the timeline.
+    OpenThread(EventId),
+    /// Save a file of the room: the source to download, and the name it has.
+    SaveFile { source: MediaRef, name: String },
 }
 
 impl State {
     /// Sets the open room and its summary, when the app has it. A new room id clears the member
     /// list, the filter, the pinned messages and the pending requests, and goes back to the
-    /// summary. The same id keeps them, and takes the summary as it comes.
+    /// summary, and drops the ignored users and the ignore in flight. The same id keeps them, and
+    /// takes the summary as it comes.
     pub fn set_room(&mut self, room: Option<RoomId>, summary: Option<RoomSummary>) {
         if self.room_id != room {
             self.members.clear();
@@ -161,6 +346,11 @@ impl State {
             self.pending.clear();
             self.failed = false;
             self.pinned.clear();
+            self.threads.clear();
+            self.files.clear();
+            self.ignored.clear();
+            self.ignored_request = None;
+            self.ignoring = None;
             self.cancel_confirm();
         }
         self.room_id = room;
@@ -198,22 +388,63 @@ impl State {
         &self.members
     }
 
-    /// Applies a core event: the pinned list, and the answers of the member and unpin actions. An
-    /// error of one of them is shown on its page.
+    /// Applies a core event: the pinned list, the threads and the files, the ignored users, and
+    /// the answers of the member and unpin actions. An error of one of them is shown on its page.
     pub fn on_event(&mut self, event: &Event) {
         match event {
             Event::Rooms(RoomsEvt::ActionDone { request } | RoomsEvt::DmReady { request, .. }) => {
                 self.pending.remove(request);
                 self.pinned.unpin_done(*request);
+                if self.release_ignore(*request) {
+                    self.refresh_ignored();
+                }
             }
             Event::Rooms(RoomsEvt::PinnedEvents { request, events }) => {
                 self.pinned.answer(*request, events.clone());
+            }
+            Event::Rooms(RoomsEvt::IgnoredUsers { request, users }) => {
+                if self.ignored_request == Some(*request) {
+                    self.ignored = users.iter().cloned().collect();
+                    self.ignored_request = None;
+                }
+            }
+            Event::Timeline(TimelineEvt::Threads {
+                request,
+                room,
+                threads,
+                next,
+            }) => {
+                if self.room_id.as_ref() == Some(room) {
+                    self.threads.answer(*request, threads.clone(), next.clone());
+                }
+            }
+            Event::Timeline(TimelineEvt::Files {
+                request,
+                room,
+                files,
+                next,
+            }) => {
+                if self.room_id.as_ref() == Some(room) {
+                    self.files.answer(*request, files.clone(), next.clone());
+                }
             }
             Event::Error {
                 request: Some(request),
                 ..
             } => {
-                if self.pinned.fail(*request) {
+                if self.pinned.fail(*request)
+                    || self.threads.fail(*request)
+                    || self.files.fail(*request)
+                {
+                    return;
+                }
+                if self.ignored_request == Some(*request) {
+                    self.ignored_request = None;
+                    self.failed = true;
+                    return;
+                }
+                if self.release_ignore(*request) {
+                    self.failed = true;
                     return;
                 }
                 self.pinned.unpin_failed(*request);
@@ -229,6 +460,21 @@ impl State {
         &self.pinned
     }
 
+    /// The threads of the open room, for the page and the tests.
+    pub fn threads(&self) -> &Paged<ThreadRoot> {
+        &self.threads
+    }
+
+    /// The files of the open room, for the page and the tests.
+    pub fn files(&self) -> &Paged<RoomFile> {
+        &self.files
+    }
+
+    /// Whether `user` is ignored, as the core last listed them.
+    pub fn is_ignored(&self, user: &UserId) -> bool {
+        self.ignored.contains(user)
+    }
+
     /// Handles a message.
     pub fn update(&mut self, message: Message) -> Task<Message> {
         match message {
@@ -237,9 +483,22 @@ impl State {
                 if self.is_listed(&user) {
                     self.failed = false;
                     self.set_page(Page::Member(user));
+                    self.refresh_ignored();
                 }
             }
             Message::OpenPinned => self.open_pinned(),
+            Message::OpenThreads => self.open_threads(),
+            Message::LoadMoreThreads => self.load_more_threads(),
+            Message::OpenFiles => self.open_files(),
+            Message::LoadMoreFiles => self.load_more_files(),
+            Message::OpenThreadRoot(root) => self.intents.push(Intent::OpenThread(root)),
+            Message::SaveFile(event) => {
+                if let Some((source, name)) = files::save_target(self.files.rows(), &event) {
+                    self.intents.push(Intent::SaveFile { source, name });
+                }
+            }
+            Message::Ignore(user) => self.set_ignored(user, true),
+            Message::Unignore(user) => self.set_ignored(user, false),
             Message::OpenExtensions => self.set_page(Page::Extensions),
             Message::OpenSettings => {
                 self.cancel_confirm();
@@ -248,12 +507,20 @@ impl State {
                 }
             }
             Message::Back => {
-                if self.page == Page::Pinned {
-                    self.pinned.clear();
+                match self.page {
+                    Page::Pinned => self.pinned.clear(),
+                    Page::Threads => self.threads.clear(),
+                    Page::Files => self.files.clear(),
+                    _ => {}
                 }
                 let page = match self.page {
                     Page::Member(_) => Page::People,
-                    Page::People | Page::Summary | Page::Pinned | Page::Extensions => Page::Summary,
+                    Page::People
+                    | Page::Summary
+                    | Page::Pinned
+                    | Page::Threads
+                    | Page::Files
+                    | Page::Extensions => Page::Summary,
                 };
                 self.failed = false;
                 self.set_page(page);
@@ -330,17 +597,20 @@ impl State {
             }
             Page::People => people::view(self.people(), self.filter.as_str()),
             Page::Pinned => pinned::view(&self.pinned, &self.members, self.failed),
+            Page::Threads => threads::view(&self.threads, &self.members),
+            Page::Files => files::view(&self.files, &self.members),
             Page::Extensions => extensions_view(),
             Page::Member(user) => match self.members.iter().find(|m| &m.id == user) {
                 Some(member) => {
-                    let is_self = self.own_user.as_ref() == Some(&member.id);
                     let actions = member::Actions {
-                        is_self,
+                        is_self: self.is_self(&member.id),
                         can_moderate: self.can_moderate(member),
                         own_power: self.power_editor(member),
                         confirm: self.confirm.as_ref().filter(|c| c.user() == &member.id),
                         reason: self.reason.as_str(),
                         failed: self.failed,
+                        ignored: self.is_ignored(&member.id),
+                        ignore_busy: self.ignoring.is_some(),
                     };
                     member::view(member, actions)
                 }
@@ -361,6 +631,120 @@ impl State {
         self.set_page(Page::Pinned);
         self.outbox
             .push(Command::Rooms(RoomsCmd::GetPinnedEvents { request, room }));
+    }
+
+    /// Opens the threads of the room, first page. A new open replaces the request of the previous
+    /// one.
+    fn open_threads(&mut self) {
+        let Some(room) = self.room_id.clone() else {
+            return;
+        };
+        let request = RequestId::next();
+        self.threads.open(request);
+        self.set_page(Page::Threads);
+        self.outbox
+            .push(Command::Timeline(TimelineCmd::ListThreads {
+                request,
+                room,
+                from: None,
+            }));
+    }
+
+    /// Asks the next page of threads, or retries the failed one: both start from the token of the
+    /// last answer.
+    fn load_more_threads(&mut self) {
+        let Some(room) = self.room_id.clone() else {
+            return;
+        };
+        let request = RequestId::next();
+        if let Some(from) = self.threads.load_more(request) {
+            self.outbox
+                .push(Command::Timeline(TimelineCmd::ListThreads {
+                    request,
+                    room,
+                    from: Some(from),
+                }));
+        }
+    }
+
+    /// Opens the files of the room, first page. A new open replaces the request of the previous
+    /// one.
+    fn open_files(&mut self) {
+        let Some(room) = self.room_id.clone() else {
+            return;
+        };
+        let request = RequestId::next();
+        self.files.open(request);
+        self.set_page(Page::Files);
+        self.outbox.push(Command::Timeline(TimelineCmd::ListFiles {
+            request,
+            room,
+            from: None,
+        }));
+    }
+
+    /// Asks the next page of files, or retries the failed one: both start from the token of the
+    /// last answer.
+    fn load_more_files(&mut self) {
+        let Some(room) = self.room_id.clone() else {
+            return;
+        };
+        let request = RequestId::next();
+        if let Some(from) = self.files.load_more(request) {
+            self.outbox.push(Command::Timeline(TimelineCmd::ListFiles {
+                request,
+                room,
+                from: Some(from),
+            }));
+        }
+    }
+
+    /// Ignores `user` (`ignore`) or stops ignoring them. One at a time: while one is in flight,
+    /// the ignore buttons are disabled. We cannot ignore ourselves.
+    fn set_ignored(&mut self, user: UserId, ignore: bool) {
+        if self.ignoring.is_some() || self.is_self(&user) {
+            return;
+        }
+        if !self.members.iter().any(|member| member.id == user) {
+            return;
+        }
+        let request = RequestId::next();
+        self.failed = false;
+        self.ignoring = Some(IgnoreAction {
+            request,
+            user: user.clone(),
+        });
+        let command = if ignore {
+            RoomsCmd::IgnoreUser { request, user }
+        } else {
+            RoomsCmd::UnignoreUser { request, user }
+        };
+        self.outbox.push(Command::Rooms(command));
+    }
+
+    /// Asks the core for the list of ignored users. Its answer is taken only when it is the last
+    /// one asked.
+    fn refresh_ignored(&mut self) {
+        let request = RequestId::next();
+        self.ignored_request = Some(request);
+        self.outbox
+            .push(Command::Rooms(RoomsCmd::GetIgnoredUsers { request }));
+    }
+
+    /// Ends the ignore or unignore sent as `request`, when it is ours. Returns whether it was.
+    fn release_ignore(&mut self, request: RequestId) -> bool {
+        match &self.ignoring {
+            Some(action) if action.request == request => {
+                self.ignoring = None;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Whether `user` is the own user.
+    fn is_self(&self, user: &UserId) -> bool {
+        self.own_user.as_ref() == Some(user)
     }
 
     /// Removes the row of a pinned message at once, and sends the unpin.
@@ -478,7 +862,12 @@ impl State {
     fn leave_departed_member(&mut self) {
         let departed = match &self.page {
             Page::Member(user) => !self.is_listed(user),
-            Page::Summary | Page::People | Page::Pinned | Page::Extensions => false,
+            Page::Summary
+            | Page::People
+            | Page::Pinned
+            | Page::Threads
+            | Page::Files
+            | Page::Extensions => false,
         };
         if departed {
             self.page = Page::People;
@@ -611,10 +1000,54 @@ fn back_button<'a>() -> Element<'a, Message> {
     button::content(content, Some(Message::Back)).into()
 }
 
+/// The end of a paginated list: the page in flight (once there are rows), the failure of the
+/// page asked with its retry, or the button of the next page. `open` starts the list again and
+/// `more` asks the next page; a failed first page is retried with `open`, a failed next page with
+/// `more`. `None` when there is nothing to show.
+fn paged_footer<'a, T>(
+    list: &Paged<T>,
+    failed_text: String,
+    open: Message,
+    more: Message,
+) -> Option<Element<'a, Message>> {
+    let tokens = theme::active();
+    let colors = &tokens.colors;
+    if list.loading() {
+        if list.rows().is_empty() {
+            return None;
+        }
+        return Some(
+            text(t!("w11-spaces-loading-more"))
+                .size(tokens.font.size_body_sm)
+                .color(colors.text_secondary)
+                .into(),
+        );
+    }
+    if list.failed() {
+        let retry = if list.loaded() { more } else { open };
+        let failure = text(failed_text)
+            .size(tokens.font.size_body_sm)
+            .color(colors.text_critical_primary);
+        return Some(
+            column![
+                failure,
+                button::secondary(&t!("w11-spaces-retry"), Some(retry)),
+            ]
+            .spacing(tokens.space.x2)
+            .into(),
+        );
+    }
+    if list.has_next() {
+        return Some(button::secondary(&t!("w6-spaces-load-more"), Some(more)).into());
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use lattice_core::api::rooms::{Membership, PinnedEvent};
-    use lattice_core::api::{Area, ErrorKind};
+    use lattice_core::api::timeline::{FileInfo, MessageKind};
+    use lattice_core::api::{Area, ErrorKind, MxcUri};
 
     use super::*;
 
@@ -994,6 +1427,8 @@ mod tests {
         let carol = UserId::from("@carol:lattice.test");
         let _ = state.update(Message::OpenPeople);
         let _ = state.update(Message::OpenMember(carol.clone()));
+        // The member page also asks the ignored users: not what this test is about.
+        let _ = state.take_outbox();
         let _ = state.update(Message::AskKick(carol));
         let _ = state.update(Message::Reason("spam".to_owned()));
 
@@ -1013,6 +1448,8 @@ mod tests {
         let carol = UserId::from("@carol:lattice.test");
         let _ = state.update(Message::OpenPeople);
         let _ = state.update(Message::OpenMember(carol.clone()));
+        // The member page also asks the ignored users: not what this test is about.
+        let _ = state.take_outbox();
 
         let _ = state.update(Message::SetPower(carol.clone(), 50));
 
@@ -1310,5 +1747,575 @@ mod tests {
             value: member("@bob:lattice.test", Some("Bob"), 50, MemberState::Left),
         });
         assert_eq!(state.page, Page::People);
+    }
+
+    /// A thread root with a body and no replies.
+    fn thread_root(event: &str, sender: &str, body: &str) -> ThreadRoot {
+        ThreadRoot {
+            event: EventId::from(event),
+            sender: UserId::from(sender),
+            body: Some(body.to_owned()),
+            timestamp_ms: Some(1_700_000_000_000),
+            replies: None,
+            latest_sender: None,
+            latest_body: None,
+        }
+    }
+
+    /// A file message with a source and a name.
+    fn room_file(event: &str, name: &str) -> RoomFile {
+        RoomFile {
+            event: EventId::from(event),
+            sender: UserId::from("@bob:lattice.test"),
+            timestamp_ms: Some(1_700_000_000_000),
+            body: name.to_owned(),
+            kind: MessageKind::File(FileInfo {
+                source: MediaRef {
+                    uri: MxcUri::from(format!("mxc://example.org/{name}").as_str()),
+                    source_json: "{}".to_owned(),
+                },
+                filename: Some(name.to_owned()),
+                size: None,
+                mimetype: None,
+            }),
+        }
+    }
+
+    /// The request and the token of the `ListThreads` in the outbox.
+    fn threads_command(state: &mut State) -> (RequestId, Option<String>) {
+        match state.take_outbox().as_slice() {
+            [Command::Timeline(TimelineCmd::ListThreads { request, from, .. })] => {
+                (*request, from.clone())
+            }
+            other => panic!("expected one ListThreads, got {other:?}"),
+        }
+    }
+
+    /// The request and the token of the `ListFiles` in the outbox.
+    fn files_command(state: &mut State) -> (RequestId, Option<String>) {
+        match state.take_outbox().as_slice() {
+            [Command::Timeline(TimelineCmd::ListFiles { request, from, .. })] => {
+                (*request, from.clone())
+            }
+            other => panic!("expected one ListFiles, got {other:?}"),
+        }
+    }
+
+    /// Answers a threads request of room `!a:lattice.test`.
+    fn answer_threads(
+        state: &mut State,
+        request: RequestId,
+        threads: Vec<ThreadRoot>,
+        next: Option<&str>,
+    ) {
+        state.on_event(&Event::Timeline(TimelineEvt::Threads {
+            request,
+            room: RoomId::from("!a:lattice.test"),
+            threads,
+            next: next.map(str::to_owned),
+        }));
+    }
+
+    /// Answers a files request of room `!a:lattice.test`.
+    fn answer_files(
+        state: &mut State,
+        request: RequestId,
+        files: Vec<RoomFile>,
+        next: Option<&str>,
+    ) {
+        state.on_event(&Event::Timeline(TimelineEvt::Files {
+            request,
+            room: RoomId::from("!a:lattice.test"),
+            files,
+            next: next.map(str::to_owned),
+        }));
+    }
+
+    #[test]
+    fn open_threads_sends_first_page() {
+        let mut state = panel(sample());
+
+        let _ = state.update(Message::OpenThreads);
+
+        assert_eq!(state.page, Page::Threads);
+        let (_, from) = threads_command(&mut state);
+        assert_eq!(from, None);
+    }
+
+    #[test]
+    fn threads_answer_fills_list_and_next() {
+        let mut state = panel(sample());
+        let _ = state.update(Message::OpenThreads);
+        let (request, _) = threads_command(&mut state);
+
+        answer_threads(
+            &mut state,
+            request,
+            vec![
+                thread_root("$t1", "@alice:lattice.test", "First"),
+                thread_root("$t2", "@bob:lattice.test", "Second"),
+            ],
+            Some("tok-1"),
+        );
+
+        assert_eq!(state.threads().rows().len(), 2);
+        assert!(state.threads().loaded());
+        assert!(!state.threads().loading());
+        assert!(state.threads().has_next());
+    }
+
+    #[test]
+    fn threads_load_more_sends_from_token() {
+        let mut state = panel(sample());
+        let _ = state.update(Message::OpenThreads);
+        let (request, _) = threads_command(&mut state);
+        answer_threads(
+            &mut state,
+            request,
+            vec![thread_root("$t1", "@alice:lattice.test", "First")],
+            Some("tok-1"),
+        );
+
+        let _ = state.update(Message::LoadMoreThreads);
+
+        let (next_request, from) = threads_command(&mut state);
+        assert_eq!(from.as_deref(), Some("tok-1"));
+        answer_threads(
+            &mut state,
+            next_request,
+            vec![thread_root("$t2", "@bob:lattice.test", "Second")],
+            None,
+        );
+        assert_eq!(state.threads().rows().len(), 2);
+        assert!(!state.threads().has_next());
+    }
+
+    #[test]
+    fn threads_load_more_hidden_at_end() {
+        let mut state = panel(sample());
+        let _ = state.update(Message::OpenThreads);
+        let (request, _) = threads_command(&mut state);
+        answer_threads(
+            &mut state,
+            request,
+            vec![thread_root("$t1", "@alice:lattice.test", "First")],
+            None,
+        );
+
+        let _ = state.update(Message::LoadMoreThreads);
+
+        assert!(!state.threads().has_next());
+        assert!(!state.threads().can_load_more());
+        assert!(state.take_outbox().is_empty());
+    }
+
+    #[test]
+    fn threads_answer_of_old_request_ignored() {
+        let mut state = panel(sample());
+        let _ = state.update(Message::OpenThreads);
+        let (old, _) = threads_command(&mut state);
+        // Opening again starts over: the first request is no longer the one awaited.
+        let _ = state.update(Message::OpenThreads);
+        let (current, _) = threads_command(&mut state);
+
+        answer_threads(
+            &mut state,
+            old,
+            vec![thread_root("$t1", "@alice:lattice.test", "Stale")],
+            None,
+        );
+        assert!(state.threads().rows().is_empty());
+        assert!(!state.threads().loaded());
+
+        answer_threads(
+            &mut state,
+            current,
+            vec![thread_root("$t2", "@bob:lattice.test", "Fresh")],
+            None,
+        );
+        assert_eq!(state.threads().rows().len(), 1);
+    }
+
+    #[test]
+    fn threads_error_shows_failed() {
+        let mut state = panel(sample());
+        let _ = state.update(Message::OpenThreads);
+        let (request, _) = threads_command(&mut state);
+
+        state.on_event(&Event::Error {
+            area: Area::Timeline,
+            request: Some(request),
+            kind: ErrorKind::Network,
+        });
+
+        assert!(state.threads().failed());
+        assert!(!state.threads().loading());
+        assert!(
+            !state.failed,
+            "the page's own error does not set the panel's"
+        );
+    }
+
+    #[test]
+    fn open_files_sends_first_page() {
+        let mut state = panel(sample());
+
+        let _ = state.update(Message::OpenFiles);
+
+        assert_eq!(state.page, Page::Files);
+        let (_, from) = files_command(&mut state);
+        assert_eq!(from, None);
+    }
+
+    #[test]
+    fn files_answer_appends_pages() {
+        let mut state = panel(sample());
+        let _ = state.update(Message::OpenFiles);
+        let (request, _) = files_command(&mut state);
+        answer_files(
+            &mut state,
+            request,
+            vec![room_file("$f1", "a.pdf"), room_file("$f2", "b.png")],
+            Some("page-2"),
+        );
+
+        let _ = state.update(Message::LoadMoreFiles);
+        let (next_request, from) = files_command(&mut state);
+        assert_eq!(from.as_deref(), Some("page-2"));
+        answer_files(
+            &mut state,
+            next_request,
+            vec![room_file("$f3", "c.txt")],
+            None,
+        );
+
+        let names: Vec<&str> = state
+            .files()
+            .rows()
+            .iter()
+            .map(|file| file.body.as_str())
+            .collect();
+        assert_eq!(names, ["a.pdf", "b.png", "c.txt"]);
+        assert!(!state.files().has_next());
+    }
+
+    #[test]
+    fn files_room_change_clears_list() {
+        let mut state = panel(sample());
+        let _ = state.update(Message::OpenFiles);
+        let (request, _) = files_command(&mut state);
+        answer_files(&mut state, request, vec![room_file("$f1", "a.pdf")], None);
+        assert_eq!(state.files().rows().len(), 1);
+
+        state.set_room(
+            Some(RoomId::from("!b:lattice.test")),
+            Some(room("!b:lattice.test")),
+        );
+
+        assert!(state.files().rows().is_empty());
+        assert!(!state.files().loaded());
+        assert_eq!(state.page, Page::Summary);
+    }
+
+    #[test]
+    fn thread_row_click_intent_open_thread() {
+        let mut state = panel(sample());
+
+        let _ = state.update(Message::OpenThreadRoot(EventId::from("$t1")));
+
+        match state.take_intents().as_slice() {
+            [Intent::OpenThread(event)] => assert_eq!(event, &EventId::from("$t1")),
+            other => panic!("expected one OpenThread, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn file_save_intent_carries_source() {
+        let mut state = panel(sample());
+        let _ = state.update(Message::OpenFiles);
+        let (request, _) = files_command(&mut state);
+        answer_files(
+            &mut state,
+            request,
+            vec![room_file("$f1", "agenda.pdf")],
+            None,
+        );
+
+        let _ = state.update(Message::SaveFile(EventId::from("$f1")));
+
+        match state.take_intents().as_slice() {
+            [Intent::SaveFile { source, name }] => {
+                assert_eq!(name, "agenda.pdf");
+                assert_eq!(source.uri.as_str(), "mxc://example.org/agenda.pdf");
+            }
+            other => panic!("expected one SaveFile, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn member_page_requests_ignored_users() {
+        let mut state = panel(sample());
+        let _ = state.update(Message::OpenPeople);
+
+        let _ = state.update(Message::OpenMember(UserId::from("@carol:lattice.test")));
+
+        assert_eq!(
+            state.page,
+            Page::Member(UserId::from("@carol:lattice.test"))
+        );
+        match state.take_outbox().as_slice() {
+            [Command::Rooms(RoomsCmd::GetIgnoredUsers { .. })] => {}
+            other => panic!("expected one GetIgnoredUsers, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn ignore_sends_command_and_refreshes_on_done() {
+        let mut state = panel(sample());
+        state.set_own_user(Some(UserId::from("@bob:lattice.test")));
+        let carol = UserId::from("@carol:lattice.test");
+
+        let _ = state.update(Message::Ignore(carol.clone()));
+        let request = match state.take_outbox().as_slice() {
+            [Command::Rooms(RoomsCmd::IgnoreUser { request, user })] => {
+                assert_eq!(user, &carol);
+                *request
+            }
+            other => panic!("expected one IgnoreUser, got {other:?}"),
+        };
+
+        state.on_event(&Event::Rooms(RoomsEvt::ActionDone { request }));
+        let refresh = match state.take_outbox().as_slice() {
+            [Command::Rooms(RoomsCmd::GetIgnoredUsers { request })] => *request,
+            other => panic!("expected one GetIgnoredUsers, got {other:?}"),
+        };
+
+        state.on_event(&Event::Rooms(RoomsEvt::IgnoredUsers {
+            request: refresh,
+            users: vec![carol.clone()],
+        }));
+        assert!(state.is_ignored(&carol));
+    }
+
+    #[test]
+    fn threads_answer_for_other_room_ignored() {
+        let mut state = panel(sample());
+        let _ = state.update(Message::OpenThreads);
+        let (request, _) = threads_command(&mut state);
+
+        state.on_event(&Event::Timeline(TimelineEvt::Threads {
+            request,
+            room: RoomId::from("!b:lattice.test"),
+            threads: vec![thread_root("$t1", "@alice:lattice.test", "Elsewhere")],
+            next: None,
+        }));
+        assert!(state.threads().rows().is_empty());
+        assert!(state.threads().loading());
+
+        answer_threads(
+            &mut state,
+            request,
+            vec![thread_root("$t2", "@bob:lattice.test", "Here")],
+            None,
+        );
+        assert_eq!(state.threads().rows().len(), 1);
+    }
+
+    #[test]
+    fn files_error_shows_failed() {
+        let mut state = panel(sample());
+        let _ = state.update(Message::OpenFiles);
+        let (request, _) = files_command(&mut state);
+
+        state.on_event(&Event::Error {
+            area: Area::Timeline,
+            request: Some(request),
+            kind: ErrorKind::Network,
+        });
+
+        assert!(state.files().failed());
+        assert!(!state.files().loading());
+    }
+
+    #[test]
+    fn files_empty_answer_shows_empty() {
+        let mut state = panel(sample());
+        let _ = state.update(Message::OpenFiles);
+        let (request, _) = files_command(&mut state);
+
+        answer_files(&mut state, request, Vec::new(), None);
+
+        assert!(state.files().loaded());
+        assert!(state.files().rows().is_empty());
+        assert!(!state.files().has_next());
+        assert!(!state.files().failed());
+    }
+
+    #[test]
+    fn load_more_refused_while_in_flight() {
+        let mut state = panel(sample());
+        let _ = state.update(Message::OpenThreads);
+        let (request, _) = threads_command(&mut state);
+        answer_threads(
+            &mut state,
+            request,
+            vec![thread_root("$t1", "@alice:lattice.test", "First")],
+            Some("tok-1"),
+        );
+
+        let _ = state.update(Message::LoadMoreThreads);
+        let _ = threads_command(&mut state);
+        let _ = state.update(Message::LoadMoreThreads);
+
+        assert!(state.take_outbox().is_empty());
+    }
+
+    #[test]
+    fn retry_after_failed_next_page_resends_token() {
+        let mut state = panel(sample());
+        let _ = state.update(Message::OpenThreads);
+        let (request, _) = threads_command(&mut state);
+        answer_threads(
+            &mut state,
+            request,
+            vec![thread_root("$t1", "@alice:lattice.test", "First")],
+            Some("tok-1"),
+        );
+        let _ = state.update(Message::LoadMoreThreads);
+        let (next_request, _) = threads_command(&mut state);
+
+        state.on_event(&Event::Error {
+            area: Area::Timeline,
+            request: Some(next_request),
+            kind: ErrorKind::Network,
+        });
+        assert!(state.threads().failed());
+        assert_eq!(state.threads().rows().len(), 1, "the rows so far are kept");
+
+        let _ = state.update(Message::LoadMoreThreads);
+        let (_, from) = threads_command(&mut state);
+        assert_eq!(from.as_deref(), Some("tok-1"));
+    }
+
+    #[test]
+    fn ignore_refused_while_in_flight() {
+        let mut state = panel(sample());
+        state.set_own_user(Some(UserId::from("@bob:lattice.test")));
+
+        let _ = state.update(Message::Ignore(UserId::from("@carol:lattice.test")));
+        assert_eq!(state.take_outbox().len(), 1);
+
+        let _ = state.update(Message::Ignore(UserId::from("@dave:lattice.test")));
+        let _ = state.update(Message::Unignore(UserId::from("@carol:lattice.test")));
+
+        assert!(state.take_outbox().is_empty());
+    }
+
+    #[test]
+    fn ignore_error_releases_button_and_fails() {
+        let mut state = panel(sample());
+        state.set_own_user(Some(UserId::from("@bob:lattice.test")));
+        let carol = UserId::from("@carol:lattice.test");
+        let _ = state.update(Message::Ignore(carol.clone()));
+        let request = match state.take_outbox().as_slice() {
+            [Command::Rooms(RoomsCmd::IgnoreUser { request, .. })] => *request,
+            other => panic!("expected one IgnoreUser, got {other:?}"),
+        };
+
+        state.on_event(&Event::Error {
+            area: Area::Rooms,
+            request: Some(request),
+            kind: ErrorKind::Network,
+        });
+
+        assert!(state.failed);
+        assert!(!state.is_ignored(&carol));
+        let _ = state.update(Message::Ignore(carol));
+        assert_eq!(state.take_outbox().len(), 1, "the button is released");
+    }
+
+    #[test]
+    fn ignored_users_error_shows_failed() {
+        let mut state = panel(sample());
+        let _ = state.update(Message::OpenMember(UserId::from("@carol:lattice.test")));
+        let request = match state.take_outbox().as_slice() {
+            [Command::Rooms(RoomsCmd::GetIgnoredUsers { request })] => *request,
+            other => panic!("expected one GetIgnoredUsers, got {other:?}"),
+        };
+
+        state.on_event(&Event::Error {
+            area: Area::Rooms,
+            request: Some(request),
+            kind: ErrorKind::Network,
+        });
+
+        assert!(state.failed);
+        assert!(state.ignored_request.is_none());
+    }
+
+    #[test]
+    fn room_change_drops_ignore_in_flight() {
+        let mut state = panel(sample());
+        state.set_own_user(Some(UserId::from("@bob:lattice.test")));
+        let _ = state.update(Message::Ignore(UserId::from("@carol:lattice.test")));
+        let request = match state.take_outbox().as_slice() {
+            [Command::Rooms(RoomsCmd::IgnoreUser { request, .. })] => *request,
+            other => panic!("expected one IgnoreUser, got {other:?}"),
+        };
+
+        state.set_room(
+            Some(RoomId::from("!b:lattice.test")),
+            Some(room("!b:lattice.test")),
+        );
+        assert!(state.ignoring.is_none());
+
+        state.on_event(&Event::Error {
+            area: Area::Rooms,
+            request: Some(request),
+            kind: ErrorKind::Network,
+        });
+        assert!(
+            !state.failed,
+            "the error of the old room does not mark the new one"
+        );
+    }
+
+    #[test]
+    fn unignore_sends_for_ignored_user() {
+        let mut state = panel(sample());
+        state.set_own_user(Some(UserId::from("@bob:lattice.test")));
+        let carol = UserId::from("@carol:lattice.test");
+        let _ = state.update(Message::OpenMember(carol.clone()));
+        let refresh = match state.take_outbox().as_slice() {
+            [Command::Rooms(RoomsCmd::GetIgnoredUsers { request })] => *request,
+            other => panic!("expected one GetIgnoredUsers, got {other:?}"),
+        };
+        state.on_event(&Event::Rooms(RoomsEvt::IgnoredUsers {
+            request: refresh,
+            users: vec![carol.clone()],
+        }));
+
+        // The member page offers Unignore for Carol: it is the message sent.
+        assert!(state.is_ignored(&carol));
+        let _ = state.update(Message::Unignore(carol.clone()));
+        match state.take_outbox().as_slice() {
+            [Command::Rooms(RoomsCmd::UnignoreUser { user, .. })] => assert_eq!(user, &carol),
+            other => panic!("expected one UnignoreUser, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn ignore_refused_for_self() {
+        let mut state = panel(sample());
+        let bob = UserId::from("@bob:lattice.test");
+        state.set_own_user(Some(bob.clone()));
+        let _ = state.update(Message::OpenMember(bob.clone()));
+        // The member page of our own user offers no ignore button: the view hides it for us.
+        assert!(state.is_self(&bob));
+        let _ = state.take_outbox();
+
+        let _ = state.update(Message::Ignore(bob));
+
+        assert!(state.take_outbox().is_empty());
     }
 }

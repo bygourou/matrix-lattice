@@ -8,7 +8,7 @@ mod suggest;
 
 use std::sync::Arc;
 
-use iced::widget::{Column, Row, container, operation};
+use iced::widget::{Column, Id, Row, container, operation};
 use iced::{Alignment, Background, Border, Element, Length, Subscription, Task};
 use lattice_core::api::rooms::{Member, RoomSummary};
 use lattice_core::api::settings::{SettingLevel, SettingsCmd, SettingsEvt};
@@ -38,6 +38,12 @@ const EMOTE_PREFIX: &str = "/me ";
 /// The size of the composer icons (send, emoji).
 const ICON_SIZE: f32 = 20.0;
 
+/// Id of the editor of the thread composer (the room composer has `composer.input`).
+const THREAD_EDITOR_ID: &str = "thread.composer.input";
+
+/// Id of the emoji search field of the thread composer (the room's is `w5-emoji-search`).
+const THREAD_PICKER_ID: &str = "thread.emoji_picker.search";
+
 /// Device setting of the emoji recents: a list of glyphs, most recent first.
 const RECENT_KEY: &str = "composer.emoji_recent";
 
@@ -58,6 +64,8 @@ pub struct State {
     autocomplete: autocomplete::State,
     /// The emoji picker, while it is open.
     picker: Option<emoji_picker::State>,
+    /// The id of the search field of the emoji picker this composer opens.
+    picker_field: Id,
     /// The attach menu, while it is open (a column panel above the bar).
     attach_open: bool,
     /// The thread the composer writes to (its root), `None` for the main timeline.
@@ -99,8 +107,22 @@ impl std::fmt::Debug for State {
 
 impl Default for State {
     fn default() -> Self {
+        Self::with_ids(editor::editor_id(), emoji_picker::field_id())
+    }
+}
+
+impl State {
+    /// The composer of the thread panel. Its editor and its emoji search field have ids of their
+    /// own, so that the focus goes to this composer and not to the room's.
+    pub fn for_thread() -> Self {
+        Self::with_ids(Id::new(THREAD_EDITOR_ID), Id::new(THREAD_PICKER_ID))
+    }
+
+    /// A composer with `editor` as the id of its editor and `picker_field` as the id of the
+    /// search field of its emoji picker. Nothing is open: no room, the editor disabled.
+    fn with_ids(editor: Id, picker_field: Id) -> Self {
         // No room is open yet: the composer takes no input until `set_room` gives one.
-        let mut editor = editor::State::new();
+        let mut editor = editor::State::with_id(editor);
         editor.set_enabled(false);
         Self {
             room: None,
@@ -109,6 +131,7 @@ impl Default for State {
             typing: false,
             autocomplete: autocomplete::State::default(),
             picker: None,
+            picker_field,
             attach_open: false,
             thread: None,
             recent: Vec::new(),
@@ -196,14 +219,10 @@ impl State {
         self.thread = root;
     }
 
-    /// Focuses the editor after a change of the composer. Not in a thread: the editor's id is
-    /// shared with the room composer, so a focus there would be ambiguous.
+    /// Focuses the editor of this composer after a change of it. The editor has its own id (see
+    /// [`State::for_thread`]), so the focus lands in the right composer.
     fn focus_editor(&self) -> Task<Message> {
-        if self.thread.is_some() {
-            Task::none()
-        } else {
-            operation::focus(editor::editor_id())
-        }
+        operation::focus(self.editor.id())
     }
 
     /// Whether the attach button is shown: only for a new message or a reply, outside a thread
@@ -574,14 +593,12 @@ impl State {
             return Task::none();
         }
         self.attach_open = false;
-        let mut picker = emoji_picker::State::new(&self.recent);
+        let mut picker =
+            emoji_picker::State::with_field_id(&self.recent, self.picker_field.clone());
         let _ = picker.update(emoji_picker::Message::Tone(self.tone));
+        let focus = picker.focus().map(Message::Picker);
         self.picker = Some(picker);
-        if self.thread.is_some() {
-            Task::none()
-        } else {
-            emoji_picker::State::focus_task().map(Message::Picker)
-        }
+        focus
     }
 
     /// Opens the attach menu above the composer, or closes it when it is open. Opening it closes
@@ -1591,6 +1608,63 @@ mod tests {
         type_text(&mut state, "hi");
         send(&mut state);
         assert!(!state.attach_open);
+    }
+
+    #[test]
+    fn composer_default_uses_room_editor_id() {
+        assert_eq!(State::default().editor.id(), editor::editor_id());
+        assert_eq!(
+            State::default().picker_field,
+            emoji_picker::field_id(),
+            "the room picker keeps its search field id"
+        );
+    }
+
+    #[test]
+    fn thread_composer_has_its_own_editor_id() {
+        let thread = State::for_thread();
+        assert_eq!(thread.editor.id(), Id::new("thread.composer.input"));
+        assert_ne!(thread.editor.id(), State::default().editor.id());
+    }
+
+    #[test]
+    fn thread_composer_returns_focus_task_after_emoji_pick() {
+        let mut state = State::for_thread();
+        state.set_thread(Some(room()), Some(EventId::from("$root")));
+        let opened = state.update(Message::TogglePicker);
+        assert!(
+            opened.units() > 0,
+            "opening the picker focuses its search field"
+        );
+        let (emoji, glyph) = emoji_picker::data::lookup(WAVING).expect("the waving hand");
+        let picked = state.update(Message::Picker(emoji_picker::Message::Pick(
+            emoji_picker::Cell { emoji, glyph },
+        )));
+        assert!(state.picker.is_none(), "a pick closes the picker");
+        assert!(picked.units() > 0, "a pick focuses the thread editor again");
+    }
+
+    #[test]
+    fn thread_composer_returns_focus_task_after_closing_the_picker() {
+        let mut state = State::for_thread();
+        state.set_thread(Some(room()), Some(EventId::from("$root")));
+        let _ = state.update(Message::TogglePicker);
+        let closed = state.update(Message::TogglePicker);
+        assert!(state.picker.is_none());
+        assert!(
+            closed.units() > 0,
+            "closing the picker focuses the thread editor"
+        );
+    }
+
+    #[test]
+    fn thread_emoji_picker_has_its_own_field_id() {
+        let mut state = State::for_thread();
+        state.set_thread(Some(room()), Some(EventId::from("$root")));
+        let _ = state.update(Message::TogglePicker);
+        let picker = state.picker.as_ref().expect("the picker is open");
+        assert_eq!(picker.field_id(), Id::new("thread.emoji_picker.search"));
+        assert_ne!(picker.field_id(), emoji_picker::field_id());
     }
 
     #[test]

@@ -24,11 +24,19 @@ Each feature replaces the listed contract requests: mark them `done (<commit>)` 
   to use).
 - [x] **F3 Room-state writes in order** — 2.15b (M3): one queue per room for aliases,
   power levels and pins; keep unknown power-level keys. Core only.
-- [ ] **F4 Ignore users, threads list, files list** — w6-9: ignore/unignore (member
+- [x] **F4 Ignore users, threads list, files list** — w6-9: ignore/unignore (member
   panel, user settings Security tab list), room threads list and room files list in the
   right panel.
-- [ ] **F5 Composer editor per instance** — w6-8: per-instance editor id in the composer
+  Threads/files are request/answer pages (`TimelineCmd::ListThreads/ListFiles` with a `from`
+  token), not `ListKey` streams: no `list.rs` change. Ignored list read from the server (local
+  account data is stale after a write), changes serialized. Also: space Add/Remove gated on
+  `m.space.child` power; Notifications emails from `GetThreepids`; Security tab = ignored users only.
+  Gaps: panel lists are plain columns (no virtual list, as pinned); Download/row buttons have only a
+  tooltip (no a11y label widget); encrypted rooms' files list pages client-side (can be slow).
+- [x] **F5 Composer editor per instance** — w6-8: per-instance editor id in the composer
   widget; the thread composer gets its focus operations back.
+  The emoji picker's search field got a per-instance id too (`with_field_id`, `focus(&self)`);
+  `State::for_thread()` builds the thread composer. Attach stays hidden in threads (no thread upload).
 - [ ] **F6 Encryption wiring** — w4-1..w4-5: UTD hook on timelines, client built with
   W4's encryption settings and the search index store, per-event shields shown on tiles,
   "exclude insecure devices"; user settings Encryption and Sessions tabs (6.12b) where

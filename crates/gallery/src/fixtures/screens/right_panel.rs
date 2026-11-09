@@ -1,7 +1,9 @@
 //! Fixtures for the right panel (W6, task 6.7a): plain `lattice_core::api` data, no network.
 
+use lattice_core::api::media::MediaRef;
 use lattice_core::api::rooms::{Member, MemberState, Membership, PinnedEvent, RoomSummary};
-use lattice_core::api::{EventId, RoomId, UserId};
+use lattice_core::api::timeline::{FileInfo, ImageInfo, MessageKind, RoomFile, ThreadRoot};
+use lattice_core::api::{EventId, MxcUri, RoomId, UserId};
 
 /// ID of the room of the fixtures.
 pub const ROOM_ID: &str = "!design:lattice.test";
@@ -75,6 +77,136 @@ pub fn pinned_events() -> Vec<PinnedEvent> {
             timestamp_ms: Some(1_700_000_000_000),
         },
     ]
+}
+
+/// The threads of the room, newest first: one with replies, one with a reply count of one, and
+/// one whose root text is not available.
+pub fn threads() -> Vec<ThreadRoot> {
+    vec![
+        thread_root(
+            "$thread-1",
+            ALICE,
+            Some("Should we move the sprint review?"),
+            Some(3),
+        ),
+        thread_root("$thread-2", CAROL, None, None),
+        thread_root(
+            "$thread-3",
+            BOB,
+            Some("Draft of the new tiles, feedback welcome"),
+            Some(1),
+        ),
+    ]
+}
+
+/// A longer list of threads, for the `threads_long` fixture: more rows than the panel shows at
+/// once, and a next page.
+pub fn threads_long() -> Vec<ThreadRoot> {
+    (1..=12)
+        .map(|index| {
+            let event = format!("$long-thread-{index}");
+            let sender = if index % 2 == 0 { BOB } else { ALICE };
+            let body = format!("Thread number {index} about the design review");
+            thread_root(&event, sender, Some(body.as_str()), Some(index))
+        })
+        .collect()
+}
+
+/// The files of the room, newest first: a PDF with a size, a picture without one, and a file
+/// without a size.
+pub fn files() -> Vec<RoomFile> {
+    vec![
+        room_file(
+            "$file-1",
+            ALICE,
+            "agenda.pdf",
+            MessageKind::File(FileInfo {
+                source: media("agenda.pdf"),
+                filename: Some("agenda.pdf".to_owned()),
+                size: Some(2_400_000),
+                mimetype: Some("application/pdf".to_owned()),
+            }),
+        ),
+        room_file(
+            "$file-2",
+            BOB,
+            "tiles.png",
+            MessageKind::Image(ImageInfo {
+                source: media("tiles.png"),
+                thumbnail: None,
+                width: Some(800),
+                height: Some(600),
+                blurhash: None,
+                mimetype: Some("image/png".to_owned()),
+            }),
+        ),
+        room_file(
+            "$file-3",
+            CAROL,
+            "notes.txt",
+            MessageKind::File(FileInfo {
+                source: media("notes.txt"),
+                filename: None,
+                size: None,
+                mimetype: None,
+            }),
+        ),
+    ]
+}
+
+/// A longer list of files, for the `files_long` fixture: more rows than the panel shows at once,
+/// and a next page.
+pub fn files_long() -> Vec<RoomFile> {
+    (1..=12)
+        .map(|index| {
+            let name = format!("document-{index}.pdf");
+            let event = format!("$long-file-{index}");
+            room_file(
+                &event,
+                ALICE,
+                &name,
+                MessageKind::File(FileInfo {
+                    source: media(&name),
+                    filename: Some(name.clone()),
+                    size: Some(2_400_000),
+                    mimetype: Some("application/pdf".to_owned()),
+                }),
+            )
+        })
+        .collect()
+}
+
+/// A thread root of the fixtures, sent at the same time for all of them.
+fn thread_root(event: &str, sender: &str, body: Option<&str>, replies: Option<u32>) -> ThreadRoot {
+    ThreadRoot {
+        event: EventId::from(event),
+        sender: UserId::from(sender),
+        body: body.map(str::to_owned),
+        timestamp_ms: Some(1_700_000_000_000),
+        replies,
+        latest_sender: replies.map(|_| UserId::from(BOB)),
+        latest_body: replies.map(|_| "Latest reply".to_owned()),
+    }
+}
+
+/// A file message of the fixtures.
+fn room_file(event: &str, sender: &str, body: &str, kind: MessageKind) -> RoomFile {
+    RoomFile {
+        event: EventId::from(event),
+        sender: UserId::from(sender),
+        timestamp_ms: Some(1_700_000_000_000),
+        body: body.to_owned(),
+        kind,
+    }
+}
+
+/// The media of a file of the fixtures.
+fn media(name: &str) -> MediaRef {
+    let uri = format!("mxc://example.org/{name}");
+    MediaRef {
+        uri: MxcUri::from(uri.as_str()),
+        source_json: "{}".to_owned(),
+    }
 }
 
 /// A user ID of the fixtures.

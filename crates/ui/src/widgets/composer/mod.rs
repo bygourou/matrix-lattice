@@ -76,13 +76,16 @@ use crate::widgets::autocomplete;
 /// character boundary; typing past it is refused.
 pub const MAX_BYTES: usize = 64 * 1024;
 
-/// The id of the editor, for tests and focus.
+/// The id of the room composer's editor, for tests and focus. [`State::new`] uses it; a screen
+/// with a second composer gives its editor another one (see [`State::with_id`]).
 pub fn editor_id() -> Id {
     Id::new("composer.input")
 }
 
 /// The composer's state: the text, its undo history, the attachments and the outbox.
 pub struct State {
+    /// The id of the editor widget: [`editor_id`] unless the screen gave another one.
+    id: Id,
     content: Content,
     /// The length of the text in bytes, kept without reading the whole text on each key.
     len: usize,
@@ -186,9 +189,16 @@ impl Default for State {
 }
 
 impl State {
-    /// An empty, enabled composer.
+    /// An empty, enabled composer, with the room composer's editor id ([`editor_id`]).
     pub fn new() -> Self {
+        Self::with_id(editor_id())
+    }
+
+    /// An empty, enabled composer whose editor has `id`, so that two composers on screen have
+    /// their own focus targets. Otherwise like [`State::new`].
+    pub fn with_id(id: Id) -> Self {
         Self {
+            id,
             content: Content::new(),
             len: 0,
             history: History::default(),
@@ -201,6 +211,11 @@ impl State {
             autocomplete: autocomplete::Routing::Closed,
             autocomplete_keys: Vec::new(),
         }
+    }
+
+    /// The id of the editor widget (a clone): the target of the focus operations.
+    pub fn id(&self) -> Id {
+        self.id.clone()
     }
 
     /// The text.

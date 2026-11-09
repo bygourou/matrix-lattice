@@ -599,6 +599,26 @@ pub enum TimelineCmd {
         /// (the last event of the thread).
         in_reply_to: Option<EventId>,
     },
+    /// Lists a room's threads from the server, newest activity first, one page per call;
+    /// answers [`TimelineEvt::Threads`].
+    ListThreads {
+        /// Echoed back in the answer.
+        request: RequestId,
+        /// The room.
+        room: RoomId,
+        /// `None` for the first page, else the `next` token of the previous page.
+        from: Option<String>,
+    },
+    /// Lists a room's files (`m.file`, `m.image`, `m.video`, `m.audio` messages) from the
+    /// server, newest first, one page per call; answers [`TimelineEvt::Files`].
+    ListFiles {
+        /// Echoed back in the answer.
+        request: RequestId,
+        /// The room.
+        room: RoomId,
+        /// `None` for the first page, else the `next` token of the previous page.
+        from: Option<String>,
+    },
 }
 
 /// Events from the timeline area.
@@ -685,6 +705,62 @@ pub enum TimelineEvt {
         /// Bytes in total.
         total: u64,
     },
+    /// Answer to [`TimelineCmd::ListThreads`]: one page of thread roots.
+    Threads {
+        /// The request being answered.
+        request: RequestId,
+        /// The room.
+        room: RoomId,
+        /// Thread roots of this page, newest activity first (may be empty).
+        threads: Vec<ThreadRoot>,
+        /// Token for the next (older) page; `None` once the end is reached.
+        next: Option<String>,
+    },
+    /// Answer to [`TimelineCmd::ListFiles`]: one page of files.
+    Files {
+        /// The request being answered.
+        request: RequestId,
+        /// The room.
+        room: RoomId,
+        /// Files of this page, newest first (may be empty even when `next` is `Some`).
+        files: Vec<RoomFile>,
+        /// Token for the next (older) page; `None` once the end is reached.
+        next: Option<String>,
+    },
+}
+
+/// The root of a thread, for the room's threads list.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ThreadRoot {
+    /// The root event.
+    pub event: EventId,
+    /// Who sent the root.
+    pub sender: UserId,
+    /// Plain-text preview of the root; `None` when it is not a message or not decryptable.
+    pub body: Option<String>,
+    /// `origin_server_ts` of the root, milliseconds since the Unix epoch.
+    pub timestamp_ms: Option<u64>,
+    /// Number of replies (bundled `m.thread` summary), when the server sent it.
+    pub replies: Option<u32>,
+    /// Sender of the latest reply, when the server sent it.
+    pub latest_sender: Option<UserId>,
+    /// Plain-text preview of the latest reply, when known.
+    pub latest_body: Option<String>,
+}
+
+/// A file shared in a room, for the room's files list.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct RoomFile {
+    /// The event carrying the file.
+    pub event: EventId,
+    /// Who sent it.
+    pub sender: UserId,
+    /// `origin_server_ts`, milliseconds since the Unix epoch.
+    pub timestamp_ms: Option<u64>,
+    /// The message body (usually the file name).
+    pub body: String,
+    /// The file and its kind: always `Image`, `File`, `Audio` or `Video`.
+    pub kind: MessageKind,
 }
 
 /// One version of an edited message.

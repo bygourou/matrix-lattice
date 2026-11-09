@@ -3,7 +3,9 @@
 //! offers. Plain `lattice_core::api` data, no network.
 
 use lattice_core::api::RoomId;
-use lattice_core::api::rooms::{Membership, RoomSummary, SpaceChild, SpaceSummary};
+use lattice_core::api::rooms::{
+    Membership, Permissions, PowerDefaults, RoomSummary, SpaceChild, SpaceSummary,
+};
 
 /// The top-level space of the fixtures, with the child space `DESIGN_ID` and the rooms of the
 /// explore page.
@@ -104,6 +106,26 @@ pub fn work_children() -> Vec<SpaceChild> {
         ),
         child(DESIGN_ID, "Design", None, 0, true, None, false),
     ]
+}
+
+/// The power levels of [`WORK_ID`], with our own level `own_level`: the state default (50) is the
+/// level that sends the `m.space.child` events, so a level below it cannot add or remove rooms.
+pub fn permissions(own_level: i64) -> Permissions {
+    Permissions {
+        room: RoomId::from(WORK_ID),
+        defaults: PowerDefaults {
+            users_default: 0,
+            events_default: 0,
+            state_default: 50,
+            ban: 50,
+            kick: 50,
+            invite: 0,
+            redact: 50,
+        },
+        events: Vec::new(),
+        users: Vec::new(),
+        own_level,
+    }
 }
 
 /// The joined rooms the picker of [`WORK_ID`] offers, in no particular order: the explored space

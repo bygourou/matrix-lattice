@@ -7,7 +7,7 @@
 //! - What the user chose comes out of [`State::take_outbox`]: [`Out::Picked`] with the glyph
 //!   (already moved to the front of the recent list), or [`Out::Closed`] on Escape. The screen
 //!   closes the panel and inserts the glyph.
-//! - Keyboard: the search field takes the focus ([`State::focus_task`]). Enter picks the first
+//! - Keyboard: the search field takes the focus ([`State::focus`]). Enter picks the first
 //!   result of a search, Escape closes ([`State::subscription`]). Buttons take no keyboard focus
 //!   (D24), so the tabs, the cells and the tones are pointer only for now (W5.13).
 //! - The grid is a [`virtual_list`] of rows of [`COLUMNS`] cells: only the visible rows are
@@ -35,7 +35,8 @@ use crate::widgets::virtual_list;
 /// Cells in one row of the grid.
 pub const COLUMNS: usize = 8;
 
-/// Stable ID of the search field, so the app can focus it (see [`State::focus_task`]).
+/// Stable ID of the search field of the default picker, so the app can focus it (see
+/// [`State::focus`]). A picker built with [`State::with_field_id`] has its own.
 const FIELD_ID: &str = "w5-emoji-search";
 
 /// The waving hand, the emoji the skin tone swatches show.
@@ -165,12 +166,20 @@ pub struct State {
     footer: Footer,
     list: virtual_list::State<Line>,
     outbox: Vec<Out>,
+    /// The id of the search field.
+    field_id: widget::Id,
 }
 
 impl State {
     /// A picker showing the "Frequently used" tab, with the stored recent glyphs (checked by
-    /// [`recent::load`]) and the default skin tone.
+    /// [`recent::load`]) and the default skin tone. Its search field has the default id.
     pub fn new(recent: &[String]) -> Self {
+        Self::with_field_id(recent, field_id())
+    }
+
+    /// Like [`State::new`], with the search field given `field_id`, so that a second picker on
+    /// screen can be focused on its own (see [`State::focus`]).
+    pub fn with_field_id(recent: &[String], field_id: widget::Id) -> Self {
         let mut state = Self {
             query: String::new(),
             category: Category::Recent,
@@ -181,6 +190,7 @@ impl State {
             footer: Footer::default(),
             list: virtual_list::State::new(Vec::new()),
             outbox: Vec::new(),
+            field_id,
         };
         state.refresh_footer();
         state.rebuild();
@@ -217,10 +227,15 @@ impl State {
         &self.list
     }
 
-    /// The task that gives the search field the keyboard focus. The app runs it when the
-    /// picker opens.
-    pub fn focus_task() -> Task<Message> {
-        operation::focus(field_id())
+    /// The task that gives this picker's search field the keyboard focus. The app runs it when
+    /// the picker opens.
+    pub fn focus(&self) -> Task<Message> {
+        operation::focus(self.field_id.clone())
+    }
+
+    /// The id of this picker's search field.
+    pub fn field_id(&self) -> widget::Id {
+        self.field_id.clone()
     }
 
     /// The keyboard of the picker: Escape, whatever widget has the focus. The app keeps it

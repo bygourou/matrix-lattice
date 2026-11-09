@@ -384,6 +384,25 @@ pub enum RoomsCmd {
         /// New mode; `Default` removes the per-room setting.
         mode: NotifyMode,
     },
+    /// Ignores a user (account data `m.ignored_user_list`): their events are hidden.
+    IgnoreUser {
+        /// Request answered by [`RoomsEvt::ActionDone`].
+        request: RequestId,
+        /// The user to ignore.
+        user: UserId,
+    },
+    /// Stops ignoring a user.
+    UnignoreUser {
+        /// Request answered by [`RoomsEvt::ActionDone`].
+        request: RequestId,
+        /// The user to stop ignoring.
+        user: UserId,
+    },
+    /// Lists the ignored users, answered by [`RoomsEvt::IgnoredUsers`].
+    GetIgnoredUsers {
+        /// Request echoed in the answer.
+        request: RequestId,
+    },
     /// Lists the pinned events of a room, answered by [`RoomsEvt::PinnedEvents`].
     GetPinnedEvents {
         /// Request echoed in the answer.
@@ -604,6 +623,13 @@ pub enum RoomsEvt {
         request: RequestId,
         /// The mode in effect (`Default` when none is set for the room).
         mode: NotifyMode,
+    },
+    /// Answer to [`RoomsCmd::GetIgnoredUsers`].
+    IgnoredUsers {
+        /// The request being answered.
+        request: RequestId,
+        /// The ignored users, sorted by user ID.
+        users: Vec<UserId>,
     },
     /// Answer to [`RoomsCmd::GetPinnedEvents`].
     PinnedEvents {

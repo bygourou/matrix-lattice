@@ -4,6 +4,9 @@
 //! request, kept in `pending` until [`RoomsEvt::ActionDone`]. When the core answers a change with
 //! an error, the tab shows an error line and reads the settings again; the copy shown stays as it
 //! is until that read answers, and then it is replaced by what the server says.
+//!
+//! The email switches are the email addresses of the account (its third-party IDs), read on open
+//! next to the settings; the settings list the ones that get notifications.
 
 use std::collections::HashSet;
 
@@ -12,7 +15,8 @@ use iced::{Element, Length};
 use lattice_core::api::rooms::{
     AccountNotificationSettings, ChatCategory, NotifyMode, NotifyRule, RoomsCmd, RoomsEvt,
 };
-use lattice_core::api::{Command, Event, RequestId};
+use lattice_core::api::session::{Threepid, ThreepidMedium};
+use lattice_core::api::{Command, Event, RequestId, SessionCmd, SessionEvt};
 
 use super::{heading, line};
 use crate::t;
@@ -35,9 +39,22 @@ pub struct State {
     failed: bool,
     /// The keyword being typed.
     keyword_draft: String,
-    /// Every address that got email notifications since the dialog opened, in order: an address
-    /// turned off keeps its (off) switch, since the settings list only the addresses that are on.
-    emails_seen: Vec<String>,
+    /// The email addresses of the account, read on open.
+    emails: Emails,
+}
+
+/// The state of the read of the email addresses.
+#[derive(Debug, Default)]
+enum Emails {
+    /// Not sent yet.
+    #[default]
+    Idle,
+    /// Waiting for the answer to `request`.
+    Loading(RequestId),
+    /// The email addresses of the account, in the server's order.
+    Loaded(Vec<String>),
+    /// The read failed: the email section shows that there is none.
+    Failed,
 }
 
 /// The state of the load.
@@ -89,6 +106,9 @@ impl State {
         outbox.push(Command::Rooms(RoomsCmd::GetNotificationSettings {
             request,
         }));
+        let request = RequestId::next();
+        self.emails = Emails::Loading(request);
+        outbox.push(Command::Session(SessionCmd::GetThreepids { request }));
     }
 
     /// Applies a core event. A failed change queues the read that follows it in `outbox`.
@@ -97,7 +117,6 @@ impl State {
             Event::Rooms(RoomsEvt::NotificationSettings { request, settings })
                 if self.is_loading(*request) =>
             {
-                self.remember_emails(&settings.email_addresses);
                 self.status = Status::Loaded(settings.clone());
                 self.pending.clear();
             }
@@ -105,8 +124,12 @@ impl State {
                 if self.reload == Some(*request) =>
             {
                 self.reload = None;
-                self.remember_emails(&settings.email_addresses);
                 self.status = Status::Loaded(settings.clone());
+            }
+            Event::Session(SessionEvt::Threepids { request, threepids })
+                if self.is_loading_emails(*request) =>
+            {
+                self.emails = Emails::Loaded(email_addresses(threepids));
             }
             Event::Rooms(RoomsEvt::ActionDone { request }) => {
                 self.pending.remove(request);
@@ -155,7 +178,7 @@ impl State {
             }
             Status::Loaded(settings) => loaded(
                 settings,
-                &self.emails_seen,
+                &self.emails,
                 self.failed,
                 self.editable(),
                 &self.keyword_draft,
@@ -164,18 +187,14 @@ impl State {
         }
     }
 
-    /// Adds the addresses not seen yet to [`State::emails_seen`].
-    fn remember_emails(&mut self, addresses: &[String]) {
-        for address in addresses {
-            if !self.emails_seen.contains(address) {
-                self.emails_seen.push(address.clone());
-            }
-        }
-    }
-
     /// Whether `request` is the pending load.
     fn is_loading(&self, request: RequestId) -> bool {
         matches!(self.status, Status::Loading { request: pending } if pending == request)
+    }
+
+    /// Whether `request` is the pending read of the email addresses.
+    fn is_loading_emails(&self, request: RequestId) -> bool {
+        matches!(self.emails, Emails::Loading(pending) if pending == request)
     }
 
     /// Whether the settings can be changed: not while the read after a failed change is in
@@ -305,9 +324,14 @@ impl State {
         );
     }
 
-    /// The answer to a request that failed: a load fails the tab, a read fails the tab, and a
-    /// change fails the change and asks for the settings again.
+    /// The answer to a request that failed: a load fails the tab, a read fails the tab, the read
+    /// of the email addresses fails that section, and a change fails the change and asks for the
+    /// settings again.
     fn on_error(&mut self, request: RequestId, outbox: &mut Vec<Command>) {
+        if self.is_loading_emails(request) {
+            self.emails = Emails::Failed;
+            return;
+        }
         if self.is_loading(request) || self.reload == Some(request) {
             self.reload = None;
             self.status = Status::Failed;
@@ -338,7 +362,7 @@ fn rule_field(settings: &mut AccountNotificationSettings, rule: NotifyRule) -> &
 /// `editable` is false, the switches and buttons are disabled.
 fn loaded<'a>(
     settings: &AccountNotificationSettings,
-    emails_seen: &[String],
+    emails: &Emails,
     failed: bool,
     editable: bool,
     draft: &str,
@@ -355,11 +379,21 @@ fn loaded<'a>(
     items.push(default_section(settings, tokens));
     items.push(mentions_section(settings, draft, editable, tokens));
     items.push(other_section(settings, editable, tokens));
-    items.push(email_section(settings, emails_seen, editable, tokens));
+    items.push(email_section(settings, emails, editable, tokens));
     column(items)
         .spacing(tokens.space.x4)
         .width(Length::Fill)
         .into()
+}
+
+/// The email addresses among the third-party IDs of the account. Phone numbers get no
+/// notification by email, so they are left out.
+fn email_addresses(threepids: &[Threepid]) -> Vec<String> {
+    threepids
+        .iter()
+        .filter(|threepid| threepid.medium == ThreepidMedium::Email)
+        .map(|threepid| threepid.address.clone())
+        .collect()
 }
 
 /// The default mode of direct messages and of group chats.
@@ -516,31 +550,40 @@ fn other_section<'a>(
     .into()
 }
 
-/// One toggle per address that got email notifications since the dialog opened, on while the
-/// address is in the settings.
+/// One toggle per email address of the account, on while the address is in the settings. While
+/// the addresses are read the section shows its heading only; when there is none, or the read
+/// failed, it says so.
 fn email_section<'a>(
     settings: &AccountNotificationSettings,
-    emails_seen: &[String],
+    emails: &Emails,
     editable: bool,
     tokens: &Tokens,
 ) -> Element<'a, Message> {
     let mut items: Vec<Element<'a, Message>> =
         vec![heading(tokens, t!("w6-user-settings-notif-email-title"))];
-    if emails_seen.is_empty() {
-        items.push(line(
+    match emails {
+        Emails::Idle | Emails::Loading(_) => {}
+        Emails::Loaded(addresses) if !addresses.is_empty() => {
+            for address in addresses {
+                let email = address.clone();
+                items.push(switch(
+                    address.clone(),
+                    settings.email_addresses.contains(address),
+                    editable,
+                    move |on: bool| Message::SetEmail(email.clone(), on),
+                ));
+            }
+        }
+        Emails::Loaded(_) => items.push(line(
             tokens,
             tokens.colors.text_secondary,
             t!("w6-user-settings-notif-email-none"),
-        ));
-    }
-    for address in emails_seen {
-        let email = address.clone();
-        items.push(switch(
-            address.clone(),
-            settings.email_addresses.contains(address),
-            editable,
-            move |on: bool| Message::SetEmail(email.clone(), on),
-        ));
+        )),
+        Emails::Failed => items.push(line(
+            tokens,
+            tokens.colors.text_critical_primary,
+            t!("w11-notif-emails-failed"),
+        )),
     }
     column(items).spacing(tokens.space.x2).into()
 }
@@ -572,12 +615,28 @@ mod tests {
         }
     }
 
-    /// The request of the single `GetNotificationSettings` in `out`.
+    /// The request of the `GetNotificationSettings` in `out`, among the other commands.
     fn get_request(out: &[Command]) -> RequestId {
-        match only(out) {
-            RoomsCmd::GetNotificationSettings { request } => *request,
-            other => panic!("expected GetNotificationSettings, got {other:?}"),
-        }
+        let found = out.iter().find_map(|command| match command {
+            Command::Rooms(RoomsCmd::GetNotificationSettings { request }) => Some(*request),
+            _ => None,
+        });
+        let Some(request) = found else {
+            panic!("expected GetNotificationSettings in {out:?}");
+        };
+        request
+    }
+
+    /// The request of the `GetThreepids` in `out`, among the other commands.
+    fn threepids_request(out: &[Command]) -> RequestId {
+        let found = out.iter().find_map(|command| match command {
+            Command::Session(SessionCmd::GetThreepids { request }) => Some(*request),
+            _ => None,
+        });
+        let Some(request) = found else {
+            panic!("expected GetThreepids in {out:?}");
+        };
+        request
     }
 
     /// The request of the single change in `out`.
@@ -592,7 +651,7 @@ mod tests {
         }
     }
 
-    /// A tab whose load was answered with `settings()`.
+    /// A tab whose loads were answered with `settings()` and one address, `alice@example.org`.
     fn loaded_state() -> State {
         let mut state = State::new();
         let mut out = Vec::new();
@@ -605,7 +664,22 @@ mod tests {
             }),
             &mut out,
         );
+        let threepids = threepids_request(&out);
+        state.on_event(
+            &Event::Session(SessionEvt::Threepids {
+                request: threepids,
+                threepids: vec![email("alice@example.org")],
+            }),
+            &mut out,
+        );
         state
+    }
+
+    fn email(address: &str) -> Threepid {
+        Threepid {
+            medium: ThreepidMedium::Email,
+            address: address.to_owned(),
+        }
     }
 
     /// The settings shown by a loaded tab.
@@ -811,7 +885,6 @@ mod tests {
             other => panic!("expected SetEmailNotifications, got {other:?}"),
         }
         assert!(shown(&state).email_addresses.is_empty());
-        assert_eq!(state.emails_seen, ["alice@example.org".to_owned()]);
     }
 
     #[test]
@@ -1026,7 +1099,88 @@ mod tests {
             shown(&state).email_addresses,
             ["alice@example.org".to_owned()]
         );
-        assert_eq!(state.emails_seen, ["alice@example.org".to_owned()]);
+    }
+
+    #[test]
+    fn notifications_requests_threepids_on_open() {
+        let mut state = State::new();
+        let mut out = Vec::new();
+
+        state.load(&mut out);
+
+        let request = threepids_request(&out);
+        assert!(matches!(state.emails, Emails::Loading(pending) if pending == request));
+    }
+
+    #[test]
+    fn notifications_lists_threepid_emails() {
+        let mut state = State::new();
+        let mut out = Vec::new();
+        state.load(&mut out);
+        let request = threepids_request(&out);
+
+        out.clear();
+        state.on_event(
+            &Event::Session(SessionEvt::Threepids {
+                request,
+                threepids: vec![email("alice@example.org"), email("alice@work.example")],
+            }),
+            &mut out,
+        );
+
+        assert!(matches!(
+            &state.emails,
+            Emails::Loaded(addresses)
+                if addresses == &["alice@example.org".to_owned(), "alice@work.example".to_owned()]
+        ));
+        assert!(out.is_empty());
+    }
+
+    #[test]
+    fn notifications_ignores_msisdn() {
+        let mut state = State::new();
+        let mut out = Vec::new();
+        state.load(&mut out);
+        let request = threepids_request(&out);
+        let phone = Threepid {
+            medium: ThreepidMedium::Msisdn,
+            address: "33612345678".to_owned(),
+        };
+
+        state.on_event(
+            &Event::Session(SessionEvt::Threepids {
+                request,
+                threepids: vec![phone, email("alice@example.org")],
+            }),
+            &mut out,
+        );
+
+        assert!(matches!(
+            &state.emails,
+            Emails::Loaded(addresses) if addresses == &["alice@example.org".to_owned()]
+        ));
+    }
+
+    #[test]
+    fn threepids_error_keeps_section_without_email() {
+        let mut state = State::new();
+        let mut out = Vec::new();
+        state.load(&mut out);
+        let threepids = threepids_request(&out);
+        out.clear();
+
+        state.on_event(
+            &Event::Error {
+                area: Area::Session,
+                request: Some(threepids),
+                kind: ErrorKind::Network,
+            },
+            &mut out,
+        );
+
+        assert!(matches!(state.emails, Emails::Failed));
+        assert!(matches!(state.status, Status::Loading { .. }));
+        assert!(out.is_empty());
     }
 
     #[test]

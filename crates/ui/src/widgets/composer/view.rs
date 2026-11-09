@@ -18,7 +18,7 @@ use lattice_core::api::timeline::TextFormat;
 use super::attachments::{AttachmentKind, Chip, MAX_ATTACHMENTS, THUMBNAIL_PX};
 use super::decorations::Severity;
 use super::editor::{self, Mark};
-use super::{Message, State, Stroke, editor_id, keys};
+use super::{Message, State, Stroke, keys};
 use crate::t;
 use crate::theme::{Tokens, fonts};
 use crate::widgets::button;
@@ -84,7 +84,7 @@ pub fn view(state: &State, tokens: Arc<Tokens>) -> Element<'_, Message> {
     // iced adds the vertical padding to the height it gets from these bounds, so they bound
     // the text alone: one line at least, MAX_LINES at most.
     let editor = editor::text_editor(state.content())
-        .id(editor_id())
+        .id(state.id())
         .placeholder(placeholder)
         .font(fonts::SANS)
         .size(size)

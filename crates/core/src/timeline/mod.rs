@@ -10,6 +10,7 @@ mod queue;
 mod reactions;
 mod receipts;
 mod registry;
+mod room_lists;
 mod send;
 mod state;
 mod thread;
@@ -160,6 +161,16 @@ impl AreaHandler for TimelineHandler {
                 };
                 thread::send(&self.registry, text, ctx).await
             }
+            TimelineCmd::ListThreads {
+                request,
+                room,
+                from,
+            } => room_lists::threads(request, room, from, ctx).await,
+            TimelineCmd::ListFiles {
+                request,
+                room,
+                from,
+            } => room_lists::files(request, room, from, ctx).await,
         }
     }
 

@@ -1,12 +1,13 @@
 //! User settings (W6, task 6.12a): the body of the dialog. A vertical tab list (Account,
-//! Notifications, Appearance, Keyboard, and Extensions when an extension has a view) beside the
-//! tab. Commands to the core go out through [`State::take_outbox`]; what the app does for the
-//! dialog (the clipboard) through [`State::take_intents`].
+//! Notifications, Security & Privacy, Appearance, Keyboard, and Extensions when an extension has
+//! a view) beside the tab. Commands to the core go out through [`State::take_outbox`]; what the
+//! app does for the dialog (the clipboard) through [`State::take_intents`].
 
 pub mod account;
 pub mod appearance;
 mod keyboard;
 mod notifications;
+pub mod security;
 
 use iced::widget::{column, container, row, scrollable, text};
 use iced::{Color, Element, Length, Task};
@@ -43,6 +44,8 @@ struct Session {
     account: account::State,
     /// The Notifications tab.
     notifications: notifications::State,
+    /// The Security & Privacy tab.
+    security: security::State,
     /// The Appearance tab.
     appearance: appearance::State,
 }
@@ -54,6 +57,8 @@ pub enum Section {
     Account,
     /// Our notification settings.
     Notifications,
+    /// The users we ignore.
+    Security,
     /// The look of the app.
     Appearance,
     /// The keyboard shortcuts.
@@ -68,6 +73,7 @@ impl Section {
         match self {
             Section::Account => t!("w6-user-settings-tab-account"),
             Section::Notifications => t!("w6-user-settings-tab-notifications"),
+            Section::Security => t!("w11-user-settings-tab-security"),
             Section::Appearance => t!("w6-user-settings-tab-appearance"),
             Section::Keyboard => t!("w6-user-settings-tab-keyboard"),
             Section::Extensions => t!("w6-user-settings-tab-extensions"),
@@ -84,6 +90,8 @@ pub enum Message {
     Account(account::Message),
     /// A message of the Notifications tab.
     Notifications(notifications::Message),
+    /// A message of the Security & Privacy tab.
+    Security(security::Message),
     /// A message of the Appearance tab.
     Appearance(appearance::Message),
 }
@@ -106,6 +114,7 @@ impl State {
             section: Section::Account,
             account: account::State::default(),
             notifications: notifications::State::new(),
+            security: security::State::default(),
             appearance: appearance::State::new(),
         };
         session.account.load(&mut self.outbox);
@@ -129,6 +138,7 @@ impl State {
         if let Some(session) = self.session.as_mut() {
             session.account.on_event(event, &mut self.outbox);
             session.notifications.on_event(event, &mut self.outbox);
+            session.security.on_event(event, &mut self.outbox);
             session.appearance.on_event(event);
         }
     }
@@ -147,7 +157,13 @@ impl State {
             return Task::none();
         };
         match message {
-            Message::Select(section) => session.section = section,
+            Message::Select(section) => {
+                // The list is read each time the tab is entered, so it is never stale.
+                if section == Section::Security {
+                    session.security.load(&mut self.outbox);
+                }
+                session.section = section;
+            }
             Message::Account(message) => {
                 if let Some(intent) = session.account.update(message, &mut self.outbox) {
                     self.intents.push(intent);
@@ -155,6 +171,9 @@ impl State {
             }
             Message::Notifications(message) => {
                 session.notifications.update(message, &mut self.outbox);
+            }
+            Message::Security(message) => {
+                session.security.update(message, &mut self.outbox);
             }
             Message::Appearance(message) => {
                 session.appearance.update(message, &mut self.outbox);
@@ -193,6 +212,7 @@ impl State {
         let mut sections = vec![
             Section::Account,
             Section::Notifications,
+            Section::Security,
             Section::Appearance,
             Section::Keyboard,
         ];
@@ -221,6 +241,11 @@ impl State {
                 .notifications
                 .view()
                 .map(Message::Notifications)
+                .map(app::Message::UserSettings),
+            Section::Security => session
+                .security
+                .view()
+                .map(Message::Security)
                 .map(app::Message::UserSettings),
             Section::Appearance => session
                 .appearance
@@ -263,6 +288,7 @@ fn heading<'a, M: 'a>(tokens: &Tokens, content: String) -> Element<'a, M> {
 
 #[cfg(test)]
 mod tests {
+    use lattice_core::api::rooms::{RoomsCmd, RoomsEvt};
     use lattice_core::api::session::Password;
     use lattice_core::api::{Area, ErrorKind, SessionCmd, SessionEvt, SettingsCmd};
 
@@ -270,6 +296,10 @@ mod tests {
 
     fn alice() -> UserId {
         UserId::from("@alice:lattice.test")
+    }
+
+    fn bob() -> UserId {
+        UserId::from("@bob:lattice.test")
     }
 
     #[test]
@@ -320,6 +350,23 @@ mod tests {
             state.session.as_ref().map(|session| session.section),
             Some(Section::Keyboard)
         );
+    }
+
+    #[test]
+    fn select_security_requests_ignored_users() {
+        let mut state = State::default();
+        state.open(Some(alice()));
+        let _ = state.take_outbox();
+
+        let _ = state.update(Message::Select(Section::Security));
+
+        let outbox = state.take_outbox();
+        assert!(matches!(
+            outbox.as_slice(),
+            [Command::Rooms(
+                lattice_core::api::rooms::RoomsCmd::GetIgnoredUsers { .. }
+            )]
+        ));
     }
 
     #[test]
@@ -410,6 +457,35 @@ mod tests {
 
         assert!(!state.is_open());
         assert!(state.session.is_none());
+    }
+
+    #[test]
+    fn close_drops_pending_unignores() {
+        let mut state = State::default();
+        state.open(Some(alice()));
+        let _ = state.take_outbox();
+        let _ = state.update(Message::Select(Section::Security));
+        let load = match state.take_outbox().as_slice() {
+            [Command::Rooms(RoomsCmd::GetIgnoredUsers { request })] => *request,
+            other => panic!("expected GetIgnoredUsers, got {other:?}"),
+        };
+        state.on_event(&Event::Rooms(RoomsEvt::IgnoredUsers {
+            request: load,
+            users: vec![bob()],
+        }));
+        let _ = state.update(Message::Security(security::Message::Unignore(bob())));
+        let unignore = match state.take_outbox().as_slice() {
+            [Command::Rooms(RoomsCmd::UnignoreUser { request, .. })] => *request,
+            other => panic!("expected UnignoreUser, got {other:?}"),
+        };
+
+        state.close();
+        state.open(Some(alice()));
+        let _ = state.update(Message::Select(Section::Security));
+        let _ = state.take_outbox();
+        state.on_event(&Event::Rooms(RoomsEvt::ActionDone { request: unignore }));
+
+        assert!(state.take_outbox().is_empty());
     }
 
     #[test]

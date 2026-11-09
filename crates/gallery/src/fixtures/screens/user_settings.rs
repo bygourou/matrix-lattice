@@ -93,3 +93,19 @@ pub fn notification_settings_no_email() -> AccountNotificationSettings {
         ..notification_settings()
     }
 }
+
+/// The users the own user ignores, sorted by user ID, for the Security & Privacy tab.
+pub fn ignored_users() -> Vec<UserId> {
+    vec![
+        UserId::from("@bob:example.org"),
+        UserId::from("@carol:example.org"),
+        UserId::from("@spam-bot:matrix.example"),
+    ]
+}
+
+/// Twelve ignored users, for the long list of `security_long`.
+pub fn many_ignored_users() -> Vec<UserId> {
+    (1..=12)
+        .map(|index| UserId::from(format!("@user{index}:example.org")))
+        .collect()
+}
