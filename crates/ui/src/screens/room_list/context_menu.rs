@@ -22,6 +22,8 @@ pub enum Action {
     SetFavourite(bool),
     /// Adds (`true`) or removes the low-priority tag.
     SetLowPriority(bool),
+    /// Opens the room settings dialog.
+    Settings,
     /// Leaves the room, after a confirmation.
     Leave,
 }
@@ -76,6 +78,7 @@ pub(super) fn items(room: &RoomSummary) -> Option<Menu<Message>> {
         entry(read_label, read_action, false),
         entry(favourite_label, favourite_action, false),
         entry(low_label, low_action, false),
+        entry(t!("w11-room-list-menu-settings"), Action::Settings, false),
         Item::Separator,
         entry(t!("w6-room-list-menu-leave"), Action::Leave, true),
     ]))

@@ -1,8 +1,10 @@
 //! `--dump`: the widget tree of a laid-out page, one line per widget, in traversal order.
 //!
 //! Widgets come from iced's `Operation` visitor. It reports containers, texts, text inputs
-//! (value and focus) and scrollables (offset). A button is a `container` holding its label
-//! as a `text`: iced does not report buttons, so `button` and `[disabled]` never appear.
+//! (value and focus), scrollables (offset) and the accessible labels of labelled widgets
+//! (D27: a `label "…"` line, printed just before the widget it names). A button is a
+//! `container` holding its label as a `text`: iced does not report buttons, so `button` and
+//! `[disabled]` never appear.
 
 use std::any::Any;
 use std::fmt::Write as _;
@@ -11,6 +13,7 @@ use iced::advanced::widget::operation::{Focusable, Scrollable, TextInput};
 use iced::advanced::widget::{Id, Operation};
 use iced::{Rectangle, Theme, Vector};
 use iced_test::runtime::user_interface::UserInterface;
+use ui::widgets::accessible::AccessibleLabel;
 
 use super::Renderer;
 
@@ -24,6 +27,7 @@ pub enum Kind {
     Text,
     TextInput,
     Scrollable,
+    Label,
     Other,
 }
 
@@ -34,6 +38,7 @@ impl Kind {
             Kind::Text => "text",
             Kind::TextInput => "text_input",
             Kind::Scrollable => "scrollable",
+            Kind::Label => "label",
             Kind::Other => "other",
         }
     }
@@ -45,7 +50,7 @@ pub struct Node {
     pub kind: Kind,
     /// Nesting depth; the root is 0.
     pub depth: usize,
-    /// Text content (`text`) or value (`text_input`).
+    /// Text content (`text`), value (`text_input`) or accessible name (`label`).
     pub label: Option<String>,
     pub bounds: Rectangle,
     pub focused: bool,
@@ -122,8 +127,17 @@ impl Operation for Collect {
         self.push(Kind::Text, Some(text.to_owned()), bounds);
     }
 
-    fn custom(&mut self, _id: Option<&Id>, bounds: Rectangle, _state: &mut dyn Any) {
-        self.push(Kind::Other, None, bounds);
+    /// The accessible label of a labelled widget (D27) is a `label` line; any other custom
+    /// state is an `other` line.
+    fn custom(&mut self, _id: Option<&Id>, bounds: Rectangle, state: &mut dyn Any) {
+        match state.downcast_ref::<AccessibleLabel>() {
+            Some(label) => {
+                self.push(Kind::Label, Some(label.0.clone()), bounds);
+            }
+            None => {
+                self.push(Kind::Other, None, bounds);
+            }
+        }
     }
 }
 
@@ -193,9 +207,13 @@ fn px(value: f32) -> i64 {
 mod tests {
     use iced::{Rectangle, Size};
 
+    use iced::Element;
+    use ui::widgets::accessible::labelled;
+
     use super::super::fake::Fake;
     use super::super::{transcript, transcript_capped};
     use super::{DEFAULT_MAX_LINES, Kind, Node, text};
+    use crate::registry::{PageMsg, PageView};
 
     #[test]
     fn dump_shows_button_and_text_labels() {
@@ -203,6 +221,26 @@ mod tests {
         assert!(out.starts_with("container "), "{out}");
         assert!(out.contains("text \"Save\" ["), "{out}");
         assert!(out.contains("text \"Hello\" ["), "{out}");
+    }
+
+    /// A page whose only widget is a text with the accessible label `Send`.
+    struct Labelled;
+
+    impl PageView for Labelled {
+        fn view(&self) -> Element<'_, PageMsg> {
+            labelled(iced::widget::text("x"), "Send")
+        }
+    }
+
+    #[test]
+    fn dump_shows_accessible_label() {
+        let out = transcript(&mut Labelled, None).expect("dump");
+        let lines: Vec<&str> = out.lines().map(str::trim_start).collect();
+        let at = lines
+            .iter()
+            .position(|line| line.starts_with("label \"Send\" ["))
+            .unwrap_or_else(|| panic!("no label line in:\n{out}"));
+        assert!(lines[at + 1].starts_with("text \"x\" ["), "{out}");
     }
 
     #[test]

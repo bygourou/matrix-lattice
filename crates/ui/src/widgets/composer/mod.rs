@@ -46,9 +46,12 @@
 mod attachments;
 mod decorations;
 mod editor;
+mod format;
 mod history;
 mod keys;
 mod view;
+
+pub use format::FormatAction;
 
 use std::ops::Range;
 use std::sync::Arc;
@@ -420,6 +423,40 @@ impl State {
             self.outbox.push(Out::TextChanged);
         }
         true
+    }
+
+    /// Applies a Markdown format to the selection (the format bar), as one undoable edit. With
+    /// no selection the markers go in and the caret goes between them. The new text is
+    /// selected, or the caret placed for the markers (see [`format`]). Does nothing while the
+    /// composer is disabled.
+    pub fn apply_format(&mut self, action: FormatAction) {
+        let text = self.text();
+        let edit = format::plan(&text, self.selection_range(), action);
+        if !self.replace_range(edit.range.clone(), &edit.with) {
+            return;
+        }
+        // `replace_range` put the caret after the new text: move it to `select`.
+        let text = self.text();
+        let start = edit.range.start + edit.select.start;
+        let end = edit.range.start + edit.select.end;
+        if end <= text.len() && text.is_char_boundary(start) && text.is_char_boundary(end) {
+            self.content.move_to(Cursor {
+                position: position_of(&text, end),
+                selection: (start != end).then(|| position_of(&text, start)),
+            });
+        }
+    }
+
+    /// The bytes between the anchor and the caret, in order; empty when nothing is selected.
+    fn selection_range(&self) -> Range<usize> {
+        let text = self.text();
+        let cursor = self.content.cursor();
+        let caret = offset_of(&text, cursor.position).unwrap_or(text.len());
+        let anchor = cursor
+            .selection
+            .and_then(|at| offset_of(&text, at))
+            .unwrap_or(caret);
+        caret.min(anchor)..caret.max(anchor)
     }
 
     /// Enables or disables the composer. A disabled composer takes no input and keeps its text.

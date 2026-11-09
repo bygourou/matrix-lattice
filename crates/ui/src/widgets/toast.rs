@@ -21,7 +21,8 @@ use iced::widget::{Space, column, container, row, stack, text};
 use iced::{Background, Border, Element, Length, Subscription};
 
 use super::button;
-use super::icon::{Icon, icon, icon_button};
+use super::icon::{Icon, icon, icon_button_labelled};
+use crate::t;
 use crate::theme::{self, Tokens};
 
 /// Most toasts drawn at once. The others wait in the queue.
@@ -261,10 +262,11 @@ fn card<'a, M: Clone + 'a>(
     for (label, message) in &toast.actions {
         line = line.push(button::link(label, Some(message.clone())));
     }
-    line = line.push(icon_button(
+    line = line.push(icon_button_labelled(
         Icon::Close,
         ICON_SIZE,
         Some(on_dismiss(toast.id)),
+        &t!("w5-action-close"),
     ));
 
     let surface = colours.bg_canvas_default;

@@ -6,7 +6,7 @@
 use std::sync::Arc;
 
 use iced::Element;
-use iced::widget::text_editor::{Action, Edit};
+use iced::widget::text_editor::{Action, Edit, Motion};
 use ui::app;
 use ui::extensions::{ExtCtx, Extensions};
 use ui::screens::call;
@@ -20,7 +20,8 @@ use crate::registry::{Page, PageMsg, PageView};
 /// The page, with fixtures `empty` (an open room, nothing typed), `with_text` (a draft),
 /// `replying` (the banner of a reply to another user's message), `editing` (the banner of an
 /// edit, with the message in the editor), `attach_open` (the attach menu shown), `thread` (the
-/// composer of a thread: no attach button) and `no_room` (no joined room open: nothing shown).
+/// composer of a thread: no attach button), `formatting` (the format bar shown, with "hello"
+/// selected in "say hello") and `no_room` (no joined room open: nothing shown).
 pub fn page() -> Page {
     Page {
         name: "composer_area",
@@ -31,6 +32,7 @@ pub fn page() -> Page {
             "editing",
             "attach_open",
             "thread",
+            "formatting",
             "no_room",
         ],
         build,
@@ -54,6 +56,15 @@ fn build(fixture: &str) -> Box<dyn PageView> {
             let _ = state.update(ComposerMessage::ToggleAttachMenu);
         }
         "thread" => state.set_thread(Some(fixtures::room()), Some(fixtures::thread_root())),
+        "formatting" => {
+            type_text(&mut state, "say hello");
+            for _ in 0..5 {
+                let _ = state.update(ComposerMessage::Editor(EditorMessage::Edit(
+                    Action::Select(Motion::Left),
+                )));
+            }
+            let _ = state.update(ComposerMessage::ToggleFormatting);
+        }
         _ => {}
     }
     // The setup is not a user action: its commands are not logged.
@@ -134,6 +145,7 @@ fn map_message(message: app::Message) -> PageMsg {
 mod tests {
     use super::*;
     use crate::harness;
+    use ui::widgets::composer::FormatAction;
 
     fn dump(fixture: &str) -> String {
         let mut page = build(fixture);
@@ -202,6 +214,21 @@ mod tests {
         )));
         let out = harness::transcript(page.as_mut(), None).expect("dump");
         assert!(!out.contains("Poll"), "{out}");
+    }
+
+    #[test]
+    fn formatting_shows_the_bar_and_formats_the_selection() {
+        // The format buttons are icons: their labels are tooltips, not in the transcript.
+        let mut page = build("formatting");
+        page.update(&PageMsg::new(Msg::Composer(ComposerMessage::Format(
+            FormatAction::Bold,
+        ))));
+        page.update(&PageMsg::new(Msg::Composer(ComposerMessage::Send)));
+        let log = page.take_log();
+        assert!(
+            log.iter().any(|line| line.contains("say **hello**")),
+            "{log:?}"
+        );
     }
 
     #[test]

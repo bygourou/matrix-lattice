@@ -268,3 +268,16 @@ w11-sidebar-home-title = Home
 w11-sidebar-home-explain = Home is useful for getting an overview of everything.
 w11-sidebar-all-rooms = Show all rooms
 w11-sidebar-all-rooms-explain = Show all your rooms in Home, even if they're in a space.
+
+# Composer format bar (F14b), from element-web composer|mode_rich_text, mode_plain, format_*.
+w11-composer-mode-rich-text = Show formatting
+w11-composer-mode-plain = Hide formatting
+w11-composer-format-bold = Bold
+w11-composer-format-italics = Italics
+w11-composer-format-strikethrough = Strikethrough
+w11-composer-format-inline-code = Code
+w11-composer-format-quote = Quote
+w11-composer-format-insert-link = Insert link
+
+# Room list context menu (F14b), from element-web common|settings.
+w11-room-list-menu-settings = Settings
