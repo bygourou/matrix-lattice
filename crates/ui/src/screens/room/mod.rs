@@ -33,6 +33,19 @@ use crate::widgets::virtual_list::{self, Anchor, Edge};
 /// Events requested per backwards pagination.
 const PAGE_SIZE: u16 = 50;
 
+/// A jump to an event, pending until the timeline shows it.
+#[derive(Debug)]
+struct Jump {
+    /// The room the event is in.
+    room: RoomId,
+    /// The event to scroll to.
+    event: EventId,
+    /// The focus request sent to the core; `None` while the room is not open yet.
+    request: Option<RequestId>,
+    /// Whether the core answered the focus: the list then carries the event once it is loaded.
+    confirmed: bool,
+}
+
 /// Screen state.
 #[derive(Debug)]
 pub struct State {
@@ -63,6 +76,8 @@ pub struct State {
     outbox: Vec<Command>,
     /// Requests to the app, taken by the app after each update.
     intents: Vec<Intent>,
+    /// The jump to an event in progress, if any.
+    jump: Option<Jump>,
 }
 
 impl Default for State {
@@ -81,6 +96,7 @@ impl Default for State {
             prefs: DisplayPrefs::default(),
             outbox: Vec::new(),
             intents: Vec::new(),
+            jump: None,
         }
     }
 }
@@ -151,6 +167,9 @@ impl State {
             self.set_summary(room);
             return;
         }
+        // Taken before the previous room is closed, which forgets the jump.
+        let pending = self.jump.take().filter(|jump| jump.room == room.id);
+        let joined = room.membership == Membership::Joined;
         self.close_room();
         self.list.set_has_more(true, false);
         match room.membership {
@@ -165,7 +184,61 @@ impl State {
             }
             Membership::Left | Membership::Knocked | Membership::Banned => {}
         }
+        if let Some(jump) = pending.filter(|_| joined) {
+            let request = RequestId::next();
+            self.outbox.push(Command::Timeline(TimelineCmd::Focus {
+                request,
+                room: jump.room.clone(),
+                event: Some(jump.event.clone()),
+            }));
+            self.jump = Some(Jump {
+                request: Some(request),
+                ..jump
+            });
+        }
         self.room = Some(room);
+    }
+
+    /// Jumps the timeline to `event` of `room`. When the event is loaded in the open joined
+    /// room, scrolls to it now. Otherwise focuses the core's timeline on it, and the timeline
+    /// scrolls once the event is loaded. A room that is not open yet gets the jump when it is
+    /// opened.
+    pub fn jump_to(&mut self, room: RoomId, event: EventId) -> Task<Message> {
+        if self.current() != Some(&room) {
+            self.jump = Some(Jump {
+                room,
+                event,
+                request: None,
+                confirmed: false,
+            });
+            return Task::none();
+        }
+        if self.timeline_room().is_none() {
+            self.jump = None;
+            return Task::none();
+        }
+        match self.event_index(&event) {
+            Some(index) => {
+                self.jump = None;
+                let task = self.list.scroll_to(index).map(Message::Timeline);
+                self.after_list_change(task)
+            }
+            None => {
+                let request = RequestId::next();
+                self.outbox.push(Command::Timeline(TimelineCmd::Focus {
+                    request,
+                    room: room.clone(),
+                    event: Some(event.clone()),
+                }));
+                self.jump = Some(Jump {
+                    room,
+                    event,
+                    request: Some(request),
+                    confirmed: false,
+                });
+                Task::none()
+            }
+        }
     }
 
     /// Closes the open room (logout, room left).
@@ -227,10 +300,55 @@ impl State {
         let Some(room) = self.timeline_room().cloned() else {
             return Task::none();
         };
+        let reset = matches!(diff, ListDiff::Reset(_));
         let task = self.list.apply_diff_task(diff).map(Message::Timeline);
+        if reset {
+            self.forget_unloaded_jump();
+        }
+        let landed = self.land_jump();
         let tiles = self.tiles.sync(self.list.items(), &room).map(Message::Tile);
         self.refresh_derived();
-        Task::batch([self.after_list_change(task), tiles])
+        Task::batch([self.after_list_change(Task::batch([task, landed])), tiles])
+    }
+
+    /// Scrolls to the event of the pending jump once the core confirmed the focus and the
+    /// event is loaded, then drops the jump. Does nothing otherwise.
+    fn land_jump(&mut self) -> Task<Message> {
+        let Some(jump) = self.jump.as_ref() else {
+            return Task::none();
+        };
+        if !jump.confirmed {
+            return Task::none();
+        }
+        let Some(index) = self.event_index(&jump.event) else {
+            return Task::none();
+        };
+        self.jump = None;
+        self.list.scroll_to(index).map(Message::Timeline)
+    }
+
+    /// Drops a confirmed jump whose event a Reset of the list left out: the event is gone from
+    /// the timeline, so there is nothing to scroll to.
+    fn forget_unloaded_jump(&mut self) {
+        let Some(jump) = self.jump.as_ref() else {
+            return;
+        };
+        if jump.confirmed && self.event_index(&jump.event).is_none() {
+            self.jump = None;
+        }
+    }
+
+    /// The index in the open timeline of the event `event`, if loaded.
+    fn event_index(&self, event: &EventId) -> Option<usize> {
+        let key = EventKey::Remote(event.clone());
+        self.list.items().iter().position(
+            |item| matches!(&item.kind, TimelineItemKind::Event(loaded) if loaded.key == key),
+        )
+    }
+
+    /// Whether the pending jump waits for the answer to the focus `request`.
+    fn jump_awaits(&self, request: RequestId) -> bool {
+        self.jump.as_ref().and_then(|jump| jump.request) == Some(request)
     }
 
     /// The event of the open timeline with this key, if loaded.
@@ -258,12 +376,13 @@ impl State {
     /// Applies a core event.
     pub fn on_event(&mut self, event: &Event) -> Task<Message> {
         let tiles = self.tiles.on_event(event).map(Message::Tile);
-        self.on_own_event(event);
-        tiles
+        let own = self.on_own_event(event);
+        Task::batch([tiles, own])
     }
 
-    /// The core events the room view itself handles.
-    fn on_own_event(&mut self, event: &Event) {
+    /// The core events the room view itself handles. Returns the task of the timeline scroll
+    /// a jump asks for.
+    fn on_own_event(&mut self, event: &Event) -> Task<Message> {
         self.invite.on_event(event);
         match event {
             Event::Timeline(TimelineEvt::Paginated {
@@ -272,6 +391,7 @@ impl State {
                 self.paginate_request = None;
                 self.list.finish_edge(Edge::Start);
                 self.list.set_has_more(!hit_start, false);
+                Task::none()
             }
             Event::Error {
                 request: Some(request),
@@ -279,12 +399,28 @@ impl State {
             } if Some(*request) == self.paginate_request => {
                 self.paginate_request = None;
                 self.list.finish_edge(Edge::Start);
+                Task::none()
+            }
+            Event::Timeline(TimelineEvt::Focused { request, .. }) if self.jump_awaits(*request) => {
+                if let Some(jump) = self.jump.as_mut() {
+                    jump.confirmed = true;
+                }
+                let task = self.land_jump();
+                self.after_list_change(task)
+            }
+            Event::Error {
+                request: Some(request),
+                ..
+            } if self.jump_awaits(*request) => {
+                self.jump = None;
+                Task::none()
             }
             Event::Timeline(TimelineEvt::Typing { room, users })
                 if self.current() == Some(room) =>
             {
                 self.typing = users.clone();
                 self.refresh_derived();
+                Task::none()
             }
             Event::Timeline(TimelineEvt::UploadProgress {
                 room,
@@ -293,8 +429,9 @@ impl State {
                 total,
             }) if self.current() == Some(room) && self.is_sending(key) => {
                 self.tiles.set_upload(key.clone(), *sent, *total);
+                Task::none()
             }
-            _ => {}
+            _ => Task::none(),
         }
     }
 
@@ -359,6 +496,12 @@ impl State {
                 self.intents.push(Intent::OpenThread(root));
                 Task::none()
             }
+            Message::Tile(tiles::Message::Decoration(tiles::decorations::Message::JumpTo(
+                event,
+            ))) => match self.current().cloned() {
+                Some(room) => self.jump_to(room, event),
+                None => Task::none(),
+            },
             Message::Tile(m) => self.tiles.update(m).map(Message::Tile),
             Message::Action(m) => {
                 self.actions.update(m);
@@ -471,6 +614,7 @@ impl State {
     fn reset_timeline(&mut self) {
         self.list = virtual_list::State::timeline(Vec::new());
         self.typing.clear();
+        self.jump = None;
         self.paginate_request = None;
         self.marked = None;
         self.tiles.clear();
@@ -1277,5 +1421,174 @@ mod tests {
             )),
             "{outbox:?}"
         );
+    }
+
+    /// The focus commands of `outbox`: their request, room and event.
+    fn focus_requests(outbox: &[Command]) -> Vec<(RequestId, RoomId, Option<EventId>)> {
+        outbox
+            .iter()
+            .filter_map(|command| match command {
+                Command::Timeline(TimelineCmd::Focus {
+                    request,
+                    room,
+                    event,
+                }) => Some((*request, room.clone(), event.clone())),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn jump_to_loaded_event_scrolls_without_command() {
+        let mut state = State::default();
+        state.open(joined("!design:lattice.test"));
+        let _ = state.on_diff(ListDiff::Reset(vec![
+            message_item("$one"),
+            message_item("$two"),
+        ]));
+        state.take_outbox();
+        let _ = state.jump_to(RoomId::from("!design:lattice.test"), EventId::from("$one"));
+        assert!(state.take_outbox().is_empty());
+        assert_eq!(state.list.anchor(), Anchor::Free);
+        assert!(state.jump.is_none());
+    }
+
+    #[test]
+    fn jump_to_other_room_sends_focus_after_open() {
+        let mut state = State::default();
+        state.open(joined("!design:lattice.test"));
+        state.take_outbox();
+        let _ = state.jump_to(RoomId::from("!other:lattice.test"), EventId::from("$event"));
+        assert!(focus_requests(&state.take_outbox()).is_empty());
+        state.open(joined("!other:lattice.test"));
+        let focuses = focus_requests(&state.take_outbox());
+        assert_eq!(focuses.len(), 1, "{focuses:?}");
+        let (request, room, event) = &focuses[0];
+        assert_eq!(room.as_str(), "!other:lattice.test");
+        assert_eq!(event.as_ref(), Some(&EventId::from("$event")));
+        assert_eq!(
+            state.jump.as_ref().and_then(|jump| jump.request),
+            Some(*request)
+        );
+    }
+
+    #[test]
+    fn jump_scrolls_once_focused_and_reset() {
+        let mut state = State::default();
+        state.open(joined("!design:lattice.test"));
+        state.take_outbox();
+        let _ = state.jump_to(
+            RoomId::from("!design:lattice.test"),
+            EventId::from("$target"),
+        );
+        let (request, room, _) = focus_requests(&state.take_outbox())
+            .into_iter()
+            .next()
+            .expect("a focus request");
+        // Focused first, then the list carries the event.
+        let _ = state.on_event(&Event::Timeline(TimelineEvt::Focused {
+            request,
+            room: room.clone(),
+        }));
+        assert!(state.jump.is_some());
+        let _ = state.on_diff(ListDiff::Reset(vec![
+            message_item("$before"),
+            message_item("$target"),
+            message_item("$after"),
+        ]));
+        assert!(state.jump.is_none());
+        assert_eq!(state.list.anchor(), Anchor::Free);
+    }
+
+    #[test]
+    fn jump_scrolls_when_reset_comes_before_focused() {
+        let mut state = State::default();
+        state.open(joined("!design:lattice.test"));
+        state.take_outbox();
+        let _ = state.jump_to(
+            RoomId::from("!design:lattice.test"),
+            EventId::from("$target"),
+        );
+        let (request, room, _) = focus_requests(&state.take_outbox())
+            .into_iter()
+            .next()
+            .expect("a focus request");
+        // The list carries the event before the answer: no scroll yet.
+        let _ = state.on_diff(ListDiff::Reset(vec![
+            message_item("$before"),
+            message_item("$target"),
+            message_item("$after"),
+        ]));
+        assert!(state.jump.is_some());
+        assert_eq!(state.list.anchor(), Anchor::Bottom);
+        let _ = state.on_event(&Event::Timeline(TimelineEvt::Focused { request, room }));
+        assert!(state.jump.is_none());
+        assert_eq!(state.list.anchor(), Anchor::Free);
+    }
+
+    #[test]
+    fn confirmed_jump_is_dropped_when_reset_lacks_its_event() {
+        let mut state = State::default();
+        state.open(joined("!design:lattice.test"));
+        state.take_outbox();
+        let _ = state.jump_to(
+            RoomId::from("!design:lattice.test"),
+            EventId::from("$target"),
+        );
+        let (request, room, _) = focus_requests(&state.take_outbox())
+            .into_iter()
+            .next()
+            .expect("a focus request");
+        let _ = state.on_event(&Event::Timeline(TimelineEvt::Focused { request, room }));
+        assert!(state.jump.is_some());
+        let _ = state.on_diff(ListDiff::Reset(vec![message_item("$before")]));
+        assert!(state.jump.is_none());
+        assert_eq!(state.list.anchor(), Anchor::Bottom);
+    }
+
+    #[test]
+    fn jump_is_dropped_on_error() {
+        let mut state = State::default();
+        state.open(joined("!design:lattice.test"));
+        state.take_outbox();
+        let _ = state.jump_to(
+            RoomId::from("!design:lattice.test"),
+            EventId::from("$target"),
+        );
+        let (request, _, _) = focus_requests(&state.take_outbox())
+            .into_iter()
+            .next()
+            .expect("a focus request");
+        let _ = state.on_event(&Event::Error {
+            area: Area::Timeline,
+            request: Some(request),
+            kind: ErrorKind::Network,
+        });
+        assert!(state.jump.is_none());
+    }
+
+    #[test]
+    fn jump_is_dropped_when_another_room_opens() {
+        let mut state = State::default();
+        state.open(joined("!design:lattice.test"));
+        state.take_outbox();
+        let _ = state.jump_to(RoomId::from("!other:lattice.test"), EventId::from("$event"));
+        state.open(joined("!third:lattice.test"));
+        assert!(state.jump.is_none());
+        assert!(focus_requests(&state.take_outbox()).is_empty());
+    }
+
+    #[test]
+    fn reply_quote_click_jumps() {
+        let mut state = State::default();
+        state.open(joined("!design:lattice.test"));
+        state.take_outbox();
+        let _ = state.update(Message::Tile(tiles::Message::Decoration(
+            tiles::decorations::Message::JumpTo(EventId::from("$quoted")),
+        )));
+        let focuses = focus_requests(&state.take_outbox());
+        assert_eq!(focuses.len(), 1, "{focuses:?}");
+        assert_eq!(focuses[0].1.as_str(), "!design:lattice.test");
+        assert_eq!(focuses[0].2.as_ref(), Some(&EventId::from("$quoted")));
     }
 }

@@ -959,7 +959,6 @@ impl App {
         for cmd in self.room.take_outbox() {
             self.send(cmd);
         }
-        // After the room's: a hit's focus follows the room it opens.
         for cmd in self.search.take_outbox() {
             self.send(cmd);
         }
@@ -1046,13 +1045,18 @@ impl App {
         self.search.open(self.room.current().cloned());
     }
 
-    /// Handles what the message search asks for. The focus of the hit's event is queued by the
-    /// search itself, and sent after the room is opened.
+    /// Handles what the message search asks for: closes the explore view, then jumps to the
+    /// hit's event and opens its room. The jump is set first, since opening the room takes it.
     fn search_intent(&mut self, intent: screens::search::Intent) -> Task<Message> {
         match intent {
-            screens::search::Intent::OpenRoom(room) => {
+            screens::search::Intent::OpenEvent { room, event } => {
                 self.close_explore();
-                self.open_room(&room)
+                if !self.room_is_listed(&room) {
+                    return Task::none();
+                }
+                let jump = self.room.jump_to(room.clone(), event).map(Message::Room);
+                let open = self.open_room(&room);
+                Task::batch([jump, open])
             }
         }
     }
@@ -1134,6 +1138,10 @@ impl App {
                 Task::none()
             }
             Intent::SaveMedia { source, name } => self.save_media(source, name),
+            Intent::JumpTo(event) => match self.room.current().cloned() {
+                Some(room) => self.room.jump_to(room, event).map(Message::Room),
+                None => Task::none(),
+            },
         }
     }
 
@@ -1393,13 +1401,16 @@ impl App {
 
     /// Opens `room` the way a click on its room-list row does. Logs and does nothing else when
     /// the room is not in the room list (not joined, or not loaded yet).
-    fn open_room(&mut self, room: &RoomId) -> Task<Message> {
-        if !self
-            .room_list
+    /// Whether `room` is in the room list.
+    fn room_is_listed(&self, room: &RoomId) -> bool {
+        self.room_list
             .rooms()
             .iter()
             .any(|summary| &summary.id == room)
-        {
+    }
+
+    fn open_room(&mut self, room: &RoomId) -> Task<Message> {
+        if !self.room_is_listed(room) {
             tracing::info!(
                 room = room.as_str(),
                 "the room is not in the room list, not opened"
@@ -4129,6 +4140,33 @@ mod tests {
             "!design:lattice.test".to_owned(),
         )));
         assert!(app.window_visible);
+    }
+
+    #[test]
+    fn search_hit_in_an_unlisted_room_leaves_no_jump_for_a_later_open() {
+        let mut app = shell_with_room(Host::default(), "!design:lattice.test");
+        let _ = app.search_intent(screens::search::Intent::OpenEvent {
+            room: RoomId::from("!late:lattice.test"),
+            event: EventId::from("$event:lattice.test"),
+        });
+        let _ = app.room_list.on_diff(ListDiff::Reset(vec![
+            room_summary("!design:lattice.test", Membership::Joined),
+            room_summary("!late:lattice.test", Membership::Joined),
+        ]));
+        let _ = app.update(Message::RoomList(screens::room_list::Message::Open(
+            RoomId::from("!late:lattice.test"),
+        )));
+        assert_eq!(
+            app.room.current().map(RoomId::as_str),
+            Some("!late:lattice.test")
+        );
+        let focuses = app
+            .room
+            .take_outbox()
+            .into_iter()
+            .filter(|command| matches!(command, Command::Timeline(TimelineCmd::Focus { .. })))
+            .count();
+        assert_eq!(focuses, 0);
     }
 
     #[test]

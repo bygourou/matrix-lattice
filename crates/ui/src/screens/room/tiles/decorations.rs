@@ -43,7 +43,8 @@ pub enum Message {
     RetrySend(EventKey),
     /// Cancels a failed local echo.
     CancelSend(EventKey),
-    /// Opens the replied-to event (the reply preview was clicked).
+    /// Opens the replied-to event (the reply preview was clicked). The room view takes it: it
+    /// jumps to the event, focusing the timeline on it when the event is not loaded.
     JumpTo(EventId),
     /// Opens the thread of this root event (the thread summary link was clicked). The room
     /// view takes it as an intent: it is not a core command.
@@ -64,12 +65,7 @@ pub fn command(message: Message, room: &RoomId) -> Option<Command> {
         },
         Message::RetrySend(key) => TimelineCmd::RetrySend { request, room, key },
         Message::CancelSend(key) => TimelineCmd::CancelSend { request, room, key },
-        Message::JumpTo(event) => TimelineCmd::Focus {
-            request,
-            room,
-            event: Some(event),
-        },
-        Message::OpenThread(_) => return None,
+        Message::JumpTo(_) | Message::OpenThread(_) => return None,
     };
     Some(Command::Timeline(timeline))
 }

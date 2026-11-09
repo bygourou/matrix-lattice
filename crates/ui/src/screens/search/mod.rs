@@ -1,7 +1,7 @@
 //! Message search (F16): the messages of the open room, or of all the joined rooms, from the
 //! local index and the server (core search, W4). While it is open the search replaces the room
 //! pane: the query and the scope on top, then the results, paged by "Load more", and the state
-//! of the index. A click on a hit closes the search, opens its room and focuses the event.
+//! of the index. A click on a hit closes the search and opens its room at the event.
 
 mod results;
 
@@ -9,8 +9,7 @@ use iced::widget::{Column, container, row, text};
 use iced::{Element, Length, Task};
 use lattice_core::api::rooms::RoomSummary;
 use lattice_core::api::search::{IndexState, SearchCmd, SearchEvt, SearchHit, SearchScope};
-use lattice_core::api::timeline::TimelineCmd;
-use lattice_core::api::{Area, Command, Event, ListDiff, RequestId, RoomId};
+use lattice_core::api::{Area, Command, Event, EventId, ListDiff, RequestId, RoomId};
 
 use crate::display_prefs::DisplayPrefs;
 use crate::t;
@@ -147,8 +146,14 @@ pub enum Message {
 /// What the search asks the app to do.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Intent {
-    /// Open this room (a hit was clicked). The event is focused through the outbox.
-    OpenRoom(RoomId),
+    /// Open this room at this event (a hit was clicked). The app jumps to the event, then opens
+    /// the room.
+    OpenEvent {
+        /// The room of the hit.
+        room: RoomId,
+        /// The event of the hit.
+        event: EventId,
+    },
 }
 
 impl State {
@@ -483,18 +488,16 @@ impl State {
         self.rows.apply_diff(ListDiff::Reset(rows));
     }
 
-    /// Closes the search and opens the room of the hit at `index`, focused on its event.
+    /// Closes the search and asks the app to open the room of the hit at `index`, at its event.
     fn open_hit(&mut self, index: usize) {
         let Some(hit) = self.hits.get(index).cloned() else {
             return;
         };
         self.close();
-        self.outbox.push(Command::Timeline(TimelineCmd::Focus {
-            request: RequestId::next(),
-            room: hit.room.clone(),
-            event: Some(hit.event),
-        }));
-        self.intents.push(Intent::OpenRoom(hit.room));
+        self.intents.push(Intent::OpenEvent {
+            room: hit.room,
+            event: hit.event,
+        });
     }
 }
 
@@ -742,7 +745,7 @@ mod tests {
     }
 
     #[test]
-    fn hit_click_closes_and_focuses_event() {
+    fn hit_click_closes_and_opens_event() {
         let mut state = State::default();
         state.open(Some(room()));
         let _ = state.update(Message::Input("hello".to_owned()));
@@ -756,14 +759,14 @@ mod tests {
 
         let _ = state.update(Message::Open(0));
         assert!(!state.is_open());
-        match state.take_outbox().as_slice() {
-            [Command::Timeline(TimelineCmd::Focus { room, event, .. })] => {
-                assert_eq!(room, &RoomId::from("!room:example.org"));
-                assert_eq!(event, &Some(EventId::from("$event")));
-            }
-            other => panic!("unexpected commands: {other:?}"),
-        }
-        assert_eq!(state.take_intents(), vec![Intent::OpenRoom(room())]);
+        assert!(state.take_outbox().is_empty());
+        assert_eq!(
+            state.take_intents(),
+            vec![Intent::OpenEvent {
+                room: room(),
+                event: EventId::from("$event"),
+            }]
+        );
     }
 
     #[test]
