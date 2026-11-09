@@ -149,8 +149,12 @@ From the gaps above and the unchecked items of W1–W3 and W6. Same rules as wav
   forward only offered for text messages in the UI; no decrypted-vs-original source split; edit.rs
   tests reuse sync token "s2" (may pass only via local echo, check).
 - [ ] **F16 Search UI** (6.14): room and all-rooms search on the now running local index.
-- [ ] **F17 Encrypted files list paging** (from F4): page the files list from the local index
-  instead of client-side.
+- [x] **F17 Encrypted files list paging** (from F4; partly, the rest is blocked):
+  Done: encrypted rooms' `ListFiles` reads up to 5 server pages (same filter) until 10 files or the end,
+  answering once; a later page failure answers what was collected with the last good `next`.
+  Blocked, decision for W9/Em: paging from the local index is impossible with matrix-sdk-search 0.19.1
+  (schema: event_id, original_event_id, body, date, sender; no msgtype/type field), and the crawler
+  caps 2000 events per room. Needs an SDK schema change or a fork.
 - [ ] **F18 Notifications panel and unread navigation** (6.13).
 - [ ] **F19 Drafts and slash commands** (3.16, 3.13a/b).
 - Later / elsewhere: 1.6 registration, 1.7 forgot password, 1.12 QR login, 1.13 multi-account,
