@@ -409,6 +409,95 @@ pub enum RoomsCmd {
         /// The event.
         event: EventId,
     },
+    /// Reads the account notification settings, answered by [`RoomsEvt::NotificationSettings`].
+    GetNotificationSettings {
+        /// Request echoed in the answer.
+        request: RequestId,
+    },
+    /// Sets the default mode of a kind of chat (both the encrypted and the unencrypted rule).
+    SetDefaultNotifyMode {
+        /// Request answered by [`RoomsEvt::ActionDone`].
+        request: RequestId,
+        /// Which kind of chat.
+        category: ChatCategory,
+        /// New mode. `Default` and `Mute` are invalid here (a default cannot mute): answered
+        /// with an error.
+        mode: NotifyMode,
+    },
+    /// Turns one account rule on or off.
+    SetNotifyRule {
+        /// Request answered by [`RoomsEvt::ActionDone`].
+        request: RequestId,
+        /// Which rule.
+        rule: NotifyRule,
+        /// Enabled.
+        enabled: bool,
+    },
+    /// Adds a keyword that notifies.
+    AddKeyword {
+        /// Request answered by [`RoomsEvt::ActionDone`].
+        request: RequestId,
+        /// The keyword.
+        keyword: String,
+    },
+    /// Removes a keyword.
+    RemoveKeyword {
+        /// Request answered by [`RoomsEvt::ActionDone`].
+        request: RequestId,
+        /// The keyword.
+        keyword: String,
+    },
+    /// Turns email notifications on or off for one of the account's verified email addresses.
+    SetEmailNotifications {
+        /// Request answered by [`RoomsEvt::ActionDone`].
+        request: RequestId,
+        /// The email address.
+        email: String,
+        /// Enabled.
+        enabled: bool,
+    },
+    /// Chooses what the room list shows: the home or one space. Answered by nothing; the room
+    /// list stream carries the change.
+    SetSpaceScope {
+        /// The scope.
+        scope: SpaceScope,
+    },
+    /// Loads the next page of a space hierarchy (the `SpaceChildren` list for `space`).
+    LoadMoreSpaceChildren {
+        /// The space.
+        space: RoomId,
+    },
+    /// Adds a room or space to a space (again, to change `suggested`).
+    AddSpaceChild {
+        /// Request answered by [`RoomsEvt::ActionDone`].
+        request: RequestId,
+        /// The parent space.
+        space: RoomId,
+        /// The child.
+        child: RoomId,
+        /// Suggested to members of the space.
+        suggested: bool,
+    },
+    /// Removes a room or space from a space.
+    RemoveSpaceChild {
+        /// Request answered by [`RoomsEvt::ActionDone`].
+        request: RequestId,
+        /// The parent space.
+        space: RoomId,
+        /// The child.
+        child: RoomId,
+    },
+    /// Creates a space, answered by [`RoomsEvt::RoomCreated`].
+    CreateSpace {
+        /// Request echoed in the answer.
+        request: RequestId,
+        /// Name.
+        name: String,
+        /// Topic.
+        topic: Option<String>,
+        /// Who can join.
+        access: RoomAccess,
+    },
 }
 
 /// Events from the rooms area.
@@ -522,6 +611,13 @@ pub enum RoomsEvt {
         request: RequestId,
         /// Pinned events, in pin order.
         events: Vec<PinnedEvent>,
+    },
+    /// Answer to [`RoomsCmd::GetNotificationSettings`].
+    NotificationSettings {
+        /// The request being answered.
+        request: RequestId,
+        /// The settings.
+        settings: AccountNotificationSettings,
     },
     /// A new event the account's push rules say should notify (sync is running). The app
     /// decides whether to show it (window focus, the open room); the core only filters by
@@ -956,4 +1052,106 @@ pub struct PinnedEvent {
     pub body: Option<String>,
     /// `origin_server_ts`, milliseconds since the Unix epoch.
     pub timestamp_ms: Option<u64>,
+}
+
+/// Kind of chat a default notification mode applies to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ChatCategory {
+    /// One-to-one chats.
+    DirectMessages,
+    /// Group chats.
+    GroupChats,
+}
+
+/// An account rule that is simply on or off.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum NotifyRule {
+    /// Messages that mention us (`@user`, display name).
+    UserMentions,
+    /// `@room` mentions.
+    RoomMentions,
+    /// Room invites.
+    Invites,
+    /// Incoming calls.
+    Calls,
+}
+
+/// The account notification settings (push rules).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct AccountNotificationSettings {
+    /// Default mode of one-to-one chats (never `Default`).
+    pub direct_messages: NotifyMode,
+    /// Default mode of group chats (never `Default`).
+    pub group_chats: NotifyMode,
+    /// Messages that mention us.
+    pub user_mentions: bool,
+    /// `@room` mentions.
+    pub room_mentions: bool,
+    /// Room invites.
+    pub invites: bool,
+    /// Incoming calls.
+    pub calls: bool,
+    /// Keywords that notify.
+    pub keywords: Vec<String>,
+    /// Email addresses that currently get email notifications.
+    pub email_addresses: Vec<String>,
+}
+
+/// What the room list shows.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SpaceScope {
+    /// Home: the rooms that are in no space; with `show_all_rooms`, every room.
+    Home {
+        /// Also show the rooms that are in a space.
+        show_all_rooms: bool,
+    },
+    /// The rooms of one space (its descendants included).
+    Space(RoomId),
+}
+
+/// A joined space, as an item of the `Spaces` list. The list holds every joined space; the UI
+/// builds the tree from `parents`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SpaceSummary {
+    /// Space ID.
+    pub id: RoomId,
+    /// Display name.
+    pub name: String,
+    /// Avatar.
+    pub avatar: Option<MxcUri>,
+    /// Topic.
+    pub topic: Option<String>,
+    /// The joined spaces that contain this one; empty for a top-level space.
+    pub parents: Vec<RoomId>,
+    /// Number of children (rooms and spaces).
+    pub children_count: u64,
+    /// Unread messages of its joined child rooms.
+    pub unread_count: u64,
+    /// Unread highlights of its joined child rooms.
+    pub highlight_count: u64,
+}
+
+/// A child of a space, as an item of the `SpaceChildren` list.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SpaceChild {
+    /// Room ID.
+    pub room: RoomId,
+    /// Display name.
+    pub name: Option<String>,
+    /// Topic.
+    pub topic: Option<String>,
+    /// Canonical alias.
+    pub alias: Option<String>,
+    /// Avatar.
+    pub avatar: Option<MxcUri>,
+    /// The child is a space itself.
+    pub is_space: bool,
+    /// Joined members.
+    pub member_count: u64,
+    /// Our membership, `None` when we are not in the room.
+    pub membership: Option<Membership>,
+    /// The space marks it as suggested.
+    pub suggested: bool,
+    /// Number of children, when it is a space.
+    pub children_count: u64,
 }
