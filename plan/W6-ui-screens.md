@@ -98,6 +98,8 @@ Needs from W5: every screen 5.1–5.3c; room list 5.4a; 6.4a 5.4b; 6.4b1 5.5a/5.
   rooms", space menu Explore / Settings (room settings dialog) / Leave (inline confirm); space home
   in the room pane (`ListKey::SpaceChildren`, Join / View, Load more). Left: drag reorder, create
   space wizard, add/remove children (2.14c contract is ready), space-specific settings tabs.
+  Wave 7: hiding "Load more" at the end and an error state for a failed hierarchy wait for
+  w6-10 (no end-of-pages signal; the producer's errors carry no request or space).
   Deviation: Load more always shown (the contract has no end marker); a failed hierarchy load
   shows as "no rooms"; bar and explore list are plain columns, not virtual lists.
 - [ ] **6.10a Dialogs: rooms & people** (M2) — create room, start DM / invite (user
@@ -122,8 +124,20 @@ Needs from W5: every screen 5.1–5.3c; room list 5.4a; 6.4a 5.4b; 6.4b1 5.5a/5.
   Bridges is a static empty state (no `m.bridge` reader until 2.18).
 - [ ] **6.12a User settings: shell + Account, Appearance, Preferences, Keyboard,
   Sidebar** (M2) — dialog shell with tabs (extension tabs from W0.7 appended).
+  Wave 7: shell (screens/user_settings/mod.rs, `Overlay::UserSettings`, 800 px, Extensions tab
+  when a User-scope view exists), Account (user ID + copy only), Appearance (theme, high
+  contrast, text size 90–150 %; Device keys `theme`/`high_contrast`/`font_scale`, applied
+  app-wide by app.rs, follows the OS while "Match system"), Keyboard (static list).
+  Left: Preferences, Sidebar; Account profile/password/emails/deactivate wait for w6-11.
+  Deviation: no Esc shortcut for dialogs, so the Keyboard tab does not list one.
 - [ ] **6.12b User settings: Notifications, Security & Privacy, Encryption, Sessions**
   (M2/M3) — Security & Privacy = ignored users, key export/import, search index.
+  Wave 7: Notifications done on the 2.17 contract (defaults for DMs/groups without Mute,
+  mention/invite/call rules, keywords, email switches). Optimistic; a failed write re-reads
+  the settings and the tab is read-only until the answer. Deviation: email switches only for
+  addresses that got notifications since the dialog opened (w6-11 lists every address);
+  the default-mode radios stay clickable during the re-read (radio has no disabled state),
+  clicks are ignored. Left: Security & Privacy (w6-9 ignore users), Encryption, Sessions.
 - [ ] **6.12c User settings: Voice & Video, Labs, Help & About, Desktop** (M2/M3) —
   Labs includes developer toggles (view source, hidden events); Help & About = version,
   clear cache, submit debug logs, font attributions (i18n key `w5-emoji-attribution`:

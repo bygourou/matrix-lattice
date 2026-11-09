@@ -17,7 +17,7 @@ use lattice_core::api::rooms::{
 use lattice_core::api::timeline::TimelineItem;
 use lattice_core::api::{
     Command, CoreHandle, Event, EventId, ListDiff, ListKey, RequestId, RoomId, RoomsCmd, RoomsEvt,
-    SessionEvt, UserId,
+    SessionEvt, SettingLevel, SettingsCmd, SettingsEvt, UserId,
 };
 use tokio::sync::broadcast;
 use tokio::sync::broadcast::error::RecvError;
@@ -28,7 +28,11 @@ use crate::host::{ClipboardImage, Host, HostEvent, HostNotification, WindowGeome
 use crate::screens;
 use crate::screens::auth::Outcome as AuthOutcome;
 use crate::screens::dialogs::quick_switcher::Outcome as SwitcherOutcome;
+use crate::screens::user_settings::appearance::{
+    FONT_SCALE_KEY, HIGH_CONTRAST_KEY, Prefs, THEME_KEY,
+};
 use crate::t;
+use crate::theme::{self, Mode, Variant};
 use crate::widgets::composer::{Attachment, MAX_ATTACHMENT_BYTES};
 use crate::widgets::emoji_picker;
 use crate::widgets::modal::{self, Dialog};
@@ -190,6 +194,8 @@ pub enum Message {
     Call(screens::call::Message),
     /// A message for the extras screen.
     Extras(screens::extras::Message),
+    /// The OS light/dark setting changed (followed while the theme is `system`).
+    SystemTheme(Variant),
 }
 
 /// The whole application state.
@@ -259,6 +265,10 @@ pub struct App {
     pub call: screens::call::State,
     /// State of the extras screen.
     pub extras: screens::extras::State,
+    /// The appearance settings (theme, high contrast, text size), as applied to the views.
+    pub appearance: Prefs,
+    /// The OS light/dark setting, used while the theme is `system`.
+    system_variant: Variant,
 }
 
 impl std::fmt::Debug for App {
@@ -295,6 +305,12 @@ impl App {
             maximised: init.maximised,
         };
         let window_visible = !init.start_hidden;
+        // The OS is asked only when there is a core (the real run): tests stay off the OS.
+        let system_variant = if core.is_some() {
+            theme::detect_system()
+        } else {
+            Variant::Light
+        };
         let mut app = Self {
             core,
             early_events,
@@ -330,8 +346,18 @@ impl App {
             misc: Default::default(),
             call: Default::default(),
             extras: Default::default(),
+            appearance: Prefs::default(),
+            system_variant,
         };
         if app.core.is_some() {
+            // The appearance settings are read before the first view, the auth screen included.
+            for key in [THEME_KEY, HIGH_CONTRAST_KEY, FONT_SCALE_KEY] {
+                app.send(Command::Settings(SettingsCmd::Get {
+                    request: RequestId::next(),
+                    key: key.to_owned(),
+                    level: SettingLevel::Device,
+                }));
+            }
             app.auth.init();
             // No intent can be queued before the first message, so the startup flush starts no task.
             let _ = app.flush();
@@ -374,6 +400,7 @@ impl App {
                 self.thread_composer.set_room(None);
                 self.dialogs.quick_switcher.close();
                 self.room_settings.close();
+                self.user_settings.close();
                 self.spaces.reset();
                 Task::none()
             }
@@ -400,6 +427,47 @@ impl App {
         Task::batch([prewarm, self.flush()])
     }
 
+    /// Applies an appearance setting that a core event carries (answer or change) to the
+    /// settings, and to the active tokens when it changed the look.
+    fn apply_appearance(&mut self, event: &Event) {
+        let (key, value) = match event {
+            Event::Settings(
+                SettingsEvt::Value {
+                    key,
+                    level: SettingLevel::Device,
+                    value,
+                    ..
+                }
+                | SettingsEvt::Changed {
+                    key,
+                    level: SettingLevel::Device,
+                    value,
+                },
+            ) => (key, value),
+            _ => return,
+        };
+        if self.appearance.apply(key, value.as_ref()) {
+            self.apply_theme();
+        }
+    }
+
+    /// Makes the tokens of the appearance settings the active ones. Views built after the call
+    /// use them, and iced draws with the matching theme (see [`run`]).
+    fn apply_theme(&self) {
+        // The active tokens are process-wide: unit tests run in parallel and read them, so
+        // they never change them from here.
+        if cfg!(test) {
+            return;
+        }
+        theme::set_active(self.theme_tokens());
+    }
+
+    /// The tokens the appearance settings give: the theme (`system` follows the OS variant),
+    /// high contrast and the text size.
+    fn theme_tokens(&self) -> theme::Tokens {
+        self.appearance.tokens(self.system_variant)
+    }
+
     /// Passes a message to the screen it is for.
     fn route(&mut self, message: Message) -> Task<Message> {
         match message {
@@ -409,6 +477,7 @@ impl App {
                     self.show_notification(item);
                 }
                 self.save_answer(&event);
+                self.apply_appearance(&event);
                 // The people list needs the own user's power level for kick and ban.
                 if let Event::Session(
                     SessionEvt::Restored { account, .. } | SessionEvt::LoggedIn { account, .. },
@@ -443,6 +512,14 @@ impl App {
             Message::CoreStopped => {
                 self.core_stopped = true;
                 tracing::error!("the core has stopped");
+                Task::none()
+            }
+            Message::SystemTheme(variant) => {
+                self.system_variant = variant;
+                // Only a theme that follows the system changes the look.
+                if self.appearance.mode == Mode::System {
+                    self.apply_theme();
+                }
                 Task::none()
             }
             Message::RoomListDiff(diff) => {
@@ -1120,6 +1197,8 @@ impl App {
         use screens::shell::Intent;
         use screens::verification::Entry;
         match intent {
+            // Another dialog stays: opening would reset the settings behind it.
+            Intent::OpenUserSettings if self.overlay.is_some() => {}
             Intent::OpenUserSettings => {
                 self.user_settings.open(self.own_user.clone());
                 self.overlay = Some(Overlay::UserSettings);
@@ -1421,6 +1500,7 @@ impl App {
             Subscription::run_with(HostSource(self.host_events.clone()), host_sub),
             window::events().map(|(id, event)| Message::WindowEvent(id, event)),
         ];
+        subs.push(theme::system_theme_changes().map(Message::SystemTheme));
         let Some(core) = &self.core else {
             return Subscription::batch(subs);
         };
@@ -1914,12 +1994,18 @@ pub fn run(core: CoreHandle, host: Host) -> iced::Result {
     let settings = window_settings(&host.window);
     let host = Mutex::new(Some(host));
     iced::application(
-        move || App::with_host(Some(core.clone()), take_host(&host)),
+        move || {
+            let app = App::with_host(Some(core.clone()), take_host(&host));
+            // The defaults are applied before the first frame: a dark system starts dark.
+            app.apply_theme();
+            app
+        },
         App::update,
         App::view,
     )
     .window(settings)
     .title(App::title)
+    .theme(|_: &App| theme::active_iced_theme())
     .subscription(App::subscription)
     .exit_on_close_request(false)
     .run()
@@ -1956,7 +2042,6 @@ mod tests {
     };
     use lattice_core::api::rooms::Membership;
     use lattice_core::api::session::Account;
-    use lattice_core::api::settings::SettingsCmd;
     use lattice_core::api::timeline::TimelineCmd;
     use lattice_core::api::{
         CryptoCmd, CryptoEvt, DeviceId, EVENT_CAPACITY, Event, EventId, RequestId, SessionCmd,
@@ -2059,9 +2144,106 @@ mod tests {
             .filter(|cmd| matches!(cmd, Command::Settings(SettingsCmd::Get { .. })))
             .count();
         assert_eq!(
-            gets, 5,
-            "one get per saved shell layout setting and per composer emoji preference"
+            gets, 8,
+            "one get per saved shell layout setting, per composer emoji preference and per \
+             appearance setting"
         );
+    }
+
+    #[test]
+    fn appearance_keys_are_read_at_construction() {
+        let (handle, mut endpoint) = CoreHandle::channel();
+        let _app = App::with_host(Some(handle), Host::default());
+
+        let keys: Vec<String> = sent(&mut endpoint)
+            .into_iter()
+            .filter_map(|cmd| match cmd {
+                Command::Settings(SettingsCmd::Get {
+                    key,
+                    level: SettingLevel::Device,
+                    ..
+                }) => Some(key),
+                _ => None,
+            })
+            .collect();
+        for key in [THEME_KEY, HIGH_CONTRAST_KEY, FONT_SCALE_KEY] {
+            assert!(keys.iter().any(|sent| sent == key), "no read of {key}");
+        }
+    }
+
+    #[test]
+    fn appearance_change_updates_prefs() {
+        let mut app = App::new(None);
+
+        let _ = app.update(Message::Core(Event::Settings(SettingsEvt::Changed {
+            key: HIGH_CONTRAST_KEY.to_owned(),
+            level: SettingLevel::Device,
+            value: Some(serde_json::json!(true)),
+        })));
+
+        assert!(app.appearance.high_contrast);
+    }
+
+    #[test]
+    fn refused_set_keeps_app_prefs() {
+        let mut app = App::new(None);
+        app.appearance = Prefs {
+            mode: Mode::Dark,
+            high_contrast: true,
+            font_scale: 1.25,
+        };
+
+        let _ = app.update(Message::Core(Event::Error {
+            area: lattice_core::api::Area::Settings,
+            request: Some(RequestId::next()),
+            kind: lattice_core::api::ErrorKind::Forbidden,
+        }));
+
+        assert_eq!(
+            app.appearance,
+            Prefs {
+                mode: Mode::Dark,
+                high_contrast: true,
+                font_scale: 1.25,
+            }
+        );
+    }
+
+    #[test]
+    fn system_theme_updates_variant() {
+        let mut app = App::new(None);
+        app.system_variant = Variant::Light;
+
+        let _ = app.update(Message::SystemTheme(Variant::Dark));
+
+        assert_eq!(app.system_variant, Variant::Dark);
+    }
+
+    #[test]
+    fn theme_tokens_forced_dark_high_contrast_ignores_system() {
+        let mut app = App::new(None);
+        app.system_variant = Variant::Light;
+        app.appearance = Prefs {
+            mode: Mode::Dark,
+            high_contrast: true,
+            font_scale: 1.0,
+        };
+
+        assert_eq!(
+            app.theme_tokens(),
+            theme::Tokens::for_mode(Mode::Dark, Variant::Light, true)
+        );
+    }
+
+    #[test]
+    fn theme_tokens_system_follows_variant() {
+        let mut app = App::new(None);
+        app.appearance = Prefs::default();
+
+        app.system_variant = Variant::Dark;
+        assert_eq!(app.theme_tokens(), theme::Tokens::dark());
+        app.system_variant = Variant::Light;
+        assert_eq!(app.theme_tokens(), theme::Tokens::light());
     }
 
     #[test]
@@ -2348,12 +2530,23 @@ mod tests {
         })));
         app.room
             .open(room_summary("!design:lattice.test", Membership::Joined));
+        app.user_settings.open(None);
         let _ = app.update(Message::Core(Event::Session(SessionEvt::SoftLogout {
             request: None,
             account: account(),
         })));
         assert_eq!(app.screen, Screen::Auth);
         assert!(app.room.current().is_none());
+        assert!(!app.user_settings.is_open());
+    }
+
+    #[test]
+    fn user_settings_do_not_replace_another_dialog() {
+        let mut app = App::new(None);
+        app.overlay = Some(Overlay::RoomSettings);
+        let _ = app.update(Message::Shell(ShellMessage::OpenSettings));
+        assert_eq!(app.overlay, Some(Overlay::RoomSettings));
+        assert!(!app.user_settings.is_open());
     }
 
     #[test]

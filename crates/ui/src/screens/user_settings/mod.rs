@@ -4,7 +4,7 @@
 //! dialog (the clipboard) through [`State::take_intents`].
 
 mod account;
-mod appearance;
+pub mod appearance;
 mod keyboard;
 mod notifications;
 
@@ -121,7 +121,7 @@ impl State {
     /// Applies a core event to every tab.
     pub fn on_event(&mut self, event: &Event) {
         if let Some(session) = self.session.as_mut() {
-            session.notifications.on_event(event);
+            session.notifications.on_event(event, &mut self.outbox);
             session.appearance.on_event(event);
         }
     }
@@ -244,7 +244,7 @@ fn heading<'a, M: 'a>(tokens: &Tokens, content: String) -> Element<'a, M> {
 
 #[cfg(test)]
 mod tests {
-    use lattice_core::api::{Area, ErrorKind};
+    use lattice_core::api::{Area, ErrorKind, SettingsCmd};
 
     use super::*;
 
@@ -262,7 +262,19 @@ mod tests {
             state.session.as_ref().map(|session| session.section),
             Some(Section::Account)
         );
-        assert!(state.take_outbox().is_empty());
+        let outbox = state.take_outbox();
+        assert!(outbox.iter().any(|command| matches!(
+            command,
+            Command::Rooms(lattice_core::api::rooms::RoomsCmd::GetNotificationSettings { .. })
+        )));
+        assert_eq!(
+            outbox
+                .iter()
+                .filter(|command| matches!(command, Command::Settings(SettingsCmd::Get { .. })))
+                .count(),
+            3,
+            "one get per appearance setting"
+        );
     }
 
     #[test]
@@ -309,6 +321,8 @@ mod tests {
         let mut state = State::default();
         state.open(Some(alice()));
         state.close();
+        // The loads queued by open are not what this test is about.
+        let _ = state.take_outbox();
 
         state.on_event(&Event::Error {
             area: Area::Rooms,

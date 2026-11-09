@@ -584,8 +584,39 @@ w6-user-settings-keyboard-keys = Keys
 w6-user-settings-keyboard-quick-switcher = Quick switcher
 w6-user-settings-keyboard-previous-room = Previous room
 w6-user-settings-keyboard-next-room = Next room
-w6-user-settings-keyboard-close = Close dialog / leave search
 w6-user-settings-keys-quick-switcher = Ctrl+K / ⌘K
 w6-user-settings-keys-previous-room = Alt+↑
 w6-user-settings-keys-next-room = Alt+↓
-w6-user-settings-keys-close = Esc
+
+## user settings: notifications (6.12b)
+w6-user-settings-notif-loading = Loading…
+w6-user-settings-notif-load-failed = Could not load notification settings.
+w6-user-settings-notif-retry = Try again
+w6-user-settings-notif-error = Could not save the change. Settings were reloaded.
+w6-user-settings-notif-default-title = Default notifications
+w6-user-settings-notif-direct-messages = Direct messages
+w6-user-settings-notif-group-chats = Group chats
+w6-user-settings-notif-all-messages = All messages
+w6-user-settings-notif-mentions-only = Mentions and keywords
+w6-user-settings-notif-mentions-title = Mentions and keywords
+w6-user-settings-notif-user-mentions = Messages that mention me
+w6-user-settings-notif-room-mentions = @room mentions
+w6-user-settings-notif-keyword-placeholder = Add a keyword
+w6-user-settings-notif-keyword-add = Add
+w6-user-settings-notif-keyword-remove = Remove { $keyword }
+w6-user-settings-notif-keyword-label = New keyword
+w6-user-settings-notif-other-title = Other
+w6-user-settings-notif-invites = Invites
+w6-user-settings-notif-calls = Calls
+w6-user-settings-notif-email-title = Email notifications
+w6-user-settings-notif-email-none = No email address gets notifications. Managing addresses is not available yet.
+
+## user settings: appearance (6.12a)
+w6-user-settings-appearance-theme-title = Theme
+w6-user-settings-appearance-theme-system = Match system
+w6-user-settings-appearance-theme-light = Light
+w6-user-settings-appearance-theme-dark = Dark
+w6-user-settings-appearance-high-contrast = High contrast
+w6-user-settings-appearance-text-size-title = Text size
+w6-user-settings-appearance-text-size-percent = { $percent } %
+w6-user-settings-appearance-error = Could not save the change.

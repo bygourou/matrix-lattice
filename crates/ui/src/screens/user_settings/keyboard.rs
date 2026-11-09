@@ -33,10 +33,6 @@ pub fn view<'a, M: 'a>() -> Element<'a, M> {
             t!("w6-user-settings-keyboard-next-room"),
             t!("w6-user-settings-keys-next-room"),
         ),
-        (
-            t!("w6-user-settings-keyboard-close"),
-            t!("w6-user-settings-keys-close"),
-        ),
     ];
     for (action, keys) in shortcuts {
         items.push(entry(&tokens, action, keys, tokens.colors.text_primary));
