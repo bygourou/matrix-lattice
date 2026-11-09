@@ -42,6 +42,10 @@ decision in `plan/contract-requests/` (or ask Em).
   iced's checkbox/toggler/radio/pick_list and buttons have no focus or key handling. Accepted
   for M1; each widget documents the gap and W5.13 closes it (own focus handling or a newer
   iced). Not a reason to block a screen.
+- **D27** Screen readers (iced 0.14 gap): iced has no accessibility tree (no accesskit), so
+  nothing reaches a screen reader. Accepted like D24, no fork: widgets still take an
+  accessible label (shown in `tools/ui-dump`, the tooltip meanwhile) so labels are ready
+  when iced ships accesskit; W9 re-checks at each iced upgrade (W9, 2026-11-09).
 - **D25** Licence: Lattice is AGPL-3.0-or-later (`LICENSE`), like Element, so Compound
   icons (AGPL) and Element's UX and strings can be reused. New assets and deps must be
   AGPL-compatible (MIT, Apache-2.0, BSD, OFL, CC-BY are fine) (Em, 2026-11-05).
