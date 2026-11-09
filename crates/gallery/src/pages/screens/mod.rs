@@ -14,6 +14,7 @@ pub mod room_decorations;
 pub mod room_list;
 pub mod room_tiles;
 pub mod shell;
+pub mod thread;
 pub mod verification;
 
 /// Every screens page, in display order.
@@ -30,5 +31,6 @@ pub fn all() -> Vec<Page> {
         room_actions::page(),
         composer::page(),
         verification::page(),
+        thread::page(),
     ]
 }

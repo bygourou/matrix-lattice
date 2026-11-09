@@ -25,10 +25,14 @@ pub const RUN_GAP_MS: u64 = 5 * 60 * 1000;
 
 /// A message tile: `body` (the rich text, the picture, the file) under the sender and the time
 /// when `continuation` is false. A continuation row keeps the gutter and shows only its body.
+/// `upload` is the percent of an attachment being sent, shown under the body. `thread_link` is
+/// whether the row offers its thread summary link (not in the thread view).
 pub fn view<'a>(
     event: &'a EventItem,
     continuation: bool,
     body: Element<'a, app::Message>,
+    upload: Option<u32>,
+    thread_link: bool,
     tokens: &Tokens,
 ) -> Element<'a, app::Message> {
     let colours = &tokens.colors;
@@ -47,7 +51,9 @@ pub fn view<'a>(
         .spacing(tokens.space.x2);
         lines = lines.push(head).push(decorations::above(event, tokens));
     }
-    lines = lines.push(body_row).push(decorations::below(event, tokens));
+    lines = lines
+        .push(body_row)
+        .push(decorations::below(event, upload, thread_link, tokens));
     let gutter: Element<'a, app::Message> = if continuation {
         container(iced::widget::Space::new())
             .width(Length::Fixed(AVATAR))

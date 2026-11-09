@@ -108,8 +108,8 @@ fn enter_key(state: &State, problem: Option<KeyProblem>) -> Vec<Element<'_, Mess
     ]
 }
 
-/// The new recovery key in a monospace line, with Copy and "I've saved it". Locked: the key
-/// is only shown once, so the dialog closes from its button alone.
+/// The new recovery key in a monospace line, with Copy, Save and "I've saved it". Locked: the
+/// key is only shown once, so the dialog closes from its button alone.
 fn show_key(state: &State) -> Vec<Element<'_, Message>> {
     let Some(key) = &state.recovery_key else {
         return Vec::new();
@@ -119,6 +119,7 @@ fn show_key(state: &State) -> Vec<Element<'_, Message>> {
         text(key.expose().to_owned()).font(Font::MONOSPACE).into(),
         actions(vec![
             button::secondary(&t!("w6-recovery-copy"), Some(Message::CopyRecoveryKey)).into(),
+            button::secondary(&t!("w6-recovery-save"), Some(Message::SaveRecoveryKey)).into(),
             button::primary(&t!("w6-recovery-done"), Some(Message::Close)).into(),
         ]),
     ]

@@ -74,6 +74,8 @@ pub enum Message {
     },
     /// Reply to the event.
     Reply(Target),
+    /// Reply to the event in a thread rooted on it.
+    ReplyInThread(Target),
     /// Edit the event.
     Edit(Target),
     /// Retry a failed local echo.
@@ -111,6 +113,8 @@ pub enum Message {
 pub enum Intent {
     /// Reply to the event.
     Reply(EventKey),
+    /// Open the thread rooted on this event.
+    OpenThread(EventId),
     /// Edit the event.
     Edit(EventKey),
 }
@@ -124,6 +128,8 @@ enum BarAction {
         label: &'static str,
     },
     Reply,
+    /// Reply in a thread rooted on the event.
+    ThreadReply,
     Edit,
     /// Opens the menu of the event from the bar.
     Options,
@@ -136,6 +142,7 @@ enum BarAction {
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum MenuEntry {
     Reply,
+    ThreadReply,
     Edit,
     Retry,
     Cancel,
@@ -170,6 +177,12 @@ impl State {
             }
             Message::Reply(target) => {
                 self.intents.push(Intent::Reply(target.key));
+                self.close_menus();
+            }
+            Message::ReplyInThread(target) => {
+                if let EventKey::Remote(root) = target.key {
+                    self.intents.push(Intent::OpenThread(root));
+                }
                 self.close_menus();
             }
             Message::Edit(target) => {
@@ -398,7 +411,8 @@ fn encode_id(id: &str) -> String {
 
 /// The actions of an event. Only messages and stickers have actions. A remote one has the
 /// quick reactions, reply and edit when allowed, and the options button; a local echo has
-/// retry and cancel when its send failed, and no bar while it is sent. Copy text is offered
+/// retry and cancel when its send failed, and no bar while it is sent. Reply in thread is
+/// offered on the remote events that are not thread replies themselves. Copy text is offered
 /// for messages, copy link for remote events, remove for the own remote ones.
 fn actions_for(event: &EventItem) -> Actions {
     let is_message = match &event.content {
@@ -419,6 +433,10 @@ fn actions_for(event: &EventItem) -> Actions {
             if event.can_reply {
                 actions.bar.push(BarAction::Reply);
                 actions.menu.push(MenuEntry::Reply);
+            }
+            if event.can_reply && event.thread_root.is_none() {
+                actions.bar.push(BarAction::ThreadReply);
+                actions.menu.push(MenuEntry::ThreadReply);
             }
             if event.can_edit {
                 actions.bar.push(BarAction::Edit);
@@ -532,6 +550,15 @@ fn bar_button<'a>(
             &t!("w6-actions-reply"),
             Position::Top,
         ),
+        BarAction::ThreadReply => tooltip::tooltip(
+            icon::icon_button(
+                Icon::Threads,
+                ICON_SIZE,
+                Some(wrap(Message::ReplyInThread(target.clone()))),
+            ),
+            &t!("w6-action-thread"),
+            Position::Top,
+        ),
         BarAction::Edit => tooltip::tooltip(
             icon::icon_button(
                 Icon::Edit,
@@ -634,6 +661,12 @@ fn menu_item(target: &Target, entry: MenuEntry, event: &EventItem) -> Option<Ite
             t!("w6-actions-reply"),
             Some(Icon::Reply),
             Message::Reply(target.clone()),
+            false,
+        ),
+        MenuEntry::ThreadReply => item(
+            t!("w6-action-thread"),
+            Some(Icon::Threads),
+            Message::ReplyInThread(target.clone()),
             false,
         ),
         MenuEntry::Edit => item(
@@ -791,6 +824,33 @@ mod tests {
         state.update(Message::Reply(target(&event)));
         assert_eq!(state.take_intents(), vec![Intent::Reply(event.key.clone())]);
         assert!(state.take_outbox().is_empty());
+    }
+
+    #[test]
+    fn reply_in_thread_action_queues_open_thread() {
+        let event = own_message();
+        let mut state = State::default();
+        state.update(Message::ReplyInThread(target(&event)));
+        assert_eq!(
+            state.take_intents(),
+            vec![Intent::OpenThread(EventId::from("$own"))]
+        );
+        assert!(state.take_outbox().is_empty());
+    }
+
+    #[test]
+    fn reply_in_thread_hidden_for_thread_replies() {
+        let reply = EventItem {
+            thread_root: Some(EventId::from("$root")),
+            ..own_message()
+        };
+        let actions = actions_for(&reply);
+        assert!(!actions.bar.contains(&BarAction::ThreadReply));
+        assert!(!actions.menu.contains(&MenuEntry::ThreadReply));
+
+        let actions = actions_for(&own_message());
+        assert!(actions.bar.contains(&BarAction::ThreadReply));
+        assert!(actions.menu.contains(&MenuEntry::ThreadReply));
     }
 
     #[test]

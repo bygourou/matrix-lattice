@@ -1,6 +1,7 @@
 //! The iced application: holds every screen, routes messages, and bridges the core's
 //! events into the UI as subscriptions.
 
+use std::collections::HashSet;
 use std::hash::{Hash, Hasher};
 use std::io::Cursor;
 use std::path::{Path, PathBuf};
@@ -9,10 +10,12 @@ use std::sync::{Arc, Mutex, PoisonError};
 use futures_util::stream::{self, Stream, StreamExt};
 use iced::keyboard::{self, Key};
 use iced::{Element, Point, Size, Subscription, Task, window};
+use lattice_core::api::media::{MediaCmd, MediaEvt, MediaRef};
 use lattice_core::api::rooms::{Member, Membership, NotificationItem, RoomSummary};
 use lattice_core::api::timeline::TimelineItem;
 use lattice_core::api::{
-    Command, CoreHandle, Event, ListDiff, ListKey, RoomId, RoomsCmd, RoomsEvt, SessionEvt,
+    Command, CoreHandle, Event, EventId, ListDiff, ListKey, RequestId, RoomId, RoomsCmd, RoomsEvt,
+    SessionEvt,
 };
 use tokio::sync::broadcast;
 use tokio::sync::broadcast::error::RecvError;
@@ -28,6 +31,9 @@ use crate::widgets::composer::{Attachment, MAX_ATTACHMENT_BYTES};
 use crate::widgets::emoji_picker;
 use crate::widgets::modal::{self, Dialog};
 use crate::widgets::toast::{Kind, Toast};
+
+/// The file name the recovery key is saved under; the user can change it in the save dialog.
+const RECOVERY_KEY_FILE_NAME: &str = "recovery-key.txt";
 
 /// A core event receiver subscribed when the app is built, before its first command, so that
 /// the events answering the first commands are not lost. Taken once by the event stream.
@@ -110,9 +116,20 @@ pub enum Message {
     /// Dropped files were read: the attachments, then the names of the files that could not be
     /// read or are too big.
     FilesRead(Vec<Attachment>, Vec<String>),
+    /// The files chosen in the file picker; empty when the dialog was cancelled.
+    FilesPicked(Vec<PathBuf>),
+    /// The destination chosen for a media file to save, `None` when the dialog was cancelled.
+    SaveMediaTo(MediaRef, Option<PathBuf>),
+    /// The destination chosen for the recovery key, `None` when the dialog was cancelled.
+    RecoveryKeyPath(Option<PathBuf>),
+    /// Whether the recovery key was written to the chosen file.
+    RecoveryKeySaved(bool),
     /// A diff of a room's timeline stream, with the room it belongs to. The app drops it unless
     /// that room is the open, joined one.
     TimelineDiff(RoomId, ListDiff<TimelineItem>),
+    /// A diff of the event list of a thread, with the room and the root it belongs to. The app
+    /// drops it unless that thread is the open one.
+    ThreadDiff(RoomId, EventId, ListDiff<TimelineItem>),
     /// A diff of the member list of a room (the open one, unless it just changed).
     MembersDiff(RoomId, ListDiff<Member>),
     /// The quick switcher shortcut (Ctrl+K, Cmd+K on macOS) was pressed.
@@ -133,6 +150,8 @@ pub enum Message {
     Room(screens::room::Message),
     /// A message for the composer screen.
     Composer(screens::composer::Message),
+    /// A message for the composer of the open thread.
+    ThreadComposer(screens::composer::Message),
     /// A message for the verification screen.
     Verification(screens::verification::Message),
     /// A message for the right panel screen.
@@ -196,6 +215,10 @@ pub struct App {
     pub room: screens::room::State,
     /// State of the composer screen.
     pub composer: screens::composer::State,
+    /// State of the composer of the open thread (its room and root are the thread's).
+    pub thread_composer: screens::composer::State,
+    /// The media saves asked of the core and not answered yet.
+    saves: HashSet<RequestId>,
     /// State of the verification screen.
     pub verification: screens::verification::State,
     /// State of the right panel screen.
@@ -276,6 +299,8 @@ impl App {
             room_list: Default::default(),
             room: Default::default(),
             composer: Default::default(),
+            thread_composer: Default::default(),
+            saves: HashSet::new(),
             verification: Default::default(),
             right_panel: Default::default(),
             thread: Default::default(),
@@ -328,6 +353,8 @@ impl App {
                 self.overlay = None;
                 self.shell.reset_session();
                 self.room.close();
+                self.thread.close();
+                self.thread_composer.set_room(None);
                 self.dialogs.quick_switcher.close();
                 Task::none()
             }
@@ -362,6 +389,7 @@ impl App {
                 if let Event::Rooms(RoomsEvt::Notification(item)) = &event {
                     self.show_notification(item);
                 }
+                self.save_answer(&event);
                 // The people list needs the own user's power level for kick and ban.
                 if let Event::Session(
                     SessionEvt::Restored { account, .. } | SessionEvt::LoggedIn { account, .. },
@@ -374,11 +402,13 @@ impl App {
                 self.shell.on_event(&event);
                 self.room_list.on_event(&event);
                 let room = self.room.on_event(&event).map(Message::Room);
+                let thread = self.thread.on_event(&event).map(Message::Thread);
                 self.dialogs.quick_switcher.on_event(&event);
                 self.verification.on_event(&event);
                 self.composer.on_event(&event);
+                self.thread_composer.on_event(&event);
                 self.right_panel.on_event(&event);
-                room
+                Task::batch([room, thread])
             }
             Message::ToastAction(id, message) => {
                 let dismissed = self
@@ -432,6 +462,29 @@ impl App {
                 tracing::debug!("the clipboard has no image");
                 Task::none()
             }
+            Message::FilesPicked(paths) if paths.is_empty() => Task::none(),
+            Message::FilesPicked(paths) => read_files(paths),
+            Message::SaveMediaTo(source, Some(destination)) => {
+                let request = RequestId::next();
+                self.saves.insert(request);
+                self.send(Command::Media(MediaCmd::SaveTo {
+                    request,
+                    source,
+                    destination,
+                }));
+                Task::none()
+            }
+            Message::SaveMediaTo(_, None) => Task::none(),
+            Message::RecoveryKeyPath(Some(path)) => self.write_recovery_key(path),
+            Message::RecoveryKeyPath(None) => Task::none(),
+            Message::RecoveryKeySaved(true) => {
+                self.success_toast(t!("w6-app-recovery-key-saved"));
+                Task::none()
+            }
+            Message::RecoveryKeySaved(false) => {
+                self.error_toast(t!("w6-app-recovery-key-failed"));
+                Task::none()
+            }
             // Like timeline diffs, a member diff of the previous room is dropped.
             Message::MembersDiff(room, diff) => {
                 if self.right_panel.room() == Some(&room) {
@@ -443,6 +496,14 @@ impl App {
             Message::TimelineDiff(room, diff) => {
                 if self.room.timeline_room() == Some(&room) {
                     self.room.on_diff(diff).map(Message::Room)
+                } else {
+                    Task::none()
+                }
+            }
+            // Like timeline diffs: a diff of a thread that is no longer the open one is dropped.
+            Message::ThreadDiff(room, root, diff) => {
+                if self.thread.key() == Some((&room, &root)) {
+                    self.thread.on_diff(diff).map(Message::Thread)
                 } else {
                     Task::none()
                 }
@@ -474,6 +535,9 @@ impl App {
             Message::RoomList(m) => self.room_list.update(m).map(Message::RoomList),
             Message::Room(m) => self.room.update(m).map(Message::Room),
             Message::Composer(m) => self.composer.update(m).map(Message::Composer),
+            Message::ThreadComposer(m) => {
+                self.thread_composer.update(m).map(Message::ThreadComposer)
+            }
             Message::Verification(m) => self.verification.update(m).map(Message::Verification),
             Message::RightPanel(m) => self.right_panel.update(m).map(Message::RightPanel),
             Message::Thread(m) => self.thread.update(m).map(Message::Thread),
@@ -509,8 +573,14 @@ impl App {
         for intent in self.composer.take_intents() {
             tasks.push(self.composer_intent(intent));
         }
+        for intent in self.thread.take_intents() {
+            tasks.push(self.thread_intent(intent));
+        }
+        for intent in self.thread_composer.take_intents() {
+            tasks.push(self.thread_composer_intent(intent));
+        }
         for intent in self.verification.take_intents() {
-            self.verification_intent(intent);
+            tasks.push(self.verification_intent(intent));
         }
         if let Some(outcome) = self.dialogs.quick_switcher.take_outcome() {
             tasks.push(self.quick_switcher_outcome(outcome));
@@ -524,6 +594,7 @@ impl App {
         if self.composer.room() != open.as_ref() {
             self.composer.set_room(open);
         }
+        self.sync_thread();
 
         for cmd in self.server_info.take_outbox() {
             self.send(cmd);
@@ -544,6 +615,12 @@ impl App {
             self.send(cmd);
         }
         for cmd in self.composer.take_outbox() {
+            self.send(cmd);
+        }
+        for cmd in self.thread.take_outbox() {
+            self.send(cmd);
+        }
+        for cmd in self.thread_composer.take_outbox() {
             self.send(cmd);
         }
         for cmd in self.right_panel.take_outbox() {
@@ -606,6 +683,75 @@ impl App {
                 Some(event) => self.composer.edit(event).map(Message::Composer),
                 None => Task::none(),
             },
+            Intent::SaveMedia { source, name } => self.save_media(source, name),
+            Intent::OpenThread(root) => self.open_thread(root),
+        }
+    }
+
+    /// Asks where to save a media file. The choice comes back as [`Message::SaveMediaTo`].
+    fn save_media(&self, source: MediaRef, name: String) -> Task<Message> {
+        let save = (self.host.save_file)(t!("w6-app-save-media-title"), name);
+        Task::perform(save, move |destination| {
+            Message::SaveMediaTo(source, destination)
+        })
+    }
+
+    /// Opens the thread rooted on `root` in the open room, and shows the right panel if it is
+    /// hidden: the thread takes the panel's place. Does nothing without an open room.
+    fn open_thread(&mut self, root: EventId) -> Task<Message> {
+        let Some(room) = self.room.timeline_room().cloned() else {
+            return Task::none();
+        };
+        self.thread.open(room, root);
+        if self.shell.right_panel_open() {
+            Task::none()
+        } else {
+            self.shell
+                .update(screens::shell::Message::ToggleRightPanel)
+                .map(Message::Shell)
+        }
+    }
+
+    /// Handles what the thread view asks for: its close button, and the save of a media file.
+    fn thread_intent(&mut self, intent: screens::thread::Intent) -> Task<Message> {
+        use screens::thread::Intent;
+        match intent {
+            Intent::Close => {
+                self.thread.close();
+                Task::none()
+            }
+            Intent::SaveMedia { source, name } => self.save_media(source, name),
+        }
+    }
+
+    /// Handles what the thread's composer asks for.
+    fn thread_composer_intent(&mut self, intent: screens::composer::Intent) -> Task<Message> {
+        use screens::composer::Intent;
+        match intent {
+            Intent::Notify(text) => {
+                self.error_toast(text);
+                Task::none()
+            }
+            Intent::Suggest { kind, query } => {
+                self.thread_composer.suggest(
+                    kind,
+                    query,
+                    self.right_panel.members(),
+                    self.room_list.rooms(),
+                );
+                Task::none()
+            }
+            // Edit of the last message is for the main timeline only.
+            Intent::EditLast => {
+                tracing::debug!(?intent, "not available in a thread");
+                Task::none()
+            }
+            // Files cannot be sent in a thread: SendAttachment has no thread, so the clipboard
+            // and the file picker are not offered there and their requests are dropped.
+            Intent::ReadClipboard | Intent::PickFiles => {
+                tracing::debug!(?intent, "files cannot be sent in a thread");
+                Task::none()
+            }
         }
     }
 
@@ -618,15 +764,7 @@ impl App {
                 None => Task::none(),
             },
             Intent::ReadClipboard => self.read_clipboard_image(),
-            // The user is told the files were not sent rather than losing them silently.
-            Intent::Upload(attachments) => {
-                tracing::debug!(
-                    count = attachments.len(),
-                    "upload requested: the upload flow is 6.5b"
-                );
-                self.error_toast(t!("w6-app-upload-unavailable"));
-                Task::none()
-            }
+            Intent::PickFiles => self.pick_files(),
             Intent::Notify(text) => {
                 self.error_toast(text);
                 Task::none()
@@ -813,6 +951,13 @@ impl App {
         self.shell.push_toast(Toast::new(id, Kind::Error, text));
     }
 
+    /// Shows a success toast.
+    fn success_toast(&mut self, text: String) {
+        let id = self.next_toast_id;
+        self.next_toast_id = self.next_toast_id.wrapping_add(1);
+        self.shell.push_toast(Toast::new(id, Kind::Success, text));
+    }
+
     /// Opens what the shell asked for: the user settings, or a verification flow.
     fn open_intent(&mut self, intent: screens::shell::Intent) {
         use screens::shell::Intent;
@@ -832,21 +977,95 @@ impl App {
     }
 
     /// Handles what the verification screen asks for.
-    fn verification_intent(&mut self, intent: screens::verification::Intent) {
+    fn verification_intent(&mut self, intent: screens::verification::Intent) -> Task<Message> {
         use screens::verification::Intent;
         match intent {
             // Ignored while another dialog is open: it is never replaced.
             Intent::Open if matches!(self.overlay, None | Some(Overlay::Verification)) => {
                 self.overlay = Some(Overlay::Verification);
+                Task::none()
             }
-            Intent::Open => {}
+            Intent::Open => Task::none(),
             Intent::Close => {
                 if self.overlay == Some(Overlay::Verification) {
                     self.overlay = None;
                 }
+                Task::none()
             }
-            Intent::IncomingRequest { flow, from } => self.push_incoming_request(flow, &from),
+            Intent::IncomingRequest { flow, from } => {
+                self.push_incoming_request(flow, &from);
+                Task::none()
+            }
+            Intent::SaveRecoveryKey => self.save_recovery_key(),
         }
+    }
+
+    /// Asks where to save the recovery key. The key itself is not in the message: it is read
+    /// from the verification screen once the user has chosen the file.
+    fn save_recovery_key(&self) -> Task<Message> {
+        let save = (self.host.save_file)(
+            t!("w6-app-recovery-key-save-title"),
+            RECOVERY_KEY_FILE_NAME.to_owned(),
+        );
+        Task::perform(save, Message::RecoveryKeyPath)
+    }
+
+    /// Writes the recovery key to `path` on the blocking pool. The answer comes back as
+    /// [`Message::RecoveryKeySaved`], without the key. Nothing is written without a key.
+    fn write_recovery_key(&self, path: PathBuf) -> Task<Message> {
+        let Some(key) = self.verification.recovery_key().map(str::to_owned) else {
+            return Task::none();
+        };
+        let job = tokio::task::spawn_blocking(move || std::fs::write(&path, key).is_ok());
+        Task::perform(
+            async move { job.await.unwrap_or(false) },
+            Message::RecoveryKeySaved,
+        )
+    }
+
+    /// Asks the user for the files to attach. The choice comes back as [`Message::FilesPicked`].
+    fn pick_files(&self) -> Task<Message> {
+        let pick = (self.host.pick_files)(t!("w6-app-files-pick-title"));
+        Task::perform(pick, Message::FilesPicked)
+    }
+
+    /// Toasts the answer to a media save the app asked for. Other answers are left to the screens.
+    fn save_answer(&mut self, event: &Event) {
+        match event {
+            Event::Media(MediaEvt::Saved { request, path }) if self.saves.remove(request) => {
+                let name = file_label(path);
+                self.success_toast(t!("w6-app-save-media-done", name = name.as_str()));
+            }
+            Event::Error {
+                request: Some(request),
+                ..
+            } if self.saves.remove(request) => {
+                self.error_toast(t!("w6-app-save-media-failed"));
+            }
+            _ => {}
+        }
+    }
+
+    /// Keeps the thread composer on the open thread. A thread that is no longer in the open room
+    /// is closed. A draft belongs to one thread: switching to another thread starts it empty.
+    fn sync_thread(&mut self) {
+        let stale = self
+            .thread
+            .key()
+            .is_some_and(|(room, _)| self.room.timeline_room() != Some(room));
+        if stale {
+            self.thread.close();
+        }
+        let Some((room, root)) = self.thread.key() else {
+            return;
+        };
+        if self.thread_composer.room() == Some(room) && self.thread_composer.thread() == Some(root)
+        {
+            return;
+        }
+        let (room, root) = (room.clone(), root.clone());
+        self.thread_composer.set_room(None);
+        self.thread_composer.set_thread(Some(room), Some(root));
     }
 
     /// Shows a toast for an incoming verification request. Its action accepts that flow; the
@@ -901,10 +1120,7 @@ impl App {
                 &ctx,
                 self.composer.view(&self.extensions, &ctx),
             ),
-            right_panel: self
-                .shell
-                .right_panel_open()
-                .then(|| self.right_panel.view().map(Message::RightPanel)),
+            right_panel: self.shell.right_panel_open().then(|| self.right_side()),
         };
         let base = self.shell.view(panes);
         match self.overlay {
@@ -936,6 +1152,28 @@ impl App {
                 )
             }
         }
+    }
+
+    /// The right pane: the open thread in place of the right panel while a thread is open.
+    fn right_side(&self) -> Element<'_, Message> {
+        if self.thread.key().is_some() {
+            self.thread_view()
+        } else {
+            self.right_panel.view().map(Message::RightPanel)
+        }
+    }
+
+    /// The open thread, with the composer of its replies. Empty while no thread is open.
+    fn thread_view(&self) -> Element<'_, Message> {
+        let ctx = ExtCtx {
+            extras: &self.extras,
+            call: &self.call,
+        };
+        let composer = self
+            .thread_composer
+            .view(&self.extensions, &ctx)
+            .map(thread_composer_message);
+        self.thread.view(&self.extensions, &ctx, composer)
     }
 
     /// Renders the current screen.
@@ -971,7 +1209,7 @@ impl App {
             ),
             Screen::Verification => self.verification.view().map(Message::Verification),
             Screen::RightPanel => self.right_panel.view().map(Message::RightPanel),
-            Screen::Thread => self.thread.view().map(Message::Thread),
+            Screen::Thread => self.thread_view(),
             Screen::Spaces => self.spaces.view().map(Message::Spaces),
             Screen::Dialogs => self.dialogs.view().map(Message::Dialogs),
             Screen::RoomSettings => self.room_settings.view().map(Message::RoomSettings),
@@ -1019,6 +1257,19 @@ impl App {
                 };
                 subs.push(Subscription::run_with(source.clone(), timeline_sub));
                 subs.push(Subscription::run_with(MembersSource(source), members_sub));
+            }
+            if let Some((room, root)) = self.thread.key() {
+                let source = ThreadSource {
+                    core: core.clone(),
+                    room: room.clone(),
+                    root: root.clone(),
+                };
+                subs.push(Subscription::run_with(source, thread_sub));
+                subs.push(
+                    self.thread_composer
+                        .subscription()
+                        .map(Message::ThreadComposer),
+                );
             }
         }
         Subscription::batch(subs)
@@ -1152,10 +1403,7 @@ fn read_files(paths: Vec<PathBuf>) -> Task<Message> {
         let mut read = Vec::new();
         let mut failed = Vec::new();
         for path in paths {
-            let name = path
-                .file_name()
-                .map(|name| name.to_string_lossy().into_owned())
-                .unwrap_or_else(|| path.display().to_string());
+            let name = file_label(&path);
             let too_big = std::fs::metadata(&path)
                 .map(|meta| meta.len() > MAX_ATTACHMENT_BYTES as u64)
                 .unwrap_or(false);
@@ -1279,6 +1527,52 @@ fn members_sub(source: &MembersSource) -> impl Stream<Item = Message> + use<> {
         .core
         .subscribe_list::<Member>(ListKey::Members(room.clone()))
         .map(move |diff| Message::MembersDiff(room.clone(), diff))
+}
+
+/// The core handle and the open thread as the input of the thread subscription. Its identity is
+/// the room and the root: opening another thread switches the stream.
+#[derive(Clone)]
+struct ThreadSource {
+    core: CoreHandle,
+    room: RoomId,
+    root: EventId,
+}
+
+impl Hash for ThreadSource {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        "lattice-thread".hash(state);
+        self.room.hash(state);
+        self.root.hash(state);
+    }
+}
+
+/// Builder for the thread subscription (`run_with` needs a fn taking the data).
+fn thread_sub(source: &ThreadSource) -> impl Stream<Item = Message> + use<> {
+    let room = source.room.clone();
+    let root = source.root.clone();
+    source
+        .core
+        .subscribe_list::<TimelineItem>(ListKey::Thread {
+            room: source.room.clone(),
+            root: source.root.clone(),
+        })
+        .map(move |diff| Message::ThreadDiff(room.clone(), root.clone(), diff))
+}
+
+/// Maps a message of the thread's composer to its own variant, so the app can tell it from the
+/// composer of the main timeline.
+fn thread_composer_message(message: Message) -> Message {
+    match message {
+        Message::Composer(message) => Message::ThreadComposer(message),
+        other => other,
+    }
+}
+
+/// The name of a file for the user: its last path component.
+fn file_label(path: &Path) -> String {
+    path.file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_else(|| path.display().to_string())
 }
 
 /// The quick switcher shortcut: Ctrl+K, or Cmd+K on macOS. The status is not checked: a
@@ -1782,7 +2076,7 @@ mod tests {
     #[test]
     fn verification_open_opens_the_dialog() {
         let mut app = App::new(None);
-        app.verification_intent(screens::verification::Intent::Open);
+        let _ = app.verification_intent(screens::verification::Intent::Open);
         assert_eq!(app.overlay, Some(Overlay::Verification));
     }
 
@@ -1790,7 +2084,7 @@ mod tests {
     fn verification_open_does_not_replace_user_settings() {
         let mut app = App::new(None);
         app.overlay = Some(Overlay::UserSettings);
-        app.verification_intent(screens::verification::Intent::Open);
+        let _ = app.verification_intent(screens::verification::Intent::Open);
         assert_eq!(app.overlay, Some(Overlay::UserSettings));
     }
 
@@ -1798,12 +2092,248 @@ mod tests {
     fn verification_close_closes_only_its_own_dialog() {
         let mut app = App::new(None);
         app.overlay = Some(Overlay::Verification);
-        app.verification_intent(screens::verification::Intent::Close);
+        let _ = app.verification_intent(screens::verification::Intent::Close);
         assert_eq!(app.overlay, None);
 
         app.overlay = Some(Overlay::UserSettings);
-        app.verification_intent(screens::verification::Intent::Close);
+        let _ = app.verification_intent(screens::verification::Intent::Close);
         assert_eq!(app.overlay, Some(Overlay::UserSettings));
+    }
+
+    fn media_ref() -> MediaRef {
+        MediaRef {
+            uri: lattice_core::api::MxcUri::from("mxc://lattice.test/notes"),
+            source_json: "{}".to_owned(),
+        }
+    }
+
+    /// The save requests among the commands: their request and destination.
+    fn save_requests(commands: &[Command]) -> Vec<(RequestId, PathBuf)> {
+        commands
+            .iter()
+            .filter_map(|cmd| match cmd {
+                Command::Media(MediaCmd::SaveTo {
+                    request,
+                    destination,
+                    ..
+                }) => Some((*request, destination.clone())),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn cancelled_save_dialog_sends_nothing() {
+        let (handle, mut endpoint) = CoreHandle::channel();
+        let mut app = App::new(Some(handle));
+        let _ = sent(&mut endpoint);
+        let _ = app.update(Message::SaveMediaTo(media_ref(), None));
+        assert!(save_requests(&sent(&mut endpoint)).is_empty());
+    }
+
+    #[test]
+    fn chosen_destination_is_saved_and_confirmed_with_a_toast() {
+        let (handle, mut endpoint) = CoreHandle::channel();
+        let mut app = App::new(Some(handle));
+        let _ = sent(&mut endpoint);
+        let destination = PathBuf::from("notes.pdf");
+        let _ = app.update(Message::SaveMediaTo(media_ref(), Some(destination.clone())));
+        let requests = save_requests(&sent(&mut endpoint));
+        assert_eq!(requests.len(), 1, "one save is asked of the core");
+        let (request, asked) = requests[0].clone();
+        assert_eq!(asked, destination);
+
+        let toasts = app.next_toast_id;
+        let _ = app.update(Message::Core(Event::Media(MediaEvt::Saved {
+            request,
+            path: destination,
+        })));
+        assert_eq!(app.next_toast_id, toasts + 1, "the save is confirmed");
+    }
+
+    #[test]
+    fn failed_save_is_reported_only_for_its_own_request() {
+        let (handle, mut endpoint) = CoreHandle::channel();
+        let mut app = App::new(Some(handle));
+        let _ = sent(&mut endpoint);
+        let _ = app.update(Message::SaveMediaTo(
+            media_ref(),
+            Some(PathBuf::from("notes.pdf")),
+        ));
+        let (request, _) = save_requests(&sent(&mut endpoint))[0].clone();
+
+        let toasts = app.next_toast_id;
+        let _ = app.update(Message::Core(Event::Error {
+            area: lattice_core::api::Area::Media,
+            request: Some(RequestId::next()),
+            kind: lattice_core::api::ErrorKind::NotFound,
+        }));
+        assert_eq!(
+            app.next_toast_id, toasts,
+            "another request's error is not shown here"
+        );
+
+        let _ = app.update(Message::Core(Event::Error {
+            area: lattice_core::api::Area::Media,
+            request: Some(request),
+            kind: lattice_core::api::ErrorKind::NotFound,
+        }));
+        assert_eq!(app.next_toast_id, toasts + 1, "the failed save is reported");
+    }
+
+    #[test]
+    fn recovery_key_save_outcome_is_toasted_and_a_cancel_says_nothing() {
+        let mut app = App::new(None);
+        let toasts = app.next_toast_id;
+        let _ = app.update(Message::RecoveryKeySaved(true));
+        assert_eq!(app.next_toast_id, toasts + 1, "the saved key is confirmed");
+        let _ = app.update(Message::RecoveryKeySaved(false));
+        assert_eq!(app.next_toast_id, toasts + 2, "a failed write is reported");
+        let _ = app.update(Message::RecoveryKeyPath(None));
+        assert_eq!(
+            app.next_toast_id,
+            toasts + 2,
+            "a cancelled dialog says nothing"
+        );
+    }
+
+    #[test]
+    fn open_thread_asks_for_its_replies_and_shows_the_panel() {
+        let (handle, mut endpoint) = CoreHandle::channel();
+        let mut app = App::new(Some(handle));
+        let _ = sent(&mut endpoint);
+        app.room
+            .open(room_summary("!design:lattice.test", Membership::Joined));
+        let _ = app.room_intent(screens::room::Intent::OpenThread(EventId::from("$root")));
+        let _ = app.flush();
+
+        let room = RoomId::from("!design:lattice.test");
+        let root = EventId::from("$root");
+        assert_eq!(app.thread.key(), Some((&room, &root)));
+        assert!(
+            app.shell.right_panel_open(),
+            "the thread takes the right panel's place"
+        );
+        assert!(
+            sent(&mut endpoint)
+                .iter()
+                .any(|cmd| matches!(cmd, Command::Timeline(TimelineCmd::PaginateThread { .. })))
+        );
+    }
+
+    #[test]
+    fn open_thread_without_an_open_room_does_nothing() {
+        let mut app = App::new(None);
+        let _ = app.room_intent(screens::room::Intent::OpenThread(EventId::from("$root")));
+        assert!(app.thread.key().is_none());
+    }
+
+    #[test]
+    fn switching_rooms_closes_the_open_thread() {
+        let mut app = App::new(None);
+        app.room
+            .open(room_summary("!old:lattice.test", Membership::Joined));
+        let _ = app.room_intent(screens::room::Intent::OpenThread(EventId::from("$root")));
+        assert!(app.thread.key().is_some());
+
+        app.room
+            .open(room_summary("!new:lattice.test", Membership::Joined));
+        let _ = app.flush();
+        assert!(app.thread.key().is_none());
+    }
+
+    #[test]
+    fn close_button_closes_the_thread() {
+        let mut app = App::new(None);
+        app.room
+            .open(room_summary("!design:lattice.test", Membership::Joined));
+        let _ = app.room_intent(screens::room::Intent::OpenThread(EventId::from("$root")));
+        let _ = app.update(Message::Thread(screens::thread::Message::Close));
+        assert!(app.thread.key().is_none());
+    }
+
+    #[test]
+    fn signing_out_closes_the_open_thread() {
+        let (handle, mut endpoint) = CoreHandle::channel();
+        let mut app = App::new(Some(handle));
+        let request = restore_request(&mut endpoint);
+        let _ = app.update(Message::Core(Event::Session(SessionEvt::Restored {
+            request,
+            account: account(),
+        })));
+        app.room
+            .open(room_summary("!design:lattice.test", Membership::Joined));
+        let _ = app.room_intent(screens::room::Intent::OpenThread(EventId::from("$root")));
+        assert!(app.thread.key().is_some());
+
+        let _ = app.update(Message::Core(Event::Session(SessionEvt::SoftLogout {
+            request: None,
+            account: account(),
+        })));
+        assert_eq!(app.screen, Screen::Auth);
+        assert!(app.thread.key().is_none());
+    }
+
+    #[test]
+    fn thread_diff_of_another_thread_is_dropped() {
+        let mut app = App::new(None);
+        app.room
+            .open(room_summary("!design:lattice.test", Membership::Joined));
+        let _ = app.room_intent(screens::room::Intent::OpenThread(EventId::from("$root")));
+        let room = RoomId::from("!design:lattice.test");
+
+        let _ = app.update(Message::ThreadDiff(
+            room.clone(),
+            EventId::from("$other"),
+            ListDiff::Reset(vec![message_item("$stray")]),
+        ));
+        assert!(!format!("{:?}", app.thread).contains("$stray"));
+
+        let _ = app.update(Message::ThreadDiff(
+            room,
+            EventId::from("$root"),
+            ListDiff::Reset(vec![message_item("$reply")]),
+        ));
+        assert!(format!("{:?}", app.thread).contains("$reply"));
+    }
+
+    #[test]
+    fn thread_composer_follows_the_open_thread() {
+        let mut app = App::new(None);
+        app.room
+            .open(room_summary("!design:lattice.test", Membership::Joined));
+        let _ = app.room_intent(screens::room::Intent::OpenThread(EventId::from("$root")));
+        let _ = app.flush();
+        let root = EventId::from("$root");
+        assert_eq!(app.thread_composer.thread(), Some(&root));
+
+        let _ = app.room_intent(screens::room::Intent::OpenThread(EventId::from("$other")));
+        let _ = app.flush();
+        let other = EventId::from("$other");
+        assert_eq!(app.thread_composer.thread(), Some(&other));
+    }
+
+    #[test]
+    fn thread_save_media_intent_opens_save_dialog() {
+        let asked = Arc::new(Mutex::new(Vec::new()));
+        let sink = asked.clone();
+        let host = Host {
+            save_file: Arc::new(move |title, name| {
+                sink.lock().unwrap().push((title, name));
+                let none: crate::host::DialogFuture<Option<PathBuf>> = Box::pin(async { None });
+                none
+            }),
+            ..Host::default()
+        };
+        let mut app = App::with_host(None, host);
+        let _ = app.thread_intent(screens::thread::Intent::SaveMedia {
+            source: media_ref(),
+            name: "notes.pdf".to_owned(),
+        });
+        assert_eq!(
+            asked.lock().unwrap().as_slice(),
+            [(t!("w6-app-save-media-title"), "notes.pdf".to_owned())]
+        );
     }
 
     #[test]
@@ -1872,7 +2402,7 @@ mod tests {
     #[test]
     fn incoming_request_intent_does_not_open_the_dialog() {
         let mut app = App::new(None);
-        app.verification_intent(screens::verification::Intent::IncomingRequest {
+        let _ = app.verification_intent(screens::verification::Intent::IncomingRequest {
             flow: incoming_flow(),
             from: "@bob:example.org".to_owned(),
         });

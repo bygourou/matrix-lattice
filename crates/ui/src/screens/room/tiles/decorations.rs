@@ -5,7 +5,7 @@
 //! has nothing to show. Clicks produce a [`Message`], which the tiles turn into a core command
 //! with [`command`].
 
-use iced::widget::{column, container, row, space, text};
+use iced::widget::{column, container, progress_bar, row, space, text};
 use iced::{Alignment, Border, Color, Element, Length};
 use lattice_core::api::crypto::{EventShield, ShieldReason};
 use lattice_core::api::timeline::{
@@ -45,13 +45,17 @@ pub enum Message {
     CancelSend(EventKey),
     /// Opens the replied-to event (the reply preview was clicked).
     JumpTo(EventId),
+    /// Opens the thread of this root event (the thread summary link was clicked). The room
+    /// view takes it as an intent: it is not a core command.
+    OpenThread(EventId),
 }
 
-/// The core command for `message` in `room`.
-pub fn command(message: Message, room: &RoomId) -> Command {
+/// The core command for `message` in `room`. `None` for the messages the room view handles
+/// itself.
+pub fn command(message: Message, room: &RoomId) -> Option<Command> {
     let request = RequestId::next();
     let room = room.clone();
-    Command::Timeline(match message {
+    let timeline = match message {
         Message::ToggleReaction(key, reaction) => TimelineCmd::ToggleReaction {
             request,
             room,
@@ -65,7 +69,9 @@ pub fn command(message: Message, room: &RoomId) -> Command {
             room,
             event: Some(event),
         },
-    })
+        Message::OpenThread(_) => return None,
+    };
+    Some(Command::Timeline(timeline))
 }
 
 /// Wraps a decoration message as an app message, the way the room view forwards it.
@@ -174,16 +180,26 @@ fn shield_text(reason: ShieldReason) -> String {
     }
 }
 
-/// The reactions row, the send status and the read receipt avatars, drawn under the body.
-pub fn below<'a>(event: &EventItem, tokens: &Tokens) -> Option<Element<'a, app::Message>> {
+/// The reactions row, the send status, the thread link and the read receipt avatars, drawn
+/// under the body. `upload` is the percent of the attachment being uploaded, if any.
+/// `thread_link` is whether the thread summary link is drawn (not in the thread view).
+pub fn below<'a>(
+    event: &EventItem,
+    upload: Option<u32>,
+    thread_link: bool,
+    tokens: &Tokens,
+) -> Option<Element<'a, app::Message>> {
     let mut lines: Vec<Element<'a, app::Message>> = Vec::new();
     if !event.reactions.is_empty() {
         lines.push(reactions(&event.key, &event.reactions, tokens));
     }
     if let Some(line) =
-        visible_send_state(event).and_then(|state| send_status(event, state, tokens))
+        visible_send_state(event).and_then(|state| send_status(event, state, upload, tokens))
     {
         lines.push(line);
+    }
+    if let Some((root, replies)) = thread_summary_of(event, thread_link) {
+        lines.push(thread_link_button(root, replies));
     }
     if !event.read_by.is_empty() {
         lines.push(receipts(&event.read_by, tokens));
@@ -259,19 +275,22 @@ pub fn failed_actions(recoverable: bool) -> (bool, bool) {
     (recoverable, true)
 }
 
-/// The send status line: "Sending…", or "Failed to send" with Retry and Cancel.
+/// The send status line: "Sending…", the upload of an attachment with its progress and Cancel,
+/// or "Failed to send" with Retry and Cancel.
 fn send_status<'a>(
     event: &EventItem,
     state: &SendState,
+    upload: Option<u32>,
     tokens: &Tokens,
 ) -> Option<Element<'a, app::Message>> {
     match state {
-        SendState::Sending => Some(
-            text(t!("w6-deco-sending"))
+        SendState::Sending => Some(match upload {
+            Some(progress) => uploading_row(event, progress, tokens),
+            None => text(t!("w6-deco-sending"))
                 .size(tokens.font.size_body_xs)
                 .color(tokens.colors.text_secondary)
                 .into(),
-        ),
+        }),
         SendState::Failed {
             reason,
             recoverable,
@@ -313,6 +332,54 @@ fn send_status<'a>(
         }
         SendState::Sent => None,
     }
+}
+
+/// The upload of an attachment: a progress bar at `percent` (0 to 100), and Cancel.
+fn uploading_row<'a>(
+    event: &EventItem,
+    percent: u32,
+    tokens: &Tokens,
+) -> Element<'a, app::Message> {
+    let bar = progress_bar(0.0..=1.0, percent as f32 / 100.0)
+        .length(Length::Fill)
+        .girth(4.0);
+    let cancel = button::link(
+        &t!("w6-deco-cancel"),
+        Some(wrap(Message::CancelSend(event.key.clone()))),
+    );
+    row![
+        bar,
+        text(t!("w6-deco-uploading", percent = percent))
+            .size(tokens.font.size_body_xs)
+            .color(tokens.colors.text_secondary),
+        cancel,
+    ]
+    .spacing(tokens.space.x2)
+    .align_y(Alignment::Center)
+    .into()
+}
+
+/// The thread of `event` to link to: the root's event ID and its replies. Only for a remote
+/// event with replies, and only where the thread link is drawn (`thread_link`).
+fn thread_summary_of(event: &EventItem, thread_link: bool) -> Option<(&EventId, u32)> {
+    if !thread_link {
+        return None;
+    }
+    let (EventKey::Remote(root), Some(summary)) = (&event.key, &event.thread_summary) else {
+        return None;
+    };
+    (summary.replies > 0).then_some((root, summary.replies))
+}
+
+/// The text of the thread summary link: "1 reply", "3 replies".
+fn thread_link_label(replies: u32) -> String {
+    t!("w6-deco-thread-replies", count = replies)
+}
+
+/// The thread summary link under a thread root. A click opens the thread.
+fn thread_link_button<'a>(root: &EventId, replies: u32) -> Element<'a, app::Message> {
+    let label = thread_link_label(replies);
+    button::link(&label, Some(wrap(Message::OpenThread(root.clone())))).into()
 }
 
 /// The read receipts: up to three small avatars, then "+N" for the others, right-aligned.
@@ -358,7 +425,7 @@ pub fn receipt_overflow(count: usize) -> (usize, usize) {
 #[cfg(test)]
 mod tests {
     use lattice_core::api::timeline::{
-        MessageContent, MessageKind, ReplyDetails, TimelineContent, TimelineItemKind,
+        MessageContent, MessageKind, ReplyDetails, ThreadSummary, TimelineContent, TimelineItemKind,
     };
 
     use super::super::testing::item;
@@ -480,17 +547,66 @@ mod tests {
         let key = EventKey::Remote(EventId::from("$event"));
         let room = RoomId::from("!room:x");
         let message = Message::ToggleReaction(key.clone(), "👍".to_owned());
-        let Command::Timeline(TimelineCmd::ToggleReaction {
+        let Some(Command::Timeline(TimelineCmd::ToggleReaction {
             room: target,
             key: event,
             reaction,
             ..
-        }) = command(message, &room)
+        })) = command(message, &room)
         else {
             panic!("not a toggle reaction command");
         };
         assert_eq!(target, room);
         assert_eq!(event, key);
         assert_eq!(reaction, "👍");
+    }
+
+    #[test]
+    fn open_thread_has_no_core_command() {
+        let message = Message::OpenThread(EventId::from("$root"));
+        assert!(command(message, &RoomId::from("!room:x")).is_none());
+    }
+
+    /// A message `$root` of alice with `replies` thread replies.
+    fn root_with_replies(replies: u32) -> EventItem {
+        event_with(|event| {
+            event.key = EventKey::Remote(EventId::from("$root"));
+            event.thread_summary = Some(ThreadSummary { replies });
+        })
+    }
+
+    #[test]
+    fn thread_link_shown_for_replies_in_the_room_view() {
+        let root = root_with_replies(2);
+        let (link, replies) = thread_summary_of(&root, true).expect("a thread link");
+        assert_eq!(link, &EventId::from("$root"));
+        assert_eq!(replies, 2);
+    }
+
+    #[test]
+    fn no_thread_link_in_the_thread_view() {
+        assert!(thread_summary_of(&root_with_replies(2), false).is_none());
+    }
+
+    #[test]
+    fn no_thread_link_without_replies() {
+        assert!(thread_summary_of(&root_with_replies(0), true).is_none());
+        assert!(thread_summary_of(&event_with(|_| {}), true).is_none());
+    }
+
+    #[test]
+    fn no_thread_link_for_a_local_echo() {
+        let echo = event_with(|event| {
+            event.key = EventKey::Local("txn-1".to_owned());
+            event.is_own = true;
+            event.thread_summary = Some(ThreadSummary { replies: 2 });
+        });
+        assert!(thread_summary_of(&echo, true).is_none());
+    }
+
+    #[test]
+    fn thread_link_label_is_singular_for_one_reply() {
+        assert_eq!(thread_link_label(1), "1 reply");
+        assert_eq!(thread_link_label(3), "3 replies");
     }
 }

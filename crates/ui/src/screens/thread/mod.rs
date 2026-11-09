@@ -1,24 +1,628 @@
-//! Thread view (W6).
+//! Thread view (W6, task 6.8): a panel with the thread's own timeline and a composer slot. The
+//! timeline is bottom-anchored and paginated backwards from the newest reply up to the root.
+//! The app subscribes to the thread's `ListKey::Thread` list, forwards its diffs and the core
+//! events, and sends what the screen queues.
 
-use iced::widget::Column;
-use iced::{Element, Task};
+use iced::alignment::Vertical;
+use iced::widget::{Column, container, row, space, text};
+use iced::{Element, Length, Task};
+use lattice_core::api::media::MediaRef;
+use lattice_core::api::timeline::{
+    EventItem, EventKey, TimelineCmd, TimelineEvt, TimelineItem, TimelineItemKind,
+};
+use lattice_core::api::{Command, Event, EventId, ListDiff, RequestId, RoomId};
+
+use crate::app;
+use crate::extensions::{ExtCtx, Extensions};
+use crate::screens::room::{self, tiles};
+use crate::t;
+use crate::theme::{self, fonts};
+use crate::widgets::icon::{self, Icon};
+use crate::widgets::tooltip::{self, Position};
+use crate::widgets::virtual_list::{self, Edge};
+
+/// Events requested per backwards pagination of the thread.
+const PAGE_SIZE: u16 = 50;
+
+/// Side of the close button's icon, in logical pixels.
+const ICON_SIZE: f32 = 20.0;
 
 /// Screen state.
-#[derive(Debug, Default)]
-pub struct State;
+#[derive(Debug)]
+pub struct State {
+    /// The room of the open thread.
+    room: Option<RoomId>,
+    /// The root event of the open thread.
+    root: Option<EventId>,
+    /// The timeline of the thread, bottom-anchored.
+    list: virtual_list::State<TimelineItem>,
+    /// The tiles of the thread's rows.
+    tiles: tiles::State,
+    /// The backwards pagination in flight.
+    paginate: Option<RequestId>,
+    /// The last pagination failed.
+    failed: bool,
+    /// The first pagination of the thread answered: an empty thread is then empty, not loading.
+    loaded: bool,
+    /// Commands to send to the core, taken by the app after each update.
+    outbox: Vec<Command>,
+    /// Requests to the app, taken by the app after each update.
+    intents: Vec<Intent>,
+}
+
+impl Default for State {
+    fn default() -> Self {
+        let mut tiles = tiles::State::default();
+        tiles.set_thread_view(true);
+        Self {
+            room: None,
+            root: None,
+            list: virtual_list::State::timeline(Vec::new()),
+            tiles,
+            paginate: None,
+            failed: false,
+            loaded: false,
+            outbox: Vec::new(),
+            intents: Vec::new(),
+        }
+    }
+}
 
 /// Screen messages.
 #[derive(Debug, Clone)]
-pub enum Message {}
+pub enum Message {
+    /// A message of a tile of the thread.
+    Tile(tiles::Message),
+    /// A message of the timeline list (scrolling, measures).
+    Timeline(virtual_list::Message),
+    /// The close button of the header.
+    Close,
+}
+
+/// What the thread asks the app to do.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Intent {
+    /// Close the thread panel.
+    Close,
+    /// Save a file of the thread under `name` (the save dialog is the app's).
+    SaveMedia {
+        /// The file.
+        source: MediaRef,
+        /// The name it is saved under.
+        name: String,
+    },
+}
 
 impl State {
-    /// Handles a message.
-    pub fn update(&mut self, message: Message) -> Task<Message> {
-        match message {}
+    /// Opens the thread `root` of `room` and asks for its replies. Opening the thread that is
+    /// already open does nothing; another thread replaces it.
+    pub fn open(&mut self, room: RoomId, root: EventId) {
+        if self.room.as_ref() == Some(&room) && self.root.as_ref() == Some(&root) {
+            return;
+        }
+        self.reset();
+        self.list.set_has_more(true, false);
+        let request = RequestId::next();
+        self.paginate = Some(request);
+        self.outbox
+            .push(Command::Timeline(TimelineCmd::PaginateThread {
+                request,
+                room: room.clone(),
+                root: root.clone(),
+                num_events: PAGE_SIZE,
+            }));
+        self.room = Some(room);
+        self.root = Some(root);
     }
 
-    /// Renders the screen.
-    pub fn view(&self) -> Element<'_, Message> {
-        Column::new().into()
+    /// Closes the thread: forgets its room, root, rows and requests. Dropping the list
+    /// subscription (the app stops it when [`State::key`] is `None`) ends the thread's stream.
+    pub fn close(&mut self) {
+        self.reset();
+    }
+
+    /// The open thread, `None` when no thread is open. The app subscribes to its list.
+    pub fn key(&self) -> Option<(&RoomId, &EventId)> {
+        let room = self.room.as_ref()?;
+        let root = self.root.as_ref()?;
+        Some((room, root))
+    }
+
+    /// Applies one diff of the thread's list. Diffs are ignored while no thread is open.
+    pub fn on_diff(&mut self, diff: ListDiff<TimelineItem>) -> Task<Message> {
+        let Some(room) = self.room.clone() else {
+            return Task::none();
+        };
+        let task = self.list.apply_diff_task(diff).map(Message::Timeline);
+        let tiles = self.tiles.sync(self.list.items(), &room).map(Message::Tile);
+        Task::batch([self.after_list_change(task), tiles])
+    }
+
+    /// Applies a core event: the answers of the thread's pagination, and the tiles' fetches.
+    pub fn on_event(&mut self, event: &Event) -> Task<Message> {
+        let tiles = self.tiles.on_event(event).map(Message::Tile);
+        self.on_own_event(event);
+        tiles
+    }
+
+    /// The core events the thread handles itself: the answers to its pagination.
+    fn on_own_event(&mut self, event: &Event) {
+        match event {
+            Event::Timeline(TimelineEvt::Paginated {
+                request, hit_start, ..
+            }) if Some(*request) == self.paginate => {
+                self.paginate = None;
+                self.failed = false;
+                self.loaded = true;
+                self.list.finish_edge(Edge::Start);
+                self.list.set_has_more(!hit_start, false);
+            }
+            Event::Error {
+                request: Some(request),
+                ..
+            } if Some(*request) == self.paginate => {
+                self.paginate = None;
+                self.failed = true;
+                self.list.finish_edge(Edge::Start);
+            }
+            _ => {}
+        }
+    }
+
+    /// Takes the commands to send to the core. The app calls this after each update.
+    pub fn take_outbox(&mut self) -> Vec<Command> {
+        let mut commands = std::mem::take(&mut self.outbox);
+        commands.extend(self.tiles.take_outbox());
+        commands
+    }
+
+    /// Takes what the thread asks the app to do. The app calls this after each update.
+    pub fn take_intents(&mut self) -> Vec<Intent> {
+        std::mem::take(&mut self.intents)
+    }
+
+    /// Handles a message.
+    pub fn update(&mut self, message: Message) -> Task<Message> {
+        match message {
+            Message::Tile(tiles::Message::Download(key)) => {
+                if let Some((source, name)) = self.event(&key).and_then(tiles::download_of) {
+                    self.intents.push(Intent::SaveMedia { source, name });
+                }
+                Task::none()
+            }
+            // The thread view draws no thread link: a click on one is not expected.
+            Message::Tile(tiles::Message::Decoration(tiles::decorations::Message::OpenThread(
+                _,
+            ))) => Task::none(),
+            Message::Tile(m) => self.tiles.update(m).map(Message::Tile),
+            Message::Timeline(m) => {
+                let task = self.list.update(m).map(Message::Timeline);
+                self.after_list_change(task)
+            }
+            Message::Close => {
+                self.intents.push(Intent::Close);
+                Task::none()
+            }
+        }
+    }
+
+    /// Renders the thread: the header, the timeline (or the loading or failed notice while it
+    /// is empty), and `composer` at the bottom. Empty while no thread is open.
+    pub fn view<'a>(
+        &'a self,
+        ext: &'a Extensions,
+        ctx: &ExtCtx<'a>,
+        composer: Element<'a, app::Message>,
+    ) -> Element<'a, app::Message> {
+        let Some(room) = self.room.as_ref() else {
+            return Column::new()
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .into();
+        };
+        let body: Element<'a, app::Message> = match self.empty_notice() {
+            Some(label) => {
+                let tokens = theme::active();
+                container(text(label).color(tokens.colors.text_secondary))
+                    .center(Length::Fill)
+                    .into()
+            }
+            None => self.timeline_view(room, ext, ctx),
+        };
+        Column::new()
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .push(header())
+            .push(body)
+            .push(composer)
+            .into()
+    }
+
+    /// Forgets the open thread and its requests. Queued commands and intents are kept: the app
+    /// has not taken them yet.
+    fn reset(&mut self) {
+        self.room = None;
+        self.root = None;
+        self.list = virtual_list::State::timeline(Vec::new());
+        self.tiles.clear();
+        self.paginate = None;
+        self.failed = false;
+        self.loaded = false;
+    }
+
+    /// The notice drawn in place of the timeline while the thread has no rows: the failure, the
+    /// empty thread, or the loading text. `None` once the thread has rows.
+    fn empty_notice(&self) -> Option<String> {
+        if !self.list.items().is_empty() {
+            return None;
+        }
+        Some(if self.failed {
+            t!("w6-thread-load-failed")
+        } else if self.loaded {
+            t!("w6-thread-empty")
+        } else {
+            t!("w6-thread-loading")
+        })
+    }
+
+    /// The event of the thread with this key, if loaded.
+    fn event(&self, key: &EventKey) -> Option<&EventItem> {
+        self.list.items().iter().find_map(|item| match &item.kind {
+            TimelineItemKind::Event(event) if &event.key == key => Some(event.as_ref()),
+            _ => None,
+        })
+    }
+
+    /// Runs what a list change asks for: the edge requests. Returns `task` as it is.
+    fn after_list_change(&mut self, task: Task<Message>) -> Task<Message> {
+        while let Some(edge) = self.list.take_edge_request() {
+            self.request_edge(edge);
+        }
+        task
+    }
+
+    /// Answers a load-more request: backwards pagination at the start, nothing at the end.
+    fn request_edge(&mut self, edge: Edge) {
+        match edge {
+            Edge::End => self.list.finish_edge(Edge::End),
+            Edge::Start => {
+                let (Some(room), Some(root)) = (self.room.clone(), self.root.clone()) else {
+                    self.list.finish_edge(Edge::Start);
+                    return;
+                };
+                if self.paginate.is_some() {
+                    return;
+                }
+                let request = RequestId::next();
+                self.paginate = Some(request);
+                self.outbox
+                    .push(Command::Timeline(TimelineCmd::PaginateThread {
+                        request,
+                        room,
+                        root,
+                        num_events: PAGE_SIZE,
+                    }));
+            }
+        }
+    }
+
+    /// The timeline of the thread, bottom-anchored. Tile messages are sent to the thread.
+    fn timeline_view<'a>(
+        &'a self,
+        room: &'a RoomId,
+        ext: &'a Extensions,
+        ctx: &ExtCtx<'a>,
+    ) -> Element<'a, app::Message> {
+        let extras = ctx.extras;
+        let call = ctx.call;
+        let tiles = &self.tiles;
+        let row = move |item: &'a TimelineItem| -> Element<'a, app::Message> {
+            let ctx = ExtCtx { extras, call };
+            tiles.view(item, room, ext, &ctx).map(remap)
+        };
+        virtual_list::virtual_list(&self.list, row, |message| {
+            app::Message::Thread(Message::Timeline(message))
+        })
+    }
+}
+
+/// The header of the thread: its title and the close button.
+fn header<'a>() -> Element<'a, app::Message> {
+    let tokens = theme::active();
+    let title = text(t!("w6-thread-title"))
+        .size(tokens.font.size_heading_sm)
+        .font(fonts::weight(tokens.font.weight_semibold))
+        .color(tokens.colors.text_primary);
+    let close = tooltip::tooltip(
+        icon::icon_button(
+            Icon::Close,
+            ICON_SIZE,
+            Some(app::Message::Thread(Message::Close)),
+        ),
+        &t!("w6-thread-close"),
+        Position::Bottom,
+    );
+    row![title, space().width(Length::Fill), close]
+        .spacing(tokens.space.x2)
+        .align_y(Vertical::Center)
+        .padding([tokens.space.x2, tokens.space.x4])
+        .width(Length::Fill)
+        .into()
+}
+
+/// Tile messages are built for the room view; in the thread they go to the thread's tiles.
+fn remap(message: app::Message) -> app::Message {
+    match message {
+        app::Message::Room(room::Message::Tile(m)) => app::Message::Thread(Message::Tile(m)),
+        other => other,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use lattice_core::api::timeline::{
+        FileInfo, MessageContent, MessageKind, TimelineContent, TimelineItemId,
+    };
+    use lattice_core::api::{Area, ErrorKind, MxcUri, UserId};
+
+    fn thread_room() -> RoomId {
+        RoomId::from("!design:lattice.test")
+    }
+
+    fn root(id: &str) -> EventId {
+        EventId::from(id)
+    }
+
+    /// A reply of the thread, with the event ID `id`.
+    fn reply(id: &str) -> TimelineItem {
+        TimelineItem {
+            id: TimelineItemId(id.to_owned()),
+            kind: TimelineItemKind::Event(Box::new(EventItem {
+                key: EventKey::Remote(EventId::from(id)),
+                sender: UserId::from("@alice:lattice.test"),
+                sender_name: Some("Alice".to_owned()),
+                sender_avatar: None,
+                timestamp_ms: 0,
+                is_own: false,
+                content: TimelineContent::Message(MessageContent {
+                    body: "Hello".to_owned(),
+                    formatted_html: None,
+                    kind: MessageKind::Text,
+                }),
+                reactions: Vec::new(),
+                read_by: Vec::new(),
+                send_state: None,
+                edited: false,
+                in_reply_to: None,
+                thread_root: Some(root("$root")),
+                thread_summary: None,
+                shield: None,
+                can_edit: false,
+                can_reply: true,
+            })),
+        }
+    }
+
+    /// The request of the thread pagination in the outbox. Takes the outbox.
+    fn paginate_request(state: &mut State) -> RequestId {
+        state
+            .take_outbox()
+            .into_iter()
+            .find_map(|command| match command {
+                Command::Timeline(TimelineCmd::PaginateThread { request, .. }) => Some(request),
+                _ => None,
+            })
+            .expect("a thread pagination request")
+    }
+
+    fn paginate_count(outbox: &[Command]) -> usize {
+        outbox
+            .iter()
+            .filter(|command| {
+                matches!(
+                    command,
+                    Command::Timeline(TimelineCmd::PaginateThread { .. })
+                )
+            })
+            .count()
+    }
+
+    #[test]
+    fn open_queues_paginate_once() {
+        let mut state = State::default();
+        state.open(thread_room(), root("$root"));
+        let outbox = state.take_outbox();
+        assert_eq!(paginate_count(&outbox), 1, "{outbox:?}");
+        assert!(
+            outbox.iter().any(|command| matches!(
+                command,
+                Command::Timeline(TimelineCmd::PaginateThread { num_events, .. })
+                    if *num_events == PAGE_SIZE
+            )),
+            "{outbox:?}"
+        );
+    }
+
+    #[test]
+    fn open_same_thread_twice_is_noop() {
+        let mut state = State::default();
+        state.open(thread_room(), root("$root"));
+        state.take_outbox();
+        state.open(thread_room(), root("$root"));
+        assert!(state.take_outbox().is_empty());
+        assert_eq!(
+            state
+                .key()
+                .map(|(room, root)| (room.as_str(), root.as_str())),
+            Some(("!design:lattice.test", "$root"))
+        );
+    }
+
+    #[test]
+    fn open_other_thread_resets() {
+        let mut state = State::default();
+        state.open(thread_room(), root("$first"));
+        state.take_outbox();
+        let _ = state.on_diff(ListDiff::Reset(vec![reply("$r1")]));
+        state.open(thread_room(), root("$second"));
+        assert!(state.list.items().is_empty());
+        let outbox = state.take_outbox();
+        assert_eq!(paginate_count(&outbox), 1, "{outbox:?}");
+        assert!(
+            outbox.iter().any(|command| matches!(
+                command,
+                Command::Timeline(TimelineCmd::PaginateThread { root, .. })
+                    if root.as_str() == "$second"
+            )),
+            "{outbox:?}"
+        );
+        assert_eq!(state.key().map(|(_, root)| root.as_str()), Some("$second"));
+    }
+
+    #[test]
+    fn diff_fills_list_when_open() {
+        let mut state = State::default();
+        state.open(thread_room(), root("$root"));
+        state.take_outbox();
+        let _ = state.on_diff(ListDiff::Reset(vec![reply("$r1"), reply("$r2")]));
+        assert_eq!(state.list.items().len(), 2);
+    }
+
+    #[test]
+    fn diff_ignored_when_closed() {
+        let mut state = State::default();
+        let _ = state.on_diff(ListDiff::Reset(vec![reply("$r1")]));
+        assert!(state.list.items().is_empty());
+        assert!(state.take_outbox().is_empty());
+    }
+
+    #[test]
+    fn paginated_answer_clears_request() {
+        let mut state = State::default();
+        state.open(thread_room(), root("$root"));
+        let request = paginate_request(&mut state);
+        let _ = state.on_event(&Event::Timeline(TimelineEvt::Paginated {
+            request,
+            room: thread_room(),
+            hit_start: false,
+        }));
+        assert!(state.paginate.is_none());
+        assert!(!state.failed);
+        assert!(state.key().is_some());
+    }
+
+    #[test]
+    fn error_answer_sets_failed() {
+        let mut state = State::default();
+        state.open(thread_room(), root("$root"));
+        let request = paginate_request(&mut state);
+        let _ = state.on_event(&Event::Error {
+            area: Area::Timeline,
+            request: Some(request),
+            kind: ErrorKind::Network,
+        });
+        assert!(state.paginate.is_none());
+        assert!(state.failed);
+    }
+
+    #[test]
+    fn close_queues_intent() {
+        let mut state = State::default();
+        state.open(thread_room(), root("$root"));
+        state.take_outbox();
+        let _ = state.update(Message::Close);
+        assert_eq!(state.take_intents(), vec![Intent::Close]);
+    }
+
+    #[test]
+    fn close_resets_state() {
+        let mut state = State::default();
+        state.open(thread_room(), root("$root"));
+        let _ = state.on_diff(ListDiff::Reset(vec![reply("$r1")]));
+        state.close();
+        assert!(state.key().is_none());
+        assert!(state.room.is_none());
+        assert!(state.root.is_none());
+        assert!(state.list.items().is_empty());
+        assert!(state.paginate.is_none());
+        assert!(!state.failed);
+        let _ = state.on_diff(ListDiff::Reset(vec![reply("$r2")]));
+        assert!(state.list.items().is_empty());
+    }
+
+    #[test]
+    fn remap_routes_tile_messages_to_thread() {
+        let id = TimelineItemId("$r1".to_owned());
+        let mapped = remap(app::Message::Room(room::Message::Tile(
+            tiles::Message::ToggleGroup(id),
+        )));
+        assert!(
+            matches!(
+                mapped,
+                app::Message::Thread(Message::Tile(tiles::Message::ToggleGroup(_)))
+            ),
+            "{mapped:?}"
+        );
+        let close = remap(app::Message::Thread(Message::Close));
+        assert!(
+            matches!(close, app::Message::Thread(Message::Close)),
+            "{close:?}"
+        );
+    }
+
+    /// A file reply of the thread with the event ID `id`, named `filename`.
+    fn file_reply(id: &str, filename: &str) -> TimelineItem {
+        let mut row = reply(id);
+        if let TimelineItemKind::Event(event) = &mut row.kind {
+            event.content = TimelineContent::Message(MessageContent {
+                body: filename.to_owned(),
+                formatted_html: None,
+                kind: MessageKind::File(FileInfo {
+                    source: MediaRef {
+                        uri: MxcUri::from("mxc://example.org/notes"),
+                        source_json: "{}".to_owned(),
+                    },
+                    filename: Some(filename.to_owned()),
+                    size: None,
+                    mimetype: None,
+                }),
+            });
+        }
+        row
+    }
+
+    #[test]
+    fn thread_download_queues_save_media() {
+        let mut state = State::default();
+        state.open(thread_room(), root("$root"));
+        state.take_outbox();
+        let _ = state.on_diff(ListDiff::Reset(vec![file_reply("$file", "notes.pdf")]));
+        let _ = state.update(Message::Tile(tiles::Message::Download(EventKey::Remote(
+            EventId::from("$file"),
+        ))));
+        let intents = state.take_intents();
+        assert!(
+            intents.iter().any(|intent| matches!(
+                intent,
+                Intent::SaveMedia { source, name }
+                    if source.uri.as_str() == "mxc://example.org/notes" && name == "notes.pdf"
+            )),
+            "{intents:?}"
+        );
+    }
+
+    #[test]
+    fn paginated_empty_thread_shows_empty_state() {
+        let mut state = State::default();
+        state.open(thread_room(), root("$root"));
+        let request = paginate_request(&mut state);
+        let _ = state.on_event(&Event::Timeline(TimelineEvt::Paginated {
+            request,
+            room: thread_room(),
+            hit_start: true,
+        }));
+        assert!(state.list.items().is_empty());
+        assert_eq!(state.empty_notice().as_deref(), Some("No replies yet."));
     }
 }

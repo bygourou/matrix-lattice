@@ -19,11 +19,20 @@ use crate::registry::{Page, PageMsg, PageView};
 
 /// The page, with fixtures `empty` (an open room, nothing typed), `with_text` (a draft),
 /// `replying` (the banner of a reply to another user's message), `editing` (the banner of an
-/// edit, with the message in the editor) and `no_room` (no joined room open: nothing shown).
+/// edit, with the message in the editor), `attach_open` (the attach menu shown), `thread` (the
+/// composer of a thread: no attach button) and `no_room` (no joined room open: nothing shown).
 pub fn page() -> Page {
     Page {
         name: "composer_area",
-        fixtures: &["empty", "with_text", "replying", "editing", "no_room"],
+        fixtures: &[
+            "empty",
+            "with_text",
+            "replying",
+            "editing",
+            "attach_open",
+            "thread",
+            "no_room",
+        ],
         build,
     }
 }
@@ -41,6 +50,10 @@ fn build(fixture: &str) -> Box<dyn PageView> {
         "editing" => {
             let _ = state.edit(&fixtures::own_message());
         }
+        "attach_open" => {
+            let _ = state.update(ComposerMessage::ToggleAttachMenu);
+        }
+        "thread" => state.set_thread(Some(fixtures::room()), Some(fixtures::thread_root())),
         _ => {}
     }
     // The setup is not a user action: its commands are not logged.
@@ -169,6 +182,26 @@ mod tests {
                 .any(|line| line.contains("Edit") && line.contains("Fine, thanks! And you?")),
             "{log:?}"
         );
+    }
+
+    #[test]
+    fn attach_open_shows_the_attach_menu() {
+        let out = dump("attach_open");
+        assert!(out.contains("Poll"), "{out}");
+        assert!(out.contains("Voice message"), "{out}");
+    }
+
+    #[test]
+    fn thread_has_no_attach_menu() {
+        let mut page = build("thread");
+        let out = harness::transcript(page.as_mut(), None).expect("dump");
+        assert!(!out.contains("Poll"), "{out}");
+        // The attach button is gone: the menu cannot be opened from the thread composer.
+        page.update(&PageMsg::new(Msg::Composer(
+            ComposerMessage::ToggleAttachMenu,
+        )));
+        let out = harness::transcript(page.as_mut(), None).expect("dump");
+        assert!(!out.contains("Poll"), "{out}");
     }
 
     #[test]

@@ -23,6 +23,11 @@ pub fn alice_message() -> EventItem {
     )
 }
 
+/// The root of the thread the composer writes to in the `thread` fixture.
+pub fn thread_root() -> EventId {
+    EventId::from("$thread-root")
+}
+
 /// A message of the logged-in user: the target of an edit.
 pub fn own_message() -> EventItem {
     message(

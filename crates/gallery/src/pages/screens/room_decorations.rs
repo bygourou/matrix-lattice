@@ -1,5 +1,6 @@
 //! Gallery page of the message tile decorations (W6, task 6.4c2): the reply preview, the
-//! edited marker, the shield, the reactions, the send status and the read receipts. Each
+//! edited marker, the shield, the reactions, the send status, the upload progress, the thread
+//! summary and the read receipts. Each
 //! fixture is one message drawn by the tile state, which places the decorations around its
 //! body. The page keeps the tile state; the decoration clicks are logged, not sent to a core.
 //! Fixtures are plain `lattice_core::api` rows; no network.
@@ -21,7 +22,8 @@ use crate::registry::{Page, PageMsg, PageView};
 /// The page, with fixtures `reply_loaded` (a quote with its body), `reply_unloaded` (the
 /// replied-to event is not loaded), `edited`, `reactions` (two reactions, one of them the
 /// user's), `sending` (own, being sent), `failed` (own, failed: Retry and Cancel), `receipts`
-/// (five readers: three avatars and "+2") and `shield_warning` (a red shield).
+/// (five readers: three avatars and "+2"), `shield_warning` (a red shield), `uploading` (own,
+/// being sent, 40% uploaded) and `thread_summary` (a root with three replies).
 pub fn page() -> Page {
     Page {
         name: "room_decorations",
@@ -31,7 +33,9 @@ pub fn page() -> Page {
             "edited",
             "reactions",
             "sending",
+            "uploading",
             "failed",
+            "thread_summary",
             "receipts",
             "shield_warning",
         ],
@@ -48,6 +52,9 @@ fn decorations_page(fixture: &str) -> DecorationsPage {
     let items = fixtures::items(fixture);
     let mut state = tiles::State::default();
     state.regroup(&items);
+    if let Some((key, sent, total)) = fixtures::upload(fixture) {
+        state.set_upload(key, sent, total);
+    }
     DecorationsPage {
         room: RoomId::from("!room:example.org"),
         items,
@@ -165,6 +172,19 @@ mod tests {
     fn receipts_cap_the_avatars_with_a_count() {
         let out = dump("receipts");
         assert!(out.contains("+2"), "{out}");
+    }
+
+    #[test]
+    fn uploading_shows_the_progress() {
+        let out = dump("uploading");
+        assert!(out.contains("Uploading 40%"), "{out}");
+        assert!(out.contains("Cancel"), "{out}");
+    }
+
+    #[test]
+    fn thread_summary_shows_the_replies() {
+        let out = dump("thread_summary");
+        assert!(out.contains("3 replies"), "{out}");
     }
 
     #[test]
