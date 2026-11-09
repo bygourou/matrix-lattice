@@ -10,11 +10,12 @@ use lattice_core::api::media::MediaRef;
 use lattice_core::api::timeline::{
     EventItem, EventKey, TimelineCmd, TimelineEvt, TimelineItem, TimelineItemKind,
 };
-use lattice_core::api::{Command, Event, EventId, ListDiff, RequestId, RoomId};
+use lattice_core::api::{Command, Event, EventId, ListDiff, RequestId, RoomId, UserId};
 
 use crate::app;
 use crate::display_prefs::DisplayPrefs;
 use crate::extensions::{ExtCtx, Extensions};
+use crate::screens::message_dialogs::MessageRef;
 use crate::screens::room::{self, tiles};
 use crate::t;
 use crate::theme::{self, fonts};
@@ -39,6 +40,8 @@ pub struct State {
     list: virtual_list::State<TimelineItem>,
     /// The tiles of the thread's rows.
     tiles: tiles::State,
+    /// The tile actions of the thread's replies (forward, view source, report).
+    actions: room::actions::State,
     /// The backwards pagination in flight.
     paginate: Option<RequestId>,
     /// The last pagination failed.
@@ -60,6 +63,7 @@ impl Default for State {
             root: None,
             list: virtual_list::State::timeline(Vec::new()),
             tiles,
+            actions: room::actions::State::default(),
             paginate: None,
             failed: false,
             loaded: false,
@@ -74,6 +78,8 @@ impl Default for State {
 pub enum Message {
     /// A message of a tile of the thread.
     Tile(tiles::Message),
+    /// A message of the tile actions of a reply (the hover bar and the menu).
+    Action(room::actions::Message),
     /// A message of the timeline list (scrolling, measures).
     Timeline(virtual_list::Message),
     /// The close button of the header.
@@ -94,6 +100,19 @@ pub enum Intent {
     },
     /// Jump the open room's timeline to this event (the reply quote was clicked).
     JumpTo(EventId),
+    /// Forward the reply (the forward dialog). The message carries the thread root.
+    Forward(MessageRef),
+    /// Show the original JSON of the reply (the source dialog). The message carries the thread
+    /// root.
+    ViewSource(MessageRef),
+    /// Report the reply, sent by `sender` (the report dialog). The message carries the thread
+    /// root.
+    Report {
+        /// The reply reported.
+        message: MessageRef,
+        /// Who sent it.
+        sender: UserId,
+    },
 }
 
 impl State {
@@ -104,6 +123,7 @@ impl State {
             return;
         }
         self.reset();
+        self.actions.set_thread(root.clone());
         self.list.set_has_more(true, false);
         let request = RequestId::next();
         self.paginate = Some(request);
@@ -182,12 +202,31 @@ impl State {
     pub fn take_outbox(&mut self) -> Vec<Command> {
         let mut commands = std::mem::take(&mut self.outbox);
         commands.extend(self.tiles.take_outbox());
+        commands.extend(self.actions.take_outbox());
         commands
     }
 
     /// Takes what the thread asks the app to do. The app calls this after each update.
     pub fn take_intents(&mut self) -> Vec<Intent> {
-        std::mem::take(&mut self.intents)
+        let mut intents = std::mem::take(&mut self.intents);
+        intents.extend(
+            self.actions
+                .take_intents()
+                .into_iter()
+                .filter_map(|intent| match intent {
+                    room::actions::Intent::Forward(message) => Some(Intent::Forward(message)),
+                    room::actions::Intent::ViewSource(message) => Some(Intent::ViewSource(message)),
+                    room::actions::Intent::Report { message, sender } => {
+                        Some(Intent::Report { message, sender })
+                    }
+                    // The thread's replies are offered no reply, edit or thread action: those
+                    // belong to the room's timeline.
+                    room::actions::Intent::Reply(_)
+                    | room::actions::Intent::OpenThread(_)
+                    | room::actions::Intent::Edit(_) => None,
+                }),
+        );
+        intents
     }
 
     /// Handles a message.
@@ -210,6 +249,12 @@ impl State {
                 Task::none()
             }
             Message::Tile(m) => self.tiles.update(m).map(Message::Tile),
+            Message::Action(m) => {
+                self.actions.update(m);
+                self.actions
+                    .take_task()
+                    .map_or_else(Task::none, |task| task.map(Message::Action))
+            }
             Message::Timeline(m) => {
                 let task = self.list.update(m).map(Message::Timeline);
                 self.after_list_change(task)
@@ -260,6 +305,7 @@ impl State {
         self.root = None;
         self.list = virtual_list::State::timeline(Vec::new());
         self.tiles.clear();
+        self.actions.forget_room();
         self.paginate = None;
         self.failed = false;
         self.loaded = false;
@@ -331,9 +377,16 @@ impl State {
         let extras = ctx.extras;
         let call = ctx.call;
         let tiles = &self.tiles;
+        let actions = &self.actions;
         let row = move |item: &'a TimelineItem| -> Element<'a, app::Message> {
             let ctx = ExtCtx { extras, call };
-            tiles.view(item, room, ext, &ctx).map(remap)
+            let tile = tiles.view(item, room, ext, &ctx).map(remap);
+            match &item.kind {
+                TimelineItemKind::Event(event) => {
+                    actions.decorate(room, event, tile, ext, &ctx).map(remap)
+                }
+                TimelineItemKind::Virtual(_) => tile,
+            }
         };
         virtual_list::virtual_list(&self.list, row, |message| {
             app::Message::Thread(Message::Timeline(message))
@@ -369,6 +422,7 @@ fn header<'a>() -> Element<'a, app::Message> {
 fn remap(message: app::Message) -> app::Message {
     match message {
         app::Message::Room(room::Message::Tile(m)) => app::Message::Thread(Message::Tile(m)),
+        app::Message::Room(room::Message::Action(m)) => app::Message::Thread(Message::Action(m)),
         other => other,
     }
 }
@@ -653,5 +707,84 @@ mod tests {
         }));
         assert!(state.list.items().is_empty());
         assert_eq!(state.empty_notice().as_deref(), Some("No replies yet."));
+    }
+
+    /// The target of a tile action on the reply `id` of the thread room.
+    fn reply_target(id: &str) -> room::actions::Target {
+        room::actions::Target {
+            room: thread_room(),
+            key: EventKey::Remote(EventId::from(id)),
+        }
+    }
+
+    #[test]
+    fn reply_actions_queue_intents_carrying_the_root() {
+        let mut state = State::default();
+        state.open(thread_room(), root("$root"));
+        state.take_outbox();
+        let _ = state.update(Message::Action(room::actions::Message::Forward(
+            reply_target("$r1"),
+        )));
+        let _ = state.update(Message::Action(room::actions::Message::ViewSource(
+            reply_target("$r1"),
+        )));
+        let _ = state.update(Message::Action(room::actions::Message::Report {
+            target: reply_target("$r1"),
+            sender: UserId::from("@alice:lattice.test"),
+        }));
+        let message = MessageRef {
+            room: thread_room(),
+            event: EventId::from("$r1"),
+            thread: Some(root("$root")),
+        };
+        assert_eq!(
+            state.take_intents(),
+            vec![
+                Intent::Forward(message.clone()),
+                Intent::ViewSource(message.clone()),
+                Intent::Report {
+                    message,
+                    sender: UserId::from("@alice:lattice.test"),
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn reopened_thread_carries_its_own_root() {
+        let mut state = State::default();
+        state.open(thread_room(), root("$root"));
+        let _ = state.update(Message::Action(room::actions::Message::OpenMenu {
+            target: reply_target("$r1"),
+            at: iced::Point::new(1.0, 2.0),
+        }));
+        state.close();
+        state.open(thread_room(), root("$second"));
+        let _ = state.update(Message::Action(room::actions::Message::Forward(
+            reply_target("$r2"),
+        )));
+        let intents = state.take_intents();
+        assert_eq!(
+            intents,
+            vec![Intent::Forward(MessageRef {
+                room: thread_room(),
+                event: EventId::from("$r2"),
+                thread: Some(root("$second")),
+            })]
+        );
+    }
+
+    #[test]
+    fn remap_routes_tile_actions_to_thread() {
+        let mapped = remap(app::Message::Room(room::Message::Action(
+            room::actions::Message::Forward(reply_target("$r1")),
+        )));
+        assert!(
+            matches!(
+                mapped,
+                app::Message::Thread(Message::Action(room::actions::Message::Forward(_)))
+            ),
+            "{mapped:?}"
+        );
     }
 }

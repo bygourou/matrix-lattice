@@ -16,8 +16,8 @@ use crate::widgets::spinner;
 /// Side of the spinner shown while the JSON is awaited, in logical pixels.
 const SPINNER_SIZE: f32 = 16.0;
 
-/// Height of the box the JSON scrolls in, in logical pixels.
-const JSON_HEIGHT: f32 = 480.0;
+/// Height of the box each JSON scrolls in, in logical pixels.
+const JSON_HEIGHT: f32 = 360.0;
 
 /// Dialog state.
 #[derive(Debug, Default)]
@@ -38,8 +38,12 @@ enum Source {
     /// The core's answer is awaited.
     #[default]
     Loading,
-    /// The pretty-printed JSON.
-    Json(String),
+    /// The pretty-printed JSON: the original one, and for an encrypted event the decrypted
+    /// one as well (each section is shown when present).
+    Json {
+        original: Option<String>,
+        decrypted: Option<String>,
+    },
     /// The core has no JSON for the event, or the request failed.
     Unavailable,
 }
@@ -52,6 +56,7 @@ impl State {
             .push(Command::Timeline(TimelineCmd::GetEventSource {
                 request,
                 room: message.room.clone(),
+                thread: message.thread.clone(),
                 event: message.event.clone(),
             }));
         self.message = Some(message);
@@ -74,11 +79,20 @@ impl State {
     /// Applies a core event: the answer to the JSON request.
     pub fn on_event(&mut self, event: &Event) {
         match event {
-            Event::Timeline(TimelineEvt::EventSource { request, json })
-                if self.request == Some(*request) =>
-            {
+            Event::Timeline(TimelineEvt::EventSource {
+                request,
+                json,
+                decrypted,
+            }) if self.request == Some(*request) => {
                 self.request = None;
-                self.source = json.clone().map_or(Source::Unavailable, Source::Json);
+                self.source = if json.is_none() && decrypted.is_none() {
+                    Source::Unavailable
+                } else {
+                    Source::Json {
+                        original: json.clone(),
+                        decrypted: decrypted.clone(),
+                    }
+                };
             }
             Event::Error {
                 request: Some(request),
@@ -124,15 +138,19 @@ impl State {
             .spacing(tokens.space.x2)
             .align_y(Vertical::Center)
             .into(),
-            Source::Json(json) => scrollable(
-                text(json.as_str())
-                    .font(Font::MONOSPACE)
-                    .size(tokens.font.size_root)
-                    .color(colors.text_primary),
-            )
-            .width(Length::Fill)
-            .height(Length::Fixed(JSON_HEIGHT))
-            .into(),
+            Source::Json {
+                original,
+                decrypted,
+            } => {
+                let mut sections = column![].spacing(tokens.space.x3);
+                if let Some(json) = original {
+                    sections = sections.push(json_section(&t!("w11-source-original"), json));
+                }
+                if let Some(json) = decrypted {
+                    sections = sections.push(json_section(&t!("w11-source-decrypted"), json));
+                }
+                sections.into()
+            }
             Source::Unavailable => text(t!("w11-source-unavailable"))
                 .color(colors.text_secondary)
                 .into(),
@@ -140,6 +158,24 @@ impl State {
 
         column![ids, body].spacing(tokens.space.x3).into()
     }
+}
+
+/// One JSON section: its title, then the JSON in a box that scrolls.
+fn json_section<'a, M: 'a>(title: &str, json: &'a str) -> Element<'a, M> {
+    let tokens = theme::active();
+    let colors = &tokens.colors;
+    let heading = text(title.to_owned())
+        .size(tokens.font.size_body_sm)
+        .color(colors.text_secondary);
+    let body = scrollable(
+        text(json)
+            .font(Font::MONOSPACE)
+            .size(tokens.font.size_root)
+            .color(colors.text_primary),
+    )
+    .width(Length::Fill)
+    .height(Length::Fixed(JSON_HEIGHT));
+    column![heading, body].spacing(tokens.space.x1).into()
 }
 
 #[cfg(test)]
@@ -152,6 +188,7 @@ mod tests {
         MessageRef {
             room: RoomId::from("!from:example.org"),
             event: EventId::from("$msg"),
+            thread: None,
         }
     }
 
@@ -174,12 +211,52 @@ mod tests {
         state.on_event(&Event::Timeline(TimelineEvt::EventSource {
             request,
             json: Some("{\n  \"type\": \"m.room.message\"\n}".to_owned()),
+            decrypted: None,
         }));
 
         assert_eq!(
             state.source,
-            Source::Json("{\n  \"type\": \"m.room.message\"\n}".to_owned())
+            Source::Json {
+                original: Some("{\n  \"type\": \"m.room.message\"\n}".to_owned()),
+                decrypted: None,
+            }
         );
+    }
+
+    #[test]
+    fn shows_both_sections_when_decrypted() {
+        let mut state = State::default();
+        state.open(message());
+        let request = asked(&mut state);
+
+        state.on_event(&Event::Timeline(TimelineEvt::EventSource {
+            request,
+            json: Some("{\"type\": \"m.room.encrypted\"}".to_owned()),
+            decrypted: Some("{\"type\": \"m.room.message\"}".to_owned()),
+        }));
+
+        assert_eq!(
+            state.source,
+            Source::Json {
+                original: Some("{\"type\": \"m.room.encrypted\"}".to_owned()),
+                decrypted: Some("{\"type\": \"m.room.message\"}".to_owned()),
+            }
+        );
+    }
+
+    #[test]
+    fn thread_reply_asks_for_its_thread() {
+        let mut state = State::default();
+        state.open(MessageRef {
+            thread: Some(EventId::from("$root")),
+            ..message()
+        });
+        match state.take_outbox().as_slice() {
+            [Command::Timeline(TimelineCmd::GetEventSource { thread, .. })] => {
+                assert_eq!(thread, &Some(EventId::from("$root")));
+            }
+            other => panic!("one source request expected: {other:?}"),
+        }
     }
 
     #[test]
@@ -191,6 +268,7 @@ mod tests {
         state.on_event(&Event::Timeline(TimelineEvt::EventSource {
             request,
             json: None,
+            decrypted: None,
         }));
 
         assert_eq!(state.source, Source::Unavailable);
@@ -229,6 +307,7 @@ mod tests {
         state.on_event(&Event::Timeline(TimelineEvt::EventSource {
             request: RequestId::next(),
             json: Some("{}".to_owned()),
+            decrypted: None,
         }));
 
         assert_eq!(state.source, Source::Loading);

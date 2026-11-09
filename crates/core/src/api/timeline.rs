@@ -633,6 +633,8 @@ pub enum TimelineCmd {
         request: RequestId,
         /// The room.
         room: RoomId,
+        /// The thread root when the event is a thread reply; `None` = the main timeline.
+        thread: Option<EventId>,
         /// The event.
         event: EventId,
     },
@@ -643,6 +645,8 @@ pub enum TimelineCmd {
         request: RequestId,
         /// The room the event is in.
         room: RoomId,
+        /// The thread root when the event is a thread reply; `None` = the main timeline.
+        thread: Option<EventId>,
         /// The event to forward.
         event: EventId,
         /// The room the copy is sent to.
@@ -793,11 +797,15 @@ pub enum TimelineEvt {
     },
     /// Answer to [`TimelineCmd::GetEventSource`]: the pretty-printed original JSON, or
     /// `None` when the event is not in the open timeline or has no JSON yet (local echo).
+    /// For an encrypted event, `json` is the event as the server stored it and `decrypted`
+    /// the event as the client shows it.
     EventSource {
         /// The request being answered.
         request: RequestId,
-        /// The event's JSON, indented.
+        /// The event's JSON, indented: the original (encrypted) one for an encrypted event.
         json: Option<String>,
+        /// The decrypted JSON, indented; `Some` only for an encrypted event.
+        decrypted: Option<String>,
     },
     /// Answer to [`TimelineCmd::Forward`]: the copy is sent to `to`.
     Forwarded {

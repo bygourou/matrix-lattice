@@ -403,3 +403,11 @@ w11-slash-usage-unignore = /unignore <@user:server>
 w11-composer-unknown-command = Unrecognised command: /{ $command }
 w11-composer-invalid-command = Usage: { $usage }
 w11-composer-send-as-message = Send as message
+
+# Accessible labels of icon buttons (F20, D27), from element-web en_EN.json. The other labels
+# reuse the keys that already hold their text.
+w11-a11y-voice-call = Voice call
+w11-a11y-video-call = Video call
+w11-a11y-cancel-reply = Cancel replying to a message
+w11-source-original = Original event source
+w11-source-decrypted = Decrypted event source

@@ -97,6 +97,15 @@ impl ThreadPage {
                 Intent::Close => "intent: close".to_owned(),
                 Intent::SaveMedia { name, .. } => format!("intent: save media {name}"),
                 Intent::JumpTo(event) => format!("intent: jump to {}", event.as_str()),
+                Intent::Forward(message) => {
+                    format!("intent: forward {}", message.event.as_str())
+                }
+                Intent::ViewSource(message) => {
+                    format!("intent: view source {}", message.event.as_str())
+                }
+                Intent::Report { message, .. } => {
+                    format!("intent: report {}", message.event.as_str())
+                }
             };
             self.log.push(line);
         }

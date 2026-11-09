@@ -44,9 +44,22 @@ pub struct Target {
     pub key: EventKey,
 }
 
+/// The view the actions are offered in: the main timeline, or a thread (whose replies get
+/// fewer actions, and whose messages carry the thread root).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub enum Surface {
+    /// The room's main timeline.
+    #[default]
+    Timeline,
+    /// The thread rooted on this event.
+    Thread(EventId),
+}
+
 /// Action state: the open context menu and the pending confirmation.
 #[derive(Debug, Default)]
 pub struct State {
+    /// The view the actions are offered in.
+    surface: Surface,
     /// Position of the right-click context menu. `menu_for` says which event it is open for.
     menu: ContextMenuState,
     /// The event whose right-click menu is open.
@@ -266,19 +279,19 @@ impl State {
             }
             Message::CancelRemove => self.pending_remove = None,
             Message::Forward(target) => {
-                if let Some(message) = message_ref(target) {
+                if let Some(message) = message_ref(target, &self.surface) {
                     self.intents.push(Intent::Forward(message));
                 }
                 self.close_menus();
             }
             Message::ViewSource(target) => {
-                if let Some(message) = message_ref(target) {
+                if let Some(message) = message_ref(target, &self.surface) {
                     self.intents.push(Intent::ViewSource(message));
                 }
                 self.close_menus();
             }
             Message::Report { target, sender } => {
-                if let Some(message) = message_ref(target) {
+                if let Some(message) = message_ref(target, &self.surface) {
                     self.intents.push(Intent::Report { message, sender });
                 }
                 self.close_menus();
@@ -309,6 +322,11 @@ impl State {
         self.pending_remove = None;
     }
 
+    /// Offers the actions of a thread rooted on `root`: its messages carry the root.
+    pub fn set_thread(&mut self, root: EventId) {
+        self.surface = Surface::Thread(root);
+    }
+
     /// Wraps the tile of `event` in `room` with the hover action bar and the context menu.
     /// Events without actions (state events, redacted, undecryptable) get the tile as it is.
     pub fn decorate<'a>(
@@ -323,7 +341,7 @@ impl State {
             room: room.clone(),
             key: event.key.clone(),
         };
-        let actions = actions_for(event);
+        let actions = actions_in(event, &self.surface);
         let options_open = self.options_for.as_ref() == Some(&target);
         let menu_open = self.menu_for.as_ref() == Some(&target);
         // The extension entries are built only for the menu that is open (the bar's options
@@ -382,7 +400,7 @@ impl State {
             room: room.clone(),
             key: event.key.clone(),
         };
-        let actions = actions_for(event);
+        let actions = actions_in(event, &self.surface);
         if actions.bar.is_empty() {
             return None;
         }
@@ -422,13 +440,18 @@ fn wrap(message: Message) -> app::Message {
     app::Message::Room(crate::screens::room::Message::Action(message))
 }
 
-/// The message of `target`: its room and its event. `None` for a local echo, which the server
-/// does not know yet.
-fn message_ref(target: Target) -> Option<MessageRef> {
+/// The message of `target`: its room, its event and, in a thread, the thread root. `None` for
+/// a local echo, which the server does not know yet.
+fn message_ref(target: Target, surface: &Surface) -> Option<MessageRef> {
+    let thread = match surface {
+        Surface::Timeline => None,
+        Surface::Thread(root) => Some(root.clone()),
+    };
     match target.key {
         EventKey::Remote(event) => Some(MessageRef {
             room: target.room,
             event,
+            thread,
         }),
         EventKey::Local(_) => None,
     }
@@ -468,17 +491,39 @@ fn encode_id(id: &str) -> String {
     encoded
 }
 
-/// The actions of an event. Only messages and stickers have actions. A remote one has the
-/// quick reactions, reply and edit when allowed, and the options button; a local echo has
-/// retry and cancel when its send failed, and no bar while it is sent. Reply in thread is
-/// offered on the remote events that are not thread replies themselves. Copy text is offered
-/// for messages, copy link for remote events, forward for remote messages, view source for
-/// remote events, then remove for the own remote ones and report for the others'.
+/// The poll start event, which the core hands over as unsupported content.
+const POLL_START: &str = "m.poll.start";
+
+/// The actions of an event in `surface`: see [`actions_for`] and [`thread_actions`].
+fn actions_in(event: &EventItem, surface: &Surface) -> Actions {
+    match surface {
+        Surface::Timeline => actions_for(event),
+        Surface::Thread(_) => thread_actions(event),
+    }
+}
+
+/// Whether the content of an event has actions at all, and whether it is a message (copy
+/// text). `None` for the contents without actions (state events, redacted, undecryptable,
+/// other unsupported content).
+fn action_kind(content: &TimelineContent) -> Option<bool> {
+    match content {
+        TimelineContent::Message(_) => Some(true),
+        TimelineContent::Sticker { .. } => Some(false),
+        TimelineContent::Unsupported { description } if description == POLL_START => Some(false),
+        _ => None,
+    }
+}
+
+/// The actions of an event on the main timeline. Only messages, stickers and polls have
+/// actions. A remote one has the quick reactions, reply and edit when allowed, and the options
+/// button; a local echo has retry and cancel when its send failed, and no bar while it is sent.
+/// Reply in thread is offered on the remote events that are not thread replies themselves. Copy
+/// text is offered for messages, copy link for remote events, forward for remote messages,
+/// stickers and polls, view source for remote events, then remove for the own remote ones and
+/// report for the others'.
 fn actions_for(event: &EventItem) -> Actions {
-    let is_message = match &event.content {
-        TimelineContent::Message(_) => true,
-        TimelineContent::Sticker { .. } => false,
-        _ => return Actions::default(),
+    let Some(is_message) = action_kind(&event.content) else {
+        return Actions::default();
     };
     let mut actions = Actions::default();
     match &event.key {
@@ -510,9 +555,7 @@ fn actions_for(event: &EventItem) -> Actions {
     }
     if let EventKey::Remote(_) = &event.key {
         actions.menu.push(MenuEntry::CopyLink);
-        if is_message {
-            actions.menu.push(MenuEntry::Forward);
-        }
+        actions.menu.push(MenuEntry::Forward);
         actions.menu.push(MenuEntry::ViewSource);
         actions.menu.push(MenuEntry::Separator);
         if event.is_own {
@@ -520,6 +563,31 @@ fn actions_for(event: &EventItem) -> Actions {
         } else {
             actions.menu.push(MenuEntry::Report);
         }
+    }
+    actions
+}
+
+/// The actions of a thread reply: the options button, and the menu of copy link, forward,
+/// view source, then report for the others' events. Only remote messages, stickers and polls
+/// have them, as on the main timeline.
+fn thread_actions(event: &EventItem) -> Actions {
+    let EventKey::Remote(_) = &event.key else {
+        return Actions::default();
+    };
+    if action_kind(&event.content).is_none() {
+        return Actions::default();
+    }
+    let mut actions = Actions {
+        bar: vec![BarAction::Options],
+        menu: vec![
+            MenuEntry::CopyLink,
+            MenuEntry::Forward,
+            MenuEntry::ViewSource,
+        ],
+    };
+    if !event.is_own {
+        actions.menu.push(MenuEntry::Separator);
+        actions.menu.push(MenuEntry::Report);
     }
     actions
 }
@@ -806,7 +874,8 @@ fn menu_item(target: &Target, entry: MenuEntry, event: &EventItem) -> Option<Ite
 mod tests {
     use lattice_core::api::media::MediaRef;
     use lattice_core::api::timeline::{
-        EventItem, EventKey, MessageContent, MessageKind, SendState, StateChange, TimelineContent,
+        EventItem, EventKey, ImageInfo, MessageContent, MessageKind, SendState, StateChange,
+        TimelineContent,
     };
     use lattice_core::api::{MxcUri, UserId};
 
@@ -1311,11 +1380,13 @@ mod tests {
                 Intent::Forward(MessageRef {
                     room: room(),
                     event: EventId::from("$other"),
+                    thread: None,
                 }),
                 Intent::Report {
                     message: MessageRef {
                         room: room(),
                         event: EventId::from("$other"),
+                        thread: None,
                     },
                     sender: UserId::from("@alice:example.org"),
                 },
@@ -1328,5 +1399,103 @@ mod tests {
         let mut state = State::default();
         state.update(Message::Forward(target(&local_failed())));
         assert!(state.take_intents().is_empty());
+    }
+
+    #[test]
+    fn forward_offered_for_media_sticker_poll() {
+        let image = remote(
+            "$image",
+            TimelineContent::Message(MessageContent {
+                body: "photo.png".to_owned(),
+                formatted_html: None,
+                kind: MessageKind::Image(ImageInfo {
+                    source: MediaRef {
+                        uri: MxcUri::from("mxc://example.org/photo"),
+                        source_json: "{}".to_owned(),
+                    },
+                    thumbnail: None,
+                    width: None,
+                    height: None,
+                    blurhash: None,
+                    mimetype: None,
+                }),
+            }),
+            false,
+        );
+        let poll = remote(
+            "$poll",
+            TimelineContent::Unsupported {
+                description: POLL_START.to_owned(),
+            },
+            false,
+        );
+        for event in [&image, &sticker(), &poll] {
+            let actions = actions_for(event);
+            assert!(
+                actions.menu.contains(&MenuEntry::Forward),
+                "forward expected on {:?}",
+                event.key
+            );
+        }
+        let other = remote(
+            "$other_unsupported",
+            TimelineContent::Unsupported {
+                description: "m.call.invite".to_owned(),
+            },
+            false,
+        );
+        assert!(actions_for(&other).menu.is_empty());
+    }
+
+    #[test]
+    fn menu_offers_forward_source_report_in_thread() {
+        let root = EventId::from("$root");
+        let surface = Surface::Thread(root.clone());
+        let event = other_message();
+        let actions = actions_in(&event, &surface);
+        assert!(actions.menu.contains(&MenuEntry::Forward));
+        assert!(actions.menu.contains(&MenuEntry::ViewSource));
+        assert!(actions.menu.contains(&MenuEntry::Report));
+        assert!(!actions.menu.contains(&MenuEntry::Reply));
+        assert!(!actions.menu.contains(&MenuEntry::Remove));
+        let menu = menu_items(&target(&event), &actions.menu, &event);
+        assert_eq!(
+            labels(&menu),
+            vec![
+                "Copy link".to_owned(),
+                "Forward".to_owned(),
+                "View source".to_owned(),
+                "---".to_owned(),
+                "Report".to_owned(),
+            ]
+        );
+
+        let mut state = State::default();
+        state.set_thread(root.clone());
+        state.update(Message::Forward(target(&event)));
+        state.update(Message::ViewSource(target(&event)));
+        assert_eq!(
+            state.take_intents(),
+            vec![
+                Intent::Forward(MessageRef {
+                    room: room(),
+                    event: EventId::from("$other"),
+                    thread: Some(root.clone()),
+                }),
+                Intent::ViewSource(MessageRef {
+                    room: room(),
+                    event: EventId::from("$other"),
+                    thread: Some(root),
+                }),
+            ]
+        );
+    }
+
+    #[test]
+    fn own_thread_reply_has_no_report_in_thread() {
+        let actions = actions_in(&own_message(), &Surface::Thread(EventId::from("$root")));
+        assert!(actions.menu.contains(&MenuEntry::Forward));
+        assert!(!actions.menu.contains(&MenuEntry::Report));
+        assert!(!actions.menu.contains(&MenuEntry::Remove));
     }
 }

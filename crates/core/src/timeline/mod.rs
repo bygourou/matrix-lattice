@@ -176,14 +176,16 @@ impl AreaHandler for TimelineHandler {
             TimelineCmd::GetEventSource {
                 request,
                 room,
+                thread,
                 event,
-            } => actions::event_source(&self.registry, request, room, event, ctx).await,
+            } => actions::event_source(&self.registry, request, room, thread, event, ctx).await,
             TimelineCmd::Forward {
                 request,
                 room,
+                thread,
                 event,
                 to,
-            } => actions::forward(&self.registry, request, room, event, to, ctx).await,
+            } => actions::forward(&self.registry, request, room, thread, event, to, ctx).await,
             TimelineCmd::Report {
                 request,
                 room,

@@ -1122,24 +1122,48 @@ impl App {
             },
             Intent::SaveMedia { source, name } => self.save_media(source, name),
             Intent::OpenThread(root) => self.open_thread(root),
-            // Ignored while another overlay is open, so it is never replaced.
-            Intent::Forward(message) if self.overlay.is_none() => {
-                self.message_dialogs
-                    .open_forward(message, self.room_list.rooms());
-                self.overlay = Some(Overlay::MessageDialog);
+            Intent::Forward(message) => {
+                self.forward_message(message);
                 Task::none()
             }
-            Intent::ViewSource(message) if self.overlay.is_none() => {
-                self.message_dialogs.open_source(message);
-                self.overlay = Some(Overlay::MessageDialog);
+            Intent::ViewSource(message) => {
+                self.view_source(message);
                 Task::none()
             }
-            Intent::Report { message, sender } if self.overlay.is_none() => {
-                self.message_dialogs.open_report(message, sender);
-                self.overlay = Some(Overlay::MessageDialog);
+            Intent::Report { message, sender } => {
+                self.report_message(message, sender);
                 Task::none()
             }
-            Intent::Forward(_) | Intent::ViewSource(_) | Intent::Report { .. } => Task::none(),
+        }
+    }
+
+    /// Opens the forward dialog for a message. Ignored while another overlay is open, so it is
+    /// never replaced.
+    fn forward_message(&mut self, message: screens::message_dialogs::MessageRef) {
+        if self.overlay.is_none() {
+            self.message_dialogs
+                .open_forward(message, self.room_list.rooms());
+            self.overlay = Some(Overlay::MessageDialog);
+        }
+    }
+
+    /// Opens the source dialog of a message. Ignored while another overlay is open.
+    fn view_source(&mut self, message: screens::message_dialogs::MessageRef) {
+        if self.overlay.is_none() {
+            self.message_dialogs.open_source(message);
+            self.overlay = Some(Overlay::MessageDialog);
+        }
+    }
+
+    /// Opens the report dialog of a message. Ignored while another overlay is open.
+    fn report_message(
+        &mut self,
+        message: screens::message_dialogs::MessageRef,
+        sender: lattice_core::api::UserId,
+    ) {
+        if self.overlay.is_none() {
+            self.message_dialogs.open_report(message, sender);
+            self.overlay = Some(Overlay::MessageDialog);
         }
     }
 
@@ -1185,7 +1209,8 @@ impl App {
         }
     }
 
-    /// Handles what the thread view asks for: its close button, and the save of a media file.
+    /// Handles what the thread view asks for: its close button, the save of a media file, the
+    /// jump to an event of the room, and the message dialogs of a reply.
     fn thread_intent(&mut self, intent: screens::thread::Intent) -> Task<Message> {
         use screens::thread::Intent;
         match intent {
@@ -1198,6 +1223,18 @@ impl App {
                 Some(room) => self.room.jump_to(room, event).map(Message::Room),
                 None => Task::none(),
             },
+            Intent::Forward(message) => {
+                self.forward_message(message);
+                Task::none()
+            }
+            Intent::ViewSource(message) => {
+                self.view_source(message);
+                Task::none()
+            }
+            Intent::Report { message, sender } => {
+                self.report_message(message, sender);
+                Task::none()
+            }
         }
     }
 
@@ -3515,6 +3552,7 @@ mod tests {
         let message = screens::message_dialogs::MessageRef {
             room: RoomId::from("!from:lattice.test"),
             event: EventId::from("$msg"),
+            thread: None,
         };
         let _ = app.room_intent(screens::room::Intent::Forward(message.clone()));
         assert_eq!(app.overlay, Some(Overlay::MessageDialog));
@@ -3529,6 +3567,28 @@ mod tests {
         let _ = app.update(Message::CloseOverlay);
         assert_eq!(app.overlay, None);
         assert!(!app.message_dialogs.is_open());
+    }
+
+    #[test]
+    fn thread_reply_actions_open_the_dialogs_once() {
+        let mut app = App::new(None);
+        let reply = screens::message_dialogs::MessageRef {
+            room: RoomId::from("!from:lattice.test"),
+            event: EventId::from("$reply"),
+            thread: Some(EventId::from("$root")),
+        };
+        let _ = app.thread_intent(screens::thread::Intent::ViewSource(reply.clone()));
+        assert_eq!(app.overlay, Some(Overlay::MessageDialog));
+        assert!(app.message_dialogs.is_open());
+        assert_eq!(app.message_dialogs.title(), t!("w11-source-title"));
+
+        // Another intent while the dialog is open does not replace it.
+        let _ = app.thread_intent(screens::thread::Intent::Report {
+            message: reply,
+            sender: UserId::from("@alice:lattice.test"),
+        });
+        assert_eq!(app.message_dialogs.title(), t!("w11-source-title"));
+        assert_eq!(app.overlay, Some(Overlay::MessageDialog));
     }
 
     #[test]
