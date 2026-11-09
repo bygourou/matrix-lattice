@@ -1653,6 +1653,7 @@ impl App {
             subs.push(self.room.subscription().map(Message::Room));
             subs.push(self.composer.subscription().map(Message::Composer));
             subs.push(iced::event::listen_with(quick_switcher_shortcut));
+            subs.push(iced::event::listen_with(escape_shortcut));
             subs.push(
                 self.dialogs
                     .quick_switcher
@@ -2084,6 +2085,23 @@ fn quick_switcher_shortcut(
         }) if modifiers.command() && key.eq_ignore_ascii_case("k") => {
             Some(Message::OpenQuickSwitcher)
         }
+        _ => None,
+    }
+}
+
+/// The Escape key: closes the open dialog. It maps to `CloseOverlay`, which does nothing when no
+/// dialog is open. Only a key nobody captured counts, so a focused field or the composer keeps
+/// its own Escape.
+fn escape_shortcut(
+    event: iced::Event,
+    status: iced::event::Status,
+    _window: iced::window::Id,
+) -> Option<Message> {
+    match event {
+        iced::Event::Keyboard(keyboard::Event::KeyPressed {
+            key: Key::Named(keyboard::key::Named::Escape),
+            ..
+        }) if status == iced::event::Status::Ignored => Some(Message::CloseOverlay),
         _ => None,
     }
 }
@@ -3226,6 +3244,67 @@ mod tests {
         let _ = app.update(Message::CloseOverlay);
         assert_eq!(app.overlay, None);
         assert!(!app.dialogs.quick_switcher.is_open());
+    }
+
+    /// An Escape key press, as the window reports it.
+    fn esc_press() -> iced::Event {
+        iced::Event::Keyboard(keyboard::Event::KeyPressed {
+            key: Key::Named(keyboard::key::Named::Escape),
+            modified_key: Key::Named(keyboard::key::Named::Escape),
+            physical_key: keyboard::key::Physical::Unidentified(
+                keyboard::key::NativeCode::Unidentified,
+            ),
+            location: keyboard::Location::Standard,
+            modifiers: keyboard::Modifiers::empty(),
+            text: None,
+            repeat: false,
+        })
+    }
+
+    #[test]
+    fn esc_closes_open_dialog() {
+        let mut app = App::new(None);
+        let _ = app.update(Message::OpenQuickSwitcher);
+        let message = escape_shortcut(
+            esc_press(),
+            iced::event::Status::Ignored,
+            iced::window::Id::unique(),
+        )
+        .expect("Escape maps to a message");
+        let _ = app.update(message);
+        assert_eq!(app.overlay, None);
+        assert!(!app.dialogs.quick_switcher.is_open());
+    }
+
+    #[test]
+    fn esc_without_dialog_does_nothing() {
+        let mut app = App::new(None);
+        let window = iced::window::Id::unique();
+        let message = escape_shortcut(esc_press(), iced::event::Status::Ignored, window);
+        assert!(
+            matches!(message, Some(Message::CloseOverlay)),
+            "an uncaptured Escape closes overlays"
+        );
+        let _ = app.update(Message::CloseOverlay);
+        assert_eq!(app.overlay, None);
+        assert!(!app.dialogs.quick_switcher.is_open());
+        assert!(
+            escape_shortcut(esc_press(), iced::event::Status::Captured, window).is_none(),
+            "an Escape a widget used is not an overlay close"
+        );
+    }
+
+    #[test]
+    fn esc_captured_by_a_widget_is_left_to_it() {
+        let mut app = App::new(None);
+        let _ = app.update(Message::OpenQuickSwitcher);
+        let message = escape_shortcut(
+            esc_press(),
+            iced::event::Status::Captured,
+            iced::window::Id::unique(),
+        );
+        assert!(message.is_none());
+        assert_eq!(app.overlay, Some(Overlay::QuickSwitcher));
     }
 
     #[test]

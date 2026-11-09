@@ -1,13 +1,16 @@
 //! User settings (W6, task 6.12a): the body of the dialog. A vertical tab list (Account,
-//! Notifications, Security & Privacy, Appearance, Keyboard, and Extensions when an extension has
-//! a view) beside the tab. Commands to the core go out through [`State::take_outbox`]; what the
-//! app does for the dialog (the clipboard) through [`State::take_intents`].
+//! Notifications, Security & Privacy, Appearance, Keyboard, Labs, Help & About, and Extensions when
+//! an extension has a view) beside the tab. Commands to the core go out through
+//! [`State::take_outbox`]; what the app does for the dialog (the clipboard) through
+//! [`State::take_intents`].
 
 pub mod account;
 pub mod appearance;
 pub mod encryption;
+pub mod help;
 mod keyboard;
-mod notifications;
+pub mod labs;
+pub mod notifications;
 pub mod preferences;
 pub mod security;
 pub mod sessions;
@@ -61,6 +64,8 @@ struct Session {
     encryption: encryption::State,
     /// The Sessions tab.
     sessions: sessions::State,
+    /// The Labs tab.
+    labs: labs::State,
 }
 
 /// The tabs of the dialog.
@@ -84,6 +89,10 @@ pub enum Section {
     Appearance,
     /// The keyboard shortcuts.
     Keyboard,
+    /// The developer switches of the labs.
+    Labs,
+    /// The version of the app, and the attributions.
+    Help,
     /// The views the extensions add to the dialog.
     Extensions,
 }
@@ -101,6 +110,8 @@ impl Section {
             Section::Sessions => t!("w11-user-settings-tab-sessions"),
             Section::Appearance => t!("w6-user-settings-tab-appearance"),
             Section::Keyboard => t!("w6-user-settings-tab-keyboard"),
+            Section::Labs => t!("w11-user-settings-tab-labs"),
+            Section::Help => t!("w11-user-settings-tab-help"),
             Section::Extensions => t!("w6-user-settings-tab-extensions"),
         }
     }
@@ -125,6 +136,10 @@ pub enum Message {
     Sessions(sessions::Message),
     /// A message of the Appearance tab.
     Appearance(appearance::Message),
+    /// A message of the Labs tab.
+    Labs(labs::Message),
+    /// A message of the Help & About tab.
+    Help(help::Message),
 }
 
 /// What the dialog asks the app to do.
@@ -156,6 +171,7 @@ impl State {
             appearance: appearance::State::new(),
             encryption: encryption::State::default(),
             sessions: sessions::State::default(),
+            labs: labs::State::new(),
         };
         session.account.load(&mut self.outbox);
         session.notifications.load(&mut self.outbox);
@@ -183,6 +199,7 @@ impl State {
             session.appearance.on_event(event);
             session.encryption.on_event(event);
             session.sessions.on_event(event);
+            session.labs.on_event(event);
         }
     }
 
@@ -247,6 +264,9 @@ impl State {
                 if section == Section::Sessions {
                     session.sessions.load(&mut self.outbox);
                 }
+                if section == Section::Labs {
+                    session.labs.load(&mut self.outbox);
+                }
                 session.section = section;
             }
             Message::Encryption(message) => {
@@ -273,6 +293,14 @@ impl State {
             }
             Message::Appearance(message) => {
                 session.appearance.update(message, &mut self.outbox);
+            }
+            Message::Labs(message) => {
+                session.labs.update(message, &mut self.outbox);
+            }
+            Message::Help(message) => {
+                if let Some(intent) = help::update(message) {
+                    self.intents.push(intent);
+                }
             }
         }
         Task::none()
@@ -315,6 +343,8 @@ impl State {
             Section::Sessions,
             Section::Appearance,
             Section::Keyboard,
+            Section::Labs,
+            Section::Help,
         ];
         if !extension_views.is_empty() {
             sections.push(Section::Extensions);
@@ -373,6 +403,14 @@ impl State {
                 .map(Message::Appearance)
                 .map(app::Message::UserSettings),
             Section::Keyboard => keyboard::view::<Message>().map(app::Message::UserSettings),
+            Section::Labs => session
+                .labs
+                .view()
+                .map(Message::Labs)
+                .map(app::Message::UserSettings),
+            Section::Help => help::view()
+                .map(Message::Help)
+                .map(app::Message::UserSettings),
             Section::Extensions => column(extension_views)
                 .spacing(tokens.space.x4)
                 .width(Length::Fill)
@@ -589,6 +627,16 @@ mod tests {
             state.take_intents(),
             [Intent::Copy("@alice:lattice.test".to_owned())]
         );
+    }
+
+    #[test]
+    fn help_copy_sends_version_intent() {
+        let mut state = State::default();
+        state.open(Some(alice()));
+
+        let _ = state.update(Message::Help(help::Message::CopyVersion));
+
+        assert_eq!(state.take_intents(), [Intent::Copy(help::version_line())]);
     }
 
     #[test]

@@ -14,8 +14,9 @@ pub const EXCLUDE_INSECURE_DEVICES: &str = "feature_exclude_insecure_devices";
 /// key). The UI sends `SearchCmd::SetIndexing` with it after each login and on each change.
 pub const EVENT_INDEXING: &str = "enableEventIndexing";
 
-/// A boolean account setting (stored at [`SettingLevel::Account`]). Keys are element-web's, so
-/// the values sync with Element through the `im.vector.web.settings` account data.
+/// A boolean setting; each const's doc says its level (Account unless stated). Keys are
+/// element-web's, so the account values sync with Element through the `im.vector.web.settings`
+/// account data.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct BoolSetting {
     /// Setting name.
@@ -103,6 +104,11 @@ bool_settings! {
     SHOW_NSFW_PUBLIC_ROOMS = "SpotlightSearch.showNsfwPublicRooms", false;
     /// Ask before inviting user IDs that look invalid.
     PROMPT_BEFORE_INVITE_UNKNOWN = "promptBeforeInviteUnknownUsers", true;
+    /// Developer mode: the developer options of the app (the Labs tab).
+    DEVELOPER_MODE = "developerMode", false;
+    /// Device level: show the hidden events in the timeline (the Labs tab's "Show hidden events in
+    /// timeline", element-web's key).
+    SHOW_HIDDEN_EVENTS = "showHiddenEventsInTimeline", false;
 }
 
 /// Where a setting is stored.

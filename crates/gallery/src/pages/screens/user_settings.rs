@@ -8,10 +8,10 @@ use std::path::PathBuf;
 use iced::Element;
 use lattice_core::api::crypto::CryptoStatus;
 use lattice_core::api::crypto::{BackupStatus, DeviceVerification, RecoveryStatus, SecretString};
-use lattice_core::api::rooms::{RoomsCmd, RoomsEvt};
+use lattice_core::api::rooms::{ChatCategory, NotifyMode, RoomsCmd, RoomsEvt};
 use lattice_core::api::search::{IndexState, SearchCmd, SearchEvt};
 use lattice_core::api::session::{EmailValidation, Password};
-use lattice_core::api::settings::{EVENT_INDEXING, SEND_READ_RECEIPTS};
+use lattice_core::api::settings::{DEVELOPER_MODE, EVENT_INDEXING, SEND_READ_RECEIPTS};
 use lattice_core::api::{
     Area, Command, CryptoCmd, CryptoEvt, DeviceId, ErrorKind, Event, RequestId, SessionCmd,
     SessionEvt, SettingsCmd, SettingsEvt,
@@ -22,6 +22,7 @@ use ui::screens::call;
 use ui::screens::extras;
 use ui::screens::user_settings::account;
 use ui::screens::user_settings::encryption;
+use ui::screens::user_settings::notifications;
 use ui::screens::user_settings::preferences;
 use ui::screens::user_settings::security;
 use ui::screens::user_settings::sessions;
@@ -39,7 +40,10 @@ use crate::registry::{Page, PageMsg, PageView};
 /// name and twelve addresses), the Notifications tab (`notifications`: the settings answered and
 /// the addresses of the account listed; `notifications_loading`: no answer yet;
 /// `notifications_failed`: the load fails; `notifications_no_email`: no address gets email
-/// notifications), the Security & Privacy tab (`security`: three ignored users;
+/// notifications; `notifications_long`: twelve keywords and twelve addresses;
+/// `notifications_change_failed`: a default is refused, shown back as it was stored, with the
+/// error line), the Labs tab (`labs`: the developer switches as stored; `labs_failed`: the reads
+/// fail), the Help & About tab (`help`: the version and the copy button), the Security & Privacy tab (`security`: three ignored users;
 /// `security_loading`: no answer yet; `security_empty`: no ignored user; `security_failed`: the
 /// load fails; `security_long`: twelve ignored users; `security_unignoring`: the first user's
 /// unignore is in flight; `security_unignore_failed`: that unignore was refused;
@@ -89,6 +93,11 @@ pub fn page() -> Page {
             "notifications_loading",
             "notifications_failed",
             "notifications_no_email",
+            "notifications_long",
+            "notifications_change_failed",
+            "labs",
+            "labs_failed",
+            "help",
             "preferences",
             "preferences_loading",
             "preferences_failed",
@@ -160,7 +169,11 @@ fn build(fixture: &str) -> Box<dyn PageView> {
         "notifications"
         | "notifications_loading"
         | "notifications_failed"
-        | "notifications_no_email" => Some(Section::Notifications),
+        | "notifications_no_email"
+        | "notifications_long"
+        | "notifications_change_failed" => Some(Section::Notifications),
+        "labs" | "labs_failed" => Some(Section::Labs),
+        "help" => Some(Section::Help),
         "preferences"
         | "preferences_loading"
         | "preferences_failed"
@@ -274,6 +287,18 @@ fn drive(page: &mut SettingsPage, fixture: &str) {
                 page.preferences(preferences::Message::Toggle(SEND_READ_RECEIPTS, true))
             {
                 page.answer(&failure(Area::Settings, request));
+            }
+        }
+        "notifications_change_failed" => {
+            let message = notifications::Message::SetDefault(
+                ChatCategory::DirectMessages,
+                NotifyMode::MentionsOnly,
+            );
+            if let Some(request) = page.notifications(message) {
+                // The core refuses the change; the tab reads the settings again, and that read is
+                // answered with the stored settings.
+                page.state.on_event(&failure(Area::Rooms, request));
+                answer_loads(&mut page.state, fixture);
             }
         }
         "security_unignoring" => {
@@ -463,8 +488,13 @@ fn answer_loads(state: &mut State, fixture: &str) {
     );
     let notifications = matches!(
         fixture,
-        "notifications" | "notifications_failed" | "notifications_no_email"
+        "notifications"
+            | "notifications_failed"
+            | "notifications_no_email"
+            | "notifications_long"
+            | "notifications_change_failed"
     );
+    let labs = matches!(fixture, "labs" | "labs_failed");
     let security = matches!(
         fixture,
         "security"
@@ -525,10 +555,12 @@ fn answer_loads(state: &mut State, fixture: &str) {
                             threepids: Vec::new(),
                         })
                     }
-                    "account_long" => Event::Session(SessionEvt::Threepids {
-                        request,
-                        threepids: fixtures::many_threepids(),
-                    }),
+                    "account_long" | "notifications_long" => {
+                        Event::Session(SessionEvt::Threepids {
+                            request,
+                            threepids: fixtures::many_threepids(),
+                        })
+                    }
                     _ => Event::Session(SessionEvt::Threepids {
                         request,
                         threepids: fixtures::threepids(),
@@ -541,6 +573,10 @@ fn answer_loads(state: &mut State, fixture: &str) {
                     "notifications_no_email" => Event::Rooms(RoomsEvt::NotificationSettings {
                         request,
                         settings: fixtures::notification_settings_no_email(),
+                    }),
+                    "notifications_long" => Event::Rooms(RoomsEvt::NotificationSettings {
+                        request,
+                        settings: fixtures::notification_settings_long(),
                     }),
                     _ => Event::Rooms(RoomsEvt::NotificationSettings {
                         request,
@@ -619,6 +655,19 @@ fn answer_loads(state: &mut State, fixture: &str) {
                     key,
                     level,
                     value: Some(serde_json::json!(search_enabled(fixture))),
+                }),
+            },
+            Command::Settings(SettingsCmd::Get {
+                request,
+                key,
+                level,
+            }) if labs => match fixture {
+                "labs_failed" => failure(Area::Settings, request),
+                _ => Event::Settings(SettingsEvt::Value {
+                    request,
+                    value: Some(serde_json::json!(key == DEVELOPER_MODE.key)),
+                    key,
+                    level,
                 }),
             },
             Command::Settings(SettingsCmd::Get {
@@ -707,6 +756,24 @@ impl SettingsPage {
         let _ = self.state.update(Message::Account(message));
         let commands = self.state.take_outbox();
         let request = commands.iter().find_map(request_of);
+        self.log
+            .extend(commands.iter().map(|command| format!("cmd: {command:?}")));
+        self.drain();
+        request
+    }
+
+    /// Applies a message of the Notifications tab and logs what it queues. Returns the request of
+    /// the change it queued, if any.
+    fn notifications(&mut self, message: notifications::Message) -> Option<RequestId> {
+        let _ = self.state.update(Message::Notifications(message));
+        let commands = self.state.take_outbox();
+        let request = commands.iter().find_map(|command| match command {
+            Command::Rooms(
+                RoomsCmd::SetDefaultNotifyMode { request, .. }
+                | RoomsCmd::SetNotifyRule { request, .. },
+            ) => Some(*request),
+            _ => None,
+        });
         self.log
             .extend(commands.iter().map(|command| format!("cmd: {command:?}")));
         self.drain();
@@ -1012,6 +1079,110 @@ mod tests {
         let out = dump("notifications_no_email");
         assert!(out.contains("No email address gets notifications"), "{out}");
         assert!(!out.contains("alice@example.org"), "{out}");
+    }
+
+    #[test]
+    fn notifications_long_lists_every_keyword() {
+        let out = dump("notifications_long");
+        assert!(out.contains("keyword1"), "{out}");
+        assert!(out.contains("keyword12"), "{out}");
+        assert!(out.contains("Email notifications"), "{out}");
+        assert!(!out.contains("Loading"), "{out}");
+    }
+
+    #[test]
+    fn notifications_change_failed_says_so_and_shows_the_stored_value() {
+        let out = dump("notifications_change_failed");
+        assert!(
+            out.contains("Could not save the change. Settings were reloaded."),
+            "{out}"
+        );
+        assert!(out.contains("Default notifications"), "{out}");
+        assert!(!out.contains("Try again"), "{out}");
+    }
+
+    #[test]
+    fn labs_shows_the_developer_group() {
+        let out = dump("labs");
+        assert!(out.contains("Labs"), "{out}");
+        assert!(out.contains("Developer"), "{out}");
+        assert!(!out.contains("Could not read these settings"), "{out}");
+    }
+
+    #[test]
+    fn labs_failed_says_so() {
+        let out = dump("labs_failed");
+        assert!(out.contains("Could not read these settings"), "{out}");
+        assert!(out.contains("Developer"), "{out}");
+    }
+
+    /// Applies a Labs message to the page of `fixture` as the view sends it, and returns the log
+    /// of what it queued (the switches have no text in the dump, so the log is what is checked).
+    fn labs_log(fixture: &str, message: ui::screens::user_settings::labs::Message) -> Vec<String> {
+        let mut page = build(fixture);
+        page.take_log();
+        page.update(&PageMsg::new(app::Message::UserSettings(Message::Labs(
+            message,
+        ))));
+        page.take_log()
+    }
+
+    #[test]
+    fn labs_developer_mode_off_writes_the_account_setting() {
+        use ui::screens::user_settings::labs::Message::Toggle;
+        // The fixture stores developer mode on, so turning it off is a change.
+        let log = labs_log("labs", Toggle(DEVELOPER_MODE, false));
+        let write = log
+            .iter()
+            .find(|line| line.starts_with("cmd: "))
+            .expect("a write");
+        assert!(write.contains("Set"), "{log:?}");
+        assert!(write.contains("key: \"developerMode\""), "{log:?}");
+        assert!(write.contains("level: Account"), "{log:?}");
+        assert!(write.contains("value: Bool(false)"), "{log:?}");
+    }
+
+    #[test]
+    fn labs_developer_mode_on_when_stored_on_writes_nothing() {
+        use ui::screens::user_settings::labs::Message::Toggle;
+        let log = labs_log("labs", Toggle(DEVELOPER_MODE, true));
+        assert!(!log.iter().any(|line| line.starts_with("cmd: ")), "{log:?}");
+    }
+
+    #[test]
+    fn labs_show_hidden_events_writes_the_device_setting() {
+        use lattice_core::api::settings::SHOW_HIDDEN_EVENTS;
+        use ui::screens::user_settings::labs::Message::Toggle;
+        let log = labs_log("labs", Toggle(SHOW_HIDDEN_EVENTS, true));
+        let write = log
+            .iter()
+            .find(|line| line.starts_with("cmd: "))
+            .expect("a write");
+        assert!(
+            write.contains("key: \"showHiddenEventsInTimeline\""),
+            "{log:?}"
+        );
+        assert!(write.contains("level: Device"), "{log:?}");
+        assert!(write.contains("value: Bool(true)"), "{log:?}");
+    }
+
+    #[test]
+    fn labs_failed_switches_write_nothing() {
+        use ui::screens::user_settings::labs::Message::Toggle;
+        // The reads failed: the switches are disabled until the tab is selected again.
+        let log = labs_log("labs_failed", Toggle(DEVELOPER_MODE, false));
+        assert!(!log.iter().any(|line| line.starts_with("cmd: ")), "{log:?}");
+    }
+
+    #[test]
+    fn help_shows_the_version_and_the_copy_button() {
+        let out = dump("help");
+        assert!(
+            out.contains(&ui::screens::user_settings::help::version_line()),
+            "{out}"
+        );
+        assert!(out.contains("Copy"), "{out}");
+        assert!(out.contains("Attributions"), "{out}");
     }
 
     #[test]

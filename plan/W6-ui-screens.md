@@ -122,7 +122,7 @@ Needs from W5: every screen 5.1–5.3c; room list 5.4a; 6.4a 5.4b; 6.4b1 5.5a/5.
   Deviation: no banned users list (not in `Permissions`); one defaults change at a time
   (`SetPowerDefaults` writes the whole struct); our own level is not editable at our level;
   Bridges is a static empty state (no `m.bridge` reader until 2.18).
-- [ ] **6.12a User settings: shell + Account, Appearance, Preferences, Keyboard,
+- [x] **6.12a User settings: shell + Account, Appearance, Preferences, Keyboard,
   Sidebar** (M2) — dialog shell with tabs (extension tabs from W0.7 appended).
   Wave 7: shell (screens/user_settings/mod.rs, `Overlay::UserSettings`, 800 px, Extensions tab
   when a User-scope view exists), Account (user ID + copy only), Appearance (theme, high
@@ -130,7 +130,8 @@ Needs from W5: every screen 5.1–5.3c; room list 5.4a; 6.4a 5.4b; 6.4b1 5.5a/5.
   app-wide by app.rs, follows the OS while "Match system"), Keyboard (static list).
   Left: Preferences, Sidebar; Account profile/password/emails/deactivate wait for w6-11.
   Deviation: no Esc shortcut for dialogs, so the Keyboard tab does not list one.
-- [ ] **6.12b User settings: Notifications, Security & Privacy, Encryption, Sessions**
+  Finished in W11: Account (F2), Preferences and Sidebar (F8), Esc row (F10).
+- [x] **6.12b User settings: Notifications, Security & Privacy, Encryption, Sessions**
   (M2/M3) — Security & Privacy = ignored users, key export/import, search index.
   Wave 7: Notifications done on the 2.17 contract (defaults for DMs/groups without Mute,
   mention/invite/call rules, keywords, email switches). Optimistic; a failed write re-reads
@@ -138,11 +139,14 @@ Needs from W5: every screen 5.1–5.3c; room list 5.4a; 6.4a 5.4b; 6.4b1 5.5a/5.
   addresses that got notifications since the dialog opened (w6-11 lists every address);
   the default-mode radios stay clickable during the re-read (radio has no disabled state),
   clicks are ignored. Left: Security & Privacy (w6-9 ignore users), Encryption, Sessions.
+  Finished in W11: Security & Privacy (F4, F9), Encryption (F6), Sessions (F7); radios disabled
+  during the re-read (F10).
 - [ ] **6.12c User settings: Voice & Video, Labs, Help & About, Desktop** (M2/M3) —
   Labs includes developer toggles (view source, hidden events); Help & About = version,
   clear cache, submit debug logs, font attributions (i18n key `w5-emoji-attribution`:
   Twemoji art is CC-BY 4.0, D23); Desktop = start minimised, autostart, close to tray,
   spellcheck languages, hardware accel, menu bar visibility.
+  W11 F10: Labs and Help & About done (no clear cache / debug logs); Voice & Video, Desktop left.
 - [ ] **6.13 Notifications panel & unread nav** (M2) — Alt+Shift+↓ next unread,
   mentions/keywords list.
 - [ ] **6.14 Search UI** (M2) — room search bar + results with context, all-rooms
