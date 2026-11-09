@@ -57,7 +57,9 @@ request round-trip: one feature at a time, the whole slice in one branch (`ws/w1
 `core::api` types, the core handler, the UI screen, gallery fixtures and tests. Follow
 `docs/rules/core.md` and `docs/rules/ui.md` for the files you touch. Still out of scope:
 `Cargo.toml` (W9), `crates/platform` (W7), `crates/core/src/api/list.rs` and `runtime.rs`
-changes stay small and are listed in the report (W9 reviews them at merge). Commit once per
+changes stay small and are listed in the report (W9 reviews them at merge). Implementers share
+one tree: a core implementer runs alongside reviewers, explorers or doc work only, never alongside
+a ui or gallery implementer (ui builds against core, so a half-edited core breaks its build). Commit once per
 feature (`F<n>: <title>`), then report to W9 and go on with the next feature.
 
 ## Brief template (≤ 1 page; the brief is the implementer's whole world)
