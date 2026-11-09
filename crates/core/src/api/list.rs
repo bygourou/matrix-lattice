@@ -153,6 +153,10 @@ pub enum ListKey {
     Timeline(RoomId),
     /// The members of a room.
     Members(RoomId),
+    /// The joined spaces, for the space bar (items: `SpaceSummary`).
+    Spaces,
+    /// The children of a space from its hierarchy, paginated (items: `SpaceChild`).
+    SpaceChildren(RoomId),
     /// The events of one thread, its root first.
     Thread {
         /// The room the thread is in.
