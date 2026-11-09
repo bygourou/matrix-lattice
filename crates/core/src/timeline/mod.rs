@@ -3,6 +3,7 @@
 mod actions;
 mod attachment;
 mod compose;
+mod draft;
 mod edit;
 mod error;
 mod item;
@@ -189,6 +190,16 @@ impl AreaHandler for TimelineHandler {
                 event,
                 reason,
             } => actions::report(request, room, event, reason, ctx).await,
+            TimelineCmd::SaveDraft {
+                room,
+                thread,
+                draft,
+            } => draft::save(room, thread, draft, ctx).await,
+            TimelineCmd::LoadDraft {
+                request,
+                room,
+                thread,
+            } => draft::load(request, room, thread, ctx).await,
         }
     }
 

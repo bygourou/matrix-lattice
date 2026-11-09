@@ -13,7 +13,8 @@ use iced::{Alignment, Background, Border, Element, Length, Subscription, Task};
 use lattice_core::api::rooms::{Member, RoomSummary};
 use lattice_core::api::settings::{SettingLevel, SettingsCmd, SettingsEvt};
 use lattice_core::api::timeline::{
-    EventItem, EventKey, MessageKind, TextFormat, TextKind, TimelineCmd, TimelineContent,
+    Draft, DraftKind, EventItem, EventKey, MessageKind, TextFormat, TextKind, TimelineCmd,
+    TimelineContent, TimelineEvt,
 };
 use lattice_core::api::{Command, Event, EventId, RequestId, RoomId};
 
@@ -86,6 +87,11 @@ pub struct State {
     /// The Markdown preference changed and the editor's default format is not set to it yet: an
     /// edit in progress keeps its format, so the change waits for the edit to end.
     format_pending: bool,
+    /// The load of the draft of the open room or thread that is awaited. An answer with another
+    /// request is stale and ignored.
+    draft_request: Option<RequestId>,
+    /// The reply a loaded draft was for, until the app takes it (see [`State::take_pending_reply`]).
+    pending_reply: Option<EventId>,
 }
 
 /// What the composer sends.
@@ -149,6 +155,8 @@ impl State {
             intents: Vec::new(),
             prefs: DisplayPrefs::default(),
             format_pending: false,
+            draft_request: None,
+            pending_reply: None,
         }
     }
 }
@@ -206,10 +214,18 @@ impl State {
         if self.room == room {
             return;
         }
+        self.switch(room, None);
+    }
+
+    /// Moves the composer to the (room, thread) pair: the draft of the old pair is saved, then the
+    /// text, the banner and the popups are cleared, and the draft of the new pair is loaded.
+    fn switch(&mut self, room: Option<RoomId>, thread: Option<EventId>) {
         // Told while the old room is still the current one.
         self.stop_typing();
+        self.save_draft();
         self.editor.clear();
         self.mode = Mode::Normal;
+        self.pending_reply = None;
         // The popup, the picker and the attach menu belong to the old room's draft.
         self.autocomplete = autocomplete::State::default();
         self.autocomplete
@@ -217,10 +233,90 @@ impl State {
         self.editor.set_autocomplete(autocomplete::Routing::Closed);
         self.picker = None;
         self.attach_open = false;
-        self.thread = None;
         self.room = room;
+        self.thread = thread;
         self.editor.set_enabled(self.room.is_some());
         self.settle_format();
+        self.load_draft();
+    }
+
+    /// Queues the save of the draft of the open (room, thread) pair: its text, as a new message
+    /// or as a reply. An empty new message clears the stored draft. An edit saves nothing: its
+    /// text is not a draft.
+    fn save_draft(&mut self) {
+        let Some(room) = self.room.clone() else {
+            return;
+        };
+        let text = self.editor.text();
+        let draft = match &self.mode {
+            Mode::Edit { .. } => return,
+            Mode::Normal if text.is_empty() => None,
+            Mode::Normal => Some(Draft {
+                text,
+                html: None,
+                kind: DraftKind::NewMessage,
+            }),
+            Mode::Reply { event, .. } => Some(Draft {
+                text,
+                html: None,
+                kind: DraftKind::Reply(event.clone()),
+            }),
+        };
+        self.outbox.push(Command::Timeline(TimelineCmd::SaveDraft {
+            room,
+            thread: self.thread.clone(),
+            draft,
+        }));
+    }
+
+    /// Asks the core for the draft of the open (room, thread) pair, and awaits its answer. Without
+    /// a room there is nothing to load.
+    fn load_draft(&mut self) {
+        let Some(room) = self.room.clone() else {
+            self.draft_request = None;
+            return;
+        };
+        let request = RequestId::next();
+        self.draft_request = Some(request);
+        self.outbox.push(Command::Timeline(TimelineCmd::LoadDraft {
+            request,
+            room,
+            thread: self.thread.clone(),
+        }));
+    }
+
+    /// Takes the reply a loaded draft was for. The app starts it as a reply once that message is
+    /// loaded, and drops it otherwise.
+    pub fn take_pending_reply(&mut self) -> Option<EventId> {
+        self.pending_reply.take()
+    }
+
+    /// Applies the answer to a draft load. The text fills the editor only while the composer still
+    /// shows that pair, the editor is empty and no reply or edit is in progress. A reply draft
+    /// keeps its reply as pending. Any other answer just ends the wait.
+    fn draft_loaded(
+        &mut self,
+        request: RequestId,
+        room: &RoomId,
+        thread: &Option<EventId>,
+        draft: Option<&Draft>,
+    ) {
+        if self.draft_request != Some(request) {
+            return;
+        }
+        self.draft_request = None;
+        let Some(draft) = draft else {
+            return;
+        };
+        let shown = self.room.as_ref() == Some(room) && self.thread == *thread;
+        if !shown || !self.editor.is_empty() || self.mode != Mode::Normal {
+            return;
+        }
+        self.editor.set_text(&draft.text);
+        self.answer_autocomplete();
+        if let DraftKind::Reply(event) = &draft.kind {
+            self.pending_reply = Some(event.clone());
+        }
     }
 
     /// Hands the account display settings to the composer: the Ctrl+Enter send key, the default
@@ -265,12 +361,8 @@ impl State {
         if self.room == room && self.thread == root {
             return;
         }
-        self.set_room(room);
-        // Not dead: entering a thread from the main timeline (same room) changes the root too.
-        if self.thread != root {
-            self.attach_open = false;
-        }
-        self.thread = root;
+        // Also within the same room: each thread has a draft of its own.
+        self.switch(room, root);
     }
 
     /// Focuses the editor of this composer after a change of it. The editor has its own id (see
@@ -434,6 +526,19 @@ impl State {
 
     /// Applies a core event: the saved emoji recents and skin tone.
     pub fn on_event(&mut self, event: &Event) {
+        match event {
+            Event::Timeline(TimelineEvt::Draft {
+                request,
+                room,
+                thread,
+                draft,
+            }) => self.draft_loaded(*request, room, thread, draft.as_ref()),
+            Event::Error {
+                request: Some(request),
+                ..
+            } if self.draft_request == Some(*request) => self.draft_request = None,
+            _ => {}
+        }
         if let Event::Settings(
             SettingsEvt::Value {
                 key,
@@ -822,6 +927,14 @@ impl State {
                 self.send_attachments(&room, attachments, reply_to);
             }
         }
+        // The message replaces the draft it was written in. An edit never had one.
+        if !matches!(self.mode, Mode::Edit { .. }) {
+            self.outbox.push(Command::Timeline(TimelineCmd::SaveDraft {
+                room,
+                thread: self.thread.clone(),
+                draft: None,
+            }));
+        }
         self.editor.clear();
         self.mode = Mode::Normal;
         self.attach_open = false;
@@ -1038,6 +1151,8 @@ mod tests {
     fn open() -> State {
         let mut state = State::default();
         state.set_room(Some(room()));
+        // The load of the room's draft is not what the tests below look at.
+        let _ = state.take_outbox();
         state
     }
 
@@ -1093,11 +1208,18 @@ mod tests {
             .collect()
     }
 
-    /// The timeline commands in the outbox, without the typing notices.
+    /// The timeline commands in the outbox, without the typing notices and the drafts.
     fn messages(state: &mut State) -> Vec<TimelineCmd> {
         timeline(state)
             .into_iter()
-            .filter(|cmd| !matches!(cmd, TimelineCmd::SetTyping { .. }))
+            .filter(|cmd| {
+                !matches!(
+                    cmd,
+                    TimelineCmd::SetTyping { .. }
+                        | TimelineCmd::SaveDraft { .. }
+                        | TimelineCmd::LoadDraft { .. }
+                )
+            })
             .collect()
     }
 
@@ -2064,5 +2186,236 @@ mod tests {
         }
         let _ = state.update(Message::Format(FormatAction::Bold));
         assert_eq!(state.editor.text(), "say **hello**");
+    }
+
+    /// The draft commands in the outbox, saves and loads, typing notices left out.
+    fn drafts(state: &mut State) -> Vec<TimelineCmd> {
+        timeline(state)
+            .into_iter()
+            .filter(|cmd| {
+                matches!(
+                    cmd,
+                    TimelineCmd::SaveDraft { .. } | TimelineCmd::LoadDraft { .. }
+                )
+            })
+            .collect()
+    }
+
+    /// The request of the draft load queued last. Drains the outbox.
+    fn load_request(state: &mut State) -> RequestId {
+        timeline(state)
+            .iter()
+            .rev()
+            .find_map(|cmd| match cmd {
+                TimelineCmd::LoadDraft { request, .. } => Some(*request),
+                _ => None,
+            })
+            .expect("a draft load was queued")
+    }
+
+    /// The answer of the core to the draft load `request` of the room `room`.
+    fn draft_answer(
+        request: RequestId,
+        room: &RoomId,
+        thread: Option<EventId>,
+        draft: Option<Draft>,
+    ) -> Event {
+        Event::Timeline(TimelineEvt::Draft {
+            request,
+            room: room.clone(),
+            thread,
+            draft,
+        })
+    }
+
+    fn new_message(text: &str) -> Draft {
+        Draft {
+            text: text.to_owned(),
+            html: None,
+            kind: DraftKind::NewMessage,
+        }
+    }
+
+    #[test]
+    fn switching_room_saves_draft_of_old_room() {
+        let mut state = open();
+        type_text(&mut state, "hello");
+        let _ = timeline(&mut state);
+        let other = RoomId::from("!other:example.org");
+        state.set_room(Some(other.clone()));
+        let cmds = drafts(&mut state);
+        assert!(
+            cmds.iter().any(|cmd| matches!(
+                cmd,
+                TimelineCmd::SaveDraft { room: sent, thread: None, draft: Some(draft) }
+                    if *sent == room() && *draft == new_message("hello")
+            )),
+            "{cmds:?}"
+        );
+    }
+
+    #[test]
+    fn switching_room_with_empty_editor_clears_draft() {
+        let mut state = open();
+        let _ = timeline(&mut state);
+        state.set_room(Some(RoomId::from("!other:example.org")));
+        let cmds = drafts(&mut state);
+        assert!(
+            cmds.iter().any(|cmd| matches!(
+                cmd,
+                TimelineCmd::SaveDraft { room: sent, draft: None, .. } if *sent == room()
+            )),
+            "{cmds:?}"
+        );
+    }
+
+    #[test]
+    fn opening_room_loads_its_draft() {
+        let mut state = State::default();
+        state.set_room(Some(room()));
+        let cmds = drafts(&mut state);
+        assert!(
+            matches!(
+                cmds.as_slice(),
+                [TimelineCmd::LoadDraft { room: sent, thread: None, .. }] if *sent == room()
+            ),
+            "{cmds:?}"
+        );
+    }
+
+    #[test]
+    fn loaded_draft_fills_empty_editor() {
+        let mut state = State::default();
+        state.set_room(Some(room()));
+        let request = load_request(&mut state);
+        state.on_event(&draft_answer(
+            request,
+            &room(),
+            None,
+            Some(new_message("half written")),
+        ));
+        assert_eq!(state.editor.text(), "half written");
+        assert_eq!(state.take_pending_reply(), None);
+    }
+
+    #[test]
+    fn loaded_draft_ignored_when_user_typed() {
+        let mut state = State::default();
+        state.set_room(Some(room()));
+        let request = load_request(&mut state);
+        type_text(&mut state, "mine");
+        state.on_event(&draft_answer(
+            request,
+            &room(),
+            None,
+            Some(new_message("stored")),
+        ));
+        assert_eq!(state.editor.text(), "mine");
+    }
+
+    #[test]
+    fn loaded_draft_ignored_when_stale_request() {
+        let mut state = State::default();
+        state.set_room(Some(room()));
+        let stale = load_request(&mut state);
+        let other = RoomId::from("!other:example.org");
+        state.set_room(Some(other.clone()));
+        let current = load_request(&mut state);
+
+        state.on_event(&draft_answer(
+            stale,
+            &room(),
+            None,
+            Some(new_message("old room")),
+        ));
+        assert!(state.editor.is_empty());
+
+        state.on_event(&draft_answer(
+            current,
+            &other,
+            None,
+            Some(new_message("new room")),
+        ));
+        assert_eq!(state.editor.text(), "new room");
+    }
+
+    #[test]
+    fn reply_draft_sets_pending_reply() {
+        let mut state = State::default();
+        state.set_room(Some(room()));
+        let request = load_request(&mut state);
+        let draft = Draft {
+            text: "fine".to_owned(),
+            html: None,
+            kind: DraftKind::Reply(EventId::from("$alice")),
+        };
+        state.on_event(&draft_answer(request, &room(), None, Some(draft)));
+        assert_eq!(state.editor.text(), "fine");
+        assert_eq!(state.take_pending_reply(), Some(EventId::from("$alice")));
+        assert_eq!(state.take_pending_reply(), None);
+    }
+
+    #[test]
+    fn edit_mode_saves_no_draft() {
+        let mut state = open();
+        let _ = state.edit(&event("$own", "@em:example.org", "Fine", true));
+        let _ = timeline(&mut state);
+        state.set_room(Some(RoomId::from("!other:example.org")));
+        let cmds = drafts(&mut state);
+        assert!(
+            !cmds
+                .iter()
+                .any(|cmd| matches!(cmd, TimelineCmd::SaveDraft { .. })),
+            "{cmds:?}"
+        );
+    }
+
+    #[test]
+    fn send_clears_draft() {
+        let mut state = open();
+        type_text(&mut state, "hi");
+        let _ = timeline(&mut state);
+        send(&mut state);
+        let cmds = timeline(&mut state);
+        assert!(
+            cmds.iter().any(|cmd| matches!(
+                cmd,
+                TimelineCmd::SaveDraft { room: sent, thread: None, draft: None } if *sent == room()
+            )),
+            "{cmds:?}"
+        );
+        assert!(
+            cmds.iter()
+                .any(|cmd| matches!(cmd, TimelineCmd::SendText { .. })),
+            "{cmds:?}"
+        );
+    }
+
+    #[test]
+    fn thread_switch_saves_thread_draft() {
+        let mut state = open();
+        state.set_thread(Some(room()), Some(EventId::from("$root")));
+        type_text(&mut state, "in thread");
+        let _ = timeline(&mut state);
+        state.set_thread(Some(room()), Some(EventId::from("$other")));
+        assert!(state.editor.is_empty());
+        let cmds = drafts(&mut state);
+        assert!(
+            cmds.iter().any(|cmd| matches!(
+                cmd,
+                TimelineCmd::SaveDraft { room: sent, thread: Some(root), draft: Some(draft) }
+                    if *sent == room() && *root == EventId::from("$root")
+                        && *draft == new_message("in thread")
+            )),
+            "{cmds:?}"
+        );
+        assert!(
+            cmds.iter().any(|cmd| matches!(
+                cmd,
+                TimelineCmd::LoadDraft { room: sent, thread: Some(root), .. }
+                    if *sent == room() && *root == EventId::from("$other")
+            )),
+            "{cmds:?}"
+        );
     }
 }

@@ -655,6 +655,27 @@ pub enum TimelineCmd {
         /// Why the event is reported.
         reason: String,
     },
+    /// Saves the composer draft of `room` (the main timeline, or the thread `thread`), so it
+    /// survives room switches and restarts. `None`, or a new message without text, clears the
+    /// stored draft. No answer; failures are logged only.
+    SaveDraft {
+        /// The room.
+        room: RoomId,
+        /// The thread root; `None` = the main timeline.
+        thread: Option<EventId>,
+        /// The draft to store; `None` clears the stored one.
+        draft: Option<Draft>,
+    },
+    /// Loads the composer draft of `room` (or of `thread`); answers [`TimelineEvt::Draft`],
+    /// or an `Event::Error` with the request.
+    LoadDraft {
+        /// Echoed back in the answer.
+        request: RequestId,
+        /// The room.
+        room: RoomId,
+        /// The thread root; `None` = the main timeline.
+        thread: Option<EventId>,
+    },
 }
 
 /// Events from the timeline area.
@@ -785,6 +806,17 @@ pub enum TimelineEvt {
         /// The request being answered.
         request: RequestId,
     },
+    /// Answer to [`TimelineCmd::LoadDraft`]: the stored draft, `None` when there is none.
+    Draft {
+        /// The request being answered.
+        request: RequestId,
+        /// The room.
+        room: RoomId,
+        /// The thread root; `None` = the main timeline.
+        thread: Option<EventId>,
+        /// The stored draft, if any.
+        draft: Option<Draft>,
+    },
 }
 
 /// The root of a thread, for the room's threads list.
@@ -830,4 +862,26 @@ pub struct EditRevision {
     pub formatted_html: Option<String>,
     /// When this version was sent, ms since the epoch.
     pub timestamp_ms: u64,
+}
+
+/// The unsent text of a composer, kept per room or thread.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Draft {
+    /// The text as typed.
+    pub text: String,
+    /// The HTML form of `text`, when the composer has one.
+    pub html: Option<String>,
+    /// What the text is for.
+    pub kind: DraftKind,
+}
+
+/// What a composer draft is for.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum DraftKind {
+    /// A new message.
+    NewMessage,
+    /// A reply to the event.
+    Reply(EventId),
+    /// An edit of the event.
+    Edit(EventId),
 }

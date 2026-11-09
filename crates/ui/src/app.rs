@@ -16,7 +16,7 @@ use lattice_core::api::rooms::{
 };
 use lattice_core::api::search::SearchCmd;
 use lattice_core::api::settings::EVENT_INDEXING;
-use lattice_core::api::timeline::TimelineItem;
+use lattice_core::api::timeline::{EventKey, TimelineItem};
 use lattice_core::api::{
     Command, CoreHandle, CryptoEvt, Event, EventId, ListDiff, ListKey, RequestId, RoomId, RoomsCmd,
     RoomsEvt, SessionEvt, SettingLevel, SettingsCmd, SettingsEvt, UserId,
@@ -957,6 +957,14 @@ impl App {
             self.composer.set_room(open);
         }
         self.sync_thread();
+        // A reply draft becomes the banner once its message is loaded; otherwise it is dropped.
+        // The thread panel has no event lookup, so the thread composer's reply is dropped.
+        if let Some(id) = self.composer.take_pending_reply()
+            && let Some(event) = self.room.event(&EventKey::Remote(id))
+        {
+            tasks.push(self.composer.reply_to(event).map(Message::Composer));
+        }
+        let _ = self.thread_composer.take_pending_reply();
 
         for cmd in self.server_info.take_outbox() {
             self.send(cmd);
