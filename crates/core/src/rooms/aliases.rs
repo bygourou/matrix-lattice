@@ -5,12 +5,17 @@ use matrix_sdk::Room;
 use matrix_sdk::ruma::OwnedRoomAliasId;
 use matrix_sdk::ruma::api::client::room::aliases::v3::Request as AliasesRequest;
 use matrix_sdk::ruma::api::error::ErrorKind as RumaErrorKind;
+use serde_json::{Map, Value};
 
 use super::general::{answer, find};
+use super::state_writes::{array_mut, modify};
 use super::{RoomsError, report};
 use crate::api::rooms::RoomAliases;
 use crate::api::{Event, RequestId, RoomId, RoomsEvt};
 use crate::ctx::CoreCtx;
+
+/// The state event that holds the main alias and the published ones.
+const CANONICAL: &str = "m.room.canonical_alias";
 
 /// Answers `RoomsEvt::Aliases`.
 pub(super) async fn get(request: RequestId, room: RoomId, ctx: &CoreCtx) {
@@ -54,7 +59,7 @@ pub(super) async fn set_published(
     ctx: &CoreCtx,
 ) {
     let outcome = match find(&room, ctx) {
-        Ok(room) => set_alias_published(&room, &alias, published).await,
+        Ok(room) => set_alias_published(ctx, &room, &alias, published).await,
         Err(err) => Err(err),
     };
     answer(request, outcome, ctx);
@@ -68,7 +73,7 @@ pub(super) async fn set_canonical(
     ctx: &CoreCtx,
 ) {
     let outcome = match find(&room, ctx) {
-        Ok(room) => set_canonical_alias(&room, alias.as_deref()).await,
+        Ok(room) => set_canonical_alias(ctx, &room, alias.as_deref()).await,
         Err(err) => Err(err),
     };
     answer(request, outcome, ctx);
@@ -110,10 +115,13 @@ async fn remove_local_alias(room: &Room, alias: &str) -> Result<(), RoomsError> 
 /// Lists the alias in the canonical alias event and in the room directory, or takes it out of
 /// both. Publishing refuses an alias that points at another room, before any state is written.
 /// Unpublishing writes the canonical alias event first, then removes the alias mapping.
-async fn set_alias_published(room: &Room, alias: &str, published: bool) -> Result<(), RoomsError> {
+async fn set_alias_published(
+    ctx: &CoreCtx,
+    room: &Room,
+    alias: &str,
+    published: bool,
+) -> Result<(), RoomsError> {
     let alias = parse(alias)?;
-    let mut canonical = room.canonical_alias();
-    let mut listed = room.alt_aliases();
     if published {
         let created = room
             .privacy_settings()
@@ -123,24 +131,43 @@ async fn set_alias_published(room: &Room, alias: &str, published: bool) -> Resul
         if !created {
             ensure_points_at_room(room, &alias).await?;
         }
-        if !listed.contains(&alias) {
-            listed.push(alias);
-        }
-        room.privacy_settings()
-            .update_canonical_alias(canonical, listed)
-            .await
-            .map_err(RoomsError::from_sdk)
+        modify(ctx, room, CANONICAL, "", |content| {
+            edit_alt_aliases(content, |listed| {
+                if !listed
+                    .iter()
+                    .any(|other| other.as_str() == Some(alias.as_str()))
+                {
+                    listed.push(Value::from(alias.as_str()));
+                }
+            })
+        })
+        .await
     } else {
-        if canonical.as_ref() == Some(&alias) {
-            canonical = None;
-        }
-        listed.retain(|other| *other != alias);
-        room.privacy_settings()
-            .update_canonical_alias(canonical, listed)
-            .await
-            .map_err(RoomsError::from_sdk)?;
+        modify(ctx, room, CANONICAL, "", |content| {
+            if content.get("alias").and_then(Value::as_str) == Some(alias.as_str()) {
+                content.remove("alias");
+            }
+            edit_alt_aliases(content, |listed| {
+                listed.retain(|other| other.as_str() != Some(alias.as_str()));
+            })
+        })
+        .await?;
         remove_alias_mapping(room, &alias).await
     }
+}
+
+/// Edits the list of published aliases of the canonical alias content. An empty list is left
+/// out of the content, as the SDK serializes it.
+fn edit_alt_aliases(
+    content: &mut Map<String, Value>,
+    edit: impl FnOnce(&mut Vec<Value>),
+) -> Result<(), RoomsError> {
+    let listed = array_mut(content, "alt_aliases")?;
+    edit(listed);
+    if listed.is_empty() {
+        content.remove("alt_aliases");
+    }
+    Ok(())
 }
 
 /// Fails unless the alias already resolves to this room.
@@ -169,17 +196,32 @@ async fn remove_alias_mapping(room: &Room, alias: &OwnedRoomAliasId) -> Result<(
 }
 
 /// Sets the main alias, keeping the other published aliases (the new main one is not repeated).
-async fn set_canonical_alias(room: &Room, alias: Option<&str>) -> Result<(), RoomsError> {
+async fn set_canonical_alias(
+    ctx: &CoreCtx,
+    room: &Room,
+    alias: Option<&str>,
+) -> Result<(), RoomsError> {
     let alias = alias.map(parse).transpose()?;
-    let listed = room
-        .alt_aliases()
-        .into_iter()
-        .filter(|other| alias.as_ref() != Some(other))
-        .collect::<Vec<_>>();
-    room.privacy_settings()
-        .update_canonical_alias(alias, listed)
-        .await
-        .map_err(RoomsError::from_sdk)
+    let main = alias.as_ref().map(|alias| alias.as_str());
+    modify(ctx, room, CANONICAL, "", |content| {
+        match main {
+            Some(main) => {
+                content.insert("alias".to_owned(), Value::from(main));
+            }
+            None => {
+                content.remove("alias");
+            }
+        }
+        // The new main alias is not repeated among the published ones. Without a main alias
+        // the published list is left as it is.
+        match main {
+            Some(main) => edit_alt_aliases(content, |listed| {
+                listed.retain(|other| other.as_str() != Some(main));
+            }),
+            None => Ok(()),
+        }
+    })
+    .await
 }
 
 /// Parses a full alias such as `#team:example.org`.
@@ -201,6 +243,7 @@ mod tests {
 
     use super::*;
     use crate::api::{Area, ErrorKind};
+    use crate::rooms::state_writes::test_support::{mount_get, mount_stored_delayed};
     use crate::test_util::{self, await_event};
 
     const ROOM: &str = "!room:localhost";
@@ -434,6 +477,7 @@ mod tests {
             vec![canonical(json!({ "alias": ALIAS }))],
         )
         .await;
+        mount_get(&server, CANONICAL, Some(json!({ "alias": ALIAS }))).await;
         // Alias is free: the availability check gets a 404, then the alias is created.
         mock_call(
             &server,
@@ -531,6 +575,12 @@ mod tests {
             )],
         )
         .await;
+        mount_get(
+            &server,
+            CANONICAL,
+            Some(json!({ "alias": ALIAS, "alt_aliases": [PUBLISHED] })),
+        )
+        .await;
         mock_call(
             &server,
             "PUT",
@@ -559,6 +609,82 @@ mod tests {
         server.server().verify().await;
     }
 
+    /// The two publishes run at once. Their canonical GETs answer after a delay, so without the
+    /// room's queue both would read the same list and the second PUT would drop the first alias.
+    #[tokio::test]
+    async fn concurrent_alt_alias_writes_both_survive() {
+        let server = MatrixMockServer::new().await;
+        let dir = tempfile::tempdir().unwrap();
+        let stored = mount_stored_delayed(
+            &server,
+            CANONICAL,
+            Some(json!({ "alias": ALIAS })),
+            Duration::from_millis(100),
+        )
+        .await;
+        let (ctx, mut rx) = synced_ctx(
+            &server,
+            dir.path(),
+            vec![canonical(json!({ "alias": ALIAS }))],
+        )
+        .await;
+        // Both aliases are free: the availability checks get a 404, then the aliases are created.
+        mock_call(
+            &server,
+            "GET",
+            DIRECTORY,
+            ResponseTemplate::new(404).set_body_json(json!({
+                "errcode": "M_NOT_FOUND", "error": "Room alias not found"
+            })),
+            None,
+            2,
+        )
+        .await;
+        mock_call(&server, "PUT", DIRECTORY, ok(), None, 2).await;
+        let (first, second) = (RequestId::next(), RequestId::next());
+
+        tokio::join!(
+            set_published(
+                first,
+                RoomId::from(ROOM),
+                "#first:localhost".to_owned(),
+                true,
+                &ctx
+            ),
+            set_published(
+                second,
+                RoomId::from(ROOM),
+                "#second:localhost".to_owned(),
+                true,
+                &ctx
+            ),
+        );
+
+        for _ in 0..2 {
+            let got = await_event(&mut rx, TIMEOUT, |evt| {
+                matches!(
+                    evt,
+                    Event::Rooms(RoomsEvt::ActionDone { .. }) | Event::Error { .. }
+                )
+            })
+            .await;
+            assert!(
+                matches!(got, Some(Event::Rooms(RoomsEvt::ActionDone { .. }))),
+                "unexpected answer: {got:?}"
+            );
+        }
+        let content = stored.content().unwrap_or_default();
+        let mut listed: Vec<&str> = content["alt_aliases"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .collect();
+        listed.sort_unstable();
+        assert_eq!(listed, ["#first:localhost", "#second:localhost"]);
+        assert_eq!(content["alias"], json!(ALIAS));
+    }
+
     #[tokio::test]
     async fn set_canonical_keeps_other_published_aliases() {
         let server = MatrixMockServer::new().await;
@@ -569,6 +695,12 @@ mod tests {
             vec![canonical(
                 json!({ "alias": ALIAS, "alt_aliases": [PUBLISHED, "#new:localhost"] }),
             )],
+        )
+        .await;
+        mount_get(
+            &server,
+            CANONICAL,
+            Some(json!({ "alias": ALIAS, "alt_aliases": [PUBLISHED, "#new:localhost"] })),
         )
         .await;
         mock_call(

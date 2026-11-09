@@ -15,9 +15,10 @@ Each feature replaces the listed contract requests: mark them `done (<commit>)` 
   shows an error state; then 6.9 rest: add/remove a child room, create-space dialog.
   Add/Remove are shown to everyone (no power-level check yet: a refusal shows on the row); the
   picker cannot exclude children on pages not loaded yet.
+  W9: gate Add/Remove on the power level (m.space.child) in F3 or F4.
 - [ ] **F2 Account** — w6-11: own profile (display name, avatar), the account's email
   addresses, change password, deactivate; the user settings Account tab (6.12a).
-- [ ] **F3 Room-state writes in order** — 2.15b (M3): one queue per room for aliases,
+- [x] **F3 Room-state writes in order** — 2.15b (M3): one queue per room for aliases,
   power levels and pins; keep unknown power-level keys. Core only.
 - [ ] **F4 Ignore users, threads list, files list** — w6-9: ignore/unignore (member
   panel, user settings Security tab list), room threads list and room files list in the

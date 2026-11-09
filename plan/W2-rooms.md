@@ -54,11 +54,12 @@ Reference (in `reference/element-web/`, see `docs/reference-map.md`): `apps/web/
   Deviation: direct `m.space.child` state events (the SDK helper ignores `suggested`); `m.space.parent` is not written on the child; re-adding keeps `order`; create_space access mapping duplicated from create.rs.
 - [ ] **2.15 Room upgrade & tombstone** (M3) — upgrade room, follow tombstone, show
   predecessor link.
-- [ ] **2.15b Serialize room-state writes** (M3, W9) — one queue per room for aliases, power
+- [x] **2.15b Serialize room-state writes** (M3, W9) — one queue per room for aliases, power
   levels and pins so quick successive edits don't overwrite each other before the sync
   echo; keep unknown power-level keys on write.
+  Done in W11 F3 (rooms/state_writes.rs).
 - [x] **2.16 Pinned events** (M2) — list, pin/unpin.
-  Deviation: pinned events that fail to load or have no sender are skipped; `body` is plain text only for `m.text`; an edited message previews its original body. Known: two quick pin/unpin commands can overwrite each other until the sync echo.
+  Deviation: pinned events that fail to load or have no sender are skipped; `body` is plain text only for `m.text`; an edited message previews its original body.
 - [x] **2.17 Account notification rules** (M2) — push rules: global modes, keywords,
   mentions, per-type (DM/group/encrypted/calls/invites), email notifications toggle.
   Deviation: `Mute` is not a valid default mode (the SDK writes the same actions as mentions-only); email = pusher kind email, app_id `m.email`; `set_default_mode` writes unencrypted then encrypted rules with no rollback (UI re-reads after an error). Reads only the unencrypted default.

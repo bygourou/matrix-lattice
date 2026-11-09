@@ -7,12 +7,17 @@ use matrix_sdk::ruma::events::{
 use matrix_sdk::ruma::serde::Raw;
 use matrix_sdk::ruma::{OwnedEventId, OwnedRoomId};
 use matrix_sdk::{Room, deserialized_responses::TimelineEvent};
+use serde_json::Value;
 
 use crate::api::rooms::{PinnedEvent, RoomsEvt};
 use crate::api::{Event, EventId, RequestId, RoomId, UserId};
 use crate::ctx::CoreCtx;
 
+use super::state_writes::{array_mut, modify};
 use super::{RoomsError, report};
+
+/// The state event that holds the pinned events.
+const PINNED: &str = "m.room.pinned_events";
 
 /// Answers `RoomsEvt::PinnedEvents`.
 pub(super) async fn list(request: RequestId, room: RoomId, ctx: &CoreCtx) {
@@ -27,7 +32,7 @@ pub(super) async fn list(request: RequestId, room: RoomId, ctx: &CoreCtx) {
 
 /// Pins an event. Answers `RoomsEvt::ActionDone`.
 pub(super) async fn pin(request: RequestId, room: RoomId, event: EventId, ctx: &CoreCtx) {
-    match change_pin(&room, &event, true, ctx).await {
+    match change_pin(ctx, &room, &event, true).await {
         Ok(()) => ctx.emit(Event::Rooms(RoomsEvt::ActionDone { request })),
         Err(err) => {
             tracing::warn!(error = %err, "pin failed");
@@ -38,7 +43,7 @@ pub(super) async fn pin(request: RequestId, room: RoomId, event: EventId, ctx: &
 
 /// Unpins an event. Answers `RoomsEvt::ActionDone`.
 pub(super) async fn unpin(request: RequestId, room: RoomId, event: EventId, ctx: &CoreCtx) {
-    match change_pin(&room, &event, false, ctx).await {
+    match change_pin(ctx, &room, &event, false).await {
         Ok(()) => ctx.emit(Event::Rooms(RoomsEvt::ActionDone { request })),
         Err(err) => {
             tracing::warn!(error = %err, "unpin failed");
@@ -84,24 +89,36 @@ async fn read_pins(room: &RoomId, ctx: &CoreCtx) -> Result<Vec<PinnedEvent>, Roo
     Ok(events)
 }
 
-/// Pins or unpins through the SDK, which updates the room's pinned state event.
+/// Pins or unpins by editing the room's `m.room.pinned_events` state event. A pin appends the
+/// event; an unpin removes its first entry. Nothing is sent when the list would not change.
 async fn change_pin(
+    ctx: &CoreCtx,
     room: &RoomId,
     event: &EventId,
     pin: bool,
-    ctx: &CoreCtx,
 ) -> Result<(), RoomsError> {
     let room = find_room(room, ctx)?;
     let id = OwnedEventId::try_from(event.as_str())
         .map_err(|_| RoomsError::Sdk("invalid event id".to_owned()))?;
-    let outcome = if pin {
-        room.pin_event(&id).await
-    } else {
-        room.unpin_event(&id).await
-    };
-    outcome
-        .map(|_changed| ())
-        .map_err(|err| RoomsError::Sdk(err.to_string()))
+    modify(ctx, &room, PINNED, "", |content| {
+        // Unpinning from a state without a list changes nothing: no list is created for it.
+        if !pin && !content.contains_key("pinned") {
+            return Ok(());
+        }
+        let pinned = array_mut(content, "pinned")?;
+        let position = pinned
+            .iter()
+            .position(|entry| entry.as_str() == Some(id.as_str()));
+        match (pin, position) {
+            (true, None) => pinned.push(Value::from(id.as_str())),
+            (false, Some(index)) => {
+                pinned.remove(index);
+            }
+            _ => {}
+        }
+        Ok(())
+    })
+    .await
 }
 
 /// The contract's view of a loaded event; `None` when it has no sender.
@@ -142,6 +159,7 @@ mod tests {
 
     use super::*;
     use crate::api::{Area, ErrorKind};
+    use crate::rooms::state_writes::test_support::{mount_get, mount_stored_delayed};
     use crate::test_util::{self, await_event};
 
     const ROOM: &str = "!room:localhost";
@@ -313,6 +331,7 @@ mod tests {
     #[tokio::test]
     async fn pin_puts_the_pinned_state() {
         let mut h = harness(vec![pinned_state(&[])]).await;
+        mount_get(&h.server, PINNED, Some(json!({ "pinned": [] }))).await;
         Mock::given(method("PUT"))
             .and(path_regex(r"/state/m\.room\.pinned_events/?$"))
             .respond_with(
@@ -342,6 +361,12 @@ mod tests {
     #[tokio::test]
     async fn unpin_puts_the_pinned_state() {
         let mut h = harness(vec![pinned_state(&["$a:localhost"])]).await;
+        mount_get(
+            &h.server,
+            PINNED,
+            Some(json!({ "pinned": ["$a:localhost"] })),
+        )
+        .await;
         Mock::given(method("PUT"))
             .and(path_regex(r"/state/m\.room\.pinned_events/?$"))
             .respond_with(
@@ -366,6 +391,203 @@ mod tests {
         .await;
         assert_eq!(got, Some(Event::Rooms(RoomsEvt::ActionDone { request })));
         h.server.server().verify().await;
+    }
+
+    /// Mounts a PUT of the pinned state that must never be sent.
+    async fn forbid_put(server: &MatrixMockServer) {
+        Mock::given(method("PUT"))
+            .and(path_regex(r"/state/m\.room\.pinned_events/?$"))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(json!({ "event_id": "$new:localhost" })),
+            )
+            .expect(0)
+            .mount(server.server())
+            .await;
+    }
+
+    /// Mounts the GET of the pinned state, answering `status` with `body`.
+    async fn mount_pinned_get(server: &MatrixMockServer, status: u16, body: Value) {
+        Mock::given(method("GET"))
+            .and(path_regex(r"/state/m\.room\.pinned_events/?$"))
+            .respond_with(ResponseTemplate::new(status).set_body_json(body))
+            .mount(server.server())
+            .await;
+    }
+
+    #[tokio::test]
+    async fn pin_already_pinned_sends_no_put() {
+        let mut h = harness(vec![pinned_state(&["$a:localhost"])]).await;
+        mount_get(
+            &h.server,
+            PINNED,
+            Some(json!({ "pinned": ["$a:localhost"] })),
+        )
+        .await;
+        forbid_put(&h.server).await;
+        let request = RequestId::next();
+
+        pin(
+            request,
+            RoomId::from(ROOM),
+            EventId::from("$a:localhost"),
+            &h.ctx,
+        )
+        .await;
+
+        let got = await_event(&mut h.rx, TIMEOUT, |evt| {
+            matches!(evt, Event::Rooms(RoomsEvt::ActionDone { request: got }) if *got == request)
+        })
+        .await;
+        assert_eq!(got, Some(Event::Rooms(RoomsEvt::ActionDone { request })));
+        h.server.server().verify().await;
+    }
+
+    #[tokio::test]
+    async fn unpin_absent_sends_no_put() {
+        let mut h = harness(vec![pinned_state(&[])]).await;
+        mount_get(&h.server, PINNED, Some(json!({}))).await;
+        forbid_put(&h.server).await;
+        let request = RequestId::next();
+
+        unpin(
+            request,
+            RoomId::from(ROOM),
+            EventId::from("$a:localhost"),
+            &h.ctx,
+        )
+        .await;
+
+        let got = await_event(&mut h.rx, TIMEOUT, |evt| {
+            matches!(evt, Event::Rooms(RoomsEvt::ActionDone { request: got }) if *got == request)
+        })
+        .await;
+        assert_eq!(got, Some(Event::Rooms(RoomsEvt::ActionDone { request })));
+        h.server.server().verify().await;
+    }
+
+    #[tokio::test]
+    async fn state_read_failure_answers_error_once() {
+        let mut h = harness(vec![pinned_state(&[])]).await;
+        mount_pinned_get(
+            &h.server,
+            403,
+            json!({ "errcode": "M_FORBIDDEN", "error": "no access" }),
+        )
+        .await;
+        forbid_put(&h.server).await;
+        let request = RequestId::next();
+
+        pin(
+            request,
+            RoomId::from(ROOM),
+            EventId::from("$a:localhost"),
+            &h.ctx,
+        )
+        .await;
+
+        // The command has returned, so every answer it sends is already in the channel.
+        let mut answers = Vec::new();
+        while let Ok(evt) = h.rx.try_recv() {
+            if matches!(&evt, Event::Error { request: Some(got), .. } if *got == request)
+                || matches!(&evt, Event::Rooms(RoomsEvt::ActionDone { request: got }) if *got == request)
+            {
+                answers.push(evt);
+            }
+        }
+        assert_eq!(
+            answers,
+            vec![Event::Error {
+                area: Area::Rooms,
+                request: Some(request),
+                kind: ErrorKind::Forbidden,
+            }]
+        );
+        h.server.server().verify().await;
+    }
+
+    #[tokio::test]
+    async fn malformed_pinned_answers_error_without_put() {
+        let mut h = harness(vec![pinned_state(&[])]).await;
+        mount_pinned_get(&h.server, 200, json!({ "pinned": "oops" })).await;
+        forbid_put(&h.server).await;
+        let request = RequestId::next();
+
+        pin(
+            request,
+            RoomId::from(ROOM),
+            EventId::from("$a:localhost"),
+            &h.ctx,
+        )
+        .await;
+
+        let got = await_event(&mut h.rx, TIMEOUT, |evt| {
+            matches!(evt, Event::Error { area: Area::Rooms, request: Some(got), .. } if *got == request)
+        })
+        .await;
+        assert!(
+            matches!(
+                got,
+                Some(Event::Error {
+                    kind: ErrorKind::Other(_),
+                    ..
+                })
+            ),
+            "unexpected answer: {got:?}"
+        );
+        h.server.server().verify().await;
+    }
+
+    /// The two pins run at once. Their state GETs answer after a delay, so without the room's
+    /// queue both would read the empty list and the second PUT would drop the first pin.
+    #[tokio::test]
+    async fn concurrent_pins_both_survive() {
+        let mut h = harness(vec![pinned_state(&[])]).await;
+        let stored = mount_stored_delayed(
+            &h.server,
+            PINNED,
+            Some(json!({ "pinned": [] })),
+            Duration::from_millis(100),
+        )
+        .await;
+        let (first, second) = (RequestId::next(), RequestId::next());
+
+        tokio::join!(
+            pin(
+                first,
+                RoomId::from(ROOM),
+                EventId::from("$a:localhost"),
+                &h.ctx
+            ),
+            pin(
+                second,
+                RoomId::from(ROOM),
+                EventId::from("$b:localhost"),
+                &h.ctx
+            ),
+        );
+
+        for _ in 0..2 {
+            let got = await_event(&mut h.rx, TIMEOUT, |evt| {
+                matches!(
+                    evt,
+                    Event::Rooms(RoomsEvt::ActionDone { .. }) | Event::Error { .. }
+                )
+            })
+            .await;
+            assert!(
+                matches!(got, Some(Event::Rooms(RoomsEvt::ActionDone { .. }))),
+                "unexpected answer: {got:?}"
+            );
+        }
+        let content = stored.content().unwrap_or_default();
+        let mut pinned: Vec<&str> = content["pinned"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .collect();
+        pinned.sort_unstable();
+        assert_eq!(pinned, ["$a:localhost", "$b:localhost"]);
     }
 
     #[tokio::test]
