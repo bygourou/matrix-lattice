@@ -1016,7 +1016,9 @@ impl App {
         let Some(key) = self.verification.recovery_key().map(str::to_owned) else {
             return Task::none();
         };
-        let job = tokio::task::spawn_blocking(move || std::fs::write(&path, key).is_ok());
+        // Owner-only on Unix: the key unlocks the account's encrypted history.
+        let write = self.host.write_private_file.clone();
+        let job = tokio::task::spawn_blocking(move || write(&path, key.as_bytes()).is_ok());
         Task::perform(
             async move { job.await.unwrap_or(false) },
             Message::RecoveryKeySaved,
