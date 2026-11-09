@@ -18,6 +18,7 @@ mod roles;
 mod room_list;
 mod security;
 mod space_hierarchy;
+mod space_list;
 mod space_manage;
 mod spaces;
 mod state;
@@ -381,6 +382,11 @@ impl AreaHandler for RoomsHandler {
             ListKey::Members(ref room) => {
                 let room = room.clone();
                 members::subscribe(sub, room, ctx);
+            }
+            ListKey::Spaces => space_list::subscribe(sub, ctx),
+            ListKey::SpaceChildren(ref space) => {
+                let space = space.clone();
+                space_hierarchy::subscribe(sub, space, ctx);
             }
             _ => tracing::warn!(key = ?sub.key, "list not served by the rooms area yet"),
         }

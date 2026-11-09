@@ -19,7 +19,8 @@ use tokio::sync::{Notify, watch};
 use super::RoomsState;
 use super::error::RoomsError;
 use super::filters::build_filter;
-use crate::api::rooms::{Membership, RoomListQuery, RoomSummary, RoomsEvt};
+use super::spaces::{scope_filter, space_children};
+use crate::api::rooms::{Membership, RoomListQuery, RoomSummary, RoomsEvt, SpaceScope};
 use crate::api::{
     Area, Event, ListDiff, ListKey, ListSink, ListSubscription, MxcUri, RoomId, SinkState,
 };
@@ -41,6 +42,7 @@ pub(super) fn subscribe(sub: ListSubscription, state: &RoomsState, ctx: &CoreCtx
         sink,
         state.sync.subscribe(),
         state.query.subscribe(),
+        state.scope.subscribe(),
         Arc::clone(&state.more_rooms),
         ctx.clone(),
     );
@@ -53,6 +55,7 @@ async fn produce(
     mut sink: ListSink<RoomSummary>,
     mut sync_rx: watch::Receiver<Option<Arc<SyncService>>>,
     mut query_rx: watch::Receiver<RoomListQuery>,
+    mut scope_rx: watch::Receiver<SpaceScope>,
     more_rooms: Arc<Notify>,
     ctx: CoreCtx,
 ) {
@@ -83,6 +86,8 @@ async fn produce(
     // Subscribed before priming, so no update of a room gets lost in between.
     let client = service.room_list_service().client().clone();
     let mut notable = client.room_info_notable_update_receiver();
+    // Subscribed before reading the space children, so no space update gets lost either.
+    let mut room_updates = client.subscribe_to_all_room_updates();
 
     // Empty initial list until the first real reset.
     if sink.reset(Vec::new()).await == SinkState::Closed {
@@ -92,7 +97,11 @@ async fn produce(
     // filter when a name gets cached later. So every room gets its name before the filter
     // is set: rooms the filter rejects never reach a batch, so batches alone cannot prime them.
     prime_all(&client).await;
-    controller.set_filter(build_filter(&query_rx.borrow_and_update()));
+    // The scope reads the children of the joined spaces, which change with room updates.
+    let mut children = space_children(&client).await;
+    let mut scope = scope_rx.borrow_and_update().clone();
+    let mut scope_rule = scope_filter(&scope, &children);
+    controller.set_filter(build_filter(&query_rx.borrow_and_update(), &scope_rule));
 
     let mut snapshot: Vec<RoomSummary> = Vec::new();
     let mut loaded_done = false;
@@ -110,7 +119,36 @@ async fn produce(
                 if changed.is_err() {
                     return;
                 }
-                controller.set_filter(build_filter(&query_rx.borrow_and_update()));
+                controller.set_filter(build_filter(&query_rx.borrow_and_update(), &scope_rule));
+            }
+            changed = scope_rx.changed() => {
+                if changed.is_err() {
+                    return;
+                }
+                scope = scope_rx.borrow_and_update().clone();
+                scope_rule = scope_filter(&scope, &children);
+                controller.set_filter(build_filter(&query_rx.borrow(), &scope_rule));
+            }
+            update = room_updates.recv() => {
+                // The children of a joined space come from its state, so a room update that
+                // touches a space (or a room we knew as one) re-reads them. The filter is set
+                // again only when they changed.
+                let touched = match update {
+                    Ok(updates) => updates.iter_all_room_ids().any(|id| {
+                        children.contains_key(id)
+                            || client.get_room(id).is_some_and(|room| room.is_space())
+                    }),
+                    Err(RecvError::Lagged(_)) => true,
+                    Err(RecvError::Closed) => return,
+                };
+                if touched {
+                    let next = space_children(&client).await;
+                    if next != children {
+                        children = next;
+                        scope_rule = scope_filter(&scope, &children);
+                        controller.set_filter(build_filter(&query_rx.borrow(), &scope_rule));
+                    }
+                }
             }
             update = notable.recv() => {
                 // The text filter hides a room whose name is not cached. The SDK caches names
@@ -138,7 +176,7 @@ async fn produce(
                 // applies the change when it fires.
                 let has_text = !query_rx.borrow().text.trim().is_empty();
                 if named && has_text {
-                    controller.set_filter(build_filter(&query_rx.borrow_and_update()));
+                    controller.set_filter(build_filter(&query_rx.borrow_and_update(), &scope_rule));
                 }
             }
             _ = more_rooms.notified() => controller.add_one_page(),
@@ -457,25 +495,38 @@ mod tests {
         assert!(!send_batch(&mut sink, &[], diffs).await);
     }
 
+    /// An `m.room.name` state event: the only place the SDK reads a name from.
+    fn name_event(name: &str) -> serde_json::Value {
+        json!({
+            "type": "m.room.name",
+            "event_id": "$name:b.c",
+            "sender": "@alice:b.c",
+            "origin_server_ts": 1,
+            "state_key": "",
+            "content": {"name": name},
+        })
+    }
+
     /// A sliding-sync response with one all-rooms list holding `rooms` (id, name) in order.
-    /// Each room carries its name as an `m.room.name` state event, the only place the SDK
-    /// reads a name from.
     fn sync_response(rooms: &[(&str, &str)]) -> serde_json::Value {
+        let rooms: Vec<(&str, Vec<serde_json::Value>)> = rooms
+            .iter()
+            .map(|(id, name)| (*id, vec![name_event(name)]))
+            .collect();
+        sync_response_with_state(&rooms)
+    }
+
+    /// A sliding-sync response with one all-rooms list holding `rooms` (id, required state)
+    /// in order.
+    fn sync_response_with_state(rooms: &[(&str, Vec<serde_json::Value>)]) -> serde_json::Value {
         // `v5::Response` is neither serializable nor deserializable, so the wire JSON is built.
         let ids: Vec<&str> = rooms.iter().map(|(id, _)| *id).collect();
         let room_map: serde_json::Map<String, serde_json::Value> = rooms
             .iter()
-            .map(|(id, name)| {
+            .map(|(id, state)| {
                 let room = json!({
                     "initial": true,
-                    "required_state": [{
-                        "type": "m.room.name",
-                        "event_id": "$name:b.c",
-                        "sender": "@alice:b.c",
-                        "origin_server_ts": 1,
-                        "state_key": "",
-                        "content": {"name": name},
-                    }],
+                    "required_state": state,
                 });
                 (id.to_string(), room)
             })
@@ -578,6 +629,83 @@ mod tests {
             .expect("the pizza room is listed");
         assert_eq!(room.name, "Pizza Night");
         assert_eq!(room.membership, Membership::Joined);
+    }
+
+    /// Home hides the children of the joined spaces; a space scope lists only the children
+    /// of that space, from the `m.space.child` state the sync delivers.
+    #[tokio::test]
+    async fn space_scope_lists_the_space_children_only() {
+        const WORK: &str = "!work:b.c";
+        const CHAT: &str = "!chat:b.c";
+        const LOOSE: &str = "!loose:b.c";
+        let server = MatrixMockServer::new().await;
+        server
+            .mock_versions()
+            .with_simplified_sliding_sync()
+            .ok()
+            .mount()
+            .await;
+        let create = json!({
+            "type": "m.room.create",
+            "event_id": "$create:b.c",
+            "sender": "@alice:b.c",
+            "origin_server_ts": 1,
+            "state_key": "",
+            "content": {"type": "m.space"},
+        });
+        let child = json!({
+            "type": "m.space.child",
+            "event_id": "$child:b.c",
+            "sender": "@alice:b.c",
+            "origin_server_ts": 1,
+            "state_key": CHAT,
+            "content": {"via": ["b.c"]},
+        });
+        let response = sync_response_with_state(&[
+            (WORK, vec![create, child]),
+            (CHAT, vec![name_event("Chat")]),
+            (LOOSE, vec![name_event("Loose")]),
+        ]);
+        Mock::given(method("POST"))
+            .and(path(
+                "/_matrix/client/unstable/org.matrix.simplified_msc3575/sync",
+            ))
+            .respond_with(ResponseTemplate::new(200).set_body_json(&response))
+            .mount(server.server())
+            .await;
+        let client = server.client_builder().build().await;
+
+        let dir = tempfile::tempdir().unwrap();
+        let (events, _rx) = broadcast::channel(64);
+        let ctx = CoreCtx::new(test_util::test_config(dir.path()), events);
+        ctx.set_client(Some(client));
+
+        let handler = RoomsHandler::default();
+        let (sink, mut stream) = list_channel::<RoomSummary>(16);
+        handler
+            .subscribe_list(ListSubscription::new(ListKey::RoomList, sink), &ctx)
+            .await;
+
+        let ids =
+            |list: &[RoomSummary]| list.iter().map(|room| room.id.clone()).collect::<Vec<_>>();
+        let mut list = Vec::new();
+        tokio::time::timeout(Duration::from_secs(5), async {
+            // Home: the space itself and its child are hidden, the loose room is shown.
+            fold_until(&mut stream, &mut list, |list| {
+                ids(list) == [RoomId::from(LOOSE)]
+            })
+            .await;
+            let scope = SpaceScope::Space(RoomId::from(WORK));
+            handler
+                .handle(RoomsCmd::SetSpaceScope { scope }, &ctx)
+                .await;
+            fold_until(&mut stream, &mut list, |list| {
+                ids(list) == [RoomId::from(CHAT)]
+            })
+            .await;
+        })
+        .await
+        .expect("the space scope lists its child within 5s");
     }
 
     #[test]

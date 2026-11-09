@@ -1,8 +1,12 @@
-//! 2.3 Filters & sorting: the SDK filter of the room list (category AND text).
+//! 2.3 Filters & sorting: the SDK filter of the room list (scope AND category AND text).
 //!
 //! Sorting is not here: the SDK's dynamic-adapter stream sorts with a fixed order
 //! (see `build_filter`'s callers in 2.2), so only the filter is built.
 
+use std::collections::HashSet;
+use std::sync::Arc;
+
+use matrix_sdk::ruma::{OwnedRoomId, RoomId};
 use matrix_sdk_ui::room_list_service::RoomListItem;
 use matrix_sdk_ui::room_list_service::filters::{
     BoxedFilterFn, ReadReceiptsCategory, RoomCategory, new_filter_all, new_filter_category,
@@ -13,18 +17,45 @@ use matrix_sdk_ui::room_list_service::filters::{
 
 use crate::api::rooms::{RoomListFilter, RoomListQuery};
 
-/// The SDK filter for `query` (category AND text). Called by the room list producer on
-/// every query change, then passed to `RoomListDynamicEntriesController::set_filter`.
+/// The rooms a scope keeps, computed by `spaces::scope_filter` from the joined spaces.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum ScopeFilter {
+    /// Every room (home, all rooms).
+    Any,
+    /// Only these rooms (the descendants of one space).
+    Only(Arc<HashSet<OwnedRoomId>>),
+    /// Every room but these (home: the rooms of no joined space are kept).
+    Except(Arc<HashSet<OwnedRoomId>>),
+}
+
+impl ScopeFilter {
+    /// Whether the scope keeps `room`. A room with no known parent is kept by `Except` and
+    /// dropped by `Only`.
+    pub(super) fn keeps(&self, room: &RoomId) -> bool {
+        match self {
+            Self::Any => true,
+            Self::Only(rooms) => rooms.contains(room),
+            Self::Except(rooms) => !rooms.contains(room),
+        }
+    }
+}
+
+/// The SDK filter for `query` within `scope` (scope AND category AND text). Called by the
+/// room list producer on every query or scope change, then passed to
+/// `RoomListDynamicEntriesController::set_filter`.
 ///
 /// Every filter keeps non-left rooms (`new_filter_non_left`, which keeps invites and
 /// knocks) and drops spaces (`new_filter_not(new_filter_space)`): spaces have their own
 /// navigation (2.14a) and never appear in the room list. So "All" means every joined
 /// room plus the pending invites and knocks.
-pub(super) fn build_filter(query: &RoomListQuery) -> BoxedFilterFn {
+pub(super) fn build_filter(query: &RoomListQuery, scope: &ScopeFilter) -> BoxedFilterFn {
     let mut filters: Vec<BoxedFilterFn> = vec![
         Box::new(new_filter_non_left()),
         Box::new(new_filter_not(Box::new(new_filter_space()))),
     ];
+    if let Some(scope) = scope_rule(scope) {
+        filters.push(scope);
+    }
     if let Some(category) = category_filter(query.filter) {
         filters.push(category);
     }
@@ -33,6 +64,16 @@ pub(super) fn build_filter(query: &RoomListQuery) -> BoxedFilterFn {
         filters.push(Box::new(new_filter_normalized_match_room_name(text)));
     }
     Box::new(new_filter_all(filters))
+}
+
+/// The scope filter, or `None` when the scope keeps every room.
+fn scope_rule(scope: &ScopeFilter) -> Option<BoxedFilterFn> {
+    if matches!(scope, ScopeFilter::Any) {
+        return None;
+    }
+    let scope = scope.clone();
+    let filter: BoxedFilterFn = Box::new(move |room: &RoomListItem| scope.keeps(room.room_id()));
+    Some(filter)
 }
 
 /// The category filter of `filter`, or `None` when the category does not narrow the list.
@@ -169,7 +210,16 @@ mod tests {
 
     /// The room IDs of `rooms` that pass the filter built for `query`, in input order.
     fn matching(rooms: &[RoomListItem], query: &RoomListQuery) -> Vec<String> {
-        let filter = build_filter(query);
+        matching_in(rooms, query, &ScopeFilter::Any)
+    }
+
+    /// Like [`matching`], within `scope`.
+    fn matching_in(
+        rooms: &[RoomListItem],
+        query: &RoomListQuery,
+        scope: &ScopeFilter,
+    ) -> Vec<String> {
+        let filter = build_filter(query, scope);
         rooms
             .iter()
             .filter(|room| filter(room))
@@ -306,5 +356,74 @@ mod tests {
 
         assert_eq!(bob, [BOB]);
         assert!(alpha.is_empty());
+    }
+
+    /// A scope that keeps exactly `ids`.
+    fn only(ids: &[&str]) -> ScopeFilter {
+        ScopeFilter::Only(Arc::new(room_ids(ids)))
+    }
+
+    /// A scope that keeps everything but `ids`.
+    fn except(ids: &[&str]) -> ScopeFilter {
+        ScopeFilter::Except(Arc::new(room_ids(ids)))
+    }
+
+    fn room_ids(ids: &[&str]) -> HashSet<OwnedRoomId> {
+        ids.iter()
+            .map(|id| OwnedRoomId::try_from(*id).unwrap())
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn space_scope_keeps_only_its_rooms_and_still_drops_spaces_and_invites() {
+        let (_server, rooms) = synced_rooms().await;
+
+        // SPACE is in the scope but is a space: the list never shows it. INVITE has no parent.
+        let got = matching_in(
+            &rooms,
+            &query(RoomListFilter::All, ""),
+            &only(&[ALPHA, BOB, SPACE]),
+        );
+
+        assert_eq!(got, [ALPHA, BOB]);
+    }
+
+    #[tokio::test]
+    async fn home_scope_hides_listed_rooms_and_keeps_invites() {
+        let (_server, rooms) = synced_rooms().await;
+
+        let got = matching_in(
+            &rooms,
+            &query(RoomListFilter::All, ""),
+            &except(&[ALPHA, SPACE]),
+        );
+
+        assert_eq!(got, [BOB, LUNCH, INVITE]);
+    }
+
+    #[tokio::test]
+    async fn scope_combines_with_category_and_text() {
+        let (_server, rooms) = synced_rooms().await;
+        let scope = only(&[ALPHA, BOB, LUNCH]);
+
+        let people = matching_in(&rooms, &query(RoomListFilter::People, ""), &scope);
+        let text = matching_in(&rooms, &query(RoomListFilter::All, "club"), &scope);
+        let out_of_scope = matching_in(&rooms, &query(RoomListFilter::All, "invited"), &scope);
+
+        assert_eq!(people, [BOB]);
+        assert_eq!(text, [LUNCH]);
+        assert!(out_of_scope.is_empty());
+    }
+
+    #[test]
+    fn scope_keeps_follows_the_set_kind() {
+        let child = OwnedRoomId::try_from(ALPHA).unwrap();
+        let stranger = OwnedRoomId::try_from("!stranger:b.c").unwrap();
+
+        assert!(ScopeFilter::Any.keeps(&stranger));
+        assert!(!only(&[ALPHA]).keeps(&stranger));
+        assert!(only(&[ALPHA]).keeps(&child));
+        assert!(except(&[ALPHA]).keeps(&stranger));
+        assert!(!except(&[ALPHA]).keeps(&child));
     }
 }
