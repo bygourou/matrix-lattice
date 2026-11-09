@@ -172,11 +172,23 @@ async fn logout_with_backoff(request: RequestId, ctx: &CoreCtx, backoff: &[Durat
 /// comes last and retries (see `store::erase_at_logout`). Runs under the session lock, which
 /// keeps the session watcher from applying a change in the middle of it.
 async fn logout_client(client: Client, ctx: &CoreCtx, backoff: &[Duration]) {
+    detach(ctx);
+    revoke(&client).await;
+    erase_client(client, ctx, backoff).await;
+}
+
+/// Stops the list producers and the session watcher, and drops the app's client, so nothing
+/// keeps the store of the session open. The caller holds the session lock.
+pub(super) fn detach(ctx: &CoreCtx) {
     ctx.lists().reset();
     super::restore::stop_watch(ctx);
     ctx.set_client(None);
+}
+
+/// Drops `client` and erases the local data of its account. A client without a user ID cannot
+/// name its store, so every saved account is erased instead.
+pub(super) async fn erase_client(client: Client, ctx: &CoreCtx, backoff: &[Duration]) {
     let user_id = client.user_id().map(|id| id.to_string());
-    revoke(&client).await;
     drop(client);
     match user_id {
         Some(user_id) => erase_at_logout_or_warn(ctx, &user_id, backoff).await,

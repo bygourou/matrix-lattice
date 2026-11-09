@@ -1,5 +1,6 @@
 //! Session area (W1). The handler only dispatches; features live in sibling files.
 
+mod account;
 mod browser_login;
 mod error;
 mod links;
@@ -107,6 +108,38 @@ impl AreaHandler for SessionHandler {
                     browser_login::LOGIN_TIMEOUT,
                 )
                 .await;
+            }
+            SessionCmd::GetOwnProfile { request } => account::get_own_profile(request, ctx).await,
+            SessionCmd::SetDisplayName { request, name } => {
+                account::set_display_name(request, name, ctx).await;
+            }
+            SessionCmd::SetOwnAvatar { request, image } => {
+                account::set_own_avatar(request, image, ctx).await;
+            }
+            SessionCmd::GetThreepids { request } => account::get_threepids(request, ctx).await,
+            SessionCmd::AddEmail { request, email } => {
+                account::add_email(request, email, ctx).await;
+            }
+            SessionCmd::ConfirmEmail {
+                request,
+                validation,
+                password,
+            } => account::confirm_email(request, validation, password, ctx).await,
+            SessionCmd::RemoveThreepid { request, threepid } => {
+                account::remove_threepid(request, threepid, ctx).await;
+            }
+            SessionCmd::ChangePassword {
+                request,
+                current,
+                new,
+            } => account::change_password(request, current, new, ctx).await,
+            SessionCmd::DeactivateAccount {
+                request,
+                password,
+                erase,
+            } => {
+                let _guard = self.lock.lock().await;
+                account::deactivate(request, password, erase, ctx).await;
             }
             SessionCmd::OpenUrl { url } => open_url(&url, ctx),
             // No RequestId, so no answer is owed: the cancelled login answers LoginCancelled.

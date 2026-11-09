@@ -3,7 +3,7 @@
 //! tab. Commands to the core go out through [`State::take_outbox`]; what the app does for the
 //! dialog (the clipboard) through [`State::take_intents`].
 
-mod account;
+pub mod account;
 pub mod appearance;
 mod keyboard;
 mod notifications;
@@ -39,6 +39,8 @@ struct Session {
     own_user: Option<UserId>,
     /// The tab shown.
     section: Section,
+    /// The Account tab.
+    account: account::State,
     /// The Notifications tab.
     notifications: notifications::State,
     /// The Appearance tab.
@@ -91,6 +93,8 @@ pub enum Message {
 pub enum Intent {
     /// Copy this text to the clipboard.
     Copy(String),
+    /// Ask for a picture to use as the own avatar; answer with [`State::set_avatar`].
+    PickOwnAvatar,
 }
 
 impl State {
@@ -100,9 +104,11 @@ impl State {
         let mut session = Session {
             own_user,
             section: Section::Account,
+            account: account::State::default(),
             notifications: notifications::State::new(),
             appearance: appearance::State::new(),
         };
+        session.account.load(&mut self.outbox);
         session.notifications.load(&mut self.outbox);
         session.appearance.load(&mut self.outbox);
         self.session = Some(session);
@@ -121,8 +127,17 @@ impl State {
     /// Applies a core event to every tab.
     pub fn on_event(&mut self, event: &Event) {
         if let Some(session) = self.session.as_mut() {
+            session.account.on_event(event, &mut self.outbox);
             session.notifications.on_event(event, &mut self.outbox);
             session.appearance.on_event(event);
+        }
+    }
+
+    /// Answers a [`Intent::PickOwnAvatar`]: `picked` is the MIME type and bytes of the chosen
+    /// picture, `None` when the file could not be used. Queues the upload.
+    pub fn set_avatar(&mut self, picked: Option<(String, Vec<u8>)>) {
+        if let Some(session) = self.session.as_mut() {
+            session.account.set_avatar(picked, &mut self.outbox);
         }
     }
 
@@ -133,8 +148,10 @@ impl State {
         };
         match message {
             Message::Select(section) => session.section = section,
-            Message::Account(account::Message::Copy(text)) => {
-                self.intents.push(Intent::Copy(text));
+            Message::Account(message) => {
+                if let Some(intent) = session.account.update(message, &mut self.outbox) {
+                    self.intents.push(intent);
+                }
             }
             Message::Notifications(message) => {
                 session.notifications.update(message, &mut self.outbox);
@@ -195,7 +212,9 @@ impl State {
                 .map(app::Message::UserSettings);
 
         let body: Element<'a, app::Message> = match session.section {
-            Section::Account => account::view(session.own_user.as_ref())
+            Section::Account => session
+                .account
+                .view(session.own_user.as_ref())
                 .map(Message::Account)
                 .map(app::Message::UserSettings),
             Section::Notifications => session
@@ -244,7 +263,8 @@ fn heading<'a, M: 'a>(tokens: &Tokens, content: String) -> Element<'a, M> {
 
 #[cfg(test)]
 mod tests {
-    use lattice_core::api::{Area, ErrorKind, SettingsCmd};
+    use lattice_core::api::session::Password;
+    use lattice_core::api::{Area, ErrorKind, SessionCmd, SessionEvt, SettingsCmd};
 
     use super::*;
 
@@ -267,6 +287,18 @@ mod tests {
             command,
             Command::Rooms(lattice_core::api::rooms::RoomsCmd::GetNotificationSettings { .. })
         )));
+        assert!(
+            outbox.iter().any(|command| matches!(
+                command,
+                Command::Session(SessionCmd::GetOwnProfile { .. })
+            ))
+        );
+        assert!(
+            outbox.iter().any(|command| matches!(
+                command,
+                Command::Session(SessionCmd::GetThreepids { .. })
+            ))
+        );
         assert_eq!(
             outbox
                 .iter()
@@ -303,6 +335,70 @@ mod tests {
             state.take_intents(),
             [Intent::Copy("@alice:lattice.test".to_owned())]
         );
+    }
+
+    #[test]
+    fn pick_avatar_asks_the_app() {
+        let mut state = State::default();
+        state.open(Some(alice()));
+
+        let _ = state.update(Message::Account(account::Message::PickAvatar));
+
+        assert_eq!(state.take_intents(), [Intent::PickOwnAvatar]);
+    }
+
+    #[test]
+    fn picked_avatar_is_uploaded() {
+        let mut state = State::default();
+        state.open(Some(alice()));
+        let _ = state.take_outbox();
+
+        state.set_avatar(Some(("image/png".to_owned(), vec![1, 2, 3])));
+
+        let outbox = state.take_outbox();
+        assert!(outbox.iter().any(|command| matches!(
+            command,
+            Command::Session(SessionCmd::SetOwnAvatar { image: Some(_), .. })
+        )));
+    }
+
+    #[test]
+    fn reopen_after_close_clears_passwords_and_ignores_old_answers() {
+        let mut state = State::default();
+        state.open(Some(alice()));
+        let _ = state.take_outbox();
+        let _ = state.update(Message::Account(account::Message::CurrentPassword(
+            Password("old".to_owned()),
+        )));
+        let _ = state.update(Message::Account(account::Message::NewPassword(Password(
+            "new".to_owned(),
+        ))));
+        let _ = state.update(Message::Account(account::Message::RepeatPassword(
+            Password("new".to_owned()),
+        )));
+        let _ = state.update(Message::Account(account::Message::ChangePassword));
+        let old = state
+            .take_outbox()
+            .iter()
+            .find_map(|command| match command {
+                Command::Session(SessionCmd::ChangePassword { request, .. }) => Some(*request),
+                _ => None,
+            });
+        let Some(old) = old else {
+            panic!("the password change was not sent");
+        };
+
+        state.close();
+        state.open(Some(alice()));
+        let _ = state.take_outbox();
+        let before = format!("{:?}", state.session);
+
+        // The answer to the change of the closed dialog arrives on the reopened one.
+        state.on_event(&Event::Session(SessionEvt::AccountDone { request: old }));
+
+        assert_eq!(format!("{:?}", state.session), before);
+        let _ = state.update(Message::Account(account::Message::ChangePassword));
+        assert!(state.take_outbox().is_empty());
     }
 
     #[test]

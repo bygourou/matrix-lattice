@@ -58,6 +58,26 @@ pub enum SessionError {
     /// The saved session holds a user or device ID that is not valid.
     #[error("saved session is invalid: {0}")]
     InvalidSaved(String),
+    /// The account command needs a running session, and there is none.
+    #[error("no session is running")]
+    NoClient,
+    /// The password of an account command is wrong (the UIA step was refused).
+    #[error("the password is wrong")]
+    WrongPassword,
+    /// The server asks for an account command's UIA step without a password flow, so the
+    /// password is not sent.
+    #[error("the server does not offer password authentication")]
+    PasswordAuthUnsupported,
+    /// The homeserver refused the change because the third-party ID is not validated yet. Carries
+    /// the server's message.
+    #[error("the third-party ID is not validated yet: {0}")]
+    ThreepidNotValidated(String),
+    /// The validation session of an email is not valid (its client secret or session ID).
+    #[error("invalid email validation: {0}")]
+    InvalidValidation(String),
+    /// The avatar's MIME type does not parse.
+    #[error("invalid image type: {0}")]
+    InvalidMime(String),
     /// The keyring failed.
     #[error(transparent)]
     Port(#[from] PortError),
@@ -87,8 +107,11 @@ impl SessionError {
             }
             Self::Login(err) | Self::Sdk(err) => sdk_kind(err),
             Self::AlreadyLoggedIn => ErrorKind::Other("already logged in".to_owned()),
+            Self::PasswordAuthUnsupported => {
+                ErrorKind::Other("password auth not offered".to_owned())
+            }
             Self::NoSavedAccount => ErrorKind::NotFound,
-            Self::OidcDenied(_) => ErrorKind::Auth,
+            Self::OidcDenied(_) | Self::NoClient | Self::WrongPassword => ErrorKind::Auth,
             Self::NotLoggedIn
             | Self::LoginTimedOut
             | Self::UnsupportedSession
@@ -98,6 +121,9 @@ impl SessionError {
             | Self::PasswordAccount
             | Self::DeviceChanged
             | Self::InvalidSaved(_)
+            | Self::ThreepidNotValidated(_)
+            | Self::InvalidValidation(_)
+            | Self::InvalidMime(_)
             | Self::Port(_)
             | Self::Io(_)
             | Self::Json(_)
