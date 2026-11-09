@@ -101,6 +101,7 @@ fn main() -> anyhow::Result<()> {
         close_to_tray,
         pick_files: Arc::new(|title| SystemDialogs.pick_files(&title, &[])),
         save_file: Arc::new(|title, name| SystemDialogs.save_file(&title, &name, &[])),
+        write_private_file: Arc::new(platform::paths::write_private_file),
     };
     ui::run(core, host)?;
 

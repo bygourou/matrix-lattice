@@ -108,7 +108,9 @@ fn spawn_command<H: AreaHandler>(handler: &Arc<H>, ctx: &CoreCtx, cmd: H::Cmd) {
 /// routing decision here.
 fn list_area(key: &ListKey) -> Area {
     match key {
-        ListKey::RoomList | ListKey::Members(_) => Area::Rooms,
+        ListKey::RoomList | ListKey::Members(_) | ListKey::Spaces | ListKey::SpaceChildren(_) => {
+            Area::Rooms
+        }
         ListKey::Timeline(_) | ListKey::Thread { .. } => Area::Timeline,
     }
 }

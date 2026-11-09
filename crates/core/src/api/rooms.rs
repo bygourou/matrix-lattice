@@ -191,6 +191,224 @@ pub enum RoomsCmd {
         /// Maximum number of results.
         limit: u64,
     },
+    /// Reads a room's general settings, answered by [`RoomsEvt::RoomSettings`].
+    GetRoomSettings {
+        /// Request echoed in the answer.
+        request: RequestId,
+        /// Target room.
+        room: RoomId,
+    },
+    /// Renames a room.
+    SetRoomName {
+        /// Request answered by [`RoomsEvt::ActionDone`].
+        request: RequestId,
+        /// Target room.
+        room: RoomId,
+        /// New name.
+        name: String,
+    },
+    /// Sets a room's topic.
+    SetRoomTopic {
+        /// Request answered by [`RoomsEvt::ActionDone`].
+        request: RequestId,
+        /// Target room.
+        room: RoomId,
+        /// New topic.
+        topic: String,
+    },
+    /// Uploads and sets a room avatar.
+    SetRoomAvatar {
+        /// Request answered by [`RoomsEvt::ActionDone`].
+        request: RequestId,
+        /// Target room.
+        room: RoomId,
+        /// MIME type of `data`, e.g. `image/png`.
+        mime: String,
+        /// Image bytes.
+        data: Vec<u8>,
+    },
+    /// Removes a room avatar.
+    RemoveRoomAvatar {
+        /// Request answered by [`RoomsEvt::ActionDone`].
+        request: RequestId,
+        /// Target room.
+        room: RoomId,
+    },
+    /// Turns URL previews on or off for a room (for us only).
+    SetUrlPreviews {
+        /// Request answered by [`RoomsEvt::ActionDone`].
+        request: RequestId,
+        /// Target room.
+        room: RoomId,
+        /// New value.
+        enabled: bool,
+    },
+    /// Lists a room's aliases, answered by [`RoomsEvt::Aliases`].
+    GetAliases {
+        /// Request echoed in the answer.
+        request: RequestId,
+        /// Target room.
+        room: RoomId,
+    },
+    /// Creates a local alias (`#alias:server`) for a room.
+    AddLocalAlias {
+        /// Request answered by [`RoomsEvt::ActionDone`].
+        request: RequestId,
+        /// Target room.
+        room: RoomId,
+        /// Full alias, e.g. `#team:example.org`.
+        alias: String,
+    },
+    /// Deletes a local alias.
+    RemoveLocalAlias {
+        /// Request answered by [`RoomsEvt::ActionDone`].
+        request: RequestId,
+        /// Target room.
+        room: RoomId,
+        /// Full alias.
+        alias: String,
+    },
+    /// Publishes (`true`) or unpublishes an alias in the room's `m.room.canonical_alias`
+    /// alternatives and the room directory.
+    SetAliasPublished {
+        /// Request answered by [`RoomsEvt::ActionDone`].
+        request: RequestId,
+        /// Target room.
+        room: RoomId,
+        /// Full alias.
+        alias: String,
+        /// New value.
+        published: bool,
+    },
+    /// Sets or clears the canonical (main) alias.
+    SetCanonicalAlias {
+        /// Request answered by [`RoomsEvt::ActionDone`].
+        request: RequestId,
+        /// Target room.
+        room: RoomId,
+        /// Full alias, or `None` to clear.
+        alias: Option<String>,
+    },
+    /// Reads a room's security settings, answered by [`RoomsEvt::SecuritySettings`].
+    GetSecuritySettings {
+        /// Request echoed in the answer.
+        request: RequestId,
+        /// Target room.
+        room: RoomId,
+    },
+    /// Changes who may join.
+    SetJoinRule {
+        /// Request answered by [`RoomsEvt::ActionDone`].
+        request: RequestId,
+        /// Target room.
+        room: RoomId,
+        /// New rule.
+        rule: JoinRuleSetting,
+    },
+    /// Allows or forbids guests.
+    SetGuestAccess {
+        /// Request answered by [`RoomsEvt::ActionDone`].
+        request: RequestId,
+        /// Target room.
+        room: RoomId,
+        /// Whether guests may join.
+        allowed: bool,
+    },
+    /// Changes who can read the history.
+    SetHistoryVisibility {
+        /// Request answered by [`RoomsEvt::ActionDone`].
+        request: RequestId,
+        /// Target room.
+        room: RoomId,
+        /// New visibility.
+        visibility: HistoryVisibilitySetting,
+    },
+    /// Turns on end-to-end encryption (irreversible).
+    EnableEncryption {
+        /// Request answered by [`RoomsEvt::ActionDone`].
+        request: RequestId,
+        /// Target room.
+        room: RoomId,
+    },
+    /// Reads a room's power levels, answered by [`RoomsEvt::Permissions`].
+    GetPermissions {
+        /// Request echoed in the answer.
+        request: RequestId,
+        /// Target room.
+        room: RoomId,
+    },
+    /// Sets one user's power level.
+    SetUserPowerLevel {
+        /// Request answered by [`RoomsEvt::ActionDone`].
+        request: RequestId,
+        /// Target room.
+        room: RoomId,
+        /// The user.
+        user: UserId,
+        /// New level.
+        level: i64,
+    },
+    /// Sets the level required to send an event type (`"m.room.message"`, ...).
+    SetEventPowerLevel {
+        /// Request answered by [`RoomsEvt::ActionDone`].
+        request: RequestId,
+        /// Target room.
+        room: RoomId,
+        /// Event type.
+        event_type: String,
+        /// Level required.
+        level: i64,
+    },
+    /// Sets the room-wide default levels.
+    SetPowerDefaults {
+        /// Request answered by [`RoomsEvt::ActionDone`].
+        request: RequestId,
+        /// Target room.
+        room: RoomId,
+        /// New defaults.
+        defaults: PowerDefaults,
+    },
+    /// Reads our notification mode for a room, answered by [`RoomsEvt::RoomNotificationMode`].
+    GetRoomNotificationMode {
+        /// Request echoed in the answer.
+        request: RequestId,
+        /// Target room.
+        room: RoomId,
+    },
+    /// Sets our notification mode for a room.
+    SetRoomNotificationMode {
+        /// Request answered by [`RoomsEvt::ActionDone`].
+        request: RequestId,
+        /// Target room.
+        room: RoomId,
+        /// New mode; `Default` removes the per-room setting.
+        mode: NotifyMode,
+    },
+    /// Lists the pinned events of a room, answered by [`RoomsEvt::PinnedEvents`].
+    GetPinnedEvents {
+        /// Request echoed in the answer.
+        request: RequestId,
+        /// Target room.
+        room: RoomId,
+    },
+    /// Pins an event.
+    PinEvent {
+        /// Request answered by [`RoomsEvt::ActionDone`].
+        request: RequestId,
+        /// Target room.
+        room: RoomId,
+        /// The event.
+        event: EventId,
+    },
+    /// Unpins an event.
+    UnpinEvent {
+        /// Request answered by [`RoomsEvt::ActionDone`].
+        request: RequestId,
+        /// Target room.
+        room: RoomId,
+        /// The event.
+        event: EventId,
+    },
 }
 
 /// Events from the rooms area.
@@ -262,6 +480,48 @@ pub enum RoomsEvt {
         request: RequestId,
         /// Matching users.
         users: Vec<UserHit>,
+    },
+    /// Answer to [`RoomsCmd::GetRoomSettings`].
+    RoomSettings {
+        /// The request being answered.
+        request: RequestId,
+        /// The settings.
+        settings: RoomSettings,
+    },
+    /// Answer to [`RoomsCmd::GetAliases`].
+    Aliases {
+        /// The request being answered.
+        request: RequestId,
+        /// The aliases.
+        aliases: RoomAliases,
+    },
+    /// Answer to [`RoomsCmd::GetSecuritySettings`].
+    SecuritySettings {
+        /// The request being answered.
+        request: RequestId,
+        /// The settings.
+        settings: SecuritySettings,
+    },
+    /// Answer to [`RoomsCmd::GetPermissions`].
+    Permissions {
+        /// The request being answered.
+        request: RequestId,
+        /// The power levels.
+        permissions: Permissions,
+    },
+    /// Answer to [`RoomsCmd::GetRoomNotificationMode`].
+    RoomNotificationMode {
+        /// The request being answered.
+        request: RequestId,
+        /// The mode in effect (`Default` when none is set for the room).
+        mode: NotifyMode,
+    },
+    /// Answer to [`RoomsCmd::GetPinnedEvents`].
+    PinnedEvents {
+        /// The request being answered.
+        request: RequestId,
+        /// Pinned events, in pin order.
+        events: Vec<PinnedEvent>,
     },
     /// A new event the account's push rules say should notify (sync is running). The app
     /// decides whether to show it (window focus, the open room); the core only filters by
@@ -546,4 +806,154 @@ pub struct Member {
     pub power_level: i64,
     /// Membership state.
     pub state: MemberState,
+}
+
+/// General settings of a room.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct RoomSettings {
+    /// Room ID.
+    pub room: RoomId,
+    /// Name, if set.
+    pub name: Option<String>,
+    /// Topic, if set.
+    pub topic: Option<String>,
+    /// Avatar.
+    pub avatar: Option<MxcUri>,
+    /// URL previews are on for this room (for us).
+    pub url_previews: bool,
+}
+
+/// The aliases of a room.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct RoomAliases {
+    /// Room ID.
+    pub room: RoomId,
+    /// Main alias.
+    pub canonical: Option<String>,
+    /// Aliases listed in `m.room.canonical_alias` alternatives (published).
+    pub published: Vec<String>,
+    /// Aliases registered on our homeserver for this room.
+    pub local: Vec<String>,
+}
+
+/// Who may join, as the settings UI sets it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum JoinRuleSetting {
+    /// Invite only.
+    Invite,
+    /// Anyone.
+    Public,
+    /// Anyone may ask.
+    Knock,
+    /// Members of these spaces may join (empty list is not allowed).
+    Restricted {
+        /// The spaces whose members may join.
+        spaces: Vec<RoomId>,
+    },
+}
+
+/// Who can read the history.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum HistoryVisibilitySetting {
+    /// Anyone, even without joining.
+    WorldReadable,
+    /// Members, from before they joined.
+    Shared,
+    /// Members, from when they were invited.
+    Invited,
+    /// Members, from when they joined.
+    Joined,
+}
+
+/// Security settings of a room.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SecuritySettings {
+    /// Room ID.
+    pub room: RoomId,
+    /// Current join rule (`None` when the rule is one we cannot show).
+    pub join_rule: Option<JoinRuleSetting>,
+    /// Guests may join.
+    pub guest_access: bool,
+    /// Current history visibility (`None` when unknown).
+    pub history_visibility: Option<HistoryVisibilitySetting>,
+    /// End-to-end encrypted.
+    pub encrypted: bool,
+}
+
+/// Room-wide default power levels.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PowerDefaults {
+    /// Level of users with no entry.
+    pub users_default: i64,
+    /// Level needed to send message events.
+    pub events_default: i64,
+    /// Level needed to send state events.
+    pub state_default: i64,
+    /// Level needed to ban.
+    pub ban: i64,
+    /// Level needed to kick.
+    pub kick: i64,
+    /// Level needed to invite.
+    pub invite: i64,
+    /// Level needed to redact others' events.
+    pub redact: i64,
+}
+
+/// A power level of one event type.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EventPowerLevel {
+    /// Event type.
+    pub event_type: String,
+    /// Level required.
+    pub level: i64,
+}
+
+/// A user with a non-default power level.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UserPowerLevel {
+    /// The user.
+    pub user: UserId,
+    /// Their level.
+    pub level: i64,
+}
+
+/// A room's power levels.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Permissions {
+    /// Room ID.
+    pub room: RoomId,
+    /// Room-wide defaults.
+    pub defaults: PowerDefaults,
+    /// Per-event-type levels.
+    pub events: Vec<EventPowerLevel>,
+    /// Users with an explicit level (the privileged users), highest first.
+    pub users: Vec<UserPowerLevel>,
+    /// Our own level.
+    pub own_level: i64,
+}
+
+/// Per-room notification mode.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum NotifyMode {
+    /// Follow the account default.
+    Default,
+    /// Every message.
+    AllMessages,
+    /// Mentions and keywords only.
+    MentionsOnly,
+    /// Nothing.
+    Mute,
+}
+
+/// A pinned event, with a text preview.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PinnedEvent {
+    /// The event.
+    pub event: EventId,
+    /// Who sent it.
+    pub sender: UserId,
+    /// Plain-text preview; `None` when the event is not a text message or not loadable.
+    pub body: Option<String>,
+    /// `origin_server_ts`, milliseconds since the Unix epoch.
+    pub timestamp_ms: Option<u64>,
 }

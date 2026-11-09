@@ -3,7 +3,7 @@
 //! reaches this crate.
 
 use std::future::Future;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 
@@ -104,7 +104,13 @@ pub struct Host {
     pub pick_files: Arc<dyn Fn(String) -> DialogFuture<Vec<PathBuf>> + Send + Sync>,
     /// Opens the OS save dialog with `(title, suggested file name)`; `None` when cancelled.
     pub save_file: Arc<dyn Fn(String, String) -> DialogFuture<Option<PathBuf>> + Send + Sync>,
+    /// Writes bytes to a path the user chose, readable by the current user only (secrets such
+    /// as a recovery key). Blocking: the UI calls it on `spawn_blocking`.
+    pub write_private_file: Arc<PrivateFileWriter>,
 }
+
+/// Writes a file readable by the current user only: see [`Host::write_private_file`].
+pub type PrivateFileWriter = dyn Fn(&Path, &[u8]) -> std::io::Result<()> + Send + Sync;
 
 impl Default for Host {
     fn default() -> Self {
@@ -124,6 +130,7 @@ impl Default for Host {
             close_to_tray: false,
             pick_files: Arc::new(|_| Box::pin(async { Vec::new() })),
             save_file: Arc::new(|_, _| Box::pin(async { None })),
+            write_private_file: Arc::new(|path, bytes| std::fs::write(path, bytes)),
         }
     }
 }
