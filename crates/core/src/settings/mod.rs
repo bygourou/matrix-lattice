@@ -169,6 +169,18 @@ pub fn read_device_bool(data_dir: &std::path::Path, key: &str, default: bool) ->
 /// Reads a boolean device-level setting, `default` when it is unset, not a boolean, or the
 /// store cannot be opened (logged).
 pub async fn device_bool(ctx: &CoreCtx, key: &'static str, default: bool) -> bool {
+    level_bool(ctx, SettingLevel::Device, key, default).await
+}
+
+/// Reads a boolean account-level setting (the local copy of the synced account data), with the
+/// same fallbacks as [`device_bool`].
+pub async fn account_bool(ctx: &CoreCtx, key: &'static str, default: bool) -> bool {
+    level_bool(ctx, SettingLevel::Account, key, default).await
+}
+
+/// Reads a boolean setting of `level`, `default` when it is unset, not a boolean, or the store
+/// cannot be opened (logged).
+async fn level_bool(ctx: &CoreCtx, level: SettingLevel, key: &'static str, default: bool) -> bool {
     let store = match ctx.settings().await {
         Ok(store) => store,
         Err(err) => {
@@ -176,7 +188,7 @@ pub async fn device_bool(ctx: &CoreCtx, key: &'static str, default: bool) -> boo
             return default;
         }
     };
-    tokio::task::spawn_blocking(move || store.get(&SettingLevel::Device, key))
+    tokio::task::spawn_blocking(move || store.get(&level, key))
         .await
         .ok()
         .flatten()

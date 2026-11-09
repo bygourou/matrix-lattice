@@ -40,7 +40,11 @@ pub(super) async fn set_unread(request: RequestId, room: RoomId, unread: bool, c
             .set_unread_flag(true)
             .await
             .map_err(RoomsError::from_sdk),
-        Ok(room) => mark_read(&room).await,
+        Ok(room) => {
+            let setting = crate::api::settings::SEND_READ_RECEIPTS;
+            let public = crate::settings::account_bool(ctx, setting.key, setting.default).await;
+            mark_read(&room, public).await
+        }
         Err(err) => Err(err),
     };
     answer(request, outcome, ctx);
@@ -73,12 +77,18 @@ fn find(room: &RoomId, ctx: &CoreCtx) -> Result<Room, RoomsError> {
     client.get_room(&id).ok_or(RoomsError::RoomNotFound)
 }
 
-/// Marks a room read: a public read receipt on the latest event, which the SDK
-/// also uses to clear the unread flag. Without a known latest event, only the flag is cleared.
-async fn mark_read(room: &Room) -> Result<(), RoomsError> {
+/// Marks a room read: a read receipt on the latest event (public, or private when the user turned
+/// public receipts off), which the SDK also uses to clear the unread flag. Without a known latest
+/// event, only the flag is cleared.
+async fn mark_read(room: &Room, public: bool) -> Result<(), RoomsError> {
+    let receipt = if public {
+        ReceiptType::Read
+    } else {
+        ReceiptType::ReadPrivate
+    };
     match room.latest_event().event_id() {
         Some(event) => room
-            .send_single_receipt(ReceiptType::Read, ReceiptThread::Unthreaded, event)
+            .send_single_receipt(receipt, ReceiptThread::Unthreaded, event)
             .await
             .map_err(RoomsError::from_sdk),
         None => room
@@ -276,6 +286,17 @@ mod tests {
 
     #[tokio::test]
     async fn set_unread_false_sends_receipt() {
+        mark_read_sends(true, ReceiptType::Read).await;
+    }
+
+    #[tokio::test]
+    async fn set_unread_false_sends_private_receipt_when_public_off() {
+        mark_read_sends(false, ReceiptType::ReadPrivate).await;
+    }
+
+    /// Marks a room read with the account setting "send read receipts" at `public` and checks the
+    /// receipt sent is `expected`.
+    async fn mark_read_sends(public: bool, expected: ReceiptType) {
         let server = MatrixMockServer::new().await;
         let dir = tempfile::tempdir().unwrap();
         let client = server.client_builder().build().await;
@@ -335,8 +356,16 @@ mod tests {
         let (tx, mut rx) = broadcast::channel(16);
         let ctx = CoreCtx::new(test_util::test_config(dir.path()), tx);
         ctx.set_client(Some(client));
+        let store = ctx.settings().await.expect("settings store opens");
+        store
+            .set(
+                &crate::api::settings::SettingLevel::Account,
+                crate::api::settings::SEND_READ_RECEIPTS.key,
+                json!(public),
+            )
+            .expect("setting is written");
         server
-            .mock_send_receipt(ReceiptType::Read)
+            .mock_send_receipt(expected)
             .ok()
             .mock_once()
             .mount()
