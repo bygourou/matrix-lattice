@@ -9,8 +9,9 @@ use iced::Element;
 use lattice_core::api::crypto::CryptoStatus;
 use lattice_core::api::crypto::{BackupStatus, DeviceVerification, RecoveryStatus, SecretString};
 use lattice_core::api::rooms::{RoomsCmd, RoomsEvt};
+use lattice_core::api::search::{IndexState, SearchCmd, SearchEvt};
 use lattice_core::api::session::{EmailValidation, Password};
-use lattice_core::api::settings::SEND_READ_RECEIPTS;
+use lattice_core::api::settings::{EVENT_INDEXING, SEND_READ_RECEIPTS};
 use lattice_core::api::{
     Area, Command, CryptoCmd, CryptoEvt, DeviceId, ErrorKind, Event, RequestId, SessionCmd,
     SessionEvt, SettingsCmd, SettingsEvt,
@@ -41,8 +42,15 @@ use crate::registry::{Page, PageMsg, PageView};
 /// notifications), the Security & Privacy tab (`security`: three ignored users;
 /// `security_loading`: no answer yet; `security_empty`: no ignored user; `security_failed`: the
 /// load fails; `security_long`: twelve ignored users; `security_unignoring`: the first user's
-/// unignore is in flight; `security_unignore_failed`: that unignore was refused), the Encryption
-/// tab (`encryption`: this device verified, recovery on, key backup on; `encryption_loading`: no
+/// unignore is in flight; `security_unignore_failed`: that unignore was refused;
+/// `security_search_idle`: message search on and the index up to date;
+/// `security_search_crawling`: old messages being indexed; `security_search_off`: message search
+/// off; `security_search_unreadable`: the index cannot be opened;
+/// `security_search_load_failed`: the search setting cannot be read;
+/// `security_search_save_failed`: the search switch is refused and shown back as it was stored;
+/// `security_search_reset_failed`: the index cannot be reset; `security_invites`: two invites to
+/// answer in bulk; `security_invites_busy`: that bulk answer is in flight), the Encryption tab
+/// (`encryption`: this device verified, recovery on, key backup on; `encryption_loading`: no
 /// status yet; `encryption_unverified`: this device not verified; `encryption_recovery_disabled`:
 /// recovery off; `encryption_recovery_incomplete`: recovery on, keys missing;
 /// `encryption_turn_off_confirm`: the turning off of recovery is asked;
@@ -61,8 +69,8 @@ use crate::registry::{Page, PageMsg, PageView};
 /// `closed` (no dialog open), the Preferences tab (`preferences`: the stored choices and the
 /// defaults of the others; `preferences_loading`: no answer yet; `preferences_failed`: the read
 /// fails; `preferences_set_failed`: a switch is refused and shown back as it was stored;
-/// `preferences_switched`: some stored choices switched from the defaults) and the Sidebar tab (`sidebar`:
-/// Home not showing all rooms; `sidebar_all_rooms_on`: it shows all rooms).
+/// `preferences_switched`: some stored choices switched from the defaults) and the Sidebar tab
+/// (`sidebar`: Home not showing all rooms; `sidebar_all_rooms_on`: it shows all rooms).
 pub fn page() -> Page {
     Page {
         name: "user_settings",
@@ -95,6 +103,15 @@ pub fn page() -> Page {
             "security_long",
             "security_unignoring",
             "security_unignore_failed",
+            "security_search_idle",
+            "security_search_crawling",
+            "security_search_off",
+            "security_search_unreadable",
+            "security_search_load_failed",
+            "security_search_save_failed",
+            "security_search_reset_failed",
+            "security_invites",
+            "security_invites_busy",
             "encryption",
             "encryption_loading",
             "encryption_unverified",
@@ -136,6 +153,9 @@ fn build(fixture: &str) -> Box<dyn PageView> {
         _ => state.open(Some(fixtures::own_user())),
     }
     state.set_crypto_status(crypto_status(fixture));
+    if matches!(fixture, "security_invites" | "security_invites_busy") {
+        state.set_invites(fixtures::invites());
+    }
     let section = match fixture {
         "notifications"
         | "notifications_loading"
@@ -153,7 +173,16 @@ fn build(fixture: &str) -> Box<dyn PageView> {
         | "security_failed"
         | "security_long"
         | "security_unignoring"
-        | "security_unignore_failed" => Some(Section::Security),
+        | "security_unignore_failed"
+        | "security_search_idle"
+        | "security_search_crawling"
+        | "security_search_off"
+        | "security_search_unreadable"
+        | "security_search_load_failed"
+        | "security_search_save_failed"
+        | "security_search_reset_failed"
+        | "security_invites"
+        | "security_invites_busy" => Some(Section::Security),
         "encryption"
         | "encryption_loading"
         | "encryption_unverified"
@@ -255,6 +284,19 @@ fn drive(page: &mut SettingsPage, fixture: &str) {
             let bob = fixtures::ignored_users().remove(0);
             if let Some(request) = page.security(security::Message::Unignore(bob)) {
                 page.answer(&failure(Area::Rooms, request));
+            }
+        }
+        "security_invites_busy" => {
+            page.security(security::Message::Bulk(security::BulkAction::Accept));
+        }
+        "security_search_save_failed" => {
+            if let Some(request) = page.security(security::Message::SetSearch(false)) {
+                page.answer(&failure(Area::Settings, request));
+            }
+        }
+        "security_search_reset_failed" => {
+            if let Some(request) = page.security(security::Message::ResetIndex) {
+                page.answer(&failure(Area::Search, request));
             }
         }
         "encryption_turn_off_confirm" => {
@@ -431,6 +473,15 @@ fn answer_loads(state: &mut State, fixture: &str) {
             | "security_long"
             | "security_unignoring"
             | "security_unignore_failed"
+            | "security_search_idle"
+            | "security_search_crawling"
+            | "security_search_off"
+            | "security_search_unreadable"
+            | "security_search_load_failed"
+            | "security_search_save_failed"
+            | "security_search_reset_failed"
+            | "security_invites"
+            | "security_invites_busy"
     );
     let appearance = matches!(fixture, "appearance" | "appearance_dark");
     let encryption = fixture.starts_with("encryption");
@@ -548,6 +599,28 @@ fn answer_loads(state: &mut State, fixture: &str) {
                     }),
                 }
             }
+            Command::Search(SearchCmd::WatchIndex) if security => {
+                Event::Search(SearchEvt::IndexStatus(search_index(fixture)))
+            }
+            Command::Search(SearchCmd::GetIndexStats { request }) if security => {
+                Event::Search(SearchEvt::IndexStats {
+                    request,
+                    stats: fixtures::search_stats(),
+                })
+            }
+            Command::Settings(SettingsCmd::Get {
+                request,
+                key,
+                level,
+            }) if security && key == EVENT_INDEXING => match fixture {
+                "security_search_load_failed" => failure(Area::Settings, request),
+                _ => Event::Settings(SettingsEvt::Value {
+                    request,
+                    key,
+                    level,
+                    value: Some(serde_json::json!(search_enabled(fixture))),
+                }),
+            },
             Command::Settings(SettingsCmd::Get {
                 request,
                 key,
@@ -567,6 +640,25 @@ fn answer_loads(state: &mut State, fixture: &str) {
             _ => continue,
         };
         state.on_event(&event);
+    }
+}
+
+/// Whether message search is on in the Security & Privacy fixtures: off for `security_search_off`.
+fn search_enabled(fixture: &str) -> bool {
+    fixture != "security_search_off"
+}
+
+/// The state of the local index the Security & Privacy fixtures show: crawling for
+/// `security_search_crawling` (two of five rooms), unreadable for `security_search_unreadable`
+/// and `security_search_reset_failed`, idle otherwise.
+fn search_index(fixture: &str) -> IndexState {
+    match fixture {
+        "security_search_crawling" => IndexState::Crawling {
+            rooms_done: 2,
+            rooms_total: 5,
+        },
+        "security_search_unreadable" | "security_search_reset_failed" => IndexState::Unreadable,
+        _ => IndexState::Idle,
     }
 }
 
@@ -622,12 +714,14 @@ impl SettingsPage {
     }
 
     /// Applies a message of the Security tab and logs what it queues. Returns the request of the
-    /// unignore it queued, if any.
+    /// unignore, the setting write or the index deletion it queued, if any.
     fn security(&mut self, message: security::Message) -> Option<RequestId> {
         let _ = self.state.update(Message::Security(message));
         let commands = self.state.take_outbox();
         let request = commands.iter().find_map(|command| match command {
-            Command::Rooms(RoomsCmd::UnignoreUser { request, .. }) => Some(*request),
+            Command::Rooms(RoomsCmd::UnignoreUser { request, .. })
+            | Command::Settings(SettingsCmd::Set { request, .. })
+            | Command::Search(SearchCmd::DeleteIndex { request }) => Some(*request),
             _ => None,
         });
         self.log
@@ -980,6 +1074,90 @@ mod tests {
         );
         assert!(out.contains("@bob:example.org"), "{out}");
         assert!(!out.contains("Unignoring…"), "{out}");
+    }
+
+    #[test]
+    fn security_search_idle_shows_the_index() {
+        let out = dump("security_search_idle");
+        assert!(out.contains("Message search"), "{out}");
+        assert!(out.contains("Not currently indexing"), "{out}");
+        assert!(out.contains("If disabled"), "{out}");
+        assert!(
+            out.contains("Indexed rooms: 4. Space used: 3.0 MB."),
+            "{out}"
+        );
+        assert!(!out.contains("Loading"), "{out}");
+    }
+
+    #[test]
+    fn security_search_crawling_shows_progress() {
+        let out = dump("security_search_crawling");
+        assert!(
+            out.contains("Indexing messages: 2 out of 5 rooms."),
+            "{out}"
+        );
+        assert!(!out.contains("Not currently indexing"), "{out}");
+    }
+
+    #[test]
+    fn security_search_off_hides_the_index() {
+        let out = dump("security_search_off");
+        assert!(out.contains("Message search"), "{out}");
+        assert!(!out.contains("If disabled"), "{out}");
+        assert!(!out.contains("Indexed rooms"), "{out}");
+    }
+
+    #[test]
+    fn security_search_unreadable_offers_reset() {
+        let out = dump("security_search_unreadable");
+        assert!(out.contains("Reset search index"), "{out}");
+    }
+
+    #[test]
+    fn security_search_load_failed_says_so() {
+        let out = dump("security_search_load_failed");
+        assert!(
+            out.contains("The message search status could not be loaded."),
+            "{out}"
+        );
+        assert!(!out.contains("Reset search index"), "{out}");
+    }
+
+    #[test]
+    fn security_search_save_failed_says_so() {
+        let out = dump("security_search_save_failed");
+        assert!(
+            out.contains("The setting could not be saved. Try again."),
+            "{out}"
+        );
+        assert!(out.contains("Message search"), "{out}");
+    }
+
+    #[test]
+    fn security_search_reset_failed_says_so() {
+        let out = dump("security_search_reset_failed");
+        assert!(
+            out.contains("The search index could not be reset. Try again."),
+            "{out}"
+        );
+        assert!(out.contains("Reset search index"), "{out}");
+    }
+
+    #[test]
+    fn security_invites_offers_the_bulk_options() {
+        let out = dump("security_invites");
+        assert!(out.contains("Bulk options"), "{out}");
+        assert!(out.contains("Accept all 2 invites"), "{out}");
+        assert!(out.contains("Reject all 2 invites"), "{out}");
+        assert!(!out.contains("Answering the invites…"), "{out}");
+    }
+
+    #[test]
+    fn security_invites_busy_shows_progress() {
+        let out = dump("security_invites_busy");
+        assert!(out.contains("Bulk options"), "{out}");
+        assert!(out.contains("Answering the invites…"), "{out}");
+        assert!(out.contains("Accept all 2 invites"), "{out}");
     }
 
     #[test]

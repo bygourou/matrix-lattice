@@ -88,6 +88,37 @@ w11-security-retry = Try again
 w11-security-unignore = Unignore
 w11-security-unignoring = Unignoring…
 w11-security-unignore-failed = The user could not be unignored. Try again.
+w11-security-search-title = Message search
+w11-security-search-explain = Securely cache encrypted messages locally for them to appear in search results.
+w11-security-search-toggle = Enable message search in encrypted rooms
+w11-security-search-off = If disabled, messages from encrypted rooms won't appear in search results.
+w11-security-search-loading = Loading message search status…
+w11-security-search-load-failed = The message search status could not be loaded.
+w11-security-search-save-failed = The setting could not be saved. Try again.
+w11-security-search-indexing = Indexing messages: { $done } out of { $total } rooms.
+w11-security-search-idle = Not currently indexing messages for any room.
+w11-security-search-stats = Indexed rooms: { $rooms }. Space used: { $size }.
+w11-security-search-size-kb = { $value } KB
+w11-security-search-size-mb = { $value } MB
+w11-security-search-unreadable = The search index cannot be opened, so messages cannot be searched. Reset it to build it again.
+w11-security-search-reset = Reset search index
+w11-security-search-reset-failed = The search index could not be reset. Try again.
+w11-security-search-restart = The search index will be deleted when Lattice restarts.
+w11-security-advanced = Advanced
+w11-security-bulk-title = Bulk options
+w11-security-bulk-accept = Accept all { $count ->
+    [one] 1 invite
+   *[other] { $count } invites
+}
+w11-security-bulk-decline = Reject all { $count ->
+    [one] 1 invite
+   *[other] { $count } invites
+}
+w11-security-bulk-working = Answering the invites…
+w11-security-bulk-failed = { $count ->
+    [one] One invite could not be answered.
+   *[other] { $count } invites could not be answered.
+}
 w11-notif-emails-failed = Could not load the email addresses.
 w11-user-settings-tab-encryption = Encryption
 w11-encryption-title = Encryption

@@ -7,12 +7,13 @@ use lattice_core::api::crypto::{
     BackupStatus, CrossSigningStatus, CryptoStatus, DeviceVerification, RecoveryStatus,
 };
 use lattice_core::api::rooms::{AccountNotificationSettings, NotifyMode};
+use lattice_core::api::search::IndexStats;
 use lattice_core::api::session::{OwnDevice, OwnDevices, Threepid, ThreepidMedium};
 use lattice_core::api::settings::{
     ALL_ROOMS_IN_HOME, ALWAYS_SHOW_TIMESTAMPS, AUTOPLAY_GIFS, AUTOPLAY_VIDEO, SEND_READ_RECEIPTS,
     SHOW_JOIN_LEAVES, TWELVE_HOUR_TIMESTAMPS,
 };
-use lattice_core::api::{DeviceId, MxcUri, UserId};
+use lattice_core::api::{DeviceId, MxcUri, RoomId, UserId};
 use serde_json::{Value, json};
 use ui::screens::user_settings::appearance::{FONT_SCALE_KEY, HIGH_CONTRAST_KEY, THEME_KEY};
 use ui::widgets::time::now_ms;
@@ -162,6 +163,22 @@ pub fn many_ignored_users() -> Vec<UserId> {
     (1..=12)
         .map(|index| UserId::from(format!("@user{index}:example.org")))
         .collect()
+}
+
+/// The size of the local search index of the Security & Privacy fixtures: four rooms, 3 MB.
+pub fn search_stats() -> IndexStats {
+    IndexStats {
+        rooms: 4,
+        size_bytes: 3 * 1024 * 1024,
+    }
+}
+
+/// The two invites the bulk options of the Security & Privacy fixtures answer.
+pub fn invites() -> Vec<RoomId> {
+    vec![
+        RoomId::from("!party:example.org"),
+        RoomId::from("!book-club:example.org"),
+    ]
 }
 
 /// The device the fixtures use: the current one of the Sessions tab.

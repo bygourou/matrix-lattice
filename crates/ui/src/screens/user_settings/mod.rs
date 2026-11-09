@@ -17,7 +17,7 @@ use std::path::PathBuf;
 
 use iced::{Color, Element, Length, Task};
 use lattice_core::api::crypto::CryptoStatus;
-use lattice_core::api::{Command, Event, UserId};
+use lattice_core::api::{Command, Event, RoomId, UserId};
 
 use crate::app;
 use crate::extensions::{ExtCtx, Extensions, SettingsScope, SettingsTarget};
@@ -194,6 +194,14 @@ impl State {
         }
     }
 
+    /// Gives the Security & Privacy tab the invites the bulk options answer. Called when the
+    /// dialog opens.
+    pub fn set_invites(&mut self, invites: Vec<RoomId>) {
+        if let Some(session) = self.session.as_mut() {
+            session.security.set_invites(invites);
+        }
+    }
+
     /// Answers a [`Intent::SaveKeysFile`]: `path` is where to write the export, `None` when the
     /// save was cancelled. Queues the export.
     pub fn set_export_path(&mut self, path: Option<PathBuf>) {
@@ -231,6 +239,7 @@ impl State {
                 }
                 if section == Section::Security {
                     session.security.load(&mut self.outbox);
+                    session.security.load_search(&mut self.outbox);
                 }
                 if section == Section::Encryption {
                     session.encryption.load(&mut self.outbox);
@@ -401,6 +410,7 @@ fn heading<'a, M: 'a>(tokens: &Tokens, content: String) -> Element<'a, M> {
 mod tests {
     use lattice_core::api::crypto::SecretString;
     use lattice_core::api::rooms::{RoomsCmd, RoomsEvt};
+    use lattice_core::api::search::SearchCmd;
     use lattice_core::api::session::Password;
     use lattice_core::api::settings::EXCLUDE_INSECURE_DEVICES;
     use lattice_core::api::{Area, ErrorKind, SessionCmd, SessionEvt, SettingsCmd};
@@ -492,12 +502,22 @@ mod tests {
         let _ = state.update(Message::Select(Section::Security));
 
         let outbox = state.take_outbox();
-        assert!(matches!(
-            outbox.as_slice(),
-            [Command::Rooms(
-                lattice_core::api::rooms::RoomsCmd::GetIgnoredUsers { .. }
-            )]
-        ));
+        assert_eq!(
+            outbox
+                .iter()
+                .filter(|command| matches!(
+                    command,
+                    Command::Rooms(RoomsCmd::GetIgnoredUsers { .. })
+                ))
+                .count(),
+            1,
+            "one read of the ignored users"
+        );
+        assert!(
+            outbox
+                .iter()
+                .any(|command| matches!(command, Command::Search(SearchCmd::WatchIndex)))
+        );
     }
 
     #[test]
@@ -652,9 +672,15 @@ mod tests {
         state.open(Some(alice()));
         let _ = state.take_outbox();
         let _ = state.update(Message::Select(Section::Security));
-        let load = match state.take_outbox().as_slice() {
-            [Command::Rooms(RoomsCmd::GetIgnoredUsers { request })] => *request,
-            other => panic!("expected GetIgnoredUsers, got {other:?}"),
+        let load = state
+            .take_outbox()
+            .iter()
+            .find_map(|command| match command {
+                Command::Rooms(RoomsCmd::GetIgnoredUsers { request }) => Some(*request),
+                _ => None,
+            });
+        let Some(load) = load else {
+            panic!("the ignored users were not read");
         };
         state.on_event(&Event::Rooms(RoomsEvt::IgnoredUsers {
             request: load,
