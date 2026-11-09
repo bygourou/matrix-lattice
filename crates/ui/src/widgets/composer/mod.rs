@@ -103,6 +103,9 @@ pub struct State {
     /// The keys the popup took, oldest first, at most [`MAX_AUTOCOMPLETE_KEYS`]. Read with
     /// [`State::take_autocomplete_keys`].
     autocomplete_keys: Vec<autocomplete::Key>,
+    /// Whether Ctrl/Cmd+Enter is the send key and plain Enter breaks the line (see
+    /// [`State::set_ctrl_enter_to_send`]).
+    ctrl_enter_to_send: bool,
 }
 
 /// The most keys the autocomplete queue keeps. The app drains the queue after each update, so
@@ -210,6 +213,7 @@ impl State {
             enabled: true,
             autocomplete: autocomplete::Routing::Closed,
             autocomplete_keys: Vec::new(),
+            ctrl_enter_to_send: false,
         }
     }
 
@@ -238,6 +242,11 @@ impl State {
         if routing == autocomplete::Routing::Closed {
             self.autocomplete_keys.clear();
         }
+    }
+
+    /// The keys the popup takes now, as last set by [`State::set_autocomplete`].
+    pub fn autocomplete_routing(&self) -> autocomplete::Routing {
+        self.autocomplete
     }
 
     /// The keys the autocomplete popup took since the last call, oldest first. The app drains
@@ -278,6 +287,17 @@ impl State {
     /// Sets the format of the next sends.
     pub fn set_format(&mut self, format: TextFormat) {
         self.format = format;
+    }
+
+    /// Sets the send key: with `true`, Ctrl/Cmd+Enter sends and plain Enter breaks the line; with
+    /// `false`, Enter sends (Ctrl/Cmd+Enter sends too).
+    pub fn set_ctrl_enter_to_send(&mut self, ctrl_enter: bool) {
+        self.ctrl_enter_to_send = ctrl_enter;
+    }
+
+    /// Whether Ctrl/Cmd+Enter is the send key (see [`State::set_ctrl_enter_to_send`]).
+    pub fn ctrl_enter_to_send(&self) -> bool {
+        self.ctrl_enter_to_send
     }
 
     /// The attachments, oldest first. Cloning them shares the bytes.

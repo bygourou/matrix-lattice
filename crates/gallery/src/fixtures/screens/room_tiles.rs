@@ -25,6 +25,8 @@ pub fn items(name: &str) -> Vec<TimelineItem> {
         "utd" => utd(),
         "redacted" => redacted(),
         "long" => long(),
+        "room_tiles_prefs_hidden" => prefs_hidden(),
+        "room_tiles_twelve_hour_always" => twelve_hour_always(),
         "empty" => Vec::new(),
         _ => state(),
     }
@@ -375,6 +377,74 @@ fn redacted() -> Vec<TimelineItem> {
         ),
         message("after", "@alice:example.org", Some("Alice"), "Never mind"),
     ]
+}
+
+/// Rows the account settings of `room_tiles_prefs_hidden` hide (join and leave, a removed
+/// message, a display name change), around a kick and messages that stay.
+fn prefs_hidden() -> Vec<TimelineItem> {
+    vec![
+        day("day-1"),
+        membership("joined", "@bob:example.org", "Bob", MembershipKind::Joined),
+        membership("left", "@carol:example.org", "Carol", MembershipKind::Left),
+        message(
+            "visible",
+            "@alice:example.org",
+            Some("Alice"),
+            "Visible message",
+        ),
+        event(
+            "deleted",
+            "@bob:example.org",
+            Some("Bob"),
+            TimelineContent::Redacted,
+        ),
+        event(
+            "renamed",
+            "@dan:example.org",
+            Some("Dan"),
+            TimelineContent::ProfileChange(ProfileChange {
+                user: UserId::from("@dan:example.org"),
+                display_name: Some((Some("Daniel".to_owned()), Some("Dan".to_owned()))),
+                avatar: None,
+            }),
+        ),
+        event(
+            "kicked",
+            "@alice:example.org",
+            Some("Alice"),
+            TimelineContent::Membership(MembershipChange {
+                user: UserId::from("@spam:example.org"),
+                change: MembershipKind::Kicked,
+                reason: Some("spam".to_owned()),
+                user_name: None,
+            }),
+        ),
+        message("after", "@alice:example.org", Some("Alice"), "Still here"),
+    ]
+}
+
+/// Two messages of one sender a minute apart: a run whose second row has no sender, and shows
+/// its time only when every timestamp is shown.
+fn twelve_hour_always() -> Vec<TimelineItem> {
+    vec![
+        day("day-1"),
+        at(
+            message("first", "@alice:example.org", Some("Alice"), "First"),
+            1_800_000_000_000,
+        ),
+        at(
+            message("second", "@alice:example.org", Some("Alice"), "Second"),
+            1_800_000_060_000,
+        ),
+    ]
+}
+
+/// The row with its timestamp set to `timestamp_ms`.
+fn at(mut item: TimelineItem, timestamp_ms: u64) -> TimelineItem {
+    if let TimelineItemKind::Event(event) = &mut item.kind {
+        event.timestamp_ms = timestamp_ms;
+    }
+    item
 }
 
 fn day(id: &str) -> TimelineItem {

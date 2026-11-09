@@ -455,11 +455,13 @@ fn sdk_room(client: &Client, room: &RoomId) -> Result<matrix_sdk::Room, Failure>
 }
 
 /// Builds a timeline of `sdk_room`: focused on `target`, or live when `None`. Undecryptable
-/// events are reported through `utd` (see `Registry::utd_hook`).
+/// events are reported through `utd` (see `Registry::utd_hook`). `show_hidden` is the
+/// "show hidden events" setting (see `hidden_events_shown`).
 async fn build(
     sdk_room: &matrix_sdk::Room,
     target: Option<OwnedEventId>,
     utd: Arc<UtdHookManager>,
+    show_hidden: bool,
 ) -> Result<Arc<Timeline>, TimelineError> {
     let focus = match target {
         Some(target) => TimelineFocus::Event {
@@ -475,22 +477,28 @@ async fn build(
             hide_threaded_events: true,
         },
     };
-    build_focused(sdk_room, focus, utd).await
+    build_focused(sdk_room, focus, utd, show_hidden).await
 }
 
 /// Builds a timeline of `sdk_room` with the SDK focus `focus`. Undecryptable events are
-/// reported through `utd`.
+/// reported through `utd`. With `show_hidden` every event is kept (the SDK default filter
+/// is replaced), otherwise the SDK default filter applies.
 async fn build_focused(
     sdk_room: &matrix_sdk::Room,
     focus: TimelineFocus,
     utd: Arc<UtdHookManager>,
+    show_hidden: bool,
 ) -> Result<Arc<Timeline>, TimelineError> {
-    let timeline = sdk_room
+    let builder = sdk_room
         .timeline_builder()
         .with_focus(focus)
-        .with_unable_to_decrypt_hook(utd)
-        .build()
-        .await?;
+        .with_unable_to_decrypt_hook(utd);
+    let builder = if show_hidden {
+        builder.event_filter(|_event, _rules| true)
+    } else {
+        builder
+    };
+    let timeline = builder.build().await?;
     Ok(Arc::new(timeline))
 }
 
@@ -504,7 +512,14 @@ async fn open(reg: &Registry, ctx: &CoreCtx, room: &RoomId) -> Result<Arc<Timeli
         return Ok(timeline);
     }
     let sdk_room = sdk_room(&client, room)?;
-    let timeline = build(&sdk_room, reg.focus_of(room), reg.utd_hook(ctx, &client)).await?;
+    let show_hidden = hidden_events_shown(ctx).await;
+    let timeline = build(
+        &sdk_room,
+        reg.focus_of(room),
+        reg.utd_hook(ctx, &client),
+        show_hidden,
+    )
+    .await?;
     Ok(reg.keep(room, timeline, generation))
 }
 
@@ -526,7 +541,8 @@ async fn open_thread(
     let focus = TimelineFocus::Thread {
         root_event_id: root.clone(),
     };
-    let timeline = build_focused(&sdk_room, focus, reg.utd_hook(ctx, &client)).await?;
+    let show_hidden = hidden_events_shown(ctx).await;
+    let timeline = build_focused(&sdk_room, focus, reg.utd_hook(ctx, &client), show_hidden).await?;
     Ok(reg.keep_thread(room, root, timeline, generation))
 }
 
@@ -590,7 +606,8 @@ pub(super) async fn live_peek(
     reg.ensure_watcher(ctx);
     let client = client(ctx)?;
     let sdk_room = sdk_room(&client, room).map_err(to_error)?;
-    build(&sdk_room, None, reg.utd_hook(ctx, &client)).await
+    let show_hidden = hidden_events_shown(ctx).await;
+    build(&sdk_room, None, reg.utd_hook(ctx, &client), show_hidden).await
 }
 
 /// The error a caller sees. A malformed room id is reported as an unknown room.
@@ -699,6 +716,13 @@ async fn produce(reg: Registry, ctx: CoreCtx, source: Source, mut sink: ListSink
 /// `false` when unset.
 async fn exclude_insecure_devices(ctx: &CoreCtx) -> bool {
     crate::settings::device_bool(ctx, crate::api::settings::EXCLUDE_INSECURE_DEVICES, false).await
+}
+
+/// The "show hidden events in timeline" setting: a timeline built with it keeps every event.
+/// Read on each build, so it applies from the next (re)subscribe.
+async fn hidden_events_shown(ctx: &CoreCtx) -> bool {
+    let setting = crate::api::settings::SHOW_HIDDEN_EVENTS;
+    crate::settings::device_bool(ctx, setting.key, setting.default).await
 }
 
 /// What the producer does after a relay ends.
@@ -893,7 +917,14 @@ async fn set_focus(
 ) -> Result<Option<Ack>, Failure> {
     let client = client(ctx)?;
     let sdk_room = sdk_room(&client, room)?;
-    let timeline = build(&sdk_room, target.clone(), reg.utd_hook(ctx, &client)).await?;
+    let show_hidden = hidden_events_shown(ctx).await;
+    let timeline = build(
+        &sdk_room,
+        target.clone(),
+        reg.utd_hook(ctx, &client),
+        show_hidden,
+    )
+    .await?;
     Ok(reg.replace(room, target, timeline))
 }
 
@@ -1543,7 +1574,9 @@ mod tests {
         let generation = reg.generation();
         let sdk_room = sdk_room(&client, &room).expect("room is known");
         let utd = reg.utd_hook(&ctx, &client);
-        let timeline = build(&sdk_room, None, utd).await.expect("timeline builds");
+        let timeline = build(&sdk_room, None, utd, false)
+            .await
+            .expect("timeline builds");
         ctx.set_client(None);
         reg.drop_all(&ctx);
 
@@ -1605,7 +1638,7 @@ mod tests {
         let focus = TimelineFocus::Thread {
             root_event_id: root.clone(),
         };
-        let timeline = build_focused(&sdk_room, focus, utd)
+        let timeline = build_focused(&sdk_room, focus, utd, false)
             .await
             .expect("thread timeline builds");
         ctx.set_client(None);
@@ -1962,5 +1995,78 @@ mod tests {
             .expect("setting is written");
         // Read again on each call, as the producer does on every (re)subscribe.
         assert!(exclude_insecure_devices(&ctx).await);
+    }
+
+    /// Whether the event `id` is a row of `list`.
+    fn has_event(list: &[TimelineItem], id: &str) -> bool {
+        list.iter().any(|item| {
+            matches!(&item.kind, crate::api::timeline::TimelineItemKind::Event(event)
+                if event.key == crate::api::timeline::EventKey::Remote(EventId::from(id)))
+        })
+    }
+
+    /// Whether a message of a type the SDK default filter drops (`org.example.custom`) is a row
+    /// of the live timeline, with the "show hidden events" setting at `shown`. The same sync
+    /// carries a plain message, so the list is read once the sync has been processed.
+    async fn custom_event_listed(shown: bool) -> bool {
+        let (server, client) = logged_in_room().await;
+        let (_dir, ctx, _rx) = context(&client);
+        let store = ctx.settings().await.expect("settings store opens");
+        store
+            .set(
+                &crate::api::settings::SettingLevel::Device,
+                crate::api::settings::SHOW_HIDDEN_EVENTS.key,
+                json!(shown),
+            )
+            .expect("setting is written");
+        let reg = Registry::default();
+        let room = RoomId::from(ROOM);
+        let (sink, mut stream) = list_channel::<TimelineItem>(LIST_CAPACITY);
+
+        subscribe(
+            &reg,
+            ListSubscription::new(ListKey::Timeline(room.clone()), sink),
+            &ctx,
+        )
+        .await;
+
+        let ListDiff::Reset(mut list) = next_diff(&mut stream).await else {
+            panic!("expected a snapshot");
+        };
+        let custom = json!({
+            "type": "m.room.message",
+            "event_id": "$custom:localhost",
+            "sender": "@alice:localhost",
+            "origin_server_ts": 1_700_000_000_000u64,
+            "content": { "msgtype": "org.example.custom", "body": "custom" },
+        });
+        sync_events(
+            &server,
+            &client,
+            json!([custom, text("$marker:localhost", "marker")]),
+        )
+        .await;
+        tokio::time::timeout(TIMEOUT, async {
+            loop {
+                if has_event(&list, "$marker:localhost") {
+                    return;
+                }
+                let diff = next_diff(&mut stream).await;
+                diff.apply(&mut list).expect("diff applies to the snapshot");
+            }
+        })
+        .await
+        .expect("the sync is processed");
+        has_event(&list, "$custom:localhost")
+    }
+
+    #[tokio::test]
+    async fn hidden_event_shown_only_when_setting_on() {
+        assert!(custom_event_listed(true).await);
+    }
+
+    #[tokio::test]
+    async fn hidden_event_dropped_when_setting_off() {
+        assert!(!custom_event_listed(false).await);
     }
 }

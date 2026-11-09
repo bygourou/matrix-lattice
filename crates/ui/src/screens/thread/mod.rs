@@ -13,6 +13,7 @@ use lattice_core::api::timeline::{
 use lattice_core::api::{Command, Event, EventId, ListDiff, RequestId, RoomId};
 
 use crate::app;
+use crate::display_prefs::DisplayPrefs;
 use crate::extensions::{ExtCtx, Extensions};
 use crate::screens::room::{self, tiles};
 use crate::t;
@@ -136,6 +137,12 @@ impl State {
         let task = self.list.apply_diff_task(diff).map(Message::Timeline);
         let tiles = self.tiles.sync(self.list.items(), &room).map(Message::Tile);
         Task::batch([self.after_list_change(task), tiles])
+    }
+
+    /// Sets the account display settings of the thread's rows: the hidden events, the
+    /// timestamps and the read receipts.
+    pub fn set_prefs(&mut self, prefs: DisplayPrefs) {
+        self.tiles.set_prefs(prefs, self.list.items());
     }
 
     /// Applies a core event: the answers of the thread's pagination, and the tiles' fetches.

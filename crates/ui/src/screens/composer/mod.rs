@@ -18,6 +18,7 @@ use lattice_core::api::timeline::{
 use lattice_core::api::{Command, Event, EventId, RequestId, RoomId};
 
 use crate::app;
+use crate::display_prefs::DisplayPrefs;
 use crate::extensions::{ComposerTarget, ExtCtx, Extensions};
 use crate::t;
 use crate::theme::{self, Tokens};
@@ -78,6 +79,11 @@ pub struct State {
     outbox: Vec<Command>,
     /// Requests to the app, taken by the app after each update.
     intents: Vec<Intent>,
+    /// The account display settings the composer reads (see [`State::set_prefs`]).
+    prefs: DisplayPrefs,
+    /// The Markdown preference changed and the editor's default format is not set to it yet: an
+    /// edit in progress keeps its format, so the change waits for the edit to end.
+    format_pending: bool,
 }
 
 /// What the composer sends.
@@ -138,6 +144,8 @@ impl State {
             tone: 0,
             outbox: Vec::new(),
             intents: Vec::new(),
+            prefs: DisplayPrefs::default(),
+            format_pending: false,
         }
     }
 }
@@ -197,12 +205,51 @@ impl State {
         self.mode = Mode::Normal;
         // The popup, the picker and the attach menu belong to the old room's draft.
         self.autocomplete = autocomplete::State::default();
+        self.autocomplete
+            .set_emoji_suggestions(self.prefs.suggest_emoji);
         self.editor.set_autocomplete(autocomplete::Routing::Closed);
         self.picker = None;
         self.attach_open = false;
         self.thread = None;
         self.room = room;
         self.editor.set_enabled(self.room.is_some());
+        self.settle_format();
+    }
+
+    /// Hands the account display settings to the composer: the Ctrl+Enter send key, the default
+    /// format (Markdown or plain text, see [`State::settle_format`]), the emoji suggestions, the
+    /// trailing colon after a mention and the typing notices. Turning the typing notices off ends
+    /// a notice that is active.
+    pub fn set_prefs(&mut self, prefs: DisplayPrefs) {
+        let old = std::mem::replace(&mut self.prefs, prefs);
+        self.editor.set_ctrl_enter_to_send(prefs.ctrl_enter_to_send);
+        self.autocomplete.set_emoji_suggestions(prefs.suggest_emoji);
+        // Turning the emoji suggestions off may close the popup: the editor must stop routing
+        // its keys to it, or Enter would be swallowed.
+        self.editor.set_autocomplete(self.autocomplete.routing());
+        if prefs.use_markdown != old.use_markdown {
+            self.format_pending = true;
+        }
+        self.settle_format();
+        if !prefs.send_typing_notifications {
+            self.stop_typing();
+        }
+    }
+
+    /// Sets the editor's default format to the Markdown preference, once no edit is in progress:
+    /// a change made during an edit applies after it. Only the default changes: the text typed
+    /// so far is sent in the format the editor has when the user sends it.
+    fn settle_format(&mut self) {
+        if !self.format_pending || matches!(self.mode, Mode::Edit { .. }) {
+            return;
+        }
+        self.format_pending = false;
+        let format = if self.prefs.use_markdown {
+            TextFormat::Markdown
+        } else {
+            TextFormat::Plain
+        };
+        self.editor.set_format(format);
     }
 
     /// Sets the room and the thread the composer writes to: `root` is the thread root, `None`
@@ -334,6 +381,7 @@ impl State {
             }
         };
         self.drain();
+        self.settle_format();
         task
     }
 
@@ -578,7 +626,12 @@ impl State {
                 self.intents.push(Intent::Suggest { kind, query });
             }
             autocomplete::Out::Accepted { trigger, item } => {
-                let _ = autocomplete::apply(&mut self.editor, &trigger, &item);
+                let _ = autocomplete::apply_with(
+                    &mut self.editor,
+                    &trigger,
+                    &item,
+                    self.prefs.insert_trailing_colon,
+                );
             }
         }
     }
@@ -822,14 +875,15 @@ impl State {
     }
 
     /// Tells the room the user is typing on each change of a non-empty text (the core keeps
-    /// one notice alive and ignores the repeats), and that they stopped when it empties.
+    /// one notice alive and ignores the repeats), and that they stopped when it empties. Nothing
+    /// is sent for typing while the typing notifications are off.
     fn text_changed(&mut self) {
         if self.room.is_none() {
             return;
         }
         if self.editor.is_empty() {
             self.stop_typing();
-        } else {
+        } else if self.prefs.send_typing_notifications {
             self.typing = true;
             self.push_typing(true);
         }
@@ -857,6 +911,7 @@ impl State {
             self.editor.set_text("");
             self.stop_typing();
         }
+        self.settle_format();
     }
 }
 
@@ -1400,6 +1455,214 @@ mod tests {
         let _ = state.update(Message::Autocomplete(autocomplete::Message::Pick(0)));
         assert_eq!(state.editor.text(), "hi @alice:example.org ");
         assert!(!state.autocomplete.is_open());
+    }
+
+    #[test]
+    fn mention_at_start_gets_trailing_colon_when_pref_on() {
+        let mut state = open();
+        state.set_prefs(DisplayPrefs {
+            insert_trailing_colon: true,
+            ..DisplayPrefs::default()
+        });
+        type_text(&mut state, "@al");
+        let _ = asked(&mut state);
+        state.suggest(autocomplete::Kind::User, "al".to_owned(), &[alice()], &[]);
+        let _ = state.update(Message::Autocomplete(autocomplete::Message::Pick(0)));
+        assert_eq!(state.editor.text(), "@alice:example.org: ");
+    }
+
+    #[test]
+    fn mention_mid_text_gets_space_only_when_pref_on() {
+        let mut state = open();
+        state.set_prefs(DisplayPrefs {
+            insert_trailing_colon: true,
+            ..DisplayPrefs::default()
+        });
+        type_text(&mut state, "hi @al");
+        let _ = asked(&mut state);
+        state.suggest(autocomplete::Kind::User, "al".to_owned(), &[alice()], &[]);
+        let _ = state.update(Message::Autocomplete(autocomplete::Message::Pick(0)));
+        assert_eq!(state.editor.text(), "hi @alice:example.org ");
+    }
+
+    #[test]
+    fn mention_at_start_gets_space_only_when_pref_off() {
+        let mut state = open();
+        state.set_prefs(DisplayPrefs {
+            insert_trailing_colon: false,
+            ..DisplayPrefs::default()
+        });
+        type_text(&mut state, "@al");
+        let _ = asked(&mut state);
+        state.suggest(autocomplete::Kind::User, "al".to_owned(), &[alice()], &[]);
+        let _ = state.update(Message::Autocomplete(autocomplete::Message::Pick(0)));
+        assert_eq!(state.editor.text(), "@alice:example.org ");
+    }
+
+    #[test]
+    fn plain_format_when_markdown_off() {
+        let mut state = open();
+        state.set_prefs(DisplayPrefs {
+            use_markdown: false,
+            ..DisplayPrefs::default()
+        });
+        type_text(&mut state, "hi");
+        send(&mut state);
+        let cmds = messages(&mut state);
+        assert!(
+            matches!(
+                cmds.as_slice(),
+                [TimelineCmd::SendText {
+                    format: TextFormat::Plain,
+                    ..
+                }]
+            ),
+            "{cmds:?}"
+        );
+    }
+
+    #[test]
+    fn no_typing_notice_when_sending_typing_off() {
+        let mut state = open();
+        state.set_prefs(DisplayPrefs {
+            send_typing_notifications: false,
+            ..DisplayPrefs::default()
+        });
+        type_text(&mut state, "ab");
+        let cmds = timeline(&mut state);
+        assert!(
+            !cmds
+                .iter()
+                .any(|cmd| matches!(cmd, TimelineCmd::SetTyping { typing: true, .. })),
+            "{cmds:?}"
+        );
+    }
+
+    #[test]
+    fn typing_stopped_when_pref_turns_off() {
+        let mut state = open();
+        type_text(&mut state, "ab");
+        let _ = timeline(&mut state);
+        state.set_prefs(DisplayPrefs {
+            send_typing_notifications: false,
+            ..DisplayPrefs::default()
+        });
+        let cmds = timeline(&mut state);
+        let stops = cmds
+            .iter()
+            .filter(|cmd| matches!(cmd, TimelineCmd::SetTyping { typing: false, .. }))
+            .count();
+        assert_eq!(stops, 1, "{cmds:?}");
+        type_text(&mut state, "c");
+        assert!(
+            !timeline(&mut state)
+                .iter()
+                .any(|cmd| matches!(cmd, TimelineCmd::SetTyping { typing: true, .. }))
+        );
+    }
+
+    #[test]
+    fn ctrl_enter_pref_reaches_editor() {
+        let mut state = open();
+        assert!(!state.editor.ctrl_enter_to_send());
+        state.set_prefs(DisplayPrefs {
+            ctrl_enter_to_send: true,
+            ..DisplayPrefs::default()
+        });
+        assert!(state.editor.ctrl_enter_to_send());
+    }
+
+    #[test]
+    fn thread_composer_takes_ctrl_enter_pref() {
+        let mut thread = State::for_thread();
+        thread.set_prefs(DisplayPrefs {
+            ctrl_enter_to_send: true,
+            ..DisplayPrefs::default()
+        });
+        assert!(thread.editor.ctrl_enter_to_send());
+    }
+
+    #[test]
+    fn emoji_pref_off_closes_routing() {
+        let mut state = open();
+        type_text(&mut state, "hi :smi");
+        assert_ne!(
+            state.editor.autocomplete_routing(),
+            autocomplete::Routing::Closed
+        );
+        state.set_prefs(DisplayPrefs {
+            suggest_emoji: false,
+            ..DisplayPrefs::default()
+        });
+        assert!(!state.autocomplete.is_open());
+        assert_eq!(
+            state.editor.autocomplete_routing(),
+            autocomplete::Routing::Closed
+        );
+    }
+
+    #[test]
+    fn format_pref_waits_for_edit_end() {
+        // Cancelled edit: the pref applies once the edit is gone.
+        let mut state = open();
+        let mine = event("$own", "@em:example.org", "Fine", true);
+        let _ = state.edit(&mine);
+        state.set_prefs(DisplayPrefs {
+            use_markdown: false,
+            ..DisplayPrefs::default()
+        });
+        assert_eq!(state.editor.format(), TextFormat::Markdown);
+        let _ = state.update(Message::CancelMode);
+        assert_eq!(state.editor.format(), TextFormat::Plain);
+
+        // Sent edit: the edit keeps its format, then the pref applies to the next message.
+        let mut state = open();
+        let _ = state.edit(&mine);
+        state.set_prefs(DisplayPrefs {
+            use_markdown: false,
+            ..DisplayPrefs::default()
+        });
+        state.editor.set_text("Fine, thanks");
+        send(&mut state);
+        let cmds = messages(&mut state);
+        assert!(
+            matches!(
+                cmds.as_slice(),
+                [TimelineCmd::Edit {
+                    format: TextFormat::Markdown,
+                    ..
+                }]
+            ),
+            "{cmds:?}"
+        );
+        assert_eq!(state.editor.format(), TextFormat::Plain);
+        type_text(&mut state, "hi");
+        send(&mut state);
+        let cmds = messages(&mut state);
+        assert!(
+            matches!(
+                cmds.as_slice(),
+                [TimelineCmd::SendText {
+                    format: TextFormat::Plain,
+                    ..
+                }]
+            ),
+            "{cmds:?}"
+        );
+    }
+
+    #[test]
+    fn mention_after_leading_spaces_gets_trailing_colon() {
+        let mut state = open();
+        state.set_prefs(DisplayPrefs {
+            insert_trailing_colon: true,
+            ..DisplayPrefs::default()
+        });
+        type_text(&mut state, "  @al");
+        let _ = asked(&mut state);
+        state.suggest(autocomplete::Kind::User, "al".to_owned(), &[alice()], &[]);
+        let _ = state.update(Message::Autocomplete(autocomplete::Message::Pick(0)));
+        assert_eq!(state.editor.text(), "  @alice:example.org: ");
     }
 
     #[test]

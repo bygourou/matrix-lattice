@@ -72,6 +72,13 @@ pub enum TimelineEventFocusThreadMode { ForceThread, Automatic { .. } }         
 - `Timeline::focus`: NOT FOUND as public API. Only `pub(super) fn focus(&self) -> &TimelineFocusKind`
   (`ui/timeline/controller/mod.rs:1945`, internal). Focus is fixed at build time: to change focus, build a new `Timeline`.
 - Keeping 3 timelines warm (3.1) has no SDK API: it is W3 cache logic.
+- `TimelineBuilder::event_filter<F: Fn(&AnySyncTimelineEvent, &RoomVersionRules) -> bool>(self, filter) -> Self`
+  (`ui/timeline/builder.rs:136`). Without it the SDK uses `timeline::default_event_filter` (`ui/timeline/controller/mod.rs:281`),
+  which drops reactions, edits and redactions of existing messages (they update another item, they get no item of their own),
+  and also messages with an unsupported msgtype and other event types the timeline does not render.
+- Our `event_filter` replaces that default filter: `|_, _| true` keeps every event (Labs "show hidden events", registry.rs `build_focused`).
+- Still no item for event types without a representation, whatever the filter returns; `m.room.encrypted` cannot be filtered out.
+- Chain `default_event_filter` inside a custom filter if read receipts must stay attached to rendered items.
 
 ## Items (3.1, 3.3, 3.5, 3.9, 3.15)
 

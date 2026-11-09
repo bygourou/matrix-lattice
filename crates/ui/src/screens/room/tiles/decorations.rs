@@ -183,10 +183,12 @@ fn shield_text(reason: ShieldReason) -> String {
 /// The reactions row, the send status, the thread link and the read receipt avatars, drawn
 /// under the body. `upload` is the percent of the attachment being uploaded, if any.
 /// `thread_link` is whether the thread summary link is drawn (not in the thread view).
+/// `show_receipts` is whether the read receipt avatars are drawn (the account setting).
 pub fn below<'a>(
     event: &EventItem,
     upload: Option<u32>,
     thread_link: bool,
+    show_receipts: bool,
     tokens: &Tokens,
 ) -> Option<Element<'a, app::Message>> {
     let mut lines: Vec<Element<'a, app::Message>> = Vec::new();
@@ -201,7 +203,7 @@ pub fn below<'a>(
     if let Some((root, replies)) = thread_summary_of(event, thread_link) {
         lines.push(thread_link_button(root, replies));
     }
-    if !event.read_by.is_empty() {
+    if show_receipts && !event.read_by.is_empty() {
         lines.push(receipts(&event.read_by, tokens));
     }
     if lines.is_empty() {

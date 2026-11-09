@@ -2,9 +2,13 @@
 //! Ctrl+Y redo, and Up in an empty composer asks to edit the last message. Ctrl/Cmd+V,
 //! Ctrl+Shift+V and Shift+Insert paste the text through the editor, from iced's window clipboard
 //! (the stock paste), then send a request so the app can look at the clipboard for an image or a
-//! file. The composer does not read the OS clipboard itself. Enter with any modifier (Shift+Enter
+//! file. The composer does not read the OS clipboard itself. Enter with Shift or Alt (Shift+Enter
 //! breaks the line) and every other key keep the stock binding of the editor. Only a focused
 //! editor has bindings.
+//!
+//! Ctrl/Cmd+Enter submits in both modes, and it does what plain Enter does with an autocomplete
+//! row open: it accepts the row (see [`autocomplete`]). With the Ctrl+Enter preference, plain Enter
+//! breaks the line; otherwise plain Enter submits.
 
 use iced::keyboard::{Key, Modifiers, key::Named};
 use iced::widget::text_editor::{Binding, Status};
@@ -15,7 +19,7 @@ use crate::widgets::autocomplete;
 
 /// The binding of `press` for the autocomplete popup, which takes the keys `routing` gives it
 /// (see [`autocomplete::Routing`]). Up, and Shift+Tab, move its choice up, Down moves it down,
-/// Tab and Enter accept it, Escape closes it. Only plain keys in a focused editor, and no key at
+/// Tab, Enter and Ctrl/Cmd+Enter accept it, Escape closes it. Only plain keys in a focused editor, and no key at
 /// all during an IME preedit. `None` for every other key, and for the keys the popup does not
 /// take: [`binding`] applies then.
 pub(super) fn autocomplete(
@@ -32,6 +36,11 @@ pub(super) fn autocomplete(
         (Key::Named(Named::Tab), modifiers) if modifiers == Modifiers::SHIFT => {
             autocomplete::Key::Up
         }
+        // Ctrl/Cmd+Enter is the send key, so with a row open it accepts the row as Enter does:
+        // it never submits past the popup.
+        (Key::Named(Named::Enter), modifiers) if command_only(modifiers) => {
+            autocomplete::Key::Accept
+        }
         (_, modifiers) if !no_modifiers(modifiers) => return None,
         (Key::Named(Named::ArrowUp), _) => autocomplete::Key::Up,
         (Key::Named(Named::ArrowDown), _) => autocomplete::Key::Down,
@@ -44,8 +53,13 @@ pub(super) fn autocomplete(
         .then_some(Binding::Custom(Message::Autocomplete(key)))
 }
 
-/// The binding for `press`. `is_empty` says whether the composer has no text.
-pub(super) fn binding(press: KeyPress, is_empty: bool) -> Option<Binding<Message>> {
+/// The binding for `press`. `is_empty` says whether the composer has no text. `ctrl_enter` is the
+/// Ctrl+Enter preference: plain Enter then breaks the line (see [`sends_on_enter`]).
+pub(super) fn binding(
+    press: KeyPress,
+    is_empty: bool,
+    ctrl_enter: bool,
+) -> Option<Binding<Message>> {
     if !matches!(press.status, Status::Focused { .. }) {
         return None;
     }
@@ -70,7 +84,7 @@ pub(super) fn binding(press: KeyPress, is_empty: bool) -> Option<Binding<Message
     }
 
     match press.modified_key {
-        Key::Named(Named::Enter) if no_modifiers(modifiers) => {
+        Key::Named(Named::Enter) if sends_on_enter(modifiers, ctrl_enter) => {
             return Some(Binding::Custom(Message::Submit));
         }
         Key::Named(Named::ArrowUp) if is_empty && no_modifiers(modifiers) => {
@@ -81,6 +95,21 @@ pub(super) fn binding(press: KeyPress, is_empty: bool) -> Option<Binding<Message
     }
 
     Binding::from_key_press(press.into_stock())
+}
+
+/// Whether Enter with `modifiers` sends. Ctrl+Enter (Cmd on macOS) always sends. Plain Enter
+/// sends unless `ctrl_enter` makes Ctrl+Enter the send key; then it breaks the line. Enter with
+/// Shift or Alt never sends.
+pub(super) fn sends_on_enter(modifiers: Modifiers, ctrl_enter: bool) -> bool {
+    if command_only(modifiers) {
+        return true;
+    }
+    !ctrl_enter && no_modifiers(modifiers)
+}
+
+/// Whether `modifiers` are Ctrl (Cmd on macOS) and nothing else but that.
+fn command_only(modifiers: Modifiers) -> bool {
+    modifiers.command() && !modifiers.alt() && !modifiers.shift()
 }
 
 /// Whether Enter belongs to the IME: while a preedit is open, Enter commits the composition, so
@@ -126,7 +155,7 @@ mod tests {
     fn enter_during_a_preedit_is_left_to_the_ime() {
         let mut during = enter(Modifiers::empty());
         during.preedit = true;
-        assert_eq!(binding(during, false), None);
+        assert_eq!(binding(during, false, false), None);
     }
 
     #[test]
@@ -147,7 +176,10 @@ mod tests {
             FOCUSED,
         );
         arrow.preedit = true;
-        assert_eq!(binding(arrow, false), Some(Binding::Move(Motion::Left)));
+        assert_eq!(
+            binding(arrow, false, false),
+            Some(Binding::Move(Motion::Left))
+        );
     }
 
     const FOCUSED: Status = Status::Focused { is_hovered: false };
@@ -173,34 +205,92 @@ mod tests {
         )
     }
 
+    /// The command key of the platform: Cmd on macOS, Ctrl elsewhere.
+    fn command_key() -> Modifiers {
+        if cfg!(target_os = "macos") {
+            Modifiers::LOGO
+        } else {
+            Modifiers::CTRL
+        }
+    }
+
     #[test]
-    fn enter_submits() {
-        let got = binding(enter(Modifiers::empty()), false);
+    fn enter_submits_by_default() {
+        let got = binding(enter(Modifiers::empty()), false, false);
         assert_eq!(got, Some(Binding::Custom(Message::Submit)));
     }
 
     #[test]
-    fn shift_enter_breaks_the_line() {
-        let got = binding(enter(Modifiers::SHIFT), false);
+    fn ctrl_enter_submits_when_ctrl_enter_mode() {
+        let got = binding(enter(command_key()), false, true);
+        assert_eq!(got, Some(Binding::Custom(Message::Submit)));
+    }
+
+    #[test]
+    fn ctrl_enter_also_submits_when_enter_sends() {
+        let got = binding(enter(command_key()), false, false);
+        assert_eq!(got, Some(Binding::Custom(Message::Submit)));
+    }
+
+    #[test]
+    fn ctrl_enter_accepts_the_open_row_and_never_submits_past_it() {
+        let got = autocomplete(&enter(command_key()), autocomplete::Routing::Navigation);
+        assert_eq!(
+            got,
+            Some(Binding::Custom(Message::Autocomplete(
+                autocomplete::Key::Accept
+            )))
+        );
+    }
+
+    #[test]
+    fn ctrl_enter_falls_through_to_send_without_rows() {
+        let got = autocomplete(&enter(command_key()), autocomplete::Routing::EscapeOnly);
+        assert_eq!(got, None);
+        let got = autocomplete(&enter(command_key()), autocomplete::Routing::Closed);
+        assert_eq!(got, None);
+    }
+
+    #[test]
+    fn enter_adds_newline_when_ctrl_enter_mode() {
+        let got = binding(enter(Modifiers::empty()), false, true);
         assert_eq!(got, Some(Binding::Enter));
     }
 
     #[test]
-    fn enter_with_a_modifier_never_submits() {
-        for modifiers in [Modifiers::CTRL, Modifiers::ALT, Modifiers::LOGO] {
-            let got = binding(enter(modifiers), false);
-            assert_ne!(got, Some(Binding::Custom(Message::Submit)), "{modifiers:?}");
+    fn shift_enter_breaks_the_line() {
+        let got = binding(enter(Modifiers::SHIFT), false, false);
+        assert_eq!(got, Some(Binding::Enter));
+        let got = binding(enter(Modifiers::SHIFT), false, true);
+        assert_eq!(got, Some(Binding::Enter));
+    }
+
+    #[test]
+    fn enter_with_shift_or_alt_never_submits() {
+        for modifiers in [
+            Modifiers::SHIFT,
+            Modifiers::ALT,
+            Modifiers::CTRL | Modifiers::ALT,
+        ] {
+            for ctrl_enter in [false, true] {
+                let got = binding(enter(modifiers), false, ctrl_enter);
+                assert_ne!(
+                    got,
+                    Some(Binding::Custom(Message::Submit)),
+                    "{modifiers:?} {ctrl_enter}"
+                );
+            }
         }
     }
 
     #[test]
     fn command_z_undoes_and_command_shift_z_redoes() {
         assert_eq!(
-            binding(key_z(Modifiers::CTRL), false),
+            binding(key_z(Modifiers::CTRL), false, false),
             Some(Binding::Custom(Message::Undo))
         );
         assert_eq!(
-            binding(key_z(Modifiers::CTRL | Modifiers::SHIFT), false),
+            binding(key_z(Modifiers::CTRL | Modifiers::SHIFT), false, false),
             Some(Binding::Custom(Message::Redo))
         );
     }
@@ -208,11 +298,11 @@ mod tests {
     #[test]
     fn z_without_command_or_with_alt_is_not_undo() {
         assert_ne!(
-            binding(key_z(Modifiers::empty()), false),
+            binding(key_z(Modifiers::empty()), false, false),
             Some(Binding::Custom(Message::Undo))
         );
         assert_ne!(
-            binding(key_z(Modifiers::CTRL | Modifiers::ALT), false),
+            binding(key_z(Modifiers::CTRL | Modifiers::ALT), false, false),
             Some(Binding::Custom(Message::Undo))
         );
     }
@@ -220,7 +310,7 @@ mod tests {
     #[test]
     fn ctrl_y_redoes() {
         assert_eq!(
-            binding(key_y(Modifiers::CTRL), false),
+            binding(key_y(Modifiers::CTRL), false, false),
             Some(Binding::Custom(Message::Redo))
         );
     }
@@ -228,7 +318,7 @@ mod tests {
     #[test]
     fn ctrl_shift_y_is_not_redo() {
         assert_ne!(
-            binding(key_y(Modifiers::CTRL | Modifiers::SHIFT), false),
+            binding(key_y(Modifiers::CTRL | Modifiers::SHIFT), false, false),
             Some(Binding::Custom(Message::Redo))
         );
     }
@@ -236,7 +326,7 @@ mod tests {
     #[test]
     fn up_in_an_empty_composer_asks_to_edit_last() {
         assert_eq!(
-            binding(up(Modifiers::empty()), true),
+            binding(up(Modifiers::empty()), true, false),
             Some(Binding::Custom(Message::EditLast))
         );
     }
@@ -244,7 +334,7 @@ mod tests {
     #[test]
     fn up_with_a_modifier_in_an_empty_composer_does_not_ask() {
         assert_ne!(
-            binding(up(Modifiers::SHIFT), true),
+            binding(up(Modifiers::SHIFT), true, false),
             Some(Binding::Custom(Message::EditLast))
         );
     }
@@ -252,7 +342,7 @@ mod tests {
     #[test]
     fn up_in_a_filled_composer_moves_the_caret() {
         assert_eq!(
-            binding(up(Modifiers::empty()), false),
+            binding(up(Modifiers::empty()), false, false),
             Some(Binding::Move(Motion::Up))
         );
     }
@@ -265,7 +355,7 @@ mod tests {
             Modifiers::empty(),
             Status::Active,
         );
-        assert_eq!(binding(unfocused, false), None);
+        assert_eq!(binding(unfocused, false, false), None);
     }
 
     fn key_v(modifiers: Modifiers) -> KeyPress {
@@ -285,20 +375,26 @@ mod tests {
 
     #[test]
     fn command_v_pastes_and_asks_for_the_clipboard() {
-        assert_eq!(binding(key_v(Modifiers::CTRL), false), paste_then_request());
+        assert_eq!(
+            binding(key_v(Modifiers::CTRL), false, false),
+            paste_then_request()
+        );
     }
 
     /// The command key is Cmd (Logo) on macOS, Ctrl elsewhere.
     #[cfg(target_os = "macos")]
     #[test]
     fn cmd_v_pastes_on_macos() {
-        assert_eq!(binding(key_v(Modifiers::LOGO), false), paste_then_request());
+        assert_eq!(
+            binding(key_v(Modifiers::LOGO), false, false),
+            paste_then_request()
+        );
     }
 
     #[test]
     fn shift_insert_pastes_and_asks_for_the_clipboard() {
         assert_eq!(
-            binding(insert(Modifiers::SHIFT), false),
+            binding(insert(Modifiers::SHIFT), false, false),
             paste_then_request()
         );
     }
@@ -306,7 +402,7 @@ mod tests {
     #[test]
     fn ctrl_shift_v_pastes_and_asks_for_the_clipboard() {
         assert_eq!(
-            binding(key_v(Modifiers::CTRL | Modifiers::SHIFT), false),
+            binding(key_v(Modifiers::CTRL | Modifiers::SHIFT), false, false),
             paste_then_request()
         );
     }
@@ -314,11 +410,11 @@ mod tests {
     #[test]
     fn other_paste_chords_keep_the_stock_binding() {
         assert_ne!(
-            binding(key_v(Modifiers::empty()), false),
+            binding(key_v(Modifiers::empty()), false, false),
             paste_then_request()
         );
         assert_ne!(
-            binding(insert(Modifiers::CTRL), false),
+            binding(insert(Modifiers::CTRL), false, false),
             paste_then_request()
         );
     }
@@ -331,7 +427,10 @@ mod tests {
             Modifiers::empty(),
             FOCUSED,
         );
-        assert_eq!(binding(left, false), Some(Binding::Move(Motion::Left)));
+        assert_eq!(
+            binding(left, false, false),
+            Some(Binding::Move(Motion::Left))
+        );
     }
 
     fn custom(key: autocomplete::Key) -> Option<Binding<Message>> {
