@@ -20,6 +20,7 @@ mod timeline;
 
 use std::ops::Range;
 use std::rc::Rc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use iced::widget::operation;
 use iced::widget::scrollable::{AbsoluteOffset, Viewport};
@@ -89,6 +90,14 @@ pub struct State<T> {
     timeline: timeline::Timeline,
 }
 
+/// Distance between the first generations of two lists. A list bumps its generation by one per
+/// diff, so it never reaches the base of the next list: a report from a dropped list cannot
+/// match a row of a new one.
+const GENERATION_STRIDE: u64 = 1 << 32;
+
+/// The base of the generations of the next list built.
+static NEXT_GENERATION: AtomicU64 = AtomicU64::new(0);
+
 impl<T> State<T> {
     /// A list over `items`, nothing measured yet.
     pub fn new(items: Vec<T>) -> Self {
@@ -97,7 +106,7 @@ impl<T> State<T> {
             items,
             offset: 0.0,
             viewport_height: 0.0,
-            generation: 0,
+            generation: NEXT_GENERATION.fetch_add(GENERATION_STRIDE, Ordering::Relaxed),
             id: Id::unique(),
             mode: Mode::Plain,
             timeline: timeline::Timeline::default(),
@@ -123,6 +132,16 @@ impl<T> State<T> {
     /// The timeline anchor (meaningful in [`Mode::Timeline`] only).
     pub fn anchor(&self) -> Anchor {
         self.timeline.anchor
+    }
+
+    /// The generation: bumped by every diff, and different for each list built.
+    pub fn generation(&self) -> u64 {
+        self.generation
+    }
+
+    /// The scroll offset, from the last viewport report or [`State::scroll_to`].
+    pub fn offset(&self) -> f32 {
+        self.offset
     }
 
     /// The items, in list order.
@@ -620,6 +639,20 @@ mod tests {
         assert_eq!(state.heights.measured(0), None);
         let _task = state.update(measure(&state, 0, 30.0));
         assert_eq!(state.heights.measured(0), Some(30.0));
+    }
+
+    #[test]
+    fn measure_from_a_dropped_list_is_ignored() {
+        let dropped = list(3, 0, 0.0);
+        let stale = dropped.generation();
+        let mut fresh = list(3, 0, 0.0);
+        assert_ne!(fresh.generation(), stale);
+        let _task = fresh.update(Message::Measured {
+            generation: stale,
+            index: 0,
+            height: 30.0,
+        });
+        assert_eq!(fresh.heights.measured(0), None);
     }
 
     /// Items 0, 1, 2 measured at 10, 20, 30 px, then `diff` applied. Returns each item

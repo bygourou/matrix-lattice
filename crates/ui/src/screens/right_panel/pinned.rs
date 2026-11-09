@@ -3,21 +3,21 @@
 //! leaves the list when the core confirms it, and comes back in its pin order if the core refuses.
 
 use iced::alignment::Vertical;
-use iced::widget::{column, container, row, scrollable, text};
-use iced::{Element, Length};
+use iced::widget::{column, container, row, text};
+use iced::{Element, Length, Task};
 use lattice_core::api::rooms::{Member, PinnedEvent};
-use lattice_core::api::{EventId, RequestId};
+use lattice_core::api::{EventId, ListDiff, RequestId};
 
-use super::{ICON_SIZE, Message, back_button, display_name};
+use super::{ICON_SIZE, Kind, Message, back_button, display_name, divided, is_last};
 use crate::t;
 use crate::theme::{self, fonts};
 use crate::widgets::icon::{self, Icon};
-use crate::widgets::separator;
 use crate::widgets::time::{ClockFormat, local_zone, timeline_time};
 use crate::widgets::tooltip::{self, Position};
+use crate::widgets::virtual_list::{self, State as ListState};
 
 /// The pinned list of the open room, and the unpins not answered yet.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct Pinned {
     /// The request of the list, while its answer is awaited.
     request: Option<RequestId>,
@@ -25,6 +25,19 @@ pub struct Pinned {
     list: List,
     /// The unpins sent and not answered. Their rows are hidden, whatever order the answers come in.
     unpins: Vec<Unpin>,
+    /// The rows to show, on the virtualised list. Kept equal to `pinned_events()`.
+    rows: ListState<PinnedEvent>,
+}
+
+impl Default for Pinned {
+    fn default() -> Self {
+        Self {
+            request: None,
+            list: List::default(),
+            unpins: Vec::new(),
+            rows: ListState::new(Vec::new()),
+        }
+    }
 }
 
 /// The state of the list.
@@ -68,6 +81,7 @@ impl Pinned {
         }
         self.request = None;
         self.list = List::Ready(events);
+        self.sync();
         true
     }
 
@@ -78,6 +92,7 @@ impl Pinned {
         }
         self.request = None;
         self.list = List::Failed;
+        self.sync();
         true
     }
 
@@ -94,6 +109,7 @@ impl Pinned {
             request,
             event: event.clone(),
         });
+        self.sync();
         true
     }
 
@@ -106,6 +122,7 @@ impl Pinned {
         if let List::Ready(events) = &mut self.list {
             events.retain(|row| row.event != event);
         }
+        self.sync();
     }
 
     /// The unpin `request` failed: its row shows again, in its pin order. Returns whether it was
@@ -114,6 +131,7 @@ impl Pinned {
         match self.unpin_at(request) {
             Some(at) => {
                 self.unpins.remove(at);
+                self.sync();
                 true
             }
             None => false,
@@ -123,6 +141,27 @@ impl Pinned {
     /// The state of the list.
     pub fn list(&self) -> &List {
         &self.list
+    }
+
+    /// The virtualised list of the rows, for the view.
+    pub fn state(&self) -> &ListState<PinnedEvent> {
+        &self.rows
+    }
+
+    /// Handles a message of the rows' list (scroll, measures).
+    pub fn update(&mut self, message: virtual_list::Message) -> Task<virtual_list::Message> {
+        self.rows.update(message)
+    }
+
+    /// Brings the virtualised list up to `pinned_events()`.
+    fn sync(&mut self) {
+        let rows: Vec<PinnedEvent> = self
+            .pinned_events()
+            .unwrap_or_default()
+            .into_iter()
+            .cloned()
+            .collect();
+        self.rows.apply_diff(ListDiff::Reset(rows));
     }
 
     /// The rows to show, in pin order, without the ones being unpinned. `None` while the list is
@@ -206,15 +245,14 @@ pub fn view<'a>(pinned: &'a Pinned, members: &'a [Member], failed: bool) -> Elem
                 .spacing(tokens.space.x1)
                 .into()
             } else {
-                let last = rows.len() - 1;
-                let mut list = column![].spacing(tokens.space.x2).width(Length::Fill);
-                for (index, event) in rows.iter().copied().enumerate() {
-                    list = list.push(row_view(event, members));
-                    if index < last {
-                        list = list.push(separator::horizontal());
-                    }
-                }
-                scrollable(list).height(Length::Fill).into()
+                let items = pinned.state().items();
+                container(virtual_list::virtual_list(
+                    pinned.state(),
+                    move |event| divided(row_view(event, members), is_last(items, event)),
+                    |message| Message::List(Kind::Pinned, message),
+                ))
+                .height(Length::Fill)
+                .into()
             }
         }
     };

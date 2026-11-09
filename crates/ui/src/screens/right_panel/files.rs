@@ -3,20 +3,22 @@
 //! the "Load more" button at the end of the list.
 
 use iced::alignment::Vertical;
-use iced::widget::{column, container, row, scrollable, text};
+use iced::widget::{column, container, row, text};
 use iced::{Element, Length};
 use lattice_core::api::EventId;
 use lattice_core::api::media::MediaRef;
 use lattice_core::api::rooms::Member;
 use lattice_core::api::timeline::{MessageKind, RoomFile};
 
-use super::{ICON_SIZE, Message, Paged, back_button, display_name, paged_footer};
+use super::{
+    ICON_SIZE, Kind, Message, Paged, back_button, display_name, divided, is_last, paged_footer,
+};
 use crate::t;
 use crate::theme::{self, fonts};
 use crate::widgets::icon::{self, Icon};
 use crate::widgets::media::file_tile::size_label;
-use crate::widgets::separator;
 use crate::widgets::tooltip::{self, Position};
+use crate::widgets::virtual_list;
 
 /// Renders the files page: the rows so far, the state of the page in flight, and the footer.
 pub fn view<'a>(files: &'a Paged<RoomFile>, members: &'a [Member]) -> Element<'a, Message> {
@@ -54,14 +56,14 @@ pub fn view<'a>(files: &'a Paged<RoomFile>, members: &'a [Member]) -> Element<'a
             );
         }
     } else {
-        let mut list = column![].spacing(tokens.space.x2).width(Length::Fill);
-        for (index, file) in rows.iter().enumerate() {
-            list = list.push(row_view(file, members));
-            if index + 1 < rows.len() {
-                list = list.push(separator::horizontal());
-            }
-        }
-        page = page.push(scrollable(list).height(Length::Fill));
+        page = page.push(
+            container(virtual_list::virtual_list(
+                files.state(),
+                move |file| divided(row_view(file, members), is_last(rows, file)),
+                |message| Message::List(Kind::Files, message),
+            ))
+            .height(Length::Fill),
+        );
     }
 
     if let Some(footer) = paged_footer(

@@ -84,7 +84,14 @@ Each feature replaces the listed contract requests: mark them `done (<commit>)` 
     radio/toggle/dropdown labels;
   - 6.9 rest: drag reorder, create-space wizard, space settings tabs; 6.5b formatting toggle;
     room list "Settings" context entry.
-- [ ] **F11 Gaps from F4–F6**:
+- [x] **F11 Gaps from F4–F6** (partly: what is left moved to wave 4):
+  Done: right-panel people/threads/files/pinned on `virtual_list` (people rebuilt only while shown
+  and when changed; the widget's generation now comes from a global counter so a cleared list
+  drops stale measures); a failed space permissions read is retried on the next hierarchy diff;
+  `UnableToDecrypt` needs no UI (tiles already render UTDs from `TimelineContent`; the event is for
+  logs). Blocked: accessible labels — iced 0.14 has no accessibility tree (no accesskit), so a
+  label would reach only our dump, not screen readers (decision for W9/Em: iced upgrade or fork).
+  Not done: space bar and explore list virtual lists; encrypted files paging (local index query).
   - virtual list for the right-panel lists (threads, files, pinned) and the people list, space
     bar, explore list (perf debt);
   - an accessible-label widget option (row and icon buttons have only a tooltip);
