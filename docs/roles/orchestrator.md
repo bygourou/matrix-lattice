@@ -50,6 +50,16 @@ You need a type/command owned by another workstream → add
 `plan/contract-requests/<your-ws>-<n>.md` (what, why, proposed Rust signature). The owner
 implements it; W9 arbitrates breaking changes. Meanwhile build against a local stub.
 
+## Feature lane (W11)
+
+From wave 8 on, cross-layer work goes to the W11 feature lane instead of a contract
+request round-trip: one feature at a time, the whole slice in one branch (`ws/w11-features`):
+`core::api` types, the core handler, the UI screen, gallery fixtures and tests. Follow
+`docs/rules/core.md` and `docs/rules/ui.md` for the files you touch. Still out of scope:
+`Cargo.toml` (W9), `crates/platform` (W7), `crates/core/src/api/list.rs` and `runtime.rs`
+changes stay small and are listed in the report (W9 reviews them at merge). Commit once per
+feature (`F<n>: <title>`), then report to W9 and go on with the next feature.
+
 ## Brief template (≤ 1 page; the brief is the implementer's whole world)
 
 ```

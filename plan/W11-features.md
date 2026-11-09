@@ -1,0 +1,28 @@
+# W11 — Feature lane
+
+Vertical slices: each feature goes through `core::api`, the core handler, the UI screen
+and gallery fixtures in one branch (`ws/w11-features`, worktree `../lattice-w11`), so a
+screen never waits on a contract request. One feature at a time; commit `F<n>: <title>`,
+tick it here, report to W9. Ownership: `plan/ownership.txt` (w11). Rules: `docs/rules/core.md`,
+`docs/rules/ui.md`; role: `docs/roles/orchestrator.md` ("Feature lane").
+While W11 runs, W1, W2, W3, W5 and W6 stay paused (they share its files); W4, W7, W8 and
+W10 may run when they don't touch the same files.
+
+Each feature replaces the listed contract requests: mark them `done (<commit>)` there.
+
+- [ ] **F1 Space hierarchy, finished** — w6-10: pagination state on `SpaceChildren`
+  (end reached, failed page tied to its space), the UI hides "Load more" at the end and
+  shows an error state; then 6.9 rest: add/remove a child room, create-space dialog.
+- [ ] **F2 Account** — w6-11: own profile (display name, avatar), the account's email
+  addresses, change password, deactivate; the user settings Account tab (6.12a).
+- [ ] **F3 Room-state writes in order** — 2.15b (M3): one queue per room for aliases,
+  power levels and pins; keep unknown power-level keys. Core only.
+- [ ] **F4 Ignore users, threads list, files list** — w6-9: ignore/unignore (member
+  panel, user settings Security tab list), room threads list and room files list in the
+  right panel.
+- [ ] **F5 Composer editor per instance** — w6-8: per-instance editor id in the composer
+  widget; the thread composer gets its focus operations back.
+- [ ] **F6 Encryption wiring** — w4-1..w4-5: UTD hook on timelines, client built with
+  W4's encryption settings and the search index store, per-event shields shown on tiles,
+  "exclude insecure devices"; user settings Encryption and Sessions tabs (6.12b) where
+  the core contract exists.
