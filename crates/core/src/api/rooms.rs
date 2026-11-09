@@ -532,6 +532,16 @@ pub enum RoomsCmd {
         /// The index it takes among the top-level spaces.
         to: usize,
     },
+    /// Reads one page of the account's past notifications, newest first, answered by
+    /// [`RoomsEvt::Notifications`].
+    ListNotifications {
+        /// Request echoed in the answer.
+        request: RequestId,
+        /// Token of the page to read (`next` of the previous answer); `None` for the first.
+        from: Option<String>,
+        /// Only the notifications that highlight (mentions and keywords).
+        only_highlight: bool,
+    },
 }
 
 /// Events from the rooms area.
@@ -677,6 +687,15 @@ pub enum RoomsEvt {
         /// The pagination state.
         page: HierarchyPage,
     },
+    /// Answer to [`RoomsCmd::ListNotifications`].
+    Notifications {
+        /// The request being answered.
+        request: RequestId,
+        /// The notifications of this page, newest first. Events that cannot be read are left out.
+        items: Vec<NotificationEntry>,
+        /// Pass as `from` to get the next page; `None` at the end.
+        next: Option<String>,
+    },
 }
 
 /// Where the pagination of a space hierarchy stands.
@@ -712,6 +731,30 @@ pub struct NotificationItem {
     pub is_noisy: bool,
     /// Whether the push rules highlight it (a mention or keyword).
     pub is_highlight: bool,
+}
+
+/// One past notification, as the Notifications panel lists it. Plain text only.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct NotificationEntry {
+    /// The room the event is in.
+    pub room: RoomId,
+    /// The room's display name, or its ID when the room is not known locally.
+    pub room_name: String,
+    /// The event, so a click can open the room at it.
+    pub event: EventId,
+    /// The sender.
+    pub sender: UserId,
+    /// The sender's display name, or user ID when it has none.
+    pub sender_name: String,
+    /// The body as plain text. A generic text such as "Encrypted message" when the event is
+    /// still encrypted.
+    pub body: String,
+    /// `origin_server_ts`, milliseconds since the Unix epoch.
+    pub ts: u64,
+    /// The push rules highlight it (a mention or keyword).
+    pub is_highlight: bool,
+    /// The account has read it.
+    pub read: bool,
 }
 
 /// State of the sync loop, as the UI shows it (banner, spinner).

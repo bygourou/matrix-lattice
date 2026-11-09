@@ -204,6 +204,9 @@ pub enum Message {
     Search(screens::search::Message),
     /// Ctrl+F (Cmd+F on macOS): opens the message search when the setting allows it.
     SearchShortcut,
+    /// Alt+Shift+Down (`true`) or Alt+Shift+Up (`false`): opens the next or previous room with
+    /// unread messages.
+    UnreadRoom(bool),
     /// A message for the misc screen.
     Misc(screens::misc::Message),
     /// A message for the call screen.
@@ -824,6 +827,17 @@ impl App {
                 Task::none()
             }
             Message::SearchShortcut => Task::none(),
+            // Ignored while a dialog is open, so it is never replaced.
+            Message::UnreadRoom(forward) if self.overlay.is_none() => {
+                match self.room_list.unread_neighbour(forward) {
+                    Some(room) => {
+                        self.close_explore();
+                        self.open_room(&room)
+                    }
+                    None => Task::none(),
+                }
+            }
+            Message::UnreadRoom(_) => Task::none(),
             Message::CloseOverlay => {
                 match self.overlay {
                     Some(Overlay::QuickSwitcher) => {
@@ -1049,16 +1063,21 @@ impl App {
     /// hit's event and opens its room. The jump is set first, since opening the room takes it.
     fn search_intent(&mut self, intent: screens::search::Intent) -> Task<Message> {
         match intent {
-            screens::search::Intent::OpenEvent { room, event } => {
-                self.close_explore();
-                if !self.room_is_listed(&room) {
-                    return Task::none();
-                }
-                let jump = self.room.jump_to(room.clone(), event).map(Message::Room);
-                let open = self.open_room(&room);
-                Task::batch([jump, open])
-            }
+            screens::search::Intent::OpenEvent { room, event } => self.open_event(room, event),
         }
+    }
+
+    /// Closes the explore view, then jumps to `event` and opens `room`: a search hit or a
+    /// notification. The jump is set first, since opening the room takes it. Does nothing when
+    /// the room is not in the room list.
+    fn open_event(&mut self, room: RoomId, event: EventId) -> Task<Message> {
+        self.close_explore();
+        if !self.room_is_listed(&room) {
+            return Task::none();
+        }
+        let jump = self.room.jump_to(room.clone(), event).map(Message::Room);
+        let open = self.open_room(&room);
+        Task::batch([jump, open])
     }
 
     /// Handles what the room view asks for. Its composer and upload intents are 6.5.
@@ -1073,6 +1092,7 @@ impl App {
                 self.open_search();
                 Task::none()
             }
+            Intent::OpenNotifications => self.open_notifications(),
             Intent::UploadFiles(paths) => read_files(paths),
             Intent::Reply(key) => match self.room.event(&key) {
                 Some(event) => self.composer.reply_to(event).map(Message::Composer),
@@ -1126,6 +1146,24 @@ impl App {
             self.shell
                 .update(screens::shell::Message::ToggleRightPanel)
                 .map(Message::Shell)
+        }
+    }
+
+    /// Shows the notifications page of the right panel, and shows the panel when it is hidden:
+    /// the page takes its place, as the thread does. The panel is opened, never closed.
+    fn open_notifications(&mut self) -> Task<Message> {
+        let page = self
+            .right_panel
+            .update(screens::right_panel::Message::OpenNotifications)
+            .map(Message::RightPanel);
+        if self.shell.right_panel_open() {
+            page
+        } else {
+            let show = self
+                .shell
+                .update(screens::shell::Message::ToggleRightPanel)
+                .map(Message::Shell);
+            Task::batch([page, show])
         }
     }
 
@@ -1211,6 +1249,7 @@ impl App {
                 Task::none()
             }
             screens::right_panel::Intent::OpenThread(root) => self.open_thread(root),
+            screens::right_panel::Intent::OpenEvent { room, event } => self.open_event(room, event),
             screens::right_panel::Intent::SaveFile { source, name } => {
                 self.save_media(source, name)
             }
@@ -1859,6 +1898,7 @@ impl App {
             subs.push(self.composer.subscription().map(Message::Composer));
             subs.push(iced::event::listen_with(quick_switcher_shortcut));
             subs.push(iced::event::listen_with(search_shortcut));
+            subs.push(iced::event::listen_with(unread_shortcut));
             subs.push(iced::event::listen_with(escape_shortcut));
             subs.push(
                 self.dialogs
@@ -2308,6 +2348,28 @@ fn search_shortcut(
             modifiers,
             ..
         }) if modifiers.command() && key.eq_ignore_ascii_case("f") => Some(Message::SearchShortcut),
+        _ => None,
+    }
+}
+
+/// The unread room shortcut: Alt+Shift+Down opens the next room with unread messages, Alt+Shift+Up
+/// the previous one. The open dialog is checked by the app. It fires even when a widget captured
+/// the key: the composer has the focus most of the time, and Element's shortcut works from it.
+fn unread_shortcut(
+    event: iced::Event,
+    _status: iced::event::Status,
+    _window: iced::window::Id,
+) -> Option<Message> {
+    match event {
+        iced::Event::Keyboard(keyboard::Event::KeyPressed {
+            key: Key::Named(key),
+            modifiers,
+            ..
+        }) if modifiers.alt() && modifiers.shift() => match key {
+            keyboard::key::Named::ArrowDown => Some(Message::UnreadRoom(true)),
+            keyboard::key::Named::ArrowUp => Some(Message::UnreadRoom(false)),
+            _ => None,
+        },
         _ => None,
     }
 }
@@ -3701,6 +3763,120 @@ mod tests {
             Some("!second:lattice.test")
         );
         assert!(!app.search.is_open());
+    }
+
+    /// An arrow key press with `modifiers`, as the window reports it.
+    fn arrow_press(key: keyboard::key::Named, modifiers: keyboard::Modifiers) -> iced::Event {
+        iced::Event::Keyboard(keyboard::Event::KeyPressed {
+            key: Key::Named(key),
+            modified_key: Key::Named(key),
+            physical_key: keyboard::key::Physical::Unidentified(
+                keyboard::key::NativeCode::Unidentified,
+            ),
+            location: keyboard::Location::Standard,
+            modifiers,
+            text: None,
+            repeat: false,
+        })
+    }
+
+    #[test]
+    fn unread_shortcut_maps_alt_shift_arrows() {
+        let both = keyboard::Modifiers::ALT | keyboard::Modifiers::SHIFT;
+        let map = |event| {
+            unread_shortcut(
+                event,
+                iced::event::Status::Ignored,
+                iced::window::Id::unique(),
+            )
+        };
+
+        assert!(matches!(
+            map(arrow_press(keyboard::key::Named::ArrowDown, both)),
+            Some(Message::UnreadRoom(true))
+        ));
+        assert!(matches!(
+            map(arrow_press(keyboard::key::Named::ArrowUp, both)),
+            Some(Message::UnreadRoom(false))
+        ));
+        // Without Shift, or without Alt, the arrows are left to the room list and the composer.
+        assert!(
+            map(arrow_press(
+                keyboard::key::Named::ArrowDown,
+                keyboard::Modifiers::ALT
+            ))
+            .is_none()
+        );
+        assert!(
+            map(arrow_press(
+                keyboard::key::Named::ArrowUp,
+                keyboard::Modifiers::SHIFT
+            ))
+            .is_none()
+        );
+        assert!(map(arrow_press(keyboard::key::Named::Escape, both)).is_none());
+        // Also from the focused composer, which captures the arrows.
+        assert!(matches!(
+            unread_shortcut(
+                arrow_press(keyboard::key::Named::ArrowDown, both),
+                iced::event::Status::Captured,
+                iced::window::Id::unique(),
+            ),
+            Some(Message::UnreadRoom(true))
+        ));
+    }
+
+    #[test]
+    fn unread_room_message_opens_the_next_unread_room() {
+        let mut app = App::new(None);
+        app.screen = Screen::Shell;
+        let mut unread = room_summary("!unread:lattice.test", Membership::Joined);
+        unread.unread_count = 2;
+        let _ = app.room_list.on_diff(ListDiff::Reset(vec![
+            room_summary("!read:lattice.test", Membership::Joined),
+            unread,
+        ]));
+
+        let _ = app.update(Message::UnreadRoom(true));
+        assert_eq!(
+            app.room.current().map(RoomId::as_str),
+            Some("!unread:lattice.test")
+        );
+    }
+
+    #[test]
+    fn unread_room_message_is_ignored_while_a_dialog_is_open() {
+        let mut app = App::new(None);
+        app.screen = Screen::Shell;
+        let mut unread = room_summary("!unread:lattice.test", Membership::Joined);
+        unread.unread_count = 2;
+        let _ = app.room_list.on_diff(ListDiff::Reset(vec![unread]));
+        let _ = app.update(Message::OpenQuickSwitcher);
+        assert_eq!(app.overlay, Some(Overlay::QuickSwitcher));
+
+        let _ = app.update(Message::UnreadRoom(true));
+        assert!(app.room.current().is_none());
+        assert_eq!(app.overlay, Some(Overlay::QuickSwitcher));
+    }
+
+    #[test]
+    fn notifications_bell_opens_the_page_and_shows_the_panel() {
+        let (handle, mut endpoint) = CoreHandle::channel();
+        let mut app = App::new(Some(handle));
+        let _ = sent(&mut endpoint);
+        app.room
+            .open(room_summary("!design:lattice.test", Membership::Joined));
+        let _ = app.room.update(screens::room::Message::OpenNotifications);
+        let _ = app.flush();
+
+        assert!(
+            app.shell.right_panel_open(),
+            "the notifications page takes the right panel's place"
+        );
+        assert!(sent(&mut endpoint).iter().any(|cmd| matches!(
+            cmd,
+            Command::Rooms(lattice_core::api::rooms::RoomsCmd::ListNotifications { .. })
+        )));
     }
 
     /// An Escape key press, as the window reports it.

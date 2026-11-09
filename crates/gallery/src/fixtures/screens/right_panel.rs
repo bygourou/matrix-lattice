@@ -1,7 +1,9 @@
 //! Fixtures for the right panel (W6, task 6.7a): plain `lattice_core::api` data, no network.
 
 use lattice_core::api::media::MediaRef;
-use lattice_core::api::rooms::{Member, MemberState, Membership, PinnedEvent, RoomSummary};
+use lattice_core::api::rooms::{
+    Member, MemberState, Membership, NotificationEntry, PinnedEvent, RoomSummary,
+};
 use lattice_core::api::timeline::{FileInfo, ImageInfo, MessageKind, RoomFile, ThreadRoot};
 use lattice_core::api::{EventId, MxcUri, RoomId, UserId};
 
@@ -174,6 +176,67 @@ pub fn files_long() -> Vec<RoomFile> {
             )
         })
         .collect()
+}
+
+/// ID of the second room of the notifications fixtures.
+pub const TEAM_ROOM_ID: &str = "!team:lattice.test";
+/// Name of the second room of the notifications fixtures.
+pub const TEAM_ROOM_NAME: &str = "Lattice team";
+
+/// The notifications of the fixtures, newest first: a read one from Bob, a highlight from Alice
+/// in the other room, an unread one with a long body, and a read one from Alice.
+pub fn notifications() -> Vec<NotificationEntry> {
+    let long_body = "Here is the long agenda for the design review, with every topic we want to \
+        cover before the release and the questions we still have for the accessibility team";
+    vec![
+        NotificationEntry {
+            read: true,
+            ..notification("$notif-1", BOB, "Bob", "Can we move the review to Friday?")
+        },
+        NotificationEntry {
+            room: RoomId::from(TEAM_ROOM_ID),
+            room_name: TEAM_ROOM_NAME.to_owned(),
+            is_highlight: true,
+            ..notification(
+                "$notif-2",
+                ALICE,
+                "Alice",
+                "Bob, the tiles are ready for review",
+            )
+        },
+        notification("$notif-3", CAROL, CAROL, long_body),
+        NotificationEntry {
+            read: true,
+            ..notification("$notif-4", ALICE, "Alice", "Short")
+        },
+    ]
+}
+
+/// A longer list of notifications, for the `notifications_long` fixture: more rows than the panel
+/// shows at once, and a next page.
+pub fn notifications_long() -> Vec<NotificationEntry> {
+    (1..=12)
+        .map(|index| {
+            let event = format!("$long-notif-{index}");
+            let body = format!("Notification number {index} in the design review");
+            notification(&event, ALICE, "Alice", &body)
+        })
+        .collect()
+}
+
+/// A notification of the fixtures, in the room of the fixtures and unread.
+fn notification(event: &str, sender: &str, sender_name: &str, body: &str) -> NotificationEntry {
+    NotificationEntry {
+        room: room_id(),
+        room_name: ROOM_NAME.to_owned(),
+        event: EventId::from(event),
+        sender: UserId::from(sender),
+        sender_name: sender_name.to_owned(),
+        body: body.to_owned(),
+        ts: 1_700_000_000_000,
+        is_highlight: false,
+        read: false,
+    }
 }
 
 /// A thread root of the fixtures, sent at the same time for all of them.

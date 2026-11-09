@@ -30,7 +30,11 @@ use crate::registry::{Page, PageMsg, PageView};
 /// next page failed: the retry), `files` (the files of the room), `files_loading` (the first page
 /// not answered yet), `files_empty` (no file), `files_long` (more files than fit, with the "Load
 /// more" button), `files_failed` (the core could not list them), `member_ignored` (Carol, whom we ignore: the
-/// button stops ignoring), and `member_not_ignored` (Carol, not ignored: the button ignores her).
+/// button stops ignoring), `member_not_ignored` (Carol, not ignored: the button ignores her),
+/// `notifications` (the notifications, read and unread, a highlight), `notifications_loading` (the
+/// first page not answered yet), `notifications_empty` (none), `notifications_long` (more
+/// notifications than fit, with the "Load more" button), and `notifications_failed` (the core
+/// could not list them).
 pub fn page() -> Page {
     Page {
         name: "right_panel",
@@ -68,6 +72,11 @@ pub fn page() -> Page {
             "files_failed",
             "member_ignored",
             "member_not_ignored",
+            "notifications",
+            "notifications_loading",
+            "notifications_empty",
+            "notifications_long",
+            "notifications_failed",
         ],
         build,
     }
@@ -269,6 +278,46 @@ fn build(fixture: &str) -> Box<dyn PageView> {
                 }
             }
         }
+        "notifications"
+        | "notifications_loading"
+        | "notifications_empty"
+        | "notifications_long"
+        | "notifications_failed" => {
+            let _ = state.update(PanelMessage::OpenNotifications);
+            let request = find_request(&mut state, |command| match command {
+                Command::Rooms(RoomsCmd::ListNotifications { request, .. }) => Some(*request),
+                _ => None,
+            });
+            if let Some(request) = request {
+                match fixture {
+                    "notifications" => state.on_event(&Event::Rooms(RoomsEvt::Notifications {
+                        request,
+                        items: fixtures::notifications(),
+                        next: None,
+                    })),
+                    "notifications_long" => {
+                        state.on_event(&Event::Rooms(RoomsEvt::Notifications {
+                            request,
+                            items: fixtures::notifications_long(),
+                            next: Some("gallery-token".to_owned()),
+                        }))
+                    }
+                    "notifications_empty" => {
+                        state.on_event(&Event::Rooms(RoomsEvt::Notifications {
+                            request,
+                            items: Vec::new(),
+                            next: None,
+                        }))
+                    }
+                    "notifications_failed" => state.on_event(&Event::Error {
+                        area: Area::Rooms,
+                        request: Some(request),
+                        kind: ErrorKind::Network,
+                    }),
+                    _ => {}
+                }
+            }
+        }
         "member_ignored" | "member_not_ignored" => {
             let _ = state.update(PanelMessage::OpenPeople);
             let _ = state.update(PanelMessage::OpenMember(fixtures::user(fixtures::CAROL)));
@@ -333,6 +382,9 @@ impl PanelPage {
                     format!("intent: open thread {}", root.as_str())
                 }
                 PanelIntent::SaveFile { name, .. } => format!("intent: save file {name}"),
+                PanelIntent::OpenEvent { room, event } => {
+                    format!("intent: open event {} in {}", event.as_str(), room.as_str())
+                }
             };
             self.log.push(line);
         }
@@ -640,5 +692,42 @@ mod tests {
         let out = dump("member_not_ignored");
         assert!(out.contains("Ignore"), "{out}");
         assert!(!out.contains("Stop ignoring"), "{out}");
+    }
+
+    #[test]
+    fn notifications_lists_rooms_senders_and_bodies() {
+        let out = dump("notifications");
+        assert!(out.contains("Notifications"), "{out}");
+        assert!(out.contains(fixtures::ROOM_NAME), "{out}");
+        assert!(out.contains(fixtures::TEAM_ROOM_NAME), "{out}");
+        assert!(out.contains("Can we move the review to Friday?"), "{out}");
+        assert!(out.contains("Bob"), "{out}");
+        assert!(!out.contains("Load more"), "{out}");
+    }
+
+    #[test]
+    fn notifications_empty_says_all_caught_up() {
+        let out = dump("notifications_empty");
+        assert!(out.contains("all caught up"), "{out}");
+    }
+
+    #[test]
+    fn notifications_loading_says_loading() {
+        let out = dump("notifications_loading");
+        assert!(out.contains("Loading notifications"), "{out}");
+    }
+
+    #[test]
+    fn notifications_failed_says_so_and_retries() {
+        let out = dump("notifications_failed");
+        assert!(out.contains("Failed to load notifications"), "{out}");
+        assert!(out.contains("Retry"), "{out}");
+    }
+
+    #[test]
+    fn notifications_long_offers_load_more() {
+        let out = dump("notifications_long");
+        assert!(out.contains("Notification number 1 in"), "{out}");
+        assert!(out.contains("Load more"), "{out}");
     }
 }

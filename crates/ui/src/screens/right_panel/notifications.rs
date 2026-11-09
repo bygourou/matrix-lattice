@@ -1,0 +1,159 @@
+//! Notifications: the page listing the account's past notifications, newest first, from the
+//! server, one page at a time. The list is account-wide, not tied to the open room. Each row
+//! names the room, the sender and the body, and shows its time; a click opens the room at the
+//! event. The next page comes from the "Load more" button at the end of the list.
+
+use iced::widget::text::Wrapping;
+use iced::widget::{column, container, row, text};
+use iced::{Element, Length};
+use lattice_core::api::rooms::NotificationEntry;
+
+use super::{Kind, Message, Paged, back_button, divided, is_last, paged_footer};
+use crate::t;
+use crate::theme::{self, fonts};
+use crate::widgets::badge;
+use crate::widgets::button;
+use crate::widgets::time::{ClockFormat, local_zone, timeline_time};
+use crate::widgets::virtual_list;
+
+/// Renders the notifications page: the rows so far, the state of the page in flight, and the
+/// footer.
+pub fn view<'a>(notifications: &'a Paged<NotificationEntry>) -> Element<'a, Message> {
+    let tokens = theme::active();
+    let colors = &tokens.colors;
+
+    let title = text(t!("w11-notif-title"))
+        .size(tokens.font.size_heading_sm)
+        .font(fonts::weight(tokens.font.weight_semibold))
+        .color(colors.text_primary);
+    let mut page = column![back_button(), title]
+        .spacing(tokens.space.x3)
+        .width(Length::Fill)
+        .height(Length::Fill);
+
+    let rows = notifications.rows();
+    if rows.is_empty() {
+        if notifications.loading() {
+            page = page.push(
+                text(t!("w11-notif-loading"))
+                    .size(tokens.font.size_body_sm)
+                    .color(colors.text_secondary),
+            );
+        } else if notifications.loaded() && !notifications.failed() && !notifications.has_next() {
+            page = page.push(
+                column![
+                    text(t!("w11-notif-empty-heading"))
+                        .size(tokens.font.size_body_md)
+                        .color(colors.text_primary),
+                    text(t!("w11-notif-empty-description"))
+                        .size(tokens.font.size_body_sm)
+                        .color(colors.text_secondary),
+                ]
+                .spacing(tokens.space.x1),
+            );
+        }
+    } else {
+        page = page.push(
+            container(virtual_list::virtual_list(
+                notifications.state(),
+                move |entry| {
+                    let index = index_of(rows, entry);
+                    divided(row_view(entry, index), is_last(rows, entry))
+                },
+                |message| Message::List(Kind::Notifications, message),
+            ))
+            .height(Length::Fill),
+        );
+    }
+
+    if let Some(footer) = paged_footer(
+        notifications,
+        t!("w11-notif-failed"),
+        Message::OpenNotifications,
+        Message::LoadMoreNotifications,
+    ) {
+        page = page.push(footer);
+    }
+
+    container(page)
+        .padding(tokens.space.x4)
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .into()
+}
+
+/// The position of `item` in `items`, by address: the row closure of a virtual list gets no
+/// index (see [`super::is_last`]). `None` when `item` is not in `items`.
+fn index_of<T>(items: &[T], item: &T) -> Option<usize> {
+    items
+        .iter()
+        .position(|candidate| std::ptr::eq(candidate, item))
+}
+
+/// One notification: the room name (in the accent colour when it highlights), the time, a dot
+/// while it is unread, the sender, and the body on one line. The whole row opens the event; it
+/// is disabled when its position in the list is not known.
+fn row_view<'a>(entry: &'a NotificationEntry, index: Option<usize>) -> Element<'a, Message> {
+    let tokens = theme::active();
+    let colors = &tokens.colors;
+
+    let room_colour = if entry.is_highlight {
+        colors.text_action_accent
+    } else {
+        colors.text_primary
+    };
+    let room = container(
+        text(entry.room_name.as_str())
+            .size(tokens.font.size_body_md)
+            .font(fonts::weight(tokens.font.weight_semibold))
+            .color(room_colour)
+            .wrapping(Wrapping::None),
+    )
+    .width(Length::Fill)
+    .clip(true);
+
+    let mut heading = row![]
+        .spacing(tokens.space.x2)
+        .align_y(iced::alignment::Vertical::Center);
+    if !entry.read {
+        heading = heading.push(badge::dot::<Message>(badge::Kind::Highlight));
+    }
+    heading = heading.push(room);
+    let when = timeline_time(entry.ts, &local_zone(), ClockFormat::H24);
+    if !when.is_empty() {
+        heading = heading.push(
+            text(when)
+                .size(tokens.font.size_body_xs)
+                .color(colors.text_secondary),
+        );
+    }
+
+    let body = container(
+        text(entry.body.as_str())
+            .size(tokens.font.size_body_sm)
+            .color(colors.text_secondary)
+            .wrapping(Wrapping::None),
+    )
+    .width(Length::Fill)
+    .clip(true);
+    let details = column![
+        heading,
+        text(entry.sender_name.as_str())
+            .size(tokens.font.size_body_sm)
+            .color(colors.text_secondary),
+        body,
+    ]
+    .spacing(tokens.space.x1)
+    .width(Length::Fill);
+
+    let label = t!(
+        "w11-notif-row-label",
+        room = entry.room_name.as_str(),
+        sender = entry.sender_name.as_str(),
+        body = entry.body.as_str()
+    );
+    button::labelled(
+        button::content(details, index.map(Message::OpenNotification)),
+        &label,
+    )
+}
