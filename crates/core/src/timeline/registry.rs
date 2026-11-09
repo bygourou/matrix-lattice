@@ -931,8 +931,11 @@ async fn set_focus(
 #[cfg(test)]
 mod tests {
     use futures_util::FutureExt;
+    use matrix_sdk::deserialized_responses::TimelineEvent;
+    use matrix_sdk::ruma::events::AnySyncTimelineEvent;
+    use matrix_sdk::ruma::serde::Raw;
     use matrix_sdk::ruma::{event_id, room_id};
-    use matrix_sdk::test_utils::mocks::MatrixMockServer;
+    use matrix_sdk::test_utils::mocks::{MatrixMockServer, RoomContextResponseTemplate};
     use serde_json::{Value, json};
     use tokio::sync::broadcast;
     use wiremock::matchers::{method, path, path_regex};
@@ -1397,6 +1400,58 @@ mod tests {
         })
         .await;
         assert!(got.is_some(), "no Focused event");
+    }
+
+    #[tokio::test]
+    async fn focus_before_subscribe_lists_the_focused_event() {
+        let (server, client) = logged_in_room().await;
+        let (_dir, ctx, mut rx) = context(&client);
+        let reg = Registry::default();
+        let room = RoomId::from(ROOM);
+        // The `room_id!` literal is ROOM.
+        server
+            .mock_room_event_context()
+            .room(room_id!("!room:localhost"))
+            .ok(RoomContextResponseTemplate::new(
+                TimelineEvent::from_plaintext(
+                    serde_json::from_value::<Raw<AnySyncTimelineEvent>>(text(
+                        "$target:localhost",
+                        "target",
+                    ))
+                    .expect("event parses"),
+                ),
+            ))
+            .mount()
+            .await;
+        let request = RequestId::next();
+
+        // No list runs yet: the focus is answered before the first Reset.
+        focus(
+            &reg,
+            request,
+            room.clone(),
+            Some(EventId::from("$target:localhost")),
+            &ctx,
+        )
+        .await;
+        let got = await_event(&mut rx, TIMEOUT, |evt| {
+            matches!(evt, Event::Timeline(TimelineEvt::Focused { request: got, .. }) if *got == request)
+        })
+        .await;
+        assert!(got.is_some(), "no Focused event");
+
+        // The first Reset of the list shows the focused event.
+        let (sink, mut stream) = list_channel::<TimelineItem>(LIST_CAPACITY);
+        subscribe(
+            &reg,
+            ListSubscription::new(ListKey::Timeline(room.clone()), sink),
+            &ctx,
+        )
+        .await;
+        match next_diff(&mut stream).await {
+            ListDiff::Reset(items) if has_event(&items, "$target:localhost") => {}
+            other => panic!("the first Reset lacks the focused event: {other:?}"),
+        }
     }
 
     #[tokio::test]

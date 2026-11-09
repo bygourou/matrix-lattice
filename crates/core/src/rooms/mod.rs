@@ -12,6 +12,7 @@ mod ignore;
 mod invites;
 mod join;
 mod members;
+mod notif_list;
 mod notifications;
 mod notify;
 mod pins;
@@ -356,6 +357,11 @@ impl AreaHandler for RoomsHandler {
             } => {
                 account_rules::set_email(request, email, enabled, ctx).await;
             }
+            RoomsCmd::ListNotifications {
+                request,
+                from,
+                only_highlight,
+            } => notif_list::list(request, from, only_highlight, ctx).await,
             RoomsCmd::SetSpaceScope { scope } => spaces::set_scope(scope, &self.state),
             RoomsCmd::LoadMoreSpaceChildren { space } => {
                 space_hierarchy::load_more(space, ctx).await;

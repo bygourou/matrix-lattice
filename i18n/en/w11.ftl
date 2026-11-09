@@ -348,3 +348,11 @@ w11-search-index-disabled = Local index off: encrypted messages are not searched
 w11-search-index-idle = Local index up to date
 w11-search-index-crawling = Indexing history: { $done } of { $total } rooms
 w11-search-index-unreadable = Local index unreadable
+
+# Notifications panel (F18b), from element-web NotificationPanel.tsx.
+w11-notif-title = Notifications
+w11-notif-empty-heading = You're all caught up
+w11-notif-empty-description = You have no visible notifications.
+w11-notif-loading = Loading notifications…
+w11-notif-failed = Failed to load notifications
+w11-notif-row-label = { $room } — { $sender }: { $body }

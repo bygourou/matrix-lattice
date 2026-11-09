@@ -233,6 +233,7 @@ fn kind_of(err: &TimelineError) -> ErrorKind {
 #[cfg(test)]
 mod tests {
     use std::pin::pin;
+    use std::sync::atomic::{AtomicU64, Ordering};
     use std::time::Duration;
 
     use futures_util::StreamExt;
@@ -272,12 +273,15 @@ mod tests {
         (dir, ctx, rx)
     }
 
-    /// Syncs `events` into `ROOM`. Each call answers with its own batch, once.
+    /// Syncs `events` into `ROOM`. Each call answers with its own batch, once. Every batch
+    /// has a new token: a sync that repeats the last one is taken for a replay.
     async fn sync_events(server: &MatrixMockServer, client: &Client, events: Value) {
+        static BATCH: AtomicU64 = AtomicU64::new(10);
+        let batch = BATCH.fetch_add(1, Ordering::Relaxed);
         Mock::given(method("GET"))
             .and(path("/_matrix/client/v3/sync"))
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-                "next_batch": "s2",
+                "next_batch": format!("s{batch}"),
                 "rooms": { "join": { ROOM: {
                     "timeline": { "events": events, "limited": false, "prev_batch": "t1" },
                     "state": { "events": [] }
@@ -492,6 +496,18 @@ mod tests {
         })
         .await;
         assert!(edited.edited, "the row is not marked as edited");
+        // The local echo already shows the edit on the row, but only the server's echo adds
+        // the revision to the history: this proves the remote edit was applied.
+        let revisions = timeline
+            .edit_revisions(event_id!("$orig:localhost"))
+            .await
+            .expect("the edit history is readable");
+        let bodies: Vec<String> = revisions
+            .iter()
+            .filter_map(revision_to_vm)
+            .map(|rev| rev.body)
+            .collect();
+        assert_eq!(bodies, ["first", "second"]);
     }
 
     #[tokio::test]

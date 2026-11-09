@@ -312,6 +312,33 @@ impl State {
         self.selected.as_ref()
     }
 
+    /// The next (`forward`) or previous room with unread messages, in list order, wrapping
+    /// around the list. From the selected row it skips that row; with nothing selected the
+    /// search starts at the top (forward) or the bottom (backward), inclusive. `None` when no
+    /// other room is unread.
+    pub fn unread_neighbour(&self, forward: bool) -> Option<RoomId> {
+        let rooms = self.list.items();
+        let len = rooms.len();
+        let selected = self.selected_index();
+        // Rows visited, in order: every row but the selected one, which comes last when wrapping.
+        let steps = if selected.is_some() {
+            len.saturating_sub(1)
+        } else {
+            len
+        };
+        let order = move |step: usize| match (selected, forward) {
+            (None, true) => step,
+            (None, false) => len - 1 - step,
+            (Some(index), true) => (index + step + 1) % len,
+            (Some(index), false) => (index + len - (step + 1)) % len,
+        };
+        (0..steps)
+            .map(order)
+            .filter_map(|index| rooms.get(index))
+            .find(|room| is_unread(room))
+            .map(|room| room.id.clone())
+    }
+
     /// The rooms loaded so far, in list order (the quick switcher searches them).
     pub fn rooms(&self) -> &[RoomSummary] {
         self.list.items()
@@ -472,13 +499,19 @@ fn shortcut(
     }
 }
 
+/// Whether `room` has unread messages, highlights included, or is marked unread.
+fn is_unread(room: &RoomSummary) -> bool {
+    room.unread_count > 0 || room.highlight_count > 0 || room.marked_unread
+}
+
 /// The message of a key press: Escape cancels the leave dialog (a no-op when none is open),
 /// Alt with ArrowUp or ArrowDown selects a row, anything else means nothing.
 fn shortcut_message(key: &Key, modifiers: Modifiers) -> Option<Message> {
     if matches!(key, Key::Named(Named::Escape)) {
         return Some(Message::CancelLeave);
     }
-    if !modifiers.alt() {
+    // Alt+Shift+Arrow is the unread shortcut (app), not a list selection.
+    if !modifiers.alt() || modifiers.shift() {
         return None;
     }
     match key {
@@ -715,6 +748,13 @@ mod tests {
         ));
         assert!(shortcut_message(&Key::Named(Named::ArrowDown), Modifiers::empty()).is_none());
         assert!(shortcut_message(&Key::Named(Named::Enter), alt).is_none());
+        assert!(
+            shortcut_message(
+                &Key::Named(Named::ArrowDown),
+                Modifiers::ALT | Modifiers::SHIFT
+            )
+            .is_none()
+        );
     }
 
     #[test]
@@ -1130,5 +1170,70 @@ mod tests {
         let entries = menu_entries(&target, &ext, &ctx);
         assert_eq!(entry_labels(&entries), entry_labels(&own));
         assert!(!matches!(entries.last(), Some(Item::Separator)));
+    }
+
+    /// A state holding the rooms `ids`; the rooms in `unread` have an unread message.
+    fn with_unread(ids: &[&str], unread: &[&str]) -> State {
+        let mut state = State::default();
+        let rooms = ids
+            .iter()
+            .map(|id| {
+                let mut summary = room(id);
+                summary.unread_count = u64::from(unread.contains(id));
+                summary
+            })
+            .collect();
+        let _task = state.on_diff(ListDiff::Reset(rooms));
+        state
+    }
+
+    #[test]
+    fn unread_neighbour_wraps_forward() {
+        let mut state = with_unread(&["!a", "!b", "!c", "!d"], &["!a", "!c"]);
+
+        // From the selected room "!c", the search goes on to "!d", then wraps to "!a".
+        state.selected = Some(RoomId::from("!c"));
+        assert_eq!(state.unread_neighbour(true), Some(RoomId::from("!a")));
+
+        // From "!b" the next unread room is "!c".
+        state.selected = Some(RoomId::from("!b"));
+        assert_eq!(state.unread_neighbour(true), Some(RoomId::from("!c")));
+
+        // With nothing selected, forward starts at the top.
+        state.selected = None;
+        assert_eq!(state.unread_neighbour(true), Some(RoomId::from("!a")));
+    }
+
+    #[test]
+    fn unread_neighbour_goes_backward() {
+        let mut state = with_unread(&["!a", "!b", "!c", "!d"], &["!a", "!c"]);
+
+        // From "!c" the previous unread room is "!a", skipping "!c" itself.
+        state.selected = Some(RoomId::from("!c"));
+        assert_eq!(state.unread_neighbour(false), Some(RoomId::from("!a")));
+
+        // From "!a" the search wraps to the bottom and finds "!c".
+        state.selected = Some(RoomId::from("!a"));
+        assert_eq!(state.unread_neighbour(false), Some(RoomId::from("!c")));
+
+        // With nothing selected, backward starts at the bottom.
+        state.selected = None;
+        assert_eq!(state.unread_neighbour(false), Some(RoomId::from("!c")));
+    }
+
+    #[test]
+    fn unread_neighbour_none_without_unread() {
+        let mut state = with_unread(&["!a", "!b"], &[]);
+        state.selected = Some(RoomId::from("!a"));
+        assert_eq!(state.unread_neighbour(true), None);
+        assert_eq!(state.unread_neighbour(false), None);
+
+        // The selected room is the only unread one: it is not its own neighbour.
+        let mut only = with_unread(&["!a", "!b"], &["!a"]);
+        only.selected = Some(RoomId::from("!a"));
+        assert_eq!(only.unread_neighbour(true), None);
+        assert_eq!(only.unread_neighbour(false), None);
+
+        assert_eq!(State::default().unread_neighbour(true), None);
     }
 }

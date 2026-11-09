@@ -117,11 +117,7 @@ async fn to_item(
         .display_name()
         .await
         .map_or_else(|_| room.room_id().to_string(), |name| name.to_string());
-    let sender_name = match room.get_member_no_sync(sender).await {
-        Ok(Some(member)) => member.display_name().map(str::to_owned),
-        _ => None,
-    }
-    .unwrap_or_else(|| sender.to_string());
+    let sender_name = sender_name(room, sender).await;
 
     Some(NotificationItem {
         room: RoomId::from(room.room_id().as_str()),
@@ -138,9 +134,19 @@ async fn to_item(
     })
 }
 
+/// The sender's display name in `room` from the local state, or the user ID when it has none.
+/// No request is made: a member missing from the local state gets the user ID.
+pub(super) async fn sender_name(room: &Room, sender: &UserId) -> String {
+    match room.get_member_no_sync(sender).await {
+        Ok(Some(member)) => member.display_name().map(str::to_owned),
+        _ => None,
+    }
+    .unwrap_or_else(|| sender.to_string())
+}
+
 /// The plain body of an event: the text of a message, or a fixed text when the event is still
 /// encrypted.
-fn body_of(event: &AnySyncTimelineEvent) -> String {
+pub(super) fn body_of(event: &AnySyncTimelineEvent) -> String {
     match event {
         AnySyncTimelineEvent::MessageLike(AnySyncMessageLikeEvent::RoomMessage(
             SyncMessageLikeEvent::Original(message),

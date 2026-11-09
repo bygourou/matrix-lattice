@@ -1,6 +1,7 @@
 //! Right panel: room info (6.7). The summary of the open room, its people list and the info of one
 //! member, the pinned messages, the threads and the files of the room (from the server, one page
-//! at a time), the extensions (placeholder) and the link to the room settings.
+//! at a time), the notifications of the account (the same way, account-wide), the extensions
+//! (placeholder) and the link to the room settings.
 //! The app gives it the open room ([`State::set_room`]) and the diffs of the room's member list
 //! ([`State::on_members`]); the composer's autocomplete reads the same list through
 //! [`State::members`]. Commands to the core go out through [`State::take_outbox`], requests to
@@ -8,6 +9,7 @@
 
 mod files;
 mod member;
+mod notifications;
 mod people;
 mod pinned;
 mod summary;
@@ -18,7 +20,9 @@ use std::collections::HashSet;
 use iced::widget::{column, container, text};
 use iced::{Element, Length, Padding, Task};
 use lattice_core::api::media::MediaRef;
-use lattice_core::api::rooms::{Member, MemberState, RoomSummary, RoomsCmd, RoomsEvt};
+use lattice_core::api::rooms::{
+    Member, MemberState, NotificationEntry, RoomSummary, RoomsCmd, RoomsEvt,
+};
 use lattice_core::api::timeline::{RoomFile, ThreadRoot};
 use lattice_core::api::{
     Command, Event, EventId, ListDiff, RequestId, RoomId, TimelineCmd, TimelineEvt, UserId,
@@ -69,6 +73,8 @@ pub struct State {
     threads: Paged<ThreadRoot>,
     /// The files of the open room, one page at a time.
     files: Paged<RoomFile>,
+    /// The notifications of the account, newest first, one page at a time.
+    notifications: Paged<NotificationEntry>,
     /// The users we ignore, as the core last listed them.
     ignored: HashSet<UserId>,
     /// The ignored-users list asked for, while its answer is awaited.
@@ -101,6 +107,8 @@ pub enum Page {
     Threads,
     /// The files of the room, from the server.
     Files,
+    /// The notifications of the account, from the server.
+    Notifications,
     /// The extensions (placeholder).
     Extensions,
 }
@@ -289,6 +297,8 @@ pub enum Kind {
     Threads,
     /// The files.
     Files,
+    /// The notifications.
+    Notifications,
 }
 
 /// Screen messages.
@@ -338,6 +348,12 @@ pub enum Message {
     OpenFiles,
     /// Loads the next page of files (or retries the failed one).
     LoadMoreFiles,
+    /// Opens the notifications of the account, first page.
+    OpenNotifications,
+    /// Loads the next page of notifications (or retries the failed one).
+    LoadMoreNotifications,
+    /// Opens the room of the notification at this position of the list, at its event.
+    OpenNotification(usize),
     /// Opens the thread rooted on this event.
     OpenThreadRoot(EventId),
     /// Asks where to save the file of this event, then downloads it.
@@ -361,6 +377,8 @@ pub enum Intent {
     OpenThread(EventId),
     /// Save a file of the room: the source to download, and the name it has.
     SaveFile { source: MediaRef, name: String },
+    /// Open the room at this event (a notification was clicked).
+    OpenEvent { room: RoomId, event: EventId },
 }
 
 impl State {
@@ -381,6 +399,7 @@ impl State {
             self.threads.clear();
             self.files.clear();
             self.ignored.clear();
+            // The notifications are the account's, not the room's: they stay.
             self.ignored_request = None;
             self.ignoring = None;
             self.cancel_confirm();
@@ -461,6 +480,14 @@ impl State {
                     self.files.answer(*request, files.clone(), next.clone());
                 }
             }
+            Event::Rooms(RoomsEvt::Notifications {
+                request,
+                items,
+                next,
+            }) => {
+                self.notifications
+                    .answer(*request, items.clone(), next.clone());
+            }
             Event::Error {
                 request: Some(request),
                 ..
@@ -468,6 +495,7 @@ impl State {
                 if self.pinned.fail(*request)
                     || self.threads.fail(*request)
                     || self.files.fail(*request)
+                    || self.notifications.fail(*request)
                 {
                     return;
                 }
@@ -503,6 +531,11 @@ impl State {
         &self.files
     }
 
+    /// The notifications of the account, for the page and the tests.
+    pub fn notifications(&self) -> &Paged<NotificationEntry> {
+        &self.notifications
+    }
+
     /// Whether `user` is ignored, as the core last listed them.
     pub fn is_ignored(&self, user: &UserId) -> bool {
         self.ignored.contains(user)
@@ -525,6 +558,9 @@ impl State {
             Message::LoadMoreThreads => self.load_more_threads(),
             Message::OpenFiles => self.open_files(),
             Message::LoadMoreFiles => self.load_more_files(),
+            Message::OpenNotifications => self.open_notifications(),
+            Message::LoadMoreNotifications => self.load_more_notifications(),
+            Message::OpenNotification(index) => self.open_notification(index),
             Message::OpenThreadRoot(root) => self.intents.push(Intent::OpenThread(root)),
             Message::SaveFile(event) => {
                 if let Some((source, name)) = files::save_target(self.files.rows(), &event) {
@@ -545,6 +581,7 @@ impl State {
                     Page::Pinned => self.pinned.clear(),
                     Page::Threads => self.threads.clear(),
                     Page::Files => self.files.clear(),
+                    Page::Notifications => self.notifications.clear(),
                     _ => {}
                 }
                 let page = match self.page {
@@ -554,6 +591,7 @@ impl State {
                     | Page::Pinned
                     | Page::Threads
                     | Page::Files
+                    | Page::Notifications
                     | Page::Extensions => Page::Summary,
                 };
                 self.failed = false;
@@ -638,6 +676,7 @@ impl State {
             Page::Pinned => pinned::view(&self.pinned, &self.members, self.failed),
             Page::Threads => threads::view(&self.threads, &self.members),
             Page::Files => files::view(&self.files, &self.members),
+            Page::Notifications => notifications::view(&self.notifications),
             Page::Extensions => extensions_view(),
             Page::Member(user) => match self.members.iter().find(|m| &m.id == user) {
                 Some(member) => {
@@ -735,6 +774,44 @@ impl State {
                 room,
                 from: Some(from),
             }));
+        }
+    }
+
+    /// Opens the notifications of the account, first page. A new open replaces the request of the
+    /// previous one. Not tied to the open room.
+    fn open_notifications(&mut self) {
+        let request = RequestId::next();
+        self.notifications.open(request);
+        self.set_page(Page::Notifications);
+        self.outbox
+            .push(Command::Rooms(RoomsCmd::ListNotifications {
+                request,
+                from: None,
+                only_highlight: false,
+            }));
+    }
+
+    /// Asks the next page of notifications, or retries the failed one: both start from the token
+    /// of the last answer.
+    fn load_more_notifications(&mut self) {
+        let request = RequestId::next();
+        if let Some(from) = self.notifications.load_more(request) {
+            self.outbox
+                .push(Command::Rooms(RoomsCmd::ListNotifications {
+                    request,
+                    from: Some(from),
+                    only_highlight: false,
+                }));
+        }
+    }
+
+    /// Asks to open the room of the notification at `index` of the list, at its event.
+    fn open_notification(&mut self, index: usize) {
+        if let Some(entry) = self.notifications.rows().get(index) {
+            self.intents.push(Intent::OpenEvent {
+                room: entry.room.clone(),
+                event: entry.event.clone(),
+            });
         }
     }
 
@@ -909,6 +986,7 @@ impl State {
             | Page::Pinned
             | Page::Threads
             | Page::Files
+            | Page::Notifications
             | Page::Extensions => false,
         };
         if departed {
@@ -970,6 +1048,7 @@ impl State {
             Kind::Pinned => self.pinned.update(message),
             Kind::Threads => self.threads.update(message),
             Kind::Files => self.files.update(message),
+            Kind::Notifications => self.notifications.update(message),
         };
         task.map(move |message| Message::List(kind, message))
     }
@@ -2197,6 +2276,148 @@ mod tests {
             !state.failed,
             "the page's own error does not set the panel's"
         );
+    }
+
+    /// The request and the token of the `ListNotifications` in the outbox.
+    fn notifications_command(state: &mut State) -> (RequestId, Option<String>) {
+        match state.take_outbox().as_slice() {
+            [
+                Command::Rooms(RoomsCmd::ListNotifications {
+                    request,
+                    from,
+                    only_highlight: false,
+                }),
+            ] => (*request, from.clone()),
+            other => panic!("expected one ListNotifications, got {other:?}"),
+        }
+    }
+
+    /// A notification of room `!a:lattice.test`, sent by Bob.
+    fn notification(event: &str, body: &str, read: bool) -> NotificationEntry {
+        NotificationEntry {
+            room: RoomId::from("!a:lattice.test"),
+            room_name: "Design review".to_owned(),
+            event: EventId::from(event),
+            sender: UserId::from("@bob:lattice.test"),
+            sender_name: "Bob".to_owned(),
+            body: body.to_owned(),
+            ts: 1_700_000_000_000,
+            is_highlight: false,
+            read,
+        }
+    }
+
+    /// Answers a notifications request.
+    fn answer_notifications(
+        state: &mut State,
+        request: RequestId,
+        items: Vec<NotificationEntry>,
+        next: Option<&str>,
+    ) {
+        state.on_event(&Event::Rooms(RoomsEvt::Notifications {
+            request,
+            items,
+            next: next.map(str::to_owned),
+        }));
+    }
+
+    #[test]
+    fn open_notifications_sends_first_page() {
+        let mut state = panel(sample());
+
+        let _ = state.update(Message::OpenNotifications);
+
+        assert_eq!(state.page, Page::Notifications);
+        let (_, from) = notifications_command(&mut state);
+        assert_eq!(from, None);
+    }
+
+    #[test]
+    fn notifications_answer_appends_pages() {
+        let mut state = panel(sample());
+        let _ = state.update(Message::OpenNotifications);
+        let (request, _) = notifications_command(&mut state);
+        answer_notifications(
+            &mut state,
+            request,
+            vec![
+                notification("$n1", "First", false),
+                notification("$n2", "Second", true),
+            ],
+            Some("tok-1"),
+        );
+
+        let _ = state.update(Message::LoadMoreNotifications);
+        let (next_request, from) = notifications_command(&mut state);
+        assert_eq!(from.as_deref(), Some("tok-1"));
+        answer_notifications(
+            &mut state,
+            next_request,
+            vec![notification("$n3", "Third", true)],
+            None,
+        );
+
+        let bodies: Vec<&str> = state
+            .notifications()
+            .rows()
+            .iter()
+            .map(|entry| entry.body.as_str())
+            .collect();
+        assert_eq!(bodies, ["First", "Second", "Third"]);
+        assert!(!state.notifications().has_next());
+    }
+
+    #[test]
+    fn stale_notifications_answer_is_ignored() {
+        let mut state = panel(sample());
+        let _ = state.update(Message::OpenNotifications);
+        let (old, _) = notifications_command(&mut state);
+        // Opening again starts over: the first request is no longer the one awaited.
+        let _ = state.update(Message::OpenNotifications);
+        let (current, _) = notifications_command(&mut state);
+
+        answer_notifications(
+            &mut state,
+            old,
+            vec![notification("$old", "Stale", false)],
+            None,
+        );
+        assert!(state.notifications().rows().is_empty());
+        assert!(!state.notifications().loaded());
+
+        answer_notifications(
+            &mut state,
+            current,
+            vec![notification("$new", "Fresh", false)],
+            None,
+        );
+        assert_eq!(state.notifications().rows().len(), 1);
+    }
+
+    #[test]
+    fn open_notification_asks_to_open_event() {
+        let mut state = panel(sample());
+        let _ = state.update(Message::OpenNotifications);
+        let (request, _) = notifications_command(&mut state);
+        answer_notifications(
+            &mut state,
+            request,
+            vec![
+                notification("$one", "First", false),
+                notification("$two", "Second", true),
+            ],
+            None,
+        );
+
+        let _ = state.update(Message::OpenNotification(1));
+
+        match state.take_intents().as_slice() {
+            [Intent::OpenEvent { room, event }] => {
+                assert_eq!(room, &RoomId::from("!a:lattice.test"));
+                assert_eq!(event, &EventId::from("$two"));
+            }
+            other => panic!("expected one OpenEvent, got {other:?}"),
+        }
     }
 
     #[test]

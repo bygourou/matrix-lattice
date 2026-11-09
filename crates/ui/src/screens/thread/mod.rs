@@ -92,6 +92,8 @@ pub enum Intent {
         /// The name it is saved under.
         name: String,
     },
+    /// Jump the open room's timeline to this event (the reply quote was clicked).
+    JumpTo(EventId),
 }
 
 impl State {
@@ -201,6 +203,12 @@ impl State {
             Message::Tile(tiles::Message::Decoration(tiles::decorations::Message::OpenThread(
                 _,
             ))) => Task::none(),
+            Message::Tile(tiles::Message::Decoration(tiles::decorations::Message::JumpTo(
+                event,
+            ))) => {
+                self.intents.push(Intent::JumpTo(event));
+                Task::none()
+            }
             Message::Tile(m) => self.tiles.update(m).map(Message::Tile),
             Message::Timeline(m) => {
                 let task = self.list.update(m).map(Message::Timeline);
@@ -597,6 +605,20 @@ mod tests {
             });
         }
         row
+    }
+
+    #[test]
+    fn reply_quote_click_asks_for_a_jump() {
+        let mut state = State::default();
+        state.open(thread_room(), root("$root"));
+        state.take_outbox();
+        let _ = state.update(Message::Tile(tiles::Message::Decoration(
+            tiles::decorations::Message::JumpTo(EventId::from("$quoted")),
+        )));
+        assert_eq!(
+            state.take_intents(),
+            vec![Intent::JumpTo(EventId::from("$quoted"))]
+        );
     }
 
     #[test]
