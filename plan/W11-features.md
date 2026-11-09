@@ -117,9 +117,19 @@ From the gaps above and the unchecked items of W1–W3 and W6. Same rules as wav
   Gaps: hidden events apply when a room is (re)opened, not live; timestamps off still show on head rows
   (Element: hover only); an edit is sent in the composer's current format, not the original's; marking
   read from the room list (`RoomsCmd`) still sends a public receipt.
-- [ ] **F13 Spaces, rest** (6.9): drag reorder of the space bar (space order account data),
-  create-space wizard (public/private, first rooms), space settings tabs; space bar and explore
-  list on `virtual_list`.
+- [x] **F13 Spaces, rest** (6.9):
+  Done: core space order (MSC3230 `org.matrix.msc3230.space_order` room account data, port of
+  stringOrderField.ts, local echo dropped on any remote order event, writes serialised) and
+  `RoomsCmd::MoveSpace` → `SpaceMoved`; `SpaceSummary.order`. Space bar drag reorder of root spaces
+  (6 px threshold, drop line, release captured, release outside the bar cancels) and Move up/down in
+  the space menu. Explore list on `virtual_list`. Create-space wizard (Public/Private → name, address,
+  description → first rooms General/Random/Support; `CreateSpace` gained `alias`, `rooms`; invite power
+  0/50, world-readable history when public, children restricted to the space when private). Space
+  settings: General (no URL previews), Visibility (access, Preview space), Roles; "Settings - name".
+  Gaps: space bar stays a plain column (few rows; drag needs fixed slots); a refused move or a failed
+  first room is only logged; the address field has no `:server` suffix and is not derived from the
+  name; Esc does not close the create form; Knock/Restricted spaces show no access selection; the
+  space addresses stay in General.
 - [x] **F14 Small UI items** (6.5b, 6.9, D27):
   Done: `widgets::accessible::labelled` (label handed to `Operation::custom`, printed by ui-dump as
   `label "…"`), `button::labelled`, `icon::icon_button_labelled` (label + tooltip); modal and toast

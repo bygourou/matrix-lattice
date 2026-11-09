@@ -861,7 +861,10 @@ impl App {
         }
         for intent in self.room_list.take_intents() {
             match intent {
-                screens::room_list::Intent::OpenSettings(room) => self.open_room_settings(room),
+                screens::room_list::Intent::OpenSettings(room) => {
+                    let is_space = self.room_is_space(&room);
+                    self.open_room_settings(room, is_space);
+                }
                 intent => tracing::debug!(?intent, "room list intent: its dialogs are 6.10a"),
             }
         }
@@ -1105,7 +1108,8 @@ impl App {
     fn right_panel_intent(&mut self, intent: screens::right_panel::Intent) -> Task<Message> {
         match intent {
             screens::right_panel::Intent::OpenSettings(room) => {
-                self.open_room_settings(room);
+                let is_space = self.room_is_space(&room);
+                self.open_room_settings(room, is_space);
                 Task::none()
             }
             screens::right_panel::Intent::OpenThread(root) => self.open_thread(root),
@@ -1120,14 +1124,32 @@ impl App {
         }
     }
 
-    /// Opens the settings dialog of a room or space. Ignored while another dialog is open, so
-    /// it is never replaced.
-    fn open_room_settings(&mut self, room: RoomId) {
+    /// Opens the settings dialog of a room or space (`is_space`: its tabs). Ignored while another
+    /// dialog is open, so it is never replaced.
+    fn open_room_settings(&mut self, room: RoomId, is_space: bool) {
         if self.overlay.is_some() {
             return;
         }
-        self.room_settings.open(room, self.own_user.clone());
+        self.room_settings
+            .open(room, self.own_user.clone(), is_space);
         self.overlay = Some(Overlay::RoomSettings);
+    }
+
+    /// Whether `room` is a space, as the room list or the right panel knows it. A room they do
+    /// not know is a room.
+    fn room_is_space(&self, room: &RoomId) -> bool {
+        self.room_list
+            .rooms()
+            .iter()
+            .find(|summary| &summary.id == room)
+            .map(|summary| summary.is_space)
+            .or_else(|| {
+                self.right_panel
+                    .summary()
+                    .filter(|summary| &summary.id == room)
+                    .map(|summary| summary.is_space)
+            })
+            .unwrap_or(false)
     }
 
     /// The name of a room or space for a dialog title: from the room list, else the space bar,
@@ -1173,7 +1195,7 @@ impl App {
                     .map(Message::RoomList)
             }
             screens::spaces::Intent::OpenSettings(space) => {
-                self.open_room_settings(space);
+                self.open_room_settings(space, true);
                 Task::none()
             }
         }
@@ -1603,10 +1625,16 @@ impl App {
                         self.dialogs.view().map(Message::Dialogs),
                     ),
                     Overlay::RoomSettings => {
+                        let is_space = self.room_settings.is_space();
                         let title = self
                             .room_settings
                             .room()
-                            .map(|room| screens::room_settings::title(&self.room_name(room)))
+                            .map(|room| {
+                                // The name of an unknown room is its ID: no space title then.
+                                let name = self.room_name(room);
+                                let known = name != room.as_str();
+                                screens::room_settings::title(&name, is_space && known)
+                            })
                             .unwrap_or_default();
                         (title, self.room_settings.view(&self.extensions, &ctx))
                     }
@@ -2841,6 +2869,26 @@ mod tests {
         let _ = app.update(Message::CloseOverlay);
         assert_eq!(app.overlay, None);
         assert_eq!(app.room_settings.room(), None);
+    }
+
+    #[test]
+    fn space_settings_open_as_space() {
+        let mut app = App::new(None);
+        let space = RoomId::from("!space:example.org");
+        let _ = app.update(Message::Spaces(screens::spaces::Message::Settings(
+            space.clone(),
+        )));
+        assert_eq!(app.overlay, Some(Overlay::RoomSettings));
+        assert!(app.room_settings.is_space());
+
+        let _ = app.update(Message::CloseOverlay);
+        let room = RoomId::from("!room:example.org");
+        let _ = app.update(Message::RoomList(screens::room_list::Message::MenuAction(
+            room,
+            screens::room_list::RoomAction::Settings,
+        )));
+        assert_eq!(app.overlay, Some(Overlay::RoomSettings));
+        assert!(!app.room_settings.is_space());
     }
 
     #[test]

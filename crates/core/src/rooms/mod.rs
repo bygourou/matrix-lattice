@@ -21,6 +21,7 @@ mod security;
 mod space_hierarchy;
 mod space_list;
 mod space_manage;
+mod space_order;
 mod spaces;
 mod state;
 mod state_writes;
@@ -46,6 +47,11 @@ pub struct RoomsHandler {
     state: Arc<RoomsState>,
     /// Set once the client watcher is running; its value is unused.
     watcher: OnceLock<()>,
+    /// Root space orders written by this session, shared with the spaces list producer.
+    order: Arc<space_order::OrderEcho>,
+    /// Held across a space move (read of the orders, then the writes), so that two moves
+    /// running at once do not both plan from the same orders.
+    order_writes: tokio::sync::Mutex<()>,
 }
 
 impl RoomsHandler {
@@ -374,8 +380,25 @@ impl AreaHandler for RoomsHandler {
                 name,
                 topic,
                 access,
+                alias,
+                rooms,
             } => {
-                space_manage::create_space(request, name, topic, access, ctx).await;
+                space_manage::create_space(
+                    request,
+                    space_manage::NewSpace {
+                        name,
+                        topic,
+                        access,
+                        alias,
+                        rooms,
+                    },
+                    ctx,
+                )
+                .await;
+            }
+            RoomsCmd::MoveSpace { request, space, to } => {
+                space_manage::move_space(request, space, to, &self.order, &self.order_writes, ctx)
+                    .await;
             }
         }
     }
@@ -388,7 +411,7 @@ impl AreaHandler for RoomsHandler {
                 let room = room.clone();
                 members::subscribe(sub, room, ctx);
             }
-            ListKey::Spaces => space_list::subscribe(sub, ctx),
+            ListKey::Spaces => space_list::subscribe(sub, ctx, Arc::clone(&self.order)),
             ListKey::SpaceChildren(ref space) => {
                 let space = space.clone();
                 space_hierarchy::subscribe(sub, space, ctx);

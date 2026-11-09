@@ -44,6 +44,8 @@ pub struct State {
 struct Session {
     /// The room.
     room: RoomId,
+    /// The room is a space: its tabs are General, Visibility and Roles.
+    is_space: bool,
     /// The tab shown.
     section: Section,
     /// The General tab.
@@ -63,6 +65,8 @@ pub enum Section {
     General,
     /// Who may join, guest access, history, encryption.
     Security,
+    /// Who may join a space, and whether it can be previewed (spaces only).
+    Visibility,
     /// Privileged users and the power levels.
     Roles,
     /// Our notification mode for the room.
@@ -81,6 +85,7 @@ impl Section {
         match self {
             Section::General => t!("w6-room-settings-tab-general"),
             Section::Security => t!("w6-room-settings-tab-security"),
+            Section::Visibility => t!("w11-room-settings-tab-visibility"),
             Section::Roles => t!("w6-room-settings-tab-roles"),
             Section::Notifications => t!("w6-room-settings-tab-notifications"),
             Section::Bridges => t!("w6-room-settings-tab-bridges"),
@@ -116,9 +121,13 @@ pub enum Intent {
     Copy(String),
 }
 
-/// The title of the dialog for a room called `name`.
-pub fn title(name: &str) -> String {
-    t!("w6-room-settings-title", name = name)
+/// The title of the dialog for a room, or for a space (`is_space`), called `name`.
+pub fn title(name: &str, is_space: bool) -> String {
+    if is_space {
+        t!("w11-space-settings-title", name = name)
+    } else {
+        t!("w6-room-settings-title", name = name)
+    }
 }
 
 /// The data of one load: waiting for the answer, loaded, or failed. Shared by the tabs.
@@ -159,21 +168,32 @@ impl<T> Load<T> {
 
 impl State {
     /// Opens the dialog for `room`, as `own_user` (for the server of new addresses), and queues
-    /// the loads of every tab.
-    pub fn open(&mut self, room: RoomId, own_user: Option<UserId>) {
+    /// the loads of the tabs it shows. `is_space` gives the tabs of a space, which has no
+    /// notifications to load.
+    pub fn open(&mut self, room: RoomId, own_user: Option<UserId>, is_space: bool) {
         let mut session = Session {
-            general: general::State::new(room.clone(), own_user),
+            general: general::State::new(room.clone(), own_user, is_space),
             security: security::State::new(room.clone()),
             roles: roles::State::new(room.clone()),
             notifications: notifications::State::new(room.clone()),
             room,
+            is_space,
             section: Section::General,
         };
         session.general.load(&mut self.outbox);
         session.security.load(&mut self.outbox);
         session.roles.load(&mut self.outbox);
-        session.notifications.load(&mut self.outbox);
+        if !is_space {
+            session.notifications.load(&mut self.outbox);
+        }
         self.session = Some(session);
+    }
+
+    /// Whether the open dialog is the settings of a space. False while closed.
+    pub fn is_space(&self) -> bool {
+        self.session
+            .as_ref()
+            .is_some_and(|session| session.is_space)
     }
 
     /// Closes the dialog. Answers that come later are ignored.
@@ -264,17 +284,7 @@ impl State {
                 scope: SettingsScope::Room(session.room.clone()),
             },
         );
-        let mut sections = vec![
-            Section::General,
-            Section::Security,
-            Section::Roles,
-            Section::Notifications,
-            Section::Bridges,
-            Section::Advanced,
-        ];
-        if !extension_views.is_empty() {
-            sections.push(Section::Extensions);
-        }
+        let sections = sections(session.is_space, !extension_views.is_empty());
         let labels: Vec<(Section, String)> = sections
             .iter()
             .map(|section| (*section, section.label()))
@@ -297,6 +307,11 @@ impl State {
             Section::Security => session
                 .security
                 .view(can)
+                .map(Message::Security)
+                .map(app::Message::RoomSettings),
+            Section::Visibility => session
+                .security
+                .view_visibility(can)
                 .map(Message::Security)
                 .map(app::Message::RoomSettings),
             Section::Roles => session
@@ -350,6 +365,27 @@ impl State {
     }
 }
 
+/// The tabs of the dialog, in order: those of a space, or those of a room, and the Extensions
+/// tab when an extension has a view.
+fn sections(is_space: bool, has_extensions: bool) -> Vec<Section> {
+    let mut sections = if is_space {
+        vec![Section::General, Section::Visibility, Section::Roles]
+    } else {
+        vec![
+            Section::General,
+            Section::Security,
+            Section::Roles,
+            Section::Notifications,
+            Section::Bridges,
+            Section::Advanced,
+        ]
+    };
+    if has_extensions {
+        sections.push(Section::Extensions);
+    }
+    sections
+}
+
 /// The state event a General tab message changes, if it changes one.
 fn general_event(message: &general::Message) -> Option<&'static str> {
     match message {
@@ -372,7 +408,9 @@ fn security_event(message: &security::Message) -> Option<&'static str> {
     match message {
         security::Message::Join(_) => Some("m.room.join_rules"),
         security::Message::Guest(_) => Some("m.room.guest_access"),
-        security::Message::History(_) => Some("m.room.history_visibility"),
+        security::Message::History(_) | security::Message::Preview(_) => {
+            Some("m.room.history_visibility")
+        }
         security::Message::AskEncryption | security::Message::ConfirmEncryption => {
             Some("m.room.encryption")
         }
@@ -471,7 +509,7 @@ mod tests {
     /// A dialog open on the room, every load answered, with our power level `own_level`.
     fn opened(own_level: i64) -> State {
         let mut state = State::default();
-        state.open(room(), Some(alice()));
+        state.open(room(), Some(alice()), false);
         for command in state.take_outbox() {
             let event = match command {
                 Command::Rooms(RoomsCmd::GetRoomSettings { request, room }) => {
@@ -528,7 +566,7 @@ mod tests {
     fn open_queues_every_get() {
         let mut state = State::default();
 
-        state.open(room(), Some(alice()));
+        state.open(room(), Some(alice()), false);
 
         let commands = state.take_outbox();
         assert_eq!(commands.len(), 5, "{commands:?}");
@@ -616,7 +654,7 @@ mod tests {
     #[test]
     fn may_is_false_until_permissions() {
         let mut state = State::default();
-        state.open(room(), Some(alice()));
+        state.open(room(), Some(alice()), false);
         state.take_outbox();
 
         assert!(!state.may("m.room.name"));
@@ -681,6 +719,60 @@ mod tests {
 
     #[test]
     fn title_uses_room_name() {
-        assert_eq!(title("Design review"), "Room Settings - Design review");
+        assert_eq!(
+            title("Design review", false),
+            "Room Settings - Design review"
+        );
+        assert_eq!(title("Lattice team", true), "Settings - Lattice team");
+    }
+
+    #[test]
+    fn space_shows_general_visibility_roles_only() {
+        assert_eq!(
+            sections(true, false),
+            [Section::General, Section::Visibility, Section::Roles]
+        );
+        assert_eq!(
+            sections(true, true),
+            [
+                Section::General,
+                Section::Visibility,
+                Section::Roles,
+                Section::Extensions
+            ]
+        );
+    }
+
+    #[test]
+    fn room_keeps_all_tabs() {
+        assert_eq!(
+            sections(false, false),
+            [
+                Section::General,
+                Section::Security,
+                Section::Roles,
+                Section::Notifications,
+                Section::Bridges,
+                Section::Advanced,
+            ]
+        );
+        assert_eq!(sections(false, true).last(), Some(&Section::Extensions));
+    }
+
+    #[test]
+    fn space_open_skips_notifications_load() {
+        let mut state = State::default();
+        state.open(room(), Some(alice()), true);
+        assert!(state.is_space());
+
+        let commands = state.take_outbox();
+        assert_eq!(commands.len(), 4, "{commands:?}");
+        assert!(!commands.iter().any(|command| matches!(
+            command,
+            Command::Rooms(RoomsCmd::GetRoomNotificationMode { .. })
+        )));
+
+        state.open(room(), Some(alice()), false);
+        assert!(!state.is_space());
     }
 }

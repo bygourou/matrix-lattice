@@ -94,6 +94,8 @@ pub struct State {
     room: RoomId,
     /// The own user, whose server is the server of the new addresses.
     own_user: Option<UserId>,
+    /// The room is a space: the URL previews do not apply to it, so they are not offered.
+    is_space: bool,
     /// The settings, once loaded.
     settings: Load<Settings>,
     /// The addresses, once loaded.
@@ -144,10 +146,12 @@ pub enum Message {
 
 impl State {
     /// A tab for `room`, nothing loaded yet. `own_user` gives the server of the new addresses.
-    pub fn new(room: RoomId, own_user: Option<UserId>) -> Self {
+    /// `is_space` hides the URL previews, which a space does not have.
+    pub fn new(room: RoomId, own_user: Option<UserId>, is_space: bool) -> Self {
         Self {
             room,
             own_user,
+            is_space,
             settings: Load::Idle,
             aliases: Load::Idle,
             name_draft: String::new(),
@@ -297,6 +301,11 @@ impl State {
         );
     }
 
+    /// Whether the URL previews toggle is shown: not for a space.
+    pub fn shows_url_previews(&self) -> bool {
+        !self.is_space
+    }
+
     /// Renders the tab. `can` tells whether the own user may change a state event; the controls
     /// of a change not allowed are disabled.
     pub fn view(&self, can: impl Fn(&str) -> bool) -> Element<'_, Message> {
@@ -363,11 +372,13 @@ impl State {
                     )
                     .into(),
                 );
-                items.push(toggle(
-                    t!("w6-room-settings-url-previews"),
-                    settings.url_previews,
-                    Some(Message::UrlPreviews),
-                ));
+                if self.shows_url_previews() {
+                    items.push(toggle(
+                        t!("w6-room-settings-url-previews"),
+                        settings.url_previews,
+                        Some(Message::UrlPreviews),
+                    ));
+                }
                 items.push(self.addresses(alias_may));
             }
         }
@@ -786,7 +797,7 @@ mod tests {
 
     /// A tab whose two loads are answered with `aliases`.
     fn loaded_with(own_user: Option<UserId>, aliases: RoomAliases) -> State {
-        let mut state = State::new(room(), own_user);
+        let mut state = State::new(room(), own_user, false);
         let mut out = Vec::new();
         state.load(&mut out);
         for command in out {
@@ -843,7 +854,7 @@ mod tests {
 
     #[test]
     fn load_queues_settings_and_aliases() {
-        let mut state = State::new(room(), None);
+        let mut state = State::new(room(), None, false);
         let mut out = Vec::new();
 
         state.load(&mut out);
@@ -855,6 +866,12 @@ mod tests {
                 Command::Rooms(RoomsCmd::GetAliases { .. }),
             ]
         ));
+    }
+
+    #[test]
+    fn space_general_hides_url_previews() {
+        assert!(!State::new(room(), None, true).shows_url_previews());
+        assert!(State::new(room(), None, false).shows_url_previews());
     }
 
     #[test]

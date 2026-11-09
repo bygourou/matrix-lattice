@@ -6,18 +6,21 @@
 //! (a reset) only when it changed. Minimal diffs are a later optimisation, as in `members.rs`.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 use matrix_sdk::ruma::OwnedRoomId;
 use matrix_sdk::{Client, RoomState};
 use tokio::sync::broadcast::error::{RecvError, TryRecvError};
 
+use super::space_order::{self, OrderEcho};
 use super::spaces::space_children;
 use crate::api::rooms::SpaceSummary;
 use crate::api::{ListKey, ListSink, ListSubscription, MxcUri, RoomId, SinkState};
 use crate::ctx::CoreCtx;
 
-/// Serves `ListKey::Spaces`: spawns the producer through `ctx.lists().spawn`.
-pub(super) fn subscribe(sub: ListSubscription, ctx: &CoreCtx) {
+/// Serves `ListKey::Spaces`: spawns the producer through `ctx.lists().spawn`. `echo` holds
+/// the orders this session wrote, shown until the room account data has them.
+pub(super) fn subscribe(sub: ListSubscription, ctx: &CoreCtx, echo: Arc<OrderEcho>) {
     let sink = match sub.into_sink::<SpaceSummary>() {
         Ok(sink) => sink,
         Err(sub) => {
@@ -25,7 +28,7 @@ pub(super) fn subscribe(sub: ListSubscription, ctx: &CoreCtx) {
             return;
         }
     };
-    let producer = produce(sink, ctx.clone());
+    let producer = produce(sink, ctx.clone(), echo);
     ctx.lists().spawn(ListKey::Spaces, producer);
 }
 
@@ -42,6 +45,8 @@ struct SpaceFacts {
     topic: Option<String>,
     /// Direct children (rooms and spaces), from `m.space.child`.
     children: HashSet<OwnedRoomId>,
+    /// The MSC3230 order shown for this space, `None` when unset.
+    order: Option<String>,
 }
 
 /// Unread counts of one joined room.
@@ -54,13 +59,46 @@ struct Unread {
 }
 
 /// The summaries of `spaces`, sorted by name (case-insensitive) then ID, so that equal inputs
-/// give equal lists. `parents` are the direct parents: the other spaces that list this one as
-/// a child, in the same order. `unread` holds the counts of the joined rooms only; a child
-/// missing from it counts as zero. A space's counts sum its direct children, not their own.
-/// A space listing itself is not its own child: it is left out of the count and the sums.
+/// give equal lists. Among the top-level spaces, the ones with an order come first, by order
+/// (then name, then ID), in the slots the name sort gave the top-level spaces. `parents` are
+/// the direct parents: the other spaces that list this one as a child, in the same order.
+/// `unread` holds the counts of the joined rooms only; a child missing from it counts as
+/// zero. A space's counts sum its direct children, not their own. A space listing itself is
+/// not its own child: it is left out of the count and the sums.
 fn summarize(spaces: &[SpaceFacts], unread: &HashMap<OwnedRoomId, Unread>) -> Vec<SpaceSummary> {
     let mut sorted: Vec<&SpaceFacts> = spaces.iter().collect();
     sorted.sort_by_cached_key(|space| (space.name.to_lowercase(), space.id.clone()));
+
+    // A top-level space is one that no other joined space lists as a child.
+    let listed: HashSet<&OwnedRoomId> = spaces
+        .iter()
+        .flat_map(|space| space.children.iter().filter(|child| **child != space.id))
+        .collect();
+    let is_root = |space: &SpaceFacts| !listed.contains(&space.id);
+    let mut roots: Vec<&SpaceFacts> = sorted
+        .iter()
+        .copied()
+        .filter(|space| is_root(space))
+        .collect();
+    roots.sort_by_cached_key(|space| {
+        (
+            space.order.is_none(),
+            space.order.clone(),
+            space.name.to_lowercase(),
+            space.id.clone(),
+        )
+    });
+    let mut roots = roots.into_iter();
+    let sorted: Vec<&SpaceFacts> = sorted
+        .into_iter()
+        .map(|space| {
+            if is_root(space) {
+                roots.next().unwrap_or(space)
+            } else {
+                space
+            }
+        })
+        .collect();
 
     // Child -> the spaces listing it, in display order. A space listing itself is no parent.
     let mut parents: HashMap<OwnedRoomId, Vec<RoomId>> = HashMap::new();
@@ -98,17 +136,22 @@ fn summarize(spaces: &[SpaceFacts], unread: &HashMap<OwnedRoomId, Unread>) -> Ve
                 children_count: u64::try_from(children.len()).unwrap_or(u64::MAX),
                 unread_count: counts.messages,
                 highlight_count: counts.highlights,
+                order: space.order.clone(),
             }
         })
         .collect()
 }
 
 /// Reads the joined spaces and the unread counts of their joined children from the store.
-async fn read_spaces(client: &Client) -> (Vec<SpaceFacts>, HashMap<OwnedRoomId, Unread>) {
+async fn read_spaces(
+    client: &Client,
+    echo: &OrderEcho,
+) -> (Vec<SpaceFacts>, HashMap<OwnedRoomId, Unread>) {
     let children = space_children(client).await;
     let mut spaces = Vec::new();
     for room in client.joined_space_rooms() {
         let id = room.room_id().to_owned();
+        let order = echo.resolve(&id, space_order::stored_order(&room).await);
         spaces.push(SpaceFacts {
             children: children.get(&id).cloned().unwrap_or_default(),
             name: room
@@ -117,9 +160,13 @@ async fn read_spaces(client: &Client) -> (Vec<SpaceFacts>, HashMap<OwnedRoomId, 
                 .unwrap_or_else(|| id.to_string()),
             avatar: room.avatar_url().map(|uri| MxcUri::from(uri.as_str())),
             topic: room.topic().filter(|topic| !topic.is_empty()),
+            order,
             id,
         });
     }
+    // The echoes of the spaces we left or lost are no longer needed.
+    let joined: HashSet<OwnedRoomId> = spaces.iter().map(|space| space.id.clone()).collect();
+    echo.keep_only(&joined);
 
     let child_ids: HashSet<OwnedRoomId> = spaces
         .iter()
@@ -143,14 +190,25 @@ async fn read_spaces(client: &Client) -> (Vec<SpaceFacts>, HashMap<OwnedRoomId, 
 }
 
 /// Every joined space as a summary, read from the store now.
-async fn read_summaries(client: &Client) -> Vec<SpaceSummary> {
-    let (spaces, unread) = read_spaces(client).await;
+pub(super) async fn read_summaries(client: &Client, echo: &OrderEcho) -> Vec<SpaceSummary> {
+    let (spaces, unread) = read_spaces(client, echo).await;
     summarize(&spaces, &unread)
 }
 
+/// Drops the echo of each joined room whose update carries a space order: from then on the
+/// stored order is shown, the one we wrote or another device's (element-web does the same).
+fn clear_remote_orders(echo: &OrderEcho, update: &matrix_sdk::sync::RoomUpdates) {
+    for (room, joined) in &update.joined {
+        if space_order::carries_order(&joined.account_data) {
+            echo.clear(room);
+        }
+    }
+}
+
 /// The spaces list producer: waits for a client, sends the list, then re-sends it whenever a
-/// room update changes it, until the sink closes, the client changes or the updates end.
-async fn produce(mut sink: ListSink<SpaceSummary>, ctx: CoreCtx) {
+/// room update or an order change ends in a different list, until the sink closes, the client
+/// changes or the updates end.
+async fn produce(mut sink: ListSink<SpaceSummary>, ctx: CoreCtx, echo: Arc<OrderEcho>) {
     let mut changes = ctx.client_changes();
     let client = loop {
         let current = changes.borrow_and_update().clone();
@@ -167,9 +225,11 @@ async fn produce(mut sink: ListSink<SpaceSummary>, ctx: CoreCtx) {
         }
     };
 
-    // Subscribed before the first read, so a room update made meanwhile is not lost.
+    // Subscribed before the first read, so a room update or an order change made meanwhile is
+    // not lost.
     let mut updates = client.subscribe_to_all_room_updates();
-    let mut snapshot = read_summaries(&client).await;
+    let mut wake = echo.subscribe();
+    let mut snapshot = read_summaries(&client, &echo).await;
     if sink.reset(snapshot.clone()).await == SinkState::Closed {
         return;
     }
@@ -178,23 +238,24 @@ async fn produce(mut sink: ListSink<SpaceSummary>, ctx: CoreCtx) {
         tokio::select! {
             update = updates.recv() => {
                 match update {
-                    Ok(_) | Err(RecvError::Lagged(_)) => {}
+                    Ok(update) => clear_remote_orders(&echo, &update),
+                    Err(RecvError::Lagged(_)) => {}
                     Err(RecvError::Closed) => return,
                 }
                 // Updates that queued up meanwhile are covered by this one recompute.
                 loop {
                     match updates.try_recv() {
-                        Ok(_) | Err(TryRecvError::Lagged(_)) => {}
+                        Ok(update) => clear_remote_orders(&echo, &update),
+                        Err(TryRecvError::Lagged(_)) => {}
                         Err(TryRecvError::Empty) => break,
                         Err(TryRecvError::Closed) => return,
                     }
                 }
-                let next = read_summaries(&client).await;
-                if next != snapshot {
-                    snapshot = next;
-                    if sink.reset(snapshot.clone()).await == SinkState::Closed {
-                        return;
-                    }
+            }
+            changed = wake.changed() => {
+                // The sender lives as long as the handler: an error means the core is ending.
+                if changed.is_err() {
+                    return;
                 }
             }
             _ = changes.changed() => {
@@ -203,6 +264,13 @@ async fn produce(mut sink: ListSink<SpaceSummary>, ctx: CoreCtx) {
                 return;
             }
             () = sink.closed() => return,
+        }
+        let next = read_summaries(&client, &echo).await;
+        if next != snapshot {
+            snapshot = next;
+            if sink.reset(snapshot.clone()).await == SinkState::Closed {
+                return;
+            }
         }
     }
 }
@@ -219,7 +287,7 @@ mod tests {
     use wiremock::{Mock, ResponseTemplate};
 
     use super::*;
-    use crate::api::{ListDiff, list_channel};
+    use crate::api::{ListDiff, ListStream, list_channel};
     use crate::test_util;
 
     const TIMEOUT: Duration = Duration::from_secs(5);
@@ -239,6 +307,7 @@ mod tests {
             avatar: None,
             topic: None,
             children: children.iter().map(|child| room(child)).collect(),
+            order: None,
         }
     }
 
@@ -265,7 +334,28 @@ mod tests {
             children_count,
             unread_count: unread.0,
             highlight_count: unread.1,
+            order: None,
         }
+    }
+
+    #[test]
+    fn spaces_with_order_sort_before_unordered() {
+        // Both are top-level. Beta has an order, so it goes first although its name sorts last.
+        let alpha = facts("!alpha:localhost", "Alpha", &[]);
+        let mut beta = facts("!beta:localhost", "Beta", &[]);
+        beta.order = Some("a".to_owned());
+
+        let got = summarize(&[alpha, beta], &HashMap::new());
+
+        let mut beta_summary = summary("!beta:localhost", "Beta", &[], 0, (0, 0));
+        beta_summary.order = Some("a".to_owned());
+        assert_eq!(
+            got,
+            [
+                beta_summary,
+                summary("!alpha:localhost", "Alpha", &[], 0, (0, 0)),
+            ]
+        );
     }
 
     #[test]
@@ -417,7 +507,11 @@ mod tests {
         ctx.set_client(Some(client));
         let (sink, mut stream) = list_channel::<SpaceSummary>(16);
 
-        subscribe(ListSubscription::new(ListKey::Spaces, sink), &ctx);
+        subscribe(
+            ListSubscription::new(ListKey::Spaces, sink),
+            &ctx,
+            Arc::new(OrderEcho::default()),
+        );
 
         let first = tokio::time::timeout(TIMEOUT, stream.next())
             .await
@@ -426,5 +520,76 @@ mod tests {
             first,
             Some(ListDiff::Reset(vec![summary(WORK, "Work", &[], 1, (0, 1))]))
         );
+    }
+
+    /// The order of `WORK` in the next list holding it, within the timeout.
+    async fn next_work_order(stream: &mut ListStream<SpaceSummary>) -> Option<String> {
+        let read = async {
+            loop {
+                match stream.next().await {
+                    Some(ListDiff::Reset(list)) => {
+                        if let Some(work) = list.into_iter().find(|space| space.id.as_str() == WORK)
+                        {
+                            return work.order;
+                        }
+                    }
+                    Some(_) => {}
+                    None => return None,
+                }
+            }
+        };
+        tokio::time::timeout(TIMEOUT, read)
+            .await
+            .expect("a spaces list arrives within 5s")
+    }
+
+    /// An order written here shows at once; an order another device writes replaces it, even
+    /// when the other device wrote before our write reached the server.
+    #[tokio::test]
+    async fn remote_order_overrides_echo() {
+        let server = MatrixMockServer::new().await;
+        let client = server.client_builder().build().await;
+        Mock::given(method("GET"))
+            .and(path("/_matrix/client/v3/sync"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(work_and_chat()))
+            .up_to_n_times(1)
+            .mount(server.server())
+            .await;
+        client.sync_once(SyncSettings::default()).await.unwrap();
+        // The next sync carries the order another device wrote for WORK.
+        Mock::given(method("GET"))
+            .and(path("/_matrix/client/v3/sync"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "next_batch": "s2",
+                "rooms": { "join": { WORK: {
+                    "state": { "events": [] },
+                    "timeline": { "events": [], "limited": false, "prev_batch": "p" },
+                    "account_data": { "events": [{
+                        "type": "org.matrix.msc3230.space_order",
+                        "content": { "order": "z" },
+                    }] },
+                } } },
+            })))
+            .mount(server.server())
+            .await;
+
+        let dir = tempfile::tempdir().unwrap();
+        let (events, _rx) = broadcast::channel(64);
+        let ctx = CoreCtx::new(test_util::test_config(dir.path()), events);
+        ctx.set_client(Some(client.clone()));
+        let echo = Arc::new(OrderEcho::default());
+        let (sink, mut stream) = list_channel::<SpaceSummary>(16);
+        subscribe(
+            ListSubscription::new(ListKey::Spaces, sink),
+            &ctx,
+            Arc::clone(&echo),
+        );
+        assert_eq!(next_work_order(&mut stream).await, None);
+
+        echo.set(&room(WORK), "m");
+        assert_eq!(next_work_order(&mut stream).await, Some("m".to_owned()));
+
+        client.sync_once(SyncSettings::default()).await.unwrap();
+        assert_eq!(next_work_order(&mut stream).await, Some("z".to_owned()));
     }
 }

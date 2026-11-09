@@ -56,7 +56,7 @@ mod tests {
     fn copy_sends_the_room_id_as_an_intent() {
         let room = RoomId::from("!room:lattice.test");
         let mut state = State::default();
-        state.open(room.clone(), None);
+        state.open(room.clone(), None, false);
 
         let _ = state.update(ScreenMessage::Advanced(copy_message(&room)));
 

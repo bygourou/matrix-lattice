@@ -19,7 +19,7 @@ use iced::{Background, Border, Element, Length};
 use lattice_core::api::RoomId;
 use lattice_core::api::rooms::{SpaceScope, SpaceSummary};
 
-use super::{Message, OpenMenu, State};
+use super::{Message, OpenMenu, State, drag};
 use crate::t;
 use crate::theme;
 use crate::widgets::avatar::{self, Avatar};
@@ -49,11 +49,17 @@ pub struct Row<'a> {
     pub expanded: bool,
 }
 
-/// The rows of the bar: the top-level spaces in the core's order, each followed by its children
-/// when it is expanded. A space listed under a parent is shown under it. A space that would show
-/// up under itself is cut (the path guard), so a cycle cannot loop. A space no top-level space
-/// leads to (its parents are all in a cycle) is shown as a top-level space, so it never vanishes.
-pub fn rows<'a>(spaces: &'a [SpaceSummary], expanded: &HashSet<RoomId>) -> Vec<Row<'a>> {
+/// The rows of the bar: the top-level spaces, each followed by its children when it is expanded.
+/// The top-level spaces are in `root_order` when it names them (the order being shown while a move
+/// waits), then in the core's order. A space listed under a parent is shown under it. A space that
+/// would show up under itself is cut (the path guard), so a cycle cannot loop. A space no top-level
+/// space leads to (its parents are all in a cycle) is shown as a top-level space, so it never
+/// vanishes.
+pub fn rows<'a>(
+    spaces: &'a [SpaceSummary],
+    expanded: &HashSet<RoomId>,
+    root_order: &[RoomId],
+) -> Vec<Row<'a>> {
     let mut out = Vec::new();
     let mut path = Vec::new();
     let mut reached = HashSet::new();
@@ -68,6 +74,13 @@ pub fn rows<'a>(spaces: &'a [SpaceSummary], expanded: &HashSet<RoomId>) -> Vec<R
             roots.push(space);
         }
     }
+    // A stable sort: the spaces `root_order` does not name keep the core's order, after the named.
+    roots.sort_by_key(|space| {
+        root_order
+            .iter()
+            .position(|id| id == &space.id)
+            .unwrap_or(usize::MAX)
+    });
     for space in roots {
         push(space, spaces, expanded, 0, &mut path, &mut out);
     }
@@ -136,6 +149,11 @@ pub fn view(state: &State) -> Element<'_, Message> {
     if !state.spaces.is_empty() {
         column = column.push(separator::horizontal());
     }
+    let drop = state.drop_slot();
+    let drag_slot = state.drag.as_ref().map(|drag| drag.slot);
+    let dragged = state.drag.as_ref().map(|drag| drag.space.clone());
+    let count = state.rows.iter().filter(|shown| shown.depth == 0).count();
+    let mut place: usize = 0;
     for shown in &state.rows {
         let Some(space) = state
             .index
@@ -150,7 +168,31 @@ pub fn view(state: &State) -> Element<'_, Message> {
             expandable: shown.expandable,
             expanded: shown.expanded,
         };
-        column = column.push(space_row(state, row));
+        if shown.depth > 0 {
+            // A child row belongs to the top-level row before it: hovering it drops after that row.
+            let content = space_row(state, row, None);
+            let part = drag::Part::Child;
+            column = column.push(drag::area(
+                content,
+                part,
+                place.saturating_sub(1),
+                drag_slot,
+            ));
+            continue;
+        }
+        if drop == Some(place) {
+            column = column.push(drop_line());
+        }
+        let content = space_row(state, row, Some(Place { at: place, count }));
+        let part = drag::Part::Root {
+            space: space.id.clone(),
+            dragging: dragged.as_ref() == Some(&space.id),
+        };
+        column = column.push(drag::area(content, part, place, drag_slot));
+        place += 1;
+    }
+    if drop == Some(place) {
+        column = column.push(drop_line());
     }
     let mut body = Column::new()
         .spacing(tokens.space.x2)
@@ -160,10 +202,10 @@ pub fn view(state: &State) -> Element<'_, Message> {
     if let Some(status) = status(state) {
         body = body.push(status);
     }
-    container(body)
+    let bar = container(body)
         .padding(tokens.space.x2)
-        .height(Length::Fill)
-        .into()
+        .height(Length::Fill);
+    drag::bar(bar.into(), drag_slot.is_some())
 }
 
 /// The status lines of the bar, also shown on the explore page: the question of a leave that
@@ -259,8 +301,31 @@ fn home_button(state: &State) -> Element<'_, Message> {
     )
 }
 
-/// The row of a space: its indent, its chevron, its tile, with its context menu.
-fn space_row<'a>(state: &'a State, row: Row<'a>) -> Element<'a, Message> {
+/// A top-level row of the bar: its place among the top-level rows, and how many there are.
+#[derive(Debug, Clone, Copy)]
+struct Place {
+    /// The place of the row, from the top.
+    at: usize,
+    /// The top-level rows of the bar.
+    count: usize,
+}
+
+/// The line that marks where a dragged space lands: a 2 px bar in the focus colour.
+fn drop_line() -> Element<'static, Message> {
+    let color = theme::active().colors.border_focused;
+    container(Space::new())
+        .width(Length::Fill)
+        .height(Length::Fixed(2.0))
+        .style(move |_| container::Style {
+            background: Some(Background::Color(color)),
+            ..container::Style::default()
+        })
+        .into()
+}
+
+/// The row of a space: its indent, its chevron, its tile, with its context menu. `place` is the
+/// place of a top-level row (`None` for a child, which does not move).
+fn space_row<'a>(state: &'a State, row: Row<'a>, place: Option<Place>) -> Element<'a, Message> {
     let tokens = theme::active();
     let space = row.space;
     let selected = matches!(&state.scope, SpaceScope::Space(id) if id == &space.id);
@@ -280,7 +345,7 @@ fn space_row<'a>(state: &'a State, row: Row<'a>) -> Element<'a, Message> {
 
     let open = menu_for(state, Some(&space.id));
     let items = if open.is_some() {
-        space_menu(&space.id)
+        space_menu(&space.id, place)
     } else {
         Menu::new(Vec::new())
     };
@@ -419,9 +484,10 @@ fn home_menu(show_all_rooms: bool) -> Menu<Message> {
     ])
 }
 
-/// The entries of the menu of a space.
-fn space_menu(space: &RoomId) -> Menu<Message> {
-    Menu::new(vec![
+/// The entries of the menu of a space: Explore, Settings, then for a top-level space Move up and
+/// Move down (the keyboard way to reorder it; a move past either end is disabled), then Leave.
+fn space_menu(space: &RoomId, place: Option<Place>) -> Menu<Message> {
+    let mut items = vec![
         Item::Action {
             label: t!("w6-spaces-explore-rooms"),
             icon: Some(Icon::Explore),
@@ -434,14 +500,30 @@ fn space_menu(space: &RoomId) -> Menu<Message> {
             on_select: Some(Message::Settings(space.clone())),
             destructive: false,
         },
-        Item::Separator,
-        Item::Action {
-            label: t!("w6-spaces-leave"),
-            icon: Some(Icon::Leave),
-            on_select: Some(Message::Leave(space.clone())),
-            destructive: true,
-        },
-    ])
+    ];
+    if let Some(place) = place {
+        items.push(Item::Action {
+            label: t!("w11-spaces-move-up"),
+            icon: Some(Icon::ChevronUp),
+            on_select: (place.at > 0).then(|| Message::Move(space.clone(), place.at - 1)),
+            destructive: false,
+        });
+        items.push(Item::Action {
+            label: t!("w11-spaces-move-down"),
+            icon: Some(Icon::ChevronDown),
+            on_select: (place.at + 1 < place.count)
+                .then(|| Message::Move(space.clone(), place.at + 1)),
+            destructive: false,
+        });
+    }
+    items.push(Item::Separator);
+    items.push(Item::Action {
+        label: t!("w6-spaces-leave"),
+        icon: Some(Icon::Leave),
+        on_select: Some(Message::Leave(space.clone())),
+        destructive: true,
+    });
+    Menu::new(items)
 }
 
 #[cfg(test)]
@@ -458,6 +540,7 @@ mod tests {
             children_count: 0,
             unread_count: 0,
             highlight_count: 0,
+            order: None,
         }
     }
 
@@ -476,12 +559,12 @@ mod tests {
             space("!b:x", &["!a:x"]),
             space("!c:x", &["!b:x"]),
         ];
-        let collapsed = rows(&spaces, &HashSet::new());
+        let collapsed = rows(&spaces, &HashSet::new(), &[]);
         assert_eq!(ids(&collapsed), vec!["!a:x"]);
         assert!(collapsed[0].expandable);
         assert!(!collapsed[0].expanded);
 
-        let open = rows(&spaces, &all_expanded(&spaces));
+        let open = rows(&spaces, &all_expanded(&spaces), &[]);
         assert_eq!(ids(&open), vec!["!a:x", "!b:x", "!c:x"]);
         let depths: Vec<usize> = open.iter().map(|row| row.depth).collect();
         assert_eq!(depths, vec![0, 1, 2]);
@@ -497,15 +580,68 @@ mod tests {
             space("!a:x", &["!t:x", "!b:x"]),
             space("!b:x", &["!a:x"]),
         ];
-        let open = rows(&spaces, &all_expanded(&spaces));
+        let open = rows(&spaces, &all_expanded(&spaces), &[]);
         assert_eq!(ids(&open), vec!["!t:x", "!a:x", "!b:x"]);
 
         // Two spaces that are only each other's parent: the first becomes a top-level row, the
         // other shows under it, once.
         let loop_only = vec![space("!x:x", &["!y:x"]), space("!y:x", &["!x:x"])];
-        let open = rows(&loop_only, &all_expanded(&loop_only));
+        let open = rows(&loop_only, &all_expanded(&loop_only), &[]);
         assert_eq!(ids(&open), vec!["!x:x", "!y:x"]);
-        assert_eq!(ids(&rows(&loop_only, &HashSet::new())), vec!["!x:x"]);
+        assert_eq!(ids(&rows(&loop_only, &HashSet::new(), &[])), vec!["!x:x"]);
+    }
+
+    #[test]
+    fn root_order_puts_named_spaces_first() {
+        let spaces = vec![space("!a:x", &[]), space("!b:x", &[]), space("!c:x", &[])];
+        // The named spaces come in their order; the others keep the core's order after them.
+        let order = [
+            RoomId::from("!c:x"),
+            RoomId::from("!a:x"),
+            RoomId::from("!gone:x"),
+        ];
+        let shown = rows(&spaces, &HashSet::new(), &order);
+        assert_eq!(ids(&shown), vec!["!c:x", "!a:x", "!b:x"]);
+    }
+
+    /// The action of `menu` labelled `label`: its `on_select`, `None` when it is disabled.
+    fn action<'a>(menu: &'a Menu<Message>, label: &str) -> Option<&'a Option<Message>> {
+        menu.items().iter().find_map(|item| match item {
+            Item::Action {
+                label: text,
+                on_select,
+                ..
+            } if text.as_str() == label => Some(on_select),
+            _ => None,
+        })
+    }
+
+    #[test]
+    fn top_level_menu_moves_within_the_bar() {
+        let id = RoomId::from("!a:x");
+        let first = space_menu(&id, Some(Place { at: 0, count: 2 }));
+        let up = t!("w11-spaces-move-up");
+        let down = t!("w11-spaces-move-down");
+        assert!(matches!(action(&first, &up), Some(None)));
+        assert!(matches!(
+            action(&first, &down),
+            Some(Some(Message::Move(_, 1)))
+        ));
+
+        let last = space_menu(&id, Some(Place { at: 1, count: 2 }));
+        assert!(matches!(
+            action(&last, &up),
+            Some(Some(Message::Move(_, 0)))
+        ));
+        assert!(matches!(action(&last, &down), Some(None)));
+    }
+
+    #[test]
+    fn child_menu_has_no_move() {
+        let menu = space_menu(&RoomId::from("!b:x"), None);
+        assert!(action(&menu, &t!("w11-spaces-move-up")).is_none());
+        assert!(action(&menu, &t!("w11-spaces-move-down")).is_none());
+        assert!(action(&menu, &t!("w6-spaces-leave")).is_some());
     }
 
     #[test]
