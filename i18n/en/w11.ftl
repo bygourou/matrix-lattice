@@ -88,6 +88,37 @@ w11-security-retry = Try again
 w11-security-unignore = Unignore
 w11-security-unignoring = Unignoring…
 w11-security-unignore-failed = The user could not be unignored. Try again.
+w11-security-search-title = Message search
+w11-security-search-explain = Securely cache encrypted messages locally for them to appear in search results.
+w11-security-search-toggle = Enable message search in encrypted rooms
+w11-security-search-off = If disabled, messages from encrypted rooms won't appear in search results.
+w11-security-search-loading = Loading message search status…
+w11-security-search-load-failed = The message search status could not be loaded.
+w11-security-search-save-failed = The setting could not be saved. Try again.
+w11-security-search-indexing = Indexing messages: { $done } out of { $total } rooms.
+w11-security-search-idle = Not currently indexing messages for any room.
+w11-security-search-stats = Indexed rooms: { $rooms }. Space used: { $size }.
+w11-security-search-size-kb = { $value } KB
+w11-security-search-size-mb = { $value } MB
+w11-security-search-unreadable = The search index cannot be opened, so messages cannot be searched. Reset it to build it again.
+w11-security-search-reset = Reset search index
+w11-security-search-reset-failed = The search index could not be reset. Try again.
+w11-security-search-restart = The search index will be deleted when Lattice restarts.
+w11-security-advanced = Advanced
+w11-security-bulk-title = Bulk options
+w11-security-bulk-accept = Accept all { $count ->
+    [one] 1 invite
+   *[other] { $count } invites
+}
+w11-security-bulk-decline = Reject all { $count ->
+    [one] 1 invite
+   *[other] { $count } invites
+}
+w11-security-bulk-working = Answering the invites…
+w11-security-bulk-failed = { $count ->
+    [one] One invite could not be answered.
+   *[other] { $count } invites could not be answered.
+}
 w11-notif-emails-failed = Could not load the email addresses.
 w11-user-settings-tab-encryption = Encryption
 w11-encryption-title = Encryption
@@ -173,3 +204,57 @@ w11-sessions-sign-out-failed = The devices could not be removed. Try again.
 w11-sessions-no-sessions = No devices found.
 w11-sessions-manage-explain = Your account provider manages these devices.
 w11-sessions-manage = Manage
+w11-user-settings-tab-preferences = Preferences
+w11-user-settings-tab-sidebar = Sidebar
+w11-preferences-loading = Loading preferences…
+w11-preferences-load-failed = The preferences could not be loaded.
+w11-preferences-retry = Try again
+w11-preferences-error = Could not save the change. Try again.
+w11-preferences-section-spaces = Spaces
+w11-preferences-all-rooms-in-home = Show all rooms in Home
+w11-preferences-section-keyboard = Keyboard shortcuts
+w11-preferences-ctrl-f = Use Ctrl + F to search timeline
+w11-preferences-section-time = Displaying time
+w11-preferences-twelve-hour = Show timestamps in 12 hour format (e.g. 2:30pm)
+w11-preferences-always-timestamps = Always show message timestamps
+w11-preferences-section-presence = Presence
+w11-preferences-presence-explain = Share your activity and status with others.
+w11-preferences-read-receipts = Send read receipts
+w11-preferences-typing = Send typing notifications
+w11-preferences-section-composer = Composer
+w11-preferences-auto-emoji = Automatically replace plain text Emoji
+w11-preferences-markdown = Enable Markdown
+w11-preferences-suggest-emoji = Enable Emoji suggestions while typing
+w11-preferences-ctrl-enter = Use Ctrl + Enter to send a message
+w11-preferences-surround = Surround selected text when typing special characters
+w11-preferences-stickers = Show stickers button
+w11-preferences-trailing-colon = Insert a trailing colon after user mentions at the start of a message
+w11-preferences-section-code = Code blocks
+w11-preferences-syntax-detect = Enable automatic language detection for syntax highlighting
+w11-preferences-expand-code = Expand code blocks by default
+w11-preferences-line-numbers = Show line numbers in code blocks
+w11-preferences-section-media = Images, GIFs and videos
+w11-preferences-autoplay-gifs = Autoplay GIFs
+w11-preferences-autoplay-video = Autoplay videos
+w11-preferences-section-timeline = Timeline
+w11-preferences-show-typing = Show typing notifications
+w11-preferences-show-redactions = Show a placeholder for removed messages
+w11-preferences-show-read-receipts = Show read receipts sent by other users
+w11-preferences-show-join-leaves = Show join/leave messages (invites/removes/bans unaffected)
+w11-preferences-show-displayname = Show display name changes
+w11-preferences-show-chat-effects = Show chat effects (animations when receiving e.g. confetti)
+w11-preferences-show-avatar-changes = Show profile picture changes
+w11-preferences-show-pill-avatar = Show avatars in user, room and event mentions
+w11-preferences-big-emoji = Enable big emoji in chat
+w11-preferences-scroll-on-send = Jump to the bottom of the timeline when you send a message
+w11-preferences-current-profiles = Show current profile picture and name for users in message history
+w11-preferences-section-directory = Room directory
+w11-preferences-nsfw = Show NSFW content
+w11-preferences-section-general = General
+w11-preferences-prompt-invite = Prompt before sending invites to potentially invalid matrix IDs
+w11-sidebar-title = Spaces to show
+w11-sidebar-explain = Spaces are ways to group rooms and people. Alongside the spaces you're in, you can use some pre-built ones too.
+w11-sidebar-home-title = Home
+w11-sidebar-home-explain = Home is useful for getting an overview of everything.
+w11-sidebar-all-rooms = Show all rooms
+w11-sidebar-all-rooms-explain = Show all your rooms in Home, even if they're in a space.

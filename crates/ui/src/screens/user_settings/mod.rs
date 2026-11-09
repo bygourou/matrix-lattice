@@ -8,6 +8,7 @@ pub mod appearance;
 pub mod encryption;
 mod keyboard;
 mod notifications;
+pub mod preferences;
 pub mod security;
 pub mod sessions;
 
@@ -16,7 +17,7 @@ use std::path::PathBuf;
 
 use iced::{Color, Element, Length, Task};
 use lattice_core::api::crypto::CryptoStatus;
-use lattice_core::api::{Command, Event, UserId};
+use lattice_core::api::{Command, Event, RoomId, UserId};
 
 use crate::app;
 use crate::extensions::{ExtCtx, Extensions, SettingsScope, SettingsTarget};
@@ -50,6 +51,8 @@ struct Session {
     account: account::State,
     /// The Notifications tab.
     notifications: notifications::State,
+    /// The Preferences and the Sidebar tabs.
+    preferences: preferences::State,
     /// The Security & Privacy tab.
     security: security::State,
     /// The Appearance tab.
@@ -67,6 +70,10 @@ pub enum Section {
     Account,
     /// Our notification settings.
     Notifications,
+    /// The account preferences: the switches of the composer, the timeline and the rest.
+    Preferences,
+    /// Which spaces the sidebar shows, and Home.
+    Sidebar,
     /// The users we ignore.
     Security,
     /// This device, recovery and the other encryption settings.
@@ -87,6 +94,8 @@ impl Section {
         match self {
             Section::Account => t!("w6-user-settings-tab-account"),
             Section::Notifications => t!("w6-user-settings-tab-notifications"),
+            Section::Preferences => t!("w11-user-settings-tab-preferences"),
+            Section::Sidebar => t!("w11-user-settings-tab-sidebar"),
             Section::Security => t!("w11-user-settings-tab-security"),
             Section::Encryption => t!("w11-user-settings-tab-encryption"),
             Section::Sessions => t!("w11-user-settings-tab-sessions"),
@@ -106,6 +115,8 @@ pub enum Message {
     Account(account::Message),
     /// A message of the Notifications tab.
     Notifications(notifications::Message),
+    /// A message of the Preferences or the Sidebar tab.
+    Preferences(preferences::Message),
     /// A message of the Security & Privacy tab.
     Security(security::Message),
     /// A message of the Encryption tab.
@@ -140,6 +151,7 @@ impl State {
             section: Section::Account,
             account: account::State::default(),
             notifications: notifications::State::new(),
+            preferences: preferences::State::new(),
             security: security::State::default(),
             appearance: appearance::State::new(),
             encryption: encryption::State::default(),
@@ -166,6 +178,7 @@ impl State {
         if let Some(session) = self.session.as_mut() {
             session.account.on_event(event, &mut self.outbox);
             session.notifications.on_event(event, &mut self.outbox);
+            session.preferences.on_event(event);
             session.security.on_event(event, &mut self.outbox);
             session.appearance.on_event(event);
             session.encryption.on_event(event);
@@ -178,6 +191,14 @@ impl State {
     pub fn set_crypto_status(&mut self, status: Option<CryptoStatus>) {
         if let Some(session) = self.session.as_mut() {
             session.encryption.set_status(status);
+        }
+    }
+
+    /// Gives the Security & Privacy tab the invites the bulk options answer. Called when the
+    /// dialog opens.
+    pub fn set_invites(&mut self, invites: Vec<RoomId>) {
+        if let Some(session) = self.session.as_mut() {
+            session.security.set_invites(invites);
         }
     }
 
@@ -213,8 +234,12 @@ impl State {
         match message {
             Message::Select(section) => {
                 // The list is read each time the tab is entered, so it is never stale.
+                if matches!(section, Section::Preferences | Section::Sidebar) {
+                    session.preferences.load(&mut self.outbox);
+                }
                 if section == Section::Security {
                     session.security.load(&mut self.outbox);
+                    session.security.load_search(&mut self.outbox);
                 }
                 if section == Section::Encryption {
                     session.encryption.load(&mut self.outbox);
@@ -236,6 +261,9 @@ impl State {
             }
             Message::Notifications(message) => {
                 session.notifications.update(message, &mut self.outbox);
+            }
+            Message::Preferences(message) => {
+                session.preferences.update(message, &mut self.outbox);
             }
             Message::Security(message) => {
                 session.security.update(message, &mut self.outbox);
@@ -280,6 +308,8 @@ impl State {
         let mut sections = vec![
             Section::Account,
             Section::Notifications,
+            Section::Preferences,
+            Section::Sidebar,
             Section::Security,
             Section::Encryption,
             Section::Sessions,
@@ -311,6 +341,16 @@ impl State {
                 .notifications
                 .view()
                 .map(Message::Notifications)
+                .map(app::Message::UserSettings),
+            Section::Preferences => session
+                .preferences
+                .view_preferences()
+                .map(Message::Preferences)
+                .map(app::Message::UserSettings),
+            Section::Sidebar => session
+                .preferences
+                .view_sidebar()
+                .map(Message::Preferences)
                 .map(app::Message::UserSettings),
             Section::Security => session
                 .security
@@ -370,6 +410,7 @@ fn heading<'a, M: 'a>(tokens: &Tokens, content: String) -> Element<'a, M> {
 mod tests {
     use lattice_core::api::crypto::SecretString;
     use lattice_core::api::rooms::{RoomsCmd, RoomsEvt};
+    use lattice_core::api::search::SearchCmd;
     use lattice_core::api::session::Password;
     use lattice_core::api::settings::EXCLUDE_INSECURE_DEVICES;
     use lattice_core::api::{Area, ErrorKind, SessionCmd, SessionEvt, SettingsCmd};
@@ -435,6 +476,24 @@ mod tests {
     }
 
     #[test]
+    fn select_preferences_reads_account_settings() {
+        let mut state = State::default();
+        state.open(Some(alice()));
+        let _ = state.take_outbox();
+
+        let _ = state.update(Message::Select(Section::Sidebar));
+
+        let outbox = state.take_outbox();
+        assert!(matches!(
+            outbox.as_slice(),
+            [Command::Settings(SettingsCmd::GetAll {
+                level: lattice_core::api::settings::SettingLevel::Account,
+                ..
+            })]
+        ));
+    }
+
+    #[test]
     fn select_security_requests_ignored_users() {
         let mut state = State::default();
         state.open(Some(alice()));
@@ -443,12 +502,22 @@ mod tests {
         let _ = state.update(Message::Select(Section::Security));
 
         let outbox = state.take_outbox();
-        assert!(matches!(
-            outbox.as_slice(),
-            [Command::Rooms(
-                lattice_core::api::rooms::RoomsCmd::GetIgnoredUsers { .. }
-            )]
-        ));
+        assert_eq!(
+            outbox
+                .iter()
+                .filter(|command| matches!(
+                    command,
+                    Command::Rooms(RoomsCmd::GetIgnoredUsers { .. })
+                ))
+                .count(),
+            1,
+            "one read of the ignored users"
+        );
+        assert!(
+            outbox
+                .iter()
+                .any(|command| matches!(command, Command::Search(SearchCmd::WatchIndex)))
+        );
     }
 
     #[test]
@@ -603,9 +672,15 @@ mod tests {
         state.open(Some(alice()));
         let _ = state.take_outbox();
         let _ = state.update(Message::Select(Section::Security));
-        let load = match state.take_outbox().as_slice() {
-            [Command::Rooms(RoomsCmd::GetIgnoredUsers { request })] => *request,
-            other => panic!("expected GetIgnoredUsers, got {other:?}"),
+        let load = state
+            .take_outbox()
+            .iter()
+            .find_map(|command| match command {
+                Command::Rooms(RoomsCmd::GetIgnoredUsers { request }) => Some(*request),
+                _ => None,
+            });
+        let Some(load) = load else {
+            panic!("the ignored users were not read");
         };
         state.on_event(&Event::Rooms(RoomsEvt::IgnoredUsers {
             request: load,

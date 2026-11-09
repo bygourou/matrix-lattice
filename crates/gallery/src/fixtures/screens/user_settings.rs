@@ -1,12 +1,19 @@
 //! Fixtures for the user settings dialog (W6, task 6.12a): plain `lattice_core::api` data, no
 //! network.
 
+use std::collections::BTreeMap;
+
 use lattice_core::api::crypto::{
     BackupStatus, CrossSigningStatus, CryptoStatus, DeviceVerification, RecoveryStatus,
 };
 use lattice_core::api::rooms::{AccountNotificationSettings, NotifyMode};
+use lattice_core::api::search::IndexStats;
 use lattice_core::api::session::{OwnDevice, OwnDevices, Threepid, ThreepidMedium};
-use lattice_core::api::{DeviceId, MxcUri, UserId};
+use lattice_core::api::settings::{
+    ALL_ROOMS_IN_HOME, ALWAYS_SHOW_TIMESTAMPS, AUTOPLAY_GIFS, AUTOPLAY_VIDEO, SEND_READ_RECEIPTS,
+    SHOW_JOIN_LEAVES, TWELVE_HOUR_TIMESTAMPS,
+};
+use lattice_core::api::{DeviceId, MxcUri, RoomId, UserId};
 use serde_json::{Value, json};
 use ui::screens::user_settings::appearance::{FONT_SCALE_KEY, HIGH_CONTRAST_KEY, THEME_KEY};
 use ui::widgets::time::now_ms;
@@ -68,6 +75,24 @@ pub fn appearance_values(dark: bool) -> [(&'static str, Value); 3] {
             (FONT_SCALE_KEY, json!(1.0)),
         ]
     }
+}
+
+/// The stored Account settings of the Preferences and Sidebar fixtures: the keys that differ from
+/// the defaults. `all_rooms_in_home` sets the Home switch; `switched` turns the other stored
+/// choices the other way round, for `preferences_switched`. Absent keys read as their defaults.
+pub fn account_settings(all_rooms_in_home: bool, switched: bool) -> BTreeMap<String, Value> {
+    [
+        (ALL_ROOMS_IN_HOME.key, json!(all_rooms_in_home)),
+        (SEND_READ_RECEIPTS.key, json!(switched)),
+        (TWELVE_HOUR_TIMESTAMPS.key, json!(!switched)),
+        (ALWAYS_SHOW_TIMESTAMPS.key, json!(switched)),
+        (AUTOPLAY_GIFS.key, json!(true)),
+        (AUTOPLAY_VIDEO.key, json!(switched)),
+        (SHOW_JOIN_LEAVES.key, json!(false)),
+    ]
+    .into_iter()
+    .map(|(key, value)| (key.to_owned(), value))
+    .collect()
 }
 
 /// The own user of the fixtures.
@@ -138,6 +163,22 @@ pub fn many_ignored_users() -> Vec<UserId> {
     (1..=12)
         .map(|index| UserId::from(format!("@user{index}:example.org")))
         .collect()
+}
+
+/// The size of the local search index of the Security & Privacy fixtures: four rooms, 3 MB.
+pub fn search_stats() -> IndexStats {
+    IndexStats {
+        rooms: 4,
+        size_bytes: 3 * 1024 * 1024,
+    }
+}
+
+/// The two invites the bulk options of the Security & Privacy fixtures answer.
+pub fn invites() -> Vec<RoomId> {
+    vec![
+        RoomId::from("!party:example.org"),
+        RoomId::from("!book-club:example.org"),
+    ]
 }
 
 /// The device the fixtures use: the current one of the Sessions tab.

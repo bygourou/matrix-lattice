@@ -59,10 +59,24 @@ Each feature replaces the listed contract requests: mark them `done (<commit>)` 
   tab shows only "Manage". Gaps: no "verify this device" for other devices, no inactive/verified
   filters, no security recommendations, no QR "link new device"; a per-row Remove stands in for the
   checkbox (not keyboard-reachable, W5 5.13).
-- [ ] **F8 Preferences and Sidebar tabs** (6.12a): the settings keys they need (core settings
+- [x] **F8 Preferences and Sidebar tabs** (6.12a): the settings keys they need (core settings
   registry), the two tabs; "Show all rooms" moves from the Home menu to Sidebar.
-- [ ] **F9 Security & Privacy, rest** (6.12b): the sections of element-web's
+  Registry: `api::settings::BoolSetting` consts with element-web's keys and defaults, Account level
+  (they sync with Element). "Show all rooms" stays in the Home menu too (as Element) and both follow
+  `Spaces.allRoomsInHome`; spaces reads it on its first update (may flicker once at start; core
+  `AreaHandler::start` is the fallback). Gaps: only "Show all rooms" has a consumer; the other 30
+  preferences are stored but nothing reads them yet (timestamps, composer, timeline filters, read
+  receipts/typing sending); no meta spaces (Favourites/People/Other rooms); no language, room list
+  sorting or Electron sections; toggles not keyboard-reachable (W5 5.13).
+- [x] **F9 Security & Privacy, rest** (6.12b): the sections of element-web's
   SecurityUserSettingsTab beyond ignored users (F4 did only that list).
+  Found: nothing ever sent `SearchCmd::SetIndexing`, so the local index never ran. Now the app sends
+  it from the Device setting `enableEventIndexing` (`api::settings::EVENT_INDEXING`, default on)
+  after login and on change. Tab: Message search (switch, index state, stats, crawl progress, reset
+  when unreadable) and Advanced → Bulk options (accept/reject all invites). Gaps: the invite list is
+  a snapshot of the room list (current space scope) when the dialog opens, not live; no
+  integration manager, discovery (identity server), analytics, dehydrated device or
+  "record client information" sections (no backing feature).
 - [ ] **F10 W6 wave-8 hand-over** (`w6-wave8-handover.md` in the shared notes):
   - 6.12c (not started);
   - Esc closes dialogs, then a Keyboard-tab row for it; `radio_group` disabled state (widget);

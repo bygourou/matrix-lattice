@@ -14,6 +14,8 @@ use lattice_core::api::media::{MediaCmd, MediaEvt, MediaRef};
 use lattice_core::api::rooms::{
     Member, Membership, NotificationItem, RoomSummary, SpaceChild, SpaceSummary,
 };
+use lattice_core::api::search::SearchCmd;
+use lattice_core::api::settings::EVENT_INDEXING;
 use lattice_core::api::timeline::TimelineItem;
 use lattice_core::api::{
     Command, CoreHandle, CryptoEvt, Event, EventId, ListDiff, ListKey, RequestId, RoomId, RoomsCmd,
@@ -248,6 +250,10 @@ pub struct App {
     saves: HashSet<RequestId>,
     /// The signed-in user, once the session is known (room settings need its server).
     own_user: Option<UserId>,
+    /// The read of the saved message search setting, sent after login, until it is answered.
+    indexing_read: Option<RequestId>,
+    /// The message search value last sent to the core, to skip an identical one. Reset at logout.
+    indexing_sent: Option<bool>,
     /// State of the verification screen.
     pub verification: screens::verification::State,
     /// State of the right panel screen.
@@ -341,6 +347,8 @@ impl App {
             thread_composer: screens::composer::State::for_thread(),
             saves: HashSet::new(),
             own_user: None,
+            indexing_read: None,
+            indexing_sent: None,
             verification: Default::default(),
             right_panel: Default::default(),
             thread: Default::default(),
@@ -458,6 +466,65 @@ impl App {
         }
     }
 
+    /// Asks the saved message search setting, once the account is known. Its answer starts or
+    /// stops the local index (see [`App::apply_indexing`]).
+    fn read_indexing(&mut self) {
+        let request = RequestId::next();
+        self.indexing_read = Some(request);
+        self.send(Command::Settings(SettingsCmd::Get {
+            request,
+            key: EVENT_INDEXING.to_owned(),
+            level: SettingLevel::Device,
+        }));
+    }
+
+    /// Sends the message search setting to the core: the saved value after login (the answer to
+    /// [`App::read_indexing`]), then each change of it. A failed read counts as the default (on),
+    /// and a value identical to the one sent last is not sent again.
+    fn apply_indexing(&mut self, event: &Event) {
+        let enabled = match event {
+            Event::Settings(SettingsEvt::Value {
+                request,
+                key,
+                level: SettingLevel::Device,
+                value,
+            }) if key == EVENT_INDEXING && self.indexing_read == Some(*request) => {
+                self.indexing_read = None;
+                screens::user_settings::security::indexing_enabled(value.as_ref())
+            }
+            Event::Error {
+                request: Some(request),
+                ..
+            } if self.indexing_read == Some(*request) => {
+                self.indexing_read = None;
+                screens::user_settings::security::indexing_enabled(None)
+            }
+            Event::Settings(SettingsEvt::Changed {
+                key,
+                level: SettingLevel::Device,
+                value,
+            }) if key == EVENT_INDEXING => {
+                screens::user_settings::security::indexing_enabled(value.as_ref())
+            }
+            _ => return,
+        };
+        if self.indexing_sent == Some(enabled) {
+            return;
+        }
+        self.indexing_sent = Some(enabled);
+        self.send(Command::Search(SearchCmd::SetIndexing { enabled }));
+    }
+
+    /// The invites of the room list: the bulk options of the Security & Privacy tab answer them.
+    fn invites(&self) -> Vec<RoomId> {
+        self.room_list
+            .rooms()
+            .iter()
+            .filter(|room| room.membership == Membership::Invited)
+            .map(|room| room.id.clone())
+            .collect()
+    }
+
     /// Makes the tokens of the appearance settings the active ones. Views built after the call
     /// use them, and iced draws with the matching theme (see [`run`]).
     fn apply_theme(&self) {
@@ -485,6 +552,10 @@ impl App {
                 }
                 self.save_answer(&event);
                 self.apply_appearance(&event);
+                self.apply_indexing(&event);
+                if matches!(event, Event::Session(SessionEvt::LoggedOut { .. })) {
+                    self.indexing_sent = None;
+                }
                 // The people list needs the own user's power level for kick and ban.
                 if let Event::Session(
                     SessionEvt::Restored { account, .. } | SessionEvt::LoggedIn { account, .. },
@@ -492,6 +563,7 @@ impl App {
                 {
                     self.right_panel.set_own_user(Some(account.user_id.clone()));
                     self.own_user = Some(account.user_id.clone());
+                    self.read_indexing();
                 }
                 self.server_info.on_event(&event);
                 self.auth.on_event(&event);
@@ -1264,6 +1336,7 @@ impl App {
             Intent::OpenUserSettings => {
                 self.user_settings.open(self.own_user.clone());
                 self.user_settings.set_crypto_status(self.shell.crypto());
+                self.user_settings.set_invites(self.invites());
                 self.overlay = Some(Overlay::UserSettings);
             }
             Intent::OpenVerification => self.open_verification(Entry::VerifyDevice),
@@ -2238,6 +2311,177 @@ mod tests {
         for key in [THEME_KEY, HIGH_CONTRAST_KEY, FONT_SCALE_KEY] {
             assert!(keys.iter().any(|sent| sent == key), "no read of {key}");
         }
+    }
+
+    #[test]
+    fn saved_indexing_setting_is_sent_after_login() {
+        let (handle, mut endpoint) = CoreHandle::channel();
+        let mut app = App::new(Some(handle));
+        let request = restore_request(&mut endpoint);
+        let _ = app.update(Message::Core(Event::Session(SessionEvt::Restored {
+            request,
+            account: account(),
+        })));
+        let read = sent(&mut endpoint).into_iter().find_map(|cmd| match cmd {
+            Command::Settings(SettingsCmd::Get {
+                request,
+                key,
+                level: SettingLevel::Device,
+            }) if key == EVENT_INDEXING => Some(request),
+            _ => None,
+        });
+        let Some(read) = read else {
+            panic!("the message search setting was not read after login");
+        };
+
+        let _ = app.update(Message::Core(Event::Settings(SettingsEvt::Value {
+            request: read,
+            key: EVENT_INDEXING.to_owned(),
+            level: SettingLevel::Device,
+            value: Some(serde_json::json!(true)),
+        })));
+
+        assert!(sent(&mut endpoint).iter().any(|cmd| matches!(
+            cmd,
+            Command::Search(SearchCmd::SetIndexing { enabled: true })
+        )));
+    }
+
+    #[test]
+    fn indexing_change_is_sent_to_the_core() {
+        let (handle, mut endpoint) = CoreHandle::channel();
+        let mut app = App::new(Some(handle));
+        let _ = sent(&mut endpoint);
+
+        let _ = app.update(Message::Core(Event::Settings(SettingsEvt::Changed {
+            key: EVENT_INDEXING.to_owned(),
+            level: SettingLevel::Device,
+            value: Some(serde_json::json!(false)),
+        })));
+
+        assert!(sent(&mut endpoint).iter().any(|cmd| matches!(
+            cmd,
+            Command::Search(SearchCmd::SetIndexing { enabled: false })
+        )));
+    }
+
+    #[test]
+    fn absent_indexing_setting_is_sent_as_on() {
+        let (handle, mut endpoint) = CoreHandle::channel();
+        let mut app = App::new(Some(handle));
+        let _ = sent(&mut endpoint);
+        let _ = app.update(Message::Core(Event::Settings(SettingsEvt::Changed {
+            key: EVENT_INDEXING.to_owned(),
+            level: SettingLevel::Device,
+            value: None,
+        })));
+
+        assert!(sent(&mut endpoint).iter().any(|cmd| matches!(
+            cmd,
+            Command::Search(SearchCmd::SetIndexing { enabled: true })
+        )));
+    }
+
+    #[test]
+    fn failed_indexing_read_is_sent_as_on() {
+        let (handle, mut endpoint) = CoreHandle::channel();
+        let mut app = App::new(Some(handle));
+        let request = restore_request(&mut endpoint);
+        let _ = app.update(Message::Core(Event::Session(SessionEvt::Restored {
+            request,
+            account: account(),
+        })));
+        let read = sent(&mut endpoint).into_iter().find_map(|cmd| match cmd {
+            Command::Settings(SettingsCmd::Get { request, key, .. }) if key == EVENT_INDEXING => {
+                Some(request)
+            }
+            _ => None,
+        });
+        let Some(read) = read else {
+            panic!("the message search setting was not read after login");
+        };
+
+        let _ = app.update(Message::Core(Event::Error {
+            area: lattice_core::api::Area::Settings,
+            request: Some(read),
+            kind: lattice_core::api::ErrorKind::Network,
+        }));
+
+        assert!(sent(&mut endpoint).iter().any(|cmd| matches!(
+            cmd,
+            Command::Search(SearchCmd::SetIndexing { enabled: true })
+        )));
+        assert!(app.indexing_read.is_none());
+    }
+
+    #[test]
+    fn identical_indexing_value_is_not_sent_twice() {
+        let (handle, mut endpoint) = CoreHandle::channel();
+        let mut app = App::new(Some(handle));
+        let _ = sent(&mut endpoint);
+        let change = |value: bool| {
+            Message::Core(Event::Settings(SettingsEvt::Changed {
+                key: EVENT_INDEXING.to_owned(),
+                level: SettingLevel::Device,
+                value: Some(serde_json::json!(value)),
+            }))
+        };
+
+        let _ = app.update(change(true));
+        let _ = app.update(change(true));
+        let _ = app.update(change(false));
+
+        let sets: Vec<bool> = sent(&mut endpoint)
+            .into_iter()
+            .filter_map(|cmd| match cmd {
+                Command::Search(SearchCmd::SetIndexing { enabled }) => Some(enabled),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(sets, vec![true, false]);
+    }
+
+    #[test]
+    fn indexing_is_sent_again_after_logout() {
+        let (handle, mut endpoint) = CoreHandle::channel();
+        let mut app = App::new(Some(handle));
+        let _ = sent(&mut endpoint);
+        let change = Message::Core(Event::Settings(SettingsEvt::Changed {
+            key: EVENT_INDEXING.to_owned(),
+            level: SettingLevel::Device,
+            value: Some(serde_json::json!(true)),
+        }));
+        let _ = app.update(change.clone());
+        let _ = sent(&mut endpoint);
+
+        let _ = app.update(Message::Core(Event::Session(SessionEvt::LoggedOut {
+            request: None,
+        })));
+        let _ = app.update(change);
+
+        assert!(sent(&mut endpoint).iter().any(|cmd| matches!(
+            cmd,
+            Command::Search(SearchCmd::SetIndexing { enabled: true })
+        )));
+    }
+
+    #[test]
+    fn indexing_change_at_other_levels_is_ignored() {
+        let (handle, mut endpoint) = CoreHandle::channel();
+        let mut app = App::new(Some(handle));
+        let _ = sent(&mut endpoint);
+
+        let _ = app.update(Message::Core(Event::Settings(SettingsEvt::Changed {
+            key: EVENT_INDEXING.to_owned(),
+            level: SettingLevel::Account,
+            value: Some(serde_json::json!(false)),
+        })));
+
+        assert!(
+            !sent(&mut endpoint)
+                .iter()
+                .any(|cmd| matches!(cmd, Command::Search(SearchCmd::SetIndexing { .. })))
+        );
     }
 
     #[test]

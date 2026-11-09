@@ -9,7 +9,9 @@ use iced::Element;
 use lattice_core::api::crypto::CryptoStatus;
 use lattice_core::api::crypto::{BackupStatus, DeviceVerification, RecoveryStatus, SecretString};
 use lattice_core::api::rooms::{RoomsCmd, RoomsEvt};
+use lattice_core::api::search::{IndexState, SearchCmd, SearchEvt};
 use lattice_core::api::session::{EmailValidation, Password};
+use lattice_core::api::settings::{EVENT_INDEXING, SEND_READ_RECEIPTS};
 use lattice_core::api::{
     Area, Command, CryptoCmd, CryptoEvt, DeviceId, ErrorKind, Event, RequestId, SessionCmd,
     SessionEvt, SettingsCmd, SettingsEvt,
@@ -20,6 +22,7 @@ use ui::screens::call;
 use ui::screens::extras;
 use ui::screens::user_settings::account;
 use ui::screens::user_settings::encryption;
+use ui::screens::user_settings::preferences;
 use ui::screens::user_settings::security;
 use ui::screens::user_settings::sessions;
 use ui::screens::user_settings::{Intent, Message, Section, State};
@@ -39,8 +42,15 @@ use crate::registry::{Page, PageMsg, PageView};
 /// notifications), the Security & Privacy tab (`security`: three ignored users;
 /// `security_loading`: no answer yet; `security_empty`: no ignored user; `security_failed`: the
 /// load fails; `security_long`: twelve ignored users; `security_unignoring`: the first user's
-/// unignore is in flight; `security_unignore_failed`: that unignore was refused), the Encryption
-/// tab (`encryption`: this device verified, recovery on, key backup on; `encryption_loading`: no
+/// unignore is in flight; `security_unignore_failed`: that unignore was refused;
+/// `security_search_idle`: message search on and the index up to date;
+/// `security_search_crawling`: old messages being indexed; `security_search_off`: message search
+/// off; `security_search_unreadable`: the index cannot be opened;
+/// `security_search_load_failed`: the search setting cannot be read;
+/// `security_search_save_failed`: the search switch is refused and shown back as it was stored;
+/// `security_search_reset_failed`: the index cannot be reset; `security_invites`: two invites to
+/// answer in bulk; `security_invites_busy`: that bulk answer is in flight), the Encryption tab
+/// (`encryption`: this device verified, recovery on, key backup on; `encryption_loading`: no
 /// status yet; `encryption_unverified`: this device not verified; `encryption_recovery_disabled`:
 /// recovery off; `encryption_recovery_incomplete`: recovery on, keys missing;
 /// `encryption_turn_off_confirm`: the turning off of recovery is asked;
@@ -56,7 +66,11 @@ use crate::registry::{Page, PageMsg, PageView};
 /// the rename form open and its save refused; `sessions_oidc`: the account provider manages the
 /// devices; `sessions_dark`: the dark look), the Appearance tab (`appearance`: the defaults;
 /// `appearance_dark`: dark theme, high contrast, text at 125 %), `keyboard` (the shortcuts), and
-/// `closed` (no dialog open).
+/// `closed` (no dialog open), the Preferences tab (`preferences`: the stored choices and the
+/// defaults of the others; `preferences_loading`: no answer yet; `preferences_failed`: the read
+/// fails; `preferences_set_failed`: a switch is refused and shown back as it was stored;
+/// `preferences_switched`: some stored choices switched from the defaults) and the Sidebar tab
+/// (`sidebar`: Home not showing all rooms; `sidebar_all_rooms_on`: it shows all rooms).
 pub fn page() -> Page {
     Page {
         name: "user_settings",
@@ -75,6 +89,13 @@ pub fn page() -> Page {
             "notifications_loading",
             "notifications_failed",
             "notifications_no_email",
+            "preferences",
+            "preferences_loading",
+            "preferences_failed",
+            "preferences_set_failed",
+            "preferences_switched",
+            "sidebar",
+            "sidebar_all_rooms_on",
             "security",
             "security_loading",
             "security_empty",
@@ -82,6 +103,15 @@ pub fn page() -> Page {
             "security_long",
             "security_unignoring",
             "security_unignore_failed",
+            "security_search_idle",
+            "security_search_crawling",
+            "security_search_off",
+            "security_search_unreadable",
+            "security_search_load_failed",
+            "security_search_save_failed",
+            "security_search_reset_failed",
+            "security_invites",
+            "security_invites_busy",
             "encryption",
             "encryption_loading",
             "encryption_unverified",
@@ -123,18 +153,36 @@ fn build(fixture: &str) -> Box<dyn PageView> {
         _ => state.open(Some(fixtures::own_user())),
     }
     state.set_crypto_status(crypto_status(fixture));
+    if matches!(fixture, "security_invites" | "security_invites_busy") {
+        state.set_invites(fixtures::invites());
+    }
     let section = match fixture {
         "notifications"
         | "notifications_loading"
         | "notifications_failed"
         | "notifications_no_email" => Some(Section::Notifications),
+        "preferences"
+        | "preferences_loading"
+        | "preferences_failed"
+        | "preferences_set_failed"
+        | "preferences_switched" => Some(Section::Preferences),
+        "sidebar" | "sidebar_all_rooms_on" => Some(Section::Sidebar),
         "security"
         | "security_loading"
         | "security_empty"
         | "security_failed"
         | "security_long"
         | "security_unignoring"
-        | "security_unignore_failed" => Some(Section::Security),
+        | "security_unignore_failed"
+        | "security_search_idle"
+        | "security_search_crawling"
+        | "security_search_off"
+        | "security_search_unreadable"
+        | "security_search_load_failed"
+        | "security_search_save_failed"
+        | "security_search_reset_failed"
+        | "security_invites"
+        | "security_invites_busy" => Some(Section::Security),
         "encryption"
         | "encryption_loading"
         | "encryption_unverified"
@@ -220,6 +268,14 @@ fn drive(page: &mut SettingsPage, fixture: &str) {
             page.account(account::Message::AskDeactivate);
             page.account(account::Message::DeactivatePassword(secret("pw")));
         }
+        "preferences_set_failed" => {
+            // Stored as off in this fixture: turning it on is the write that gets refused.
+            if let Some(request) =
+                page.preferences(preferences::Message::Toggle(SEND_READ_RECEIPTS, true))
+            {
+                page.answer(&failure(Area::Settings, request));
+            }
+        }
         "security_unignoring" => {
             let bob = fixtures::ignored_users().remove(0);
             page.security(security::Message::Unignore(bob));
@@ -228,6 +284,19 @@ fn drive(page: &mut SettingsPage, fixture: &str) {
             let bob = fixtures::ignored_users().remove(0);
             if let Some(request) = page.security(security::Message::Unignore(bob)) {
                 page.answer(&failure(Area::Rooms, request));
+            }
+        }
+        "security_invites_busy" => {
+            page.security(security::Message::Bulk(security::BulkAction::Accept));
+        }
+        "security_search_save_failed" => {
+            if let Some(request) = page.security(security::Message::SetSearch(false)) {
+                page.answer(&failure(Area::Settings, request));
+            }
+        }
+        "security_search_reset_failed" => {
+            if let Some(request) = page.security(security::Message::ResetIndex) {
+                page.answer(&failure(Area::Search, request));
             }
         }
         "encryption_turn_off_confirm" => {
@@ -404,10 +473,28 @@ fn answer_loads(state: &mut State, fixture: &str) {
             | "security_long"
             | "security_unignoring"
             | "security_unignore_failed"
+            | "security_search_idle"
+            | "security_search_crawling"
+            | "security_search_off"
+            | "security_search_unreadable"
+            | "security_search_load_failed"
+            | "security_search_save_failed"
+            | "security_search_reset_failed"
+            | "security_invites"
+            | "security_invites_busy"
     );
     let appearance = matches!(fixture, "appearance" | "appearance_dark");
     let encryption = fixture.starts_with("encryption");
     let sessions = fixture.starts_with("sessions");
+    let preferences = matches!(
+        fixture,
+        "preferences"
+            | "preferences_failed"
+            | "preferences_set_failed"
+            | "preferences_switched"
+            | "sidebar"
+            | "sidebar_all_rooms_on"
+    );
     let dark = matches!(
         fixture,
         "appearance_dark" | "encryption_dark" | "sessions_dark"
@@ -499,6 +586,41 @@ fn answer_loads(state: &mut State, fixture: &str) {
                     }),
                 }
             }
+            Command::Settings(SettingsCmd::GetAll { request, level }) if preferences => {
+                match fixture {
+                    "preferences_failed" => failure(Area::Settings, request),
+                    _ => Event::Settings(SettingsEvt::All {
+                        request,
+                        level,
+                        values: fixtures::account_settings(
+                            fixture == "sidebar_all_rooms_on",
+                            fixture == "preferences_switched",
+                        ),
+                    }),
+                }
+            }
+            Command::Search(SearchCmd::WatchIndex) if security => {
+                Event::Search(SearchEvt::IndexStatus(search_index(fixture)))
+            }
+            Command::Search(SearchCmd::GetIndexStats { request }) if security => {
+                Event::Search(SearchEvt::IndexStats {
+                    request,
+                    stats: fixtures::search_stats(),
+                })
+            }
+            Command::Settings(SettingsCmd::Get {
+                request,
+                key,
+                level,
+            }) if security && key == EVENT_INDEXING => match fixture {
+                "security_search_load_failed" => failure(Area::Settings, request),
+                _ => Event::Settings(SettingsEvt::Value {
+                    request,
+                    key,
+                    level,
+                    value: Some(serde_json::json!(search_enabled(fixture))),
+                }),
+            },
             Command::Settings(SettingsCmd::Get {
                 request,
                 key,
@@ -518,6 +640,25 @@ fn answer_loads(state: &mut State, fixture: &str) {
             _ => continue,
         };
         state.on_event(&event);
+    }
+}
+
+/// Whether message search is on in the Security & Privacy fixtures: off for `security_search_off`.
+fn search_enabled(fixture: &str) -> bool {
+    fixture != "security_search_off"
+}
+
+/// The state of the local index the Security & Privacy fixtures show: crawling for
+/// `security_search_crawling` (two of five rooms), unreadable for `security_search_unreadable`
+/// and `security_search_reset_failed`, idle otherwise.
+fn search_index(fixture: &str) -> IndexState {
+    match fixture {
+        "security_search_crawling" => IndexState::Crawling {
+            rooms_done: 2,
+            rooms_total: 5,
+        },
+        "security_search_unreadable" | "security_search_reset_failed" => IndexState::Unreadable,
+        _ => IndexState::Idle,
     }
 }
 
@@ -573,12 +714,29 @@ impl SettingsPage {
     }
 
     /// Applies a message of the Security tab and logs what it queues. Returns the request of the
-    /// unignore it queued, if any.
+    /// unignore, the setting write or the index deletion it queued, if any.
     fn security(&mut self, message: security::Message) -> Option<RequestId> {
         let _ = self.state.update(Message::Security(message));
         let commands = self.state.take_outbox();
         let request = commands.iter().find_map(|command| match command {
-            Command::Rooms(RoomsCmd::UnignoreUser { request, .. }) => Some(*request),
+            Command::Rooms(RoomsCmd::UnignoreUser { request, .. })
+            | Command::Settings(SettingsCmd::Set { request, .. })
+            | Command::Search(SearchCmd::DeleteIndex { request }) => Some(*request),
+            _ => None,
+        });
+        self.log
+            .extend(commands.iter().map(|command| format!("cmd: {command:?}")));
+        self.drain();
+        request
+    }
+
+    /// Applies a message of the Preferences tab and logs what it queues. Returns the request of the
+    /// write it queued, if any.
+    fn preferences(&mut self, message: preferences::Message) -> Option<RequestId> {
+        let _ = self.state.update(Message::Preferences(message));
+        let commands = self.state.take_outbox();
+        let request = commands.iter().find_map(|command| match command {
+            Command::Settings(SettingsCmd::Set { request, .. }) => Some(*request),
             _ => None,
         });
         self.log
@@ -919,6 +1077,90 @@ mod tests {
     }
 
     #[test]
+    fn security_search_idle_shows_the_index() {
+        let out = dump("security_search_idle");
+        assert!(out.contains("Message search"), "{out}");
+        assert!(out.contains("Not currently indexing"), "{out}");
+        assert!(out.contains("If disabled"), "{out}");
+        assert!(
+            out.contains("Indexed rooms: 4. Space used: 3.0 MB."),
+            "{out}"
+        );
+        assert!(!out.contains("Loading"), "{out}");
+    }
+
+    #[test]
+    fn security_search_crawling_shows_progress() {
+        let out = dump("security_search_crawling");
+        assert!(
+            out.contains("Indexing messages: 2 out of 5 rooms."),
+            "{out}"
+        );
+        assert!(!out.contains("Not currently indexing"), "{out}");
+    }
+
+    #[test]
+    fn security_search_off_hides_the_index() {
+        let out = dump("security_search_off");
+        assert!(out.contains("Message search"), "{out}");
+        assert!(!out.contains("If disabled"), "{out}");
+        assert!(!out.contains("Indexed rooms"), "{out}");
+    }
+
+    #[test]
+    fn security_search_unreadable_offers_reset() {
+        let out = dump("security_search_unreadable");
+        assert!(out.contains("Reset search index"), "{out}");
+    }
+
+    #[test]
+    fn security_search_load_failed_says_so() {
+        let out = dump("security_search_load_failed");
+        assert!(
+            out.contains("The message search status could not be loaded."),
+            "{out}"
+        );
+        assert!(!out.contains("Reset search index"), "{out}");
+    }
+
+    #[test]
+    fn security_search_save_failed_says_so() {
+        let out = dump("security_search_save_failed");
+        assert!(
+            out.contains("The setting could not be saved. Try again."),
+            "{out}"
+        );
+        assert!(out.contains("Message search"), "{out}");
+    }
+
+    #[test]
+    fn security_search_reset_failed_says_so() {
+        let out = dump("security_search_reset_failed");
+        assert!(
+            out.contains("The search index could not be reset. Try again."),
+            "{out}"
+        );
+        assert!(out.contains("Reset search index"), "{out}");
+    }
+
+    #[test]
+    fn security_invites_offers_the_bulk_options() {
+        let out = dump("security_invites");
+        assert!(out.contains("Bulk options"), "{out}");
+        assert!(out.contains("Accept all 2 invites"), "{out}");
+        assert!(out.contains("Reject all 2 invites"), "{out}");
+        assert!(!out.contains("Answering the invites…"), "{out}");
+    }
+
+    #[test]
+    fn security_invites_busy_shows_progress() {
+        let out = dump("security_invites_busy");
+        assert!(out.contains("Bulk options"), "{out}");
+        assert!(out.contains("Answering the invites…"), "{out}");
+        assert!(out.contains("Accept all 2 invites"), "{out}");
+    }
+
+    #[test]
     fn encryption_shows_the_device_and_recovery() {
         let out = dump("encryption");
         assert!(out.contains("This device is verified."), "{out}");
@@ -1138,6 +1380,82 @@ mod tests {
         let out = dump("sessions_dark");
         assert!(out.contains("Current device"), "{out}");
         assert!(out.contains("Other devices"), "{out}");
+    }
+
+    #[test]
+    fn preferences_shows_the_sections() {
+        let out = dump("preferences");
+        assert!(out.contains("Spaces"), "{out}");
+        assert!(out.contains("Presence"), "{out}");
+        assert!(
+            out.contains("Share your activity and status with others."),
+            "{out}"
+        );
+        assert!(out.contains("Timeline"), "{out}");
+        assert!(out.contains("Room directory"), "{out}");
+        assert!(!out.contains("Loading preferences"), "{out}");
+        assert!(!out.contains("Try again"), "{out}");
+        assert!(!out.contains("Could not save"), "{out}");
+    }
+
+    #[test]
+    fn preferences_loading_shows_loading() {
+        let out = dump("preferences_loading");
+        assert!(out.contains("Loading preferences…"), "{out}");
+        assert!(!out.contains("Presence"), "{out}");
+    }
+
+    #[test]
+    fn preferences_failed_offers_retry() {
+        let out = dump("preferences_failed");
+        assert!(
+            out.contains("The preferences could not be loaded."),
+            "{out}"
+        );
+        assert!(out.contains("Try again"), "{out}");
+        assert!(!out.contains("Presence"), "{out}");
+    }
+
+    #[test]
+    fn preferences_set_failed_says_so() {
+        let out = dump("preferences_set_failed");
+        assert!(
+            out.contains("Could not save the change. Try again."),
+            "{out}"
+        );
+        assert!(out.contains("Presence"), "{out}");
+    }
+
+    #[test]
+    fn preferences_switched_shows_the_sections() {
+        let out = dump("preferences_switched");
+        assert!(out.contains("Composer"), "{out}");
+        assert!(out.contains("Code blocks"), "{out}");
+    }
+
+    #[test]
+    fn sidebar_shows_the_spaces_to_show() {
+        let out = dump("sidebar");
+        assert!(out.contains("Spaces to show"), "{out}");
+        assert!(
+            out.contains(
+                "Spaces are ways to group rooms and people. Alongside the spaces you're in, you can use some pre-built ones too."
+            ),
+            "{out}"
+        );
+        assert!(out.contains("Home"), "{out}");
+        assert!(
+            out.contains("Home is useful for getting an overview of everything."),
+            "{out}"
+        );
+        assert!(!out.contains("Loading preferences"), "{out}");
+    }
+
+    #[test]
+    fn sidebar_all_rooms_on_shows_the_page() {
+        let out = dump("sidebar_all_rooms_on");
+        assert!(out.contains("Spaces to show"), "{out}");
+        assert!(!out.contains("Could not save"), "{out}");
     }
 
     // The labels of the radio buttons, the toggle and the dropdown are drawn by iced widgets the
