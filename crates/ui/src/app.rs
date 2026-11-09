@@ -334,7 +334,7 @@ impl App {
             room_list: Default::default(),
             room: Default::default(),
             composer: Default::default(),
-            thread_composer: Default::default(),
+            thread_composer: screens::composer::State::for_thread(),
             saves: HashSet::new(),
             own_user: None,
             verification: Default::default(),

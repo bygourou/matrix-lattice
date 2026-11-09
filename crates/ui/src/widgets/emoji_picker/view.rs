@@ -22,7 +22,7 @@ use iced::widget::text::Shaping;
 use iced::widget::{button as button_widget, column, container, mouse_area, row, text};
 use iced::{Alignment, Background, Border, Element, Length, alignment};
 
-use super::{Category, Cell, Group, Line, Message, State, Swatch, data, field_id};
+use super::{Category, Cell, Group, Line, Message, State, Swatch, data};
 use crate::theme::{self, Tokens, fonts};
 use crate::widgets::icon::{Icon, icon};
 use crate::widgets::text_field::text_field;
@@ -82,7 +82,7 @@ pub fn view(state: &State) -> Element<'_, Message> {
         .into()
 }
 
-/// The search field, focused by the app when the picker opens (see [`State::focus_task`]).
+/// The search field, focused by the app when the picker opens (see [`State::focus`]).
 fn search(state: &State) -> Element<'_, Message> {
     text_field(
         None,
@@ -90,7 +90,7 @@ fn search(state: &State) -> Element<'_, Message> {
         state.labels.search.as_str(),
         Message::Search,
     )
-    .id(field_id())
+    .id(state.field_id())
     .on_submit(Message::Submit)
     .width(Length::Fill)
     .into()
