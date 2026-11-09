@@ -12,8 +12,10 @@ pub mod room;
 pub mod room_actions;
 pub mod room_decorations;
 pub mod room_list;
+pub mod room_settings;
 pub mod room_tiles;
 pub mod shell;
+pub mod spaces;
 pub mod thread;
 pub mod verification;
 
@@ -32,5 +34,7 @@ pub fn all() -> Vec<Page> {
         composer::page(),
         verification::page(),
         thread::page(),
+        spaces::page(),
+        room_settings::page(),
     ]
 }

@@ -78,6 +78,11 @@ Needs from W5: every screen 5.1–5.3c; room list 5.4a; 6.4a 5.4b; 6.4b1 5.5a/5.
   Deviation: Invite and Verify show a "not available yet" toast (dialogs 6.10a / user verification);
   kick/ban have no confirm dialog or reason; the people list is a plain scrollable column (perf debt
   for big rooms).
+  Wave 6: pinned messages page (GetPinnedEvents, optimistic Unpin kept in pin order), Extensions
+  placeholder page, Settings row (opens 6.11), kick/ban inline confirm with optional reason, power
+  level dropdown on a member (our level > theirs, never self, options ≤ ours). Left: ignore, files
+  list, threads list (contract request w6-9); search results go to 6.14; people list still not a
+  virtual list. No jump to a pinned message (no timeline jump command).
 - [x] **6.8 Thread view** (M2) — thread panel with own timeline + composer.
   Wave 5: "N replies" link on roots and "Reply in thread" action open the thread in the right-panel
   slot (`ListKey::Thread` + one `PaginateThread`), second composer in thread mode (`SendThreadText`),
@@ -88,6 +93,13 @@ Needs from W5: every screen 5.1–5.3c; room list 5.4a; 6.4a 5.4b; 6.4b1 5.5a/5.
   (asked W9/W3 to hide them).
 - [ ] **6.9 Spaces UI** (M2) — space bar (icons, nesting, drag reorder, context menu),
   space home (hierarchy explore), create space wizard, space settings.
+  Wave 6 (6.9a): space bar (Home + joined spaces tree from `parents`, expand/collapse, badges,
+  spaces in a parent cycle shown at top level), scope via `SetSpaceScope`, Home menu "Show all
+  rooms", space menu Explore / Settings (room settings dialog) / Leave (inline confirm); space home
+  in the room pane (`ListKey::SpaceChildren`, Join / View, Load more). Left: drag reorder, create
+  space wizard, add/remove children (2.14c contract is ready), space-specific settings tabs.
+  Deviation: Load more always shown (the contract has no end marker); a failed hierarchy load
+  shows as "no rooms"; bar and explore list are plain columns, not virtual lists.
 - [ ] **6.10a Dialogs: rooms & people** (M2) — create room, start DM / invite (user
   search), room directory/explore, share room/link.
 - [ ] **6.10b Dialogs: message** (M2) — forward message, report, view source, edit
@@ -95,10 +107,19 @@ Needs from W5: every screen 5.1–5.3c; room list 5.4a; 6.4a 5.4b; 6.4b1 5.5a/5.
 - [ ] **6.10c Dialogs: media & rich** (M2) — image lightbox, poll create, location picker
   (static map tiles from OSM-compatible server configured like element's
   `map_style_url`).
-- [ ] **6.11a Room settings: shell + General, Security & Privacy, Advanced** (M2) —
+- [x] **6.11a Room settings: shell + General, Security & Privacy, Advanced** (M2) —
   dialog shell with tabs; Advanced = room ID, version, upgrade.
-- [ ] **6.11b Room settings: Roles & Permissions, Notifications, Bridges** (M2) — Voice &
+  Opens from the right panel summary and the space menu (`Overlay::RoomSettings`). Every change is
+  optimistic with a per-field undo on error (no re-read: the core reads a stale sync cache).
+  Controls are gated by our power level (closed until `Permissions` loads); URL previews are not.
+  Deviation: Advanced shows only the room ID (no room version or upgrade in the contract, 2.15);
+  extension tabs are one "Extensions" tab with every registry view; room list context menu has no
+  Settings entry yet (its intents are 6.10a).
+- [x] **6.11b Room settings: Roles & Permissions, Notifications, Bridges** (M2) — Voice &
   Video tab comes with M4.
+  Deviation: no banned users list (not in `Permissions`); one defaults change at a time
+  (`SetPowerDefaults` writes the whole struct); our own level is not editable at our level;
+  Bridges is a static empty state (no `m.bridge` reader until 2.18).
 - [ ] **6.12a User settings: shell + Account, Appearance, Preferences, Keyboard,
   Sidebar** (M2) — dialog shell with tabs (extension tabs from W0.7 appended).
 - [ ] **6.12b User settings: Notifications, Security & Privacy, Encryption, Sessions**

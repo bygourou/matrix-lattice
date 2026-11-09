@@ -68,31 +68,53 @@ pub fn view<'a>(
         );
     }
 
-    let people = {
-        let label = match joined {
-            Some(count) => t!("w6-panel-members", count = count),
-            None => t!("w6-panel-people"),
-        };
-        let row_content = row![
-            icon::icon::<Message>(Icon::User, ICON_SIZE, colors.icon_primary),
-            text(label)
-                .size(tokens.font.size_body_md)
-                .color(colors.text_primary),
-        ]
-        .spacing(tokens.space.x2);
-        button::content(row_content, Some(Message::OpenPeople))
+    let label = match joined {
+        Some(count) => t!("w6-panel-members", count = count),
+        None => t!("w6-panel-people"),
     };
-    content = content.push(separator::horizontal()).push(people);
+    content = content
+        .push(separator::horizontal())
+        .push(row_button(Icon::User, label, Message::OpenPeople))
+        .push(row_button(
+            Icon::Pin,
+            t!("w6-panel-pinned"),
+            Message::OpenPinned,
+        ))
+        .push(row_button(
+            Icon::Explore,
+            t!("w6-panel-extensions"),
+            Message::OpenExtensions,
+        ));
 
     if summary.is_some_and(|summary| summary.membership == Membership::Joined) {
-        content = content.push(button::secondary(
-            &t!("w6-panel-invite"),
-            Some(Message::Invite),
-        ));
+        content = content
+            .push(row_button(
+                Icon::Settings,
+                t!("w6-panel-settings"),
+                Message::OpenSettings,
+            ))
+            .push(button::secondary(
+                &t!("w6-panel-invite"),
+                Some(Message::Invite),
+            ));
     }
 
     container(content)
         .padding(tokens.space.x4)
         .width(Length::Fill)
         .into()
+}
+
+/// A row of the summary: an icon and a label, pressed to send `message`.
+fn row_button<'a>(icon_name: Icon, label: String, message: Message) -> Element<'a, Message> {
+    let tokens = theme::active();
+    let colors = &tokens.colors;
+    let row_content = row![
+        icon::icon::<Message>(icon_name, ICON_SIZE, colors.icon_primary),
+        text(label)
+            .size(tokens.font.size_body_md)
+            .color(colors.text_primary),
+    ]
+    .spacing(tokens.space.x2);
+    button::content(row_content, Some(message)).into()
 }

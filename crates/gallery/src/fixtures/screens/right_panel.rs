@@ -1,7 +1,7 @@
 //! Fixtures for the right panel (W6, task 6.7a): plain `lattice_core::api` data, no network.
 
-use lattice_core::api::rooms::{Member, MemberState, Membership, RoomSummary};
-use lattice_core::api::{RoomId, UserId};
+use lattice_core::api::rooms::{Member, MemberState, Membership, PinnedEvent, RoomSummary};
+use lattice_core::api::{EventId, RoomId, UserId};
 
 /// ID of the room of the fixtures.
 pub const ROOM_ID: &str = "!design:lattice.test";
@@ -23,6 +23,8 @@ pub const CAROL: &str = "@carol:lattice.test";
 pub const DAVE: &str = "@dave:lattice.test";
 /// Erin, banned: not in the people list.
 pub const ERIN: &str = "@erin:lattice.test";
+/// Frank, who sent a pinned message and is not in the room any more.
+pub const FRANK: &str = "@frank:lattice.test";
 
 /// The ID of the room of the fixtures.
 pub fn room_id() -> RoomId {
@@ -47,6 +49,31 @@ pub fn members() -> Vec<Member> {
         member(CAROL, None, 0, MemberState::Joined),
         member(DAVE, Some("Dave"), 0, MemberState::Invited),
         member(ERIN, Some("Erin"), 0, MemberState::Banned),
+    ]
+}
+
+/// The pinned messages of the room, in pin order: Alice's with a text, Carol's whose text is
+/// not available, and Frank's with a text and a time.
+pub fn pinned_events() -> Vec<PinnedEvent> {
+    vec![
+        PinnedEvent {
+            event: EventId::from("$alice-pin:lattice.test"),
+            sender: UserId::from(ALICE),
+            body: Some("Sprint goals: finish the right panel by Friday".to_owned()),
+            timestamp_ms: None,
+        },
+        PinnedEvent {
+            event: EventId::from("$carol-pin:lattice.test"),
+            sender: UserId::from(CAROL),
+            body: None,
+            timestamp_ms: None,
+        },
+        PinnedEvent {
+            event: EventId::from("$frank-pin:lattice.test"),
+            sender: UserId::from(FRANK),
+            body: Some("Meeting notes, week 42".to_owned()),
+            timestamp_ms: Some(1_700_000_000_000),
+        },
     ]
 }
 
