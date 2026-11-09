@@ -17,6 +17,7 @@ pub mod room_tiles;
 pub mod shell;
 pub mod spaces;
 pub mod thread;
+pub mod user_settings;
 pub mod verification;
 
 /// Every screens page, in display order.
@@ -36,5 +37,6 @@ pub fn all() -> Vec<Page> {
         thread::page(),
         spaces::page(),
         room_settings::page(),
+        user_settings::page(),
     ]
 }
