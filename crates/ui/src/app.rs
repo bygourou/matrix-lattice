@@ -150,6 +150,9 @@ pub enum Message {
     /// The picture chosen as the avatar of a room, as its MIME type and bytes; `None` when the
     /// file could not be used.
     RoomAvatarRead(RoomId, Option<(String, Vec<u8>)>),
+    /// The picture chosen as our own avatar, as its MIME type and bytes; `None` when the file
+    /// could not be used.
+    OwnAvatarRead(Option<(String, Vec<u8>)>),
     /// The quick switcher shortcut (Ctrl+K, Cmd+K on macOS) was pressed.
     OpenQuickSwitcher,
     /// An action of the toast with this id: the toast is dismissed, then the message routed.
@@ -611,6 +614,11 @@ impl App {
                 self.error_toast(t!("w6-app-avatar-unreadable"));
                 Task::none()
             }
+            // The Account tab shows an unusable file itself; the picture is uploaded otherwise.
+            Message::OwnAvatarRead(picked) => {
+                self.user_settings.set_avatar(picked);
+                Task::none()
+            }
             // A diff of a room that is no longer the open one can still arrive after a switch.
             Message::TimelineDiff(room, diff) => {
                 if self.room.timeline_room() == Some(&room) {
@@ -1011,16 +1019,23 @@ impl App {
         match intent {
             screens::room_settings::Intent::PickAvatar(room) => {
                 let pick = (self.host.pick_files)(t!("w6-app-avatar-pick-title"));
-                Task::perform(pick, |paths| paths)
-                    .then(move |paths| read_avatar(room.clone(), paths))
+                Task::perform(pick, |paths| paths).then(move |paths| {
+                    let room = room.clone();
+                    read_picture(paths, move |picked| Message::RoomAvatarRead(room, picked))
+                })
             }
             screens::room_settings::Intent::Copy(text) => iced::clipboard::write(text),
         }
     }
 
-    /// Handles what the user settings dialog asks for: the clipboard.
+    /// Handles what the user settings dialog asks for: the avatar picker, the clipboard.
     fn user_settings_intent(&mut self, intent: screens::user_settings::Intent) -> Task<Message> {
         match intent {
+            screens::user_settings::Intent::PickOwnAvatar => {
+                let pick = (self.host.pick_files)(t!("w11-account-avatar-pick-title"));
+                Task::perform(pick, |paths| paths)
+                    .then(|paths| read_picture(paths, Message::OwnAvatarRead))
+            }
             screens::user_settings::Intent::Copy(text) => iced::clipboard::write(text),
         }
     }
@@ -1709,17 +1724,19 @@ fn read_files(paths: Vec<PathBuf>) -> Task<Message> {
     )
 }
 
-/// Reads the first picked file as a room avatar on the blocking pool; it comes back as
-/// [`Message::RoomAvatarRead`] with the room it was picked for, `None` when the file is not an
-/// image, is above the attachment limit or cannot be read. Nothing comes back when nothing was
-/// picked.
-fn read_avatar(room: RoomId, paths: Vec<PathBuf>) -> Task<Message> {
+/// Reads the first picked file as a picture on the blocking pool; `done` wraps the result as the
+/// MIME type and bytes, or `None` when the file is not an image, is above the attachment limit or
+/// cannot be read. Nothing comes back when nothing was picked.
+fn read_picture(
+    paths: Vec<PathBuf>,
+    done: impl FnOnce(Option<(String, Vec<u8>)>) -> Message + Send + 'static,
+) -> Task<Message> {
     let Some(path) = paths.into_iter().next() else {
         return Task::none();
     };
     let mime = mime_for(&path);
     if !mime.starts_with("image/") {
-        return Task::done(Message::RoomAvatarRead(room, None));
+        return Task::done(done(None));
     }
     let job = tokio::task::spawn_blocking(move || {
         let too_big = std::fs::metadata(&path)
@@ -1731,7 +1748,7 @@ fn read_avatar(room: RoomId, paths: Vec<PathBuf>) -> Task<Message> {
         std::fs::read(&path).ok()
     });
     Task::perform(async move { job.await.ok().flatten() }, move |bytes| {
-        Message::RoomAvatarRead(room, bytes.map(|bytes| (mime.to_owned(), bytes)))
+        done(bytes.map(|bytes| (mime.to_owned(), bytes)))
     })
 }
 

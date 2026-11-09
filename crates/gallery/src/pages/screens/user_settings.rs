@@ -5,28 +5,44 @@
 
 use iced::Element;
 use lattice_core::api::rooms::{RoomsCmd, RoomsEvt};
-use lattice_core::api::{Area, Command, ErrorKind, Event, RequestId, SettingsCmd, SettingsEvt};
+use lattice_core::api::session::{EmailValidation, Password};
+use lattice_core::api::{
+    Area, Command, ErrorKind, Event, RequestId, SessionCmd, SessionEvt, SettingsCmd, SettingsEvt,
+};
 use ui::app;
 use ui::extensions::{ExtCtx, Extensions};
 use ui::screens::call;
 use ui::screens::extras;
+use ui::screens::user_settings::account;
 use ui::screens::user_settings::{Intent, Message, Section, State};
 
 use crate::fixtures::screens::user_settings as fixtures;
 use crate::registry::{Page, PageMsg, PageView};
 
-/// The page, with fixtures `account` (the user ID of Alice, with the copy button), `account_no_user`
-/// (the user ID not known yet), the Notifications tab (`notifications`: the settings answered;
-/// `notifications_loading`: no answer yet; `notifications_failed`: the load fails;
-/// `notifications_no_email`: no address gets email notifications), the Appearance tab
-/// (`appearance`: the defaults; `appearance_dark`: dark theme, high contrast, text at 125 %),
-/// `keyboard` (the shortcuts), and `closed` (no dialog open).
+/// The page, with fixtures `account` (the profile and the email addresses of Alice, with the copy
+/// button), `account_no_user` (the user ID not known yet), `account_loading` (no answer yet),
+/// `account_failed` (the reads fail), `account_no_email` (no email address on the account),
+/// `account_adding_email` (the link to a new address is sent), `account_password_mismatch` (the
+/// new passwords differ), `account_password_wrong` (the password is refused),
+/// `account_deactivate_confirm` (the deactivation asks for the password), `account_long` (a long
+/// name and twelve addresses), the Notifications tab (`notifications`: the settings answered; `notifications_loading`: no answer
+/// yet; `notifications_failed`: the load fails; `notifications_no_email`: no address gets email
+/// notifications), the Appearance tab (`appearance`: the defaults; `appearance_dark`: dark theme,
+/// high contrast, text at 125 %), `keyboard` (the shortcuts), and `closed` (no dialog open).
 pub fn page() -> Page {
     Page {
         name: "user_settings",
         fixtures: &[
             "account",
             "account_no_user",
+            "account_loading",
+            "account_failed",
+            "account_no_email",
+            "account_adding_email",
+            "account_password_mismatch",
+            "account_password_wrong",
+            "account_deactivate_confirm",
+            "account_long",
             "notifications",
             "notifications_loading",
             "notifications_failed",
@@ -68,13 +84,80 @@ fn build(fixture: &str) -> Box<dyn PageView> {
         log: Vec::new(),
     };
     page.drain();
+    drive(&mut page, fixture);
     Box::new(page)
 }
 
-/// Answers the loads the fixture has data for: the Notifications tab (with the fixture's data, or
-/// with a failure for `notifications_failed`) and the appearance settings (the defaults, or the
-/// dark look for `appearance_dark`). The outbox is taken: the other loads are not logged.
+/// The fixture's Account tab after what the user did: the messages are applied as the view sends
+/// them, and the answers the core gives are delivered. Only the fixtures that need a change in
+/// progress are driven.
+fn drive(page: &mut SettingsPage, fixture: &str) {
+    match fixture {
+        "account_adding_email" => {
+            page.account(account::Message::EmailDraft(BOB.to_owned()));
+            if let Some(request) = page.account(account::Message::AddEmail) {
+                page.answer(&Event::Session(SessionEvt::EmailValidationSent {
+                    request,
+                    validation: EmailValidation {
+                        email: BOB.to_owned(),
+                        client_secret: "secret".to_owned(),
+                        sid: "sid".to_owned(),
+                    },
+                }));
+            }
+        }
+        "account_password_mismatch" => {
+            page.account(account::Message::CurrentPassword(secret("old")));
+            page.account(account::Message::NewPassword(secret("new1")));
+            page.account(account::Message::RepeatPassword(secret("new2")));
+            page.account(account::Message::ChangePassword);
+        }
+        "account_password_wrong" => {
+            page.account(account::Message::CurrentPassword(secret("old")));
+            page.account(account::Message::NewPassword(secret("new")));
+            page.account(account::Message::RepeatPassword(secret("new")));
+            if let Some(request) = page.account(account::Message::ChangePassword) {
+                page.answer(&Event::Error {
+                    area: Area::Session,
+                    request: Some(request),
+                    kind: ErrorKind::Auth,
+                });
+            }
+        }
+        "account_deactivate_confirm" => {
+            page.account(account::Message::AskDeactivate);
+            page.account(account::Message::DeactivatePassword(secret("pw")));
+        }
+        _ => {}
+    }
+}
+
+/// The address of the adding-an-address fixture.
+const BOB: &str = "bob@example.org";
+
+/// A password typed in a field.
+fn secret(value: &str) -> Password {
+    Password(value.to_owned())
+}
+
+/// Answers the loads the fixture has data for: the Account tab (the profile and the addresses, or
+/// with a failure for `account_failed`; nothing for `account_loading`), the Notifications tab (with
+/// the fixture's data, or with a failure for `notifications_failed`) and the appearance settings
+/// (the defaults, or the dark look for `appearance_dark`). The outbox is taken: the other loads are
+/// not logged.
 fn answer_loads(state: &mut State, fixture: &str) {
+    let account = matches!(
+        fixture,
+        "account"
+            | "account_no_user"
+            | "account_no_email"
+            | "account_failed"
+            | "account_adding_email"
+            | "account_password_mismatch"
+            | "account_password_wrong"
+            | "account_deactivate_confirm"
+            | "account_long"
+    );
     let notifications = matches!(
         fixture,
         "notifications" | "notifications_failed" | "notifications_no_email"
@@ -82,9 +165,39 @@ fn answer_loads(state: &mut State, fixture: &str) {
     let appearance = matches!(fixture, "appearance" | "appearance_dark");
     for command in state.take_outbox() {
         let event = match command {
+            Command::Session(SessionCmd::GetOwnProfile { request }) if account => match fixture {
+                "account_failed" => failure(Area::Session, request),
+                _ => Event::Session(SessionEvt::OwnProfile {
+                    request,
+                    display_name: Some(
+                        if fixture == "account_long" {
+                            fixtures::LONG_DISPLAY_NAME
+                        } else {
+                            fixtures::DISPLAY_NAME
+                        }
+                        .to_owned(),
+                    ),
+                    avatar: Some(fixtures::avatar()),
+                }),
+            },
+            Command::Session(SessionCmd::GetThreepids { request }) if account => match fixture {
+                "account_failed" => failure(Area::Session, request),
+                "account_no_email" => Event::Session(SessionEvt::Threepids {
+                    request,
+                    threepids: Vec::new(),
+                }),
+                "account_long" => Event::Session(SessionEvt::Threepids {
+                    request,
+                    threepids: fixtures::many_threepids(),
+                }),
+                _ => Event::Session(SessionEvt::Threepids {
+                    request,
+                    threepids: fixtures::threepids(),
+                }),
+            },
             Command::Rooms(RoomsCmd::GetNotificationSettings { request }) if notifications => {
                 match fixture {
-                    "notifications_failed" => failure(request),
+                    "notifications_failed" => failure(Area::Rooms, request),
                     "notifications_no_email" => Event::Rooms(RoomsEvt::NotificationSettings {
                         request,
                         settings: fixtures::notification_settings_no_email(),
@@ -118,9 +231,9 @@ fn answer_loads(state: &mut State, fixture: &str) {
 }
 
 /// The error the core answers a load with when the server cannot be reached.
-fn failure(request: RequestId) -> Event {
+fn failure(area: Area, request: RequestId) -> Event {
     Event::Error {
-        area: Area::Rooms,
+        area,
         request: Some(request),
         kind: ErrorKind::Network,
     }
@@ -145,9 +258,42 @@ impl SettingsPage {
         for intent in self.state.take_intents() {
             let line = match intent {
                 Intent::Copy(text) => format!("intent: copy {text}"),
+                Intent::PickOwnAvatar => "intent: pick own avatar".to_owned(),
             };
             self.log.push(line);
         }
+    }
+}
+
+impl SettingsPage {
+    /// Applies a message of the Account tab and logs what it queues. Returns the request of the
+    /// command it queued, if any.
+    fn account(&mut self, message: account::Message) -> Option<RequestId> {
+        let _ = self.state.update(Message::Account(message));
+        let commands = self.state.take_outbox();
+        let request = commands.iter().find_map(request_of);
+        self.log
+            .extend(commands.iter().map(|command| format!("cmd: {command:?}")));
+        self.drain();
+        request
+    }
+
+    /// Delivers an answer of the core and logs what it queues.
+    fn answer(&mut self, event: &Event) {
+        self.state.on_event(event);
+        self.drain();
+    }
+}
+
+/// The request of a change of the Account tab, if `command` is one.
+fn request_of(command: &Command) -> Option<RequestId> {
+    match command {
+        Command::Session(
+            SessionCmd::AddEmail { request, .. }
+            | SessionCmd::ChangePassword { request, .. }
+            | SessionCmd::DeactivateAccount { request, .. },
+        ) => Some(*request),
+        _ => None,
     }
 }
 
@@ -206,16 +352,93 @@ mod tests {
     }
 
     #[test]
-    fn account_shows_the_user_id() {
+    fn account_shows_the_user_id_and_profile() {
         let out = dump("account");
         assert!(out.contains(fixtures::USER_ID), "{out}");
-        assert!(out.contains("not available yet"), "{out}");
+        assert!(out.contains("Display name"), "{out}");
+        assert!(out.contains(fixtures::DISPLAY_NAME), "{out}");
+        assert!(out.contains("Remove picture"), "{out}");
+        assert!(!out.contains("Loading"), "{out}");
+        assert!(!out.contains("Try again"), "{out}");
+    }
+
+    #[test]
+    fn account_lists_the_email_addresses_and_phone_numbers() {
+        let out = dump("account");
+        assert!(out.contains(fixtures::EMAIL), "{out}");
+        assert!(out.contains("+33612345678"), "{out}");
+        assert!(out.contains("Add an email address"), "{out}");
+        assert!(!out.contains("No email address on this account."), "{out}");
+    }
+
+    #[test]
+    fn account_has_the_password_and_deactivation() {
+        let out = dump("account");
+        assert!(out.contains("Change password"), "{out}");
+        assert!(out.contains("Current password"), "{out}");
+        assert!(out.contains("Deactivate account"), "{out}");
+        assert!(!out.contains("Deactivate my account"), "{out}");
     }
 
     #[test]
     fn account_no_user_shows_no_user_id() {
         let out = dump("account_no_user");
         assert!(!out.contains(fixtures::USER_ID), "{out}");
+    }
+
+    #[test]
+    fn account_loading_shows_loading() {
+        let out = dump("account_loading");
+        assert!(out.contains("Loading"), "{out}");
+        assert!(!out.contains("Display name"), "{out}");
+    }
+
+    #[test]
+    fn account_failed_offers_retry() {
+        let out = dump("account_failed");
+        assert!(out.contains("Could not load your account."), "{out}");
+        assert!(out.contains("Try again"), "{out}");
+        assert!(!out.contains("Display name"), "{out}");
+    }
+
+    #[test]
+    fn account_no_email_says_so() {
+        let out = dump("account_no_email");
+        assert!(out.contains("No email address on this account."), "{out}");
+        assert!(!out.contains(fixtures::EMAIL), "{out}");
+    }
+
+    #[test]
+    fn account_adding_email_shows_the_link_sent() {
+        let out = dump("account_adding_email");
+        assert!(out.contains("We sent a link to bob@example.org"), "{out}");
+        assert!(!out.contains("Add an email address"), "{out}");
+    }
+
+    #[test]
+    fn account_password_mismatch_says_so() {
+        let out = dump("account_password_mismatch");
+        assert!(out.contains("The new passwords do not match."), "{out}");
+    }
+
+    #[test]
+    fn account_password_wrong_shows_incorrect() {
+        let out = dump("account_password_wrong");
+        assert!(out.contains("Incorrect password"), "{out}");
+    }
+
+    #[test]
+    fn account_deactivate_confirm_asks_erase() {
+        let out = dump("account_deactivate_confirm");
+        assert!(out.contains("Also ask the server to erase"), "{out}");
+        assert!(out.contains("Deactivate my account"), "{out}");
+    }
+
+    #[test]
+    fn account_long_lists_every_address() {
+        let out = dump("account_long");
+        assert!(out.contains(fixtures::LONG_DISPLAY_NAME), "{out}");
+        assert!(out.contains("alice12@example.org"), "{out}");
     }
 
     #[test]

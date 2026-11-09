@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::{DeviceId, RequestId, UserId};
+use super::{DeviceId, MxcUri, RequestId, UserId};
 
 /// A password. `Debug` never prints it, so logging a command cannot leak it.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -96,6 +96,78 @@ pub enum SessionCmd {
         /// Echoed back in the answer.
         request: RequestId,
     },
+    /// Reads our own display name and avatar. Answered by [`SessionEvt::OwnProfile`].
+    GetOwnProfile {
+        /// Echoed back in the answer.
+        request: RequestId,
+    },
+    /// Sets our display name, trimmed; a blank name removes it. Answered by [`SessionEvt::OwnProfile`]
+    /// (read again after the write).
+    SetDisplayName {
+        /// Echoed back in the answer.
+        request: RequestId,
+        /// The new name.
+        name: String,
+    },
+    /// Uploads a new avatar, or removes it with `None`. Answered by [`SessionEvt::OwnProfile`]
+    /// (read again after the write).
+    SetOwnAvatar {
+        /// Echoed back in the answer.
+        request: RequestId,
+        /// The picture, `None` to remove the avatar.
+        image: Option<AvatarImage>,
+    },
+    /// Lists the account's third-party IDs. Answered by [`SessionEvt::Threepids`].
+    GetThreepids {
+        /// Echoed back in the answer.
+        request: RequestId,
+    },
+    /// Asks the server to send a validation link to `email`, first step of adding it.
+    /// Answered by [`SessionEvt::EmailValidationSent`].
+    AddEmail {
+        /// Echoed back in the answer.
+        request: RequestId,
+        /// The address to add.
+        email: String,
+    },
+    /// Adds the email once its link was clicked; the password answers the server's
+    /// user-interactive auth. Answered by [`SessionEvt::AccountDone`].
+    ConfirmEmail {
+        /// Echoed back in the answer.
+        request: RequestId,
+        /// What [`SessionEvt::EmailValidationSent`] returned.
+        validation: EmailValidation,
+        /// The account password.
+        password: Password,
+    },
+    /// Removes a third-party ID from the account. Answered by [`SessionEvt::AccountDone`].
+    RemoveThreepid {
+        /// Echoed back in the answer.
+        request: RequestId,
+        /// The ID to remove.
+        threepid: Threepid,
+    },
+    /// Changes the password; the server logs the other devices out. Answered by
+    /// [`SessionEvt::AccountDone`]; a wrong current password is `ErrorKind::Auth`.
+    ChangePassword {
+        /// Echoed back in the answer.
+        request: RequestId,
+        /// The current password.
+        current: Password,
+        /// The new password.
+        new: Password,
+    },
+    /// Deactivates the account for good, then erases the local session like
+    /// [`SessionCmd::Logout`]. Answered by [`SessionEvt::LoggedOut`] with this request; a wrong
+    /// password is `ErrorKind::Auth`.
+    DeactivateAccount {
+        /// Echoed back in the answer.
+        request: RequestId,
+        /// The account password.
+        password: Password,
+        /// Also ask the server to forget the messages we sent.
+        erase: bool,
+    },
 }
 
 /// Events from the session area.
@@ -165,6 +237,85 @@ pub enum SessionEvt {
         /// The logout request, if the user asked for it.
         request: Option<RequestId>,
     },
+    /// Our own profile: answer to [`SessionCmd::GetOwnProfile`], [`SessionCmd::SetDisplayName`]
+    /// and [`SessionCmd::SetOwnAvatar`].
+    OwnProfile {
+        /// The request being answered.
+        request: RequestId,
+        /// Display name, `None` when unset.
+        display_name: Option<String>,
+        /// Avatar, `None` when unset.
+        avatar: Option<MxcUri>,
+    },
+    /// Answer to [`SessionCmd::GetThreepids`].
+    Threepids {
+        /// The request being answered.
+        request: RequestId,
+        /// The account's third-party IDs, in the server's order.
+        threepids: Vec<Threepid>,
+    },
+    /// Answer to [`SessionCmd::AddEmail`]: the link is sent.
+    EmailValidationSent {
+        /// The request being answered.
+        request: RequestId,
+        /// Pass it back in [`SessionCmd::ConfirmEmail`].
+        validation: EmailValidation,
+    },
+    /// An account change succeeded (no other data to return).
+    AccountDone {
+        /// The request being answered.
+        request: RequestId,
+    },
+}
+
+/// A picture to upload as an avatar.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AvatarImage {
+    /// MIME type of `data`, e.g. `image/png`.
+    pub mime: String,
+    /// Image bytes.
+    pub data: Vec<u8>,
+}
+
+impl std::fmt::Debug for AvatarImage {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "AvatarImage({}, {} bytes)", self.mime, self.data.len())
+    }
+}
+
+/// A third-party ID bound to the account.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Threepid {
+    /// Email or phone number.
+    pub medium: ThreepidMedium,
+    /// The address (lower-case email, or international phone number without `+`).
+    pub address: String,
+}
+
+/// The kind of a third-party ID.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ThreepidMedium {
+    /// An email address.
+    Email,
+    /// A phone number.
+    Msisdn,
+}
+
+/// A pending email validation, from [`SessionEvt::EmailValidationSent`].
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EmailValidation {
+    /// The address being added.
+    pub email: String,
+    /// Secret generated for this validation.
+    pub client_secret: String,
+    /// Session ID the server gave for it.
+    pub sid: String,
+}
+
+impl std::fmt::Debug for EmailValidation {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "EmailValidation({}, <redacted>)", self.email)
+    }
 }
 
 /// A logged-in account.

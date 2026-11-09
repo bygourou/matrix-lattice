@@ -576,7 +576,6 @@ w6-user-settings-account-title = Account
 w6-user-settings-account-user-id = User ID
 w6-user-settings-copy = Copy
 w6-user-settings-no-user = —
-w6-user-settings-account-unavailable = Editing the profile (display name, avatar, password, email addresses) and deactivating the account are not available yet.
 w6-user-settings-soon = Coming soon.
 w6-user-settings-keyboard-title = Keyboard shortcuts
 w6-user-settings-keyboard-action = Action

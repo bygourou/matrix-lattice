@@ -16,8 +16,12 @@ Each feature replaces the listed contract requests: mark them `done (<commit>)` 
   Add/Remove are shown to everyone (no power-level check yet: a refusal shows on the row); the
   picker cannot exclude children on pages not loaded yet.
   W9: gate Add/Remove on the power level (m.space.child) in F3 or F4.
-- [ ] **F2 Account** — w6-11: own profile (display name, avatar), the account's email
+- [x] **F2 Account** — w6-11: own profile (display name, avatar), the account's email
   addresses, change password, deactivate; the user settings Account tab (6.12a).
+  Avatar shown as initials (no mxc image yet); Remove buttons have no per-address label (button
+  widget has no accessible label); OIDC accounts (no password flow) get an error on password
+  change/deactivate; the Notifications tab still lists only `emails_seen` (GetThreepids is there
+  to use).
 - [x] **F3 Room-state writes in order** — 2.15b (M3): one queue per room for aliases,
   power levels and pins; keep unknown power-level keys. Core only.
 - [ ] **F4 Ignore users, threads list, files list** — w6-9: ignore/unignore (member

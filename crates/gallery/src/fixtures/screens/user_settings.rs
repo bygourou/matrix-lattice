@@ -1,13 +1,52 @@
 //! Fixtures for the user settings dialog (W6, task 6.12a): plain `lattice_core::api` data, no
 //! network.
 
-use lattice_core::api::UserId;
 use lattice_core::api::rooms::{AccountNotificationSettings, NotifyMode};
+use lattice_core::api::session::{Threepid, ThreepidMedium};
+use lattice_core::api::{MxcUri, UserId};
 use serde_json::{Value, json};
 use ui::screens::user_settings::appearance::{FONT_SCALE_KEY, HIGH_CONTRAST_KEY, THEME_KEY};
 
 /// The own user of the fixtures.
 pub const USER_ID: &str = "@alice:example.org";
+
+/// The display name of the own user of the fixtures.
+pub const DISPLAY_NAME: &str = "Alice";
+
+/// The email address of the own user of the fixtures.
+pub const EMAIL: &str = "alice@example.org";
+
+/// A display name long enough to wrap in the tab (`account_long`).
+pub const LONG_DISPLAY_NAME: &str = "Alice Marguerite Wilhelmina Featherstonehaugh-Montgomery";
+
+/// The picture of the own user of the fixtures.
+pub fn avatar() -> MxcUri {
+    MxcUri::from("mxc://example.org/alice")
+}
+
+/// The third-party IDs of the own user of the fixtures: an address and a phone number.
+pub fn threepids() -> Vec<Threepid> {
+    vec![
+        Threepid {
+            medium: ThreepidMedium::Email,
+            address: EMAIL.to_owned(),
+        },
+        Threepid {
+            medium: ThreepidMedium::Msisdn,
+            address: "33612345678".to_owned(),
+        },
+    ]
+}
+
+/// Twelve email addresses of the own user, for the long list of `account_long`.
+pub fn many_threepids() -> Vec<Threepid> {
+    (1..=12)
+        .map(|index| Threepid {
+            medium: ThreepidMedium::Email,
+            address: format!("alice{index}@example.org"),
+        })
+        .collect()
+}
 
 /// The stored appearance settings of the fixtures, by key: the defaults, or with `dark` the dark
 /// look of `appearance_dark` (dark theme, high contrast, text at 125 %).
