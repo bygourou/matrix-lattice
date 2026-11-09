@@ -1,7 +1,9 @@
 //! Space bar and space home (W6, task 6.9a). The bar lists the joined spaces as a tree under a
 //! Home button: a click on Home or on a space sends the scope to the core, and the room list
 //! follows it. A space's explore page lists its hierarchy, paginated, with Join and View buttons,
-//! a Remove button for each child, and a picker to add joined rooms to the space.
+//! a Remove button for each child, and a picker to add joined rooms to the space. The top-level
+//! spaces of the bar can be reordered by dragging them or from their menu (Move up, Move down);
+//! the new order is shown at once and the core confirms it (see [`State::move_root`]).
 //!
 //! The app feeds the spaces list ([`State::on_spaces`]), the hierarchy of the explored space
 //! ([`State::on_children`], for the space that [`Intent::Explore`] asked for) and the core events
@@ -10,6 +12,7 @@
 //! [`State::view_explore`]; [`State::view`] is the bar.
 
 mod bar;
+mod drag;
 mod explore;
 
 use std::collections::{HashMap, HashSet};
@@ -22,7 +25,10 @@ use lattice_core::api::rooms::{
 use lattice_core::api::settings::{ALL_ROOMS_IN_HOME, SettingLevel, SettingsCmd, SettingsEvt};
 use lattice_core::api::{Command, Event, ListDiff, RequestId, RoomId};
 
+use drag::Drag;
+
 use crate::t;
+use crate::widgets::virtual_list::{self, State as ListState};
 
 /// Screen state.
 #[derive(Debug)]
@@ -56,6 +62,11 @@ pub struct State {
     outbox: Vec<Command>,
     /// Requests to the app, waiting for the app (see [`State::take_intents`]).
     intents: Vec<Intent>,
+    /// The top-level spaces in the order the bar shows them, while a move is shown before the core
+    /// confirms it (see [`State::settle_root_order`]). `None` shows the core's order.
+    root_order: Option<Vec<RoomId>>,
+    /// The top-level space being dragged, while a drag runs.
+    drag: Option<Drag>,
     /// The rows of the bar, cached: recomputed when the spaces or the expanded ones change.
     rows: Vec<Shown>,
     /// Where each joined space is in `spaces`, by ID (rebuilt with `rows`).
@@ -101,6 +112,8 @@ impl Default for State {
             join_failed: HashSet::new(),
             outbox: Vec::new(),
             intents: Vec::new(),
+            root_order: None,
+            drag: None,
             rows: Vec::new(),
             index: HashMap::new(),
             confirm_leave: None,
@@ -115,17 +128,61 @@ impl Default for State {
     }
 }
 
+/// The step of the create form: the access, then the details, then the first rooms.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Step {
+    Access,
+    Details,
+    Rooms,
+}
+
 /// The form to create a space, as the user filled it.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 struct CreateSpace {
+    /// The step shown.
+    step: Step,
     /// The name, as typed (trimmed when sent).
     name: String,
     /// The description, as typed (trimmed when sent; empty means none).
     topic: String,
     /// The access chosen. Private by default.
     access: RoomAccess,
+    /// The address of a public space, as typed: the local part of the alias (trimmed when sent).
+    alias: String,
+    /// The names of the first rooms, as typed (blank names are skipped when sent). Prefilled
+    /// with General and Random, as Element does.
+    rooms: [String; ROOM_COUNT],
     /// Whether the last create failed: the form stays filled.
     failed: bool,
+}
+
+/// How many first rooms the form offers.
+const ROOM_COUNT: usize = 3;
+
+impl Default for CreateSpace {
+    fn default() -> Self {
+        Self {
+            step: Step::Access,
+            name: String::new(),
+            topic: String::new(),
+            access: RoomAccess::Private,
+            alias: String::new(),
+            rooms: [
+                t!("w11-spaces-create-room-general"),
+                t!("w11-spaces-create-room-random"),
+                String::new(),
+            ],
+            failed: false,
+        }
+    }
+}
+
+impl CreateSpace {
+    /// Whether the name is given, and the address too when the space is public.
+    fn details_valid(&self) -> bool {
+        !self.name.trim().is_empty()
+            && (self.access == RoomAccess::Private || !self.alias.trim().is_empty())
+    }
 }
 
 /// A row of the bar, as cached in [`State`]: the space by ID, at its depth in the tree.
@@ -152,11 +209,12 @@ struct OpenMenu {
 
 /// The explore page: the hierarchy of one space, as the core sends it.
 #[derive(Debug)]
-struct Explored {
+pub(super) struct Explored {
     /// The space explored.
     space: RoomId,
-    /// Its hierarchy so far, the space itself included.
-    children: Vec<SpaceChild>,
+    /// Its hierarchy so far, the space itself included, as a virtual list (the space's own row is
+    /// kept at its place as an empty row, so the indices match the core's list).
+    list: ListState<SpaceChild>,
     /// Whether the hierarchy got its first diff.
     loaded: bool,
     /// Where the pagination of the hierarchy stands, `None` until the first event.
@@ -234,6 +292,8 @@ enum Pending {
     Leave(RoomId),
     /// Removing a room from the explored space.
     RemoveChild(RoomId),
+    /// Moving a top-level space to another place (the answer comes as `SpaceMoved`).
+    Move(RoomId),
 }
 
 /// What the foot of the list shows, decided by the pagination of the hierarchy.
@@ -264,6 +324,18 @@ pub enum Message {
     OpenMenu(Option<RoomId>, Point),
     /// Closes the context menu.
     CloseMenu,
+    /// Moves a top-level space to the index among the top-level spaces (menu entries).
+    Move(RoomId, usize),
+    /// A drag of a top-level space starts (the pointer moved past the threshold).
+    DragStart(RoomId),
+    /// The pointer of the drag is over the slot: the insertion index among the top-level spaces.
+    DragOver(usize),
+    /// The drag is released: the space moves to the slot it hovers.
+    DragDrop,
+    /// The drag is cancelled (the pointer left the window).
+    DragCancel,
+    /// A message of the explore list (scroll, measures).
+    List(virtual_list::Message),
     /// Opens the explore page of a space.
     Explore(RoomId),
     /// Closes the explore page.
@@ -302,7 +374,15 @@ pub enum Message {
     CreateTopic(String),
     /// Chooses the access of the new space.
     CreateAccess(RoomAccess),
-    /// Creates the space of the form (sends it).
+    /// Changes the address (the local part of the alias) of the new space.
+    CreateAlias(String),
+    /// Changes the name of one of the first rooms (by its index).
+    CreateRoom(usize, String),
+    /// Goes to the next step of the form, when the step is complete.
+    CreateNext,
+    /// Goes back to the previous step of the form.
+    CreateBack,
+    /// Creates the space of the form (sends it). Only on the last step.
     CreateConfirm,
     /// Closes the form. Nothing happens while the creation waits.
     CreateCancel,
@@ -350,6 +430,7 @@ impl State {
         let known = &self.spaces;
         self.expanded
             .retain(|id| known.iter().any(|space| &space.id == id));
+        self.settle_root_order(true);
         self.refresh_rows();
         if self
             .confirm_leave
@@ -386,10 +467,8 @@ impl State {
         if &explored.space != space {
             return;
         }
-        if let Err(error) = diff.apply(&mut explored.children) {
-            tracing::warn!(%error, "space hierarchy diff did not apply");
-            explored.children.clear();
-        }
+        // A rejected diff leaves the list as it was (see `virtual_list::State::apply_diff`).
+        explored.list.apply_diff(diff);
         explored.loaded = true;
         if explored.permissions_failed {
             let request = RequestId::next();
@@ -451,6 +530,14 @@ impl State {
                     self.refresh_explored();
                 }
             }
+            Event::Rooms(RoomsEvt::SpaceMoved { request }) => {
+                if let Some(Pending::Move(_)) = self.pending.remove(request) {
+                    // The core's list is the order from now on: a space that joined meanwhile is
+                    // in it, and the indices sent to the next move match it.
+                    self.root_order = None;
+                    self.refresh_rows();
+                }
+            }
             Event::Rooms(RoomsEvt::RoomCreated { request, room }) => {
                 if self.creating.as_ref() == Some(request) {
                     self.creating = None;
@@ -495,7 +582,12 @@ impl State {
                 if self.creating.as_ref() == Some(request) {
                     self.creating = None;
                     match self.create.as_mut() {
-                        Some(create) => create.failed = true,
+                        // The failure is most likely in the details (the name, the address):
+                        // the form goes back to them.
+                        Some(create) => {
+                            create.failed = true;
+                            create.step = Step::Details;
+                        }
                         None => tracing::warn!(?kind, "space creation failed, no form open"),
                     }
                     return;
@@ -511,6 +603,12 @@ impl State {
                     Some(Pending::RemoveChild(room)) => {
                         self.remove_failed.insert(room);
                     }
+                    Some(Pending::Move(_)) => {
+                        // The core refused the move: the bar goes back to the core's order.
+                        tracing::warn!("space move refused, order reverted");
+                        self.root_order = None;
+                        self.refresh_rows();
+                    }
                     None => {}
                 }
             }
@@ -520,10 +618,17 @@ impl State {
 
     /// Handles a message.
     pub fn update(&mut self, message: Message) -> Task<Message> {
-        if !matches!(message, Message::OpenMenu(..)) {
+        // Scrolling and dragging are passive: they keep the menu and the failure line.
+        let passive = matches!(
+            message,
+            Message::List(_) | Message::DragStart(_) | Message::DragOver(_) | Message::DragCancel
+        );
+        if !passive && !matches!(message, Message::OpenMenu(..)) {
             self.menu = None;
         }
-        self.leave_failed = false;
+        if !passive {
+            self.leave_failed = false;
+        }
         if matches!(
             message,
             Message::SelectHome
@@ -548,6 +653,12 @@ impl State {
             Message::ToggleShowAll => self.toggle_show_all(),
             Message::OpenMenu(target, at) => self.menu = Some(OpenMenu { target, at }),
             Message::CloseMenu => {}
+            Message::Move(space, to) => self.move_root(space, to),
+            Message::DragStart(space) => self.drag_start(space),
+            Message::DragOver(slot) => self.drag_over(slot),
+            Message::DragDrop => self.drag_drop(),
+            Message::DragCancel => self.drag = None,
+            Message::List(list) => return self.scroll_list(list),
             Message::Explore(space) => self.explore(space),
             Message::CloseExplore => {
                 self.create = None;
@@ -583,6 +694,16 @@ impl State {
             Message::CreateName(name) => self.edit_create(|create| create.name = name),
             Message::CreateTopic(topic) => self.edit_create(|create| create.topic = topic),
             Message::CreateAccess(access) => self.edit_create(|create| create.access = access),
+            Message::CreateAlias(alias) => self.edit_create(|create| create.alias = alias),
+            Message::CreateRoom(index, name) => {
+                self.edit_create(|create| {
+                    if let Some(room) = create.rooms.get_mut(index) {
+                        *room = name;
+                    }
+                });
+            }
+            Message::CreateNext => self.next_create(),
+            Message::CreateBack => self.back_create(),
             Message::CreateConfirm => self.confirm_create(),
             Message::CreateCancel => self.cancel_create(),
         }
@@ -641,7 +762,13 @@ impl State {
         let mut candidates: Vec<Candidate> = rooms
             .iter()
             .filter(|room| room.id != explored.space)
-            .filter(|room| !explored.children.iter().any(|child| child.room == room.id))
+            .filter(|room| {
+                !explored
+                    .list
+                    .items()
+                    .iter()
+                    .any(|child| child.room == room.id)
+            })
             .map(|room| Candidate {
                 id: room.id.clone(),
                 name: room.name.clone(),
@@ -770,7 +897,7 @@ impl State {
         let request = RequestId::next();
         self.explored = Some(Explored {
             space: space.clone(),
-            children: Vec::new(),
+            list: ListState::new(Vec::new()),
             loaded: false,
             page: None,
             permissions: Some(request),
@@ -808,7 +935,7 @@ impl State {
     fn refresh_explored(&mut self) {
         self.generation += 1;
         if let Some(explored) = self.explored.as_mut() {
-            explored.children.clear();
+            explored.list = ListState::new(Vec::new());
             explored.loaded = false;
             explored.page = None;
         }
@@ -929,18 +1056,56 @@ impl State {
         }
     }
 
-    /// Sends the form: the name trimmed, the description trimmed (none when empty). Nothing
-    /// happens while a creation waits, or when the name is empty.
+    /// Goes to the next step of the form, when the step is complete. Nothing happens while a
+    /// creation waits.
+    fn next_create(&mut self) {
+        if self.creating.is_some() {
+            return;
+        }
+        let Some(create) = self.create.as_mut() else {
+            return;
+        };
+        match create.step {
+            Step::Access => create.step = Step::Details,
+            Step::Details if create.details_valid() => create.step = Step::Rooms,
+            Step::Details | Step::Rooms => {}
+        }
+    }
+
+    /// Goes back to the previous step of the form. Nothing happens while a creation waits.
+    fn back_create(&mut self) {
+        if self.creating.is_some() {
+            return;
+        }
+        if let Some(create) = self.create.as_mut() {
+            create.step = match create.step {
+                Step::Access | Step::Details => Step::Access,
+                Step::Rooms => Step::Details,
+            };
+        }
+    }
+
+    /// Sends the form from its last step: the name, the description and the address trimmed
+    /// (none when empty; the address only for a public space), and the first rooms with a name.
+    /// Nothing happens while a creation waits, or when the form is not complete.
     fn confirm_create(&mut self) {
         let Some(create) = self.create.as_ref() else {
             return;
         };
-        let name = create.name.trim().to_owned();
-        if self.creating.is_some() || name.is_empty() {
+        if self.creating.is_some() || create.step != Step::Rooms || !create.details_valid() {
             return;
         }
+        let name = create.name.trim().to_owned();
         let topic = Some(create.topic.trim().to_owned()).filter(|topic| !topic.is_empty());
         let access = create.access;
+        let alias = Some(create.alias.trim().to_owned())
+            .filter(|alias| !alias.is_empty() && access == RoomAccess::Public);
+        let rooms = create
+            .rooms
+            .iter()
+            .map(|room| room.trim().to_owned())
+            .filter(|room| !room.is_empty())
+            .collect();
         let request = RequestId::next();
         self.creating = Some(request);
         if let Some(create) = self.create.as_mut() {
@@ -951,6 +1116,8 @@ impl State {
             name,
             topic,
             access,
+            alias,
+            rooms,
         }));
     }
 
@@ -1012,7 +1179,7 @@ impl State {
             Some(HierarchyPage::Idle) => Footer::LoadMore,
             Some(HierarchyPage::End) => Footer::Nothing,
             Some(HierarchyPage::Failed(_)) => Footer::Failed,
-            None if !explored.children.is_empty() => Footer::LoadMore,
+            None if !explored.list.items().is_empty() => Footer::LoadMore,
             None => Footer::Nothing,
         }
     }
@@ -1042,7 +1209,8 @@ impl State {
     /// Recomputes the cached rows of the bar and the index of the spaces. Called when the spaces
     /// or the expanded ones change.
     fn refresh_rows(&mut self) {
-        self.rows = bar::rows(&self.spaces, &self.expanded)
+        let root_order = self.root_order.as_deref().unwrap_or(&[]);
+        self.rows = bar::rows(&self.spaces, &self.expanded, root_order)
             .iter()
             .map(|row| Shown {
                 id: row.space.id.clone(),
@@ -1103,10 +1271,124 @@ impl State {
             return Vec::new();
         };
         explored
-            .children
+            .list
+            .items()
             .iter()
             .filter(|child| child.room != explored.space)
             .collect()
+    }
+
+    /// Passes a message of the explore list to the list, and maps its task back.
+    fn scroll_list(&mut self, message: virtual_list::Message) -> Task<Message> {
+        match self.explored.as_mut() {
+            Some(explored) => explored.list.update(message).map(Message::List),
+            None => Task::none(),
+        }
+    }
+
+    /// The top-level spaces in the order the bar shows them: the order being shown while a move
+    /// is pending, else the core's.
+    fn root_ids(&self) -> Vec<RoomId> {
+        match &self.root_order {
+            Some(order) => order.clone(),
+            None => self.core_root_ids(),
+        }
+    }
+
+    /// The top-level spaces in the core's order, as the bar lays them out.
+    fn core_root_ids(&self) -> Vec<RoomId> {
+        bar::rows(&self.spaces, &HashSet::new(), &[])
+            .iter()
+            .filter(|row| row.depth == 0)
+            .map(|row| row.space.id.clone())
+            .collect()
+    }
+
+    /// Whether a move waits for the core's answer.
+    fn moving(&self) -> bool {
+        self.pending
+            .values()
+            .any(|pending| matches!(pending, Pending::Move(_)))
+    }
+
+    /// Drops the displayed order once the core shows it, or once the list changed with no move
+    /// waiting: the core's order is the one to show then. While a move waits and the list has not
+    /// changed yet, the displayed order stays.
+    fn settle_root_order(&mut self, list_changed: bool) {
+        let Some(order) = self.root_order.as_ref() else {
+            return;
+        };
+        let settled = *order == self.core_root_ids() || (list_changed && !self.moving());
+        if settled {
+            self.root_order = None;
+            self.refresh_rows();
+        }
+    }
+
+    /// Moves the top-level space `space` to the index `to` among the top-level spaces, and shows
+    /// the new order until the core confirms it. Nothing happens while a move waits, when the
+    /// space is not top-level, or when it stays where it is.
+    fn move_root(&mut self, space: RoomId, to: usize) {
+        if self.moving() {
+            return;
+        }
+        let mut order = self.root_ids();
+        let Some(from) = order.iter().position(|id| id == &space) else {
+            return;
+        };
+        let to = to.min(order.len() - 1);
+        if to == from {
+            return;
+        }
+        let id = order.remove(from);
+        order.insert(to, id);
+        let request = RequestId::next();
+        self.root_order = Some(order);
+        self.refresh_rows();
+        self.pending.insert(request, Pending::Move(space.clone()));
+        self.outbox
+            .push(Command::Rooms(RoomsCmd::MoveSpace { request, space, to }));
+    }
+
+    /// Starts a drag of the top-level space `space`, its slot at its own place. Nothing happens
+    /// while a move waits, or when the space is not top-level.
+    fn drag_start(&mut self, space: RoomId) {
+        // The row may send its start again before the view shows the drag: the first one stands.
+        if self.moving() || self.drag.as_ref().is_some_and(|drag| drag.space == space) {
+            return;
+        }
+        let Some(at) = self.root_ids().iter().position(|id| id == &space) else {
+            return;
+        };
+        self.drag = Some(Drag { space, slot: at });
+    }
+
+    /// Moves the slot of the drag to the one the pointer is over.
+    fn drag_over(&mut self, slot: usize) {
+        if let Some(drag) = self.drag.as_mut() {
+            drag.slot = slot;
+        }
+    }
+
+    /// Ends the drag: the space moves to the slot it hovers (see [`drag::target`]).
+    fn drag_drop(&mut self) {
+        let Some(drag) = self.drag.take() else {
+            return;
+        };
+        let order = self.root_ids();
+        let Some(from) = order.iter().position(|id| id == &drag.space) else {
+            return;
+        };
+        self.move_root(drag.space, drag::target(from, drag.slot));
+    }
+
+    /// The slot a drop would move the dragged space to, when that is a move: the bar shows a
+    /// line there. `None` without a drag, or when the drop keeps the space in its place.
+    fn drop_slot(&self) -> Option<usize> {
+        let drag = self.drag.as_ref()?;
+        let order = self.root_ids();
+        let from = order.iter().position(|id| id == &drag.space)?;
+        (drag::target(from, drag.slot) != from).then_some(drag.slot)
     }
 }
 
@@ -1145,6 +1427,7 @@ mod tests {
             children_count: 0,
             unread_count: 0,
             highlight_count: 0,
+            order: None,
         }
     }
 
@@ -2028,6 +2311,293 @@ mod tests {
         assert!(!state.can_manage());
     }
 
+    /// The top-level state with three spaces, `!a`, `!b` and `!c`, in that order.
+    fn three_roots() -> State {
+        let mut state = State::default();
+        state.on_spaces(ListDiff::Reset(vec![
+            space("!a:x", &[]),
+            space("!b:x", &[]),
+            space("!c:x", &[]),
+        ]));
+        state.take_outbox();
+        state
+    }
+
+    /// The `MoveSpace` commands in `outbox`: the request, the space and the index.
+    fn move_requests(outbox: &[Command]) -> Vec<(RequestId, RoomId, usize)> {
+        outbox
+            .iter()
+            .filter_map(|command| match command {
+                Command::Rooms(RoomsCmd::MoveSpace { request, space, to }) => {
+                    Some((*request, space.clone(), *to))
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn move_sends_the_move_with_its_index() {
+        let mut state = three_roots();
+        let _ = state.update(Message::Move(RoomId::from("!a:x"), 2));
+        let moves = move_requests(&state.take_outbox());
+        assert_eq!(moves.len(), 1);
+        assert_eq!(moves[0].1, RoomId::from("!a:x"));
+        assert_eq!(moves[0].2, 2);
+        assert_eq!(
+            state.root_ids(),
+            vec![
+                RoomId::from("!b:x"),
+                RoomId::from("!c:x"),
+                RoomId::from("!a:x")
+            ]
+        );
+    }
+
+    #[test]
+    fn move_to_its_own_place_sends_nothing() {
+        let mut state = three_roots();
+        let _ = state.update(Message::Move(RoomId::from("!b:x"), 1));
+        assert!(move_requests(&state.take_outbox()).is_empty());
+    }
+
+    #[test]
+    fn a_second_move_waits_for_the_first() {
+        let mut state = three_roots();
+        let _ = state.update(Message::Move(RoomId::from("!a:x"), 2));
+        let _ = state.update(Message::Move(RoomId::from("!b:x"), 0));
+        assert_eq!(move_requests(&state.take_outbox()).len(), 1);
+    }
+
+    #[test]
+    fn space_moved_clears_the_pending_move() {
+        let mut state = three_roots();
+        let _ = state.update(Message::Move(RoomId::from("!a:x"), 2));
+        let (request, _, _) = move_requests(&state.take_outbox())[0].clone();
+        state.on_event(&Event::Rooms(RoomsEvt::SpaceMoved { request }));
+        // The shown order is now b, c, a: c moves up, which the pending move would have blocked.
+        let _ = state.update(Message::Move(RoomId::from("!c:x"), 0));
+        assert_eq!(move_requests(&state.take_outbox()).len(), 1);
+    }
+
+    #[test]
+    fn refused_move_reverts_the_shown_order() {
+        let mut state = three_roots();
+        let _ = state.update(Message::Move(RoomId::from("!a:x"), 2));
+        let (request, _, _) = move_requests(&state.take_outbox())[0].clone();
+        state.on_event(&Event::Error {
+            area: Area::Rooms,
+            request: Some(request),
+            kind: ErrorKind::Forbidden,
+        });
+        assert_eq!(
+            state.root_ids(),
+            vec![
+                RoomId::from("!a:x"),
+                RoomId::from("!b:x"),
+                RoomId::from("!c:x")
+            ]
+        );
+    }
+
+    #[test]
+    fn a_core_order_matching_the_shown_one_clears_it() {
+        let mut state = three_roots();
+        let _ = state.update(Message::Move(RoomId::from("!a:x"), 2));
+        state.take_outbox();
+        state.on_spaces(ListDiff::Reset(vec![
+            space("!b:x", &[]),
+            space("!c:x", &[]),
+            space("!a:x", &[]),
+        ]));
+        assert!(state.root_order.is_none());
+    }
+
+    #[test]
+    fn dragging_a_top_level_space_moves_it_to_the_slot() {
+        let mut state = three_roots();
+        let _ = state.update(Message::DragStart(RoomId::from("!a:x")));
+        let _ = state.update(Message::DragOver(3));
+        let _ = state.update(Message::DragDrop);
+        let moves = move_requests(&state.take_outbox());
+        assert_eq!(moves.len(), 1);
+        assert_eq!(moves[0].1, RoomId::from("!a:x"));
+        assert_eq!(moves[0].2, 2);
+    }
+
+    #[test]
+    fn dropping_on_its_own_place_sends_nothing() {
+        let mut state = three_roots();
+        let _ = state.update(Message::DragStart(RoomId::from("!b:x")));
+        let _ = state.update(Message::DragOver(1));
+        let _ = state.update(Message::DragOver(2));
+        let _ = state.update(Message::DragDrop);
+        assert!(move_requests(&state.take_outbox()).is_empty());
+        assert!(state.drag.is_none());
+    }
+
+    #[test]
+    fn cancelled_drag_sends_nothing() {
+        let mut state = three_roots();
+        let _ = state.update(Message::DragStart(RoomId::from("!a:x")));
+        let _ = state.update(Message::DragOver(3));
+        let _ = state.update(Message::DragCancel);
+        assert!(state.drag.is_none());
+        let _ = state.update(Message::DragDrop);
+        assert!(move_requests(&state.take_outbox()).is_empty());
+    }
+
+    /// The top-level space ids of the cached rows, in the order the bar shows them.
+    fn shown_roots(state: &State) -> Vec<RoomId> {
+        state
+            .rows
+            .iter()
+            .filter(|shown| shown.depth == 0)
+            .map(|shown| shown.id.clone())
+            .collect()
+    }
+
+    #[test]
+    fn a_move_shows_the_new_order_in_the_rows_at_once() {
+        let mut state = three_roots();
+        let _ = state.update(Message::Move(RoomId::from("!a:x"), 2));
+        assert_eq!(
+            shown_roots(&state),
+            vec![
+                RoomId::from("!b:x"),
+                RoomId::from("!c:x"),
+                RoomId::from("!a:x")
+            ]
+        );
+    }
+
+    #[test]
+    fn a_refused_move_reverts_the_rows() {
+        let mut state = three_roots();
+        let _ = state.update(Message::Move(RoomId::from("!a:x"), 2));
+        let (request, _, _) = move_requests(&state.take_outbox())[0].clone();
+        state.on_event(&Event::Error {
+            area: Area::Rooms,
+            request: Some(request),
+            kind: ErrorKind::Forbidden,
+        });
+        assert_eq!(
+            shown_roots(&state),
+            vec![
+                RoomId::from("!a:x"),
+                RoomId::from("!b:x"),
+                RoomId::from("!c:x")
+            ]
+        );
+    }
+
+    #[test]
+    fn space_moved_resyncs_to_the_core_list() {
+        let mut state = three_roots();
+        let _ = state.update(Message::Move(RoomId::from("!a:x"), 2));
+        let (request, _, _) = move_requests(&state.take_outbox())[0].clone();
+        // A space joins while the move runs: the core's list has it, the indices follow it.
+        state.on_spaces(ListDiff::Append(vec![space("!d:x", &[])]));
+        state.on_event(&Event::Rooms(RoomsEvt::SpaceMoved { request }));
+        assert!(state.root_order.is_none());
+        let _ = state.update(Message::Move(RoomId::from("!d:x"), 0));
+        let moves = move_requests(&state.take_outbox());
+        assert_eq!(moves.len(), 1);
+        assert_eq!(moves[0].2, 0);
+    }
+
+    #[test]
+    fn a_slot_after_a_root_drops_the_space_after_it() {
+        // A child row of `!a` sends the slot after `!a` (the row computes it, the state takes it).
+        let mut state = three_roots();
+        let _ = state.update(Message::DragStart(RoomId::from("!c:x")));
+        let _ = state.update(Message::DragOver(1));
+        let _ = state.update(Message::DragDrop);
+        let moves = move_requests(&state.take_outbox());
+        assert_eq!(moves.len(), 1);
+        assert_eq!(moves[0].2, 1);
+    }
+
+    #[test]
+    fn a_second_drag_start_keeps_the_slot_already_sent() {
+        let mut state = three_roots();
+        let _ = state.update(Message::DragStart(RoomId::from("!a:x")));
+        let _ = state.update(Message::DragOver(3));
+        let _ = state.update(Message::DragStart(RoomId::from("!a:x")));
+        assert_eq!(state.drag.as_ref().map(|drag| drag.slot), Some(3));
+    }
+
+    /// The explore page of `!a:x`, with its first page of children loaded.
+    fn explored_page() -> State {
+        let mut state = joined_state();
+        let _ = state.update(Message::Explore(RoomId::from("!a:x")));
+        state.take_outbox();
+        state.on_children(
+            &RoomId::from("!a:x"),
+            ListDiff::Reset(vec![
+                child("!a:x", true),
+                child("!c:x", false),
+                child("!d:x", true),
+            ]),
+        );
+        state
+    }
+
+    #[test]
+    fn the_first_page_fills_the_explore_list() {
+        let state = explored_page();
+        let explored = state.explored.as_ref().expect("an explored space");
+        assert!(explored.loaded);
+        assert_eq!(explored.list.items().len(), 3);
+        let visible: Vec<RoomId> = state
+            .visible_children()
+            .into_iter()
+            .map(|child| child.room.clone())
+            .collect();
+        assert_eq!(visible, vec![RoomId::from("!c:x"), RoomId::from("!d:x")]);
+    }
+
+    #[test]
+    fn a_later_page_appends_to_the_explore_list() {
+        let mut state = explored_page();
+        state.on_children(
+            &RoomId::from("!a:x"),
+            ListDiff::Append(vec![child("!e:x", false)]),
+        );
+        let explored = state.explored.as_ref().expect("an explored space");
+        assert_eq!(explored.list.items().len(), 4);
+        assert_eq!(explored.list.items()[3].room, RoomId::from("!e:x"));
+    }
+
+    #[test]
+    fn a_refresh_empties_the_list_until_the_new_page_comes() {
+        // Removing needs our power level: the page with it.
+        let mut state = exploring();
+        let _ = state.update(Message::RemoveChild(RoomId::from("!c:x")));
+        let (request, _) = remove_requests(&state.take_outbox())[0].clone();
+        state.on_event(&Event::Rooms(RoomsEvt::ActionDone { request }));
+        let explored = state.explored.as_ref().expect("an explored space");
+        assert!(explored.list.items().is_empty());
+        assert!(!explored.loaded);
+        state.on_children(
+            &RoomId::from("!a:x"),
+            ListDiff::Reset(vec![child("!a:x", true), child("!d:x", true)]),
+        );
+        assert_eq!(state.visible_children().len(), 1);
+    }
+
+    #[test]
+    fn a_failed_page_keeps_the_rows_and_shows_the_failure() {
+        let mut state = explored_page();
+        state.on_event(&Event::Rooms(RoomsEvt::SpaceChildrenPage {
+            space: RoomId::from("!a:x"),
+            page: HierarchyPage::Failed(ErrorKind::Network),
+        }));
+        let explored = state.explored.as_ref().expect("an explored space");
+        assert_eq!(explored.list.items().len(), 3);
+        assert_eq!(state.footer(), Footer::Failed);
+    }
+
     #[test]
     fn remove_child_sends_command_and_refreshes_on_done() {
         let mut state = exploring();
@@ -2210,19 +2780,35 @@ mod tests {
         );
     }
 
-    /// A state with the create form open and `name` typed in it. The commands are taken.
+    /// Moves the form of `state` to its last step, from the details of a private space.
+    fn to_rooms(state: &mut State) {
+        let _ = state.update(Message::CreateNext);
+        let _ = state.update(Message::CreateNext);
+    }
+
+    /// A state with the create form open on its last step and `name` typed in it (a private
+    /// space). The commands are taken.
     fn creating(name: &str) -> State {
         let mut state = joined_state();
         let _ = state.update(Message::OpenCreateSpace);
         let _ = state.update(Message::CreateName(name.to_owned()));
+        to_rooms(&mut state);
         state.take_outbox();
         state
     }
 
-    /// The `CreateSpace` commands in `commands`: request, name, description and access.
-    fn create_requests(
-        commands: &[Command],
-    ) -> Vec<(RequestId, String, Option<String>, RoomAccess)> {
+    /// A `CreateSpace` command, as the form sent it.
+    struct Sent {
+        request: RequestId,
+        name: String,
+        topic: Option<String>,
+        access: RoomAccess,
+        alias: Option<String>,
+        rooms: Vec<String>,
+    }
+
+    /// The `CreateSpace` commands in `commands`.
+    fn create_requests(commands: &[Command]) -> Vec<Sent> {
         commands
             .iter()
             .filter_map(|command| match command {
@@ -2231,7 +2817,16 @@ mod tests {
                     name,
                     topic,
                     access,
-                }) => Some((*request, name.clone(), topic.clone(), *access)),
+                    alias,
+                    rooms,
+                }) => Some(Sent {
+                    request: *request,
+                    name: name.clone(),
+                    topic: topic.clone(),
+                    access: *access,
+                    alias: alias.clone(),
+                    rooms: rooms.clone(),
+                }),
                 _ => None,
             })
             .collect()
@@ -2252,27 +2847,183 @@ mod tests {
         let _ = state.update(Message::CreateConfirm);
         let requests = create_requests(&state.take_outbox());
         assert_eq!(requests.len(), 1);
-        assert_eq!(requests[0].1, "Team");
-        assert_eq!(requests[0].2, None);
-        assert_eq!(requests[0].3, RoomAccess::Private);
+        assert_eq!(requests[0].name, "Team");
+        assert_eq!(requests[0].topic, None);
+        assert_eq!(requests[0].access, RoomAccess::Private);
+        assert_eq!(requests[0].alias, None);
+        assert_eq!(
+            requests[0].rooms,
+            vec![
+                t!("w11-spaces-create-room-general"),
+                t!("w11-spaces-create-room-random"),
+            ]
+        );
         // Nothing is sent again while the creation waits.
         let _ = state.update(Message::CreateConfirm);
         assert!(create_requests(&state.take_outbox()).is_empty());
 
-        let mut state = creating("Team");
+        let mut state = joined_state();
+        let _ = state.update(Message::OpenCreateSpace);
+        let _ = state.update(Message::CreateName("Team".to_owned()));
         let _ = state.update(Message::CreateTopic(" Our space ".to_owned()));
         let _ = state.update(Message::CreateAccess(RoomAccess::Public));
+        let _ = state.update(Message::CreateNext);
+        let _ = state.update(Message::CreateAlias(" team ".to_owned()));
+        to_rooms(&mut state);
         let _ = state.update(Message::CreateConfirm);
         let requests = create_requests(&state.take_outbox());
-        assert_eq!(requests[0].2.as_deref(), Some("Our space"));
-        assert_eq!(requests[0].3, RoomAccess::Public);
+        assert_eq!(requests[0].topic.as_deref(), Some("Our space"));
+        assert_eq!(requests[0].access, RoomAccess::Public);
+        assert_eq!(requests[0].alias.as_deref(), Some("team"));
+    }
+
+    #[test]
+    fn wizard_starts_on_access_step() {
+        let mut state = joined_state();
+        let _ = state.update(Message::OpenCreateSpace);
+        assert_eq!(
+            state.create.as_ref().map(|create| create.step),
+            Some(Step::Access)
+        );
+        // The name is not asked yet: Next goes to the details, and confirm does nothing here.
+        let _ = state.update(Message::CreateConfirm);
+        assert!(create_requests(&state.take_outbox()).is_empty());
+        let _ = state.update(Message::CreateNext);
+        assert_eq!(
+            state.create.as_ref().map(|create| create.step),
+            Some(Step::Details)
+        );
+    }
+
+    #[test]
+    fn details_need_a_name() {
+        let mut state = joined_state();
+        let _ = state.update(Message::OpenCreateSpace);
+        let _ = state.update(Message::CreateNext);
+        let _ = state.update(Message::CreateName("  ".to_owned()));
+        let _ = state.update(Message::CreateNext);
+        assert_eq!(
+            state.create.as_ref().map(|create| create.step),
+            Some(Step::Details)
+        );
+    }
+
+    #[test]
+    fn public_requires_address() {
+        let mut state = joined_state();
+        let _ = state.update(Message::OpenCreateSpace);
+        let _ = state.update(Message::CreateName("Team".to_owned()));
+        let _ = state.update(Message::CreateAccess(RoomAccess::Public));
+        let _ = state.update(Message::CreateNext);
+        let _ = state.update(Message::CreateNext);
+        assert_eq!(
+            state.create.as_ref().map(|create| create.step),
+            Some(Step::Details)
+        );
+        let _ = state.update(Message::CreateAlias("  ".to_owned()));
+        let _ = state.update(Message::CreateNext);
+        assert_eq!(
+            state.create.as_ref().map(|create| create.step),
+            Some(Step::Details)
+        );
+        let _ = state.update(Message::CreateAlias("team".to_owned()));
+        let _ = state.update(Message::CreateNext);
+        assert_eq!(
+            state.create.as_ref().map(|create| create.step),
+            Some(Step::Rooms)
+        );
+    }
+
+    #[test]
+    fn private_skips_address() {
+        let mut state = joined_state();
+        let _ = state.update(Message::OpenCreateSpace);
+        let _ = state.update(Message::CreateName("Team".to_owned()));
+        let _ = state.update(Message::CreateNext);
+        let _ = state.update(Message::CreateNext);
+        assert_eq!(
+            state.create.as_ref().map(|create| create.step),
+            Some(Step::Rooms)
+        );
+    }
+
+    #[test]
+    fn back_keeps_values() {
+        let mut state = creating("Team");
+        let _ = state.update(Message::CreateRoom(0, "Lobby".to_owned()));
+        let _ = state.update(Message::CreateBack);
+        assert_eq!(
+            state.create.as_ref().map(|create| create.step),
+            Some(Step::Details)
+        );
+        let _ = state.update(Message::CreateBack);
+        assert_eq!(
+            state.create.as_ref().map(|create| create.step),
+            Some(Step::Access)
+        );
+        let _ = state.update(Message::CreateBack);
+        assert_eq!(
+            state.create.as_ref().map(|create| create.step),
+            Some(Step::Access)
+        );
+        to_rooms(&mut state);
+        let create = state.create.as_ref().expect("the form stays open");
+        assert_eq!(create.name, "Team");
+        assert_eq!(create.rooms[0], "Lobby");
+    }
+
+    #[test]
+    fn create_sends_rooms_and_alias() {
+        let mut state = joined_state();
+        let _ = state.update(Message::OpenCreateSpace);
+        let _ = state.update(Message::CreateName("Team".to_owned()));
+        let _ = state.update(Message::CreateAccess(RoomAccess::Public));
+        let _ = state.update(Message::CreateNext);
+        let _ = state.update(Message::CreateAlias("team".to_owned()));
+        to_rooms(&mut state);
+        let _ = state.update(Message::CreateRoom(0, "Lobby".to_owned()));
+        let _ = state.update(Message::CreateRoom(1, "  ".to_owned()));
+        let _ = state.update(Message::CreateRoom(2, " Music ".to_owned()));
+        let _ = state.update(Message::CreateConfirm);
+        let requests = create_requests(&state.take_outbox());
+        assert_eq!(requests.len(), 1);
+        assert_eq!(requests[0].access, RoomAccess::Public);
+        assert_eq!(requests[0].alias.as_deref(), Some("team"));
+        assert_eq!(
+            requests[0].rooms,
+            vec!["Lobby".to_owned(), "Music".to_owned()]
+        );
+    }
+
+    #[test]
+    fn private_sends_no_alias() {
+        let mut state = joined_state();
+        let _ = state.update(Message::OpenCreateSpace);
+        let _ = state.update(Message::CreateName("Team".to_owned()));
+        let _ = state.update(Message::CreateAlias("team".to_owned()));
+        to_rooms(&mut state);
+        let _ = state.update(Message::CreateConfirm);
+        let requests = create_requests(&state.take_outbox());
+        assert_eq!(requests.len(), 1);
+        assert_eq!(requests[0].alias, None);
+    }
+
+    #[test]
+    fn confirm_only_on_last_step() {
+        let mut state = joined_state();
+        let _ = state.update(Message::OpenCreateSpace);
+        let _ = state.update(Message::CreateName("Team".to_owned()));
+        let _ = state.update(Message::CreateNext);
+        let _ = state.update(Message::CreateConfirm);
+        assert!(create_requests(&state.take_outbox()).is_empty());
+        assert!(state.creating.is_none());
     }
 
     #[test]
     fn create_error_keeps_form() {
         let mut state = creating("Team");
         let _ = state.update(Message::CreateConfirm);
-        let request = create_requests(&state.take_outbox())[0].0;
+        let request = create_requests(&state.take_outbox())[0].request;
         state.on_event(&Event::Error {
             area: Area::Rooms,
             request: Some(request),
@@ -2280,6 +3031,7 @@ mod tests {
         });
         let create = state.create.as_ref().expect("the form stays open");
         assert!(create.failed);
+        assert_eq!(create.step, Step::Details);
         assert!(state.creating.is_none());
         assert_eq!(create.name, "Team");
     }
@@ -2288,7 +3040,7 @@ mod tests {
     fn create_success_selects_space_when_listed() {
         let mut state = creating("Team");
         let _ = state.update(Message::CreateConfirm);
-        let request = create_requests(&state.take_outbox())[0].0;
+        let request = create_requests(&state.take_outbox())[0].request;
         state.on_event(&Event::Rooms(RoomsEvt::RoomCreated {
             request,
             room: RoomId::from("!new:x"),
@@ -2326,8 +3078,9 @@ mod tests {
         ]));
         let _ = state.update(Message::OpenCreateSpace);
         let _ = state.update(Message::CreateName("Team".to_owned()));
+        to_rooms(&mut state);
         let _ = state.update(Message::CreateConfirm);
-        let request = create_requests(&state.take_outbox())[0].0;
+        let request = create_requests(&state.take_outbox())[0].request;
         state.on_event(&Event::Rooms(RoomsEvt::RoomCreated {
             request,
             room: RoomId::from("!new:x"),
@@ -2362,7 +3115,7 @@ mod tests {
     /// The request of a form sent with `Message::CreateConfirm` from `state`.
     fn confirm(state: &mut State) -> RequestId {
         let _ = state.update(Message::CreateConfirm);
-        create_requests(&state.take_outbox())[0].0
+        create_requests(&state.take_outbox())[0].request
     }
 
     #[test]

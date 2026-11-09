@@ -4,7 +4,7 @@
 //! queues are logged. Fixtures are plain `lattice_core::api` data; no network.
 
 use iced::Element;
-use lattice_core::api::rooms::{RoomsCmd, RoomsEvt};
+use lattice_core::api::rooms::{RoomsCmd, RoomsEvt, SecuritySettings};
 use lattice_core::api::{Area, Command, ErrorKind, Event, RequestId};
 use ui::app;
 use ui::extensions::{ExtCtx, Extensions};
@@ -20,8 +20,10 @@ use crate::registry::{Page, PageMsg, PageView};
 /// that could not be saved, restored), `general_load_failed` (the settings and the addresses could
 /// not be loaded), `general_long` (a long name and topic, eight addresses), `security` (the
 /// Security & Privacy tab), `roles` (the Roles & Permissions tab), `notifications` (the
-/// Notifications tab), `bridges` (the Bridges placeholder), `advanced` (the room ID) and `closed`
-/// (no dialog open).
+/// Notifications tab), `bridges` (the Bridges placeholder), `advanced` (the room ID), `closed`
+/// (no dialog open), and the settings of a space: `space_general` (its General tab, without the
+/// URL previews), `space_visibility_public` (the Visibility tab of a public space, its preview
+/// on) and `space_visibility_private` (invite only, no preview).
 pub fn page() -> Page {
     Page {
         name: "room_settings",
@@ -38,6 +40,9 @@ pub fn page() -> Page {
             "bridges",
             "advanced",
             "closed",
+            "space_general",
+            "space_visibility_public",
+            "space_visibility_private",
         ],
         build,
     }
@@ -54,15 +59,24 @@ fn build(fixture: &str) -> Box<dyn PageView> {
         "general_long" => Answers::Long,
         _ => Answers::Normal,
     };
+    let is_space = fixture.starts_with("space_");
+    let security = match fixture {
+        "space_visibility_public" => fixtures::space_security(true),
+        "space_visibility_private" => fixtures::space_security(false),
+        _ => fixtures::security(),
+    };
     if fixture != "closed" {
-        state.open(fixtures::room_id(), Some(fixtures::user(own)));
+        state.open(fixtures::room_id(), Some(fixtures::user(own)), is_space);
         if fixture != "general_loading" {
-            answer_loads(&mut state, own_level, answers);
+            answer_loads(&mut state, own_level, answers, &security);
         }
     }
     match fixture {
         "security" => {
             let _ = state.update(Message::Select(Section::Security));
+        }
+        "space_visibility_public" | "space_visibility_private" => {
+            let _ = state.update(Message::Select(Section::Visibility));
         }
         "roles" => {
             let _ = state.update(Message::Select(Section::Roles));
@@ -118,8 +132,9 @@ enum Answers {
 }
 
 /// Answers every load the dialog queued with the fixture's data (or with a failure, for
-/// [`Answers::Failed`] on the General tab). The outbox is taken: the loads are not logged.
-fn answer_loads(state: &mut State, own_level: i64, answers: Answers) {
+/// [`Answers::Failed`] on the General tab). `security` answers the security settings. The outbox
+/// is taken: the loads are not logged.
+fn answer_loads(state: &mut State, own_level: i64, answers: Answers, security: &SecuritySettings) {
     for command in state.take_outbox() {
         let event = match command {
             Command::Rooms(RoomsCmd::GetRoomSettings { request, .. })
@@ -151,7 +166,7 @@ fn answer_loads(state: &mut State, own_level: i64, answers: Answers) {
             Command::Rooms(RoomsCmd::GetSecuritySettings { request, .. }) => {
                 Event::Rooms(RoomsEvt::SecuritySettings {
                     request,
-                    settings: fixtures::security(),
+                    settings: security.clone(),
                 })
             }
             Command::Rooms(RoomsCmd::GetPermissions { request, .. }) => {
@@ -300,5 +315,35 @@ mod tests {
     fn closed_dialog_draws_no_tab() {
         let out = dump("closed");
         assert!(!out.contains("Security & Privacy"), "{out}");
+    }
+
+    #[test]
+    fn space_general_shows_no_url_previews_and_no_room_tabs() {
+        let out = dump("space_general");
+        assert!(out.contains("Visibility"), "{out}");
+        assert!(out.contains("Roles & Permissions"), "{out}");
+        assert!(!out.contains("Security & Privacy"), "{out}");
+        assert!(!out.contains("Show previews of links"), "{out}");
+    }
+
+    // The dump has no text of the radio and toggle labels (as for the Security tab), so the
+    // preview is told by its description line.
+    #[test]
+    fn space_visibility_public_shows_the_preview() {
+        let out = dump("space_visibility_public");
+        assert!(
+            out.contains("Allow people to preview your space before they join."),
+            "{out}"
+        );
+    }
+
+    #[test]
+    fn space_visibility_private_hides_the_preview() {
+        let out = dump("space_visibility_private");
+        assert!(out.contains("Access"), "{out}");
+        assert!(
+            !out.contains("Allow people to preview your space before they join."),
+            "{out}"
+        );
     }
 }

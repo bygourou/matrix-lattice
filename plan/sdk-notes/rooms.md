@@ -186,6 +186,8 @@ pub async fn reset(&self)                                                       
 pub enum SpaceRoomListPaginationState { Idle { end_reached: bool }, Loading }              // 2.14b - room_list.rs:38 - stop paginating when end_reached
 ```
 
+Space order (F13a, MSC3230): the order is room account data `org.matrix.msc3230.space_order` (`{ "order": ... }`), read with `Room::account_data` (store, whole event: read `content`) and written with `Room::set_account_data_raw`, which does not update the store. Our own write is shown at once from an echo map (`rooms/space_order.rs`, `OrderEcho`) until the stored order equals it. Remote changes come through room updates, no extra subscription.
+
 ## Special care: how the room list streams work
 
 - `entries_with_dynamic_adapters(page_size)` returns the stream and the controller together (room_list.rs:139-142). The stream yields nothing until `set_filter` is called once (room_list.rs:134-135). Call `set_filter` right after creating it.

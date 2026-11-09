@@ -5,17 +5,17 @@
 //! says so when it failed). The foot of the list follows the pagination of the hierarchy: Load
 //! more, Loading, nothing at the end, or the failure with Retry. The header button opens the
 //! picker, which replaces the list: a filter, the joined rooms to tick, and Add and Cancel.
-//! The create form (a space's sibling page in the main pane) is a form: name, description,
-//! access, and Create and Cancel. Colours and sizes come from the active tokens
-//! ([`theme::active`]).
+//! The create form (a space's sibling page in the main pane) is a three-step wizard: access,
+//! details (name, address, description), first rooms, with Back, Cancel, Next and Create. Colours
+//! and sizes come from the active tokens ([`theme::active`]).
 
 use iced::alignment::Vertical;
 use iced::widget::text::Wrapping;
-use iced::widget::{Column, Space, column, container, row, scrollable, text};
+use iced::widget::{Column, Row, Space, column, container, row, scrollable, text};
 use iced::{Element, Length};
 use lattice_core::api::rooms::{RoomAccess, SpaceChild};
 
-use super::{AddExisting, Candidate, CreateSpace, Footer, Message, State, bar};
+use super::{AddExisting, Candidate, CreateSpace, Explored, Footer, Message, State, Step, bar};
 use crate::t;
 use crate::theme::{self, fonts};
 use crate::widgets::avatar::{self, Avatar};
@@ -23,6 +23,7 @@ use crate::widgets::button::{self, Kind, Size};
 use crate::widgets::checkbox::checkbox;
 use crate::widgets::radio::radio_group;
 use crate::widgets::text_field::text_field;
+use crate::widgets::virtual_list;
 
 /// The page of the main pane: the create form while it is open, else the explore page of the
 /// explored space (an empty element when no page is open).
@@ -69,13 +70,14 @@ pub fn view(state: &State) -> Element<'_, Message> {
 
     let mut body = column![header]
         .spacing(tokens.space.x4)
+        .width(Length::Fill)
         .height(Length::Fill);
     if let Some(status) = bar::status(state) {
         body = body.push(status);
     }
     body = match state.adding.as_ref() {
         Some(adding) => body.push(picker(adding)),
-        None => body.push(scrollable(list(state)).height(Length::Fill)),
+        None => body.push(list(state, explored)),
     };
     container(body)
         .padding(tokens.space.x4)
@@ -84,31 +86,42 @@ pub fn view(state: &State) -> Element<'_, Message> {
         .into()
 }
 
-/// The list of the hierarchy, with its foot. A failed page replaces the loading and the empty
-/// notices: the failure line of the foot stands for them.
-fn list(state: &State) -> Column<'_, Message> {
+/// The list of the hierarchy: the notice of its state, the rows in a virtual list that scrolls
+/// (the space itself is an empty row, so the rows keep the core's indices), and the foot. A
+/// failed page replaces the loading and the empty notices: the failure line of the foot stands
+/// for them.
+fn list<'a>(state: &'a State, explored: &'a Explored) -> Element<'a, Message> {
     let tokens = theme::active();
-    let mut list = Column::new().spacing(tokens.space.x2);
-    let Some(explored) = state.explored.as_ref() else {
-        return list;
-    };
     let footer = state.footer();
     let failed = footer == Footer::Failed;
+    let mut list = Column::new()
+        .spacing(tokens.space.x2)
+        .width(Length::Fill)
+        .height(Length::Fill);
     if !explored.loaded && !failed {
         list = list.push(notice(t!("w6-spaces-loading")));
-    } else {
-        let visible = state.visible_children();
-        if visible.is_empty() && !failed {
-            list = list.push(notice(t!("w6-spaces-empty")));
-        }
-        for child in visible {
-            list = list.push(entry(state, child));
-        }
+    } else if state.visible_children().is_empty() && !failed {
+        list = list.push(notice(t!("w6-spaces-empty")));
     }
+    let rows = virtual_list::virtual_list(
+        &explored.list,
+        move |child: &'a SpaceChild| -> Element<'a, Message> {
+            if child.room == explored.space {
+                Space::new()
+                    .width(Length::Fill)
+                    .height(Length::Fixed(0.0))
+                    .into()
+            } else {
+                entry(state, child)
+            }
+        },
+        Message::List,
+    );
+    list = list.push(container(rows).width(Length::Fill).height(Length::Fill));
     if let Some(foot) = footer_element(footer) {
         list = list.push(foot);
     }
-    list
+    list.into()
 }
 
 /// The foot of the list for `footer`: nothing, a Load more button, a disabled Loading button,
@@ -183,9 +196,12 @@ fn picker(adding: &AddExisting) -> Element<'_, Message> {
     content.push(answers).into()
 }
 
-/// The form to create a space, in the main pane. The name is required: Create stays disabled
-/// without one. While the creation waits, the fields and the buttons are locked (the radio
-/// cannot be disabled: its choice is ignored instead) and the failure line shows after an error.
+/// The form to create a space, in the main pane, one step at a time: the access, then the
+/// details (the name, the address of a public space, the description), then the first rooms.
+/// Next waits for a complete step (the name, and the address of a public space), Back goes to
+/// the previous step, and Create sends the form from the last one. While the creation waits, the
+/// fields and the buttons are locked (the radio cannot be disabled: its choice is ignored
+/// instead) and the failure line shows after an error.
 fn create_form(create: &CreateSpace, sending: bool) -> Element<'_, Message> {
     let tokens = theme::active();
     let colors = &tokens.colors;
@@ -194,39 +210,15 @@ fn create_form(create: &CreateSpace, sending: bool) -> Element<'_, Message> {
         .size(tokens.font.size_heading_md)
         .font(fonts::weight(tokens.font.weight_semibold))
         .color(colors.text_primary);
-    let name_label = t!("w11-spaces-create-name");
-    let name = text_field(
-        Some(name_label.as_str()),
-        &create.name,
-        "",
-        Message::CreateName,
-    );
-    let name = if sending { name.disabled() } else { name };
-    let topic_label = t!("w11-spaces-create-topic");
-    let topic = text_field(
-        Some(topic_label.as_str()),
-        &create.topic,
-        "",
-        Message::CreateTopic,
-    );
-    let topic = if sending { topic.disabled() } else { topic };
-    let public = t!("w11-spaces-create-public");
-    let private = t!("w11-spaces-create-private");
-    let access = radio_group(
-        &[
-            (RoomAccess::Public, public.as_str()),
-            (RoomAccess::Private, private.as_str()),
-        ],
-        Some(create.access),
-        Message::CreateAccess,
-    );
-
+    let body = match create.step {
+        Step::Access => access_step(create),
+        Step::Details => details_step(create, sending),
+        Step::Rooms => rooms_step(create, sending),
+    };
     let mut content = Column::new()
         .spacing(tokens.space.x3)
         .push(title)
-        .push(name)
-        .push(topic)
-        .push(access);
+        .push(body);
     if create.failed {
         content = content.push(
             text(t!("w11-spaces-create-failed"))
@@ -234,26 +226,152 @@ fn create_form(create: &CreateSpace, sending: bool) -> Element<'_, Message> {
                 .color(colors.text_critical_primary),
         );
     }
-    let can_create = !sending && !create.name.trim().is_empty();
-    let confirm_label = if sending {
-        t!("w11-spaces-create-creating")
-    } else {
-        t!("w11-spaces-create-confirm")
-    };
-    let answers = row![
-        button::primary(&confirm_label, can_create.then_some(Message::CreateConfirm)),
-        button::secondary(
-            &t!("w6-spaces-cancel"),
-            (!sending).then_some(Message::CreateCancel)
-        ),
-    ]
-    .spacing(tokens.space.x2);
-    content = content.push(answers);
+    content = content.push(create_buttons(create, sending));
     container(content)
         .padding(tokens.space.x4)
         .width(Length::Fill)
         .height(Length::Fill)
         .into()
+}
+
+/// The first step: public or private.
+fn access_step(create: &CreateSpace) -> Element<'_, Message> {
+    let public = t!("w11-spaces-create-public");
+    let private = t!("w11-spaces-create-private");
+    radio_group(
+        &[
+            (RoomAccess::Public, public.as_str()),
+            (RoomAccess::Private, private.as_str()),
+        ],
+        Some(create.access),
+        Message::CreateAccess,
+    )
+}
+
+/// The second step: the name, the address (a public space only) and the description.
+fn details_step(create: &CreateSpace, sending: bool) -> Element<'_, Message> {
+    let tokens = theme::active();
+    let name_label = t!("w11-spaces-create-name");
+    let mut column = Column::new().spacing(tokens.space.x3).push(field(
+        Some(name_label.as_str()),
+        &create.name,
+        "",
+        Message::CreateName,
+        sending,
+    ));
+    if create.access == RoomAccess::Public {
+        let alias_label = t!("w11-spaces-create-alias");
+        let alias_placeholder = t!("w11-spaces-create-alias-placeholder");
+        column = column.push(field(
+            Some(alias_label.as_str()),
+            &create.alias,
+            alias_placeholder.as_str(),
+            Message::CreateAlias,
+            sending,
+        ));
+    }
+    let topic_label = t!("w11-spaces-create-topic");
+    column
+        .push(field(
+            Some(topic_label.as_str()),
+            &create.topic,
+            "",
+            Message::CreateTopic,
+            sending,
+        ))
+        .into()
+}
+
+/// The last step: the first rooms, prefilled with General and Random, as Element does.
+fn rooms_step(create: &CreateSpace, sending: bool) -> Element<'_, Message> {
+    let tokens = theme::active();
+    let colors = &tokens.colors;
+    let name = create.name.trim();
+    let heading = if create.access == RoomAccess::Public {
+        t!("w11-spaces-create-rooms-public", space = name)
+    } else {
+        t!("w11-spaces-create-rooms-private")
+    };
+    let placeholders = [
+        t!("w11-spaces-create-room-general"),
+        t!("w11-spaces-create-room-random"),
+        t!("w11-spaces-create-room-support"),
+    ];
+    let mut column = Column::new().spacing(tokens.space.x3).push(
+        text(heading)
+            .size(tokens.font.size_body_md)
+            .font(fonts::weight(tokens.font.weight_semibold))
+            .color(colors.text_primary),
+    );
+    for (index, (room, placeholder)) in create.rooms.iter().zip(&placeholders).enumerate() {
+        column = column.push(field(
+            None,
+            room,
+            placeholder,
+            move |room| Message::CreateRoom(index, room),
+            sending,
+        ));
+    }
+    column
+        .push(
+            text(t!("w11-spaces-create-rooms-description"))
+                .size(tokens.font.size_body_sm)
+                .color(colors.text_secondary),
+        )
+        .into()
+}
+
+/// A field of the form, locked while the creation waits.
+fn field<'a>(
+    label: Option<&str>,
+    value: &str,
+    placeholder: &str,
+    on_input: impl Fn(String) -> Message + 'a,
+    sending: bool,
+) -> Element<'a, Message> {
+    let field = text_field(label, value, placeholder, on_input);
+    if sending {
+        field.disabled().into()
+    } else {
+        field.into()
+    }
+}
+
+/// The buttons of the form: Back (not on the first step), Cancel, and the step's forward action:
+/// Next, or Create on the last step. Next waits for a complete step, Create too.
+fn create_buttons(create: &CreateSpace, sending: bool) -> Element<'_, Message> {
+    let tokens = theme::active();
+    let mut answers = Row::new().spacing(tokens.space.x2);
+    if create.step != Step::Access {
+        answers = answers.push(button::secondary(
+            &t!("w11-spaces-create-back"),
+            (!sending).then_some(Message::CreateBack),
+        ));
+    }
+    answers = answers.push(button::secondary(
+        &t!("w6-spaces-cancel"),
+        (!sending).then_some(Message::CreateCancel),
+    ));
+    let complete = !sending && create.details_valid();
+    let forward = match create.step {
+        Step::Access => button::primary(
+            &t!("w11-spaces-create-next"),
+            (!sending).then_some(Message::CreateNext),
+        ),
+        Step::Details => button::primary(
+            &t!("w11-spaces-create-next"),
+            complete.then_some(Message::CreateNext),
+        ),
+        Step::Rooms => {
+            let label = if sending {
+                t!("w11-spaces-create-creating")
+            } else {
+                t!("w11-spaces-create-confirm")
+            };
+            button::primary(&label, complete.then_some(Message::CreateConfirm))
+        }
+    };
+    answers.push(forward).into()
 }
 
 /// One checkbox of the picker, ticked when the room is selected. A space is marked as one.

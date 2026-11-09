@@ -37,6 +37,7 @@ pub fn spaces(with_unread: bool) -> Vec<SpaceSummary> {
             children_count: 3,
             unread_count: unread,
             highlight_count: highlight,
+            order: None,
         },
         SpaceSummary {
             id: RoomId::from(DESIGN_ID),
@@ -47,6 +48,7 @@ pub fn spaces(with_unread: bool) -> Vec<SpaceSummary> {
             children_count: 2,
             unread_count: if with_unread { 2 } else { 0 },
             highlight_count: 0,
+            order: None,
         },
         SpaceSummary {
             id: RoomId::from(OPEN_ID),
@@ -57,6 +59,7 @@ pub fn spaces(with_unread: bool) -> Vec<SpaceSummary> {
             children_count: 2,
             unread_count: 0,
             highlight_count: 0,
+            order: None,
         },
     ]
 }
@@ -76,6 +79,7 @@ pub fn long_spaces() -> Vec<SpaceSummary> {
                 children_count: 0,
                 unread_count: if number % 3 == 0 { 7 } else { 0 },
                 highlight_count: 0,
+                order: None,
             }
         })
         .collect()

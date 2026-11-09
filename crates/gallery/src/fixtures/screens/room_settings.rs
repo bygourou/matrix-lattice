@@ -106,6 +106,26 @@ pub fn security() -> SecuritySettings {
     }
 }
 
+/// The security settings of a space: public, with its history readable by anyone (the preview is
+/// on), or invite only with the history shared with the members (the preview is off).
+pub fn space_security(public: bool) -> SecuritySettings {
+    SecuritySettings {
+        room: room_id(),
+        join_rule: Some(if public {
+            JoinRuleSetting::Public
+        } else {
+            JoinRuleSetting::Invite
+        }),
+        guest_access: false,
+        history_visibility: Some(if public {
+            HistoryVisibilitySetting::WorldReadable
+        } else {
+            HistoryVisibilitySetting::Shared
+        }),
+        encrypted: false,
+    }
+}
+
 /// The power levels: Alice admin (100), Bob moderator (50), the defaults of a room. Our own
 /// level is `own_level`.
 pub fn permissions(own_level: i64) -> Permissions {

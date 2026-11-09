@@ -80,6 +80,8 @@ pub enum Message {
     Guest(bool),
     /// Choose which history new members see.
     History(HistoryVisibilitySetting),
+    /// Turn the preview of a public space on or off (see [`State::set_preview`]).
+    Preview(bool),
     /// Ask for the confirmation before turning encryption on.
     AskEncryption,
     /// Turn encryption on, after the confirmation.
@@ -133,12 +135,12 @@ impl State {
     }
 
     /// Handles a message, queuing commands in `out`. A change the settings do not offer is
-    /// ignored (see [`guest_offered`] and [`history_offered`]).
+    /// ignored (see [`public_offered`] and [`history_offered`]).
     pub fn update(&mut self, message: Message, out: &mut Vec<Command>) {
         match message {
             Message::Join(choice) => self.set_join(choice, out),
             Message::Guest(allowed) => {
-                if self.settings.loaded().is_some_and(guest_offered) {
+                if self.settings.loaded().is_some_and(public_offered) {
                     self.change(
                         out,
                         move |request, room| {
@@ -154,25 +156,8 @@ impl State {
                     );
                 }
             }
-            Message::History(visibility) => {
-                if self
-                    .settings
-                    .loaded()
-                    .is_some_and(|settings| history_offered(visibility, settings))
-                {
-                    self.change(
-                        out,
-                        move |request, room| {
-                            Command::Rooms(RoomsCmd::SetHistoryVisibility {
-                                request,
-                                room,
-                                visibility,
-                            })
-                        },
-                        |settings| Undo::History(settings.history_visibility.replace(visibility)),
-                    );
-                }
-            }
+            Message::History(visibility) => self.set_history(visibility, out),
+            Message::Preview(on) => self.set_preview(on, out),
             Message::AskEncryption => {
                 if self
                     .settings
@@ -236,7 +221,7 @@ impl State {
             heading(&tokens, t!("w6-room-settings-join-title")),
             join_group(settings, join_may),
         ];
-        if guest_offered(settings) {
+        if public_offered(settings) {
             items.push(toggle(
                 t!("w6-room-settings-guest"),
                 settings.guest_access,
@@ -296,6 +281,65 @@ impl State {
         column(items).spacing(tokens.space.x3).into()
     }
 
+    /// Renders the Visibility tab of a space: who may join (invite only or public), and the
+    /// preview of the space when it is public. Guest access, knocking and encryption are not
+    /// offered for a space. `can` is as in [`State::view`].
+    pub fn view_visibility(&self, can: impl Fn(&str) -> bool) -> Element<'_, Message> {
+        let tokens = theme::active();
+        let settings = match &self.settings {
+            Load::Idle | Load::Loading(_) => {
+                return line(
+                    &tokens,
+                    tokens.colors.text_secondary,
+                    t!("w6-room-settings-loading"),
+                );
+            }
+            Load::Failed => {
+                return line(
+                    &tokens,
+                    tokens.colors.text_critical_primary,
+                    t!("w6-room-settings-load-failed"),
+                );
+            }
+            Load::Loaded(settings) => settings,
+        };
+        let access_may = can("m.room.join_rules");
+        let history_may = can("m.room.history_visibility");
+        let options = [
+            (JoinChoice::Invite, t!("w11-room-settings-access-private")),
+            (JoinChoice::Public, t!("w11-room-settings-access-public")),
+        ];
+        let mut items: Vec<Element<'_, Message>> = vec![
+            heading(&tokens, t!("w11-room-settings-access-title")),
+            choice_group(
+                &options,
+                join_choice(settings.join_rule.as_ref()),
+                access_may,
+                Message::Join,
+            ),
+        ];
+        if public_offered(settings) {
+            items.push(toggle(
+                t!("w11-room-settings-preview"),
+                settings.history_visibility == Some(HistoryVisibilitySetting::WorldReadable),
+                history_may.then_some(Message::Preview as fn(bool) -> Message),
+            ));
+            items.push(line(
+                &tokens,
+                tokens.colors.text_secondary,
+                t!("w11-room-settings-preview-description"),
+            ));
+        }
+        if self.failed {
+            items.push(line(
+                &tokens,
+                tokens.colors.text_critical_primary,
+                t!("w6-room-settings-error"),
+            ));
+        }
+        column(items).spacing(tokens.space.x3).into()
+    }
+
     /// Applies `apply` to the settings at once and queues `command` with a request of its own;
     /// the value `apply` replaces is kept for the error.
     fn change(
@@ -320,9 +364,8 @@ impl State {
         let Some(current) = self.settings.loaded() else {
             return;
         };
-        if join_choice(current.join_rule.as_ref()) == Some(choice)
-            || choice == JoinChoice::Restricted
-        {
+        let before = join_choice(current.join_rule.as_ref());
+        if before == Some(choice) || choice == JoinChoice::Restricted {
             return;
         }
         let rule = match choice {
@@ -343,6 +386,55 @@ impl State {
             },
             |settings| Undo::Join(settings.join_rule.replace(rule)),
         );
+        // A room that stops being public must not stay readable by anyone: its history goes
+        // back to shared, as the Preview toggle (hidden from now on) would have it.
+        let readable = self.settings.loaded().is_some_and(|settings| {
+            settings.history_visibility == Some(HistoryVisibilitySetting::WorldReadable)
+        });
+        if before == Some(JoinChoice::Public) && readable {
+            self.set_history(HistoryVisibilitySetting::Shared, out);
+        }
+    }
+
+    /// Sets the history visibility, when the settings offer it (see [`history_offered`]).
+    fn set_history(&mut self, visibility: HistoryVisibilitySetting, out: &mut Vec<Command>) {
+        if !self
+            .settings
+            .loaded()
+            .is_some_and(|settings| history_offered(visibility, settings))
+        {
+            return;
+        }
+        self.change(
+            out,
+            move |request, room| {
+                Command::Rooms(RoomsCmd::SetHistoryVisibility {
+                    request,
+                    room,
+                    visibility,
+                })
+            },
+            |settings| Undo::History(settings.history_visibility.replace(visibility)),
+        );
+    }
+
+    /// Turns the preview of a public space on or off. The toggle only shows on for a world
+    /// readable history, so only that change is sent: on from another history, or off from a
+    /// world readable one (back to shared). Any other history is kept.
+    fn set_preview(&mut self, on: bool, out: &mut Vec<Command>) {
+        let Some(settings) = self.settings.loaded() else {
+            return;
+        };
+        let readable = settings.history_visibility == Some(HistoryVisibilitySetting::WorldReadable);
+        if !public_offered(settings) || on == readable {
+            return;
+        }
+        let visibility = if on {
+            HistoryVisibilitySetting::WorldReadable
+        } else {
+            HistoryVisibilitySetting::Shared
+        };
+        self.set_history(visibility, out);
     }
 
     /// The answer to a request that failed: a load fails the tab, a change is reverted.
@@ -399,8 +491,9 @@ fn join_choice(rule: Option<&JoinRuleSetting>) -> Option<JoinChoice> {
     }
 }
 
-/// Whether the guest access is offered: it only means something for a public room.
-fn guest_offered(settings: &SecuritySettings) -> bool {
+/// Whether the room is public. Guest access, and a history anyone can read (the preview of a
+/// space), only mean something then.
+fn public_offered(settings: &SecuritySettings) -> bool {
     join_choice(settings.join_rule.as_ref()) == Some(JoinChoice::Public)
 }
 
@@ -409,7 +502,7 @@ fn guest_offered(settings: &SecuritySettings) -> bool {
 fn history_offered(visibility: HistoryVisibilitySetting, settings: &SecuritySettings) -> bool {
     visibility != HistoryVisibilitySetting::WorldReadable
         || settings.history_visibility == Some(HistoryVisibilitySetting::WorldReadable)
-        || guest_offered(settings)
+        || public_offered(settings)
 }
 
 /// The choices offered for the current join rule: the three plain rules, and `Restricted` when
@@ -636,13 +729,13 @@ mod tests {
     #[test]
     fn guest_toggle_hidden_unless_public() {
         let mut invite = loaded_state(security(Some(JoinRuleSetting::Invite)));
-        assert!(!invite.settings.loaded().is_some_and(guest_offered));
+        assert!(!invite.settings.loaded().is_some_and(public_offered));
         let mut out = Vec::new();
         invite.update(Message::Guest(true), &mut out);
         assert!(out.is_empty());
 
         let public = loaded_state(security(Some(JoinRuleSetting::Public)));
-        assert!(public.settings.loaded().is_some_and(guest_offered));
+        assert!(public.settings.loaded().is_some_and(public_offered));
     }
 
     #[test]
@@ -768,5 +861,135 @@ mod tests {
 
         assert!(state.settings.loaded().is_some_and(|s| s.guest_access));
         assert!(!state.failed);
+    }
+
+    #[test]
+    fn visibility_public_shows_preview_toggle() {
+        let state = loaded_state(security(Some(JoinRuleSetting::Public)));
+
+        assert!(state.settings.loaded().is_some_and(public_offered));
+    }
+
+    #[test]
+    fn visibility_private_hides_preview_toggle() {
+        let state = loaded_state(security(Some(JoinRuleSetting::Invite)));
+
+        assert!(!state.settings.loaded().is_some_and(public_offered));
+    }
+
+    #[test]
+    fn preview_toggle_sends_world_readable() {
+        let mut state = loaded_state(security(Some(JoinRuleSetting::Public)));
+        let mut out = Vec::new();
+
+        state.update(Message::Preview(true), &mut out);
+
+        assert!(matches!(
+            out.as_slice(),
+            [Command::Rooms(RoomsCmd::SetHistoryVisibility {
+                visibility: HistoryVisibilitySetting::WorldReadable,
+                ..
+            })]
+        ));
+    }
+
+    #[test]
+    fn preview_off_restores_shared_only_from_world_readable() {
+        let mut readable = security(Some(JoinRuleSetting::Public));
+        readable.history_visibility = Some(HistoryVisibilitySetting::WorldReadable);
+        let mut state = loaded_state(readable);
+        let mut out = Vec::new();
+
+        state.update(Message::Preview(false), &mut out);
+
+        assert!(matches!(
+            out.as_slice(),
+            [Command::Rooms(RoomsCmd::SetHistoryVisibility {
+                visibility: HistoryVisibilitySetting::Shared,
+                ..
+            })]
+        ));
+        assert_eq!(
+            state.settings.loaded().and_then(|s| s.history_visibility),
+            Some(HistoryVisibilitySetting::Shared)
+        );
+    }
+
+    #[test]
+    fn preview_off_keeps_other_histories() {
+        let mut joined = security(Some(JoinRuleSetting::Public));
+        joined.history_visibility = Some(HistoryVisibilitySetting::Joined);
+        let mut state = loaded_state(joined);
+        let mut out = Vec::new();
+
+        state.update(Message::Preview(false), &mut out);
+
+        assert!(out.is_empty());
+        assert_eq!(
+            state.settings.loaded().and_then(|s| s.history_visibility),
+            Some(HistoryVisibilitySetting::Joined)
+        );
+    }
+
+    #[test]
+    fn leaving_public_resets_world_readable_history() {
+        let mut public = security(Some(JoinRuleSetting::Public));
+        public.history_visibility = Some(HistoryVisibilitySetting::WorldReadable);
+        let mut state = loaded_state(public);
+        let mut out = Vec::new();
+
+        state.update(Message::Join(JoinChoice::Invite), &mut out);
+
+        assert!(matches!(
+            out.as_slice(),
+            [
+                Command::Rooms(RoomsCmd::SetJoinRule {
+                    rule: JoinRuleSetting::Invite,
+                    ..
+                }),
+                Command::Rooms(RoomsCmd::SetHistoryVisibility {
+                    visibility: HistoryVisibilitySetting::Shared,
+                    ..
+                }),
+            ]
+        ));
+        assert_eq!(
+            state.settings.loaded().and_then(|s| s.history_visibility),
+            Some(HistoryVisibilitySetting::Shared)
+        );
+    }
+
+    #[test]
+    fn leaving_public_keeps_non_readable_history() {
+        let mut public = security(Some(JoinRuleSetting::Public));
+        public.history_visibility = Some(HistoryVisibilitySetting::Joined);
+        let mut state = loaded_state(public);
+        let mut out = Vec::new();
+
+        state.update(Message::Join(JoinChoice::Knock), &mut out);
+
+        assert!(matches!(
+            out.as_slice(),
+            [Command::Rooms(RoomsCmd::SetJoinRule {
+                rule: JoinRuleSetting::Knock,
+                ..
+            })]
+        ));
+    }
+
+    #[test]
+    fn access_public_sends_join_rule_public() {
+        let mut state = loaded_state(security(Some(JoinRuleSetting::Invite)));
+        let mut out = Vec::new();
+
+        state.update(Message::Join(JoinChoice::Public), &mut out);
+
+        assert!(matches!(
+            out.as_slice(),
+            [Command::Rooms(RoomsCmd::SetJoinRule {
+                rule: JoinRuleSetting::Public,
+                ..
+            })]
+        ));
     }
 }

@@ -506,7 +506,8 @@ pub enum RoomsCmd {
         /// The child.
         child: RoomId,
     },
-    /// Creates a space, answered by [`RoomsEvt::RoomCreated`].
+    /// Creates a space and its first rooms, answered by [`RoomsEvt::RoomCreated`] with the space.
+    /// A first room that fails is reported as an `Event::Error` without a request.
     CreateSpace {
         /// Request echoed in the answer.
         request: RequestId,
@@ -514,8 +515,22 @@ pub enum RoomsCmd {
         name: String,
         /// Topic.
         topic: Option<String>,
-        /// Who can join.
+        /// Who can join. A public space is public, a private one restricts its rooms to it.
         access: RoomAccess,
+        /// Local part of the public alias (`#alias:server`), used for public spaces only.
+        alias: Option<String>,
+        /// Names of the first rooms, created in order; blank names are skipped.
+        rooms: Vec<String>,
+    },
+    /// Moves a top-level space to index `to` of the root spaces, answered by
+    /// [`RoomsEvt::SpaceMoved`].
+    MoveSpace {
+        /// Request echoed in the answer.
+        request: RequestId,
+        /// The space to move.
+        space: RoomId,
+        /// The index it takes among the top-level spaces.
+        to: usize,
     },
 }
 
@@ -549,6 +564,11 @@ pub enum RoomsEvt {
         request: RequestId,
         /// The new room.
         room: RoomId,
+    },
+    /// Answer to [`RoomsCmd::MoveSpace`]; the new order is in the `Spaces` list.
+    SpaceMoved {
+        /// The request being answered.
+        request: RequestId,
     },
     /// Answer to [`RoomsCmd::CreateDm`].
     DmReady {
@@ -1176,6 +1196,9 @@ pub struct SpaceSummary {
     pub unread_count: u64,
     /// Unread highlights of its joined child rooms.
     pub highlight_count: u64,
+    /// The order set by the user (MSC3230), when valid. Root spaces with an order sort first.
+    #[serde(default)]
+    pub order: Option<String>,
 }
 
 /// A child of a space, as an item of the `SpaceChildren` list.

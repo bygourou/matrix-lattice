@@ -18,6 +18,16 @@ w11-spaces-create-private = Private
 w11-spaces-create-confirm = Create
 w11-spaces-create-creating = Creating…
 w11-spaces-create-failed = Could not create the space. Try again.
+w11-spaces-create-back = Back
+w11-spaces-create-next = Next
+w11-spaces-create-alias = Address
+w11-spaces-create-alias-placeholder = e.g. my-space
+w11-spaces-create-room-general = General
+w11-spaces-create-room-random = Random
+w11-spaces-create-room-support = Support
+w11-spaces-create-rooms-public = What are some things you want to discuss in { $space }?
+w11-spaces-create-rooms-private = What projects are your team working on?
+w11-spaces-create-rooms-description = You can add more rooms to the space later, including existing rooms.
 w11-account-loading = Loading…
 w11-account-load-failed = Could not load your account. Try again.
 w11-account-retry = Try again
@@ -281,3 +291,14 @@ w11-composer-format-insert-link = Insert link
 
 # Room list context menu (F14b), from element-web common|settings.
 w11-room-list-menu-settings = Settings
+
+# Space settings (F13d), from element-web room_settings|access and room_settings|visibility.
+w11-room-settings-tab-visibility = Visibility
+w11-room-settings-access-title = Access
+w11-room-settings-access-private = Private (invite only)
+w11-room-settings-access-public = Public
+w11-room-settings-preview = Preview space
+w11-room-settings-preview-description = Allow people to preview your space before they join.
+w11-space-settings-title = Settings - { $name }
+w11-spaces-move-up = Move up
+w11-spaces-move-down = Move down

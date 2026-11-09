@@ -6,7 +6,7 @@
 //! no network.
 
 use iced::{Element, Point};
-use lattice_core::api::rooms::{HierarchyPage, RoomsCmd, RoomsEvt};
+use lattice_core::api::rooms::{HierarchyPage, RoomAccess, RoomsCmd, RoomsEvt};
 use lattice_core::api::{Area, Command, ErrorKind, Event, ListDiff, RequestId, RoomId};
 use ui::app;
 use ui::screens::spaces::{Intent, Message, State};
@@ -16,8 +16,10 @@ use crate::registry::{Page, PageMsg, PageView};
 
 /// The page, with fixtures `bar_home` (the joined spaces, Home selected), `bar_selected` (a space
 /// selected and expanded), `bar_badges` (unread counts), `bar_empty` (no joined space), `bar_long`
-/// (twelve spaces with long names), `menu` (the context menu of a space), `leave_confirm` (the
-/// question before leaving a space), `explore` (the hierarchy loaded), `explore_loading` (no answer
+/// (twelve spaces with long names), `bar_dragging` (a top-level space dragged over the bar, the
+/// drop line shows), `menu` (the context menu of a space), `menu_root` (the context menu of the
+/// last top-level space: Move up, no Move down), `leave_confirm` (the question before leaving a
+/// space), `explore` (the hierarchy loaded), `explore_loading` (no answer
 /// yet), `explore_empty` (the hierarchy holds only the space), `explore_join_failed` (a join
 /// failed), `explore_end` (every page loaded: no Load more), `explore_failed_empty` (the first page
 /// failed: the failure and Retry only), `explore_failed_more` (a later page failed: the rows stay,
@@ -25,10 +27,10 @@ use crate::registry::{Page, PageMsg, PageView};
 /// (the picker, filtered, with one room ticked), `explore_add_none` (the picker, filtered to
 /// nothing), `explore_add_failed` (the picker sent, one add refused), `explore_no_power` (our
 /// level is below the one that adds and removes rooms: no Add existing room, no Remove),
-/// `create_space` (the create form, empty), `create_space_filled` (the form with a name and a
-/// description),
-/// `create_space_creating` (the form waiting for the answer) and `create_space_failed` (the form
-/// after a refused creation).
+/// `create_space_access` (the create form, on its first step), `create_space_details_public` (the
+/// details of a public space, with its address), `create_space_rooms` (the first rooms, with
+/// General and Random), `create_space_creating` (the form waiting for the answer) and
+/// `create_space_failed` (the form back on the details after a refused creation).
 pub fn page() -> Page {
     Page {
         name: "spaces",
@@ -38,7 +40,9 @@ pub fn page() -> Page {
             "bar_badges",
             "bar_empty",
             "bar_long",
+            "bar_dragging",
             "menu",
+            "menu_root",
             "leave_confirm",
             "explore",
             "explore_loading",
@@ -52,8 +56,9 @@ pub fn page() -> Page {
             "explore_add_none",
             "explore_add_failed",
             "explore_no_power",
-            "create_space",
-            "create_space_filled",
+            "create_space_access",
+            "create_space_details_public",
+            "create_space_rooms",
             "create_space_creating",
             "create_space_failed",
         ],
@@ -114,8 +119,16 @@ fn build(fixture: &str) -> Box<dyn PageView> {
             let _ = state.update(Message::ToggleExpand(work));
             let _ = state.update(Message::SelectSpace(RoomId::from(fixtures::OPEN_ID)));
         }
+        "bar_dragging" => {
+            let _ = state.update(Message::DragStart(work));
+            let _ = state.update(Message::DragOver(2));
+        }
         "menu" => {
             let _ = state.update(Message::OpenMenu(Some(work), Point::new(120.0, 80.0)));
+        }
+        "menu_root" => {
+            let open = RoomId::from(fixtures::OPEN_ID);
+            let _ = state.update(Message::OpenMenu(Some(open), Point::new(120.0, 80.0)));
         }
         "leave_confirm" => {
             let _ = state.update(Message::Leave(work));
@@ -200,14 +213,24 @@ fn build(fixture: &str) -> Box<dyn PageView> {
                 _ => {}
             }
         }
-        "create_space"
-        | "create_space_filled"
+        "create_space_access"
+        | "create_space_details_public"
+        | "create_space_rooms"
         | "create_space_creating"
         | "create_space_failed" => {
             let _ = state.update(Message::OpenCreateSpace);
-            if fixture != "create_space" {
+            if fixture == "create_space_details_public" {
                 let _ = state.update(Message::CreateName("Team".to_owned()));
                 let _ = state.update(Message::CreateTopic("Our team".to_owned()));
+                let _ = state.update(Message::CreateAccess(RoomAccess::Public));
+                let _ = state.update(Message::CreateNext);
+                let _ = state.update(Message::CreateAlias("team".to_owned()));
+            }
+            if fixture != "create_space_access" && fixture != "create_space_details_public" {
+                let _ = state.update(Message::CreateName("Team".to_owned()));
+                let _ = state.update(Message::CreateTopic("Our team".to_owned()));
+                let _ = state.update(Message::CreateNext);
+                let _ = state.update(Message::CreateNext);
             }
             if fixture == "create_space_creating" || fixture == "create_space_failed" {
                 let _ = state.update(Message::CreateConfirm);
@@ -329,6 +352,28 @@ mod tests {
         let out = dump("menu");
         assert!(out.contains("Explore rooms"), "{out}");
         assert!(out.contains("Leave space"), "{out}");
+    }
+
+    #[test]
+    fn menu_root_offers_move_up_but_not_move_down() {
+        // Open source is the last top-level space: Move down is there, disabled.
+        let out = dump_all("menu_root");
+        assert!(out.contains("Move up"), "{out}");
+        assert!(out.contains("Move down"), "{out}");
+    }
+
+    #[test]
+    fn menu_of_a_top_level_space_offers_both_moves() {
+        let out = dump("menu");
+        assert!(out.contains("Move up"), "{out}");
+        assert!(out.contains("Move down"), "{out}");
+    }
+
+    #[test]
+    fn bar_dragging_renders_the_bar_with_the_drag_running() {
+        let out = dump("bar_dragging");
+        assert!(out.contains("text \"W\""), "{out}");
+        assert!(out.contains("text \"O\""), "{out}");
     }
 
     #[test]
@@ -482,21 +527,40 @@ mod tests {
     }
 
     #[test]
-    fn create_space_empty_shows_the_form_with_create_disabled() {
-        let out = dump_all("create_space");
+    fn create_space_access_shows_the_first_step() {
+        let out = dump_all("create_space_access");
         // The radio labels (Public, Private) are not in the text dump: the radio draws no text.
         assert!(out.contains("Create a space"), "{out}");
-        assert!(out.contains("Create"), "{out}");
+        assert!(out.contains("Next"), "{out}");
         assert!(out.contains("Cancel"), "{out}");
+        assert!(!out.contains("Back"), "{out}");
         assert!(!out.contains("Creating…"), "{out}");
         assert!(!out.contains("Could not create the space"), "{out}");
     }
 
     #[test]
-    fn create_space_filled_keeps_the_typed_values() {
-        let out = dump_all("create_space_filled");
+    fn create_space_details_public_asks_the_address() {
+        let out = dump_all("create_space_details_public");
         assert!(out.contains("Team"), "{out}");
         assert!(out.contains("Our team"), "{out}");
+        assert!(out.contains("team"), "{out}");
+        assert!(out.contains("Address"), "{out}");
+        assert!(out.contains("Back"), "{out}");
+        assert!(out.contains("Next"), "{out}");
+    }
+
+    #[test]
+    fn create_space_rooms_prefills_general_and_random() {
+        let out = dump_all("create_space_rooms");
+        assert!(
+            out.contains("What projects are your team working on?"),
+            "{out}"
+        );
+        assert!(out.contains("General"), "{out}");
+        assert!(out.contains("Random"), "{out}");
+        assert!(out.contains("Back"), "{out}");
+        assert!(out.contains("Create"), "{out}");
+        assert!(!out.contains("Address"), "{out}");
     }
 
     #[test]
