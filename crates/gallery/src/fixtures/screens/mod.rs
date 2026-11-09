@@ -15,4 +15,5 @@ pub mod room_tiles;
 pub mod shell;
 pub mod spaces;
 pub mod thread;
+pub mod user_settings;
 pub mod verification;

@@ -37,7 +37,7 @@ use crate::widgets::toast::{Kind, Toast};
 /// The file name the recovery key is saved under; the user can change it in the save dialog.
 const RECOVERY_KEY_FILE_NAME: &str = "recovery-key.txt";
 
-/// Width of the room settings dialog (its tab list and tab body), in logical pixels.
+/// Width of the room and user settings dialogs (their tab list and tab body), in logical pixels.
 const ROOM_SETTINGS_WIDTH: f32 = 800.0;
 
 /// A core event receiver subscribed when the app is built, before its first command, so that
@@ -429,6 +429,7 @@ impl App {
                 self.thread_composer.on_event(&event);
                 self.right_panel.on_event(&event);
                 self.room_settings.on_event(&event);
+                self.user_settings.on_event(&event);
                 self.spaces.on_event(&event);
                 Task::batch([room, thread])
             }
@@ -570,6 +571,10 @@ impl App {
                         self.room_settings.close();
                         self.overlay = None;
                     }
+                    Some(Overlay::UserSettings) => {
+                        self.user_settings.close();
+                        self.overlay = None;
+                    }
                     _ => self.overlay = None,
                 }
                 Task::none()
@@ -647,6 +652,9 @@ impl App {
         for intent in self.room_settings.take_intents() {
             tasks.push(self.room_settings_intent(intent));
         }
+        for intent in self.user_settings.take_intents() {
+            tasks.push(self.user_settings_intent(intent));
+        }
         let open = self.room.timeline_room().cloned();
         if self.composer.room() != open.as_ref() {
             self.composer.set_room(open);
@@ -690,6 +698,9 @@ impl App {
             self.send(cmd);
         }
         for cmd in self.room_settings.take_outbox() {
+            self.send(cmd);
+        }
+        for cmd in self.user_settings.take_outbox() {
             self.send(cmd);
         }
         Task::batch(tasks)
@@ -926,6 +937,13 @@ impl App {
         }
     }
 
+    /// Handles what the user settings dialog asks for: the clipboard.
+    fn user_settings_intent(&mut self, intent: screens::user_settings::Intent) -> Task<Message> {
+        match intent {
+            screens::user_settings::Intent::Copy(text) => iced::clipboard::write(text),
+        }
+    }
+
     /// Gives the right panel the open room and its summary from the room list. Also on a summary
     /// change of the same room (name, topic): the panel then keeps its page and members.
     fn sync_right_panel(&mut self) {
@@ -1102,7 +1120,10 @@ impl App {
         use screens::shell::Intent;
         use screens::verification::Entry;
         match intent {
-            Intent::OpenUserSettings => self.overlay = Some(Overlay::UserSettings),
+            Intent::OpenUserSettings => {
+                self.user_settings.open(self.own_user.clone());
+                self.overlay = Some(Overlay::UserSettings);
+            }
             Intent::OpenVerification => self.open_verification(Entry::VerifyDevice),
             Intent::OpenRecoverySetup => self.open_verification(Entry::SetUpRecovery),
             Intent::OpenRecoveryEnter => self.open_verification(Entry::EnterRecoveryKey),
@@ -1281,7 +1302,7 @@ impl App {
                 let (title, body): (String, Element<'_, Message>) = match overlay {
                     Overlay::UserSettings => (
                         t!("shell-settings"),
-                        self.user_settings.view().map(Message::UserSettings),
+                        self.user_settings.view(&self.extensions, &ctx),
                     ),
                     Overlay::Verification => {
                         let title = self.verification.title();
@@ -1306,7 +1327,7 @@ impl App {
                     }
                 };
                 let mut dialog = Dialog::new(title, body).close_button(true);
-                if overlay == Overlay::RoomSettings {
+                if matches!(overlay, Overlay::RoomSettings | Overlay::UserSettings) {
                     dialog = dialog.width(ROOM_SETTINGS_WIDTH);
                 }
                 modal::modal(base, dialog, Some(Message::CloseOverlay))
@@ -1379,7 +1400,13 @@ impl App {
                 };
                 self.room_settings.view(&self.extensions, &ctx)
             }
-            Screen::UserSettings => self.user_settings.view().map(Message::UserSettings),
+            Screen::UserSettings => {
+                let ctx = ExtCtx {
+                    extras: &self.extras,
+                    call: &self.call,
+                };
+                self.user_settings.view(&self.extensions, &ctx)
+            }
             Screen::Notifications => self.notifications.view().map(Message::Notifications),
             Screen::Search => self.search.view().map(Message::Search),
             Screen::Misc => self.misc.view().map(Message::Misc),
@@ -2069,6 +2096,18 @@ mod tests {
         let mut app = App::new(None);
         let _ = app.update(Message::Shell(ShellMessage::OpenSettings));
         assert_eq!(app.overlay, Some(Overlay::UserSettings));
+    }
+
+    #[test]
+    fn close_overlay_closes_user_settings() {
+        let mut app = App::new(None);
+        let _ = app.update(Message::Shell(ShellMessage::OpenSettings));
+        assert!(app.user_settings.is_open());
+
+        let _ = app.update(Message::CloseOverlay);
+
+        assert_eq!(app.overlay, None);
+        assert!(!app.user_settings.is_open());
     }
 
     #[test]

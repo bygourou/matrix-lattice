@@ -565,3 +565,27 @@ w6-room-settings-cancel = Cancel
 w6-room-settings-advanced-title = Advanced
 w6-room-settings-room-id = Internal room ID
 w6-room-settings-copy = Copy
+
+## user settings (6.12a)
+w6-user-settings-tab-account = Account
+w6-user-settings-tab-notifications = Notifications
+w6-user-settings-tab-appearance = Appearance
+w6-user-settings-tab-keyboard = Keyboard
+w6-user-settings-tab-extensions = Extensions
+w6-user-settings-account-title = Account
+w6-user-settings-account-user-id = User ID
+w6-user-settings-copy = Copy
+w6-user-settings-no-user = —
+w6-user-settings-account-unavailable = Editing the profile (display name, avatar, password, email addresses) and deactivating the account are not available yet.
+w6-user-settings-soon = Coming soon.
+w6-user-settings-keyboard-title = Keyboard shortcuts
+w6-user-settings-keyboard-action = Action
+w6-user-settings-keyboard-keys = Keys
+w6-user-settings-keyboard-quick-switcher = Quick switcher
+w6-user-settings-keyboard-previous-room = Previous room
+w6-user-settings-keyboard-next-room = Next room
+w6-user-settings-keyboard-close = Close dialog / leave search
+w6-user-settings-keys-quick-switcher = Ctrl+K / ⌘K
+w6-user-settings-keys-previous-room = Alt+↑
+w6-user-settings-keys-next-room = Alt+↓
+w6-user-settings-keys-close = Esc
