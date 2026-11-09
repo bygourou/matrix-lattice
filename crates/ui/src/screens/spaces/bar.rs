@@ -428,8 +428,7 @@ fn chevron<'a>(row: &Row<'a>) -> Element<'a, Message> {
         } else {
             t!("w6-spaces-expand")
         };
-        let toggle = icon::icon_button(glyph, CHEVRON_SIZE, Some(on_press));
-        tooltip::tooltip(toggle, &label, Position::Right)
+        icon::icon_button_labelled_at(glyph, CHEVRON_SIZE, Some(on_press), &label, Position::Right)
     } else {
         let tokens = theme::active();
         let width = CHEVRON_SIZE + 2.0 * tokens.space.x2;

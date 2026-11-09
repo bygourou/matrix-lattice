@@ -13,7 +13,7 @@ use crate::t;
 use crate::theme::{self, fonts};
 use crate::widgets::icon::{self, Icon};
 use crate::widgets::time::{ClockFormat, local_zone, timeline_time};
-use crate::widgets::tooltip::{self, Position};
+use crate::widgets::tooltip::Position;
 use crate::widgets::virtual_list::{self, State as ListState};
 
 /// The pinned list of the open room, and the unpins not answered yet.
@@ -300,12 +300,10 @@ fn row_view<'a>(event: &'a PinnedEvent, members: &'a [Member]) -> Element<'a, Me
         }
     }
 
-    let unpin = tooltip::tooltip(
-        icon::icon_button(
-            Icon::Unpin,
-            ICON_SIZE,
-            Some(Message::Unpin(event.event.clone())),
-        ),
+    let unpin = icon::icon_button_labelled_at(
+        Icon::Unpin,
+        ICON_SIZE,
+        Some(Message::Unpin(event.event.clone())),
         &t!("w6-panel-unpin"),
         Position::Left,
     );

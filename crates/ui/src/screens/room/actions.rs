@@ -675,30 +675,24 @@ fn bar_button<'a>(
                 Position::Top,
             )
         }
-        BarAction::Reply => tooltip::tooltip(
-            icon::icon_button(
-                Icon::Reply,
-                ICON_SIZE,
-                Some(wrap(Message::Reply(target.clone()))),
-            ),
+        BarAction::Reply => icon::icon_button_labelled_at(
+            Icon::Reply,
+            ICON_SIZE,
+            Some(wrap(Message::Reply(target.clone()))),
             &t!("w6-actions-reply"),
             Position::Top,
         ),
-        BarAction::ThreadReply => tooltip::tooltip(
-            icon::icon_button(
-                Icon::Threads,
-                ICON_SIZE,
-                Some(wrap(Message::ReplyInThread(target.clone()))),
-            ),
+        BarAction::ThreadReply => icon::icon_button_labelled_at(
+            Icon::Threads,
+            ICON_SIZE,
+            Some(wrap(Message::ReplyInThread(target.clone()))),
             &t!("w6-action-thread"),
             Position::Top,
         ),
-        BarAction::Edit => tooltip::tooltip(
-            icon::icon_button(
-                Icon::Edit,
-                ICON_SIZE,
-                Some(wrap(Message::Edit(target.clone()))),
-            ),
+        BarAction::Edit => icon::icon_button_labelled_at(
+            Icon::Edit,
+            ICON_SIZE,
+            Some(wrap(Message::Edit(target.clone()))),
             &t!("w6-actions-edit"),
             Position::Top,
         ),

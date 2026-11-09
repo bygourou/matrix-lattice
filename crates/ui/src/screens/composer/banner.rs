@@ -8,7 +8,7 @@ use crate::app;
 use crate::t;
 use crate::theme;
 use crate::widgets::icon::{self, Icon};
-use crate::widgets::tooltip::{self, Position};
+use crate::widgets::tooltip::Position;
 
 /// The size of the close icon.
 const CLOSE_SIZE: f32 = 16.0;
@@ -28,13 +28,15 @@ pub fn view(mode: &Mode) -> Option<Element<'_, app::Message>> {
 
     let tokens = theme::active();
     let colors = &tokens.colors;
-    let cancel = tooltip::tooltip(
-        icon::icon_button(
-            Icon::Close,
-            CLOSE_SIZE,
-            Some(app::Message::Composer(Message::CancelMode)),
-        ),
-        &t!("w6-composer-cancel"),
+    let cancel_label = match mode {
+        Mode::Edit { .. } => t!("w6-composer-cancel"),
+        _ => t!("w11-a11y-cancel-reply"),
+    };
+    let cancel = icon::icon_button_labelled_at(
+        Icon::Close,
+        CLOSE_SIZE,
+        Some(app::Message::Composer(Message::CancelMode)),
+        &cancel_label,
         Position::Top,
     );
 

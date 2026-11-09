@@ -20,7 +20,6 @@ use crate::screens::room::{self, tiles};
 use crate::t;
 use crate::theme::{self, fonts};
 use crate::widgets::icon::{self, Icon};
-use crate::widgets::tooltip::{self, Position};
 use crate::widgets::virtual_list::{self, Edge};
 
 /// Events requested per backwards pagination of the thread.
@@ -401,14 +400,11 @@ fn header<'a>() -> Element<'a, app::Message> {
         .size(tokens.font.size_heading_sm)
         .font(fonts::weight(tokens.font.weight_semibold))
         .color(tokens.colors.text_primary);
-    let close = tooltip::tooltip(
-        icon::icon_button(
-            Icon::Close,
-            ICON_SIZE,
-            Some(app::Message::Thread(Message::Close)),
-        ),
+    let close = icon::icon_button_labelled(
+        Icon::Close,
+        ICON_SIZE,
+        Some(app::Message::Thread(Message::Close)),
         &t!("w6-thread-close"),
-        Position::Bottom,
     );
     row![title, space().width(Length::Fill), close]
         .spacing(tokens.space.x2)

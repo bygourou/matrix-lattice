@@ -31,7 +31,7 @@ use crate::widgets::composer::{self as editor, Attachment, FormatAction, Out};
 use crate::widgets::emoji_picker;
 use crate::widgets::icon::{self, Icon};
 use crate::widgets::menu::MENU_WIDTH;
-use crate::widgets::tooltip::{self, Position};
+use crate::widgets::tooltip::Position;
 
 /// Longest excerpt of a replied-to message shown in the banner, in characters.
 const EXCERPT_CHARS: usize = 120;
@@ -618,22 +618,18 @@ impl State {
         let spacing = tokens.space.x2;
 
         let attach = self.can_attach().then(|| {
-            tooltip::tooltip(
-                icon::icon_button(
-                    Icon::Attachment,
-                    ICON_SIZE,
-                    Some(app::Message::Composer(Message::ToggleAttachMenu)),
-                ),
+            icon::icon_button_labelled_at(
+                Icon::Attachment,
+                ICON_SIZE,
+                Some(app::Message::Composer(Message::ToggleAttachMenu)),
                 &t!("w6-composer-attach"),
                 Position::Top,
             )
         });
-        let emoji = tooltip::tooltip(
-            icon::icon_button(
-                Icon::Emoji,
-                ICON_SIZE,
-                Some(app::Message::Composer(Message::TogglePicker)),
-            ),
+        let emoji = icon::icon_button_labelled_at(
+            Icon::Emoji,
+            ICON_SIZE,
+            Some(app::Message::Composer(Message::TogglePicker)),
             &t!("w6-composer-emoji"),
             Position::Top,
         );
@@ -657,13 +653,11 @@ impl State {
         )
         .width(Length::Fill);
         let can_send = !self.editor.is_empty() || !self.editor.attachments().is_empty();
-        let send = tooltip::tooltip(
-            icon::icon_button(
-                Icon::SendSolid,
-                ICON_SIZE,
-                can_send.then_some(app::Message::Composer(Message::Send)),
-            ),
-            &t!("w6-composer-send"),
+        let send = icon::icon_button_labelled_at(
+            Icon::SendSolid,
+            ICON_SIZE,
+            can_send.then_some(app::Message::Composer(Message::Send)),
+            &t!("w6-panel-send-message"),
             Position::Top,
         );
 

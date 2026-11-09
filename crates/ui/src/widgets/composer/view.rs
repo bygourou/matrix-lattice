@@ -22,9 +22,9 @@ use super::{Message, State, Stroke, keys};
 use crate::t;
 use crate::theme::{Tokens, fonts};
 use crate::widgets::button;
-use crate::widgets::icon::{Icon, icon, icon_button};
+use crate::widgets::icon::{Icon, icon, icon_button_labelled_at};
 use crate::widgets::text_field::border_and_background;
-use crate::widgets::tooltip::{Position, tooltip};
+use crate::widgets::tooltip::Position;
 
 /// Lines shown before the composer scrolls.
 const MAX_LINES: f32 = 8.0;
@@ -155,13 +155,14 @@ fn chip_view<'a>(
                 .size(tokens.font.size_body_sm)
                 .color(colours.text_secondary),
         );
-    let remove = container(icon_button(
+    let remove = container(icon_button_labelled_at(
         Icon::Close,
         CHIP_ICON_PX,
         enabled.then_some(Message::RemoveAttachment(index)),
+        &t!("w5-composer-attachment-remove"),
+        Position::Top,
     ))
     .id(attachment_remove_id(index));
-    let remove = tooltip(remove, &t!("w5-composer-attachment-remove"), Position::Top);
 
     let border = colours.border_interactive_secondary;
     let background = colours.bg_canvas_default;
