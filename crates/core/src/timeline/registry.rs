@@ -466,11 +466,13 @@ async fn build(
             target,
             num_context_events: FOCUS_CONTEXT,
             thread_mode: TimelineEventFocusThreadMode::Automatic {
-                hide_threaded_events: false,
+                hide_threaded_events: true,
             },
         },
+        // Thread replies live in the thread view (`ListKey::Thread`); the main timeline shows
+        // only their root with its summary, like Element.
         None => TimelineFocus::Live {
-            hide_threaded_events: false,
+            hide_threaded_events: true,
         },
     };
     build_focused(sdk_room, focus, utd).await
