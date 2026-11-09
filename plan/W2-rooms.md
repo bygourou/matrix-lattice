@@ -51,6 +51,9 @@ Reference (in `reference/element-web/`, see `docs/reference-map.md`): `apps/web/
   settings (reuses 2.10/2.11).
 - [ ] **2.15 Room upgrade & tombstone** (M3) — upgrade room, follow tombstone, show
   predecessor link.
+- [ ] **2.15b Serialize room-state writes** (M3, W9) — one queue per room for aliases, power
+  levels and pins so quick successive edits don't overwrite each other before the sync
+  echo; keep unknown power-level keys on write.
 - [x] **2.16 Pinned events** (M2) — list, pin/unpin.
   Deviation: pinned events that fail to load or have no sender are skipped; `body` is plain text only for `m.text`; an edited message previews its original body. Known: two quick pin/unpin commands can overwrite each other until the sync echo.
 - [ ] **2.17 Account notification rules** (M2) — push rules: global modes, keywords,
