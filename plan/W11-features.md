@@ -162,12 +162,37 @@ From the gaps above and the unchecked items of W1–W3 and W6. Same rules as wav
   Blocked, decision for W9/Em: paging from the local index is impossible with matrix-sdk-search 0.19.1
   (schema: event_id, original_event_id, body, date, sender; no msgtype/type field), and the crawler
   caps 2000 events per room. Needs an SDK schema change or a fork.
+- Not started in wave 4 (moved to wave 5): F18, F19.
+- Blocked, decision for W9/Em: 6.12c Voice & Video and Desktop (platform ports, W7); F17 local-index
+  paging (matrix-sdk-search schema has no msgtype). Accessible labels: settled by D27 (F14 added the
+  option).
+
+## Next features (wave 5)
+
+From wave 4's open items and gaps. Same rules as wave 4.
+
 - [ ] **F18 Notifications panel and unread navigation** (6.13).
 - [ ] **F19 Drafts and slash commands** (3.16, 3.13a/b).
+- [ ] **F20 Accessible labels everywhere** (D27, from F14): label every icon button (room header,
+  composer, tile hover bar, space bar, right panel, dialogs) with `icon_button_labelled`, and row
+  buttons with `button::labelled`; a ui-dump check that no icon button is unlabelled.
+- [ ] **F21 Wave 4 gaps, small**: Esc closes search and the create-space form; live "show hidden
+  events" (re-subscribe the open timeline on the Labs change); timestamps on hover when "always show"
+  is off; an edit keeps its original format; refused space move and failed first room shown to the
+  user; create-space address `:server` suffix and derived from the name; Knock/Restricted access in
+  the space Visibility tab, space addresses in Visibility; search senders by display name and paging
+  on scroll; Insert link unlinks.
+- [ ] **F22 Thread message actions**: Forward / View source / Report for thread replies (a thread
+  root on the three `TimelineCmd`s, looked up in the thread timeline); Forward for media, stickers
+  and polls in the UI; decrypted vs original source.
+- [ ] **F23 Jump to event, verified**: search hit and reply-quote jumps when the target room's
+  timeline is not open yet (the room screen has no `TimelineEvt::Focused` handling); e2e check.
+- [ ] **F24 Space bar on `virtual_list`** (perf debt, F13): keep drag reorder working with
+  measured rows.
+- Check for W3: timeline edit.rs tests reuse sync token "s2" (the SDK ignores a repeated
+  `next_batch`), so they may pass only through the local echo.
 - Later / elsewhere: 1.6 registration, 1.7 forgot password, 1.12 QR login, 1.13 multi-account,
   1.14 presence; 2.15 room upgrade, 2.18 moderation extras, 2.19 A–Z sort; 3.7 media upload,
   3.10 polls, 3.11 location, 3.12 voice, 3.14 link previews, 3.17 pills, 3.18 jump to date,
   3.19 stickers, 3.20 event taps; 6.10a/c dialogs, 6.15 misc; Sessions extras (verify other
   devices, filters, QR link) from F7; bulk invites live list from F9.
-- Blocked, decision for W9/Em: accessible labels (iced 0.14 has no accessibility tree); 6.12c
-  Voice & Video and Desktop (platform ports, W7).
