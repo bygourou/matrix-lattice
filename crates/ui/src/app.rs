@@ -25,6 +25,7 @@ use tokio::sync::broadcast;
 use tokio::sync::broadcast::error::RecvError;
 use tokio::sync::mpsc;
 
+use crate::display_prefs::DisplayPrefs;
 use crate::extensions::{ExtCtx, Extensions, SpaceBarTarget};
 use crate::host::{ClipboardImage, Host, HostEvent, HostNotification, WindowGeometry, WindowInit};
 use crate::screens;
@@ -254,6 +255,11 @@ pub struct App {
     indexing_read: Option<RequestId>,
     /// The message search value last sent to the core, to skip an identical one. Reset at logout.
     indexing_sent: Option<bool>,
+    /// The account display settings the timelines read (see [`crate::display_prefs`]). Reset at
+    /// logout, read again after login.
+    display_prefs: DisplayPrefs,
+    /// The read of the account settings sent after login, until it is answered.
+    display_read: Option<RequestId>,
     /// State of the verification screen.
     pub verification: screens::verification::State,
     /// State of the right panel screen.
@@ -349,6 +355,8 @@ impl App {
             own_user: None,
             indexing_read: None,
             indexing_sent: None,
+            display_prefs: DisplayPrefs::default(),
+            display_read: None,
             verification: Default::default(),
             right_panel: Default::default(),
             thread: Default::default(),
@@ -515,6 +523,60 @@ impl App {
         self.send(Command::Search(SearchCmd::SetIndexing { enabled }));
     }
 
+    /// Asks the account display settings, once the account is known. Its answer, or a failed
+    /// read, sets them (see [`App::apply_display_prefs`]).
+    fn read_display_prefs(&mut self) {
+        let request = RequestId::next();
+        self.display_read = Some(request);
+        self.send(Command::Settings(SettingsCmd::GetAll {
+            request,
+            level: SettingLevel::Account,
+        }));
+    }
+
+    /// Applies an account display setting that a core event carries: the answer to
+    /// [`App::read_display_prefs`] (a failed read keeps the defaults) or a change of one setting.
+    /// The views get the new values at once.
+    fn apply_display_prefs(&mut self, event: &Event) {
+        match event {
+            Event::Settings(SettingsEvt::All {
+                request,
+                level: SettingLevel::Account,
+                values,
+            }) if self.display_read == Some(*request) => {
+                self.display_read = None;
+                self.display_prefs = DisplayPrefs::from_values(values);
+            }
+            Event::Error {
+                request: Some(request),
+                ..
+            } if self.display_read == Some(*request) => {
+                self.display_read = None;
+                self.display_prefs = DisplayPrefs::default();
+            }
+            Event::Settings(SettingsEvt::Changed {
+                key,
+                level: SettingLevel::Account,
+                value,
+            }) => {
+                if !self.display_prefs.apply(key, value.as_ref()) {
+                    return;
+                }
+            }
+            _ => return,
+        }
+        self.push_display_prefs();
+    }
+
+    /// Hands the account display settings to the room and the thread views, and to the room and
+    /// thread composers.
+    fn push_display_prefs(&mut self) {
+        self.room.set_prefs(self.display_prefs);
+        self.thread.set_prefs(self.display_prefs);
+        self.composer.set_prefs(self.display_prefs);
+        self.thread_composer.set_prefs(self.display_prefs);
+    }
+
     /// The invites of the room list: the bulk options of the Security & Privacy tab answer them.
     fn invites(&self) -> Vec<RoomId> {
         self.room_list
@@ -553,8 +615,12 @@ impl App {
                 self.save_answer(&event);
                 self.apply_appearance(&event);
                 self.apply_indexing(&event);
+                self.apply_display_prefs(&event);
                 if matches!(event, Event::Session(SessionEvt::LoggedOut { .. })) {
                     self.indexing_sent = None;
+                    self.display_prefs = DisplayPrefs::default();
+                    self.display_read = None;
+                    self.push_display_prefs();
                 }
                 // The people list needs the own user's power level for kick and ban.
                 if let Event::Session(
@@ -564,6 +630,7 @@ impl App {
                     self.right_panel.set_own_user(Some(account.user_id.clone()));
                     self.own_user = Some(account.user_id.clone());
                     self.read_indexing();
+                    self.read_display_prefs();
                 }
                 self.server_info.on_event(&event);
                 self.auth.on_event(&event);
@@ -2513,6 +2580,128 @@ mod tests {
         })));
 
         assert!(app.appearance.high_contrast);
+    }
+
+    #[test]
+    fn account_settings_reach_room_prefs() {
+        let (handle, mut endpoint) = CoreHandle::channel();
+        let mut app = App::new(Some(handle));
+        let request = restore_request(&mut endpoint);
+        let _ = app.update(Message::Core(Event::Session(SessionEvt::Restored {
+            request,
+            account: account(),
+        })));
+        let read = sent(&mut endpoint).into_iter().find_map(|cmd| match cmd {
+            Command::Settings(SettingsCmd::GetAll {
+                request,
+                level: SettingLevel::Account,
+            }) => Some(request),
+            _ => None,
+        });
+        let Some(read) = read else {
+            panic!("the account settings were not read after login");
+        };
+
+        let values = [("showJoinLeaves".to_owned(), serde_json::json!(false))]
+            .into_iter()
+            .collect();
+        let _ = app.update(Message::Core(Event::Settings(SettingsEvt::All {
+            request: read,
+            level: SettingLevel::Account,
+            values,
+        })));
+        assert!(!app.display_prefs.show_join_leaves);
+        assert_eq!(app.room.prefs(), app.display_prefs);
+
+        let _ = app.update(Message::Core(Event::Settings(SettingsEvt::Changed {
+            key: "sendReadReceipts".to_owned(),
+            level: SettingLevel::Account,
+            value: Some(serde_json::json!(false)),
+        })));
+        assert!(!app.room.prefs().send_read_receipts);
+
+        let _ = app.update(Message::Core(Event::Session(SessionEvt::LoggedOut {
+            request: None,
+        })));
+        assert_eq!(app.room.prefs(), DisplayPrefs::default());
+    }
+
+    /// An app that has asked for the account display settings after login. Returns the app,
+    /// its core endpoint and the request of that read.
+    fn app_reading_prefs() -> (App, lattice_core::api::CoreEndpoint, RequestId) {
+        let (handle, mut endpoint) = CoreHandle::channel();
+        let mut app = App::new(Some(handle));
+        let request = restore_request(&mut endpoint);
+        let _ = app.update(Message::Core(Event::Session(SessionEvt::Restored {
+            request,
+            account: account(),
+        })));
+        let read = sent(&mut endpoint)
+            .into_iter()
+            .find_map(|cmd| match cmd {
+                Command::Settings(SettingsCmd::GetAll {
+                    request,
+                    level: SettingLevel::Account,
+                }) => Some(request),
+                _ => None,
+            })
+            .expect("the account settings were not read after login");
+        (app, endpoint, read)
+    }
+
+    #[test]
+    fn stale_get_all_answer_is_ignored() {
+        let (mut app, _endpoint, _read) = app_reading_prefs();
+        let values = [("showJoinLeaves".to_owned(), serde_json::json!(false))]
+            .into_iter()
+            .collect();
+        let _ = app.update(Message::Core(Event::Settings(SettingsEvt::All {
+            request: RequestId::next(),
+            level: SettingLevel::Account,
+            values,
+        })));
+
+        assert_eq!(app.display_prefs, DisplayPrefs::default());
+        assert_eq!(app.room.prefs(), DisplayPrefs::default());
+        assert!(app.display_read.is_some());
+    }
+
+    #[test]
+    fn failed_get_all_keeps_defaults() {
+        let (mut app, _endpoint, read) = app_reading_prefs();
+        let _ = app.update(Message::Core(Event::Error {
+            area: lattice_core::api::Area::Settings,
+            request: Some(read),
+            kind: lattice_core::api::ErrorKind::Forbidden,
+        }));
+
+        assert_eq!(app.display_prefs, DisplayPrefs::default());
+        assert_eq!(app.room.prefs(), DisplayPrefs::default());
+        assert!(app.display_read.is_none());
+    }
+
+    #[test]
+    fn unknown_changed_key_changes_nothing() {
+        let (mut app, _endpoint, read) = app_reading_prefs();
+        let values = [("showJoinLeaves".to_owned(), serde_json::json!(false))]
+            .into_iter()
+            .collect();
+        let _ = app.update(Message::Core(Event::Settings(SettingsEvt::All {
+            request: read,
+            level: SettingLevel::Account,
+            values,
+        })));
+        let before = app.display_prefs;
+        assert!(!before.show_join_leaves);
+
+        let _ = app.update(Message::Core(Event::Settings(SettingsEvt::Changed {
+            key: "notAPreference".to_owned(),
+            level: SettingLevel::Account,
+            value: Some(serde_json::json!(true)),
+        })));
+
+        assert_eq!(app.display_prefs, before);
+        assert_eq!(app.room.prefs(), before);
     }
 
     #[test]

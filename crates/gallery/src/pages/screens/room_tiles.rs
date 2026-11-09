@@ -9,6 +9,7 @@ use iced::widget::column;
 use lattice_core::api::RoomId;
 use lattice_core::api::timeline::TimelineItem;
 use ui::app;
+use ui::display_prefs::DisplayPrefs;
 use ui::extensions::{ExtCtx, Extensions};
 use ui::screens::call;
 use ui::screens::extras;
@@ -24,7 +25,8 @@ use crate::registry::{Page, PageMsg, PageView};
 /// change), `memberships` (five membership changes in a row, collapsed), `memberships_expanded`
 /// (the same, expanded), `utd` (a message that could not be decrypted), `redacted` (a deleted
 /// message), `long` (many people in one summary, a long reason, a long body) and `empty`
-/// (no rows).
+/// (no rows), `room_tiles_prefs_hidden` (the rows the account settings hide, with those
+/// settings off) and `room_tiles_twelve_hour_always` (12-hour times on every row).
 pub fn page() -> Page {
     Page {
         name: "room_tiles",
@@ -37,8 +39,28 @@ pub fn page() -> Page {
             "redacted",
             "long",
             "empty",
+            "room_tiles_prefs_hidden",
+            "room_tiles_twelve_hour_always",
         ],
         build,
+    }
+}
+
+/// The display settings of `fixture`: the defaults, except for the two prefs fixtures.
+fn prefs_of(fixture: &str) -> DisplayPrefs {
+    match fixture {
+        "room_tiles_prefs_hidden" => DisplayPrefs {
+            show_join_leaves: false,
+            show_displayname_changes: false,
+            show_redactions: false,
+            ..DisplayPrefs::default()
+        },
+        "room_tiles_twelve_hour_always" => DisplayPrefs {
+            twelve_hour_timestamps: true,
+            always_show_timestamps: true,
+            ..DisplayPrefs::default()
+        },
+        _ => DisplayPrefs::default(),
     }
 }
 
@@ -55,6 +77,7 @@ fn tiles_page(fixture: &str, ext: Extensions) -> TilesPage {
     // once, and the fetches are not sent anywhere.
     let _ = state.sync(&items, &room);
     state.take_outbox();
+    state.set_prefs(prefs_of(fixture), &items);
     for (id, html) in fixtures::formatted_bodies(&items) {
         let doc = Arc::new(parse(&html));
         let _ = state.update(tiles::Message::Parsed { id, html, doc });
@@ -270,6 +293,32 @@ mod tests {
         ] {
             assert!(out.contains(expected), "{expected} missing in:\n{out}");
         }
+    }
+
+    #[test]
+    fn prefs_hidden_hides_the_rows_its_settings_turn_off() {
+        let out = dump("room_tiles_prefs_hidden");
+        for hidden in [
+            "Bob joined the room",
+            "left the room",
+            "Message deleted",
+            "Daniel",
+        ] {
+            assert!(!out.contains(hidden), "{hidden} shown in:\n{out}");
+        }
+        for shown in ["Visible message", "Reason: spam", "Still here"] {
+            assert!(out.contains(shown), "{shown} missing in:\n{out}");
+        }
+    }
+
+    #[test]
+    fn twelve_hour_always_shows_12_hour_times_on_every_row() {
+        let out = dump("room_tiles_twelve_hour_always");
+        // The continuation row shows its time too, with always-show.
+        let times = out.matches("AM").count() + out.matches("PM").count();
+        assert!(times >= 2, "{out}");
+        assert!(out.contains("First"), "{out}");
+        assert!(out.contains("Second"), "{out}");
     }
 
     #[test]

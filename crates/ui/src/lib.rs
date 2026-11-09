@@ -2,6 +2,7 @@
 //! (never matrix-sdk): `Command`s out, `Event`s and list streams in.
 
 pub mod app;
+pub mod display_prefs;
 pub mod extensions;
 pub mod host;
 pub mod i18n;

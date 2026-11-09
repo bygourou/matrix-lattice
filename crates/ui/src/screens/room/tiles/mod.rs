@@ -24,12 +24,13 @@ use iced::{Element, Task};
 use lattice_core::api::media::MediaRef;
 use lattice_core::api::session::SessionCmd;
 use lattice_core::api::timeline::{
-    EventItem, EventKey, FileInfo as CoreFileInfo, MessageKind, SendState, TimelineContent,
-    TimelineItem, TimelineItemId, TimelineItemKind, VirtualItem,
+    EventItem, EventKey, FileInfo as CoreFileInfo, MembershipKind, MessageKind, SendState,
+    TimelineContent, TimelineItem, TimelineItemId, TimelineItemKind, VirtualItem,
 };
 use lattice_core::api::{Command, Event, RoomId};
 
 use crate::app;
+use crate::display_prefs::DisplayPrefs;
 use crate::extensions::{ExtCtx, Extensions, TileTarget};
 use crate::screens::room;
 use crate::t;
@@ -65,6 +66,11 @@ pub struct State {
     /// Whether the tiles draw the thread view: its rows get no thread summary link. Kept by
     /// `clear`.
     thread_view: bool,
+    /// The account display settings. Kept by `clear`.
+    prefs: DisplayPrefs,
+    /// The rows the settings hide (see [`hidden_by`]). They are left out of the groups and of
+    /// the continuation runs, as if they were not in the timeline.
+    hidden: HashSet<TimelineItemId>,
     /// Commands to send to the core, taken by the room view after each update.
     outbox: Vec<Command>,
 }
@@ -85,6 +91,40 @@ fn percent(sent: u64, total: u64) -> u32 {
 /// Whether `url` is a matrix.to permalink (a pill or a link to an event), which opens in the app.
 fn is_permalink(url: &str) -> bool {
     url.starts_with("https://matrix.to/") || url.starts_with("matrix:")
+}
+
+/// Whether the account settings hide `item` from the timeline (element-web's shouldHideEvent):
+/// a join or a leave of the user, a display name or avatar change, a removed message. A kick
+/// is always shown. A removed message that has a thread stays, as its thread still shows it.
+fn hidden_by(item: &TimelineItem, prefs: &DisplayPrefs) -> bool {
+    let TimelineItemKind::Event(event) = &item.kind else {
+        return false;
+    };
+    match &event.content {
+        TimelineContent::Membership(change) => {
+            let joined = matches!(
+                change.change,
+                MembershipKind::Joined
+                    | MembershipKind::InvitationAccepted
+                    | MembershipKind::KnockAccepted
+            );
+            // Leaving on one's own: the state key is the sender.
+            let left = change.user == event.sender
+                && matches!(
+                    change.change,
+                    MembershipKind::Left
+                        | MembershipKind::InvitationRejected
+                        | MembershipKind::KnockRetracted
+                );
+            (joined || left) && !prefs.show_join_leaves
+        }
+        TimelineContent::ProfileChange(change) => {
+            (change.display_name.is_some() && !prefs.show_displayname_changes)
+                || (change.avatar.is_some() && !prefs.show_avatar_changes)
+        }
+        TimelineContent::Redacted => !prefs.show_redactions && event.thread_summary.is_none(),
+        _ => false,
+    }
 }
 
 /// Tile messages.
@@ -186,11 +226,13 @@ impl State {
     }
 
     /// Forgets everything of the previous room (the room view switched rooms). The thread view
-    /// flag is kept.
+    /// flag and the display settings are kept.
     pub fn clear(&mut self) {
         let thread_view = self.thread_view;
+        let prefs = self.prefs;
         *self = Self {
             thread_view,
+            prefs,
             ..Self::default()
         };
     }
@@ -200,12 +242,25 @@ impl State {
         self.thread_view = on;
     }
 
+    /// Sets the account display settings and recomputes the hidden rows, the groups and the
+    /// runs of `items` (the whole timeline) with them.
+    pub fn set_prefs(&mut self, prefs: DisplayPrefs, items: &[TimelineItem]) {
+        self.prefs = prefs;
+        self.regroup(items);
+    }
+
     /// Recomputes the groups of consecutive membership / profile events and the runs of
-    /// messages from the whole list. The room view calls it after each diff. A group stays
-    /// expanded when any of its rows was in an expanded group before; the expanded set is
-    /// rebuilt from the groups found.
+    /// messages from the whole list, without the rows the display settings hide. The room view
+    /// calls it after each diff. A group stays expanded when any of its rows was in an expanded
+    /// group before; the expanded set is rebuilt from the groups found.
     pub fn regroup(&mut self, items: &[TimelineItem]) {
-        let groups = summary::Groups::new(items);
+        let hidden: HashSet<TimelineItemId> = items
+            .iter()
+            .filter(|item| hidden_by(item, &self.prefs))
+            .map(|item| item.id.clone())
+            .collect();
+        let shown = || items.iter().filter(|item| !hidden.contains(&item.id));
+        let groups = summary::Groups::new(shown());
         let previous = std::mem::take(&mut self.expanded);
         for run in groups.runs() {
             if run.ids.iter().any(|id| previous.contains(id)) {
@@ -213,7 +268,8 @@ impl State {
             }
         }
         self.groups = groups;
-        self.continuations = message::continuations(items);
+        self.continuations = message::continuations(shown());
+        self.hidden = hidden;
         // An upload ends with its local echo: its progress is kept while the echo is sending.
         if !self.uploads.is_empty() {
             let sending: HashSet<&EventKey> = items
@@ -244,8 +300,12 @@ impl State {
             .map(|&(sent, total)| percent(sent, total))
     }
 
-    /// Whether the row is hidden: a row of a collapsed group other than its first row.
+    /// Whether the row is hidden: by the display settings, or a row of a collapsed group other
+    /// than its first row.
     fn is_hidden(&self, item: &TimelineItem) -> bool {
+        if self.hidden.contains(&item.id) {
+            return true;
+        }
         match self.groups.group_of(&item.id) {
             Some(run) => run.first != item.id && !self.expanded.contains(&run.first),
             None => false,
@@ -302,7 +362,15 @@ impl State {
                 let continuation = self.continuations.contains(&item.id);
                 let body = self.body(item, event, tokens).map(wrap);
                 let upload = self.upload(&event.key);
-                message::view(event, continuation, body, upload, !self.thread_view, tokens)
+                message::view(
+                    event,
+                    continuation,
+                    body,
+                    upload,
+                    !self.thread_view,
+                    &self.prefs,
+                    tokens,
+                )
             }
         };
         with_overlays(main, event, room, ext, ctx, is_redacted(event))
@@ -570,7 +638,7 @@ mod tests {
     use lattice_core::api::media::MediaRef;
     use lattice_core::api::timeline::{
         FileInfo, ImageInfo, MembershipChange, MembershipKind, MessageContent, MessageKind,
-        TimelineContent, VirtualItem,
+        ProfileChange, TimelineContent, VirtualItem,
     };
     use std::path::PathBuf;
 
@@ -599,6 +667,113 @@ mod tests {
 
     fn message() -> TimelineItem {
         item("@carol:x", None, TimelineContent::Redacted)
+    }
+
+    /// A membership change of `user` made by `sender`.
+    fn membership(sender: &str, user: &str, change: MembershipKind) -> TimelineItem {
+        item(
+            sender,
+            None,
+            TimelineContent::Membership(MembershipChange {
+                user: UserId::from(user),
+                change,
+                reason: None,
+                user_name: None,
+            }),
+        )
+    }
+
+    /// A display name change of `user`.
+    fn renamed(user: &str) -> TimelineItem {
+        item(
+            user,
+            None,
+            TimelineContent::ProfileChange(ProfileChange {
+                user: UserId::from(user),
+                display_name: Some((Some("Old".to_owned()), Some("New".to_owned()))),
+                avatar: None,
+            }),
+        )
+    }
+
+    /// A state of the timeline with the display settings `prefs`.
+    fn with_prefs(prefs: DisplayPrefs, rows: &[TimelineItem]) -> State {
+        let mut state = State::default();
+        state.set_prefs(prefs, rows);
+        state
+    }
+
+    #[test]
+    fn join_leave_hidden_when_switch_off() {
+        let rows = vec![
+            joined("@a:x"),
+            membership("@b:x", "@b:x", MembershipKind::Left),
+            message(),
+            membership("@mod:x", "@c:x", MembershipKind::Kicked),
+        ];
+        let state = with_prefs(DisplayPrefs::default(), &rows);
+        assert!(!state.is_hidden(&rows[0]));
+        assert!(!state.is_hidden(&rows[3]));
+
+        let off = DisplayPrefs {
+            show_join_leaves: false,
+            ..DisplayPrefs::default()
+        };
+        let state = with_prefs(off, &rows);
+        assert!(state.is_hidden(&rows[0]));
+        assert!(state.is_hidden(&rows[1]));
+        // Another user's leave (a kick) is always shown.
+        assert!(!state.is_hidden(&rows[3]));
+    }
+
+    #[test]
+    fn knock_accepted_is_hidden_as_a_join() {
+        let rows = vec![membership("@mod:x", "@c:x", MembershipKind::KnockAccepted)];
+        let off = DisplayPrefs {
+            show_join_leaves: false,
+            ..DisplayPrefs::default()
+        };
+        assert!(!with_prefs(DisplayPrefs::default(), &rows).is_hidden(&rows[0]));
+        assert!(with_prefs(off, &rows).is_hidden(&rows[0]));
+    }
+
+    #[test]
+    fn redacted_hidden_when_switch_off() {
+        let rows = vec![message()];
+        let off = DisplayPrefs {
+            show_redactions: false,
+            ..DisplayPrefs::default()
+        };
+        assert!(!with_prefs(DisplayPrefs::default(), &rows).is_hidden(&rows[0]));
+        assert!(with_prefs(off, &rows).is_hidden(&rows[0]));
+    }
+
+    #[test]
+    fn profile_changes_hidden_by_their_own_switch() {
+        let rows = vec![renamed("@a:x")];
+        let no_names = DisplayPrefs {
+            show_displayname_changes: false,
+            ..DisplayPrefs::default()
+        };
+        let no_avatars = DisplayPrefs {
+            show_avatar_changes: false,
+            ..DisplayPrefs::default()
+        };
+        assert!(with_prefs(no_names, &rows).is_hidden(&rows[0]));
+        assert!(!with_prefs(no_avatars, &rows).is_hidden(&rows[0]));
+    }
+
+    #[test]
+    fn clear_keeps_the_display_prefs() {
+        let rows = vec![message()];
+        let off = DisplayPrefs {
+            show_redactions: false,
+            ..DisplayPrefs::default()
+        };
+        let mut state = with_prefs(off, &rows);
+        state.clear();
+        state.regroup(&rows);
+        assert!(state.is_hidden(&rows[0]));
     }
 
     /// An image of `sender`, 640 by 480 pixels, with no thumbnail.

@@ -176,10 +176,23 @@ pub struct State {
     /// The start and the kind of the trigger Escape closed. The popup stays closed while the
     /// trigger has the same start and kind.
     dismissed: Option<(usize, Kind)>,
+    /// Set when the `:` emoji suggestions are off (see [`State::set_emoji_suggestions`]): a `:`
+    /// trigger then opens no popup. `false` by default, so suggestions are on until the prefs
+    /// turn them off.
+    emoji_off: bool,
     outbox: Vec<Out>,
 }
 
 impl State {
+    /// Turns the `:` emoji suggestions on or off. Off, a `:` trigger opens no popup, and an open
+    /// emoji popup closes; `@`, `#` and `/` are unaffected.
+    pub fn set_emoji_suggestions(&mut self, on: bool) {
+        self.emoji_off = !on;
+        if self.emoji_off && self.trigger.as_ref().is_some_and(|t| t.kind == Kind::Emoji) {
+            self.close();
+        }
+    }
+
     /// The trigger under the caret, when the popup is shown.
     pub fn trigger(&self) -> Option<&Trigger> {
         self.trigger.as_ref()
@@ -222,7 +235,7 @@ impl State {
     /// trigger, asks for its rows when they are not known, and closes the popup when there is
     /// none. The same trigger with the same query keeps its rows.
     pub fn on_text(&mut self, text: &str, caret: usize) {
-        let detected = detect(text, caret);
+        let detected = detect(text, caret).filter(|t| !(self.emoji_off && t.kind == Kind::Emoji));
         let key = detected
             .as_ref()
             .map(|trigger| (trigger.range.start, trigger.kind));
@@ -335,13 +348,34 @@ impl State {
 }
 
 /// Replaces the trigger's text in the composer with `item`, then a space, so that the caret ends
-/// after it. Returns `false` (and changes nothing) when the text of the trigger is no longer at
-/// its range (a stale choice), or when the composer refuses the change (it is disabled).
+/// after it. Same as [`apply_with`] without the trailing colon.
 pub fn apply(composer: &mut composer::State, trigger: &Trigger, item: &Item) -> bool {
-    if composer.text().get(trigger.range.clone()) != Some(trigger.text.as_str()) {
+    apply_with(composer, trigger, item, false)
+}
+
+/// Like [`apply`]. With `insert_trailing_colon`, a user mention that starts the message (only
+/// whitespace before its trigger) is followed by `: ` instead of a space, as element-web does.
+/// Returns `false` (and changes nothing) when the text of the trigger is no longer at its range
+/// (a stale choice), or when the composer refuses the change (it is disabled).
+pub fn apply_with(
+    composer: &mut composer::State,
+    trigger: &Trigger,
+    item: &Item,
+    insert_trailing_colon: bool,
+) -> bool {
+    let text = composer.text();
+    if text.get(trigger.range.clone()) != Some(trigger.text.as_str()) {
         return false;
     }
-    composer.replace_range(trigger.range.clone(), &format!("{} ", item.text))
+    let starts_message = text
+        .get(..trigger.range.start)
+        .is_some_and(|before| before.trim().is_empty());
+    let separator = if insert_trailing_colon && trigger.kind == Kind::User && starts_message {
+        ": "
+    } else {
+        " "
+    };
+    composer.replace_range(trigger.range.clone(), &format!("{}{separator}", item.text))
 }
 
 #[cfg(test)]
@@ -833,5 +867,66 @@ mod tests {
         assert!(apply(&mut composer, trigger, item));
         assert_eq!(composer.text(), format!("ok {glyph}  b"));
         assert_eq!(composer.caret_byte(), "ok ".len() + glyph.len() + 1);
+    }
+
+    #[test]
+    fn colon_trigger_ignored_when_emoji_suggestions_off() {
+        let mut state = State::default();
+        state.set_emoji_suggestions(false);
+        state.on_text("hi :wa", 6);
+        assert!(!state.is_open());
+        assert!(state.take_outbox().is_empty());
+        // The other triggers still open their popup.
+        state.on_text("hi @al", 6);
+        assert!(matches!(
+            state.take_outbox().as_slice(),
+            [Out::Query {
+                kind: Kind::User,
+                ..
+            }]
+        ));
+        assert!(state.is_open());
+    }
+
+    #[test]
+    fn turning_emoji_suggestions_off_closes_an_open_emoji_popup() {
+        let mut state = State::default();
+        state.on_text("hi :wa", 6);
+        assert!(state.is_open());
+        state.set_emoji_suggestions(false);
+        assert!(!state.is_open());
+        state.set_emoji_suggestions(true);
+        state.on_text("hi :wa", 6);
+        assert!(state.is_open());
+    }
+
+    #[test]
+    fn mention_at_start_gets_trailing_colon() {
+        let mut composer = composer::State::new();
+        composer.set_text("@al");
+        let trigger = trigger_at_end("@al");
+        let item = Item::new("@alice:example.org", "alice");
+        assert!(apply_with(&mut composer, &trigger, &item, true));
+        assert_eq!(composer.text(), "@alice:example.org: ");
+    }
+
+    #[test]
+    fn mention_mid_text_gets_space_only() {
+        let mut composer = composer::State::new();
+        composer.set_text("hi @al");
+        let trigger = trigger_at_end("hi @al");
+        let item = Item::new("@alice:example.org", "alice");
+        assert!(apply_with(&mut composer, &trigger, &item, true));
+        assert_eq!(composer.text(), "hi @alice:example.org ");
+    }
+
+    #[test]
+    fn trailing_colon_is_off_when_the_pref_is_off() {
+        let mut composer = composer::State::new();
+        composer.set_text("@al");
+        let trigger = trigger_at_end("@al");
+        let item = Item::new("@alice:example.org", "alice");
+        assert!(apply_with(&mut composer, &trigger, &item, false));
+        assert_eq!(composer.text(), "@alice:example.org ");
     }
 }

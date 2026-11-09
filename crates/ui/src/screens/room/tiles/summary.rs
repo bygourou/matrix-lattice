@@ -46,8 +46,8 @@ pub struct Groups {
 }
 
 impl Groups {
-    /// Finds the runs of `items`.
-    pub fn new(items: &[TimelineItem]) -> Self {
+    /// Finds the runs of `items`, in order (the tiles pass the rows they show).
+    pub fn new<'a>(items: impl IntoIterator<Item = &'a TimelineItem>) -> Self {
         let mut groups = Self::default();
         let mut run: Vec<&TimelineItem> = Vec::new();
         for item in items {

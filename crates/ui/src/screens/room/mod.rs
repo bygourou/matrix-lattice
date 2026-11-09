@@ -22,6 +22,7 @@ use lattice_core::api::timeline::{
 use lattice_core::api::{Command, Event, EventId, ListDiff, RequestId, RoomId, UserId};
 
 use crate::app;
+use crate::display_prefs::DisplayPrefs;
 use crate::extensions::{ExtCtx, Extensions};
 use crate::t;
 use crate::theme;
@@ -54,6 +55,9 @@ pub struct State {
     paginate_request: Option<RequestId>,
     /// The event up to which the timeline was last marked read.
     marked: Option<EventKey>,
+    /// The account display settings: the timestamps, the hidden events, the typing line and
+    /// the read receipts. Kept across rooms.
+    prefs: DisplayPrefs,
     /// Commands to send to the core, taken by the app after each update.
     outbox: Vec<Command>,
     /// Requests to the app, taken by the app after each update.
@@ -73,6 +77,7 @@ impl Default for State {
             invite: invite::State::default(),
             paginate_request: None,
             marked: None,
+            prefs: DisplayPrefs::default(),
             outbox: Vec::new(),
             intents: Vec::new(),
         }
@@ -185,6 +190,19 @@ impl State {
                 .push(Command::Timeline(TimelineCmd::WatchTyping { room: id })),
             _ => {}
         }
+    }
+
+    /// The account display settings the view uses.
+    pub fn prefs(&self) -> DisplayPrefs {
+        self.prefs
+    }
+
+    /// Sets the account display settings: the timeline's rows and the typing line follow them,
+    /// and the read receipts sent from now on.
+    pub fn set_prefs(&mut self, prefs: DisplayPrefs) {
+        self.prefs = prefs;
+        self.tiles.set_prefs(prefs, self.list.items());
+        self.refresh_derived();
     }
 
     /// Applies one diff of the open room's timeline stream. Diffs are ignored while no joined
@@ -448,7 +466,11 @@ impl State {
             .iter()
             .map(|user| self.display_name(user))
             .collect();
-        self.typing_line = typing_text(&names);
+        self.typing_line = if self.prefs.show_typing_notifications {
+            typing_text(&names)
+        } else {
+            None
+        };
     }
 
     /// Runs what a list change asks for: the edge requests and the read marker. Returns
@@ -517,7 +539,7 @@ impl State {
         self.outbox.push(Command::Timeline(TimelineCmd::MarkRead {
             room,
             event,
-            private: false,
+            private: !self.prefs.send_read_receipts,
         }));
     }
 
@@ -901,6 +923,43 @@ mod tests {
             state.take_intents(),
             vec![Intent::Reply(EventKey::Remote(EventId::from("$reply")))]
         );
+    }
+
+    #[test]
+    fn mark_read_is_private_when_receipts_off() {
+        let mut state = State::default();
+        state.open(joined("!design:lattice.test"));
+        state.set_prefs(DisplayPrefs {
+            send_read_receipts: false,
+            ..DisplayPrefs::default()
+        });
+        let _ = state.take_outbox();
+        let _ = state.on_diff(ListDiff::Reset(vec![message_item("$one")]));
+        let outbox = state.take_outbox();
+        assert!(
+            outbox.iter().any(|command| matches!(
+                command,
+                Command::Timeline(TimelineCmd::MarkRead { private: true, .. })
+            )),
+            "{outbox:?}"
+        );
+    }
+
+    #[test]
+    fn typing_line_hidden_when_typing_display_off() {
+        let mut state = State::default();
+        state.open(joined("!design:lattice.test"));
+        state.set_prefs(DisplayPrefs {
+            show_typing_notifications: false,
+            ..DisplayPrefs::default()
+        });
+        let _ = state.on_event(&Event::Timeline(TimelineEvt::Typing {
+            room: RoomId::from("!design:lattice.test"),
+            users: vec![UserId::from("@bob:lattice.test")],
+        }));
+        assert!(state.typing_line.is_none());
+        state.set_prefs(DisplayPrefs::default());
+        assert!(state.typing_line.is_some());
     }
 
     /// A local echo of a message sent in `txn`, still sending.

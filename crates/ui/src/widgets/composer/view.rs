@@ -78,6 +78,7 @@ pub fn view(state: &State, tokens: Arc<Tokens>) -> Element<'_, Message> {
     let placeholder = t!("w5-composer-placeholder");
     let is_empty = state.is_empty();
     let autocomplete = state.autocomplete;
+    let ctrl_enter = state.ctrl_enter_to_send();
     let enabled = state.is_enabled();
     let spacing = tokens.space.x2;
 
@@ -92,7 +93,8 @@ pub fn view(state: &State, tokens: Arc<Tokens>) -> Element<'_, Message> {
         .min_height(line)
         .max_height(line * MAX_LINES)
         .key_binding(move |press| {
-            keys::autocomplete(&press, autocomplete).or_else(|| keys::binding(press, is_empty))
+            keys::autocomplete(&press, autocomplete)
+                .or_else(|| keys::binding(press, is_empty, ctrl_enter))
         })
         .marks(marks(state, &tokens))
         .on_mark_click(|click| Message::DecorationClicked {

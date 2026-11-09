@@ -12,6 +12,7 @@ use lattice_core::api::timeline::{
 
 use super::{decorations, state};
 use crate::app;
+use crate::display_prefs::DisplayPrefs;
 use crate::t;
 use crate::theme::Tokens;
 use crate::widgets::avatar::Avatar;
@@ -24,7 +25,8 @@ const AVATAR: f32 = 32.0;
 pub const RUN_GAP_MS: u64 = 5 * 60 * 1000;
 
 /// A message tile: `body` (the rich text, the picture, the file) under the sender and the time
-/// when `continuation` is false. A continuation row keeps the gutter and shows only its body.
+/// when `continuation` is false. A continuation row keeps the gutter and shows only its body,
+/// or its time too when the account shows every timestamp (`prefs`).
 /// `upload` is the percent of an attachment being sent, shown under the body. `thread_link` is
 /// whether the row offers its thread summary link (not in the thread view).
 pub fn view<'a>(
@@ -33,13 +35,19 @@ pub fn view<'a>(
     body: Element<'a, app::Message>,
     upload: Option<u32>,
     thread_link: bool,
+    prefs: &DisplayPrefs,
     tokens: &Tokens,
 ) -> Element<'a, app::Message> {
     let colours = &tokens.colors;
+    let clock = if prefs.twelve_hour_timestamps {
+        ClockFormat::H12
+    } else {
+        ClockFormat::H24
+    };
     let body_row = row![body].push(decorations::inline(event, tokens));
     let mut lines = column![];
     if !continuation {
-        let time = timeline_time(event.timestamp_ms, &local_zone(), ClockFormat::H24);
+        let time = timeline_time(event.timestamp_ms, &local_zone(), clock);
         let head = row![
             text(state::name(event, &event.sender))
                 .size(tokens.font.size_body_xs)
@@ -50,10 +58,21 @@ pub fn view<'a>(
         ]
         .spacing(tokens.space.x2);
         lines = lines.push(head).push(decorations::above(event, tokens));
+    } else if prefs.always_show_timestamps {
+        let time = timeline_time(event.timestamp_ms, &local_zone(), clock);
+        lines = lines.push(
+            text(time)
+                .size(tokens.font.size_body_xs)
+                .color(colours.text_secondary),
+        );
     }
-    lines = lines
-        .push(body_row)
-        .push(decorations::below(event, upload, thread_link, tokens));
+    lines = lines.push(body_row).push(decorations::below(
+        event,
+        upload,
+        thread_link,
+        prefs.show_read_receipts,
+        tokens,
+    ));
     let gutter: Element<'a, app::Message> = if continuation {
         container(iced::widget::Space::new())
             .width(Length::Fixed(AVATAR))
@@ -72,17 +91,20 @@ pub fn view<'a>(
 /// at most [`RUN_GAP_MS`] after it, with no day divider, read marker or other event between.
 /// A redacted message neither starts nor continues a run. Only the first row of a run has its
 /// sender and time shown.
-pub fn continuations(items: &[TimelineItem]) -> HashSet<TimelineItemId> {
+pub fn continuations<'a>(
+    items: impl IntoIterator<Item = &'a TimelineItem>,
+) -> HashSet<TimelineItemId> {
     let mut out = HashSet::new();
-    for pair in items.windows(2) {
-        let (Some(previous), Some(current)) = (message_of(&pair[0]), message_of(&pair[1])) else {
-            continue;
-        };
-        if previous.sender == current.sender
+    let mut previous: Option<&EventItem> = None;
+    for item in items {
+        let current = message_of(item);
+        if let (Some(previous), Some(current)) = (previous, current)
+            && previous.sender == current.sender
             && current.timestamp_ms.abs_diff(previous.timestamp_ms) <= RUN_GAP_MS
         {
-            out.insert(pair[1].id.clone());
+            out.insert(item.id.clone());
         }
+        previous = current;
     }
     out
 }

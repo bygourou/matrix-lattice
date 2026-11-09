@@ -105,11 +105,18 @@ Each feature replaces the listed contract requests: mark them `done (<commit>)` 
 
 From the gaps above and the unchecked items of W1–W3 and W6. Same rules as wave 3.
 
-- [ ] **F12 Preference consumers** (from F8): read the `BoolSetting`s where they apply: timestamps
-  (12-hour, always shown), composer (Ctrl+Enter to send, Markdown, emoji suggestions, trailing
-  colon), timeline filters (join/leave, display-name and avatar changes, redaction placeholders,
-  hidden events from Labs), typing/read-receipt display, and sending of read receipts and typing
-  notifications (core).
+- [x] **F12 Preference consumers** (from F8):
+  Done: `ui::display_prefs::DisplayPrefs` (account `GetAll` on login + `Changed`, reset on logout) pushed
+  to room, thread and both composers. Timeline: 12-hour times, always-show (continuation rows show
+  their time), join/leave (per shouldHideEvent.ts, kicks kept), display-name, avatar and redaction
+  rows hidden before grouping; typing line and receipt avatars gated; `MarkRead` private when
+  sendReadReceipts is off. Composer: Ctrl+Enter mode (Ctrl/Cmd+Enter always sends, accepts an open
+  row first), Markdown default format (an edit keeps its format until it ends), `:` suggestions off,
+  trailing `: ` after a mention at message start, no typing notices when off. Core: Labs "show hidden
+  events" builds timelines with `event_filter(|_, _| true)`.
+  Gaps: hidden events apply when a room is (re)opened, not live; timestamps off still show on head rows
+  (Element: hover only); an edit is sent in the composer's current format, not the original's; marking
+  read from the room list (`RoomsCmd`) still sends a public receipt.
 - [ ] **F13 Spaces, rest** (6.9): drag reorder of the space bar (space order account data),
   create-space wizard (public/private, first rooms), space settings tabs; space bar and explore
   list on `virtual_list`.
