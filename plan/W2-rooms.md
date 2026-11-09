@@ -31,14 +31,18 @@ Reference (in `reference/element-web/`, see `docs/reference-map.md`): `apps/web/
 - [x] **2.9 Members** (M2) — member list as `ListDiff<Member>` (power, membership,
   presence), invite users, kick/ban/unban with reason, user directory search.
   Deviation: presence is not in the contract (`Member` has no presence field) and is not implemented; every roster change (member or power-levels event) re-sends a full `Reset` instead of minimal diffs; a subscription for a room absent after the next sync ends with an empty Reset + NotFound.
-- [ ] **2.10 Room settings: general** (M2) — name, topic, avatar, aliases (local +
+- [x] **2.10 Room settings: general** (M2) — name, topic, avatar, aliases (local +
   published, canonical), URL previews toggle.
-- [ ] **2.11 Room settings: security** (M2) — join rules (incl. restricted to spaces),
+  Deviation: no "may edit" field in `RoomSettings` (the UI uses `Permissions`). URL previews are per-user room account data `org.matrix.room.preview_urls` ("for us"). Unpublishing an alias also removes its directory mapping. Known: back-to-back alias commands on one room read the sync cache and can overwrite each other until the sync echo (no per-room serialization).
+- [x] **2.11 Room settings: security** (M2) — join rules (incl. restricted to spaces),
   guest access, history visibility, enable encryption.
-- [ ] **2.12 Roles & permissions** (M2) — power levels read/write, per-event-type
+  Deviation: no per-field "may change" in the contract; setters do not pre-check our level (the server refuses). A missing history_visibility event reads as Shared; a restricted rule without room spaces reads as `None`.
+- [x] **2.12 Roles & permissions** (M2) — power levels read/write, per-event-type
   defaults, privileged users, banned list.
-- [ ] **2.13 Room notifications** (M2) — per-room mode (default/all/mentions/mute)
+  Deviation: infinite power levels (creators, room v12+) are not in the users list (`own_level` is i64::MAX). Known: concurrent power-level writes read the sync cache and can overwrite each other; unknown keys of `m.room.power_levels` are dropped on write (typed struct round trip).
+- [x] **2.13 Room notifications** (M2) — per-room mode (default/all/mentions/mute)
   through `NotificationSettings`.
+  Known: `get` right after `set` may read the old mode until the sync echoes the push rule.
 - [ ] **2.14a Spaces: list & filter** (M2) — space list (top-level + nesting), filter
   room list by space, "Home" options (show all rooms).
 - [ ] **2.14b Spaces: hierarchy** (M2) — space hierarchy browse (paginated), join rooms
@@ -47,7 +51,8 @@ Reference (in `reference/element-web/`, see `docs/reference-map.md`): `apps/web/
   settings (reuses 2.10/2.11).
 - [ ] **2.15 Room upgrade & tombstone** (M3) — upgrade room, follow tombstone, show
   predecessor link.
-- [ ] **2.16 Pinned events** (M2) — list, pin/unpin.
+- [x] **2.16 Pinned events** (M2) — list, pin/unpin.
+  Deviation: pinned events that fail to load or have no sender are skipped; `body` is plain text only for `m.text`; an edited message previews its original body. Known: two quick pin/unpin commands can overwrite each other until the sync echo.
 - [ ] **2.17 Account notification rules** (M2) — push rules: global modes, keywords,
   mentions, per-type (DM/group/encrypted/calls/invites), email notifications toggle.
 - [ ] **2.18 Moderation extras** (M3) — report room/user, server ACL view, bridges info
