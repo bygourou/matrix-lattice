@@ -1,18 +1,23 @@
-//! The auth views: restoring, the login form, the server picker, the browser wait and the
-//! re-auth page. Colours, spacing and sizes come from the active tokens ([`theme::active`]),
-//! read once per frame.
+//! The auth views: restoring, the login form, the server picker, the browser wait, the re-auth
+//! page, and the create-account and password-reset forms. Colours, spacing and sizes come from
+//! the active tokens ([`theme::active`]), read once per frame.
 
 use std::sync::Arc;
 
 use iced::widget::{column, container, row, text};
 use iced::{Color, Element, Length};
 use lattice_core::api::ErrorKind;
-use lattice_core::api::session::{Account, Password, ServerInfo, SsoProvider};
+use lattice_core::api::session::{
+    Account, Password, RegisterRefusal, RegisterStage, ServerInfo, SsoProvider,
+};
 
+use super::forgot::{ForgotStage, forgot_offered};
+use super::register::sign_up_offered;
 use super::{Message, Method, Picker, State, Step, methods};
 use crate::t;
 use crate::theme::{self, Tokens};
 use crate::widgets::button;
+use crate::widgets::checkbox::checkbox;
 use crate::widgets::spinner::spinner_static;
 use crate::widgets::text_field::{TextField, text_field};
 
@@ -27,6 +32,9 @@ pub fn view(state: &State) -> Element<'_, Message> {
         },
         Step::Browser { url } => browser(url.as_deref(), &tokens),
         Step::SoftLogout { account } => soft_logout(state, account, &tokens),
+        Step::Register => register_form(state, &tokens),
+        Step::RegisterStage(stage) => stage_view(state, stage, &tokens),
+        Step::Forgot(stage) => forgot_view(state, stage, &tokens),
     };
     let canvas = tokens.colors.bg_canvas_default;
     container(body)
@@ -76,28 +84,38 @@ fn password_field<'a>(password: &str) -> TextField<'a, Message> {
     .on_submit(Message::Submit)
 }
 
-/// The error of a failed attempt. `reauth` picks the wording for a wrong password.
-fn error_text(kind: &ErrorKind, reauth: bool) -> String {
-    match kind {
-        ErrorKind::Auth if reauth => t!("auth-error-password"),
-        ErrorKind::Auth => t!("auth-error-credentials"),
-        ErrorKind::Network => t!("auth-error-network"),
-        ErrorKind::RateLimited { .. } => t!("auth-error-rate-limit"),
+/// The form an error is shown on. It picks the wording of a wrong credential: the login form
+/// names the username and password, the re-auth page the password, and the create-account and
+/// reset forms say something went wrong.
+#[derive(Clone, Copy)]
+enum Form {
+    Login,
+    Reauth,
+    Account,
+}
+
+/// The error of a failed attempt on `form`.
+fn error_text(kind: &ErrorKind, form: Form) -> String {
+    match (kind, form) {
+        (ErrorKind::Auth, Form::Reauth) => t!("auth-error-password"),
+        (ErrorKind::Auth, Form::Login) => t!("auth-error-credentials"),
+        (ErrorKind::Network, _) => t!("auth-error-network"),
+        (ErrorKind::RateLimited { .. }, _) => t!("auth-error-rate-limit"),
         _ => t!("auth-error-other"),
     }
 }
 
-/// The error line of `kind`, in the critical colour; nothing when there is no error.
+/// The error line of `kind` on `form`, in the critical colour; nothing when there is no error.
 fn error_line<'a>(
     tokens: &Tokens,
     error: Option<&ErrorKind>,
-    reauth: bool,
+    form: Form,
 ) -> Option<Element<'a, Message>> {
     error.map(|kind| {
         line(
             tokens,
             tokens.colors.text_critical_primary,
-            error_text(kind, reauth),
+            error_text(kind, form),
         )
     })
 }
@@ -142,7 +160,7 @@ fn login<'a>(state: &'a State, tokens: &Tokens) -> Element<'a, Message> {
         None if busy => items.push(checking(tokens)),
         None => {}
     }
-    items.extend(error_line(tokens, state.error.as_ref(), false));
+    items.extend(error_line(tokens, state.error.as_ref(), Form::Login));
     column(items).spacing(tokens.space.x4).into()
 }
 
@@ -165,7 +183,17 @@ fn methods_view<'a>(
     if offered.contains(&Method::Oidc) {
         let continue_button =
             button::primary(&t!("auth-continue"), (!busy).then_some(Message::Oidc));
-        return vec![continue_button.into()];
+        let mut buttons: Vec<Element<'a, Message>> = vec![continue_button.into()];
+        // The provider's page offers the sign-up too: it goes through the same browser login.
+        if sign_up_offered(info) {
+            let create: Element<'a, Message> = button::secondary(
+                &t!("w11-auth-create-account"),
+                (!busy).then_some(Message::Oidc),
+            )
+            .into();
+            buttons.push(create);
+        }
+        return buttons;
     }
     let mut items: Vec<Element<'a, Message>> = Vec::new();
     if offered.contains(&Method::Password) {
@@ -182,6 +210,24 @@ fn methods_view<'a>(
         items.push(username.into());
         items.push(password.into());
         items.push(button::primary(&t!("auth-sign-in"), ready.then_some(Message::Submit)).into());
+        if forgot_offered(info) {
+            items.push(
+                button::link(
+                    &t!("w11-auth-forgot-password"),
+                    (!busy).then_some(Message::OpenForgot),
+                )
+                .into(),
+            );
+        }
+        if sign_up_offered(info) {
+            items.push(
+                button::link(
+                    &t!("w11-auth-create-account"),
+                    (!busy).then_some(Message::OpenRegister),
+                )
+                .into(),
+            );
+        }
     }
     for method in offered {
         if let Method::Sso(provider) = method {
@@ -230,7 +276,7 @@ fn picker_view<'a>(picker: &'a Picker, tokens: &Tokens) -> Element<'a, Message> 
     if busy {
         items.push(checking(tokens));
     }
-    items.extend(error_line(tokens, picker.error.as_ref(), false));
+    items.extend(error_line(tokens, picker.error.as_ref(), Form::Login));
     items.push(actions.into());
     column(items).spacing(tokens.space.x4).into()
 }
@@ -282,9 +328,305 @@ fn soft_logout<'a>(state: &'a State, account: &Account, tokens: &Tokens) -> Elem
         ),
         field.width(Length::Fill).into(),
     ];
-    items.extend(error_line(tokens, state.error.as_ref(), true));
+    items.extend(error_line(tokens, state.error.as_ref(), Form::Reauth));
     items.push(button::primary(&t!("auth-sign-in"), ready.then_some(Message::Submit)).into());
     column(items).spacing(tokens.space.x4).into()
+}
+
+/// The text of a refusal of a registration or a password reset.
+fn refusal_text(reason: &RegisterRefusal) -> String {
+    match reason {
+        RegisterRefusal::UserInUse => t!("w11-auth-refused-user-in-use"),
+        RegisterRefusal::InvalidUsername => t!("w11-auth-refused-invalid-username"),
+        RegisterRefusal::WeakPassword => t!("w11-auth-refused-weak-password"),
+        RegisterRefusal::Exclusive => t!("w11-auth-refused-exclusive"),
+        RegisterRefusal::Disabled => t!("w11-auth-refused-disabled"),
+        RegisterRefusal::EmailInUse => t!("w11-auth-refused-email-in-use"),
+        RegisterRefusal::EmailNotFound => t!("w11-auth-refused-email-not-found"),
+        RegisterRefusal::NotConfirmed => t!("w11-auth-refused-not-confirmed"),
+        RegisterRefusal::Other => t!("w11-auth-refused-other"),
+    }
+}
+
+/// The refusal line, in the critical colour; nothing when the server did not refuse.
+fn refusal_line<'a>(
+    tokens: &Tokens,
+    refusal: Option<&RegisterRefusal>,
+) -> Option<Element<'a, Message>> {
+    refusal.map(|reason| {
+        line(
+            tokens,
+            tokens.colors.text_critical_primary,
+            refusal_text(reason),
+        )
+    })
+}
+
+/// The spinner with "Working…", while a request runs on a registration or reset page.
+fn working<'a>(tokens: &Tokens) -> Element<'a, Message> {
+    row![
+        spinner_static(tokens.space.x4),
+        line(tokens, tokens.colors.text_secondary, t!("w11-auth-working")),
+    ]
+    .spacing(tokens.space.x2)
+    .into()
+}
+
+/// The repeat of the password: it shows the mismatch once something is typed in it.
+fn confirm_field<'a>(state: &'a State) -> TextField<'a, Message> {
+    let label = t!("w11-auth-confirm-password");
+    let field = text_field(Some(label.as_str()), &state.confirm, "", |confirm| {
+        Message::ConfirmChanged(Password(confirm))
+    })
+    .secure()
+    .on_submit(Message::Submit);
+    if state.confirm.is_empty() || state.passwords_match() {
+        field
+    } else {
+        field.error(&t!("w11-auth-passwords-mismatch"))
+    }
+}
+
+/// The create-account form: username, password and its repeat, then Create account and Go back.
+fn register_form<'a>(state: &'a State, tokens: &Tokens) -> Element<'a, Message> {
+    let busy = state.pending.is_some();
+    let username_label = t!("auth-username");
+    let username = text_field(
+        Some(username_label.as_str()),
+        &state.username,
+        "",
+        Message::UsernameChanged,
+    )
+    .on_submit(Message::Submit);
+    let ready = !busy
+        && !state.username.trim().is_empty()
+        && !state.password.trim().is_empty()
+        && state.passwords_match();
+    let mut items: Vec<Element<'a, Message>> = vec![
+        heading(tokens, t!("w11-auth-create-account")),
+        username.width(Length::Fill).into(),
+        password_field(&state.password).width(Length::Fill).into(),
+        confirm_field(state).width(Length::Fill).into(),
+    ];
+    items.extend(refusal_line(tokens, state.refusal.as_ref()));
+    items.extend(error_line(tokens, state.error.as_ref(), Form::Account));
+    if busy {
+        items.push(working(tokens));
+    }
+    items.push(
+        button::primary(
+            &t!("w11-auth-create-account"),
+            ready.then_some(Message::Submit),
+        )
+        .into(),
+    );
+    items.push(button::tertiary(&t!("w11-auth-back"), (!busy).then_some(Message::Back)).into());
+    column(items).spacing(tokens.space.x4).into()
+}
+
+/// A registration stage the server asks for: its screen, the refusal and the errors, Go back.
+fn stage_view<'a>(
+    state: &'a State,
+    stage: &'a RegisterStage,
+    tokens: &Tokens,
+) -> Element<'a, Message> {
+    let busy = state.pending.is_some();
+    let mut items = stage_body(state, stage, tokens, busy);
+    items.extend(refusal_line(tokens, state.refusal.as_ref()));
+    items.extend(error_line(tokens, state.error.as_ref(), Form::Account));
+    if busy {
+        items.push(working(tokens));
+    }
+    items.push(button::tertiary(&t!("w11-auth-back"), (!busy).then_some(Message::Back)).into());
+    column(items).spacing(tokens.space.x4).into()
+}
+
+/// The content of one registration stage.
+fn stage_body<'a>(
+    state: &'a State,
+    stage: &'a RegisterStage,
+    tokens: &Tokens,
+    busy: bool,
+) -> Vec<Element<'a, Message>> {
+    let secondary = tokens.colors.text_secondary;
+    match stage {
+        RegisterStage::Terms { policies } => {
+            let mut items: Vec<Element<'a, Message>> = vec![
+                heading(tokens, t!("w11-auth-terms-title")),
+                line(tokens, secondary, t!("w11-auth-terms-intro")),
+            ];
+            for policy in policies {
+                items.push(
+                    button::link(&policy.name, Some(Message::OpenLink(policy.url.clone()))).into(),
+                );
+            }
+            items.push(
+                button::primary(&t!("w11-auth-accept"), (!busy).then_some(Message::Submit)).into(),
+            );
+            items
+        }
+        RegisterStage::Email => {
+            let label = t!("w11-auth-email");
+            let field = text_field(
+                Some(label.as_str()),
+                &state.email,
+                "",
+                Message::EmailChanged,
+            )
+            .on_submit(Message::Submit);
+            let ready = !busy && !state.email.trim().is_empty();
+            vec![
+                heading(tokens, t!("w11-auth-email-stage-title")),
+                field.width(Length::Fill).into(),
+                button::primary(&t!("auth-continue"), ready.then_some(Message::Submit)).into(),
+            ]
+        }
+        RegisterStage::EmailSent { email } => vec![
+            heading(tokens, t!("w11-auth-email-sent-title")),
+            line(
+                tokens,
+                secondary,
+                t!("w11-auth-email-sent-body", email = email.as_str()),
+            ),
+            button::primary(
+                &t!("w11-auth-email-verified"),
+                (!busy).then_some(Message::Submit),
+            )
+            .into(),
+            button::link(
+                &t!("w11-auth-resend"),
+                (!busy).then_some(Message::ResendEmail),
+            )
+            .into(),
+        ],
+        RegisterStage::Token => {
+            let label = t!("w11-auth-token-title");
+            let field = text_field(
+                Some(label.as_str()),
+                &state.token,
+                "",
+                Message::TokenChanged,
+            )
+            .on_submit(Message::Submit);
+            let ready = !busy && !state.token.trim().is_empty();
+            vec![
+                heading(tokens, t!("w11-auth-token-title")),
+                line(tokens, secondary, t!("w11-auth-token-prompt")),
+                field.width(Length::Fill).into(),
+                button::primary(&t!("auth-continue"), ready.then_some(Message::Submit)).into(),
+            ]
+        }
+        RegisterStage::Captcha { fallback_url } => vec![
+            heading(tokens, t!("w11-auth-captcha-title")),
+            line(tokens, secondary, t!("w11-auth-captcha-body")),
+            button::secondary(
+                &t!("w11-auth-captcha-start"),
+                Some(Message::OpenLink(fallback_url.clone())),
+            )
+            .into(),
+            button::primary(&t!("auth-continue"), (!busy).then_some(Message::Submit)).into(),
+        ],
+        RegisterStage::Unsupported => vec![
+            heading(tokens, t!("w11-auth-unsupported-title")),
+            line(tokens, secondary, t!("w11-auth-unsupported-body")),
+        ],
+    }
+}
+
+/// The password reset at step `stage`, with the refusal and the errors of the step.
+fn forgot_view<'a>(state: &'a State, stage: &ForgotStage, tokens: &Tokens) -> Element<'a, Message> {
+    let busy = state.pending.is_some();
+    let mut items = forgot_body(state, stage, tokens, busy);
+    items.extend(refusal_line(tokens, state.refusal.as_ref()));
+    items.extend(error_line(tokens, state.error.as_ref(), Form::Account));
+    if busy {
+        items.push(working(tokens));
+    }
+    if *stage != ForgotStage::Done {
+        items.push(button::tertiary(&t!("w11-auth-back"), (!busy).then_some(Message::Back)).into());
+    }
+    column(items).spacing(tokens.space.x4).into()
+}
+
+/// The content of one step of the password reset.
+fn forgot_body<'a>(
+    state: &'a State,
+    stage: &ForgotStage,
+    tokens: &Tokens,
+    busy: bool,
+) -> Vec<Element<'a, Message>> {
+    let secondary = tokens.colors.text_secondary;
+    match stage {
+        ForgotStage::Email => {
+            let title = if state.refusal == Some(RegisterRefusal::EmailNotFound) {
+                t!("w11-auth-reset-email-not-found-title")
+            } else {
+                t!("w11-auth-reset-title")
+            };
+            let homeserver = state.server().unwrap_or_default();
+            let label = t!("w11-auth-email");
+            let field = text_field(
+                Some(label.as_str()),
+                &state.email,
+                "",
+                Message::EmailChanged,
+            )
+            .on_submit(Message::Submit);
+            let ready = !busy && !state.email.trim().is_empty();
+            vec![
+                heading(tokens, title),
+                line(
+                    tokens,
+                    secondary,
+                    t!("w11-auth-reset-intro", homeserver = homeserver.as_str()),
+                ),
+                field.width(Length::Fill).into(),
+                button::primary(&t!("w11-auth-reset-send"), ready.then_some(Message::Submit))
+                    .into(),
+            ]
+        }
+        ForgotStage::EmailSent => vec![
+            heading(tokens, t!("w11-auth-reset-sent-title")),
+            line(
+                tokens,
+                secondary,
+                t!("w11-auth-reset-sent-body", email = state.email.as_str()),
+            ),
+            button::primary(
+                &t!("w11-auth-email-verified"),
+                (!busy).then_some(Message::Submit),
+            )
+            .into(),
+        ],
+        ForgotStage::Reset => {
+            let label = t!("w11-auth-reset-new-password");
+            let password = text_field(Some(label.as_str()), &state.password, "", |text| {
+                Message::PasswordChanged(Password(text))
+            })
+            .secure()
+            .on_submit(Message::Submit);
+            let ready = !busy && !state.password.trim().is_empty() && state.passwords_match();
+            vec![
+                heading(tokens, t!("w11-auth-reset-new-title")),
+                password.width(Length::Fill).into(),
+                confirm_field(state).width(Length::Fill).into(),
+                checkbox(
+                    t!("w11-auth-reset-logout-devices"),
+                    state.logout_devices,
+                    (!busy).then_some(Message::LogoutDevicesChanged),
+                ),
+                button::primary(
+                    &t!("w11-auth-reset-submit"),
+                    ready.then_some(Message::Submit),
+                )
+                .into(),
+            ]
+        }
+        ForgotStage::Done => vec![
+            heading(tokens, t!("w11-auth-reset-done-title")),
+            button::primary(&t!("w11-auth-reset-return"), Some(Message::Back)).into(),
+        ],
+    }
 }
 
 #[cfg(test)]
@@ -298,5 +640,17 @@ mod tests {
             name: "GitHub".to_owned(),
         };
         assert_eq!(continue_with(&provider), "Continue with GitHub");
+    }
+
+    #[test]
+    fn account_forms_do_not_blame_the_password() {
+        assert_eq!(
+            error_text(&ErrorKind::Auth, Form::Account),
+            t!("auth-error-other")
+        );
+        assert_eq!(
+            error_text(&ErrorKind::Auth, Form::Login),
+            t!("auth-error-credentials")
+        );
     }
 }

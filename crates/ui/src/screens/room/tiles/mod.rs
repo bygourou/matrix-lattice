@@ -8,6 +8,7 @@
 //! for each visible row.
 
 pub mod decorations;
+mod link_preview;
 mod media;
 mod message;
 mod notice;
@@ -58,6 +59,13 @@ pub struct State {
     rich: rich::Cache,
     /// The pictures of the messages.
     media: media::Media,
+    /// The link previews under the messages.
+    previews: link_preview::Previews,
+    /// The room's answer on link previews: `None` until the room settings (or their error) are
+    /// known, and no preview is asked before. Reset by `clear`.
+    room_previews: Option<bool>,
+    /// Whether the room is encrypted. Set by the room view. Reset by `clear`.
+    encrypted: bool,
     /// The upload of the attachments being sent, by local echo: bytes sent (never more than the
     /// total) and bytes total.
     uploads: HashMap<EventKey, (u64, u64)>,
@@ -146,10 +154,14 @@ pub enum Message {
     RevealSpoiler(TimelineItemId, u32),
     /// A link of a message was clicked.
     OpenLink(String),
+    /// A permalink (a pill or a link to an event) was clicked. The room view routes it.
+    OpenPermalink(String),
     /// A decode of a picture answered.
     Image(TimelineItemId, image::Message),
     /// The cache file of a picture was read (empty when it could not be read).
     FileRead(TimelineItemId, media::Bytes),
+    /// A message of the link previews (close, show the others, picture decodes).
+    Preview(link_preview::Message),
 }
 
 impl State {
@@ -192,8 +204,13 @@ impl State {
                         .push(Command::Session(SessionCmd::OpenUrl { url }));
                 }
             }
+            // The room view routes the permalink before it reaches the tiles.
+            Message::OpenPermalink(_) => {}
             Message::Image(id, message) => self.media.update(&id, message),
             Message::FileRead(id, bytes) => return self.media.decode(id, bytes.0),
+            Message::Preview(message) => {
+                return self.previews.update(message).map(Message::Preview);
+            }
         }
         Task::none()
     }
@@ -211,28 +228,60 @@ impl State {
     /// Applies a core event: the answers of the media fetches.
     pub fn on_event(&mut self, event: &Event) -> Task<Message> {
         match event {
-            Event::Media(evt) => self.media.on_evt(evt),
+            Event::Media(evt) => Task::batch([
+                self.media.on_evt(evt),
+                self.previews.on_evt(evt).map(Message::Preview),
+            ]),
             Event::Error {
                 request: Some(request),
                 ..
-            } => self.media.on_error(request),
+            } => Task::batch([
+                self.media.on_error(request),
+                self.previews.on_error(request).map(Message::Preview),
+            ]),
             _ => Task::none(),
         }
     }
 
     /// Takes the commands to send to the core.
     pub fn take_outbox(&mut self) -> Vec<Command> {
-        std::mem::take(&mut self.outbox)
+        let mut commands = std::mem::take(&mut self.outbox);
+        commands.extend(self.previews.take_outbox());
+        commands
+    }
+
+    /// Tells the tiles the room's answer on link previews: `allowed` is false when the room
+    /// turns them off. Nothing is asked before this answer, nor while the previews are off.
+    pub fn set_room_previews(&mut self, allowed: bool) {
+        self.room_previews = Some(allowed);
+        self.previews.set_enabled(self.previews_on());
+    }
+
+    /// Tells the tiles whether the room is encrypted: its previews follow the E2EE setting.
+    pub fn set_encrypted(&mut self, encrypted: bool) {
+        self.encrypted = encrypted;
+        self.previews.set_enabled(self.previews_on());
+    }
+
+    /// Whether link previews are drawn: on in the account settings, allowed by the room (the
+    /// answer is known), and in an unencrypted room or with the E2EE setting on.
+    fn previews_on(&self) -> bool {
+        self.prefs.url_previews
+            && self.room_previews == Some(true)
+            && (!self.encrypted || self.prefs.url_previews_e2ee)
     }
 
     /// Forgets everything of the previous room (the room view switched rooms). The thread view
-    /// flag and the display settings are kept.
+    /// flag and the display settings are kept, and the link previews already fetched.
     pub fn clear(&mut self) {
         let thread_view = self.thread_view;
         let prefs = self.prefs;
+        let mut previews = std::mem::take(&mut self.previews);
+        previews.clear_room();
         *self = Self {
             thread_view,
             prefs,
+            previews,
             ..Self::default()
         };
     }
@@ -270,6 +319,7 @@ impl State {
         self.groups = groups;
         self.continuations = message::continuations(shown());
         self.hidden = hidden;
+        self.previews.sync(items, self.previews_on());
         // An upload ends with its local echo: its progress is kept while the echo is sending.
         if !self.uploads.is_empty() {
             let sending: HashSet<&EventKey> = items
@@ -360,7 +410,12 @@ impl State {
             Some((line, detail)) => notice::view(line, detail, tokens),
             None => {
                 let continuation = self.continuations.contains(&item.id);
-                let body = self.body(item, event, tokens).map(wrap);
+                let mut body = self.body(item, event, tokens);
+                // The link previews go inside the body: message::view keeps its arguments.
+                if let Some(cards) = self.previews.view(&item.id, tokens) {
+                    body = column![body, cards].into();
+                }
+                let body = body.map(wrap);
                 let upload = self.upload(&event.key);
                 message::view(
                     event,
@@ -774,6 +829,94 @@ mod tests {
         state.clear();
         state.regroup(&rows);
         assert!(state.is_hidden(&rows[0]));
+    }
+
+    /// A text row of `id` with `body`, from alice.
+    fn text_row(id: &str, body: &str) -> TimelineItem {
+        item_with_id(
+            id,
+            "@alice:x",
+            None,
+            TimelineContent::Message(MessageContent {
+                body: body.to_owned(),
+                formatted_html: None,
+                kind: MessageKind::Text,
+            }),
+        )
+    }
+
+    /// The link preview requests the tiles queued since the last call.
+    fn preview_requests(state: &mut State) -> usize {
+        state
+            .take_outbox()
+            .iter()
+            .filter(|command| {
+                matches!(
+                    command,
+                    Command::Media(lattice_core::api::MediaCmd::UrlPreview { .. })
+                )
+            })
+            .count()
+    }
+
+    #[test]
+    fn previews_asked_when_the_settings_and_the_room_allow() {
+        let rows = vec![text_row("a", "https://a.example/x")];
+        let mut state = with_prefs(DisplayPrefs::default(), &rows);
+        state.set_room_previews(true);
+        assert_eq!(preview_requests(&mut state), 1);
+    }
+
+    #[test]
+    fn previews_not_asked_when_the_account_turns_them_off() {
+        let rows = vec![text_row("a", "https://a.example/x")];
+        let off = DisplayPrefs {
+            url_previews: false,
+            ..DisplayPrefs::default()
+        };
+        let mut state = with_prefs(off, &rows);
+        state.set_room_previews(true);
+        assert_eq!(preview_requests(&mut state), 0);
+    }
+
+    #[test]
+    fn previews_in_an_encrypted_room_need_the_e2ee_setting() {
+        let rows = vec![text_row("a", "https://a.example/x")];
+        let mut state = State::default();
+        state.set_room_previews(true);
+        state.set_encrypted(true);
+        state.set_prefs(DisplayPrefs::default(), &rows);
+        assert_eq!(preview_requests(&mut state), 0);
+        let e2ee = DisplayPrefs {
+            url_previews_e2ee: true,
+            ..DisplayPrefs::default()
+        };
+        state.set_prefs(e2ee, &rows);
+        assert_eq!(preview_requests(&mut state), 1);
+    }
+
+    #[test]
+    fn no_preview_asked_before_the_room_settings_answer() {
+        let rows = vec![text_row("a", "https://a.example/x")];
+        let mut state = with_prefs(DisplayPrefs::default(), &rows);
+        assert_eq!(preview_requests(&mut state), 0);
+        state.set_room_previews(false);
+        assert_eq!(preview_requests(&mut state), 0);
+        state.set_room_previews(true);
+        assert_eq!(preview_requests(&mut state), 1);
+    }
+
+    #[test]
+    fn clear_resets_the_room_answer_but_keeps_the_fetched_previews() {
+        let rows = vec![text_row("a", "https://a.example/x")];
+        let mut state = with_prefs(DisplayPrefs::default(), &rows);
+        state.set_room_previews(true);
+        assert_eq!(preview_requests(&mut state), 1);
+        state.clear();
+        state.set_prefs(DisplayPrefs::default(), &rows);
+        assert_eq!(preview_requests(&mut state), 0);
+        state.set_room_previews(true);
+        assert_eq!(preview_requests(&mut state), 0);
     }
 
     /// An image of `sender`, 640 by 480 pixels, with no thumbnail.

@@ -19,7 +19,9 @@ use lattice_core::api::timeline::{
     EventItem, EventKey, SendState, TimelineCmd, TimelineEvt, TimelineItem, TimelineItemKind,
     VirtualItem,
 };
-use lattice_core::api::{Command, Event, EventId, ListDiff, RequestId, RoomId, UserId};
+use lattice_core::api::{
+    Command, Event, EventId, ListDiff, RequestId, RoomId, RoomsCmd, RoomsEvt, UserId,
+};
 
 use crate::app;
 use crate::display_prefs::DisplayPrefs;
@@ -67,6 +69,8 @@ pub struct State {
     invite: invite::State,
     /// The backwards pagination in flight.
     paginate_request: Option<RequestId>,
+    /// The room settings asked on open, for the link previews (see `tiles`).
+    settings_request: Option<RequestId>,
     /// The event up to which the timeline was last marked read.
     marked: Option<EventKey>,
     /// The account display settings: the timestamps, the hidden events, the typing line and
@@ -92,6 +96,7 @@ impl Default for State {
             room: None,
             invite: invite::State::default(),
             paginate_request: None,
+            settings_request: None,
             marked: None,
             prefs: DisplayPrefs::default(),
             outbox: Vec::new(),
@@ -150,6 +155,8 @@ pub enum Intent {
     },
     /// Open the thread rooted on this event.
     OpenThread(EventId),
+    /// A permalink was clicked (a pill or a link to an event): the app routes it.
+    OpenPermalink(String),
     /// Forward the message (the forward dialog).
     Forward(MessageRef),
     /// Show the original JSON of the event (the source dialog).
@@ -175,6 +182,13 @@ impl State {
         let pending = self.jump.take().filter(|jump| jump.room == room.id);
         let joined = room.membership == Membership::Joined;
         self.close_room();
+        self.tiles.set_encrypted(room.is_encrypted);
+        let request = RequestId::next();
+        self.settings_request = Some(request);
+        self.outbox.push(Command::Rooms(RoomsCmd::GetRoomSettings {
+            request,
+            room: room.id.clone(),
+        }));
         self.list.set_has_more(true, false);
         match room.membership {
             Membership::Joined => self
@@ -275,6 +289,7 @@ impl State {
         let was_joined = open.membership == Membership::Joined;
         let is_joined = room.membership == Membership::Joined;
         let id = room.id.clone();
+        self.tiles.set_encrypted(room.is_encrypted);
         self.room = Some(room);
         match (was_joined, is_joined) {
             (true, false) => self.leave_timeline(id),
@@ -435,6 +450,24 @@ impl State {
                 self.tiles.set_upload(key.clone(), *sent, *total);
                 Task::none()
             }
+            Event::Rooms(RoomsEvt::RoomSettings { request, settings })
+                if Some(*request) == self.settings_request =>
+            {
+                self.settings_request = None;
+                if self.current() == Some(&settings.room) {
+                    self.tiles.set_room_previews(settings.url_previews);
+                }
+                Task::none()
+            }
+            // The previews are allowed (the Element default) when the settings cannot be read.
+            Event::Error {
+                request: Some(request),
+                ..
+            } if Some(*request) == self.settings_request => {
+                self.settings_request = None;
+                self.tiles.set_room_previews(true);
+                Task::none()
+            }
             _ => Task::none(),
         }
     }
@@ -492,6 +525,10 @@ impl State {
                 if let Some((source, name)) = self.event(&key).and_then(tiles::download_of) {
                     self.intents.push(Intent::SaveMedia { source, name });
                 }
+                Task::none()
+            }
+            Message::Tile(tiles::Message::OpenPermalink(url)) => {
+                self.intents.push(Intent::OpenPermalink(url));
                 Task::none()
             }
             Message::Tile(tiles::Message::Decoration(tiles::decorations::Message::OpenThread(
@@ -1324,6 +1361,35 @@ mod tests {
             state.take_intents(),
             vec![Intent::OpenThread(EventId::from("$root"))]
         );
+    }
+
+    #[test]
+    fn pill_click_emits_open_permalink() {
+        let mut state = State::default();
+        state.open(joined("!design:lattice.test"));
+        let _ = state.update(Message::Tile(tiles::Message::OpenPermalink(
+            "https://matrix.to/#/@alice:lattice.test".to_owned(),
+        )));
+        assert_eq!(
+            state.take_intents(),
+            vec![Intent::OpenPermalink(
+                "https://matrix.to/#/@alice:lattice.test".to_owned()
+            )]
+        );
+    }
+
+    #[test]
+    fn open_asks_the_room_settings() {
+        let mut state = State::default();
+        state.open(joined("!design:lattice.test"));
+        let asked = state.take_outbox().into_iter().any(|command| {
+            matches!(
+                command,
+                Command::Rooms(RoomsCmd::GetRoomSettings { room, .. })
+                    if room == RoomId::from("!design:lattice.test")
+            )
+        });
+        assert!(asked);
     }
 
     #[test]

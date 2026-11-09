@@ -8,6 +8,8 @@ mod links;
 mod login;
 mod loopback;
 mod oidc;
+mod register;
+mod reset;
 mod restore;
 mod server_info;
 mod sso;
@@ -37,6 +39,11 @@ pub struct SessionHandler {
     lock: SessionLock,
     /// The browser logins waiting for the user, so `CancelLogin` can reach them.
     pending: PendingLogins,
+    /// The password registration waiting for the user's answer to its next stage. Locked after
+    /// `lock`, never the other way round.
+    registration: tokio::sync::Mutex<Option<register::Pending>>,
+    /// The password reset whose link was sent, waiting for the new password.
+    reset: tokio::sync::Mutex<Option<reset::Pending>>,
 }
 
 impl AreaHandler for SessionHandler {
@@ -141,6 +148,47 @@ impl AreaHandler for SessionHandler {
             } => {
                 let _guard = self.lock.lock().await;
                 account::deactivate(request, password, erase, ctx).await;
+            }
+            SessionCmd::Register {
+                request,
+                homeserver_url,
+                username,
+                password,
+            } => {
+                let _guard = self.lock.lock().await;
+                let mut slot = self.registration.lock().await;
+                register::start(
+                    request,
+                    homeserver_url,
+                    username,
+                    password,
+                    ctx,
+                    &self.lock,
+                    &mut slot,
+                )
+                .await;
+            }
+            SessionCmd::RegisterContinue { request, auth } => {
+                let _guard = self.lock.lock().await;
+                let mut slot = self.registration.lock().await;
+                register::continue_(request, auth, ctx, &self.lock, &mut slot).await;
+            }
+            SessionCmd::RegisterCancel => *self.registration.lock().await = None,
+            SessionCmd::RequestPasswordReset {
+                request,
+                homeserver_url,
+                email,
+            } => {
+                let mut slot = self.reset.lock().await;
+                reset::request_link(request, homeserver_url, email, ctx, &mut slot).await;
+            }
+            SessionCmd::ResetPassword {
+                request,
+                new_password,
+                logout_devices,
+            } => {
+                let mut slot = self.reset.lock().await;
+                reset::set_password(request, new_password, logout_devices, ctx, &mut slot).await;
             }
             // No session lock: the device commands do not change this session.
             SessionCmd::GetDevices { request } => devices::get_devices(request, ctx).await,

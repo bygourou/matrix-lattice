@@ -4,7 +4,7 @@
 //! network.
 
 use iced::Element;
-use lattice_core::api::session::Password;
+use lattice_core::api::session::{Password, RegisterAuth, RegisterRefusal, RegisterStage};
 use lattice_core::api::{Area, Command, ErrorKind, Event, RequestId, SessionCmd, SessionEvt};
 use ui::screens::auth::{Message, State};
 
@@ -15,7 +15,12 @@ use crate::registry::{Page, PageMsg, PageView};
 /// `login_long`, `login_oidc`, `login_empty`, `login_sso`, `login_offline` (the server cannot
 /// be reached), `login_error` (wrong credentials), `picker` (the server picker is open),
 /// `browser` (waiting for the browser), `browser_failed` (the URL to copy),
-/// `soft_logout` and `soft_logout_error` (re-auth after a soft logout).
+/// `soft_logout` and `soft_logout_error` (re-auth after a soft logout), the create-account
+/// fixtures `register` (empty form), `register_mismatch`, `register_terms`,
+/// `register_email_sent`, `register_captcha`, `register_token`, `register_user_in_use`, and the
+/// password reset fixtures `forgot` (email form), `forgot_email_sent` and `forgot_done`, and the
+/// failures `register_error` (the request fails), `register_busy` (the request is waiting) and
+/// `forgot_error` (the server refuses a weak password).
 pub fn page() -> Page {
     Page {
         name: "auth",
@@ -33,9 +38,53 @@ pub fn page() -> Page {
             "browser_failed",
             "soft_logout",
             "soft_logout_error",
+            "register",
+            "register_mismatch",
+            "register_terms",
+            "register_email_sent",
+            "register_captcha",
+            "register_token",
+            "register_user_in_use",
+            "forgot",
+            "forgot_email_sent",
+            "forgot_done",
+            "register_error",
+            "register_busy",
+            "forgot_error",
         ],
         build,
     }
+}
+
+/// The messages that fill in the registration form, with the repeat `confirm`.
+fn register_form(confirm: &str) -> Vec<Message> {
+    vec![
+        Message::OpenRegister,
+        Message::UsernameChanged("alice".to_owned()),
+        Message::PasswordChanged(Password("secret".to_owned())),
+        Message::ConfirmChanged(Password(confirm.to_owned())),
+    ]
+}
+
+/// The messages that open the reset form and send the reset link to [`GALLERY_EMAIL`].
+fn forgot_sent() -> Vec<Message> {
+    vec![
+        Message::OpenForgot,
+        Message::EmailChanged(GALLERY_EMAIL.to_owned()),
+        Message::Submit,
+    ]
+}
+
+/// The messages that send the reset link, then the new password `password` (repeated once).
+fn forgot_reset(password: &str) -> Vec<Message> {
+    let mut messages = forgot_sent();
+    messages.extend([
+        Message::Submit,
+        Message::PasswordChanged(Password(password.to_owned())),
+        Message::ConfirmChanged(Password(password.to_owned())),
+        Message::Submit,
+    ]);
+    messages
 }
 
 /// The messages a fixture applies after the screen started, to reach its state.
@@ -55,6 +104,30 @@ fn steps(fixture: &str) -> Vec<Message> {
             Message::PickerChanged(GALLERY_SERVER.to_owned()),
         ],
         "browser" | "browser_failed" => vec![Message::Sso(None)],
+        "register" => vec![Message::OpenRegister],
+        "register_mismatch" => register_form("other"),
+        "register_terms"
+        | "register_captcha"
+        | "register_token"
+        | "register_user_in_use"
+        | "register_error"
+        | "register_busy" => {
+            let mut messages = register_form("secret");
+            messages.push(Message::Submit);
+            messages
+        }
+        "register_email_sent" => {
+            let mut messages = register_form("secret");
+            messages.extend([
+                Message::Submit,
+                Message::EmailChanged(GALLERY_EMAIL.to_owned()),
+                Message::Submit,
+            ]);
+            messages
+        }
+        "forgot" => vec![Message::OpenForgot],
+        "forgot_email_sent" => forgot_sent(),
+        "forgot_done" | "forgot_error" => forgot_reset("new-secret"),
         _ => Vec::new(),
     }
 }
@@ -114,6 +187,53 @@ fn answer(command: &Command, fixture: &str) -> Option<Event> {
         Command::Session(SessionCmd::CancelLogin { login }) => {
             SessionEvt::LoginCancelled { request: *login }
         }
+        Command::Session(SessionCmd::Register { request, .. }) => match fixture {
+            "register_busy" => return None,
+            "register_error" => return Some(failure(*request, fixtures::unreachable())),
+            "register_user_in_use" => SessionEvt::RegisterRefused {
+                request: *request,
+                reason: RegisterRefusal::UserInUse,
+            },
+            "register_email_sent" => SessionEvt::RegisterStage {
+                request: *request,
+                stage: RegisterStage::Email,
+            },
+            "register_captcha" => SessionEvt::RegisterStage {
+                request: *request,
+                stage: RegisterStage::Captcha {
+                    fallback_url: CAPTCHA_URL.to_owned(),
+                },
+            },
+            "register_token" => SessionEvt::RegisterStage {
+                request: *request,
+                stage: RegisterStage::Token,
+            },
+            _ => SessionEvt::RegisterStage {
+                request: *request,
+                stage: RegisterStage::Terms {
+                    policies: fixtures::terms(),
+                },
+            },
+        },
+        Command::Session(SessionCmd::RegisterContinue {
+            request,
+            auth: RegisterAuth::Email { email },
+        }) => SessionEvt::RegisterStage {
+            request: *request,
+            stage: RegisterStage::EmailSent {
+                email: email.clone(),
+            },
+        },
+        Command::Session(SessionCmd::RequestPasswordReset { request, .. }) => {
+            SessionEvt::PasswordResetEmailSent { request: *request }
+        }
+        Command::Session(SessionCmd::ResetPassword { request, .. }) => match fixture {
+            "forgot_error" => SessionEvt::PasswordResetRefused {
+                request: *request,
+                reason: RegisterRefusal::WeakPassword,
+            },
+            _ => SessionEvt::PasswordResetDone { request: *request },
+        },
         _ => return None,
     };
     Some(Event::Session(event))
@@ -137,6 +257,12 @@ const UNREACHABLE_SERVER: &str = "fail.example.org";
 /// The URL of the `browser_failed` fixture.
 const BROWSER_URL: &str =
     "https://matrix.org/_matrix/client/v3/login/sso/redirect?redirectUrl=lattice";
+
+/// The address typed in the registration and reset fixtures.
+const GALLERY_EMAIL: &str = "alice@example.org";
+
+/// The captcha page of the `register_captcha` fixture.
+const CAPTCHA_URL: &str = "https://matrix.org/_matrix/static/captcha";
 
 /// The page: the screen, its messages wrapped as [`PageMsg`], and the core it talks to.
 struct AuthPage {
@@ -301,6 +427,117 @@ mod tests {
     fn soft_logout_wrong_password_shows_the_password_error() {
         let out = dump("soft_logout_error");
         assert!(out.contains("Incorrect password."), "{out}");
+    }
+
+    #[test]
+    fn register_shows_the_form_and_the_back_link() {
+        let out = dump("register");
+        for wanted in ["Confirm password", "Create account", "Go back"] {
+            assert!(out.contains(wanted), "{wanted} missing from:\n{out}");
+        }
+    }
+
+    #[test]
+    fn register_mismatch_shows_the_password_error() {
+        let out = dump("register_mismatch");
+        assert!(out.contains("Passwords don't match"), "{out}");
+    }
+
+    #[test]
+    fn register_terms_shows_the_policies_to_accept() {
+        let out = dump("register_terms");
+        for wanted in ["Terms of service", "Privacy policy", "Accept"] {
+            assert!(out.contains(wanted), "{wanted} missing from:\n{out}");
+        }
+    }
+
+    #[test]
+    fn register_email_sent_shows_the_address() {
+        let out = dump("register_email_sent");
+        assert!(out.contains("Check your email to continue"), "{out}");
+        assert!(out.contains(GALLERY_EMAIL), "{out}");
+        assert!(out.contains("I've verified my email"), "{out}");
+    }
+
+    #[test]
+    fn register_captcha_shows_the_captcha_step() {
+        let out = dump("register_captcha");
+        assert!(out.contains("Complete the captcha"), "{out}");
+        assert!(out.contains("Start authentication"), "{out}");
+    }
+
+    #[test]
+    fn register_token_shows_the_token_field() {
+        let out = dump("register_token");
+        assert!(out.contains("Registration token"), "{out}");
+    }
+
+    #[test]
+    fn register_user_in_use_returns_to_the_form_with_the_reason() {
+        let out = dump("register_user_in_use");
+        assert!(out.contains("Someone already has that username."), "{out}");
+        assert!(out.contains("Confirm password"), "{out}");
+    }
+
+    #[test]
+    fn register_error_shows_the_network_error() {
+        let out = dump("register_error");
+        assert!(out.contains("Can't reach the server."), "{out}");
+        assert!(out.contains("Create account"), "{out}");
+    }
+
+    #[test]
+    fn register_busy_shows_the_wait() {
+        let out = dump("register_busy");
+        assert!(out.contains("Working…"), "{out}");
+    }
+
+    #[test]
+    fn forgot_shows_the_email_form() {
+        let out = dump("forgot");
+        assert!(out.contains("Reset your password"), "{out}");
+        assert!(out.contains("Send email"), "{out}");
+    }
+
+    #[test]
+    fn forgot_email_sent_shows_the_reset_link_mail() {
+        let out = dump("forgot_email_sent");
+        assert!(
+            out.contains(&format!("We sent a reset link to {GALLERY_EMAIL}.")),
+            "{out}"
+        );
+        assert!(out.contains("I've verified my email"), "{out}");
+    }
+
+    #[test]
+    fn forgot_done_shows_the_return_to_login() {
+        let out = dump("forgot_done");
+        assert!(out.contains("Your password has been reset."), "{out}");
+        assert!(out.contains("Return to login screen"), "{out}");
+    }
+
+    #[test]
+    fn forgot_error_shows_the_weak_password_refusal() {
+        let out = dump("forgot_error");
+        assert!(
+            out.contains("This password is too weak for this server."),
+            "{out}"
+        );
+        assert!(out.contains("Confirm password"), "{out}");
+    }
+
+    #[test]
+    fn dark_theme_changes_register_shot_pixels() {
+        let _serial = ACTIVE_TOKENS.lock().unwrap_or_else(PoisonError::into_inner);
+        let page = build("register_terms");
+        set_active(Tokens::light());
+        let light = harness::pixels(page.as_ref());
+        set_active(Tokens::dark());
+        let dark = harness::pixels(page.as_ref());
+        set_active(Tokens::default());
+        let (light, dark) = (light.expect("light shot"), dark.expect("dark shot"));
+        assert_eq!((light.0, light.1), (dark.0, dark.1));
+        assert_ne!(&light.2[..4], &dark.2[..4]);
     }
 
     #[test]

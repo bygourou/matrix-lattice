@@ -118,6 +118,7 @@ mod tests {
 
     use super::*;
     use crate::Core;
+    use crate::api::session::Registration;
     use crate::api::{Command, ErrorKind, SessionCmd};
     use crate::test_util::{self, await_event};
 
@@ -223,6 +224,40 @@ mod tests {
             flow_to_vm(&LoginType::Token(TokenLoginType::new())),
             LoginFlow::Token
         );
+    }
+
+    #[test]
+    fn registration_is_oidc_when_the_server_delegates_auth() {
+        let flows = [LoginType::Password(PasswordLoginType::new())];
+
+        let info = to_vm(
+            String::new(),
+            vec![],
+            &flows,
+            Some("https://auth".to_owned()),
+        );
+        assert_eq!(info.registration(), Registration::Oidc);
+    }
+
+    #[test]
+    fn registration_is_password_when_a_password_flow_is_offered() {
+        let flows = [
+            LoginType::Token(TokenLoginType::new()),
+            LoginType::Password(PasswordLoginType::new()),
+        ];
+
+        let info = to_vm(String::new(), vec![], &flows, None);
+        assert_eq!(info.registration(), Registration::Password);
+    }
+
+    #[test]
+    fn registration_is_disabled_without_password_or_delegation() {
+        let flows = [LoginType::Token(TokenLoginType::new())];
+
+        let info = to_vm(String::new(), vec![], &flows, None);
+        assert_eq!(info.registration(), Registration::Disabled);
+        let info = to_vm(String::new(), vec![], &[], None);
+        assert_eq!(info.registration(), Registration::Disabled);
     }
 
     #[test]

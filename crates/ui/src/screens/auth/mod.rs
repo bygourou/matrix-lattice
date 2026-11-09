@@ -5,13 +5,19 @@
 //! [`State::take_outbox`] returns, and the core's answers come back to [`State::on_event`].
 //! When the session is up, [`State::take_outcome`] says who signed in.
 
+mod forgot;
+mod register;
 mod view;
 
 use std::fmt;
 
 use iced::{Element, Task};
-use lattice_core::api::session::{Account, LoginFlow, Password, ServerInfo, SsoProvider};
+use lattice_core::api::session::{
+    Account, LoginFlow, Password, RegisterRefusal, RegisterStage, ServerInfo, SsoProvider,
+};
 use lattice_core::api::{Command, ErrorKind, Event, RequestId, SessionCmd, SessionEvt};
+
+use forgot::ForgotStage;
 
 /// The server the login form asks about before the user picks another one.
 pub const DEFAULT_SERVER: &str = "matrix.org";
@@ -30,8 +36,19 @@ pub struct State {
     picker: Option<Picker>,
     /// The username typed on the login form.
     username: String,
-    /// The password typed on the login or re-auth form. Never printed (see `Debug`).
+    /// The password typed on the login, registration, reset or re-auth form. Never printed (see
+    /// `Debug`).
     password: String,
+    /// The password typed again on the registration or reset form. Never printed.
+    confirm: String,
+    /// The email address typed on the registration or reset form.
+    email: String,
+    /// The registration token typed at the token stage. Never printed.
+    token: String,
+    /// Whether the password reset also signs the other devices out.
+    logout_devices: bool,
+    /// Why the last registration or reset was refused, shown on its form.
+    refusal: Option<RegisterRefusal>,
     /// Why the last attempt failed.
     error: Option<ErrorKind>,
     /// Commands waiting for the app to send them.
@@ -40,8 +57,8 @@ pub struct State {
     outcome: Option<Outcome>,
 }
 
-/// What the screen shows.
-#[derive(Debug, Default, Clone, PartialEq, Eq)]
+/// What the screen shows. Its `Debug` hides the values the user typed (see the `Debug` impl).
+#[derive(Default, Clone, PartialEq, Eq)]
 enum Step {
     /// Asking the core for the saved session.
     #[default]
@@ -52,6 +69,12 @@ enum Step {
     Browser { url: Option<String> },
     /// The session was soft-logged-out: the password signs the same device in again.
     SoftLogout { account: Account },
+    /// The password registration form.
+    Register,
+    /// A registration stage the server asks for.
+    RegisterStage(RegisterStage),
+    /// The password reset, at the given step.
+    Forgot(ForgotStage),
 }
 
 /// The server picker: a server name typed by the user and the check of it, if running.
@@ -85,8 +108,8 @@ pub enum Method {
     Oidc,
 }
 
-/// Screen messages.
-#[derive(Debug, Clone)]
+/// Screen messages. Their `Debug` hides the typed values (see the `Debug` impl).
+#[derive(Clone)]
 pub enum Message {
     /// The user typed in the username field.
     UsernameChanged(String),
@@ -110,6 +133,25 @@ pub enum Message {
     PickerSubmit,
     /// The user closed the server picker.
     PickerCancel,
+    /// The user pressed Create account on the login form.
+    OpenRegister,
+    /// The user pressed Forgotten your password? on the login form.
+    OpenForgot,
+    /// The user pressed Cancel or Go back on a registration or reset page, or the last button
+    /// of a finished reset.
+    Back,
+    /// The user typed in the confirm field of the registration or reset form.
+    ConfirmChanged(Password),
+    /// The user typed in the email field of the registration or reset form.
+    EmailChanged(String),
+    /// The user typed the registration token.
+    TokenChanged(String),
+    /// The user ticked or unticked "sign out of all other sessions" on the reset form.
+    LogoutDevicesChanged(bool),
+    /// The user pressed Resend it at the email stage of a registration.
+    ResendEmail,
+    /// The user opened a link of a registration stage (a policy, the captcha page).
+    OpenLink(String),
 }
 
 impl State {
@@ -165,45 +207,72 @@ impl State {
             }
             Message::PickerSubmit => self.picker_submit(),
             Message::PickerCancel => self.picker = None,
+            Message::OpenRegister => self.open_register(),
+            Message::OpenForgot => self.open_forgot(),
+            Message::Back => self.back(),
+            Message::ConfirmChanged(confirm) => self.confirm = confirm.0,
+            Message::EmailChanged(email) => self.email = email,
+            Message::TokenChanged(token) => self.token = token,
+            Message::LogoutDevicesChanged(on) => self.logout_devices = on,
+            Message::ResendEmail => self.resend_email(),
+            Message::OpenLink(url) => self
+                .outbox
+                .push(Command::Session(SessionCmd::OpenUrl { url })),
         }
         Task::none()
     }
 
-    /// Queues the sign-in of the form: a password login, or a re-auth after a soft logout.
-    /// Nothing happens for a blank field or while a request is running.
+    /// Queues what the form asks for: a password login, a re-auth after a soft logout, or the
+    /// next step of a registration or a password reset. Nothing happens for a blank field, a
+    /// mismatch or while a request is running.
     fn submit(&mut self) {
         if self.pending.is_some() {
             return;
         }
-        let request = RequestId::next();
-        let command = match self.step {
-            Step::Login => {
-                let Some(homeserver_url) = self.login_server() else {
-                    return;
-                };
-                let username = self.username.trim();
-                if username.is_empty() || self.password.trim().is_empty() {
-                    return;
-                }
-                SessionCmd::LoginPassword {
-                    request,
-                    homeserver_url,
-                    username: username.to_owned(),
-                    password: Password(self.password.clone()),
-                }
-            }
-            Step::SoftLogout { .. } => {
-                if self.password.trim().is_empty() {
-                    return;
-                }
-                SessionCmd::ReauthPassword {
-                    request,
-                    password: Password(self.password.clone()),
-                }
-            }
-            Step::Restoring | Step::Browser { .. } => return,
+        match self.step.clone() {
+            Step::Login => self.password_login(),
+            Step::SoftLogout { .. } => self.reauth(),
+            Step::Register => self.register_submit(),
+            Step::RegisterStage(stage) => self.stage_submit(&stage),
+            Step::Forgot(stage) => self.forgot_submit(stage),
+            Step::Restoring | Step::Browser { .. } => {}
+        }
+    }
+
+    /// Queues a password login of the login form.
+    fn password_login(&mut self) {
+        let Some(homeserver_url) = self.login_server() else {
+            return;
         };
-        self.start(command, request);
+        let username = self.username.trim().to_owned();
+        if username.is_empty() || self.password.trim().is_empty() {
+            return;
+        }
+        let request = RequestId::next();
+        self.start(
+            SessionCmd::LoginPassword {
+                request,
+                homeserver_url,
+                username,
+                password: Password(self.password.clone()),
+            },
+            request,
+        );
+    }
+
+    /// Queues the re-auth of the soft-logout page.
+    fn reauth(&mut self) {
+        if self.password.trim().is_empty() {
+            return;
+        }
+        let request = RequestId::next();
+        self.start(
+            SessionCmd::ReauthPassword {
+                request,
+                password: Password(self.password.clone()),
+            },
+            request,
+        );
     }
 
     /// The homeserver of a new login, when the form is open, its server is known, nothing is
@@ -221,6 +290,46 @@ impl State {
     fn start(&mut self, command: SessionCmd, request: RequestId) {
         self.outbox.push(Command::Session(command));
         self.pending = Some(request);
+        self.error = None;
+        self.refusal = None;
+    }
+
+    /// The homeserver of the forms that are not the login form: the server the login form
+    /// shows, when it is known.
+    fn server(&self) -> Option<String> {
+        self.info.as_ref().map(|info| info.homeserver_url.clone())
+    }
+
+    /// Whether the password and its repeat are the same.
+    fn passwords_match(&self) -> bool {
+        self.password == self.confirm
+    }
+
+    /// Back on a registration or reset page: a registration in progress is cancelled, then the
+    /// login form comes back with the server it already showed. Nothing happens while a request
+    /// runs: its answer would arrive after the screen moved on.
+    fn back(&mut self) {
+        if self.pending.is_some() {
+            return;
+        }
+        match self.step {
+            Step::Register | Step::RegisterStage(_) => self.cancel_register(),
+            Step::Forgot(_) => self.back_to_login(),
+            _ => {}
+        }
+    }
+
+    /// The login form, as it was before the registration or the reset: no request is sent and
+    /// the server it showed is kept.
+    fn back_to_login(&mut self) {
+        self.step = Step::Login;
+        self.pending = None;
+        self.password.clear();
+        self.confirm.clear();
+        self.email.clear();
+        self.token.clear();
+        self.logout_devices = false;
+        self.refusal = None;
         self.error = None;
     }
 
@@ -355,6 +464,21 @@ impl State {
                 self.pending = None;
                 self.step = Step::Login;
             }
+            SessionEvt::RegisterStage { request, stage } if self.is_pending(*request) => {
+                self.register_stage(stage.clone());
+            }
+            SessionEvt::RegisterRefused { request, reason } if self.is_pending(*request) => {
+                self.register_refused(reason.clone());
+            }
+            SessionEvt::PasswordResetEmailSent { request } if self.is_pending(*request) => {
+                self.reset_email_sent();
+            }
+            SessionEvt::PasswordResetRefused { request, reason } if self.is_pending(*request) => {
+                self.reset_refused(reason.clone());
+            }
+            SessionEvt::PasswordResetDone { request } if self.is_pending(*request) => {
+                self.reset_done();
+            }
             _ => {}
         }
     }
@@ -370,15 +494,21 @@ impl State {
     }
 
     /// A failed request: the screen goes back to the login form, with the error and the typed
-    /// password cleared. A failed restore opens the login form as well (the default server is
-    /// checked again). A failed re-auth stays on the soft-logout page.
+    /// passwords cleared. A failed restore opens the login form as well (the default server is
+    /// checked again). A failed re-auth stays on the soft-logout page. A failed registration or
+    /// reset stays on its form, with what the user typed except the passwords.
     fn fail(&mut self, kind: ErrorKind) {
         self.pending = None;
         self.password.clear();
+        self.confirm.clear();
         match self.step {
             Step::Restoring => self.show_login(),
             Step::Browser { .. } => self.step = Step::Login,
-            Step::Login | Step::SoftLogout { .. } => {}
+            Step::Login
+            | Step::SoftLogout { .. }
+            | Step::Register
+            | Step::RegisterStage(_)
+            | Step::Forgot(_) => {}
         }
         // Set last: `show_login` starts a request, which clears the error.
         self.error = Some(kind);
@@ -388,6 +518,9 @@ impl State {
     fn signed_in(&mut self, account: Account) {
         self.pending = None;
         self.password.clear();
+        self.confirm.clear();
+        self.email.clear();
+        self.token.clear();
         self.outcome = Some(Outcome::SignedIn(account));
     }
 
@@ -455,10 +588,74 @@ impl fmt::Debug for State {
             .field("picker", &self.picker)
             .field("username", &self.username)
             .field("password", &"<redacted>")
+            .field("confirm", &"<redacted>")
+            .field("email", &"<redacted>")
+            .field("token", &"<redacted>")
+            .field("logout_devices", &self.logout_devices)
+            .field("refusal", &self.refusal)
             .field("error", &self.error)
             .field("outbox", &self.outbox)
             .field("outcome", &self.outcome)
             .finish()
+    }
+}
+
+/// What a `Debug` line shows in place of a value the user typed.
+const REDACTED: &str = "<redacted>";
+
+impl fmt::Debug for Message {
+    /// The email address and the token are not printed; the passwords are not printed either
+    /// (`Password` redacts itself).
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Message::UsernameChanged(value) => {
+                f.debug_tuple("UsernameChanged").field(value).finish()
+            }
+            Message::PasswordChanged(value) => {
+                f.debug_tuple("PasswordChanged").field(value).finish()
+            }
+            Message::Submit => f.write_str("Submit"),
+            Message::Sso(provider) => f.debug_tuple("Sso").field(provider).finish(),
+            Message::Oidc => f.write_str("Oidc"),
+            Message::CancelBrowser => f.write_str("CancelBrowser"),
+            Message::CopyUrl => f.write_str("CopyUrl"),
+            Message::OpenPicker => f.write_str("OpenPicker"),
+            Message::PickerChanged(server) => f.debug_tuple("PickerChanged").field(server).finish(),
+            Message::PickerSubmit => f.write_str("PickerSubmit"),
+            Message::PickerCancel => f.write_str("PickerCancel"),
+            Message::OpenRegister => f.write_str("OpenRegister"),
+            Message::OpenForgot => f.write_str("OpenForgot"),
+            Message::Back => f.write_str("Back"),
+            Message::ConfirmChanged(value) => f.debug_tuple("ConfirmChanged").field(value).finish(),
+            Message::EmailChanged(_) => f.debug_tuple("EmailChanged").field(&REDACTED).finish(),
+            Message::TokenChanged(_) => f.debug_tuple("TokenChanged").field(&REDACTED).finish(),
+            Message::LogoutDevicesChanged(on) => {
+                f.debug_tuple("LogoutDevicesChanged").field(on).finish()
+            }
+            Message::ResendEmail => f.write_str("ResendEmail"),
+            Message::OpenLink(url) => f.debug_tuple("OpenLink").field(url).finish(),
+        }
+    }
+}
+
+impl fmt::Debug for Step {
+    /// The email address of the email stage is not printed.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Step::Restoring => f.write_str("Restoring"),
+            Step::Login => f.write_str("Login"),
+            Step::Browser { url } => f.debug_struct("Browser").field("url", url).finish(),
+            Step::SoftLogout { account } => f
+                .debug_struct("SoftLogout")
+                .field("account", account)
+                .finish(),
+            Step::Register => f.write_str("Register"),
+            Step::RegisterStage(RegisterStage::EmailSent { .. }) => {
+                f.write_str("RegisterStage(EmailSent { email: <redacted> })")
+            }
+            Step::RegisterStage(stage) => f.debug_tuple("RegisterStage").field(stage).finish(),
+            Step::Forgot(stage) => f.debug_tuple("Forgot").field(stage).finish(),
+        }
     }
 }
 
@@ -468,7 +665,7 @@ mod tests {
 
     use super::*;
 
-    fn account() -> Account {
+    pub(super) fn account() -> Account {
         Account {
             user_id: UserId::from("@alice:example.org"),
             device_id: DeviceId::from("LATTICE"),
@@ -476,7 +673,7 @@ mod tests {
         }
     }
 
-    fn info(flows: Vec<LoginFlow>, oidc_issuer: Option<&str>) -> ServerInfo {
+    pub(super) fn info(flows: Vec<LoginFlow>, oidc_issuer: Option<&str>) -> ServerInfo {
         ServerInfo {
             homeserver_url: "https://matrix.example.org".to_owned(),
             versions: vec!["v1.11".to_owned()],
@@ -485,14 +682,14 @@ mod tests {
         }
     }
 
-    fn github() -> SsoProvider {
+    pub(super) fn github() -> SsoProvider {
         SsoProvider {
             id: "github".to_owned(),
             name: "GitHub".to_owned(),
         }
     }
 
-    fn password_and_sso() -> ServerInfo {
+    pub(super) fn password_and_sso() -> ServerInfo {
         info(
             vec![
                 LoginFlow::Password,
@@ -505,14 +702,14 @@ mod tests {
     }
 
     /// The only command in the outbox; the outbox must hold exactly one.
-    fn sent(state: &mut State) -> Command {
+    pub(super) fn sent(state: &mut State) -> Command {
         let mut commands = state.take_outbox();
         assert_eq!(commands.len(), 1, "{commands:?}");
         commands.remove(0)
     }
 
     /// The request of a command that carries one.
-    fn request_of(command: &Command) -> RequestId {
+    pub(super) fn request_of(command: &Command) -> RequestId {
         match command {
             Command::Session(
                 SessionCmd::RestoreSession { request }
@@ -520,20 +717,24 @@ mod tests {
                 | SessionCmd::LoginPassword { request, .. }
                 | SessionCmd::ReauthPassword { request, .. }
                 | SessionCmd::LoginSso { request, .. }
-                | SessionCmd::LoginOidc { request, .. },
+                | SessionCmd::LoginOidc { request, .. }
+                | SessionCmd::Register { request, .. }
+                | SessionCmd::RegisterContinue { request, .. }
+                | SessionCmd::RequestPasswordReset { request, .. }
+                | SessionCmd::ResetPassword { request, .. },
             ) => *request,
             other => panic!("no request in {other:?}"),
         }
     }
 
     /// The request of the single command queued so far.
-    fn sent_request(state: &mut State) -> RequestId {
+    pub(super) fn sent_request(state: &mut State) -> RequestId {
         request_of(&sent(state))
     }
 
     /// A login form for `info`: restored with no saved session, then the default server
     /// answered.
-    fn at_login(info: ServerInfo) -> State {
+    pub(super) fn at_login(info: ServerInfo) -> State {
         let mut state = State::default();
         state.init();
         let restore = sent_request(&mut state);
@@ -549,7 +750,7 @@ mod tests {
     }
 
     /// A login form with a password typed, ready to submit.
-    fn filled_login() -> State {
+    pub(super) fn filled_login() -> State {
         let mut state = at_login(password_and_sso());
         let _ = state.update(Message::UsernameChanged("alice".to_owned()));
         let _ = state.update(Message::PasswordChanged(Password("secret".to_owned())));
@@ -557,7 +758,7 @@ mod tests {
     }
 
     /// A state at the re-auth page after a soft logout while running.
-    fn soft_logged_out() -> State {
+    pub(super) fn soft_logged_out() -> State {
         let mut state = at_login(password_and_sso());
         state.on_event(&Event::Session(SessionEvt::SoftLogout {
             request: None,
@@ -567,7 +768,7 @@ mod tests {
     }
 
     /// Submits the login form and returns the request of the password login.
-    fn submitted(state: &mut State) -> RequestId {
+    pub(super) fn submitted(state: &mut State) -> RequestId {
         let _ = state.update(Message::Submit);
         sent_request(state)
     }
@@ -981,5 +1182,27 @@ mod tests {
         let shown = format!("{state:?}");
         assert!(!shown.contains("secret"), "{shown}");
         assert!(shown.contains("alice"), "{shown}");
+    }
+
+    #[test]
+    fn debug_hides_typed_values_of_messages_and_steps() {
+        let messages = [
+            Message::EmailChanged("alice@example.org".to_owned()),
+            Message::TokenChanged("token-123".to_owned()),
+            Message::ConfirmChanged(Password("hunter2".to_owned())),
+            Message::PasswordChanged(Password("hunter2".to_owned())),
+        ];
+        let shown = format!("{messages:?}");
+        for hidden in ["alice@example.org", "token-123", "hunter2"] {
+            assert!(!shown.contains(hidden), "{shown}");
+        }
+        assert!(shown.contains("EmailChanged(\"<redacted>\")"), "{shown}");
+
+        let step = Step::RegisterStage(RegisterStage::EmailSent {
+            email: "alice@example.org".to_owned(),
+        });
+        let shown = format!("{step:?}");
+        assert!(!shown.contains("alice@example.org"), "{shown}");
+        assert!(shown.contains("EmailSent"), "{shown}");
     }
 }

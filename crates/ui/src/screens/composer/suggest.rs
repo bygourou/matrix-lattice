@@ -61,7 +61,8 @@ pub fn users(query: &str, members: &[Member]) -> Vec<Item> {
         .collect()
 }
 
-/// The row of a member: the ID is inserted, the display name is the label.
+/// The row of a member: the display name (or the ID when there is none) is inserted and shown,
+/// as a mention of the member.
 fn user_item(member: &Member) -> Item {
     let id = member.id.as_str();
     let name = member.display_name.clone().filter(|name| !name.is_empty());
@@ -71,8 +72,9 @@ fn user_item(member: &Member) -> Item {
     } else {
         id.to_owned()
     };
-    Item::new(id, label)
+    Item::new(label.as_str(), label.as_str())
         .with_detail(detail)
+        .with_mention(id)
         .with_leading(Leading::Avatar {
             id: id.to_owned(),
             name,
@@ -200,7 +202,7 @@ mod tests {
             .into_iter()
             .map(|item| item.text)
             .collect();
-        assert_eq!(by_name, ["@alice:example.org"]);
+        assert_eq!(by_name, ["Alice"]);
 
         let by_id: Vec<String> = users("alf", &members)
             .into_iter()
@@ -218,6 +220,18 @@ mod tests {
         let items = users("alf", &members);
         assert_eq!(items[0].label, "@alfred:example.org");
         assert!(items[0].detail.is_empty());
+    }
+
+    #[test]
+    fn users_insert_the_name_and_mention_the_id() {
+        let members = [member(
+            "@alice:example.org",
+            Some("Alice"),
+            MemberState::Joined,
+        )];
+        let items = users("ali", &members);
+        assert_eq!(items[0].text, "Alice");
+        assert_eq!(items[0].mention.as_deref(), Some("@alice:example.org"));
     }
 
     #[test]

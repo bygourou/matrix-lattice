@@ -1,7 +1,8 @@
-//! Fixtures for the tiles page (W6, tasks 6.4b1 and 6.4b2): messages, state, UTD and redacted
-//! rows. Plain `lattice_core::api` rows, no network.
+//! Fixtures for the tiles page (W6, tasks 6.4b1 and 6.4b2, F30c): messages, state, UTD and
+//! redacted rows, and the rows with links and their previews. Plain `lattice_core::api` rows, no
+//! network.
 
-use lattice_core::api::media::MediaRef;
+use lattice_core::api::media::{MediaRef, UrlPreview};
 use lattice_core::api::timeline::{
     EventItem, EventKey, FileInfo, ImageInfo, MembershipChange, MembershipKind, MessageContent,
     MessageKind, ProfileChange, StateChange, TimelineContent, TimelineItem, TimelineItemId,
@@ -27,6 +28,8 @@ pub fn items(name: &str) -> Vec<TimelineItem> {
         "long" => long(),
         "room_tiles_prefs_hidden" => prefs_hidden(),
         "room_tiles_twelve_hour_always" => twelve_hour_always(),
+        "link_previews" | "link_previews_disabled" => link_previews(),
+        "link_previews_image" => link_previews_image(),
         "empty" => Vec::new(),
         _ => state(),
     }
@@ -437,6 +440,80 @@ fn twelve_hour_always() -> Vec<TimelineItem> {
             1_800_000_060_000,
         ),
     ]
+}
+
+/// Text rows with links: two links (two cards), three links (two cards and the button that shows
+/// the third), a link without a preview (no card) and a permalink pill (never previewed).
+fn link_previews() -> Vec<TimelineItem> {
+    vec![
+        day("day-1"),
+        message(
+            "two",
+            "@alice:example.org",
+            Some("Alice"),
+            "Two links: https://example.org/design and https://example.org/roadmap.",
+        ),
+        message(
+            "three",
+            "@bob:example.org",
+            Some("Bob"),
+            "Three: https://example.org/one https://example.org/two https://example.org/three",
+        ),
+        message(
+            "bare",
+            "@carol:example.org",
+            Some("Carol"),
+            "No preview for https://example.org/bare",
+        ),
+        message(
+            "pill",
+            "@carol:example.org",
+            Some("Carol"),
+            "A pill, not a preview: https://matrix.to/#/@alice:example.org",
+        ),
+    ]
+}
+
+/// The rows of `link_previews_image`: a message whose page has a picture. The fixtures answer its
+/// preview with the picture reference, and no fetch answers it: the card keeps its placeholder.
+fn link_previews_image() -> Vec<TimelineItem> {
+    vec![
+        day("day-1"),
+        message(
+            "picture",
+            "@alice:example.org",
+            Some("Alice"),
+            "A page with a picture: https://example.org/image",
+        ),
+    ]
+}
+
+/// The preview the fixtures answer for `url`: a title, a site name and a description for the
+/// example.org pages, none for `bare` and for the other links. The `image` page has a picture
+/// (fetched by nothing in the fixtures: its card shows the loading placeholder).
+pub fn preview_of(url: &str) -> Option<UrlPreview> {
+    let page = url.strip_prefix("https://example.org/")?;
+    if page == "bare" {
+        return None;
+    }
+    let (image, image_width, image_height) = if page == "image" {
+        let image = MediaRef {
+            uri: MxcUri::from("mxc://example.org/page-picture"),
+            source_json: "{}".to_owned(),
+        };
+        (Some(image), Some(800), Some(600))
+    } else {
+        (None, None, None)
+    };
+    Some(UrlPreview {
+        url: url.to_owned(),
+        title: Some(format!("Page {page}")),
+        description: Some(format!("A short description of the {page} page.")),
+        site_name: Some("Example".to_owned()),
+        image,
+        image_width,
+        image_height,
+    })
 }
 
 /// The row with its timestamp set to `timestamp_ms`.

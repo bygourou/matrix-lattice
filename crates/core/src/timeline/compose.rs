@@ -1,5 +1,7 @@
 //! Builds the content of an outgoing text message (W3.2a).
 
+use matrix_sdk::ruma::OwnedUserId;
+use matrix_sdk::ruma::events::Mentions;
 use matrix_sdk::ruma::events::room::message::RoomMessageEventContentWithoutRelation;
 use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
 
@@ -16,6 +18,8 @@ const MARKDOWN: Options = Options::ENABLE_STRIKETHROUGH
 /// `formatted_body` (sanitised HTML); Markdown that is one plain paragraph is sent as
 /// plain text only. Raw HTML typed as Markdown is escaped, never passed through; HTML
 /// typed with [`TextFormat::Html`] is sanitised and its tags removed from the body.
+/// User pills (links to `matrix.to/#/@user`) of Markdown and HTML text are listed in
+/// `m.mentions`, and a Markdown pill is written as its plain label in the body.
 pub(super) fn build(
     text: &str,
     format: TextFormat,
@@ -24,15 +28,21 @@ pub(super) fn build(
     let text = text.trim_end();
     let (body, html) = match format {
         TextFormat::Plain => (text.to_owned(), None),
-        TextFormat::Markdown => (text.to_owned(), markdown_to_html(text)),
+        TextFormat::Markdown => (pill_labels(text), markdown_to_html(text)),
         TextFormat::Html => (
             html_text(text).trim_end().to_owned(),
             Some(clean_html(text)),
         ),
         TextFormat::Rainbow => (text.to_owned(), Some(rainbow_html(text))),
     };
+    let mentions = match format {
+        TextFormat::Markdown | TextFormat::Html => {
+            html.as_deref().map(mentioned_users).unwrap_or_default()
+        }
+        TextFormat::Plain | TextFormat::Rainbow => Vec::new(),
+    };
     let body = body.as_str();
-    match (kind, html) {
+    let mut content = match (kind, html) {
         (TextKind::Text, None) => RoomMessageEventContentWithoutRelation::text_plain(body),
         (TextKind::Text, Some(html)) => {
             RoomMessageEventContentWithoutRelation::text_html(body, html)
@@ -45,7 +55,130 @@ pub(super) fn build(
         (TextKind::Notice, Some(html)) => {
             RoomMessageEventContentWithoutRelation::notice_html(body, html)
         }
+    };
+    if !mentions.is_empty() {
+        content.mentions = Some(Mentions::with_user_ids(mentions));
     }
+    content
+}
+
+/// The href prefix of a matrix.to link, as the HTML of a pill writes it.
+const PILL_HREF: &str = "href=\"https://matrix.to/#/";
+
+/// The Markdown prefix of a matrix.to link, after the label's closing bracket.
+const PILL_LINK: &str = "](https://matrix.to/#/";
+
+/// The user IDs of the matrix.to user links in `html`, in order, without repeats. Room and
+/// event links are not mentions.
+fn mentioned_users(html: &str) -> Vec<OwnedUserId> {
+    let mut users: Vec<OwnedUserId> = Vec::new();
+    for (index, _) in html.match_indices(PILL_HREF) {
+        let rest = &html[index + PILL_HREF.len()..];
+        let target = rest.split('"').next().unwrap_or_default();
+        if let Some(user) = pill_user(target).filter(|user| !users.contains(user)) {
+            users.push(user);
+        }
+    }
+    users
+}
+
+/// The user ID of a matrix.to link target (`@user%3Aserver?via=…`), `None` for anything else.
+fn pill_user(target: &str) -> Option<OwnedUserId> {
+    let decoded = percent_decode(target);
+    let id = decoded.split('?').next()?.split('/').next()?;
+    if !id.starts_with('@') || !id.contains(':') {
+        return None;
+    }
+    OwnedUserId::try_from(id).ok()
+}
+
+/// `text` with its `%XX` escapes decoded; a malformed escape is kept as it is.
+fn percent_decode(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+    while index < bytes.len() {
+        let escape = bytes
+            .get(index + 1..index + 3)
+            .filter(|_| bytes[index] == b'%')
+            .and_then(|hex| std::str::from_utf8(hex).ok())
+            .and_then(|hex| u8::from_str_radix(hex, 16).ok());
+        match escape {
+            Some(byte) => {
+                out.push(byte);
+                index += 3;
+            }
+            None => {
+                out.push(bytes[index]);
+                index += 1;
+            }
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// `markdown` with each link to a matrix.to link (`[label](https://matrix.to/#/…)`) replaced by
+/// its label, unescaped. Other text is kept as it is.
+fn pill_labels(markdown: &str) -> String {
+    let mut out = String::with_capacity(markdown.len());
+    let mut rest = markdown;
+    while let Some(start) = rest.find('[') {
+        out.push_str(&rest[..start]);
+        let after = &rest[start + 1..];
+        // An odd number of backslashes before the bracket escapes it.
+        let trailing = out.len() - out.trim_end_matches('\\').len();
+        match pill_link(after).filter(|_| trailing.is_multiple_of(2)) {
+            Some((label, len)) => {
+                out.push_str(&label);
+                rest = &after[len..];
+            }
+            None => {
+                out.push('[');
+                rest = after;
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+/// The label of the matrix.to link at the start of `after` (the text following a `[`), and
+/// how many bytes of `after` it spans.
+fn pill_link(after: &str) -> Option<(String, usize)> {
+    let mut escaped = false;
+    let mut end = None;
+    for (index, c) in after.char_indices() {
+        if escaped {
+            escaped = false;
+        } else if c == '\\' {
+            escaped = true;
+        } else if c == ']' {
+            end = Some(index);
+            break;
+        }
+    }
+    let end = end?;
+    let tail = after[end..].strip_prefix(PILL_LINK)?;
+    let close = tail.find(')')?;
+    let len = end + PILL_LINK.len() + close + 1;
+    Some((unescape_label(&after[..end]), len))
+}
+
+/// A Markdown label with its `\[`, `\]` and `\\` escapes removed.
+fn unescape_label(label: &str) -> String {
+    let mut out = String::with_capacity(label.len());
+    let mut chars = label.chars().peekable();
+    while let Some(c) = chars.next() {
+        match (c, chars.peek()) {
+            ('\\', Some('[' | ']' | '\\')) => {
+                if let Some(next) = chars.next() {
+                    out.push(next);
+                }
+            }
+            _ => out.push(c),
+        }
+    }
+    out
 }
 
 /// User HTML sanitised, keeping the Matrix spoiler and colour attributes.
@@ -62,14 +195,25 @@ fn clean_html(html: &str) -> String {
 
 /// The text of `html`: its tags removed and the basic entities unescaped.
 fn html_text(html: &str) -> String {
+    // A new paragraph starts a line, as a line break does.
+    let html = html.replace("</p><p>", "<br>");
     let mut text = String::with_capacity(html.len());
+    let mut tag = String::new();
     let mut in_tag = false;
     for c in html.chars() {
         match c {
-            '<' => in_tag = true,
-            '>' if in_tag => in_tag = false,
-            _ if !in_tag => text.push(c),
-            _ => {}
+            '<' => {
+                in_tag = true;
+                tag.clear();
+            }
+            '>' if in_tag => {
+                in_tag = false;
+                if is_line_break(&tag) {
+                    text.push('\n');
+                }
+            }
+            _ if in_tag => tag.push(c),
+            _ => text.push(c),
         }
     }
     // `&amp;` last, so that `&amp;lt;` becomes `&lt;` and not `<`.
@@ -78,6 +222,12 @@ fn html_text(html: &str) -> String {
         .replace("&quot;", "\"")
         .replace("&#39;", "'")
         .replace("&amp;", "&")
+}
+
+/// Whether a tag, without its brackets, is a line break: `br` in any of its spellings.
+fn is_line_break(tag: &str) -> bool {
+    let name = tag.trim().trim_end_matches('/').trim();
+    name.eq_ignore_ascii_case("br")
 }
 
 /// Each character of `text` in its own colour, hue turning once over the text, as Element's
@@ -317,5 +467,90 @@ mod tests {
         let emote = build("hi", TextFormat::Rainbow, TextKind::Emote);
         assert!(matches!(emote.msgtype, MessageType::Emote(_)));
         assert!(parts(&emote).1.is_some());
+    }
+
+    /// The user IDs in `m.mentions`, as strings; empty when there is no `m.mentions`.
+    fn mentioned(content: &RoomMessageEventContentWithoutRelation) -> Vec<String> {
+        content
+            .mentions
+            .as_ref()
+            .map(|mentions| mentions.user_ids.iter().map(ToString::to_string).collect())
+            .unwrap_or_default()
+    }
+
+    #[test]
+    fn markdown_pill_sets_mentions_and_plain_label() {
+        let content = build(
+            "hi [Al\\[ice\\]](https://matrix.to/#/@alice:example.org) there",
+            TextFormat::Markdown,
+            TextKind::Text,
+        );
+
+        let (body, formatted) = parts(&content);
+        assert_eq!(body, "hi Al[ice] there");
+        let html = formatted.expect("formatted body");
+        assert!(
+            html.contains("href=\"https://matrix.to/#/@alice:example.org\""),
+            "{html}"
+        );
+        assert_eq!(mentioned(&content), vec!["@alice:example.org".to_owned()]);
+    }
+
+    #[test]
+    fn html_pill_sets_mentions() {
+        let content = build(
+            "<a href=\"https://matrix.to/#/%40carol%3Aexample.org?via=example.org\">Carol</a> \
+             and <a href=\"https://matrix.to/#/@carol:example.org\">Carol</a>",
+            TextFormat::Html,
+            TextKind::Text,
+        );
+
+        let (body, formatted) = parts(&content);
+        assert_eq!(body, "Carol and Carol");
+        assert!(formatted.is_some());
+        assert_eq!(mentioned(&content), vec!["@carol:example.org".to_owned()]);
+    }
+
+    #[test]
+    fn plain_text_has_no_mentions() {
+        let content = build(
+            "@alice:example.org https://matrix.to/#/@alice:example.org",
+            TextFormat::Plain,
+            TextKind::Text,
+        );
+
+        assert!(content.mentions.is_none());
+    }
+
+    #[test]
+    fn html_body_keeps_line_breaks() {
+        let content = build(
+            "line one<br>line <a href=\"https://matrix.to/#/@a:x\">A</a>",
+            TextFormat::Html,
+            TextKind::Text,
+        );
+        let (body, _) = parts(&content);
+        assert_eq!(body, "line one\nline A");
+        let content = build(
+            "<p>one</p><p>two<br />three</p>",
+            TextFormat::Html,
+            TextKind::Text,
+        );
+        let (body, _) = parts(&content);
+        assert_eq!(body, "one\ntwo\nthree");
+    }
+
+    #[test]
+    fn room_link_is_not_a_mention() {
+        let content = build(
+            "see [the room](https://matrix.to/#/#room:example.org)",
+            TextFormat::Markdown,
+            TextKind::Text,
+        );
+
+        // The label is the body; a room is not a user, so no mentions at all.
+        let (body, _) = parts(&content);
+        assert_eq!(body, "see the room");
+        assert!(content.mentions.is_none());
     }
 }

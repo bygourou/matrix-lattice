@@ -11,7 +11,9 @@ use lattice_core::api::crypto::{BackupStatus, DeviceVerification, RecoveryStatus
 use lattice_core::api::rooms::{ChatCategory, NotifyMode, RoomsCmd, RoomsEvt};
 use lattice_core::api::search::{IndexState, SearchCmd, SearchEvt};
 use lattice_core::api::session::{EmailValidation, Password};
-use lattice_core::api::settings::{DEVELOPER_MODE, EVENT_INDEXING, SEND_READ_RECEIPTS};
+use lattice_core::api::settings::{
+    DEVELOPER_MODE, EVENT_INDEXING, SEND_READ_RECEIPTS, SettingLevel,
+};
 use lattice_core::api::{
     Area, Command, CryptoCmd, CryptoEvt, DeviceId, ErrorKind, Event, RequestId, SessionCmd,
     SessionEvt, SettingsCmd, SettingsEvt,
@@ -627,11 +629,16 @@ fn answer_loads(state: &mut State, fixture: &str) {
                     "preferences_failed" => failure(Area::Settings, request),
                     _ => Event::Settings(SettingsEvt::All {
                         request,
+                        values: match level {
+                            SettingLevel::Device => {
+                                fixtures::device_settings(fixture == "preferences_switched")
+                            }
+                            _ => fixtures::account_settings(
+                                fixture == "sidebar_all_rooms_on",
+                                fixture == "preferences_switched",
+                            ),
+                        },
                         level,
-                        values: fixtures::account_settings(
-                            fixture == "sidebar_all_rooms_on",
-                            fixture == "preferences_switched",
-                        ),
                     }),
                 }
             }
@@ -1563,6 +1570,7 @@ mod tests {
             "{out}"
         );
         assert!(out.contains("Timeline"), "{out}");
+        assert!(out.contains("Link previews"), "{out}");
         assert!(out.contains("Room directory"), "{out}");
         assert!(!out.contains("Loading preferences"), "{out}");
         assert!(!out.contains("Try again"), "{out}");

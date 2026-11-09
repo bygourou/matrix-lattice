@@ -1,9 +1,9 @@
-//! Account display settings the timelines and the composers read (the Preferences tab's
-//! switches): the timestamp format and visibility, which membership and profile events and
-//! redactions are shown, the typing line, the read receipts, and the composer's send key, format,
-//! emoji suggestions, trailing colon and typing notices. The values come from the account
-//! settings (`SettingLevel::Account`) and are kept by the app, which hands them to the room,
-//! thread and composer views.
+//! Display settings the timelines and the composers read (the Preferences tab's switches): the
+//! timestamp format and visibility, which membership and profile events and redactions are shown,
+//! the typing line, the read receipts, the composer's send key, format, emoji suggestions, trailing
+//! colon and typing notices, and the link previews. Most values come from the account settings
+//! (`SettingLevel::Account`); the link previews are device settings (`SettingLevel::Device`). The
+//! app keeps them and hands them to the room, thread and composer views.
 
 use std::collections::BTreeMap;
 
@@ -11,10 +11,11 @@ use lattice_core::api::settings::{
     ALWAYS_SHOW_TIMESTAMPS, BoolSetting, CTRL_ENTER_TO_SEND, CTRL_F_FOR_SEARCH,
     INSERT_TRAILING_COLON, SEND_READ_RECEIPTS, SEND_TYPING_NOTIFICATIONS, SHOW_AVATAR_CHANGES,
     SHOW_DISPLAYNAME_CHANGES, SHOW_JOIN_LEAVES, SHOW_READ_RECEIPTS, SHOW_REDACTIONS,
-    SHOW_TYPING_NOTIFICATIONS, SUGGEST_EMOJI, TWELVE_HOUR_TIMESTAMPS, USE_MARKDOWN,
+    SHOW_TYPING_NOTIFICATIONS, SUGGEST_EMOJI, TWELVE_HOUR_TIMESTAMPS, URL_PREVIEWS,
+    URL_PREVIEWS_E2EE, USE_MARKDOWN,
 };
 
-/// The display and composer switches, one field per account setting.
+/// The display and composer switches, one field per account or device setting.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DisplayPrefs {
     /// 12-hour timestamps instead of 24-hour.
@@ -47,6 +48,10 @@ pub struct DisplayPrefs {
     pub insert_trailing_colon: bool,
     /// Ctrl+F opens the message search of the room (otherwise the key does nothing).
     pub ctrl_f_for_search: bool,
+    /// Link previews are shown in unencrypted rooms (device level).
+    pub url_previews: bool,
+    /// Link previews are shown in encrypted rooms (device level).
+    pub url_previews_e2ee: bool,
 }
 
 impl Default for DisplayPrefs {
@@ -68,6 +73,8 @@ impl Default for DisplayPrefs {
             suggest_emoji: SUGGEST_EMOJI.default,
             insert_trailing_colon: INSERT_TRAILING_COLON.default,
             ctrl_f_for_search: CTRL_F_FOR_SEARCH.default,
+            url_previews: URL_PREVIEWS.default,
+            url_previews_e2ee: URL_PREVIEWS_E2EE.default,
         }
     }
 }
@@ -75,7 +82,7 @@ impl Default for DisplayPrefs {
 /// The field of a switch, borrowed mutably from the prefs.
 type Field = fn(&mut DisplayPrefs) -> &mut bool;
 
-/// The setting behind each field, by its key.
+/// The account setting behind each field, by its key.
 const SETTINGS: [(BoolSetting, Field); 15] = [
     (TWELVE_HOUR_TIMESTAMPS, |p| &mut p.twelve_hour_timestamps),
     (ALWAYS_SHOW_TIMESTAMPS, |p| &mut p.always_show_timestamps),
@@ -100,20 +107,55 @@ const SETTINGS: [(BoolSetting, Field); 15] = [
     (CTRL_F_FOR_SEARCH, |p| &mut p.ctrl_f_for_search),
 ];
 
+/// The device setting behind each field, by its key.
+const DEVICE_SETTINGS: [(BoolSetting, Field); 2] = [
+    (URL_PREVIEWS, |p| &mut p.url_previews),
+    (URL_PREVIEWS_E2EE, |p| &mut p.url_previews_e2ee),
+];
+
 impl DisplayPrefs {
-    /// Reads every switch from the settings of an account. Absent keys take their defaults.
+    /// Reads every account switch from the settings of an account, on the defaults of the other
+    /// fields. Absent keys take their defaults.
     pub fn from_values(values: &BTreeMap<String, serde_json::Value>) -> Self {
         let mut prefs = Self::default();
-        for (setting, field) in SETTINGS {
-            *field(&mut prefs) = setting.read(values.get(setting.key));
-        }
+        prefs.set_account_values(values);
         prefs
     }
 
-    /// Applies one changed setting. Returns `true` when `key` is one of the switches (the value
-    /// read, the default when `value` is absent). Other keys change nothing and return `false`.
+    /// Reads every account switch from the settings of an account. Absent keys take their defaults.
+    /// The device fields (the link previews) are not touched.
+    pub fn set_account_values(&mut self, values: &BTreeMap<String, serde_json::Value>) {
+        for (setting, field) in SETTINGS {
+            *field(self) = setting.read(values.get(setting.key));
+        }
+    }
+
+    /// Reads the device switches (the link previews) from the settings of this device. Absent keys
+    /// take their defaults. The account fields are not touched.
+    pub fn from_device_values(&mut self, values: &BTreeMap<String, serde_json::Value>) {
+        for (setting, field) in DEVICE_SETTINGS {
+            *field(self) = setting.read(values.get(setting.key));
+        }
+    }
+
+    /// Applies one changed account setting. Returns `true` when `key` is one of the account
+    /// switches (the value read, the default when `value` is absent). Other keys, the device ones
+    /// included, change nothing and return `false`.
     pub fn apply(&mut self, key: &str, value: Option<&serde_json::Value>) -> bool {
         let Some((setting, field)) = SETTINGS.iter().find(|(setting, _)| setting.key == key) else {
+            return false;
+        };
+        *field(self) = setting.read(value);
+        true
+    }
+
+    /// Applies one changed device setting. Returns `true` when `key` is one of the device switches.
+    /// Other keys, the account ones included, change nothing and return `false`.
+    pub fn apply_device(&mut self, key: &str, value: Option<&serde_json::Value>) -> bool {
+        let Some((setting, field)) = DEVICE_SETTINGS
+            .iter()
+            .find(|(setting, _)| setting.key == key)
+        else {
             return false;
         };
         *field(self) = setting.read(value);
@@ -206,6 +248,54 @@ mod tests {
         let mut values = BTreeMap::new();
         values.insert("ctrlFForSearch".to_owned(), serde_json::json!(false));
         assert!(!DisplayPrefs::from_values(&values).ctrl_f_for_search);
+    }
+
+    #[test]
+    fn device_prefs_apply_only_url_keys() {
+        let mut prefs = DisplayPrefs::default();
+        assert!(prefs.apply_device("urlPreviewsEnabled", Some(&serde_json::json!(false))));
+        assert!(!prefs.url_previews);
+        assert!(prefs.apply_device("urlPreviewsEnabled_e2ee", Some(&serde_json::json!(true))));
+        assert!(prefs.url_previews_e2ee);
+        assert!(prefs.apply_device("urlPreviewsEnabled", None));
+        assert!(prefs.url_previews);
+
+        let before = prefs;
+        assert!(!prefs.apply_device("showJoinLeaves", Some(&serde_json::json!(false))));
+        assert!(!prefs.apply_device("enableEventIndexing", Some(&serde_json::json!(false))));
+        assert_eq!(prefs, before);
+
+        // The account keys are not device keys.
+        assert!(!prefs.apply("urlPreviewsEnabled", Some(&serde_json::json!(false))));
+        assert_eq!(prefs, before);
+    }
+
+    #[test]
+    fn account_values_keep_device_fields() {
+        let mut prefs = DisplayPrefs::default();
+        prefs.apply_device("urlPreviewsEnabled", Some(&serde_json::json!(false)));
+        prefs.apply_device("urlPreviewsEnabled_e2ee", Some(&serde_json::json!(true)));
+
+        let mut values = BTreeMap::new();
+        values.insert("showJoinLeaves".to_owned(), serde_json::json!(false));
+        prefs.set_account_values(&values);
+        assert!(!prefs.show_join_leaves);
+        assert!(!prefs.url_previews);
+        assert!(prefs.url_previews_e2ee);
+
+        // A fresh read from the account has the device defaults, the app keeps its own.
+        let read = DisplayPrefs::from_values(&values);
+        assert_eq!(read.url_previews, URL_PREVIEWS.default);
+        assert!(!read.show_join_leaves);
+
+        // Device values set only the device fields.
+        let mut device = BTreeMap::new();
+        device.insert("urlPreviewsEnabled".to_owned(), serde_json::json!(false));
+        let mut prefs = DisplayPrefs::default();
+        prefs.from_device_values(&device);
+        assert!(!prefs.url_previews);
+        assert_eq!(prefs.url_previews_e2ee, URL_PREVIEWS_E2EE.default);
+        assert_eq!(prefs.show_join_leaves, SHOW_JOIN_LEAVES.default);
     }
 
     #[test]

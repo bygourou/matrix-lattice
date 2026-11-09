@@ -195,6 +195,55 @@ pub enum SessionCmd {
         /// The account password.
         password: Password,
     },
+    /// Starts a password registration, or restarts it (the pending one is dropped). The server's
+    /// user-interactive auth stages are answered one by one: the answer is
+    /// [`SessionEvt::RegisterStage`] for the next stage, [`SessionEvt::LoggedIn`] when the account
+    /// is created, [`SessionEvt::RegisterRefused`] or an error. Needs [`ServerInfo::registration()`]
+    /// to be [`Registration::Password`].
+    Register {
+        /// Echoed back in the answer.
+        request: RequestId,
+        /// The homeserver URL from [`ServerInfo::homeserver_url`].
+        homeserver_url: String,
+        /// The local part of the user ID to create.
+        username: String,
+        /// The password of the new account.
+        password: Password,
+    },
+    /// Answers the stage the last [`SessionEvt::RegisterStage`] asked for. Same answers as
+    /// [`SessionCmd::Register`]. Without a pending registration, or with an answer the pending stage
+    /// does not take, it is an error (`ErrorKind::Other`).
+    RegisterContinue {
+        /// Echoed back in the answer.
+        request: RequestId,
+        /// What the user did at the stage.
+        auth: RegisterAuth,
+    },
+    /// Drops the pending registration. No answer.
+    RegisterCancel,
+    /// Asks the server to send a password reset link to `email`. Answered by
+    /// [`SessionEvt::PasswordResetEmailSent`], [`SessionEvt::PasswordResetRefused`] (no account
+    /// with this email) or an error.
+    RequestPasswordReset {
+        /// Echoed back in the answer.
+        request: RequestId,
+        /// The homeserver URL the account lives on.
+        homeserver_url: String,
+        /// The email address of the account.
+        email: String,
+    },
+    /// Sets the new password, once the link of the last [`SessionCmd::RequestPasswordReset`] was
+    /// clicked. Does not log in. Answered by [`SessionEvt::PasswordResetDone`], by
+    /// [`SessionEvt::PasswordResetRefused`] (`NotConfirmed` while the link is not clicked,
+    /// `WeakPassword`) or an error.
+    ResetPassword {
+        /// Echoed back in the answer.
+        request: RequestId,
+        /// The new password.
+        new_password: Password,
+        /// Also sign the other devices out.
+        logout_devices: bool,
+    },
 }
 
 /// Events from the session area.
@@ -301,6 +350,41 @@ pub enum SessionEvt {
         /// Our devices.
         devices: OwnDevices,
     },
+    /// The homeserver asks for a stage of the registration in progress: show its screen, then send
+    /// the matching [`SessionCmd::RegisterContinue`].
+    RegisterStage {
+        /// The request being answered.
+        request: RequestId,
+        /// The stage to show.
+        stage: RegisterStage,
+    },
+    /// The registration was refused. A refused stage keeps the pending registration (retry it, or
+    /// [`SessionCmd::RegisterCancel`]); a refused start leaves none. `UserInUse`, `InvalidUsername`,
+    /// `Exclusive` and `WeakPassword` end the registration too: the UI must send a new
+    /// [`SessionCmd::Register`] (with another username or password) to try again.
+    RegisterRefused {
+        /// The request being answered.
+        request: RequestId,
+        /// Why.
+        reason: RegisterRefusal,
+    },
+    /// Answer to [`SessionCmd::RequestPasswordReset`]: the reset link is sent.
+    PasswordResetEmailSent {
+        /// The request being answered.
+        request: RequestId,
+    },
+    /// The password reset was refused: see the reason in [`SessionCmd::ResetPassword`].
+    PasswordResetRefused {
+        /// The request being answered.
+        request: RequestId,
+        /// Why.
+        reason: RegisterRefusal,
+    },
+    /// Answer to [`SessionCmd::ResetPassword`]: the password is changed. Nothing is logged in.
+    PasswordResetDone {
+        /// The request being answered.
+        request: RequestId,
+    },
 }
 
 /// Our own devices, for the Sessions settings tab.
@@ -404,6 +488,33 @@ pub struct ServerInfo {
     pub oidc_issuer: Option<String>,
 }
 
+impl ServerInfo {
+    /// How people sign up. A server that delegates auth to an OIDC provider (MAS) signs up in the
+    /// provider's page. Otherwise a server offering the password flow takes a password. Other
+    /// servers have sign-up closed or not offered. Whether a password server accepts sign-ups at
+    /// all is only known from the first registration call.
+    pub fn registration(&self) -> Registration {
+        if self.oidc_issuer.is_some() {
+            Registration::Oidc
+        } else if self.login_flows.contains(&LoginFlow::Password) {
+            Registration::Password
+        } else {
+            Registration::Disabled
+        }
+    }
+}
+
+/// How people can create an account on a homeserver.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Registration {
+    /// The server takes a username and a password (the user-interactive auth stages apply).
+    Password,
+    /// Sign-up happens in the OIDC provider's browser page.
+    Oidc,
+    /// Sign-up is closed, or not offered by this server.
+    Disabled,
+}
+
 /// One login flow offered by a homeserver.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum LoginFlow {
@@ -427,4 +538,99 @@ pub struct SsoProvider {
     pub id: String,
     /// Display name, for the button label.
     pub name: String,
+}
+
+/// What the user did at a registration stage, sent with [`SessionCmd::RegisterContinue`].
+/// `Debug` hides the email address and the token, like [`Password`].
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum RegisterAuth {
+    /// Accepts the terms of service shown at [`RegisterStage::Terms`].
+    AcceptTerms,
+    /// The email address to verify, at [`RegisterStage::Email`] (or to send again at
+    /// [`RegisterStage::EmailSent`]).
+    Email {
+        /// The address the server sends the verification link to.
+        email: String,
+    },
+    /// The verification link was clicked, at [`RegisterStage::EmailSent`].
+    EmailConfirmed,
+    /// The registration token, at [`RegisterStage::Token`].
+    Token {
+        /// The token the server gave the user.
+        token: String,
+    },
+    /// The captcha was solved in the browser, at [`RegisterStage::Captcha`].
+    CaptchaDone,
+}
+
+impl std::fmt::Debug for RegisterAuth {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::AcceptTerms => f.write_str("AcceptTerms"),
+            Self::Email { .. } => f.write_str("Email { email: <redacted> }"),
+            Self::EmailConfirmed => f.write_str("EmailConfirmed"),
+            Self::Token { .. } => f.write_str("Token { token: <redacted> }"),
+            Self::CaptchaDone => f.write_str("CaptchaDone"),
+        }
+    }
+}
+
+/// A registration stage the homeserver asks the user to complete, in [`SessionEvt::RegisterStage`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum RegisterStage {
+    /// Terms of service to accept: answer [`RegisterAuth::AcceptTerms`].
+    Terms {
+        /// The policies to show, one link each.
+        policies: Vec<TermsPolicy>,
+    },
+    /// An email address to verify: answer [`RegisterAuth::Email`].
+    Email,
+    /// The verification link is sent to `email`: answer [`RegisterAuth::EmailConfirmed`] once it
+    /// was clicked (or [`RegisterAuth::Email`] to send it again).
+    EmailSent {
+        /// The address the link was sent to.
+        email: String,
+    },
+    /// A registration token: answer [`RegisterAuth::Token`].
+    Token,
+    /// A captcha: open `fallback_url` in the browser, then answer [`RegisterAuth::CaptchaDone`].
+    Captcha {
+        /// The page that solves the captcha for this registration.
+        fallback_url: String,
+    },
+    /// The server asks for stages this client cannot complete: the registration is over.
+    Unsupported,
+}
+
+/// One policy of the terms of service at registration, in its English version when there is one.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TermsPolicy {
+    /// The name of the document, for the link label.
+    pub name: String,
+    /// The link to the document.
+    pub url: String,
+}
+
+/// Why a registration or a password reset was refused, in [`SessionEvt::RegisterRefused`] and
+/// [`SessionEvt::PasswordResetRefused`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum RegisterRefusal {
+    /// The username is taken.
+    UserInUse,
+    /// The username is not allowed by the server.
+    InvalidUsername,
+    /// The password is too weak for the server.
+    WeakPassword,
+    /// The username is reserved for an application service.
+    Exclusive,
+    /// Sign-up is closed on this server.
+    Disabled,
+    /// The email address is already used by another account.
+    EmailInUse,
+    /// No account has this email address (password reset).
+    EmailNotFound,
+    /// The link was not clicked yet (email stage, or password reset).
+    NotConfirmed,
+    /// Any other refusal, such as a wrong registration token.
+    Other,
 }

@@ -75,6 +75,13 @@ pub enum MediaCmd {
         /// Output height in pixels.
         height: u32,
     },
+    /// Asks the homeserver for the link preview of `url`; answers [`MediaEvt::UrlPreview`].
+    UrlPreview {
+        /// Echoed back in the answer.
+        request: RequestId,
+        /// The link to preview; only http and https links reach the server.
+        url: String,
+    },
 }
 
 /// Events from the media area.
@@ -119,4 +126,33 @@ pub enum MediaEvt {
         /// `width * height * 4` bytes, RGBA.
         rgba: Vec<u8>,
     },
+    /// Answer to [`MediaCmd::UrlPreview`]. `preview` is `None` when the link has nothing to
+    /// show, or is not http or https.
+    UrlPreview {
+        /// The request being answered.
+        request: RequestId,
+        /// The link asked for.
+        url: String,
+        /// What the homeserver knows about the link, if anything.
+        preview: Option<UrlPreview>,
+    },
+}
+
+/// The link preview of a URL, as the homeserver extracted it (OpenGraph-like).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct UrlPreview {
+    /// The link previewed.
+    pub url: String,
+    /// The page title (`og:title`).
+    pub title: Option<String>,
+    /// The page description (`og:description`).
+    pub description: Option<String>,
+    /// The site name (`og:site_name`).
+    pub site_name: Option<String>,
+    /// The preview image, unencrypted, as a plain media reference.
+    pub image: Option<MediaRef>,
+    /// Width of the image in pixels, when the server knows it.
+    pub image_width: Option<u32>,
+    /// Height of the image in pixels, when the server knows it.
+    pub image_height: Option<u32>,
 }

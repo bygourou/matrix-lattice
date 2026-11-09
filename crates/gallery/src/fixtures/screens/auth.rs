@@ -1,6 +1,6 @@
 //! Fixtures for the auth page (W6): plain `lattice_core::api` data, no network.
 
-use lattice_core::api::session::{Account, LoginFlow, ServerInfo, SsoProvider};
+use lattice_core::api::session::{Account, LoginFlow, ServerInfo, SsoProvider, TermsPolicy};
 use lattice_core::api::{DeviceId, ErrorKind, UserId};
 
 /// The homeserver of the default fixtures.
@@ -68,6 +68,20 @@ pub fn account() -> Account {
         device_id: DeviceId::from("LATTICE01"),
         homeserver_url: HOMESERVER.to_owned(),
     }
+}
+
+/// The policies the `register_terms` fixture asks the user to accept.
+pub fn terms() -> Vec<TermsPolicy> {
+    vec![
+        TermsPolicy {
+            name: "Privacy policy".to_owned(),
+            url: "https://matrix.org/privacy".to_owned(),
+        },
+        TermsPolicy {
+            name: "Terms of service".to_owned(),
+            url: "https://matrix.org/terms".to_owned(),
+        },
+    ]
 }
 
 /// The failure of a wrong username or password.

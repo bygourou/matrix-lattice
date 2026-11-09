@@ -87,6 +87,15 @@ pub enum SessionError {
     /// A sign-out that lists our own device: the server is not asked. Log out instead.
     #[error("the current device is signed out with logout")]
     OwnDeviceRefused,
+    /// A registration answer with no registration in progress.
+    #[error("no registration in progress")]
+    NoRegistration,
+    /// The answer does not match the stage the server asked for.
+    #[error("the answer does not match the registration stage")]
+    StageMismatch,
+    /// A password reset set without a link requested first.
+    #[error("no password reset in progress")]
+    NoReset,
     /// The keyring failed.
     #[error(transparent)]
     Port(#[from] PortError),
@@ -139,6 +148,9 @@ impl SessionError {
             | Self::BlankDeviceName
             | Self::NoDevices
             | Self::OwnDeviceRefused
+            | Self::NoRegistration
+            | Self::StageMismatch
+            | Self::NoReset
             | Self::Port(_)
             | Self::Io(_)
             | Self::Json(_)

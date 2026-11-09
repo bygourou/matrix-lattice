@@ -1,0 +1,742 @@
+//! Link previews under the messages (F30c): a card for the first links of a text, notice or
+//! emote message, from the core's preview of each link (`MediaCmd::UrlPreview`). Each link is
+//! asked once. The tiles decide whether previews are on (`enabled`): the account settings, the
+//! room flag and the encryption of the room. A card with nothing to show (no title, no
+//! description, no image) is left out. At most [`VISIBLE_CARDS`] cards are drawn per message
+//! until the user shows the others. Permalinks are never previewed: they are pills.
+
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
+
+use iced::widget::{Column, container, row, text};
+use iced::{Background, Border, Element, Length, Task, Theme};
+use lattice_core::api::media::{MediaRef, ThumbnailSize, UrlPreview};
+use lattice_core::api::timeline::{
+    MessageKind, TimelineContent, TimelineItem, TimelineItemId, TimelineItemKind,
+};
+use lattice_core::api::{Command, MediaCmd, MediaEvt, RequestId};
+
+use super::media::Bytes;
+use crate::t;
+use crate::theme::Tokens;
+use crate::widgets::button;
+use crate::widgets::icon::{Icon, icon_button_labelled};
+use crate::widgets::media::image::{ImageView, Message as ImageMessage};
+
+/// Cards drawn per message before the user shows the others.
+const VISIBLE_CARDS: usize = 2;
+
+/// Side of the card's image, at most (logical px).
+const IMAGE_FRAME: (f32, f32) = (360.0, 240.0);
+
+/// The size asked from the core for a preview image.
+const THUMBNAIL: ThumbnailSize = ThumbnailSize {
+    width: 800,
+    height: 600,
+    crop: false,
+};
+
+/// Side of the close icon (logical px).
+const ICON_SIZE: f32 = 16.0;
+
+/// Where the answer of a fetch goes.
+#[derive(Debug)]
+enum Asked {
+    /// The preview of this link.
+    Preview(String),
+    /// The image of the preview of this link.
+    Image(String),
+}
+
+/// Most links kept in the cache. Past it, the answered links are forgotten and asked again when
+/// shown.
+const MAX_LINKS: usize = 200;
+
+/// What is known about a link.
+#[derive(Debug)]
+enum Entry {
+    /// Asked, not answered yet.
+    Pending,
+    /// Answered: the preview, when the link has one.
+    Ready(Option<UrlPreview>),
+    /// The fetch failed. Not asked again in the session.
+    Failed,
+}
+
+/// The link previews of the timeline: the links of each message, the answers by link, the
+/// images, and the cards the user closed or expanded.
+#[derive(Default)]
+pub struct Previews {
+    /// Whether previews are on. Set by the tiles from the policy.
+    enabled: bool,
+    /// The links of each message, in order, without duplicates.
+    rows: HashMap<TimelineItemId, Vec<String>>,
+    /// What is known about each link asked.
+    entries: HashMap<String, Entry>,
+    /// The fetch in flight, by request.
+    requests: HashMap<RequestId, Asked>,
+    /// The image of each preview.
+    images: HashMap<String, ImageView>,
+    /// The messages whose other cards the user showed.
+    expanded: HashSet<TimelineItemId>,
+    /// The messages whose cards the user closed.
+    closed: HashSet<TimelineItemId>,
+    /// Commands to send to the core, taken by the tiles.
+    outbox: Vec<Command>,
+}
+
+// The views hold decoded pictures: only their count is printed.
+impl std::fmt::Debug for Previews {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Previews")
+            .field("enabled", &self.enabled)
+            .field("links", &self.entries.len())
+            .field("requests", &self.requests.len())
+            .finish()
+    }
+}
+
+/// Messages of the link previews.
+#[derive(Debug, Clone)]
+pub enum Message {
+    /// The close button of a message's cards: none of them is drawn again.
+    Close(TimelineItemId),
+    /// The button that shows the other cards of a message.
+    ShowAll(TimelineItemId),
+    /// A decode of a preview image answered.
+    Image(String, ImageMessage),
+    /// The cache file of a preview image was read (empty when it could not be read).
+    FileRead(String, Bytes),
+}
+
+impl Previews {
+    /// Takes the rows of `items` and sets whether previews are on. The links not asked yet are
+    /// asked when they are on.
+    pub fn sync(&mut self, items: &[TimelineItem], on: bool) {
+        let rows: HashMap<TimelineItemId, Vec<String>> = items
+            .iter()
+            .filter_map(|item| {
+                let links = links_of(item);
+                (!links.is_empty()).then(|| (item.id.clone(), links))
+            })
+            .collect();
+        self.closed.retain(|id| rows.contains_key(id));
+        self.expanded.retain(|id| rows.contains_key(id));
+        self.rows = rows;
+        self.enabled = on;
+        self.track();
+    }
+
+    /// Sets whether previews are on, and asks the links of the rows that are not asked yet.
+    pub fn set_enabled(&mut self, on: bool) {
+        self.enabled = on;
+        self.track();
+    }
+
+    /// Forgets the rows and the cards of the previous room, and turns the previews off until the
+    /// tiles say otherwise. The answers, the images and the requests in flight are kept.
+    pub fn clear_room(&mut self) {
+        self.enabled = false;
+        self.rows.clear();
+        self.expanded.clear();
+        self.closed.clear();
+    }
+
+    /// Asks each link of the rows once, and fetches the image of each answered preview once.
+    /// Nothing is asked while previews are off.
+    fn track(&mut self) {
+        if !self.enabled {
+            return;
+        }
+        let links: HashSet<String> = self.rows.values().flatten().cloned().collect();
+        for url in &links {
+            let url = url.clone();
+            if !self.entries.contains_key(&url) {
+                self.ask(url, &links);
+                continue;
+            }
+            let image = match self.entries.get(&url) {
+                Some(Entry::Ready(Some(preview))) => preview
+                    .image
+                    .clone()
+                    .map(|source| (source, preview.image_width.zip(preview.image_height))),
+                _ => None,
+            };
+            let fetch = image.filter(|_| !self.images.contains_key(&url));
+            if let Some((source, declared)) = fetch {
+                self.fetch_image(url, source, declared);
+            }
+        }
+    }
+
+    /// Asks the core for the preview of `url`, among the links of the rows `shown`.
+    fn ask(&mut self, url: String, shown: &HashSet<String>) {
+        if self.entries.len() >= MAX_LINKS {
+            self.forget_answered(shown);
+        }
+        self.entries.insert(url.clone(), Entry::Pending);
+        let request = RequestId::next();
+        self.requests.insert(request, Asked::Preview(url.clone()));
+        self.outbox
+            .push(Command::Media(MediaCmd::UrlPreview { request, url }));
+    }
+
+    /// Forgets the answered links (and their images) of the rows that are not `shown` when the
+    /// cache is full. The links asked and not answered yet stay, so their answers are not lost.
+    fn forget_answered(&mut self, shown: &HashSet<String>) {
+        let answered: Vec<String> = self
+            .entries
+            .iter()
+            .filter(|(url, entry)| !matches!(entry, Entry::Pending) && !shown.contains(*url))
+            .map(|(url, _)| url.clone())
+            .collect();
+        for url in answered {
+            self.entries.remove(&url);
+            self.images.remove(&url);
+        }
+    }
+
+    /// Takes the commands to send to the core.
+    pub fn take_outbox(&mut self) -> Vec<Command> {
+        std::mem::take(&mut self.outbox)
+    }
+
+    /// Applies a media event: the answer of a preview, and the bytes of its image.
+    pub fn on_evt(&mut self, event: &MediaEvt) -> Task<Message> {
+        match event {
+            MediaEvt::UrlPreview {
+                request, preview, ..
+            } => {
+                let url = match self.requests.get(request) {
+                    Some(Asked::Preview(url)) => url.clone(),
+                    _ => return Task::none(),
+                };
+                self.requests.remove(request);
+                self.entries.insert(url, Entry::Ready(preview.clone()));
+                // The image is fetched now when previews are on, else once they are.
+                self.track();
+                Task::none()
+            }
+            MediaEvt::FetchedBytes { request, bytes } => match self.take_image(request) {
+                Some(url) => self.decode(url, bytes.clone()),
+                None => Task::none(),
+            },
+            // Unencrypted media is in the disk cache: read off the UI thread, then decoded.
+            MediaEvt::Fetched { request, path } => match self.take_image(request) {
+                Some(url) => {
+                    let path = path.clone();
+                    Task::perform(
+                        async move { tokio::fs::read(path).await.unwrap_or_default() },
+                        move |bytes| Message::FileRead(url.clone(), Bytes(bytes)),
+                    )
+                }
+                None => Task::none(),
+            },
+            _ => Task::none(),
+        }
+    }
+
+    /// A fetch failed: a preview that failed is `Failed` (no card, not asked again), and an image
+    /// shows the failed frame. A request this module does not know is ignored.
+    pub fn on_error(&mut self, request: &RequestId) -> Task<Message> {
+        match self.requests.remove(request) {
+            Some(Asked::Preview(url)) => {
+                self.entries.insert(url, Entry::Failed);
+                Task::none()
+            }
+            Some(Asked::Image(url)) => self.decode(url, Vec::new()),
+            None => Task::none(),
+        }
+    }
+
+    /// Applies a message of the cards.
+    pub fn update(&mut self, message: Message) -> Task<Message> {
+        match message {
+            Message::Close(id) => {
+                self.closed.insert(id);
+            }
+            Message::ShowAll(id) => {
+                self.expanded.insert(id);
+            }
+            Message::Image(url, message) => {
+                if let Some(view) = self.images.get_mut(&url) {
+                    view.update(message);
+                }
+            }
+            Message::FileRead(url, Bytes(bytes)) => return self.decode(url, bytes),
+        }
+        Task::none()
+    }
+
+    /// The request of an image fetch of the preview of `url`, taken from the requests.
+    fn take_image(&mut self, request: &RequestId) -> Option<String> {
+        match self.requests.get(request) {
+            Some(Asked::Image(url)) => {
+                let url = url.clone();
+                self.requests.remove(request);
+                Some(url)
+            }
+            _ => None,
+        }
+    }
+
+    /// Asks the core for the image of the preview of `url`, at the size of the card.
+    fn fetch_image(&mut self, url: String, source: MediaRef, declared: Option<(u32, u32)>) {
+        let request = RequestId::next();
+        self.requests.insert(request, Asked::Image(url.clone()));
+        self.images
+            .insert(url, ImageView::new(declared, IMAGE_FRAME, None));
+        self.outbox.push(Command::Media(MediaCmd::Fetch {
+            request,
+            source,
+            thumbnail: Some(THUMBNAIL),
+        }));
+    }
+
+    /// Starts the decode of `bytes` for the image of `url`. Empty bytes give the failed frame.
+    fn decode(&mut self, url: String, bytes: Vec<u8>) -> Task<Message> {
+        let Some(view) = self.images.get_mut(&url) else {
+            return Task::none();
+        };
+        view.start(Arc::new(bytes))
+            .map(move |message| Message::Image(url.clone(), message))
+    }
+
+    /// The cards of message `id` to draw, and how many more the user can show. Nothing while
+    /// previews are off, when the cards are closed, or for a message without a preview.
+    pub(super) fn cards<'a>(
+        &'a self,
+        id: &TimelineItemId,
+    ) -> (Vec<(&'a str, &'a UrlPreview)>, usize) {
+        if !self.enabled || self.closed.contains(id) {
+            return (Vec::new(), 0);
+        }
+        let Some(links) = self.rows.get(id) else {
+            return (Vec::new(), 0);
+        };
+        let mut shown: Vec<(&'a str, &'a UrlPreview)> = links
+            .iter()
+            .filter_map(|url| match self.entries.get(url) {
+                Some(Entry::Ready(Some(preview))) if has_content(preview) => {
+                    Some((url.as_str(), preview))
+                }
+                _ => None,
+            })
+            .collect();
+        let limit = if self.expanded.contains(id) {
+            shown.len()
+        } else {
+            VISIBLE_CARDS
+        };
+        let hidden = shown.len().saturating_sub(limit);
+        shown.truncate(limit);
+        (shown, hidden)
+    }
+
+    /// The cards of message `id`, with the button that shows the others. `None` when there is
+    /// no card to draw. The element's messages are the tiles' messages.
+    pub fn view<'a>(
+        &'a self,
+        id: &TimelineItemId,
+        tokens: &Tokens,
+    ) -> Option<Element<'a, super::Message>> {
+        let (shown, hidden) = self.cards(id);
+        if shown.is_empty() {
+            return None;
+        }
+        let mut stack = Column::new().spacing(tokens.space.x2);
+        for (url, preview) in shown {
+            stack = stack.push(self.card(id, url, preview, tokens));
+        }
+        if hidden > 0 {
+            let show = super::Message::Preview(Message::ShowAll(id.clone()));
+            stack = stack.push(button::link(
+                &t!("w11-preview-show-more", count = hidden),
+                Some(show),
+            ));
+        }
+        Some(stack.into())
+    }
+
+    /// One card: the image, the site name, the title (a link to the page), the description, and
+    /// a close button.
+    fn card<'a>(
+        &'a self,
+        id: &TimelineItemId,
+        url: &'a str,
+        preview: &'a UrlPreview,
+        tokens: &Tokens,
+    ) -> Element<'a, super::Message> {
+        let colours = &tokens.colors;
+        let mut content = Column::new().spacing(tokens.space.x1);
+        if let Some(view) = self.images.get(url) {
+            content = content.push(view.view::<super::Message>(None));
+        }
+        if let Some(site) = &preview.site_name {
+            content = content.push(
+                text(site.as_str())
+                    .size(tokens.font.size_body_xs)
+                    .color(colours.text_secondary),
+            );
+        }
+        let title = preview.title.clone().unwrap_or_else(|| url.to_owned());
+        content = content.push(button::link(
+            &title,
+            Some(super::Message::OpenLink(url.to_owned())),
+        ));
+        if let Some(description) = &preview.description {
+            content = content.push(
+                text(description.as_str())
+                    .size(tokens.font.size_body_sm)
+                    .color(colours.text_secondary),
+            );
+        }
+        let close = icon_button_labelled(
+            Icon::Close,
+            ICON_SIZE,
+            Some(super::Message::Preview(Message::Close(id.clone()))),
+            &t!("w11-preview-close"),
+        );
+        let line = row![content.width(Length::Fill), close].spacing(tokens.space.x2);
+        let surface = colours.bg_subtle_primary;
+        let radius = tokens.radius.md;
+        container(line)
+            .padding(tokens.space.x3)
+            .width(Length::Fill)
+            .style(move |_: &Theme| container::Style {
+                background: Some(Background::Color(surface)),
+                border: Border {
+                    radius: radius.into(),
+                    ..Border::default()
+                },
+                ..container::Style::default()
+            })
+            .into()
+    }
+}
+
+/// Whether a preview has something to show: a title, a description or an image.
+fn has_content(preview: &UrlPreview) -> bool {
+    preview.title.is_some() || preview.description.is_some() || preview.image.is_some()
+}
+
+/// The links of a text, notice or emote message, in order and without duplicates. Nothing for
+/// the other rows, and for a body that holds no link.
+fn links_of(item: &TimelineItem) -> Vec<String> {
+    let TimelineItemKind::Event(event) = &item.kind else {
+        return Vec::new();
+    };
+    match &event.content {
+        TimelineContent::Message(message)
+            if matches!(
+                message.kind,
+                MessageKind::Text | MessageKind::Notice | MessageKind::Emote
+            ) =>
+        {
+            links_in(&message.body)
+        }
+        _ => Vec::new(),
+    }
+}
+
+/// The links of a plain body: the words that are http or https links, without the punctuation
+/// that ends a sentence. Permalinks are left out (they are pills).
+fn links_in(body: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for word in body.split_whitespace() {
+        let Some(url) = clean_link(word) else {
+            continue;
+        };
+        if super::is_permalink(&url) || out.contains(&url) {
+            continue;
+        }
+        out.push(url);
+    }
+    out
+}
+
+/// The link of a word, when the word is an http or https URL once its trailing punctuation is
+/// cut.
+fn clean_link(word: &str) -> Option<String> {
+    if !(word.starts_with("https://") || word.starts_with("http://")) {
+        return None;
+    }
+    let mut link = word;
+    while let Some(last) = link.chars().last() {
+        let cut = match last {
+            '.' | ',' | ';' | ':' | '!' | '?' | ']' | '>' | '"' | '\'' => true,
+            // A closing parenthesis ends the sentence only when it has no opening one in the link.
+            ')' => link.matches(')').count() > link.matches('(').count(),
+            _ => false,
+        };
+        if !cut {
+            break;
+        }
+        link = &link[..link.len() - last.len_utf8()];
+    }
+    let parsed = url::Url::parse(link).ok()?;
+    parsed.host_str()?;
+    Some(link.to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use lattice_core::api::MxcUri;
+    use lattice_core::api::timeline::{MessageContent, MessageKind, TimelineContent};
+
+    use super::super::testing::item_with_id;
+    use super::*;
+
+    fn text_item(id: &str, body: &str) -> TimelineItem {
+        item_with_id(
+            id,
+            "@alice:x",
+            None,
+            TimelineContent::Message(MessageContent {
+                body: body.to_owned(),
+                formatted_html: None,
+                kind: MessageKind::Text,
+            }),
+        )
+    }
+
+    fn titled(url: &str, title: &str) -> UrlPreview {
+        UrlPreview {
+            url: url.to_owned(),
+            title: Some(title.to_owned()),
+            description: None,
+            site_name: None,
+            image: None,
+            image_width: None,
+            image_height: None,
+        }
+    }
+
+    fn id(name: &str) -> TimelineItemId {
+        TimelineItemId(name.to_owned())
+    }
+
+    /// The preview requests the previews sent, with their links.
+    fn asked(previews: &mut Previews) -> Vec<(RequestId, String)> {
+        previews
+            .take_outbox()
+            .into_iter()
+            .filter_map(|command| match command {
+                Command::Media(MediaCmd::UrlPreview { request, url }) => Some((request, url)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Answers every preview request with `answer(link)`.
+    fn answer(previews: &mut Previews, answer: impl Fn(&str) -> Option<UrlPreview>) {
+        for (request, url) in asked(previews) {
+            let preview = answer(&url);
+            let _ = previews.on_evt(&MediaEvt::UrlPreview {
+                request,
+                url,
+                preview,
+            });
+        }
+    }
+
+    #[test]
+    fn links_from_plain_body_trimmed_and_deduped() {
+        assert_eq!(
+            links_in("see https://a.example/x. and https://a.example/x, https://b.example/y!"),
+            vec!["https://a.example/x", "https://b.example/y"]
+        );
+        assert!(links_in("no link here, ftp://x.example/").is_empty());
+    }
+
+    #[test]
+    fn permalinks_not_previewed() {
+        let mut previews = Previews::default();
+        let items = vec![text_item("a", "https://matrix.to/#/!room:example.org")];
+        previews.sync(&items, true);
+        assert!(asked(&mut previews).is_empty());
+    }
+
+    #[test]
+    fn preview_fetched_once_per_url() {
+        let mut previews = Previews::default();
+        let items = vec![
+            text_item("a", "https://a.example/x"),
+            text_item("b", "again https://a.example/x"),
+        ];
+        previews.sync(&items, true);
+        previews.sync(&items, true);
+        assert_eq!(asked(&mut previews).len(), 1);
+    }
+
+    #[test]
+    fn nothing_asked_while_previews_are_off() {
+        let mut previews = Previews::default();
+        let items = vec![text_item("a", "https://a.example/x")];
+        previews.sync(&items, false);
+        assert!(asked(&mut previews).is_empty());
+        previews.set_enabled(true);
+        assert_eq!(asked(&mut previews).len(), 1);
+    }
+
+    #[test]
+    fn empty_preview_not_shown() {
+        let mut previews = Previews::default();
+        previews.sync(&[text_item("a", "https://a.example/x")], true);
+        answer(&mut previews, |url| {
+            Some(UrlPreview {
+                url: url.to_owned(),
+                title: None,
+                description: None,
+                site_name: Some("Example".to_owned()),
+                image: None,
+                image_width: None,
+                image_height: None,
+            })
+        });
+        assert!(previews.cards(&id("a")).0.is_empty());
+    }
+
+    #[test]
+    fn more_than_two_collapsed() {
+        let mut previews = Previews::default();
+        let items = vec![text_item(
+            "a",
+            "https://a.example/1 https://a.example/2 https://a.example/3",
+        )];
+        previews.sync(&items, true);
+        answer(&mut previews, |url| Some(titled(url, "Page")));
+        assert_eq!(previews.cards(&id("a")).0.len(), 2);
+        assert_eq!(previews.cards(&id("a")).1, 1);
+        let _ = previews.update(Message::ShowAll(id("a")));
+        assert_eq!(previews.cards(&id("a")).0.len(), 3);
+        assert_eq!(previews.cards(&id("a")).1, 0);
+    }
+
+    #[test]
+    fn balanced_parentheses_kept_closing_one_trimmed() {
+        assert_eq!(
+            links_in("https://en.wikipedia.org/wiki/Foo_(bar) and (see https://x.org/a)"),
+            vec!["https://en.wikipedia.org/wiki/Foo_(bar)", "https://x.org/a"]
+        );
+    }
+
+    #[test]
+    fn failed_fetch_is_not_asked_again() {
+        let mut previews = Previews::default();
+        let items = vec![text_item("a", "https://a.example/x")];
+        previews.sync(&items, true);
+        let (request, _) = asked(&mut previews).remove(0);
+        let _ = previews.on_error(&request);
+        assert!(matches!(
+            previews.entries.get("https://a.example/x"),
+            Some(Entry::Failed)
+        ));
+        assert!(previews.cards(&id("a")).0.is_empty());
+        previews.sync(&items, true);
+        previews.set_enabled(false);
+        previews.set_enabled(true);
+        assert!(asked(&mut previews).is_empty());
+    }
+
+    #[test]
+    fn error_of_unknown_request_ignored() {
+        let mut previews = Previews::default();
+        previews.sync(&[text_item("a", "https://a.example/x")], true);
+        let (request, url) = asked(&mut previews).remove(0);
+        let _ = previews.on_error(&RequestId::next());
+        assert!(matches!(previews.entries.get(&url), Some(Entry::Pending)));
+        let _ = previews.on_error(&request);
+        assert!(matches!(previews.entries.get(&url), Some(Entry::Failed)));
+    }
+
+    #[test]
+    fn image_fetched_once_when_previews_come_on_after_the_answer() {
+        let mut previews = Previews::default();
+        previews.sync(&[text_item("a", "https://a.example/x")], true);
+        let (request, url) = asked(&mut previews).remove(0);
+        previews.set_enabled(false);
+        let image = MediaRef {
+            uri: MxcUri::from("mxc://example.org/pic"),
+            source_json: "{}".to_owned(),
+        };
+        let preview = UrlPreview {
+            image: Some(image),
+            ..titled(&url, "Page")
+        };
+        let _ = previews.on_evt(&MediaEvt::UrlPreview {
+            request,
+            url,
+            preview: Some(preview),
+        });
+        assert!(
+            previews
+                .take_outbox()
+                .iter()
+                .all(|command| !matches!(command, Command::Media(MediaCmd::Fetch { .. })))
+        );
+        previews.set_enabled(true);
+        let fetches = previews
+            .take_outbox()
+            .iter()
+            .filter(|command| matches!(command, Command::Media(MediaCmd::Fetch { .. })))
+            .count();
+        assert_eq!(fetches, 1);
+        previews.set_enabled(false);
+        previews.set_enabled(true);
+        assert!(previews.take_outbox().is_empty());
+    }
+
+    #[test]
+    fn cache_kept_across_rooms_until_full() {
+        let mut previews = Previews::default();
+        let items = vec![text_item("a", "https://a.example/x")];
+        previews.sync(&items, true);
+        answer(&mut previews, |url| Some(titled(url, "Page")));
+        previews.clear_room();
+        previews.sync(&items, true);
+        assert!(asked(&mut previews).is_empty());
+        assert_eq!(previews.cards(&id("a")).0.len(), 1);
+    }
+
+    #[test]
+    fn cache_forgets_answered_links_when_full() {
+        let mut previews = Previews::default();
+        let old: Vec<TimelineItem> = (0..MAX_LINKS)
+            .map(|n| text_item(&format!("o{n}"), &format!("https://old.example/{n}")))
+            .collect();
+        previews.sync(&old, true);
+        answer(&mut previews, |url| Some(titled(url, "Page")));
+        // The old rows left the timeline: their answers go when the cache is full.
+        let fresh = text_item("f", "https://new.example/x");
+        previews.sync(std::slice::from_ref(&fresh), true);
+        assert_eq!(asked(&mut previews).len(), 1);
+        assert_eq!(previews.entries.len(), 1);
+    }
+
+    #[test]
+    fn cache_keeps_the_answers_of_shown_rows_when_full() {
+        let mut previews = Previews::default();
+        let shown: Vec<TimelineItem> = (0..MAX_LINKS)
+            .map(|n| text_item(&format!("s{n}"), &format!("https://shown.example/{n}")))
+            .collect();
+        previews.sync(&shown, true);
+        answer(&mut previews, |url| Some(titled(url, "Page")));
+        let mut all = shown.clone();
+        all.push(text_item("f", "https://new.example/x"));
+        previews.sync(&all, true);
+        // Only the new link is asked: the shown ones are not asked again.
+        assert_eq!(asked(&mut previews).len(), 1);
+        assert_eq!(previews.cards(&id("s0")).0.len(), 1);
+    }
+
+    #[test]
+    fn close_hides_the_cards_of_a_message() {
+        let mut previews = Previews::default();
+        previews.sync(&[text_item("a", "https://a.example/x")], true);
+        answer(&mut previews, |url| Some(titled(url, "Page")));
+        assert_eq!(previews.cards(&id("a")).0.len(), 1);
+        let _ = previews.update(Message::Close(id("a")));
+        assert!(previews.cards(&id("a")).0.is_empty());
+    }
+}

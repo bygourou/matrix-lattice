@@ -253,6 +253,10 @@ w11-preferences-section-code = Code blocks
 w11-preferences-syntax-detect = Enable automatic language detection for syntax highlighting
 w11-preferences-expand-code = Expand code blocks by default
 w11-preferences-line-numbers = Show line numbers in code blocks
+w11-preferences-section-link-previews = Link previews
+w11-preferences-link-previews-explain = Shows information about links underneath messages
+w11-preferences-url-previews = Enable previews
+w11-preferences-url-previews-e2ee = Enable previews in encrypted rooms
 w11-preferences-section-media = Images, GIFs and videos
 w11-preferences-autoplay-gifs = Autoplay GIFs
 w11-preferences-autoplay-video = Autoplay videos
@@ -411,3 +415,56 @@ w11-a11y-video-call = Video call
 w11-a11y-cancel-reply = Cancel replying to a message
 w11-source-original = Original event source
 w11-source-decrypted = Decrypted event source
+
+# Link previews under the messages (F30c). Element has no en_EN string for these: new keys.
+w11-preview-close = Close link preview
+w11-preview-show-more =
+    { $count ->
+        [one] Show 1 other preview
+       *[other] Show { $count } other previews
+    }
+
+# Auth: create account and forgotten password (F31b). Wording from element-web where it exists.
+w11-auth-create-account = Create account
+w11-auth-forgot-password = Forgotten your password?
+w11-auth-confirm-password = Confirm password
+w11-auth-passwords-mismatch = Passwords don't match
+w11-auth-working = Working…
+w11-auth-email = Email
+w11-auth-back = Go back
+w11-auth-accept = Accept
+w11-auth-terms-title = Terms of service
+w11-auth-terms-intro = Accept the terms to continue:
+w11-auth-email-stage-title = Add your email address
+w11-auth-email-sent-title = Check your email to continue
+w11-auth-email-sent-body = To create your account, open the link in the email we just sent to { $email }.
+w11-auth-email-verified = I've verified my email
+w11-auth-resend = Resend it
+w11-auth-token-title = Registration token
+w11-auth-token-prompt = Enter a registration token provided by the account provider.
+w11-auth-captcha-title = Complete the captcha
+w11-auth-captcha-body = Solve the captcha in your browser, then come back here to continue.
+w11-auth-captcha-start = Start authentication
+w11-auth-unsupported-title = Can't create an account here
+w11-auth-unsupported-body = This server asks for a step this app can't complete. Create the account on the server's website instead.
+w11-auth-refused-user-in-use = Someone already has that username. Try another one.
+w11-auth-refused-invalid-username = This username is not allowed on this server.
+w11-auth-refused-weak-password = This password is too weak for this server.
+w11-auth-refused-exclusive = This username is reserved on this server.
+w11-auth-refused-disabled = Sign-up is closed on this server.
+w11-auth-refused-email-in-use = This email address is already used by another account.
+w11-auth-refused-email-not-found = Your email address does not appear to be associated with a Matrix ID on this account provider.
+w11-auth-refused-not-confirmed = The link in the email has not been clicked yet.
+w11-auth-refused-other = Something went wrong. Please try again.
+w11-auth-reset-title = Reset your password
+w11-auth-reset-email-not-found-title = This email address was not found
+w11-auth-reset-intro = { $homeserver } will send you a verification link to let you reset your password.
+w11-auth-reset-send = Send email
+w11-auth-reset-sent-title = Check your email to continue
+w11-auth-reset-sent-body = We sent a reset link to { $email }. Open it, then continue here.
+w11-auth-reset-new-title = Set a new password
+w11-auth-reset-new-password = New password
+w11-auth-reset-logout-devices = Sign out of all other sessions
+w11-auth-reset-submit = Reset password
+w11-auth-reset-done-title = Your password has been reset.
+w11-auth-reset-return = Return to login screen
