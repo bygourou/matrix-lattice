@@ -7,7 +7,7 @@
 //!
 //! - one [`Language`] per folder `i18n/<tag>/`, `tag` is the BCP-47 folder name (`fr`, `pt-BR`);
 //! - `sources` lists one `(file name, include_str!(...))` per workstream file of that folder
-//!   (`w5.ftl`, `w6.ftl`, `w8.ftl`, `w10.ftl`); a file that is not listed is not loaded;
+//!   (`w5.ftl`, `w6.ftl`, `w8.ftl`, `w10.ftl`, `w11.ftl`); a file that is not listed is not loaded;
 //! - [`LANGUAGES`] is the user-facing list: English first, the others sorted by tag;
 //! - [`QA_LANGUAGES`] holds the pseudo-locales (`qa: true`): listed only by
 //!   `languages_with_qa()`, so QA can pick them, not the user.
@@ -34,6 +34,7 @@ const ENGLISH: &[(&str, &str)] = &[
     ("w6.ftl", include_str!("../../../../i18n/en/w6.ftl")),
     ("w8.ftl", include_str!("../../../../i18n/en/w8.ftl")),
     ("w10.ftl", include_str!("../../../../i18n/en/w10.ftl")),
+    ("w11.ftl", include_str!("../../../../i18n/en/w11.ftl")),
 ];
 
 /// The tag used when nothing else is known. Always the first entry of [`LANGUAGES`].

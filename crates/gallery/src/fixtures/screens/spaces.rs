@@ -1,9 +1,9 @@
-//! Fixtures for the space bar and the explore page (W6, task 6.9a): joined spaces, one of them
-//! with a child space, and the hierarchy of the explored space. Plain `lattice_core::api` data,
-//! no network.
+//! Fixtures for the space bar and the explore page (W6, task 6.9a; W11 F1b): joined spaces, one of
+//! them with a child space, the hierarchy of the explored space, and the joined rooms the picker
+//! offers. Plain `lattice_core::api` data, no network.
 
 use lattice_core::api::RoomId;
-use lattice_core::api::rooms::{Membership, SpaceChild, SpaceSummary};
+use lattice_core::api::rooms::{Membership, RoomSummary, SpaceChild, SpaceSummary};
 
 /// The top-level space of the fixtures, with the child space `DESIGN_ID` and the rooms of the
 /// explore page.
@@ -16,6 +16,11 @@ pub const OPEN_ID: &str = "!open:example.org";
 pub const GENERAL_ID: &str = "!general:example.org";
 /// A room of [`WORK_ID`], not joined: the Join button shows on its row.
 pub const RANDOM_ID: &str = "!random:example.org";
+/// A joined room not in [`WORK_ID`], offered by the picker (`explore_add_existing`).
+pub const SYNC_ID: &str = "!design-sync:example.org";
+/// A joined space not in [`WORK_ID`], offered by the picker; its add is refused in
+/// `explore_add_failed`.
+pub const ENGINEERING_ID: &str = "!engineering:example.org";
 
 /// The joined spaces. `with_unread` gives them unread and highlight counts (the badges).
 pub fn spaces(with_unread: bool) -> Vec<SpaceSummary> {
@@ -99,6 +104,40 @@ pub fn work_children() -> Vec<SpaceChild> {
         ),
         child(DESIGN_ID, "Design", None, 0, true, None, false),
     ]
+}
+
+/// The joined rooms the picker of [`WORK_ID`] offers, in no particular order: the explored space
+/// and the rooms already in it (`GENERAL_ID`) are left out by the state, not by the fixture.
+pub fn rooms() -> Vec<RoomSummary> {
+    vec![
+        room(WORK_ID, "Work", true),
+        room(GENERAL_ID, "General", false),
+        room(SYNC_ID, "Design sync", false),
+        room(ENGINEERING_ID, "Engineering", true),
+        room("!announcements:example.org", "Announcements", false),
+        room("!lunch:example.org", "Lunch club", false),
+    ]
+}
+
+/// A joined room or space named `name`, for the picker.
+fn room(id: &str, name: &str, is_space: bool) -> RoomSummary {
+    RoomSummary {
+        id: RoomId::from(id),
+        name: name.to_owned(),
+        avatar: None,
+        last_message: None,
+        timestamp_ms: None,
+        unread_count: 0,
+        highlight_count: 0,
+        marked_unread: false,
+        is_dm: false,
+        is_encrypted: false,
+        is_favourite: false,
+        is_low_priority: false,
+        is_space,
+        membership: Membership::Joined,
+        topic: None,
+    }
 }
 
 /// A child of the hierarchy, named `name`.

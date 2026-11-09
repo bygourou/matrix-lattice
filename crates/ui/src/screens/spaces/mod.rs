@@ -1,6 +1,7 @@
 //! Space bar and space home (W6, task 6.9a). The bar lists the joined spaces as a tree under a
 //! Home button: a click on Home or on a space sends the scope to the core, and the room list
-//! follows it. A space's explore page lists its hierarchy, paginated, with Join and View buttons.
+//! follows it. A space's explore page lists its hierarchy, paginated, with Join and View buttons,
+//! a Remove button for each child, and a picker to add joined rooms to the space.
 //!
 //! The app feeds the spaces list ([`State::on_spaces`]), the hierarchy of the explored space
 //! ([`State::on_children`], for the space that [`Intent::Explore`] asked for) and the core events
@@ -15,9 +16,12 @@ use std::collections::{HashMap, HashSet};
 
 use iced::{Element, Point, Task};
 use lattice_core::api::rooms::{
-    Membership, RoomsCmd, RoomsEvt, SpaceChild, SpaceScope, SpaceSummary,
+    HierarchyPage, Membership, RoomAccess, RoomSummary, RoomsCmd, RoomsEvt, SpaceChild, SpaceScope,
+    SpaceSummary,
 };
 use lattice_core::api::{Command, Event, ListDiff, RequestId, RoomId};
+
+use crate::t;
 
 /// Screen state.
 #[derive(Debug)]
@@ -51,6 +55,18 @@ pub struct State {
     confirm_leave: Option<RoomId>,
     /// Whether the last leave failed, until the next action.
     leave_failed: bool,
+    /// Bumped each time the explored hierarchy is refreshed: the app restarts its subscription
+    /// with it (see [`State::explored_key`]).
+    generation: u64,
+    /// The rooms whose removal from the explored space failed, until they are tried again.
+    remove_failed: HashSet<RoomId>,
+    /// The picker of the rooms to add to the explored space, while it is open.
+    adding: Option<AddExisting>,
+    /// The form to create a space, while it is open. It shares the main pane with the explore
+    /// page: opening one closes the other.
+    create: Option<CreateSpace>,
+    /// The space just created, to select once it is in the list of the joined spaces.
+    select_when_joined: Option<RoomId>,
 }
 
 impl Default for State {
@@ -72,8 +88,28 @@ impl Default for State {
             index: HashMap::new(),
             confirm_leave: None,
             leave_failed: false,
+            generation: 0,
+            remove_failed: HashSet::new(),
+            adding: None,
+            create: None,
+            select_when_joined: None,
         }
     }
+}
+
+/// The form to create a space, as the user filled it.
+#[derive(Debug, Default)]
+struct CreateSpace {
+    /// The name, as typed (trimmed when sent).
+    name: String,
+    /// The description, as typed (trimmed when sent; empty means none).
+    topic: String,
+    /// The access chosen. Private by default.
+    access: RoomAccess,
+    /// The create request sent and not answered yet.
+    sending: Option<RequestId>,
+    /// Whether the last create failed: the form stays filled.
+    failed: bool,
 }
 
 /// A row of the bar, as cached in [`State`]: the space by ID, at its depth in the tree.
@@ -107,6 +143,63 @@ struct Explored {
     children: Vec<SpaceChild>,
     /// Whether the hierarchy got its first diff.
     loaded: bool,
+    /// Where the pagination of the hierarchy stands, `None` until the first event.
+    page: Option<HierarchyPage>,
+}
+
+/// A room of the picker: a joined room or space that is not in the explored space yet.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Candidate {
+    /// The room.
+    id: RoomId,
+    /// Its display name.
+    name: String,
+    /// The name lowercased: the sort and filter key, computed once.
+    key: String,
+    /// The label of the checkbox (the name, and a Space tag for a space), computed once.
+    label: String,
+    /// The room is a space.
+    is_space: bool,
+}
+
+/// The picker of the rooms to add to the explored space.
+#[derive(Debug)]
+struct AddExisting {
+    /// The rooms that can be added, sorted by key.
+    candidates: Vec<Candidate>,
+    /// The indices in `candidates` of the rooms the filter lets through, in their order. Set
+    /// again when the filter or the candidates change (see [`AddExisting::refilter`]), so the
+    /// view only iterates them.
+    shown: Vec<usize>,
+    /// The text the names are filtered with (case-insensitive).
+    filter: String,
+    /// The rooms ticked.
+    selected: HashSet<RoomId>,
+    /// The add requests sent and not answered yet, with their room.
+    sending: HashMap<RequestId, RoomId>,
+    /// Whether an add of the last batch failed: the failed rooms stay selected.
+    failed: bool,
+    /// Whether an add of the last batch succeeded: the hierarchy is then refreshed.
+    added: bool,
+}
+
+impl AddExisting {
+    /// The candidates the filter lets through, in their order.
+    fn matching(&self) -> impl Iterator<Item = &Candidate> {
+        self.shown.iter().filter_map(|&at| self.candidates.get(at))
+    }
+
+    /// Sets `shown` from the filter: the candidates whose key contains the lowercased filter.
+    fn refilter(&mut self) {
+        let filter = self.filter.to_lowercase();
+        self.shown = self
+            .candidates
+            .iter()
+            .enumerate()
+            .filter(|(_, candidate)| candidate.key.contains(&filter))
+            .map(|(at, _)| at)
+            .collect();
+    }
 }
 
 /// A request the screen sent and waits for.
@@ -116,6 +209,21 @@ enum Pending {
     Join(RoomId),
     /// Leaving a space.
     Leave(RoomId),
+    /// Removing a room from the explored space.
+    RemoveChild(RoomId),
+}
+
+/// What the foot of the list shows, decided by the pagination of the hierarchy.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Footer {
+    /// Nothing: no page is left, or none is known yet and the list is empty.
+    Nothing,
+    /// A button to load the next page.
+    LoadMore,
+    /// A disabled button: the next page is loading.
+    Loading,
+    /// A line saying the page failed, with a button to try again.
+    Failed,
 }
 
 /// Screen messages.
@@ -151,6 +259,30 @@ pub enum Message {
     Settings(RoomId),
     /// Asks the core for the next page of the explored hierarchy.
     LoadMore,
+    /// Removes a room from the explored space.
+    RemoveChild(RoomId),
+    /// Opens the picker of the rooms to add to the explored space.
+    AddExisting,
+    /// Filters the picker by name.
+    AddFilter(String),
+    /// Ticks or unticks a room of the picker.
+    AddToggle(RoomId),
+    /// Adds the ticked rooms to the explored space.
+    AddConfirm,
+    /// Closes the picker. Nothing happens while adds are waiting.
+    AddCancel,
+    /// Opens the form to create a space (the explore page closes).
+    OpenCreateSpace,
+    /// Changes the name of the new space.
+    CreateName(String),
+    /// Changes the description of the new space.
+    CreateTopic(String),
+    /// Chooses the access of the new space.
+    CreateAccess(RoomAccess),
+    /// Creates the space of the form (sends it).
+    CreateConfirm,
+    /// Closes the form. Nothing happens while the creation waits.
+    CreateCancel,
 }
 
 /// What the screen asks the app to do.
@@ -165,6 +297,9 @@ pub enum Intent {
     OpenRoom(RoomId),
     /// Opens the settings of a space.
     OpenSettings(RoomId),
+    /// Opens the picker of the rooms to add to the space: the app gives it the joined rooms
+    /// (see [`State::open_add_existing`]).
+    AddExisting(RoomId),
 }
 
 impl State {
@@ -208,6 +343,7 @@ impl State {
             let home = self.home_scope();
             self.set_scope(home);
         }
+        self.select_created();
     }
 
     /// Applies a diff of the hierarchy of `space`. A diff for another space is ignored: the
@@ -226,28 +362,64 @@ impl State {
         explored.loaded = true;
     }
 
-    /// Applies a core event: the answers of the join and leave requests. A failed join is shown
-    /// on its row, a failed leave under the bar.
+    /// Applies a core event: the pagination of the explored hierarchy, and the answers of the
+    /// join, leave, remove and add requests. A failed join is shown on its row, a failed leave
+    /// under the bar, a failed remove on its row, a failed add in the picker.
     pub fn on_event(&mut self, event: &Event) {
         match event {
+            // Page events carry no generation, so one sent by the subscription of an older
+            // generation can land here after a refresh. The next page event of the new
+            // subscription overwrites it: the footer is briefly stale, never wrong for long.
+            Event::Rooms(RoomsEvt::SpaceChildrenPage { space, page }) => {
+                if let Some(explored) = self
+                    .explored
+                    .as_mut()
+                    .filter(|explored| &explored.space == space)
+                {
+                    explored.page = Some(page.clone());
+                }
+            }
             Event::Rooms(RoomsEvt::Joined { request, .. }) => {
                 if let Some(Pending::Join(room)) = self.pending.remove(request) {
                     self.join_failed.remove(&room);
                 }
             }
             Event::Rooms(RoomsEvt::ActionDone { request }) => {
-                self.pending.remove(request);
+                if self.add_answered(request, true) {
+                    return;
+                }
+                if let Some(Pending::RemoveChild(_)) = self.pending.remove(request) {
+                    self.refresh_explored();
+                }
+            }
+            Event::Rooms(RoomsEvt::RoomCreated { request, room }) => {
+                if self.create_sent(request) {
+                    self.create = None;
+                    self.select_when_joined = Some(room.clone());
+                    self.select_created();
+                }
             }
             Event::Error {
                 request: Some(request),
                 ..
-            } => match self.pending.remove(request) {
-                Some(Pending::Join(room)) => {
-                    self.join_failed.insert(room);
+            } => {
+                if self.create_failed(request) {
+                    return;
                 }
-                Some(Pending::Leave(_)) => self.leave_failed = true,
-                None => {}
-            },
+                if self.add_answered(request, false) {
+                    return;
+                }
+                match self.pending.remove(request) {
+                    Some(Pending::Join(room)) => {
+                        self.join_failed.insert(room);
+                    }
+                    Some(Pending::Leave(_)) => self.leave_failed = true,
+                    Some(Pending::RemoveChild(room)) => {
+                        self.remove_failed.insert(room);
+                    }
+                    None => {}
+                }
+            }
             _ => {}
         }
     }
@@ -278,7 +450,10 @@ impl State {
             Message::OpenMenu(target, at) => self.menu = Some(OpenMenu { target, at }),
             Message::CloseMenu => {}
             Message::Explore(space) => self.explore(space),
-            Message::CloseExplore => self.close_explore(),
+            Message::CloseExplore => {
+                self.create = None;
+                self.close_explore();
+            }
             Message::Join(room) => self.join(room),
             Message::View(room) => self.intents.push(Intent::OpenRoom(room)),
             Message::Leave(room) => self.confirm_leave = Some(room),
@@ -290,6 +465,35 @@ impl State {
             Message::CancelLeave => self.confirm_leave = None,
             Message::Settings(space) => self.intents.push(Intent::OpenSettings(space)),
             Message::LoadMore => self.load_more(),
+            Message::RemoveChild(room) => self.remove_child(room),
+            Message::AddExisting => {
+                if let Some(space) = self.explored().cloned() {
+                    self.intents.push(Intent::AddExisting(space));
+                }
+            }
+            Message::AddFilter(filter) => {
+                if let Some(adding) = self.adding.as_mut() {
+                    adding.filter = filter;
+                    adding.refilter();
+                }
+            }
+            Message::AddToggle(room) => self.toggle_add(room),
+            Message::AddConfirm => self.confirm_add(),
+            Message::AddCancel => self.cancel_add(),
+            Message::OpenCreateSpace => self.open_create(),
+            Message::CreateName(name) => self.edit_create(|create| create.name = name),
+            Message::CreateTopic(topic) => self.edit_create(|create| create.topic = topic),
+            Message::CreateAccess(access) => self.edit_create(|create| create.access = access),
+            Message::CreateConfirm => self.confirm_create(),
+            Message::CreateCancel => {
+                if self
+                    .create
+                    .as_ref()
+                    .is_some_and(|create| create.sending.is_none())
+                {
+                    self.create = None;
+                }
+            }
         }
         Task::none()
     }
@@ -325,6 +529,58 @@ impl State {
         self.explored.as_ref().map(|explored| &explored.space)
     }
 
+    /// The space of the explore page and the generation of its hierarchy, when the page is open.
+    /// The app's hierarchy subscription is keyed by both: a new generation restarts it.
+    pub fn explored_key(&self) -> Option<(&RoomId, u64)> {
+        self.explored
+            .as_ref()
+            .map(|explored| (&explored.space, self.generation))
+    }
+
+    /// Opens the picker of the rooms to add to the explored space, with the rooms of `rooms`
+    /// that are not in the space yet (the space itself and its current children left out).
+    /// Nothing happens when no explore page is open.
+    ///
+    /// The children of the pages not loaded yet are not known here, so their rooms are still
+    /// offered: adding one of them again only rewrites its `m.space.child` event.
+    pub fn open_add_existing(&mut self, rooms: &[RoomSummary]) {
+        let Some(explored) = self.explored.as_ref() else {
+            return;
+        };
+        let mut candidates: Vec<Candidate> = rooms
+            .iter()
+            .filter(|room| room.id != explored.space)
+            .filter(|room| !explored.children.iter().any(|child| child.room == room.id))
+            .map(|room| Candidate {
+                id: room.id.clone(),
+                name: room.name.clone(),
+                key: room.name.to_lowercase(),
+                label: if room.is_space {
+                    format!("{} \u{b7} {}", room.name, t!("w6-spaces-space-tag"))
+                } else {
+                    room.name.clone()
+                },
+                is_space: room.is_space,
+            })
+            .collect();
+        candidates.sort_by(|a, b| {
+            a.key
+                .cmp(&b.key)
+                .then_with(|| a.id.as_str().cmp(b.id.as_str()))
+        });
+        let mut adding = AddExisting {
+            candidates,
+            shown: Vec::new(),
+            filter: String::new(),
+            selected: HashSet::new(),
+            sending: HashMap::new(),
+            failed: false,
+            added: false,
+        };
+        adding.refilter();
+        self.adding = Some(adding);
+    }
+
     /// Renders the space bar. Same as [`State::view_bar`].
     pub fn view(&self) -> Element<'_, Message> {
         self.view_bar()
@@ -335,7 +591,14 @@ impl State {
         bar::view(self)
     }
 
-    /// Renders the explore page of the explored space (an empty element when none is open).
+    /// Whether a page of the main pane is open: the explore page or the create form. The app
+    /// shows [`State::view_explore`] in the main pane while it is.
+    pub fn main_page_open(&self) -> bool {
+        self.explored.is_some() || self.create.is_some()
+    }
+
+    /// Renders the page of the main pane: the create form while it is open, else the explore
+    /// page of the explored space (an empty element when none is open).
     pub fn view_explore(&self) -> Element<'_, Message> {
         explore::view(self)
     }
@@ -372,14 +635,247 @@ impl State {
             space: space.clone(),
             children: Vec::new(),
             loaded: false,
+            page: None,
         });
+        self.adding = None;
+        self.create = None;
+        self.remove_failed.clear();
         self.intents.push(Intent::Explore(space));
     }
 
-    /// Closes the explore page, if one is open.
+    /// Closes the explore page, if one is open. The picker goes with it.
     fn close_explore(&mut self) {
+        self.adding = None;
         if self.explored.take().is_some() {
             self.intents.push(Intent::CloseExplore);
+        }
+    }
+
+    /// Empties the explored hierarchy and bumps the generation, so that the app restarts the
+    /// subscription and the list is read again from the first page.
+    fn refresh_explored(&mut self) {
+        self.generation += 1;
+        if let Some(explored) = self.explored.as_mut() {
+            explored.children.clear();
+            explored.loaded = false;
+            explored.page = None;
+        }
+    }
+
+    /// Asks the core to remove `room` from the explored space. Nothing happens while the removal
+    /// of that room is still running.
+    fn remove_child(&mut self, room: RoomId) {
+        let Some(space) = self.explored().cloned() else {
+            return;
+        };
+        if self.removing(&room) {
+            return;
+        }
+        let request = RequestId::next();
+        self.remove_failed.remove(&room);
+        self.pending
+            .insert(request, Pending::RemoveChild(room.clone()));
+        self.outbox.push(Command::Rooms(RoomsCmd::RemoveSpaceChild {
+            request,
+            space,
+            child: room,
+        }));
+    }
+
+    /// Whether a removal of `room` is waiting for its answer.
+    fn removing(&self, room: &RoomId) -> bool {
+        self.pending
+            .values()
+            .any(|pending| matches!(pending, Pending::RemoveChild(removing) if removing == room))
+    }
+
+    /// Ticks or unticks a room of the picker. Nothing changes while adds are waiting.
+    fn toggle_add(&mut self, room: RoomId) {
+        let Some(adding) = self.adding.as_mut() else {
+            return;
+        };
+        if !adding.sending.is_empty()
+            || !adding
+                .candidates
+                .iter()
+                .any(|candidate| candidate.id == room)
+        {
+            return;
+        }
+        if !adding.selected.remove(&room) {
+            adding.selected.insert(room);
+        }
+    }
+
+    /// Sends one add per ticked room, in the order of their IDs. Nothing happens while adds are
+    /// waiting, or when no room is ticked.
+    fn confirm_add(&mut self) {
+        let Some(space) = self.explored().cloned() else {
+            return;
+        };
+        let Some(adding) = self.adding.as_mut() else {
+            return;
+        };
+        if !adding.sending.is_empty() || adding.selected.is_empty() {
+            return;
+        }
+        let mut rooms: Vec<RoomId> = adding.selected.iter().cloned().collect();
+        rooms.sort_by(|a, b| a.as_str().cmp(b.as_str()));
+        adding.failed = false;
+        adding.added = false;
+        for room in rooms {
+            let request = RequestId::next();
+            adding.sending.insert(request, room.clone());
+            self.outbox.push(Command::Rooms(RoomsCmd::AddSpaceChild {
+                request,
+                space: space.clone(),
+                child: room,
+                suggested: false,
+            }));
+        }
+    }
+
+    /// Closes the picker, unless adds are waiting: their answers come to the picker.
+    fn cancel_add(&mut self) {
+        if self
+            .adding
+            .as_ref()
+            .is_some_and(|adding| adding.sending.is_empty())
+        {
+            self.adding = None;
+        }
+    }
+
+    /// Opens the form to create a space. The explore page closes: both share the main pane.
+    /// Nothing happens while a creation waits.
+    fn open_create(&mut self) {
+        if self
+            .create
+            .as_ref()
+            .is_some_and(|create| create.sending.is_some())
+        {
+            return;
+        }
+        self.close_explore();
+        self.create = Some(CreateSpace::default());
+    }
+
+    /// Applies an edit of the form. Nothing changes while a creation waits.
+    fn edit_create(&mut self, edit: impl FnOnce(&mut CreateSpace)) {
+        if let Some(create) = self
+            .create
+            .as_mut()
+            .filter(|create| create.sending.is_none())
+        {
+            edit(create);
+        }
+    }
+
+    /// Sends the form: the name trimmed, the description trimmed (none when empty). Nothing
+    /// happens while a creation waits, or when the name is empty.
+    fn confirm_create(&mut self) {
+        let Some(create) = self.create.as_ref() else {
+            return;
+        };
+        let name = create.name.trim().to_owned();
+        if create.sending.is_some() || name.is_empty() {
+            return;
+        }
+        let topic = Some(create.topic.trim().to_owned()).filter(|topic| !topic.is_empty());
+        let access = create.access;
+        let request = RequestId::next();
+        if let Some(create) = self.create.as_mut() {
+            create.sending = Some(request);
+            create.failed = false;
+        }
+        self.outbox.push(Command::Rooms(RoomsCmd::CreateSpace {
+            request,
+            name,
+            topic,
+            access,
+        }));
+    }
+
+    /// Whether `request` is the creation the form waits for.
+    fn create_sent(&self, request: &RequestId) -> bool {
+        self.create
+            .as_ref()
+            .is_some_and(|create| create.sending.as_ref() == Some(request))
+    }
+
+    /// Applies a failed creation, if `request` is the one the form waits for: the form stays
+    /// filled, with a line saying so. Returns `false` for any other request.
+    fn create_failed(&mut self, request: &RequestId) -> bool {
+        if !self.create_sent(request) {
+            return false;
+        }
+        if let Some(create) = self.create.as_mut() {
+            create.sending = None;
+            create.failed = true;
+        }
+        true
+    }
+
+    /// Selects the space just created once it is in the list: the scope goes to it and its
+    /// explore page opens. Nothing happens before that.
+    fn select_created(&mut self) {
+        let Some(room) = self
+            .select_when_joined
+            .clone()
+            .filter(|room| self.index.contains_key(room))
+        else {
+            return;
+        };
+        self.select_when_joined = None;
+        self.set_scope(SpaceScope::Space(room.clone()));
+        self.explore(room);
+    }
+
+    /// Applies the answer of an add request. Returns `false` when `request` is not an add of the
+    /// picker. A success unticks the room and drops it from the candidates; a failure keeps it
+    /// ticked. When the last answer of the batch arrives, the picker closes if nothing failed,
+    /// and the hierarchy is refreshed if something was added.
+    fn add_answered(&mut self, request: &RequestId, added: bool) -> bool {
+        let Some(adding) = self.adding.as_mut() else {
+            return false;
+        };
+        let Some(room) = adding.sending.remove(request) else {
+            return false;
+        };
+        if added {
+            adding.selected.remove(&room);
+            adding.candidates.retain(|candidate| candidate.id != room);
+            adding.refilter();
+            adding.added = true;
+        } else {
+            adding.failed = true;
+        }
+        if !adding.sending.is_empty() {
+            return true;
+        }
+        let failed = adding.failed;
+        let any_added = adding.added;
+        if !failed {
+            self.adding = None;
+        }
+        if any_added {
+            self.refresh_explored();
+        }
+        true
+    }
+
+    /// What the foot of the list shows, from the pagination of the explored hierarchy.
+    fn footer(&self) -> Footer {
+        let Some(explored) = self.explored.as_ref() else {
+            return Footer::Nothing;
+        };
+        match &explored.page {
+            Some(HierarchyPage::Loading) => Footer::Loading,
+            Some(HierarchyPage::Idle) => Footer::LoadMore,
+            Some(HierarchyPage::End) => Footer::Nothing,
+            Some(HierarchyPage::Failed(_)) => Footer::Failed,
+            None if !explored.children.is_empty() => Footer::LoadMore,
+            None => Footer::Nothing,
         }
     }
 
@@ -815,5 +1311,467 @@ mod tests {
             Some("example.org".to_owned())
         );
         assert_eq!(server_name(&RoomId::from("!nocolon")), None);
+    }
+
+    fn room(id: &str, name: &str, is_space: bool) -> RoomSummary {
+        RoomSummary {
+            id: RoomId::from(id),
+            name: name.to_owned(),
+            avatar: None,
+            last_message: None,
+            timestamp_ms: None,
+            unread_count: 0,
+            highlight_count: 0,
+            marked_unread: false,
+            is_dm: false,
+            is_encrypted: false,
+            is_favourite: false,
+            is_low_priority: false,
+            is_space,
+            membership: Membership::Joined,
+            topic: None,
+        }
+    }
+
+    /// A state exploring `!a:x`, whose hierarchy holds the space and the room `!c:x`. The
+    /// commands and intents of the exploring are taken.
+    fn exploring() -> State {
+        let mut state = joined_state();
+        let _ = state.update(Message::Explore(RoomId::from("!a:x")));
+        state.on_children(
+            &RoomId::from("!a:x"),
+            ListDiff::Reset(vec![child("!a:x", true), child("!c:x", false)]),
+        );
+        state.take_outbox();
+        state.take_intents();
+        state
+    }
+
+    fn page_event(space: &str, page: HierarchyPage) -> Event {
+        Event::Rooms(RoomsEvt::SpaceChildrenPage {
+            space: RoomId::from(space),
+            page,
+        })
+    }
+
+    /// The request and the child of the `RemoveSpaceChild` commands in `commands`.
+    fn remove_requests(commands: &[Command]) -> Vec<(RequestId, RoomId)> {
+        commands
+            .iter()
+            .filter_map(|command| match command {
+                Command::Rooms(RoomsCmd::RemoveSpaceChild { request, child, .. }) => {
+                    Some((*request, child.clone()))
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The request, the child and the `suggested` flag of the `AddSpaceChild` commands.
+    fn add_requests(commands: &[Command]) -> Vec<(RequestId, RoomId, bool)> {
+        commands
+            .iter()
+            .filter_map(|command| match command {
+                Command::Rooms(RoomsCmd::AddSpaceChild {
+                    request,
+                    child,
+                    suggested,
+                    ..
+                }) => Some((*request, child.clone(), *suggested)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn request_for(requests: &[(RequestId, RoomId, bool)], room: &str) -> RequestId {
+        requests
+            .iter()
+            .find(|(_, child, _)| child == &RoomId::from(room))
+            .map(|(request, _, _)| *request)
+            .expect("a request for the room")
+    }
+
+    #[test]
+    fn page_end_hides_load_more() {
+        let mut state = exploring();
+        assert_eq!(state.footer(), Footer::LoadMore);
+        state.on_event(&page_event("!a:x", HierarchyPage::End));
+        assert_eq!(state.footer(), Footer::Nothing);
+    }
+
+    #[test]
+    fn page_loading_disables_load_more() {
+        let mut state = exploring();
+        state.on_event(&page_event("!a:x", HierarchyPage::Loading));
+        assert_eq!(state.footer(), Footer::Loading);
+    }
+
+    #[test]
+    fn page_failed_shows_retry() {
+        let mut state = exploring();
+        state.on_event(&page_event(
+            "!a:x",
+            HierarchyPage::Failed(ErrorKind::Network),
+        ));
+        assert_eq!(state.footer(), Footer::Failed);
+        let _ = state.update(Message::LoadMore);
+        assert!(matches!(
+            state.take_outbox().as_slice(),
+            [Command::Rooms(RoomsCmd::LoadMoreSpaceChildren { space })] if space == &RoomId::from("!a:x")
+        ));
+    }
+
+    #[test]
+    fn page_event_for_other_space_is_ignored() {
+        let mut state = exploring();
+        state.on_event(&page_event("!b:x", HierarchyPage::End));
+        assert_eq!(state.footer(), Footer::LoadMore);
+        assert!(
+            state
+                .explored
+                .as_ref()
+                .is_some_and(|explored| explored.page.is_none())
+        );
+    }
+
+    #[test]
+    fn remove_child_sends_command_and_refreshes_on_done() {
+        let mut state = exploring();
+        let (_, before) = state.explored_key().expect("an explored space");
+        let _ = state.update(Message::RemoveChild(RoomId::from("!c:x")));
+        let removes = remove_requests(&state.take_outbox());
+        assert_eq!(removes.len(), 1);
+        let (request, child) = removes[0].clone();
+        assert_eq!(child, RoomId::from("!c:x"));
+        assert!(state.removing(&RoomId::from("!c:x")));
+        state.on_event(&Event::Rooms(RoomsEvt::ActionDone { request }));
+        assert!(!state.removing(&RoomId::from("!c:x")));
+        assert_eq!(
+            state.explored_key(),
+            Some((&RoomId::from("!a:x"), before + 1))
+        );
+        assert!(state.visible_children().is_empty());
+    }
+
+    #[test]
+    fn remove_child_failure_marks_row() {
+        let mut state = exploring();
+        let room = RoomId::from("!c:x");
+        let _ = state.update(Message::RemoveChild(room.clone()));
+        let (request, _) = remove_requests(&state.take_outbox())[0].clone();
+        state.on_event(&Event::Error {
+            area: Area::Rooms,
+            request: Some(request),
+            kind: ErrorKind::Forbidden,
+        });
+        assert!(state.remove_failed.contains(&room));
+        assert!(!state.removing(&room));
+        let (_, generation) = state.explored_key().expect("an explored space");
+        assert_eq!(generation, 0);
+        let _ = state.update(Message::RemoveChild(room.clone()));
+        assert!(!state.remove_failed.contains(&room));
+        assert!(state.removing(&room));
+    }
+
+    #[test]
+    fn refresh_bumps_generation() {
+        let mut state = exploring();
+        let (_, before) = state.explored_key().expect("an explored space");
+        state.refresh_explored();
+        let (space, after) = state.explored_key().expect("an explored space");
+        assert_eq!(space, &RoomId::from("!a:x"));
+        assert_eq!(after, before + 1);
+        assert!(state.visible_children().is_empty());
+        assert!(
+            state
+                .explored
+                .as_ref()
+                .is_some_and(|explored| !explored.loaded && explored.page.is_none())
+        );
+    }
+
+    #[test]
+    fn add_existing_intent_names_the_explored_space() {
+        let mut state = exploring();
+        let _ = state.update(Message::AddExisting);
+        assert_eq!(
+            state.take_intents(),
+            vec![Intent::AddExisting(RoomId::from("!a:x"))]
+        );
+    }
+
+    #[test]
+    fn add_existing_excludes_space_and_current_children() {
+        let mut state = exploring();
+        state.open_add_existing(&[
+            room("!a:x", "Work", true),
+            room("!c:x", "Current", false),
+            room("!d:x", "Zeta", false),
+            room("!s:x", "alpha", true),
+        ]);
+        let adding = state.adding.as_ref().expect("the picker is open");
+        let ids: Vec<RoomId> = adding
+            .candidates
+            .iter()
+            .map(|candidate| candidate.id.clone())
+            .collect();
+        assert_eq!(ids, vec![RoomId::from("!s:x"), RoomId::from("!d:x")]);
+        assert!(adding.candidates[0].is_space);
+    }
+
+    #[test]
+    fn add_existing_filter_is_case_insensitive() {
+        let mut state = exploring();
+        state.open_add_existing(&[
+            room("!d:x", "Design sync", false),
+            room("!e:x", "Engineering", false),
+        ]);
+        let _ = state.update(Message::AddFilter("DESIGN".to_owned()));
+        let names: Vec<String> = state
+            .adding
+            .as_ref()
+            .expect("the picker is open")
+            .matching()
+            .map(|candidate| candidate.name.clone())
+            .collect();
+        assert_eq!(names, vec!["Design sync".to_owned()]);
+    }
+
+    #[test]
+    fn add_confirm_sends_one_command_per_selected() {
+        let mut state = exploring();
+        state.open_add_existing(&[
+            room("!d:x", "D", false),
+            room("!e:x", "E", false),
+            room("!f:x", "F", false),
+        ]);
+        let _ = state.update(Message::AddToggle(RoomId::from("!d:x")));
+        let _ = state.update(Message::AddToggle(RoomId::from("!f:x")));
+        let _ = state.update(Message::AddConfirm);
+        let adds = add_requests(&state.take_outbox());
+        let mut rooms: Vec<RoomId> = adds.iter().map(|(_, child, _)| child.clone()).collect();
+        rooms.sort_by(|a, b| a.as_str().cmp(b.as_str()));
+        assert_eq!(rooms, vec![RoomId::from("!d:x"), RoomId::from("!f:x")]);
+        assert!(adds.iter().all(|(_, _, suggested)| !suggested));
+        // Nothing is sent again while the adds wait.
+        let _ = state.update(Message::AddConfirm);
+        assert!(add_requests(&state.take_outbox()).is_empty());
+    }
+
+    #[test]
+    fn add_partial_failure_keeps_failed_selected() {
+        let mut state = exploring();
+        state.open_add_existing(&[room("!d:x", "D", false), room("!f:x", "F", false)]);
+        let _ = state.update(Message::AddToggle(RoomId::from("!d:x")));
+        let _ = state.update(Message::AddToggle(RoomId::from("!f:x")));
+        let _ = state.update(Message::AddConfirm);
+        let adds = add_requests(&state.take_outbox());
+        let (_, before) = state.explored_key().expect("an explored space");
+        state.on_event(&Event::Rooms(RoomsEvt::ActionDone {
+            request: request_for(&adds, "!d:x"),
+        }));
+        state.on_event(&Event::Error {
+            area: Area::Rooms,
+            request: Some(request_for(&adds, "!f:x")),
+            kind: ErrorKind::Forbidden,
+        });
+        let adding = state.adding.as_ref().expect("the picker stays open");
+        assert!(adding.failed);
+        assert_eq!(adding.selected, HashSet::from([RoomId::from("!f:x")]));
+        assert!(adding.sending.is_empty());
+        let (_, after) = state.explored_key().expect("an explored space");
+        assert_eq!(after, before + 1);
+    }
+
+    #[test]
+    fn add_all_done_closes_picker() {
+        let mut state = exploring();
+        state.open_add_existing(&[room("!d:x", "D", false)]);
+        let _ = state.update(Message::AddToggle(RoomId::from("!d:x")));
+        let _ = state.update(Message::AddConfirm);
+        let adds = add_requests(&state.take_outbox());
+        state.on_event(&Event::Rooms(RoomsEvt::ActionDone {
+            request: request_for(&adds, "!d:x"),
+        }));
+        assert!(state.adding.is_none());
+        assert_eq!(
+            state.explored_key().map(|(_, generation)| generation),
+            Some(1)
+        );
+    }
+
+    #[test]
+    fn add_cancel_while_sending_is_ignored() {
+        let mut state = exploring();
+        state.open_add_existing(&[room("!d:x", "D", false)]);
+        let _ = state.update(Message::AddToggle(RoomId::from("!d:x")));
+        let _ = state.update(Message::AddConfirm);
+        state.take_outbox();
+        let _ = state.update(Message::AddCancel);
+        assert!(
+            state
+                .adding
+                .as_ref()
+                .is_some_and(|adding| adding.sending.len() == 1)
+        );
+    }
+
+    /// A state with the create form open and `name` typed in it. The commands are taken.
+    fn creating(name: &str) -> State {
+        let mut state = joined_state();
+        let _ = state.update(Message::OpenCreateSpace);
+        let _ = state.update(Message::CreateName(name.to_owned()));
+        state.take_outbox();
+        state
+    }
+
+    /// The `CreateSpace` commands in `commands`: request, name, description and access.
+    fn create_requests(
+        commands: &[Command],
+    ) -> Vec<(RequestId, String, Option<String>, RoomAccess)> {
+        commands
+            .iter()
+            .filter_map(|command| match command {
+                Command::Rooms(RoomsCmd::CreateSpace {
+                    request,
+                    name,
+                    topic,
+                    access,
+                }) => Some((*request, name.clone(), topic.clone(), *access)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn create_disabled_with_empty_name() {
+        let mut state = creating("   ");
+        let _ = state.update(Message::CreateConfirm);
+        assert!(create_requests(&state.take_outbox()).is_empty());
+        assert!(
+            state
+                .create
+                .as_ref()
+                .is_some_and(|create| create.sending.is_none())
+        );
+    }
+
+    #[test]
+    fn create_confirm_sends_create_space_trimmed() {
+        let mut state = creating("  Team  ");
+        let _ = state.update(Message::CreateTopic("  ".to_owned()));
+        let _ = state.update(Message::CreateConfirm);
+        let requests = create_requests(&state.take_outbox());
+        assert_eq!(requests.len(), 1);
+        assert_eq!(requests[0].1, "Team");
+        assert_eq!(requests[0].2, None);
+        assert_eq!(requests[0].3, RoomAccess::Private);
+        // Nothing is sent again while the creation waits.
+        let _ = state.update(Message::CreateConfirm);
+        assert!(create_requests(&state.take_outbox()).is_empty());
+
+        let mut state = creating("Team");
+        let _ = state.update(Message::CreateTopic(" Our space ".to_owned()));
+        let _ = state.update(Message::CreateAccess(RoomAccess::Public));
+        let _ = state.update(Message::CreateConfirm);
+        let requests = create_requests(&state.take_outbox());
+        assert_eq!(requests[0].2.as_deref(), Some("Our space"));
+        assert_eq!(requests[0].3, RoomAccess::Public);
+    }
+
+    #[test]
+    fn create_error_keeps_form() {
+        let mut state = creating("Team");
+        let _ = state.update(Message::CreateConfirm);
+        let request = create_requests(&state.take_outbox())[0].0;
+        state.on_event(&Event::Error {
+            area: Area::Rooms,
+            request: Some(request),
+            kind: ErrorKind::Forbidden,
+        });
+        let create = state.create.as_ref().expect("the form stays open");
+        assert!(create.failed);
+        assert!(create.sending.is_none());
+        assert_eq!(create.name, "Team");
+    }
+
+    #[test]
+    fn create_success_selects_space_when_listed() {
+        let mut state = creating("Team");
+        let _ = state.update(Message::CreateConfirm);
+        let request = create_requests(&state.take_outbox())[0].0;
+        state.on_event(&Event::Rooms(RoomsEvt::RoomCreated {
+            request,
+            room: RoomId::from("!new:x"),
+        }));
+        assert!(state.create.is_none());
+        // Not in the list yet: nothing is selected.
+        assert_eq!(
+            state.scope(),
+            &SpaceScope::Home {
+                show_all_rooms: false
+            }
+        );
+        state.on_spaces(ListDiff::Reset(vec![
+            space("!a:x", &[]),
+            space("!b:x", &[]),
+            space("!new:x", &[]),
+        ]));
+        assert_eq!(state.scope(), &SpaceScope::Space(RoomId::from("!new:x")));
+        assert_eq!(state.explored(), Some(&RoomId::from("!new:x")));
+        assert!(state.select_when_joined.is_none());
+        assert!(
+            state
+                .take_intents()
+                .contains(&Intent::Explore(RoomId::from("!new:x")))
+        );
+    }
+
+    #[test]
+    fn create_success_already_listed_selects_at_once() {
+        let mut state = joined_state();
+        state.on_spaces(ListDiff::Reset(vec![
+            space("!a:x", &[]),
+            space("!b:x", &[]),
+            space("!new:x", &[]),
+        ]));
+        let _ = state.update(Message::OpenCreateSpace);
+        let _ = state.update(Message::CreateName("Team".to_owned()));
+        let _ = state.update(Message::CreateConfirm);
+        let request = create_requests(&state.take_outbox())[0].0;
+        state.on_event(&Event::Rooms(RoomsEvt::RoomCreated {
+            request,
+            room: RoomId::from("!new:x"),
+        }));
+        assert_eq!(state.explored(), Some(&RoomId::from("!new:x")));
+        assert!(state.select_when_joined.is_none());
+    }
+
+    #[test]
+    fn unknown_create_answer_is_ignored() {
+        let mut state = creating("Team");
+        let _ = state.update(Message::CreateConfirm);
+        state.take_outbox();
+        state.on_event(&Event::Rooms(RoomsEvt::RoomCreated {
+            request: RequestId::next(),
+            room: RoomId::from("!new:x"),
+        }));
+        assert!(
+            state
+                .create
+                .as_ref()
+                .is_some_and(|create| create.sending.is_some())
+        );
+        assert!(state.select_when_joined.is_none());
+    }
+
+    #[test]
+    fn open_create_closes_explore() {
+        let mut state = exploring();
+        let _ = state.update(Message::OpenCreateSpace);
+        assert!(state.explored().is_none());
+        assert!(state.create.is_some());
+        assert!(state.main_page_open());
+        assert!(state.take_intents().contains(&Intent::CloseExplore));
     }
 }

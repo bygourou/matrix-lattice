@@ -1,12 +1,12 @@
 //! Gallery page of the space bar and the explore page (W6, task 6.9a). The page keeps the spaces
 //! state: it feeds the fixture's spaces and hierarchy, opens the menu or the explore page the
-//! fixture shows, and applies the messages of the view to it. It draws the explore page while one
-//! is open, the bar otherwise (as the app does). The commands and intents the state queues are
+//! fixture shows, and applies the messages of the view to it. It draws the main-pane page (the
+//! explore page or the create form) while one is open, the bar otherwise (as the app does). The commands and intents the state queues are
 //! logged. Fixtures are plain `lattice_core::api` data; no network.
 
 use iced::{Element, Point};
-use lattice_core::api::rooms::RoomsCmd;
-use lattice_core::api::{Area, Command, ErrorKind, Event, ListDiff, RoomId};
+use lattice_core::api::rooms::{HierarchyPage, RoomsCmd, RoomsEvt};
+use lattice_core::api::{Area, Command, ErrorKind, Event, ListDiff, RequestId, RoomId};
 use ui::app;
 use ui::screens::spaces::{Intent, Message, State};
 
@@ -17,8 +17,14 @@ use crate::registry::{Page, PageMsg, PageView};
 /// selected and expanded), `bar_badges` (unread counts), `bar_empty` (no joined space), `bar_long`
 /// (twelve spaces with long names), `menu` (the context menu of a space), `leave_confirm` (the
 /// question before leaving a space), `explore` (the hierarchy loaded), `explore_loading` (no answer
-/// yet), `explore_empty` (the hierarchy holds only the space) and `explore_join_failed` (a join
-/// failed).
+/// yet), `explore_empty` (the hierarchy holds only the space), `explore_join_failed` (a join
+/// failed), `explore_end` (every page loaded: no Load more), `explore_failed_empty` (the first page
+/// failed: the failure and Retry only), `explore_failed_more` (a later page failed: the rows stay,
+/// with Retry), `explore_remove_failed` (a remove failed, on its row), `explore_add_existing`
+/// (the picker, filtered, with one room ticked), `explore_add_none` (the picker, filtered to
+/// nothing), `explore_add_failed` (the picker sent, one add refused), `create_space` (the create
+/// form, empty), `create_space_filled` (the form with a name and a description), `create_space_creating`
+/// (the form waiting for the answer) and `create_space_failed` (the form after a refused creation).
 pub fn page() -> Page {
     Page {
         name: "spaces",
@@ -34,9 +40,41 @@ pub fn page() -> Page {
             "explore_loading",
             "explore_empty",
             "explore_join_failed",
+            "explore_end",
+            "explore_failed_empty",
+            "explore_failed_more",
+            "explore_remove_failed",
+            "explore_add_existing",
+            "explore_add_none",
+            "explore_add_failed",
+            "create_space",
+            "create_space_filled",
+            "create_space_creating",
+            "create_space_failed",
         ],
         build,
     }
+}
+
+/// Answers with a Forbidden error the request of the first queued command that `request_of`
+/// picks, as the core does when the server refuses a request.
+fn fail_request(state: &mut State, request_of: fn(&Command) -> Option<RequestId>) {
+    let request = state.take_outbox().iter().find_map(request_of);
+    if let Some(request) = request {
+        state.on_event(&Event::Error {
+            area: Area::Rooms,
+            request: Some(request),
+            kind: ErrorKind::Forbidden,
+        });
+    }
+}
+
+/// The page event of the explored hierarchy, `WORK_ID`, with its pagination state `page`.
+fn page_event(page: HierarchyPage) -> Event {
+    Event::Rooms(RoomsEvt::SpaceChildrenPage {
+        space: RoomId::from(fixtures::WORK_ID),
+        page,
+    })
 }
 
 fn build(fixture: &str) -> Box<dyn PageView> {
@@ -59,32 +97,94 @@ fn build(fixture: &str) -> Box<dyn PageView> {
         "leave_confirm" => {
             let _ = state.update(Message::Leave(work));
         }
-        "explore" | "explore_loading" | "explore_empty" | "explore_join_failed" => {
+        "explore"
+        | "explore_loading"
+        | "explore_empty"
+        | "explore_join_failed"
+        | "explore_end"
+        | "explore_failed_empty"
+        | "explore_failed_more"
+        | "explore_remove_failed"
+        | "explore_add_existing"
+        | "explore_add_none"
+        | "explore_add_failed" => {
             let _ = state.update(Message::Explore(work.clone()));
+            // The first page has not come back in the loading and failed-first-page fixtures.
+            let loaded = !matches!(fixture, "explore_loading" | "explore_failed_empty");
             let children = if fixture == "explore_empty" {
                 fixtures::work_children().into_iter().take(1).collect()
             } else {
                 fixtures::work_children()
             };
-            if fixture != "explore_loading" {
+            if loaded {
                 state.on_children(&work, ListDiff::Reset(children));
             }
-            if fixture == "explore_join_failed" {
-                let _ = state.update(Message::Join(RoomId::from(fixtures::RANDOM_ID)));
-                let request = state
-                    .take_outbox()
-                    .into_iter()
-                    .find_map(|command| match command {
-                        Command::Rooms(RoomsCmd::JoinRoom { request, .. }) => Some(request),
+            match fixture {
+                "explore_loading" => state.on_event(&page_event(HierarchyPage::Loading)),
+                "explore_end" => state.on_event(&page_event(HierarchyPage::End)),
+                "explore_failed_empty" | "explore_failed_more" => {
+                    state.on_event(&page_event(HierarchyPage::Failed(ErrorKind::Network)));
+                }
+                "explore_join_failed" => {
+                    let _ = state.update(Message::Join(RoomId::from(fixtures::RANDOM_ID)));
+                    fail_request(&mut state, |command| match command {
+                        Command::Rooms(RoomsCmd::JoinRoom { request, .. }) => Some(*request),
                         _ => None,
                     });
-                if let Some(request) = request {
-                    state.on_event(&Event::Error {
-                        area: Area::Rooms,
-                        request: Some(request),
-                        kind: ErrorKind::Forbidden,
+                }
+                "explore_remove_failed" => {
+                    let _ = state.update(Message::RemoveChild(RoomId::from(fixtures::GENERAL_ID)));
+                    fail_request(&mut state, |command| match command {
+                        Command::Rooms(RoomsCmd::RemoveSpaceChild { request, .. }) => {
+                            Some(*request)
+                        }
+                        _ => None,
                     });
                 }
+                "explore_add_existing" => {
+                    state.open_add_existing(&fixtures::rooms());
+                    let _ = state.update(Message::AddFilter("e".to_owned()));
+                    let _ = state.update(Message::AddToggle(RoomId::from(fixtures::SYNC_ID)));
+                }
+                "explore_add_none" => {
+                    state.open_add_existing(&fixtures::rooms());
+                    let _ = state.update(Message::AddFilter("zzz".to_owned()));
+                }
+                "explore_add_failed" => {
+                    state.open_add_existing(&fixtures::rooms());
+                    let _ = state.update(Message::AddToggle(RoomId::from(fixtures::SYNC_ID)));
+                    let _ =
+                        state.update(Message::AddToggle(RoomId::from(fixtures::ENGINEERING_ID)));
+                    let _ = state.update(Message::AddConfirm);
+                    fail_request(&mut state, |command| match command {
+                        Command::Rooms(RoomsCmd::AddSpaceChild { request, child, .. })
+                            if child.as_str() == fixtures::ENGINEERING_ID =>
+                        {
+                            Some(*request)
+                        }
+                        _ => None,
+                    });
+                }
+                _ => {}
+            }
+        }
+        "create_space"
+        | "create_space_filled"
+        | "create_space_creating"
+        | "create_space_failed" => {
+            let _ = state.update(Message::OpenCreateSpace);
+            if fixture != "create_space" {
+                let _ = state.update(Message::CreateName("Team".to_owned()));
+                let _ = state.update(Message::CreateTopic("Our team".to_owned()));
+            }
+            if fixture == "create_space_creating" || fixture == "create_space_failed" {
+                let _ = state.update(Message::CreateConfirm);
+            }
+            if fixture == "create_space_failed" {
+                fail_request(&mut state, |command| match command {
+                    Command::Rooms(RoomsCmd::CreateSpace { request, .. }) => Some(*request),
+                    _ => None,
+                });
             }
         }
         _ => {}
@@ -116,6 +216,7 @@ impl SpacesPage {
                 Intent::CloseExplore => "intent: close explore".to_owned(),
                 Intent::OpenRoom(room) => format!("intent: open {}", room.as_str()),
                 Intent::OpenSettings(space) => format!("intent: settings {}", space.as_str()),
+                Intent::AddExisting(space) => format!("intent: add existing {}", space.as_str()),
             };
             self.log.push(line);
         }
@@ -124,7 +225,7 @@ impl SpacesPage {
 
 impl PageView for SpacesPage {
     fn view(&self) -> Element<'_, PageMsg> {
-        let element: Element<'_, Message> = if self.state.explored().is_some() {
+        let element: Element<'_, Message> = if self.state.main_page_open() {
             self.state.view_explore()
         } else {
             self.state.view_bar()
@@ -156,6 +257,12 @@ mod tests {
     fn dump(fixture: &str) -> String {
         let mut page = build(fixture);
         harness::transcript(page.as_mut(), None).expect("dump")
+    }
+
+    /// The whole tree, not capped: the create form is long, its foot is cut by the default cap.
+    fn dump_all(fixture: &str) -> String {
+        let mut page = build(fixture);
+        harness::transcript_capped(page.as_mut(), None, 0).expect("dump")
     }
 
     #[test]
@@ -232,6 +339,66 @@ mod tests {
     fn explore_loading_says_the_rooms_are_loading() {
         let out = dump("explore_loading");
         assert!(out.contains("Loading rooms"), "{out}");
+        assert!(out.contains("Loading…"), "{out}");
+        assert!(!out.contains("Load more"), "{out}");
+    }
+
+    #[test]
+    fn explore_end_hides_load_more() {
+        let out = dump("explore_end");
+        assert!(out.contains("General"), "{out}");
+        assert!(!out.contains("Load more"), "{out}");
+        assert!(!out.contains("Loading…"), "{out}");
+    }
+
+    #[test]
+    fn explore_failed_empty_shows_the_failure_and_retry() {
+        let out = dump("explore_failed_empty");
+        assert!(out.contains("Could not load more rooms."), "{out}");
+        assert!(out.contains("Retry"), "{out}");
+        assert!(!out.contains("Loading rooms"), "{out}");
+        assert!(!out.contains("No rooms in this space."), "{out}");
+    }
+
+    #[test]
+    fn explore_failed_more_keeps_the_rows_and_retry() {
+        let out = dump("explore_failed_more");
+        assert!(out.contains("General"), "{out}");
+        assert!(out.contains("Could not load more rooms."), "{out}");
+        assert!(out.contains("Retry"), "{out}");
+        assert!(!out.contains("Load more"), "{out}");
+    }
+
+    #[test]
+    fn explore_remove_failed_marks_the_row() {
+        let out = dump("explore_remove_failed");
+        assert!(
+            out.contains("Could not remove this room. Try again."),
+            "{out}"
+        );
+        assert!(out.contains("Remove"), "{out}");
+    }
+
+    #[test]
+    fn explore_add_existing_filters_the_picker() {
+        let out = dump("explore_add_existing");
+        assert!(out.contains("Design sync"), "{out}");
+        assert!(out.contains("Engineering"), "{out}");
+        assert!(!out.contains("Lunch club"), "{out}");
+        assert!(!out.contains("Add existing room"), "{out}");
+    }
+
+    #[test]
+    fn explore_add_existing_adds_the_ticked_room() {
+        let mut page = build("explore_add_existing");
+        page.take_log();
+        page.update(&PageMsg::new(app::Message::Spaces(Message::AddConfirm)));
+        let log = page.take_log();
+        assert!(
+            log.iter()
+                .any(|line| line.contains("cmd: Rooms(AddSpaceChild")),
+            "{log:?}"
+        );
     }
 
     #[test]
@@ -248,6 +415,57 @@ mod tests {
             out.contains("Could not join this room. Try again."),
             "{out}"
         );
+    }
+
+    #[test]
+    fn explore_add_none_says_no_room_is_left() {
+        let out = dump_all("explore_add_none");
+        assert!(out.contains("No room to add."), "{out}");
+        assert!(!out.contains("Design sync"), "{out}");
+    }
+
+    #[test]
+    fn explore_add_failed_says_some_adds_failed() {
+        let out = dump_all("explore_add_failed");
+        assert!(
+            out.contains("Some rooms could not be added. Try again."),
+            "{out}"
+        );
+    }
+
+    #[test]
+    fn create_space_empty_shows_the_form_with_create_disabled() {
+        let out = dump_all("create_space");
+        // The radio labels (Public, Private) are not in the text dump: the radio draws no text.
+        assert!(out.contains("Create a space"), "{out}");
+        assert!(out.contains("Create"), "{out}");
+        assert!(out.contains("Cancel"), "{out}");
+        assert!(!out.contains("Creating…"), "{out}");
+        assert!(!out.contains("Could not create the space"), "{out}");
+    }
+
+    #[test]
+    fn create_space_filled_keeps_the_typed_values() {
+        let out = dump_all("create_space_filled");
+        assert!(out.contains("Team"), "{out}");
+        assert!(out.contains("Our team"), "{out}");
+    }
+
+    #[test]
+    fn create_space_creating_says_it_is_creating() {
+        let out = dump_all("create_space_creating");
+        assert!(out.contains("Creating…"), "{out}");
+        assert!(!out.contains("Could not create the space"), "{out}");
+    }
+
+    #[test]
+    fn create_space_failed_says_the_creation_failed() {
+        let out = dump_all("create_space_failed");
+        assert!(
+            out.contains("Could not create the space. Try again."),
+            "{out}"
+        );
+        assert!(out.contains("Team"), "{out}");
     }
 
     #[test]

@@ -4,6 +4,10 @@
 //! space). It fetches the first page before its first reset, then one page per
 //! `load_more`. `load_more` is a command keyed by space, not by list, so it reaches the
 //! producer through the [`PAGERS`] registry.
+//!
+//! After each page request the producer reports where the pagination stands as a
+//! `RoomsEvt::SpaceChildrenPage` event (loading, idle, end or failed), so the UI never has
+//! to guess it from the list.
 
 use std::collections::HashMap;
 use std::pin::pin;
@@ -14,12 +18,13 @@ use futures_util::StreamExt;
 use matrix_sdk::RoomState;
 use matrix_sdk::ruma::OwnedRoomId;
 use matrix_sdk::ruma::room::RoomType;
+use matrix_sdk_ui::spaces::room_list::SpaceRoomListPaginationState;
 use matrix_sdk_ui::spaces::{SpaceRoom, SpaceRoomList};
 use tokio::sync::Notify;
 
 use super::RoomsError;
-use crate::api::rooms::{Membership, SpaceChild};
-use crate::api::{Area, ListDiff, ListKey, ListSink, ListSubscription, MxcUri, RoomId, SinkState};
+use crate::api::rooms::{HierarchyPage, Membership, RoomsEvt, SpaceChild};
+use crate::api::{Event, ListDiff, ListKey, ListSink, ListSubscription, MxcUri, RoomId, SinkState};
 use crate::ctx::CoreCtx;
 
 /// What `load_more` and the producer of one space share.
@@ -101,7 +106,10 @@ pub(super) fn subscribe(sub: ListSubscription, space: RoomId, ctx: &CoreCtx) {
 }
 
 /// The space hierarchy producer: loads the first page, then pushes the children of the
-/// space into `sink` until the sink closes or the space list ends.
+/// space into `sink` until the sink closes or the space list ends. Where the pagination
+/// stands is reported as `SpaceChildrenPage` events, before the first reset; a first page
+/// that cannot be loaded leaves the sink empty and is reported as `Failed`. A producer
+/// aborted mid-request (logout) sends no final state: the UI drops its page state with it.
 async fn produce(
     mut sink: ListSink<SpaceChild>,
     space: RoomId,
@@ -110,13 +118,21 @@ async fn produce(
     ctx: CoreCtx,
 ) {
     let Some(client) = ctx.client() else {
+        emit_page(
+            &ctx,
+            &space,
+            HierarchyPage::Failed(RoomsError::NotLoggedIn.kind()),
+        );
         sink.reset(Vec::new()).await;
-        ctx.error(Area::Rooms, None, RoomsError::NotLoggedIn.kind());
         return;
     };
     let Ok(space_id) = OwnedRoomId::try_from(space.as_str()) else {
+        emit_page(
+            &ctx,
+            &space,
+            HierarchyPage::Failed(RoomsError::RoomNotFound.kind()),
+        );
         sink.reset(Vec::new()).await;
-        ctx.error(Area::Rooms, None, RoomsError::RoomNotFound.kind());
         return;
     };
 
@@ -124,7 +140,7 @@ async fn produce(
     let room_list = SpaceRoomList::new(client, space_id).await;
     // The first page is part of the first reset. A failure is reported; the list stays
     // empty until a `load_more` retries.
-    load_page(&room_list, &ctx).await;
+    load_page(&room_list, &space, &ctx).await;
 
     // Subscribed after the first page, so the snapshot and the batches that follow it
     // have no gap between them.
@@ -144,20 +160,47 @@ async fn produce(
                     return;
                 }
             }
-            _ = pager.more.notified() => load_page(&room_list, &ctx).await,
+            _ = pager.more.notified() => load_page(&room_list, &space, &ctx).await,
             () = sink.closed() => return,
         }
     }
 }
 
-/// Requests the next page. The SDK does nothing when a page is in flight or the hierarchy
-/// has none left. A failed request is reported, and the SDK goes back to idle, so the next
-/// `load_more` asks again.
-async fn load_page(room_list: &SpaceRoomList, ctx: &CoreCtx) {
-    if let Err(err) = room_list.paginate().await {
-        tracing::warn!(%err, "space hierarchy: page request failed");
-        ctx.error(Area::Rooms, None, RoomsError::from_sdk(err).kind());
+/// Requests the next page and reports where the pagination of `space` stands: `Loading`
+/// while the request is in flight, then `Idle`, or `End` when no page is left. Once the end
+/// is reached no request is sent. A failed request is reported as `Failed`, and the SDK goes
+/// back to idle, so the next `load_more` asks again.
+async fn load_page(room_list: &SpaceRoomList, space: &RoomId, ctx: &CoreCtx) {
+    if is_end(room_list) {
+        emit_page(ctx, space, HierarchyPage::End);
+        return;
     }
+    emit_page(ctx, space, HierarchyPage::Loading);
+    let page = match room_list.paginate().await {
+        Ok(()) if is_end(room_list) => HierarchyPage::End,
+        Ok(()) => HierarchyPage::Idle,
+        Err(err) => {
+            tracing::warn!(%err, "space hierarchy: page request failed");
+            HierarchyPage::Failed(RoomsError::from_sdk(err).kind())
+        }
+    };
+    emit_page(ctx, space, page);
+}
+
+/// Whether the hierarchy of the list has no page left to load.
+fn is_end(room_list: &SpaceRoomList) -> bool {
+    matches!(
+        room_list.pagination_state(),
+        SpaceRoomListPaginationState::Idle { end_reached: true }
+    )
+}
+
+/// Tells the UI where the pagination of `space` stands.
+fn emit_page(ctx: &CoreCtx, space: &RoomId, page: HierarchyPage) {
+    ctx.emit(Event::Rooms(RoomsEvt::SpaceChildrenPage {
+        space: space.clone(),
+        page,
+    }));
 }
 
 /// Sends one batch of diffs to `sink`. When the channel is full, resets the sink to
@@ -268,7 +311,7 @@ mod tests {
 
     use super::*;
     use crate::api::rooms::RoomsCmd;
-    use crate::api::{ErrorKind, Event, ListStream, list_channel};
+    use crate::api::{Event, ListStream, list_channel};
     use crate::ctx::AreaHandler;
     use crate::rooms::RoomsHandler;
     use crate::test_util;
@@ -449,6 +492,26 @@ mod tests {
         }
     }
 
+    /// Waits for the next pagination state of `SPACE` and returns it.
+    async fn next_page_state(rx: &mut broadcast::Receiver<Event>) -> HierarchyPage {
+        let event = test_util::await_event(rx, Duration::from_secs(5), |evt| {
+            matches!(evt, Event::Rooms(RoomsEvt::SpaceChildrenPage { .. }))
+        })
+        .await;
+        match event {
+            Some(Event::Rooms(RoomsEvt::SpaceChildrenPage { space, page })) => {
+                assert_eq!(space, RoomId::from(SPACE));
+                page
+            }
+            other => panic!("no pagination state within 5s: {other:?}"),
+        }
+    }
+
+    /// Every event already broadcast and not yet received.
+    fn drained(rx: &mut broadcast::Receiver<Event>) -> Vec<Event> {
+        std::iter::from_fn(|| rx.try_recv().ok()).collect()
+    }
+
     /// Builds a context with `server` as the homeserver, logged in.
     async fn context(server: &MatrixMockServer, events: broadcast::Sender<Event>) -> CoreCtx {
         let client = server.client_builder().build().await;
@@ -481,7 +544,7 @@ mod tests {
             ResponseTemplate::new(200).set_body_json(body)
         })
         .await;
-        let (events, _rx) = broadcast::channel(64);
+        let (events, mut rx) = broadcast::channel(64);
         let ctx = context(&server, events).await;
 
         let handler = RoomsHandler::default();
@@ -494,6 +557,10 @@ mod tests {
             .await;
 
         tokio::time::timeout(Duration::from_secs(5), async {
+            // The first page is loading, then more pages are left.
+            assert_eq!(next_page_state(&mut rx).await, HierarchyPage::Loading);
+            assert_eq!(next_page_state(&mut rx).await, HierarchyPage::Idle);
+
             // The first reset holds the children of the first page: the space is not its own child.
             let mut list = match stream.next().await {
                 Some(ListDiff::Reset(items)) => items,
@@ -526,6 +593,10 @@ mod tests {
             fold_until_listed(&mut stream, &mut list, BETA).await;
             let rooms: Vec<RoomId> = list.iter().map(|child| child.room.clone()).collect();
             assert_eq!(rooms, [RoomId::from(ALPHA), RoomId::from(BETA)]);
+
+            // The last page loads: the hierarchy has no page left.
+            assert_eq!(next_page_state(&mut rx).await, HierarchyPage::Loading);
+            assert_eq!(next_page_state(&mut rx).await, HierarchyPage::End);
         })
         .await
         .expect("both pages arrive within 5s");
@@ -563,30 +634,32 @@ mod tests {
             .await;
 
         tokio::time::timeout(Duration::from_secs(5), async {
-            let error = crate::test_util::await_event(&mut rx, Duration::from_secs(5), |evt| {
-                matches!(
-                    evt,
-                    Event::Error {
-                        area: Area::Rooms,
-                        ..
-                    }
-                )
-            })
-            .await;
-            assert_eq!(
-                error,
-                Some(Event::Error {
-                    area: Area::Rooms,
-                    request: None,
-                    kind: ErrorKind::Forbidden,
-                })
-            );
-            // The list starts empty, then the retry fills it.
+            // The list starts empty: the first reset comes after the failed page was reported.
             let mut list = match stream.next().await {
                 Some(ListDiff::Reset(items)) => items,
                 other => panic!("the first diff is not a reset: {other:?}"),
             };
             assert!(list.is_empty());
+            // The failure is a pagination state, not an error event.
+            let states: Vec<Event> = drained(&mut rx);
+            let pages: Vec<HierarchyPage> = states
+                .iter()
+                .filter_map(|evt| match evt {
+                    Event::Rooms(RoomsEvt::SpaceChildrenPage { page, .. }) => Some(page.clone()),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(pages.len(), 2, "unexpected events: {states:?}");
+            assert_eq!(pages[0], HierarchyPage::Loading);
+            assert!(
+                matches!(pages[1], HierarchyPage::Failed(_)),
+                "the failed page is not reported: {:?}",
+                pages[1]
+            );
+            assert!(
+                !states.iter().any(|evt| matches!(evt, Event::Error { .. })),
+                "a failed page must not send Event::Error: {states:?}"
+            );
 
             handler
                 .handle(
@@ -596,6 +669,9 @@ mod tests {
                     &ctx,
                 )
                 .await;
+            // The retry loads the last page.
+            assert_eq!(next_page_state(&mut rx).await, HierarchyPage::Loading);
+            assert_eq!(next_page_state(&mut rx).await, HierarchyPage::End);
             fold_until_listed(&mut stream, &mut list, BETA).await;
         })
         .await
@@ -679,7 +755,7 @@ mod tests {
             ResponseTemplate::new(200).set_body_json(&only)
         })
         .await;
-        let (events, _rx) = broadcast::channel(64);
+        let (events, mut rx) = broadcast::channel(64);
         let ctx = context(&server, events).await;
 
         let handler = RoomsHandler::default();
@@ -692,11 +768,16 @@ mod tests {
             .await;
 
         tokio::time::timeout(Duration::from_secs(5), async {
+            // The only page is also the last one.
+            assert_eq!(next_page_state(&mut rx).await, HierarchyPage::Loading);
+            assert_eq!(next_page_state(&mut rx).await, HierarchyPage::End);
             match stream.next().await {
                 Some(ListDiff::Reset(items)) => assert_eq!(items.len(), 1),
                 other => panic!("the first diff is not a reset: {other:?}"),
             }
             ask_more(&handler, &ctx).await;
+            // The request is answered with the end, without a request to the server.
+            assert_eq!(next_page_state(&mut rx).await, HierarchyPage::End);
             // No diff may follow. Absence cannot be awaited directly, so this is a short
             // bounded wait; a request sent to the server would show up within it.
             let quiet = tokio::time::timeout(Duration::from_millis(200), stream.next()).await;
