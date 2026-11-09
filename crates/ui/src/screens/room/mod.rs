@@ -102,6 +102,8 @@ pub enum Message {
     JumpToBottom,
     /// The header's room info button.
     ToggleRightPanel,
+    /// The header's search button.
+    OpenSearch,
     /// A file was dropped on the window.
     FileDropped(PathBuf),
 }
@@ -111,6 +113,8 @@ pub enum Message {
 pub enum Intent {
     /// Open or close the right panel (the header's room info button).
     ToggleRightPanel,
+    /// Open the message search (the header's search button, Ctrl+F).
+    OpenSearch,
     /// Files were dropped on the room: upload them (the upload dialog is 6.5b).
     UploadFiles(Vec<std::path::PathBuf>),
     /// Reply to an event (the composer is 6.5a).
@@ -389,6 +393,10 @@ impl State {
                 self.intents.push(Intent::ToggleRightPanel);
                 Task::none()
             }
+            Message::OpenSearch => {
+                self.intents.push(Intent::OpenSearch);
+                Task::none()
+            }
             Message::FileDropped(path) => {
                 if self.timeline_room().is_some() {
                     self.intents.push(Intent::UploadFiles(vec![path]));
@@ -413,7 +421,8 @@ impl State {
                 .center(Length::Fill)
                 .into();
         };
-        let header = header::view(room, Message::ToggleRightPanel).map(app::Message::Room);
+        let header = header::view(room, Message::OpenSearch, Message::ToggleRightPanel)
+            .map(app::Message::Room);
         let joined = room.membership == Membership::Joined;
         let body = if joined {
             self.timeline_view(room, ext, ctx)

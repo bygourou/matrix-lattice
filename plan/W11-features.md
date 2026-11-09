@@ -148,7 +148,14 @@ From the gaps above and the unchecked items of W1–W3 and W6. Same rules as wav
   Gaps: thread replies (thread panel) have no Forward/Source/Report (commands take no thread root);
   forward only offered for text messages in the UI; no decrypted-vs-original source split; edit.rs
   tests reuse sync token "s2" (may pass only via local echo, check).
-- [ ] **F16 Search UI** (6.14): room and all-rooms search on the now running local index.
+- [x] **F16 Search UI** (6.14):
+  Done: room header search button and Ctrl+F (when the pref is on) open `screens::search` in place of
+  the timeline: query, This room / All rooms, summary count, results on `virtual_list` (room heading per
+  room in all-rooms mode, sender, time, query words bold, before/after context), Load more via
+  `next_page`, stale answers ignored, no results / no more results, error + retry, indexing line.
+  A hit closes search, opens the room and sends `TimelineCmd::Focus`.
+  Gaps: the jump when the target room's timeline is not open yet is not verified (Focus sent right
+  after the room opens); Esc does not close search; senders shown by user ID; paging by button only.
 - [x] **F17 Encrypted files list paging** (from F4; partly, the rest is blocked):
   Done: encrypted rooms' `ListFiles` reads up to 5 server pages (same filter) until 10 files or the end,
   answering once; a later page failure answers what was collected with the last good `next`.
