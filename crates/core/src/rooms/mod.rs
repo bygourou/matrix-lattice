@@ -1,5 +1,6 @@
 //! Rooms area (W2). The handler only dispatches; features live in sibling files.
 
+mod account_rules;
 mod actions;
 mod aliases;
 mod create;
@@ -16,6 +17,9 @@ mod pins;
 mod roles;
 mod room_list;
 mod security;
+mod space_hierarchy;
+mod space_manage;
+mod spaces;
 mod state;
 mod sync;
 
@@ -311,6 +315,61 @@ impl AreaHandler for RoomsHandler {
                 event,
             } => {
                 pins::unpin(request, room, event, ctx).await;
+            }
+            RoomsCmd::GetNotificationSettings { request } => account_rules::get(request, ctx).await,
+            RoomsCmd::SetDefaultNotifyMode {
+                request,
+                category,
+                mode,
+            } => {
+                account_rules::set_default_mode(request, category, mode, ctx).await;
+            }
+            RoomsCmd::SetNotifyRule {
+                request,
+                rule,
+                enabled,
+            } => {
+                account_rules::set_rule(request, rule, enabled, ctx).await;
+            }
+            RoomsCmd::AddKeyword { request, keyword } => {
+                account_rules::add_keyword(request, keyword, ctx).await;
+            }
+            RoomsCmd::RemoveKeyword { request, keyword } => {
+                account_rules::remove_keyword(request, keyword, ctx).await;
+            }
+            RoomsCmd::SetEmailNotifications {
+                request,
+                email,
+                enabled,
+            } => {
+                account_rules::set_email(request, email, enabled, ctx).await;
+            }
+            RoomsCmd::SetSpaceScope { scope } => spaces::set_scope(scope, &self.state),
+            RoomsCmd::LoadMoreSpaceChildren { space } => {
+                space_hierarchy::load_more(space, ctx).await;
+            }
+            RoomsCmd::AddSpaceChild {
+                request,
+                space,
+                child,
+                suggested,
+            } => {
+                space_manage::add_child(request, space, child, suggested, ctx).await;
+            }
+            RoomsCmd::RemoveSpaceChild {
+                request,
+                space,
+                child,
+            } => {
+                space_manage::remove_child(request, space, child, ctx).await;
+            }
+            RoomsCmd::CreateSpace {
+                request,
+                name,
+                topic,
+                access,
+            } => {
+                space_manage::create_space(request, name, topic, access, ctx).await;
             }
         }
     }
