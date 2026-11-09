@@ -1,6 +1,10 @@
 # W5 strings (Fluent). Reuse element-web key names (docs/rules/ui.md).
 w5-placeholder = W5
 
+# Shared (W5.3c): the close button of a dialog or a toast, and its accessible label (D27).
+# Element: "Close".
+w5-action-close = Close
+
 # Server info screen (reference slice). Element: "Server", "Continue", "Single Sign On".
 w5-server-info-title = Server info
 w5-server-info-placeholder = Server name or URL

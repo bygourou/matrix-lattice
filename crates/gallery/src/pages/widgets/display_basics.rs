@@ -137,13 +137,20 @@ fn spinners<'a>() -> Element<'a, PageMsg> {
 }
 
 /// The icon buttons, wrapping onto as many rows as the width needs. Each has its icon name
-/// and its state under it: the buttons have no accessible name yet.
+/// and its state under it. The last one has an accessible label (D27), shown by `ui-dump`
+/// and as its tooltip.
 fn icon_buttons<'a>(buttons: &'static [Button]) -> Element<'a, PageMsg> {
-    row(buttons.iter().map(|&button| icon_button_cell(button)))
-        .spacing(16)
-        .wrap()
-        .vertical_spacing(16)
-        .into()
+    let labelled = icon::icon_button_labelled(
+        Icon::OverflowHorizontal,
+        ICON_SIZE,
+        Some(PageMsg::new(Msg::Pressed(Icon::OverflowHorizontal))),
+        "Options",
+    );
+    let cells = buttons
+        .iter()
+        .map(|&button| icon_button_cell(button))
+        .chain(std::iter::once(labelled));
+    row(cells).spacing(16).wrap().vertical_spacing(16).into()
 }
 
 /// One icon button with its name and its state under it.

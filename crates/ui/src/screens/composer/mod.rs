@@ -24,7 +24,7 @@ use crate::t;
 use crate::theme::{self, Tokens};
 use crate::widgets::autocomplete;
 use crate::widgets::button;
-use crate::widgets::composer::{self as editor, Attachment, Out};
+use crate::widgets::composer::{self as editor, Attachment, FormatAction, Out};
 use crate::widgets::emoji_picker;
 use crate::widgets::icon::{self, Icon};
 use crate::widgets::menu::MENU_WIDTH;
@@ -69,6 +69,8 @@ pub struct State {
     picker_field: Id,
     /// The attach menu, while it is open (a column panel above the bar).
     attach_open: bool,
+    /// The format bar, while it is shown above the editor. Not saved: it starts hidden.
+    show_formatting: bool,
     /// The thread the composer writes to (its root), `None` for the main timeline.
     thread: Option<EventId>,
     /// The saved emoji recents, most recent first.
@@ -139,6 +141,7 @@ impl State {
             picker: None,
             picker_field,
             attach_open: false,
+            show_formatting: false,
             thread: None,
             recent: Vec::new(),
             tone: 0,
@@ -169,6 +172,10 @@ pub enum Message {
     ToggleAttachMenu,
     /// "File" in the attach menu: closes the menu and asks the app to pick files.
     PickFiles,
+    /// The formatting button: shows the format bar, or hides it when it is shown.
+    ToggleFormatting,
+    /// A button of the format bar: applies the format to the selection.
+    Format(FormatAction),
 }
 
 /// What the composer asks the app to do.
@@ -379,6 +386,14 @@ impl State {
                 self.intents.push(Intent::PickFiles);
                 Task::none()
             }
+            Message::ToggleFormatting => {
+                self.show_formatting = !self.show_formatting;
+                Task::none()
+            }
+            Message::Format(action) => {
+                self.editor.apply_format(action);
+                self.focus_editor()
+            }
         };
         self.drain();
         self.settle_format();
@@ -485,6 +500,19 @@ impl State {
             &t!("w6-composer-emoji"),
             Position::Top,
         );
+        let formatting_label = if self.show_formatting {
+            t!("w11-composer-mode-plain")
+        } else {
+            t!("w11-composer-mode-rich-text")
+        };
+        let formatting = icon::icon_button_labelled(
+            Icon::TextFormatting,
+            ICON_SIZE,
+            self.editor
+                .is_enabled()
+                .then_some(app::Message::Composer(Message::ToggleFormatting)),
+            &formatting_label,
+        );
         let input = container(
             editor::view(&self.editor, Arc::clone(&tokens))
                 .map(Message::Editor)
@@ -506,7 +534,7 @@ impl State {
         if let Some(attach) = attach {
             bar = bar.push(attach);
         }
-        bar = bar.push(emoji).push(input);
+        bar = bar.push(emoji).push(formatting).push(input);
         if !ext.composer_buttons.is_empty() {
             let target = ComposerTarget {
                 room: room.clone(),
@@ -537,6 +565,9 @@ impl State {
         }
         if self.attach_open && self.can_attach() {
             stack = stack.push(self.attach_panel());
+        }
+        if self.show_formatting {
+            stack = stack.push(format_bar(self.editor.is_enabled()));
         }
         stack.push(bar).into()
     }
@@ -913,6 +944,56 @@ impl State {
         }
         self.settle_format();
     }
+}
+
+/// The format bar (F14b): one labelled icon button per format, above the editor. Disabled
+/// buttons when the composer takes no input.
+fn format_bar<'a>(enabled: bool) -> Element<'a, app::Message> {
+    let tokens = theme::active();
+    let formats = [
+        (
+            Icon::Bold,
+            FormatAction::Bold,
+            t!("w11-composer-format-bold"),
+        ),
+        (
+            Icon::Italics,
+            FormatAction::Italics,
+            t!("w11-composer-format-italics"),
+        ),
+        (
+            Icon::Strikethrough,
+            FormatAction::Strikethrough,
+            t!("w11-composer-format-strikethrough"),
+        ),
+        (
+            Icon::InlineCode,
+            FormatAction::Code,
+            t!("w11-composer-format-inline-code"),
+        ),
+        (
+            Icon::Quote,
+            FormatAction::Quote,
+            t!("w11-composer-format-quote"),
+        ),
+        (
+            Icon::Link,
+            FormatAction::Link,
+            t!("w11-composer-format-insert-link"),
+        ),
+    ];
+    let buttons = formats.into_iter().map(|(icon, action, label)| {
+        icon::icon_button_labelled(
+            icon,
+            ICON_SIZE,
+            enabled.then_some(app::Message::Composer(Message::Format(action))),
+            &label,
+        )
+    });
+    Row::with_children(buttons)
+        .spacing(tokens.space.x1)
+        .align_y(Alignment::Center)
+        .into()
 }
 
 /// The surface of the attach menu: the same as the emoji picker's panel.
@@ -1960,5 +2041,28 @@ mod tests {
         assert_eq!(excerpt(""), "");
         let long = "x".repeat(EXCERPT_CHARS + 5);
         assert_eq!(excerpt(&long).chars().count(), EXCERPT_CHARS + 1);
+    }
+
+    #[test]
+    fn formatting_button_toggles_bar() {
+        let mut state = open();
+        assert!(!state.show_formatting, "the bar starts hidden");
+        let _ = state.update(Message::ToggleFormatting);
+        assert!(state.show_formatting);
+        let _ = state.update(Message::ToggleFormatting);
+        assert!(!state.show_formatting);
+    }
+
+    #[test]
+    fn format_message_applies_to_the_selection() {
+        let mut state = open();
+        type_text(&mut state, "say hello");
+        for _ in 0..5 {
+            let _ = state.update(Message::Editor(editor::Message::Edit(Action::Select(
+                Motion::Left,
+            ))));
+        }
+        let _ = state.update(Message::Format(FormatAction::Bold));
+        assert_eq!(state.editor.text(), "say **hello**");
     }
 }

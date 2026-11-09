@@ -860,7 +860,10 @@ impl App {
             tasks.push(self.room_intent(intent));
         }
         for intent in self.room_list.take_intents() {
-            tracing::debug!(?intent, "room list intent: its dialogs are 6.10a");
+            match intent {
+                screens::room_list::Intent::OpenSettings(room) => self.open_room_settings(room),
+                intent => tracing::debug!(?intent, "room list intent: its dialogs are 6.10a"),
+            }
         }
         for intent in self.shell.take_intents() {
             self.open_intent(intent);
@@ -2838,6 +2841,18 @@ mod tests {
         let _ = app.update(Message::CloseOverlay);
         assert_eq!(app.overlay, None);
         assert_eq!(app.room_settings.room(), None);
+    }
+
+    #[test]
+    fn room_list_settings_opens_room_settings() {
+        let mut app = App::new(None);
+        let room = RoomId::from("!room:example.org");
+        let _ = app.update(Message::RoomList(screens::room_list::Message::MenuAction(
+            room.clone(),
+            screens::room_list::RoomAction::Settings,
+        )));
+        assert_eq!(app.overlay, Some(Overlay::RoomSettings));
+        assert_eq!(app.room_settings.room(), Some(&room));
     }
 
     #[test]

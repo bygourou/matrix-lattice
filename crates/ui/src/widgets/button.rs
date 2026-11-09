@@ -7,6 +7,8 @@
 //!   shortcuts for it).
 //! - [`link`]: an inline text link, no background.
 //! - [`content`]: any content as a button, transparent at rest (reply quotes, rows, tiles).
+//! - [`labelled`]: any button above with an accessible label (D27). No tooltip: a text button
+//!   shows its own text.
 //!
 //! The label is already translated by the caller. A button without a message is disabled:
 //! it is drawn with the `*_disabled` tokens and sends nothing.
@@ -19,6 +21,7 @@ use iced::widget::button::{self, Status};
 use iced::widget::{Button, button as button_widget, container, text};
 use iced::{Border, Color, Element, Length};
 
+use super::accessible;
 use crate::theme::{self, Tokens};
 
 /// Height of a large button (px).
@@ -148,6 +151,11 @@ pub fn link<'a, M: Clone + 'a>(label: &str, on_press: Option<M>) -> Button<'a, M
                 ..button::Style::default()
             }
         })
+}
+
+/// `button` with the accessible name `label` (D27). The label is not drawn.
+pub fn labelled<'a, M: Clone + 'a>(button: Button<'a, M>, label: &str) -> Element<'a, M> {
+    accessible::labelled(button, label)
 }
 
 /// A button around any content (an avatar and a name, a quoted reply, a list row, a tile), with

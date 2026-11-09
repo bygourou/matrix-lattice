@@ -20,7 +20,8 @@ use iced::widget::{Space, column, container, mouse_area, opaque, row, stack, tex
 use iced::{Background, Border, Element, Length};
 
 use super::button;
-use super::icon::{Icon, icon_button};
+use super::icon::{Icon, icon_button_labelled};
+use crate::t;
 use crate::theme::{self, fonts};
 
 /// Width of the dialog box when [`Dialog::width`] is not set (px).
@@ -158,7 +159,9 @@ fn dialog_box<'a, M: Clone + 'a>(dialog: Dialog<'a, M>, on_dismiss: Option<M>) -
         .color(tokens.colors.text_primary)
         .width(Length::Fill);
     let header: Element<'a, M> = if dialog.close_button {
-        row![title, icon_button(Icon::Close, CLOSE_SIZE, on_dismiss)]
+        let close =
+            icon_button_labelled(Icon::Close, CLOSE_SIZE, on_dismiss, &t!("w5-action-close"));
+        row![title, close]
             .spacing(space.x2)
             .align_y(Vertical::Center)
             .into()

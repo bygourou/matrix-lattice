@@ -7,6 +7,8 @@ use std::sync::OnceLock;
 use iced::widget::{Button, button, svg};
 use iced::{Background, Border, Color, Element};
 
+use super::accessible;
+use super::tooltip::{Position, tooltip};
 use crate::theme;
 
 /// Declares [`Icon`]: one variant per icon, its Compound file name (without `.svg`), and the
@@ -113,6 +115,12 @@ icons! {
     VideoCallSolid => "video-call-solid",
     VoiceCall => "voice-call",
     Unpin => "unpin",
+    TextFormatting => "text-formatting",
+    Bold => "bold",
+    Italics => "italic",
+    Strikethrough => "strikethrough",
+    InlineCode => "inline-code",
+    Quote => "quote",
 }
 
 /// Handles built so far, one per icon: a handle is built from the bytes once, then cloned.
@@ -147,14 +155,28 @@ pub fn icon_button<'a, M: Clone + 'a>(
     icon_trigger(icon, size, on_press).into()
 }
 
+/// An icon-only button with the accessible name `label` (D27), shown as its tooltip below the
+/// button. The look is [`icon_trigger`]'s.
+pub fn icon_button_labelled<'a, M: Clone + 'a>(
+    icon: Icon,
+    size: f32,
+    on_press: Option<M>,
+    label: &str,
+) -> Element<'a, M> {
+    tooltip(
+        accessible::labelled(icon_trigger(icon, size, on_press), label),
+        label,
+        Position::Bottom,
+    )
+}
+
 /// An icon-only button as a [`Button`], so it can be the trigger of [`super::menu::menu_button`]
 /// (which takes a `Button`). The background is a secondary action background on hover and
 /// press, the glyph is `icon_primary`, or `icon_disabled` when `on_press` is `None` (the button
 /// is then disabled). It takes the keyboard focus like any button.
 ///
-/// It has no accessible name yet: iced 0.14 has no accessibility tree, so the name of an icon
-/// button comes with accessibility (tracked in task 5.13). Until then, a screen that needs
-/// the meaning of the button shows it next to the button, or wraps it in a tooltip.
+/// It has no accessible name of its own: a labelled icon button is [`icon_button_labelled`],
+/// which adds the label ([`accessible::labelled`], D27) and a tooltip.
 pub fn icon_trigger<'a, M: Clone + 'a>(
     icon: Icon,
     size: f32,

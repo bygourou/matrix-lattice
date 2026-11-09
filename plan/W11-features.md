@@ -120,8 +120,14 @@ From the gaps above and the unchecked items of W1–W3 and W6. Same rules as wav
 - [ ] **F13 Spaces, rest** (6.9): drag reorder of the space bar (space order account data),
   create-space wizard (public/private, first rooms), space settings tabs; space bar and explore
   list on `virtual_list`.
-- [ ] **F14 Small UI items** (6.5b, 6.9): composer formatting toggle; room list context menu
-  "Settings" entry.
+- [x] **F14 Small UI items** (6.5b, 6.9, D27):
+  Done: `widgets::accessible::labelled` (label handed to `Operation::custom`, printed by ui-dump as
+  `label "…"`), `button::labelled`, `icon::icon_button_labelled` (label + tooltip); modal and toast
+  close buttons labelled. Composer "Show formatting" toggle and format bar (bold, italics,
+  strikethrough `<del>`, code / fenced block, quote, link; toggles off when wrapped, one undo step).
+  Room list context menu "Settings" opens room settings.
+  Gaps: the other icon buttons (room header, composer, tiles…) are not labelled yet; Insert link does
+  not unlink; the format bar is not persisted.
 - [ ] **F15 Message actions** (3.15 + 6.10b): forward, view source, permalink, report.
 - [ ] **F16 Search UI** (6.14): room and all-rooms search on the now running local index.
 - [ ] **F17 Encrypted files list paging** (from F4): page the files list from the local index

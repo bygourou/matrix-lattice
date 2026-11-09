@@ -112,8 +112,9 @@ pub enum Message {
     CancelLeave,
 }
 
-/// What the room list asks the app to do: the compose menu's entries, whose dialogs are 6.10a.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// What the room list asks the app to do: the compose menu's entries, whose dialogs are 6.10a,
+/// and the room settings of a context menu entry.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Intent {
     /// "Start new chat" (start DM / invite dialog).
     StartChat,
@@ -121,6 +122,8 @@ pub enum Intent {
     NewRoom,
     /// "Explore public rooms" (room directory).
     ExploreRooms,
+    /// The room's "Settings" entry: the app opens the room settings dialog.
+    OpenSettings(RoomId),
 }
 
 impl State {
@@ -260,6 +263,7 @@ impl State {
                     value,
                 }))
             }
+            RoomAction::Settings => self.intents.push(Intent::OpenSettings(room)),
             RoomAction::Leave => {
                 let name = self
                     .list
@@ -809,6 +813,40 @@ mod tests {
             [Command::Rooms(RoomsCmd::SetFavourite { room, value: true, .. })]
                 if room.as_str() == "!a:x"
         ));
+    }
+
+    #[test]
+    fn context_menu_offers_settings() {
+        let labels = labels(&context_menu::items(&room("!a:x")).expect("a menu"));
+        let settings = labels
+            .iter()
+            .position(|label| label == "Settings")
+            .expect("a Settings entry");
+        // Element's order: Settings is the last entry before Leave.
+        assert_eq!(labels.last().map(String::as_str), Some("Leave"));
+        assert_eq!(labels.get(settings + 1).map(String::as_str), Some("Leave"));
+    }
+
+    #[test]
+    fn settings_action_emits_open_settings() {
+        let mut state = with_rooms(&["!a:x"]);
+        let _task = state.update(Message::OpenMenu(
+            RoomId::from("!a:x"),
+            Point::new(10.0, 20.0),
+        ));
+        let _task = state.update(Message::MenuAction(
+            RoomId::from("!a:x"),
+            RoomAction::Settings,
+        ));
+        assert!(
+            !state.context_menu.is_open(),
+            "choosing an entry closes the menu"
+        );
+        assert!(state.take_outbox().is_empty());
+        assert_eq!(
+            state.take_intents(),
+            vec![Intent::OpenSettings(RoomId::from("!a:x"))]
+        );
     }
 
     #[test]

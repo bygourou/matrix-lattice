@@ -182,7 +182,7 @@ mod tests {
     #[test]
     fn context_menu_fixture_lists_the_room_entries() {
         let out = dump("context_menu");
-        for wanted in ["Mark as read", "Leave"] {
+        for wanted in ["Mark as read", "Settings", "Leave"] {
             assert!(out.contains(wanted), "{wanted} missing from:\n{out}");
         }
     }
