@@ -8,6 +8,7 @@ mod directory;
 mod error;
 mod filters;
 mod general;
+mod ignore;
 mod invites;
 mod join;
 mod members;
@@ -303,6 +304,9 @@ impl AreaHandler for RoomsHandler {
             } => {
                 notifications::set(request, room, mode, ctx).await;
             }
+            RoomsCmd::IgnoreUser { request, user } => ignore::ignore(request, user, ctx).await,
+            RoomsCmd::UnignoreUser { request, user } => ignore::unignore(request, user, ctx).await,
+            RoomsCmd::GetIgnoredUsers { request } => ignore::list(request, ctx).await,
             RoomsCmd::GetPinnedEvents { request, room } => pins::list(request, room, ctx).await,
             RoomsCmd::PinEvent {
                 request,

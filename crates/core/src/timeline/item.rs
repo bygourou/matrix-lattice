@@ -292,7 +292,9 @@ fn message_to_vm(message: &Message) -> TimelineContent {
 
 /// Body, formatted body and kind of a message. `None` when a media source cannot be kept:
 /// the message then shows as unsupported rather than with a download that cannot work.
-fn message_parts(msgtype: &MessageType) -> Option<(String, Option<&FormattedBody>, MessageKind)> {
+pub(super) fn message_parts(
+    msgtype: &MessageType,
+) -> Option<(String, Option<&FormattedBody>, MessageKind)> {
     let parts = match msgtype {
         MessageType::Text(c) => (c.body.clone(), c.formatted.as_ref(), MessageKind::Text),
         MessageType::Emote(c) => (c.body.clone(), c.formatted.as_ref(), MessageKind::Emote),

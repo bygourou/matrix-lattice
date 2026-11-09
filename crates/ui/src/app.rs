@@ -729,7 +729,7 @@ impl App {
         self.open_selected_room();
         self.sync_right_panel();
         for intent in self.right_panel.take_intents() {
-            self.right_panel_intent(intent);
+            tasks.push(self.right_panel_intent(intent));
         }
         for intent in self.spaces.take_intents() {
             tasks.push(self.spaces_intent(intent));
@@ -945,12 +945,20 @@ impl App {
     }
 
     /// Handles what the right panel asks for. Its dialogs are 6.10a and 6.6.
-    fn right_panel_intent(&mut self, intent: screens::right_panel::Intent) {
+    fn right_panel_intent(&mut self, intent: screens::right_panel::Intent) -> Task<Message> {
         match intent {
-            screens::right_panel::Intent::OpenSettings(room) => self.open_room_settings(room),
+            screens::right_panel::Intent::OpenSettings(room) => {
+                self.open_room_settings(room);
+                Task::none()
+            }
+            screens::right_panel::Intent::OpenThread(root) => self.open_thread(root),
+            screens::right_panel::Intent::SaveFile { source, name } => {
+                self.save_media(source, name)
+            }
             intent => {
                 tracing::debug!(?intent, "right panel intent: its dialog is not wired yet");
                 self.error_toast(t!("w6-app-not-available"));
+                Task::none()
             }
         }
     }

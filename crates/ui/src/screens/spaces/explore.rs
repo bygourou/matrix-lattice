@@ -56,7 +56,7 @@ pub fn view(state: &State) -> Element<'_, Message> {
     let mut header = row![title, Space::new().width(Length::Fill)]
         .spacing(tokens.space.x2)
         .align_y(Vertical::Center);
-    if state.adding.is_none() {
+    if state.adding.is_none() && state.can_manage() {
         header = header.push(button::secondary(
             &t!("w11-spaces-add-existing"),
             Some(Message::AddExisting),
@@ -355,26 +355,29 @@ fn entry<'a>(state: &State, child: &'a SpaceChild) -> Element<'a, Message> {
         )
         .into()
     };
-    let remove: Element<'a, Message> = if state.removing(&child.room) {
-        button::sized(
+    let actions = if !state.can_manage() {
+        row![action]
+    } else if state.removing(&child.room) {
+        let removing: Element<'a, Message> = button::sized(
             Kind::Tertiary,
             &t!("w11-spaces-removing"),
             None,
             Size::Small,
         )
-        .into()
+        .into();
+        row![action, removing]
     } else {
-        button::sized(
+        let remove: Element<'a, Message> = button::sized(
             Kind::Tertiary,
             &t!("w11-spaces-remove"),
             Some(Message::RemoveChild(child.room.clone())),
             Size::Small,
         )
-        .into()
-    };
-    let actions = row![action, remove]
-        .spacing(tokens.space.x2)
-        .align_y(Vertical::Center);
+        .into();
+        row![action, remove]
+    }
+    .spacing(tokens.space.x2)
+    .align_y(Vertical::Center);
 
     let content = row![avatar, container(details).width(Length::Fill), actions]
         .spacing(tokens.space.x3)

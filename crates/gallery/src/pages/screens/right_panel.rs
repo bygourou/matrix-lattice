@@ -5,7 +5,10 @@
 
 use iced::Element;
 use lattice_core::api::rooms::RoomsEvt;
-use lattice_core::api::{Area, Command, ErrorKind, Event, ListDiff, RequestId, RoomsCmd};
+use lattice_core::api::timeline::TimelineEvt;
+use lattice_core::api::{
+    Area, Command, ErrorKind, Event, ListDiff, RequestId, RoomsCmd, TimelineCmd,
+};
 use ui::screens::right_panel::{Intent as PanelIntent, Message as PanelMessage, State};
 
 use crate::fixtures::screens::right_panel as fixtures;
@@ -20,7 +23,14 @@ use crate::registry::{Page, PageMsg, PageView};
 /// message or verify), `kick_confirm` (Carol's remove, waiting for its confirmation), `error`
 /// (Carol's info, after a remove that failed), `extensions` (the extensions placeholder),
 /// `pinned` (the pinned messages), `pinned_loading` (the list not answered yet), `pinned_empty`
-/// (no pinned message), and `pinned_failed` (the core could not list them).
+/// (no pinned message), `pinned_failed` (the core could not list them), `threads` (the threads of
+/// the room, the first page), `threads_loading` (the first page not answered yet), `threads_empty`
+/// (no thread), `threads_failed` (the core could not list them), `threads_long` (more threads than
+/// fit, with the "Load more" button), `threads_next_failed` (the first page with rows, then the
+/// next page failed: the retry), `files` (the files of the room), `files_loading` (the first page
+/// not answered yet), `files_empty` (no file), `files_long` (more files than fit, with the "Load
+/// more" button), `files_failed` (the core could not list them), `member_ignored` (Carol, whom we ignore: the
+/// button stops ignoring), and `member_not_ignored` (Carol, not ignored: the button ignores her).
 pub fn page() -> Page {
     Page {
         name: "right_panel",
@@ -45,6 +55,19 @@ pub fn page() -> Page {
             "pinned_loading",
             "pinned_empty",
             "pinned_failed",
+            "threads",
+            "threads_loading",
+            "threads_empty",
+            "threads_failed",
+            "threads_long",
+            "threads_next_failed",
+            "files",
+            "files_loading",
+            "files_empty",
+            "files_long",
+            "files_failed",
+            "member_ignored",
+            "member_not_ignored",
         ],
         build,
     }
@@ -147,6 +170,120 @@ fn build(fixture: &str) -> Box<dyn PageView> {
                 }
             }
         }
+        "threads_next_failed" => {
+            let _ = state.update(PanelMessage::OpenThreads);
+            let request = find_request(&mut state, |command| match command {
+                Command::Timeline(TimelineCmd::ListThreads { request, .. }) => Some(*request),
+                _ => None,
+            });
+            if let Some(request) = request {
+                state.on_event(&Event::Timeline(TimelineEvt::Threads {
+                    request,
+                    room: fixtures::room_id(),
+                    threads: fixtures::threads(),
+                    next: Some("gallery-token".to_owned()),
+                }));
+                let _ = state.update(PanelMessage::LoadMoreThreads);
+                let next = find_request(&mut state, |command| match command {
+                    Command::Timeline(TimelineCmd::ListThreads { request, .. }) => Some(*request),
+                    _ => None,
+                });
+                if let Some(next) = next {
+                    state.on_event(&Event::Error {
+                        area: Area::Timeline,
+                        request: Some(next),
+                        kind: ErrorKind::Network,
+                    });
+                }
+            }
+        }
+        "threads" | "threads_loading" | "threads_empty" | "threads_failed" | "threads_long" => {
+            let _ = state.update(PanelMessage::OpenThreads);
+            let request = find_request(&mut state, |command| match command {
+                Command::Timeline(TimelineCmd::ListThreads { request, .. }) => Some(*request),
+                _ => None,
+            });
+            if let Some(request) = request {
+                let room = fixtures::room_id();
+                match fixture {
+                    "threads" => state.on_event(&Event::Timeline(TimelineEvt::Threads {
+                        request,
+                        room,
+                        threads: fixtures::threads(),
+                        next: None,
+                    })),
+                    "threads_long" => state.on_event(&Event::Timeline(TimelineEvt::Threads {
+                        request,
+                        room,
+                        threads: fixtures::threads_long(),
+                        next: Some("gallery-token".to_owned()),
+                    })),
+                    "threads_empty" => state.on_event(&Event::Timeline(TimelineEvt::Threads {
+                        request,
+                        room,
+                        threads: Vec::new(),
+                        next: None,
+                    })),
+                    "threads_failed" => state.on_event(&Event::Error {
+                        area: Area::Timeline,
+                        request: Some(request),
+                        kind: ErrorKind::Network,
+                    }),
+                    _ => {}
+                }
+            }
+        }
+        "files" | "files_loading" | "files_empty" | "files_long" | "files_failed" => {
+            let _ = state.update(PanelMessage::OpenFiles);
+            let request = find_request(&mut state, |command| match command {
+                Command::Timeline(TimelineCmd::ListFiles { request, .. }) => Some(*request),
+                _ => None,
+            });
+            if let Some(request) = request {
+                let room = fixtures::room_id();
+                match fixture {
+                    "files" => state.on_event(&Event::Timeline(TimelineEvt::Files {
+                        request,
+                        room,
+                        files: fixtures::files(),
+                        next: None,
+                    })),
+                    "files_long" => state.on_event(&Event::Timeline(TimelineEvt::Files {
+                        request,
+                        room,
+                        files: fixtures::files_long(),
+                        next: Some("gallery-token".to_owned()),
+                    })),
+                    "files_empty" => state.on_event(&Event::Timeline(TimelineEvt::Files {
+                        request,
+                        room,
+                        files: Vec::new(),
+                        next: None,
+                    })),
+                    "files_failed" => state.on_event(&Event::Error {
+                        area: Area::Timeline,
+                        request: Some(request),
+                        kind: ErrorKind::Network,
+                    }),
+                    _ => {}
+                }
+            }
+        }
+        "member_ignored" | "member_not_ignored" => {
+            let _ = state.update(PanelMessage::OpenPeople);
+            let _ = state.update(PanelMessage::OpenMember(fixtures::user(fixtures::CAROL)));
+            let request = find_request(&mut state, |command| match command {
+                Command::Rooms(RoomsCmd::GetIgnoredUsers { request }) => Some(*request),
+                _ => None,
+            });
+            if let Some(request) = request {
+                let users = match fixture {
+                    "member_ignored" => vec![fixtures::user(fixtures::CAROL)],
+                    _ => Vec::new(),
+                };
+                state.on_event(&Event::Rooms(RoomsEvt::IgnoredUsers { request, users }));
+            }
+        }
         _ => {}
     }
     let mut page = PanelPage {
@@ -192,6 +329,10 @@ impl PanelPage {
                 PanelIntent::OpenSettings(room) => {
                     format!("intent: open settings {}", room.as_str())
                 }
+                PanelIntent::OpenThread(root) => {
+                    format!("intent: open thread {}", root.as_str())
+                }
+                PanelIntent::SaveFile { name, .. } => format!("intent: save file {name}"),
             };
             self.log.push(line);
         }
@@ -400,5 +541,104 @@ mod tests {
     fn pinned_failed_says_so() {
         let out = dump("pinned_failed");
         assert!(out.contains("Failed to load pinned messages"), "{out}");
+    }
+
+    #[test]
+    fn summary_lists_threads_and_files() {
+        let out = dump("summary");
+        assert!(out.contains("Threads"), "{out}");
+        assert!(out.contains("Files"), "{out}");
+    }
+
+    #[test]
+    fn threads_lists_the_roots_and_their_replies() {
+        let out = dump("threads");
+        assert!(out.contains("Should we move the sprint review?"), "{out}");
+        assert!(out.contains("3 replies"), "{out}");
+        assert!(out.contains("Message unavailable"), "{out}");
+        assert!(!out.contains("Load more"), "{out}");
+    }
+
+    #[test]
+    fn threads_loading_says_loading() {
+        let out = dump("threads_loading");
+        assert!(out.contains("Loading threads"), "{out}");
+    }
+
+    #[test]
+    fn threads_empty_says_so() {
+        let out = dump("threads_empty");
+        assert!(out.contains("No threads in this room"), "{out}");
+    }
+
+    #[test]
+    fn threads_failed_says_so_and_retries() {
+        let out = dump("threads_failed");
+        assert!(out.contains("Failed to load threads"), "{out}");
+        assert!(out.contains("Retry"), "{out}");
+    }
+
+    #[test]
+    fn threads_long_offers_load_more() {
+        let out = dump("threads_long");
+        assert!(out.contains("Thread number 1 "), "{out}");
+        assert!(out.contains("Load more"), "{out}");
+    }
+
+    #[test]
+    fn files_lists_the_names_and_senders() {
+        let out = dump("files");
+        assert!(out.contains("agenda.pdf"), "{out}");
+        assert!(out.contains("tiles.png"), "{out}");
+        assert!(out.contains("notes.txt"), "{out}");
+        assert!(out.contains("Alice"), "{out}");
+    }
+
+    #[test]
+    fn files_empty_says_so() {
+        let out = dump("files_empty");
+        assert!(out.contains("No files in this room"), "{out}");
+    }
+
+    #[test]
+    fn files_failed_says_so_and_retries() {
+        let out = dump("files_failed");
+        assert!(out.contains("Failed to load files"), "{out}");
+        assert!(out.contains("Retry"), "{out}");
+    }
+
+    #[test]
+    fn threads_next_failed_keeps_rows_and_retries() {
+        let out = dump("threads_next_failed");
+        assert!(out.contains("Should we move the sprint review?"), "{out}");
+        assert!(out.contains("Failed to load threads"), "{out}");
+        assert!(out.contains("Retry"), "{out}");
+    }
+
+    #[test]
+    fn files_loading_says_loading() {
+        let out = dump("files_loading");
+        assert!(out.contains("Loading files"), "{out}");
+    }
+
+    #[test]
+    fn files_long_offers_load_more() {
+        let out = dump("files_long");
+        assert!(out.contains("document-1.pdf"), "{out}");
+        assert!(out.contains("Load more"), "{out}");
+    }
+
+    #[test]
+    fn member_ignored_offers_to_stop_ignoring() {
+        let out = dump("member_ignored");
+        assert!(out.contains("Stop ignoring"), "{out}");
+        assert!(!out.contains("Ignore"), "{out}");
+    }
+
+    #[test]
+    fn member_not_ignored_offers_to_ignore() {
+        let out = dump("member_not_ignored");
+        assert!(out.contains("Ignore"), "{out}");
+        assert!(!out.contains("Stop ignoring"), "{out}");
     }
 }

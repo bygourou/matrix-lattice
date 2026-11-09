@@ -35,6 +35,10 @@ pub struct Actions<'a> {
     pub reason: &'a str,
     /// The last action failed.
     pub failed: bool,
+    /// The member is ignored: the button offers to stop ignoring them.
+    pub ignored: bool,
+    /// An ignore or unignore is in flight: the ignore button is disabled.
+    pub ignore_busy: bool,
 }
 
 /// One choice of the power dropdown: a level and its label.
@@ -145,6 +149,18 @@ pub fn view<'a>(member: &'a Member, actions: Actions<'a>) -> Element<'a, Message
                 ));
             }
         }
+    }
+    if !actions.is_self {
+        let (label, message) = if actions.ignored {
+            (
+                t!("w11-panel-unignore"),
+                Message::Unignore(member.id.clone()),
+            )
+        } else {
+            (t!("w11-panel-ignore"), Message::Ignore(member.id.clone()))
+        };
+        let on_press = (!actions.ignore_busy).then_some(message);
+        content = content.push(button::secondary(&label, on_press));
     }
     if actions.failed {
         content = content.push(

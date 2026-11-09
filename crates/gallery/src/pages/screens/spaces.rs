@@ -23,8 +23,10 @@ use crate::registry::{Page, PageMsg, PageView};
 /// failed: the failure and Retry only), `explore_failed_more` (a later page failed: the rows stay,
 /// with Retry), `explore_remove_failed` (a remove failed, on its row), `explore_add_existing`
 /// (the picker, filtered, with one room ticked), `explore_add_none` (the picker, filtered to
-/// nothing), `explore_add_failed` (the picker sent, one add refused), `create_space` (the create
-/// form, empty), `create_space_filled` (the form with a name and a description),
+/// nothing), `explore_add_failed` (the picker sent, one add refused), `explore_no_power` (our
+/// level is below the one that adds and removes rooms: no Add existing room, no Remove),
+/// `create_space` (the create form, empty), `create_space_filled` (the form with a name and a
+/// description),
 /// `create_space_creating` (the form waiting for the answer) and `create_space_failed` (the form
 /// after a refused creation).
 pub fn page() -> Page {
@@ -49,6 +51,7 @@ pub fn page() -> Page {
             "explore_add_existing",
             "explore_add_none",
             "explore_add_failed",
+            "explore_no_power",
             "create_space",
             "create_space_filled",
             "create_space_creating",
@@ -68,6 +71,24 @@ fn fail_request(state: &mut State, request_of: fn(&Command) -> Option<RequestId>
             request: Some(request),
             kind: ErrorKind::Forbidden,
         });
+    }
+}
+
+/// Answers the `GetPermissions` the explore page queued when it opened, with our level
+/// `own_level` in the explored space.
+fn answer_permissions(state: &mut State, own_level: i64) {
+    let request = state
+        .take_outbox()
+        .iter()
+        .find_map(|command| match command {
+            Command::Rooms(RoomsCmd::GetPermissions { request, .. }) => Some(*request),
+            _ => None,
+        });
+    if let Some(request) = request {
+        state.on_event(&Event::Rooms(RoomsEvt::Permissions {
+            request,
+            permissions: fixtures::permissions(own_level),
+        }));
     }
 }
 
@@ -109,8 +130,17 @@ fn build(fixture: &str) -> Box<dyn PageView> {
         | "explore_remove_failed"
         | "explore_add_existing"
         | "explore_add_none"
-        | "explore_add_failed" => {
+        | "explore_add_failed"
+        | "explore_no_power" => {
             let _ = state.update(Message::Explore(work.clone()));
+            // Our level answers the page's power read: the explore page offers Add existing room
+            // and Remove only when it reaches the level that sends `m.space.child`.
+            let own_level = if fixture == "explore_no_power" {
+                0
+            } else {
+                100
+            };
+            answer_permissions(&mut state, own_level);
             // The first page has not come back in the loading and failed-first-page fixtures.
             let loaded = !matches!(fixture, "explore_loading" | "explore_failed_empty");
             let children = if fixture == "explore_empty" {
@@ -379,6 +409,22 @@ mod tests {
             "{out}"
         );
         assert!(out.contains("Remove"), "{out}");
+    }
+
+    #[test]
+    fn explore_with_power_offers_add_and_remove() {
+        let out = dump("explore");
+        assert!(out.contains("Add existing room"), "{out}");
+        assert!(out.contains("Remove"), "{out}");
+    }
+
+    #[test]
+    fn explore_no_power_hides_add_and_remove() {
+        let out = dump("explore_no_power");
+        assert!(out.contains("General"), "{out}");
+        assert!(out.contains("Join"), "{out}");
+        assert!(!out.contains("Add existing room"), "{out}");
+        assert!(!out.contains("Remove"), "{out}");
     }
 
     #[test]

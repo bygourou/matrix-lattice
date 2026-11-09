@@ -14,6 +14,7 @@ use ui::extensions::{ExtCtx, Extensions};
 use ui::screens::call;
 use ui::screens::extras;
 use ui::screens::user_settings::account;
+use ui::screens::user_settings::security;
 use ui::screens::user_settings::{Intent, Message, Section, State};
 
 use crate::fixtures::screens::user_settings as fixtures;
@@ -25,10 +26,15 @@ use crate::registry::{Page, PageMsg, PageView};
 /// `account_adding_email` (the link to a new address is sent), `account_password_mismatch` (the
 /// new passwords differ), `account_password_wrong` (the password is refused),
 /// `account_deactivate_confirm` (the deactivation asks for the password), `account_long` (a long
-/// name and twelve addresses), the Notifications tab (`notifications`: the settings answered; `notifications_loading`: no answer
-/// yet; `notifications_failed`: the load fails; `notifications_no_email`: no address gets email
-/// notifications), the Appearance tab (`appearance`: the defaults; `appearance_dark`: dark theme,
-/// high contrast, text at 125 %), `keyboard` (the shortcuts), and `closed` (no dialog open).
+/// name and twelve addresses), the Notifications tab (`notifications`: the settings answered and
+/// the addresses of the account listed; `notifications_loading`: no answer yet;
+/// `notifications_failed`: the load fails; `notifications_no_email`: no address gets email
+/// notifications), the Security & Privacy tab (`security`: three ignored users; `security_loading`:
+/// no answer yet; `security_empty`: no ignored user; `security_failed`: the load fails;
+/// `security_long`: twelve ignored users; `security_unignoring`: the first user's unignore is in
+/// flight; `security_unignore_failed`: that unignore was refused), the Appearance tab (`appearance`: the defaults;
+/// `appearance_dark`: dark theme, high contrast, text at 125 %), `keyboard` (the shortcuts), and
+/// `closed` (no dialog open).
 pub fn page() -> Page {
     Page {
         name: "user_settings",
@@ -47,6 +53,13 @@ pub fn page() -> Page {
             "notifications_loading",
             "notifications_failed",
             "notifications_no_email",
+            "security",
+            "security_loading",
+            "security_empty",
+            "security_failed",
+            "security_long",
+            "security_unignoring",
+            "security_unignore_failed",
             "appearance",
             "appearance_dark",
             "keyboard",
@@ -63,19 +76,27 @@ fn build(fixture: &str) -> Box<dyn PageView> {
         "account_no_user" => state.open(None),
         _ => state.open(Some(fixtures::own_user())),
     }
-    answer_loads(&mut state, fixture);
     let section = match fixture {
         "notifications"
         | "notifications_loading"
         | "notifications_failed"
         | "notifications_no_email" => Some(Section::Notifications),
+        "security"
+        | "security_loading"
+        | "security_empty"
+        | "security_failed"
+        | "security_long"
+        | "security_unignoring"
+        | "security_unignore_failed" => Some(Section::Security),
         "appearance" | "appearance_dark" => Some(Section::Appearance),
         "keyboard" => Some(Section::Keyboard),
         _ => None,
     };
+    // Selecting the tab first: entering the Security tab queues its read, which is answered too.
     if let Some(section) = section {
         let _ = state.update(Message::Select(section));
     }
+    answer_loads(&mut state, fixture);
     let mut page = SettingsPage {
         state,
         ext: Extensions::new(),
@@ -128,6 +149,16 @@ fn drive(page: &mut SettingsPage, fixture: &str) {
             page.account(account::Message::AskDeactivate);
             page.account(account::Message::DeactivatePassword(secret("pw")));
         }
+        "security_unignoring" => {
+            let bob = fixtures::ignored_users().remove(0);
+            page.security(security::Message::Unignore(bob));
+        }
+        "security_unignore_failed" => {
+            let bob = fixtures::ignored_users().remove(0);
+            if let Some(request) = page.security(security::Message::Unignore(bob)) {
+                page.answer(&failure(Area::Rooms, request));
+            }
+        }
         _ => {}
     }
 }
@@ -142,9 +173,10 @@ fn secret(value: &str) -> Password {
 
 /// Answers the loads the fixture has data for: the Account tab (the profile and the addresses, or
 /// with a failure for `account_failed`; nothing for `account_loading`), the Notifications tab (with
-/// the fixture's data, or with a failure for `notifications_failed`) and the appearance settings
-/// (the defaults, or the dark look for `appearance_dark`). The outbox is taken: the other loads are
-/// not logged.
+/// the fixture's data, or with a failure for `notifications_failed`), the Security tab (the ignored
+/// users, none for `security_empty`, a failure for `security_failed`; nothing for
+/// `security_loading`) and the appearance settings (the defaults, or the dark look for
+/// `appearance_dark`). The outbox is taken: the other loads are not logged.
 fn answer_loads(state: &mut State, fixture: &str) {
     let account = matches!(
         fixture,
@@ -161,6 +193,15 @@ fn answer_loads(state: &mut State, fixture: &str) {
     let notifications = matches!(
         fixture,
         "notifications" | "notifications_failed" | "notifications_no_email"
+    );
+    let security = matches!(
+        fixture,
+        "security"
+            | "security_empty"
+            | "security_failed"
+            | "security_long"
+            | "security_unignoring"
+            | "security_unignore_failed"
     );
     let appearance = matches!(fixture, "appearance" | "appearance_dark");
     for command in state.take_outbox() {
@@ -180,21 +221,25 @@ fn answer_loads(state: &mut State, fixture: &str) {
                     avatar: Some(fixtures::avatar()),
                 }),
             },
-            Command::Session(SessionCmd::GetThreepids { request }) if account => match fixture {
-                "account_failed" => failure(Area::Session, request),
-                "account_no_email" => Event::Session(SessionEvt::Threepids {
-                    request,
-                    threepids: Vec::new(),
-                }),
-                "account_long" => Event::Session(SessionEvt::Threepids {
-                    request,
-                    threepids: fixtures::many_threepids(),
-                }),
-                _ => Event::Session(SessionEvt::Threepids {
-                    request,
-                    threepids: fixtures::threepids(),
-                }),
-            },
+            Command::Session(SessionCmd::GetThreepids { request }) if account || notifications => {
+                match fixture {
+                    "account_failed" => failure(Area::Session, request),
+                    "account_no_email" | "notifications_no_email" => {
+                        Event::Session(SessionEvt::Threepids {
+                            request,
+                            threepids: Vec::new(),
+                        })
+                    }
+                    "account_long" => Event::Session(SessionEvt::Threepids {
+                        request,
+                        threepids: fixtures::many_threepids(),
+                    }),
+                    _ => Event::Session(SessionEvt::Threepids {
+                        request,
+                        threepids: fixtures::threepids(),
+                    }),
+                }
+            }
             Command::Rooms(RoomsCmd::GetNotificationSettings { request }) if notifications => {
                 match fixture {
                     "notifications_failed" => failure(Area::Rooms, request),
@@ -208,6 +253,21 @@ fn answer_loads(state: &mut State, fixture: &str) {
                     }),
                 }
             }
+            Command::Rooms(RoomsCmd::GetIgnoredUsers { request }) if security => match fixture {
+                "security_failed" => failure(Area::Rooms, request),
+                "security_empty" => Event::Rooms(RoomsEvt::IgnoredUsers {
+                    request,
+                    users: Vec::new(),
+                }),
+                "security_long" => Event::Rooms(RoomsEvt::IgnoredUsers {
+                    request,
+                    users: fixtures::many_ignored_users(),
+                }),
+                _ => Event::Rooms(RoomsEvt::IgnoredUsers {
+                    request,
+                    users: fixtures::ignored_users(),
+                }),
+            },
             Command::Settings(SettingsCmd::Get {
                 request,
                 key,
@@ -272,6 +332,21 @@ impl SettingsPage {
         let _ = self.state.update(Message::Account(message));
         let commands = self.state.take_outbox();
         let request = commands.iter().find_map(request_of);
+        self.log
+            .extend(commands.iter().map(|command| format!("cmd: {command:?}")));
+        self.drain();
+        request
+    }
+
+    /// Applies a message of the Security tab and logs what it queues. Returns the request of the
+    /// unignore it queued, if any.
+    fn security(&mut self, message: security::Message) -> Option<RequestId> {
+        let _ = self.state.update(Message::Security(message));
+        let commands = self.state.take_outbox();
+        let request = commands.iter().find_map(|command| match command {
+            Command::Rooms(RoomsCmd::UnignoreUser { request, .. }) => Some(*request),
+            _ => None,
+        });
         self.log
             .extend(commands.iter().map(|command| format!("cmd: {command:?}")));
         self.drain();
@@ -346,6 +421,7 @@ mod tests {
         let out = dump("account");
         assert!(out.contains("Account"), "{out}");
         assert!(out.contains("Notifications"), "{out}");
+        assert!(out.contains("Security & Privacy"), "{out}");
         assert!(out.contains("Appearance"), "{out}");
         assert!(out.contains("Keyboard"), "{out}");
         assert!(!out.contains("Extensions"), "{out}");
@@ -487,6 +563,68 @@ mod tests {
         let out = dump("notifications_no_email");
         assert!(out.contains("No email address gets notifications"), "{out}");
         assert!(!out.contains("alice@example.org"), "{out}");
+    }
+
+    #[test]
+    fn security_lists_the_ignored_users() {
+        let out = dump("security");
+        assert!(out.contains("Ignored users"), "{out}");
+        assert!(out.contains("@bob:example.org"), "{out}");
+        assert!(out.contains("@carol:example.org"), "{out}");
+        assert!(out.contains("@spam-bot:matrix.example"), "{out}");
+        assert!(out.contains("Unignore"), "{out}");
+        assert!(!out.contains("Loading"), "{out}");
+        assert!(!out.contains("Try again"), "{out}");
+    }
+
+    #[test]
+    fn security_loading_shows_loading() {
+        let out = dump("security_loading");
+        assert!(out.contains("Loading ignored users"), "{out}");
+        assert!(!out.contains("@bob:example.org"), "{out}");
+    }
+
+    #[test]
+    fn security_empty_says_so() {
+        let out = dump("security_empty");
+        assert!(out.contains("You have no ignored users."), "{out}");
+        assert!(!out.contains("Unignore"), "{out}");
+    }
+
+    #[test]
+    fn security_failed_offers_retry() {
+        let out = dump("security_failed");
+        assert!(
+            out.contains("The ignored users could not be loaded."),
+            "{out}"
+        );
+        assert!(out.contains("Try again"), "{out}");
+        assert!(!out.contains("Unignore"), "{out}");
+    }
+
+    #[test]
+    fn security_long_lists_every_user() {
+        let out = dump("security_long");
+        assert!(out.contains("@user12:example.org"), "{out}");
+    }
+
+    #[test]
+    fn security_unignoring_shows_progress() {
+        let out = dump("security_unignoring");
+        assert!(out.contains("Unignoring…"), "{out}");
+        assert!(out.contains("@carol:example.org"), "{out}");
+        assert!(!out.contains("could not be unignored"), "{out}");
+    }
+
+    #[test]
+    fn security_unignore_failed_marks_the_row() {
+        let out = dump("security_unignore_failed");
+        assert!(
+            out.contains("The user could not be unignored. Try again."),
+            "{out}"
+        );
+        assert!(out.contains("@bob:example.org"), "{out}");
+        assert!(!out.contains("Unignoring…"), "{out}");
     }
 
     // The labels of the radio buttons, the toggle and the dropdown are drawn by iced widgets the

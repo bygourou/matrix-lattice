@@ -81,6 +81,16 @@ pub fn view<'a>(
             Message::OpenPinned,
         ))
         .push(row_button(
+            Icon::Threads,
+            t!("w11-panel-threads"),
+            Message::OpenThreads,
+        ))
+        .push(row_button(
+            Icon::Document,
+            t!("w11-panel-files"),
+            Message::OpenFiles,
+        ))
+        .push(row_button(
             Icon::Explore,
             t!("w6-panel-extensions"),
             Message::OpenExtensions,

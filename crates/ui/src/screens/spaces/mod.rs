@@ -16,8 +16,8 @@ use std::collections::{HashMap, HashSet};
 
 use iced::{Element, Point, Task};
 use lattice_core::api::rooms::{
-    HierarchyPage, Membership, RoomAccess, RoomSummary, RoomsCmd, RoomsEvt, SpaceChild, SpaceScope,
-    SpaceSummary,
+    HierarchyPage, Membership, Permissions, RoomAccess, RoomSummary, RoomsCmd, RoomsEvt,
+    SpaceChild, SpaceScope, SpaceSummary,
 };
 use lattice_core::api::{Command, Event, ListDiff, RequestId, RoomId};
 
@@ -149,6 +149,11 @@ struct Explored {
     loaded: bool,
     /// Where the pagination of the hierarchy stands, `None` until the first event.
     page: Option<HierarchyPage>,
+    /// The read of our power levels in the space, while it is in flight.
+    permissions: Option<RequestId>,
+    /// Whether our power level reaches the one that adds children to the space. `false` until
+    /// the levels are read, so the page offers no change it cannot make.
+    can_manage: bool,
 }
 
 /// A room of the picker: a joined room or space that is not in the explored space yet.
@@ -404,11 +409,35 @@ impl State {
                     self.select_created();
                 }
             }
+            Event::Rooms(RoomsEvt::Permissions {
+                request,
+                permissions,
+            }) => {
+                if let Some(explored) = self
+                    .explored
+                    .as_mut()
+                    .filter(|explored| explored.permissions == Some(*request))
+                    .filter(|explored| explored.space == permissions.room)
+                {
+                    explored.permissions = None;
+                    explored.can_manage = reaches_child_level(permissions);
+                }
+            }
             Event::Error {
                 request: Some(request),
                 kind,
                 ..
             } => {
+                if let Some(explored) = self
+                    .explored
+                    .as_mut()
+                    .filter(|explored| explored.permissions == Some(*request))
+                {
+                    // The levels stay unknown: the page keeps its changes hidden. A failed read
+                    // keeps Add and Remove hidden until the explore view is reopened.
+                    explored.permissions = None;
+                    return;
+                }
                 if self.creating.as_ref() == Some(request) {
                     self.creating = None;
                     match self.create.as_mut() {
@@ -487,7 +516,7 @@ impl State {
             Message::LoadMore => self.load_more(),
             Message::RemoveChild(room) => self.remove_child(room),
             Message::AddExisting => {
-                if let Some(space) = self.explored().cloned() {
+                if let Some(space) = self.explored().cloned().filter(|_| self.can_manage()) {
                     self.intents.push(Intent::AddExisting(space));
                 }
             }
@@ -643,16 +672,31 @@ impl State {
         {
             return;
         }
+        let request = RequestId::next();
         self.explored = Some(Explored {
             space: space.clone(),
             children: Vec::new(),
             loaded: false,
             page: None,
+            permissions: Some(request),
+            can_manage: false,
         });
         self.adding = None;
         self.create = None;
         self.remove_failed.clear();
+        self.outbox.push(Command::Rooms(RoomsCmd::GetPermissions {
+            request,
+            room: space.clone(),
+        }));
         self.intents.push(Intent::Explore(space));
+    }
+
+    /// Whether our power level reaches the one that adds and removes children of the explored
+    /// space. `false` when no page is open, or while our levels are not read.
+    fn can_manage(&self) -> bool {
+        self.explored
+            .as_ref()
+            .is_some_and(|explored| explored.can_manage)
     }
 
     /// Closes the explore page, if one is open. The picker goes with it.
@@ -677,6 +721,9 @@ impl State {
     /// Asks the core to remove `room` from the explored space. Nothing happens while the removal
     /// of that room is still running.
     fn remove_child(&mut self, room: RoomId) {
+        if !self.can_manage() {
+            return;
+        }
         let Some(space) = self.explored().cloned() else {
             return;
         };
@@ -974,6 +1021,18 @@ fn server_name(id: &RoomId) -> Option<String> {
         .map(|(_, server)| server.to_owned())
 }
 
+/// Whether our level in the room of `permissions` reaches the level that sends `m.space.child`
+/// events, which add and remove the children of a space. The level is the room's own when it
+/// sets one, else the default for state events.
+fn reaches_child_level(permissions: &Permissions) -> bool {
+    let level = permissions
+        .events
+        .iter()
+        .find(|event| event.event_type == "m.space.child")
+        .map_or(permissions.defaults.state_default, |event| event.level);
+    permissions.own_level >= level
+}
+
 #[cfg(test)]
 mod tests {
     use lattice_core::api::{Area, ErrorKind};
@@ -1147,6 +1206,7 @@ mod tests {
     fn join_sends_join_room_and_tracks() {
         let mut state = joined_state();
         let _ = state.update(Message::Explore(RoomId::from("!a:x")));
+        state.take_outbox();
         state.take_intents();
         let room = RoomId::from("!room:x");
         let _ = state.update(Message::Join(room.clone()));
@@ -1328,11 +1388,20 @@ mod tests {
         }
     }
 
-    /// A state exploring `!a:x`, whose hierarchy holds the space and the room `!c:x`. The
-    /// commands and intents of the exploring are taken.
+    /// A state exploring `!a:x`, whose hierarchy holds the space and the room `!c:x`, with our
+    /// power level high enough to change it. The commands and intents of the exploring are taken.
     fn exploring() -> State {
+        exploring_with(100, None)
+    }
+
+    /// A state exploring `!a:x` whose power levels were read as `own_level`, with `child_level`
+    /// as the level of `m.space.child` (none: the room has no such entry). The commands and
+    /// intents of the exploring are taken.
+    fn exploring_with(own_level: i64, child_level: Option<i64>) -> State {
         let mut state = joined_state();
         let _ = state.update(Message::Explore(RoomId::from("!a:x")));
+        let request = permissions_request(&state.take_outbox());
+        state.on_event(&permissions_event(request, "!a:x", own_level, child_level));
         state.on_children(
             &RoomId::from("!a:x"),
             ListDiff::Reset(vec![child("!a:x", true), child("!c:x", false)]),
@@ -1340,6 +1409,51 @@ mod tests {
         state.take_outbox();
         state.take_intents();
         state
+    }
+
+    /// The request of the `GetPermissions` in `commands`.
+    fn permissions_request(commands: &[Command]) -> RequestId {
+        commands
+            .iter()
+            .find_map(|command| match command {
+                Command::Rooms(RoomsCmd::GetPermissions { request, .. }) => Some(*request),
+                _ => None,
+            })
+            .expect("a GetPermissions command")
+    }
+
+    /// The answer to a `GetPermissions` of `request` for `space`: our level is `own_level`, and
+    /// adding children needs `child_level` when the room sets it.
+    fn permissions_event(
+        request: RequestId,
+        space: &str,
+        own_level: i64,
+        child_level: Option<i64>,
+    ) -> Event {
+        Event::Rooms(RoomsEvt::Permissions {
+            request,
+            permissions: lattice_core::api::rooms::Permissions {
+                room: RoomId::from(space),
+                defaults: lattice_core::api::rooms::PowerDefaults {
+                    users_default: 0,
+                    events_default: 0,
+                    state_default: 50,
+                    ban: 50,
+                    kick: 50,
+                    invite: 0,
+                    redact: 50,
+                },
+                events: child_level
+                    .map(|level| lattice_core::api::rooms::EventPowerLevel {
+                        event_type: "m.space.child".to_owned(),
+                        level,
+                    })
+                    .into_iter()
+                    .collect(),
+                users: Vec::new(),
+                own_level,
+            },
+        })
     }
 
     fn page_event(space: &str, page: HierarchyPage) -> Event {
@@ -1427,6 +1541,110 @@ mod tests {
                 .as_ref()
                 .is_some_and(|explored| explored.page.is_none())
         );
+    }
+
+    #[test]
+    fn explore_requests_permissions_on_open() {
+        let mut state = joined_state();
+
+        let _ = state.update(Message::Explore(RoomId::from("!a:x")));
+
+        assert!(state.take_outbox().iter().any(|command| matches!(
+            command,
+            Command::Rooms(RoomsCmd::GetPermissions { room, .. }) if room == &RoomId::from("!a:x")
+        )));
+    }
+
+    #[test]
+    fn explore_hides_add_remove_without_power() {
+        let mut state = exploring_with(0, None);
+        assert!(!state.can_manage());
+
+        let _ = state.update(Message::AddExisting);
+        let _ = state.update(Message::RemoveChild(RoomId::from("!c:x")));
+
+        assert!(state.take_intents().is_empty());
+        assert!(state.take_outbox().is_empty());
+    }
+
+    #[test]
+    fn explore_shows_add_remove_with_power() {
+        let mut state = exploring_with(100, None);
+        assert!(state.can_manage());
+
+        let _ = state.update(Message::AddExisting);
+        assert_eq!(
+            state.take_intents(),
+            vec![Intent::AddExisting(RoomId::from("!a:x"))]
+        );
+        let _ = state.update(Message::RemoveChild(RoomId::from("!c:x")));
+        assert_eq!(remove_requests(&state.take_outbox()).len(), 1);
+    }
+
+    #[test]
+    fn explore_uses_state_default_without_child_level() {
+        assert!(exploring_with(50, None).can_manage());
+        assert!(!exploring_with(49, None).can_manage());
+        // The room's own level for children wins over the default.
+        assert!(exploring_with(10, Some(10)).can_manage());
+        assert!(!exploring_with(10, Some(20)).can_manage());
+    }
+
+    #[test]
+    fn explore_permissions_for_other_space_ignored() {
+        let mut state = joined_state();
+        let _ = state.update(Message::Explore(RoomId::from("!a:x")));
+        let request = permissions_request(&state.take_outbox());
+
+        state.on_event(&permissions_event(request, "!b:x", 100, None));
+        assert!(!state.can_manage());
+
+        state.on_event(&permissions_event(RequestId::next(), "!a:x", 100, None));
+        assert!(!state.can_manage());
+
+        state.on_event(&permissions_event(request, "!a:x", 100, None));
+        assert!(state.can_manage());
+    }
+
+    #[test]
+    fn explore_permissions_error_hides_manage() {
+        let mut state = joined_state();
+        let _ = state.update(Message::Explore(RoomId::from("!a:x")));
+        let request = permissions_request(&state.take_outbox());
+        state.on_children(
+            &RoomId::from("!a:x"),
+            ListDiff::Reset(vec![child("!a:x", true), child("!c:x", false)]),
+        );
+        let children = state.visible_children().len();
+
+        state.on_event(&Event::Error {
+            area: Area::Rooms,
+            request: Some(request),
+            kind: ErrorKind::Network,
+        });
+
+        assert!(!state.can_manage());
+        assert_eq!(state.visible_children().len(), children);
+        assert_eq!(
+            state
+                .explored_key()
+                .map(|(space, _)| space.as_str().to_owned()),
+            Some("!a:x".to_owned())
+        );
+        assert!(state.take_outbox().is_empty());
+    }
+
+    #[test]
+    fn explore_space_change_resets_manage() {
+        let mut state = exploring();
+        assert!(state.can_manage());
+
+        let _ = state.update(Message::Explore(RoomId::from("!b:x")));
+        assert!(!state.can_manage());
+
+        let request = permissions_request(&state.take_outbox());
+        state.on_event(&permissions_event(request, "!b:x", 0, None));
+        assert!(!state.can_manage());
     }
 
     #[test]
