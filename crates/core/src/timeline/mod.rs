@@ -1,5 +1,6 @@
 //! Timeline area (W3). The handler only dispatches; features live in sibling files.
 
+mod attachment;
 mod compose;
 mod edit;
 mod error;
@@ -11,6 +12,7 @@ mod receipts;
 mod registry;
 mod send;
 mod state;
+mod thread;
 
 use crate::api::{Event, ListSubscription, TimelineCmd, TimelineEvt};
 use crate::ctx::{AreaHandler, CoreCtx};
@@ -109,11 +111,61 @@ impl AreaHandler for TimelineHandler {
                 receipts::watch_typing(&self.registry, room, ctx).await
             }
             TimelineCmd::StopWatchTyping => receipts::stop_watch_typing(ctx),
+            TimelineCmd::SendAttachment {
+                request,
+                room,
+                name,
+                mime,
+                bytes,
+                caption,
+                in_reply_to,
+            } => {
+                let upload = attachment::Upload {
+                    request,
+                    room,
+                    name,
+                    mime,
+                    bytes,
+                    caption,
+                    in_reply_to,
+                };
+                attachment::send(&self.registry, upload, ctx).await
+            }
+            TimelineCmd::PaginateThread {
+                request,
+                room,
+                root,
+                num_events,
+            } => {
+                registry::paginate_thread(&self.registry, request, room, root, num_events, ctx)
+                    .await
+            }
+            TimelineCmd::SendThreadText {
+                request,
+                room,
+                root,
+                body,
+                format,
+                kind,
+                in_reply_to,
+            } => {
+                let text = thread::ThreadText {
+                    request,
+                    room,
+                    root,
+                    body,
+                    format,
+                    kind,
+                    in_reply_to,
+                };
+                thread::send(&self.registry, text, ctx).await
+            }
         }
     }
 
     fn start(&self, ctx: &CoreCtx) {
         queue::start(ctx);
+        attachment::start(ctx);
     }
 
     async fn subscribe_list(&self, sub: ListSubscription, ctx: &CoreCtx) {

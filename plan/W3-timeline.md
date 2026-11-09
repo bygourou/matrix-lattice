@@ -34,8 +34,18 @@ passed sanitised (ammonia allow-list from element-web `HtmlUtils`), rendering is
 - [ ] **3.7 Media upload** (M2) — images (thumbnail + dimensions + blurhash), video
   (first frame via `ffmpeg`-free path: send without thumbnail if unavailable), audio,
   files; progress evt, cancel; size limit from `/media/config`.
+  Partly done (w6-5): `SendAttachment` + `UploadProgress`. Decision (W9 agreed): sends use the
+  SDK's `use_send_queue` (marked experimental in sdk-notes) for local echo and cancel through
+  `CancelSend`; progress comes from `RoomSendQueueUpdate::MediaUpload` (one global watcher,
+  throttled to 1% steps). Not done: image dimensions/blurhash/thumbnail (info carries size
+  only), size limit check, video first frame. `mime` is not a core dependency: the type is
+  only inferred through `send_attachment`.
 - [ ] **3.8 Threads** (M2) — thread list per room (all/mine), thread timeline, thread
   summaries on root events, thread read receipts.
+  Partly done (w6-6): `ListKey::Thread` list (own timeline with `TimelineFocus::Thread`, cache of 3,
+  cleared on logout), `PaginateThread`, `SendThreadText`. The list stays empty until
+  `PaginateThread` runs. Not done: room thread-roots list, thread read receipts. Risk: the
+  client builder does not enable `ThreadingSupport` (SDK default `Disabled`).
 - [x] **3.9 State events rendering data** (M1) — membership/name/topic/avatar/power/
   encryption/ACL changes as content variants; grouping hints for "N joined/left".
 - [ ] **3.10 Polls** (M2) — start (disclosed/undisclosed), vote, end, results.

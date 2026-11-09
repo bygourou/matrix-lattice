@@ -14,6 +14,21 @@ pub enum TimelineError {
     /// The client does not know this room.
     #[error("room not found")]
     RoomNotFound,
+    /// The id is not a valid event id.
+    #[error("invalid event id")]
+    InvalidEventId,
+    /// The message body is blank.
+    #[error("empty message")]
+    EmptyMessage,
+    /// The attachment's file name is blank.
+    #[error("empty file name")]
+    EmptyFileName,
+    /// The attachment has no bytes.
+    #[error("empty file")]
+    EmptyFile,
+    /// The attachment's MIME type does not parse.
+    #[error("invalid mime type")]
+    InvalidMimeType,
     /// The timeline refused the operation.
     #[error(transparent)]
     Timeline(#[from] TimelineSdkError),
@@ -28,6 +43,11 @@ impl TimelineError {
         match self {
             Self::NotLoggedIn => ErrorKind::Auth,
             Self::RoomNotFound => ErrorKind::NotFound,
+            Self::InvalidEventId
+            | Self::EmptyMessage
+            | Self::EmptyFileName
+            | Self::EmptyFile
+            | Self::InvalidMimeType => ErrorKind::Other(self.to_string()),
             Self::Timeline(TimelineSdkError::EventNotInTimeline(_)) => ErrorKind::NotFound,
             Self::Timeline(TimelineSdkError::Sdk(err)) => sdk_kind(err),
             Self::Timeline(_) => ErrorKind::Other(self.to_string()),
@@ -121,6 +141,20 @@ mod tests {
     fn missing_authentication_maps_to_auth() {
         let err = TimelineError::Sdk(matrix_sdk::Error::AuthenticationRequired);
         assert_eq!(err.kind(), ErrorKind::Auth);
+    }
+
+    #[test]
+    fn validation_errors_keep_their_messages() {
+        let cases = [
+            (TimelineError::InvalidEventId, "invalid event id"),
+            (TimelineError::EmptyMessage, "empty message"),
+            (TimelineError::EmptyFileName, "empty file name"),
+            (TimelineError::EmptyFile, "empty file"),
+            (TimelineError::InvalidMimeType, "invalid mime type"),
+        ];
+        for (err, message) in cases {
+            assert_eq!(err.kind(), ErrorKind::Other(message.to_owned()));
+        }
     }
 
     #[test]
