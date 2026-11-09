@@ -1,8 +1,9 @@
 //! Gallery page of the space bar and the explore page (W6, task 6.9a). The page keeps the spaces
 //! state: it feeds the fixture's spaces and hierarchy, opens the menu or the explore page the
 //! fixture shows, and applies the messages of the view to it. It draws the main-pane page (the
-//! explore page or the create form) while one is open, the bar otherwise (as the app does). The commands and intents the state queues are
-//! logged. Fixtures are plain `lattice_core::api` data; no network.
+//! explore page or the create form) while one is open, the bar otherwise (as the app does). The
+//! commands and intents the state queues are logged. Fixtures are plain `lattice_core::api` data;
+//! no network.
 
 use iced::{Element, Point};
 use lattice_core::api::rooms::{HierarchyPage, RoomsCmd, RoomsEvt};
@@ -23,8 +24,9 @@ use crate::registry::{Page, PageMsg, PageView};
 /// with Retry), `explore_remove_failed` (a remove failed, on its row), `explore_add_existing`
 /// (the picker, filtered, with one room ticked), `explore_add_none` (the picker, filtered to
 /// nothing), `explore_add_failed` (the picker sent, one add refused), `create_space` (the create
-/// form, empty), `create_space_filled` (the form with a name and a description), `create_space_creating`
-/// (the form waiting for the answer) and `create_space_failed` (the form after a refused creation).
+/// form, empty), `create_space_filled` (the form with a name and a description),
+/// `create_space_creating` (the form waiting for the answer) and `create_space_failed` (the form
+/// after a refused creation).
 pub fn page() -> Page {
     Page {
         name: "spaces",

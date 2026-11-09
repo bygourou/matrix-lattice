@@ -65,7 +65,12 @@ pub struct State {
     /// The form to create a space, while it is open. It shares the main pane with the explore
     /// page: opening one closes the other.
     create: Option<CreateSpace>,
-    /// The space just created, to select once it is in the list of the joined spaces.
+    /// The create request sent and not answered yet. It outlives the form: closing the form does
+    /// not forget the answer. While it waits, no other form opens and the form is read-only.
+    creating: Option<RequestId>,
+    /// The space just created, to select once it is in the list of the joined spaces. The user's
+    /// own navigation (Home, a space, Explore, the create form) clears it: the selection no
+    /// longer applies once the user has moved on.
     select_when_joined: Option<RoomId>,
 }
 
@@ -92,6 +97,7 @@ impl Default for State {
             remove_failed: HashSet::new(),
             adding: None,
             create: None,
+            creating: None,
             select_when_joined: None,
         }
     }
@@ -106,8 +112,6 @@ struct CreateSpace {
     topic: String,
     /// The access chosen. Private by default.
     access: RoomAccess,
-    /// The create request sent and not answered yet.
-    sending: Option<RequestId>,
     /// Whether the last create failed: the form stays filled.
     failed: bool,
 }
@@ -393,7 +397,8 @@ impl State {
                 }
             }
             Event::Rooms(RoomsEvt::RoomCreated { request, room }) => {
-                if self.create_sent(request) {
+                if self.creating.as_ref() == Some(request) {
+                    self.creating = None;
                     self.create = None;
                     self.select_when_joined = Some(room.clone());
                     self.select_created();
@@ -401,9 +406,15 @@ impl State {
             }
             Event::Error {
                 request: Some(request),
+                kind,
                 ..
             } => {
-                if self.create_failed(request) {
+                if self.creating.as_ref() == Some(request) {
+                    self.creating = None;
+                    match self.create.as_mut() {
+                        Some(create) => create.failed = true,
+                        None => tracing::warn!(?kind, "space creation failed, no form open"),
+                    }
                     return;
                 }
                 if self.add_answered(request, false) {
@@ -430,6 +441,15 @@ impl State {
             self.menu = None;
         }
         self.leave_failed = false;
+        if matches!(
+            message,
+            Message::SelectHome
+                | Message::SelectSpace(_)
+                | Message::Explore(_)
+                | Message::OpenCreateSpace
+        ) {
+            self.select_when_joined = None;
+        }
         match message {
             Message::SelectHome => {
                 let home = self.home_scope();
@@ -485,15 +505,7 @@ impl State {
             Message::CreateTopic(topic) => self.edit_create(|create| create.topic = topic),
             Message::CreateAccess(access) => self.edit_create(|create| create.access = access),
             Message::CreateConfirm => self.confirm_create(),
-            Message::CreateCancel => {
-                if self
-                    .create
-                    .as_ref()
-                    .is_some_and(|create| create.sending.is_none())
-                {
-                    self.create = None;
-                }
-            }
+            Message::CreateCancel => self.cancel_create(),
         }
         Task::none()
     }
@@ -747,13 +759,10 @@ impl State {
     }
 
     /// Opens the form to create a space. The explore page closes: both share the main pane.
-    /// Nothing happens while a creation waits.
+    /// Nothing happens while a creation waits, so the form is never open with a request in
+    /// flight that it does not own.
     fn open_create(&mut self) {
-        if self
-            .create
-            .as_ref()
-            .is_some_and(|create| create.sending.is_some())
-        {
+        if self.creating.is_some() {
             return;
         }
         self.close_explore();
@@ -762,12 +771,18 @@ impl State {
 
     /// Applies an edit of the form. Nothing changes while a creation waits.
     fn edit_create(&mut self, edit: impl FnOnce(&mut CreateSpace)) {
-        if let Some(create) = self
-            .create
-            .as_mut()
-            .filter(|create| create.sending.is_none())
-        {
+        if self.creating.is_some() {
+            return;
+        }
+        if let Some(create) = self.create.as_mut() {
             edit(create);
+        }
+    }
+
+    /// Closes the form, unless a creation waits: the form stays until its answer.
+    fn cancel_create(&mut self) {
+        if self.creating.is_none() {
+            self.create = None;
         }
     }
 
@@ -778,14 +793,14 @@ impl State {
             return;
         };
         let name = create.name.trim().to_owned();
-        if create.sending.is_some() || name.is_empty() {
+        if self.creating.is_some() || name.is_empty() {
             return;
         }
         let topic = Some(create.topic.trim().to_owned()).filter(|topic| !topic.is_empty());
         let access = create.access;
         let request = RequestId::next();
+        self.creating = Some(request);
         if let Some(create) = self.create.as_mut() {
-            create.sending = Some(request);
             create.failed = false;
         }
         self.outbox.push(Command::Rooms(RoomsCmd::CreateSpace {
@@ -794,26 +809,6 @@ impl State {
             topic,
             access,
         }));
-    }
-
-    /// Whether `request` is the creation the form waits for.
-    fn create_sent(&self, request: &RequestId) -> bool {
-        self.create
-            .as_ref()
-            .is_some_and(|create| create.sending.as_ref() == Some(request))
-    }
-
-    /// Applies a failed creation, if `request` is the one the form waits for: the form stays
-    /// filled, with a line saying so. Returns `false` for any other request.
-    fn create_failed(&mut self, request: &RequestId) -> bool {
-        if !self.create_sent(request) {
-            return false;
-        }
-        if let Some(create) = self.create.as_mut() {
-            create.sending = None;
-            create.failed = true;
-        }
-        true
     }
 
     /// Selects the space just created once it is in the list: the scope goes to it and its
@@ -1648,12 +1643,7 @@ mod tests {
         let mut state = creating("   ");
         let _ = state.update(Message::CreateConfirm);
         assert!(create_requests(&state.take_outbox()).is_empty());
-        assert!(
-            state
-                .create
-                .as_ref()
-                .is_some_and(|create| create.sending.is_none())
-        );
+        assert!(state.creating.is_none());
     }
 
     #[test]
@@ -1691,7 +1681,7 @@ mod tests {
         });
         let create = state.create.as_ref().expect("the form stays open");
         assert!(create.failed);
-        assert!(create.sending.is_none());
+        assert!(state.creating.is_none());
         assert_eq!(create.name, "Team");
     }
 
@@ -1756,12 +1746,7 @@ mod tests {
             request: RequestId::next(),
             room: RoomId::from("!new:x"),
         }));
-        assert!(
-            state
-                .create
-                .as_ref()
-                .is_some_and(|create| create.sending.is_some())
-        );
+        assert!(state.creating.is_some());
         assert!(state.select_when_joined.is_none());
     }
 
@@ -1773,5 +1758,120 @@ mod tests {
         assert!(state.create.is_some());
         assert!(state.main_page_open());
         assert!(state.take_intents().contains(&Intent::CloseExplore));
+    }
+
+    /// The request of a form sent with `Message::CreateConfirm` from `state`.
+    fn confirm(state: &mut State) -> RequestId {
+        let _ = state.update(Message::CreateConfirm);
+        create_requests(&state.take_outbox())[0].0
+    }
+
+    #[test]
+    fn create_cancel_while_sending_is_ignored() {
+        let mut state = creating("Team");
+        confirm(&mut state);
+        let _ = state.update(Message::CreateCancel);
+        assert!(state.create.is_some());
+        assert!(state.creating.is_some());
+    }
+
+    #[test]
+    fn create_edit_while_sending_is_ignored() {
+        let mut state = creating("Team");
+        confirm(&mut state);
+        let _ = state.update(Message::CreateName("Other".to_owned()));
+        let _ = state.update(Message::CreateAccess(RoomAccess::Public));
+        let create = state.create.as_ref().expect("the form stays open");
+        assert_eq!(create.name, "Team");
+        assert_eq!(create.access, RoomAccess::Private);
+    }
+
+    #[test]
+    fn explore_drops_create_form() {
+        let mut state = creating("Team");
+        let request = confirm(&mut state);
+        let _ = state.update(Message::Explore(RoomId::from("!a:x")));
+        assert!(state.create.is_none());
+        // The creation still waits: its answer is not lost.
+        assert_eq!(state.creating, Some(request));
+    }
+
+    #[test]
+    fn create_answer_after_form_closed_still_selects_space() {
+        let mut state = creating("Team");
+        let request = confirm(&mut state);
+        let _ = state.update(Message::Explore(RoomId::from("!a:x")));
+        state.on_event(&Event::Rooms(RoomsEvt::RoomCreated {
+            request,
+            room: RoomId::from("!new:x"),
+        }));
+        assert!(state.creating.is_none());
+        assert_eq!(state.select_when_joined, Some(RoomId::from("!new:x")));
+        state.on_spaces(ListDiff::Reset(vec![
+            space("!a:x", &[]),
+            space("!new:x", &[]),
+        ]));
+        assert_eq!(state.explored(), Some(&RoomId::from("!new:x")));
+        assert_eq!(state.scope(), &SpaceScope::Space(RoomId::from("!new:x")));
+    }
+
+    #[test]
+    fn create_error_after_form_closed_is_dropped() {
+        let mut state = creating("Team");
+        let request = confirm(&mut state);
+        let _ = state.update(Message::Explore(RoomId::from("!a:x")));
+        state.on_event(&Event::Error {
+            area: Area::Rooms,
+            request: Some(request),
+            kind: ErrorKind::Forbidden,
+        });
+        assert!(state.creating.is_none());
+        assert!(state.create.is_none());
+        assert!(state.select_when_joined.is_none());
+    }
+
+    #[test]
+    fn reset_clears_create_state() {
+        // A creation waits, with its form open.
+        let mut state = creating("Team");
+        confirm(&mut state);
+        state.reset();
+        assert!(state.create.is_none());
+        assert!(state.creating.is_none());
+
+        // A space was created and waits for the list: the selection is forgotten too.
+        let mut state = creating("Team");
+        let request = confirm(&mut state);
+        state.on_event(&Event::Rooms(RoomsEvt::RoomCreated {
+            request,
+            room: RoomId::from("!new:x"),
+        }));
+        assert!(state.select_when_joined.is_some());
+        state.reset();
+        assert!(state.select_when_joined.is_none());
+    }
+
+    #[test]
+    fn navigation_clears_pending_selection() {
+        let mut state = creating("Team");
+        let request = confirm(&mut state);
+        state.on_event(&Event::Rooms(RoomsEvt::RoomCreated {
+            request,
+            room: RoomId::from("!new:x"),
+        }));
+        // The user goes Home before the space shows up in the list: it is not selected later.
+        let _ = state.update(Message::SelectHome);
+        assert!(state.select_when_joined.is_none());
+        state.on_spaces(ListDiff::Reset(vec![
+            space("!a:x", &[]),
+            space("!new:x", &[]),
+        ]));
+        assert_eq!(
+            state.scope(),
+            &SpaceScope::Home {
+                show_all_rooms: false
+            }
+        );
+        assert!(state.explored().is_none());
     }
 }

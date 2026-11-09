@@ -22,6 +22,7 @@ mod space_list;
 mod space_manage;
 mod spaces;
 mod state;
+mod state_writes;
 mod sync;
 
 pub use error::RoomsError;

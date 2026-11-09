@@ -28,7 +28,7 @@ use crate::widgets::text_field::text_field;
 /// explored space (an empty element when no page is open).
 pub fn view(state: &State) -> Element<'_, Message> {
     if let Some(create) = state.create.as_ref() {
-        return create_form(create);
+        return create_form(create, state.creating.is_some());
     }
     let tokens = theme::active();
     let colors = &tokens.colors;
@@ -186,10 +186,9 @@ fn picker(adding: &AddExisting) -> Element<'_, Message> {
 /// The form to create a space, in the main pane. The name is required: Create stays disabled
 /// without one. While the creation waits, the fields and the buttons are locked (the radio
 /// cannot be disabled: its choice is ignored instead) and the failure line shows after an error.
-fn create_form(create: &CreateSpace) -> Element<'_, Message> {
+fn create_form(create: &CreateSpace, sending: bool) -> Element<'_, Message> {
     let tokens = theme::active();
     let colors = &tokens.colors;
-    let sending = create.sending.is_some();
 
     let title = text(t!("w11-spaces-create-title"))
         .size(tokens.font.size_heading_md)
