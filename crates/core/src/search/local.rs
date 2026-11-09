@@ -162,6 +162,8 @@ async fn load_hit(
         room: RoomId::from(room.room_id().as_str()),
         event: EventId::from(event_id.as_str()),
         sender: text.sender,
+        // Filled by `names::fill` once the hits are merged.
+        sender_name: None,
         ts_ms: text.ts_ms,
         body: text.body,
         score: Some(score),
@@ -202,6 +204,7 @@ fn line_of(raw_json: &str) -> Option<SearchLine> {
     let text = text_of(&serde_json::from_str::<Value>(raw_json).ok()?)?;
     Some(SearchLine {
         sender: text.sender,
+        sender_name: None,
         body: text.body,
     })
 }

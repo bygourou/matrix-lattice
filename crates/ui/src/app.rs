@@ -643,6 +643,7 @@ impl App {
                 ) = &event
                 {
                     self.right_panel.set_own_user(Some(account.user_id.clone()));
+                    self.spaces.set_own_user(Some(&account.user_id));
                     self.own_user = Some(account.user_id.clone());
                     self.read_indexing();
                     self.read_display_prefs();
@@ -838,6 +839,15 @@ impl App {
                 }
             }
             Message::UnreadRoom(_) => Task::none(),
+            Message::CloseOverlay if self.overlay.is_none() => {
+                // Escape with no dialog open: the search first, then the create-space form.
+                if self.search.is_open() {
+                    self.search.close();
+                } else {
+                    self.spaces.close_create();
+                }
+                Task::none()
+            }
             Message::CloseOverlay => {
                 match self.overlay {
                     Some(Overlay::QuickSwitcher) => {
@@ -1331,6 +1341,10 @@ impl App {
             }
             screens::spaces::Intent::AddExisting(_) => {
                 self.spaces.open_add_existing(self.room_list.rooms());
+                Task::none()
+            }
+            screens::spaces::Intent::Error(text) => {
+                self.error_toast(text);
                 Task::none()
             }
             screens::spaces::Intent::OpenRoom(room) => {
@@ -3771,6 +3785,24 @@ mod tests {
             Some("!second:lattice.test")
         );
         assert!(!app.search.is_open());
+    }
+
+    #[test]
+    fn escape_closes_search() {
+        let mut app = shell_with_room(Host::default(), "!design:lattice.test");
+        let _ = app.update(Message::Room(screens::room::Message::OpenSearch));
+        assert!(app.search.is_open());
+        let _ = app.update(Message::CloseOverlay);
+        assert!(!app.search.is_open());
+    }
+
+    #[test]
+    fn escape_closes_create_space_form() {
+        let mut app = shell_with_room(Host::default(), "!design:lattice.test");
+        let _ = app.update(Message::Spaces(screens::spaces::Message::OpenCreateSpace));
+        assert!(app.spaces.create_open());
+        let _ = app.update(Message::CloseOverlay);
+        assert!(!app.spaces.create_open());
     }
 
     /// An arrow key press with `modifiers`, as the window reports it.

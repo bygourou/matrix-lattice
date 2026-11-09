@@ -272,6 +272,7 @@ impl SpacesPage {
                 Intent::OpenRoom(room) => format!("intent: open {}", room.as_str()),
                 Intent::OpenSettings(space) => format!("intent: settings {}", space.as_str()),
                 Intent::AddExisting(space) => format!("intent: add existing {}", space.as_str()),
+                Intent::Error(text) => format!("intent: error {text}"),
             };
             self.log.push(line);
         }
