@@ -188,7 +188,7 @@ fn chip_view<'a>(
 fn toolbar<'a>(state: &State, tokens: &Tokens) -> Element<'a, Message> {
     let colours = &tokens.colors;
     let (current, switch) = match state.format() {
-        TextFormat::Markdown => (
+        TextFormat::Markdown | TextFormat::Html | TextFormat::Rainbow => (
             t!("w5-composer-format-markdown"),
             t!("w5-composer-disable-markdown"),
         ),

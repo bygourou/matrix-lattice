@@ -4,11 +4,13 @@
 //! what needs the app (clipboard, the file picker, the last editable event) goes out as intents.
 
 mod banner;
+mod commands;
 mod suggest;
 
 use std::sync::Arc;
 
-use iced::widget::{Column, Id, Row, container, operation};
+use commands::Slash;
+use iced::widget::{Column, Id, Row, container, operation, text};
 use iced::{Alignment, Background, Border, Element, Length, Subscription, Task};
 use lattice_core::api::rooms::{Member, RoomSummary};
 use lattice_core::api::settings::{SettingLevel, SettingsCmd, SettingsEvt};
@@ -92,6 +94,11 @@ pub struct State {
     draft_request: Option<RequestId>,
     /// The reply a loaded draft was for, until the app takes it (see [`State::take_pending_reply`]).
     pending_reply: Option<EventId>,
+    /// Why the last send was refused (an unknown command or bad arguments). Shown above the
+    /// editor until the text changes; the text stays in the editor.
+    command_error: Option<CommandError>,
+    /// The next send is sent as typed, even when it starts with an unknown command name.
+    send_unparsed: bool,
 }
 
 /// What the composer sends.
@@ -157,8 +164,19 @@ impl State {
             format_pending: false,
             draft_request: None,
             pending_reply: None,
+            command_error: None,
+            send_unparsed: false,
         }
     }
+}
+
+/// Why the composer refused a send: the text stays in the editor.
+#[derive(Debug, Clone, PartialEq)]
+enum CommandError {
+    /// A name that is no command. The text can still be sent as a message.
+    Unknown(String),
+    /// A command with missing or invalid arguments: the usage line.
+    Invalid(String),
 }
 
 /// Screen messages.
@@ -168,6 +186,8 @@ pub enum Message {
     Editor(editor::Message),
     /// The send button: the same as Enter in the composer.
     Send,
+    /// The button under an unknown command: sends the text as a message, as typed.
+    SendAsMessage,
     /// The close button of the banner: leaves the reply or the edit.
     CancelMode,
     /// A message of the autocomplete popup (a click on a row).
@@ -226,6 +246,7 @@ impl State {
         self.editor.clear();
         self.mode = Mode::Normal;
         self.pending_reply = None;
+        self.command_error = None;
         // The popup, the picker and the attach menu belong to the old room's draft.
         self.autocomplete = autocomplete::State::default();
         self.autocomplete
@@ -430,8 +451,9 @@ impl State {
         };
         // An edit has no attach menu: the menu would reappear when the edit ends.
         self.attach_open = false;
+        self.command_error = None;
         let text = match content.kind {
-            MessageKind::Emote => format!("/me {}", content.body),
+            MessageKind::Emote => format!("{EMOTE_PREFIX}{}", content.body),
             _ => content.body.clone(),
         };
         self.editor.set_text(&text);
@@ -461,6 +483,16 @@ impl State {
                         .update(editor::Message::Submit)
                         .map(Message::Editor)
                 }
+            }
+            Message::SendAsMessage => {
+                self.send_unparsed = true;
+                let task = self
+                    .editor
+                    .update(editor::Message::Submit)
+                    .map(Message::Editor);
+                self.drain();
+                self.send_unparsed = false;
+                task
             }
             Message::CancelMode => {
                 self.cancel_mode();
@@ -656,6 +688,9 @@ impl State {
         if let Some(banner) = banner::view(&self.mode) {
             stack = stack.push(banner);
         }
+        if let Some(error) = self.command_error_view() {
+            stack = stack.push(error);
+        }
         if self.autocomplete.is_open() {
             let popup = autocomplete::view(&self.autocomplete, Arc::clone(&tokens))
                 .map(Message::Autocomplete)
@@ -675,6 +710,40 @@ impl State {
             stack = stack.push(format_bar(self.editor.is_enabled()));
         }
         stack.push(bar).into()
+    }
+
+    /// The line that says why the last send was refused, above the editor. An unknown command
+    /// has a button that sends the text as a message. `None` when nothing was refused.
+    fn command_error_view(&self) -> Option<Element<'_, app::Message>> {
+        let error = self.command_error.as_ref()?;
+        let tokens = theme::active();
+        let colors = &tokens.colors;
+        let mut line = Row::new()
+            .spacing(tokens.space.x2)
+            .align_y(Alignment::Center);
+        let message = match error {
+            CommandError::Unknown(name) => {
+                line = line.push(button::tertiary(
+                    &t!("w11-composer-send-as-message"),
+                    Some(app::Message::Composer(Message::SendAsMessage)),
+                ));
+                t!("w11-composer-unknown-command", command = name.as_str())
+            }
+            CommandError::Invalid(usage) => {
+                t!("w11-composer-invalid-command", usage = usage.as_str())
+            }
+        };
+        line = line.push(
+            text(message)
+                .size(tokens.font.size_root)
+                .color(colors.text_secondary),
+        );
+        Some(
+            container(line)
+                .width(Length::Fill)
+                .padding(tokens.space.x2)
+                .into(),
+        )
     }
 
     /// The attach menu: "File" (enabled) and the kinds not offered yet, shown disabled.
@@ -910,13 +979,49 @@ impl State {
         let Some(room) = self.room.clone() else {
             return;
         };
+        // A line starting with `/` is a command, except in an edit (its text is sent as typed) or
+        // when the user sends an unknown command as a message.
+        let parsed = match self.mode {
+            Mode::Edit { .. } => None,
+            _ if self.send_unparsed => None,
+            _ => commands::parse(&text, &room, format),
+        };
+        let mut body = text;
+        let mut format = format;
+        let mut kind = TextKind::Text;
+        match parsed {
+            None => {}
+            Some(Slash::Send {
+                body: sent,
+                format: sent_format,
+                kind: sent_kind,
+            }) => {
+                body = sent;
+                format = sent_format;
+                kind = sent_kind;
+            }
+            // A command runs; the attachments go out as usual, the text is not a message.
+            Some(Slash::Run(command)) => {
+                self.outbox.push(command);
+                body.clear();
+            }
+            // Refused: the text and the attachments stay in the composer.
+            Some(Slash::Unknown(name)) => {
+                self.command_error = Some(CommandError::Unknown(name));
+                return;
+            }
+            Some(Slash::Invalid { usage }) => {
+                self.command_error = Some(CommandError::Invalid(usage));
+                return;
+            }
+        }
         // A reply with no text sends its reply with the first file, so the files answer it.
         let reply_to = match &self.mode {
-            Mode::Reply { event, .. } if text.is_empty() => Some(event.clone()),
+            Mode::Reply { event, .. } if body.is_empty() => Some(event.clone()),
             _ => None,
         };
-        if !text.is_empty() {
-            let command = self.message(room.clone(), text, format);
+        if !body.is_empty() {
+            let command = self.message(room.clone(), body, format, kind);
             self.outbox.push(Command::Timeline(command));
         }
         if !attachments.is_empty() {
@@ -938,6 +1043,7 @@ impl State {
         self.editor.clear();
         self.mode = Mode::Normal;
         self.attach_open = false;
+        self.command_error = None;
         self.stop_typing();
     }
 
@@ -965,21 +1071,23 @@ impl State {
         }
     }
 
-    /// The command that sends `text` in the current mode: an edit, a reply, or a new text. In a
-    /// thread, a reply or a new text goes into the thread.
-    fn message(&self, room: RoomId, text: String, format: TextFormat) -> TimelineCmd {
+    /// The command that sends `body` in the current mode: an edit, a reply, or a new text. In a
+    /// thread, a reply or a new text goes into the thread. An edit has no kind: its text is sent
+    /// as typed.
+    fn message(
+        &self,
+        room: RoomId,
+        body: String,
+        format: TextFormat,
+        kind: TextKind,
+    ) -> TimelineCmd {
         let request = RequestId::next();
-        // "/me waves" is an emote. An edit has no kind: its text is sent as typed.
-        let (body, kind) = match text.strip_prefix(EMOTE_PREFIX) {
-            Some(rest) if !rest.trim().is_empty() => (rest.to_owned(), TextKind::Emote),
-            _ => (text.clone(), TextKind::Text),
-        };
         match (&self.mode, &self.thread) {
             (Mode::Edit { key }, _) => TimelineCmd::Edit {
                 request,
                 room,
                 key: key.clone(),
-                body: text,
+                body,
                 format,
             },
             (Mode::Reply { event, .. }, Some(root)) => TimelineCmd::SendThreadText {
@@ -1022,6 +1130,7 @@ impl State {
     /// one notice alive and ignores the repeats), and that they stopped when it empties. Nothing
     /// is sent for typing while the typing notifications are off.
     fn text_changed(&mut self) {
+        self.command_error = None;
         if self.room.is_none() {
             return;
         }
@@ -1051,6 +1160,7 @@ impl State {
     fn cancel_mode(&mut self) {
         let editing = matches!(self.mode, Mode::Edit { .. });
         self.mode = Mode::Normal;
+        self.command_error = None;
         if editing {
             self.editor.set_text("");
             self.stop_typing();
@@ -1138,7 +1248,7 @@ fn excerpt(body: &str) -> String {
 mod tests {
     use iced::widget::text_editor::{Action, Edit, Motion};
     use lattice_core::api::UserId;
-    use lattice_core::api::rooms::MemberState;
+    use lattice_core::api::rooms::{MemberState, RoomsCmd};
     use lattice_core::api::timeline::MessageContent;
 
     use super::*;
@@ -2415,6 +2525,97 @@ mod tests {
                 TimelineCmd::LoadDraft { room: sent, thread: Some(root), .. }
                     if *sent == room() && *root == EventId::from("$other")
             )),
+            "{cmds:?}"
+        );
+    }
+
+    #[test]
+    fn unknown_command_shows_error_and_keeps_text() {
+        let mut state = open();
+        type_text(&mut state, "/frobnicate now");
+        send(&mut state);
+        assert!(messages(&mut state).is_empty());
+        assert_eq!(state.editor.text(), "/frobnicate now");
+        assert_eq!(
+            state.command_error,
+            Some(CommandError::Unknown("frobnicate".to_owned()))
+        );
+        // Changing the text clears the error.
+        type_text(&mut state, "!");
+        assert_eq!(state.command_error, None);
+    }
+
+    #[test]
+    fn send_as_message_sends_unparsed() {
+        let mut state = open();
+        type_text(&mut state, "/frobnicate now");
+        send(&mut state);
+        let _ = state.update(Message::SendAsMessage);
+        let cmds = messages(&mut state);
+        assert!(
+            matches!(
+                cmds.as_slice(),
+                [TimelineCmd::SendText { body, kind: TextKind::Text, .. }]
+                    if body == "/frobnicate now"
+            ),
+            "{cmds:?}"
+        );
+        assert!(state.editor.is_empty());
+        assert_eq!(state.command_error, None);
+        assert!(!state.send_unparsed);
+    }
+
+    #[test]
+    fn invalid_command_shows_usage_and_keeps_text() {
+        let mut state = open();
+        // "/ban bob": `bob` is no user ID. (A bare "/nick" would first accept the open row.)
+        type_text(&mut state, "/ban bob");
+        send(&mut state);
+        assert!(messages(&mut state).is_empty());
+        assert_eq!(state.editor.text(), "/ban bob");
+        assert!(matches!(
+            state.command_error,
+            Some(CommandError::Invalid(_))
+        ));
+    }
+
+    #[test]
+    fn room_command_runs_and_clears() {
+        let mut state = open();
+        type_text(&mut state, "/topic all hands");
+        send(&mut state);
+        let outbox = state.take_outbox();
+        assert!(
+            outbox.iter().any(|cmd| matches!(
+                cmd,
+                Command::Rooms(RoomsCmd::SetRoomTopic { topic, .. }) if topic == "all hands"
+            )),
+            "{outbox:?}"
+        );
+        assert!(
+            outbox.iter().any(|cmd| matches!(
+                cmd,
+                Command::Timeline(TimelineCmd::SaveDraft { draft: None, .. })
+            )),
+            "{outbox:?}"
+        );
+        assert!(state.editor.is_empty());
+        assert_eq!(state.command_error, None);
+    }
+
+    #[test]
+    fn edit_mode_does_not_parse() {
+        let mut state = open();
+        let mine = event("$own", "@em:example.org", "Fine", true);
+        let _ = state.edit(&mine);
+        state.editor.set_text("/shrug");
+        send(&mut state);
+        let cmds = messages(&mut state);
+        assert!(
+            matches!(
+                cmds.as_slice(),
+                [TimelineCmd::Edit { body, .. }] if body == "/shrug"
+            ),
             "{cmds:?}"
         );
     }

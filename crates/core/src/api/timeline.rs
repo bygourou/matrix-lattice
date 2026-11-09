@@ -379,6 +379,11 @@ pub enum TextFormat {
     Plain,
     /// Markdown rendered to `formatted_body`; plain text when it has no markup.
     Markdown,
+    /// HTML typed by the user (`/html`): sanitised into `formatted_body`, its tags removed for
+    /// `body`.
+    Html,
+    /// Plain text coloured letter by letter as a rainbow (`/rainbow`): `formatted_body` only.
+    Rainbow,
 }
 
 /// The `msgtype` of an outgoing text message.

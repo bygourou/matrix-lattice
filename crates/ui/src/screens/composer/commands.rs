@@ -1,0 +1,445 @@
+//! The slash commands of the composer (F19b): the message commands (`/shrug`, `/html`,
+//! `/rainbow`...) and the room and member commands (`/join`, `/op`, `/nick`...). Names,
+//! arguments and descriptions follow element-web's `SlashCommands.tsx`.
+
+use lattice_core::api::rooms::RoomsCmd;
+use lattice_core::api::session::SessionCmd;
+use lattice_core::api::timeline::{TextFormat, TextKind};
+use lattice_core::api::{Command, RequestId, RoomId, UserId};
+
+use crate::t;
+
+/// The faces `/shrug`, `/tableflip`, `/unflip` and `/lenny` prepend.
+const SHRUG: &str = r"¯\_(ツ)_/¯";
+const TABLEFLIP: &str = "(╯°□°）╯︵ ┻━┻";
+const UNFLIP: &str = "┬──┬ ノ( ゜-゜ノ)";
+const LENNY: &str = "( ͡° ͜ʖ ͡°)";
+
+/// What a line starting with `/` is.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Slash {
+    /// A message to send the usual way, in this format and with this `msgtype`.
+    Send {
+        body: String,
+        format: TextFormat,
+        kind: TextKind,
+    },
+    /// A command for the core, sent instead of a message.
+    Run(Command),
+    /// A name that is no command. The text may still be sent as a message.
+    Unknown(String),
+    /// A command with missing or invalid arguments. `usage` is the line that says how to call it.
+    Invalid { usage: String },
+}
+
+/// What the composer does with a line starting with `/`: `None` for any other text.
+///
+/// `//x` sends `/x` as a message, and `/me` is kept as an emote. `default_format` is the format
+/// of the composer, for the commands that send a message as typed.
+pub fn parse(text: &str, room: &RoomId, default_format: TextFormat) -> Option<Slash> {
+    let rest = text.strip_prefix('/')?;
+    // "//x" is an escaped slash: "/x" is sent as typed.
+    if rest.starts_with('/') {
+        return Some(send(rest, default_format, TextKind::Text));
+    }
+    let (name, args) = match rest.split_once(char::is_whitespace) {
+        Some((name, args)) => (name, args.trim()),
+        None => (rest, ""),
+    };
+    let slash = match name {
+        "me" if args.is_empty() => send(text, default_format, TextKind::Text),
+        "me" => send(args, default_format, TextKind::Emote),
+        "shrug" => face(SHRUG, args, default_format),
+        "tableflip" => face(TABLEFLIP, args, default_format),
+        "unflip" => face(UNFLIP, args, default_format),
+        "lenny" => face(LENNY, args, default_format),
+        "plain" => message(args, "/plain <message>", TextFormat::Plain, TextKind::Text),
+        "html" => message(args, "/html <message>", TextFormat::Html, TextKind::Text),
+        "rainbow" => message(
+            args,
+            "/rainbow <message>",
+            TextFormat::Rainbow,
+            TextKind::Text,
+        ),
+        "rainbowme" => message(
+            args,
+            "/rainbowme <action>",
+            TextFormat::Rainbow,
+            TextKind::Emote,
+        ),
+        "spoiler" => spoiler(args),
+        "join" => join(args),
+        "part" => Slash::Run(Command::Rooms(RoomsCmd::Leave {
+            request: RequestId::next(),
+            room: room.clone(),
+        })),
+        "invite" => match user_and_reason(args) {
+            // The contract has no reason for an invite: the reason is not sent.
+            Some((user, _reason)) => Slash::Run(Command::Rooms(RoomsCmd::InviteUser {
+                request: RequestId::next(),
+                room: room.clone(),
+                user,
+            })),
+            None => usage("/invite <@user:server> [reason]"),
+        },
+        "kick" => match user_and_reason(args) {
+            Some((user, reason)) => Slash::Run(Command::Rooms(RoomsCmd::KickUser {
+                request: RequestId::next(),
+                room: room.clone(),
+                user,
+                reason,
+            })),
+            None => usage("/kick <@user:server> [reason]"),
+        },
+        "ban" => match user_and_reason(args) {
+            Some((user, reason)) => Slash::Run(Command::Rooms(RoomsCmd::BanUser {
+                request: RequestId::next(),
+                room: room.clone(),
+                user,
+                reason,
+            })),
+            None => usage("/ban <@user:server> [reason]"),
+        },
+        "unban" => match user_and_reason(args) {
+            Some((user, reason)) => Slash::Run(Command::Rooms(RoomsCmd::UnbanUser {
+                request: RequestId::next(),
+                room: room.clone(),
+                user,
+                reason,
+            })),
+            None => usage("/unban <@user:server> [reason]"),
+        },
+        "op" => op(args, room),
+        "deop" => match user_id(args) {
+            Some(user) => Slash::Run(Command::Rooms(RoomsCmd::SetUserPowerLevel {
+                request: RequestId::next(),
+                room: room.clone(),
+                user,
+                level: 0,
+            })),
+            None => usage("/deop <@user:server>"),
+        },
+        "nick" if !args.is_empty() => Slash::Run(Command::Session(SessionCmd::SetDisplayName {
+            request: RequestId::next(),
+            name: args.to_owned(),
+        })),
+        "nick" => usage("/nick <name>"),
+        "topic" if !args.is_empty() => Slash::Run(Command::Rooms(RoomsCmd::SetRoomTopic {
+            request: RequestId::next(),
+            room: room.clone(),
+            topic: args.to_owned(),
+        })),
+        "topic" => usage("/topic <text>"),
+        "roomname" if !args.is_empty() => Slash::Run(Command::Rooms(RoomsCmd::SetRoomName {
+            request: RequestId::next(),
+            room: room.clone(),
+            name: args.to_owned(),
+        })),
+        "roomname" => usage("/roomname <name>"),
+        "ignore" => match user_id(args) {
+            Some(user) => Slash::Run(Command::Rooms(RoomsCmd::IgnoreUser {
+                request: RequestId::next(),
+                user,
+            })),
+            None => usage("/ignore <@user:server>"),
+        },
+        "unignore" => match user_id(args) {
+            Some(user) => Slash::Run(Command::Rooms(RoomsCmd::UnignoreUser {
+                request: RequestId::next(),
+                user,
+            })),
+            None => usage("/unignore <@user:server>"),
+        },
+        _ => Slash::Unknown(name.to_owned()),
+    };
+    Some(slash)
+}
+
+/// A message sent as `body`, in `format`.
+fn send(body: &str, format: TextFormat, kind: TextKind) -> Slash {
+    Slash::Send {
+        body: body.to_owned(),
+        format,
+        kind,
+    }
+}
+
+/// A face, alone or followed by the arguments.
+fn face(face: &str, args: &str, format: TextFormat) -> Slash {
+    let body = if args.is_empty() {
+        face.to_owned()
+    } else {
+        format!("{face} {args}")
+    };
+    send(&body, format, TextKind::Text)
+}
+
+/// A message whose arguments are required: `args` as the body, else the usage `syntax`.
+fn message(args: &str, syntax: &str, format: TextFormat, kind: TextKind) -> Slash {
+    if args.is_empty() {
+        usage(syntax)
+    } else {
+        send(args, format, kind)
+    }
+}
+
+/// `/spoiler message`: the message in a spoiler span, its HTML escaped.
+fn spoiler(args: &str) -> Slash {
+    if args.is_empty() {
+        return usage("/spoiler <message>");
+    }
+    let body = format!("<span data-mx-spoiler>{}</span>", escape(args));
+    send(&body, TextFormat::Html, TextKind::Text)
+}
+
+/// `/join #alias:server` or `/join !room:server`.
+fn join(args: &str) -> Slash {
+    let is_target =
+        (args.starts_with('#') || args.starts_with('!')) && !args.contains(char::is_whitespace);
+    if !is_target {
+        return usage("/join <#alias:server | !room:server>");
+    }
+    Slash::Run(Command::Rooms(RoomsCmd::JoinRoom {
+        request: RequestId::next(),
+        target: args.to_owned(),
+        via: Vec::new(),
+    }))
+}
+
+/// `/op @user level`: the power level is an integer.
+fn op(args: &str, room: &RoomId) -> Slash {
+    const SYNTAX: &str = "/op <@user:server> <power level>";
+    let Some((user, level)) = args.split_once(char::is_whitespace) else {
+        return usage(SYNTAX);
+    };
+    let (Some(user), Ok(level)) = (user_id(user), level.trim().parse::<i64>()) else {
+        return usage(SYNTAX);
+    };
+    Slash::Run(Command::Rooms(RoomsCmd::SetUserPowerLevel {
+        request: RequestId::next(),
+        room: room.clone(),
+        user,
+        level,
+    }))
+}
+
+/// An invalid command, with the usage line for `syntax` (its translation when it has one).
+fn usage(syntax: &str) -> Slash {
+    Slash::Invalid {
+        usage: usage_text(syntax),
+    }
+}
+
+/// The usage line for a command: translated from its `w11-slash-usage-*` key, else `syntax`.
+fn usage_text(syntax: &str) -> String {
+    let name = syntax.trim_start_matches('/').split_whitespace().next();
+    match name {
+        Some("plain") => t!("w11-slash-usage-plain"),
+        Some("html") => t!("w11-slash-usage-html"),
+        Some("rainbow") => t!("w11-slash-usage-rainbow"),
+        Some("rainbowme") => t!("w11-slash-usage-rainbowme"),
+        Some("spoiler") => t!("w11-slash-usage-spoiler"),
+        Some("join") => t!("w11-slash-usage-join"),
+        Some("invite") => t!("w11-slash-usage-invite"),
+        Some("kick") => t!("w11-slash-usage-kick"),
+        Some("ban") => t!("w11-slash-usage-ban"),
+        Some("unban") => t!("w11-slash-usage-unban"),
+        Some("op") => t!("w11-slash-usage-op"),
+        Some("deop") => t!("w11-slash-usage-deop"),
+        Some("nick") => t!("w11-slash-usage-nick"),
+        Some("topic") => t!("w11-slash-usage-topic"),
+        Some("roomname") => t!("w11-slash-usage-roomname"),
+        Some("ignore") => t!("w11-slash-usage-ignore"),
+        Some("unignore") => t!("w11-slash-usage-unignore"),
+        _ => syntax.to_owned(),
+    }
+}
+
+/// A user ID as the first word, then the optional reason.
+fn user_and_reason(args: &str) -> Option<(UserId, Option<String>)> {
+    let (user, reason) = match args.split_once(char::is_whitespace) {
+        Some((user, reason)) => (
+            user,
+            Some(reason.trim()).filter(|reason| !reason.is_empty()),
+        ),
+        None => (args, None),
+    };
+    Some((user_id(user)?, reason.map(str::to_owned)))
+}
+
+/// `args` as a user ID (`@localpart:server`), or `None`.
+fn user_id(args: &str) -> Option<UserId> {
+    let valid = args.starts_with('@') && args.contains(':') && !args.contains(char::is_whitespace);
+    valid.then(|| UserId::from(args))
+}
+
+/// Escapes text for HTML.
+fn escape(text: &str) -> String {
+    let mut escaped = String::with_capacity(text.len());
+    for c in text.chars() {
+        match c {
+            '&' => escaped.push_str("&amp;"),
+            '<' => escaped.push_str("&lt;"),
+            '>' => escaped.push_str("&gt;"),
+            '"' => escaped.push_str("&quot;"),
+            '\'' => escaped.push_str("&#39;"),
+            _ => escaped.push(c),
+        }
+    }
+    escaped
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn room() -> RoomId {
+        RoomId::from("!room:example.org")
+    }
+
+    fn parse_with(text: &str) -> Option<Slash> {
+        parse(text, &room(), TextFormat::Markdown)
+    }
+
+    fn sent(text: &str) -> (String, TextFormat, TextKind) {
+        match parse_with(text) {
+            Some(Slash::Send { body, format, kind }) => (body, format, kind),
+            other => panic!("a message expected for {text:?}: {other:?}"),
+        }
+    }
+
+    fn run(text: &str) -> Command {
+        match parse_with(text) {
+            Some(Slash::Run(command)) => command,
+            other => panic!("a command expected for {text:?}: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn parse_none_without_slash() {
+        assert_eq!(parse_with("hello"), None);
+        assert_eq!(parse_with(""), None);
+        assert_eq!(parse_with("a /shrug"), None);
+    }
+
+    #[test]
+    fn parse_double_slash_escapes() {
+        assert_eq!(
+            sent("//shrug"),
+            ("/shrug".to_owned(), TextFormat::Markdown, TextKind::Text)
+        );
+        assert_eq!(sent("//x").0, "/x");
+    }
+
+    #[test]
+    fn parse_shrug_prefixes() {
+        assert_eq!(sent("/shrug").0, SHRUG);
+        assert_eq!(sent("/shrug hi there").0, format!("{SHRUG} hi there"));
+        assert_eq!(sent("/tableflip").0, TABLEFLIP);
+        assert_eq!(sent("/unflip ok").0, format!("{UNFLIP} ok"));
+        assert_eq!(sent("/lenny").0, LENNY);
+        // The faces are text, in the composer's own format.
+        assert_eq!(sent("/lenny").1, TextFormat::Markdown);
+        assert_eq!(sent("/lenny").2, TextKind::Text);
+    }
+
+    #[test]
+    fn parse_plain_html_rainbow_formats() {
+        assert_eq!(
+            sent("/plain **x**"),
+            ("**x**".to_owned(), TextFormat::Plain, TextKind::Text)
+        );
+        assert_eq!(sent("/html <b>x</b>").1, TextFormat::Html);
+        assert_eq!(
+            sent("/rainbow hi"),
+            ("hi".to_owned(), TextFormat::Rainbow, TextKind::Text)
+        );
+        assert_eq!(
+            sent("/rainbowme hi"),
+            ("hi".to_owned(), TextFormat::Rainbow, TextKind::Emote)
+        );
+        assert_eq!(
+            sent("/me waves"),
+            ("waves".to_owned(), TextFormat::Markdown, TextKind::Emote)
+        );
+        assert_eq!(sent("/me").2, TextKind::Text);
+    }
+
+    #[test]
+    fn parse_spoiler_escapes_html() {
+        let (body, format, kind) = sent("/spoiler <b>x</b> & y");
+        assert_eq!(format, TextFormat::Html);
+        assert_eq!(kind, TextKind::Text);
+        assert_eq!(
+            body,
+            "<span data-mx-spoiler>&lt;b&gt;x&lt;/b&gt; &amp; y</span>"
+        );
+    }
+
+    #[test]
+    fn parse_room_commands_map() {
+        assert!(matches!(
+            run("/join #general:example.org"),
+            Command::Rooms(RoomsCmd::JoinRoom { target, via, .. })
+                if target == "#general:example.org" && via.is_empty()
+        ));
+        assert!(matches!(
+            run("/part"),
+            Command::Rooms(RoomsCmd::Leave { room, .. }) if room == self::room()
+        ));
+        assert!(matches!(
+            run("/invite @alice:example.org welcome"),
+            Command::Rooms(RoomsCmd::InviteUser { user, .. })
+                if user.as_str() == "@alice:example.org"
+        ));
+        assert!(matches!(
+            run("/op @alice:example.org 50"),
+            Command::Rooms(RoomsCmd::SetUserPowerLevel { user, level: 50, .. })
+                if user.as_str() == "@alice:example.org"
+        ));
+        assert!(matches!(
+            run("/deop @alice:example.org"),
+            Command::Rooms(RoomsCmd::SetUserPowerLevel { level: 0, .. })
+        ));
+        assert!(matches!(
+            run("/nick Alice"),
+            Command::Session(SessionCmd::SetDisplayName { name, .. }) if name == "Alice"
+        ));
+        assert!(matches!(
+            run("/topic all hands"),
+            Command::Rooms(RoomsCmd::SetRoomTopic { topic, .. }) if topic == "all hands"
+        ));
+        assert!(matches!(
+            run("/kick @bob:example.org spam"),
+            Command::Rooms(RoomsCmd::KickUser { reason: Some(reason), .. }) if reason == "spam"
+        ));
+    }
+
+    #[test]
+    fn parse_missing_args_is_invalid() {
+        for text in [
+            "/join",
+            "/op @alice:example.org",
+            "/op @alice:example.org many",
+            "/nick",
+            "/ban bob",
+            "/topic",
+            "/html",
+        ] {
+            assert!(
+                matches!(parse_with(text), Some(Slash::Invalid { .. })),
+                "{text}: {:?}",
+                parse_with(text)
+            );
+        }
+    }
+
+    #[test]
+    fn parse_unknown_command() {
+        assert_eq!(
+            parse_with("/frobnicate now"),
+            Some(Slash::Unknown("frobnicate".to_owned()))
+        );
+        assert_eq!(parse_with("/help"), Some(Slash::Unknown("help".to_owned())));
+    }
+}
