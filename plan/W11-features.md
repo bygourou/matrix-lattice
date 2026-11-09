@@ -138,7 +138,16 @@ From the gaps above and the unchecked items of W1–W3 and W6. Same rules as wav
   Room list context menu "Settings" opens room settings.
   Gaps: the other icon buttons (room header, composer, tiles…) are not labelled yet; Insert link does
   not unlink; the format bar is not persisted.
-- [ ] **F15 Message actions** (3.15 + 6.10b): forward, view source, permalink, report.
+- [x] **F15 Message actions** (3.15 + 6.10b):
+  Done: core `TimelineCmd::{GetEventSource, Forward, Report}` → `TimelineEvt::{EventSource, Forwarded,
+  Reported}` (reads the open timeline only; forward allowlist m.room.message / m.sticker /
+  m.poll.start, latest edit content, no `m.relates_to`; UTD, state and redacted events refused).
+  Tile menu Forward / View source / Report; `screens::message_dialogs` (forward room picker with
+  per-room status, source JSON with room and event IDs, report with reason and "Ignore user").
+  Copy link already existed.
+  Gaps: thread replies (thread panel) have no Forward/Source/Report (commands take no thread root);
+  forward only offered for text messages in the UI; no decrypted-vs-original source split; edit.rs
+  tests reuse sync token "s2" (may pass only via local echo, check).
 - [ ] **F16 Search UI** (6.14): room and all-rooms search on the now running local index.
 - [ ] **F17 Encrypted files list paging** (from F4): page the files list from the local index
   instead of client-side.

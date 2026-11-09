@@ -4,6 +4,7 @@
 
 pub mod auth;
 pub mod composer;
+pub mod message_dialogs;
 pub mod quick_switcher;
 pub mod right_panel;
 pub mod room;

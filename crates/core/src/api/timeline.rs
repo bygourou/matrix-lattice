@@ -619,6 +619,41 @@ pub enum TimelineCmd {
         /// `None` for the first page, else the `next` token of the previous page.
         from: Option<String>,
     },
+    /// Fetches the original JSON of an event of the open timeline, pretty-printed (the
+    /// decrypted event in an encrypted room, not the latest edit); answers
+    /// [`TimelineEvt::EventSource`].
+    GetEventSource {
+        /// Echoed back in the answer.
+        request: RequestId,
+        /// The room.
+        room: RoomId,
+        /// The event.
+        event: EventId,
+    },
+    /// Sends a copy of an event's message (type and content, without its relation) to
+    /// another room the user has joined; answers [`TimelineEvt::Forwarded`].
+    Forward {
+        /// Echoed back in the answer.
+        request: RequestId,
+        /// The room the event is in.
+        room: RoomId,
+        /// The event to forward.
+        event: EventId,
+        /// The room the copy is sent to.
+        to: RoomId,
+    },
+    /// Reports an event to the server administrators, with a reason; answers
+    /// [`TimelineEvt::Reported`].
+    Report {
+        /// Echoed back in the answer.
+        request: RequestId,
+        /// The room the event is in.
+        room: RoomId,
+        /// The event reported.
+        event: EventId,
+        /// Why the event is reported.
+        reason: String,
+    },
 }
 
 /// Events from the timeline area.
@@ -726,6 +761,26 @@ pub enum TimelineEvt {
         files: Vec<RoomFile>,
         /// Token for the next (older) page; `None` once the end is reached.
         next: Option<String>,
+    },
+    /// Answer to [`TimelineCmd::GetEventSource`]: the pretty-printed original JSON, or
+    /// `None` when the event is not in the open timeline or has no JSON yet (local echo).
+    EventSource {
+        /// The request being answered.
+        request: RequestId,
+        /// The event's JSON, indented.
+        json: Option<String>,
+    },
+    /// Answer to [`TimelineCmd::Forward`]: the copy is sent to `to`.
+    Forwarded {
+        /// The request being answered.
+        request: RequestId,
+        /// The room the copy was sent to.
+        to: RoomId,
+    },
+    /// Answer to [`TimelineCmd::Report`]: the server received the report.
+    Reported {
+        /// The request being answered.
+        request: RequestId,
     },
 }
 

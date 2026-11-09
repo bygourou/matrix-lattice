@@ -124,6 +124,7 @@ pub struct ReactionsByKeyBySender(IndexMap<String, IndexMap<OwnedUserId, Reactio
 - 3.3: `can_be_replied_to()` and `is_editable()` gate the reply/edit buttons. Edit history: `Timeline::edit_revisions`.
 - 3.4: reactions are NOT on `EventTimelineItem`: use `item.content().reactions()` (returns `None` for non-message content).
 - 3.5: read-by avatars: `read_receipts()`. 3.15 view source: `latest_edit_json()` / `content()`; the raw event for the item itself is in the sdk layer, check source.
+- F15 view source / forward: `Timeline::item_by_event_id(&EventId)` (ui timeline/mod.rs:283, owned clone) then `EventTimelineItem::original_json()` (event_item/mod.rs:475-482, `None` for local echoes; decrypted for E2EE, and `m.room.encrypted` when the event cannot be decrypted, which Forward refuses with `Crypto`). `EventTimelineItem::latest_edit_json()` gives the latest edit, whose `m.new_content` Forward sends. Forward: `matrix_sdk::Room::send_raw(type, serde_json::Value)` (room/mod.rs:2631, returns a future of the send response). Report: `Room::report_content` (room/mod.rs:3905), needs `RoomState::Joined`, returns `WrongRoomState` otherwise.
 - 3.8: `thread_root()` and `thread_summary` (name clash: `common/deserialized_responses.rs:420` has another `ThreadSummary`, with different fields. Use the `ui` one from `MsgLikeContent`).
 - Local echo: `event_id()` is `None` until the server echo (doc, event_item/mod.rs:271-278). Edit/redact/react take a `TimelineEventItemId` (`TransactionId` for local echoes, `EventId` for remote ones).
 

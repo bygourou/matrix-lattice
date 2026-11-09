@@ -24,6 +24,7 @@ use lattice_core::api::{Command, Event, EventId, ListDiff, RequestId, RoomId, Us
 use crate::app;
 use crate::display_prefs::DisplayPrefs;
 use crate::extensions::{ExtCtx, Extensions};
+use crate::screens::message_dialogs::MessageRef;
 use crate::t;
 use crate::theme;
 use crate::widgets::button;
@@ -125,6 +126,17 @@ pub enum Intent {
     },
     /// Open the thread rooted on this event.
     OpenThread(EventId),
+    /// Forward the message (the forward dialog).
+    Forward(MessageRef),
+    /// Show the original JSON of the event (the source dialog).
+    ViewSource(MessageRef),
+    /// Report the event, sent by `sender` (the report dialog).
+    Report {
+        /// The event reported.
+        message: MessageRef,
+        /// Who sent it.
+        sender: UserId,
+    },
 }
 
 impl State {
@@ -312,6 +324,11 @@ impl State {
                     actions::Intent::Reply(key) => Intent::Reply(key),
                     actions::Intent::OpenThread(root) => Intent::OpenThread(root),
                     actions::Intent::Edit(key) => Intent::Edit(key),
+                    actions::Intent::Forward(message) => Intent::Forward(message),
+                    actions::Intent::ViewSource(message) => Intent::ViewSource(message),
+                    actions::Intent::Report { message, sender } => {
+                        Intent::Report { message, sender }
+                    }
                 }),
         );
         intents

@@ -302,3 +302,30 @@ w11-room-settings-preview-description = Allow people to preview your space befor
 w11-space-settings-title = Settings - { $name }
 w11-spaces-move-up = Move up
 w11-spaces-move-down = Move down
+
+# Message actions (F15b), from element-web timeline|context_menu, action|forward, forward|*,
+# timeline|context_menu|view_source and report_content|*.
+w11-action-forward = Forward
+w11-action-view-source = View source
+w11-action-report = Report
+w11-forward-title = Forward message
+w11-forward-filter-placeholder = Search for rooms
+w11-forward-send = Send
+w11-forward-sending = Sending
+w11-forward-sent = Sent
+w11-forward-failed = Failed to send
+w11-forward-no-results = No results found
+w11-source-title = View source
+w11-source-room-id = Room ID: { $id }
+w11-source-event-id = Event ID: { $id }
+w11-source-loading = Loading source
+w11-source-unavailable = Source unavailable
+w11-report-title = Report
+w11-report-description = Reporting this message will send its unique 'event ID' to your account provider. If messages in this chat are encrypted, your account provider will not be able to read the message text or view any files or images.
+w11-report-reason = Reason
+w11-report-ignore-user = Ignore user
+w11-report-ignore-help = Check if you want to hide all current and future messages from this user.
+w11-report-send = Send report
+w11-report-cancel = Cancel
+w11-report-missing-reason = Please fill why you're reporting.
+w11-report-failed = Failed to send the report

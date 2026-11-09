@@ -11,11 +11,12 @@ use iced::alignment::{Horizontal, Vertical};
 use iced::widget::{Space, container, hover, row, text};
 use iced::{Border, Element, Length, Point, Task};
 use lattice_core::api::timeline::{EventItem, EventKey, SendState, TimelineCmd, TimelineContent};
-use lattice_core::api::{Command, EventId, RequestId, RoomId};
+use lattice_core::api::{Command, EventId, RequestId, RoomId, UserId};
 
 use crate::app;
 use crate::extensions::{ExtCtx, Extensions, MenuItem, MessageTarget};
 use crate::i18n::tr;
+use crate::screens::message_dialogs::MessageRef;
 use crate::t;
 use crate::theme;
 use crate::widgets::button;
@@ -106,6 +107,17 @@ pub enum Message {
     ConfirmRemove,
     /// The user cancelled the removal.
     CancelRemove,
+    /// Forward the message: the forward dialog opens.
+    Forward(Target),
+    /// View the original JSON of the event: the source dialog opens.
+    ViewSource(Target),
+    /// Report the event, sent by `sender`: the report dialog opens.
+    Report {
+        /// The event reported.
+        target: Target,
+        /// Who sent it.
+        sender: UserId,
+    },
 }
 
 /// What an action asks the app to do (the room view forwards these as its own intents).
@@ -117,6 +129,17 @@ pub enum Intent {
     OpenThread(EventId),
     /// Edit the event.
     Edit(EventKey),
+    /// Forward the message (the forward dialog).
+    Forward(MessageRef),
+    /// Show the original JSON of the event (the source dialog).
+    ViewSource(MessageRef),
+    /// Report the event, sent by `sender` (the report dialog).
+    Report {
+        /// The event reported.
+        message: MessageRef,
+        /// Who sent it.
+        sender: UserId,
+    },
 }
 
 /// One button of the hover bar.
@@ -150,6 +173,12 @@ enum MenuEntry {
     CopyText,
     /// Copies the `matrix.to` link of a remote event.
     CopyLink,
+    /// Forwards the body of a message to another room.
+    Forward,
+    /// Shows the original JSON of a remote event.
+    ViewSource,
+    /// Reports a remote event sent by another user.
+    Report,
     Remove,
     /// A rule between two groups of entries.
     Separator,
@@ -236,6 +265,24 @@ impl State {
                 }
             }
             Message::CancelRemove => self.pending_remove = None,
+            Message::Forward(target) => {
+                if let Some(message) = message_ref(target) {
+                    self.intents.push(Intent::Forward(message));
+                }
+                self.close_menus();
+            }
+            Message::ViewSource(target) => {
+                if let Some(message) = message_ref(target) {
+                    self.intents.push(Intent::ViewSource(message));
+                }
+                self.close_menus();
+            }
+            Message::Report { target, sender } => {
+                if let Some(message) = message_ref(target) {
+                    self.intents.push(Intent::Report { message, sender });
+                }
+                self.close_menus();
+            }
         }
     }
 
@@ -375,6 +422,18 @@ fn wrap(message: Message) -> app::Message {
     app::Message::Room(crate::screens::room::Message::Action(message))
 }
 
+/// The message of `target`: its room and its event. `None` for a local echo, which the server
+/// does not know yet.
+fn message_ref(target: Target) -> Option<MessageRef> {
+    match target.key {
+        EventKey::Remote(event) => Some(MessageRef {
+            room: target.room,
+            event,
+        }),
+        EventKey::Local(_) => None,
+    }
+}
+
 /// The `matrix.to` link of an event of a room. Ids are percent-encoded where they would
 /// break the link (`/`, `?`, `#`, `%`, spaces and the other characters outside the ones
 /// Matrix ids use).
@@ -413,7 +472,8 @@ fn encode_id(id: &str) -> String {
 /// quick reactions, reply and edit when allowed, and the options button; a local echo has
 /// retry and cancel when its send failed, and no bar while it is sent. Reply in thread is
 /// offered on the remote events that are not thread replies themselves. Copy text is offered
-/// for messages, copy link for remote events, remove for the own remote ones.
+/// for messages, copy link for remote events, forward for remote messages, view source for
+/// remote events, then remove for the own remote ones and report for the others'.
 fn actions_for(event: &EventItem) -> Actions {
     let is_message = match &event.content {
         TimelineContent::Message(_) => true,
@@ -450,9 +510,15 @@ fn actions_for(event: &EventItem) -> Actions {
     }
     if let EventKey::Remote(_) = &event.key {
         actions.menu.push(MenuEntry::CopyLink);
+        if is_message {
+            actions.menu.push(MenuEntry::Forward);
+        }
+        actions.menu.push(MenuEntry::ViewSource);
+        actions.menu.push(MenuEntry::Separator);
         if event.is_own {
-            actions.menu.push(MenuEntry::Separator);
             actions.menu.push(MenuEntry::Remove);
+        } else {
+            actions.menu.push(MenuEntry::Report);
         }
     }
     actions
@@ -693,6 +759,27 @@ fn menu_item(target: &Target, entry: MenuEntry, event: &EventItem) -> Option<Ite
             ),
             EventKey::Local(_) => return None,
         },
+        MenuEntry::Forward => item(
+            t!("w11-action-forward"),
+            Some(Icon::Share),
+            Message::Forward(target.clone()),
+            false,
+        ),
+        MenuEntry::ViewSource => item(
+            t!("w11-action-view-source"),
+            None,
+            Message::ViewSource(target.clone()),
+            false,
+        ),
+        MenuEntry::Report => item(
+            t!("w11-action-report"),
+            None,
+            Message::Report {
+                target: target.clone(),
+                sender: event.sender.clone(),
+            },
+            false,
+        ),
         MenuEntry::Remove => item(
             t!("w6-actions-remove"),
             Some(Icon::Delete),
@@ -1166,5 +1253,80 @@ mod tests {
         assert!(state.menu_for.is_none());
         assert!(state.options_for.is_none());
         assert!(!state.menu.is_open());
+    }
+
+    #[test]
+    fn menu_offers_forward_source_report_for_others() {
+        let event = other_message();
+        let actions = actions_for(&event);
+        assert!(actions.menu.contains(&MenuEntry::Forward));
+        assert!(actions.menu.contains(&MenuEntry::ViewSource));
+        assert!(actions.menu.contains(&MenuEntry::Report));
+        assert!(!actions.menu.contains(&MenuEntry::Remove));
+        let menu = menu_items(&target(&event), &actions.menu, &event);
+        assert_eq!(
+            labels(&menu),
+            vec![
+                "Reply".to_owned(),
+                "Reply in thread".to_owned(),
+                "Copy text".to_owned(),
+                "Copy link".to_owned(),
+                "Forward".to_owned(),
+                "View source".to_owned(),
+                "---".to_owned(),
+                "Report".to_owned(),
+            ]
+        );
+    }
+
+    #[test]
+    fn own_message_has_no_report() {
+        let actions = actions_for(&own_message());
+        assert!(actions.menu.contains(&MenuEntry::Forward));
+        assert!(actions.menu.contains(&MenuEntry::ViewSource));
+        assert!(actions.menu.contains(&MenuEntry::Remove));
+        assert!(!actions.menu.contains(&MenuEntry::Report));
+    }
+
+    #[test]
+    fn local_echo_has_none() {
+        let actions = actions_for(&local_failed());
+        assert!(!actions.menu.contains(&MenuEntry::Forward));
+        assert!(!actions.menu.contains(&MenuEntry::ViewSource));
+        assert!(!actions.menu.contains(&MenuEntry::Report));
+    }
+
+    #[test]
+    fn forward_and_report_queue_message_intents() {
+        let event = other_message();
+        let mut state = State::default();
+        state.update(Message::Forward(target(&event)));
+        state.update(Message::Report {
+            target: target(&event),
+            sender: UserId::from("@alice:example.org"),
+        });
+        assert_eq!(
+            state.take_intents(),
+            vec![
+                Intent::Forward(MessageRef {
+                    room: room(),
+                    event: EventId::from("$other"),
+                }),
+                Intent::Report {
+                    message: MessageRef {
+                        room: room(),
+                        event: EventId::from("$other"),
+                    },
+                    sender: UserId::from("@alice:example.org"),
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn local_echo_forward_queues_nothing() {
+        let mut state = State::default();
+        state.update(Message::Forward(target(&local_failed())));
+        assert!(state.take_intents().is_empty());
     }
 }
