@@ -202,6 +202,8 @@ pub enum Message {
     Notifications(screens::notifications::Message),
     /// A message for the search screen.
     Search(screens::search::Message),
+    /// Ctrl+F (Cmd+F on macOS): opens the message search when the setting allows it.
+    SearchShortcut,
     /// A message for the misc screen.
     Misc(screens::misc::Message),
     /// A message for the call screen.
@@ -582,6 +584,7 @@ impl App {
         self.thread.set_prefs(self.display_prefs);
         self.composer.set_prefs(self.display_prefs);
         self.thread_composer.set_prefs(self.display_prefs);
+        self.search.set_prefs(self.display_prefs);
     }
 
     /// The invites of the room list: the bulk options of the Security & Privacy tab answer them.
@@ -628,6 +631,8 @@ impl App {
                     self.display_prefs = DisplayPrefs::default();
                     self.display_read = None;
                     self.push_display_prefs();
+                    // The results of the last account are not kept.
+                    self.search = screens::search::State::default();
                 }
                 // The people list needs the own user's power level for kick and ban.
                 if let Event::Session(
@@ -657,7 +662,8 @@ impl App {
                 }
                 self.user_settings.on_event(&event);
                 self.spaces.on_event(&event);
-                Task::batch([room, thread])
+                let search = self.search.on_event(&event).map(Message::Search);
+                Task::batch([room, thread, search])
             }
             Message::ToastAction(id, message) => {
                 let dismissed = self
@@ -681,6 +687,9 @@ impl App {
             }
             Message::RoomListDiff(diff) => {
                 let task = self.room_list.on_diff(diff).map(Message::RoomList);
+                if self.search.is_open() {
+                    self.search.set_rooms(self.room_list.rooms());
+                }
                 self.refresh_open_room();
                 self.notify_unread();
                 task
@@ -805,6 +814,16 @@ impl App {
                     .map(|m| Message::Dialogs(screens::dialogs::Message::QuickSwitcher(m)))
             }
             Message::OpenQuickSwitcher => Task::none(),
+            // Ignored while a dialog is open, and while the search is open (its query stays).
+            Message::SearchShortcut
+                if self.display_prefs.ctrl_f_for_search
+                    && self.overlay.is_none()
+                    && !self.search.is_open() =>
+            {
+                self.open_search();
+                Task::none()
+            }
+            Message::SearchShortcut => Task::none(),
             Message::CloseOverlay => {
                 match self.overlay {
                     Some(Overlay::QuickSwitcher) => {
@@ -902,6 +921,9 @@ impl App {
         if let Some(outcome) = self.dialogs.quick_switcher.take_outcome() {
             tasks.push(self.quick_switcher_outcome(outcome));
         }
+        for intent in self.search.take_intents() {
+            tasks.push(self.search_intent(intent));
+        }
         self.open_selected_room();
         self.sync_right_panel();
         for intent in self.right_panel.take_intents() {
@@ -935,6 +957,10 @@ impl App {
             self.send(cmd);
         }
         for cmd in self.room.take_outbox() {
+            self.send(cmd);
+        }
+        // After the room's: a hit's focus follows the room it opens.
+        for cmd in self.search.take_outbox() {
             self.send(cmd);
         }
         for cmd in self.dialogs.quick_switcher.take_outbox() {
@@ -999,6 +1025,8 @@ impl App {
         let summary = summary.clone();
         self.close_explore();
         self.room.open(summary);
+        // The search looks in the room it was opened in: another room closes it.
+        self.search.close();
     }
 
     /// Refreshes the open room's summary from the room list, when the list holds it.
@@ -1012,6 +1040,23 @@ impl App {
         self.room.set_summary(summary.clone());
     }
 
+    /// Opens the message search: in the open room, or in all the rooms without one.
+    fn open_search(&mut self) {
+        self.search.set_rooms(self.room_list.rooms());
+        self.search.open(self.room.current().cloned());
+    }
+
+    /// Handles what the message search asks for. The focus of the hit's event is queued by the
+    /// search itself, and sent after the room is opened.
+    fn search_intent(&mut self, intent: screens::search::Intent) -> Task<Message> {
+        match intent {
+            screens::search::Intent::OpenRoom(room) => {
+                self.close_explore();
+                self.open_room(&room)
+            }
+        }
+    }
+
     /// Handles what the room view asks for. Its composer and upload intents are 6.5.
     fn room_intent(&mut self, intent: screens::room::Intent) -> Task<Message> {
         use screens::room::Intent;
@@ -1020,6 +1065,10 @@ impl App {
                 .shell
                 .update(screens::shell::Message::ToggleRightPanel)
                 .map(Message::Shell),
+            Intent::OpenSearch => {
+                self.open_search();
+                Task::none()
+            }
             Intent::UploadFiles(paths) => read_files(paths),
             Intent::Reply(key) => match self.room.event(&key) {
                 Some(event) => self.composer.reply_to(event).map(Message::Composer),
@@ -1628,7 +1677,9 @@ impl App {
         let mut space_bar_slots = vec![self.spaces.view_bar().map(Message::Spaces)];
         space_bar_slots.extend(self.extensions.space_bar.views(&ctx, &SpaceBarTarget));
         // The space home (or the create form) takes the room pane while a spaces page is open.
-        let room = if self.spaces.main_page_open() {
+        let room = if self.search.is_open() {
+            self.search.view().map(Message::Search)
+        } else if self.spaces.main_page_open() {
             self.spaces.view_explore().map(Message::Spaces)
         } else {
             self.room.view(
@@ -1796,6 +1847,7 @@ impl App {
             subs.push(self.room.subscription().map(Message::Room));
             subs.push(self.composer.subscription().map(Message::Composer));
             subs.push(iced::event::listen_with(quick_switcher_shortcut));
+            subs.push(iced::event::listen_with(search_shortcut));
             subs.push(iced::event::listen_with(escape_shortcut));
             subs.push(
                 self.dialogs
@@ -2228,6 +2280,23 @@ fn quick_switcher_shortcut(
         }) if modifiers.command() && key.eq_ignore_ascii_case("k") => {
             Some(Message::OpenQuickSwitcher)
         }
+        _ => None,
+    }
+}
+
+/// The message search shortcut: Ctrl+F, or Cmd+F on macOS. The setting and the open dialog are
+/// checked by the app. The status is not checked: the search is opened even from a field.
+fn search_shortcut(
+    event: iced::Event,
+    _status: iced::event::Status,
+    _window: iced::window::Id,
+) -> Option<Message> {
+    match event {
+        iced::Event::Keyboard(keyboard::Event::KeyPressed {
+            key: Key::Character(key),
+            modifiers,
+            ..
+        }) if modifiers.command() && key.eq_ignore_ascii_case("f") => Some(Message::SearchShortcut),
         _ => None,
     }
 }
@@ -3567,6 +3636,60 @@ mod tests {
         let _ = app.update(Message::CloseOverlay);
         assert_eq!(app.overlay, None);
         assert!(!app.dialogs.quick_switcher.is_open());
+    }
+
+    #[test]
+    fn header_search_opens_search() {
+        let mut app = shell_with_room(Host::default(), "!design:lattice.test");
+        let _ = app.update(Message::Host(HostEvent::OpenRoom(
+            "!design:lattice.test".to_owned(),
+        )));
+        let _ = app.update(Message::Room(screens::room::Message::OpenSearch));
+        assert!(app.search.is_open());
+        assert_eq!(
+            app.room.current().map(RoomId::as_str),
+            Some("!design:lattice.test")
+        );
+    }
+
+    #[test]
+    fn ctrl_f_opens_only_with_pref() {
+        let mut app = shell_with_room(Host::default(), "!design:lattice.test");
+        let _ = app.update(Message::SearchShortcut);
+        assert!(!app.search.is_open());
+
+        app.display_prefs.ctrl_f_for_search = true;
+        let _ = app.update(Message::SearchShortcut);
+        assert!(app.search.is_open());
+
+        app.search.close();
+        app.overlay = Some(Overlay::UserSettings);
+        let _ = app.update(Message::SearchShortcut);
+        assert!(!app.search.is_open());
+    }
+
+    #[test]
+    fn room_switch_closes_search() {
+        let mut app = App::with_host(None, Host::default());
+        app.screen = Screen::Shell;
+        let _ = app.room_list.on_diff(ListDiff::Reset(vec![
+            room_summary("!first:lattice.test", Membership::Joined),
+            room_summary("!second:lattice.test", Membership::Joined),
+        ]));
+        let _ = app.update(Message::Host(HostEvent::OpenRoom(
+            "!first:lattice.test".to_owned(),
+        )));
+        let _ = app.update(Message::Room(screens::room::Message::OpenSearch));
+        assert!(app.search.is_open());
+
+        let _ = app.update(Message::Host(HostEvent::OpenRoom(
+            "!second:lattice.test".to_owned(),
+        )));
+        assert_eq!(
+            app.room.current().map(RoomId::as_str),
+            Some("!second:lattice.test")
+        );
+        assert!(!app.search.is_open());
     }
 
     /// An Escape key press, as the window reports it.

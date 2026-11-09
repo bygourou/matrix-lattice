@@ -20,6 +20,12 @@ use crate::ctx::CoreCtx;
 use super::TimelineError;
 use super::item::message_parts;
 
+/// Server pages one `ListFiles` reads in an encrypted room, at most: bounds the work of a command.
+const MAX_PAGES: usize = 5;
+
+/// Files an encrypted room's `ListFiles` collects before it answers.
+const MIN_FILES: usize = 10;
+
 /// Answers `TimelineEvt::Threads`: one page of the room's thread roots, newest activity first.
 pub(super) async fn threads(request: RequestId, room: RoomId, from: Option<String>, ctx: &CoreCtx) {
     match read_threads(&room, from, ctx).await {
@@ -36,7 +42,8 @@ pub(super) async fn threads(request: RequestId, room: RoomId, from: Option<Strin
     }
 }
 
-/// Answers `TimelineEvt::Files`: one page of the room's media messages, newest first.
+/// Answers `TimelineEvt::Files`: the room's media messages, newest first, from one page (or
+/// several in an encrypted room, see `read_files`).
 pub(super) async fn files(request: RequestId, room: RoomId, from: Option<String>, ctx: &CoreCtx) {
     match read_files(&room, from, ctx).await {
         Ok((files, next)) => ctx.emit(Event::Timeline(TimelineEvt::Files {
@@ -85,17 +92,48 @@ async fn read_threads(
     Ok((threads, next_token(page.prev_batch_token, from.as_deref())))
 }
 
-/// One page of media messages from the server, and the token of the next page. Unencrypted
-/// rooms are asked for events with a URL (media always has one); encrypted rooms hide the URL,
-/// so their events are filtered after decryption. Both kinds are limited to message events, so
-/// reactions and state events do not fill a page.
+/// Files of one command, and the token of the next page. Unencrypted rooms are read in one server
+/// page, filtered by the server (media always has a URL). Encrypted rooms hide the URL, so their
+/// pages are filtered after decryption, and read until `MIN_FILES` files are collected, the end
+/// is reached, or `MAX_PAGES` pages were read: an empty answer with a token is then possible. A
+/// failure on a later page answers the files read so far, with the token of the last good page.
+/// Both kinds are limited to message events, so reactions and state events do not fill a page.
 async fn read_files(
     room: &RoomId,
     from: Option<String>,
     ctx: &CoreCtx,
 ) -> Result<(Vec<RoomFile>, Option<String>), TimelineError> {
     let room = find_room(room, ctx)?;
-    let encrypted = room.encryption_state().is_encrypted();
+    if !room.encryption_state().is_encrypted() {
+        return read_file_page(&room, from, false).await;
+    }
+    let mut files = Vec::new();
+    let mut cursor = from;
+    for page in 1..=MAX_PAGES {
+        let (chunk, next) = match read_file_page(&room, cursor.clone(), true).await {
+            Ok(read) => read,
+            Err(err) if page == 1 => return Err(err),
+            Err(err) => {
+                tracing::warn!(error = %err, "later file page failed, answering the pages read");
+                return Ok((files, cursor));
+            }
+        };
+        files.extend(chunk);
+        cursor = next;
+        if cursor.is_none() || files.len() >= MIN_FILES {
+            break;
+        }
+    }
+    Ok((files, cursor))
+}
+
+/// One server page of media messages, and the token of the next page. `encrypted` pages are not
+/// filtered by URL (the URL of an encrypted event is hidden), only by type.
+async fn read_file_page(
+    room: &Room,
+    from: Option<String>,
+    encrypted: bool,
+) -> Result<(Vec<RoomFile>, Option<String>), TimelineError> {
     let mut types = vec!["m.room.message".to_owned()];
     let mut filter = RoomEventFilter::default();
     if encrypted {
@@ -212,7 +250,9 @@ mod tests {
     use matrix_sdk::test_utils::mocks::MatrixMockServer;
     use serde_json::json;
     use tokio::sync::broadcast;
-    use wiremock::matchers::{method, path_regex, query_param, query_param_contains};
+    use wiremock::matchers::{
+        method, path_regex, query_param, query_param_contains, query_param_is_missing,
+    };
     use wiremock::{Mock, ResponseTemplate};
 
     use super::*;
@@ -231,6 +271,24 @@ mod tests {
     }
 
     async fn harness() -> Harness {
+        harness_with_state(Vec::new()).await
+    }
+
+    /// A harness whose room is encrypted: its `m.room.encryption` state event is synced.
+    async fn encrypted_harness() -> Harness {
+        harness_with_state(vec![json!({
+            "type": "m.room.encryption",
+            "state_key": "",
+            "sender": "@alice:localhost",
+            "event_id": "$enc:localhost",
+            "origin_server_ts": 1,
+            "content": { "algorithm": "m.megolm.v1.aes-sha2" },
+        })])
+        .await
+    }
+
+    /// A harness whose room has the state events `state`, as synced.
+    async fn harness_with_state(state: Vec<Value>) -> Harness {
         let server = MatrixMockServer::new().await;
         let client = server.client_builder().build().await;
         Mock::given(method("GET"))
@@ -240,7 +298,7 @@ mod tests {
                 "rooms": {
                     "join": {
                         ROOM: {
-                            "state": { "events": [] },
+                            "state": { "events": state },
                             "timeline": { "events": [], "limited": false, "prev_batch": "p" }
                         }
                     }
@@ -313,6 +371,50 @@ mod tests {
             .respond_with(ResponseTemplate::new(200).set_body_json(body))
             .mount(server.server())
             .await;
+    }
+
+    /// Mounts the messages of `ROOM` read from `from` (`None` for the first page), answering
+    /// `body` and expected `times` times.
+    async fn mount_page(server: &MatrixMockServer, from: Option<&str>, body: Value, times: u64) {
+        let mock = Mock::given(method("GET"))
+            .and(path_regex(r"/rooms/(!|%21)room(:|%3A)localhost/messages$"));
+        let mock = match from {
+            Some(token) => mock.and(query_param("from", token)),
+            None => mock.and(query_param_is_missing("from")),
+        };
+        mock.respond_with(ResponseTemplate::new(200).set_body_json(body))
+            .expect(times)
+            .mount(server.server())
+            .await;
+    }
+
+    /// A messages page of `chunk`, with the `end` token when given.
+    fn page(chunk: Vec<Value>, end: Option<&str>) -> Value {
+        let mut body = json!({ "start": "s", "chunk": chunk });
+        if let Some(end) = end {
+            body["end"] = json!(end);
+        }
+        body
+    }
+
+    /// `n` image messages with the IDs `$<prefix>1:localhost` to `$<prefix><n>:localhost`.
+    fn images(prefix: &str, n: usize) -> Vec<Value> {
+        (1..=n)
+            .map(|i| {
+                message(
+                    &format!("${prefix}{i}:localhost"),
+                    json!({
+                        "msgtype": "m.image", "body": "cat.png",
+                        "url": "mxc://localhost/cat",
+                    }),
+                )
+            })
+            .collect()
+    }
+
+    /// The IDs of the files of an answer, in order.
+    fn ids(files: &[RoomFile]) -> Vec<&str> {
+        files.iter().map(|file| file.event.as_str()).collect()
     }
 
     #[tokio::test]
@@ -607,6 +709,126 @@ mod tests {
                 next: Some("e2".to_owned()),
             }))
         );
+    }
+
+    #[tokio::test]
+    async fn encrypted_files_reads_more_pages_until_enough() {
+        let mut h = encrypted_harness().await;
+        // Each page has 4 files: the third one reaches MIN_FILES, the fourth is not read.
+        mount_page(&h.server, None, page(images("a", 4), Some("e1")), 1).await;
+        mount_page(&h.server, Some("e1"), page(images("b", 4), Some("e2")), 1).await;
+        mount_page(&h.server, Some("e2"), page(images("c", 4), Some("e3")), 1).await;
+        mount_page(&h.server, Some("e3"), page(images("d", 4), Some("e4")), 0).await;
+        let request = RequestId::next();
+
+        files(request, RoomId::from(ROOM), None, &h.ctx).await;
+
+        let got = await_event(&mut h.rx, TIMEOUT, |evt| {
+            matches!(evt, Event::Timeline(TimelineEvt::Files { request: got, .. }) if *got == request)
+        })
+        .await;
+        let Some(Event::Timeline(TimelineEvt::Files { files, next, .. })) = got else {
+            panic!("unexpected answer: {got:?}");
+        };
+        let expected: Vec<String> = ["a", "b", "c"]
+            .iter()
+            .flat_map(|prefix| (1..=4).map(move |i| format!("${prefix}{i}:localhost")))
+            .collect();
+        assert_eq!(ids(&files), expected);
+        assert_eq!(next, Some("e3".to_owned()));
+        h.server.server().verify().await;
+    }
+
+    #[tokio::test]
+    async fn encrypted_files_stops_after_max_pages() {
+        let mut h = encrypted_harness().await;
+        // Every page has one file and a next token: MAX_PAGES pages are read, no more.
+        for i in 0..MAX_PAGES {
+            let from = (i > 0).then(|| format!("e{i}"));
+            let end = format!("e{}", i + 1);
+            mount_page(
+                &h.server,
+                from.as_deref(),
+                page(images(&format!("p{i}"), 1), Some(end.as_str())),
+                1,
+            )
+            .await;
+        }
+        let after = format!("e{MAX_PAGES}");
+        mount_page(
+            &h.server,
+            Some(after.as_str()),
+            page(images("x", 1), Some("e6")),
+            0,
+        )
+        .await;
+        let request = RequestId::next();
+
+        files(request, RoomId::from(ROOM), None, &h.ctx).await;
+
+        let got = await_event(&mut h.rx, TIMEOUT, |evt| {
+            matches!(evt, Event::Timeline(TimelineEvt::Files { request: got, .. }) if *got == request)
+        })
+        .await;
+        let Some(Event::Timeline(TimelineEvt::Files { files, next, .. })) = got else {
+            panic!("unexpected answer: {got:?}");
+        };
+        assert_eq!(files.len(), MAX_PAGES);
+        assert_eq!(next, Some(after));
+        h.server.server().verify().await;
+    }
+
+    #[tokio::test]
+    async fn encrypted_files_stops_at_end() {
+        let mut h = encrypted_harness().await;
+        mount_page(&h.server, None, page(images("a", 2), Some("e1")), 1).await;
+        // The last page has no `end` token: the list is over.
+        mount_page(&h.server, Some("e1"), page(images("b", 3), None), 1).await;
+        let request = RequestId::next();
+
+        files(request, RoomId::from(ROOM), None, &h.ctx).await;
+
+        let got = await_event(&mut h.rx, TIMEOUT, |evt| {
+            matches!(evt, Event::Timeline(TimelineEvt::Files { request: got, .. }) if *got == request)
+        })
+        .await;
+        let Some(Event::Timeline(TimelineEvt::Files { files, next, .. })) = got else {
+            panic!("unexpected answer: {got:?}");
+        };
+        assert_eq!(files.len(), 5);
+        assert_eq!(next, None);
+        h.server.server().verify().await;
+    }
+
+    #[tokio::test]
+    async fn later_page_failure_returns_collected_files() {
+        let mut h = encrypted_harness().await;
+        mount_page(&h.server, None, page(images("a", 2), Some("e1")), 1).await;
+        Mock::given(method("GET"))
+            .and(path_regex(r"/rooms/(!|%21)room(:|%3A)localhost/messages$"))
+            .and(query_param("from", "e1"))
+            .respond_with(ResponseTemplate::new(500).set_body_json(json!({
+                "errcode": "M_UNKNOWN",
+                "error": "boom",
+            })))
+            .expect(1)
+            .mount(h.server.server())
+            .await;
+        let request = RequestId::next();
+
+        files(request, RoomId::from(ROOM), None, &h.ctx).await;
+
+        let got = await_event(&mut h.rx, TIMEOUT, |evt| {
+            matches!(evt, Event::Timeline(TimelineEvt::Files { request: got, .. }) if *got == request)
+                || matches!(evt, Event::Error { request: Some(got), .. } if *got == request)
+        })
+        .await;
+        let Some(Event::Timeline(TimelineEvt::Files { files, next, .. })) = got else {
+            panic!("unexpected answer: {got:?}");
+        };
+        assert_eq!(ids(&files), ["$a1:localhost", "$a2:localhost"]);
+        assert_eq!(next, Some("e1".to_owned()));
+        h.server.server().verify().await;
     }
 
     #[tokio::test]

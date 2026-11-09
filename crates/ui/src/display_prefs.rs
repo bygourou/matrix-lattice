@@ -8,10 +8,10 @@
 use std::collections::BTreeMap;
 
 use lattice_core::api::settings::{
-    ALWAYS_SHOW_TIMESTAMPS, BoolSetting, CTRL_ENTER_TO_SEND, INSERT_TRAILING_COLON,
-    SEND_READ_RECEIPTS, SEND_TYPING_NOTIFICATIONS, SHOW_AVATAR_CHANGES, SHOW_DISPLAYNAME_CHANGES,
-    SHOW_JOIN_LEAVES, SHOW_READ_RECEIPTS, SHOW_REDACTIONS, SHOW_TYPING_NOTIFICATIONS,
-    SUGGEST_EMOJI, TWELVE_HOUR_TIMESTAMPS, USE_MARKDOWN,
+    ALWAYS_SHOW_TIMESTAMPS, BoolSetting, CTRL_ENTER_TO_SEND, CTRL_F_FOR_SEARCH,
+    INSERT_TRAILING_COLON, SEND_READ_RECEIPTS, SEND_TYPING_NOTIFICATIONS, SHOW_AVATAR_CHANGES,
+    SHOW_DISPLAYNAME_CHANGES, SHOW_JOIN_LEAVES, SHOW_READ_RECEIPTS, SHOW_REDACTIONS,
+    SHOW_TYPING_NOTIFICATIONS, SUGGEST_EMOJI, TWELVE_HOUR_TIMESTAMPS, USE_MARKDOWN,
 };
 
 /// The display and composer switches, one field per account setting.
@@ -45,6 +45,8 @@ pub struct DisplayPrefs {
     pub suggest_emoji: bool,
     /// A mention that starts a message is followed by a colon.
     pub insert_trailing_colon: bool,
+    /// Ctrl+F opens the message search of the room (otherwise the key does nothing).
+    pub ctrl_f_for_search: bool,
 }
 
 impl Default for DisplayPrefs {
@@ -65,6 +67,7 @@ impl Default for DisplayPrefs {
             use_markdown: USE_MARKDOWN.default,
             suggest_emoji: SUGGEST_EMOJI.default,
             insert_trailing_colon: INSERT_TRAILING_COLON.default,
+            ctrl_f_for_search: CTRL_F_FOR_SEARCH.default,
         }
     }
 }
@@ -73,7 +76,7 @@ impl Default for DisplayPrefs {
 type Field = fn(&mut DisplayPrefs) -> &mut bool;
 
 /// The setting behind each field, by its key.
-const SETTINGS: [(BoolSetting, Field); 14] = [
+const SETTINGS: [(BoolSetting, Field); 15] = [
     (TWELVE_HOUR_TIMESTAMPS, |p| &mut p.twelve_hour_timestamps),
     (ALWAYS_SHOW_TIMESTAMPS, |p| &mut p.always_show_timestamps),
     (SHOW_JOIN_LEAVES, |p| &mut p.show_join_leaves),
@@ -94,6 +97,7 @@ const SETTINGS: [(BoolSetting, Field); 14] = [
     (USE_MARKDOWN, |p| &mut p.use_markdown),
     (SUGGEST_EMOJI, |p| &mut p.suggest_emoji),
     (INSERT_TRAILING_COLON, |p| &mut p.insert_trailing_colon),
+    (CTRL_F_FOR_SEARCH, |p| &mut p.ctrl_f_for_search),
 ];
 
 impl DisplayPrefs {
@@ -191,6 +195,17 @@ mod tests {
         assert!(!prefs.insert_trailing_colon);
         assert!(prefs.apply("MessageComposerInput.suggestEmoji", None));
         assert!(prefs.suggest_emoji);
+    }
+
+    #[test]
+    fn ctrl_f_pref_is_read_and_applied() {
+        let mut prefs = DisplayPrefs::default();
+        assert_eq!(prefs.ctrl_f_for_search, CTRL_F_FOR_SEARCH.default);
+        assert!(prefs.apply("ctrlFForSearch", Some(&serde_json::json!(true))));
+        assert!(prefs.ctrl_f_for_search);
+        let mut values = BTreeMap::new();
+        values.insert("ctrlFForSearch".to_owned(), serde_json::json!(false));
+        assert!(!DisplayPrefs::from_values(&values).ctrl_f_for_search);
     }
 
     #[test]

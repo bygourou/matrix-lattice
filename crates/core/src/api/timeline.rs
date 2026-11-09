@@ -610,7 +610,8 @@ pub enum TimelineCmd {
         from: Option<String>,
     },
     /// Lists a room's files (`m.file`, `m.image`, `m.video`, `m.audio` messages) from the
-    /// server, newest first, one page per call; answers [`TimelineEvt::Files`].
+    /// server, newest first, one call per answer; answers [`TimelineEvt::Files`]. In an encrypted
+    /// room one answer may read several server pages, and may still be empty.
     ListFiles {
         /// Echoed back in the answer.
         request: RequestId,
@@ -751,13 +752,15 @@ pub enum TimelineEvt {
         /// Token for the next (older) page; `None` once the end is reached.
         next: Option<String>,
     },
-    /// Answer to [`TimelineCmd::ListFiles`]: one page of files.
+    /// Answer to [`TimelineCmd::ListFiles`]: the files read, with the token to continue.
     Files {
         /// The request being answered.
         request: RequestId,
         /// The room.
         room: RoomId,
-        /// Files of this page, newest first (may be empty even when `next` is `Some`).
+        /// Files read, newest first. Empty even when `next` is `Some`: a page of the server
+        /// may hold no file (encrypted rooms read at most a few pages per answer, see
+        /// [`TimelineCmd::ListFiles`]).
         files: Vec<RoomFile>,
         /// Token for the next (older) page; `None` once the end is reached.
         next: Option<String>,

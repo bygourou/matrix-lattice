@@ -1,24 +1,798 @@
-//! Message search (W6).
+//! Message search (F16): the messages of the open room, or of all the joined rooms, from the
+//! local index and the server (core search, W4). While it is open the search replaces the room
+//! pane: the query and the scope on top, then the results, paged by "Load more", and the state
+//! of the index. A click on a hit closes the search, opens its room and focuses the event.
 
-use iced::widget::Column;
-use iced::{Element, Task};
+mod results;
+
+use iced::widget::{Column, container, row, text};
+use iced::{Element, Length, Task};
+use lattice_core::api::rooms::RoomSummary;
+use lattice_core::api::search::{IndexState, SearchCmd, SearchEvt, SearchHit, SearchScope};
+use lattice_core::api::timeline::TimelineCmd;
+use lattice_core::api::{Area, Command, Event, ListDiff, RequestId, RoomId};
+
+use crate::display_prefs::DisplayPrefs;
+use crate::t;
+use crate::theme::{self, fonts};
+use crate::widgets::button;
+use crate::widgets::icon::{self, Icon};
+use crate::widgets::text_field::text_field;
+use crate::widgets::virtual_list;
+
+/// Messages before and after each hit that the search asks for.
+const CONTEXT: u8 = 1;
+
+/// Side of the close button's icon, in logical pixels.
+const ICON_SIZE: f32 = 20.0;
+
+/// Which messages the search looks in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Scope {
+    /// The open room.
+    #[default]
+    ThisRoom,
+    /// Every joined room.
+    AllRooms,
+}
+
+/// What the results area shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Status {
+    /// No query has been run.
+    Idle,
+    /// The first page is on its way.
+    Loading,
+    /// The search failed and there is nothing to show.
+    Failed,
+    /// The search ran and found nothing.
+    NoResults,
+    /// Hits are shown.
+    Results,
+}
+
+/// The query last run, with its scope: the "Load more" pages continue it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Run {
+    query: String,
+    scope: Scope,
+}
+
+/// The request in flight. `append` marks a page after the first one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Pending {
+    request: RequestId,
+    append: bool,
+}
 
 /// Screen state.
-#[derive(Debug, Default)]
-pub struct State;
+#[derive(Debug)]
+pub struct State {
+    /// The search is shown in place of the room pane.
+    open: bool,
+    /// The query as typed.
+    query: String,
+    /// Where the search looks.
+    scope: Scope,
+    /// The open room: the anchor of the room scope. `None` when no room is open.
+    room: Option<RoomId>,
+    /// The joined rooms, for the group names of the all rooms scope.
+    rooms: Vec<RoomSummary>,
+    /// The account display settings (the clock format of the results).
+    prefs: DisplayPrefs,
+    /// The local index state, once reported.
+    index: Option<IndexState>,
+    /// The query last run.
+    run: Option<Run>,
+    /// The request in flight. Answers to other requests are stale and ignored.
+    pending: Option<Pending>,
+    /// The last run got its first answer (which may be empty).
+    answered: bool,
+    /// The last request failed.
+    failed: bool,
+    /// The hits of the last run, in display order.
+    hits: Vec<SearchHit>,
+    /// Token of the next page of the last run.
+    next_page: Option<String>,
+    /// The rows of the results (room groups and hits).
+    rows: virtual_list::State<results::Row>,
+    /// Commands to send to the core, taken by the app after each update.
+    outbox: Vec<Command>,
+    /// Requests to the app, taken by the app after each update.
+    intents: Vec<Intent>,
+}
+
+impl Default for State {
+    fn default() -> Self {
+        Self {
+            open: false,
+            query: String::new(),
+            scope: Scope::default(),
+            room: None,
+            rooms: Vec::new(),
+            prefs: DisplayPrefs::default(),
+            index: None,
+            run: None,
+            pending: None,
+            answered: false,
+            failed: false,
+            hits: Vec::new(),
+            next_page: None,
+            rows: virtual_list::State::new(Vec::new()),
+            outbox: Vec::new(),
+            intents: Vec::new(),
+        }
+    }
+}
 
 /// Screen messages.
 #[derive(Debug, Clone)]
-pub enum Message {}
+pub enum Message {
+    /// The query changed.
+    Input(String),
+    /// Run the query (Enter in the field).
+    Submit,
+    /// Choose where the search looks.
+    SetScope(Scope),
+    /// Fetch the next page of the results.
+    LoadMore,
+    /// Open the hit at this index of the results.
+    Open(usize),
+    /// Close the search and go back to the room.
+    Close,
+    /// A message of the results list (scrolling, measures).
+    List(virtual_list::Message),
+}
+
+/// What the search asks the app to do.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Intent {
+    /// Open this room (a hit was clicked). The event is focused through the outbox.
+    OpenRoom(RoomId),
+}
 
 impl State {
-    /// Handles a message.
-    pub fn update(&mut self, message: Message) -> Task<Message> {
-        match message {}
+    /// Opens the search with a new query. `anchor` is the open room: the room scope looks in it,
+    /// without a room the search looks in all the rooms.
+    pub fn open(&mut self, anchor: Option<RoomId>) {
+        self.open = true;
+        self.scope = if anchor.is_some() {
+            Scope::ThisRoom
+        } else {
+            Scope::AllRooms
+        };
+        self.room = anchor;
+        self.query.clear();
+        self.clear_results();
+        self.outbox.push(Command::Search(SearchCmd::WatchIndex));
     }
 
-    /// Renders the screen.
+    /// Closes the search. Answers still in flight are ignored.
+    pub fn close(&mut self) {
+        self.open = false;
+        self.pending = None;
+    }
+
+    /// Whether the search is shown.
+    pub fn is_open(&self) -> bool {
+        self.open
+    }
+
+    /// Keeps the joined rooms, for the group names of the all rooms scope.
+    pub fn set_rooms(&mut self, rooms: &[RoomSummary]) {
+        self.rooms.clear();
+        self.rooms.extend_from_slice(rooms);
+    }
+
+    /// Keeps the account display settings.
+    pub fn set_prefs(&mut self, prefs: DisplayPrefs) {
+        self.prefs = prefs;
+    }
+
+    /// What the results area shows.
+    pub fn status(&self) -> Status {
+        if !self.hits.is_empty() {
+            Status::Results
+        } else if self.pending.is_some() {
+            Status::Loading
+        } else if self.failed {
+            Status::Failed
+        } else if self.answered {
+            Status::NoResults
+        } else {
+            Status::Idle
+        }
+    }
+
+    /// Applies one event of the search area: the index state, and the answers to the request
+    /// in flight. Other events are ignored.
+    pub fn on_event(&mut self, event: &Event) -> Task<Message> {
+        match event {
+            Event::Search(SearchEvt::IndexStatus(state)) => self.index = Some(*state),
+            Event::Search(SearchEvt::Results {
+                request,
+                hits,
+                next_page,
+            }) => self.on_results(*request, hits.clone(), next_page.clone()),
+            Event::Error {
+                area: Area::Search,
+                request: Some(request),
+                ..
+            } if self
+                .pending
+                .is_some_and(|pending| pending.request == *request) =>
+            {
+                self.pending = None;
+                self.failed = true;
+            }
+            _ => {}
+        }
+        Task::none()
+    }
+
+    /// Handles a message.
+    pub fn update(&mut self, message: Message) -> Task<Message> {
+        match message {
+            Message::Input(query) => {
+                self.query = query;
+                if self.query.trim().is_empty() {
+                    self.clear_results();
+                }
+            }
+            Message::Submit => self.run(),
+            Message::SetScope(scope) => self.set_scope(scope),
+            Message::LoadMore => self.load_more(),
+            Message::Open(index) => self.open_hit(index),
+            Message::Close => self.close(),
+            Message::List(message) => return self.rows.update(message).map(Message::List),
+        }
+        Task::none()
+    }
+
+    /// Takes the commands to send to the core.
+    pub fn take_outbox(&mut self) -> Vec<Command> {
+        std::mem::take(&mut self.outbox)
+    }
+
+    /// Takes the requests to the app.
+    pub fn take_intents(&mut self) -> Vec<Intent> {
+        std::mem::take(&mut self.intents)
+    }
+
+    /// Renders the search, in place of the room pane.
     pub fn view(&self) -> Element<'_, Message> {
-        Column::new().into()
+        let tokens = theme::active();
+        let colors = &tokens.colors;
+
+        let title = text(t!("w11-search-title"))
+            .size(tokens.font.size_heading_sm)
+            .font(fonts::weight(tokens.font.weight_semibold))
+            .color(colors.text_primary);
+        let field: Element<'_, Message> = text_field(
+            None,
+            &self.query,
+            &t!("w11-search-placeholder"),
+            Message::Input,
+        )
+        .on_submit(Message::Submit)
+        .into();
+        let close = icon::icon_button_labelled(
+            Icon::Close,
+            ICON_SIZE,
+            Some(Message::Close),
+            &t!("w11-search-close"),
+        );
+        let top = row![title, container(field).width(Length::Fill), close]
+            .spacing(tokens.space.x3)
+            .align_y(iced::alignment::Vertical::Center);
+
+        let this_room = self.room.is_some();
+        let scopes = row![
+            scope_button(
+                t!("w11-search-scope-room"),
+                Scope::ThisRoom,
+                self.scope,
+                this_room
+            ),
+            scope_button(
+                t!("w11-search-scope-all"),
+                Scope::AllRooms,
+                self.scope,
+                true
+            ),
+        ]
+        .spacing(tokens.space.x2);
+
+        let mut page = Column::new()
+            .spacing(tokens.space.x3)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .push(top)
+            .push(scopes);
+        if let Some(line) = index_line(self.index) {
+            page = page.push(
+                text(line)
+                    .size(tokens.font.size_body_sm)
+                    .color(colors.text_secondary),
+            );
+        }
+        let body = match self.status() {
+            Status::Idle => hint(t!("w11-search-idle")),
+            Status::Loading => hint(t!("w11-search-loading")),
+            Status::Failed => hint(t!("w11-search-failed")),
+            Status::NoResults => hint(t!("w11-search-no-results")),
+            Status::Results => self.results_view(),
+        };
+        page = page.push(container(body).height(Length::Fill));
+
+        container(page)
+            .padding(tokens.space.x4)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .into()
+    }
+
+    /// The results: the rows, then the footer (loading more, retry, or "Load more").
+    fn results_view(&self) -> Element<'_, Message> {
+        let tokens = theme::active();
+        let query = self.run.as_ref().map_or("", |run| run.query.as_str());
+        let list = virtual_list::virtual_list(
+            &self.rows,
+            |row| results::row_view(row, &self.hits, query, self.prefs),
+            Message::List,
+        );
+        let mut page = Column::new()
+            .spacing(tokens.space.x2)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .push(container(list).height(Length::Fill));
+        if let Some(footer) = self.footer() {
+            page = page.push(footer);
+        }
+        page.into()
+    }
+
+    /// The line under the results: the next page, or what is happening to it.
+    fn footer(&self) -> Option<Element<'_, Message>> {
+        let tokens = theme::active();
+        if self.pending.is_some() {
+            Some(hint(t!("w11-search-loading-more")))
+        } else if self.failed {
+            Some(
+                Column::new()
+                    .spacing(tokens.space.x2)
+                    .push(hint(t!("w11-search-failed")))
+                    .push(button::secondary(
+                        &t!("w11-search-retry"),
+                        Some(Message::LoadMore),
+                    ))
+                    .into(),
+            )
+        } else if self.next_page.is_some() {
+            Some(button::secondary(&t!("w11-search-load-more"), Some(Message::LoadMore)).into())
+        } else {
+            None
+        }
+    }
+
+    /// The search scope for `scope`, `None` when it has no room to look in.
+    fn scope_of(&self, scope: Scope) -> Option<SearchScope> {
+        match scope {
+            Scope::ThisRoom => self.room.clone().map(SearchScope::Room),
+            Scope::AllRooms => Some(SearchScope::AllRooms),
+        }
+    }
+
+    /// Forgets the query, the hits and the request in flight.
+    fn clear_results(&mut self) {
+        self.run = None;
+        self.pending = None;
+        self.answered = false;
+        self.failed = false;
+        self.hits.clear();
+        self.next_page = None;
+        self.rows.apply_diff(ListDiff::Reset(Vec::new()));
+    }
+
+    /// Runs the query from its first page. A blank query only clears the results.
+    fn run(&mut self) {
+        let query = self.query.trim().to_owned();
+        self.clear_results();
+        if query.is_empty() {
+            return;
+        }
+        let Some(scope) = self.scope_of(self.scope) else {
+            return;
+        };
+        let request = RequestId::next();
+        self.pending = Some(Pending {
+            request,
+            append: false,
+        });
+        self.outbox.push(Command::Search(SearchCmd::Search {
+            request,
+            query: query.clone(),
+            scope,
+            page: None,
+            context: CONTEXT,
+        }));
+        self.run = Some(Run {
+            query,
+            scope: self.scope,
+        });
+    }
+
+    /// Changes the scope. A query already run is run again in the new scope.
+    fn set_scope(&mut self, scope: Scope) {
+        if scope == self.scope || self.scope_of(scope).is_none() {
+            return;
+        }
+        self.scope = scope;
+        if self.run.is_some() {
+            self.run();
+        }
+    }
+
+    /// Asks the next page of the last run, unless a request is in flight.
+    fn load_more(&mut self) {
+        if self.pending.is_some() {
+            return;
+        }
+        let (Some(token), Some(run)) = (self.next_page.clone(), self.run.clone()) else {
+            return;
+        };
+        let Some(scope) = self.scope_of(run.scope) else {
+            return;
+        };
+        let request = RequestId::next();
+        self.pending = Some(Pending {
+            request,
+            append: true,
+        });
+        self.outbox.push(Command::Search(SearchCmd::Search {
+            request,
+            query: run.query,
+            scope,
+            page: Some(token),
+            context: CONTEXT,
+        }));
+    }
+
+    /// Takes the answer to the request in flight. An answer to another request is stale.
+    fn on_results(&mut self, request: RequestId, hits: Vec<SearchHit>, next_page: Option<String>) {
+        let Some(pending) = self.pending else {
+            return;
+        };
+        if pending.request != request {
+            return;
+        }
+        self.pending = None;
+        self.answered = true;
+        self.failed = false;
+        self.next_page = next_page;
+        if pending.append {
+            self.hits.extend(hits);
+        } else {
+            self.hits = hits;
+        }
+        let grouped = self
+            .run
+            .as_ref()
+            .is_some_and(|run| run.scope == Scope::AllRooms);
+        let rows = results::group_rows(&self.hits, &self.rooms, grouped);
+        self.rows.apply_diff(ListDiff::Reset(rows));
+    }
+
+    /// Closes the search and opens the room of the hit at `index`, focused on its event.
+    fn open_hit(&mut self, index: usize) {
+        let Some(hit) = self.hits.get(index).cloned() else {
+            return;
+        };
+        self.close();
+        self.outbox.push(Command::Timeline(TimelineCmd::Focus {
+            request: RequestId::next(),
+            room: hit.room.clone(),
+            event: Some(hit.event),
+        }));
+        self.intents.push(Intent::OpenRoom(hit.room));
+    }
+}
+
+/// A button of the scope toggle: the primary look when it is the current scope.
+fn scope_button<'a>(
+    label: String,
+    scope: Scope,
+    current: Scope,
+    enabled: bool,
+) -> Element<'a, Message> {
+    let press = enabled.then_some(Message::SetScope(scope));
+    if scope == current {
+        button::primary(&label, press).into()
+    } else {
+        button::secondary(&label, press).into()
+    }
+}
+
+/// A line of secondary text in place of the results.
+fn hint<'a>(line: String) -> Element<'a, Message> {
+    let tokens = theme::active();
+    text(line)
+        .size(tokens.font.size_body_md)
+        .color(tokens.colors.text_secondary)
+        .into()
+}
+
+/// The line about the local index, `None` until the index state is known.
+fn index_line(index: Option<IndexState>) -> Option<String> {
+    Some(match index? {
+        IndexState::Disabled => t!("w11-search-index-disabled"),
+        IndexState::Idle => t!("w11-search-index-idle"),
+        IndexState::Crawling {
+            rooms_done,
+            rooms_total,
+        } => t!(
+            "w11-search-index-crawling",
+            done = rooms_done.to_string(),
+            total = rooms_total.to_string()
+        ),
+        IndexState::Unreadable => t!("w11-search-index-unreadable"),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use lattice_core::api::search::HitSource;
+    use lattice_core::api::{EventId, UserId};
+
+    use super::*;
+
+    fn room() -> RoomId {
+        RoomId::from("!room:example.org")
+    }
+
+    fn hit(room: &str, event: &str) -> SearchHit {
+        SearchHit {
+            room: RoomId::from(room),
+            event: EventId::from(event),
+            sender: UserId::from("@ann:example.org"),
+            ts_ms: 0,
+            body: "hello there".to_owned(),
+            score: None,
+            source: HitSource::Local,
+            before: Vec::new(),
+            after: Vec::new(),
+        }
+    }
+
+    fn results(request: RequestId, hits: Vec<SearchHit>, next_page: Option<&str>) -> Event {
+        Event::Search(SearchEvt::Results {
+            request,
+            hits,
+            next_page: next_page.map(str::to_owned),
+        })
+    }
+
+    /// The search commands in the outbox, in order.
+    fn take_searches(state: &mut State) -> Vec<SearchCmd> {
+        state
+            .take_outbox()
+            .into_iter()
+            .filter_map(|command| match command {
+                Command::Search(cmd @ SearchCmd::Search { .. }) => Some(cmd),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The request of the only search command of the outbox.
+    fn only_request(state: &mut State) -> RequestId {
+        let searches = take_searches(state);
+        assert_eq!(searches.len(), 1, "one search expected: {searches:?}");
+        match &searches[0] {
+            SearchCmd::Search { request, .. } => *request,
+            other => panic!("not a search: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn search_sends_query_with_scope() {
+        let mut state = State::default();
+        state.open(Some(room()));
+        assert!(state.is_open());
+        assert!(matches!(
+            state.take_outbox().as_slice(),
+            [Command::Search(SearchCmd::WatchIndex)]
+        ));
+
+        let _ = state.update(Message::Input("  hello ".to_owned()));
+        let _ = state.update(Message::Submit);
+        let searches = take_searches(&mut state);
+        match searches.as_slice() {
+            [
+                SearchCmd::Search {
+                    query,
+                    scope,
+                    page,
+                    context,
+                    ..
+                },
+            ] => {
+                assert_eq!(query, "hello");
+                assert_eq!(scope, &SearchScope::Room(room()));
+                assert_eq!(page, &None);
+                assert_eq!(*context, CONTEXT);
+            }
+            other => panic!("unexpected commands: {other:?}"),
+        }
+
+        state.open(None);
+        let _ = state.take_outbox();
+        let _ = state.update(Message::Input("hello".to_owned()));
+        let _ = state.update(Message::Submit);
+        match take_searches(&mut state).as_slice() {
+            [SearchCmd::Search { scope, .. }] => assert_eq!(scope, &SearchScope::AllRooms),
+            other => panic!("unexpected commands: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn scope_toggle_reruns_query() {
+        let mut state = State::default();
+        state.open(Some(room()));
+        let _ = state.take_outbox();
+        let _ = state.update(Message::Input("hi".to_owned()));
+        let _ = state.update(Message::Submit);
+        let first = only_request(&mut state);
+
+        let _ = state.update(Message::SetScope(Scope::AllRooms));
+        let second = only_request(&mut state);
+        assert_ne!(first, second);
+
+        // The same scope again asks nothing.
+        let _ = state.update(Message::SetScope(Scope::AllRooms));
+        assert!(take_searches(&mut state).is_empty());
+
+        let _ = state.update(Message::SetScope(Scope::ThisRoom));
+        match take_searches(&mut state).as_slice() {
+            [SearchCmd::Search { scope, .. }] => assert_eq!(scope, &SearchScope::Room(room())),
+            other => panic!("unexpected commands: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn scope_toggle_without_room_does_nothing() {
+        let mut state = State::default();
+        state.open(None);
+        let _ = state.take_outbox();
+        let _ = state.update(Message::Input("hi".to_owned()));
+        let _ = state.update(Message::Submit);
+        let _ = take_searches(&mut state);
+        let _ = state.update(Message::SetScope(Scope::ThisRoom));
+        assert!(take_searches(&mut state).is_empty());
+    }
+
+    #[test]
+    fn stale_results_ignored() {
+        let mut state = State::default();
+        state.open(Some(room()));
+        let _ = state.update(Message::Input("a".to_owned()));
+        let _ = state.update(Message::Submit);
+        let old = only_request(&mut state);
+        let _ = state.update(Message::Input("b".to_owned()));
+        let _ = state.update(Message::Submit);
+        let current = only_request(&mut state);
+
+        let _ = state.on_event(&results(old, vec![hit("!room:example.org", "$1")], None));
+        assert_eq!(state.status(), Status::Loading);
+
+        let _ = state.on_event(&results(current, Vec::new(), None));
+        assert_eq!(state.status(), Status::NoResults);
+    }
+
+    #[test]
+    fn next_page_appends() {
+        let mut state = State::default();
+        state.open(Some(room()));
+        let _ = state.update(Message::Input("a".to_owned()));
+        let _ = state.update(Message::Submit);
+        let first = only_request(&mut state);
+        let _ = state.on_event(&results(
+            first,
+            vec![hit("!room:example.org", "$1")],
+            Some("page-2"),
+        ));
+        assert_eq!(state.status(), Status::Results);
+
+        let _ = state.update(Message::LoadMore);
+        let second = match take_searches(&mut state).as_slice() {
+            [
+                SearchCmd::Search {
+                    request,
+                    page: Some(page),
+                    ..
+                },
+            ] if page == "page-2" => *request,
+            other => panic!("unexpected commands: {other:?}"),
+        };
+        // A page in flight is not asked twice.
+        let _ = state.update(Message::LoadMore);
+        assert!(take_searches(&mut state).is_empty());
+
+        let _ = state.on_event(&results(second, vec![hit("!room:example.org", "$2")], None));
+        let events: Vec<&str> = state.hits.iter().map(|hit| hit.event.as_str()).collect();
+        assert_eq!(events, ["$1", "$2"]);
+        assert!(state.next_page.is_none());
+        let _ = state.update(Message::LoadMore);
+        assert!(take_searches(&mut state).is_empty());
+    }
+
+    #[test]
+    fn no_results_shown_when_empty() {
+        let mut state = State::default();
+        assert_eq!(state.status(), Status::Idle);
+        state.open(Some(room()));
+        let _ = state.update(Message::Input("zebra".to_owned()));
+        let _ = state.update(Message::Submit);
+        let request = only_request(&mut state);
+        let _ = state.on_event(&results(request, Vec::new(), None));
+        assert_eq!(state.status(), Status::NoResults);
+
+        let _ = state.update(Message::Input(String::new()));
+        assert_eq!(state.status(), Status::Idle);
+    }
+
+    #[test]
+    fn hit_click_closes_and_focuses_event() {
+        let mut state = State::default();
+        state.open(Some(room()));
+        let _ = state.update(Message::Input("hello".to_owned()));
+        let _ = state.update(Message::Submit);
+        let request = only_request(&mut state);
+        let _ = state.on_event(&results(
+            request,
+            vec![hit("!room:example.org", "$event")],
+            None,
+        ));
+
+        let _ = state.update(Message::Open(0));
+        assert!(!state.is_open());
+        match state.take_outbox().as_slice() {
+            [Command::Timeline(TimelineCmd::Focus { room, event, .. })] => {
+                assert_eq!(room, &RoomId::from("!room:example.org"));
+                assert_eq!(event, &Some(EventId::from("$event")));
+            }
+            other => panic!("unexpected commands: {other:?}"),
+        }
+        assert_eq!(state.take_intents(), vec![Intent::OpenRoom(room())]);
+    }
+
+    #[test]
+    fn index_line_reads_each_state() {
+        assert_eq!(index_line(None), None);
+        assert!(index_line(Some(IndexState::Idle)).is_some());
+        assert!(index_line(Some(IndexState::Disabled)).is_some());
+        assert!(index_line(Some(IndexState::Unreadable)).is_some());
+        assert!(
+            index_line(Some(IndexState::Crawling {
+                rooms_done: 2,
+                rooms_total: 5,
+            }))
+            .is_some_and(|line| line.contains('2') && line.contains('5'))
+        );
+    }
+
+    #[test]
+    fn search_error_ends_loading() {
+        let mut state = State::default();
+        state.open(Some(room()));
+        let _ = state.update(Message::Input("a".to_owned()));
+        let _ = state.update(Message::Submit);
+        let request = only_request(&mut state);
+        let _ = state.on_event(&Event::Error {
+            area: Area::Search,
+            request: Some(request),
+            kind: lattice_core::api::ErrorKind::Network,
+        });
+        assert_eq!(state.status(), Status::Failed);
     }
 }

@@ -24,8 +24,8 @@ const ICON_SIZE: f32 = 20.0;
 const TOPIC_MAX_CHARS: usize = 120;
 
 /// Renders the header of `room`: the name, and the topic under it when there is one.
-/// `on_info` is sent by the room info button.
-pub fn view<'a, M: Clone + 'a>(room: &'a RoomSummary, on_info: M) -> Element<'a, M> {
+/// `on_search` is sent by the search button, `on_info` by the room info button.
+pub fn view<'a, M: Clone + 'a>(room: &'a RoomSummary, on_search: M, on_info: M) -> Element<'a, M> {
     let tokens = theme::active();
     let colors = &tokens.colors;
 
@@ -72,6 +72,12 @@ pub fn view<'a, M: Clone + 'a>(room: &'a RoomSummary, on_info: M) -> Element<'a,
         &t!("w6-room-calls-unavailable"),
         Position::Bottom,
     );
+    let search = icon::icon_button_labelled(
+        Icon::Search,
+        ICON_SIZE,
+        Some(on_search),
+        &t!("w11-search-open"),
+    );
     let info = tooltip::tooltip(
         icon::icon_button(Icon::Info, ICON_SIZE, Some(on_info)),
         &t!("w6-room-info"),
@@ -84,6 +90,7 @@ pub fn view<'a, M: Clone + 'a>(room: &'a RoomSummary, on_info: M) -> Element<'a,
         space().width(Length::Fill),
         voice,
         video,
+        search,
         info
     ]
     .spacing(tokens.space.x3)

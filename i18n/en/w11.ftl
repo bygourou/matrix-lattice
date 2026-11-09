@@ -329,3 +329,22 @@ w11-report-send = Send report
 w11-report-cancel = Cancel
 w11-report-missing-reason = Please fill why you're reporting.
 w11-report-failed = Failed to send the report
+
+# Search (F16)
+w11-search-open = Search messages
+w11-search-title = Search
+w11-search-placeholder = Search messages
+w11-search-close = Close search
+w11-search-scope-room = This room
+w11-search-scope-all = All rooms
+w11-search-idle = Type a query and press Enter to search.
+w11-search-loading = Searching
+w11-search-failed = The search failed
+w11-search-no-results = No messages found
+w11-search-loading-more = Loading more results
+w11-search-retry = Retry
+w11-search-load-more = Load more
+w11-search-index-disabled = Local index off: encrypted messages are not searched
+w11-search-index-idle = Local index up to date
+w11-search-index-crawling = Indexing history: { $done } of { $total } rooms
+w11-search-index-unreadable = Local index unreadable
