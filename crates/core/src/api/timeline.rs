@@ -545,6 +545,60 @@ pub enum TimelineCmd {
     },
     /// Stops the typing watch. No answer.
     StopWatchTyping,
+    /// Sends one file as an `m.image`, `m.video`, `m.audio` or `m.file` message (chosen from
+    /// `mime`), through the send queue (local echo first); answers [`TimelineEvt::Queued`],
+    /// then [`TimelineEvt::UploadProgress`] while it uploads. Refused with an error when the
+    /// name or the file is empty, the MIME type does not parse, or `in_reply_to` is not an
+    /// event ID.
+    ///
+    /// `bytes` is the whole file and `Debug` prints it: never log this command as is.
+    SendAttachment {
+        /// Echoed back in the answer.
+        request: RequestId,
+        /// The room.
+        room: RoomId,
+        /// File name shown to receivers (`body` / `filename`).
+        name: String,
+        /// MIME type, e.g. `image/png`.
+        mime: String,
+        /// The file's content.
+        bytes: Vec<u8>,
+        /// Optional caption; a blank one sends the file alone.
+        caption: Option<String>,
+        /// The event replied to, when the composer is in reply mode.
+        in_reply_to: Option<EventId>,
+    },
+    /// Loads older replies of a thread (the root first, once reached); answers
+    /// [`TimelineEvt::Paginated`]. The thread list is `ListKey::Thread`.
+    PaginateThread {
+        /// Echoed back in the answer.
+        request: RequestId,
+        /// The room.
+        room: RoomId,
+        /// The thread root.
+        root: EventId,
+        /// How many events to ask for.
+        num_events: u16,
+    },
+    /// Sends a text, emote or notice into a thread (`m.thread` relation, with the fallback
+    /// reply); answers [`TimelineEvt::Queued`]. The local echo appears in the thread list.
+    SendThreadText {
+        /// Echoed back in the answer.
+        request: RequestId,
+        /// The room.
+        room: RoomId,
+        /// The thread root.
+        root: EventId,
+        /// The text typed by the user.
+        body: String,
+        /// How to interpret `body`.
+        format: TextFormat,
+        /// The `msgtype`.
+        kind: TextKind,
+        /// Reply to a specific event inside the thread; `None` = the fallback reply
+        /// (the last event of the thread).
+        in_reply_to: Option<EventId>,
+    },
 }
 
 /// Events from the timeline area.
@@ -619,6 +673,17 @@ pub enum TimelineEvt {
     ReturnedToLive {
         /// The room.
         room: RoomId,
+    },
+    /// Upload progress of a queued attachment, while its file goes to the server.
+    UploadProgress {
+        /// The room.
+        room: RoomId,
+        /// The local echo of the attachment (`EventKey::Local`).
+        key: EventKey,
+        /// Bytes uploaded so far.
+        sent: u64,
+        /// Bytes in total.
+        total: u64,
     },
 }
 

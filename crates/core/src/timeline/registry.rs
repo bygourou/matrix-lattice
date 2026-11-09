@@ -32,6 +32,10 @@ use super::{TimelineError, item};
 /// count against it: they are never evicted.
 const WARM: usize = 3;
 
+/// How many thread timelines stay open, most recent first. Threads with a running list do
+/// not count against it, as with rooms.
+const WARM_THREADS: usize = 3;
+
 /// Events loaded on each side of a focused event.
 const FOCUS_CONTEXT: u16 = 20;
 
@@ -48,10 +52,12 @@ pub(super) struct Registry {
 struct State {
     /// The open timelines, most recent first.
     open: Lru<RoomId, Arc<Timeline>>,
+    /// The open thread timelines, most recent first, by room and thread root.
+    threads: Lru<(RoomId, OwnedEventId), Arc<Timeline>>,
     /// Rooms whose timeline is focused on an event. Absent: the live timeline.
     focus: HashMap<RoomId, OwnedEventId>,
-    /// Rooms with a running list. Entries exist only while the list runs.
-    producers: HashMap<RoomId, Producer>,
+    /// Lists that run, by key. Entries exist only while the list runs.
+    producers: HashMap<ListKey, Producer>,
     /// Source of `Producer::id`, so a stopping list cannot remove a newer one.
     next_id: u64,
     /// Whether the logout watcher runs. It is started on first use.
@@ -68,6 +74,7 @@ impl Default for State {
     fn default() -> Self {
         Self {
             open: Lru::new(WARM),
+            threads: Lru::new(WARM_THREADS),
             focus: HashMap::new(),
             producers: HashMap::new(),
             next_id: 0,
@@ -83,12 +90,49 @@ impl State {
     /// pinned: their producer keeps relaying the timeline stored here.
     fn store(&mut self, room: &RoomId, timeline: Arc<Timeline>) {
         let producers = &self.producers;
-        self.open
-            .insert(room.clone(), timeline, |key| producers.contains_key(key));
+        self.open.insert(room.clone(), timeline, |key| {
+            producers.contains_key(&ListKey::Timeline(key.clone()))
+        });
+    }
+
+    /// Stores `timeline` as the open timeline of thread `root` of `room`. A thread with a
+    /// running list is pinned, as a room is.
+    fn store_thread(&mut self, room: &RoomId, root: &OwnedEventId, timeline: Arc<Timeline>) {
+        let producers = &self.producers;
+        self.threads.insert(
+            (room.clone(), root.clone()),
+            timeline,
+            |key: &(RoomId, OwnedEventId)| producers.contains_key(&thread_key(&key.0, &key.1)),
+        );
     }
 }
 
-/// The bookkeeping of one running list of a room.
+/// The list key of thread `root` of `room`.
+fn thread_key(room: &RoomId, root: &OwnedEventId) -> ListKey {
+    ListKey::Thread {
+        room: room.clone(),
+        root: EventId::from(root.as_str()),
+    }
+}
+
+/// What a list shows: one room's timeline, or one thread of a room.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Source {
+    Room(RoomId),
+    Thread { room: RoomId, root: OwnedEventId },
+}
+
+impl Source {
+    /// The key the list is subscribed under.
+    fn key(&self) -> ListKey {
+        match self {
+            Self::Room(room) => ListKey::Timeline(room.clone()),
+            Self::Thread { room, root } => thread_key(room, root),
+        }
+    }
+}
+
+/// The bookkeeping of one running list.
 #[derive(Debug)]
 struct Producer {
     id: u64,
@@ -108,13 +152,13 @@ struct Run {
 /// Removes a list's `Producer` when the list ends, however it ends.
 struct Running {
     reg: Registry,
-    room: RoomId,
+    key: ListKey,
     id: u64,
 }
 
 impl Drop for Running {
     fn drop(&mut self) {
-        self.reg.stop(&self.room, self.id);
+        self.reg.stop(&self.key, self.id);
     }
 }
 
@@ -146,6 +190,11 @@ impl Registry {
     /// The open timeline of `room`, if any. Marks it most recent.
     fn cached(&self, room: &RoomId) -> Option<Arc<Timeline>> {
         lock(&self.state).open.get(room)
+    }
+
+    /// The open timeline of thread `root` of `room`, if any. Marks it most recent.
+    fn cached_thread(&self, room: &RoomId, root: &OwnedEventId) -> Option<Arc<Timeline>> {
+        lock(&self.state).threads.get(&(room.clone(), root.clone()))
     }
 
     /// The focus `room`'s timeline must be built with: an event, or live when `None`.
@@ -186,6 +235,26 @@ impl Registry {
         timeline
     }
 
+    /// The thread counterpart of `keep`: stores `timeline` as the open timeline of thread
+    /// `root` of `room`, under the same generation rule.
+    fn keep_thread(
+        &self,
+        room: &RoomId,
+        root: &OwnedEventId,
+        timeline: Arc<Timeline>,
+        generation: u64,
+    ) -> Arc<Timeline> {
+        let mut state = lock(&self.state);
+        if state.generation != generation {
+            return timeline;
+        }
+        if let Some(existing) = state.threads.get(&(room.clone(), root.clone())) {
+            return existing;
+        }
+        state.store_thread(room, root, Arc::clone(&timeline));
+        timeline
+    }
+
     /// Makes `timeline` the open timeline of `room` with focus `target`. When a list of
     /// `room` runs, it is asked to re-subscribe, and the returned ack tells when it has.
     fn replace(
@@ -200,7 +269,7 @@ impl Registry {
             None => state.focus.remove(room),
         };
         state.store(room, timeline);
-        let producer = state.producers.get(room)?;
+        let producer = state.producers.get(&ListKey::Timeline(room.clone()))?;
         let applied = producer.applied.subscribe();
         let mut generation = 0;
         producer.requested.send_modify(|requested| {
@@ -213,8 +282,8 @@ impl Registry {
         })
     }
 
-    /// Registers a running list of `room`, replacing the bookkeeping of an older one.
-    fn start(&self, room: &RoomId) -> Run {
+    /// Registers the running list `key`, replacing the bookkeeping of an older one.
+    fn start(&self, key: &ListKey) -> Run {
         let mut state = lock(&self.state);
         state.next_id += 1;
         let id = state.next_id;
@@ -226,7 +295,7 @@ impl Registry {
             applied: Arc::clone(&applied),
         };
         state.producers.insert(
-            room.clone(),
+            key.clone(),
             Producer {
                 id,
                 requested,
@@ -236,11 +305,11 @@ impl Registry {
         run
     }
 
-    /// Forgets the list `id` of `room`, unless a newer list has replaced it.
-    fn stop(&self, room: &RoomId, id: u64) {
+    /// Forgets the list `id` under `key`, unless a newer list has replaced it.
+    fn stop(&self, key: &ListKey, id: u64) {
         let mut state = lock(&self.state);
-        if state.producers.get(room).is_some_and(|p| p.id == id) {
-            state.producers.remove(room);
+        if state.producers.get(key).is_some_and(|p| p.id == id) {
+            state.producers.remove(key);
         }
     }
 
@@ -274,16 +343,17 @@ impl Registry {
     /// Drops every warm timeline and focus, cancels the lists of the running ones, and
     /// aborts the typing watch: all of them belong to the account that is gone.
     fn drop_all(&self, ctx: &CoreCtx) {
-        let rooms: Vec<RoomId> = {
+        let keys: Vec<ListKey> = {
             let mut state = lock(&self.state);
             state.generation = state.generation.wrapping_add(1);
             state.open = Lru::new(WARM);
+            state.threads = Lru::new(WARM_THREADS);
             state.focus.clear();
             state.utd = None;
-            state.producers.drain().map(|(room, _)| room).collect()
+            state.producers.drain().map(|(key, _)| key).collect()
         };
-        for room in rooms {
-            ctx.lists().cancel(&ListKey::Timeline(room));
+        for key in keys {
+            ctx.lists().cancel(&key);
         }
         // Registered by receipts::watch_typing under this key.
         ctx.abort_task("timeline.typing");
@@ -335,7 +405,7 @@ impl<K: PartialEq, V: Clone> Lru<K, V> {
 
 /// Why a timeline could not be served.
 #[derive(Debug)]
-enum Failure {
+pub(super) enum Failure {
     Timeline(TimelineError),
     InvalidRoomId,
 }
@@ -347,12 +417,19 @@ impl From<TimelineError> for Failure {
 }
 
 impl Failure {
-    fn kind(&self) -> ErrorKind {
+    /// The kind the UI shows for this failure.
+    pub(super) fn kind(&self) -> ErrorKind {
         match self {
             Self::Timeline(err) => err.kind(),
             Self::InvalidRoomId => ErrorKind::Other("invalid room id".to_owned()),
         }
     }
+}
+
+/// The SDK form of the event id `id`: a malformed one is `InvalidEventId`.
+pub(super) fn parse_event(id: &EventId) -> Result<OwnedEventId, Failure> {
+    OwnedEventId::try_from(id.as_str())
+        .map_err(|_| Failure::Timeline(TimelineError::InvalidEventId))
 }
 
 /// The logged-in client, or `NotLoggedIn`.
@@ -396,6 +473,16 @@ async fn build(
             hide_threaded_events: false,
         },
     };
+    build_focused(sdk_room, focus, utd).await
+}
+
+/// Builds a timeline of `sdk_room` with the SDK focus `focus`. Undecryptable events are
+/// reported through `utd`.
+async fn build_focused(
+    sdk_room: &matrix_sdk::Room,
+    focus: TimelineFocus,
+    utd: Arc<UtdHookManager>,
+) -> Result<Arc<Timeline>, TimelineError> {
     let timeline = sdk_room
         .timeline_builder()
         .with_focus(focus)
@@ -417,6 +504,52 @@ async fn open(reg: &Registry, ctx: &CoreCtx, room: &RoomId) -> Result<Arc<Timeli
     let sdk_room = sdk_room(&client, room)?;
     let timeline = build(&sdk_room, reg.focus_of(room), reg.utd_hook(ctx, &client)).await?;
     Ok(reg.keep(room, timeline, generation))
+}
+
+/// The open timeline of thread `root` of `room`, building it if needed. A thread timeline
+/// is focused on its root, so it holds the root and the replies the SDK has loaded.
+async fn open_thread(
+    reg: &Registry,
+    ctx: &CoreCtx,
+    room: &RoomId,
+    root: &OwnedEventId,
+) -> Result<Arc<Timeline>, Failure> {
+    reg.ensure_watcher(ctx);
+    let generation = reg.generation();
+    let client = client(ctx)?;
+    if let Some(timeline) = reg.cached_thread(room, root) {
+        return Ok(timeline);
+    }
+    let sdk_room = sdk_room(&client, room)?;
+    let focus = TimelineFocus::Thread {
+        root_event_id: root.clone(),
+    };
+    let timeline = build_focused(&sdk_room, focus, reg.utd_hook(ctx, &client)).await?;
+    Ok(reg.keep_thread(room, root, timeline, generation))
+}
+
+/// The open timeline of `source`, building it if needed.
+async fn open_source(
+    reg: &Registry,
+    ctx: &CoreCtx,
+    source: &Source,
+) -> Result<Arc<Timeline>, Failure> {
+    match source {
+        Source::Room(room) => open(reg, ctx, room).await,
+        Source::Thread { room, root } => open_thread(reg, ctx, room, root).await,
+    }
+}
+
+/// The timeline of thread `root` of `room`, built or cached and marked most recent. Used
+/// to send into the thread and to paginate it.
+pub(super) async fn thread(
+    reg: &Registry,
+    ctx: &CoreCtx,
+    room: &RoomId,
+    root: &EventId,
+) -> Result<Arc<Timeline>, Failure> {
+    let root = parse_event(root)?;
+    open_thread(reg, ctx, room, &root).await
 }
 
 /// The timeline of `room` to send into: always the live one. A room focused on an event
@@ -481,11 +614,25 @@ async fn live(
     Ok((open(reg, ctx, room).await?, true))
 }
 
-/// Serves `ListKey::Timeline(room)`: snapshot as a `Reset`, then every diff.
+/// Serves `ListKey::Timeline(room)` and `ListKey::Thread`: snapshot as a `Reset`, then
+/// every diff.
 pub(super) async fn subscribe(reg: &Registry, sub: ListSubscription, ctx: &CoreCtx) {
-    let ListKey::Timeline(room) = sub.key.clone() else {
-        tracing::warn!(key = ?sub.key, "timeline area asked for another list");
-        return;
+    let source = match &sub.key {
+        ListKey::Timeline(room) => Source::Room(room.clone()),
+        ListKey::Thread { room, root } => match OwnedEventId::try_from(root.as_str()) {
+            Ok(root) => Source::Thread {
+                room: room.clone(),
+                root,
+            },
+            Err(_) => {
+                ctx.error(Area::Timeline, None, TimelineError::InvalidEventId.kind());
+                return;
+            }
+        },
+        other => {
+            tracing::warn!(key = ?other, "timeline area asked for another list");
+            return;
+        }
     };
     let sink = match sub.into_sink::<TimelineItem>() {
         Ok(sink) => sink,
@@ -495,18 +642,19 @@ pub(super) async fn subscribe(reg: &Registry, sub: ListSubscription, ctx: &CoreC
         }
     };
     ctx.lists().spawn(
-        ListKey::Timeline(room.clone()),
-        produce(reg.clone(), ctx.clone(), room, sink),
+        source.key(),
+        produce(reg.clone(), ctx.clone(), source, sink),
     );
 }
 
-/// The producer of `room`'s list. It re-opens the timeline and sends a fresh `Reset`
-/// whenever the focus changes or the sink asks for a reset.
-async fn produce(reg: Registry, ctx: CoreCtx, room: RoomId, mut sink: ListSink<TimelineItem>) {
-    let mut run = reg.start(&room);
+/// The producer of the list of `source`. It re-opens the timeline and sends a fresh
+/// `Reset` whenever the focus changes or the sink asks for a reset.
+async fn produce(reg: Registry, ctx: CoreCtx, source: Source, mut sink: ListSink<TimelineItem>) {
+    let key = source.key();
+    let mut run = reg.start(&key);
     let _running = Running {
         reg: reg.clone(),
-        room: room.clone(),
+        key,
         id: run.id,
     };
     loop {
@@ -516,7 +664,7 @@ async fn produce(reg: Registry, ctx: CoreCtx, room: RoomId, mut sink: ListSink<T
         // Read on every (re)subscribe, so a changed setting applies from the next snapshot.
         let strict = exclude_insecure_devices(&ctx).await;
         let opened = async {
-            let timeline = open(&reg, &ctx, &room).await?;
+            let timeline = open_source(&reg, &ctx, &source).await?;
             let own = own_user(&ctx)?;
             let (items, diffs) = timeline.subscribe().await;
             Ok::<_, Failure>((timeline, own, items, diffs))
@@ -666,6 +814,37 @@ async fn paginate_once(
         .map_err(|err| Failure::Timeline(err.into()))
 }
 
+/// Handles `TimelineCmd::PaginateThread`. The SDK loads the thread root once the replies
+/// are all loaded, so `hit_start` means the start of the thread was reached.
+pub(super) async fn paginate_thread(
+    reg: &Registry,
+    request: RequestId,
+    room: RoomId,
+    root: EventId,
+    num_events: u16,
+    ctx: &CoreCtx,
+) {
+    let result: Result<bool, Failure> = async {
+        let timeline = thread(reg, ctx, &room, &root).await?;
+        timeline
+            .paginate_backwards(num_events)
+            .await
+            .map_err(|err| Failure::Timeline(err.into()))
+    }
+    .await;
+    match result {
+        Ok(hit_start) => ctx.emit(Event::Timeline(TimelineEvt::Paginated {
+            request,
+            room,
+            hit_start,
+        })),
+        Err(failure) => {
+            tracing::warn!(error = ?failure, "thread paginate failed");
+            ctx.error(Area::Timeline, Some(request), failure.kind());
+        }
+    }
+}
+
 /// Handles `TimelineCmd::Focus`. `Focused` is sent once the running list, if any, has
 /// sent its new `Reset`.
 pub(super) async fn focus(
@@ -723,7 +902,7 @@ mod tests {
     use matrix_sdk::test_utils::mocks::MatrixMockServer;
     use serde_json::{Value, json};
     use tokio::sync::broadcast;
-    use wiremock::matchers::{method, path};
+    use wiremock::matchers::{method, path, path_regex};
     use wiremock::{Mock, ResponseTemplate};
 
     use super::super::TimelineHandler;
@@ -737,6 +916,7 @@ mod tests {
     const TIMEOUT: Duration = Duration::from_secs(5);
 
     const ROOM: &str = "!room:localhost";
+    const ROOT: &str = "$root:localhost";
 
     /// A logged-in client that has joined `ROOM`.
     async fn logged_in_room() -> (MatrixMockServer, Client) {
@@ -786,7 +966,45 @@ mod tests {
         })
     }
 
-    /// The next diff of `stream`, within `TIMEOUT`.
+    /// A reply to thread `root`, as the server returns it.
+    fn thread_reply(id: &str, root: &str, body: &str) -> Value {
+        json!({
+            "type": "m.room.message",
+            "event_id": id,
+            "sender": "@alice:localhost",
+            "origin_server_ts": 1_700_000_000_001u64,
+            "content": {
+                "msgtype": "m.text",
+                "body": body,
+                "m.relates_to": {
+                    "rel_type": "m.thread",
+                    "event_id": root,
+                    "is_falling_back": true,
+                    "m.in_reply_to": { "event_id": root },
+                },
+            },
+        })
+    }
+
+    /// Serves the root event `root` and the replies `replies` of a thread, for any room.
+    async fn mount_thread(server: &MatrixMockServer, root: Value, replies: Vec<Value>) {
+        Mock::given(method("GET"))
+            .and(path_regex(r"/_matrix/client/v3/rooms/[^/]+/event/[^/]+$"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(root))
+            .mount(server.server())
+            .await;
+        Mock::given(method("GET"))
+            .and(path_regex(
+                r"/_matrix/client/v1/rooms/[^/]+/relations/[^/]+(/m\.thread)?$",
+            ))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "chunk": replies,
+                "prev_batch": null,
+            })))
+            .mount(server.server())
+            .await;
+    }
+
     /// Waits until the list ends, i.e. its producer was cancelled. Diffs before that are
     /// read and dropped.
     async fn wait_for_end(stream: &mut ListStream<TimelineItem>) {
@@ -795,6 +1013,7 @@ mod tests {
             .expect("the list ends in time");
     }
 
+    /// The next diff of `stream`, within `TIMEOUT`.
     async fn next_diff(stream: &mut ListStream<TimelineItem>) -> ListDiff<TimelineItem> {
         tokio::time::timeout(TIMEOUT, stream.next())
             .await
@@ -842,6 +1061,22 @@ mod tests {
         // "a" is the least recent, but a running list pins it: "b" goes instead.
         assert_eq!(lru.insert("d", 4, |k| *k == "a"), Some(("b", 2)));
         assert_eq!(lru.get(&"a"), Some(1));
+    }
+
+    #[test]
+    fn pinned_thread_is_not_evicted() {
+        let mut lru = Lru::new(WARM_THREADS);
+        let thread = |n: u32| (n, n);
+        for n in [1, 2, 3] {
+            lru.insert(thread(n), n, |_| false);
+        }
+
+        // Thread 1 is the least recent and has a running list: thread 2 is evicted.
+        assert_eq!(
+            lru.insert(thread(4), 4, |key| key.0 == 1),
+            Some((thread(2), 2))
+        );
+        assert_eq!(lru.get(&thread(1)), Some(1));
     }
 
     #[test]
@@ -909,6 +1144,109 @@ mod tests {
         assert!(
             matches!(&kind, ErrorKind::Other(msg) if msg.starts_with("invalid event id")),
             "{kind:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn invalid_thread_root_reports_other_kind() {
+        let (_server, client) = logged_in_room().await;
+        let (_dir, ctx, mut rx) = context(&client);
+        let reg = Registry::default();
+        let request = RequestId::next();
+
+        paginate_thread(
+            &reg,
+            request,
+            RoomId::from(ROOM),
+            EventId::from("not an event id"),
+            20,
+            &ctx,
+        )
+        .await;
+
+        let kind = error_of(&mut rx, request).await;
+        assert!(
+            matches!(&kind, ErrorKind::Other(msg) if msg == "invalid event id"),
+            "{kind:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn thread_list_serves_replies_after_pagination() {
+        let (server, client) = logged_in_room().await;
+        let (_dir, ctx, mut rx) = context(&client);
+        let reg = Registry::default();
+        let room = RoomId::from(ROOM);
+        mount_thread(
+            &server,
+            text(ROOT, "root"),
+            vec![thread_reply("$reply:localhost", ROOT, "reply")],
+        )
+        .await;
+        let request = RequestId::next();
+
+        // The thread's events arrive by pagination: the list shows them once loaded.
+        paginate_thread(&reg, request, room.clone(), EventId::from(ROOT), 20, &ctx).await;
+        let got = await_event(&mut rx, TIMEOUT, |evt| {
+            matches!(evt, Event::Timeline(TimelineEvt::Paginated { request: got, .. }) if *got == request)
+                || matches!(evt, Event::Error { request: Some(got), .. } if *got == request)
+        })
+        .await;
+        assert!(
+            matches!(got, Some(Event::Timeline(TimelineEvt::Paginated { .. }))),
+            "no Paginated event: {got:?}"
+        );
+
+        let (sink, mut stream) = list_channel::<TimelineItem>(LIST_CAPACITY);
+        subscribe(
+            &reg,
+            ListSubscription::new(
+                ListKey::Thread {
+                    room: room.clone(),
+                    root: EventId::from(ROOT),
+                },
+                sink,
+            ),
+            &ctx,
+        )
+        .await;
+        let ListDiff::Reset(items) = next_diff(&mut stream).await else {
+            panic!("expected a snapshot");
+        };
+        let keys: Vec<EventKey> = items
+            .iter()
+            .filter_map(|item| match &item.kind {
+                crate::api::timeline::TimelineItemKind::Event(event) => Some(event.key.clone()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            keys,
+            vec![
+                EventKey::Remote(EventId::from(ROOT)),
+                EventKey::Remote(EventId::from("$reply:localhost")),
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn thread_list_starts_with_a_reset() {
+        let (server, client) = logged_in_room().await;
+        let (_dir, ctx, _rx) = context(&client);
+        mount_thread(&server, text(ROOT, "root"), vec![]).await;
+        let reg = Registry::default();
+        let key = ListKey::Thread {
+            room: RoomId::from(ROOM),
+            root: EventId::from(ROOT),
+        };
+        let (sink, mut stream) = list_channel::<TimelineItem>(LIST_CAPACITY);
+
+        subscribe(&reg, ListSubscription::new(key.clone(), sink), &ctx).await;
+
+        assert!(matches!(next_diff(&mut stream).await, ListDiff::Reset(_)));
+        assert!(
+            ctx.lists().is_active(&key),
+            "the thread list is not running"
         );
     }
 
@@ -1226,6 +1564,70 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn logout_drops_warm_threads() {
+        let (server, client) = logged_in_room().await;
+        let (_dir, ctx, _rx) = context(&client);
+        mount_thread(&server, text(ROOT, "root"), vec![]).await;
+        let reg = Registry::default();
+        let room = RoomId::from(ROOM);
+        let root = OwnedEventId::try_from(ROOT).expect("valid root id");
+        let key = thread_key(&room, &root);
+        let (sink, mut stream) = list_channel::<TimelineItem>(LIST_CAPACITY);
+        subscribe(&reg, ListSubscription::new(key.clone(), sink), &ctx).await;
+        assert!(matches!(next_diff(&mut stream).await, ListDiff::Reset(_)));
+        assert!(reg.cached_thread(&room, &root).is_some());
+
+        ctx.set_client(None);
+
+        wait_for_end(&mut stream).await;
+        assert!(
+            reg.cached_thread(&room, &root).is_none(),
+            "logout keeps the thread timeline"
+        );
+        assert!(!ctx.lists().is_active(&key), "logout keeps the thread list");
+    }
+
+    #[tokio::test]
+    async fn thread_built_during_logout_is_not_stored() {
+        let (server, client) = logged_in_room().await;
+        let (_dir, ctx, _rx) = context(&client);
+        mount_thread(&server, text(ROOT, "root"), vec![]).await;
+        let reg = Registry::default();
+        let room = RoomId::from(ROOM);
+        let root = OwnedEventId::try_from(ROOT).expect("valid root id");
+        // What `open_thread` does around its build: the generation is read first, the build
+        // runs while a logout drops everything, then the result is kept.
+        let generation = reg.generation();
+        let sdk_room = sdk_room(&client, &room).expect("room is known");
+        let utd = reg.utd_hook(&ctx, &client);
+        let focus = TimelineFocus::Thread {
+            root_event_id: root.clone(),
+        };
+        let timeline = build_focused(&sdk_room, focus, utd)
+            .await
+            .expect("thread timeline builds");
+        ctx.set_client(None);
+        reg.drop_all(&ctx);
+
+        let kept = reg.keep_thread(&room, &root, Arc::clone(&timeline), generation);
+        assert!(
+            Arc::ptr_eq(&kept, &timeline),
+            "the caller gets its timeline"
+        );
+        assert!(
+            reg.cached_thread(&room, &root).is_none(),
+            "the old-account thread timeline was stored"
+        );
+
+        // Control: with the current generation the same timeline is stored.
+        reg.keep_thread(&room, &root, Arc::clone(&timeline), reg.generation());
+        assert!(
+            reg.cached_thread(&room, &root).is_some(),
+            "a current thread timeline is not stored"
+        );
+    }
+
+    #[tokio::test]
     async fn watcher_stops_with_the_core() {
         let (_server, client) = logged_in_room().await;
         let (_dir, ctx, _rx) = context(&client);
@@ -1385,6 +1787,29 @@ mod tests {
                 room: room2,
                 key: EventKey::Remote(event()),
                 reaction: "+1".to_owned(),
+            },
+        ));
+        let (request, room2) = cmd(RequestId::next());
+        out.push((
+            request,
+            TimelineCmd::PaginateThread {
+                request,
+                room: room2,
+                root: event(),
+                num_events: 20,
+            },
+        ));
+        let (request, room2) = cmd(RequestId::next());
+        out.push((
+            request,
+            TimelineCmd::SendThreadText {
+                request,
+                room: room2,
+                root: event(),
+                body: text(),
+                format: TextFormat::Plain,
+                kind: TextKind::Text,
+                in_reply_to: None,
             },
         ));
         out
