@@ -50,10 +50,15 @@ Each feature replaces the listed contract requests: mark them `done (<commit>)` 
 
 ## Next features (wave 3)
 
-- [ ] **F7 Sessions tab** (6.12b): core contract for the own devices (list with last seen IP/time
+- [x] **F7 Sessions tab** (6.12b): core contract for the own devices (list with last seen IP/time
   and verification state, rename, sign out other devices with UIAA password; OIDC accounts →
   the account management URL), then the user settings Sessions tab (current session, other
   sessions, bulk sign-out). No contract exists today (F6 found none).
+  `SessionCmd::GetDevices/RenameDevice/SignOutDevices` → `SessionEvt::Devices(OwnDevices)`, a
+  request/answer (small list, no `list.rs` change). OIDC: `manage_url` (devices-list page) and the
+  tab shows only "Manage". Gaps: no "verify this device" for other devices, no inactive/verified
+  filters, no security recommendations, no QR "link new device"; a per-row Remove stands in for the
+  checkbox (not keyboard-reachable, W5 5.13).
 - [ ] **F8 Preferences and Sidebar tabs** (6.12a): the settings keys they need (core settings
   registry), the two tabs; "Show all rooms" moves from the Home menu to Sidebar.
 - [ ] **F9 Security & Privacy, rest** (6.12b): the sections of element-web's

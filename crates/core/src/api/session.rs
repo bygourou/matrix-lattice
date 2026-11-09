@@ -2,6 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use super::crypto::DeviceVerification;
 use super::{DeviceId, MxcUri, RequestId, UserId};
 
 /// A password. `Debug` never prints it, so logging a command cannot leak it.
@@ -168,6 +169,32 @@ pub enum SessionCmd {
         /// Also ask the server to forget the messages we sent.
         erase: bool,
     },
+    /// Lists our own devices (sessions). Answered by [`SessionEvt::Devices`].
+    GetDevices {
+        /// Echoed back in the answer.
+        request: RequestId,
+    },
+    /// Renames one of our devices (trimmed; blank is refused as `ErrorKind::Other`). Answered by
+    /// [`SessionEvt::Devices`] (read again after the write).
+    RenameDevice {
+        /// Echoed back in the answer.
+        request: RequestId,
+        /// The device to rename.
+        device: DeviceId,
+        /// Its new name.
+        name: String,
+    },
+    /// Signs out other devices; the password answers the server's user-interactive auth.
+    /// Answered by [`SessionEvt::Devices`] (read again); a wrong password is `ErrorKind::Auth`.
+    /// Our own device in the list is refused (`ErrorKind::Other`): use [`SessionCmd::Logout`].
+    SignOutDevices {
+        /// Echoed back in the answer.
+        request: RequestId,
+        /// The devices to sign out, at least one.
+        devices: Vec<DeviceId>,
+        /// The account password.
+        password: Password,
+    },
 }
 
 /// Events from the session area.
@@ -266,6 +293,41 @@ pub enum SessionEvt {
         /// The request being answered.
         request: RequestId,
     },
+    /// Answer to [`SessionCmd::GetDevices`], [`SessionCmd::RenameDevice`] and
+    /// [`SessionCmd::SignOutDevices`].
+    Devices {
+        /// The request being answered.
+        request: RequestId,
+        /// Our devices.
+        devices: OwnDevices,
+    },
+}
+
+/// Our own devices, for the Sessions settings tab.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OwnDevices {
+    /// The device this session runs as.
+    pub current: DeviceId,
+    /// Every device of the account, the current one included, most recently seen first.
+    pub devices: Vec<OwnDevice>,
+    /// OIDC accounts: the provider's sessions page. Sign-out and rename happen there, not
+    /// through [`SessionCmd::SignOutDevices`]. `None` for password accounts.
+    pub manage_url: Option<String>,
+}
+
+/// One of our devices.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OwnDevice {
+    /// Device ID.
+    pub id: DeviceId,
+    /// Display name, `None` when unset.
+    pub name: Option<String>,
+    /// Last IP address the server saw it on.
+    pub last_seen_ip: Option<String>,
+    /// When the server last saw it, in ms since the Unix epoch.
+    pub last_seen_ms: Option<u64>,
+    /// Whether our cross-signing identity verified it (`Unknown` when the keys are not known yet).
+    pub verification: DeviceVerification,
 }
 
 /// A picture to upload as an avatar.

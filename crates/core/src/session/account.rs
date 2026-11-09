@@ -210,12 +210,12 @@ async fn deactivate_on(
 }
 
 /// The client of the running session.
-fn running_client(ctx: &CoreCtx) -> Result<Client, SessionError> {
+pub(super) fn running_client(ctx: &CoreCtx) -> Result<Client, SessionError> {
     ctx.client().ok_or(SessionError::NoClient)
 }
 
 /// The user ID of a logged-in client.
-fn user_id(client: &Client) -> Result<OwnedUserId, SessionError> {
+pub(super) fn user_id(client: &Client) -> Result<OwnedUserId, SessionError> {
     client
         .user_id()
         .map(ToOwned::to_owned)
@@ -238,7 +238,7 @@ async fn profile_event(request: RequestId, client: &Client) -> Result<SessionEvt
 }
 
 /// Emits the answer of an account command, or its error.
-fn answer(request: RequestId, result: Result<SessionEvt, SessionError>, ctx: &CoreCtx) {
+pub(super) fn answer(request: RequestId, result: Result<SessionEvt, SessionError>, ctx: &CoreCtx) {
     match result {
         Ok(evt) => ctx.emit(Event::Session(evt)),
         Err(err) => fail(request, &err, ctx),
@@ -256,7 +256,7 @@ fn fail(request: RequestId, err: &SessionError, ctx: &CoreCtx) {
 /// then repeated with the password and that session. A call the server accepts without a password
 /// returns at once. Errors of the first call are mapped as any SDK error; only the refusal of the
 /// retry, which carries the password, goes through `refused`.
-async fn with_password<T, F, Fut>(
+pub(super) async fn with_password<T, F, Fut>(
     user: &UserId,
     password: &str,
     call: F,
@@ -287,7 +287,7 @@ where
 }
 
 /// Maps the failure of a call that takes the password: a refused password is `WrongPassword`.
-fn password_failure(err: matrix_sdk::Error) -> SessionError {
+pub(super) fn password_failure(err: matrix_sdk::Error) -> SessionError {
     if is_wrong_password(&err) {
         SessionError::WrongPassword
     } else {
@@ -339,7 +339,7 @@ fn to_vm(threepid: ThirdPartyIdentifier) -> Option<Threepid> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use std::time::Duration;
 
     use matrix_sdk::test_utils::mocks::MatrixMockServer;
@@ -355,20 +355,22 @@ mod tests {
     use crate::session::SessionHandler;
     use crate::test_util::{self, await_event};
 
-    const TIMEOUT: Duration = Duration::from_secs(5);
+    pub(in crate::session) const TIMEOUT: Duration = Duration::from_secs(5);
     /// The UIA session the mock homeserver hands out.
-    const UIA_SESSION: &str = "uia1";
+    pub(in crate::session) const UIA_SESSION: &str = "uia1";
     /// The password of the mock account.
-    const PASSWORD: &str = "secret";
+    pub(in crate::session) const PASSWORD: &str = "secret";
 
     /// A context on a fresh temp data dir, with its event receiver.
-    fn ctx_in(dir: &std::path::Path) -> (CoreCtx, broadcast::Receiver<Event>) {
+    pub(in crate::session) fn ctx_in(
+        dir: &std::path::Path,
+    ) -> (CoreCtx, broadcast::Receiver<Event>) {
         let (events, rx) = broadcast::channel(64);
         (CoreCtx::new(test_util::test_config(dir), events), rx)
     }
 
     /// A mock homeserver that answers the version check and a successful password login.
-    async fn server_with_login() -> MatrixMockServer {
+    pub(in crate::session) async fn server_with_login() -> MatrixMockServer {
         let server = MatrixMockServer::new().await;
         server.mock_versions().ok().mount().await;
         server.mock_login().ok().mount().await;
@@ -376,7 +378,7 @@ mod tests {
     }
 
     /// Logs in through the handler and returns the account of the `LoggedIn` answer.
-    async fn login(
+    pub(in crate::session) async fn login(
         ctx: &CoreCtx,
         rx: &mut broadcast::Receiver<Event>,
         server: &MatrixMockServer,
@@ -402,7 +404,7 @@ mod tests {
 
     /// Runs `cmd` through the handler and returns its answer: the one event it emits. The handler
     /// finishes the command before it returns, so the answer is the next event.
-    async fn answer_to(
+    pub(in crate::session) async fn answer_to(
         ctx: &CoreCtx,
         rx: &mut broadcast::Receiver<Event>,
         cmd: SessionCmd,
@@ -417,7 +419,12 @@ mod tests {
     }
 
     /// Answers `method` requests on the paths matching `regex` with `body`.
-    async fn mock_json(server: &MatrixMockServer, verb: &str, regex: &str, body: Value) {
+    pub(in crate::session) async fn mock_json(
+        server: &MatrixMockServer,
+        verb: &str,
+        regex: &str,
+        body: Value,
+    ) {
         Mock::given(method(verb))
             .and(path_regex(regex))
             .respond_with(ResponseTemplate::new(200).set_body_json(body))
@@ -428,7 +435,7 @@ mod tests {
     /// Mocks a password-checked POST endpoint. The call without auth gets the UIA flows and session
     /// (one call expected); the call that sends `sent` with that session gets `answer` (one call
     /// expected).
-    async fn mock_uia(
+    pub(in crate::session) async fn mock_uia(
         server: &MatrixMockServer,
         endpoint: &str,
         sent: &str,
@@ -455,7 +462,7 @@ mod tests {
     }
 
     /// A refused password, as the homeserver answers it.
-    fn wrong_password() -> ResponseTemplate {
+    pub(in crate::session) fn wrong_password() -> ResponseTemplate {
         ResponseTemplate::new(403).set_body_json(json!({
             "errcode": "M_FORBIDDEN",
             "error": "Invalid password"

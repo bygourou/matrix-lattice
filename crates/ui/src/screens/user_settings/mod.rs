@@ -9,6 +9,7 @@ pub mod encryption;
 mod keyboard;
 mod notifications;
 pub mod security;
+pub mod sessions;
 
 use iced::widget::{column, container, row, scrollable, text};
 use std::path::PathBuf;
@@ -55,6 +56,8 @@ struct Session {
     appearance: appearance::State,
     /// The Encryption tab.
     encryption: encryption::State,
+    /// The Sessions tab.
+    sessions: sessions::State,
 }
 
 /// The tabs of the dialog.
@@ -68,6 +71,8 @@ pub enum Section {
     Security,
     /// This device, recovery and the other encryption settings.
     Encryption,
+    /// Our devices: rename them, sign the others out.
+    Sessions,
     /// The look of the app.
     Appearance,
     /// The keyboard shortcuts.
@@ -84,6 +89,7 @@ impl Section {
             Section::Notifications => t!("w6-user-settings-tab-notifications"),
             Section::Security => t!("w11-user-settings-tab-security"),
             Section::Encryption => t!("w11-user-settings-tab-encryption"),
+            Section::Sessions => t!("w11-user-settings-tab-sessions"),
             Section::Appearance => t!("w6-user-settings-tab-appearance"),
             Section::Keyboard => t!("w6-user-settings-tab-keyboard"),
             Section::Extensions => t!("w6-user-settings-tab-extensions"),
@@ -104,6 +110,8 @@ pub enum Message {
     Security(security::Message),
     /// A message of the Encryption tab.
     Encryption(encryption::Message),
+    /// A message of the Sessions tab.
+    Sessions(sessions::Message),
     /// A message of the Appearance tab.
     Appearance(appearance::Message),
 }
@@ -135,6 +143,7 @@ impl State {
             security: security::State::default(),
             appearance: appearance::State::new(),
             encryption: encryption::State::default(),
+            sessions: sessions::State::default(),
         };
         session.account.load(&mut self.outbox);
         session.notifications.load(&mut self.outbox);
@@ -160,6 +169,7 @@ impl State {
             session.security.on_event(event, &mut self.outbox);
             session.appearance.on_event(event);
             session.encryption.on_event(event);
+            session.sessions.on_event(event);
         }
     }
 
@@ -209,6 +219,9 @@ impl State {
                 if section == Section::Encryption {
                     session.encryption.load(&mut self.outbox);
                 }
+                if section == Section::Sessions {
+                    session.sessions.load(&mut self.outbox);
+                }
                 session.section = section;
             }
             Message::Encryption(message) => {
@@ -226,6 +239,9 @@ impl State {
             }
             Message::Security(message) => {
                 session.security.update(message, &mut self.outbox);
+            }
+            Message::Sessions(message) => {
+                session.sessions.update(message, &mut self.outbox);
             }
             Message::Appearance(message) => {
                 session.appearance.update(message, &mut self.outbox);
@@ -266,6 +282,7 @@ impl State {
             Section::Notifications,
             Section::Security,
             Section::Encryption,
+            Section::Sessions,
             Section::Appearance,
             Section::Keyboard,
         ];
@@ -304,6 +321,11 @@ impl State {
                 .encryption
                 .view()
                 .map(Message::Encryption)
+                .map(app::Message::UserSettings),
+            Section::Sessions => session
+                .sessions
+                .view()
+                .map(Message::Sessions)
                 .map(app::Message::UserSettings),
             Section::Appearance => session
                 .appearance
