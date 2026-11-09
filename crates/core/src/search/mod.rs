@@ -44,7 +44,10 @@ pub(crate) struct ServerPage {
 
 /// Handles [`SearchCmd`].
 #[derive(Debug, Default)]
-pub struct SearchHandler;
+pub struct SearchHandler {
+    #[cfg(feature = "search-index")]
+    crawler: crawler::State,
+}
 
 impl AreaHandler for SearchHandler {
     type Cmd = SearchCmd;
@@ -60,9 +63,11 @@ impl AreaHandler for SearchHandler {
                 context,
             } => merge::search(request, query, scope, page, context, ctx).await,
             #[cfg(feature = "search-index")]
-            SearchCmd::SetIndexing { enabled } => crawler::set_indexing(enabled, ctx).await,
+            SearchCmd::SetIndexing { enabled } => {
+                crawler::set_indexing(&self.crawler, enabled, ctx).await;
+            }
             #[cfg(feature = "search-index")]
-            SearchCmd::WatchIndex => crawler::watch(ctx).await,
+            SearchCmd::WatchIndex => crawler::watch(&self.crawler, ctx).await,
             #[cfg(feature = "search-index")]
             SearchCmd::GetIndexStats { request } => manage::stats(request, ctx).await,
             #[cfg(feature = "search-index")]

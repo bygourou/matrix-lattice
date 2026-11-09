@@ -41,10 +41,27 @@ impl SearchError {
             Self::IndexUnreadable(_) => ErrorKind::Crypto,
             Self::Io(err) if err.kind() == std::io::ErrorKind::NotFound => ErrorKind::NotFound,
             Self::Io(err) => ErrorKind::Other(err.to_string()),
-            Self::Sdk(matrix_sdk::Error::Http(_)) | Self::Http(_) => ErrorKind::Network,
+            Self::Http(err) => http_kind(err),
+            Self::Sdk(matrix_sdk::Error::Http(err)) => http_kind(err),
             Self::Sdk(_) => ErrorKind::Other(self.to_string()),
         }
     }
+}
+
+/// Maps a request failure: Matrix errors by status code, transport errors to network.
+fn http_kind(err: &matrix_sdk::HttpError) -> ErrorKind {
+    if let Some(api) = err.as_client_api_error() {
+        return match api.status_code.as_u16() {
+            401 => ErrorKind::Auth,
+            403 => ErrorKind::Forbidden,
+            404 => ErrorKind::NotFound,
+            429 => ErrorKind::RateLimited {
+                retry_after_ms: None,
+            },
+            _ => ErrorKind::Other(err.to_string()),
+        };
+    }
+    ErrorKind::Network
 }
 
 #[cfg(test)]

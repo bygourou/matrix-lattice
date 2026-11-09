@@ -1,17 +1,697 @@
 //! Query of the local index (4.11b).
 
+use futures_util::{Stream, StreamExt};
+use matrix_sdk::ruma::{OwnedEventId, UInt};
+use matrix_sdk::{Client, Room, RoomState};
+use matrix_sdk_search::error::IndexError;
+use serde_json::Value;
+
 use super::{LocalPage, SearchError};
-use crate::api::search::SearchScope;
+use crate::api::search::{HitSource, SearchHit, SearchLine, SearchScope};
+use crate::api::{EventId, RoomId, UserId};
 use crate::ctx::CoreCtx;
+
+/// Most messages of context the UI can ask around a hit.
+const MAX_CONTEXT: u8 = 5;
 
 /// One page of local hits, `limit` at most, starting at `offset` (hits of this source only).
 pub(super) async fn search(
-    _ctx: &CoreCtx,
-    _query: &str,
-    _scope: &SearchScope,
-    _offset: usize,
-    _limit: usize,
-    _context: u8,
+    ctx: &CoreCtx,
+    query: &str,
+    scope: &SearchScope,
+    offset: usize,
+    limit: usize,
+    context: u8,
 ) -> Result<LocalPage, SearchError> {
-    Ok(LocalPage::default())
+    let client = ctx.client().ok_or(SearchError::NoClient)?;
+    let context = context.min(MAX_CONTEXT);
+    match scope {
+        SearchScope::Room(id) => {
+            let room = joined_room(&client, id)?;
+            let Some(index_query) = to_index_query(query) else {
+                return Ok(LocalPage::default());
+            };
+            if limit == 0 {
+                return Ok(LocalPage::default());
+            }
+            let raw = room
+                .search(&index_query, limit, Some(offset))
+                .await
+                .map_err(|err| map_index_error(&err))?;
+            let next_offset = next_offset(offset, raw.len(), limit);
+            let mut hits = Vec::with_capacity(raw.len());
+            for (score, event_id) in raw {
+                if let Some(hit) = load_hit(&room, score, &event_id, context).await {
+                    hits.push(hit);
+                }
+            }
+            Ok(LocalPage { hits, next_offset })
+        }
+        SearchScope::AllRooms => {
+            let Some(index_query) = to_index_query(query) else {
+                return Ok(LocalPage::default());
+            };
+            if limit == 0 {
+                return Ok(LocalPage::default());
+            }
+            let pages = Box::pin(client.search_messages(index_query).build());
+            let raw = collect_window(pages, offset, limit)
+                .await
+                .map_err(|err| map_index_error(&err))?;
+            let next_offset = next_offset(offset, raw.len(), limit);
+            let mut hits = Vec::with_capacity(raw.len());
+            for (room_id, score, event_id) in raw {
+                // A room that left since the index was read: its hit is dropped.
+                let Some(room) = client.get_room(&room_id) else {
+                    continue;
+                };
+                if let Some(hit) = load_hit(&room, score, &event_id, context).await {
+                    hits.push(hit);
+                }
+            }
+            Ok(LocalPage { hits, next_offset })
+        }
+    }
+}
+
+/// The joined room of a scope: an invalid id is an error, and so is a room the client does not
+/// know or has left (its messages are not searched any more).
+fn joined_room(client: &Client, id: &RoomId) -> Result<Room, SearchError> {
+    let room_id = matrix_sdk::ruma::RoomId::parse(id.as_str())
+        .map_err(|_| SearchError::InvalidRoom(id.to_string()))?;
+    match client.get_room(&room_id) {
+        Some(room) if room.state() == RoomState::Joined => Ok(room),
+        _ => Err(SearchError::UnknownRoom),
+    }
+}
+
+/// Turns the user's words into a tantivy query. Each word becomes a quoted phrase, so no
+/// syntax character of the input is an operator or a parse error (`AND`, `-`, `"`, `body:`…),
+/// and every word is required (`+`). A word without any letter or digit cannot match anything
+/// (the index drops punctuation), so it is left out. `None` when no word is left.
+pub(super) fn to_index_query(query: &str) -> Option<String> {
+    let terms: Vec<String> = query
+        .split_whitespace()
+        .filter(|word| word.chars().any(char::is_alphanumeric))
+        .map(|word| format!("+{}", quote(word)))
+        .collect();
+    (!terms.is_empty()).then(|| terms.join(" "))
+}
+
+/// A word as a tantivy quoted phrase: `"` and `\` are escaped, nothing else is special.
+fn quote(word: &str) -> String {
+    let mut quoted = String::with_capacity(word.len() + 2);
+    quoted.push('"');
+    for c in word.chars() {
+        if matches!(c, '"' | '\\') {
+            quoted.push('\\');
+        }
+        quoted.push(c);
+    }
+    quoted.push('"');
+    quoted
+}
+
+/// Offset of the next page: the raw page was full, so there may be more. `raw_len` counts the
+/// index results, before the ones whose event cannot be shown are dropped.
+pub(super) fn next_offset(offset: usize, raw_len: usize, limit: usize) -> Option<usize> {
+    (limit > 0 && raw_len == limit).then(|| offset.saturating_add(raw_len))
+}
+
+/// The items `offset..offset + limit` of a stream of pages. Reads only the pages it needs.
+async fn collect_window<T, E, S>(mut pages: S, offset: usize, limit: usize) -> Result<Vec<T>, E>
+where
+    S: Stream<Item = Result<Vec<T>, E>> + Unpin,
+{
+    let wanted = offset.saturating_add(limit);
+    let mut seen: Vec<T> = Vec::new();
+    while seen.len() < wanted {
+        match pages.next().await {
+            Some(page) => seen.extend(page?),
+            None => break,
+        }
+    }
+    Ok(seen.into_iter().skip(offset).take(limit).collect())
+}
+
+/// Maps an index failure: a store that cannot be opened or read is `IndexUnreadable` (a wrong
+/// key shows as a MAC error), a query the parser rejects is `InvalidQuery`.
+pub(super) fn map_index_error(err: &IndexError) -> SearchError {
+    match err {
+        IndexError::QueryParserError(_) => SearchError::InvalidQuery(err.to_string()),
+        other => SearchError::IndexUnreadable(other.to_string()),
+    }
+}
+
+/// One hit, or `None` when its event cannot be loaded or has no text to show.
+async fn load_hit(
+    room: &Room,
+    score: f32,
+    event_id: &OwnedEventId,
+    context: u8,
+) -> Option<SearchHit> {
+    let event = room.load_or_fetch_event(event_id, None).await.ok()?;
+    let value: Value = serde_json::from_str(event.raw().json().get()).ok()?;
+    let text = text_of(&value)?;
+    let (before, after) = if context > 0 {
+        context_of(room, event_id, context).await
+    } else {
+        (Vec::new(), Vec::new())
+    };
+    Some(SearchHit {
+        room: RoomId::from(room.room_id().as_str()),
+        event: EventId::from(event_id.as_str()),
+        sender: text.sender,
+        ts_ms: text.ts_ms,
+        body: text.body,
+        score: Some(score),
+        source: HitSource::Local,
+        before,
+        after,
+    })
+}
+
+/// The messages around `event_id`, oldest first. A failed request leaves both empty.
+async fn context_of(
+    room: &Room,
+    event_id: &OwnedEventId,
+    context: u8,
+) -> (Vec<SearchLine>, Vec<SearchLine>) {
+    let Ok(response) = room
+        .event_with_context(event_id, false, UInt::from(context), None)
+        .await
+    else {
+        return (Vec::new(), Vec::new());
+    };
+    // The SDK returns the events before the target newest first.
+    let before = response
+        .events_before
+        .iter()
+        .rev()
+        .filter_map(|event| line_of(event.raw().json().get()))
+        .collect();
+    let after = response
+        .events_after
+        .iter()
+        .filter_map(|event| line_of(event.raw().json().get()))
+        .collect();
+    (before, after)
+}
+
+fn line_of(raw_json: &str) -> Option<SearchLine> {
+    let text = text_of(&serde_json::from_str::<Value>(raw_json).ok()?)?;
+    Some(SearchLine {
+        sender: text.sender,
+        body: text.body,
+    })
+}
+
+/// What a hit shows of its event.
+#[derive(Debug, PartialEq)]
+pub(super) struct Text {
+    /// Who sent it.
+    pub sender: UserId,
+    /// `origin_server_ts`, 0 when missing.
+    pub ts_ms: u64,
+    /// The plain text.
+    pub body: String,
+}
+
+/// The sender, time and text of a raw event. `None` without a sender or without text.
+pub(super) fn text_of(event: &Value) -> Option<Text> {
+    let sender = event.get("sender")?.as_str()?;
+    let body = message_body(event)?;
+    let ts_ms = event
+        .get("origin_server_ts")
+        .and_then(Value::as_u64)
+        .unwrap_or(0);
+    Some(Text {
+        sender: UserId::from(sender),
+        ts_ms,
+        body,
+    })
+}
+
+/// The text of a message event (`m.room.message`, `m.sticker`), from its raw JSON. An edit shows
+/// its new text (`m.new_content`). Media shows its caption, or its file name. `None` when there
+/// is no text (redacted, encrypted, empty).
+pub(super) fn message_body(event: &Value) -> Option<String> {
+    let event_type = event.get("type")?.as_str()?;
+    if !matches!(event_type, "m.room.message" | "m.sticker") {
+        return None;
+    }
+    let content = event.get("content")?;
+    let content = content
+        .get("m.new_content")
+        .filter(|new| new.is_object())
+        .unwrap_or(content);
+    let msgtype = content
+        .get("msgtype")
+        .and_then(Value::as_str)
+        .unwrap_or("m.text");
+    let text = match msgtype {
+        "m.image" | "m.video" | "m.audio" | "m.file" => media_text(content),
+        _ => text_field(content, "body"),
+    };
+    text.filter(|text| !text.trim().is_empty())
+}
+
+/// Media: per the spec `body` is the caption when `filename` is set, and the file name otherwise.
+fn media_text(content: &Value) -> Option<String> {
+    let body = text_field(content, "body");
+    let filename = text_field(content, "filename").filter(|name| !name.trim().is_empty());
+    match filename {
+        Some(filename) => body
+            .filter(|caption| *caption != filename)
+            .or(Some(filename)),
+        None => body,
+    }
+}
+
+fn text_field(content: &Value, key: &str) -> Option<String> {
+    content.get(key)?.as_str().map(str::to_owned)
+}
+
+#[cfg(test)]
+mod tests {
+    use futures_util::stream;
+    use matrix_sdk::test_utils::mocks::MatrixMockServer;
+    use serde_json::json;
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, ResponseTemplate};
+
+    use super::*;
+    use crate::test_util::test_config;
+
+    // --- Query -----------------------------------------------------------------------------
+
+    #[test]
+    fn query_quotes_each_word_and_requires_it() {
+        assert_eq!(
+            to_index_query("hello world").as_deref(),
+            Some(r#"+"hello" +"world""#)
+        );
+    }
+
+    #[test]
+    fn query_keeps_and_as_a_plain_word() {
+        assert_eq!(
+            to_index_query("a AND b").as_deref(),
+            Some(r#"+"a" +"AND" +"b""#)
+        );
+    }
+
+    #[test]
+    fn query_keeps_leading_minus_inside_the_phrase() {
+        assert_eq!(to_index_query("-x").as_deref(), Some(r#"+"-x""#));
+    }
+
+    #[test]
+    fn query_escapes_an_unclosed_quote() {
+        assert_eq!(
+            to_index_query("\"unclosed").as_deref(),
+            Some(r#"+"\"unclosed""#)
+        );
+    }
+
+    #[test]
+    fn query_keeps_a_field_name_inside_the_phrase() {
+        assert_eq!(
+            to_index_query("body:foo").as_deref(),
+            Some(r#"+"body:foo""#)
+        );
+    }
+
+    #[test]
+    fn query_escapes_backslashes() {
+        assert_eq!(to_index_query(r"a\b").as_deref(), Some(r#"+"a\\b""#));
+    }
+
+    #[test]
+    fn query_drops_words_without_letters_or_digits() {
+        assert_eq!(
+            to_index_query("(x) [y] {z} ^ ~ * ? / !").as_deref(),
+            Some(r#"+"(x)" +"[y]" +"{z}""#)
+        );
+    }
+
+    #[test]
+    fn query_is_none_when_nothing_is_left() {
+        assert_eq!(to_index_query(""), None);
+        assert_eq!(to_index_query("   \t\n "), None);
+        assert_eq!(to_index_query("!! -- ..."), None);
+    }
+
+    #[test]
+    fn query_keeps_unicode_words() {
+        assert_eq!(
+            to_index_query("Café 名前").as_deref(),
+            Some(r#"+"Café" +"名前""#)
+        );
+    }
+
+    #[test]
+    fn query_collapses_extra_whitespace() {
+        assert_eq!(
+            to_index_query("  one \u{a0} two  ").as_deref(),
+            Some(r#"+"one" +"two""#)
+        );
+    }
+
+    // --- Offsets ---------------------------------------------------------------------------
+
+    #[test]
+    fn next_offset_is_set_for_a_full_page() {
+        assert_eq!(next_offset(0, 20, 20), Some(20));
+        assert_eq!(next_offset(40, 20, 20), Some(60));
+    }
+
+    #[test]
+    fn next_offset_is_none_for_a_short_page() {
+        assert_eq!(next_offset(0, 5, 20), None);
+        assert_eq!(next_offset(40, 0, 20), None);
+    }
+
+    #[test]
+    fn next_offset_is_none_for_zero_limit() {
+        assert_eq!(next_offset(0, 0, 0), None);
+    }
+
+    #[tokio::test]
+    async fn window_skips_offset_and_takes_limit() {
+        let pages = stream::iter(vec![Ok::<_, String>(vec![1, 2]), Ok(vec![3, 4])]);
+        assert_eq!(collect_window(pages, 1, 2).await, Ok(vec![2, 3]));
+    }
+
+    #[tokio::test]
+    async fn window_returns_a_short_window_at_the_end() {
+        let pages = stream::iter(vec![Ok::<_, String>(vec![1, 2]), Ok(vec![3])]);
+        assert_eq!(collect_window(pages, 2, 5).await, Ok(vec![3]));
+    }
+
+    #[tokio::test]
+    async fn window_past_the_end_is_empty() {
+        let pages = stream::iter(vec![Ok::<_, String>(vec![1])]);
+        assert_eq!(collect_window(pages, 10, 5).await, Ok(vec![]));
+    }
+
+    #[tokio::test]
+    async fn window_propagates_a_page_error() {
+        let pages = stream::iter(vec![Ok(vec![1]), Err("boom".to_owned())]);
+        assert_eq!(
+            collect_window::<i32, String, _>(pages, 1, 5).await,
+            Err("boom".to_owned())
+        );
+    }
+
+    // --- Errors ----------------------------------------------------------------------------
+
+    #[test]
+    fn index_error_without_query_problem_is_unreadable() {
+        let mapped = map_index_error(&IndexError::MessageTypeNotSupported);
+        assert!(
+            matches!(&mapped, SearchError::IndexUnreadable(msg) if msg.contains("not supported")),
+            "{mapped:?}"
+        );
+    }
+
+    // --- Message text ----------------------------------------------------------------------
+
+    #[test]
+    fn body_of_a_text_message() {
+        let event = json!({
+            "type": "m.room.message", "sender": "@a:x",
+            "content": { "msgtype": "m.text", "body": "hello" }
+        });
+        assert_eq!(message_body(&event).as_deref(), Some("hello"));
+    }
+
+    #[test]
+    fn body_of_a_notice_and_an_emote() {
+        for msgtype in ["m.notice", "m.emote"] {
+            let event = json!({
+                "type": "m.room.message",
+                "content": { "msgtype": msgtype, "body": "text" }
+            });
+            assert_eq!(message_body(&event).as_deref(), Some("text"), "{msgtype}");
+        }
+    }
+
+    #[test]
+    fn body_of_an_edit_is_the_new_text() {
+        let event = json!({
+            "type": "m.room.message",
+            "content": {
+                "msgtype": "m.text",
+                "body": "* fixd",
+                "m.relates_to": { "rel_type": "m.replace", "event_id": "$orig" },
+                "m.new_content": { "msgtype": "m.text", "body": "fixed" }
+            }
+        });
+        assert_eq!(message_body(&event).as_deref(), Some("fixed"));
+    }
+
+    #[test]
+    fn body_of_an_image_with_a_caption_is_the_caption() {
+        let event = json!({
+            "type": "m.room.message",
+            "content": { "msgtype": "m.image", "body": "a cat", "filename": "cat.jpg" }
+        });
+        assert_eq!(message_body(&event).as_deref(), Some("a cat"));
+    }
+
+    #[test]
+    fn body_of_a_file_without_caption_is_the_file_name() {
+        let event = json!({
+            "type": "m.room.message",
+            "content": { "msgtype": "m.file", "body": "cat.jpg", "filename": "cat.jpg" }
+        });
+        assert_eq!(message_body(&event).as_deref(), Some("cat.jpg"));
+    }
+
+    #[test]
+    fn body_of_an_old_style_file_is_its_body() {
+        let event = json!({
+            "type": "m.room.message",
+            "content": { "msgtype": "m.file", "body": "doc.pdf" }
+        });
+        assert_eq!(message_body(&event).as_deref(), Some("doc.pdf"));
+    }
+
+    #[test]
+    fn body_of_a_sticker_is_its_body() {
+        let event = json!({ "type": "m.sticker", "content": { "body": "wave" } });
+        assert_eq!(message_body(&event).as_deref(), Some("wave"));
+    }
+
+    #[test]
+    fn body_is_none_for_a_redacted_message() {
+        let event = json!({ "type": "m.room.message", "content": {} });
+        assert_eq!(message_body(&event), None);
+    }
+
+    #[test]
+    fn body_is_none_for_an_encrypted_event() {
+        let event = json!({
+            "type": "m.room.encrypted",
+            "content": { "algorithm": "m.megolm.v1.aes-sha2", "ciphertext": "xyz" }
+        });
+        assert_eq!(message_body(&event), None);
+    }
+
+    #[test]
+    fn body_is_none_for_a_state_event_and_a_blank_text() {
+        let state = json!({ "type": "m.room.name", "content": { "name": "room" } });
+        let blank = json!({
+            "type": "m.room.message",
+            "content": { "msgtype": "m.text", "body": "   " }
+        });
+        assert_eq!(message_body(&state), None);
+        assert_eq!(message_body(&blank), None);
+    }
+
+    #[test]
+    fn text_of_reads_sender_and_time() {
+        let event = json!({
+            "type": "m.room.message", "sender": "@alice:x",
+            "origin_server_ts": 1_700_000_000_123u64,
+            "content": { "msgtype": "m.text", "body": "hi" }
+        });
+        assert_eq!(
+            text_of(&event),
+            Some(Text {
+                sender: UserId::from("@alice:x"),
+                ts_ms: 1_700_000_000_123,
+                body: "hi".to_owned(),
+            })
+        );
+    }
+
+    #[test]
+    fn text_of_without_timestamp_is_zero() {
+        let event = json!({
+            "type": "m.room.message", "sender": "@alice:x",
+            "content": { "msgtype": "m.text", "body": "hi" }
+        });
+        assert_eq!(text_of(&event).map(|text| text.ts_ms), Some(0));
+    }
+
+    #[test]
+    fn text_of_without_sender_is_none() {
+        let event = json!({
+            "type": "m.room.message",
+            "content": { "msgtype": "m.text", "body": "hi" }
+        });
+        assert_eq!(text_of(&event), None);
+    }
+
+    // --- Entry points ----------------------------------------------------------------------
+
+    /// A logged-in mock client on a fresh mock server (the server must outlive the client).
+    async fn mock_client() -> (MatrixMockServer, Client) {
+        let server = MatrixMockServer::new().await;
+        let client = server.client_builder().build().await;
+        (server, client)
+    }
+
+    fn ctx_with(dir: &std::path::Path, client: Option<Client>) -> CoreCtx {
+        let (events, _rx) = tokio::sync::broadcast::channel(16);
+        let ctx = CoreCtx::new(test_config(dir), events);
+        ctx.set_client(client);
+        ctx
+    }
+
+    #[tokio::test]
+    async fn search_fails_without_client() {
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = ctx_with(dir.path(), None);
+
+        let result = search(&ctx, "hello", &SearchScope::AllRooms, 0, 20, 0).await;
+
+        assert!(matches!(result, Err(SearchError::NoClient)), "{result:?}");
+    }
+
+    #[tokio::test]
+    async fn search_unknown_room_is_unknown() {
+        let dir = tempfile::tempdir().unwrap();
+        let (_server, client) = mock_client().await;
+        let ctx = ctx_with(dir.path(), Some(client));
+        let scope = SearchScope::Room(RoomId::from("!nope:localhost"));
+
+        let result = search(&ctx, "hello", &scope, 0, 20, 0).await;
+
+        assert!(
+            matches!(result, Err(SearchError::UnknownRoom)),
+            "{result:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn search_invalid_room_id_is_other() {
+        let dir = tempfile::tempdir().unwrap();
+        let (_server, client) = mock_client().await;
+        let ctx = ctx_with(dir.path(), Some(client));
+        let scope = SearchScope::Room(RoomId::from("not a room"));
+
+        let result = search(&ctx, "hello", &scope, 0, 20, 0).await;
+
+        assert!(
+            matches!(&result, Err(SearchError::InvalidRoom(id)) if id == "not a room"),
+            "{result:?}"
+        );
+        assert!(matches!(
+            result.err().map(|err| err.kind()),
+            Some(crate::api::ErrorKind::Other(_))
+        ));
+    }
+
+    #[tokio::test]
+    async fn search_empty_query_is_an_empty_page() {
+        let dir = tempfile::tempdir().unwrap();
+        let (_server, client) = mock_client().await;
+        let ctx = ctx_with(dir.path(), Some(client));
+
+        let page = search(&ctx, "  ", &SearchScope::AllRooms, 0, 20, 0)
+            .await
+            .unwrap();
+
+        assert!(page.hits.is_empty());
+        assert_eq!(page.next_offset, None);
+    }
+
+    #[tokio::test]
+    async fn search_all_rooms_without_joined_rooms_is_empty() {
+        let dir = tempfile::tempdir().unwrap();
+        let (_server, client) = mock_client().await;
+        let ctx = ctx_with(dir.path(), Some(client));
+
+        let page = search(&ctx, "hello", &SearchScope::AllRooms, 0, 20, 0)
+            .await
+            .unwrap();
+
+        assert!(page.hits.is_empty());
+        assert_eq!(page.next_offset, None);
+    }
+
+    #[tokio::test]
+    async fn search_room_the_user_left_is_unknown() {
+        let dir = tempfile::tempdir().unwrap();
+        let (server, client) = mock_client().await;
+        sync_room(&server, &client, "leave", LEFT_ROOM).await;
+        let ctx = ctx_with(dir.path(), Some(client));
+        let scope = SearchScope::Room(RoomId::from(LEFT_ROOM));
+
+        let result = search(&ctx, "hello", &scope, 0, 20, 0).await;
+
+        assert!(
+            matches!(result, Err(SearchError::UnknownRoom)),
+            "{result:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn search_room_that_was_never_indexed_is_empty() {
+        let dir = tempfile::tempdir().unwrap();
+        let (server, client) = mock_client().await;
+        sync_joined_room(&server, &client).await;
+        let ctx = ctx_with(dir.path(), Some(client));
+        let scope = SearchScope::Room(RoomId::from(ROOM));
+
+        let page = search(&ctx, "hello", &scope, 0, 20, 0).await.unwrap();
+
+        assert!(page.hits.is_empty());
+        assert_eq!(page.next_offset, None);
+    }
+
+    const ROOM: &str = "!room:localhost";
+    const LEFT_ROOM: &str = "!left:localhost";
+
+    /// Syncs `client` once with one joined room (no timeline), so the room is known to it.
+    async fn sync_joined_room(server: &MatrixMockServer, client: &Client) {
+        sync_room(server, client, "join", ROOM).await;
+    }
+
+    /// Syncs `client` once with `room` under `section` (`join` or `leave`), no timeline events.
+    async fn sync_room(server: &MatrixMockServer, client: &Client, section: &str, room: &str) {
+        let body = json!({
+            "next_batch": "s1",
+            "rooms": {
+                section: {
+                    room: {
+                        "state": { "events": [] },
+                        "timeline": { "events": [], "limited": false, "prev_batch": "p0" },
+                    }
+                }
+            }
+        });
+        Mock::given(method("GET"))
+            .and(path("/_matrix/client/v3/sync"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(body))
+            .mount(server.server())
+            .await;
+        client
+            .sync_once(matrix_sdk::config::SyncSettings::default())
+            .await
+            .unwrap();
+    }
 }

@@ -41,12 +41,15 @@ Reference (in `reference/element-web/`, see `docs/reference-map.md`): `apps/web/
   identity status per member.
   Note: verifying a user is `RequestVerification{user: Some(..)}` (4.4); `GetRoomIdentities` reads the local store only.
   Note: commit f7f9007 alone does not compile (it uses `trust::trust_of_identity`, made `pub(super)` in f4309c0); the branch tip does.
-- [ ] **4.11a Search index: store & crawler** (M2) — `matrix-sdk-search` encrypted index
+- [x] **4.11a Search index: store & crawler** (M2) — `matrix-sdk-search` encrypted index
   (core feature `search-index` = matrix-sdk `experimental-search`) in data dir
   (password from keyring); list its gaps vs seshat here first, crawler for joined encrypted rooms, live indexing of new
   events.
-- [ ] **4.11b Search index: query & manage** (M2) — search query → results with
+  Gaps vs seshat (details in `plan/sdk-notes/search.md`): no public stats or deletion (stats = measure the directory, delete = marker file honoured by `index_store` before the next client build); no way to change the index password; events decrypted later by redecryption are probably not indexed; crawl is capped at 2000 events per room and 30 s per batch. W1 must call `search::index_store` (w4-5, in `spawn_blocking`). Old-message indexing through back-pagination is read from source, not run against a real server (W9 e2e).
+- [x] **4.11b Search index: query & manage** (M2) — search query → results with
   context, index stats & delete.
-- [ ] **4.12 Server-side search** (M2) — `/search` for unencrypted rooms, merge with
+  Note: user input is quoted word by word (`+"word"`), so operators are not supported. Edits show the original text; poll starts are not shown; `AllRooms` does not filter hits of rooms left after indexing; hits and their context load one by one. No end-to-end indexed-hit test (no deterministic await on the SDK indexing task).
+- [x] **4.12 Server-side search** (M2) — `/search` for unencrypted rooms, merge with
   local index results, current room / all rooms scope.
+  Note: merged pages are ordered by timestamp (scores of the two sources are not comparable) and deduplicated within a page only; when one source fails the other's hits are returned and the failed source is not retried on later pages (no "partial" flag in the contract). The server query is the raw user text.
 - [ ] **4.13 Dehydrated devices** (M3) — if supported by server, behind a setting.
