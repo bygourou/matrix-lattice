@@ -10,6 +10,7 @@ use lattice_core::api::crypto::CryptoStatus;
 use lattice_core::api::crypto::{BackupStatus, DeviceVerification, RecoveryStatus, SecretString};
 use lattice_core::api::rooms::{RoomsCmd, RoomsEvt};
 use lattice_core::api::session::{EmailValidation, Password};
+use lattice_core::api::settings::SEND_READ_RECEIPTS;
 use lattice_core::api::{
     Area, Command, CryptoCmd, CryptoEvt, DeviceId, ErrorKind, Event, RequestId, SessionCmd,
     SessionEvt, SettingsCmd, SettingsEvt,
@@ -20,6 +21,7 @@ use ui::screens::call;
 use ui::screens::extras;
 use ui::screens::user_settings::account;
 use ui::screens::user_settings::encryption;
+use ui::screens::user_settings::preferences;
 use ui::screens::user_settings::security;
 use ui::screens::user_settings::sessions;
 use ui::screens::user_settings::{Intent, Message, Section, State};
@@ -56,7 +58,11 @@ use crate::registry::{Page, PageMsg, PageView};
 /// the rename form open and its save refused; `sessions_oidc`: the account provider manages the
 /// devices; `sessions_dark`: the dark look), the Appearance tab (`appearance`: the defaults;
 /// `appearance_dark`: dark theme, high contrast, text at 125 %), `keyboard` (the shortcuts), and
-/// `closed` (no dialog open).
+/// `closed` (no dialog open), the Preferences tab (`preferences`: the stored choices and the
+/// defaults of the others; `preferences_loading`: no answer yet; `preferences_failed`: the read
+/// fails; `preferences_set_failed`: a switch is refused and shown back as it was stored;
+/// `preferences_switched`: some stored choices switched from the defaults) and the Sidebar tab (`sidebar`:
+/// Home not showing all rooms; `sidebar_all_rooms_on`: it shows all rooms).
 pub fn page() -> Page {
     Page {
         name: "user_settings",
@@ -75,6 +81,13 @@ pub fn page() -> Page {
             "notifications_loading",
             "notifications_failed",
             "notifications_no_email",
+            "preferences",
+            "preferences_loading",
+            "preferences_failed",
+            "preferences_set_failed",
+            "preferences_switched",
+            "sidebar",
+            "sidebar_all_rooms_on",
             "security",
             "security_loading",
             "security_empty",
@@ -128,6 +141,12 @@ fn build(fixture: &str) -> Box<dyn PageView> {
         | "notifications_loading"
         | "notifications_failed"
         | "notifications_no_email" => Some(Section::Notifications),
+        "preferences"
+        | "preferences_loading"
+        | "preferences_failed"
+        | "preferences_set_failed"
+        | "preferences_switched" => Some(Section::Preferences),
+        "sidebar" | "sidebar_all_rooms_on" => Some(Section::Sidebar),
         "security"
         | "security_loading"
         | "security_empty"
@@ -219,6 +238,14 @@ fn drive(page: &mut SettingsPage, fixture: &str) {
         "account_deactivate_confirm" => {
             page.account(account::Message::AskDeactivate);
             page.account(account::Message::DeactivatePassword(secret("pw")));
+        }
+        "preferences_set_failed" => {
+            // Stored as off in this fixture: turning it on is the write that gets refused.
+            if let Some(request) =
+                page.preferences(preferences::Message::Toggle(SEND_READ_RECEIPTS, true))
+            {
+                page.answer(&failure(Area::Settings, request));
+            }
         }
         "security_unignoring" => {
             let bob = fixtures::ignored_users().remove(0);
@@ -408,6 +435,15 @@ fn answer_loads(state: &mut State, fixture: &str) {
     let appearance = matches!(fixture, "appearance" | "appearance_dark");
     let encryption = fixture.starts_with("encryption");
     let sessions = fixture.starts_with("sessions");
+    let preferences = matches!(
+        fixture,
+        "preferences"
+            | "preferences_failed"
+            | "preferences_set_failed"
+            | "preferences_switched"
+            | "sidebar"
+            | "sidebar_all_rooms_on"
+    );
     let dark = matches!(
         fixture,
         "appearance_dark" | "encryption_dark" | "sessions_dark"
@@ -499,6 +535,19 @@ fn answer_loads(state: &mut State, fixture: &str) {
                     }),
                 }
             }
+            Command::Settings(SettingsCmd::GetAll { request, level }) if preferences => {
+                match fixture {
+                    "preferences_failed" => failure(Area::Settings, request),
+                    _ => Event::Settings(SettingsEvt::All {
+                        request,
+                        level,
+                        values: fixtures::account_settings(
+                            fixture == "sidebar_all_rooms_on",
+                            fixture == "preferences_switched",
+                        ),
+                    }),
+                }
+            }
             Command::Settings(SettingsCmd::Get {
                 request,
                 key,
@@ -579,6 +628,21 @@ impl SettingsPage {
         let commands = self.state.take_outbox();
         let request = commands.iter().find_map(|command| match command {
             Command::Rooms(RoomsCmd::UnignoreUser { request, .. }) => Some(*request),
+            _ => None,
+        });
+        self.log
+            .extend(commands.iter().map(|command| format!("cmd: {command:?}")));
+        self.drain();
+        request
+    }
+
+    /// Applies a message of the Preferences tab and logs what it queues. Returns the request of the
+    /// write it queued, if any.
+    fn preferences(&mut self, message: preferences::Message) -> Option<RequestId> {
+        let _ = self.state.update(Message::Preferences(message));
+        let commands = self.state.take_outbox();
+        let request = commands.iter().find_map(|command| match command {
+            Command::Settings(SettingsCmd::Set { request, .. }) => Some(*request),
             _ => None,
         });
         self.log
@@ -1138,6 +1202,82 @@ mod tests {
         let out = dump("sessions_dark");
         assert!(out.contains("Current device"), "{out}");
         assert!(out.contains("Other devices"), "{out}");
+    }
+
+    #[test]
+    fn preferences_shows_the_sections() {
+        let out = dump("preferences");
+        assert!(out.contains("Spaces"), "{out}");
+        assert!(out.contains("Presence"), "{out}");
+        assert!(
+            out.contains("Share your activity and status with others."),
+            "{out}"
+        );
+        assert!(out.contains("Timeline"), "{out}");
+        assert!(out.contains("Room directory"), "{out}");
+        assert!(!out.contains("Loading preferences"), "{out}");
+        assert!(!out.contains("Try again"), "{out}");
+        assert!(!out.contains("Could not save"), "{out}");
+    }
+
+    #[test]
+    fn preferences_loading_shows_loading() {
+        let out = dump("preferences_loading");
+        assert!(out.contains("Loading preferences…"), "{out}");
+        assert!(!out.contains("Presence"), "{out}");
+    }
+
+    #[test]
+    fn preferences_failed_offers_retry() {
+        let out = dump("preferences_failed");
+        assert!(
+            out.contains("The preferences could not be loaded."),
+            "{out}"
+        );
+        assert!(out.contains("Try again"), "{out}");
+        assert!(!out.contains("Presence"), "{out}");
+    }
+
+    #[test]
+    fn preferences_set_failed_says_so() {
+        let out = dump("preferences_set_failed");
+        assert!(
+            out.contains("Could not save the change. Try again."),
+            "{out}"
+        );
+        assert!(out.contains("Presence"), "{out}");
+    }
+
+    #[test]
+    fn preferences_switched_shows_the_sections() {
+        let out = dump("preferences_switched");
+        assert!(out.contains("Composer"), "{out}");
+        assert!(out.contains("Code blocks"), "{out}");
+    }
+
+    #[test]
+    fn sidebar_shows_the_spaces_to_show() {
+        let out = dump("sidebar");
+        assert!(out.contains("Spaces to show"), "{out}");
+        assert!(
+            out.contains(
+                "Spaces are ways to group rooms and people. Alongside the spaces you're in, you can use some pre-built ones too."
+            ),
+            "{out}"
+        );
+        assert!(out.contains("Home"), "{out}");
+        assert!(
+            out.contains("Home is useful for getting an overview of everything."),
+            "{out}"
+        );
+        assert!(!out.contains("Loading preferences"), "{out}");
+    }
+
+    #[test]
+    fn sidebar_all_rooms_on_shows_the_page() {
+        let out = dump("sidebar_all_rooms_on");
+        assert!(out.contains("Spaces to show"), "{out}");
+        assert!(!out.contains("Could not save"), "{out}");
     }
 
     // The labels of the radio buttons, the toggle and the dropdown are drawn by iced widgets the

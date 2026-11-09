@@ -10,6 +10,101 @@ use super::{RequestId, RoomId};
 /// (MSC4153). Read when the client is built, so a change applies on the next login or start.
 pub const EXCLUDE_INSECURE_DEVICES: &str = "feature_exclude_insecure_devices";
 
+/// Device-level boolean, default `true`: keep a local search index of encrypted rooms (element-web's
+/// key). The UI sends `SearchCmd::SetIndexing` with it after each login and on each change.
+pub const EVENT_INDEXING: &str = "enableEventIndexing";
+
+/// A boolean account setting (stored at [`SettingLevel::Account`]). Keys are element-web's, so
+/// the values sync with Element through the `im.vector.web.settings` account data.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BoolSetting {
+    /// Setting name.
+    pub key: &'static str,
+    /// The value while the key is absent.
+    pub default: bool,
+}
+
+impl BoolSetting {
+    /// Reads a stored value; absent or not a boolean → the default.
+    pub fn read(self, value: Option<&serde_json::Value>) -> bool {
+        value
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(self.default)
+    }
+}
+
+/// Builds a [`BoolSetting`] constant.
+macro_rules! bool_settings {
+    ($($(#[$doc:meta])* $name:ident = $key:literal, $default:literal;)*) => {
+        $($(#[$doc])* pub const $name: BoolSetting = BoolSetting { key: $key, default: $default };)*
+    };
+}
+
+bool_settings! {
+    /// Home shows every room, also those in a space.
+    ALL_ROOMS_IN_HOME = "Spaces.allRoomsInHome", false;
+    /// Ctrl+F searches the room timeline.
+    CTRL_F_FOR_SEARCH = "ctrlFForSearch", false;
+    /// Send read receipts.
+    SEND_READ_RECEIPTS = "sendReadReceipts", true;
+    /// Send typing notifications.
+    SEND_TYPING_NOTIFICATIONS = "sendTypingNotifications", true;
+    /// Replace plain-text emoticons with emoji.
+    AUTO_REPLACE_EMOJI = "MessageComposerInput.autoReplaceEmoji", false;
+    /// Format messages as Markdown.
+    USE_MARKDOWN = "MessageComposerInput.useMarkdown", true;
+    /// Suggest emoji while typing.
+    SUGGEST_EMOJI = "MessageComposerInput.suggestEmoji", true;
+    /// Ctrl+Enter sends, Enter adds a line.
+    CTRL_ENTER_TO_SEND = "MessageComposerInput.ctrlEnterToSend", false;
+    /// Typing a bracket or quote with a selection surrounds it.
+    SURROUND_WITH = "MessageComposerInput.surroundWith", false;
+    /// Show the stickers button.
+    SHOW_STICKERS_BUTTON = "MessageComposerInput.showStickersButton", true;
+    /// Add a colon after a mention at the start of a message.
+    INSERT_TRAILING_COLON = "MessageComposerInput.insertTrailingColon", true;
+    /// 12-hour timestamps (2:30pm).
+    TWELVE_HOUR_TIMESTAMPS = "showTwelveHourTimestamps", false;
+    /// Show every message's timestamp, not only on hover.
+    ALWAYS_SHOW_TIMESTAMPS = "alwaysShowTimestamps", false;
+    /// Detect the language of code blocks for highlighting.
+    SYNTAX_HIGHLIGHT_DETECTION = "enableSyntaxHighlightLanguageDetection", false;
+    /// Expand code blocks by default.
+    EXPAND_CODE_BY_DEFAULT = "expandCodeByDefault", false;
+    /// Show line numbers in code blocks.
+    SHOW_CODE_LINE_NUMBERS = "showCodeLineNumbers", true;
+    /// Autoplay GIFs.
+    AUTOPLAY_GIFS = "autoplayGifs", false;
+    /// Autoplay videos.
+    AUTOPLAY_VIDEO = "autoplayVideo", false;
+    /// Show who is typing.
+    SHOW_TYPING_NOTIFICATIONS = "showTypingNotifications", true;
+    /// Show a placeholder for removed messages.
+    SHOW_REDACTIONS = "showRedactions", true;
+    /// Show other users' read receipts.
+    SHOW_READ_RECEIPTS = "showReadReceipts", true;
+    /// Show join and leave events.
+    SHOW_JOIN_LEAVES = "showJoinLeaves", true;
+    /// Show display name changes.
+    SHOW_DISPLAYNAME_CHANGES = "showDisplaynameChanges", true;
+    /// Show chat effects (confetti…).
+    SHOW_CHAT_EFFECTS = "showChatEffects", true;
+    /// Show avatar changes.
+    SHOW_AVATAR_CHANGES = "showAvatarChanges", true;
+    /// Show avatars in mention pills.
+    SHOW_PILL_AVATAR = "Pill.shouldShowPillAvatar", true;
+    /// Show emoji-only messages big.
+    BIG_EMOJI = "TextualBody.enableBigEmoji", true;
+    /// Jump to the bottom of the timeline after sending.
+    SCROLL_TO_BOTTOM_ON_SEND = "scrollToBottomOnMessageSent", true;
+    /// Show senders with their current name and avatar, not those at the time.
+    USE_ONLY_CURRENT_PROFILES = "useOnlyCurrentProfiles", true;
+    /// Show NSFW rooms in the room directory.
+    SHOW_NSFW_PUBLIC_ROOMS = "SpotlightSearch.showNsfwPublicRooms", false;
+    /// Ask before inviting user IDs that look invalid.
+    PROMPT_BEFORE_INVITE_UNKNOWN = "promptBeforeInviteUnknownUsers", true;
+}
+
 /// Where a setting is stored.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum SettingLevel {
@@ -115,4 +210,17 @@ pub enum SettingsEvt {
         /// The request being answered.
         request: RequestId,
     },
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bool_setting_reads_value_or_default() {
+        assert!(SEND_READ_RECEIPTS.read(None));
+        assert!(!SEND_READ_RECEIPTS.read(Some(&serde_json::json!(false))));
+        assert!(ALL_ROOMS_IN_HOME.read(Some(&serde_json::json!(true))));
+        assert!(!ALL_ROOMS_IN_HOME.read(Some(&serde_json::json!("yes"))));
+    }
 }

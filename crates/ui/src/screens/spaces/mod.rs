@@ -19,6 +19,7 @@ use lattice_core::api::rooms::{
     HierarchyPage, Membership, Permissions, RoomAccess, RoomSummary, RoomsCmd, RoomsEvt,
     SpaceChild, SpaceScope, SpaceSummary,
 };
+use lattice_core::api::settings::{ALL_ROOMS_IN_HOME, SettingLevel, SettingsCmd, SettingsEvt};
 use lattice_core::api::{Command, Event, ListDiff, RequestId, RoomId};
 
 use crate::t;
@@ -30,9 +31,17 @@ pub struct State {
     spaces: Vec<SpaceSummary>,
     /// The scope the core shows: the home or one space.
     scope: SpaceScope,
-    /// Whether the home also shows the rooms of the spaces. Kept while a space is selected, so
-    /// that going back home keeps the choice.
+    /// Whether the home also shows the rooms of the spaces: the last pending write when there is
+    /// one, else the confirmed value (see [`State::refresh_show_all`]). Kept while a space is
+    /// selected, so that going back home keeps the choice.
     show_all_rooms: bool,
+    /// The account setting `ALL_ROOMS_IN_HOME` as the server confirmed it (read or changed).
+    show_all_confirmed: bool,
+    /// The writes of the choice sent and not answered yet, oldest first, with the value written.
+    show_all_writes: Vec<(RequestId, bool)>,
+    /// Whether the account setting `ALL_ROOMS_IN_HOME` was asked for in this session: it is asked
+    /// with the first list of the spaces, and again after a reset.
+    setting_asked: bool,
     /// The spaces whose children the bar shows.
     expanded: HashSet<RoomId>,
     /// The context menu open, if any.
@@ -82,6 +91,9 @@ impl Default for State {
                 show_all_rooms: false,
             },
             show_all_rooms: false,
+            show_all_confirmed: false,
+            show_all_writes: Vec::new(),
+            setting_asked: false,
             expanded: HashSet::new(),
             menu: None,
             explored: None,
@@ -317,6 +329,14 @@ impl State {
     /// closes. A diff that does not apply empties the list, and then only the home check runs:
     /// the explore page stays open, since the next diff is a reset.
     pub fn on_spaces(&mut self, diff: ListDiff<SpaceSummary>) {
+        if !self.setting_asked {
+            self.setting_asked = true;
+            self.outbox.push(Command::Settings(SettingsCmd::Get {
+                request: RequestId::next(),
+                key: ALL_ROOMS_IN_HOME.key.to_owned(),
+                level: SettingLevel::Account,
+            }));
+        }
         let applied = match diff.apply(&mut self.spaces) {
             Ok(()) => true,
             Err(error) => {
@@ -388,6 +408,25 @@ impl State {
                     explored.page = Some(page.clone());
                 }
             }
+            Event::Settings(
+                SettingsEvt::Value {
+                    key,
+                    level: SettingLevel::Account,
+                    value,
+                    ..
+                }
+                | SettingsEvt::Changed {
+                    key,
+                    level: SettingLevel::Account,
+                    value,
+                },
+            ) if key == ALL_ROOMS_IN_HOME.key => {
+                self.show_all_confirmed = ALL_ROOMS_IN_HOME.read(value.as_ref());
+                self.refresh_show_all();
+            }
+            Event::Settings(SettingsEvt::Done { request }) => {
+                self.settle_show_all(request);
+            }
             Event::Rooms(RoomsEvt::Joined { request, .. }) => {
                 if let Some(Pending::Join(room)) = self.pending.remove(request) {
                     self.join_failed.remove(&room);
@@ -436,6 +475,9 @@ impl State {
                     // The levels stay unknown: the page keeps its changes hidden. A failed read
                     // keeps Add and Remove hidden until the explore view is reopened.
                     explored.permissions = None;
+                    return;
+                }
+                if self.settle_show_all(request) {
                     return;
                 }
                 if self.creating.as_ref() == Some(request) {
@@ -491,11 +533,7 @@ impl State {
                 }
                 self.refresh_rows();
             }
-            Message::ToggleShowAll => {
-                self.show_all_rooms = !self.show_all_rooms;
-                let home = self.home_scope();
-                self.set_scope(home);
-            }
+            Message::ToggleShowAll => self.toggle_show_all(),
             Message::OpenMenu(target, at) => self.menu = Some(OpenMenu { target, at }),
             Message::CloseMenu => {}
             Message::Explore(space) => self.explore(space),
@@ -649,6 +687,51 @@ impl State {
         SpaceScope::Home {
             show_all_rooms: self.show_all_rooms,
         }
+    }
+
+    /// Flips the show-all choice and writes it to the account setting. The choice shown changes
+    /// at once (see [`State::refresh_show_all`]); a refused write brings the confirmed value back.
+    fn toggle_show_all(&mut self) {
+        let request = RequestId::next();
+        let show = !self.show_all_rooms;
+        self.show_all_writes.push((request, show));
+        self.refresh_show_all();
+        self.outbox.push(Command::Settings(SettingsCmd::Set {
+            request,
+            key: ALL_ROOMS_IN_HOME.key.to_owned(),
+            level: SettingLevel::Account,
+            value: serde_json::json!(show),
+        }));
+    }
+
+    /// Sets the show-all choice shown: the last pending write when there is one, else the value
+    /// the server confirmed. When it changes and the home is shown, the home scope is sent again
+    /// so that the core shows the new rooms; in a space, the choice waits for the home.
+    fn refresh_show_all(&mut self) {
+        let show = self
+            .show_all_writes
+            .last()
+            .map_or(self.show_all_confirmed, |(_, value)| *value);
+        if self.show_all_rooms == show {
+            return;
+        }
+        self.show_all_rooms = show;
+        if matches!(self.scope, SpaceScope::Home { .. }) {
+            let home = self.home_scope();
+            self.set_scope(home);
+        }
+    }
+
+    /// Drops the write `request` once it is answered (done or refused), and shows the choice that
+    /// is then effective. Returns `false` when `request` is not a write of the choice.
+    fn settle_show_all(&mut self, request: &RequestId) -> bool {
+        let before = self.show_all_writes.len();
+        self.show_all_writes.retain(|(write, _)| write != request);
+        let settled = self.show_all_writes.len() != before;
+        if settled {
+            self.refresh_show_all();
+        }
+        settled
     }
 
     /// Sends the scope to the core, unless it is the one shown already.
@@ -1120,9 +1203,16 @@ mod tests {
     #[test]
     fn show_all_rooms_toggle_sends_home_scope() {
         let mut state = joined_state();
+        state.take_outbox();
         let _ = state.update(Message::ToggleShowAll);
+        let commands = state.take_outbox();
+        assert!(matches!(
+            settings_commands(&commands).as_slice(),
+            [SettingsCmd::Set { key, value, .. }]
+                if key == ALL_ROOMS_IN_HOME.key && value == &serde_json::json!(true)
+        ));
         assert_eq!(
-            scopes(state.take_outbox()),
+            scopes(commands),
             vec![SpaceScope::Home {
                 show_all_rooms: true
             }]
@@ -1134,6 +1224,260 @@ mod tests {
                 show_all_rooms: false
             }]
         );
+    }
+
+    /// The settings commands in `commands`.
+    fn settings_commands(commands: &[Command]) -> Vec<SettingsCmd> {
+        commands
+            .iter()
+            .filter_map(|command| match command {
+                Command::Settings(cmd) => Some(cmd.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The request of the `SettingsCmd::Set` in `commands`.
+    fn set_request(commands: &[Command]) -> RequestId {
+        commands
+            .iter()
+            .find_map(|command| match command {
+                Command::Settings(SettingsCmd::Set { request, .. }) => Some(*request),
+                _ => None,
+            })
+            .expect("a Set command")
+    }
+
+    /// The answer to a read of the account setting `key`, with `value`.
+    fn value_event(key: &str, value: Option<serde_json::Value>) -> Event {
+        Event::Settings(SettingsEvt::Value {
+            request: RequestId::next(),
+            key: key.to_owned(),
+            level: SettingLevel::Account,
+            value,
+        })
+    }
+
+    /// The change of the setting `key` at `level` to `value`.
+    fn changed_event(key: &str, level: SettingLevel, value: Option<serde_json::Value>) -> Event {
+        Event::Settings(SettingsEvt::Changed {
+            key: key.to_owned(),
+            level,
+            value,
+        })
+    }
+
+    #[test]
+    fn start_sends_all_rooms_setting_get() {
+        let mut state = State::default();
+        state.on_spaces(ListDiff::Reset(Vec::new()));
+        let commands = settings_commands(&state.take_outbox());
+        assert!(matches!(
+            commands.as_slice(),
+            [SettingsCmd::Get { key, level: SettingLevel::Account, .. }] if key == ALL_ROOMS_IN_HOME.key
+        ));
+        // Asked once per session: a later list does not ask again.
+        state.on_spaces(ListDiff::Reset(Vec::new()));
+        assert!(settings_commands(&state.take_outbox()).is_empty());
+    }
+
+    #[test]
+    fn setting_value_sets_show_all_and_home_scope() {
+        let mut state = joined_state();
+        state.take_outbox();
+        state.on_event(&value_event(
+            ALL_ROOMS_IN_HOME.key,
+            Some(serde_json::json!(true)),
+        ));
+        assert!(state.show_all_rooms);
+        assert_eq!(
+            scopes(state.take_outbox()),
+            vec![SpaceScope::Home {
+                show_all_rooms: true
+            }]
+        );
+        // An absent value is the default, false.
+        state.on_event(&value_event(ALL_ROOMS_IN_HOME.key, None));
+        assert!(!state.show_all_rooms);
+        assert_eq!(
+            scopes(state.take_outbox()),
+            vec![SpaceScope::Home {
+                show_all_rooms: false
+            }]
+        );
+        // In a space, the choice is kept for the home and no scope is sent.
+        let _ = state.update(Message::SelectSpace(RoomId::from("!a:x")));
+        state.take_outbox();
+        state.on_event(&value_event(
+            ALL_ROOMS_IN_HOME.key,
+            Some(serde_json::json!(true)),
+        ));
+        assert!(state.show_all_rooms);
+        assert!(scopes(state.take_outbox()).is_empty());
+    }
+
+    #[test]
+    fn setting_changed_elsewhere_updates_scope() {
+        let mut state = joined_state();
+        state.take_outbox();
+        state.on_event(&changed_event(
+            ALL_ROOMS_IN_HOME.key,
+            SettingLevel::Account,
+            Some(serde_json::json!(true)),
+        ));
+        assert!(state.show_all_rooms);
+        assert_eq!(
+            state.scope(),
+            &SpaceScope::Home {
+                show_all_rooms: true
+            }
+        );
+        assert_eq!(
+            scopes(state.take_outbox()),
+            vec![SpaceScope::Home {
+                show_all_rooms: true
+            }]
+        );
+        // The same value again changes nothing.
+        state.on_event(&changed_event(
+            ALL_ROOMS_IN_HOME.key,
+            SettingLevel::Account,
+            Some(serde_json::json!(true)),
+        ));
+        assert!(scopes(state.take_outbox()).is_empty());
+    }
+
+    #[test]
+    fn toggle_writes_account_setting() {
+        let mut state = joined_state();
+        state.take_outbox();
+        let _ = state.update(Message::ToggleShowAll);
+        let commands = state.take_outbox();
+        assert!(matches!(
+            settings_commands(&commands).as_slice(),
+            [SettingsCmd::Set { key, level: SettingLevel::Account, value, .. }]
+                if key == ALL_ROOMS_IN_HOME.key && value == &serde_json::json!(true)
+        ));
+        // The server echoes the change, then the answer: the choice stays on.
+        let request = set_request(&commands);
+        state.on_event(&changed_event(
+            ALL_ROOMS_IN_HOME.key,
+            SettingLevel::Account,
+            Some(serde_json::json!(true)),
+        ));
+        state.on_event(&Event::Settings(SettingsEvt::Done { request }));
+        assert!(state.show_all_rooms);
+        assert!(state.show_all_writes.is_empty());
+
+        let _ = state.update(Message::ToggleShowAll);
+        assert!(matches!(
+            settings_commands(&state.take_outbox()).as_slice(),
+            [SettingsCmd::Set { value, .. }] if value == &serde_json::json!(false)
+        ));
+    }
+
+    #[test]
+    fn refused_toggle_reverts() {
+        let mut state = joined_state();
+        state.take_outbox();
+        let _ = state.update(Message::ToggleShowAll);
+        let request = set_request(&state.take_outbox());
+        state.on_event(&Event::Error {
+            area: Area::Settings,
+            request: Some(request),
+            kind: ErrorKind::Forbidden,
+        });
+        assert!(!state.show_all_rooms);
+        assert_eq!(
+            scopes(state.take_outbox()),
+            vec![SpaceScope::Home {
+                show_all_rooms: false
+            }]
+        );
+    }
+
+    #[test]
+    fn refused_toggle_in_space_reverts_without_scope() {
+        let mut state = joined_state();
+        let _ = state.update(Message::SelectSpace(RoomId::from("!a:x")));
+        state.take_outbox();
+        let _ = state.update(Message::ToggleShowAll);
+        let request = set_request(&state.take_outbox());
+        state.on_event(&Event::Error {
+            area: Area::Settings,
+            request: Some(request),
+            kind: ErrorKind::Forbidden,
+        });
+        assert!(!state.show_all_rooms);
+        assert!(scopes(state.take_outbox()).is_empty());
+        assert_eq!(state.scope(), &SpaceScope::Space(RoomId::from("!a:x")));
+    }
+
+    #[test]
+    fn echo_of_older_write_keeps_newer_choice() {
+        let mut state = joined_state();
+        state.take_outbox();
+        // T1 turns the choice on, T2 turns it off before T1 is answered.
+        let _ = state.update(Message::ToggleShowAll);
+        let t1 = set_request(&state.take_outbox());
+        let _ = state.update(Message::ToggleShowAll);
+        let t2 = set_request(&state.take_outbox());
+        assert!(!state.show_all_rooms);
+        // The echo of T1 arrives: the confirmed value is on, but the last write is off.
+        state.on_event(&changed_event(
+            ALL_ROOMS_IN_HOME.key,
+            SettingLevel::Account,
+            Some(serde_json::json!(true)),
+        ));
+        assert!(!state.show_all_rooms);
+        assert!(scopes(state.take_outbox()).is_empty());
+        state.on_event(&Event::Settings(SettingsEvt::Done { request: t1 }));
+        assert!(!state.show_all_rooms);
+        assert!(scopes(state.take_outbox()).is_empty());
+        // The echo of T2 and its answer: the choice stays off, nothing is sent again.
+        state.on_event(&changed_event(
+            ALL_ROOMS_IN_HOME.key,
+            SettingLevel::Account,
+            Some(serde_json::json!(false)),
+        ));
+        state.on_event(&Event::Settings(SettingsEvt::Done { request: t2 }));
+        assert!(!state.show_all_rooms);
+        assert!(state.show_all_writes.is_empty());
+        assert!(scopes(state.take_outbox()).is_empty());
+        assert_eq!(
+            state.scope(),
+            &SpaceScope::Home {
+                show_all_rooms: false
+            }
+        );
+    }
+
+    #[test]
+    fn other_setting_keys_ignored() {
+        let mut state = joined_state();
+        state.take_outbox();
+        state.on_event(&value_event(
+            "ctrlFForSearch",
+            Some(serde_json::json!(true)),
+        ));
+        state.on_event(&changed_event(
+            "ctrlFForSearch",
+            SettingLevel::Account,
+            Some(serde_json::json!(true)),
+        ));
+        state.on_event(&changed_event(
+            ALL_ROOMS_IN_HOME.key,
+            SettingLevel::Device,
+            Some(serde_json::json!(true)),
+        ));
+        state.on_event(&Event::Settings(SettingsEvt::Value {
+            request: RequestId::next(),
+            key: ALL_ROOMS_IN_HOME.key.to_owned(),
+            level: SettingLevel::Device,
+            value: Some(serde_json::json!(true)),
+        }));
+        assert!(!state.show_all_rooms);
+        assert!(scopes(state.take_outbox()).is_empty());
     }
 
     #[test]

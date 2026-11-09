@@ -1,11 +1,17 @@
 //! Fixtures for the user settings dialog (W6, task 6.12a): plain `lattice_core::api` data, no
 //! network.
 
+use std::collections::BTreeMap;
+
 use lattice_core::api::crypto::{
     BackupStatus, CrossSigningStatus, CryptoStatus, DeviceVerification, RecoveryStatus,
 };
 use lattice_core::api::rooms::{AccountNotificationSettings, NotifyMode};
 use lattice_core::api::session::{OwnDevice, OwnDevices, Threepid, ThreepidMedium};
+use lattice_core::api::settings::{
+    ALL_ROOMS_IN_HOME, ALWAYS_SHOW_TIMESTAMPS, AUTOPLAY_GIFS, AUTOPLAY_VIDEO, SEND_READ_RECEIPTS,
+    SHOW_JOIN_LEAVES, TWELVE_HOUR_TIMESTAMPS,
+};
 use lattice_core::api::{DeviceId, MxcUri, UserId};
 use serde_json::{Value, json};
 use ui::screens::user_settings::appearance::{FONT_SCALE_KEY, HIGH_CONTRAST_KEY, THEME_KEY};
@@ -68,6 +74,24 @@ pub fn appearance_values(dark: bool) -> [(&'static str, Value); 3] {
             (FONT_SCALE_KEY, json!(1.0)),
         ]
     }
+}
+
+/// The stored Account settings of the Preferences and Sidebar fixtures: the keys that differ from
+/// the defaults. `all_rooms_in_home` sets the Home switch; `switched` turns the other stored
+/// choices the other way round, for `preferences_switched`. Absent keys read as their defaults.
+pub fn account_settings(all_rooms_in_home: bool, switched: bool) -> BTreeMap<String, Value> {
+    [
+        (ALL_ROOMS_IN_HOME.key, json!(all_rooms_in_home)),
+        (SEND_READ_RECEIPTS.key, json!(switched)),
+        (TWELVE_HOUR_TIMESTAMPS.key, json!(!switched)),
+        (ALWAYS_SHOW_TIMESTAMPS.key, json!(switched)),
+        (AUTOPLAY_GIFS.key, json!(true)),
+        (AUTOPLAY_VIDEO.key, json!(switched)),
+        (SHOW_JOIN_LEAVES.key, json!(false)),
+    ]
+    .into_iter()
+    .map(|(key, value)| (key.to_owned(), value))
+    .collect()
 }
 
 /// The own user of the fixtures.
