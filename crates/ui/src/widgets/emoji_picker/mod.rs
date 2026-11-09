@@ -23,13 +23,14 @@ mod view;
 
 use iced::widget;
 use iced::widget::operation;
-use iced::{Subscription, Task, event, keyboard};
+use iced::{Element, Subscription, Task, event, keyboard};
 use lattice_core::api::ListDiff;
 
 pub use data::{Emoji, Group, prewarm};
-pub use view::{HEIGHT, WIDTH, view};
+pub use view::{HEIGHT, WIDTH};
 
 use crate::t;
+use crate::widgets::dropdown;
 use crate::widgets::virtual_list;
 
 /// Cells in one row of the grid.
@@ -381,6 +382,12 @@ pub(crate) fn field_id() -> widget::Id {
     widget::Id::new(FIELD_ID)
 }
 
+/// The panel. Its Escape is captured here, so the dialog under the picker stays open when
+/// the picker closes on Escape (its subscription, see [`State::subscription`]).
+pub fn view(state: &State) -> Element<'_, Message> {
+    dropdown::capture_escape(view::view(state), true)
+}
+
 /// The keyboard of the picker: Escape closes it.
 fn key_message(
     event: iced::Event,
@@ -531,6 +538,15 @@ mod tests {
         let mut state = State::new(&[]);
         let _ = state.update(Message::Escape);
         assert_eq!(picked(&mut state), vec![Out::Closed]);
+    }
+
+    #[test]
+    fn escape_on_the_panel_is_captured_so_the_dialog_stays_open() {
+        let state = State::new(&[]);
+        let (element, seen) = dropdown::EscapeSpy::wrap(view(&state));
+        let mut sim = iced_test::simulator(element);
+        let _ = sim.tap_key(keyboard::Key::Named(keyboard::key::Named::Escape));
+        assert_eq!(*seen.borrow(), vec![true]);
     }
 
     #[test]

@@ -77,17 +77,54 @@ Each feature replaces the listed contract requests: mark them `done (<commit>)` 
   a snapshot of the room list (current space scope) when the dialog opens, not live; no
   integration manager, discovery (identity server), analytics, dehydrated device or
   "record client information" sections (no backing feature).
-- [ ] **F10 W6 wave-8 hand-over** (`w6-wave8-handover.md` in the shared notes):
-  - 6.12c (not started);
-  - Esc closes dialogs, then a Keyboard-tab row for it; `radio_group` disabled state (widget);
-  - Notifications gallery gaps: long-content and change-failed fixtures; ui-dump does not show
-    radio/toggle/dropdown labels;
-  - 6.9 rest: drag reorder, create-space wizard, space settings tabs; 6.5b formatting toggle;
-    room list "Settings" context entry.
-- [ ] **F11 Gaps from F4–F6**:
+- [x] **F10 W6 wave-8 hand-over** (partly: the 6.9 rest and 6.5b moved to wave 4):
+  Done: Esc closes dialogs (only when no widget took the key; an open dropdown and the emoji
+  picker capture it) and the Keyboard tab lists it; `radio_group_disabled`, used by Notifications
+  while it re-reads; Notifications long-content and change-failed fixtures; 6.12c Help & About
+  (version + copy, emoji attribution) and Labs (Developer mode, Show hidden events: stored only).
+  Gaps: Esc does not close an open dropdown menu (iced PickList keeps it private; only a click
+  does); ui-dump cannot show radio/toggle/dropdown values (iced widgets have no `operate`); no
+  clear-cache, debug logs or access token in Help; Voice & Video and Desktop tabs need platform
+  ports (W7: media devices, autostart, tray, spellcheck, hardware acceleration, menu bar).
+- [x] **F11 Gaps from F4–F6** (partly: what is left moved to wave 4):
+  Done: right-panel people/threads/files/pinned on `virtual_list` (people rebuilt only while shown
+  and when changed; the widget's generation now comes from a global counter so a cleared list
+  drops stale measures); a failed space permissions read is retried on the next hierarchy diff;
+  `UnableToDecrypt` needs no UI (tiles already render UTDs from `TimelineContent`; the event is for
+  logs). Blocked: accessible labels — iced 0.14 has no accessibility tree (no accesskit), so a
+  label would reach only our dump, not screen readers (decision for W9/Em: iced upgrade or fork).
+  Not done: space bar and explore list virtual lists; encrypted files paging (local index query).
   - virtual list for the right-panel lists (threads, files, pinned) and the people list, space
     bar, explore list (perf debt);
   - an accessible-label widget option (row and icon buttons have only a tooltip);
   - encrypted rooms' files list pages client-side (slow on big rooms; needs a local index);
   - a failed space permissions read keeps Add/Remove hidden until the explore view reopens (no retry);
   - `CryptoEvt::UnableToDecrypt` is emitted by the UTD hook but no UI consumes it.
+
+## Next features (wave 4)
+
+From the gaps above and the unchecked items of W1–W3 and W6. Same rules as wave 3.
+
+- [ ] **F12 Preference consumers** (from F8): read the `BoolSetting`s where they apply: timestamps
+  (12-hour, always shown), composer (Ctrl+Enter to send, Markdown, emoji suggestions, trailing
+  colon), timeline filters (join/leave, display-name and avatar changes, redaction placeholders,
+  hidden events from Labs), typing/read-receipt display, and sending of read receipts and typing
+  notifications (core).
+- [ ] **F13 Spaces, rest** (6.9): drag reorder of the space bar (space order account data),
+  create-space wizard (public/private, first rooms), space settings tabs; space bar and explore
+  list on `virtual_list`.
+- [ ] **F14 Small UI items** (6.5b, 6.9): composer formatting toggle; room list context menu
+  "Settings" entry.
+- [ ] **F15 Message actions** (3.15 + 6.10b): forward, view source, permalink, report.
+- [ ] **F16 Search UI** (6.14): room and all-rooms search on the now running local index.
+- [ ] **F17 Encrypted files list paging** (from F4): page the files list from the local index
+  instead of client-side.
+- [ ] **F18 Notifications panel and unread navigation** (6.13).
+- [ ] **F19 Drafts and slash commands** (3.16, 3.13a/b).
+- Later / elsewhere: 1.6 registration, 1.7 forgot password, 1.12 QR login, 1.13 multi-account,
+  1.14 presence; 2.15 room upgrade, 2.18 moderation extras, 2.19 A–Z sort; 3.7 media upload,
+  3.10 polls, 3.11 location, 3.12 voice, 3.14 link previews, 3.17 pills, 3.18 jump to date,
+  3.19 stickers, 3.20 event taps; 6.10a/c dialogs, 6.15 misc; Sessions extras (verify other
+  devices, filters, QR link) from F7; bulk invites live list from F9.
+- Blocked, decision for W9/Em: accessible labels (iced 0.14 has no accessibility tree); 6.12c
+  Voice & Video and Desktop (platform ports, W7).

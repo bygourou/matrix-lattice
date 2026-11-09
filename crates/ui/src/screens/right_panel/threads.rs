@@ -2,18 +2,18 @@
 //! Each row opens its thread in the timeline. The next page comes from the "Load more" button at
 //! the end of the list.
 
-use iced::widget::{column, container, scrollable, text};
+use iced::widget::{column, container, text};
 use iced::{Element, Length};
 use lattice_core::api::rooms::Member;
 use lattice_core::api::timeline::ThreadRoot;
 
-use super::{Message, Paged, back_button, display_name, paged_footer};
+use super::{Kind, Message, Paged, back_button, display_name, divided, is_last, paged_footer};
 use crate::t;
 use crate::theme::{self, fonts};
 use crate::widgets::button;
-use crate::widgets::separator;
 use crate::widgets::time::{ClockFormat, local_zone, timeline_time};
 use crate::widgets::tooltip::{self, Position};
+use crate::widgets::virtual_list;
 
 /// Renders the threads page: the rows so far, the state of the page in flight, and the footer.
 pub fn view<'a>(threads: &'a Paged<ThreadRoot>, members: &'a [Member]) -> Element<'a, Message> {
@@ -51,14 +51,14 @@ pub fn view<'a>(threads: &'a Paged<ThreadRoot>, members: &'a [Member]) -> Elemen
             );
         }
     } else {
-        let mut list = column![].spacing(tokens.space.x2).width(Length::Fill);
-        for (index, thread) in rows.iter().enumerate() {
-            list = list.push(row_view(thread, members));
-            if index + 1 < rows.len() {
-                list = list.push(separator::horizontal());
-            }
-        }
-        page = page.push(scrollable(list).height(Length::Fill));
+        page = page.push(
+            container(virtual_list::virtual_list(
+                threads.state(),
+                move |thread| divided(row_view(thread, members), is_last(rows, thread)),
+                |message| Message::List(Kind::Threads, message),
+            ))
+            .height(Length::Fill),
+        );
     }
 
     if let Some(footer) = paged_footer(

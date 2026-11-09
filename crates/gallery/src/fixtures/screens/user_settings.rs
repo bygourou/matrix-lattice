@@ -123,6 +123,18 @@ pub fn notification_settings_no_email() -> AccountNotificationSettings {
     }
 }
 
+/// The settings of [`notification_settings`], with twelve keywords and twelve addresses that get
+/// email notifications, for `notifications_long`.
+pub fn notification_settings_long() -> AccountNotificationSettings {
+    AccountNotificationSettings {
+        keywords: (1..=12).map(|index| format!("keyword{index}")).collect(),
+        email_addresses: (1..=12)
+            .map(|index| format!("alice{index}@example.org"))
+            .collect(),
+        ..notification_settings()
+    }
+}
+
 /// The crypto state of the own user: cross-signing set up, with the given device verification,
 /// key backup and recovery.
 pub fn crypto(

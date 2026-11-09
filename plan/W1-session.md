@@ -41,11 +41,12 @@ Reference (in `reference/element-web/`, see `docs/reference-map.md`): `apps/web/
 - [ ] **1.6 Registration** (M2) — UIA flows: dummy, terms, email, reCAPTCHA (open in
   browser fallback), OIDC registration via MAS.
 - [ ] **1.7 Forgot password** (M2) — email token flow, sign out other devices option.
-- [ ] **1.8 Profile** (M2) — get/set display name, avatar upload, own user profile evt.
-- [ ] **1.9 3PIDs** (M3) — list/add/remove emails & phones (with UIA), password change.
-- [ ] **1.10 Sessions manager** (M3) — list devices (name, last seen IP/time, verified),
+- [x] **1.8 Profile** (M2) — get/set display name, avatar upload, own user profile evt.
+- [x] **1.9 3PIDs** (M3) — list/add/remove emails & phones (with UIA), password change.
+- [x] **1.10 Sessions manager** (M3) — list devices (name, last seen IP/time, verified),
   rename, sign out one/many (UIA), current-session details.
-- [ ] **1.11 Deactivate account** (M3) — UIA, erase option.
+  Done in W11: 1.8, 1.9 (emails; no phone numbers), 1.11 in F2; 1.10 in F7.
+- [x] **1.11 Deactivate account** (M3) — UIA, erase option.
 - [ ] **1.12 QR login (MSC4108)** (M3) — show/scan QR to sign in a new device via
   `matrix-sdk` qr-login feature.
 - [ ] **1.13 Multi-account** (M3) — N sessions side-by-side, `AccountId` in every

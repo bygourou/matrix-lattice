@@ -22,7 +22,7 @@ use super::{heading, line};
 use crate::t;
 use crate::theme::{self, Tokens};
 use crate::widgets::button;
-use crate::widgets::radio::radio_group;
+use crate::widgets::radio::radio_group_disabled;
 use crate::widgets::text_field::text_field;
 use crate::widgets::toggle::toggle;
 
@@ -376,7 +376,7 @@ fn loaded<'a>(
             t!("w6-user-settings-notif-error"),
         ));
     }
-    items.push(default_section(settings, tokens));
+    items.push(default_section(settings, editable, tokens));
     items.push(mentions_section(settings, draft, editable, tokens));
     items.push(other_section(settings, editable, tokens));
     items.push(email_section(settings, emails, editable, tokens));
@@ -399,6 +399,7 @@ fn email_addresses(threepids: &[Threepid]) -> Vec<String> {
 /// The default mode of direct messages and of group chats.
 fn default_section<'a>(
     settings: &AccountNotificationSettings,
+    editable: bool,
     tokens: &Tokens,
 ) -> Element<'a, Message> {
     let all = t!("w6-user-settings-notif-all-messages");
@@ -415,6 +416,7 @@ fn default_section<'a>(
             &options,
             settings.direct_messages,
             ChatCategory::DirectMessages,
+            editable,
         ),
         choice_group(
             tokens,
@@ -422,6 +424,7 @@ fn default_section<'a>(
             &options,
             settings.group_chats,
             ChatCategory::GroupChats,
+            editable,
         ),
     ]
     .spacing(tokens.space.x2)
@@ -429,12 +432,14 @@ fn default_section<'a>(
 }
 
 /// One kind of chat and its radio group. A mode the options do not offer leaves no radio selected.
+/// When not `editable`, the radios are disabled.
 fn choice_group<'a>(
     tokens: &Tokens,
     label: String,
     options: &[(NotifyMode, &str)],
     value: NotifyMode,
     category: ChatCategory,
+    editable: bool,
 ) -> Element<'a, Message> {
     let selected = options
         .iter()
@@ -442,9 +447,12 @@ fn choice_group<'a>(
         .then_some(value);
     column![
         line(tokens, tokens.colors.text_primary, label),
-        radio_group(options, selected, move |mode| {
-            Message::SetDefault(category, mode)
-        }),
+        radio_group_disabled(
+            options,
+            selected,
+            move |mode| Message::SetDefault(category, mode),
+            !editable,
+        ),
     ]
     .spacing(tokens.space.x2)
     .into()

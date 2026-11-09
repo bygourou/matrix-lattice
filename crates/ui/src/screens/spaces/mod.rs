@@ -163,6 +163,8 @@ struct Explored {
     page: Option<HierarchyPage>,
     /// The read of our power levels in the space, while it is in flight.
     permissions: Option<RequestId>,
+    /// Whether the last read of our power levels failed: the next hierarchy diff reads them again.
+    permissions_failed: bool,
     /// Whether our power level reaches the one that adds children to the space. `false` until
     /// the levels are read, so the page offers no change it cannot make.
     can_manage: bool,
@@ -389,6 +391,15 @@ impl State {
             explored.children.clear();
         }
         explored.loaded = true;
+        if explored.permissions_failed {
+            let request = RequestId::next();
+            explored.permissions_failed = false;
+            explored.permissions = Some(request);
+            self.outbox.push(Command::Rooms(RoomsCmd::GetPermissions {
+                request,
+                room: space.clone(),
+            }));
+        }
     }
 
     /// Applies a core event: the pagination of the explored hierarchy, and the answers of the
@@ -472,9 +483,10 @@ impl State {
                     .as_mut()
                     .filter(|explored| explored.permissions == Some(*request))
                 {
-                    // The levels stay unknown: the page keeps its changes hidden. A failed read
-                    // keeps Add and Remove hidden until the explore view is reopened.
+                    // The levels stay unknown: the page keeps its changes hidden until the next
+                    // hierarchy diff reads them again.
                     explored.permissions = None;
+                    explored.permissions_failed = true;
                     return;
                 }
                 if self.settle_show_all(request) {
@@ -762,6 +774,7 @@ impl State {
             loaded: false,
             page: None,
             permissions: Some(request),
+            permissions_failed: false,
             can_manage: false,
         });
         self.adding = None;
@@ -1975,6 +1988,30 @@ mod tests {
                 .map(|(space, _)| space.as_str().to_owned()),
             Some("!a:x".to_owned())
         );
+        assert!(state.take_outbox().is_empty());
+    }
+
+    #[test]
+    fn explore_permissions_retried_on_next_diff_after_error() {
+        let mut state = joined_state();
+        let _ = state.update(Message::Explore(RoomId::from("!a:x")));
+        let request = permissions_request(&state.take_outbox());
+        state.on_event(&Event::Error {
+            area: Area::Rooms,
+            request: Some(request),
+            kind: ErrorKind::Network,
+        });
+
+        state.on_children(
+            &RoomId::from("!a:x"),
+            ListDiff::Reset(vec![child("!a:x", true), child("!c:x", false)]),
+        );
+        let retry = permissions_request(&state.take_outbox());
+        assert_ne!(retry, request);
+        state.on_event(&permissions_event(retry, "!a:x", 100, None));
+        assert!(state.can_manage());
+
+        state.on_children(&RoomId::from("!a:x"), ListDiff::Reset(Vec::new()));
         assert!(state.take_outbox().is_empty());
     }
 

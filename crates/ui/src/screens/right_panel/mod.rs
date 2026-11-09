@@ -16,7 +16,7 @@ mod threads;
 use std::collections::HashSet;
 
 use iced::widget::{column, container, text};
-use iced::{Element, Length, Task};
+use iced::{Element, Length, Padding, Task};
 use lattice_core::api::media::MediaRef;
 use lattice_core::api::rooms::{Member, MemberState, RoomSummary, RoomsCmd, RoomsEvt};
 use lattice_core::api::timeline::{RoomFile, ThreadRoot};
@@ -28,6 +28,8 @@ use crate::t;
 use crate::theme::{self, fonts};
 use crate::widgets::button;
 use crate::widgets::icon::{self, Icon};
+use crate::widgets::separator;
+use crate::widgets::virtual_list::{self, State as ListState};
 
 /// Power level from which a member is a moderator.
 const MODERATOR_POWER: i64 = 50;
@@ -47,6 +49,8 @@ pub struct State {
     summary: Option<RoomSummary>,
     /// The members of the open room, in the core's order.
     members: Vec<Member>,
+    /// The rows of the people list, built from `members` and the filter.
+    people: people::Rows,
     /// Whether the member list got its first diff for the open room.
     members_loaded: bool,
     /// The page shown.
@@ -103,13 +107,14 @@ pub enum Page {
 
 /// A paginated list from the server: the rows so far, the token of the next page, and the page
 /// in flight. The first page replaces the rows, the next ones are appended. An answer for a
-/// request that is not the one awaited is ignored.
+/// request that is not the one awaited is ignored. The rows are a virtualised list: the first
+/// page is a `Reset`, the next ones are `Append`s.
 #[derive(Debug)]
 pub struct Paged<T> {
     /// The page whose answer is awaited.
     pending: Option<Pending>,
-    /// The rows so far, in the server's order.
-    rows: Vec<T>,
+    /// The rows so far, in the server's order, on the virtualised list.
+    list: ListState<T>,
     /// The token of the next page; `None` at the end of the list.
     next: Option<String>,
     /// At least one page was answered, the empty ones included.
@@ -129,7 +134,7 @@ impl<T> Default for Paged<T> {
     fn default() -> Self {
         Self {
             pending: None,
-            rows: Vec::new(),
+            list: ListState::new(Vec::new()),
             next: None,
             loaded: false,
             failed: false,
@@ -180,11 +185,12 @@ impl<T> Paged<T> {
         let Some(pending) = self.take_pending(request) else {
             return false;
         };
-        if pending.first {
-            self.rows = rows;
+        let diff = if pending.first {
+            ListDiff::Reset(rows)
         } else {
-            self.rows.extend(rows);
-        }
+            ListDiff::Append(rows)
+        };
+        self.list.apply_diff(diff);
         self.next = next;
         self.loaded = true;
         self.failed = false;
@@ -213,7 +219,17 @@ impl<T> Paged<T> {
 
     /// The rows so far.
     pub fn rows(&self) -> &[T] {
-        &self.rows
+        self.list.items()
+    }
+
+    /// The virtualised list of the rows, for the view.
+    pub fn state(&self) -> &ListState<T> {
+        &self.list
+    }
+
+    /// Handles a message of the rows' list (scroll, measures).
+    pub fn update(&mut self, message: virtual_list::Message) -> Task<virtual_list::Message> {
+        self.list.update(message)
     }
 
     /// Whether a page is in flight.
@@ -262,9 +278,24 @@ impl Confirm {
     }
 }
 
+/// The virtualised lists of the panel, for the messages that scroll or measure their rows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    /// The people list.
+    People,
+    /// The pinned messages.
+    Pinned,
+    /// The threads.
+    Threads,
+    /// The files.
+    Files,
+}
+
 /// Screen messages.
 #[derive(Debug, Clone)]
 pub enum Message {
+    /// A message of one of the lists (see [`Kind`]): scroll or row measure.
+    List(Kind, virtual_list::Message),
     /// Opens the people list.
     OpenPeople,
     /// Opens the info of a member of the people list.
@@ -340,6 +371,7 @@ impl State {
     pub fn set_room(&mut self, room: Option<RoomId>, summary: Option<RoomSummary>) {
         if self.room_id != room {
             self.members.clear();
+            self.people = people::Rows::default();
             self.members_loaded = false;
             self.page = Page::Summary;
             self.filter.clear();
@@ -379,6 +411,7 @@ impl State {
             tracing::warn!(%error, "member list diff did not apply");
             self.members.clear();
         }
+        self.refresh_people();
         self.members_loaded = true;
         self.leave_departed_member();
     }
@@ -478,6 +511,7 @@ impl State {
     /// Handles a message.
     pub fn update(&mut self, message: Message) -> Task<Message> {
         match message {
+            Message::List(kind, message) => return self.list_update(kind, message),
             Message::OpenPeople => self.set_page(Page::People),
             Message::OpenMember(user) => {
                 if self.is_listed(&user) {
@@ -525,7 +559,12 @@ impl State {
                 self.failed = false;
                 self.set_page(page);
             }
-            Message::Filter(filter) => self.filter = filter,
+            Message::Filter(filter) => {
+                self.filter = filter;
+                // A fresh list: the filtered rows start at the top.
+                self.people = people::Rows::default();
+                self.refresh_people();
+            }
             Message::Invite => {
                 if let Some(room) = self.room_id.clone() {
                     self.intents.push(Intent::Invite(room));
@@ -595,7 +634,7 @@ impl State {
                 let joined = self.members_loaded.then(|| self.joined_count());
                 summary::view(room, self.summary.as_ref(), joined)
             }
-            Page::People => people::view(self.people(), self.filter.as_str()),
+            Page::People => people::view(&self.people, self.filter.as_str()),
             Page::Pinned => pinned::view(&self.pinned, &self.members, self.failed),
             Page::Threads => threads::view(&self.threads, &self.members),
             Page::Files => files::view(&self.files, &self.members),
@@ -614,7 +653,7 @@ impl State {
                     };
                     member::view(member, actions)
                 }
-                None => people::view(self.people(), self.filter.as_str()),
+                None => people::view(&self.people, self.filter.as_str()),
             },
         }
     }
@@ -783,6 +822,9 @@ impl State {
     fn set_page(&mut self, page: Page) {
         self.cancel_confirm();
         self.page = page;
+        if self.page == Page::People {
+            self.refresh_people();
+        }
     }
 
     /// Drops the kick or ban waiting for its confirmation, and its reason.
@@ -911,20 +953,42 @@ impl State {
             .count()
     }
 
-    /// The rows of the people list: the joined members, then the invited ones, the ones
-    /// matching the filter only. The filter is lowercased once here, not per row.
-    fn people(&self) -> Vec<&Member> {
-        let needle = self.filter.to_lowercase();
-        let mut rows: Vec<&Member> = self
-            .members
-            .iter()
-            .filter(|member| member.state == MemberState::Joined && matches_filter(member, &needle))
-            .collect();
-        rows.extend(self.members.iter().filter(|member| {
-            member.state == MemberState::Invited && matches_filter(member, &needle)
-        }));
-        rows
+    /// Rebuilds the rows of the people list from the members and the filter. Only while the
+    /// People page is shown: the rows are rebuilt again when it opens.
+    fn refresh_people(&mut self) {
+        if self.page != Page::People {
+            return;
+        }
+        let people = people_of(&self.members, &self.filter);
+        self.people.reset(&people);
     }
+
+    /// Routes a message of one of the virtualised lists to that list.
+    fn list_update(&mut self, kind: Kind, message: virtual_list::Message) -> Task<Message> {
+        let task = match kind {
+            Kind::People => self.people.update(message),
+            Kind::Pinned => self.pinned.update(message),
+            Kind::Threads => self.threads.update(message),
+            Kind::Files => self.files.update(message),
+        };
+        task.map(move |message| Message::List(kind, message))
+    }
+}
+
+/// The rows of the people list: the joined members, then the invited ones, the ones matching
+/// the filter only. The filter is lowercased once here, not per row.
+fn people_of<'a>(members: &'a [Member], filter: &str) -> Vec<&'a Member> {
+    let needle = filter.to_lowercase();
+    let mut rows: Vec<&Member> = members
+        .iter()
+        .filter(|member| member.state == MemberState::Joined && matches_filter(member, &needle))
+        .collect();
+    rows.extend(
+        members.iter().filter(|member| {
+            member.state == MemberState::Invited && matches_filter(member, &needle)
+        }),
+    );
+    rows
 }
 
 /// Whether a member is in the people list.
@@ -998,6 +1062,28 @@ fn back_button<'a>() -> Element<'a, Message> {
     .spacing(tokens.space.x1)
     .align_y(iced::alignment::Vertical::Center);
     button::content(content, Some(Message::Back)).into()
+}
+
+/// Whether `item` is the last of `items`, by address: the row closure of a virtual list gets no
+/// index, so the separator under each row but the last one is decided this way. It holds because
+/// the closure gets references into the same `items` buffer (zero-sized `T` is not supported: all
+/// zero-sized items share one address).
+fn is_last<T>(items: &[T], item: &T) -> bool {
+    items.last().is_some_and(|last| std::ptr::eq(last, item))
+}
+
+/// A row of a list, with the separator and the gap under it unless it is the last row. The gap
+/// is padding: the virtual list stacks its rows without spacing.
+fn divided<'a>(row: Element<'a, Message>, last: bool) -> Element<'a, Message> {
+    if last {
+        return row;
+    }
+    let tokens = theme::active();
+    column![row, separator::horizontal()]
+        .spacing(tokens.space.x2)
+        .width(Length::Fill)
+        .padding(Padding::ZERO.bottom(tokens.space.x2))
+        .into()
 }
 
 /// The end of a paginated list: the page in flight (once there are rows), the failure of the
@@ -1107,8 +1193,18 @@ mod tests {
         state
     }
 
-    fn ids(rows: Vec<&Member>) -> Vec<&str> {
-        rows.iter().map(|member| member.id.as_str()).collect()
+    /// The user IDs of the member rows of the people list, in order (section labels skipped).
+    fn people_ids(state: &State) -> Vec<&str> {
+        state
+            .people
+            .state()
+            .items()
+            .iter()
+            .filter_map(|row| match row {
+                people::Row::Member(member) => Some(member.id.as_str()),
+                people::Row::Section(_) => None,
+            })
+            .collect()
     }
 
     fn pinned_event(event: &str, sender: &str, body: Option<&str>) -> PinnedEvent {
@@ -1255,21 +1351,117 @@ mod tests {
     }
 
     #[test]
+    fn people_list_applies_member_diffs() {
+        let mut state = panel(sample());
+        let _ = state.update(Message::OpenPeople);
+        assert_eq!(
+            people_ids(&state),
+            [
+                "@alice:lattice.test",
+                "@bob:lattice.test",
+                "@carol:lattice.test",
+                "@dave:lattice.test",
+            ]
+        );
+
+        // Carol leaves the room: her row goes, the rest keep their order.
+        state.on_members(ListDiff::Remove { index: 2 });
+        assert_eq!(
+            people_ids(&state),
+            [
+                "@alice:lattice.test",
+                "@bob:lattice.test",
+                "@dave:lattice.test",
+            ]
+        );
+
+        // Eve joins: a joined member lands before the invited section.
+        state.on_members(ListDiff::Insert {
+            index: 3,
+            value: member("@eve:lattice.test", Some("Eve"), 0, MemberState::Joined),
+        });
+        assert_eq!(
+            people_ids(&state),
+            [
+                "@alice:lattice.test",
+                "@bob:lattice.test",
+                "@eve:lattice.test",
+                "@dave:lattice.test",
+            ]
+        );
+        let sections: Vec<MemberState> = state
+            .people
+            .state()
+            .items()
+            .iter()
+            .filter_map(|row| match row {
+                people::Row::Section(section) => Some(*section),
+                people::Row::Member(_) => None,
+            })
+            .collect();
+        assert_eq!(sections, [MemberState::Joined, MemberState::Invited]);
+    }
+
+    #[test]
+    fn people_rebuild_with_equal_rows_keeps_generation() {
+        let mut state = panel(sample());
+        let _ = state.update(Message::OpenPeople);
+        let generation = state.people.list.generation();
+
+        state.refresh_people();
+        state.on_members(ListDiff::Set {
+            index: 0,
+            value: sample()[0].clone(),
+        });
+        assert_eq!(state.people.list.generation(), generation);
+
+        // A real change does go through.
+        state.on_members(ListDiff::Remove { index: 0 });
+        assert_ne!(state.people.list.generation(), generation);
+    }
+
+    #[test]
+    fn people_offset_is_zero_after_room_or_filter_change() {
+        let mut state = panel(sample());
+        let _ = state.update(Message::OpenPeople);
+        let generation = state.people.list.generation();
+        let _ = state.people.list.update(virtual_list::Message::Measured {
+            generation,
+            index: 0,
+            height: 40.0,
+        });
+        let _ = state.people.list.scroll_to(2);
+        assert!(state.people.list.offset() > 0.0);
+
+        let _ = state.update(Message::Filter("a".to_owned()));
+        assert_eq!(state.people.list.offset(), 0.0);
+
+        let _ = state.people.list.scroll_to(2);
+        assert!(state.people.list.offset() > 0.0);
+        state.set_room(
+            Some(RoomId::from("!b:lattice.test")),
+            Some(room("!b:lattice.test")),
+        );
+        assert_eq!(state.people.list.offset(), 0.0);
+    }
+
+    #[test]
     fn filter_matches_name_and_id() {
         let mut state = panel(sample());
+        let _ = state.update(Message::OpenPeople);
 
         let _ = state.update(Message::Filter("ALI".to_owned()));
-        assert_eq!(ids(state.people()), ["@alice:lattice.test"]);
+        assert_eq!(people_ids(&state), ["@alice:lattice.test"]);
 
         let _ = state.update(Message::Filter("bob:latt".to_owned()));
-        assert_eq!(ids(state.people()), ["@bob:lattice.test"]);
+        assert_eq!(people_ids(&state), ["@bob:lattice.test"]);
 
         // A member without a display name matches on the user ID.
         let _ = state.update(Message::Filter("CAROL".to_owned()));
-        assert_eq!(ids(state.people()), ["@carol:lattice.test"]);
+        assert_eq!(people_ids(&state), ["@carol:lattice.test"]);
 
         let _ = state.update(Message::Filter(String::new()));
-        assert_eq!(state.people().len(), 4);
+        assert_eq!(people_ids(&state).len(), 4);
     }
 
     #[test]
@@ -1287,11 +1479,12 @@ mod tests {
                 MemberState::Joined,
             ),
         ];
-        let state = panel(state_members);
+        let mut state = panel(state_members);
+        let _ = state.update(Message::OpenPeople);
 
         // Joined first, then invited; banned, left and knocking members are not listed.
         assert_eq!(
-            ids(state.people()),
+            people_ids(&state),
             [
                 "@bob:lattice.test",
                 "@alice:lattice.test",
@@ -1612,6 +1805,56 @@ mod tests {
             }
             other => panic!("expected one UnpinEvent, got {other:?}"),
         }
+    }
+
+    /// The event IDs of the rows of the pinned list, as the list shows them.
+    fn pinned_row_ids(state: &State) -> Vec<EventId> {
+        state
+            .pinned
+            .state()
+            .items()
+            .iter()
+            .map(|row| row.event.clone())
+            .collect()
+    }
+
+    #[test]
+    fn pinned_rows_follow_unpin_and_failure() {
+        let mut state = pinned_panel();
+        assert_eq!(
+            pinned_row_ids(&state),
+            [EventId::from("$one"), EventId::from("$two")]
+        );
+
+        let _ = state.update(Message::Unpin(EventId::from("$one")));
+        assert_eq!(pinned_row_ids(&state), [EventId::from("$two")]);
+        let request = match state.take_outbox().as_slice() {
+            [Command::Rooms(RoomsCmd::UnpinEvent { request, .. })] => *request,
+            other => panic!("expected one UnpinEvent, got {other:?}"),
+        };
+
+        state.on_event(&Event::Error {
+            area: Area::Rooms,
+            request: Some(request),
+            kind: ErrorKind::Network,
+        });
+        assert_eq!(
+            pinned_row_ids(&state),
+            [EventId::from("$one"), EventId::from("$two")]
+        );
+    }
+
+    #[test]
+    fn pinned_rows_follow_unpin_done() {
+        let mut state = pinned_panel();
+        let _ = state.update(Message::Unpin(EventId::from("$two")));
+        let request = match state.take_outbox().as_slice() {
+            [Command::Rooms(RoomsCmd::UnpinEvent { request, .. })] => *request,
+            other => panic!("expected one UnpinEvent, got {other:?}"),
+        };
+
+        state.on_event(&Event::Rooms(RoomsEvt::ActionDone { request }));
+        assert_eq!(pinned_row_ids(&state), [EventId::from("$one")]);
     }
 
     #[test]
@@ -2119,6 +2362,79 @@ mod tests {
             None,
         );
         assert_eq!(state.threads().rows().len(), 1);
+    }
+
+    #[test]
+    fn threads_pages_append_to_list() {
+        let mut state = panel(sample());
+        let _ = state.update(Message::OpenThreads);
+        let (request, _) = threads_command(&mut state);
+        answer_threads(
+            &mut state,
+            request,
+            vec![
+                thread_root("$t1", "@alice:lattice.test", "First"),
+                thread_root("$t2", "@bob:lattice.test", "Second"),
+            ],
+            Some("tok-1"),
+        );
+
+        let _ = state.update(Message::LoadMoreThreads);
+        let (next_request, _) = threads_command(&mut state);
+        answer_threads(
+            &mut state,
+            next_request,
+            vec![thread_root("$t3", "@carol:lattice.test", "Third")],
+            None,
+        );
+
+        let bodies: Vec<&str> = state
+            .threads()
+            .state()
+            .items()
+            .iter()
+            .map(|thread| thread.body.as_deref().unwrap_or_default())
+            .collect();
+        assert_eq!(bodies, ["First", "Second", "Third"]);
+        assert!(!state.threads().has_next());
+    }
+
+    #[test]
+    fn files_reset_on_room_change() {
+        let mut state = panel(sample());
+        let _ = state.update(Message::OpenFiles);
+        let (request, _) = files_command(&mut state);
+        answer_files(
+            &mut state,
+            request,
+            vec![room_file("$f1", "a.pdf")],
+            Some("page-2"),
+        );
+        assert_eq!(state.files().state().items().len(), 1);
+
+        // Another room: the rows go with the page.
+        state.set_room(
+            Some(RoomId::from("!b:lattice.test")),
+            Some(room("!b:lattice.test")),
+        );
+        assert!(state.files().state().items().is_empty());
+
+        // Back in the first room, the list starts from its first page: no row is kept.
+        state.set_room(
+            Some(RoomId::from("!a:lattice.test")),
+            Some(room("!a:lattice.test")),
+        );
+        let _ = state.update(Message::OpenFiles);
+        let (request, _) = files_command(&mut state);
+        answer_files(&mut state, request, vec![room_file("$f2", "b.png")], None);
+        let names: Vec<&str> = state
+            .files()
+            .state()
+            .items()
+            .iter()
+            .map(|file| file.body.as_str())
+            .collect();
+        assert_eq!(names, ["b.png"]);
     }
 
     #[test]
