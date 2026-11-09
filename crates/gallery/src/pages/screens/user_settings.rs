@@ -3,17 +3,23 @@
 //! messages of the view to it. The intents the state queues are logged. Fixtures are plain
 //! `lattice_core::api` data; no network.
 
+use std::path::PathBuf;
+
 use iced::Element;
+use lattice_core::api::crypto::CryptoStatus;
+use lattice_core::api::crypto::{BackupStatus, DeviceVerification, RecoveryStatus, SecretString};
 use lattice_core::api::rooms::{RoomsCmd, RoomsEvt};
 use lattice_core::api::session::{EmailValidation, Password};
 use lattice_core::api::{
-    Area, Command, ErrorKind, Event, RequestId, SessionCmd, SessionEvt, SettingsCmd, SettingsEvt,
+    Area, Command, CryptoCmd, CryptoEvt, ErrorKind, Event, RequestId, SessionCmd, SessionEvt,
+    SettingsCmd, SettingsEvt,
 };
 use ui::app;
 use ui::extensions::{ExtCtx, Extensions};
 use ui::screens::call;
 use ui::screens::extras;
 use ui::screens::user_settings::account;
+use ui::screens::user_settings::encryption;
 use ui::screens::user_settings::security;
 use ui::screens::user_settings::{Intent, Message, Section, State};
 
@@ -32,9 +38,17 @@ use crate::registry::{Page, PageMsg, PageView};
 /// notifications), the Security & Privacy tab (`security`: three ignored users; `security_loading`:
 /// no answer yet; `security_empty`: no ignored user; `security_failed`: the load fails;
 /// `security_long`: twelve ignored users; `security_unignoring`: the first user's unignore is in
-/// flight; `security_unignore_failed`: that unignore was refused), the Appearance tab (`appearance`: the defaults;
-/// `appearance_dark`: dark theme, high contrast, text at 125 %), `keyboard` (the shortcuts), and
-/// `closed` (no dialog open).
+/// flight; `security_unignore_failed`: that unignore was refused), the Encryption tab (`encryption`:
+/// this device verified, recovery on, key backup on; `encryption_loading`: no status yet;
+/// `encryption_unverified`: this device not verified; `encryption_recovery_disabled`: recovery off;
+/// `encryption_recovery_incomplete`: recovery on, keys missing; `encryption_turn_off_confirm`: the
+/// turning off of recovery is asked; `encryption_turn_off_busy`: that turning off is in flight;
+/// `encryption_turn_off_failed`: that turning off was refused; `encryption_not_set_up`: no
+/// cross-signing yet; `encryption_dark`: the dark look; `encryption_export_form`: the export
+/// passphrases typed; `encryption_export_failed`: the export was refused; `encryption_import_form`:
+/// a file chosen and its passphrase typed; `encryption_import_done`: the keys imported),
+/// the Appearance tab (`appearance`: the defaults; `appearance_dark`: dark theme, high contrast,
+/// text at 125 %), `keyboard` (the shortcuts), and `closed` (no dialog open).
 pub fn page() -> Page {
     Page {
         name: "user_settings",
@@ -60,6 +74,20 @@ pub fn page() -> Page {
             "security_long",
             "security_unignoring",
             "security_unignore_failed",
+            "encryption",
+            "encryption_loading",
+            "encryption_unverified",
+            "encryption_recovery_disabled",
+            "encryption_recovery_incomplete",
+            "encryption_turn_off_confirm",
+            "encryption_turn_off_busy",
+            "encryption_turn_off_failed",
+            "encryption_not_set_up",
+            "encryption_dark",
+            "encryption_export_form",
+            "encryption_export_failed",
+            "encryption_import_form",
+            "encryption_import_done",
             "appearance",
             "appearance_dark",
             "keyboard",
@@ -76,6 +104,7 @@ fn build(fixture: &str) -> Box<dyn PageView> {
         "account_no_user" => state.open(None),
         _ => state.open(Some(fixtures::own_user())),
     }
+    state.set_crypto_status(crypto_status(fixture));
     let section = match fixture {
         "notifications"
         | "notifications_loading"
@@ -88,6 +117,20 @@ fn build(fixture: &str) -> Box<dyn PageView> {
         | "security_long"
         | "security_unignoring"
         | "security_unignore_failed" => Some(Section::Security),
+        "encryption"
+        | "encryption_loading"
+        | "encryption_unverified"
+        | "encryption_recovery_disabled"
+        | "encryption_recovery_incomplete"
+        | "encryption_turn_off_confirm"
+        | "encryption_turn_off_busy"
+        | "encryption_turn_off_failed"
+        | "encryption_not_set_up"
+        | "encryption_dark"
+        | "encryption_export_form"
+        | "encryption_export_failed"
+        | "encryption_import_form"
+        | "encryption_import_done" => Some(Section::Encryption),
         "appearance" | "appearance_dark" => Some(Section::Appearance),
         "keyboard" => Some(Section::Keyboard),
         _ => None,
@@ -159,6 +202,46 @@ fn drive(page: &mut SettingsPage, fixture: &str) {
                 page.answer(&failure(Area::Rooms, request));
             }
         }
+        "encryption_turn_off_confirm" => {
+            page.encryption(encryption::Message::AskTurnOff);
+        }
+        "encryption_turn_off_failed" => {
+            page.encryption(encryption::Message::AskTurnOff);
+            if let Some(request) = page.encryption(encryption::Message::ConfirmTurnOff) {
+                page.answer(&failure(Area::Crypto, request));
+            }
+        }
+        "encryption_turn_off_busy" => {
+            page.encryption(encryption::Message::AskTurnOff);
+            let _ = page.encryption(encryption::Message::ConfirmTurnOff);
+        }
+        "encryption_export_form" => export_passphrases(page),
+        "encryption_export_failed" => {
+            export_passphrases(page);
+            page.encryption(encryption::Message::ExportKeys);
+            if let Some(request) = page.export_path(Some(PathBuf::from(KEYS_FILE))) {
+                page.answer(&failure(Area::Crypto, request));
+            }
+        }
+        "encryption_import_form" => {
+            choose_keys_file(page);
+            page.encryption(encryption::Message::ImportPassphrase(passphrase(
+                IMPORT_PASSPHRASE,
+            )));
+        }
+        "encryption_import_done" => {
+            choose_keys_file(page);
+            page.encryption(encryption::Message::ImportPassphrase(passphrase(
+                IMPORT_PASSPHRASE,
+            )));
+            if let Some(request) = page.encryption(encryption::Message::ImportKeys) {
+                page.answer(&Event::Crypto(CryptoEvt::RoomKeysImported {
+                    request,
+                    imported: 3,
+                    total: 5,
+                }));
+            }
+        }
         _ => {}
     }
 }
@@ -166,9 +249,71 @@ fn drive(page: &mut SettingsPage, fixture: &str) {
 /// The address of the adding-an-address fixture.
 const BOB: &str = "bob@example.org";
 
+/// The file the keys of the Encryption fixtures are exported to or imported from.
+const KEYS_FILE: &str = "keys.txt";
+
+/// The passphrase the export fixtures type, twice.
+const EXPORT_PASSPHRASE: &str = "export-passphrase";
+
+/// The passphrase the import fixtures type.
+const IMPORT_PASSPHRASE: &str = "import-passphrase";
+
 /// A password typed in a field.
 fn secret(value: &str) -> Password {
     Password(value.to_owned())
+}
+
+/// A passphrase typed in a field.
+fn passphrase(value: &str) -> SecretString {
+    SecretString::from(value)
+}
+
+/// Types the export passphrase twice, so the export can start.
+fn export_passphrases(page: &mut SettingsPage) {
+    page.encryption(encryption::Message::ExportPassphrase(passphrase(
+        EXPORT_PASSPHRASE,
+    )));
+    page.encryption(encryption::Message::ExportConfirm(passphrase(
+        EXPORT_PASSPHRASE,
+    )));
+}
+
+/// Picks the keys file of the import: the file dialog is asked, then answered with the file.
+fn choose_keys_file(page: &mut SettingsPage) {
+    page.encryption(encryption::Message::ChooseImportFile);
+    page.import_path(Some(PathBuf::from(KEYS_FILE)));
+}
+
+/// The crypto state the Encryption fixtures show, `None` for the others (and for `encryption_loading`).
+fn crypto_status(fixture: &str) -> Option<CryptoStatus> {
+    use DeviceVerification::{Unverified, Verified};
+    use RecoveryStatus::{Disabled, Enabled, Incomplete};
+    match fixture {
+        "encryption"
+        | "encryption_dark"
+        | "encryption_turn_off_confirm"
+        | "encryption_turn_off_busy"
+        | "encryption_turn_off_failed"
+        | "encryption_export_form"
+        | "encryption_export_failed"
+        | "encryption_import_form"
+        | "encryption_import_done" => {
+            Some(fixtures::crypto(Verified, Enabled, BackupStatus::Enabled))
+        }
+        "encryption_not_set_up" => Some(fixtures::crypto_not_set_up()),
+        "encryption_unverified" => {
+            Some(fixtures::crypto(Unverified, Enabled, BackupStatus::Enabled))
+        }
+        "encryption_recovery_disabled" => {
+            Some(fixtures::crypto(Verified, Disabled, BackupStatus::Disabled))
+        }
+        "encryption_recovery_incomplete" => Some(fixtures::crypto(
+            Verified,
+            Incomplete,
+            BackupStatus::Enabled,
+        )),
+        _ => None,
+    }
 }
 
 /// Answers the loads the fixture has data for: the Account tab (the profile and the addresses, or
@@ -176,7 +321,8 @@ fn secret(value: &str) -> Password {
 /// the fixture's data, or with a failure for `notifications_failed`), the Security tab (the ignored
 /// users, none for `security_empty`, a failure for `security_failed`; nothing for
 /// `security_loading`) and the appearance settings (the defaults, or the dark look for
-/// `appearance_dark`). The outbox is taken: the other loads are not logged.
+/// `appearance_dark`, also for `encryption_dark`). The outbox is taken: the other loads are not
+/// logged.
 fn answer_loads(state: &mut State, fixture: &str) {
     let account = matches!(
         fixture,
@@ -204,6 +350,8 @@ fn answer_loads(state: &mut State, fixture: &str) {
             | "security_unignore_failed"
     );
     let appearance = matches!(fixture, "appearance" | "appearance_dark");
+    let encryption = fixture.starts_with("encryption");
+    let dark = matches!(fixture, "appearance_dark" | "encryption_dark");
     for command in state.take_outbox() {
         let event = match command {
             Command::Session(SessionCmd::GetOwnProfile { request }) if account => match fixture {
@@ -272,8 +420,8 @@ fn answer_loads(state: &mut State, fixture: &str) {
                 request,
                 key,
                 level,
-            }) if appearance => {
-                let value = fixtures::appearance_values(fixture == "appearance_dark")
+            }) if appearance || encryption => {
+                let value = fixtures::appearance_values(dark)
                     .into_iter()
                     .find(|(name, _)| *name == key)
                     .map(|(_, value)| value);
@@ -319,6 +467,9 @@ impl SettingsPage {
             let line = match intent {
                 Intent::Copy(text) => format!("intent: copy {text}"),
                 Intent::PickOwnAvatar => "intent: pick own avatar".to_owned(),
+                Intent::OpenVerification(entry) => format!("intent: open verification {entry:?}"),
+                Intent::PickKeysFile => "intent: pick keys file".to_owned(),
+                Intent::SaveKeysFile => "intent: save keys file".to_owned(),
             };
             self.log.push(line);
         }
@@ -351,6 +502,44 @@ impl SettingsPage {
             .extend(commands.iter().map(|command| format!("cmd: {command:?}")));
         self.drain();
         request
+    }
+
+    /// Applies a message of the Encryption tab and logs what it queues. Returns the request of the
+    /// crypto command it queued, if any (the turning off of recovery, the import).
+    fn encryption(&mut self, message: encryption::Message) -> Option<RequestId> {
+        let _ = self.state.update(Message::Encryption(message));
+        let commands = self.state.take_outbox();
+        let request = commands.iter().find_map(|command| match command {
+            Command::Crypto(
+                CryptoCmd::DisableRecovery { request } | CryptoCmd::ImportRoomKeys { request, .. },
+            ) => Some(*request),
+            _ => None,
+        });
+        self.log
+            .extend(commands.iter().map(|command| format!("cmd: {command:?}")));
+        self.drain();
+        request
+    }
+
+    /// Answers the save dialog of the export with `path` (`None` when it is cancelled). Returns the
+    /// request of the export it queued, if any.
+    fn export_path(&mut self, path: Option<PathBuf>) -> Option<RequestId> {
+        self.state.set_export_path(path);
+        let commands = self.state.take_outbox();
+        let request = commands.iter().find_map(|command| match command {
+            Command::Crypto(CryptoCmd::ExportRoomKeys { request, .. }) => Some(*request),
+            _ => None,
+        });
+        self.log
+            .extend(commands.iter().map(|command| format!("cmd: {command:?}")));
+        self.drain();
+        request
+    }
+
+    /// Answers the file dialog of the import with `path` (`None` when it is cancelled).
+    fn import_path(&mut self, path: Option<PathBuf>) {
+        self.state.set_import_path(path);
+        self.drain();
     }
 
     /// Delivers an answer of the core and logs what it queues.
@@ -422,6 +611,7 @@ mod tests {
         assert!(out.contains("Account"), "{out}");
         assert!(out.contains("Notifications"), "{out}");
         assert!(out.contains("Security & Privacy"), "{out}");
+        assert!(out.contains("Encryption"), "{out}");
         assert!(out.contains("Appearance"), "{out}");
         assert!(out.contains("Keyboard"), "{out}");
         assert!(!out.contains("Extensions"), "{out}");
@@ -625,6 +815,141 @@ mod tests {
         );
         assert!(out.contains("@bob:example.org"), "{out}");
         assert!(!out.contains("Unignoring…"), "{out}");
+    }
+
+    #[test]
+    fn encryption_shows_the_device_and_recovery() {
+        let out = dump("encryption");
+        assert!(out.contains("This device is verified."), "{out}");
+        assert!(out.contains("Recovery is on."), "{out}");
+        assert!(out.contains("Key backup is on."), "{out}");
+        assert!(out.contains("Change recovery key"), "{out}");
+        assert!(out.contains("Turn off recovery"), "{out}");
+        assert!(out.contains("Reset cryptographic identity"), "{out}");
+        assert!(!out.contains("Verify this device"), "{out}");
+        assert!(!out.contains("Set up recovery"), "{out}");
+        assert!(!out.contains("Loading encryption status"), "{out}");
+    }
+
+    #[test]
+    fn encryption_loading_shows_loading() {
+        let out = dump("encryption_loading");
+        assert!(out.contains("Loading encryption status…"), "{out}");
+        assert!(!out.contains("This device is verified."), "{out}");
+        assert!(!out.contains("Turn off recovery"), "{out}");
+    }
+
+    #[test]
+    fn encryption_unverified_offers_verification() {
+        let out = dump("encryption_unverified");
+        assert!(out.contains("This device is not verified."), "{out}");
+        assert!(out.contains("Verify this device"), "{out}");
+        assert!(!out.contains("This device is verified."), "{out}");
+    }
+
+    #[test]
+    fn encryption_recovery_disabled_offers_set_up() {
+        let out = dump("encryption_recovery_disabled");
+        assert!(out.contains("Recovery is off."), "{out}");
+        assert!(out.contains("Set up recovery"), "{out}");
+        assert!(!out.contains("Turn off recovery"), "{out}");
+        assert!(!out.contains("Change recovery key"), "{out}");
+    }
+
+    #[test]
+    fn encryption_recovery_incomplete_offers_the_key() {
+        let out = dump("encryption_recovery_incomplete");
+        assert!(
+            out.contains("does not have your encryption keys yet"),
+            "{out}"
+        );
+        assert!(out.contains("Enter recovery key"), "{out}");
+        assert!(!out.contains("Set up recovery"), "{out}");
+    }
+
+    #[test]
+    fn encryption_turn_off_asks_in_place() {
+        let out = dump("encryption_turn_off_confirm");
+        assert!(out.contains("Turning off recovery deletes"), "{out}");
+        assert!(out.contains("Confirm"), "{out}");
+        assert!(out.contains("Cancel"), "{out}");
+        assert!(!out.contains("Turn off recovery"), "{out}");
+    }
+
+    #[test]
+    fn encryption_turn_off_failed_shows_the_error() {
+        let out = dump("encryption_turn_off_failed");
+        assert!(
+            out.contains("Recovery could not be turned off. Try again."),
+            "{out}"
+        );
+        assert!(out.contains("Turn off recovery"), "{out}");
+    }
+
+    #[test]
+    fn encryption_turn_off_busy_shows_progress() {
+        let out = dump("encryption_turn_off_busy");
+        assert!(out.contains("Turning off…"), "{out}");
+        assert!(!out.contains("Turn off recovery"), "{out}");
+        assert!(!out.contains("text \"Confirm\""), "{out}");
+    }
+
+    #[test]
+    fn encryption_not_set_up_says_so_and_offers_set_up() {
+        let out = dump("encryption_not_set_up");
+        assert!(
+            out.contains("Cross-signing is not set up for this account yet."),
+            "{out}"
+        );
+        assert!(out.contains("Set up recovery"), "{out}");
+        assert!(!out.contains("Verify this device"), "{out}");
+        assert!(!out.contains("Turn off recovery"), "{out}");
+    }
+
+    #[test]
+    fn encryption_dark_shows_the_tab() {
+        let out = dump("encryption_dark");
+        assert!(out.contains("Export room keys"), "{out}");
+        assert!(out.contains("Import room keys"), "{out}");
+        assert!(!out.contains(fixtures::USER_ID), "{out}");
+    }
+
+    #[test]
+    fn encryption_export_form_shows_the_passphrases() {
+        let out = dump("encryption_export_form");
+        assert!(out.contains("Export room keys"), "{out}");
+        assert!(out.contains("text_input \"•"), "{out}");
+        assert!(!out.contains("could not be exported"), "{out}");
+        assert!(!out.contains("Keys exported"), "{out}");
+        assert!(!out.contains("export-passphrase"), "{out}");
+    }
+
+    #[test]
+    fn encryption_export_failed_shows_the_error() {
+        let out = dump("encryption_export_failed");
+        assert!(
+            out.contains("The room keys could not be exported. Try again."),
+            "{out}"
+        );
+        assert!(!out.contains("Keys exported"), "{out}");
+        assert!(!out.contains("export-passphrase"), "{out}");
+    }
+
+    #[test]
+    fn encryption_import_form_shows_the_file() {
+        let out = dump("encryption_import_form");
+        assert!(out.contains("Import room keys"), "{out}");
+        assert!(out.contains("File: keys.txt"), "{out}");
+        assert!(!out.contains("could not be imported"), "{out}");
+        assert!(!out.contains("import-passphrase"), "{out}");
+    }
+
+    #[test]
+    fn encryption_import_done_shows_the_counts() {
+        let out = dump("encryption_import_done");
+        assert!(out.contains("Imported 3 of 5 keys"), "{out}");
+        assert!(!out.contains("File: keys.txt"), "{out}");
+        assert!(!out.contains("could not be imported"), "{out}");
     }
 
     // The labels of the radio buttons, the toggle and the dropdown are drawn by iced widgets the

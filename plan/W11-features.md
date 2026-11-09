@@ -37,7 +37,38 @@ Each feature replaces the listed contract requests: mark them `done (<commit>)` 
   widget; the thread composer gets its focus operations back.
   The emoji picker's search field got a per-instance id too (`with_field_id`, `focus(&self)`);
   `State::for_thread()` builds the thread composer. Attach stays hidden in threads (no thread upload).
-- [ ] **F6 Encryption wiring** — w4-1..w4-5: UTD hook on timelines, client built with
+- [x] **F6 Encryption wiring** — w4-1..w4-5: UTD hook on timelines, client built with
   W4's encryption settings and the search index store, per-event shields shown on tiles,
   "exclude insecure devices"; user settings Encryption and Sessions tabs (6.12b) where
   the core contract exists.
+  w4-1..w4-4 were already in core and on tiles (earlier waves); F6 added w4-5 (index store on
+  login/restore/OIDC builds behind `search-index`; a failed open logs and keeps the in-memory
+  index) and the Encryption tab: device and recovery state, set up / enter / change / turn off
+  recovery, reset identity, room key export/import, "exclude insecure devices" (Device setting,
+  applies at the next start). Sessions tab not built: no device-list contract (→ F7). Strings
+  are Lattice's own (reference/element-web unreadable in this worktree).
+
+## Next features (wave 3)
+
+- [ ] **F7 Sessions tab** (6.12b): core contract for the own devices (list with last seen IP/time
+  and verification state, rename, sign out other devices with UIAA password; OIDC accounts →
+  the account management URL), then the user settings Sessions tab (current session, other
+  sessions, bulk sign-out). No contract exists today (F6 found none).
+- [ ] **F8 Preferences and Sidebar tabs** (6.12a): the settings keys they need (core settings
+  registry), the two tabs; "Show all rooms" moves from the Home menu to Sidebar.
+- [ ] **F9 Security & Privacy, rest** (6.12b): the sections of element-web's
+  SecurityUserSettingsTab beyond ignored users (F4 did only that list).
+- [ ] **F10 W6 wave-8 hand-over** (`w6-wave8-handover.md` in the shared notes):
+  - 6.12c (not started);
+  - Esc closes dialogs, then a Keyboard-tab row for it; `radio_group` disabled state (widget);
+  - Notifications gallery gaps: long-content and change-failed fixtures; ui-dump does not show
+    radio/toggle/dropdown labels;
+  - 6.9 rest: drag reorder, create-space wizard, space settings tabs; 6.5b formatting toggle;
+    room list "Settings" context entry.
+- [ ] **F11 Gaps from F4–F6**:
+  - virtual list for the right-panel lists (threads, files, pinned) and the people list, space
+    bar, explore list (perf debt);
+  - an accessible-label widget option (row and icon buttons have only a tooltip);
+  - encrypted rooms' files list pages client-side (slow on big rooms; needs a local index);
+  - a failed space permissions read keeps Add/Remove hidden until the explore view reopens (no retry);
+  - `CryptoEvt::UnableToDecrypt` is emitted by the UTD hook but no UI consumes it.

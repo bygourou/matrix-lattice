@@ -5,16 +5,21 @@
 
 pub mod account;
 pub mod appearance;
+pub mod encryption;
 mod keyboard;
 mod notifications;
 pub mod security;
 
 use iced::widget::{column, container, row, scrollable, text};
+use std::path::PathBuf;
+
 use iced::{Color, Element, Length, Task};
+use lattice_core::api::crypto::CryptoStatus;
 use lattice_core::api::{Command, Event, UserId};
 
 use crate::app;
 use crate::extensions::{ExtCtx, Extensions, SettingsScope, SettingsTarget};
+use crate::screens::verification::Entry;
 use crate::t;
 use crate::theme::{self, Tokens};
 use crate::widgets::tabs::{self, Tab};
@@ -48,6 +53,8 @@ struct Session {
     security: security::State,
     /// The Appearance tab.
     appearance: appearance::State,
+    /// The Encryption tab.
+    encryption: encryption::State,
 }
 
 /// The tabs of the dialog.
@@ -59,6 +66,8 @@ pub enum Section {
     Notifications,
     /// The users we ignore.
     Security,
+    /// This device, recovery and the other encryption settings.
+    Encryption,
     /// The look of the app.
     Appearance,
     /// The keyboard shortcuts.
@@ -74,6 +83,7 @@ impl Section {
             Section::Account => t!("w6-user-settings-tab-account"),
             Section::Notifications => t!("w6-user-settings-tab-notifications"),
             Section::Security => t!("w11-user-settings-tab-security"),
+            Section::Encryption => t!("w11-user-settings-tab-encryption"),
             Section::Appearance => t!("w6-user-settings-tab-appearance"),
             Section::Keyboard => t!("w6-user-settings-tab-keyboard"),
             Section::Extensions => t!("w6-user-settings-tab-extensions"),
@@ -92,6 +102,8 @@ pub enum Message {
     Notifications(notifications::Message),
     /// A message of the Security & Privacy tab.
     Security(security::Message),
+    /// A message of the Encryption tab.
+    Encryption(encryption::Message),
     /// A message of the Appearance tab.
     Appearance(appearance::Message),
 }
@@ -103,6 +115,12 @@ pub enum Intent {
     Copy(String),
     /// Ask for a picture to use as the own avatar; answer with [`State::set_avatar`].
     PickOwnAvatar,
+    /// Open a verification flow over the dialog.
+    OpenVerification(Entry),
+    /// Ask for the file the room keys are imported from; answer with [`State::set_import_path`].
+    PickKeysFile,
+    /// Ask where the room keys are exported to; answer with [`State::set_export_path`].
+    SaveKeysFile,
 }
 
 impl State {
@@ -116,6 +134,7 @@ impl State {
             notifications: notifications::State::new(),
             security: security::State::default(),
             appearance: appearance::State::new(),
+            encryption: encryption::State::default(),
         };
         session.account.load(&mut self.outbox);
         session.notifications.load(&mut self.outbox);
@@ -140,6 +159,31 @@ impl State {
             session.notifications.on_event(event, &mut self.outbox);
             session.security.on_event(event, &mut self.outbox);
             session.appearance.on_event(event);
+            session.encryption.on_event(event);
+        }
+    }
+
+    /// Gives the Encryption tab the crypto state the app knows. Called when the dialog opens and
+    /// when the status changes.
+    pub fn set_crypto_status(&mut self, status: Option<CryptoStatus>) {
+        if let Some(session) = self.session.as_mut() {
+            session.encryption.set_status(status);
+        }
+    }
+
+    /// Answers a [`Intent::SaveKeysFile`]: `path` is where to write the export, `None` when the
+    /// save was cancelled. Queues the export.
+    pub fn set_export_path(&mut self, path: Option<PathBuf>) {
+        if let Some(session) = self.session.as_mut() {
+            session.encryption.set_export_path(path, &mut self.outbox);
+        }
+    }
+
+    /// Answers a [`Intent::PickKeysFile`]: `path` is the file to import, `None` when the pick was
+    /// cancelled.
+    pub fn set_import_path(&mut self, path: Option<PathBuf>) {
+        if let Some(session) = self.session.as_mut() {
+            session.encryption.set_import_path(path);
         }
     }
 
@@ -162,7 +206,15 @@ impl State {
                 if section == Section::Security {
                     session.security.load(&mut self.outbox);
                 }
+                if section == Section::Encryption {
+                    session.encryption.load(&mut self.outbox);
+                }
                 session.section = section;
+            }
+            Message::Encryption(message) => {
+                if let Some(intent) = session.encryption.update(message, &mut self.outbox) {
+                    self.intents.push(intent);
+                }
             }
             Message::Account(message) => {
                 if let Some(intent) = session.account.update(message, &mut self.outbox) {
@@ -213,6 +265,7 @@ impl State {
             Section::Account,
             Section::Notifications,
             Section::Security,
+            Section::Encryption,
             Section::Appearance,
             Section::Keyboard,
         ];
@@ -246,6 +299,11 @@ impl State {
                 .security
                 .view()
                 .map(Message::Security)
+                .map(app::Message::UserSettings),
+            Section::Encryption => session
+                .encryption
+                .view()
+                .map(Message::Encryption)
                 .map(app::Message::UserSettings),
             Section::Appearance => session
                 .appearance
@@ -288,8 +346,10 @@ fn heading<'a, M: 'a>(tokens: &Tokens, content: String) -> Element<'a, M> {
 
 #[cfg(test)]
 mod tests {
+    use lattice_core::api::crypto::SecretString;
     use lattice_core::api::rooms::{RoomsCmd, RoomsEvt};
     use lattice_core::api::session::Password;
+    use lattice_core::api::settings::EXCLUDE_INSECURE_DEVICES;
     use lattice_core::api::{Area, ErrorKind, SessionCmd, SessionEvt, SettingsCmd};
 
     use super::*;
@@ -367,6 +427,62 @@ mod tests {
                 lattice_core::api::rooms::RoomsCmd::GetIgnoredUsers { .. }
             )]
         ));
+    }
+
+    #[test]
+    fn select_encryption_reads_exclude_insecure() {
+        let mut state = State::default();
+        state.open(Some(alice()));
+        let _ = state.take_outbox();
+
+        let _ = state.update(Message::Select(Section::Encryption));
+
+        let outbox = state.take_outbox();
+        assert!(matches!(
+            outbox.as_slice(),
+            [Command::Settings(SettingsCmd::Get { key, .. })] if key == EXCLUDE_INSECURE_DEVICES
+        ));
+    }
+
+    #[test]
+    fn encryption_intents_reach_the_app() {
+        let mut state = State::default();
+        state.open(Some(alice()));
+
+        for message in [
+            encryption::Message::ExportPassphrase(SecretString::from("hunter2")),
+            encryption::Message::ExportConfirm(SecretString::from("hunter2")),
+            encryption::Message::ExportKeys,
+        ] {
+            let _ = state.update(Message::Encryption(message));
+        }
+        assert_eq!(state.take_intents(), [Intent::SaveKeysFile]);
+        state.set_export_path(None);
+
+        let _ = state.update(Message::Encryption(encryption::Message::ChooseImportFile));
+        assert_eq!(state.take_intents(), [Intent::PickKeysFile]);
+    }
+
+    #[test]
+    fn close_drops_passphrases() {
+        let mut state = State::default();
+        state.open(Some(alice()));
+        let _ = state.update(Message::Select(Section::Encryption));
+        for message in [
+            encryption::Message::ExportPassphrase(SecretString::from("hunter2")),
+            encryption::Message::ExportConfirm(SecretString::from("hunter2")),
+        ] {
+            let _ = state.update(Message::Encryption(message));
+        }
+
+        state.close();
+        state.open(Some(alice()));
+        let _ = state.update(Message::Encryption(encryption::Message::ExportKeys));
+
+        assert!(
+            state.take_intents().is_empty(),
+            "a new dialog starts with no passphrase, so the export is not ready"
+        );
     }
 
     #[test]

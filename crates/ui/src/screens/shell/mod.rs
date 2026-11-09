@@ -270,6 +270,11 @@ impl State {
         std::mem::take(&mut self.intents)
     }
 
+    /// The own crypto state, `None` until the core has sent it.
+    pub fn crypto(&self) -> Option<CryptoStatus> {
+        self.crypto
+    }
+
     /// Applies a core event: the saved settings (widths, right panel), the sync state and
     /// the crypto status.
     pub fn on_event(&mut self, event: &Event) {

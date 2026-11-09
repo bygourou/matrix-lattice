@@ -129,6 +129,8 @@ async fn open_and_save(
         &store_dir,
         passphrase,
         exclude_insecure_devices(ctx).await,
+        ctx.config(),
+        &saved.user_id,
     )
     .await?;
     client.restore_session(session).await?;
