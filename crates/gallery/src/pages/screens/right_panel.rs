@@ -1,10 +1,11 @@
-//! Gallery page of the right panel (W6, task 6.7a). The page keeps the panel state: it opens the
-//! fixture's room, feeds it the members, then applies the messages of the view to it. The
-//! commands and intents the state queues are logged. Fixtures are plain `lattice_core::api`
+//! Gallery page of the right panel (W6, tasks 6.7 and 6.7a). The page keeps the panel state: it
+//! opens the fixture's room, feeds it the members, then applies the messages of the view to it.
+//! The commands and intents the state queues are logged. Fixtures are plain `lattice_core::api`
 //! data; no network.
 
 use iced::Element;
-use lattice_core::api::{Area, Command, ErrorKind, Event, ListDiff, RoomsCmd};
+use lattice_core::api::rooms::RoomsEvt;
+use lattice_core::api::{Area, Command, ErrorKind, Event, ListDiff, RequestId, RoomsCmd};
 use ui::screens::right_panel::{Intent as PanelIntent, Message as PanelMessage, State};
 
 use crate::fixtures::screens::right_panel as fixtures;
@@ -15,8 +16,11 @@ use crate::registry::{Page, PageMsg, PageView};
 /// the member list not loaded yet), `people` (the people list), `filter` (the list filtered to
 /// Bob), `no_matches` (the filter matches nobody), `member` (Carol's info, Bob may remove and
 /// ban), `member_no_power` (Bob's info, we have no power), `member_invited` (Dave, invited),
-/// `self` (Bob's own info, no message or verify) and `error` (Carol's info, after a remove that
-/// failed).
+/// `member_power` (Carol's info, Alice may change her power level), `self` (Bob's own info, no
+/// message or verify), `kick_confirm` (Carol's remove, waiting for its confirmation), `error`
+/// (Carol's info, after a remove that failed), `extensions` (the extensions placeholder),
+/// `pinned` (the pinned messages), `pinned_loading` (the list not answered yet), `pinned_empty`
+/// (no pinned message), and `pinned_failed` (the core could not list them).
 pub fn page() -> Page {
     Page {
         name: "right_panel",
@@ -32,8 +36,15 @@ pub fn page() -> Page {
             "member",
             "member_no_power",
             "member_invited",
+            "member_power",
             "self",
+            "kick_confirm",
             "error",
+            "extensions",
+            "pinned",
+            "pinned_loading",
+            "pinned_empty",
+            "pinned_failed",
         ],
         build,
     }
@@ -77,27 +88,63 @@ fn build(fixture: &str) -> Box<dyn PageView> {
             let _ = state.update(PanelMessage::OpenPeople);
             let _ = state.update(PanelMessage::OpenMember(fixtures::user(fixtures::DAVE)));
         }
+        "member_power" => {
+            state.set_own_user(Some(fixtures::user(fixtures::ALICE)));
+            let _ = state.update(PanelMessage::OpenPeople);
+            let _ = state.update(PanelMessage::OpenMember(fixtures::user(fixtures::CAROL)));
+        }
         "self" => {
             let _ = state.update(PanelMessage::OpenPeople);
             let _ = state.update(PanelMessage::OpenMember(fixtures::user(fixtures::BOB)));
         }
+        "kick_confirm" => {
+            let _ = state.update(PanelMessage::OpenPeople);
+            let _ = state.update(PanelMessage::OpenMember(fixtures::user(fixtures::CAROL)));
+            let _ = state.update(PanelMessage::AskKick(fixtures::user(fixtures::CAROL)));
+            let _ = state.update(PanelMessage::Reason("Spam in the room".to_owned()));
+        }
         "error" => {
             let _ = state.update(PanelMessage::OpenPeople);
             let _ = state.update(PanelMessage::OpenMember(fixtures::user(fixtures::CAROL)));
-            let _ = state.update(PanelMessage::Kick(fixtures::user(fixtures::CAROL)));
-            let request = state
-                .take_outbox()
-                .into_iter()
-                .find_map(|command| match command {
-                    Command::Rooms(RoomsCmd::KickUser { request, .. }) => Some(request),
-                    _ => None,
-                });
-            if let Some(request) = request {
+            let _ = state.update(PanelMessage::AskKick(fixtures::user(fixtures::CAROL)));
+            let _ = state.update(PanelMessage::ConfirmAction);
+            if let Some(request) = find_request(&mut state, |command| match command {
+                Command::Rooms(RoomsCmd::KickUser { request, .. }) => Some(*request),
+                _ => None,
+            }) {
                 state.on_event(&Event::Error {
                     area: Area::Rooms,
                     request: Some(request),
                     kind: ErrorKind::Network,
                 });
+            }
+        }
+        "extensions" => {
+            let _ = state.update(PanelMessage::OpenExtensions);
+        }
+        "pinned" | "pinned_empty" | "pinned_failed" | "pinned_loading" => {
+            let _ = state.update(PanelMessage::OpenPinned);
+            let request = find_request(&mut state, |command| match command {
+                Command::Rooms(RoomsCmd::GetPinnedEvents { request, .. }) => Some(*request),
+                _ => None,
+            });
+            if let Some(request) = request {
+                match fixture {
+                    "pinned" => state.on_event(&Event::Rooms(RoomsEvt::PinnedEvents {
+                        request,
+                        events: fixtures::pinned_events(),
+                    })),
+                    "pinned_empty" => state.on_event(&Event::Rooms(RoomsEvt::PinnedEvents {
+                        request,
+                        events: Vec::new(),
+                    })),
+                    "pinned_failed" => state.on_event(&Event::Error {
+                        area: Area::Rooms,
+                        request: Some(request),
+                        kind: ErrorKind::Network,
+                    }),
+                    _ => {}
+                }
             }
         }
         _ => {}
@@ -108,6 +155,15 @@ fn build(fixture: &str) -> Box<dyn PageView> {
     };
     page.drain();
     Box::new(page)
+}
+
+/// The first request of the outbox that `pick` finds. The outbox is taken: the fixture's
+/// commands are not logged.
+fn find_request(
+    state: &mut State,
+    pick: impl Fn(&Command) -> Option<RequestId>,
+) -> Option<RequestId> {
+    state.take_outbox().iter().find_map(pick)
 }
 
 /// The page: the panel state, and the log of the commands and intents it queues.
@@ -133,6 +189,9 @@ impl PanelPage {
             let line = match intent {
                 PanelIntent::Invite(room) => format!("intent: invite {}", room.as_str()),
                 PanelIntent::Verify(user) => format!("intent: verify {}", user.as_str()),
+                PanelIntent::OpenSettings(room) => {
+                    format!("intent: open settings {}", room.as_str())
+                }
             };
             self.log.push(line);
         }
@@ -185,6 +244,20 @@ mod tests {
         assert!(out.contains(fixtures::ROOM_NAME), "{out}");
         assert!(out.contains(fixtures::TOPIC), "{out}");
         assert!(out.contains("3 members"), "{out}");
+    }
+
+    #[test]
+    fn summary_lists_pinned_extensions_and_settings() {
+        let out = dump("summary");
+        assert!(out.contains("Pinned messages"), "{out}");
+        assert!(out.contains("Extensions"), "{out}");
+        assert!(out.contains("Settings"), "{out}");
+    }
+
+    #[test]
+    fn settings_row_is_hidden_without_a_summary() {
+        let out = dump("no_summary");
+        assert!(!out.contains("Settings"), "{out}");
     }
 
     #[test]
@@ -269,8 +342,63 @@ mod tests {
     }
 
     #[test]
+    fn member_power_shows_the_power_dropdown() {
+        let out = dump("member_power");
+        assert!(out.contains("Power level"), "{out}");
+        assert!(out.contains("Remove from room"), "{out}");
+    }
+
+    #[test]
+    fn kick_confirm_asks_the_question_and_the_reason() {
+        let out = dump("kick_confirm");
+        // Carol has no display name: the question names her user ID.
+        assert!(
+            out.contains("Remove @carol:lattice.test from the room?"),
+            "{out}"
+        );
+        // The fixture types a reason: the field shows it instead of its placeholder.
+        assert!(out.contains("Spam in the room"), "{out}");
+        assert!(out.contains("Confirm"), "{out}");
+        assert!(out.contains("Cancel"), "{out}");
+    }
+
+    #[test]
     fn error_says_the_action_failed() {
         let out = dump("error");
         assert!(out.contains("The action failed"), "{out}");
+    }
+
+    #[test]
+    fn extensions_is_a_placeholder() {
+        let out = dump("extensions");
+        assert!(out.contains("Extensions are not available yet."), "{out}");
+    }
+
+    #[test]
+    fn pinned_lists_the_messages_and_their_senders() {
+        let out = dump("pinned");
+        assert!(out.contains("Sprint goals"), "{out}");
+        assert!(out.contains("Meeting notes, week 42"), "{out}");
+        assert!(out.contains("Message unavailable"), "{out}");
+        assert!(out.contains("Alice"), "{out}");
+        assert!(out.contains("3 pinned messages"), "{out}");
+    }
+
+    #[test]
+    fn pinned_loading_says_loading() {
+        let out = dump("pinned_loading");
+        assert!(out.contains("Loading pinned messages"), "{out}");
+    }
+
+    #[test]
+    fn pinned_empty_says_so() {
+        let out = dump("pinned_empty");
+        assert!(out.contains("No pinned messages"), "{out}");
+    }
+
+    #[test]
+    fn pinned_failed_says_so() {
+        let out = dump("pinned_failed");
+        assert!(out.contains("Failed to load pinned messages"), "{out}");
     }
 }

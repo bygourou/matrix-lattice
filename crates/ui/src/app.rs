@@ -11,11 +11,13 @@ use futures_util::stream::{self, Stream, StreamExt};
 use iced::keyboard::{self, Key};
 use iced::{Element, Point, Size, Subscription, Task, window};
 use lattice_core::api::media::{MediaCmd, MediaEvt, MediaRef};
-use lattice_core::api::rooms::{Member, Membership, NotificationItem, RoomSummary};
+use lattice_core::api::rooms::{
+    Member, Membership, NotificationItem, RoomSummary, SpaceChild, SpaceSummary,
+};
 use lattice_core::api::timeline::TimelineItem;
 use lattice_core::api::{
     Command, CoreHandle, Event, EventId, ListDiff, ListKey, RequestId, RoomId, RoomsCmd, RoomsEvt,
-    SessionEvt,
+    SessionEvt, UserId,
 };
 use tokio::sync::broadcast;
 use tokio::sync::broadcast::error::RecvError;
@@ -34,6 +36,9 @@ use crate::widgets::toast::{Kind, Toast};
 
 /// The file name the recovery key is saved under; the user can change it in the save dialog.
 const RECOVERY_KEY_FILE_NAME: &str = "recovery-key.txt";
+
+/// Width of the room settings dialog (its tab list and tab body), in logical pixels.
+const ROOM_SETTINGS_WIDTH: f32 = 800.0;
 
 /// A core event receiver subscribed when the app is built, before its first command, so that
 /// the events answering the first commands are not lost. Taken once by the event stream.
@@ -93,6 +98,8 @@ pub enum Overlay {
     Verification,
     /// The Ctrl+K quick switcher (`screens::dialogs::quick_switcher`).
     QuickSwitcher,
+    /// The settings of one room or space (`screens::room_settings`).
+    RoomSettings,
 }
 
 /// A message for the app: a core event, the core stopping, or a message for one screen.
@@ -132,6 +139,13 @@ pub enum Message {
     ThreadDiff(RoomId, EventId, ListDiff<TimelineItem>),
     /// A diff of the member list of a room (the open one, unless it just changed).
     MembersDiff(RoomId, ListDiff<Member>),
+    /// A diff of the joined spaces, for the space bar.
+    SpacesDiff(ListDiff<SpaceSummary>),
+    /// A diff of the hierarchy of the explored space.
+    SpaceChildrenDiff(RoomId, ListDiff<SpaceChild>),
+    /// The picture chosen as the avatar of a room, as its MIME type and bytes; `None` when the
+    /// file could not be used.
+    RoomAvatarRead(RoomId, Option<(String, Vec<u8>)>),
     /// The quick switcher shortcut (Ctrl+K, Cmd+K on macOS) was pressed.
     OpenQuickSwitcher,
     /// An action of the toast with this id: the toast is dismissed, then the message routed.
@@ -219,6 +233,8 @@ pub struct App {
     pub thread_composer: screens::composer::State,
     /// The media saves asked of the core and not answered yet.
     saves: HashSet<RequestId>,
+    /// The signed-in user, once the session is known (room settings need its server).
+    own_user: Option<UserId>,
     /// State of the verification screen.
     pub verification: screens::verification::State,
     /// State of the right panel screen.
@@ -301,6 +317,7 @@ impl App {
             composer: Default::default(),
             thread_composer: Default::default(),
             saves: HashSet::new(),
+            own_user: None,
             verification: Default::default(),
             right_panel: Default::default(),
             thread: Default::default(),
@@ -356,6 +373,8 @@ impl App {
                 self.thread.close();
                 self.thread_composer.set_room(None);
                 self.dialogs.quick_switcher.close();
+                self.room_settings.close();
+                self.spaces.reset();
                 Task::none()
             }
             None => Task::none(),
@@ -396,6 +415,7 @@ impl App {
                 ) = &event
                 {
                     self.right_panel.set_own_user(Some(account.user_id.clone()));
+                    self.own_user = Some(account.user_id.clone());
                 }
                 self.server_info.on_event(&event);
                 self.auth.on_event(&event);
@@ -408,6 +428,8 @@ impl App {
                 self.composer.on_event(&event);
                 self.thread_composer.on_event(&event);
                 self.right_panel.on_event(&event);
+                self.room_settings.on_event(&event);
+                self.spaces.on_event(&event);
                 Task::batch([room, thread])
             }
             Message::ToastAction(id, message) => {
@@ -492,6 +514,25 @@ impl App {
                 }
                 Task::none()
             }
+            Message::SpacesDiff(diff) => {
+                self.spaces.on_spaces(diff);
+                Task::none()
+            }
+            // The screen drops a diff of a space that is no longer the explored one.
+            Message::SpaceChildrenDiff(space, diff) => {
+                self.spaces.on_children(&space, diff);
+                Task::none()
+            }
+            // The dialog drops a picture picked for a room it no longer shows.
+            Message::RoomAvatarRead(room, Some((mime, data))) => {
+                self.room_settings.set_avatar(&room, mime, data);
+                Task::none()
+            }
+            // A cancelled picker sends nothing: `None` is a file that could not be used.
+            Message::RoomAvatarRead(_, None) => {
+                self.error_toast(t!("w6-app-avatar-unreadable"));
+                Task::none()
+            }
             // A diff of a room that is no longer the open one can still arrive after a switch.
             Message::TimelineDiff(room, diff) => {
                 if self.room.timeline_room() == Some(&room) {
@@ -525,6 +566,10 @@ impl App {
                     // The dialog decides: it cancels the flow, and its close intent (flushed
                     // after this message) hides it. While a recovery key is shown, it stays.
                     Some(Overlay::Verification) => self.verification.dismiss(),
+                    Some(Overlay::RoomSettings) => {
+                        self.room_settings.close();
+                        self.overlay = None;
+                    }
                     _ => self.overlay = None,
                 }
                 Task::none()
@@ -532,7 +577,13 @@ impl App {
             Message::ServerInfo(m) => self.server_info.update(m).map(Message::ServerInfo),
             Message::Auth(m) => self.auth.update(m).map(Message::Auth),
             Message::Shell(m) => self.shell.update(m).map(Message::Shell),
-            Message::RoomList(m) => self.room_list.update(m).map(Message::RoomList),
+            Message::RoomList(m) => {
+                // Opening a room from the list leaves the space home shown in the room pane.
+                if matches!(m, screens::room_list::Message::Open(_)) {
+                    self.close_explore();
+                }
+                self.room_list.update(m).map(Message::RoomList)
+            }
             Message::Room(m) => self.room.update(m).map(Message::Room),
             Message::Composer(m) => self.composer.update(m).map(Message::Composer),
             Message::ThreadComposer(m) => {
@@ -590,6 +641,12 @@ impl App {
         for intent in self.right_panel.take_intents() {
             self.right_panel_intent(intent);
         }
+        for intent in self.spaces.take_intents() {
+            tasks.push(self.spaces_intent(intent));
+        }
+        for intent in self.room_settings.take_intents() {
+            tasks.push(self.room_settings_intent(intent));
+        }
         let open = self.room.timeline_room().cloned();
         if self.composer.room() != open.as_ref() {
             self.composer.set_room(open);
@@ -629,6 +686,12 @@ impl App {
         for cmd in self.verification.take_outbox() {
             self.send(cmd);
         }
+        for cmd in self.spaces.take_outbox() {
+            self.send(cmd);
+        }
+        for cmd in self.room_settings.take_outbox() {
+            self.send(cmd);
+        }
         Task::batch(tasks)
     }
 
@@ -652,7 +715,11 @@ impl App {
         else {
             return;
         };
-        self.room.open(summary.clone());
+        // However the room was chosen (list, switcher, notification, link), it replaces the
+        // space home in the room pane.
+        let summary = summary.clone();
+        self.close_explore();
+        self.room.open(summary);
     }
 
     /// Refreshes the open room's summary from the room list, when the list holds it.
@@ -783,8 +850,80 @@ impl App {
 
     /// Handles what the right panel asks for. Its dialogs are 6.10a and 6.6.
     fn right_panel_intent(&mut self, intent: screens::right_panel::Intent) {
-        tracing::debug!(?intent, "right panel intent: its dialog is not wired yet");
-        self.error_toast(t!("w6-app-not-available"));
+        match intent {
+            screens::right_panel::Intent::OpenSettings(room) => self.open_room_settings(room),
+            intent => {
+                tracing::debug!(?intent, "right panel intent: its dialog is not wired yet");
+                self.error_toast(t!("w6-app-not-available"));
+            }
+        }
+    }
+
+    /// Opens the settings dialog of a room or space. Ignored while another dialog is open, so
+    /// it is never replaced.
+    fn open_room_settings(&mut self, room: RoomId) {
+        if self.overlay.is_some() {
+            return;
+        }
+        self.room_settings.open(room, self.own_user.clone());
+        self.overlay = Some(Overlay::RoomSettings);
+    }
+
+    /// The name of a room or space for a dialog title: from the room list, else the space bar,
+    /// else the room id.
+    fn room_name(&self, room: &RoomId) -> String {
+        self.room_list
+            .rooms()
+            .iter()
+            .find(|summary| &summary.id == room)
+            .map(|summary| summary.name.clone())
+            .or_else(|| {
+                self.spaces
+                    .spaces()
+                    .iter()
+                    .find(|space| &space.id == room)
+                    .map(|space| space.name.clone())
+            })
+            .unwrap_or_else(|| room.as_str().to_owned())
+    }
+
+    /// Leaves the space home, if one is shown in the room pane.
+    fn close_explore(&mut self) {
+        if self.spaces.explored().is_some() {
+            let _ = self.spaces.update(screens::spaces::Message::CloseExplore);
+        }
+    }
+
+    /// Handles what the space bar and the space home ask for. The hierarchy subscription
+    /// follows [`screens::spaces::State::explored`], so explore intents need nothing here.
+    fn spaces_intent(&mut self, intent: screens::spaces::Intent) -> Task<Message> {
+        match intent {
+            screens::spaces::Intent::Explore(_) | screens::spaces::Intent::CloseExplore => {
+                Task::none()
+            }
+            screens::spaces::Intent::OpenRoom(room) => {
+                self.close_explore();
+                self.room_list
+                    .update(screens::room_list::Message::Open(room))
+                    .map(Message::RoomList)
+            }
+            screens::spaces::Intent::OpenSettings(space) => {
+                self.open_room_settings(space);
+                Task::none()
+            }
+        }
+    }
+
+    /// Handles what the room settings dialog asks for: the avatar picker, the clipboard.
+    fn room_settings_intent(&mut self, intent: screens::room_settings::Intent) -> Task<Message> {
+        match intent {
+            screens::room_settings::Intent::PickAvatar(room) => {
+                let pick = (self.host.pick_files)(t!("w6-app-avatar-pick-title"));
+                Task::perform(pick, |paths| paths)
+                    .then(move |paths| read_avatar(room.clone(), paths))
+            }
+            screens::room_settings::Intent::Copy(text) => iced::clipboard::write(text),
+        }
     }
 
     /// Gives the right panel the open room and its summary from the room list. Also on a summary
@@ -1095,10 +1234,12 @@ impl App {
     /// dialog whatever the outcome.
     fn quick_switcher_outcome(&mut self, outcome: SwitcherOutcome) -> Task<Message> {
         let task = match outcome {
-            SwitcherOutcome::OpenRoom(room) => self
-                .room_list
-                .update(screens::room_list::Message::Open(room))
-                .map(Message::RoomList),
+            SwitcherOutcome::OpenRoom(room) => {
+                self.close_explore();
+                self.room_list
+                    .update(screens::room_list::Message::Open(room))
+                    .map(Message::RoomList)
+            }
             SwitcherOutcome::Closed => Task::none(),
         };
         self.dialogs.quick_switcher.close();
@@ -1114,14 +1255,23 @@ impl App {
             extras: &self.extras,
             call: &self.call,
         };
-        let panes = screens::shell::Panes {
-            space_bar_slots: self.extensions.space_bar.views(&ctx, &SpaceBarTarget),
-            room_list: self.room_list.view(&self.extensions, &ctx),
-            room: self.room.view(
+        // The spaces come first in the space bar, the extension slots after them.
+        let mut space_bar_slots = vec![self.spaces.view_bar().map(Message::Spaces)];
+        space_bar_slots.extend(self.extensions.space_bar.views(&ctx, &SpaceBarTarget));
+        // The space home takes the room pane while a space is explored.
+        let room = if self.spaces.explored().is_some() {
+            self.spaces.view_explore().map(Message::Spaces)
+        } else {
+            self.room.view(
                 &self.extensions,
                 &ctx,
                 self.composer.view(&self.extensions, &ctx),
-            ),
+            )
+        };
+        let panes = screens::shell::Panes {
+            space_bar_slots,
+            room_list: self.room_list.view(&self.extensions, &ctx),
+            room,
             right_panel: self.shell.right_panel_open().then(|| self.right_side()),
         };
         let base = self.shell.view(panes);
@@ -1146,12 +1296,20 @@ impl App {
                         t!("w6-app-quick-switcher"),
                         self.dialogs.view().map(Message::Dialogs),
                     ),
+                    Overlay::RoomSettings => {
+                        let title = self
+                            .room_settings
+                            .room()
+                            .map(|room| screens::room_settings::title(&self.room_name(room)))
+                            .unwrap_or_default();
+                        (title, self.room_settings.view(&self.extensions, &ctx))
+                    }
                 };
-                modal::modal(
-                    base,
-                    Dialog::new(title, body).close_button(true),
-                    Some(Message::CloseOverlay),
-                )
+                let mut dialog = Dialog::new(title, body).close_button(true);
+                if overlay == Overlay::RoomSettings {
+                    dialog = dialog.width(ROOM_SETTINGS_WIDTH);
+                }
+                modal::modal(base, dialog, Some(Message::CloseOverlay))
             }
         }
     }
@@ -1214,7 +1372,13 @@ impl App {
             Screen::Thread => self.thread_view(),
             Screen::Spaces => self.spaces.view().map(Message::Spaces),
             Screen::Dialogs => self.dialogs.view().map(Message::Dialogs),
-            Screen::RoomSettings => self.room_settings.view().map(Message::RoomSettings),
+            Screen::RoomSettings => {
+                let ctx = ExtCtx {
+                    extras: &self.extras,
+                    call: &self.call,
+                };
+                self.room_settings.view(&self.extensions, &ctx)
+            }
             Screen::UserSettings => self.user_settings.view().map(Message::UserSettings),
             Screen::Notifications => self.notifications.view().map(Message::Notifications),
             Screen::Search => self.search.view().map(Message::Search),
@@ -1259,6 +1423,17 @@ impl App {
                 };
                 subs.push(Subscription::run_with(source.clone(), timeline_sub));
                 subs.push(Subscription::run_with(MembersSource(source), members_sub));
+            }
+            subs.push(Subscription::run_with(
+                SpacesSource(core.clone()),
+                spaces_sub,
+            ));
+            if let Some(space) = self.spaces.explored() {
+                let source = SpaceChildrenSource {
+                    core: core.clone(),
+                    space: space.clone(),
+                };
+                subs.push(Subscription::run_with(source, space_children_sub));
             }
             if let Some((room, root)) = self.thread.key() {
                 let source = ThreadSource {
@@ -1422,6 +1597,32 @@ fn read_files(paths: Vec<PathBuf>) -> Task<Message> {
     )
 }
 
+/// Reads the first picked file as a room avatar on the blocking pool; it comes back as
+/// [`Message::RoomAvatarRead`] with the room it was picked for, `None` when the file is not an
+/// image, is above the attachment limit or cannot be read. Nothing comes back when nothing was
+/// picked.
+fn read_avatar(room: RoomId, paths: Vec<PathBuf>) -> Task<Message> {
+    let Some(path) = paths.into_iter().next() else {
+        return Task::none();
+    };
+    let mime = mime_for(&path);
+    if !mime.starts_with("image/") {
+        return Task::done(Message::RoomAvatarRead(room, None));
+    }
+    let job = tokio::task::spawn_blocking(move || {
+        let too_big = std::fs::metadata(&path)
+            .map(|meta| meta.len() > MAX_ATTACHMENT_BYTES as u64)
+            .unwrap_or(true);
+        if too_big {
+            return None;
+        }
+        std::fs::read(&path).ok()
+    });
+    Task::perform(async move { job.await.ok().flatten() }, move |bytes| {
+        Message::RoomAvatarRead(room, bytes.map(|bytes| (mime.to_owned(), bytes)))
+    })
+}
+
 /// The MIME type of a file from its extension; `application/octet-stream` when unknown.
 fn mime_for(path: &Path) -> &'static str {
     let ext = path
@@ -1483,6 +1684,48 @@ fn room_list_sub(source: &RoomListSource) -> impl Stream<Item = Message> + use<>
         .0
         .subscribe_list::<RoomSummary>(ListKey::RoomList)
         .map(Message::RoomListDiff)
+}
+
+/// The core handle as the input of the space list subscription. Its identity is a constant.
+#[derive(Clone)]
+struct SpacesSource(CoreHandle);
+
+impl Hash for SpacesSource {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        "lattice-spaces".hash(state);
+    }
+}
+
+/// Builder for the space list subscription (`run_with` needs a fn taking the data).
+fn spaces_sub(source: &SpacesSource) -> impl Stream<Item = Message> + use<> {
+    source
+        .0
+        .subscribe_list::<SpaceSummary>(ListKey::Spaces)
+        .map(Message::SpacesDiff)
+}
+
+/// The core handle and the explored space as the input of the hierarchy subscription. Its
+/// identity is the space: exploring another space switches the stream.
+#[derive(Clone)]
+struct SpaceChildrenSource {
+    core: CoreHandle,
+    space: RoomId,
+}
+
+impl Hash for SpaceChildrenSource {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        "lattice-space-children".hash(state);
+        self.space.hash(state);
+    }
+}
+
+/// Builder for the hierarchy subscription (`run_with` needs a fn taking the data).
+fn space_children_sub(source: &SpaceChildrenSource) -> impl Stream<Item = Message> + use<> {
+    let space = source.space.clone();
+    source
+        .core
+        .subscribe_list::<SpaceChild>(ListKey::SpaceChildren(space.clone()))
+        .map(move |diff| Message::SpaceChildrenDiff(space.clone(), diff))
 }
 
 /// The core handle and the open room as the input of the timeline subscription. Its identity
@@ -1826,6 +2069,32 @@ mod tests {
         let mut app = App::new(None);
         let _ = app.update(Message::Shell(ShellMessage::OpenSettings));
         assert_eq!(app.overlay, Some(Overlay::UserSettings));
+    }
+
+    #[test]
+    fn space_settings_intent_opens_room_settings_and_close_clears_it() {
+        let mut app = App::new(None);
+        let space = RoomId::from("!space:example.org");
+        let _ = app.update(Message::Spaces(screens::spaces::Message::Settings(
+            space.clone(),
+        )));
+        assert_eq!(app.overlay, Some(Overlay::RoomSettings));
+        assert_eq!(app.room_settings.room(), Some(&space));
+
+        let _ = app.update(Message::CloseOverlay);
+        assert_eq!(app.overlay, None);
+        assert_eq!(app.room_settings.room(), None);
+    }
+
+    #[test]
+    fn room_settings_do_not_replace_another_dialog() {
+        let mut app = App::new(None);
+        app.overlay = Some(Overlay::UserSettings);
+        let _ = app.update(Message::Spaces(screens::spaces::Message::Settings(
+            RoomId::from("!space:example.org"),
+        )));
+        assert_eq!(app.overlay, Some(Overlay::UserSettings));
+        assert_eq!(app.room_settings.room(), None);
     }
 
     #[test]
