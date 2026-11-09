@@ -1,15 +1,21 @@
 //! Rooms area (W2). The handler only dispatches; features live in sibling files.
 
 mod actions;
+mod aliases;
 mod create;
 mod directory;
 mod error;
 mod filters;
+mod general;
 mod invites;
 mod join;
 mod members;
+mod notifications;
 mod notify;
+mod pins;
+mod roles;
 mod room_list;
+mod security;
 mod state;
 mod sync;
 
@@ -167,6 +173,145 @@ impl AreaHandler for RoomsHandler {
                 term,
                 limit,
             } => members::search_users(request, term, limit, ctx).await,
+            RoomsCmd::GetRoomSettings { request, room } => general::get(request, room, ctx).await,
+            RoomsCmd::SetRoomName {
+                request,
+                room,
+                name,
+            } => {
+                general::set_name(request, room, name, ctx).await;
+            }
+            RoomsCmd::SetRoomTopic {
+                request,
+                room,
+                topic,
+            } => {
+                general::set_topic(request, room, topic, ctx).await;
+            }
+            RoomsCmd::SetRoomAvatar {
+                request,
+                room,
+                mime,
+                data,
+            } => {
+                general::set_avatar(request, room, mime, data, ctx).await;
+            }
+            RoomsCmd::RemoveRoomAvatar { request, room } => {
+                general::remove_avatar(request, room, ctx).await;
+            }
+            RoomsCmd::SetUrlPreviews {
+                request,
+                room,
+                enabled,
+            } => {
+                general::set_url_previews(request, room, enabled, ctx).await;
+            }
+            RoomsCmd::GetAliases { request, room } => aliases::get(request, room, ctx).await,
+            RoomsCmd::AddLocalAlias {
+                request,
+                room,
+                alias,
+            } => {
+                aliases::add_local(request, room, alias, ctx).await;
+            }
+            RoomsCmd::RemoveLocalAlias {
+                request,
+                room,
+                alias,
+            } => {
+                aliases::remove_local(request, room, alias, ctx).await;
+            }
+            RoomsCmd::SetAliasPublished {
+                request,
+                room,
+                alias,
+                published,
+            } => {
+                aliases::set_published(request, room, alias, published, ctx).await;
+            }
+            RoomsCmd::SetCanonicalAlias {
+                request,
+                room,
+                alias,
+            } => {
+                aliases::set_canonical(request, room, alias, ctx).await;
+            }
+            RoomsCmd::GetSecuritySettings { request, room } => {
+                security::get(request, room, ctx).await;
+            }
+            RoomsCmd::SetJoinRule {
+                request,
+                room,
+                rule,
+            } => {
+                security::set_join_rule(request, room, rule, ctx).await;
+            }
+            RoomsCmd::SetGuestAccess {
+                request,
+                room,
+                allowed,
+            } => {
+                security::set_guest_access(request, room, allowed, ctx).await;
+            }
+            RoomsCmd::SetHistoryVisibility {
+                request,
+                room,
+                visibility,
+            } => {
+                security::set_history_visibility(request, room, visibility, ctx).await;
+            }
+            RoomsCmd::EnableEncryption { request, room } => {
+                security::enable_encryption(request, room, ctx).await;
+            }
+            RoomsCmd::GetPermissions { request, room } => roles::get(request, room, ctx).await,
+            RoomsCmd::SetUserPowerLevel {
+                request,
+                room,
+                user,
+                level,
+            } => {
+                roles::set_user_level(request, room, user, level, ctx).await;
+            }
+            RoomsCmd::SetEventPowerLevel {
+                request,
+                room,
+                event_type,
+                level,
+            } => {
+                roles::set_event_level(request, room, event_type, level, ctx).await;
+            }
+            RoomsCmd::SetPowerDefaults {
+                request,
+                room,
+                defaults,
+            } => {
+                roles::set_defaults(request, room, defaults, ctx).await;
+            }
+            RoomsCmd::GetRoomNotificationMode { request, room } => {
+                notifications::get(request, room, ctx).await;
+            }
+            RoomsCmd::SetRoomNotificationMode {
+                request,
+                room,
+                mode,
+            } => {
+                notifications::set(request, room, mode, ctx).await;
+            }
+            RoomsCmd::GetPinnedEvents { request, room } => pins::list(request, room, ctx).await,
+            RoomsCmd::PinEvent {
+                request,
+                room,
+                event,
+            } => {
+                pins::pin(request, room, event, ctx).await;
+            }
+            RoomsCmd::UnpinEvent {
+                request,
+                room,
+                event,
+            } => {
+                pins::unpin(request, room, event, ctx).await;
+            }
         }
     }
 
