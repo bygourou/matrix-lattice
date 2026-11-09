@@ -9,7 +9,7 @@ use std::task::{Context, Poll};
 use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc::{self, error::TrySendError};
 
-use super::RoomId;
+use super::{EventId, RoomId};
 
 /// Capacity of each list stream. A producer that fills it gets a [`SinkState::NeedsReset`].
 pub const LIST_CAPACITY: usize = 256;
@@ -153,6 +153,13 @@ pub enum ListKey {
     Timeline(RoomId),
     /// The members of a room.
     Members(RoomId),
+    /// The events of one thread, its root first.
+    Thread {
+        /// The room the thread is in.
+        room: RoomId,
+        /// The thread's root event.
+        root: EventId,
+    },
 }
 
 /// The receiving end of one list. Dropping it unsubscribes: the sink then sees `Closed`.
