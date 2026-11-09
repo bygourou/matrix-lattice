@@ -2,6 +2,7 @@
 
 mod account;
 mod browser_login;
+mod devices;
 mod error;
 mod links;
 mod login;
@@ -141,6 +142,18 @@ impl AreaHandler for SessionHandler {
                 let _guard = self.lock.lock().await;
                 account::deactivate(request, password, erase, ctx).await;
             }
+            // No session lock: the device commands do not change this session.
+            SessionCmd::GetDevices { request } => devices::get_devices(request, ctx).await,
+            SessionCmd::RenameDevice {
+                request,
+                device,
+                name,
+            } => devices::rename_device(request, device, name, ctx).await,
+            SessionCmd::SignOutDevices {
+                request,
+                devices,
+                password,
+            } => devices::sign_out_devices(request, devices, password, ctx).await,
             SessionCmd::OpenUrl { url } => open_url(&url, ctx),
             // No RequestId, so no answer is owed: the cancelled login answers LoginCancelled.
             // Cancelling a login that is not in flight does nothing.

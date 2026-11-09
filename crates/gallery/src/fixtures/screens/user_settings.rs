@@ -5,10 +5,11 @@ use lattice_core::api::crypto::{
     BackupStatus, CrossSigningStatus, CryptoStatus, DeviceVerification, RecoveryStatus,
 };
 use lattice_core::api::rooms::{AccountNotificationSettings, NotifyMode};
-use lattice_core::api::session::{Threepid, ThreepidMedium};
-use lattice_core::api::{MxcUri, UserId};
+use lattice_core::api::session::{OwnDevice, OwnDevices, Threepid, ThreepidMedium};
+use lattice_core::api::{DeviceId, MxcUri, UserId};
 use serde_json::{Value, json};
 use ui::screens::user_settings::appearance::{FONT_SCALE_KEY, HIGH_CONTRAST_KEY, THEME_KEY};
+use ui::widgets::time::now_ms;
 
 /// The own user of the fixtures.
 pub const USER_ID: &str = "@alice:example.org";
@@ -137,4 +138,99 @@ pub fn many_ignored_users() -> Vec<UserId> {
     (1..=12)
         .map(|index| UserId::from(format!("@user{index}:example.org")))
         .collect()
+}
+
+/// The device the fixtures use: the current one of the Sessions tab.
+pub const CURRENT_DEVICE: &str = "CURRENTDEV";
+
+/// The other device of the Sessions fixtures that has a name: Bob's phone.
+pub const BOB_DEVICE: &str = "BOBPHONE";
+
+/// A device name long enough to wrap in the Sessions tab, for `sessions_long`.
+pub const LONG_DEVICE_NAME: &str =
+    "Alice's workstation running a very long operating system build name for wrapping";
+
+/// The sessions page of the account provider, for the OIDC fixture.
+pub const MANAGE_URL: &str = "https://auth.example.org/account/sessions";
+
+/// One device of the Sessions fixtures.
+fn own_device(
+    id: &str,
+    name: Option<&str>,
+    ip: Option<&str>,
+    verification: DeviceVerification,
+) -> OwnDevice {
+    OwnDevice {
+        id: DeviceId::from(id),
+        name: name.map(str::to_owned),
+        last_seen_ip: ip.map(str::to_owned),
+        last_seen_ms: None,
+        verification,
+    }
+}
+
+/// The devices of the own user: the current one, Bob's phone, last seen two hours ago, and a
+/// device without a name.
+pub fn devices() -> OwnDevices {
+    let mut bob = own_device(
+        BOB_DEVICE,
+        Some("Bob's phone"),
+        Some("198.51.100.7"),
+        DeviceVerification::Unverified,
+    );
+    bob.last_seen_ms = Some(now_ms().saturating_sub(2 * 3_600_000));
+    OwnDevices {
+        current: DeviceId::from(CURRENT_DEVICE),
+        devices: vec![
+            own_device(
+                CURRENT_DEVICE,
+                Some("Lattice on Linux"),
+                Some("192.0.2.1"),
+                DeviceVerification::Verified,
+            ),
+            bob,
+            own_device("OLDTAB", None, None, DeviceVerification::Unknown),
+        ],
+        manage_url: None,
+    }
+}
+
+/// Only the current device: no other device to sign out, for `sessions_empty`.
+pub fn devices_empty() -> OwnDevices {
+    OwnDevices {
+        devices: vec![own_device(
+            CURRENT_DEVICE,
+            Some("Lattice on Linux"),
+            Some("192.0.2.1"),
+            DeviceVerification::Verified,
+        )],
+        ..devices()
+    }
+}
+
+/// The current device and twelve others, the first one with a long name, for `sessions_long`.
+pub fn devices_long() -> OwnDevices {
+    let mut list = devices();
+    list.devices.extend((1..=12).map(|index| {
+        let name = if index == 1 {
+            LONG_DEVICE_NAME.to_owned()
+        } else {
+            format!("Session {index}")
+        };
+        own_device(
+            &format!("SESSION{index}"),
+            Some(&name),
+            None,
+            DeviceVerification::Unverified,
+        )
+    }));
+    list
+}
+
+/// The devices of an OIDC account: the provider manages them, for `sessions_oidc`.
+pub fn devices_oidc() -> OwnDevices {
+    OwnDevices {
+        manage_url: Some(MANAGE_URL.to_owned()),
+        ..devices()
+    }
 }

@@ -11,8 +11,8 @@ use lattice_core::api::crypto::{BackupStatus, DeviceVerification, RecoveryStatus
 use lattice_core::api::rooms::{RoomsCmd, RoomsEvt};
 use lattice_core::api::session::{EmailValidation, Password};
 use lattice_core::api::{
-    Area, Command, CryptoCmd, CryptoEvt, ErrorKind, Event, RequestId, SessionCmd, SessionEvt,
-    SettingsCmd, SettingsEvt,
+    Area, Command, CryptoCmd, CryptoEvt, DeviceId, ErrorKind, Event, RequestId, SessionCmd,
+    SessionEvt, SettingsCmd, SettingsEvt,
 };
 use ui::app;
 use ui::extensions::{ExtCtx, Extensions};
@@ -21,6 +21,7 @@ use ui::screens::extras;
 use ui::screens::user_settings::account;
 use ui::screens::user_settings::encryption;
 use ui::screens::user_settings::security;
+use ui::screens::user_settings::sessions;
 use ui::screens::user_settings::{Intent, Message, Section, State};
 
 use crate::fixtures::screens::user_settings as fixtures;
@@ -35,20 +36,27 @@ use crate::registry::{Page, PageMsg, PageView};
 /// name and twelve addresses), the Notifications tab (`notifications`: the settings answered and
 /// the addresses of the account listed; `notifications_loading`: no answer yet;
 /// `notifications_failed`: the load fails; `notifications_no_email`: no address gets email
-/// notifications), the Security & Privacy tab (`security`: three ignored users; `security_loading`:
-/// no answer yet; `security_empty`: no ignored user; `security_failed`: the load fails;
-/// `security_long`: twelve ignored users; `security_unignoring`: the first user's unignore is in
-/// flight; `security_unignore_failed`: that unignore was refused), the Encryption tab (`encryption`:
-/// this device verified, recovery on, key backup on; `encryption_loading`: no status yet;
-/// `encryption_unverified`: this device not verified; `encryption_recovery_disabled`: recovery off;
-/// `encryption_recovery_incomplete`: recovery on, keys missing; `encryption_turn_off_confirm`: the
-/// turning off of recovery is asked; `encryption_turn_off_busy`: that turning off is in flight;
-/// `encryption_turn_off_failed`: that turning off was refused; `encryption_not_set_up`: no
-/// cross-signing yet; `encryption_dark`: the dark look; `encryption_export_form`: the export
-/// passphrases typed; `encryption_export_failed`: the export was refused; `encryption_import_form`:
-/// a file chosen and its passphrase typed; `encryption_import_done`: the keys imported),
-/// the Appearance tab (`appearance`: the defaults; `appearance_dark`: dark theme, high contrast,
-/// text at 125 %), `keyboard` (the shortcuts), and `closed` (no dialog open).
+/// notifications), the Security & Privacy tab (`security`: three ignored users;
+/// `security_loading`: no answer yet; `security_empty`: no ignored user; `security_failed`: the
+/// load fails; `security_long`: twelve ignored users; `security_unignoring`: the first user's
+/// unignore is in flight; `security_unignore_failed`: that unignore was refused), the Encryption
+/// tab (`encryption`: this device verified, recovery on, key backup on; `encryption_loading`: no
+/// status yet; `encryption_unverified`: this device not verified; `encryption_recovery_disabled`:
+/// recovery off; `encryption_recovery_incomplete`: recovery on, keys missing;
+/// `encryption_turn_off_confirm`: the turning off of recovery is asked;
+/// `encryption_turn_off_busy`: that turning off is in flight; `encryption_turn_off_failed`: that
+/// turning off was refused; `encryption_not_set_up`: no cross-signing yet; `encryption_dark`: the
+/// dark look; `encryption_export_form`: the export passphrases typed;
+/// `encryption_export_failed`: the export was refused; `encryption_import_form`: a file chosen and
+/// its passphrase typed; `encryption_import_done`: the keys imported), the Sessions tab
+/// (`sessions`: the current device and two others; `sessions_loading`: no answer yet;
+/// `sessions_failed`: the load fails; `sessions_empty`: no other device; `sessions_long`: twelve
+/// other devices, one with a long name; `sessions_sign_out_form`: one device checked and the
+/// password asked; `sessions_wrong_password`: the password is refused; `sessions_rename_failed`:
+/// the rename form open and its save refused; `sessions_oidc`: the account provider manages the
+/// devices; `sessions_dark`: the dark look), the Appearance tab (`appearance`: the defaults;
+/// `appearance_dark`: dark theme, high contrast, text at 125 %), `keyboard` (the shortcuts), and
+/// `closed` (no dialog open).
 pub fn page() -> Page {
     Page {
         name: "user_settings",
@@ -88,6 +96,16 @@ pub fn page() -> Page {
             "encryption_export_failed",
             "encryption_import_form",
             "encryption_import_done",
+            "sessions",
+            "sessions_loading",
+            "sessions_failed",
+            "sessions_empty",
+            "sessions_long",
+            "sessions_sign_out_form",
+            "sessions_wrong_password",
+            "sessions_rename_failed",
+            "sessions_oidc",
+            "sessions_dark",
             "appearance",
             "appearance_dark",
             "keyboard",
@@ -131,6 +149,16 @@ fn build(fixture: &str) -> Box<dyn PageView> {
         | "encryption_export_failed"
         | "encryption_import_form"
         | "encryption_import_done" => Some(Section::Encryption),
+        "sessions"
+        | "sessions_loading"
+        | "sessions_failed"
+        | "sessions_empty"
+        | "sessions_long"
+        | "sessions_sign_out_form"
+        | "sessions_wrong_password"
+        | "sessions_rename_failed"
+        | "sessions_oidc"
+        | "sessions_dark" => Some(Section::Sessions),
         "appearance" | "appearance_dark" => Some(Section::Appearance),
         "keyboard" => Some(Section::Keyboard),
         _ => None,
@@ -215,6 +243,33 @@ fn drive(page: &mut SettingsPage, fixture: &str) {
             page.encryption(encryption::Message::AskTurnOff);
             let _ = page.encryption(encryption::Message::ConfirmTurnOff);
         }
+        "sessions_sign_out_form" => {
+            page.sessions(sessions::Message::Toggle(
+                DeviceId::from(fixtures::BOB_DEVICE),
+                true,
+            ));
+            page.sessions(sessions::Message::AskSignOut);
+        }
+        "sessions_rename_failed" => {
+            page.sessions(sessions::Message::StartRename(DeviceId::from(
+                fixtures::BOB_DEVICE,
+            )));
+            page.sessions(sessions::Message::RenameDraft("Work phone".to_owned()));
+            if let Some(request) = page.sessions(sessions::Message::SaveRename) {
+                page.answer(&failure(Area::Session, request));
+            }
+        }
+        "sessions_wrong_password" => {
+            page.sessions(sessions::Message::SignOutAll);
+            page.sessions(sessions::Message::SignOutPassword(secret("wrong")));
+            if let Some(request) = page.sessions(sessions::Message::ConfirmSignOut) {
+                page.answer(&Event::Error {
+                    area: Area::Session,
+                    request: Some(request),
+                    kind: ErrorKind::Auth,
+                });
+            }
+        }
         "encryption_export_form" => export_passphrases(page),
         "encryption_export_failed" => {
             export_passphrases(page);
@@ -284,7 +339,8 @@ fn choose_keys_file(page: &mut SettingsPage) {
     page.import_path(Some(PathBuf::from(KEYS_FILE)));
 }
 
-/// The crypto state the Encryption fixtures show, `None` for the others (and for `encryption_loading`).
+/// The crypto state the Encryption fixtures show, `None` for the others (and for
+/// `encryption_loading`).
 fn crypto_status(fixture: &str) -> Option<CryptoStatus> {
     use DeviceVerification::{Unverified, Verified};
     use RecoveryStatus::{Disabled, Enabled, Incomplete};
@@ -351,7 +407,11 @@ fn answer_loads(state: &mut State, fixture: &str) {
     );
     let appearance = matches!(fixture, "appearance" | "appearance_dark");
     let encryption = fixture.starts_with("encryption");
-    let dark = matches!(fixture, "appearance_dark" | "encryption_dark");
+    let sessions = fixture.starts_with("sessions");
+    let dark = matches!(
+        fixture,
+        "appearance_dark" | "encryption_dark" | "sessions_dark"
+    );
     for command in state.take_outbox() {
         let event = match command {
             Command::Session(SessionCmd::GetOwnProfile { request }) if account => match fixture {
@@ -416,11 +476,34 @@ fn answer_loads(state: &mut State, fixture: &str) {
                     users: fixtures::ignored_users(),
                 }),
             },
+            Command::Session(SessionCmd::GetDevices { request })
+                if sessions && fixture != "sessions_loading" =>
+            {
+                match fixture {
+                    "sessions_failed" => failure(Area::Session, request),
+                    "sessions_empty" => Event::Session(SessionEvt::Devices {
+                        request,
+                        devices: fixtures::devices_empty(),
+                    }),
+                    "sessions_long" => Event::Session(SessionEvt::Devices {
+                        request,
+                        devices: fixtures::devices_long(),
+                    }),
+                    "sessions_oidc" => Event::Session(SessionEvt::Devices {
+                        request,
+                        devices: fixtures::devices_oidc(),
+                    }),
+                    _ => Event::Session(SessionEvt::Devices {
+                        request,
+                        devices: fixtures::devices(),
+                    }),
+                }
+            }
             Command::Settings(SettingsCmd::Get {
                 request,
                 key,
                 level,
-            }) if appearance || encryption => {
+            }) if appearance || encryption || sessions => {
                 let value = fixtures::appearance_values(dark)
                     .into_iter()
                     .find(|(name, _)| *name == key)
@@ -496,6 +579,24 @@ impl SettingsPage {
         let commands = self.state.take_outbox();
         let request = commands.iter().find_map(|command| match command {
             Command::Rooms(RoomsCmd::UnignoreUser { request, .. }) => Some(*request),
+            _ => None,
+        });
+        self.log
+            .extend(commands.iter().map(|command| format!("cmd: {command:?}")));
+        self.drain();
+        request
+    }
+
+    /// Applies a message of the Sessions tab and logs what it queues. Returns the request of the
+    /// rename or the sign-out it queued, if any.
+    fn sessions(&mut self, message: sessions::Message) -> Option<RequestId> {
+        let _ = self.state.update(Message::Sessions(message));
+        let commands = self.state.take_outbox();
+        let request = commands.iter().find_map(|command| match command {
+            Command::Session(
+                SessionCmd::SignOutDevices { request, .. }
+                | SessionCmd::RenameDevice { request, .. },
+            ) => Some(*request),
             _ => None,
         });
         self.log
@@ -950,6 +1051,93 @@ mod tests {
         assert!(out.contains("Imported 3 of 5 keys"), "{out}");
         assert!(!out.contains("File: keys.txt"), "{out}");
         assert!(!out.contains("could not be imported"), "{out}");
+    }
+
+    #[test]
+    fn sessions_lists_the_devices() {
+        let out = dump("sessions");
+        assert!(out.contains("Current device"), "{out}");
+        assert!(out.contains("Lattice on Linux"), "{out}");
+        assert!(out.contains("Bob's phone"), "{out}");
+        assert!(out.contains("Remove all other devices (2)"), "{out}");
+        assert!(out.contains("Rename"), "{out}");
+        assert!(out.contains("Remove"), "{out}");
+        assert!(out.contains("Last activity:"), "{out}");
+        assert!(!out.contains("Loading devices"), "{out}");
+        assert!(!out.contains("Manage"), "{out}");
+    }
+
+    #[test]
+    fn sessions_rename_failed_says_so() {
+        let out = dump("sessions_rename_failed");
+        assert!(out.contains("Failed to set device name"), "{out}");
+        assert!(out.contains("Rename device"), "{out}");
+        assert!(out.contains("Work phone"), "{out}");
+    }
+
+    #[test]
+    fn sessions_loading_shows_loading() {
+        let out = dump("sessions_loading");
+        assert!(out.contains("Loading devices…"), "{out}");
+        assert!(!out.contains("Bob's phone"), "{out}");
+    }
+
+    #[test]
+    fn sessions_failed_offers_retry() {
+        let out = dump("sessions_failed");
+        assert!(out.contains("The devices could not be loaded."), "{out}");
+        assert!(out.contains("Try again"), "{out}");
+        assert!(!out.contains("Rename"), "{out}");
+    }
+
+    #[test]
+    fn sessions_empty_says_so() {
+        let out = dump("sessions_empty");
+        assert!(out.contains("No devices found."), "{out}");
+        assert!(out.contains("Lattice on Linux"), "{out}");
+        assert!(!out.contains("Remove all other devices"), "{out}");
+    }
+
+    #[test]
+    fn sessions_long_lists_every_device() {
+        let out = dump("sessions_long");
+        assert!(out.contains("Session 12"), "{out}");
+        assert!(out.contains(fixtures::LONG_DEVICE_NAME), "{out}");
+        assert!(out.contains("Remove all other devices (14)"), "{out}");
+    }
+
+    #[test]
+    fn sessions_sign_out_form_asks_the_password() {
+        let out = dump("sessions_sign_out_form");
+        assert!(out.contains("Confirm removing these devices"), "{out}");
+        assert!(out.contains("Sign out selected (1)"), "{out}");
+        assert!(!out.contains("Incorrect password"), "{out}");
+    }
+
+    #[test]
+    fn sessions_wrong_password_shows_the_error() {
+        let out = dump("sessions_wrong_password");
+        assert!(out.contains("Incorrect password"), "{out}");
+        assert!(out.contains("Confirm removing these devices"), "{out}");
+        assert!(!out.contains("wrong"), "{out}");
+    }
+
+    #[test]
+    fn sessions_oidc_offers_the_provider() {
+        let out = dump("sessions_oidc");
+        assert!(
+            out.contains("Your account provider manages these devices."),
+            "{out}"
+        );
+        assert!(out.contains("Manage"), "{out}");
+        assert!(!out.contains("Rename"), "{out}");
+    }
+
+    #[test]
+    fn sessions_dark_shows_the_tab() {
+        let out = dump("sessions_dark");
+        assert!(out.contains("Current device"), "{out}");
+        assert!(out.contains("Other devices"), "{out}");
     }
 
     // The labels of the radio buttons, the toggle and the dropdown are drawn by iced widgets the

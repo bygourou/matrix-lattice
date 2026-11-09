@@ -78,6 +78,15 @@ pub enum SessionError {
     /// The avatar's MIME type does not parse.
     #[error("invalid image type: {0}")]
     InvalidMime(String),
+    /// A device rename with a blank name: the server is not asked.
+    #[error("the device name is blank")]
+    BlankDeviceName,
+    /// A sign-out with no device listed: the server is not asked.
+    #[error("no device to sign out")]
+    NoDevices,
+    /// A sign-out that lists our own device: the server is not asked. Log out instead.
+    #[error("the current device is signed out with logout")]
+    OwnDeviceRefused,
     /// The keyring failed.
     #[error(transparent)]
     Port(#[from] PortError),
@@ -127,6 +136,9 @@ impl SessionError {
             | Self::ThreepidNotValidated(_)
             | Self::InvalidValidation(_)
             | Self::InvalidMime(_)
+            | Self::BlankDeviceName
+            | Self::NoDevices
+            | Self::OwnDeviceRefused
             | Self::Port(_)
             | Self::Io(_)
             | Self::Json(_)
