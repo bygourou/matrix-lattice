@@ -1,7 +1,8 @@
 //! The space bar (6.9a): the Home button, a separator, then the joined spaces as a tree. A row is
 //! a square avatar (the space's first letter when it has no picture) with its unread badge; an
 //! expandable space has a chevron that opens its children. A right click opens the context menu
-//! of the row (Explore, Settings, Leave) or, on Home, the "Show all rooms" toggle. Colours and
+//! of the row (Explore, Settings, Leave) or, on Home, the "Show all rooms" toggle and "Create a
+//! space". A "+" tile at the foot of the bar also creates a space. Colours and
 //! sizes come from the active tokens ([`theme::active`]).
 //!
 //! The rows are a plain scrollable column: a space bar holds a few dozen rows at most, so it is
@@ -154,7 +155,8 @@ pub fn view(state: &State) -> Element<'_, Message> {
     let mut body = Column::new()
         .spacing(tokens.space.x2)
         .height(Length::Fill)
-        .push(scrollable(column).height(Length::Fill));
+        .push(scrollable(column).height(Length::Fill))
+        .push(create_button());
     if let Some(status) = status(state) {
         body = body.push(status);
     }
@@ -207,6 +209,22 @@ pub fn status(state: &State) -> Option<Element<'_, Message>> {
         any = true;
     }
     any.then(|| container(lines).into())
+}
+
+/// The "+" tile at the foot of the bar: it opens the create form. Its tooltip is the label a
+/// screen reader gets.
+fn create_button() -> Element<'static, Message> {
+    let tokens = theme::active();
+    let icon = container(icon::icon(
+        Icon::Plus,
+        HOME_ICON_SIZE,
+        tokens.colors.icon_primary,
+    ))
+    .width(Length::Fixed(avatar::MD))
+    .height(Length::Fixed(avatar::MD))
+    .center(Length::Fill);
+    let tile = tile(icon.into(), false, Message::OpenCreateSpace);
+    tooltip::tooltip(tile, &t!("w11-spaces-create-title"), Position::Right)
 }
 
 /// The Home button, selected while the home is shown, with its "Show all rooms" menu.
@@ -381,14 +399,24 @@ fn menu_for<'a>(state: &'a State, target: Option<&RoomId>) -> Option<&'a OpenMen
         .filter(|menu| menu.target.as_ref() == target)
 }
 
-/// The entries of the Home menu: the "Show all rooms" toggle, checked when it is on.
+/// The entries of the Home menu: the "Show all rooms" toggle, checked when it is on, then the
+/// "Create a space" action.
 fn home_menu(show_all_rooms: bool) -> Menu<Message> {
-    Menu::new(vec![Item::Action {
-        label: t!("w6-spaces-show-all-rooms"),
-        icon: show_all_rooms.then_some(Icon::Check),
-        on_select: Some(Message::ToggleShowAll),
-        destructive: false,
-    }])
+    Menu::new(vec![
+        Item::Action {
+            label: t!("w6-spaces-show-all-rooms"),
+            icon: show_all_rooms.then_some(Icon::Check),
+            on_select: Some(Message::ToggleShowAll),
+            destructive: false,
+        },
+        Item::Separator,
+        Item::Action {
+            label: t!("w11-spaces-create-title"),
+            icon: Some(Icon::Plus),
+            on_select: Some(Message::OpenCreateSpace),
+            destructive: false,
+        },
+    ])
 }
 
 /// The entries of the menu of a space.
@@ -478,5 +506,19 @@ mod tests {
         let open = rows(&loop_only, &all_expanded(&loop_only));
         assert_eq!(ids(&open), vec!["!x:x", "!y:x"]);
         assert_eq!(ids(&rows(&loop_only, &HashSet::new())), vec!["!x:x"]);
+    }
+
+    #[test]
+    fn home_menu_has_create_space() {
+        // The Home menu ends with "Create a space", after the "Show all rooms" toggle.
+        let menu = home_menu(false);
+        let last = menu.items().last();
+        assert!(matches!(
+            last,
+            Some(Item::Action {
+                on_select: Some(Message::OpenCreateSpace),
+                ..
+            })
+        ));
     }
 }

@@ -1,0 +1,20 @@
+# W11 strings (Fluent), feature lane. Reuse element-web key names (docs/rules/ui.md).
+w11-spaces-page-failed = Could not load more rooms.
+w11-spaces-retry = Retry
+w11-spaces-loading-more = Loading…
+w11-spaces-remove = Remove
+w11-spaces-removing = Removing…
+w11-spaces-remove-failed = Could not remove this room. Try again.
+w11-spaces-add-existing = Add existing room
+w11-spaces-add-filter = Filter by name
+w11-spaces-add-none = No room to add.
+w11-spaces-add = Add
+w11-spaces-add-failed = Some rooms could not be added. Try again.
+w11-spaces-create-title = Create a space
+w11-spaces-create-name = Name
+w11-spaces-create-topic = Description
+w11-spaces-create-public = Public
+w11-spaces-create-private = Private
+w11-spaces-create-confirm = Create
+w11-spaces-create-creating = Creating…
+w11-spaces-create-failed = Could not create the space. Try again.

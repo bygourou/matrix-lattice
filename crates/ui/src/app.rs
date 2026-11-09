@@ -977,7 +977,7 @@ impl App {
 
     /// Leaves the space home, if one is shown in the room pane.
     fn close_explore(&mut self) {
-        if self.spaces.explored().is_some() {
+        if self.spaces.main_page_open() {
             let _ = self.spaces.update(screens::spaces::Message::CloseExplore);
         }
     }
@@ -987,6 +987,10 @@ impl App {
     fn spaces_intent(&mut self, intent: screens::spaces::Intent) -> Task<Message> {
         match intent {
             screens::spaces::Intent::Explore(_) | screens::spaces::Intent::CloseExplore => {
+                Task::none()
+            }
+            screens::spaces::Intent::AddExisting(_) => {
+                self.spaces.open_add_existing(self.room_list.rooms());
                 Task::none()
             }
             screens::spaces::Intent::OpenRoom(room) => {
@@ -1358,8 +1362,8 @@ impl App {
         // The spaces come first in the space bar, the extension slots after them.
         let mut space_bar_slots = vec![self.spaces.view_bar().map(Message::Spaces)];
         space_bar_slots.extend(self.extensions.space_bar.views(&ctx, &SpaceBarTarget));
-        // The space home takes the room pane while a space is explored.
-        let room = if self.spaces.explored().is_some() {
+        // The space home (or the create form) takes the room pane while a spaces page is open.
+        let room = if self.spaces.main_page_open() {
             self.spaces.view_explore().map(Message::Spaces)
         } else {
             self.room.view(
@@ -1535,10 +1539,11 @@ impl App {
                 SpacesSource(core.clone()),
                 spaces_sub,
             ));
-            if let Some(space) = self.spaces.explored() {
+            if let Some((space, generation)) = self.spaces.explored_key() {
                 let source = SpaceChildrenSource {
                     core: core.clone(),
                     space: space.clone(),
+                    generation,
                 };
                 subs.push(Subscription::run_with(source, space_children_sub));
             }
@@ -1812,17 +1817,20 @@ fn spaces_sub(source: &SpacesSource) -> impl Stream<Item = Message> + use<> {
 }
 
 /// The core handle and the explored space as the input of the hierarchy subscription. Its
-/// identity is the space: exploring another space switches the stream.
+/// identity is the space and the generation of its hierarchy: exploring another space switches
+/// the stream, and a refresh of the hierarchy restarts it.
 #[derive(Clone)]
 struct SpaceChildrenSource {
     core: CoreHandle,
     space: RoomId,
+    generation: u64,
 }
 
 impl Hash for SpaceChildrenSource {
     fn hash<H: Hasher>(&self, state: &mut H) {
         "lattice-space-children".hash(state);
         self.space.hash(state);
+        self.generation.hash(state);
     }
 }
 

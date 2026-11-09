@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::{EventId, MxcUri, RequestId, RoomId, UserId};
+use super::{ErrorKind, EventId, MxcUri, RequestId, RoomId, UserId};
 
 /// Commands for the rooms area.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -623,6 +623,27 @@ pub enum RoomsEvt {
     /// decides whether to show it (window focus, the open room); the core only filters by
     /// push rules and drops the user's own events.
     Notification(NotificationItem),
+    /// Where the pagination of the `SpaceChildren(space)` list stands. Sent by its producer
+    /// around each page request (the first one included, before its first reset).
+    SpaceChildrenPage {
+        /// The space.
+        space: RoomId,
+        /// The pagination state.
+        page: HierarchyPage,
+    },
+}
+
+/// Where the pagination of a space hierarchy stands.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum HierarchyPage {
+    /// A page request is in flight.
+    Loading,
+    /// The last page loaded; more pages are left.
+    Idle,
+    /// Every page is loaded: `LoadMoreSpaceChildren` would do nothing.
+    End,
+    /// The last page request failed; `LoadMoreSpaceChildren` retries it.
+    Failed(ErrorKind),
 }
 
 /// A message to show as a desktop notification. Plain text only.

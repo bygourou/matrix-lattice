@@ -10,9 +10,11 @@ W10 may run when they don't touch the same files.
 
 Each feature replaces the listed contract requests: mark them `done (<commit>)` there.
 
-- [ ] **F1 Space hierarchy, finished** — w6-10: pagination state on `SpaceChildren`
+- [x] **F1 Space hierarchy, finished** — w6-10: pagination state on `SpaceChildren`
   (end reached, failed page tied to its space), the UI hides "Load more" at the end and
   shows an error state; then 6.9 rest: add/remove a child room, create-space dialog.
+  Add/Remove are shown to everyone (no power-level check yet: a refusal shows on the row); the
+  picker cannot exclude children on pages not loaded yet.
 - [ ] **F2 Account** — w6-11: own profile (display name, avatar), the account's email
   addresses, change password, deactivate; the user settings Account tab (6.12a).
 - [ ] **F3 Room-state writes in order** — 2.15b (M3): one queue per room for aliases,
