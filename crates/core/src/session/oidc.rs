@@ -305,6 +305,8 @@ async fn reinstall_on_store(
         &target.store_dir,
         &target.passphrase,
         login::exclude_insecure_devices(ctx).await,
+        ctx.config(),
+        &saved.user_id,
     )
     .await?;
     // Subscribed before the session is restored, as at app start.

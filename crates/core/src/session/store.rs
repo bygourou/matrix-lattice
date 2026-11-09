@@ -15,9 +15,12 @@ use matrix_sdk::{AuthSession, Client, ClientBuilder, ThreadingSupport};
 use serde::{Deserialize, Serialize};
 
 use crate::ctx::CoreCtx;
-use crate::ports::{PortError, SecretStore};
+use crate::ports::{CoreConfig, PortError, SecretStore};
 
 use super::SessionError;
+
+#[cfg(feature = "search-index")]
+use matrix_sdk::search_index::SearchIndexStoreKind;
 
 /// The account index, in the data dir.
 const INDEX_FILE: &str = "accounts.json";
@@ -458,21 +461,69 @@ pub(super) fn client_builder(exclude_insecure: bool) -> ClientBuilder {
         .with_decryption_settings(sharing.decryption)
 }
 
-/// Opens the persistent client of an account: the store at `store_dir`, opened with
-/// `passphrase`. Every later open of that store must use the same path and passphrase.
+/// Opens the persistent client of an account `user_id`: the store at `store_dir`, opened with
+/// `passphrase`. Every later open of that store must use the same path and passphrase. With the
+/// `search-index` feature the client also gets the local index of the account (see
+/// [`with_search_index`]).
 pub(super) async fn build_client(
     homeserver_url: &str,
     store_dir: &Path,
     passphrase: &str,
     exclude_insecure: bool,
+    config: &CoreConfig,
+    user_id: &str,
 ) -> Result<Client, SessionError> {
     tokio::fs::create_dir_all(store_dir).await?;
-    Ok(client_builder(exclude_insecure)
+    let builder = client_builder(exclude_insecure)
         .homeserver_url(homeserver_url)
         .sqlite_store(store_dir, Some(passphrase))
-        .handle_refresh_tokens()
+        .handle_refresh_tokens();
+    Ok(with_search_index(builder, config, user_id)
+        .await
         .build()
         .await?)
+}
+
+/// Gives the builder the local search index of `user_id`, so the index survives restarts (the
+/// store is a builder setting only). A failure to open the index does not stop the login: it is
+/// logged and the client is built without it, with the SDK's in-memory index.
+#[cfg(feature = "search-index")]
+async fn with_search_index(
+    builder: ClientBuilder,
+    config: &CoreConfig,
+    user_id: &str,
+) -> ClientBuilder {
+    match open_search_index(config, user_id).await {
+        Ok(kind) => builder.search_index_store(kind),
+        Err(err) => {
+            tracing::warn!(error = %err, "opening the search index failed, the index stays in memory");
+            builder
+        }
+    }
+}
+
+/// Without the `search-index` feature the builder is left as it is.
+#[cfg(not(feature = "search-index"))]
+async fn with_search_index(
+    builder: ClientBuilder,
+    _config: &CoreConfig,
+    _user_id: &str,
+) -> ClientBuilder {
+    builder
+}
+
+/// Opens the index store of `user_id`. `index_store` talks to the keyring and may delete files,
+/// so it runs on a blocking thread, once per call.
+#[cfg(feature = "search-index")]
+async fn open_search_index(
+    config: &CoreConfig,
+    user_id: &str,
+) -> Result<SearchIndexStoreKind, SessionError> {
+    let config = config.clone();
+    let user_id = user_id.to_owned();
+    tokio::task::spawn_blocking(move || crate::search::index_store(&config, &user_id))
+        .await?
+        .map_err(|err| SessionError::SearchIndex(err.to_string()))
 }
 
 /// The saved form of a logged-in client's session: native Matrix or OAuth (OIDC) sessions.
@@ -560,6 +611,31 @@ pub(in crate::session) mod tests {
         use std::os::unix::fs::PermissionsExt;
 
         std::fs::set_permissions(locked, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    /// The index store is opened by the build: its root directory exists afterwards.
+    #[cfg(feature = "search-index")]
+    #[tokio::test]
+    async fn build_client_opens_search_index_store() {
+        let server = matrix_sdk::test_utils::mocks::MatrixMockServer::new().await;
+        let dir = tempfile::tempdir().unwrap();
+        let config = test_config(dir.path());
+        let user = "@alice:example.org";
+        let account_dir = store_dir(&config.data_dir, user);
+        let passphrase = new_passphrase();
+
+        build_client(
+            &server.uri(),
+            &account_dir,
+            &passphrase,
+            false,
+            &config,
+            user,
+        )
+        .await
+        .unwrap();
+
+        assert!(config.data_dir.join("search").is_dir());
     }
 
     #[tokio::test]

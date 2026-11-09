@@ -90,6 +90,9 @@ pub enum SessionError {
     /// A blocking keyring task did not finish.
     #[error("background task failed: {0}")]
     Task(#[from] tokio::task::JoinError),
+    /// The local search index of the account cannot be opened (keyring or files).
+    #[error("search index: {0}")]
+    SearchIndex(String),
 }
 
 impl SessionError {
@@ -127,7 +130,8 @@ impl SessionError {
             | Self::Port(_)
             | Self::Io(_)
             | Self::Json(_)
-            | Self::Task(_) => ErrorKind::Other(self.to_string()),
+            | Self::Task(_)
+            | Self::SearchIndex(_) => ErrorKind::Other(self.to_string()),
         }
     }
 }

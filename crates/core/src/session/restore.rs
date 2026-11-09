@@ -291,7 +291,15 @@ async fn open_client(
     store_dir: &std::path::Path,
 ) -> Result<Client, SessionError> {
     let exclude = login::exclude_insecure_devices(ctx).await;
-    store::build_client(&saved.homeserver_url, store_dir, passphrase, exclude).await
+    store::build_client(
+        &saved.homeserver_url,
+        store_dir,
+        passphrase,
+        exclude,
+        ctx.config(),
+        &saved.user_id,
+    )
+    .await
 }
 
 /// The matrix-sdk session of a saved account: an OAuth session when the account has a client ID,

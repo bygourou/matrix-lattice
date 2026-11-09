@@ -1,6 +1,9 @@
 //! Fixtures for the user settings dialog (W6, task 6.12a): plain `lattice_core::api` data, no
 //! network.
 
+use lattice_core::api::crypto::{
+    BackupStatus, CrossSigningStatus, CryptoStatus, DeviceVerification, RecoveryStatus,
+};
 use lattice_core::api::rooms::{AccountNotificationSettings, NotifyMode};
 use lattice_core::api::session::{Threepid, ThreepidMedium};
 use lattice_core::api::{MxcUri, UserId};
@@ -91,6 +94,32 @@ pub fn notification_settings_no_email() -> AccountNotificationSettings {
     AccountNotificationSettings {
         email_addresses: Vec::new(),
         ..notification_settings()
+    }
+}
+
+/// The crypto state of the own user: cross-signing set up, with the given device verification,
+/// key backup and recovery.
+pub fn crypto(
+    device: DeviceVerification,
+    recovery: RecoveryStatus,
+    backup: BackupStatus,
+) -> CryptoStatus {
+    CryptoStatus {
+        cross_signing: CrossSigningStatus::SetUp,
+        device,
+        backup,
+        recovery,
+    }
+}
+
+/// The crypto state of an account without cross-signing: the device is not verified, and recovery
+/// and key backup are off.
+pub fn crypto_not_set_up() -> CryptoStatus {
+    CryptoStatus {
+        cross_signing: CrossSigningStatus::NotSetUp,
+        device: DeviceVerification::Unverified,
+        backup: BackupStatus::Disabled,
+        recovery: RecoveryStatus::Disabled,
     }
 }
 

@@ -16,8 +16,8 @@ use lattice_core::api::rooms::{
 };
 use lattice_core::api::timeline::TimelineItem;
 use lattice_core::api::{
-    Command, CoreHandle, Event, EventId, ListDiff, ListKey, RequestId, RoomId, RoomsCmd, RoomsEvt,
-    SessionEvt, SettingLevel, SettingsCmd, SettingsEvt, UserId,
+    Command, CoreHandle, CryptoEvt, Event, EventId, ListDiff, ListKey, RequestId, RoomId, RoomsCmd,
+    RoomsEvt, SessionEvt, SettingLevel, SettingsCmd, SettingsEvt, UserId,
 };
 use tokio::sync::broadcast;
 use tokio::sync::broadcast::error::RecvError;
@@ -131,6 +131,10 @@ pub enum Message {
     FilesPicked(Vec<PathBuf>),
     /// The destination chosen for a media file to save, `None` when the dialog was cancelled.
     SaveMediaTo(MediaRef, Option<PathBuf>),
+    /// The destination chosen for the room keys export, `None` when the dialog was cancelled.
+    KeysExportPath(Option<PathBuf>),
+    /// The file chosen to import room keys from; empty when the dialog was cancelled.
+    KeysImportPicked(Vec<PathBuf>),
     /// The destination chosen for the recovery key, `None` when the dialog was cancelled.
     RecoveryKeyPath(Option<PathBuf>),
     /// Whether the recovery key was written to the chosen file.
@@ -501,6 +505,9 @@ impl App {
                 self.thread_composer.on_event(&event);
                 self.right_panel.on_event(&event);
                 self.room_settings.on_event(&event);
+                if let Event::Crypto(CryptoEvt::Status(status)) = &event {
+                    self.user_settings.set_crypto_status(Some(*status));
+                }
                 self.user_settings.on_event(&event);
                 self.spaces.on_event(&event);
                 Task::batch([room, thread])
@@ -617,6 +624,14 @@ impl App {
             // The Account tab shows an unusable file itself; the picture is uploaded otherwise.
             Message::OwnAvatarRead(picked) => {
                 self.user_settings.set_avatar(picked);
+                Task::none()
+            }
+            Message::KeysExportPath(path) => {
+                self.user_settings.set_export_path(path);
+                Task::none()
+            }
+            Message::KeysImportPicked(paths) => {
+                self.user_settings.set_import_path(paths.into_iter().next());
                 Task::none()
             }
             // A diff of a room that is no longer the open one can still arrive after a switch.
@@ -1036,7 +1051,8 @@ impl App {
         }
     }
 
-    /// Handles what the user settings dialog asks for: the avatar picker, the clipboard.
+    /// Handles what the user settings dialog asks for: the avatar picker, the clipboard, the file
+    /// dialogs of the room keys.
     fn user_settings_intent(&mut self, intent: screens::user_settings::Intent) -> Task<Message> {
         match intent {
             screens::user_settings::Intent::PickOwnAvatar => {
@@ -1045,6 +1061,25 @@ impl App {
                     .then(|paths| read_picture(paths, Message::OwnAvatarRead))
             }
             screens::user_settings::Intent::Copy(text) => iced::clipboard::write(text),
+            screens::user_settings::Intent::PickKeysFile => {
+                let pick = (self.host.pick_files)(t!("w11-encryption-import-pick-title"));
+                Task::perform(pick, Message::KeysImportPicked)
+            }
+            screens::user_settings::Intent::SaveKeysFile => {
+                let save = (self.host.save_file)(
+                    t!("w11-encryption-export-save-title"),
+                    "element-keys.txt".to_owned(),
+                );
+                Task::perform(save, Message::KeysExportPath)
+            }
+            // The flow replaces the settings dialog, which closes: its state is not kept hidden.
+            // A setting write still pending is dropped with it: the core answers it regardless,
+            // and the tab shows the stored value when it is opened again.
+            screens::user_settings::Intent::OpenVerification(entry) => {
+                self.user_settings.close();
+                self.open_verification(entry);
+                Task::none()
+            }
         }
     }
 
@@ -1228,6 +1263,7 @@ impl App {
             Intent::OpenUserSettings if self.overlay.is_some() => {}
             Intent::OpenUserSettings => {
                 self.user_settings.open(self.own_user.clone());
+                self.user_settings.set_crypto_status(self.shell.crypto());
                 self.overlay = Some(Overlay::UserSettings);
             }
             Intent::OpenVerification => self.open_verification(Entry::VerifyDevice),
@@ -2326,6 +2362,19 @@ mod tests {
     }
 
     #[test]
+    fn user_settings_open_verification_switches_overlay() {
+        let mut app = App::new(None);
+        let _ = app.update(Message::Shell(ShellMessage::OpenSettings));
+
+        let _ = app.user_settings_intent(screens::user_settings::Intent::OpenVerification(
+            screens::verification::Entry::VerifyDevice,
+        ));
+
+        assert_eq!(app.overlay, Some(Overlay::Verification));
+        assert!(!app.user_settings.is_open());
+    }
+
+    #[test]
     fn space_settings_intent_opens_room_settings_and_close_clears_it() {
         let mut app = App::new(None);
         let space = RoomId::from("!space:example.org");
@@ -2869,6 +2918,53 @@ mod tests {
         assert_eq!(
             asked.lock().unwrap().as_slice(),
             [(t!("w6-app-save-media-title"), "notes.pdf".to_owned())]
+        );
+    }
+
+    #[test]
+    fn keys_export_intent_opens_save_dialog() {
+        let asked = Arc::new(Mutex::new(Vec::new()));
+        let sink = asked.clone();
+        let host = Host {
+            save_file: Arc::new(move |title, name| {
+                sink.lock().unwrap().push((title, name));
+                let none: crate::host::DialogFuture<Option<PathBuf>> = Box::pin(async { None });
+                none
+            }),
+            ..Host::default()
+        };
+        let mut app = App::with_host(None, host);
+
+        let _ = app.user_settings_intent(screens::user_settings::Intent::SaveKeysFile);
+
+        assert_eq!(
+            asked.lock().unwrap().as_slice(),
+            [(
+                t!("w11-encryption-export-save-title"),
+                "element-keys.txt".to_owned()
+            )]
+        );
+    }
+
+    #[test]
+    fn keys_import_intent_opens_pick_dialog() {
+        let asked = Arc::new(Mutex::new(Vec::new()));
+        let sink = asked.clone();
+        let host = Host {
+            pick_files: Arc::new(move |title| {
+                sink.lock().unwrap().push(title);
+                let none: crate::host::DialogFuture<Vec<PathBuf>> = Box::pin(async { Vec::new() });
+                none
+            }),
+            ..Host::default()
+        };
+        let mut app = App::with_host(None, host);
+
+        let _ = app.user_settings_intent(screens::user_settings::Intent::PickKeysFile);
+
+        assert_eq!(
+            asked.lock().unwrap().as_slice(),
+            [t!("w11-encryption-import-pick-title")]
         );
     }
 
