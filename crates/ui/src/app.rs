@@ -1196,6 +1196,8 @@ impl App {
             }
             Notice::NoMessages(None) => self.info_toast(t!("w11-jump-no-messages-room")),
             Notice::Failed => self.error_toast(t!("w11-jump-failed")),
+            Notice::EventUnavailable => self.error_toast(t!("w11-jump-event-unavailable")),
+            Notice::PresentFailed => self.error_toast(t!("w11-jump-present-failed")),
         }
     }
 

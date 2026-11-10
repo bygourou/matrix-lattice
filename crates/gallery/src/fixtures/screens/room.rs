@@ -15,6 +15,9 @@ pub const ROOM_NAME: &str = "Design review";
 pub const INVITE_ID: &str = "!team:lattice.test";
 /// ID of the room that replaced the joined room in the `replaced` fixture.
 pub const SUCCESSOR_ID: &str = "!design-v11:lattice.test";
+/// The event the `focused` fixture jumps to: a message of [`timeline`], near its start, so
+/// that the jump scrolls up from the live end.
+pub const JUMP_EVENT: &str = "$3";
 
 /// Messages of the timeline: sender ID, sender name, body.
 const MESSAGES: &[(&str, &str, &str)] = &[

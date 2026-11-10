@@ -250,7 +250,7 @@ F26, F21b), then the W3 signal.
   (thread event lookup); attachments in drafts if the SDK `DraftAttachment` fits.
 - [ ] **F26 Slash commands, rest**: /help (dialog), /myroomnick, /roomavatar, /converttodm,
   /converttoroom; /invite reason (`InviteUser.reason`); cap and scroll the `/` popup.
-- [ ] **F27 Jump polish**: highlight the focused event (Element's selected tile), "Jump to present"
+- [x] **F27 Jump polish**: highlight the focused event (Element's selected tile), "Jump to present"
   while the timeline is focused away from the live end, tell the user when the event cannot be loaded.
 - [ ] **F28 Notifications, rest**: decrypt encrypted notifications (SDK `NotificationClient` or
   `Room::decrypt_event`), "mentions only" filter in the panel, panel reachable without an open room.
