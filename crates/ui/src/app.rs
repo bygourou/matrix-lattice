@@ -128,6 +128,8 @@ pub enum Overlay {
     /// A message dialog: forward, view source, report, or create or end a poll
     /// (`screens::message_dialogs`).
     MessageDialog,
+    /// The saved messages dialog, opened from the space bar (`screens::extras::saved_messages`).
+    Extras,
 }
 
 /// A message for the app: a core event, the core stopping, or a message for one screen.
@@ -1096,7 +1098,17 @@ impl App {
         for intent in self.extras.take_intents() {
             tasks.push(match intent {
                 screens::extras::Intent::OpenRoom(room) => self.open_room(&room),
+                screens::extras::Intent::OpenOverlay => {
+                    if self.overlay.is_none() {
+                        self.overlay = Some(Overlay::Extras);
+                    }
+                    Task::none()
+                }
                 screens::extras::Intent::JumpToEvent { room, event } => {
+                    // Jump closes the saved messages dialog first.
+                    if self.overlay == Some(Overlay::Extras) {
+                        self.overlay = None;
+                    }
                     self.open_event(room, event)
                 }
             });
@@ -2431,6 +2443,10 @@ impl App {
                         self.message_dialogs.title(),
                         self.message_dialogs.view().map(Message::MessageDialogs),
                     ),
+                    Overlay::Extras => (
+                        self.extras.overlay_title(),
+                        self.extras.overlay_view().map(Message::Extras),
+                    ),
                     Overlay::RoomSettings => {
                         let is_space = self.room_settings.is_space();
                         let title = self
@@ -2447,7 +2463,10 @@ impl App {
                     }
                 };
                 let mut dialog = Dialog::new(title, body).close_button(true);
-                if matches!(overlay, Overlay::RoomSettings | Overlay::UserSettings) {
+                if matches!(
+                    overlay,
+                    Overlay::RoomSettings | Overlay::UserSettings | Overlay::Extras
+                ) {
                     dialog = dialog.width(SETTINGS_WIDTH);
                 }
                 modal::modal(base, dialog, Some(Message::CloseOverlay))

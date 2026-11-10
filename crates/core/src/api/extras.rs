@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::{MxcUri, RequestId, RoomId};
+use super::{EventId, MxcUri, RequestId, RoomId, UserId};
 
 /// A native mod of the extras. Each one is off by default and persisted per account.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
@@ -152,6 +152,30 @@ pub enum ExtrasCmd {
         /// `true` to show the chip, `false` to hide it.
         visible: bool,
     },
+    /// Saves a message locally, with a snapshot of its text and sender. Saving it again refreshes
+    /// the snapshot and moves it to the top: answered with [`ExtrasEvt::SavedMessages`].
+    SaveMessage {
+        /// Correlates the answer.
+        request: RequestId,
+        /// The room of the message.
+        room: RoomId,
+        /// The message to save.
+        event: EventId,
+    },
+    /// Removes a saved message (no-op if it is not saved): answered with [`ExtrasEvt::SavedMessages`].
+    RemoveSavedMessage {
+        /// Correlates the answer.
+        request: RequestId,
+        /// The room of the message.
+        room: RoomId,
+        /// The message to remove.
+        event: EventId,
+    },
+    /// Reads the saved messages of the logged-in account: answered with [`ExtrasEvt::SavedMessages`].
+    GetSavedMessages {
+        /// Correlates the answer.
+        request: RequestId,
+    },
 }
 
 /// Events from the extras area.
@@ -198,6 +222,39 @@ pub enum ExtrasEvt {
         /// The hidden sections, in [`RoomListSection::ALL`] order.
         hidden: Vec<RoomListSection>,
     },
+    /// The saved messages of the account, newest saved first. `request` is `Some` when it answers
+    /// a command, and `None` when it is pushed after login (or empty at logout).
+    SavedMessages {
+        /// The request being answered, if any.
+        request: Option<RequestId>,
+        /// The saved messages, newest saved first.
+        messages: Vec<SavedMessage>,
+    },
+}
+
+/// A message saved by the user, with a snapshot of what it showed when it was saved.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SavedMessage {
+    /// The room of the message.
+    pub room: RoomId,
+    /// The saved message.
+    pub event: EventId,
+    /// The room name as known when it was saved (display name, else the room ID).
+    pub room_name: String,
+    /// The sender of the message.
+    pub sender: UserId,
+    /// The sender's display name when it was saved (else the user ID).
+    pub sender_name: String,
+    /// The sender's avatar when it was saved (an `mxc://` URI), if it had one.
+    pub sender_avatar: Option<MxcUri>,
+    /// When the message was sent (`origin_server_ts`), in milliseconds since the Unix epoch.
+    pub ts_ms: u64,
+    /// The plain text of the message (`content.body`).
+    pub body: String,
+    /// The HTML of the message (`content.formatted_body`), when its format is HTML.
+    pub formatted_body: Option<String>,
+    /// When the message was saved, in milliseconds since the Unix epoch.
+    pub saved_at_ms: u64,
 }
 
 /// A room hidden by the user.

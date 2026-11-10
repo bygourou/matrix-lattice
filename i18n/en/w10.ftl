@@ -52,3 +52,16 @@ w10-section-mentions = Mentions
 w10-section-invites = Invites
 w10-section-latest = Latest
 w10-room-list-failed = Could not save the change. Try again.
+
+## Save message (10.9)
+w10-save-message = Save message
+w10-unsave-message = Remove from saved messages
+w10-saved-messages = Saved messages
+w10-saved-search = Search saved messages
+w10-saved-empty = No saved messages.
+w10-saved-no-match = No saved message matches.
+w10-saved-jump = Jump
+w10-saved-jump-named = Jump to the message from { $sender }
+w10-saved-remove = Remove
+w10-saved-remove-named = Remove the message from { $sender }
+w10-saved-failed = Could not update the saved messages. Try again.

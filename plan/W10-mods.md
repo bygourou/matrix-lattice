@@ -64,11 +64,12 @@ those are merged. Storage uses `rusqlite` + SQLCipher (D18).
   emits `ExtrasEvt::Deleted{event_id, original}`; `ui/src/extensions/w10.rs` registers a
   timeline tile overlay that shows it from `ExtrasState` (W0.7 signature).
   Needs: 10.1, 3.20, 6.4b2.
-- [ ] **10.9 Save message** (M2) — "Save" in message context menu; snapshot (room, event
+- [x] **10.9 Save message** (M2) — "Save" in message context menu; snapshot (room, event
   ID, sender name/avatar, ts, body from event content, formatted body); "Saved messages"
   button in the space bar opens a page newest first, text search on sender/room/body,
   jump to event, remove.
   Needs: 10.1, 3.1, 6.4c1.
+  Page is a modal (`Overlay::Extras`, w10-2) sorted by save time like the mod; only m.text/m.notice/m.emote saved (edits, media, undecrypted refused); plain column, not the virtual list.
 - [ ] **10.10a Message subscriptions: engine** (M2) — subscription = (source room,
   word, look-back days, default 7); dedup on room + lowercased word. Match:
   case-insensitive substring on body of `m.room.message` (use the edited text for

@@ -2,8 +2,8 @@
 
 use std::collections::BTreeSet;
 
-use lattice_core::api::extras::{HiddenRoom, PinnedRoom, RoomListSection};
-use lattice_core::api::{FeatureId, RoomId};
+use lattice_core::api::extras::{HiddenRoom, PinnedRoom, RoomListSection, SavedMessage};
+use lattice_core::api::{EventId, FeatureId, RoomId, UserId};
 
 /// No feature on: the account as it is after login.
 pub fn none() -> BTreeSet<FeatureId> {
@@ -116,5 +116,72 @@ fn pinned(room: &str, name: &str, unread_count: u64, highlight_count: u64) -> Pi
         avatar: None,
         unread_count,
         highlight_count,
+    }
+}
+
+/// The features on for the saved messages pages: the SaveMessage feature.
+pub fn save_message_on() -> BTreeSet<FeatureId> {
+    [FeatureId::SaveMessage].into_iter().collect()
+}
+
+/// No saved message.
+pub fn saved_none() -> Vec<SavedMessage> {
+    Vec::new()
+}
+
+/// Three saved messages, newest saved first. A search for "design" matches exactly the first
+/// one (by its room) and the second one (by its body). The third one has several lines.
+pub fn saved_some() -> Vec<SavedMessage> {
+    vec![
+        saved_message(
+            "!design:example.org",
+            "$moodboard",
+            "Design",
+            "@ines:example.org",
+            "Ines",
+            "Moodboard is ready for review",
+            1_700_000_300_000,
+        ),
+        saved_message(
+            "!general:example.org",
+            "$final",
+            "General",
+            "@marc:example.org",
+            "Marc",
+            "Final design sent to the client",
+            1_700_000_200_000,
+        ),
+        saved_message(
+            "!ops:example.org",
+            "$report",
+            "Ops alerts",
+            "@lea:example.org",
+            "Léa",
+            "Weekly report:\nbackups ran every night, with one retry on Tuesday.\n\nNext week: move the\narchive to the new bucket and check the restore procedure.",
+            1_700_000_100_000,
+        ),
+    ]
+}
+
+fn saved_message(
+    room: &str,
+    event: &str,
+    room_name: &str,
+    sender: &str,
+    sender_name: &str,
+    body: &str,
+    ts_ms: u64,
+) -> SavedMessage {
+    SavedMessage {
+        room: RoomId::from(room),
+        event: EventId::from(event),
+        room_name: room_name.to_owned(),
+        sender: UserId::from(sender),
+        sender_name: sender_name.to_owned(),
+        sender_avatar: None,
+        ts_ms,
+        body: body.to_owned(),
+        formatted_body: None,
+        saved_at_ms: ts_ms + 1_000,
     }
 }

@@ -185,6 +185,10 @@ async fn run_watch(state: Arc<StoreState>, ctx: CoreCtx) {
                     request: None,
                     hidden: Vec::new(),
                 }));
+                ctx.emit(Event::Extras(ExtrasEvt::SavedMessages {
+                    request: None,
+                    messages: Vec::new(),
+                }));
             }
         }
         if changes.changed().await.is_err() {
@@ -194,9 +198,9 @@ async fn run_watch(state: Arc<StoreState>, ctx: CoreCtx) {
 }
 
 /// Opens the store of a newly logged-in account, publishes its hidden and pinned rooms, and
-/// pushes its features, hidden rooms, pinned rooms and hidden room list sections. Nothing is
-/// pushed when the account changed during the open: the answer would be for an account that is no
-/// longer the logged-in one.
+/// pushes its features, hidden rooms, pinned rooms, hidden room list sections and saved messages.
+/// Nothing is pushed when the account changed during the open: the answer would be for an account
+/// that is no longer the logged-in one.
 async fn push_at_login(state: &Arc<StoreState>, user_id: String, ctx: &CoreCtx) {
     let result = match open_for(state, user_id, ctx).await {
         Ok(store) => {
@@ -205,18 +209,19 @@ async fn push_at_login(state: &Arc<StoreState>, user_id: String, ctx: &CoreCtx) 
                 let enabled = store.enabled_features()?;
                 let rooms = store.hidden_rooms()?;
                 let hidden_sections = store.hidden_sections()?;
+                let saved = store.saved_messages()?;
                 if !hidden::publish(&state, &ctx, &store)? {
                     return Ok(None);
                 }
                 let ids = pinned::publish(&state, &ctx, &store)?;
-                Ok(ids.map(|ids| (enabled, rooms, hidden_sections, ids)))
+                Ok(ids.map(|ids| (enabled, rooms, hidden_sections, ids, saved)))
             })
             .await
         }
         Err(err) => Err(err),
     };
     match result {
-        Ok(Some((enabled, rooms, hidden_sections, ids))) => {
+        Ok(Some((enabled, rooms, hidden_sections, ids, messages))) => {
             ctx.emit(Event::Extras(ExtrasEvt::Features {
                 request: None,
                 enabled,
@@ -232,6 +237,10 @@ async fn push_at_login(state: &Arc<StoreState>, user_id: String, ctx: &CoreCtx) 
             ctx.emit(Event::Extras(ExtrasEvt::RoomListSections {
                 request: None,
                 hidden: hidden_sections,
+            }));
+            ctx.emit(Event::Extras(ExtrasEvt::SavedMessages {
+                request: None,
+                messages,
             }));
         }
         Ok(None) => {}
