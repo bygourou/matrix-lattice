@@ -21,7 +21,7 @@ use lattice_core::api::timeline::{
     Draft, DraftKind, EventItem, EventKey, MessageKind, TextFormat, TextKind, TimelineCmd,
     TimelineContent, TimelineEvt,
 };
-use lattice_core::api::{Command, Event, EventId, RequestId, RoomId, UserId};
+use lattice_core::api::{Command, ErrorKind, Event, EventId, RequestId, RoomId, UserId};
 
 use crate::app;
 use crate::display_prefs::DisplayPrefs;
@@ -134,6 +134,9 @@ pub struct State {
     spell_suggest: Option<Arc<SpellSuggester>>,
     /// The popover of replacements for the misspelled word clicked, while it is open.
     spelling_popup: Option<SpellingPopup>,
+    /// The file name of each `SendAttachment` not answered yet, by its request. A refused one
+    /// gets a notice naming the file (see [`State::on_event`]).
+    attachment_requests: HashMap<RequestId, String>,
 }
 
 /// The popover of a click on a misspelled word: the word and its range in the text, and the
@@ -229,6 +232,7 @@ impl State {
             spell: None,
             spell_suggest: None,
             spelling_popup: None,
+            attachment_requests: HashMap::new(),
         }
     }
 }
@@ -709,6 +713,26 @@ impl State {
                 request: Some(request),
                 ..
             } if self.draft_request == Some(*request) => self.draft_request = None,
+            Event::Timeline(TimelineEvt::Queued { request, .. }) => {
+                self.attachment_requests.remove(request);
+            }
+            Event::Error {
+                request: Some(request),
+                kind,
+                ..
+            } => {
+                if let Some(name) = self.attachment_requests.remove(request) {
+                    let reason = match kind {
+                        ErrorKind::Other(text) => text.clone(),
+                        _ => t!("w11-composer-attachment-refused-generic"),
+                    };
+                    self.intents.push(Intent::Notify(t!(
+                        "w11-composer-attachment-refused",
+                        name = name.as_str(),
+                        reason = reason.as_str()
+                    )));
+                }
+            }
             _ => {}
         }
         if let Event::Settings(
@@ -1491,9 +1515,11 @@ impl State {
         for attachment in attachments {
             let Attachment { name, mime, data } = attachment;
             let bytes = Arc::try_unwrap(data).unwrap_or_else(|arc| (*arc).clone());
+            let request = RequestId::next();
+            self.attachment_requests.insert(request, name.clone());
             self.outbox
                 .push(Command::Timeline(TimelineCmd::SendAttachment {
-                    request: RequestId::next(),
+                    request,
                     room: room.clone(),
                     name,
                     mime,
@@ -1729,6 +1755,7 @@ fn excerpt(body: &str) -> String {
 #[cfg(test)]
 mod tests {
     use iced::widget::text_editor::{Action, Edit, Motion};
+    use lattice_core::api::Area;
     use lattice_core::api::UserId;
     use lattice_core::api::rooms::{MemberState, RoomsCmd};
     use lattice_core::api::timeline::MessageContent;
@@ -2251,6 +2278,57 @@ mod tests {
             matches!(intents.as_slice(), [Intent::Notify(text)] if *text == t!("w6-composer-thread-no-files")),
             "{intents:?}"
         );
+    }
+
+    /// The request of the first attachment sent.
+    fn attachment_request(state: &mut State) -> RequestId {
+        messages(state)
+            .into_iter()
+            .find_map(|cmd| match cmd {
+                TimelineCmd::SendAttachment { request, .. } => Some(request),
+                _ => None,
+            })
+            .expect("an attachment was sent")
+    }
+
+    #[test]
+    fn refused_attachment_notifies_with_its_name() {
+        let mut state = open();
+        let _ = state.add_attachment(Attachment::new("video.mp4", "video/mp4", vec![1, 2]));
+        send(&mut state);
+        let request = attachment_request(&mut state);
+        state.on_event(&Event::Error {
+            area: Area::Timeline,
+            request: Some(request),
+            kind: ErrorKind::Other("file too large: 60 MiB, the limit is 50 MiB".to_owned()),
+        });
+        let intents = state.take_intents();
+        assert!(
+            matches!(
+                intents.as_slice(),
+                [Intent::Notify(text)]
+                    if text.contains("video.mp4") && text.contains("file too large")
+            ),
+            "{intents:?}"
+        );
+    }
+
+    #[test]
+    fn queued_attachment_is_forgotten() {
+        let mut state = open();
+        let _ = state.add_attachment(Attachment::new("notes.txt", "text/plain", vec![1]));
+        send(&mut state);
+        let request = attachment_request(&mut state);
+        state.on_event(&Event::Timeline(TimelineEvt::Queued {
+            request,
+            room: room(),
+        }));
+        state.on_event(&Event::Error {
+            area: Area::Timeline,
+            request: Some(request),
+            kind: ErrorKind::Other("late".to_owned()),
+        });
+        assert!(state.take_intents().is_empty());
     }
 
     #[test]

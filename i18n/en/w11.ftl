@@ -452,6 +452,10 @@ w11-composer-unknown-command = Unrecognised command: /{ $command }
 w11-composer-invalid-command = Usage: { $usage }
 w11-composer-send-as-message = Send as message
 
+# A file the server refused to send (F45b): the name and the reason the server gave.
+w11-composer-attachment-refused = Could not send { $name }: { $reason }
+w11-composer-attachment-refused-generic = the server refused it
+
 # Accessible labels of icon buttons (F20, D27), from element-web en_EN.json. The other labels
 # reuse the keys that already hold their text.
 w11-a11y-voice-call = Voice call
