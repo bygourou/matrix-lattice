@@ -1,6 +1,6 @@
 //! What every area handler gets: the [`AreaHandler`] trait and the shared [`CoreCtx`].
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::future::Future;
 use std::sync::{Arc, Mutex};
 
@@ -90,6 +90,8 @@ struct Inner {
     tasks: Mutex<HashMap<&'static str, AbortHandle>>,
     /// Device settings, opened on first use from `<data_dir>/settings.json`.
     settings: OnceCell<Arc<SettingsStore>>,
+    /// Rooms hidden by the user (W10 hide room).
+    hidden_rooms: watch::Sender<Arc<BTreeSet<RoomId>>>,
 }
 
 impl Drop for Inner {
@@ -116,6 +118,7 @@ impl CoreCtx {
                 lists: ListRegistry::default(),
                 tasks: Mutex::default(),
                 settings: OnceCell::new(),
+                hidden_rooms: watch::Sender::new(Arc::default()),
             }),
         }
     }
@@ -165,6 +168,23 @@ impl CoreCtx {
     /// Watches login/logout, for areas that start tasks once a client exists.
     pub fn client_changes(&self) -> watch::Receiver<Option<Client>> {
         self.inner.client.subscribe()
+    }
+
+    /// Rooms hidden by the user (W10 hide room): room lists and space views leave them out
+    /// and filter again when it changes. Empty unless the feature is on.
+    pub fn hidden_rooms(&self) -> watch::Receiver<Arc<BTreeSet<RoomId>>> {
+        self.inner.hidden_rooms.subscribe()
+    }
+
+    /// Replaces the hidden rooms (extras area only). Watchers are woken only on a change.
+    pub fn set_hidden_rooms(&self, rooms: BTreeSet<RoomId>) {
+        self.inner.hidden_rooms.send_if_modified(|current| {
+            if **current == rooms {
+                return false;
+            }
+            *current = Arc::new(rooms);
+            true
+        });
     }
 
     /// Broadcasts an event to the UI. Having no subscriber is not an error.

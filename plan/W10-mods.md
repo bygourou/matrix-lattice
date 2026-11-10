@@ -28,10 +28,11 @@ those are merged. Storage uses `rusqlite` + SQLCipher (D18).
   with name, description, toggle; applies live (no restart). Gallery page.
   Needs: 10.1, 5.3b, 6.12a.
   One `settings_tabs` entry (`w10.features`) with its own sub-pages; temporary `pub const State` shim until W9 rewrites 4 test call sites.
-- [ ] **10.3 Hide room** (M2) — "Hide room" in room context menu; hidden **by room ID**
+- [x] **10.3 Hide room** (M2) — "Hide room" in room context menu; hidden **by room ID**
   (the mod matches by name, a bug); filtered out of the room list and space views;
   "Hidden rooms" settings tab with unhide.
   Needs: 10.1, 2.2, 6.3a.
+  Filtered in core (`CoreCtx::hidden_rooms` watch, rooms/filters + space_hierarchy, W9-granted); invites/knocks never hidden; name resolved by core.
 - [ ] **10.4 Pin rooms** (M2) — pin/unpin in room context menu; pinned rooms as avatar
   buttons in the space bar below the spaces, with unread/highlight badge, ordered as
   pinned, click opens the room. Independent of the Matrix `m.favourite` tag.

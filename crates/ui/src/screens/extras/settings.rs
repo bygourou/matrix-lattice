@@ -8,29 +8,48 @@ use iced::widget::{column, scrollable, text};
 use iced::{Element, Length};
 use lattice_core::api::FeatureId;
 
-use super::{Message, SettingsPage, State};
+use super::{Message, SettingsPage, State, hidden_rooms};
 use crate::t;
 use crate::theme::{self, Tokens};
 use crate::widgets::tabs::{self, Tab};
 use crate::widgets::toggle::toggle;
 
-/// Renders the settings: the page tabs, then the page.
+/// Renders the settings: the page tabs, then the page. A page that is not available (its
+/// feature is off) is shown as the Features page.
 pub fn view(state: &State) -> Element<'_, Message> {
     let tokens: Arc<Tokens> = theme::active();
-    let labels = [(SettingsPage::Features, t!("w10-settings-features"))];
+    let pages = state.settings_pages();
+    let page = if pages.contains(&state.page) {
+        state.page
+    } else {
+        SettingsPage::Features
+    };
+    let labels: Vec<(SettingsPage, String)> = pages
+        .into_iter()
+        .map(|page| (page, page_label(page)))
+        .collect();
     let items: Vec<Tab<'_, SettingsPage>> = labels
         .iter()
         .map(|(page, label)| Tab::new(*page, label.as_str(), None))
         .collect();
-    let bar = tabs::tabs(&items, &state.page, Message::SelectPage);
+    let bar = tabs::tabs(&items, &page, Message::SelectPage);
 
-    let body = match state.page {
+    let body = match page {
         SettingsPage::Features => features_page(state, &tokens),
+        SettingsPage::HiddenRooms => hidden_rooms::view(state, &tokens),
     };
     column![bar, body]
         .spacing(tokens.space.x4)
         .width(Length::Fill)
         .into()
+}
+
+/// The label of a settings page, on its tab.
+fn page_label(page: SettingsPage) -> String {
+    match page {
+        SettingsPage::Features => t!("w10-settings-features"),
+        SettingsPage::HiddenRooms => t!("w10-settings-hidden-rooms"),
+    }
 }
 
 /// The Features page: the intro, the failure or loading line, then one block per feature.

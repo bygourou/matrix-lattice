@@ -9,7 +9,7 @@
 //! `RoomsEvt::SpaceChildrenPage` event (loading, idle, end or failed), so the UI never has
 //! to guess it from the list.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::pin::pin;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
@@ -146,8 +146,14 @@ async fn produce(
     // have no gap between them.
     let (initial, updates) = room_list.subscribe_to_room_updates().await;
     let mut updates = pin!(updates);
-    let mut snapshot: Vec<SpaceChild> = initial.into_iter().map(to_vm).collect();
-    if sink.reset(snapshot.clone()).await == SinkState::Closed {
+    // `full` mirrors the hierarchy of the SDK. `visible` is what the sink holds: the rows the
+    // user has not hidden (W10). The hidden set is read before the first reset, so it is
+    // never missed.
+    let mut hidden_rx = ctx.hidden_rooms();
+    let mut hidden = hidden_rx.borrow_and_update().clone();
+    let mut full: Vec<SpaceChild> = initial.into_iter().map(to_vm).collect();
+    let mut visible = shown(&full, &hidden);
+    if sink.reset(visible.clone()).await == SinkState::Closed {
         return;
     }
 
@@ -155,12 +161,29 @@ async fn produce(
         tokio::select! {
             batch = updates.next() => {
                 let Some(batch) = batch else { return };
-                let diffs = batch_to_diffs(batch, to_vm, &mut snapshot);
-                if !send_batch(&mut sink, &snapshot, diffs).await {
+                let mut diffs = Vec::new();
+                for diff in batch {
+                    let diff = map_diff(diff, to_vm);
+                    diffs.extend(apply_visible(diff, &mut full, &mut visible, &hidden));
+                }
+                if !send_batch(&mut sink, &visible, diffs).await {
                     return;
                 }
             }
             _ = pager.more.notified() => load_page(&room_list, &space, &ctx).await,
+            changed = hidden_rx.changed() => {
+                if changed.is_err() {
+                    return;
+                }
+                hidden = hidden_rx.borrow_and_update().clone();
+                let rows = shown(&full, &hidden);
+                if rows != visible {
+                    visible = rows.clone();
+                    if sink.reset(rows).await == SinkState::Closed {
+                        return;
+                    }
+                }
+            }
             () = sink.closed() => return,
         }
     }
@@ -223,23 +246,96 @@ async fn send_batch(
     true
 }
 
-/// Maps one batch of SDK diffs to list diffs, applying each to `snapshot` in order so the
-/// snapshot always equals the list the UI holds. Returns the diffs in the same order.
-fn batch_to_diffs<T: Clone, U: Clone>(
-    batch: Vec<VectorDiff<T>>,
-    mut to_item: impl FnMut(T) -> U,
-    snapshot: &mut Vec<U>,
-) -> Vec<ListDiff<U>> {
-    batch
-        .into_iter()
-        .map(|diff| {
-            let diff = map_diff(diff, &mut to_item);
-            if let Err(err) = diff.clone().apply(snapshot) {
-                tracing::warn!(%err, "space hierarchy: diff does not apply to the snapshot");
-            }
-            diff
-        })
+/// Whether the user sees `row`: a hidden room is left out unless it is an invite or a knock,
+/// which always show (as in the room list).
+fn is_shown(row: &SpaceChild, hidden: &BTreeSet<RoomId>) -> bool {
+    let hideable = !matches!(
+        row.membership,
+        Some(Membership::Invited | Membership::Knocked)
+    );
+    !(hideable && hidden.contains(&row.room))
+}
+
+/// The rows of `rows` the user sees, in order.
+fn shown(rows: &[SpaceChild], hidden: &BTreeSet<RoomId>) -> Vec<SpaceChild> {
+    rows.iter()
+        .filter(|row| is_shown(row, hidden))
+        .cloned()
         .collect()
+}
+
+/// The number of rows the user sees among the first `index` rows of `full`.
+fn visible_before(full: &[SpaceChild], index: usize, hidden: &BTreeSet<RoomId>) -> usize {
+    full.iter()
+        .take(index)
+        .filter(|row| is_shown(row, hidden))
+        .count()
+}
+
+/// Applies one diff of the whole hierarchy to `full`, and returns the diff of the rows the user
+/// sees, which it also applies to `visible`. A change of hidden rows gives no diff, and the
+/// indices of a diff become indices among the visible rows. Returns `None` when the user sees
+/// nothing change.
+fn apply_visible(
+    diff: ListDiff<SpaceChild>,
+    full: &mut Vec<SpaceChild>,
+    visible: &mut Vec<SpaceChild>,
+    hidden: &BTreeSet<RoomId>,
+) -> Option<ListDiff<SpaceChild>> {
+    let mapped = match diff.clone() {
+        ListDiff::Append(rows) => {
+            let rows: Vec<SpaceChild> = rows
+                .into_iter()
+                .filter(|row| is_shown(row, hidden))
+                .collect();
+            (!rows.is_empty()).then_some(ListDiff::Append(rows))
+        }
+        ListDiff::Clear => Some(ListDiff::Clear),
+        ListDiff::PushFront(row) => is_shown(&row, hidden).then_some(ListDiff::PushFront(row)),
+        ListDiff::PushBack(row) => is_shown(&row, hidden).then_some(ListDiff::PushBack(row)),
+        ListDiff::PopFront => full
+            .first()
+            .is_some_and(|row| is_shown(row, hidden))
+            .then_some(ListDiff::PopFront),
+        ListDiff::PopBack => full
+            .last()
+            .is_some_and(|row| is_shown(row, hidden))
+            .then_some(ListDiff::PopBack),
+        ListDiff::Insert { index, value } => {
+            if is_shown(&value, hidden) {
+                let at = visible_before(full, index, hidden);
+                Some(ListDiff::Insert { index: at, value })
+            } else {
+                None
+            }
+        }
+        ListDiff::Set { index, value } => full.get(index).and_then(|old| {
+            let at = visible_before(full, index, hidden);
+            match (is_shown(old, hidden), is_shown(&value, hidden)) {
+                (true, true) => Some(ListDiff::Set { index: at, value }),
+                (true, false) => Some(ListDiff::Remove { index: at }),
+                (false, true) => Some(ListDiff::Insert { index: at, value }),
+                (false, false) => None,
+            }
+        }),
+        ListDiff::Remove { index } => match full.get(index) {
+            Some(old) if is_shown(old, hidden) => Some(ListDiff::Remove {
+                index: visible_before(full, index, hidden),
+            }),
+            _ => None,
+        },
+        ListDiff::Truncate { length } => Some(ListDiff::Truncate {
+            length: visible_before(full, length, hidden),
+        }),
+        ListDiff::Reset(rows) => Some(ListDiff::Reset(shown(&rows, hidden))),
+    };
+    if let Some(Err(err)) = mapped.clone().map(|diff| diff.apply(visible)) {
+        tracing::warn!(%err, "space hierarchy: diff does not apply to the visible rows");
+    }
+    if let Err(err) = diff.apply(full) {
+        tracing::warn!(%err, "space hierarchy: diff does not apply to the snapshot");
+    }
+    mapped
 }
 
 /// Maps one SDK diff to a list diff, variant for variant.
@@ -787,5 +883,323 @@ mod tests {
         .expect("the reset arrives within 5s");
 
         assert_eq!(requests.load(Ordering::SeqCst), 1);
+    }
+
+    /// Applies the diffs of `stream` to `list` until its rows are `rooms`, in order.
+    async fn fold_until_rooms(
+        stream: &mut ListStream<SpaceChild>,
+        list: &mut Vec<SpaceChild>,
+        rooms: &[&str],
+    ) {
+        let wanted: Vec<RoomId> = rooms.iter().map(|room| RoomId::from(*room)).collect();
+        loop {
+            let rows: Vec<RoomId> = list.iter().map(|child| child.room.clone()).collect();
+            if rows == wanted {
+                return;
+            }
+            let diff = stream.next().await.expect("the list stream ended early");
+            diff.apply(list).expect("diff applies to the list");
+        }
+    }
+
+    /// A space with two children, on one page, for the hidden-room tests.
+    async fn two_children_server() -> MatrixMockServer {
+        let server = MatrixMockServer::new().await;
+        server.mock_versions().ok().mount().await;
+        let body = page(
+            vec![
+                chunk(SPACE, "Hierarchy", true, &[ALPHA, BETA]),
+                chunk(ALPHA, "Alpha", false, &[]),
+                chunk(BETA, "Beta", false, &[]),
+            ],
+            None,
+        );
+        mount_hierarchy(&server, move |_| {
+            ResponseTemplate::new(200).set_body_json(&body)
+        })
+        .await;
+        server
+    }
+
+    /// A child hidden before the list is subscribed is left out of its first reset.
+    #[tokio::test]
+    async fn hierarchy_drops_hidden_child() {
+        let server = two_children_server().await;
+        let (events, _rx) = broadcast::channel(64);
+        let ctx = context(&server, events).await;
+        ctx.set_hidden_rooms(BTreeSet::from([RoomId::from(ALPHA)]));
+
+        let handler = RoomsHandler::default();
+        let (sink, mut stream) = list_channel::<SpaceChild>(16);
+        handler
+            .subscribe_list(
+                ListSubscription::new(ListKey::SpaceChildren(RoomId::from(SPACE)), sink),
+                &ctx,
+            )
+            .await;
+
+        let mut list = Vec::new();
+        tokio::time::timeout(
+            Duration::from_secs(5),
+            fold_until_rooms(&mut stream, &mut list, &[BETA]),
+        )
+        .await
+        .expect("the hierarchy arrives within 5s");
+    }
+
+    /// Hiding a child takes it out of the open hierarchy, and clearing the hidden set brings
+    /// it back in its place.
+    #[tokio::test]
+    async fn hierarchy_refilters_when_hidden_set_changes() {
+        let server = two_children_server().await;
+        let (events, _rx) = broadcast::channel(64);
+        let ctx = context(&server, events).await;
+
+        let handler = RoomsHandler::default();
+        let (sink, mut stream) = list_channel::<SpaceChild>(16);
+        handler
+            .subscribe_list(
+                ListSubscription::new(ListKey::SpaceChildren(RoomId::from(SPACE)), sink),
+                &ctx,
+            )
+            .await;
+
+        let mut list = Vec::new();
+        tokio::time::timeout(Duration::from_secs(5), async {
+            fold_until_rooms(&mut stream, &mut list, &[ALPHA, BETA]).await;
+            ctx.set_hidden_rooms(BTreeSet::from([RoomId::from(ALPHA)]));
+            fold_until_rooms(&mut stream, &mut list, &[BETA]).await;
+            ctx.set_hidden_rooms(BTreeSet::new());
+            fold_until_rooms(&mut stream, &mut list, &[ALPHA, BETA]).await;
+        })
+        .await
+        .expect("the hierarchy refilters within 5s");
+    }
+
+    const R0: &str = "!r0:b.c";
+    const R1: &str = "!r1:b.c";
+    const R2: &str = "!r2:b.c";
+    const R3: &str = "!r3:b.c";
+    const R4: &str = "!r4:b.c";
+    const R5: &str = "!r5:b.c";
+    const R6: &str = "!r6:b.c";
+    const R7: &str = "!r7:b.c";
+    const R8: &str = "!r8:b.c";
+    const R9: &str = "!r9:b.c";
+    const R10: &str = "!r10:b.c";
+
+    /// A row of the hierarchy: `room` with our membership `membership`.
+    fn child(room: &str, membership: Option<Membership>) -> SpaceChild {
+        SpaceChild {
+            room: RoomId::from(room),
+            name: None,
+            topic: None,
+            alias: None,
+            avatar: None,
+            is_space: false,
+            member_count: 0,
+            membership,
+            suggested: false,
+            children_count: 0,
+        }
+    }
+
+    /// A joined row of the hierarchy.
+    fn row(room: &str) -> SpaceChild {
+        child(room, Some(Membership::Joined))
+    }
+
+    /// Hidden rows at the start, middle and end of the full list used by the table test.
+    fn mid_hidden() -> BTreeSet<RoomId> {
+        [R0, R2, R4, R6].into_iter().map(RoomId::from).collect()
+    }
+
+    /// Invites and knocks are never hidden; other rows (joined, left, unknown) are.
+    #[test]
+    fn hierarchy_keeps_hidden_invited_child() {
+        let hidden: BTreeSet<RoomId> = ["!invite:b.c", "!knock:b.c", "!unknown:b.c", "!left:b.c"]
+            .into_iter()
+            .map(RoomId::from)
+            .collect();
+        let rows = vec![
+            child("!invite:b.c", Some(Membership::Invited)),
+            child("!knock:b.c", Some(Membership::Knocked)),
+            child("!unknown:b.c", None),
+            child("!left:b.c", Some(Membership::Left)),
+        ];
+
+        assert_eq!(
+            shown(&rows, &hidden),
+            vec![rows[0].clone(), rows[1].clone()]
+        );
+    }
+
+    /// Checks one step: `diff` applied to `full` with `hidden` rows. The visible list must equal
+    /// `shown` of the new full list, and the diff returned must replay the change on the old
+    /// visible list.
+    fn check_step(
+        name: &str,
+        mut full: Vec<SpaceChild>,
+        hidden: &BTreeSet<RoomId>,
+        diff: ListDiff<SpaceChild>,
+    ) {
+        let mut visible = shown(&full, hidden);
+        let before = visible.clone();
+
+        let mapped = apply_visible(diff, &mut full, &mut visible, hidden);
+
+        assert_eq!(
+            visible,
+            shown(&full, hidden),
+            "{name}: the visible list drifted from the full list"
+        );
+        let mut replayed = before;
+        if let Some(mapped) = mapped {
+            mapped
+                .apply(&mut replayed)
+                .unwrap_or_else(|err| panic!("{name}: the returned diff does not apply: {err}"));
+        }
+        assert_eq!(
+            replayed, visible,
+            "{name}: the returned diff does not replay the change"
+        );
+    }
+
+    /// Every kind of diff, with hidden rows at the start, middle and end of the list: after each
+    /// step the visible list is the shown rows of the full list.
+    #[test]
+    fn apply_visible_follows_the_full_list_for_every_diff() {
+        let full = || {
+            vec![
+                row(R0),
+                row(R1),
+                row(R2),
+                row(R3),
+                row(R4),
+                child(R6, Some(Membership::Invited)),
+            ]
+        };
+        let hidden = mid_hidden();
+        let steps: Vec<(&str, ListDiff<SpaceChild>)> = vec![
+            (
+                "insert a hidden row at the start",
+                ListDiff::Insert {
+                    index: 0,
+                    value: row(R0),
+                },
+            ),
+            (
+                "insert a shown row in the middle",
+                ListDiff::Insert {
+                    index: 2,
+                    value: row(R7),
+                },
+            ),
+            (
+                "insert a shown row at the end",
+                ListDiff::Insert {
+                    index: 6,
+                    value: row(R8),
+                },
+            ),
+            (
+                "insert a hidden row in the middle",
+                ListDiff::Insert {
+                    index: 3,
+                    value: row(R2),
+                },
+            ),
+            (
+                "remove the hidden row at the start",
+                ListDiff::Remove { index: 0 },
+            ),
+            (
+                "remove a shown row in the middle",
+                ListDiff::Remove { index: 1 },
+            ),
+            (
+                "remove the hidden row at the end",
+                ListDiff::Remove { index: 4 },
+            ),
+            (
+                "set a hidden row to a shown one",
+                ListDiff::Set {
+                    index: 0,
+                    value: row(R5),
+                },
+            ),
+            (
+                "set a shown row to a hidden one",
+                ListDiff::Set {
+                    index: 3,
+                    value: row(R0),
+                },
+            ),
+            (
+                "set a shown row to a shown one",
+                ListDiff::Set {
+                    index: 1,
+                    value: row(R5),
+                },
+            ),
+            (
+                "set a hidden row to a hidden one",
+                ListDiff::Set {
+                    index: 2,
+                    value: row(R4),
+                },
+            ),
+            (
+                "push a shown row to the front",
+                ListDiff::PushFront(row(R7)),
+            ),
+            (
+                "push a hidden row to the front",
+                ListDiff::PushFront(row(R0)),
+            ),
+            ("push a shown row to the back", ListDiff::PushBack(row(R7))),
+            ("push a hidden row to the back", ListDiff::PushBack(row(R4))),
+            ("pop the hidden front row", ListDiff::PopFront),
+            ("pop the shown back row", ListDiff::PopBack),
+            (
+                "append shown and hidden rows",
+                ListDiff::Append(vec![row(R7), row(R0)]),
+            ),
+            ("append hidden rows only", ListDiff::Append(vec![row(R0)])),
+            (
+                "truncate past the hidden rows",
+                ListDiff::Truncate { length: 3 },
+            ),
+            ("truncate to nothing", ListDiff::Truncate { length: 0 }),
+            ("clear", ListDiff::Clear),
+            (
+                "reset",
+                ListDiff::Reset(vec![
+                    row(R0),
+                    row(R9),
+                    row(R2),
+                    child(R10, Some(Membership::Invited)),
+                ]),
+            ),
+        ];
+
+        for (name, diff) in steps {
+            check_step(name, full(), &hidden, diff);
+        }
+    }
+
+    /// The front and back pops, when the row they remove is shown or hidden.
+    #[test]
+    fn apply_visible_pops_follow_the_removed_row() {
+        let hidden = mid_hidden();
+        let list = vec![row(R1), row(R0)];
+
+        check_step(
+            "pop a shown front row",
+            list.clone(),
+            &hidden,
+            ListDiff::PopFront,
+        );
+        check_step("pop a hidden back row", list, &hidden, ListDiff::PopBack);
     }
 }

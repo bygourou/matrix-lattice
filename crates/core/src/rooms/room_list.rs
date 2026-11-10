@@ -1,6 +1,6 @@
 //! 2.2 Room list: the `ListKey::RoomList` producer over the SDK's "all rooms" list.
 
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 use std::pin::pin;
 use std::sync::Arc;
 
@@ -106,7 +106,10 @@ async fn produce(
     let mut children = space_children(&client).await;
     let mut scope = scope_rx.borrow_and_update().clone();
     let mut scope_rule = scope_filter(&scope, &children);
-    let mut applied = set_filter(&controller, &query_rx.borrow(), &scope_rule);
+    // The hidden rooms (W10) are read here and on every change, like the scope.
+    let mut hidden_rx = ctx.hidden_rooms();
+    let mut hidden = hidden_rx.borrow_and_update().clone();
+    let mut applied = set_filter(&controller, &query_rx.borrow(), &scope_rule, &hidden);
 
     // The SDK order, always: `snapshot` mirrors the SDK list. `sort` is the order the sink holds.
     let mut snapshot: Vec<RoomSummary> = Vec::new();
@@ -154,7 +157,7 @@ async fn produce(
                 // A sort change does not refilter: the sort is applied at the end of the turn.
                 let query = query_rx.borrow();
                 if filter_key(&query) != applied {
-                    applied = set_filter(&controller, &query, &scope_rule);
+                    applied = set_filter(&controller, &query, &scope_rule, &hidden);
                 }
             }
             changed = scope_rx.changed() => {
@@ -163,7 +166,14 @@ async fn produce(
                 }
                 scope = scope_rx.borrow_and_update().clone();
                 scope_rule = scope_filter(&scope, &children);
-                applied = set_filter(&controller, &query_rx.borrow(), &scope_rule);
+                applied = set_filter(&controller, &query_rx.borrow(), &scope_rule, &hidden);
+            }
+            changed = hidden_rx.changed() => {
+                if changed.is_err() {
+                    return;
+                }
+                hidden = hidden_rx.borrow_and_update().clone();
+                applied = set_filter(&controller, &query_rx.borrow(), &scope_rule, &hidden);
             }
             update = room_updates.recv() => {
                 // The children of a joined space come from its state, so a room update that
@@ -182,7 +192,7 @@ async fn produce(
                     if next != children {
                         children = next;
                         scope_rule = scope_filter(&scope, &children);
-                        applied = set_filter(&controller, &query_rx.borrow(), &scope_rule);
+                        applied = set_filter(&controller, &query_rx.borrow(), &scope_rule, &hidden);
                     }
                 }
             }
@@ -210,7 +220,7 @@ async fn produce(
                 // Only a text query reads the names, so only then is the filter set again.
                 let has_text = !query_rx.borrow().text.trim().is_empty();
                 if named && has_text {
-                    applied = set_filter(&controller, &query_rx.borrow(), &scope_rule);
+                    applied = set_filter(&controller, &query_rx.borrow(), &scope_rule, &hidden);
                 }
             }
             _ = more_rooms.notified() => controller.add_one_page(),
@@ -327,13 +337,15 @@ fn filter_key(query: &RoomListQuery) -> FilterKey {
     (query.filter, query.text.trim().to_owned())
 }
 
-/// Sets the SDK filter from the query and the scope. Returns the filter key it applied.
+/// Sets the SDK filter from the query, the scope and the hidden rooms. Returns the filter key
+/// it applied.
 fn set_filter(
     controller: &RoomListDynamicEntriesController,
     query: &RoomListQuery,
     scope_rule: &ScopeFilter,
+    hidden: &Arc<BTreeSet<RoomId>>,
 ) -> FilterKey {
-    controller.set_filter(build_filter(query, scope_rule));
+    controller.set_filter(build_filter(query, scope_rule, Arc::clone(hidden)));
     filter_key(query)
 }
 
@@ -1173,6 +1185,56 @@ mod tests {
         })
         .await
         .expect("the tied rooms arrive within 5s");
+    }
+
+    /// A hidden room leaves the room list, and clearing the hidden set brings it back.
+    #[tokio::test]
+    async fn room_list_refilters_when_hidden_set_changes() {
+        const ALPHA: &str = "!alpha:b.c";
+        const BETA: &str = "!beta:b.c";
+        let server = MatrixMockServer::new().await;
+        server
+            .mock_versions()
+            .with_simplified_sliding_sync()
+            .ok()
+            .mount()
+            .await;
+        let response = sync_response(&[(ALPHA, "Alpha Team"), (BETA, "Beta Team")]);
+        Mock::given(method("POST"))
+            .and(path(
+                "/_matrix/client/unstable/org.matrix.simplified_msc3575/sync",
+            ))
+            .respond_with(ResponseTemplate::new(200).set_body_json(&response))
+            .mount(server.server())
+            .await;
+        let client = server.client_builder().build().await;
+
+        let dir = tempfile::tempdir().unwrap();
+        let (events, _rx) = broadcast::channel(64);
+        let ctx = CoreCtx::new(test_util::test_config(dir.path()), events);
+        ctx.set_client(Some(client));
+
+        let handler = RoomsHandler::default();
+        let (sink, mut stream) = list_channel::<RoomSummary>(16);
+        handler
+            .subscribe_list(ListSubscription::new(ListKey::RoomList, sink), &ctx)
+            .await;
+
+        let ids =
+            |list: &[RoomSummary]| list.iter().map(|room| room.id.clone()).collect::<Vec<_>>();
+        let mut list = Vec::new();
+        tokio::time::timeout(Duration::from_secs(5), async {
+            fold_until(&mut stream, &mut list, |list| list.len() == 2).await;
+            ctx.set_hidden_rooms(BTreeSet::from([RoomId::from(ALPHA)]));
+            fold_until(&mut stream, &mut list, |list| {
+                ids(list) == [RoomId::from(BETA)]
+            })
+            .await;
+            ctx.set_hidden_rooms(BTreeSet::new());
+            fold_until(&mut stream, &mut list, |list| list.len() == 2).await;
+        })
+        .await
+        .expect("the room list refilters within 5s");
     }
 
     /// Home hides the children of the joined spaces; a space scope lists only the children
