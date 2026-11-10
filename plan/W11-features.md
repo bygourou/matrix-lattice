@@ -454,7 +454,7 @@ Tick the original W1/W3/W7 checkbox when each lands, so W10's Needs read as met.
   `plan/W1-session.md` 1.14. Core only (`session/presence.rs`); no UI yet (W10 10.6 builds it).
 - [x] **F46a Taps follow the client synchronously** (F46 review): attach in `ctx.set_client`
   before the first sync, detach at once on logout/switch.
-- [ ] **F48 Idle and power** (= W7 7.17): idle detection reported to the presence controller. See
+- [x] **F48 Idle and power** (= W7 7.17): idle detection reported to the presence controller. See
   `plan/W7-platform.md` 7.17.
 - [ ] **F49 User-menu hook**: an extension point rendering the user's own avatar/menu, so W10
   10.6/10.7 can attach a status control.
