@@ -1,7 +1,8 @@
 //! Notifications: the page listing the account's past notifications, newest first, from the
 //! server, one page at a time. The list is account-wide, not tied to the open room. Each row
 //! names the room, the sender and the body, and shows its time; a click opens the room at the
-//! event. The next page comes from the "Load more" button at the end of the list.
+//! event. The next page comes from the "Load more" button at the end of the list. The "All" and
+//! "Mentions" chips show every notification, or the highlights only.
 
 use iced::widget::text::Wrapping;
 use iced::widget::{column, container, row, text};
@@ -16,9 +17,12 @@ use crate::widgets::button;
 use crate::widgets::time::{ClockFormat, local_zone, timeline_time};
 use crate::widgets::virtual_list;
 
-/// Renders the notifications page: the rows so far, the state of the page in flight, and the
-/// footer.
-pub fn view<'a>(notifications: &'a Paged<NotificationEntry>) -> Element<'a, Message> {
+/// Renders the notifications page: the filter chips, the rows so far, the state of the page in
+/// flight, and the footer. `mentions` says whether the rows are the highlights only.
+pub fn view<'a>(
+    notifications: &'a Paged<NotificationEntry>,
+    mentions: bool,
+) -> Element<'a, Message> {
     let tokens = theme::active();
     let colors = &tokens.colors;
 
@@ -26,7 +30,7 @@ pub fn view<'a>(notifications: &'a Paged<NotificationEntry>) -> Element<'a, Mess
         .size(tokens.font.size_heading_sm)
         .font(fonts::weight(tokens.font.weight_semibold))
         .color(colors.text_primary);
-    let mut page = column![back_button(), title]
+    let mut page = column![back_button(), title, filter_chips(mentions)]
         .spacing(tokens.space.x3)
         .width(Length::Fill)
         .height(Length::Fill);
@@ -45,9 +49,13 @@ pub fn view<'a>(notifications: &'a Paged<NotificationEntry>) -> Element<'a, Mess
                     text(t!("w11-notif-empty-heading"))
                         .size(tokens.font.size_body_md)
                         .color(colors.text_primary),
-                    text(t!("w11-notif-empty-description"))
-                        .size(tokens.font.size_body_sm)
-                        .color(colors.text_secondary),
+                    text(if mentions {
+                        t!("w11-notif-empty-mentions")
+                    } else {
+                        t!("w11-notif-empty-description")
+                    })
+                    .size(tokens.font.size_body_sm)
+                    .color(colors.text_secondary),
                 ]
                 .spacing(tokens.space.x1),
             );
@@ -80,6 +88,31 @@ pub fn view<'a>(notifications: &'a Paged<NotificationEntry>) -> Element<'a, Mess
         .width(Length::Fill)
         .height(Length::Fill)
         .into()
+}
+
+/// The filter chips: "All" and "Mentions" (the highlights only). The chip of the filter in use is
+/// filled; a click on either one sets the filter to its value.
+fn filter_chips<'a>(mentions: bool) -> Element<'a, Message> {
+    let tokens = theme::active();
+    let chip = |label: String, selected: bool, filter: bool| {
+        let kind = if selected {
+            button::Kind::Primary
+        } else {
+            button::Kind::Secondary
+        };
+        button::sized(
+            kind,
+            &label,
+            Some(Message::NotificationsFilter(filter)),
+            button::Size::Small,
+        )
+    };
+    row![
+        chip(t!("w11-notif-filter-all"), !mentions, false),
+        chip(t!("w11-notif-filter-mentions"), mentions, true),
+    ]
+    .spacing(tokens.space.x1)
+    .into()
 }
 
 /// The position of `item` in `items`, by address: the row closure of a virtual list gets no

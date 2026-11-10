@@ -8,10 +8,12 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use matrix_sdk::deserialized_responses::RawAnySyncOrStrippedTimelineEvent;
 use matrix_sdk::ruma::UserId;
+use matrix_sdk::ruma::events::room::encrypted::OriginalSyncRoomEncryptedEvent;
 use matrix_sdk::ruma::events::{
     AnySyncMessageLikeEvent, AnySyncTimelineEvent, SyncMessageLikeEvent,
 };
 use matrix_sdk::ruma::push::Action;
+use matrix_sdk::ruma::serde::Raw;
 use matrix_sdk::sync::Notification;
 use matrix_sdk::{Client, Room};
 use tokio::sync::{mpsc, watch};
@@ -112,19 +114,23 @@ async fn to_item(
     if sender == own || u64::from(event.origin_server_ts().0) < since {
         return None;
     }
+    let sender = sender.to_owned();
+    let event_id = EventId::from(event.event_id().as_str());
+    // Only the events that are shown get decrypted.
+    let body = body_of(&readable(room, raw, event).await);
 
     let room_name = room
         .display_name()
         .await
         .map_or_else(|_| room.room_id().to_string(), |name| name.to_string());
-    let sender_name = sender_name(room, sender).await;
+    let sender_name = sender_name(room, &sender).await;
 
     Some(NotificationItem {
         room: RoomId::from(room.room_id().as_str()),
         room_name,
-        event: EventId::from(event.event_id().as_str()),
+        event: event_id,
         sender_name,
-        body: body_of(&event),
+        body,
         is_dm: room.is_direct().await.unwrap_or(false),
         is_noisy: notification
             .actions
@@ -142,6 +148,42 @@ pub(super) async fn sender_name(room: &Room, sender: &UserId) -> String {
         _ => None,
     }
     .unwrap_or_else(|| sender.to_string())
+}
+
+/// The event as the account can read it: an encrypted event is decrypted when its keys are
+/// known. Any other event, and an encrypted one that stays unreadable, is returned unchanged.
+pub(super) async fn readable(
+    room: &Room,
+    raw: &Raw<AnySyncTimelineEvent>,
+    event: AnySyncTimelineEvent,
+) -> AnySyncTimelineEvent {
+    if !is_encrypted(&event) {
+        return event;
+    }
+    // The event is an `m.room.encrypted` one: its JSON is the one `decrypt_event` expects.
+    let encrypted = raw.cast_ref_unchecked::<OriginalSyncRoomEncryptedEvent>();
+    match room.decrypt_event(encrypted, None).await {
+        Ok(decrypted) => match decrypted.raw().deserialize() {
+            Ok(clear) if !is_encrypted(&clear) => clear,
+            Ok(_) => event,
+            Err(err) => {
+                tracing::debug!(error = %err, "decrypted notification event does not parse");
+                event
+            }
+        },
+        Err(err) => {
+            tracing::debug!(error = %err, "notification event could not be decrypted");
+            event
+        }
+    }
+}
+
+/// Whether `event` is an `m.room.encrypted` event.
+fn is_encrypted(event: &AnySyncTimelineEvent) -> bool {
+    matches!(
+        event,
+        AnySyncTimelineEvent::MessageLike(AnySyncMessageLikeEvent::RoomEncrypted(_))
+    )
 }
 
 /// The plain body of an event: the text of a message, or a fixed text when the event is still
@@ -170,7 +212,7 @@ fn now_ms() -> u64 {
 #[cfg(test)]
 mod tests {
     use matrix_sdk::config::SyncSettings;
-    use matrix_sdk::ruma::{device_id, user_id};
+    use matrix_sdk::ruma::{device_id, room_id, user_id};
     use matrix_sdk::test_utils::mocks::MatrixMockServer;
     use serde_json::{Value, json};
     use wiremock::matchers::{method, path};
@@ -345,5 +387,48 @@ mod tests {
         }))
         .expect("state event");
         assert_eq!(body_of(&state), OTHER_BODY);
+    }
+
+    /// A client of `ME` synced once with the test room, and that room. The server is returned
+    /// too: it must live as long as the room is used.
+    async fn synced_room() -> (MatrixMockServer, Room) {
+        let server = MatrixMockServer::new().await;
+        let client = server
+            .client_builder_for_crypto_end_to_end(user_id!("@me:localhost"), device_id!("DEVICE"))
+            .build()
+            .await;
+        mount_sync(&server, Vec::new()).await;
+        client.sync_once(SyncSettings::default()).await.unwrap();
+        let room = client
+            .get_room(room_id!("!room:localhost"))
+            .expect("the test room is joined");
+        (server, room)
+    }
+
+    #[tokio::test]
+    async fn readable_keeps_plain_event_unchanged() {
+        let (_server, room) = synced_room().await;
+        let raw: Raw<AnySyncTimelineEvent> =
+            serde_json::from_value(text("$msg:localhost", ALICE, now_ms(), "hello"))
+                .expect("message");
+        let event = raw.deserialize().expect("message");
+
+        let out = readable(&room, &raw, event).await;
+
+        assert_eq!(out.event_id().as_str(), "$msg:localhost");
+        assert_eq!(body_of(&out), "hello");
+    }
+
+    #[tokio::test]
+    async fn readable_keeps_placeholder_when_undecryptable() {
+        let (_server, room) = synced_room().await;
+        let raw: Raw<AnySyncTimelineEvent> =
+            serde_json::from_value(encrypted("$enc:localhost", ALICE, now_ms()))
+                .expect("encrypted event");
+        let event = raw.deserialize().expect("encrypted event");
+
+        let out = readable(&room, &raw, event).await;
+
+        assert_eq!(body_of(&out), ENCRYPTED_BODY);
     }
 }

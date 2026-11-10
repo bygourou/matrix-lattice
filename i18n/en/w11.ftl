@@ -388,6 +388,9 @@ w11-notif-empty-description = You have no visible notifications.
 w11-notif-loading = Loading notifications…
 w11-notif-failed = Failed to load notifications
 w11-notif-row-label = { $room } — { $sender }: { $body }
+w11-notif-filter-all = All
+w11-notif-filter-mentions = Mentions
+w11-notif-empty-mentions = You have no mentions.
 w11-space-move-failed = Failed to move space
 
 # Slash commands (F19b): descriptions and usage lines, from element-web en_EN.json (slash_command).

@@ -8,7 +8,8 @@
 //! The rows are a plain [`virtual_list`]. One row is selected at a time (kept by room ID, so
 //! a diff that moves it keeps it selected); Alt+ArrowUp and Alt+ArrowDown move the selection.
 //!
-//! Above the rows, [`header`] holds the filter chips, the sort menu and the compose menu. A
+//! Above the rows, [`header`] holds the filter chips, the notifications bell, the sort menu and
+//! the compose menu. A
 //! right click on a row opens its [`context_menu`]; Leave asks for a confirmation first.
 
 mod context_menu;
@@ -100,6 +101,8 @@ pub enum Message {
     ComposeMenu(bool),
     /// An entry of the compose menu was chosen.
     Compose(Intent),
+    /// The bell of the header was clicked: the notifications page opens.
+    OpenNotifications,
     /// A row was right-clicked at a window position: its context menu opens there.
     OpenMenu(RoomId, Point),
     /// The context menu closes.
@@ -124,6 +127,8 @@ pub enum Intent {
     ExploreRooms,
     /// The room's "Settings" entry: the app opens the room settings dialog.
     OpenSettings(RoomId),
+    /// The header's bell: the app opens the notifications page of the right panel.
+    OpenNotifications,
 }
 
 impl State {
@@ -168,6 +173,10 @@ impl State {
             }
             Message::Compose(intent) => {
                 self.intents.push(intent);
+                Task::none()
+            }
+            Message::OpenNotifications => {
+                self.intents.push(Intent::OpenNotifications);
                 Task::none()
             }
             Message::OpenMenu(room, at) => {
@@ -804,6 +813,13 @@ mod tests {
                 ..RoomListQuery::default()
             }))]
         );
+    }
+
+    #[test]
+    fn bell_queues_open_notifications() {
+        let mut state = State::default();
+        let _task = state.update(Message::OpenNotifications);
+        assert_eq!(state.take_intents(), [Intent::OpenNotifications]);
     }
 
     #[test]

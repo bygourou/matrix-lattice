@@ -1018,6 +1018,9 @@ impl App {
                     let is_space = self.room_is_space(&room);
                     self.open_room_settings(room, is_space);
                 }
+                screens::room_list::Intent::OpenNotifications => {
+                    tasks.push(self.open_notifications());
+                }
                 intent => tracing::debug!(?intent, "room list intent: its dialogs are 6.10a"),
             }
         }
@@ -4365,6 +4368,31 @@ mod tests {
         assert!(
             app.shell.right_panel_open(),
             "the notifications page takes the right panel's place"
+        );
+        assert!(sent(&mut endpoint).iter().any(|cmd| matches!(
+            cmd,
+            Command::Rooms(lattice_core::api::rooms::RoomsCmd::ListNotifications { .. })
+        )));
+    }
+
+    #[test]
+    fn room_list_bell_opens_notifications_page() {
+        let (handle, mut endpoint) = CoreHandle::channel();
+        let mut app = App::new(Some(handle));
+        let _ = sent(&mut endpoint);
+        assert!(app.room.current().is_none());
+
+        let _ = app.update(Message::RoomList(
+            screens::room_list::Message::OpenNotifications,
+        ));
+
+        assert_eq!(
+            app.right_panel.page(),
+            &screens::right_panel::Page::Notifications
+        );
+        assert!(
+            app.shell.right_panel_open(),
+            "the panel opens with no room open"
         );
         assert!(sent(&mut endpoint).iter().any(|cmd| matches!(
             cmd,

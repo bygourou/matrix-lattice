@@ -1,8 +1,9 @@
-//! Header of the room list (6.3a2): the filter chips, a sort menu and a compose menu. The state
-//! (the query, which menu is open) belongs to the screen; this file draws it and maps each
-//! click to a screen message.
+//! Header of the room list (6.3a2): the filter chips, the notifications bell, a sort menu and a
+//! compose menu. The state (the query, which menu is open) belongs to the screen; this file draws
+//! it and maps each click to a screen message.
 //!
-//! The chips scroll sideways when they do not fit, so the sort and compose menus stay visible.
+//! The chips scroll sideways when they do not fit, so the bell, the sort and compose menus stay
+//! visible.
 
 use iced::widget::{Row, row, scrollable};
 use iced::{Alignment, Element, Length};
@@ -12,9 +13,12 @@ use super::{Intent, Message};
 use crate::t;
 use crate::theme;
 use crate::widgets::button::{self, Kind, Size};
-use crate::widgets::icon::Icon;
+use crate::widgets::icon::{self, Icon};
 use crate::widgets::menu::{self, Item, Menu};
 use crate::widgets::tooltip::{self, Position};
+
+/// Side of the bell icon, in logical pixels.
+const ICON_SIZE: f32 = 16.0;
 
 /// The filter chips, in the order they are drawn.
 pub const FILTERS: [RoomListFilter; 7] = [
@@ -72,6 +76,13 @@ pub fn view<'a>(
     ))
     .width(Length::Fill);
 
+    let bell = icon::icon_button_labelled(
+        Icon::Notifications,
+        ICON_SIZE,
+        Some(Message::OpenNotifications),
+        &t!("w11-notif-title"),
+    );
+
     let sort = menu::menu_button(
         button::secondary(
             &t!("w6-room-list-sort"),
@@ -95,7 +106,7 @@ pub fn view<'a>(
         Position::Bottom,
     );
 
-    row![chips, sort, compose]
+    row![chips, bell, sort, compose]
         .spacing(tokens.space.x2)
         .padding([tokens.space.x2, tokens.space.x3])
         .align_y(Alignment::Center)

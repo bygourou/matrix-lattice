@@ -75,6 +75,8 @@ pub struct State {
     files: Paged<RoomFile>,
     /// The notifications of the account, newest first, one page at a time.
     notifications: Paged<NotificationEntry>,
+    /// Whether the notifications are the highlights only (the "Mentions" filter).
+    notifications_mentions: bool,
     /// The users we ignore, as the core last listed them.
     ignored: HashSet<UserId>,
     /// The ignored-users list asked for, while its answer is awaited.
@@ -352,6 +354,8 @@ pub enum Message {
     OpenNotifications,
     /// Loads the next page of notifications (or retries the failed one).
     LoadMoreNotifications,
+    /// Sets the notifications filter: `true` shows the highlights only, `false` all of them.
+    NotificationsFilter(bool),
     /// Opens the room of the notification at this position of the list, at its event.
     OpenNotification(usize),
     /// Opens the thread rooted on this event.
@@ -536,6 +540,16 @@ impl State {
         &self.notifications
     }
 
+    /// Whether the notifications show the highlights only, for the page and the tests.
+    pub fn notifications_mentions(&self) -> bool {
+        self.notifications_mentions
+    }
+
+    /// The page shown, for the tests.
+    pub fn page(&self) -> &Page {
+        &self.page
+    }
+
     /// Whether `user` is ignored, as the core last listed them.
     pub fn is_ignored(&self, user: &UserId) -> bool {
         self.ignored.contains(user)
@@ -560,6 +574,7 @@ impl State {
             Message::LoadMoreFiles => self.load_more_files(),
             Message::OpenNotifications => self.open_notifications(),
             Message::LoadMoreNotifications => self.load_more_notifications(),
+            Message::NotificationsFilter(mentions) => self.set_notifications_filter(mentions),
             Message::OpenNotification(index) => self.open_notification(index),
             Message::OpenThreadRoot(root) => self.intents.push(Intent::OpenThread(root)),
             Message::SaveFile(event) => {
@@ -660,11 +675,18 @@ impl State {
 
     /// Renders the screen.
     pub fn view(&self) -> Element<'_, Message> {
-        let Some(room) = self.room_id.as_ref() else {
-            let tokens = theme::active();
-            return container(text(t!("w6-room-no-room")).color(tokens.colors.text_secondary))
-                .padding(tokens.space.x4)
-                .into();
+        let room = match self.room_id.as_ref() {
+            Some(room) => room,
+            // The notifications are the account's: their page shows without a room.
+            None if self.page == Page::Notifications => {
+                return notifications::view(&self.notifications, self.notifications_mentions);
+            }
+            None => {
+                let tokens = theme::active();
+                return container(text(t!("w6-room-no-room")).color(tokens.colors.text_secondary))
+                    .padding(tokens.space.x4)
+                    .into();
+            }
         };
         match &self.page {
             Page::Summary => {
@@ -676,7 +698,9 @@ impl State {
             Page::Pinned => pinned::view(&self.pinned, &self.members, self.failed),
             Page::Threads => threads::view(&self.threads, &self.members),
             Page::Files => files::view(&self.files, &self.members),
-            Page::Notifications => notifications::view(&self.notifications),
+            Page::Notifications => {
+                notifications::view(&self.notifications, self.notifications_mentions)
+            }
             Page::Extensions => extensions_view(),
             Page::Member(user) => match self.members.iter().find(|m| &m.id == user) {
                 Some(member) => {
@@ -787,12 +811,22 @@ impl State {
             .push(Command::Rooms(RoomsCmd::ListNotifications {
                 request,
                 from: None,
-                only_highlight: false,
+                only_highlight: self.notifications_mentions,
             }));
     }
 
+    /// Sets the notifications filter. A change starts the list again with its first page, for
+    /// the new filter; the same value sends nothing.
+    fn set_notifications_filter(&mut self, mentions: bool) {
+        if self.notifications_mentions == mentions {
+            return;
+        }
+        self.notifications_mentions = mentions;
+        self.open_notifications();
+    }
+
     /// Asks the next page of notifications, or retries the failed one: both start from the token
-    /// of the last answer.
+    /// of the last answer, with the current filter.
     fn load_more_notifications(&mut self) {
         let request = RequestId::next();
         if let Some(from) = self.notifications.load_more(request) {
@@ -800,7 +834,7 @@ impl State {
                 .push(Command::Rooms(RoomsCmd::ListNotifications {
                     request,
                     from: Some(from),
-                    only_highlight: false,
+                    only_highlight: self.notifications_mentions,
                 }));
         }
     }
@@ -2418,6 +2452,121 @@ mod tests {
             }
             other => panic!("expected one OpenEvent, got {other:?}"),
         }
+    }
+
+    /// The request and the token of the `ListNotifications` in the outbox, asking the highlights.
+    fn mentions_command(state: &mut State) -> (RequestId, Option<String>) {
+        match state.take_outbox().as_slice() {
+            [
+                Command::Rooms(RoomsCmd::ListNotifications {
+                    request,
+                    from,
+                    only_highlight: true,
+                }),
+            ] => (*request, from.clone()),
+            other => panic!("expected one highlight ListNotifications, got {other:?}"),
+        }
+    }
+
+    /// A notification of room `!a:lattice.test` that highlights, sent by Bob.
+    fn highlight(event: &str, body: &str) -> NotificationEntry {
+        NotificationEntry {
+            is_highlight: true,
+            ..notification(event, body, false)
+        }
+    }
+
+    #[test]
+    fn notifications_filter_sends_highlight_only() {
+        let mut state = panel(sample());
+        let _ = state.update(Message::OpenNotifications);
+        let (first, _) = notifications_command(&mut state);
+        answer_notifications(
+            &mut state,
+            first,
+            vec![notification("$n1", "First", false)],
+            None,
+        );
+
+        let _ = state.update(Message::NotificationsFilter(true));
+
+        assert!(state.notifications_mentions());
+        assert!(state.notifications().rows().is_empty());
+        assert!(state.notifications().loading());
+        let (request, from) = mentions_command(&mut state);
+        assert_eq!(from, None);
+
+        // The answer of the list asked before the filter change is ignored.
+        answer_notifications(
+            &mut state,
+            first,
+            vec![notification("$stale", "Stale", false)],
+            None,
+        );
+        assert!(state.notifications().rows().is_empty());
+
+        answer_notifications(&mut state, request, vec![highlight("$m1", "Ping")], None);
+        let bodies: Vec<&str> = state
+            .notifications()
+            .rows()
+            .iter()
+            .map(|entry| entry.body.as_str())
+            .collect();
+        assert_eq!(bodies, ["Ping"]);
+
+        // Back to all: the list starts again without the filter.
+        let _ = state.update(Message::NotificationsFilter(false));
+        assert!(!state.notifications_mentions());
+        let (_, from) = notifications_command(&mut state);
+        assert_eq!(from, None);
+    }
+
+    #[test]
+    fn notifications_load_more_keeps_filter() {
+        let mut state = panel(sample());
+        let _ = state.update(Message::OpenNotifications);
+        let _ = state.take_outbox();
+        let _ = state.update(Message::NotificationsFilter(true));
+        let (request, _) = mentions_command(&mut state);
+        answer_notifications(
+            &mut state,
+            request,
+            vec![highlight("$m1", "Ping")],
+            Some("tok-1"),
+        );
+
+        let _ = state.update(Message::LoadMoreNotifications);
+
+        let (_, from) = mentions_command(&mut state);
+        assert_eq!(from.as_deref(), Some("tok-1"));
+    }
+
+    #[test]
+    fn notifications_same_filter_sends_nothing() {
+        let mut state = panel(sample());
+        let _ = state.update(Message::OpenNotifications);
+        let _ = state.take_outbox();
+
+        // The filter is already "all": setting it again changes nothing.
+        let _ = state.update(Message::NotificationsFilter(false));
+        assert!(state.take_outbox().is_empty());
+
+        let _ = state.update(Message::NotificationsFilter(true));
+        let _ = state.take_outbox();
+        let _ = state.update(Message::NotificationsFilter(true));
+        assert!(state.take_outbox().is_empty());
+    }
+
+    #[test]
+    fn notifications_page_opens_without_a_room() {
+        let mut state = State::default();
+
+        let _ = state.update(Message::OpenNotifications);
+
+        assert_eq!(state.page(), &Page::Notifications);
+        assert!(state.room().is_none());
+        let (_, from) = notifications_command(&mut state);
+        assert_eq!(from, None);
     }
 
     #[test]
