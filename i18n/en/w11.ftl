@@ -476,10 +476,10 @@ w11-auth-passwords-mismatch = Passwords don't match
 w11-auth-working = Working…
 w11-auth-email = Email
 w11-auth-back = Go back
+w11-auth-footer-powered-by-matrix = Powered by Matrix
 w11-auth-accept = Accept
 w11-auth-terms-title = Terms of service
 w11-auth-terms-intro = Accept the terms to continue:
-w11-auth-footer-powered-by-matrix = Powered by Matrix
 w11-auth-email-stage-title = Add your email address
 w11-auth-email-sent-title = Check your email to continue
 w11-auth-email-sent-body = To create your account, open the link in the email we just sent to { $email }.
@@ -599,3 +599,7 @@ w11-alias-not-found = Could not find { $alias }
 
 # Spelling suggestions (F39b): the popover of a misspelled word in the composer.
 w11-spell-no-suggestions = No suggestions
+
+# Room creation summary (D3a), from element-web's created_and_configured_the_room: the
+# creator's events of a new room folded into one line.
+w11-timeline-created-and-configured = { $name } created and configured the room.

@@ -1,7 +1,9 @@
 //! Timeline tiles (W6): one element per timeline item.
 //!
 //! Membership and profile events in a row are grouped under one summary line with an
-//! Expand / Collapse button (`summary`). State events are one-line notices (`state`);
+//! Expand / Collapse button (`summary`), and so are the events of a room's creation by its
+//! creator. State events are one-line notices, indented to the text column of the messages
+//! (`state`);
 //! undecryptable and redacted events have their own notice (`notice`). Messages (`message`)
 //! carry their rich text (`rich`) and their pictures and files (`media`). Every event tile is
 //! followed by the W0.7 tile overlays. The room view calls `regroup` after each diff and `view`
@@ -24,7 +26,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
 
-use iced::widget::{Column, column, container, row, text};
+use iced::widget::{Column, column, container, text};
 use iced::{Element, Task};
 use lattice_core::api::media::MediaRef;
 use lattice_core::api::session::SessionCmd;
@@ -463,7 +465,7 @@ impl State {
                 None => self.own_row(item, event, room, ext, ctx, &tokens),
                 Some(run) if run.first == item.id => {
                     let open = self.expanded.contains(&item.id);
-                    let header = header(&summary::text(run), &item.id, open, &tokens);
+                    let header = summary::header(run, open, &tokens);
                     if open {
                         column![header, self.own_row(item, event, room, ext, ctx, &tokens)].into()
                     } else {
@@ -489,6 +491,7 @@ impl State {
         tokens: &Tokens,
     ) -> Element<'a, app::Message> {
         let main = match notice_text(event) {
+            Some((line, detail)) if is_state(event) => state::view(line, detail, tokens),
             Some((line, detail)) => notice::view(line, detail, tokens),
             None => {
                 let continuation = self.continuations.contains(&item.id);
@@ -674,27 +677,26 @@ fn day_divider<'a>(
         .into()
 }
 
-/// The summary line of a group, with the button that expands or collapses it.
-fn header<'a>(
-    summary: &str,
-    first: &TimelineItemId,
-    open: bool,
-    tokens: &Tokens,
-) -> Element<'a, app::Message> {
-    let label = if open {
-        t!("w6-tile-collapse")
-    } else {
-        t!("w6-tile-expand")
-    };
-    let toggle = button::link(&label, Some(wrap(Message::ToggleGroup(first.clone()))));
-    let line = row![
-        text(summary.to_owned())
-            .size(tokens.font.size_body_sm)
-            .color(tokens.colors.text_secondary),
-        toggle,
-    ]
-    .spacing(tokens.space.x2);
-    container(line).padding(tokens.space.x1).into()
+/// The avatar of a message (the same size as `message`'s avatar): the indent of the state lines
+/// and of the summary lines is as wide as it and the gap that follows it.
+const MESSAGE_AVATAR: f32 = 32.0;
+
+/// The indent of the state lines and of the summary lines: as wide as the avatar and the gap
+/// of a message, so that their text starts in the text column of the messages.
+fn indent<'a, M: 'a>(tokens: &Tokens) -> Element<'a, M> {
+    container(iced::widget::Space::new())
+        .width(iced::Length::Fixed(MESSAGE_AVATAR + tokens.space.x2))
+        .into()
+}
+
+/// Whether `event` is a membership, profile or state event: a one-line state row.
+fn is_state(event: &EventItem) -> bool {
+    matches!(
+        event.content,
+        TimelineContent::Membership(_)
+            | TimelineContent::ProfileChange(_)
+            | TimelineContent::State(_)
+    )
 }
 
 /// The text of an event drawn as a notice: its line and its optional detail. `None` for the
