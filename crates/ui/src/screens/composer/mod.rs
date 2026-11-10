@@ -10,6 +10,7 @@ pub(crate) mod suggest;
 use std::collections::HashMap;
 use std::ops::Range;
 use std::sync::Arc;
+use std::time::Duration;
 
 use commands::Slash;
 use iced::widget::{Column, Id, Row, container, operation, text};
@@ -65,6 +66,10 @@ const RECENT_KEY: &str = "composer.emoji_recent";
 /// Device setting of the emoji skin tone: 0 for the default, 1 to 5 for the tones.
 const TONE_KEY: &str = "composer.emoji_tone";
 
+/// How long the text must stay unchanged before its draft is saved: a crash loses at most this
+/// much typing.
+const DRAFT_DEBOUNCE: Duration = Duration::from_millis(1000);
+
 /// Screen state.
 pub struct State {
     /// The room the composer sends to; `None` while no joined room is open.
@@ -105,6 +110,11 @@ pub struct State {
     draft_request: Option<RequestId>,
     /// The reply a loaded draft was for, until the app takes it (see [`State::take_pending_reply`]).
     pending_reply: Option<EventId>,
+    /// Counts the draft saves scheduled so far: a [`Message::DraftTick`] saves only while it is
+    /// the current one. Bumped by a change of the text, a switch and a send.
+    draft_generation: u64,
+    /// The text changed by the widget during the current update: the update schedules the save.
+    text_edited: bool,
     /// Why the last send was refused (an unknown command or bad arguments). Shown above the
     /// editor until the text changes; the text stays in the editor.
     command_error: Option<CommandError>,
@@ -188,6 +198,8 @@ impl State {
             format_pending: false,
             draft_request: None,
             pending_reply: None,
+            draft_generation: 0,
+            text_edited: false,
             command_error: None,
             send_unparsed: false,
             pills: HashMap::new(),
@@ -233,6 +245,9 @@ pub enum Message {
     ToggleFormatting,
     /// A button of the format bar: applies the format to the selection.
     Format(FormatAction),
+    /// The debounce of a draft save ran out: saves the draft when `generation` is still the
+    /// current one (see [`State::schedule_draft`]).
+    DraftTick(u64),
 }
 
 /// What the composer asks the app to do.
@@ -278,6 +293,7 @@ impl State {
         // Told while the old room is still the current one.
         self.stop_typing();
         self.save_draft();
+        self.invalidate_draft_ticks();
         self.editor.clear();
         self.clear_pills();
         self.recheck_spelling();
@@ -327,6 +343,33 @@ impl State {
         }));
     }
 
+    /// Queues the save of the open draft now, without the debounce. The app calls it before it
+    /// quits (see `App::flush_drafts`).
+    pub fn save_now(&mut self) {
+        self.save_draft();
+    }
+
+    /// Makes the draft saves already scheduled stale: they must not save the text of a pair or a
+    /// message the composer moved on from.
+    fn invalidate_draft_ticks(&mut self) {
+        self.draft_generation = self.draft_generation.wrapping_add(1);
+    }
+
+    /// Schedules the save of the draft after [`DRAFT_DEBOUNCE`] of unchanged text. The tick
+    /// carries a new generation: an earlier tick, or one of a switch or a send, saves nothing.
+    fn schedule_draft(&mut self) -> Task<Message> {
+        self.invalidate_draft_ticks();
+        let generation = self.draft_generation;
+        // The sleep is built inside the future so that it only needs a runtime when polled.
+        Task::perform(
+            async move {
+                tokio::time::sleep(DRAFT_DEBOUNCE).await;
+                generation
+            },
+            Message::DraftTick,
+        )
+    }
+
     /// Asks the core for the draft of the open (room, thread) pair, and awaits its answer. Without
     /// a room there is nothing to load.
     fn load_draft(&mut self) {
@@ -347,6 +390,12 @@ impl State {
     /// loaded, and drops it otherwise.
     pub fn take_pending_reply(&mut self) -> Option<EventId> {
         self.pending_reply.take()
+    }
+
+    /// The reply a loaded draft was for, not taken yet: the app takes it once the message is
+    /// loaded (see [`State::take_pending_reply`]).
+    pub fn pending_reply(&self) -> Option<&EventId> {
+        self.pending_reply.as_ref()
     }
 
     /// Applies the answer to a draft load. The text fills the editor only while the composer still
@@ -511,7 +560,7 @@ impl State {
 
     /// Handles a message.
     pub fn update(&mut self, message: Message) -> Task<Message> {
-        let task = match message {
+        let mut task = match message {
             Message::Editor(message) => self.editor.update(message).map(Message::Editor),
             Message::Send => {
                 // With rows shown, the send button accepts the chosen row, as Enter does.
@@ -564,9 +613,18 @@ impl State {
                 self.editor.apply_format(action);
                 self.focus_editor()
             }
+            Message::DraftTick(generation) => {
+                if generation == self.draft_generation {
+                    self.save_draft();
+                }
+                Task::none()
+            }
         };
         self.drain();
         self.settle_format();
+        if std::mem::take(&mut self.text_edited) {
+            task = Task::batch([task, self.schedule_draft()]);
+        }
         task
     }
 
@@ -1212,6 +1270,8 @@ impl State {
                 draft: None,
             }));
         }
+        // A save still scheduled for the text just sent must not write it back.
+        self.invalidate_draft_ticks();
         self.editor.clear();
         self.clear_pills();
         self.recheck_spelling();
@@ -1383,6 +1443,8 @@ impl State {
         if self.room.is_none() {
             return;
         }
+        // The draft is saved once the text stops changing (see [`State::schedule_draft`]).
+        self.text_edited = true;
         if self.editor.is_empty() {
             self.stop_typing();
         } else if self.prefs.send_typing_notifications {
@@ -1777,6 +1839,108 @@ mod tests {
             cmds.iter()
                 .any(|cmd| matches!(cmd, TimelineCmd::SendText { .. }))
         );
+    }
+
+    /// The drafts saved to the core in the outbox, taken: `None` clears the stored draft.
+    fn saved(state: &mut State) -> Vec<Option<Draft>> {
+        timeline(state)
+            .into_iter()
+            .filter_map(|cmd| match cmd {
+                TimelineCmd::SaveDraft { draft, .. } => Some(draft),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The draft of a new message `text`, as saved.
+    fn new_draft(text: &str) -> Draft {
+        Draft {
+            text: text.to_owned(),
+            html: None,
+            kind: DraftKind::NewMessage,
+        }
+    }
+
+    #[test]
+    fn typing_schedules_draft_save() {
+        let mut state = open();
+        let before = state.draft_generation;
+        type_text(&mut state, "a");
+        assert_ne!(state.draft_generation, before, "a change schedules a save");
+        assert!(saved(&mut state).is_empty(), "nothing is saved at once");
+
+        let generation = state.draft_generation;
+        let _ = state.update(Message::DraftTick(generation));
+        assert_eq!(saved(&mut state), vec![Some(new_draft("a"))]);
+    }
+
+    #[test]
+    fn draft_tick_saves_when_current() {
+        let mut state = open();
+        type_text(&mut state, "abc");
+        let _ = state.take_outbox();
+        let generation = state.draft_generation;
+        let _ = state.update(Message::DraftTick(generation));
+        assert_eq!(saved(&mut state), vec![Some(new_draft("abc"))]);
+    }
+
+    #[test]
+    fn stale_draft_tick_saves_nothing() {
+        let mut state = open();
+        type_text(&mut state, "a");
+        let first = state.draft_generation;
+        type_text(&mut state, "b");
+        assert_ne!(state.draft_generation, first);
+        let _ = state.update(Message::DraftTick(first));
+        assert!(saved(&mut state).is_empty());
+    }
+
+    #[test]
+    fn draft_tick_after_switch_saves_nothing() {
+        let mut state = open();
+        type_text(&mut state, "abc");
+        let generation = state.draft_generation;
+        // The switch saves the draft of the old room itself.
+        state.set_room(Some(RoomId::from("!other:example.org")));
+        assert_eq!(saved(&mut state), vec![Some(new_draft("abc"))]);
+        let _ = state.update(Message::DraftTick(generation));
+        assert!(saved(&mut state).is_empty());
+    }
+
+    #[test]
+    fn draft_tick_after_send_saves_nothing() {
+        let mut state = open();
+        type_text(&mut state, "abc");
+        let generation = state.draft_generation;
+        send(&mut state);
+        let _ = state.take_outbox();
+        let _ = state.update(Message::DraftTick(generation));
+        assert!(saved(&mut state).is_empty());
+    }
+
+    #[test]
+    fn cursor_move_schedules_nothing() {
+        let mut state = open();
+        type_text(&mut state, "abc");
+        let generation = state.draft_generation;
+        let _ = state.take_outbox();
+        let _ = state.update(Message::Editor(editor::Message::Edit(Action::Move(
+            Motion::Left,
+        ))));
+        assert_eq!(state.draft_generation, generation);
+        let _ = state.update(Message::DraftTick(generation));
+        assert_eq!(saved(&mut state), vec![Some(new_draft("abc"))]);
+    }
+
+    #[test]
+    fn edit_mode_tick_saves_nothing() {
+        let mut state = open();
+        let _ = state.edit(&event("$own", "@em:example.org", "Fine", true));
+        let _ = state.take_outbox();
+        type_text(&mut state, "!");
+        let generation = state.draft_generation;
+        let _ = state.update(Message::DraftTick(generation));
+        assert!(saved(&mut state).is_empty());
     }
 
     #[test]

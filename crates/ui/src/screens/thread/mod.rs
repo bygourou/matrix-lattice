@@ -328,7 +328,7 @@ impl State {
     }
 
     /// The event of the thread with this key, if loaded.
-    fn event(&self, key: &EventKey) -> Option<&EventItem> {
+    pub fn event(&self, key: &EventKey) -> Option<&EventItem> {
         self.list.items().iter().find_map(|item| match &item.kind {
             TimelineItemKind::Event(event) if &event.key == key => Some(event.as_ref()),
             _ => None,
@@ -769,6 +769,24 @@ mod tests {
                 event: EventId::from("$r2"),
                 thread: Some(root("$second")),
             })]
+        );
+    }
+
+    #[test]
+    fn event_finds_loaded_reply() {
+        let mut state = State::default();
+        state.open(thread_room(), root("$root"));
+        state.take_outbox();
+        let _ = state.on_diff(ListDiff::Reset(vec![reply("$r1")]));
+        assert!(
+            state
+                .event(&EventKey::Remote(EventId::from("$r1")))
+                .is_some()
+        );
+        assert!(
+            state
+                .event(&EventKey::Remote(EventId::from("$missing")))
+                .is_none()
         );
     }
 

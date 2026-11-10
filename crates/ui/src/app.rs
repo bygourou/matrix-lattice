@@ -1091,14 +1091,23 @@ impl App {
             self.composer.set_room(open);
         }
         self.sync_thread();
-        // A reply draft becomes the banner once its message is loaded; otherwise it is dropped.
-        // The thread panel has no event lookup, so the thread composer's reply is dropped.
+        // A reply draft becomes the banner once its message is loaded; otherwise the room's is
+        // dropped. The thread's waits for its message: the thread page may still be loading.
         if let Some(id) = self.composer.take_pending_reply()
             && let Some(event) = self.room.event(&EventKey::Remote(id))
         {
             tasks.push(self.composer.reply_to(event).map(Message::Composer));
         }
-        let _ = self.thread_composer.take_pending_reply();
+        if let Some(id) = self.thread_composer.pending_reply().cloned()
+            && let Some(event) = self.thread.event(&EventKey::Remote(id))
+        {
+            let _ = self.thread_composer.take_pending_reply();
+            tasks.push(
+                self.thread_composer
+                    .reply_to(event)
+                    .map(Message::ThreadComposer),
+            );
+        }
 
         for cmd in self.server_info.take_outbox() {
             self.send(cmd);
@@ -1153,6 +1162,20 @@ impl App {
             self.overlay = None;
         }
         Task::batch(tasks)
+    }
+
+    /// Saves the drafts of both composers and sends the commands they queued, before the app
+    /// exits. The save is only sent, not confirmed: the core may not finish the write before the
+    /// process exits.
+    fn flush_drafts(&mut self) {
+        self.composer.save_now();
+        self.thread_composer.save_now();
+        for cmd in self.composer.take_outbox() {
+            self.send(cmd);
+        }
+        for cmd in self.thread_composer.take_outbox() {
+            self.send(cmd);
+        }
     }
 
     /// Opens the room selected in the room list, unless it is open already. Only on the shell:
@@ -1743,7 +1766,10 @@ impl App {
         match event {
             HostEvent::ToggleWindow if self.window_visible => self.hide_window(),
             HostEvent::ToggleWindow | HostEvent::ShowWindow => self.show_window(),
-            HostEvent::Quit => iced::exit(),
+            HostEvent::Quit => {
+                self.flush_drafts();
+                iced::exit()
+            }
             // The window is not shown here: a second launch shows it itself, unless it was --hidden.
             HostEvent::DeepLinks(links) => self.deep_links(&links),
             HostEvent::OpenRoom(room) => {
@@ -1911,7 +1937,10 @@ impl App {
                 Task::none()
             }
             window::Event::CloseRequested if self.host.close_to_tray => self.hide_window(),
-            window::Event::CloseRequested => iced::exit(),
+            window::Event::CloseRequested => {
+                self.flush_drafts();
+                iced::exit()
+            }
             _ => Task::none(),
         }
     }
@@ -4256,6 +4285,140 @@ mod tests {
         let _ = app.flush();
         let other = EventId::from("$other");
         assert_eq!(app.thread_composer.thread(), Some(&other));
+    }
+
+    /// An app with the room open and its thread `$root` open, its draft loads queued. The
+    /// commands the app sends are read from the returned endpoint.
+    fn app_in_thread() -> (App, lattice_core::api::CoreEndpoint) {
+        let (handle, endpoint) = CoreHandle::channel();
+        let mut app = App::new(Some(handle));
+        app.room
+            .open(room_summary("!design:lattice.test", Membership::Joined));
+        let _ = app.room_intent(screens::room::Intent::OpenThread(EventId::from("$root")));
+        let _ = app.flush();
+        (app, endpoint)
+    }
+
+    /// Answers the thread composer's draft load with a reply draft: "fine", a reply to `$r1`.
+    fn answer_thread_reply_draft(app: &mut App, endpoint: &mut lattice_core::api::CoreEndpoint) {
+        use lattice_core::api::timeline::{Draft, DraftKind, TimelineCmd, TimelineEvt};
+        let request = sent(endpoint)
+            .into_iter()
+            .find_map(|cmd| match cmd {
+                Command::Timeline(TimelineCmd::LoadDraft {
+                    request,
+                    thread: Some(_),
+                    ..
+                }) => Some(request),
+                _ => None,
+            })
+            .expect("the thread's draft load");
+        let _ = app.update(Message::Core(Event::Timeline(TimelineEvt::Draft {
+            request,
+            room: RoomId::from("!design:lattice.test"),
+            thread: Some(EventId::from("$root")),
+            draft: Some(Draft {
+                text: "fine".to_owned(),
+                html: None,
+                kind: DraftKind::Reply(EventId::from("$r1")),
+            }),
+        })));
+    }
+
+    /// Whether the commands save `text` as the draft of `thread` (`None`: the main timeline).
+    fn saves_draft(commands: &[Command], text: &str, thread: Option<&str>) -> bool {
+        use lattice_core::api::timeline::TimelineCmd;
+        commands.iter().any(|cmd| {
+            matches!(
+                cmd,
+                Command::Timeline(TimelineCmd::SaveDraft {
+                    thread: saved_thread,
+                    draft: Some(draft),
+                    ..
+                }) if draft.text == text && saved_thread.as_ref().map(EventId::as_str) == thread
+            )
+        })
+    }
+
+    /// Whether the commands send `body` into the thread as a reply to `reply`.
+    fn sent_thread_reply(commands: &[Command], body: &str, reply: &str) -> bool {
+        use lattice_core::api::timeline::TimelineCmd;
+        commands.iter().any(|cmd| {
+            matches!(
+                cmd,
+                Command::Timeline(TimelineCmd::SendThreadText {
+                    body: sent_body,
+                    in_reply_to: Some(to),
+                    ..
+                }) if sent_body == body && to.as_str() == reply
+            )
+        })
+    }
+
+    #[test]
+    fn quit_saves_drafts() {
+        for close in [false, true] {
+            let (mut app, mut endpoint) = app_in_thread();
+            app.composer.set_text_unchecked("room draft");
+            app.thread_composer.set_text_unchecked("thread draft");
+            let _ = sent(&mut endpoint);
+
+            let message = if close {
+                Message::WindowEvent(window::Id::unique(), window::Event::CloseRequested)
+            } else {
+                Message::Host(HostEvent::Quit)
+            };
+            let _ = app.update(message);
+            let commands = sent(&mut endpoint);
+            assert!(
+                saves_draft(&commands, "room draft", None),
+                "close {close}: {commands:?}"
+            );
+            assert!(
+                saves_draft(&commands, "thread draft", Some("$root")),
+                "close {close}: {commands:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn thread_reply_draft_restores_banner_when_loaded() {
+        let (mut app, mut endpoint) = app_in_thread();
+        let _ = app.update(Message::ThreadDiff(
+            RoomId::from("!design:lattice.test"),
+            EventId::from("$root"),
+            ListDiff::Reset(vec![message_item("$r1")]),
+        ));
+        answer_thread_reply_draft(&mut app, &mut endpoint);
+        assert!(app.thread_composer.pending_reply().is_none());
+
+        let _ = app.update(Message::ThreadComposer(screens::composer::Message::Send));
+        let commands = sent(&mut endpoint);
+        assert!(
+            sent_thread_reply(&commands, "fine", "$r1"),
+            "the restored banner answers $r1: {commands:?}"
+        );
+    }
+
+    #[test]
+    fn thread_reply_draft_waits_for_thread_events() {
+        let (mut app, mut endpoint) = app_in_thread();
+        answer_thread_reply_draft(&mut app, &mut endpoint);
+        assert_eq!(
+            app.thread_composer.pending_reply(),
+            Some(&EventId::from("$r1")),
+            "the reply waits: the thread has no events yet"
+        );
+
+        let _ = app.update(Message::ThreadDiff(
+            RoomId::from("!design:lattice.test"),
+            EventId::from("$root"),
+            ListDiff::Reset(vec![message_item("$r1")]),
+        ));
+        assert!(app.thread_composer.pending_reply().is_none());
+        let _ = app.update(Message::ThreadComposer(screens::composer::Message::Send));
+        let commands = sent(&mut endpoint);
+        assert!(sent_thread_reply(&commands, "fine", "$r1"), "{commands:?}");
     }
 
     #[test]
