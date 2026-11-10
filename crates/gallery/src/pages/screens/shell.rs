@@ -13,10 +13,15 @@ use ui::widgets::toast::{self, Toast};
 use crate::fixtures::screens::shell as fixtures;
 use crate::registry::{Page, PageMsg, PageView};
 
+/// The gallery's own user, in the user menu.
+const OWN_USER: &str = "@em:example.org";
+/// The gallery's own display name, in the user menu.
+const OWN_NAME: &str = "Em";
+
 /// The page, with fixtures `default` (running, every crypto step done), `offline` (the sync
 /// is offline), `error` (the sync failed), `verify` (this device is not verified), `recovery`
-/// (recovery is not set up), `right_panel_open` (the right panel is open) and `toasts` (three
-/// toasts).
+/// (recovery is not set up), `right_panel_open` (the right panel is open), `toasts` (three
+/// toasts) and `user_menu_open` (the user menu is open).
 pub fn page() -> Page {
     Page {
         name: "shell",
@@ -28,6 +33,7 @@ pub fn page() -> Page {
             "recovery",
             "right_panel_open",
             "toasts",
+            "user_menu_open",
         ],
         build,
     }
@@ -48,6 +54,9 @@ fn build(fixture: &str) -> Box<dyn PageView> {
         state.push_toast(Toast::new(2, toast::Kind::Success, "Backup is up to date"));
         state.push_toast(Toast::new(3, toast::Kind::Error, "Could not load the room"));
     }
+    if fixture == "user_menu_open" {
+        let _ = state.update(Message::UserMenu(true));
+    }
     Box::new(ShellPage {
         state,
         log: Vec::new(),
@@ -65,6 +74,9 @@ impl PageView for ShellPage {
     fn view(&self) -> Element<'_, PageMsg> {
         let panes = Panes {
             space_bar_slots: Vec::new(),
+            user_menu: self
+                .state
+                .user_menu(OWN_USER, Some(OWN_NAME), Vec::new(), Vec::new()),
             room_list: text("room list").into(),
             room: text("room").into(),
             right_panel: self
@@ -150,6 +162,25 @@ mod tests {
     fn right_panel_open_shows_the_right_panel() {
         let out = dump("right_panel_open");
         assert!(out.contains("right panel"), "{out}");
+    }
+
+    #[test]
+    fn user_menu_open_shows_the_menu_items() {
+        let out = dump("user_menu_open");
+        for wanted in [
+            OWN_USER,
+            "All settings",
+            "Notifications",
+            "Security & Privacy",
+        ] {
+            assert!(out.contains(wanted), "{wanted} missing from:\n{out}");
+        }
+    }
+
+    #[test]
+    fn default_hides_the_user_menu_items() {
+        let out = dump("default");
+        assert!(!out.contains("Security & Privacy"), "{out}");
     }
 
     #[test]

@@ -115,6 +115,10 @@ All OS-specific code lives here behind traits so other crates have no `#[cfg]`.
   store (rustls-platform-verifier).
 - [x] **7.16 File dialogs & clipboard** (M1) — `rfd` open/save dialogs, clipboard
   text + image (`arboard`), open file/URL with system handler (`open`).
-- [ ] **7.17 Idle & power** (M2) — idle detection reported to the presence controller
+- [x] **7.17 Idle & power** (M2) — idle detection reported to the presence controller
   (W10.6 may force a mode and ignore it), sleep/
   resume → restart sync.
+  Done by W11 F48 (`ui/src/presence.rs`), Element's way: in-app inactivity (keys, clicks,
+  scrolls, focus) for 3 min → Unavailable, next input → Online; `PresenceController::force(now, ..)`
+  is the W10.6 hook. Sleep is detected as a wall-clock gap between 30 s ticks (works on every OS,
+  no power API) and restarts sync (StopSync + StartSync). No system-wide idle time.

@@ -51,6 +51,10 @@ Reference (in `reference/element-web/`, see `docs/reference-map.md`): `apps/web/
   `matrix-sdk` qr-login feature.
 - [ ] **1.13 Multi-account** (M3) — N sessions side-by-side, `AccountId` in every
   Command/Event (coordinate contract change with W9 before starting).
-- [ ] **1.14 Ignored users & presence** (M2) — ignore/unignore list, set own presence,
+- [x] **1.14 Ignored users & presence** (M2) — ignore/unignore list, set own presence,
   presence updates evt. A forced presence mode (W10.6) wraps this; keep `set_presence`
   a plain command.
+  Done by W11 F47: ignore/unignore were already `RoomsCmd`; `SessionCmd::SetPresence`
+  (state + status message), `GetPresence`, `WatchPresence { users }` → `SessionEvt::Presence`.
+  Sliding sync delivers no presence events, so others' presence is polled (60 s) from
+  `/presence/{user}/status`; our own goes out with each sync request.
