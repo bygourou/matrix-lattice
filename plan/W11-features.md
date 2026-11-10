@@ -367,7 +367,7 @@ F36, F21b, the W3 redaction signal (carried over unchanged, above). In W9's orde
   path (links, pills); link previews share the parser's URL rules (`link_preview::clean_link`).
 - [ ] **F42 Polls and jump, rest** (from F37, F38): poll edits; poll history dialog; an end shown
   only from the poll's sender (SDK `PollState` keeps no end sender); jump to date in threads;
-  calendar picker (needs the ui `aw` feature on, W9).
+  no calendar picker (W9: `iced_aw` is not turned on for one date field; the typed date stays).
 - [ ] **F43 Polish from wave 7 gaps**: draft attachments (SDK `DraftAttachment`); a core drain on
   shutdown so the quit-time draft save lands; Esc with search open leaves a pending composer
   reply alone; help list scrollable by keyboard; `/roomavatar <mxc>`; manual check of decrypted
