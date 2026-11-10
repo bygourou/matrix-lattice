@@ -1180,6 +1180,22 @@ impl App {
                 self.end_poll(message);
                 Task::none()
             }
+            Intent::JumpNotice(notice) => {
+                self.jump_notice(notice);
+                Task::none()
+            }
+        }
+    }
+
+    /// Tells the user a jump by date did not happen.
+    fn jump_notice(&mut self, notice: screens::room::jump::Notice) {
+        use screens::room::jump::Notice;
+        match notice {
+            Notice::NoMessages(Some(day)) => {
+                self.info_toast(t!("w11-jump-no-messages", date = day))
+            }
+            Notice::NoMessages(None) => self.info_toast(t!("w11-jump-no-messages-room")),
+            Notice::Failed => self.error_toast(t!("w11-jump-failed")),
         }
     }
 
@@ -1733,6 +1749,13 @@ impl App {
         let id = self.next_toast_id;
         self.next_toast_id = self.next_toast_id.wrapping_add(1);
         self.shell.push_toast(Toast::new(id, Kind::Success, text));
+    }
+
+    /// Shows an info toast.
+    fn info_toast(&mut self, text: String) {
+        let id = self.next_toast_id;
+        self.next_toast_id = self.next_toast_id.wrapping_add(1);
+        self.shell.push_toast(Toast::new(id, Kind::Info, text));
     }
 
     /// Opens what the shell asked for: the user settings, or a verification flow.

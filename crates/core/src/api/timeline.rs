@@ -474,6 +474,16 @@ pub enum TimelineCmd {
         /// The event to centre on.
         event: Option<EventId>,
     },
+    /// Finds the first event at or after `timestamp_ms` (jump to date); answers
+    /// [`TimelineEvt::EventAt`] with `None` when the server has no such event.
+    FindEventAt {
+        /// Echoed back in the answer.
+        request: RequestId,
+        /// The room.
+        room: RoomId,
+        /// The date, in milliseconds since the Unix epoch.
+        timestamp_ms: u64,
+    },
     /// Sends a text, emote or notice message (local echo first); answers
     /// [`TimelineEvt::Queued`].
     SendText {
@@ -796,6 +806,16 @@ pub enum TimelineEvt {
         request: RequestId,
         /// The room.
         room: RoomId,
+    },
+    /// Answer to [`TimelineCmd::FindEventAt`]: the event found, or `None` when the server
+    /// has no event at or after the date.
+    EventAt {
+        /// The request being answered.
+        request: RequestId,
+        /// The room.
+        room: RoomId,
+        /// The event found.
+        event: Option<EventId>,
     },
     /// Answer to [`TimelineCmd::SendText`]: the message is in the send queue.
     Queued {

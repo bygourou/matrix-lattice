@@ -7,6 +7,7 @@ mod draft;
 mod edit;
 mod error;
 mod item;
+mod jump;
 mod key;
 mod poll;
 mod queue;
@@ -48,6 +49,11 @@ impl AreaHandler for TimelineHandler {
                 room,
                 event,
             } => registry::focus(&self.registry, request, room, event, ctx).await,
+            TimelineCmd::FindEventAt {
+                request,
+                room,
+                timestamp_ms,
+            } => jump::find_event_at(request, room, timestamp_ms, ctx).await,
             TimelineCmd::SendText {
                 request,
                 room,

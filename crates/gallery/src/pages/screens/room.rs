@@ -11,7 +11,7 @@ use ui::app;
 use ui::extensions::{ExtCtx, Extensions};
 use ui::screens::call;
 use ui::screens::extras;
-use ui::screens::room::{Message as RoomMessage, State};
+use ui::screens::room::{Message as RoomMessage, State, jump, tiles};
 
 use crate::fixtures::screens::room as fixtures;
 use crate::registry::{Page, PageMsg, PageView};
@@ -24,7 +24,9 @@ const TYPING_ROWS: usize = 4;
 /// name and many users typing), `invite` (the invite to a room, with its preview),
 /// `invite_loading` (the invite, its preview still pending), `invite_error` (the invite, its
 /// preview failed), `left` (a room we left, with the Join button) and `replaced` (the joined room
-/// with its tombstone and the banner to the room that replaced it).
+/// with its tombstone and the banner to the room that replaced it), and `date_entry_invalid` (the
+/// joined room with the jump-to-date dialog open, and a day refused with its error line, F34b),
+/// and `date_entry_empty` (the same dialog, empty and without an error line).
 pub fn page() -> Page {
     Page {
         name: "room",
@@ -38,6 +40,8 @@ pub fn page() -> Page {
             "invite_error",
             "left",
             "replaced",
+            "date_entry_invalid",
+            "date_entry_empty",
         ],
         build,
     }
@@ -97,6 +101,17 @@ fn build(fixture: &str) -> Box<dyn PageView> {
             }
         }
         "left" => state.open(fixtures::left_room()),
+        "date_entry_empty" | "date_entry_invalid" => {
+            state.open(fixtures::joined_room());
+            let _ = state.on_diff(ListDiff::Reset(fixtures::timeline()));
+            let _ = state.update(RoomMessage::Tile(tiles::Message::Jump(jump::Choice::Date)));
+            if fixture == "date_entry_invalid" {
+                let _ = state.update(RoomMessage::Date(jump::Message::Input(
+                    "2026-02-30".to_owned(),
+                )));
+                let _ = state.update(RoomMessage::Date(jump::Message::Submit));
+            }
+        }
         "replaced" => {
             state.open(fixtures::joined_room());
             let mut rows = fixtures::timeline();
@@ -212,6 +227,13 @@ mod tests {
         harness::transcript(page.as_mut(), None).expect("dump")
     }
 
+    /// The whole tree of `fixture`, with no cap: the date dialog is drawn after the timeline,
+    /// past the default cap.
+    fn dump_uncapped(fixture: &str) -> String {
+        let mut page = build(fixture);
+        harness::transcript_capped(page.as_mut(), None, 0).expect("dump")
+    }
+
     #[test]
     fn every_fixture_renders() {
         for fixture in page().fixtures {
@@ -236,6 +258,21 @@ mod tests {
     fn long_shows_the_others_typing() {
         let out = dump("long");
         assert!(out.contains("others are typing"), "{out}");
+    }
+
+    #[test]
+    fn date_entry_invalid_shows_the_dialog_and_its_error() {
+        let out = dump_uncapped("date_entry_invalid");
+        assert!(out.contains("Jump to date"), "{out}");
+        assert!(out.contains("Enter a date as YYYY-MM-DD."), "{out}");
+    }
+
+    #[test]
+    fn date_entry_empty_shows_the_dialog_without_an_error() {
+        let out = dump_uncapped("date_entry_empty");
+        assert!(out.contains("Jump to date"), "{out}");
+        assert!(out.contains("YYYY-MM-DD"), "{out}");
+        assert!(!out.contains("Enter a date as YYYY-MM-DD."), "{out}");
     }
 
     #[test]

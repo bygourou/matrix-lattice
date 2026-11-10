@@ -65,7 +65,7 @@ fn report(request: RequestId, err: &TimelineError, ctx: &CoreCtx) {
 }
 
 /// The room, if it is known to the logged-in client. A malformed ID cannot name a known room.
-fn find_room(room: &RoomId, ctx: &CoreCtx) -> Result<Room, TimelineError> {
+pub(super) fn find_room(room: &RoomId, ctx: &CoreCtx) -> Result<Room, TimelineError> {
     let client = ctx.client().ok_or(TimelineError::NotLoggedIn)?;
     let id = OwnedRoomId::try_from(room.as_str()).map_err(|_| TimelineError::RoomNotFound)?;
     client.get_room(&id).ok_or(TimelineError::RoomNotFound)

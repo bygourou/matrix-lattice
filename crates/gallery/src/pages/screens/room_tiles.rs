@@ -33,7 +33,7 @@ use crate::registry::{Page, PageMsg, PageView};
 /// votes shown, not voted yet), `poll_disclosed_voted` (the same, the user voted for the first
 /// answer), `poll_undisclosed` (a poll whose votes are hidden until it ends), `poll_ended` (a
 /// closed poll with its final result) and `poll_multi` (a poll where two answers may be picked,
-/// both picked by the user).
+/// both picked by the user), `day_menu_open` (the day separator with its jump menu open, F34b).
 pub fn page() -> Page {
     Page {
         name: "room_tiles",
@@ -56,6 +56,7 @@ pub fn page() -> Page {
             "poll_undisclosed",
             "poll_ended",
             "poll_multi",
+            "day_menu_open",
         ],
         build,
     }
@@ -103,6 +104,9 @@ fn tiles_page(fixture: &str, ext: Extensions) -> TilesPage {
     }
     if fixture == "memberships_expanded" {
         let _ = state.update(tiles::Message::ToggleGroup(fixtures::group_first()));
+    }
+    if fixture == "day_menu_open" {
+        let _ = state.update(tiles::Message::DayMenu(Some(fixtures::DAY_MS)));
     }
     TilesPage {
         room,
@@ -213,6 +217,14 @@ mod tests {
             }
             let out = dump(fixture);
             assert!(!out.trim().is_empty(), "{fixture} draws nothing");
+        }
+    }
+
+    #[test]
+    fn day_menu_open_shows_the_jump_choices() {
+        let out = dump("day_menu_open");
+        for expected in ["Last week", "Last month", "The beginning", "Jump to date"] {
+            assert!(out.contains(expected), "{expected} missing in:\n{out}");
         }
     }
 

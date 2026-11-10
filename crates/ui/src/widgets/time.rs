@@ -20,7 +20,9 @@
 //! and none formats one on its own. The names and clock parts are Fluent messages in
 //! `i18n/en/w5.ftl` (`w5-time-*`).
 
-use chrono::{DateTime, Datelike, FixedOffset, Local, Offset, TimeZone, Timelike, Utc, Weekday};
+use chrono::{
+    DateTime, Datelike, FixedOffset, Local, NaiveDate, Offset, TimeZone, Timelike, Utc, Weekday,
+};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::t;
@@ -54,6 +56,14 @@ pub fn local_zone() -> Local {
 /// chrono dependency). Hours out of range give UTC.
 pub fn fixed_zone(hours: i32) -> FixedOffset {
     FixedOffset::east_opt(hours.saturating_mul(3600)).unwrap_or_else(|| Utc.fix())
+}
+
+/// Format of a calendar day typed or shown as text: `2026-03-31`.
+pub const DAY_FORMAT: &str = "%Y-%m-%d";
+
+/// The calendar day `day` as `2026-03-31` ([`DAY_FORMAT`]).
+pub fn format_day(day: NaiveDate) -> String {
+    day.format(DAY_FORMAT).to_string()
 }
 
 /// The clock of `ts_ms` in `tz`: `14:07` or `2:07 PM`. Empty when out of range.

@@ -586,11 +586,14 @@ fn at(mut item: TimelineItem, timestamp_ms: u64) -> TimelineItem {
     item
 }
 
+/// The timestamp of the day separators of the fixtures.
+pub const DAY_MS: u64 = 1_800_000_000_000;
+
 fn day(id: &str) -> TimelineItem {
     TimelineItem {
         id: TimelineItemId(id.to_owned()),
         kind: TimelineItemKind::Virtual(VirtualItem::DayDivider {
-            timestamp_ms: 1_800_000_000_000,
+            timestamp_ms: DAY_MS,
         }),
     }
 }

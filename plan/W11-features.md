@@ -240,7 +240,7 @@ F26, F21b), then the W3 signal.
 - [x] **F32 Room upgrade and moderation extras** (2.15, 2.18): upgrade dialog from room settings
   Advanced, tombstone banner with "go to new room"; banned users list and unban.
 - [x] **F33 Polls** (3.10): create, vote, end, results tiles.
-- [ ] **F34 Jump to date and A–Z sort** (3.18, 2.19).
+- [x] **F34 Jump to date and A–Z sort** (3.18, 2.19).
 
 - [ ] **F21b Wave 4 gaps, rest**: failed first room of a new space shown (core: answer the room
   creations with a request or the room name); live "show hidden events"; timestamps on hover when

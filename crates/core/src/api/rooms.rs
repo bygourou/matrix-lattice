@@ -924,7 +924,9 @@ pub enum RoomSort {
     /// Most recent activity first.
     #[default]
     Activity,
-    /// A to Z by name. Not implemented yet: falls back to activity (task 2.19).
+    /// A to Z by display name, compared in lowercase. Rooms without a name come last; ties go
+    /// by room ID. Choosing this sort re-sends the whole list in the new order; a later change
+    /// to one room is sent as an update of that row, or as a whole new order if it moves.
     Name,
 }
 
