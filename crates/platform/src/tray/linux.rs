@@ -16,6 +16,10 @@
 //! with [`super::event_for_menu_id`]. The tooltip is dropped on AppIndicator:
 //! `set_tooltip` does nothing on the GTK backend.
 //!
+//! [`LinuxTray::new`] fails when no tray host runs ([`host_available`]: no
+//! StatusNotifierWatcher on the session bus, as on GNOME without the AppIndicator extension),
+//! so the app quits on close instead of hiding a window nothing could bring back.
+//!
 //! Errors on the tray thread after a call returned are logged, not returned. When GTK cannot
 //! start, the failure is kept and every later [`LinuxTray::new`] returns it, without a second
 //! `gtk::init()`. One tray per process: a second [`LinuxTray::new`] fails while the first one
@@ -110,6 +114,11 @@ impl LinuxTray {
     /// Shows the icon with the menu texts of `labels` and returns once it is shown. Fails when
     /// GTK cannot start (no display) or when a tray already exists in this process.
     pub fn new(_callback: TrayCallback, labels: TrayLabels) -> Result<LinuxTray, PortError> {
+        if !host_available() {
+            return Err(PortError::Unavailable(format!(
+                "no tray host: {WATCHER} is not on the session bus"
+            )));
+        }
         claim(&ACTIVE)?;
         let tray = show(labels);
         if tray.is_err() {
@@ -332,9 +341,52 @@ fn icon_error(err: tray_icon::Error) -> PortError {
     PortError::Failed(format!("tray icon error: {err}"))
 }
 
+/// Bus name of the StatusNotifierItem registry. A panel that shows tray icons owns it (KDE,
+/// XFCE, GNOME with the AppIndicator extension); without it an icon is never shown.
+const WATCHER: &str = "org.kde.StatusNotifierWatcher";
+
+/// Whether a tray host runs: the [`WATCHER`] name has an owner on the session bus. Without
+/// one, AppIndicator shows nothing, so a hidden window could not come back: the app then has
+/// no tray and closing the window quits.
+pub fn host_available() -> bool {
+    host_from_probe(watcher_owned())
+}
+
+/// Asks the session bus whether [`WATCHER`] has an owner.
+fn watcher_owned() -> Result<bool, zbus::Error> {
+    let connection = zbus::blocking::Connection::session()?;
+    let proxy = zbus::blocking::fdo::DBusProxy::new(&connection)?;
+    let name = zbus::names::BusName::try_from(WATCHER)?;
+    Ok(proxy.name_has_owner(name)?)
+}
+
+/// The answer of the probe; a bus that cannot be asked counts as no host (logged).
+fn host_from_probe<E: std::fmt::Display>(probe: Result<bool, E>) -> bool {
+    match probe {
+        Ok(owned) => owned,
+        Err(err) => {
+            tracing::debug!(%err, "cannot ask the session bus for a tray host");
+            false
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tray_host_follows_the_watcher() {
+        assert!(host_from_probe::<zbus::Error>(Ok(true)));
+        assert!(!host_from_probe::<zbus::Error>(Ok(false)));
+    }
+
+    #[test]
+    fn no_session_bus_means_no_tray_host() {
+        assert!(!host_from_probe::<zbus::Error>(Err(zbus::Error::Failure(
+            "no session bus".to_owned()
+        ))));
+    }
 
     #[test]
     fn icon_builds_for_every_state() {
