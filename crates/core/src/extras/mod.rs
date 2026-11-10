@@ -1,11 +1,23 @@
 //! Extras area (W10). The handler only dispatches; features live in sibling files.
 
+mod error;
+mod features;
+mod store;
+
+pub use error::ExtrasError;
+pub use store::ExtrasStore;
+
+use std::sync::Arc;
+
 use crate::api::{Event, ExtrasCmd, ExtrasEvt};
 use crate::ctx::{AreaHandler, CoreCtx};
 
 /// Handles [`ExtrasCmd`].
 #[derive(Debug, Default)]
-pub struct ExtrasHandler;
+pub struct ExtrasHandler {
+    /// The open store of the logged-in account, and the lock that serialises opening it.
+    state: Arc<features::StoreState>,
+}
 
 impl AreaHandler for ExtrasHandler {
     type Cmd = ExtrasCmd;
@@ -13,6 +25,16 @@ impl AreaHandler for ExtrasHandler {
     async fn handle(&self, cmd: ExtrasCmd, ctx: &CoreCtx) {
         match cmd {
             ExtrasCmd::Ping { request } => ctx.emit(Event::Extras(ExtrasEvt::Pong { request })),
+            ExtrasCmd::GetFeatures { request } => features::get(&self.state, request, ctx).await,
+            ExtrasCmd::SetFeature {
+                request,
+                feature,
+                enabled,
+            } => features::set(&self.state, request, feature, enabled, ctx).await,
         }
+    }
+
+    fn start(&self, ctx: &CoreCtx) {
+        features::watch(&self.state, ctx);
     }
 }
