@@ -25,18 +25,22 @@ use iced::keyboard::{self, Key, key::Named};
 use iced::widget::button::{self as button_style, Status};
 use iced::widget::{Button, Space, button, column, container, row, scrollable, text};
 use iced::{
-    Alignment, Border, Element, Event, Length, Point, Rectangle, Renderer, Size, Theme, Vector,
+    Alignment, Border, Element, Event, Length, Padding, Point, Rectangle, Renderer, Size, Theme,
+    Vector,
 };
 
 use super::icon::{self, Icon};
 use super::separator;
-use crate::theme::{self, Tokens};
+use crate::theme::{self, Tokens, fonts};
 
 /// Width of the list, in logical pixels.
 pub const MENU_WIDTH: f32 = 240.0;
 
 /// Height above which the list scrolls, in logical pixels.
 pub const MAX_HEIGHT: f32 = 360.0;
+
+/// Height of an action row, in logical pixels (Element's context menu item).
+pub const ITEM_HEIGHT: f32 = 36.0;
 
 /// Size of an action's icon, in logical pixels.
 const ICON_SIZE: f32 = 16.0;
@@ -142,8 +146,8 @@ pub fn row_style(tokens: &Tokens, status: Status, destructive: bool) -> button_s
     };
     let (background, text_color) = match status {
         Status::Disabled => (c.transparent, c.text_disabled),
-        Status::Pressed => (c.bg_subtle_tertiary, ink),
-        Status::Hovered => (c.bg_subtle_secondary, ink),
+        Status::Pressed => (c.bg_action_secondary_pressed, ink),
+        Status::Hovered => (c.bg_action_secondary_hovered, ink),
         Status::Active => (c.transparent, ink),
     };
     button_style::Style {
@@ -157,7 +161,7 @@ pub fn row_style(tokens: &Tokens, status: Status, destructive: bool) -> button_s
     }
 }
 
-/// The surface of the list: canvas fill, an outline, rounded corners.
+/// The surface of the list: canvas fill, an outline, rounded corners, a raised shadow.
 fn panel_style(tokens: &Tokens) -> container::Style {
     container::Style {
         background: Some(tokens.colors.bg_canvas_default.into()),
@@ -165,8 +169,9 @@ fn panel_style(tokens: &Tokens) -> container::Style {
         border: Border {
             color: tokens.colors.border_interactive_secondary,
             width: 1.0,
-            radius: tokens.radius.md.into(),
+            radius: tokens.radius.lg.into(),
         },
+        shadow: tokens.shadow.raised,
         ..container::Style::default()
     }
 }
@@ -240,36 +245,46 @@ fn list<'a, M: Clone + 'a>(menu: Menu<M>) -> Element<'a, M> {
                 destructive,
             } => {
                 let enabled = on_select.is_some();
-                let tint = if !enabled {
+                let icon_tint = if !enabled {
                     c.text_disabled
                 } else if destructive {
                     c.text_critical_primary
                 } else {
-                    c.text_primary
+                    c.icon_secondary
                 };
                 let mut parts: Vec<Element<'a, M>> = Vec::new();
                 if let Some(glyph) = glyph {
-                    parts.push(icon::icon(glyph, ICON_SIZE, tint));
+                    parts.push(icon::icon(glyph, ICON_SIZE, icon_tint));
                 }
                 parts.push(text(label).size(tokens.font.size_body_md).into());
                 let style_tokens = tokens.clone();
+                let padding = Padding {
+                    top: 0.0,
+                    right: tokens.space.x4,
+                    bottom: 0.0,
+                    left: tokens.space.x3,
+                };
                 button(
                     row(parts)
+                        .height(Length::Fill)
                         .spacing(tokens.space.x2)
                         .align_y(Alignment::Center),
                 )
                 .width(Length::Fill)
-                .padding([tokens.space.x2, tokens.space.x3])
+                .height(Length::Fixed(ITEM_HEIGHT))
+                .padding(padding)
                 .on_press_maybe(on_select)
                 .style(move |_, status| row_style(&style_tokens, status, destructive))
                 .into()
             }
             Item::Separator => container(separator::horizontal())
-                .padding([tokens.space.x1, tokens.space.x2])
+                .width(Length::Fill)
+                .padding([tokens.space.x1, tokens.space.x0])
                 .into(),
             Item::Header(label) => container(
                 text(label)
-                    .size(tokens.font.size_body_xs)
+                    .size(tokens.font.size_body_sm)
+                    .font(fonts::weight(tokens.font.weight_semibold))
                     .color(tokens.colors.text_secondary),
             )
             .padding([tokens.space.x2, tokens.space.x3])
@@ -594,7 +609,7 @@ mod tests {
         let c = &tokens.colors;
 
         let hovered = row_style(&tokens, Status::Hovered, false);
-        assert_eq!(fill(&hovered), Some(c.bg_subtle_secondary));
+        assert_eq!(fill(&hovered), Some(c.bg_action_secondary_hovered));
         assert_eq!(hovered.text_color, c.text_primary);
 
         let destructive = row_style(&tokens, Status::Active, true);
@@ -603,6 +618,11 @@ mod tests {
 
         let disabled = row_style(&tokens, Status::Disabled, true);
         assert_eq!(disabled.text_color, c.text_disabled);
+    }
+
+    #[test]
+    fn menu_item_height_is_36() {
+        assert_eq!(ITEM_HEIGHT, 36.0);
     }
 
     #[test]

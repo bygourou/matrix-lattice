@@ -237,7 +237,7 @@ pub fn decorative_pair(tokens: &Tokens, index: usize) -> (Color, Color) {
         (colors.bg_decorative_5, colors.text_decorative_5),
         (colors.bg_decorative_6, colors.text_decorative_6),
     ];
-    pairs[index % DECORATIVE_COUNT]
+    pairs[index % pairs.len()]
 }
 
 /// The presence dot colour.

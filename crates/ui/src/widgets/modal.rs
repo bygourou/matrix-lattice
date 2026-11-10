@@ -12,23 +12,35 @@
 //! - No focus trap: Tab also reaches the screen under the dialog, and the dialog's buttons
 //!   take no keyboard focus (D24). Not faked here.
 //!
-//! The dialog's colours come from the active tokens. The scrim uses the Compound alpha token
-//! `alpha_gray_1000`, so a theme changes it with the rest.
+//! The dialog's colours come from the active tokens. The scrim is `gray_1400` at 30%, as
+//! Element's backdrop, so a theme changes it with the rest.
 
 use iced::alignment::{Horizontal, Vertical};
-use iced::widget::{Space, column, container, mouse_area, opaque, row, stack, text};
-use iced::{Background, Border, Element, Length};
+use iced::widget::button::{self as button_style, Status};
+use iced::widget::{Button, Space, column, container, mouse_area, opaque, row, stack, text};
+use iced::{Background, Border, Color, Element, Length};
 
+use super::accessible;
 use super::button;
-use super::icon::{Icon, icon_button_labelled};
+use super::icon::{self, Icon};
+use super::tooltip::{Position, tooltip};
 use crate::t;
-use crate::theme::{self, fonts};
+use crate::theme::{self, Tokens, fonts};
 
 /// Width of the dialog box when [`Dialog::width`] is not set (px).
 pub const DEFAULT_WIDTH: f32 = 480.0;
 
+/// Width of the glass ring around the box (px). The ring's radius is the box's plus this.
+const RING: f32 = 10.0;
+
+/// Alpha of the scrim: Element's backdrop, `gray_1400` at 30%.
+const SCRIM_ALPHA: f32 = 0.3;
+
 /// Glyph size of the close button (px).
 const CLOSE_SIZE: f32 = 20.0;
+
+/// Side of the close button, a circle (px).
+const CLOSE_SIDE: f32 = 28.0;
 
 /// The content of a dialog: a title, a body, up to two buttons and the close button.
 pub struct Dialog<'a, M> {
@@ -129,9 +141,17 @@ fn scrim_for<M>(on_dismiss: Option<M>) -> Scrim<M> {
     }
 }
 
+/// The scrim's colour: `gray_1400` at [`SCRIM_ALPHA`].
+fn scrim_colour(tokens: &Tokens) -> Color {
+    Color {
+        a: SCRIM_ALPHA,
+        ..tokens.colors.gray_1400
+    }
+}
+
 /// The dimmed layer over the base. Opaque, so the base gets no click.
 fn scrim<'a, M: Clone + 'a>(on_dismiss: Option<M>) -> Element<'a, M> {
-    let colour = theme::active().colors.alpha_gray_1000;
+    let colour = scrim_colour(&theme::active());
     let area = container(Space::new().width(Length::Fill).height(Length::Fill))
         .width(Length::Fill)
         .height(Length::Fill)
@@ -146,12 +166,15 @@ fn scrim<'a, M: Clone + 'a>(on_dismiss: Option<M>) -> Element<'a, M> {
     opaque(layer)
 }
 
-/// The box: title row, body, buttons on the right.
+/// The box: title row, body, buttons on the right, inside a glass ring. The ring is at most
+/// `dialog.width` wide, the box fills it.
 fn dialog_box<'a, M: Clone + 'a>(dialog: Dialog<'a, M>, on_dismiss: Option<M>) -> Element<'a, M> {
     let tokens = theme::active();
     let space = tokens.space;
-    let radius = tokens.radius.lg;
+    let radius = tokens.radius.xl;
     let surface = tokens.colors.bg_canvas_default;
+    let ring = tokens.colors.alpha_gray_200;
+    let shadow = tokens.shadow.raised;
 
     let title = text(dialog.title)
         .size(tokens.font.size_heading_md)
@@ -159,35 +182,95 @@ fn dialog_box<'a, M: Clone + 'a>(dialog: Dialog<'a, M>, on_dismiss: Option<M>) -
         .color(tokens.colors.text_primary)
         .width(Length::Fill);
     let header: Element<'a, M> = if dialog.close_button {
-        let close =
-            icon_button_labelled(Icon::Close, CLOSE_SIZE, on_dismiss, &t!("w5-action-close"));
-        row![title, close]
+        row![title, close_button(on_dismiss)]
             .spacing(space.x2)
-            .align_y(Vertical::Center)
+            .align_y(Vertical::Top)
             .into()
     } else {
         title.into()
     };
 
-    let mut content = column![header, dialog.body].spacing(space.x4);
-    if let Some(buttons) = button_row(dialog.secondary, dialog.primary, dialog.destructive_primary)
-    {
-        content = content.push(buttons);
-    }
+    let heading = column![header, dialog.body].spacing(space.x6);
+    let content: Element<'a, M> =
+        match button_row(dialog.secondary, dialog.primary, dialog.destructive_primary) {
+            Some(buttons) => column![heading, buttons].spacing(space.x8).into(),
+            None => heading.into(),
+        };
 
-    container(content)
+    let boxed = container(content)
         .width(Length::Fill)
-        .max_width(dialog.width)
-        .padding(space.x6)
+        .padding([space.x8, space.x10])
         .style(move |_| container::Style {
             background: Some(Background::Color(surface)),
             border: Border {
                 radius: radius.into(),
                 ..Border::default()
             },
+            shadow,
+            ..container::Style::default()
+        });
+
+    container(boxed)
+        .width(Length::Fill)
+        .max_width(dialog.width)
+        .padding(RING)
+        .style(move |_| container::Style {
+            background: Some(Background::Color(ring)),
+            border: Border {
+                radius: (radius + RING).into(),
+                ..Border::default()
+            },
             ..container::Style::default()
         })
         .into()
+}
+
+/// The close button of a dialog, with its accessible name and tooltip (as
+/// [`super::icon::icon_button_labelled`]). `None` draws it disabled.
+fn close_button<'a, M: Clone + 'a>(on_dismiss: Option<M>) -> Element<'a, M> {
+    let label = t!("w5-action-close");
+    tooltip(
+        accessible::labelled(close_trigger(on_dismiss), &label),
+        &label,
+        Position::Bottom,
+    )
+}
+
+/// The close button as a [`Button`] (Element's customised cancel button): a [`CLOSE_SIDE`]
+/// circle with the glyph centred. The glyph is `icon_secondary`, or `icon_disabled` when
+/// `on_press` is `None`. The background is `bg_subtle_secondary` at rest and
+/// `bg_subtle_primary` when hovered or pressed.
+fn close_trigger<'a, M: Clone + 'a>(on_press: Option<M>) -> Button<'a, M> {
+    let tokens = theme::active();
+    let colors = &tokens.colors;
+    let glyph = if on_press.is_some() {
+        colors.icon_secondary
+    } else {
+        colors.icon_disabled
+    };
+    let rest = colors.bg_subtle_secondary;
+    let active = colors.bg_subtle_primary;
+    let radius = tokens.radius.full;
+    iced::widget::button(container(icon::icon(Icon::Close, CLOSE_SIZE, glyph)).center(Length::Fill))
+        .width(CLOSE_SIDE)
+        .height(CLOSE_SIDE)
+        .padding(0)
+        .on_press_maybe(on_press)
+        .style(move |_: &iced::Theme, status| {
+            let background = match status {
+                Status::Hovered | Status::Pressed => active,
+                Status::Active | Status::Disabled => rest,
+            };
+            button_style::Style {
+                background: Some(Background::Color(background)),
+                text_color: glyph,
+                border: Border {
+                    radius: radius.into(),
+                    ..Border::default()
+                },
+                ..button_style::Style::default()
+            }
+        })
 }
 
 /// The buttons, right-aligned: the secondary one, then the primary one. `None` when there are
@@ -200,7 +283,7 @@ fn button_row<'a, M: Clone + 'a>(
     if secondary.is_none() && primary.is_none() {
         return None;
     }
-    let spacing = theme::active().space.x2;
+    let spacing = theme::active().space.x4;
     let mut buttons = row![Space::new().width(Length::Fill)]
         .spacing(spacing)
         .align_y(Vertical::Center);
@@ -249,5 +332,19 @@ mod tests {
     fn modal_dismiss_message_only_when_given() {
         assert!(matches!(scrim_for(Some(7_u8)), Scrim::Dismiss(7)));
         assert!(matches!(scrim_for::<u8>(None), Scrim::Block));
+    }
+
+    #[test]
+    fn scrim_is_element_backdrop() {
+        let tokens = Tokens::default();
+        let scrim = scrim_colour(&tokens);
+        assert_eq!(scrim.a, 0.3);
+        assert_eq!(
+            scrim,
+            Color {
+                a: 0.3,
+                ..tokens.colors.gray_1400
+            }
+        );
     }
 }
