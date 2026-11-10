@@ -1,6 +1,7 @@
 //! Gallery page of the composer (W5.6a, W5.6b, W5.6c): the message box with its undo history,
-//! the attachments as chips, the format toggle, and the events it reports (sends, edit-last
-//! requests and paste requests). Like the app, the page clears the composer after a send. A left
+//! the attachments as chips, the format (set by the Preferences), and the events it reports
+//! (sends, edit-last requests and paste requests). Like the app, the page clears the composer
+//! after a send. A left
 //! click on a decoration logs it and opens a popover at its bottom-left, with "Replace with X"
 //! (the range is replaced through [`State::replace_range`]) and "Ignore" (the decoration is
 //! dropped). Fixtures are plain data (see `fixtures::widgets::composer`); no network.
@@ -233,7 +234,7 @@ mod tests {
     use iced::widget::text_editor::{Action, Edit};
     use iced::{Padding, Pixels};
     use lattice_core::api::timeline::TextFormat;
-    use ui::widgets::composer::{attachment_remove_id, editor_id, format_toggle_id};
+    use ui::widgets::composer::{attachment_remove_id, editor_id};
 
     use super::*;
 
@@ -366,7 +367,7 @@ mod tests {
     #[test]
     fn a_send_carries_the_attachments_and_the_format() {
         let mut page = ComposerPage::new("with_images");
-        page.update(&PageMsg::new(Message::ToggleFormat));
+        page.state.set_format(TextFormat::Plain);
         page.update(&PageMsg::new(Message::Submit));
         assert_eq!(
             page.take_log(),
@@ -379,16 +380,16 @@ mod tests {
         assert!(page.state.attachments().is_empty());
     }
 
-    /// Clicking the format toggle and the × of the first chip, in the simulator, changes the
-    /// composer through the page.
+    /// Clicking the × of the first chip, in the simulator, changes the composer through the page;
+    /// the format is not touched by it.
     #[test]
-    fn the_toggle_and_the_remove_button_work_through_the_page() {
+    fn the_remove_button_works_through_the_page() {
         let mut page = ComposerPage::new("with_images");
-        let messages = clicks_in(&page, &[format_toggle_id(), attachment_remove_id(0)]);
+        let messages = clicks_in(&page, &[attachment_remove_id(0)]);
         for message in &messages {
             page.update(message);
         }
-        assert_eq!(page.state.format(), TextFormat::Plain);
+        assert_eq!(page.state.format(), TextFormat::Markdown);
         assert_eq!(page.state.attachments().len(), 2);
         assert_eq!(page.state.attachments()[0].name, "broken.png");
     }
@@ -397,7 +398,7 @@ mod tests {
     fn disabled_with_images_takes_no_clicks() {
         let mut page = ComposerPage::new("with_images");
         page.state.set_enabled(false);
-        let messages = clicks_in(&page, &[format_toggle_id(), attachment_remove_id(0)]);
+        let messages = clicks_in(&page, &[attachment_remove_id(0)]);
         assert!(messages.is_empty(), "{messages:?}");
         assert_eq!(page.state.attachments().len(), 3);
     }
@@ -472,10 +473,10 @@ mod tests {
     /// The height of an editor showing `lines` lines: the text lines plus the padding.
     fn height_for(lines: f32) -> f32 {
         let tokens = theme::active();
-        let line = LineHeight::default()
-            .to_absolute(Pixels(tokens.font.size_root))
+        let line = LineHeight::Relative(tokens.font.line_height_regular)
+            .to_absolute(Pixels(tokens.font.size_body_md))
             .0;
-        let padding = Padding::from([tokens.space.x2, tokens.space.x3]);
+        let padding = Padding::from([tokens.space.x3, tokens.space.x3]);
         line * lines + padding.top + padding.bottom
     }
 

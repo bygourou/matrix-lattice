@@ -60,7 +60,7 @@ fn decorations_page(fixture: &str) -> DecorationsPage {
         items,
         state,
         ext: Extensions::new(),
-        extras: extras::State,
+        extras: extras::State::default(),
         call: call::State,
         log: Vec::new(),
     }

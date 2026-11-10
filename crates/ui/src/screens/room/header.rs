@@ -1,11 +1,12 @@
-//! Header of the room view: avatar, name, the encryption mark, and on the right the call
-//! buttons (disabled until calls land, 6.10) and the room info button. Colours and sizes come
-//! from the active tokens ([`theme::active`]).
+//! Header of the room view, as Element's RoomHeader (`_RoomHeader.pcss`): 64 px high with a
+//! bottom rule, the avatar, the name and the topic, and on the right the call buttons (disabled
+//! until calls land, 6.10), the bell, the search and the room info buttons. Colours and sizes
+//! come from the active tokens ([`theme::active`]).
 
 use iced::alignment::Vertical;
 use iced::widget::text::Wrapping;
 use iced::widget::{column, container, row, space, text};
-use iced::{Element, Length};
+use iced::{Background, Border, Element, Length, Padding};
 use lattice_core::api::rooms::RoomSummary;
 
 use crate::t;
@@ -15,11 +16,21 @@ use crate::widgets::button;
 use crate::widgets::icon::{self, Icon};
 use crate::widgets::tooltip::{self, Position};
 
+/// Height of the header, in logical pixels, its bottom rule included (Element's
+/// `.mx_RoomHeader { height: 64px; box-sizing: border-box }`).
+const HEADER_HEIGHT: f32 = 64.0;
+
+/// Thickness of the bottom rule, in logical pixels.
+const RULE_THICKNESS: f32 = 1.0;
+
 /// Side of the avatar in the header, in logical pixels.
 const AVATAR_SIZE: f32 = 32.0;
 
 /// Side of the header's icons, in logical pixels.
 const ICON_SIZE: f32 = 20.0;
+
+/// Side of the header's icon buttons (their hit area), in logical pixels.
+const BUTTON_SIZE: f32 = 32.0;
 
 /// Longest topic shown in the header, in characters (the last one is the ellipsis).
 const TOPIC_MAX_CHARS: usize = 120;
@@ -40,14 +51,12 @@ pub fn view<'a, M: Clone + 'a>(
         .size(AVATAR_SIZE)
         .view();
     let name = text(room.name.as_str())
-        .size(tokens.font.size_heading_sm)
+        .size(tokens.font.size_body_lg)
         .font(fonts::weight(tokens.font.weight_semibold))
         .color(colors.text_primary)
         .wrapping(Wrapping::None);
-    let name = container(name).width(Length::Fill).clip(true);
-
     let mut title = row![name]
-        .spacing(tokens.space.x2)
+        .spacing(tokens.space.x1_5)
         .align_y(Vertical::Center);
     if room.is_encrypted {
         let lock = icon::icon::<M>(Icon::Lock, ICON_SIZE, colors.icon_secondary);
@@ -64,15 +73,20 @@ pub fn view<'a, M: Clone + 'a>(
             .size(tokens.font.size_body_sm)
             .color(colors.text_secondary)
             .wrapping(Wrapping::None);
-        heading = heading.push(container(topic).width(Length::Fill).clip(true));
+        heading = heading.push(topic);
     }
+    let heading = container(heading).width(Length::Fill).clip(true);
+    let identity = row![avatar, heading]
+        .spacing(tokens.space.x3)
+        .align_y(Vertical::Center)
+        .width(Length::Fill);
 
     // Calls are not available yet: the buttons show and do nothing. The voice call uses the
     // microphone glyph until the set has a voice call icon. Their tooltip says why they are
     // disabled, so the label (D27) is not the tooltip here.
     let voice = tooltip::tooltip(
         button::labelled(
-            icon::icon_trigger::<M>(Icon::MicOn, ICON_SIZE, None),
+            header_button::<M>(Icon::MicOn, None),
             &t!("w11-a11y-voice-call"),
         ),
         &t!("w6-room-calls-unavailable"),
@@ -80,44 +94,101 @@ pub fn view<'a, M: Clone + 'a>(
     );
     let video = tooltip::tooltip(
         button::labelled(
-            icon::icon_trigger::<M>(Icon::VideoCall, ICON_SIZE, None),
+            header_button::<M>(Icon::VideoCall, None),
             &t!("w11-a11y-video-call"),
         ),
         &t!("w6-room-calls-unavailable"),
         Position::Bottom,
     );
-    let notifications = icon::icon_button_labelled(
+    let notifications = labelled_button(
         Icon::Notifications,
-        ICON_SIZE,
         Some(on_notifications),
         &t!("w11-notif-title"),
     );
-    let search = icon::icon_button_labelled(
-        Icon::Search,
-        ICON_SIZE,
-        Some(on_search),
-        &t!("w11-search-open"),
-    );
-    let info =
-        icon::icon_button_labelled(Icon::Info, ICON_SIZE, Some(on_info), &t!("w6-room-info"));
+    let search = labelled_button(Icon::Search, Some(on_search), &t!("w11-search-open"));
+    let info = labelled_button(Icon::Info, Some(on_info), &t!("w6-room-info"));
 
-    let content = row![
-        avatar,
-        heading,
-        space().width(Length::Fill),
-        voice,
-        video,
-        notifications,
-        search,
-        info
-    ]
-    .spacing(tokens.space.x3)
-    .align_y(Vertical::Center);
+    let actions = row![voice, video, notifications, search, info]
+        .spacing(tokens.space.x2)
+        .align_y(Vertical::Center);
 
-    container(content)
-        .padding([tokens.space.x2, tokens.space.x4])
+    let bar = container(row![identity, actions].align_y(Vertical::Center))
         .width(Length::Fill)
-        .into()
+        .height(Length::Fixed(HEADER_HEIGHT - RULE_THICKNESS))
+        .padding(Padding {
+            top: 0.0,
+            right: tokens.space.x3,
+            bottom: 0.0,
+            left: tokens.space.x3 + tokens.space.x1_5,
+        })
+        .align_y(Vertical::Center);
+    let rule_colour = colors.separator_primary;
+    let rule = container(
+        space()
+            .width(Length::Fill)
+            .height(Length::Fixed(RULE_THICKNESS)),
+    )
+    .width(Length::Fill)
+    .style(move |_: &iced::Theme| iced::widget::container::Style {
+        background: Some(Background::Color(rule_colour)),
+        ..iced::widget::container::Style::default()
+    });
+
+    column![bar, rule].width(Length::Fill).into()
+}
+
+/// An icon button of the header: a 32 px hit area around a 20 px glyph, `icon_secondary` (the
+/// glyph is `icon_disabled` when `on_press` is `None`, and the button is then disabled). It has
+/// the tertiary hover fill on a round background, as Element's header buttons. It takes the
+/// keyboard focus like any button. It has no accessible name of its own: [`labelled_button`]
+/// adds it.
+fn header_button<'a, M: Clone + 'a>(
+    icon_kind: Icon,
+    on_press: Option<M>,
+) -> iced::widget::Button<'a, M> {
+    let tokens = theme::active();
+    let colors = &tokens.colors;
+    let glyph = if on_press.is_some() {
+        colors.icon_secondary
+    } else {
+        colors.icon_disabled
+    };
+    let hovered = colors.bg_action_tertiary_hovered;
+    let radius = tokens.radius.full;
+    iced::widget::button(icon::icon::<M>(icon_kind, ICON_SIZE, glyph))
+        .padding((BUTTON_SIZE - ICON_SIZE) / 2.0)
+        .width(Length::Fixed(BUTTON_SIZE))
+        .height(Length::Fixed(BUTTON_SIZE))
+        .on_press_maybe(on_press)
+        .style(move |_: &iced::Theme, status| iced::widget::button::Style {
+            background: match status {
+                iced::widget::button::Status::Hovered | iced::widget::button::Status::Pressed => {
+                    Some(Background::Color(hovered))
+                }
+                iced::widget::button::Status::Active | iced::widget::button::Status::Disabled => {
+                    None
+                }
+            },
+            text_color: glyph,
+            border: Border {
+                radius: radius.into(),
+                ..Border::default()
+            },
+            ..iced::widget::button::Style::default()
+        })
+}
+
+/// A [`header_button`] with its accessible name `label` (D27), shown as its tooltip below it.
+fn labelled_button<'a, M: Clone + 'a>(
+    icon_kind: Icon,
+    on_press: Option<M>,
+    label: &str,
+) -> Element<'a, M> {
+    tooltip::tooltip(
+        button::labelled(header_button(icon_kind, on_press), label),
+        label,
+        Position::Bottom,
+    )
 }
 
 /// The topic as one line: its whitespace (line breaks included) collapsed to single spaces,

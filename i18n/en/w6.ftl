@@ -55,7 +55,6 @@ w6-room-list-filter-favourites = Favourites
 w6-room-list-filter-mentions = Mentions
 w6-room-list-filter-invites = Invites
 w6-room-list-filter-low-priority = Low priority
-w6-room-list-sort = Sort
 w6-room-list-sort-activity = Activity
 w6-room-list-sort-name = A-Z
 w6-room-list-compose-start-chat = Start new chat

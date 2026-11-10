@@ -59,7 +59,7 @@ fn build(fixture: &str) -> Box<dyn PageView> {
     Box::new(ActionsPage {
         state,
         extensions: Extensions::new(),
-        extras: extras::State,
+        extras: extras::State::default(),
         call: call::State,
         room: scene.room,
         tiles: scene.tiles,

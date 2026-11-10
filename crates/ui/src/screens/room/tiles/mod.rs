@@ -1,7 +1,9 @@
 //! Timeline tiles (W6): one element per timeline item.
 //!
 //! Membership and profile events in a row are grouped under one summary line with an
-//! Expand / Collapse button (`summary`). State events are one-line notices (`state`);
+//! Expand / Collapse button (`summary`), and so are the events of a room's creation by its
+//! creator. State events are one-line notices, indented to the text column of the messages
+//! (`state`);
 //! undecryptable and redacted events have their own notice (`notice`). Messages (`message`)
 //! carry their rich text (`rich`) and their pictures and files (`media`). Every event tile is
 //! followed by the W0.7 tile overlays. The room view calls `regroup` after each diff and `view`
@@ -24,8 +26,8 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
 
-use iced::widget::{Column, column, container, row, text};
-use iced::{Element, Task};
+use iced::widget::{Column, column, container, mouse_area, row, text};
+use iced::{Element, Length, Task};
 use lattice_core::api::media::MediaRef;
 use lattice_core::api::session::SessionCmd;
 use lattice_core::api::timeline::{
@@ -61,6 +63,8 @@ pub struct State {
     expanded: HashSet<TimelineItemId>,
     /// The rows that continue a run of messages: no sender or time above them.
     continuations: HashSet<TimelineItemId>,
+    /// The message row the pointer is over: its background and its time show. Reset by `clear`.
+    hovered: Option<TimelineItemId>,
     /// The parsed formatted bodies and the revealed spoilers.
     rich: rich::Cache,
     /// The pictures of the messages.
@@ -183,6 +187,10 @@ pub enum Message {
     /// A choice of a day separator's jump menu. The room view runs it before it reaches the
     /// tiles.
     Jump(jump::Choice),
+    /// The pointer entered the message row of this id.
+    Hover(TimelineItemId),
+    /// The pointer left the message row of this id.
+    Unhover(TimelineItemId),
 }
 
 impl State {
@@ -236,6 +244,13 @@ impl State {
             Message::DayMenu(open) => self.day_menu = open,
             // The room view takes the choice before it reaches the tiles, and closes the menu.
             Message::Jump(_) => {}
+            Message::Hover(id) => self.hovered = Some(id),
+            // Leaving a row after entering the next one must not clear the next one.
+            Message::Unhover(id) => {
+                if self.hovered.as_ref() == Some(&id) {
+                    self.hovered = None;
+                }
+            }
         }
         Task::none()
     }
@@ -463,7 +478,7 @@ impl State {
                 None => self.own_row(item, event, room, ext, ctx, &tokens),
                 Some(run) if run.first == item.id => {
                     let open = self.expanded.contains(&item.id);
-                    let header = header(&summary::text(run), &item.id, open, &tokens);
+                    let header = summary::header(run, open, &tokens);
                     if open {
                         column![header, self.own_row(item, event, room, ext, ctx, &tokens)].into()
                     } else {
@@ -489,9 +504,13 @@ impl State {
         tokens: &Tokens,
     ) -> Element<'a, app::Message> {
         let main = match notice_text(event) {
+            Some((line, detail)) if is_state(event) => state::view(line, detail, tokens),
             Some((line, detail)) => notice::view(line, detail, tokens),
             None => {
-                let continuation = self.continuations.contains(&item.id);
+                let place = message::Place {
+                    continuation: self.continuations.contains(&item.id),
+                    hovered: self.hovered.as_ref() == Some(&item.id),
+                };
                 let mut body = self.body(item, event, tokens);
                 // The link previews go inside the body: message::view keeps its arguments.
                 if let Some(cards) = self.previews.view(&item.id, tokens) {
@@ -499,15 +518,20 @@ impl State {
                 }
                 let body = body.map(wrap);
                 let upload = self.upload(&event.key);
-                message::view(
+                let main = message::view(
                     event,
-                    continuation,
+                    place,
                     body,
                     upload,
                     !self.thread_view,
                     &self.prefs,
                     tokens,
-                )
+                );
+                // The whole row, its top padding included, reports the pointer.
+                mouse_area(main)
+                    .on_enter(wrap(Message::Hover(item.id.clone())))
+                    .on_exit(wrap(Message::Unhover(item.id.clone())))
+                    .into()
             }
         };
         with_overlays(main, event, room, ext, ctx, is_redacted(event))
@@ -667,34 +691,42 @@ fn day_divider<'a>(
     let menu = menu_button(trigger, Menu::new(items), open, jumps, move |open| {
         wrap(Message::DayMenu(open.then_some(timestamp_ms)))
     });
-    container(menu)
-        .width(iced::Length::Fill)
-        .align_x(iced::alignment::Horizontal::Center)
-        .padding(tokens.space.x2)
+    // Element's date separator: a rule on each side of the label, the label in the middle.
+    container(
+        row![
+            separator::horizontal::<app::Message>(),
+            menu,
+            separator::horizontal::<app::Message>(),
+        ]
+        .spacing(tokens.space.x6)
+        .align_y(iced::Alignment::Center)
+        .width(Length::Fill),
+    )
+    .width(Length::Fill)
+    .padding(tokens.space.x2)
+    .into()
+}
+
+/// The width of the left gutter of a message row: the avatar and the time sit in it, and the
+/// text column starts after it. The state and summary lines are indented to it too.
+pub(super) const GUTTER: f32 = 64.0;
+
+/// The indent of the state lines and of the summary lines: the gutter of a message, so that
+/// their text starts in the text column of the messages.
+fn indent<'a, M: 'a>(_tokens: &Tokens) -> Element<'a, M> {
+    container(iced::widget::Space::new())
+        .width(Length::Fixed(GUTTER))
         .into()
 }
 
-/// The summary line of a group, with the button that expands or collapses it.
-fn header<'a>(
-    summary: &str,
-    first: &TimelineItemId,
-    open: bool,
-    tokens: &Tokens,
-) -> Element<'a, app::Message> {
-    let label = if open {
-        t!("w6-tile-collapse")
-    } else {
-        t!("w6-tile-expand")
-    };
-    let toggle = button::link(&label, Some(wrap(Message::ToggleGroup(first.clone()))));
-    let line = row![
-        text(summary.to_owned())
-            .size(tokens.font.size_body_sm)
-            .color(tokens.colors.text_secondary),
-        toggle,
-    ]
-    .spacing(tokens.space.x2);
-    container(line).padding(tokens.space.x1).into()
+/// Whether `event` is a membership, profile or state event: a one-line state row.
+fn is_state(event: &EventItem) -> bool {
+    matches!(
+        event.content,
+        TimelineContent::Membership(_)
+            | TimelineContent::ProfileChange(_)
+            | TimelineContent::State(_)
+    )
 }
 
 /// The text of an event drawn as a notice: its line and its optional detail. `None` for the

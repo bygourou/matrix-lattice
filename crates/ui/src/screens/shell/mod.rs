@@ -73,7 +73,7 @@ pub enum Splitter {
     RightPanel,
 }
 
-/// A banner shown above the panes.
+/// A banner of the shell: the offline bar over the panes, or a card floating over them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Banner {
     /// The sync is offline. No action.

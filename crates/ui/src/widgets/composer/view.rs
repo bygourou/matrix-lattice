@@ -1,8 +1,13 @@
 //! Composer view (W5.6a, W5.6b). The editor is one line high when empty and grows with its text
 //! up to [`MAX_LINES`] lines, then scrolls. Above it, the attachments as chips: a thumbnail for
-//! an image, an icon and the name for a file, with a × to remove them. Below it, the format
-//! toggle. Colours, spacing and sizes come from the tokens passed in; the border and the
-//! background follow the editor's state, as in the text field.
+//! an image, an icon and the name for a file, with a × to remove them. The format is not set
+//! here: it comes from the Preferences (see the screen). Colours, spacing and sizes come from the
+//! tokens passed in; the border and the background follow the editor's state, as in the text
+//! field.
+//!
+//! The look follows Element's composer: a 1 px hairline above the bar, a body-md editor, round
+//! icon buttons in `icon_secondary`, and the send button as an accent disc (see
+//! [`toolbar_button`], [`send_button`] and [`rule`]).
 //!
 //! Gap: the editor has no accessible label. The placeholder is drawn text, not a label for
 //! assistive technology; that is 5.13.
@@ -10,27 +15,30 @@
 use std::sync::Arc;
 
 use iced::advanced::text::LineHeight;
+use iced::widget::button as iced_button;
 use iced::widget::text_editor::{Status, Style};
 use iced::widget::{Column, container, image, row, text, text_input};
-use iced::{Alignment, Border, ContentFit, Element, Length, Padding, Pixels};
-use lattice_core::api::timeline::TextFormat;
+use iced::{Alignment, Background, Border, ContentFit, Element, Length, Padding, Pixels};
 
 use super::attachments::{AttachmentKind, Chip, MAX_ATTACHMENTS, THUMBNAIL_PX};
 use super::decorations::Severity;
 use super::editor::{self, Mark};
 use super::{Message, State, Stroke, keys};
 use crate::t;
-use crate::theme::{Tokens, fonts};
-use crate::widgets::button;
+use crate::theme::{self, Tokens, fonts};
+use crate::widgets::accessible;
 use crate::widgets::icon::{Icon, icon, icon_button_labelled_at};
 use crate::widgets::text_field::border_and_background;
-use crate::widgets::tooltip::Position;
+use crate::widgets::tooltip::{Position, tooltip};
 
 /// Lines shown before the composer scrolls.
 const MAX_LINES: f32 = 8.0;
 
 /// Width of the border, in px.
 const BORDER_WIDTH: f32 = 1.0;
+
+/// Size of the glyph of the send button, in px: a 32 px disc with its padding, as Element's.
+const SEND_ICON_PX: f32 = 16.0;
 
 /// Opacity of the selection highlight over the composer.
 const SELECTION_ALPHA: f32 = 0.3;
@@ -65,16 +73,14 @@ pub fn attachment_remove_id(index: usize) -> iced::widget::Id {
     iced::widget::Id::new(id)
 }
 
-/// The id of the format toggle, for tests.
-pub fn format_toggle_id() -> iced::widget::Id {
-    iced::widget::Id::new("composer.format")
-}
-
 /// Renders the composer with `tokens`.
 pub fn view(state: &State, tokens: Arc<Tokens>) -> Element<'_, Message> {
-    let size = tokens.font.size_root;
-    let line = LineHeight::default().to_absolute(Pixels(size)).0;
-    let padding = Padding::from([tokens.space.x2, tokens.space.x3]);
+    let size = tokens.font.size_body_md;
+    let line = LineHeight::Relative(tokens.font.line_height_regular)
+        .to_absolute(Pixels(size))
+        .0;
+    // 12 px above and below one line of text: the bar is 48 px high with its border.
+    let padding = Padding::from([tokens.space.x3, tokens.space.x3]);
     let placeholder = t!("w5-composer-placeholder");
     let is_empty = state.is_empty();
     let autocomplete = state.autocomplete;
@@ -82,16 +88,17 @@ pub fn view(state: &State, tokens: Arc<Tokens>) -> Element<'_, Message> {
     let enabled = state.is_enabled();
     let spacing = tokens.space.x2;
 
-    // iced adds the vertical padding to the height it gets from these bounds, so they bound
-    // the text alone: one line at least, MAX_LINES at most.
+    // iced lays the text out inside the bounds minus the padding, so the max bound must
+    // include the vertical padding for MAX_LINES of text to fit.
     let editor = editor::text_editor(state.content())
         .id(state.id())
         .placeholder(placeholder)
         .font(fonts::SANS)
         .size(size)
+        .line_height(LineHeight::Relative(tokens.font.line_height_regular))
         .padding(padding)
         .min_height(line)
-        .max_height(line * MAX_LINES)
+        .max_height(line * MAX_LINES + padding.top + padding.bottom)
         .key_binding(move |press| {
             keys::autocomplete(&press, autocomplete)
                 .or_else(|| keys::binding(press, is_empty, ctrl_enter))
@@ -121,7 +128,99 @@ pub fn view(state: &State, tokens: Arc<Tokens>) -> Element<'_, Message> {
             .map(|(index, chip)| chip_view(index, chip, enabled, &tokens));
         stack = stack.push(row(chips).spacing(spacing).wrap());
     }
-    stack.push(editor).push(toolbar(state, &tokens)).into()
+    stack.push(editor).into()
+}
+
+/// The 1 px hairline above the composer bar, in `separator_primary` (Element's
+/// `$primary-hairline-color`, which its default theme leaves transparent).
+pub fn rule<'a, M: 'a>() -> Element<'a, M> {
+    let colour = theme::active().colors.separator_primary;
+    container(iced::widget::Space::new().height(BORDER_WIDTH))
+        .width(Length::Fill)
+        .style(move |_| container::Style {
+            background: Some(Background::Color(colour)),
+            ..container::Style::default()
+        })
+        .into()
+}
+
+/// A round icon button of the composer bar (attach, emoji, formatting): an `icon_secondary`
+/// glyph on a `bg_subtle_primary` disc on hover, as Element's composer buttons. `on_press` of
+/// `None` disables it. The label is its accessible name and its tooltip.
+pub fn toolbar_button<'a, M: Clone + 'a>(
+    glyph: Icon,
+    size: f32,
+    on_press: Option<M>,
+    label: &str,
+    position: Position,
+) -> Element<'a, M> {
+    let tokens = theme::active();
+    let colours = &tokens.colors;
+    let colour = if on_press.is_some() {
+        colours.icon_secondary
+    } else {
+        colours.icon_disabled
+    };
+    let hovered = colours.bg_subtle_primary;
+    let radius = tokens.radius.full;
+    let trigger = iced_button(icon(glyph, size, colour))
+        .padding(tokens.space.x1)
+        .on_press_maybe(on_press)
+        .style(move |_: &iced::Theme, status| iced_button::Style {
+            background: match status {
+                iced_button::Status::Hovered => Some(Background::Color(hovered)),
+                _ => None,
+            },
+            text_color: colour,
+            border: Border {
+                radius: radius.into(),
+                ..Border::default()
+            },
+            ..iced_button::Style::default()
+        });
+    tooltip(accessible::labelled(trigger, label), label, position)
+}
+
+/// The send button: a disc of `bg_accent_rest` (darker on hover and press) with the paper
+/// plane in `icon_on_solid_primary`, 32 px across as Element's. Without `on_press` it is a bare
+/// `icon_disabled` glyph.
+pub fn send_button<'a, M: Clone + 'a>(
+    on_press: Option<M>,
+    label: &str,
+    position: Position,
+) -> Element<'a, M> {
+    let tokens = theme::active();
+    let colours = &tokens.colors;
+    let enabled = on_press.is_some();
+    let glyph = if enabled {
+        colours.icon_on_solid_primary
+    } else {
+        colours.icon_disabled
+    };
+    let (rest, hovered, pressed) = (
+        colours.bg_accent_rest,
+        colours.bg_accent_hovered,
+        colours.bg_accent_pressed,
+    );
+    let radius = tokens.radius.full;
+    let trigger = iced_button(icon(Icon::SendSolid, SEND_ICON_PX, glyph))
+        .padding(tokens.space.x2)
+        .on_press_maybe(on_press)
+        .style(move |_: &iced::Theme, status| iced_button::Style {
+            background: match (enabled, status) {
+                (false, _) => None,
+                (true, iced_button::Status::Hovered) => Some(Background::Color(hovered)),
+                (true, iced_button::Status::Pressed) => Some(Background::Color(pressed)),
+                (true, _) => Some(Background::Color(rest)),
+            },
+            text_color: glyph,
+            border: Border {
+                radius: radius.into(),
+                ..Border::default()
+            },
+            ..iced_button::Style::default()
+        });
+    tooltip(accessible::labelled(trigger, label), label, position)
 }
 
 /// One attachment: its preview (the thumbnail, or an icon for a file), its name and size, and
@@ -185,32 +284,6 @@ fn chip_view<'a>(
     .into()
 }
 
-/// The format toggle: the format of the next sends, and the button that switches it.
-fn toolbar<'a>(state: &State, tokens: &Tokens) -> Element<'a, Message> {
-    let colours = &tokens.colors;
-    let (current, switch) = match state.format() {
-        TextFormat::Markdown | TextFormat::Html | TextFormat::Rainbow => (
-            t!("w5-composer-format-markdown"),
-            t!("w5-composer-disable-markdown"),
-        ),
-        TextFormat::Plain => (
-            t!("w5-composer-format-plain"),
-            t!("w5-composer-enable-markdown"),
-        ),
-    };
-    let on_press = state.is_enabled().then_some(Message::ToggleFormat);
-    let toggle = container(button::link(&switch, on_press)).id(format_toggle_id());
-    row![
-        text(current)
-            .size(tokens.font.size_body_sm)
-            .color(colours.text_secondary),
-        toggle,
-    ]
-    .spacing(tokens.space.x2)
-    .align_y(Alignment::Center)
-    .into()
-}
-
 /// The decorations of every source as editor marks. The colour comes from the tokens: an error
 /// is critical, a warning is warning, and an info uses the accent colour.
 fn marks(state: &State, tokens: &Tokens) -> Vec<Mark> {
@@ -252,7 +325,7 @@ fn style(tokens: &Tokens, status: Status) -> Style {
         border: Border {
             color: border,
             width: BORDER_WIDTH,
-            radius: tokens.radius.sm.into(),
+            radius: tokens.radius.lg.into(),
         },
         placeholder: colours.text_secondary,
         value,
@@ -293,7 +366,7 @@ mod tests {
     }
 
     #[test]
-    fn the_toggle_and_each_remove_button_send_their_messages() {
+    fn each_remove_button_sends_its_message() {
         let mut state = State::new();
         let _ = state
             .add_attachment(Attachment::new("a.png", "image/png", png_bytes(8, 8)))
@@ -308,14 +381,10 @@ mod tests {
         let messages: Vec<Message> = {
             let mut sim = iced_test::simulator(view(&state, Arc::new(Tokens::light())));
             let _ = sim
-                .click(selector::id(format_toggle_id()))
-                .expect("the toggle is found");
-            let _ = sim
                 .click(selector::id(attachment_remove_id(1)))
                 .expect("the second remove button is found");
             sim.into_messages().collect()
         };
-        assert!(messages.contains(&Message::ToggleFormat), "{messages:?}");
         assert!(
             messages.contains(&Message::RemoveAttachment(1)),
             "{messages:?}"
@@ -323,7 +392,7 @@ mod tests {
     }
 
     #[test]
-    fn a_disabled_composer_sends_no_attachment_or_toggle_messages() {
+    fn a_disabled_composer_sends_no_attachment_messages() {
         let mut state = State::new();
         let _ = state
             .add_attachment(Attachment::new(
@@ -335,7 +404,6 @@ mod tests {
         state.set_enabled(false);
         let messages: Vec<Message> = {
             let mut sim = iced_test::simulator(view(&state, Arc::new(Tokens::light())));
-            assert!(sim.click(selector::id(format_toggle_id())).is_ok());
             assert!(sim.click(selector::id(attachment_remove_id(0))).is_ok());
             sim.into_messages().collect()
         };
@@ -369,7 +437,7 @@ mod tests {
             .bounds();
         Point::new(
             bounds.x + tokens.space.x3 + 2.0,
-            bounds.y + tokens.space.x2 + 2.0,
+            bounds.y + tokens.space.x3 + 2.0,
         )
     }
 

@@ -325,6 +325,9 @@ w11-composer-format-insert-link = Insert link
 # Room list context menu (F14b), from element-web common|settings.
 w11-room-list-menu-settings = Settings
 
+# Room list header (D2): the icon button of the sort menu, labelled like Element's room options.
+w11-room-list-options = Room options
+
 # Space settings (F13d), from element-web room_settings|access and room_settings|visibility.
 w11-room-settings-tab-visibility = Visibility
 w11-room-settings-access-title = Access
@@ -473,6 +476,7 @@ w11-auth-passwords-mismatch = Passwords don't match
 w11-auth-working = Working…
 w11-auth-email = Email
 w11-auth-back = Go back
+w11-auth-footer-powered-by-matrix = Powered by Matrix
 w11-auth-accept = Accept
 w11-auth-terms-title = Terms of service
 w11-auth-terms-intro = Accept the terms to continue:
@@ -595,3 +599,20 @@ w11-alias-not-found = Could not find { $alias }
 
 # Spelling suggestions (F39b): the popover of a misspelled word in the composer.
 w11-spell-no-suggestions = No suggestions
+
+# Room creation summary (D3a), from element-web's created_and_configured_the_room: the
+# creator's events of a new room folded into one line.
+w11-timeline-created-and-configured = { $name } created and configured the room.
+
+# Home page of the room pane (D5b), from element-web's HomePage: shown while no room is open.
+w11-home-welcome = Welcome to { $brand }
+w11-home-byline = Own your conversations.
+w11-home-send-dm = Send a Direct Message
+w11-home-explore = Explore Public Rooms
+w11-home-create-room = Create a Group Chat
+
+# Shell banners as toasts (D5a), from element-web's verify_toast_description and
+# key_backup.setup_secure_backup.description, and its enter_recovery_key.
+w11-banner-verify-description = Soon, unverified devices will not be able to send and receive messages.
+w11-banner-set-up-description = Safeguard against losing access to encrypted messages & data by backing up encryption keys on your server.
+w11-banner-enter-key-title = Enter recovery key

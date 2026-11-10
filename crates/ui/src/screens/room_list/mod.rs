@@ -1155,7 +1155,7 @@ mod tests {
     fn room_list_menu_appends_extension_items_after_separator() {
         let mut ext = Extensions::default();
         ext.room_menu.register(Box::new(TestRoomMenu));
-        let extras = extras::State;
+        let extras = extras::State::default();
         let call = call::State;
         let ctx = ExtCtx {
             extras: &extras,
@@ -1173,7 +1173,7 @@ mod tests {
     #[test]
     fn room_list_menu_without_extension_items_has_no_separator() {
         let ext = Extensions::default();
-        let extras = extras::State;
+        let extras = extras::State::default();
         let call = call::State;
         let ctx = ExtCtx {
             extras: &extras,

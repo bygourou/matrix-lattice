@@ -23,7 +23,8 @@ use crate::registry::{Page, PageMsg, PageView};
 /// The page, with fixtures `messages` (text, formatted text, emote, notice, picture, file,
 /// video, a run of three messages), `state` (room events, a kick with its reason, a profile
 /// change), `memberships` (five membership changes in a row, collapsed), `memberships_expanded`
-/// (the same, expanded), `utd` (a message that could not be decrypted), `redacted` (a deleted
+/// (the same, expanded), `creation` (a room created by its creator: the creator's events fold
+/// into one collapsed line), `creation_expanded` (the same, expanded), `utd` (a message that could not be decrypted), `redacted` (a deleted
 /// message), `long` (many people in one summary, a long reason, a long body) and `empty`
 /// (no rows), `room_tiles_prefs_hidden` (the rows the account settings hide, with those
 /// settings off), `room_tiles_twelve_hour_always` (12-hour times on every row), `link_previews`
@@ -44,6 +45,8 @@ pub fn page() -> Page {
             "state",
             "memberships",
             "memberships_expanded",
+            "creation",
+            "creation_expanded",
             "utd",
             "redacted",
             "long",
@@ -117,6 +120,9 @@ fn tiles_page(fixture: &str, ext: Extensions) -> TilesPage {
     if fixture == "memberships_expanded" {
         let _ = state.update(tiles::Message::ToggleGroup(fixtures::group_first()));
     }
+    if fixture == "creation_expanded" {
+        let _ = state.update(tiles::Message::ToggleGroup(fixtures::creation_first()));
+    }
     if fixture == "day_menu_open" {
         let _ = state.update(tiles::Message::DayMenu(Some(fixtures::DAY_MS)));
     }
@@ -125,7 +131,7 @@ fn tiles_page(fixture: &str, ext: Extensions) -> TilesPage {
         items,
         state,
         ext,
-        extras: extras::State,
+        extras: extras::State::default(),
         call: call::State,
         log: Vec::new(),
     }
@@ -265,15 +271,43 @@ mod tests {
 
     #[test]
     fn state_shows_the_room_events() {
+        // The creation run of the fixture is collapsed: its name and topic lines are hidden.
         let out = dump("state");
         for expected in [
-            "changed the room name to Team",
-            "changed the topic to Weekly sync",
+            "Alice created and configured the room.",
             "Reason: spam",
             "Hello everyone",
         ] {
             assert!(out.contains(expected), "{expected} missing in:\n{out}");
         }
+        assert!(!out.contains("changed the room name to Team"), "{out}");
+    }
+
+    #[test]
+    fn creation_is_collapsed_into_a_summary() {
+        let out = dump("creation");
+        assert!(
+            out.contains("Alice created and configured the room."),
+            "{out}"
+        );
+        assert!(out.contains("Expand"), "{out}");
+        assert!(out.contains("Welcome to Team"), "{out}");
+        assert!(!out.contains("changed the room name to Team"), "{out}");
+        assert!(!out.contains("Alice joined the room"), "{out}");
+    }
+
+    #[test]
+    fn creation_expanded_lists_each_event() {
+        let out = dump("creation_expanded");
+        assert!(
+            out.contains("Alice created and configured the room."),
+            "{out}"
+        );
+        assert!(out.contains("Collapse"), "{out}");
+        assert!(out.contains("changed the room name to Team"), "{out}");
+        assert!(out.contains("changed the topic to Weekly sync"), "{out}");
+        assert!(out.contains("Alice joined the room"), "{out}");
+        assert!(out.contains("Welcome to Team"), "{out}");
     }
 
     #[test]
