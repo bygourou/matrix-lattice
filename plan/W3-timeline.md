@@ -70,6 +70,9 @@ passed sanitised (ammonia allow-list from element-web `HtmlUtils`), rendering is
 - [ ] **3.18 Jump to date & unread** (M3) — `/timestamp_to_event`, jump to first unread.
 - [ ] **3.19 Stickers & custom emoji (read-only)** (M3) — render received stickers and
   MSC2545 image packs; sending stickers out of scope (widget).
-- [ ] **3.20 Internal event taps** (M2) — fill `ctx.taps()` (W0.3): every decrypted
+- [x] **3.20 Internal event taps** (M2) — fill `ctx.taps()` (W0.3): every decrypted
   `m.room.message` (with edits applied) and `m.room.redaction` seen by sync, via
   `Client::add_event_handler`, for W10.8/10.10a. Done: tests with mock sync.
+  Done by W11 F46 (`timeline/taps.rs`): `Tap::Message` also carries `formatted_body` and
+  `replaces` (edit → original id). Gap: an event decrypted after its sync (late keys) is never
+  tapped; UTDs are not tapped.

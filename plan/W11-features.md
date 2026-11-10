@@ -446,10 +446,17 @@ Tick the original W1/W3/W7 checkbox when each lands, so W10's Needs read as met.
   upload limit refused before queueing, 2 s cap on the limit fetch), F45b composer notice naming
   a refused file, F45c review fixes. Gaps: no video first frame (no ffmpeg; video goes without
   thumbnail), no audio duration/waveform for plain audio files, `is_animated` not set for GIFs.
-- [ ] **F46 Internal event taps** (= W3 3.20): fill `ctx.taps()` as `plan/W3-timeline.md` 3.20 says.
-- [ ] **F47 Ignored users and presence** (= W1 1.14): ignore/unignore list, set own presence. See
-  `plan/W1-session.md` 1.14.
-- [ ] **F48 Idle and power** (= W7 7.17): idle detection reported to the presence controller. See
+- [ ] **F45d GIF `is_animated`** (small F45 follow-up, W9): set `BaseImageInfo.is_animated` for
+  animated GIF/WebP/APNG uploads (image's animation decoders), so receivers can autoplay or not.
+- [x] **F46 Internal event taps** (= W3 3.20): fill `ctx.taps()` as `plan/W3-timeline.md` 3.20 says.
+  Handlers follow `ctx.client_changes()`; gap: late-decrypted events are not tapped.
+- [x] **F47 Ignored users and presence** (= W1 1.14): ignore/unignore list, set own presence. See
+  `plan/W1-session.md` 1.14. Core only (`session/presence.rs`); no UI yet (W10 10.6 builds it).
+- [x] **F46a Taps follow the client synchronously** (F46 review): attach in `ctx.set_client`
+  before the first sync, detach at once on logout/switch.
+- [x] **F48 Idle and power** (= W7 7.17): idle detection reported to the presence controller. See
   `plan/W7-platform.md` 7.17.
-- [ ] **F49 User-menu hook**: an extension point rendering the user's own avatar/menu, so W10
-  10.6/10.7 can attach a status control.
+- [x] **F49 User-menu hook**: an extension point rendering the user's own avatar/menu, so W10
+  10.6/10.7 can attach a status control. Own avatar at the top of the space bar opens Element's
+  user menu; `Extensions.user_menu` (menu items) and `Extensions.user_avatar` (badges on the
+  avatar, e.g. a presence dot) are the hooks. Gap: initials only, no avatar image.

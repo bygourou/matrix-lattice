@@ -244,6 +244,30 @@ pub enum SessionCmd {
         /// Also sign the other devices out.
         logout_devices: bool,
     },
+    /// Sets our own presence, with an optional status message. Sent to the server at once. Answered
+    /// by [`SessionEvt::AccountDone`].
+    SetPresence {
+        /// Echoed back in the answer.
+        request: RequestId,
+        /// The state to show to others.
+        state: PresenceState,
+        /// The status message, `None` for none.
+        status_msg: Option<String>,
+    },
+    /// Reads the presence of one user. Answered by [`SessionEvt::Presence`] with this request.
+    GetPresence {
+        /// Echoed back in the answer.
+        request: RequestId,
+        /// The user to read.
+        user: UserId,
+    },
+    /// Watches the presence of these users: the core reads them periodically and emits
+    /// [`SessionEvt::Presence`] (without a request) on the first read and on each change. Replaces
+    /// the previous watch; an empty list stops it. No answer. Logout stops it too.
+    WatchPresence {
+        /// The users to watch.
+        users: Vec<UserId>,
+    },
 }
 
 /// Events from the session area.
@@ -384,6 +408,16 @@ pub enum SessionEvt {
     PasswordResetDone {
         /// The request being answered.
         request: RequestId,
+    },
+    /// The presence of a user: answer to [`SessionCmd::GetPresence`] (with its request), or a
+    /// change seen by [`SessionCmd::WatchPresence`] (without one).
+    Presence {
+        /// The request being answered, `None` for a watch update.
+        request: Option<RequestId>,
+        /// The user the presence belongs to.
+        user: UserId,
+        /// Its presence.
+        presence: Presence,
     },
 }
 
@@ -633,4 +667,28 @@ pub enum RegisterRefusal {
     NotConfirmed,
     /// Any other refusal, such as a wrong registration token.
     Other,
+}
+
+/// A user's connectivity, as the homeserver reports it. An unknown state reads as `Offline`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PresenceState {
+    /// Connected and available.
+    Online,
+    /// Connected but not available for chat (away).
+    Unavailable,
+    /// Not connected.
+    Offline,
+}
+
+/// The presence of a user, from [`SessionEvt::Presence`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Presence {
+    /// Connectivity of the user.
+    pub state: PresenceState,
+    /// The user's status message, `None` when unset.
+    pub status_msg: Option<String>,
+    /// Milliseconds since the user last did something, `None` when the server does not say.
+    pub last_active_ago_ms: Option<u64>,
+    /// Whether the user is active right now, `None` when the server does not say.
+    pub currently_active: Option<bool>,
 }

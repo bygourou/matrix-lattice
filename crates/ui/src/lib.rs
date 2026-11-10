@@ -6,6 +6,7 @@ pub mod display_prefs;
 pub mod extensions;
 pub mod host;
 pub mod i18n;
+pub mod presence;
 pub mod screens;
 pub mod theme;
 pub mod widgets;

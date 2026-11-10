@@ -5,6 +5,7 @@ use std::future::Future;
 use std::sync::{Arc, Mutex};
 
 use matrix_sdk::Client;
+use matrix_sdk::event_handler::EventHandlerDropGuard;
 use tokio::sync::{OnceCell, broadcast, watch};
 use tokio::task::AbortHandle;
 
@@ -48,6 +49,9 @@ pub trait AreaHandler: Send + Sync + 'static {
 
 /// A decrypted event seen by sync, for core-internal consumers (W10 mods, search).
 /// Published by the timeline area (W3.20); never sent to the UI.
+///
+/// The broadcast has a fixed capacity ([`TAP_CAPACITY`]): a slow receiver may lag and miss
+/// taps (`RecvError::Lagged`).
 #[derive(Clone, Debug, PartialEq)]
 pub enum Tap {
     /// An `m.room.message` (edits carry the new body).
@@ -58,8 +62,12 @@ pub enum Tap {
         event: EventId,
         /// Sender.
         sender: UserId,
-        /// Plain-text body.
+        /// Plain-text body (for edits: the new body from `m.new_content`).
         body: String,
+        /// HTML body, when the format is `org.matrix.custom.html`.
+        formatted_body: Option<String>,
+        /// The original event, when this is an `m.replace` edit.
+        replaces: Option<EventId>,
         /// `origin_server_ts`, milliseconds since the Unix epoch.
         timestamp_ms: u64,
     },
@@ -92,6 +100,9 @@ struct Inner {
     settings: OnceCell<Arc<SettingsStore>>,
     /// Rooms hidden by the user (W10 hide room).
     hidden_rooms: watch::Sender<Arc<BTreeSet<RoomId>>>,
+    /// Guards of the tap handlers attached to the current client (see `set_client`). Dropping
+    /// them detaches the handlers. A std `Mutex`: it is only held for a few sync calls.
+    tap_guards: Mutex<Vec<EventHandlerDropGuard>>,
 }
 
 impl Drop for Inner {
@@ -119,6 +130,7 @@ impl CoreCtx {
                 tasks: Mutex::default(),
                 settings: OnceCell::new(),
                 hidden_rooms: watch::Sender::new(Arc::default()),
+                tap_guards: Mutex::default(),
             }),
         }
     }
@@ -161,7 +173,18 @@ impl CoreCtx {
     }
 
     /// Sets (login, restore) or clears (logout) the client. Only the session area calls it.
+    ///
+    /// The tap handlers move with the client, synchronously: before the new client is
+    /// published, the previous client's handlers are removed, and the new client gets its
+    /// own. So no sync of a client misses its taps, and when this returns no handler of the
+    /// previous client is left. Setting the same client again re-attaches it once.
     pub fn set_client(&self, client: Option<Client>) {
+        let mut guards = self.tap_guards();
+        // Detach first: the old guards are dropped here, before the new ones are created.
+        guards.clear();
+        if let Some(client) = &client {
+            *guards = crate::timeline::taps::attach(client, self);
+        }
         self.inner.client.send_replace(client);
     }
 
@@ -228,11 +251,14 @@ impl CoreCtx {
         }
     }
 
-    /// Aborts every registered task. Called by the dispatch loop when the core stops.
+    /// Aborts every registered task and detaches the tap handlers. Called by the dispatch
+    /// loop when the core stops. The tap handlers hold `CoreCtx` clones and the client holds
+    /// the handlers, so they must go here too: otherwise they would keep the core alive.
     pub fn abort_all_tasks(&self) {
         for (_, task) in self.tasks().drain() {
             task.abort();
         }
+        self.tap_guards().clear();
     }
 
     /// Aborts and forgets the task registered under `key`, if any.
@@ -246,6 +272,14 @@ impl CoreCtx {
         // A panic while holding this lock leaves the map consistent: recover it.
         self.inner
             .tasks
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    fn tap_guards(&self) -> std::sync::MutexGuard<'_, Vec<EventHandlerDropGuard>> {
+        // The guards are plain values: a panic while holding this lock leaves them valid.
+        self.inner
+            .tap_guards
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }

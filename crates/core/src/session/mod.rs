@@ -8,6 +8,7 @@ mod links;
 mod login;
 mod loopback;
 mod oidc;
+mod presence;
 mod register;
 mod reset;
 mod restore;
@@ -190,6 +191,16 @@ impl AreaHandler for SessionHandler {
                 let mut slot = self.reset.lock().await;
                 reset::set_password(request, new_password, logout_devices, ctx, &mut slot).await;
             }
+            // No session lock: presence does not change the session.
+            SessionCmd::SetPresence {
+                request,
+                state,
+                status_msg,
+            } => presence::set_presence(request, state, status_msg, ctx).await,
+            SessionCmd::GetPresence { request, user } => {
+                presence::get_presence(request, user, ctx).await;
+            }
+            SessionCmd::WatchPresence { users } => presence::watch(users, ctx),
             // No session lock: the device commands do not change this session.
             SessionCmd::GetDevices { request } => devices::get_devices(request, ctx).await,
             SessionCmd::RenameDevice {

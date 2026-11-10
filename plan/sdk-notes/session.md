@@ -274,6 +274,17 @@ pub async fn can_change_thirdparty_ids(&self) -> crate::Result<bool>   // client
 ```
 `Client::get_capabilities`: NOT in 0.19.1. Closest is `homeserver_capabilities()` above. Use it in tasks 1.8, 1.9 to hide what the server forbids. Cached; `refresh()` (`homeserver_capabilities.rs:39`) forces a fetch.
 
+## Presence (task 1.14, F47)
+
+Own presence: `Client::set_presence` (above, `client/mod.rs:841`) with `immediate: true` sends `PUT /presence/{userId}/status` at once; the SDK also keeps the state as the default of the sync requests, which sends it on each sliding-sync request. Sync delivers NO presence events, so other users are read with the endpoint below.
+
+```rust
+pub async fn send<Request>(&self, request: Request) -> HttpResult<Request::Response>   // client/mod.rs:2094 (returns a SendRequest future)
+```
+`ruma::api::client::presence::get_presence::v3::{Request, Response}` (`ruma-client-api-0.25.2/src/presence/get_presence.rs`): `Request::new(user_id)`; `Response` fields `presence: PresenceState`, `status_msg: Option<String>`, `last_active_ago: Option<Duration>`, `currently_active: Option<bool>`. `ruma::presence::PresenceState` (`ruma-common-0.20.2/src/presence.rs`) is `#[non_exhaustive]` with a hidden `_Custom` variant: any unknown state string deserializes into it, so match with a `_` arm (the contract maps it to `Offline`). `as_str()` exists.
+
+Gotcha: `api::UserId` is a plain string; `ruma::UserId::parse` can fail. The core answers an invalid ID with `ErrorKind::Other` and skips it in a watch.
+
 ## Pitfalls
 - `server_versions()`: legacy `r0.*` → `V1_0` (`as_str()` is `None`, no `Display`); see `session/server_info.rs`.
 

@@ -17,6 +17,7 @@ mod registry;
 mod room_lists;
 mod send;
 mod state;
+pub(crate) mod taps;
 mod thread;
 
 use crate::api::{Event, ListSubscription, TimelineCmd, TimelineEvt};

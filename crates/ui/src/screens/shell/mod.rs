@@ -20,6 +20,8 @@ use lattice_core::api::settings::{SettingLevel, SettingsCmd, SettingsEvt};
 use lattice_core::api::{Command, CryptoCmd, CryptoEvt, Event, RequestId};
 
 use crate::app;
+use crate::extensions::MenuItem;
+use crate::screens::user_settings::Section as SettingsSection;
 use crate::widgets::toast::{self, Toast, Toasts};
 
 /// Settings key of the room list width (this device).
@@ -43,6 +45,8 @@ pub struct State {
     room_list_width: f32,
     right_panel_width: f32,
     right_panel_open: bool,
+    /// Whether the user menu of the space bar is open.
+    user_menu_open: bool,
     /// The splitter being dragged, if any.
     drag: Option<Drag>,
     /// Whether the sync is offline.
@@ -97,10 +101,14 @@ pub enum Intent {
     OpenRecoverySetup,
     /// Entering the recovery key.
     OpenRecoveryEnter,
+    /// The user settings, on the tab of the section.
+    OpenUserSettingsAt(SettingsSection),
 }
 
 /// The panes the app fills in for the shell. Each pane is a screen rendered by the app.
 pub struct Panes<'a> {
+    /// The user menu (see [`State::user_menu`]), first in the space bar.
+    pub user_menu: Element<'a, app::Message>,
     /// Slots of the space bar, from the extension registry, above the settings button.
     pub space_bar_slots: Vec<Element<'a, app::Message>>,
     /// The room list.
@@ -124,6 +132,10 @@ pub enum Message {
     ToggleRightPanel,
     /// The settings button was pressed.
     OpenSettings,
+    /// The user menu was opened or closed.
+    UserMenu(bool),
+    /// A settings entry of the user menu was chosen: the user settings open on its section.
+    OpenSettingsAt(SettingsSection),
     /// The button of a banner was pressed.
     BannerAction(Banner),
     /// The close button of a toast was pressed.
@@ -138,6 +150,7 @@ impl Default for State {
             room_list_width: ROOM_LIST_DEFAULT,
             right_panel_width: RIGHT_PANEL_DEFAULT,
             right_panel_open: false,
+            user_menu_open: false,
             drag: None,
             offline: false,
             crypto: None,
@@ -154,6 +167,7 @@ impl fmt::Debug for State {
             .field("room_list_width", &self.room_list_width)
             .field("right_panel_width", &self.right_panel_width)
             .field("right_panel_open", &self.right_panel_open)
+            .field("user_menu_open", &self.user_menu_open)
             .field("drag", &self.drag)
             .field("offline", &self.offline)
             .field("crypto", &self.crypto)
@@ -195,6 +209,10 @@ impl State {
                 }));
             }
             Message::OpenSettings => self.intents.push(Intent::OpenUserSettings),
+            Message::UserMenu(open) => self.user_menu_open = open,
+            Message::OpenSettingsAt(section) => {
+                self.intents.push(Intent::OpenUserSettingsAt(section));
+            }
             Message::BannerAction(banner) => {
                 if let Some(intent) = banner.intent() {
                     self.intents.push(intent);
@@ -368,6 +386,19 @@ impl State {
         toast::overlay(view::layout(self, panes), &self.toasts)
     }
 
+    /// The user menu, for [`Panes::user_menu`]: the own avatar (`name` or user ID) as its
+    /// trigger, `badges` drawn over it at the bottom right, and the account's entries, then
+    /// `extra_items` after a separator. Its open state is this screen's.
+    pub fn user_menu<'a>(
+        &self,
+        user_id: &str,
+        name: Option<&str>,
+        extra_items: Vec<MenuItem>,
+        badges: Vec<Element<'a, app::Message>>,
+    ) -> Element<'a, app::Message> {
+        view::user_menu(self.user_menu_open, user_id, name, extra_items, badges)
+    }
+
     /// Whether the right panel is open.
     pub fn right_panel_open(&self) -> bool {
         self.right_panel_open
@@ -378,6 +409,7 @@ impl State {
     pub fn reset_session(&mut self) {
         self.offline = false;
         self.crypto = None;
+        self.user_menu_open = false;
         self.drag = None;
         self.toasts = State::default().toasts;
         self.outbox.clear();
@@ -408,6 +440,7 @@ mod tests {
     use lattice_core::api::crypto::BackupStatus;
 
     use super::*;
+    use crate::widgets::menu::Item;
 
     fn crypto(device: DeviceVerification, recovery: RecoveryStatus) -> CryptoStatus {
         CryptoStatus {
@@ -767,5 +800,72 @@ mod tests {
         assert_eq!(state.toasts.len(), 1);
         let _ = state.update(Message::DismissToast(7));
         assert!(state.toasts.is_empty());
+    }
+
+    /// The shell messages of the enabled entries of a user menu.
+    fn chosen(items: &[MenuItem]) -> Vec<Message> {
+        items
+            .iter()
+            .filter_map(|item| match item {
+                Item::Action {
+                    on_select: Some(app::Message::Shell(message)),
+                    ..
+                } => Some(message.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn user_menu_toggles() {
+        let mut state = State::default();
+        let _ = state.update(Message::UserMenu(true));
+        assert!(state.user_menu_open);
+        let _ = state.update(Message::UserMenu(false));
+        assert!(!state.user_menu_open);
+    }
+
+    #[test]
+    fn all_settings_item_opens_user_settings() {
+        let items = view::user_menu_items("@me:example.org", Some("Me"), Vec::new());
+        let message = chosen(&items)
+            .into_iter()
+            .find(|m| matches!(m, Message::OpenSettings))
+            .expect("the All settings item");
+        let mut state = State::default();
+        let _ = state.update(message);
+        assert_eq!(state.take_intents(), vec![Intent::OpenUserSettings]);
+    }
+
+    #[test]
+    fn notifications_item_opens_that_section() {
+        let items = view::user_menu_items("@me:example.org", None, Vec::new());
+        let sections = [SettingsSection::Notifications, SettingsSection::Security];
+        for section in sections {
+            let message = chosen(&items)
+                .into_iter()
+                .find(|m| matches!(m, Message::OpenSettingsAt(s) if *s == section))
+                .expect("a settings item of the user menu");
+            let mut state = State::default();
+            let _ = state.update(message);
+            assert_eq!(
+                state.take_intents(),
+                vec![Intent::OpenUserSettingsAt(section)]
+            );
+        }
+    }
+
+    #[test]
+    fn extension_items_follow_a_separator() {
+        let base = view::user_menu_items("@me:example.org", None, Vec::new()).len();
+        let extra = Item::Action {
+            label: "Extra".to_owned(),
+            icon: None,
+            on_select: None,
+            destructive: false,
+        };
+        let items = view::user_menu_items("@me:example.org", None, vec![extra]);
+        assert_eq!(items.len(), base + 2);
+        assert!(matches!(items[base], Item::Separator));
     }
 }

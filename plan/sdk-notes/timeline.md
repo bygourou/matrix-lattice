@@ -220,6 +220,17 @@ pub struct EventHandlerHandle { /* Clone + Debug */ }                           
   (`test/test_utils/mocks/mod.rs:1569-1580`), so the endpoint is not wrapped. Use a raw authenticated request
   (check the request helper in `sdk/client/mod.rs` before writing it).
 
+### Taps (3.20)
+
+- Handler dispatch order: the base crate decrypts while it processes the sync response (`matrix-sdk-base-0.19.1/src/response_processors/timeline.rs:62-104`, `response_processors/e2ee/decrypt.rs:32-61`: decrypted events become `to_decrypted`, undecryptable ones `to_utd`). Only then does the SDK call the handlers (`matrix-sdk-0.19.1/src/sync.rs:178` `call_sync_response_handlers`, `event_handler/mod.rs` `handle_sync_timeline_events` ~435-500).
+  So a `OriginalSyncRoomMessageEvent` handler sees the clear event, and a UTD event is not tapped (it is delivered as `m.room.encrypted`, not as a message).
+- Known gap: a key that arrives after the sync that carried the event leaves that event untapped. The handlers ran on the UTD event at sync time, and the tap is not published later.
+- Edits: `RoomMessageEventContent.relates_to` is `Relation::Replacement(Replacement { event_id, new_content })` (`ruma-events-0.35.2/src/room/message/relation.rs:11-16`, `src/relation.rs:89`). The tap takes body and HTML from `new_content`, `replaces` from `Replacement.event_id`.
+- Body: `MessageType::body()` (`ruma-events-0.35.2/src/room/message.rs:545`) for every msgtype. HTML: `formatted` on text/notice/emote, `formatted_caption()` on audio/file/image/video (`message/*.rs`), only when `format` is `MessageFormat::Html` (`message.rs:741-760`).
+- Redactions: the redacted id is `redacts` (room versions before 11) or `content.redacts` (v11+). `OriginalSyncRoomRedactionEvent::redacts(&RedactionRules)` (`ruma-events-0.35.2/src/room/redaction.rs:421-434`) panics when both are `None`, so the tap reads the two fields itself (`redaction.rs:499-522` for the fallback logic). Rules: `Room::clone_info().room_version_rules_or_default()` (`matrix-sdk-base-0.19.1/src/room/room_info.rs:1039`), `RoomVersionRules.redaction.content_field_redacts` (`ruma-common-0.20.2/src/room_version_rules.rs:47, 499-504`).
+- Lifecycle: `Client::add_event_handler` returns an `EventHandlerHandle` (`matrix-sdk-0.19.1/src/client/mod.rs:1073`). `Client::event_handler_drop_guard(handle)` (`client/mod.rs:1324`) wraps it in an `EventHandlerDropGuard` (`matrix-sdk-0.19.1/src/event_handler/mod.rs:552-567`, `pub`, `Debug`), whose drop calls `remove_event_handler` (`client/mod.rs:1316`). `timeline/taps.rs::attach` returns the two guards; `CoreCtx::set_client` keeps them in `Inner::tap_guards`, so the handlers move with the client synchronously: the old guards drop before the new client is published, and `set_client(None)` detaches at once. `abort_all_tasks` (core stop) clears them too, since the handlers hold `CoreCtx` clones.
+- Tests: `matrix_sdk_test::JoinedRoomBuilder` is not reachable from `core` (no dev-dep). Timeline events are injected with a raw `/_matrix/client/v3/sync` wiremock (as in `search/local.rs` `sync_room`), using the scoped mock `mount_as_scoped`.
+
 ## Pitfalls
 
 - `subscribe` batches: each stream item is a `Vec`; apply in order. Never apply a batch out of order or drop one.

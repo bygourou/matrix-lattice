@@ -3,19 +3,27 @@
 //! tokens ([`theme::active`]), read once per frame.
 
 use iced::alignment::{Horizontal, Vertical};
+use iced::widget::button as iced_button;
 use iced::widget::{Space, column, container, mouse_area, opaque, row, stack, text};
-use iced::{Border, Element, Length, Padding, mouse};
+use iced::{Background, Border, Element, Length, Padding, mouse};
 
 use super::{Banner, Message, Panes, Splitter, State};
 use crate::app;
+use crate::extensions::MenuItem;
+use crate::screens::user_settings::Section as SettingsSection;
 use crate::t;
 use crate::theme::{self, Tokens, fonts};
+use crate::widgets::accessible;
+use crate::widgets::avatar::Avatar;
 use crate::widgets::button;
 use crate::widgets::icon::{self, Icon};
-use crate::widgets::tooltip::Position;
+use crate::widgets::menu::{self, Item, Menu};
+use crate::widgets::tooltip::{self, Position};
 
 /// Width of the space bar column, in logical pixels (Element's space panel).
 const SPACE_BAR_WIDTH: f32 = 68.0;
+/// Side of the own avatar that opens the user menu, in logical pixels.
+const USER_MENU_AVATAR_SIZE: f32 = 32.0;
 /// Width of the grab area of a splitter, in logical pixels.
 const SPLITTER_WIDTH: f32 = 4.0;
 /// Side of the settings glyph: with the button's padding it makes a 32 px button.
@@ -37,6 +45,7 @@ const TOAST_ICON_SIZE: f32 = 20.0;
 pub fn layout<'a>(state: &'a State, panes: Panes<'a>) -> Element<'a, app::Message> {
     let tokens = theme::active();
     let Panes {
+        user_menu,
         space_bar_slots,
         room_list,
         room,
@@ -44,7 +53,7 @@ pub fn layout<'a>(state: &'a State, panes: Panes<'a>) -> Element<'a, app::Messag
     } = panes;
 
     let mut items: Vec<Element<'a, app::Message>> = vec![
-        space_bar(&tokens, space_bar_slots),
+        space_bar(&tokens, user_menu, space_bar_slots),
         container(room_list)
             .width(state.room_list_width)
             .height(Length::Fill)
@@ -89,13 +98,15 @@ pub fn layout<'a>(state: &'a State, panes: Panes<'a>) -> Element<'a, app::Messag
     column(column_items).height(Length::Fill).into()
 }
 
-/// The left column: the slots of the space bar, then the settings button at the bottom. The
-/// right panel toggle is in the room header.
+/// The left column: the user menu at the top, then the slots of the space bar, then the settings
+/// button at the bottom. The right panel toggle is in the room header.
 fn space_bar<'a>(
     tokens: &Tokens,
+    user_menu: Element<'a, app::Message>,
     slots: Vec<Element<'a, app::Message>>,
 ) -> Element<'a, app::Message> {
-    let mut items = slots;
+    let mut items = vec![user_menu];
+    items.extend(slots);
     items.push(Space::new().height(Length::Fill).into());
     items.push(
         icon::icon_button_labelled_at(
@@ -127,6 +138,120 @@ fn space_bar<'a>(
         ..container::Style::default()
     })
     .into()
+}
+
+/// The user menu: the own avatar as its trigger, with `badges` drawn over it at the bottom right
+/// (in order), and the menu of the account, then `extra_items` after a separator. Closing the
+/// menu (Escape, a press outside, a chosen item) is sent by the menu itself.
+pub(super) fn user_menu<'a>(
+    open: bool,
+    user_id: &str,
+    name: Option<&str>,
+    extra_items: Vec<MenuItem>,
+    badges: Vec<Element<'a, app::Message>>,
+) -> Element<'a, app::Message> {
+    let tokens = theme::active();
+    let hovered = tokens.colors.bg_action_tertiary_hovered;
+    let pressed = tokens.colors.bg_action_tertiary_selected;
+    let radius = tokens.radius.full;
+
+    let avatar: Element<'a, app::Message> = Avatar::new(user_id, name)
+        .size(USER_MENU_AVATAR_SIZE)
+        .view();
+    let face: Element<'a, app::Message> = if badges.is_empty() {
+        avatar
+    } else {
+        let layer = container(row(badges))
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .align_x(Horizontal::Right)
+            .align_y(Vertical::Bottom);
+        stack([avatar, layer.into()])
+            .width(USER_MENU_AVATAR_SIZE)
+            .height(USER_MENU_AVATAR_SIZE)
+            .into()
+    };
+    let trigger = iced_button(face)
+        .width(USER_MENU_AVATAR_SIZE)
+        .height(USER_MENU_AVATAR_SIZE)
+        .padding(0)
+        .style(move |_: &iced::Theme, status| {
+            let background = match status {
+                iced_button::Status::Hovered => Some(Background::Color(hovered)),
+                iced_button::Status::Pressed => Some(Background::Color(pressed)),
+                iced_button::Status::Active | iced_button::Status::Disabled => None,
+            };
+            iced_button::Style {
+                background,
+                border: Border {
+                    radius: radius.into(),
+                    ..Border::default()
+                },
+                ..iced_button::Style::default()
+            }
+        });
+
+    let label = t!("w11-user-menu");
+    let items = user_menu_items(user_id, name, extra_items);
+    tooltip::tooltip(
+        accessible::labelled(
+            menu::menu_button(trigger, Menu::new(items), open, true, |open| {
+                app::Message::Shell(Message::UserMenu(open))
+            }),
+            &label,
+        ),
+        &label,
+        Position::Right,
+    )
+}
+
+/// The entries of the user menu: the name (or the user ID), the user ID under a name, the settings
+/// pages, then `extra_items` after a separator when there are any.
+pub(super) fn user_menu_items(
+    user_id: &str,
+    name: Option<&str>,
+    extra_items: Vec<MenuItem>,
+) -> Vec<MenuItem> {
+    let mut items = vec![Item::Header(name.unwrap_or(user_id).to_owned())];
+    if name.is_some() {
+        // Shown without an action: drawn as a disabled line.
+        items.push(Item::Action {
+            label: user_id.to_owned(),
+            icon: None,
+            on_select: None,
+            destructive: false,
+        });
+    }
+    items.push(settings_item(
+        t!("w11-user-menu-all-settings"),
+        Icon::Settings,
+        Message::OpenSettings,
+    ));
+    items.push(settings_item(
+        t!("w11-user-menu-notifications"),
+        Icon::Notifications,
+        Message::OpenSettingsAt(SettingsSection::Notifications),
+    ));
+    items.push(settings_item(
+        t!("w11-user-menu-security"),
+        Icon::Shield,
+        Message::OpenSettingsAt(SettingsSection::Security),
+    ));
+    if !extra_items.is_empty() {
+        items.push(Item::Separator);
+        items.extend(extra_items);
+    }
+    items
+}
+
+/// A user menu entry that asks the shell for `message`.
+fn settings_item(label: String, icon: Icon, message: Message) -> MenuItem {
+    Item::Action {
+        label,
+        icon: Some(icon),
+        on_select: Some(app::Message::Shell(message)),
+        destructive: false,
+    }
 }
 
 /// The bar between two panes. A press starts the drag; the cursor is then followed by the

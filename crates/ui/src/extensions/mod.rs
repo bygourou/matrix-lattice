@@ -15,7 +15,7 @@
 
 use iced::Element;
 use lattice_core::api::rooms::RoomListQuery;
-use lattice_core::api::{EventId, RoomId};
+use lattice_core::api::{EventId, RoomId, UserId};
 
 mod w10;
 mod w6;
@@ -76,6 +76,14 @@ pub struct MessageTarget {
 /// Target of the space bar slots. Hosted by the space bar; it has no per-item data.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SpaceBarTarget;
+
+/// Target of the user menu and of the own avatar in the space bar. Hosted by the space bar's
+/// user menu.
+#[derive(Clone, Debug, PartialEq)]
+pub struct UserMenuTarget {
+    /// The signed-in user the menu is opened for.
+    pub user: UserId,
+}
 
 /// Target of the settings tabs. Hosted by user settings and room settings.
 #[derive(Clone, Debug, PartialEq)]
@@ -188,6 +196,11 @@ pub struct Extensions {
     pub message_menu: Registry<MessageTarget>,
     /// Slots of the space bar.
     pub space_bar: Registry<SpaceBarTarget>,
+    /// Items of the user menu, after the built-in entries.
+    pub user_menu: Registry<UserMenuTarget>,
+    /// Views drawn over the own avatar of the user menu, bottom right, in registration order
+    /// (e.g. a presence dot).
+    pub user_avatar: Registry<UserMenuTarget>,
     /// Tabs of the user and room settings.
     pub settings_tabs: Registry<SettingsTarget>,
     /// Buttons of the composer toolbar.
@@ -296,6 +309,13 @@ mod tests {
     );
     registry_test!(space_bar_renders_entry, space_bar, SpaceBarTarget);
     registry_test!(
+        user_avatar_renders_entry,
+        user_avatar,
+        UserMenuTarget {
+            user: UserId::from("@me:example.org")
+        }
+    );
+    registry_test!(
         settings_tabs_renders_entry,
         settings_tabs,
         SettingsTarget {
@@ -388,5 +408,24 @@ mod tests {
         };
         assert_eq!(registry.menu_items(&ctx, &target).len(), 2);
         assert_eq!(registry.views(&ctx, &target).len(), 1);
+    }
+
+    #[test]
+    fn user_menu_returns_the_menu_items_and_the_view_of_its_entries() {
+        let mut extensions = Extensions::default();
+        extensions.user_menu.register(Box::new(MenuEntry));
+        extensions.user_menu.register(Box::new(Dummy));
+        let extras: extras::State = Default::default();
+        let call: call::State = Default::default();
+        let ctx = ExtCtx {
+            extras: &extras,
+            call: &call,
+        };
+        let target = UserMenuTarget {
+            user: UserId::from("@me:example.org"),
+        };
+        assert_eq!(extensions.user_menu.menu_items(&ctx, &target).len(), 1);
+        assert_eq!(extensions.user_menu.views(&ctx, &target).len(), 1);
+        assert_eq!(extensions.user_menu.keys(), vec!["test.menu", Dummy::KEY]);
     }
 }

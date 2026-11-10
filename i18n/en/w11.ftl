@@ -668,3 +668,7 @@ w11-explore-rooms-members =
     }
 w11-explore-rooms-join-failed = Could not join this room. Try again.
 w11-explore-rooms-search-failed = Could not search. Try again.
+w11-user-menu = User menu
+w11-user-menu-all-settings = All settings
+w11-user-menu-notifications = Notifications
+w11-user-menu-security = Security & Privacy

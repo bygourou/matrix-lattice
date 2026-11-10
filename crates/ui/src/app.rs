@@ -6,6 +6,7 @@ use std::hash::{Hash, Hasher};
 use std::io::Cursor;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant, SystemTime};
 
 use futures_util::stream::{self, Stream, StreamExt};
 use iced::keyboard::{self, Key};
@@ -15,24 +16,26 @@ use lattice_core::api::rooms::{
     Member, Membership, NotificationItem, RoomSummary, SpaceChild, SpaceSummary,
 };
 use lattice_core::api::search::SearchCmd;
+use lattice_core::api::session::PresenceState;
 use lattice_core::api::settings::{
     EVENT_INDEXING, MINIMISE_TO_TRAY, SPELL_CHECK, SPELL_CHECK_LANGUAGES,
 };
 use lattice_core::api::timeline::{EventKey, TimelineCmd, TimelineItem};
 use lattice_core::api::{
     Command, CoreHandle, CryptoEvt, Event, EventId, ListDiff, ListKey, RequestId, RoomId, RoomsCmd,
-    RoomsEvt, SessionEvt, SettingLevel, SettingsCmd, SettingsEvt, UserId,
+    RoomsEvt, SessionCmd, SessionEvt, SettingLevel, SettingsCmd, SettingsEvt, UserId,
 };
 use tokio::sync::broadcast;
 use tokio::sync::broadcast::error::RecvError;
 use tokio::sync::mpsc;
 
 use crate::display_prefs::DisplayPrefs;
-use crate::extensions::{ExtCtx, Extensions, SpaceBarTarget};
+use crate::extensions::{ExtCtx, Extensions, SpaceBarTarget, UserMenuTarget};
 use crate::host::{
     ClipboardImage, Host, HostEvent, HostNotification, MediaKind, MediaList, WindowGeometry,
     WindowInit,
 };
+use crate::presence::{PresenceController, ResumeDetector};
 use crate::screens;
 use crate::screens::auth::Outcome as AuthOutcome;
 use crate::screens::dialogs::Finished;
@@ -58,6 +61,9 @@ const RECOVERY_KEY_FILE_NAME: &str = "recovery-key.txt";
 /// Width of the room and user settings dialogs (their tab list and tab body), in logical pixels.
 /// Element's settings dialogs are at most 980 px wide.
 const SETTINGS_WIDTH: f32 = 980.0;
+
+/// How often the presence is checked, and the period the resume detection measures against.
+const PRESENCE_TICK: Duration = Duration::from_secs(30);
 
 /// A core event receiver subscribed when the app is built, before its first command, so that
 /// the events answering the first commands are not lost. Taken once by the event stream.
@@ -233,6 +239,12 @@ pub enum Message {
     /// Alt+Shift+Down (`true`) or Alt+Shift+Up (`false`): opens the next or previous room with
     /// unread messages.
     UnreadRoom(bool),
+    /// The user gave input: a key press, a mouse button press, a wheel scroll, or the window
+    /// gained focus. Sets the presence back to Online (see [`crate::presence`]).
+    UserActivity,
+    /// The presence timer ticked: sends the automatic presence, and restarts the sync after the
+    /// machine slept.
+    PresenceTick,
     /// A message for the misc screen.
     Misc(screens::misc::Message),
     /// A message for the call screen.
@@ -291,6 +303,9 @@ pub struct App {
     saves: HashSet<RequestId>,
     /// The signed-in user, once the session is known (room settings need its server).
     own_user: Option<UserId>,
+    /// Our display name, read after login and kept up to date by the profile events. Shown in
+    /// the user menu.
+    own_name: Option<String>,
     /// The read of the saved message search setting, sent after login, until it is answered.
     indexing_read: Option<RequestId>,
     /// The message search value last sent to the core, to skip an identical one. Reset at logout.
@@ -336,6 +351,10 @@ pub struct App {
     pub appearance: Prefs,
     /// The OS light/dark setting, used while the theme is `system`.
     system_variant: Variant,
+    /// Our presence, sent as the user goes idle or active (see [`crate::presence`]).
+    presence: PresenceController,
+    /// Notices a resume after the machine slept, to restart the sync.
+    resume: ResumeDetector,
 }
 
 impl std::fmt::Debug for App {
@@ -404,6 +423,7 @@ impl App {
             thread_composer: screens::composer::State::for_thread(),
             saves: HashSet::new(),
             own_user: None,
+            own_name: None,
             indexing_read: None,
             indexing_sent: None,
             display_prefs: DisplayPrefs::default(),
@@ -426,6 +446,8 @@ impl App {
             extras: Default::default(),
             appearance: Prefs::default(),
             system_variant,
+            presence: PresenceController::new(Instant::now()),
+            resume: ResumeDetector::new(SystemTime::now()),
         };
         app.composer
             .set_spell_checker(Some(app.host.spell_check.clone()));
@@ -469,6 +491,18 @@ impl App {
         }
     }
 
+    /// Sends the presence the controller returned, if any. Nothing waits for the answer: a failed
+    /// one is not tracked, and only shows in the trace.
+    fn send_presence(&self, state: Option<PresenceState>) {
+        if let Some(state) = state {
+            self.send(Command::Session(SessionCmd::SetPresence {
+                request: RequestId::next(),
+                state,
+                status_msg: None,
+            }));
+        }
+    }
+
     /// Handles a message and returns the follow-up work.
     pub fn update(&mut self, message: Message) -> Task<Message> {
         let task = self.route(message);
@@ -497,6 +531,7 @@ impl App {
                 self.room_settings.close();
                 self.user_settings.close();
                 self.spaces.reset();
+                self.presence.reset(Instant::now());
                 Task::none()
             }
             None => Task::none(),
@@ -510,6 +545,8 @@ impl App {
             return Task::none();
         }
         self.screen = Screen::Shell;
+        // Time spent outside the shell is not a sleep: the wall clock is taken again.
+        self.resume = ResumeDetector::new(SystemTime::now());
         self.send(Command::Rooms(RoomsCmd::StartSync));
         self.shell.init();
         self.room_list.init();
@@ -549,6 +586,14 @@ impl App {
 
     /// Asks the saved message search setting, once the account is known. Its answer starts or
     /// stops the local index (see [`App::apply_indexing`]).
+    /// Queues the read of our own profile, for the user menu. Its answer is
+    /// [`SessionEvt::OwnProfile`].
+    fn read_own_profile(&mut self) {
+        self.send(Command::Session(SessionCmd::GetOwnProfile {
+            request: RequestId::next(),
+        }));
+    }
+
     fn read_indexing(&mut self) {
         let request = RequestId::next();
         self.indexing_read = Some(request);
@@ -760,9 +805,11 @@ impl App {
                 self.apply_desktop(&event);
                 if matches!(event, Event::Session(SessionEvt::LoggedOut { .. })) {
                     self.indexing_sent = None;
+                    self.own_name = None;
                     self.display_prefs = DisplayPrefs::default();
                     self.display_read = None;
                     self.display_device_read = None;
+                    self.presence.reset(Instant::now());
                     self.push_display_prefs();
                     // The results of the last account are not kept.
                     self.search = screens::search::State::default();
@@ -777,6 +824,10 @@ impl App {
                     self.own_user = Some(account.user_id.clone());
                     self.read_indexing();
                     self.read_display_prefs();
+                    self.read_own_profile();
+                }
+                if let Event::Session(SessionEvt::OwnProfile { display_name, .. }) = &event {
+                    self.own_name = display_name.clone();
                 }
                 self.server_info.on_event(&event);
                 self.auth.on_event(&event);
@@ -985,6 +1036,25 @@ impl App {
                 }
             }
             Message::UnreadRoom(_) => Task::none(),
+            Message::UserActivity => {
+                if self.screen == Screen::Shell {
+                    let state = self.presence.on_activity(Instant::now());
+                    self.send_presence(state);
+                }
+                Task::none()
+            }
+            Message::PresenceTick => {
+                if self.screen == Screen::Shell {
+                    let state = self.presence.tick(Instant::now());
+                    self.send_presence(state);
+                    if self.resume.tick(SystemTime::now(), PRESENCE_TICK) {
+                        tracing::info!("resumed after sleep: restarting the sync");
+                        self.send(Command::Rooms(RoomsCmd::StopSync));
+                        self.send(Command::Rooms(RoomsCmd::StartSync));
+                    }
+                }
+                Task::none()
+            }
             Message::Escape { captured } => {
                 // One level per press: the open dialog, else the search, else the create form.
                 if self.overlay.is_some() {
@@ -2147,6 +2217,18 @@ impl App {
                 self.user_settings.set_invites(self.invites());
                 self.overlay = Some(Overlay::UserSettings);
             }
+            // The section is picked after the open, which resets the settings to the account tab.
+            Intent::OpenUserSettingsAt(_) if self.overlay.is_some() => {}
+            Intent::OpenUserSettingsAt(section) => {
+                self.user_settings.open(self.own_user.clone());
+                self.user_settings.set_crypto_status(self.shell.crypto());
+                self.user_settings.set_invites(self.invites());
+                // The loads it queues go out with the other settings commands.
+                let _ = self
+                    .user_settings
+                    .update(screens::user_settings::Message::Select(section));
+                self.overlay = Some(Overlay::UserSettings);
+            }
             Intent::OpenVerification => self.open_verification(Entry::VerifyDevice),
             Intent::OpenRecoverySetup => self.open_verification(Entry::SetUpRecovery),
             Intent::OpenRecoveryEnter => self.open_verification(Entry::EnterRecoveryKey),
@@ -2389,8 +2471,24 @@ impl App {
                 self.composer.view(&self.extensions, &ctx),
             )
         };
+        // The user menu: our name and avatar, then the extension items after the built-in ones
+        // and the extension badges over the avatar.
+        let (user_id, name, extra_items, badges) = match &self.own_user {
+            Some(user) => {
+                let target = UserMenuTarget { user: user.clone() };
+                (
+                    user.as_str(),
+                    self.own_name.as_deref(),
+                    self.extensions.user_menu.menu_items(&ctx, &target),
+                    self.extensions.user_avatar.views(&ctx, &target),
+                )
+            }
+            None => ("", None, Vec::new(), Vec::new()),
+        };
+        let user_menu = self.shell.user_menu(user_id, name, extra_items, badges);
         let panes = screens::shell::Panes {
             space_bar_slots,
+            user_menu,
             room_list: self.room_list.view(&self.extensions, &ctx),
             room,
             right_panel: self.shell.right_panel_open().then(|| self.right_side()),
@@ -2590,6 +2688,8 @@ impl App {
             subs.push(iced::event::listen_with(quick_switcher_shortcut));
             subs.push(iced::event::listen_with(search_shortcut));
             subs.push(iced::event::listen_with(unread_shortcut));
+            subs.push(iced::event::listen_with(user_activity));
+            subs.push(iced::time::every(PRESENCE_TICK).map(|_| Message::PresenceTick));
             // The quick switcher takes Escape from its own subscription: while it is open, the
             // press must not reach the app too, or it would also close the search underneath.
             if self.overlay != Some(Overlay::QuickSwitcher) {
@@ -3071,6 +3171,23 @@ fn search_shortcut(
     }
 }
 
+/// The user input that counts as activity for the presence: a key press, a mouse button press, a
+/// wheel scroll, or the window gaining focus. Mouse moves do not count: each one would rebuild the
+/// view. The status is not checked: input a widget captured is still input.
+fn user_activity(
+    event: iced::Event,
+    _status: iced::event::Status,
+    _window: iced::window::Id,
+) -> Option<Message> {
+    match event {
+        iced::Event::Keyboard(keyboard::Event::KeyPressed { .. })
+        | iced::Event::Mouse(iced::mouse::Event::ButtonPressed(_))
+        | iced::Event::Mouse(iced::mouse::Event::WheelScrolled { .. })
+        | iced::Event::Window(window::Event::Focused) => Some(Message::UserActivity),
+        _ => None,
+    }
+}
+
 /// The quit shortcut: Ctrl+Q (Cmd+Q on macOS) quits on every screen, as in Element. It fires
 /// even when a widget captured the key, so it works from the composer.
 fn quit_shortcut(
@@ -3225,7 +3342,7 @@ mod tests {
         BackupStatus, CrossSigningStatus, CryptoStatus, DeviceVerification, RecoveryStatus,
     };
     use lattice_core::api::rooms::{Membership, RoomPreviewInfo, RoomsCmd, RoomsEvt};
-    use lattice_core::api::session::Account;
+    use lattice_core::api::session::{Account, PresenceState};
     use lattice_core::api::timeline::TimelineCmd;
     use lattice_core::api::{
         CryptoCmd, CryptoEvt, DeviceId, EVENT_CAPACITY, Event, EventId, RequestId, SessionCmd,
@@ -3359,6 +3476,24 @@ mod tests {
         assert!(matches!(first, Some(Message::CoreStopped)), "got {first:?}");
         let second = tokio::time::timeout(WAIT, stream.next()).await.unwrap();
         assert!(second.is_none(), "stream must end after one message");
+    }
+
+    #[test]
+    fn presence_tick_in_shell_queues_set_presence() {
+        let (handle, mut endpoint) = CoreHandle::channel();
+        let mut app = App::new(Some(handle));
+        app.screen = Screen::Shell;
+        let _ = app.update(Message::PresenceTick);
+
+        let commands = sent(&mut endpoint);
+        assert!(commands.iter().any(|cmd| matches!(
+            cmd,
+            Command::Session(SessionCmd::SetPresence {
+                state: PresenceState::Online,
+                status_msg: None,
+                ..
+            })
+        )));
     }
 
     #[test]
