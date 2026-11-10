@@ -178,8 +178,6 @@ struct Row {
     name: String,
     /// The line shown under the name (may be empty).
     detail: String,
-    /// Rooms are squares, people circles.
-    square: bool,
 }
 
 /// A group of results under one heading.
@@ -609,7 +607,6 @@ fn room_row(room: &RoomSummary) -> Row {
         avatar_id: room.id.as_str().to_owned(),
         name: room.name.clone(),
         detail,
-        square: true,
     }
 }
 
@@ -624,7 +621,6 @@ fn person_row(user: &UserHit) -> Row {
         avatar_id: user.id.as_str().to_owned(),
         name,
         detail,
-        square: false,
     }
 }
 
@@ -649,7 +645,6 @@ fn public_row(room: &DirectoryRoom) -> Row {
         avatar_id: room.room.as_str().to_owned(),
         name,
         detail,
-        square: true,
     }
 }
 
@@ -694,12 +689,6 @@ fn row_view<'a>(
     let colors = &tokens.colors;
 
     let avatar = Avatar::new(&entry.avatar_id, Some(&entry.name));
-    let avatar = if entry.square {
-        avatar.square()
-    } else {
-        avatar
-    };
-
     let name = text(entry.name)
         .size(tokens.font.size_body_md)
         .color(colors.text_primary)

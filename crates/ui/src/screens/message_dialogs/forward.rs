@@ -203,9 +203,7 @@ fn row_view<'a>(room: &RoomSummary, progress: Option<Progress>) -> Element<'a, M
     let colors = &tokens.colors;
     let spacing = tokens.space.x2;
 
-    let avatar = Avatar::new(room.id.as_str(), Some(&room.name))
-        .square()
-        .view();
+    let avatar = Avatar::new(room.id.as_str(), Some(&room.name)).view();
     let name = text(room.name.clone())
         .size(tokens.font.size_root)
         .color(colors.text_primary)

@@ -325,6 +325,9 @@ w11-composer-format-insert-link = Insert link
 # Room list context menu (F14b), from element-web common|settings.
 w11-room-list-menu-settings = Settings
 
+# Room list header (D2): the icon button of the sort menu, labelled like Element's room options.
+w11-room-list-options = Room options
+
 # Space settings (F13d), from element-web room_settings|access and room_settings|visibility.
 w11-room-settings-tab-visibility = Visibility
 w11-room-settings-access-title = Access

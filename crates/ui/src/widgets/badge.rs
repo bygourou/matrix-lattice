@@ -1,8 +1,11 @@
 //! Badges (W5.3a): a count in a pill, or a plain dot, in one of three kinds. The colours come
-//! from the active tokens.
+//! from the active tokens. The shapes follow Element's NotificationDecoration: a counter is a
+//! pill of 20 px high (a 20 px circle for one character, wider with the 6 px side padding
+//! for more), a dot is 8 px.
 
+use iced::alignment::{Horizontal, Vertical};
 use iced::widget::{Space, container, text};
-use iced::{Background, Border, Color, Element};
+use iced::{Background, Border, Color, Element, Length};
 
 use crate::theme::{self, Tokens, fonts};
 
@@ -11,6 +14,9 @@ const CAP: u32 = 999;
 
 /// Side of a dot, in logical pixels.
 const DOT: f32 = 8.0;
+
+/// Height of a counter, and its minimum width, in logical pixels.
+const COUNTER: f32 = 20.0;
 
 /// What the badge means, which sets its colours.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -38,10 +44,21 @@ pub fn badge<'a, M: 'a>(count: u32, kind: Kind) -> Element<'a, M> {
     pill(count, kind).unwrap_or_else(empty)
 }
 
+/// The width of a counter showing `label`: at least [`COUNTER`] (a one-digit count is a round
+/// pill of that width), else the width of its text and padding.
+fn counter_width(label: &str) -> Length {
+    if label.chars().count() == 1 {
+        Length::Fixed(COUNTER)
+    } else {
+        Length::Shrink
+    }
+}
+
 /// The pill of `count`, or `None` for 0: the branch that decides whether a badge has any
 /// element at all.
 fn pill<'a, M: 'a>(count: u32, kind: Kind) -> Option<Element<'a, M>> {
     let label = badge_label(count)?;
+    let width = counter_width(&label);
     let tokens = theme::active();
     let (background, foreground) = colours(&tokens, kind);
     let radius = tokens.radius.full;
@@ -52,7 +69,11 @@ fn pill<'a, M: 'a>(count: u32, kind: Kind) -> Option<Element<'a, M>> {
                 .font(fonts::weight(tokens.font.weight_semibold))
                 .color(foreground),
         )
-        .padding([0.0, tokens.space.x1])
+        .height(COUNTER)
+        .width(width)
+        .padding([0.0, tokens.space.x1_5])
+        .align_x(Horizontal::Center)
+        .align_y(Vertical::Center)
         .style(move |_| container::Style {
             background: Some(Background::Color(background)),
             border: Border {
@@ -69,6 +90,18 @@ fn pill<'a, M: 'a>(count: u32, kind: Kind) -> Option<Element<'a, M>> {
 pub fn dot<'a, M: 'a>(kind: Kind) -> Element<'a, M> {
     let tokens = theme::active();
     let (background, _) = colours(&tokens, kind);
+    colour_dot(background, &tokens)
+}
+
+/// The dot of a room flagged unread without a count: 8 px, in the accent icon colour, as
+/// Element's room list shows it.
+pub fn unread_dot<'a, M: 'a>() -> Element<'a, M> {
+    let tokens = theme::active();
+    colour_dot(tokens.colors.icon_accent_primary, &tokens)
+}
+
+/// A dot filled with `background`.
+fn colour_dot<'a, M: 'a>(background: Color, tokens: &Tokens) -> Element<'a, M> {
     let radius = tokens.radius.full;
     container(Space::new().width(DOT).height(DOT))
         .style(move |_| container::Style {
@@ -108,6 +141,13 @@ mod tests {
         assert_eq!(badge_label(999).as_deref(), Some("999"));
         assert_eq!(badge_label(1000).as_deref(), Some("999+"));
         assert_eq!(badge_label(u32::MAX).as_deref(), Some("999+"));
+    }
+
+    #[test]
+    fn one_character_counter_is_a_circle() {
+        assert_eq!(counter_width("7"), Length::Fixed(COUNTER));
+        assert_eq!(counter_width("42"), Length::Shrink);
+        assert_eq!(counter_width("999+"), Length::Shrink);
     }
 
     #[test]
