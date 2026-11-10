@@ -1,6 +1,7 @@
 //! The encrypted extras store (W10): one SQLCipher file per account, with a random passphrase
-//! kept in the keyring. Features, hidden rooms, pinned rooms and hidden room list sections are rows
-//! of the `features`, `hidden_rooms`, `pinned_rooms` and `hidden_sections` tables.
+//! kept in the keyring. Features, hidden rooms, pinned rooms, hidden room list sections and saved
+//! messages are rows of the `features`, `hidden_rooms`, `pinned_rooms`, `hidden_sections` and
+//! `saved_messages` tables.
 
 use std::collections::HashSet;
 use std::fmt::Write as _;
@@ -13,8 +14,8 @@ use matrix_sdk::ruma::TransactionId;
 use rusqlite::{Connection, params};
 
 use super::error::ExtrasError;
-use crate::api::RoomId;
-use crate::api::extras::{FeatureId, HiddenRoom, RoomListSection};
+use crate::api::extras::{FeatureId, HiddenRoom, RoomListSection, SavedMessage};
+use crate::api::{EventId, MxcUri, RoomId, UserId};
 use crate::ports::{PortError, SecretStore};
 
 /// Directory under the data dir holding one directory per account.
@@ -29,6 +30,7 @@ const MIGRATIONS: &[&str] = &[
     "CREATE TABLE hidden_rooms (room_id TEXT PRIMARY KEY NOT NULL, name TEXT NOT NULL, hidden_at INTEGER NOT NULL)",
     "CREATE TABLE pinned_rooms (room_id TEXT PRIMARY KEY NOT NULL, position INTEGER NOT NULL)",
     "CREATE TABLE hidden_sections (section TEXT PRIMARY KEY NOT NULL)",
+    "CREATE TABLE saved_messages (room_id TEXT NOT NULL, event_id TEXT NOT NULL, room_name TEXT NOT NULL, sender TEXT NOT NULL, sender_name TEXT NOT NULL, sender_avatar TEXT, ts INTEGER NOT NULL, body TEXT NOT NULL, formatted_body TEXT, saved_at INTEGER NOT NULL, PRIMARY KEY (room_id, event_id))",
 ];
 
 /// The encrypted extras store of one account. Shared between the commands and the watcher.
@@ -210,6 +212,71 @@ impl ExtrasStore {
             .collect())
     }
 
+    /// Saves a message, or replaces its snapshot when it is already saved: every column is
+    /// replaced, so a saved message again takes its new `saved_at_ms`.
+    pub fn save_message(&self, message: &SavedMessage) -> Result<(), ExtrasError> {
+        self.with_conn(|conn| {
+            conn.execute(
+                "INSERT INTO saved_messages (room_id, event_id, room_name, sender, sender_name, \
+                 sender_avatar, ts, body, formatted_body, saved_at) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10) \
+                 ON CONFLICT(room_id, event_id) DO UPDATE SET room_name = excluded.room_name, \
+                 sender = excluded.sender, sender_name = excluded.sender_name, \
+                 sender_avatar = excluded.sender_avatar, ts = excluded.ts, body = excluded.body, \
+                 formatted_body = excluded.formatted_body, saved_at = excluded.saved_at",
+                params![
+                    message.room.as_str(),
+                    message.event.as_str(),
+                    &message.room_name,
+                    message.sender.as_str(),
+                    &message.sender_name,
+                    message.sender_avatar.as_ref().map(MxcUri::as_str),
+                    to_column(message.ts_ms),
+                    &message.body,
+                    &message.formatted_body,
+                    to_column(message.saved_at_ms),
+                ],
+            )
+        })?;
+        Ok(())
+    }
+
+    /// Removes a saved message. Does nothing when it is not saved.
+    pub fn remove_saved_message(&self, room: &RoomId, event: &EventId) -> Result<(), ExtrasError> {
+        self.with_conn(|conn| {
+            conn.execute(
+                "DELETE FROM saved_messages WHERE room_id = ?1 AND event_id = ?2",
+                params![room.as_str(), event.as_str()],
+            )
+        })?;
+        Ok(())
+    }
+
+    /// The saved messages, newest saved first (then by event ID).
+    pub fn saved_messages(&self) -> Result<Vec<SavedMessage>, ExtrasError> {
+        self.with_conn(|conn| {
+            let mut stmt = conn.prepare(
+                "SELECT room_id, event_id, room_name, sender, sender_name, sender_avatar, ts, body, \
+                 formatted_body, saved_at FROM saved_messages ORDER BY saved_at DESC, event_id",
+            )?;
+            let rows = stmt.query_map([], |row| {
+                Ok(SavedMessage {
+                    room: RoomId(row.get::<_, String>(0)?),
+                    event: EventId(row.get::<_, String>(1)?),
+                    room_name: row.get(2)?,
+                    sender: UserId(row.get::<_, String>(3)?),
+                    sender_name: row.get(4)?,
+                    sender_avatar: row.get::<_, Option<String>>(5)?.map(MxcUri),
+                    ts_ms: from_column(row.get(6)?),
+                    body: row.get(7)?,
+                    formatted_body: row.get(8)?,
+                    saved_at_ms: from_column(row.get(9)?),
+                })
+            })?;
+            rows.collect::<rusqlite::Result<Vec<_>>>()
+        })
+    }
+
     /// Runs `f` on the connection. For the features that come later: they add their queries
     /// here, so the lock and the error mapping live in one place.
     pub(crate) fn with_conn<T>(
@@ -258,6 +325,21 @@ fn now_millis() -> i64 {
         .map_or(0, |elapsed| {
             i64::try_from(elapsed.as_millis()).unwrap_or(i64::MAX)
         })
+}
+
+/// Milliseconds since the Unix epoch, now, for the `saved_at_ms` of a saved message.
+pub(super) fn now_millis_u64() -> u64 {
+    u64::try_from(now_millis()).unwrap_or(0)
+}
+
+/// A `u64` as an SQLite integer. Values past `i64::MAX` are not expected: they are clamped.
+fn to_column(value: u64) -> i64 {
+    i64::try_from(value).unwrap_or(i64::MAX)
+}
+
+/// An SQLite integer as a `u64`, negative values read as 0.
+fn from_column(value: i64) -> u64 {
+    u64::try_from(value).unwrap_or(0)
 }
 
 /// Lowercase hex of the bytes of `text`.
@@ -483,7 +565,7 @@ mod tests {
 
         let store = ExtrasStore::open(&path, KEY).unwrap();
 
-        assert_eq!(schema_version(&store), 4);
+        assert_eq!(schema_version(&store), 5);
         assert_eq!(store.enabled_features().unwrap(), vec![FeatureId::PinRooms]);
         let room = RoomId::from("!general:example.org");
         store.hide_room(&room, "General").unwrap();
@@ -510,7 +592,7 @@ mod tests {
 
         let store = ExtrasStore::open(&path, KEY).unwrap();
 
-        assert_eq!(schema_version(&store), 4);
+        assert_eq!(schema_version(&store), 5);
         assert_eq!(
             store.hidden_rooms().unwrap(),
             vec![HiddenRoom {
@@ -544,7 +626,7 @@ mod tests {
 
         let store = ExtrasStore::open(&path, KEY).unwrap();
 
-        assert_eq!(schema_version(&store), 4);
+        assert_eq!(schema_version(&store), 5);
         assert_eq!(
             store.pinned_rooms().unwrap(),
             vec![RoomId::from("!a:example.org")]
@@ -556,6 +638,134 @@ mod tests {
         assert_eq!(
             store.hidden_sections().unwrap(),
             vec![RoomListSection::Unreads]
+        );
+    }
+
+    #[test]
+    fn migration_v4_to_v5_keeps_hidden_sections() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("extras.sqlite");
+        {
+            // A store written by the fourth version: every table but saved messages.
+            let conn = Connection::open(&path).unwrap();
+            conn.pragma_update(None, "key", KEY).unwrap();
+            for sql in &MIGRATIONS[..4] {
+                conn.execute_batch(sql).unwrap();
+            }
+            conn.pragma_update(None, "user_version", 4).unwrap();
+            conn.execute(
+                "INSERT INTO hidden_sections (section) VALUES ('unreads')",
+                [],
+            )
+            .unwrap();
+        }
+
+        let store = ExtrasStore::open(&path, KEY).unwrap();
+
+        assert_eq!(schema_version(&store), 5);
+        assert_eq!(
+            store.hidden_sections().unwrap(),
+            vec![RoomListSection::Unreads]
+        );
+        assert!(store.saved_messages().unwrap().is_empty());
+        store
+            .save_message(&saved("!a:example.org", "$a", 1))
+            .unwrap();
+        assert_eq!(store.saved_messages().unwrap().len(), 1);
+    }
+
+    /// A saved text message of `event` in `room`, saved at `saved_at_ms`.
+    fn saved(room: &str, event: &str, saved_at_ms: u64) -> SavedMessage {
+        SavedMessage {
+            room: RoomId::from(room),
+            event: EventId::from(event),
+            room_name: "General".to_owned(),
+            sender: UserId::from("@alice:example.org"),
+            sender_name: "Alice".to_owned(),
+            sender_avatar: None,
+            ts_ms: 1_000,
+            body: format!("body of {event}"),
+            formatted_body: None,
+            saved_at_ms,
+        }
+    }
+
+    #[test]
+    fn saved_messages_newest_first() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("extras.sqlite");
+        let store = ExtrasStore::open(&path, KEY).unwrap();
+        store
+            .save_message(&saved("!r:example.org", "$a", 1))
+            .unwrap();
+        store
+            .save_message(&saved("!r:example.org", "$b", 3))
+            .unwrap();
+        store
+            .save_message(&saved("!r:example.org", "$c", 2))
+            .unwrap();
+
+        let events: Vec<EventId> = store
+            .saved_messages()
+            .unwrap()
+            .into_iter()
+            .map(|message| message.event)
+            .collect();
+
+        assert_eq!(
+            events,
+            vec![
+                EventId::from("$b"),
+                EventId::from("$c"),
+                EventId::from("$a"),
+            ]
+        );
+    }
+
+    #[test]
+    fn save_again_updates_and_moves_to_top() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("extras.sqlite");
+        let store = ExtrasStore::open(&path, KEY).unwrap();
+        let mut first = saved("!r:example.org", "$a", 1);
+        first.formatted_body = Some("<i>old</i>".to_owned());
+        store.save_message(&first).unwrap();
+        store
+            .save_message(&saved("!r:example.org", "$b", 2))
+            .unwrap();
+        let mut edited = saved("!r:example.org", "$a", 3);
+        edited.body = "edited snapshot".to_owned();
+        edited.sender_avatar = Some(MxcUri::from("mxc://example.org/avatar"));
+        // The new snapshot has no HTML: the old formatted body must not survive the update.
+        edited.formatted_body = None;
+
+        store.save_message(&edited).unwrap();
+
+        assert_eq!(
+            store.saved_messages().unwrap(),
+            vec![edited, saved("!r:example.org", "$b", 2)]
+        );
+    }
+
+    #[test]
+    fn remove_saved_message_deletes_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("extras.sqlite");
+        let store = ExtrasStore::open(&path, KEY).unwrap();
+        let (room, a) = (RoomId::from("!r:example.org"), EventId::from("$a"));
+        store
+            .save_message(&saved("!r:example.org", "$a", 1))
+            .unwrap();
+        store
+            .save_message(&saved("!r:example.org", "$b", 2))
+            .unwrap();
+
+        store.remove_saved_message(&room, &a).unwrap();
+        store.remove_saved_message(&room, &a).unwrap();
+
+        assert_eq!(
+            store.saved_messages().unwrap(),
+            vec![saved("!r:example.org", "$b", 2)]
         );
     }
 

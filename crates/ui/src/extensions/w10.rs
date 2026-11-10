@@ -1,24 +1,33 @@
 //! Entries contributed by W10. Owned by W10.
 
-use iced::Element;
+use iced::alignment::Horizontal;
+use iced::widget::container;
+use iced::{Element, Length};
 use lattice_core::api::FeatureId;
 use lattice_core::api::rooms::{RoomListFilter, RoomSort};
 
 use super::{
-    ExtCtx, Extension, MenuItem, RoomListTarget, RoomTarget, SettingsScope, SettingsTarget,
-    SpaceBarTarget,
+    ExtCtx, Extension, MenuItem, MessageTarget, RoomListTarget, RoomTarget, SettingsScope,
+    SettingsTarget, SpaceBarTarget,
 };
 use crate::screens::extras::{Message, pinned_rooms, settings};
 use crate::screens::room_list;
 use crate::t;
+use crate::widgets::icon::{self, Icon};
 use crate::widgets::menu::Item;
+use crate::widgets::tooltip::Position;
+
+/// Side of the Saved messages button's icon, in logical pixels.
+const SAVED_ICON_SIZE: f32 = 20.0;
 
 /// Registers the W10 entries in the extension registries.
 pub fn register(extensions: &mut super::Extensions) {
     extensions.settings_tabs.register(Box::new(FeaturesTab));
     extensions.room_menu.register(Box::new(HideRoomEntry));
     extensions.room_menu.register(Box::new(PinRoomEntry));
+    extensions.message_menu.register(Box::new(SaveMessageEntry));
     extensions.space_bar.register(Box::new(PinnedRoomsSlot));
+    extensions.space_bar.register(Box::new(SavedMessagesButton));
     extensions.room_list_sections.register(Box::new(LatestChip));
 }
 
@@ -113,6 +122,71 @@ impl Extension<SpaceBarTarget> for PinnedRoomsSlot {
     }
 }
 
+/// The Save message or Remove from saved messages entry of the message context menu, with the
+/// SaveMessage feature on.
+struct SaveMessageEntry;
+
+impl Extension<MessageTarget> for SaveMessageEntry {
+    fn key(&self) -> &'static str {
+        "w10.save-message"
+    }
+
+    fn menu_items(&self, ctx: &ExtCtx<'_>, target: &MessageTarget) -> Vec<MenuItem> {
+        if !ctx.extras.is_enabled(FeatureId::SaveMessage) {
+            return Vec::new();
+        }
+        let (label, message) = if ctx.extras.is_message_saved(&target.room, &target.event) {
+            (
+                t!("w10-unsave-message"),
+                Message::RemoveSavedMessage(target.room.clone(), target.event.clone()),
+            )
+        } else {
+            (
+                t!("w10-save-message"),
+                Message::SaveMessage(target.room.clone(), target.event.clone()),
+            )
+        };
+        vec![Item::Action {
+            label,
+            icon: None,
+            on_select: Some(crate::app::Message::Extras(message)),
+            destructive: false,
+        }]
+    }
+}
+
+/// The Saved messages button of the space bar, below the pinned rooms, with the SaveMessage
+/// feature on. It opens the saved messages dialog.
+struct SavedMessagesButton;
+
+impl Extension<SpaceBarTarget> for SavedMessagesButton {
+    fn key(&self) -> &'static str {
+        "w10.saved-messages"
+    }
+
+    fn view<'a>(
+        &'a self,
+        ctx: &ExtCtx<'a>,
+        _target: &SpaceBarTarget,
+    ) -> Option<Element<'a, crate::app::Message>> {
+        if !ctx.extras.is_enabled(FeatureId::SaveMessage) {
+            return None;
+        }
+        let button: Element<'a, Message> = icon::icon_button_labelled_at(
+            Icon::Favourite,
+            SAVED_ICON_SIZE,
+            Some(Message::OpenSavedMessages),
+            &t!("w10-saved-messages"),
+            Position::Right,
+        );
+        let centred: Element<'a, Message> = container(button)
+            .width(Length::Fill)
+            .align_x(Horizontal::Center)
+            .into();
+        Some(centred.map(crate::app::Message::Extras))
+    }
+}
+
 /// The Latest chip at the end of the room list's chips, with the RoomListSections feature on and
 /// Latest not hidden. It shows every room, newest first; it is selected while the query is that.
 struct LatestChip;
@@ -149,7 +223,7 @@ mod tests {
     use crate::screens::{call, extras};
     use lattice_core::api::extras::RoomListSection;
     use lattice_core::api::rooms::RoomListQuery;
-    use lattice_core::api::{Event, ExtrasEvt, RoomId};
+    use lattice_core::api::{Event, EventId, ExtrasEvt, RoomId, UserId};
 
     #[test]
     fn settings_tab_registered_for_user_scope_only() {
@@ -328,6 +402,123 @@ mod tests {
         extras.on_event(&Event::Extras(ExtrasEvt::PinnedRooms {
             request: None,
             rooms: vec![pinned("!a:example.org"), pinned("!b:example.org")],
+        }));
+        let ctx = ExtCtx {
+            extras: &extras,
+            call: &call,
+        };
+        assert_eq!(extensions.space_bar.views(&ctx, &target).len(), 1);
+
+        extras.on_event(&Event::Extras(ExtrasEvt::Features {
+            request: None,
+            enabled: Vec::new(),
+        }));
+        let ctx = ExtCtx {
+            extras: &extras,
+            call: &call,
+        };
+        assert!(extensions.space_bar.views(&ctx, &target).is_empty());
+    }
+
+    fn saved(room: &str, event: &str) -> lattice_core::api::extras::SavedMessage {
+        lattice_core::api::extras::SavedMessage {
+            room: RoomId::from(room),
+            event: EventId::from(event),
+            room_name: "Room".to_owned(),
+            sender: UserId::from("@someone:example.org"),
+            sender_name: "Someone".to_owned(),
+            sender_avatar: None,
+            ts_ms: 1_700_000_000_000,
+            body: "Hello".to_owned(),
+            formatted_body: None,
+            saved_at_ms: 1_700_000_001_000,
+        }
+    }
+
+    #[test]
+    fn message_menu_offers_save_then_remove_only_when_enabled() {
+        let extensions = Extensions::new();
+        assert!(extensions.message_menu.keys().contains(&"w10.save-message"));
+        let target = MessageTarget {
+            room: RoomId::from("!room:example.org"),
+            event: EventId::from("$event"),
+        };
+        let call: call::State = Default::default();
+        let mut extras: extras::State = Default::default();
+        let ctx = ExtCtx {
+            extras: &extras,
+            call: &call,
+        };
+        assert!(extensions.message_menu.menu_items(&ctx, &target).is_empty());
+
+        extras.on_event(&Event::Extras(ExtrasEvt::Features {
+            request: None,
+            enabled: vec![FeatureId::SaveMessage],
+        }));
+        let ctx = ExtCtx {
+            extras: &extras,
+            call: &call,
+        };
+        let items = extensions.message_menu.menu_items(&ctx, &target);
+        match items.as_slice() {
+            [
+                Item::Action {
+                    label,
+                    on_select: Some(crate::app::Message::Extras(Message::SaveMessage(room, event))),
+                    destructive: false,
+                    ..
+                },
+            ] => {
+                assert_eq!(label, "Save message");
+                assert_eq!(room, &target.room);
+                assert_eq!(event, &target.event);
+            }
+            other => panic!("expected a Save message action, got {}", other.len()),
+        }
+
+        extras.on_event(&Event::Extras(ExtrasEvt::SavedMessages {
+            request: None,
+            messages: vec![saved("!room:example.org", "$event")],
+        }));
+        let ctx = ExtCtx {
+            extras: &extras,
+            call: &call,
+        };
+        let items = extensions.message_menu.menu_items(&ctx, &target);
+        match items.as_slice() {
+            [
+                Item::Action {
+                    label,
+                    on_select:
+                        Some(crate::app::Message::Extras(Message::RemoveSavedMessage(room, event))),
+                    ..
+                },
+            ] => {
+                assert_eq!(label, "Remove from saved messages");
+                assert_eq!(room, &target.room);
+                assert_eq!(event, &target.event);
+            }
+            other => panic!("expected a Remove action, got {}", other.len()),
+        }
+    }
+
+    #[test]
+    fn saved_messages_button_shown_only_when_the_feature_is_on() {
+        let extensions = Extensions::new();
+        assert!(extensions.space_bar.keys().contains(&"w10.saved-messages"));
+        let call: call::State = Default::default();
+        let mut extras: extras::State = Default::default();
+        let target = SpaceBarTarget;
+
+        let ctx = ExtCtx {
+            extras: &extras,
+            call: &call,
+        };
+        assert!(extensions.space_bar.views(&ctx, &target).is_empty());
+
+        extras.on_event(&Event::Extras(ExtrasEvt::Features {
+            request: None,
+            enabled: vec![FeatureId::SaveMessage],
         }));
         let ctx = ExtCtx {
             extras: &extras,

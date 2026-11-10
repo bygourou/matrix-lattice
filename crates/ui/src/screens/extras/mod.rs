@@ -6,17 +6,20 @@
 
 pub mod hidden_rooms;
 pub mod pinned_rooms;
+pub mod saved_messages;
 pub mod sections;
 pub mod settings;
 
 use std::collections::BTreeSet;
 
 use iced::{Element, Task};
-use lattice_core::api::extras::{HiddenRoom, PinnedRoom, RoomListSection};
+use lattice_core::api::extras::{HiddenRoom, PinnedRoom, RoomListSection, SavedMessage};
 use lattice_core::api::rooms::RoomListFilter;
 use lattice_core::api::{
     Area, Command, Event, EventId, ExtrasCmd, ExtrasEvt, FeatureId, RequestId, RoomId,
 };
+
+use crate::t;
 
 /// Screen state.
 #[derive(Debug, Default)]
@@ -62,6 +65,20 @@ pub struct State {
     sections_reverting: bool,
     /// Whether the last change of the sections failed.
     sections_error: bool,
+    /// The saved messages, newest saved first, as the core last answered (or as changed since,
+    /// by a remove).
+    saved_messages: Vec<SavedMessage>,
+    /// The save, remove and read requests of the saved messages awaiting an answer.
+    saved_pending: Vec<RequestId>,
+    /// The last save, remove or read of the saved messages queued: only its answer replaces the
+    /// list.
+    saved_latest: Option<RequestId>,
+    /// The read queued after a failed save or remove, to show the stored list again.
+    saved_refetch: Option<RequestId>,
+    /// Whether the last save, remove or read of the saved messages failed.
+    saved_error: bool,
+    /// The text of the saved messages search, as typed.
+    saved_query: String,
     /// The settings page shown.
     page: SettingsPage,
     /// Commands waiting for the app to send them.
@@ -102,6 +119,16 @@ pub enum Message {
     OpenPinnedRoom(RoomId),
     /// The user switched a room list section on or off (the bool is `visible`).
     ToggleSection(RoomListSection, bool),
+    /// The user chose Save message in a message menu.
+    SaveMessage(RoomId, EventId),
+    /// The user chose Remove from saved messages in a message menu, or Remove on a saved message.
+    RemoveSavedMessage(RoomId, EventId),
+    /// The user clicked the Saved messages button of the space bar.
+    OpenSavedMessages,
+    /// The user typed in the saved messages search.
+    SavedSearch(String),
+    /// The user chose Jump on a saved message.
+    JumpToSaved(RoomId, EventId),
 }
 
 /// What the mods ask the app to do (drained by the app after each update).
@@ -116,6 +143,8 @@ pub enum Intent {
         /// Event to show.
         event: EventId,
     },
+    /// Opens the extras dialog (the saved messages button of the space bar).
+    OpenOverlay,
 }
 
 impl State {
@@ -140,6 +169,12 @@ impl State {
         self.sections_latest = None;
         self.sections_reverting = false;
         self.sections_error = false;
+        self.saved_messages.clear();
+        self.saved_pending.clear();
+        self.saved_latest = None;
+        self.saved_refetch = None;
+        self.saved_error = false;
+        self.saved_query.clear();
         self.outbox.push(Command::Extras(ExtrasCmd::GetFeatures {
             request: RequestId::next(),
         }));
@@ -149,6 +184,7 @@ impl State {
             .push(Command::Extras(ExtrasCmd::GetRoomListSections {
                 request: RequestId::next(),
             }));
+        self.queue_saved(|request| ExtrasCmd::GetSavedMessages { request });
     }
 
     /// Whether `feature` is on. False while the features are not loaded.
@@ -244,6 +280,21 @@ impl State {
                 // An empty push (logout) always applies: the answers in flight will fail.
                 None if self.pinned_pending.is_empty() || rooms.is_empty() => {
                     self.pinned_rooms = rooms.clone()
+                }
+                None => {}
+            },
+            Event::Extras(ExtrasEvt::SavedMessages { request, messages }) => match request {
+                Some(request) => {
+                    self.saved_pending.retain(|pending| pending != request);
+                    // An older answer would undo a later save or remove still in flight.
+                    if self.saved_latest == Some(*request) {
+                        self.saved_messages = messages.clone();
+                    }
+                }
+                // A push could undo an optimistic remove: the answers in flight bring fresh data.
+                // An empty push (logout) always applies: the answers in flight will fail.
+                None if self.saved_pending.is_empty() || messages.is_empty() => {
+                    self.saved_messages = messages.clone()
                 }
                 None => {}
             },
@@ -352,6 +403,23 @@ impl State {
                         request: refetch,
                     }));
             }
+            Event::Error {
+                area: Area::Extras,
+                request: Some(request),
+                ..
+            } if self.saved_pending.contains(request) => {
+                self.saved_pending.retain(|pending| pending != request);
+                // Only a failed latest change shows the error and reverts the list; the refetch
+                // fails at most once.
+                if self.saved_latest == Some(*request) {
+                    self.saved_error = true;
+                    if self.saved_refetch != Some(*request) {
+                        let refetch =
+                            self.queue_saved(|request| ExtrasCmd::GetSavedMessages { request });
+                        self.saved_refetch = Some(refetch);
+                    }
+                }
+            }
             _ => {}
         }
     }
@@ -377,8 +445,75 @@ impl State {
             Message::UnpinRoom(room) => self.unpin_room(room),
             Message::OpenPinnedRoom(room) => self.intents.push(Intent::OpenRoom(room)),
             Message::ToggleSection(section, visible) => self.toggle_section(section, visible),
+            Message::SaveMessage(room, event) => self.save_message(room, event),
+            Message::RemoveSavedMessage(room, event) => self.remove_saved_message(room, event),
+            Message::OpenSavedMessages => self.intents.push(Intent::OpenOverlay),
+            Message::SavedSearch(query) => self.saved_query = query,
+            Message::JumpToSaved(room, event) => {
+                self.intents.push(Intent::JumpToEvent { room, event })
+            }
         }
         Task::none()
+    }
+
+    /// Queues the save of a message. The core gives the snapshot; the list is refreshed by its
+    /// answer.
+    fn save_message(&mut self, room: RoomId, event: EventId) {
+        self.saved_error = false;
+        self.queue_saved(|request| ExtrasCmd::SaveMessage {
+            request,
+            room,
+            event,
+        });
+    }
+
+    /// Removes the message from the saved list at once and queues the removal.
+    fn remove_saved_message(&mut self, room: RoomId, event: EventId) {
+        self.saved_messages
+            .retain(|saved| saved.room != room || saved.event != event);
+        self.saved_error = false;
+        self.queue_saved(|request| ExtrasCmd::RemoveSavedMessage {
+            request,
+            room,
+            event,
+        });
+    }
+
+    /// Whether the message `event` of `room` is in the saved messages list.
+    pub fn is_message_saved(&self, room: &RoomId, event: &EventId) -> bool {
+        self.saved_messages
+            .iter()
+            .any(|saved| &saved.room == room && &saved.event == event)
+    }
+
+    /// The saved messages the search shows, newest saved first: all of them while the query is
+    /// empty, else those whose sender, sender name, room name or body contains it, ignoring case.
+    pub fn filtered_saved(&self) -> Vec<&SavedMessage> {
+        let query = self.saved_query.trim().to_lowercase();
+        self.saved_messages
+            .iter()
+            .filter(|saved| {
+                query.is_empty()
+                    || [
+                        saved.sender_name.as_str(),
+                        saved.sender.as_str(),
+                        saved.room_name.as_str(),
+                        saved.body.as_str(),
+                    ]
+                    .iter()
+                    .any(|field| field.to_lowercase().contains(&query))
+            })
+            .collect()
+    }
+
+    /// The title of the extras dialog.
+    pub fn overlay_title(&self) -> String {
+        t!("w10-saved-messages")
+    }
+
+    /// The body of the extras dialog: the saved messages page.
+    pub fn overlay_view(&self) -> Element<'_, Message> {
+        saved_messages::view(self)
     }
 
     /// Queues the pin of `room`. The core gives the summary; the list is refreshed by its answer.
@@ -438,6 +573,16 @@ impl State {
         request
     }
 
+    /// Queues a saved messages command with a new request, which becomes the latest one, and
+    /// returns that request.
+    fn queue_saved(&mut self, command: impl FnOnce(RequestId) -> ExtrasCmd) -> RequestId {
+        let request = RequestId::next();
+        self.saved_pending.push(request);
+        self.saved_latest = Some(request);
+        self.outbox.push(Command::Extras(command(request)));
+        request
+    }
+
     /// Applies a switch optimistically and queues the change for the core.
     fn toggle(&mut self, feature: FeatureId, enabled: bool) {
         // The switches are disabled until the set is loaded.
@@ -493,7 +638,7 @@ impl State {
 
 #[cfg(test)]
 mod tests {
-    use lattice_core::api::FeatureId;
+    use lattice_core::api::{FeatureId, UserId};
 
     use super::*;
 
@@ -535,10 +680,11 @@ mod tests {
                 Command::Extras(ExtrasCmd::GetHiddenRooms { .. }),
                 Command::Extras(ExtrasCmd::GetPinnedRooms { .. }),
                 Command::Extras(ExtrasCmd::GetRoomListSections { .. }),
+                Command::Extras(ExtrasCmd::GetSavedMessages { .. }),
             ] => {}
             other => panic!(
-                "expected GetFeatures, GetHiddenRooms, GetPinnedRooms then GetRoomListSections, \
-                 got {other:?}"
+                "expected GetFeatures, GetHiddenRooms, GetPinnedRooms, GetRoomListSections then \
+                 GetSavedMessages, got {other:?}"
             ),
         }
     }
@@ -1151,5 +1297,278 @@ mod tests {
         assert!(state.shows_latest_chip());
         state.on_event(&features(&[]));
         assert!(!state.shows_latest_chip());
+    }
+
+    fn saved(room: &str, event: &str, sender: &str, room_name: &str, body: &str) -> SavedMessage {
+        SavedMessage {
+            room: RoomId::from(room),
+            event: EventId::from(event),
+            room_name: room_name.to_owned(),
+            sender: UserId::from("@someone:example.org"),
+            sender_name: sender.to_owned(),
+            sender_avatar: None,
+            ts_ms: 1_700_000_000_000,
+            body: body.to_owned(),
+            formatted_body: None,
+            saved_at_ms: 1_700_000_100_000,
+        }
+    }
+
+    fn saved_event(request: Option<RequestId>, messages: Vec<SavedMessage>) -> Event {
+        Event::Extras(ExtrasEvt::SavedMessages { request, messages })
+    }
+
+    /// The single queued extras command, a saved messages one.
+    fn only_saved(state: &mut State) -> ExtrasCmd {
+        match state.take_outbox().as_slice() {
+            [Command::Extras(command)] => command.clone(),
+            other => panic!("expected one extras command, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn save_queues_command_and_answer_fills_list() {
+        let mut state = loaded();
+        let _ = state.update(Message::SaveMessage(
+            RoomId::from("!a:example.org"),
+            EventId::from("$one"),
+        ));
+        let request = match only_saved(&mut state) {
+            ExtrasCmd::SaveMessage {
+                request,
+                room,
+                event,
+            } => {
+                assert_eq!(
+                    (room, event),
+                    (RoomId::from("!a:example.org"), EventId::from("$one"))
+                );
+                request
+            }
+            other => panic!("expected SaveMessage, got {other:?}"),
+        };
+        assert!(!state.is_message_saved(&RoomId::from("!a:example.org"), &EventId::from("$one")));
+        state.on_event(&saved_event(
+            Some(request),
+            vec![saved("!a:example.org", "$one", "Alice", "A", "Hello")],
+        ));
+        assert!(state.is_message_saved(&RoomId::from("!a:example.org"), &EventId::from("$one")));
+    }
+
+    #[test]
+    fn remove_is_optimistic_and_queues_command() {
+        let mut state = loaded();
+        state.on_event(&saved_event(
+            None,
+            vec![
+                saved("!a:example.org", "$one", "Alice", "A", "Hello"),
+                saved("!a:example.org", "$two", "Bob", "A", "World"),
+            ],
+        ));
+        let _ = state.update(Message::RemoveSavedMessage(
+            RoomId::from("!a:example.org"),
+            EventId::from("$one"),
+        ));
+        assert!(!state.is_message_saved(&RoomId::from("!a:example.org"), &EventId::from("$one")));
+        assert!(state.is_message_saved(&RoomId::from("!a:example.org"), &EventId::from("$two")));
+        match only_saved(&mut state) {
+            ExtrasCmd::RemoveSavedMessage { room, event, .. } => {
+                assert_eq!(
+                    (room, event),
+                    (RoomId::from("!a:example.org"), EventId::from("$one"))
+                );
+            }
+            other => panic!("expected RemoveSavedMessage, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn older_saved_answer_is_ignored_while_later_request_pending() {
+        let mut state = loaded();
+        let _ = state.update(Message::SaveMessage(
+            RoomId::from("!a:example.org"),
+            EventId::from("$one"),
+        ));
+        let first = match only_saved(&mut state) {
+            ExtrasCmd::SaveMessage { request, .. } => request,
+            other => panic!("expected SaveMessage, got {other:?}"),
+        };
+        let _ = state.update(Message::SaveMessage(
+            RoomId::from("!a:example.org"),
+            EventId::from("$two"),
+        ));
+        let _ = only_saved(&mut state);
+        state.on_event(&saved_event(
+            Some(first),
+            vec![saved("!a:example.org", "$one", "Alice", "A", "Hello")],
+        ));
+        assert!(state.saved_messages.is_empty());
+    }
+
+    #[test]
+    fn saved_push_ignored_while_pending_applied_when_idle_and_when_empty() {
+        let mut state = loaded();
+        let _ = state.update(Message::SaveMessage(
+            RoomId::from("!a:example.org"),
+            EventId::from("$one"),
+        ));
+        let request = match only_saved(&mut state) {
+            ExtrasCmd::SaveMessage { request, .. } => request,
+            other => panic!("expected SaveMessage, got {other:?}"),
+        };
+        state.on_event(&saved_event(
+            None,
+            vec![saved("!b:example.org", "$b", "Bob", "B", "Pushed")],
+        ));
+        assert!(state.saved_messages.is_empty());
+
+        state.on_event(&saved_event(
+            Some(request),
+            vec![saved("!a:example.org", "$one", "Alice", "A", "Hello")],
+        ));
+        state.on_event(&saved_event(
+            None,
+            vec![saved("!b:example.org", "$b", "Bob", "B", "Pushed")],
+        ));
+        assert_eq!(state.saved_messages.len(), 1);
+        assert!(state.is_message_saved(&RoomId::from("!b:example.org"), &EventId::from("$b")));
+    }
+
+    #[test]
+    fn empty_saved_push_applies_while_pending() {
+        let mut state = loaded();
+        state.on_event(&saved_event(
+            None,
+            vec![saved("!a:example.org", "$one", "Alice", "A", "Hello")],
+        ));
+        let _ = state.update(Message::SaveMessage(
+            RoomId::from("!a:example.org"),
+            EventId::from("$two"),
+        ));
+        let _ = state.take_outbox();
+
+        // The logout push: the request in flight will fail, the old messages must go now.
+        state.on_event(&saved_event(None, Vec::new()));
+        assert!(state.saved_messages.is_empty());
+    }
+
+    #[test]
+    fn error_on_latest_saved_change_queues_one_refetch_and_sets_error() {
+        let mut state = loaded();
+        let _ = state.update(Message::SaveMessage(
+            RoomId::from("!a:example.org"),
+            EventId::from("$one"),
+        ));
+        let request = match only_saved(&mut state) {
+            ExtrasCmd::SaveMessage { request, .. } => request,
+            other => panic!("expected SaveMessage, got {other:?}"),
+        };
+        let error = |request| Event::Error {
+            area: Area::Extras,
+            request: Some(request),
+            kind: lattice_core::api::ErrorKind::Network,
+        };
+        state.on_event(&error(request));
+        assert!(state.saved_error);
+        let refetch = match only_saved(&mut state) {
+            ExtrasCmd::GetSavedMessages { request } => request,
+            other => panic!("expected GetSavedMessages, got {other:?}"),
+        };
+        // A failing refetch queues nothing more.
+        state.on_event(&error(refetch));
+        assert!(state.saved_error);
+        assert!(state.take_outbox().is_empty());
+    }
+
+    #[test]
+    fn saved_error_cleared_by_next_save() {
+        let mut state = loaded();
+        let _ = state.update(Message::RemoveSavedMessage(
+            RoomId::from("!a:example.org"),
+            EventId::from("$one"),
+        ));
+        let request = match only_saved(&mut state) {
+            ExtrasCmd::RemoveSavedMessage { request, .. } => request,
+            other => panic!("expected RemoveSavedMessage, got {other:?}"),
+        };
+        state.on_event(&Event::Error {
+            area: Area::Extras,
+            request: Some(request),
+            kind: lattice_core::api::ErrorKind::Network,
+        });
+        assert!(state.saved_error);
+        let _ = state.update(Message::SaveMessage(
+            RoomId::from("!a:example.org"),
+            EventId::from("$one"),
+        ));
+        assert!(!state.saved_error);
+    }
+
+    #[test]
+    fn filter_matches_sender_room_and_body_ignoring_case() {
+        let mut state = loaded();
+        state.on_event(&saved_event(
+            None,
+            vec![
+                saved(
+                    "!a:example.org",
+                    "$one",
+                    "Alice",
+                    "General",
+                    "Lunch at noon",
+                ),
+                saved("!d:example.org", "$two", "Bob", "Design", "Mockups"),
+                saved(
+                    "!a:example.org",
+                    "$three",
+                    "Carol",
+                    "General",
+                    "Final DESIGN review",
+                ),
+            ],
+        ));
+        assert_eq!(state.filtered_saved().len(), 3);
+
+        state.saved_query = "  alice ".to_owned();
+        let found: Vec<&str> = state
+            .filtered_saved()
+            .iter()
+            .map(|saved| saved.body.as_str())
+            .collect();
+        assert_eq!(found, ["Lunch at noon"]);
+
+        state.saved_query = "design".to_owned();
+        let found: Vec<&str> = state
+            .filtered_saved()
+            .iter()
+            .map(|saved| saved.body.as_str())
+            .collect();
+        assert_eq!(found, ["Mockups", "Final DESIGN review"]);
+
+        let _ = state.update(Message::SavedSearch("zzz".to_owned()));
+        assert!(state.filtered_saved().is_empty());
+    }
+
+    #[test]
+    fn open_saved_messages_pushes_open_overlay_intent() {
+        let mut state = loaded();
+        let _ = state.update(Message::OpenSavedMessages);
+        assert_eq!(state.take_intents(), vec![Intent::OpenOverlay]);
+    }
+
+    #[test]
+    fn jump_to_saved_pushes_jump_intent() {
+        let mut state = loaded();
+        let _ = state.update(Message::JumpToSaved(
+            RoomId::from("!a:example.org"),
+            EventId::from("$one"),
+        ));
+        assert_eq!(
+            state.take_intents(),
+            vec![Intent::JumpToEvent {
+                room: RoomId::from("!a:example.org"),
+                event: EventId::from("$one"),
+            }]
+        );
     }
 }

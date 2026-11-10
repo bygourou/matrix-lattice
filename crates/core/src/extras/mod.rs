@@ -4,6 +4,7 @@ mod error;
 mod features;
 mod hidden;
 mod pinned;
+mod saved;
 mod sections;
 mod store;
 
@@ -58,6 +59,17 @@ impl AreaHandler for ExtrasHandler {
                 section,
                 visible,
             } => sections::set(&self.state, request, section, visible, ctx).await,
+            ExtrasCmd::SaveMessage {
+                request,
+                room,
+                event,
+            } => saved::save(&self.state, request, room, event, ctx).await,
+            ExtrasCmd::RemoveSavedMessage {
+                request,
+                room,
+                event,
+            } => saved::remove(&self.state, request, room, event, ctx).await,
+            ExtrasCmd::GetSavedMessages { request } => saved::get(&self.state, request, ctx).await,
         }
     }
 
