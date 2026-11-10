@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 
-use lattice_core::api::extras::{HiddenRoom, PinnedRoom};
+use lattice_core::api::extras::{HiddenRoom, PinnedRoom, RoomListSection};
 use lattice_core::api::{FeatureId, RoomId};
 
 /// No feature on: the account as it is after login.
@@ -20,6 +20,19 @@ pub fn some_enabled() -> BTreeSet<FeatureId> {
 /// The features on for the hidden rooms pages: the HideRoom feature, so its page is listed.
 pub fn hide_room_on() -> BTreeSet<FeatureId> {
     [FeatureId::HideRoom].into_iter().collect()
+}
+
+/// The features on for the room list sections page: the RoomListSections feature, so its page
+/// is listed.
+pub fn room_list_sections_on() -> BTreeSet<FeatureId> {
+    [FeatureId::RoomListSections].into_iter().collect()
+}
+
+/// Two room list sections hidden: People and Latest.
+pub fn sections_some_hidden() -> BTreeSet<RoomListSection> {
+    [RoomListSection::People, RoomListSection::Latest]
+        .into_iter()
+        .collect()
 }
 
 /// No hidden room.

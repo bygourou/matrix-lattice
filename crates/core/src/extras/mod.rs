@@ -4,6 +4,7 @@ mod error;
 mod features;
 mod hidden;
 mod pinned;
+mod sections;
 mod store;
 
 pub use error::ExtrasError;
@@ -49,6 +50,14 @@ impl AreaHandler for ExtrasHandler {
                 pinned::unpin(&self.state, request, room, ctx).await
             }
             ExtrasCmd::GetPinnedRooms { request } => pinned::get(&self.state, request, ctx).await,
+            ExtrasCmd::GetRoomListSections { request } => {
+                sections::get(&self.state, request, ctx).await
+            }
+            ExtrasCmd::SetRoomListSection {
+                request,
+                section,
+                visible,
+            } => sections::set(&self.state, request, section, visible, ctx).await,
         }
     }
 

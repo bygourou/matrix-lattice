@@ -6,12 +6,14 @@
 
 pub mod hidden_rooms;
 pub mod pinned_rooms;
+pub mod sections;
 pub mod settings;
 
 use std::collections::BTreeSet;
 
 use iced::{Element, Task};
-use lattice_core::api::extras::{HiddenRoom, PinnedRoom};
+use lattice_core::api::extras::{HiddenRoom, PinnedRoom, RoomListSection};
+use lattice_core::api::rooms::RoomListFilter;
 use lattice_core::api::{
     Area, Command, Event, EventId, ExtrasCmd, ExtrasEvt, FeatureId, RequestId, RoomId,
 };
@@ -47,6 +49,19 @@ pub struct State {
     pinned_latest: Option<RequestId>,
     /// The read queued after a failed pin or unpin, to show the stored list again.
     pinned_refetch: Option<RequestId>,
+    /// The room list sections hidden by the user, as the core last answered (or as changed
+    /// since, by a toggle). `None` until the core has answered the first read.
+    hidden_sections: Option<BTreeSet<RoomListSection>>,
+    /// The request awaited for the sections: the last `SetRoomListSection`, whose failure is
+    /// shown and reverted, or the refetch reverting it.
+    sections_pending: Option<RequestId>,
+    /// The last change or refetch of the sections sent this session, kept after its answer:
+    /// commands run concurrently in the core, so an older answer can arrive after it.
+    sections_latest: Option<RequestId>,
+    /// Whether `sections_pending` is the refetch queued after a failed change.
+    sections_reverting: bool,
+    /// Whether the last change of the sections failed.
+    sections_error: bool,
     /// The settings page shown.
     page: SettingsPage,
     /// Commands waiting for the app to send them.
@@ -64,6 +79,8 @@ pub enum SettingsPage {
     Features,
     /// The rooms hidden by the user, with Unhide. Shown when the HideRoom feature is on.
     HiddenRooms,
+    /// The room list sections, each with a switch. Shown when the RoomListSections feature is on.
+    RoomListSections,
 }
 
 /// Screen messages.
@@ -83,6 +100,8 @@ pub enum Message {
     UnpinRoom(RoomId),
     /// The user clicked a pinned room button of the space bar.
     OpenPinnedRoom(RoomId),
+    /// The user switched a room list section on or off (the bool is `visible`).
+    ToggleSection(RoomListSection, bool),
 }
 
 /// What the mods ask the app to do (drained by the app after each update).
@@ -116,11 +135,20 @@ impl State {
         self.pinned_pending.clear();
         self.pinned_latest = None;
         self.pinned_refetch = None;
+        self.hidden_sections = None;
+        self.sections_pending = None;
+        self.sections_latest = None;
+        self.sections_reverting = false;
+        self.sections_error = false;
         self.outbox.push(Command::Extras(ExtrasCmd::GetFeatures {
             request: RequestId::next(),
         }));
         self.queue_hidden(|request| ExtrasCmd::GetHiddenRooms { request });
         self.queue_pinned(|request| ExtrasCmd::GetPinnedRooms { request });
+        self.outbox
+            .push(Command::Extras(ExtrasCmd::GetRoomListSections {
+                request: RequestId::next(),
+            }));
     }
 
     /// Whether `feature` is on. False while the features are not loaded.
@@ -145,11 +173,49 @@ impl State {
         &self.pinned_rooms
     }
 
-    /// The settings pages shown: Features always, Hidden rooms while the HideRoom feature is on.
+    /// Whether the room list section `section` is shown. True while the sections are not loaded.
+    pub fn is_section_visible(&self, section: RoomListSection) -> bool {
+        self.hidden_sections
+            .as_ref()
+            .is_none_or(|hidden| !hidden.contains(&section))
+    }
+
+    /// The room list filter chips to hide, in [`RoomListSection::ALL`] order: none while the
+    /// RoomListSections feature is off or the sections are not loaded. Latest is not a filter.
+    pub fn hidden_room_filters(&self) -> Vec<RoomListFilter> {
+        if !self.is_enabled(FeatureId::RoomListSections) {
+            return Vec::new();
+        }
+        RoomListSection::ALL
+            .into_iter()
+            .filter(|section| !self.is_section_visible(*section))
+            .filter_map(|section| match section {
+                RoomListSection::Unreads => Some(RoomListFilter::Unread),
+                RoomListSection::People => Some(RoomListFilter::People),
+                RoomListSection::Rooms => Some(RoomListFilter::Rooms),
+                RoomListSection::Mentions => Some(RoomListFilter::Mentions),
+                RoomListSection::Invites => Some(RoomListFilter::Invites),
+                RoomListSection::Latest => None,
+            })
+            .collect()
+    }
+
+    /// Whether the Latest chip is shown: the RoomListSections feature is on and Latest is not
+    /// hidden. True while the sections are not loaded (the default).
+    pub fn shows_latest_chip(&self) -> bool {
+        self.is_enabled(FeatureId::RoomListSections)
+            && self.is_section_visible(RoomListSection::Latest)
+    }
+
+    /// The settings pages shown: Features always, Hidden rooms while the HideRoom feature is on,
+    /// Room list while the RoomListSections feature is on.
     pub fn settings_pages(&self) -> Vec<SettingsPage> {
         let mut pages = vec![SettingsPage::Features];
         if self.is_enabled(FeatureId::HideRoom) {
             pages.push(SettingsPage::HiddenRooms);
+        }
+        if self.is_enabled(FeatureId::RoomListSections) {
+            pages.push(SettingsPage::RoomListSections);
         }
         pages
     }
@@ -192,6 +258,24 @@ impl State {
                 }
                 self.features = Some(enabled.iter().copied().collect());
                 self.leave_unavailable_page();
+            }
+            // An answer to an older change would undo a later one, even after the later one
+            // was answered: only the latest change's answer (or, before any change, the first
+            // read's) applies. A push only applies while no change is in flight. The error
+            // stays until the next toggle.
+            Event::Extras(ExtrasEvt::RoomListSections {
+                request,
+                hidden: sections,
+            }) if match request {
+                Some(_) => self.sections_latest.is_none() || *request == self.sections_latest,
+                None => self.sections_pending.is_none(),
+            } =>
+            {
+                if request.is_some() && *request == self.sections_pending {
+                    self.sections_pending = None;
+                    self.sections_reverting = false;
+                }
+                self.hidden_sections = Some(sections.iter().copied().collect());
             }
             Event::Error {
                 area: Area::Extras,
@@ -244,6 +328,30 @@ impl State {
                 self.outbox
                     .push(Command::Extras(ExtrasCmd::GetFeatures { request: refetch }));
             }
+            Event::Error {
+                area: Area::Extras,
+                request: Some(request),
+                ..
+            } if self.sections_pending == Some(*request) => {
+                self.sections_error = true;
+                if self.sections_reverting {
+                    // The refetch failed too: the chips can't be trusted, show them as loading
+                    // until the core pushes the set again.
+                    self.hidden_sections = None;
+                    self.sections_pending = None;
+                    self.sections_reverting = false;
+                    return;
+                }
+                // Reverts the optimistic change to the stored state.
+                let refetch = RequestId::next();
+                self.sections_pending = Some(refetch);
+                self.sections_latest = Some(refetch);
+                self.sections_reverting = true;
+                self.outbox
+                    .push(Command::Extras(ExtrasCmd::GetRoomListSections {
+                        request: refetch,
+                    }));
+            }
             _ => {}
         }
     }
@@ -268,6 +376,7 @@ impl State {
             Message::PinRoom(room) => self.pin_room(room),
             Message::UnpinRoom(room) => self.unpin_room(room),
             Message::OpenPinnedRoom(room) => self.intents.push(Intent::OpenRoom(room)),
+            Message::ToggleSection(section, visible) => self.toggle_section(section, visible),
         }
         Task::none()
     }
@@ -352,6 +461,30 @@ impl State {
         self.leave_unavailable_page();
     }
 
+    /// Applies a section switch optimistically and queues the change for the core. Ignored
+    /// while the sections are not loaded.
+    fn toggle_section(&mut self, section: RoomListSection, visible: bool) {
+        let Some(hidden) = self.hidden_sections.as_mut() else {
+            return;
+        };
+        if visible {
+            hidden.remove(&section);
+        } else {
+            hidden.insert(section);
+        }
+        self.sections_error = false;
+        self.sections_reverting = false;
+        let request = RequestId::next();
+        self.sections_pending = Some(request);
+        self.sections_latest = Some(request);
+        self.outbox
+            .push(Command::Extras(ExtrasCmd::SetRoomListSection {
+                request,
+                section,
+                visible,
+            }));
+    }
+
     /// Renders the screen.
     pub fn view(&self) -> Element<'_, Message> {
         settings::view(self)
@@ -401,10 +534,12 @@ mod tests {
                 Command::Extras(ExtrasCmd::GetFeatures { .. }),
                 Command::Extras(ExtrasCmd::GetHiddenRooms { .. }),
                 Command::Extras(ExtrasCmd::GetPinnedRooms { .. }),
+                Command::Extras(ExtrasCmd::GetRoomListSections { .. }),
             ] => {}
-            other => {
-                panic!("expected GetFeatures, GetHiddenRooms then GetPinnedRooms, got {other:?}")
-            }
+            other => panic!(
+                "expected GetFeatures, GetHiddenRooms, GetPinnedRooms then GetRoomListSections, \
+                 got {other:?}"
+            ),
         }
     }
 
@@ -821,5 +956,200 @@ mod tests {
             state.take_intents(),
             vec![Intent::OpenRoom(RoomId::from("!a:example.org"))]
         );
+    }
+
+    fn sections_event(request: Option<RequestId>, hidden: &[RoomListSection]) -> Event {
+        Event::Extras(ExtrasEvt::RoomListSections {
+            request,
+            hidden: hidden.to_vec(),
+        })
+    }
+
+    /// The single queued extras command, a room list sections one.
+    fn only_sections(state: &mut State) -> ExtrasCmd {
+        match state.take_outbox().as_slice() {
+            [Command::Extras(command)] => command.clone(),
+            other => panic!("expected one extras command, got {other:?}"),
+        }
+    }
+
+    fn section_error(request: RequestId) -> Event {
+        Event::Error {
+            area: Area::Extras,
+            request: Some(request),
+            kind: lattice_core::api::ErrorKind::Network,
+        }
+    }
+
+    #[test]
+    fn toggle_off_queues_set_section_and_updates_at_once() {
+        let mut state = loaded();
+        state.on_event(&sections_event(None, &[]));
+        let _ = state.update(Message::ToggleSection(RoomListSection::People, false));
+        assert!(!state.is_section_visible(RoomListSection::People));
+        match only_sections(&mut state) {
+            ExtrasCmd::SetRoomListSection {
+                section, visible, ..
+            } => assert_eq!((section, visible), (RoomListSection::People, false)),
+            other => panic!("expected SetRoomListSection, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn toggle_before_sections_load_queues_nothing() {
+        let mut state = loaded();
+        let _ = state.update(Message::ToggleSection(RoomListSection::People, false));
+        assert!(state.take_outbox().is_empty());
+        assert!(state.is_section_visible(RoomListSection::People));
+    }
+
+    #[test]
+    fn older_sections_answer_ignored_while_later_toggle_pending() {
+        let mut state = loaded();
+        state.on_event(&sections_event(None, &[]));
+        let _ = state.update(Message::ToggleSection(RoomListSection::People, false));
+        let first = match only_sections(&mut state) {
+            ExtrasCmd::SetRoomListSection { request, .. } => request,
+            other => panic!("expected SetRoomListSection, got {other:?}"),
+        };
+        let _ = state.update(Message::ToggleSection(RoomListSection::Latest, false));
+        let _ = only_sections(&mut state);
+        state.on_event(&sections_event(Some(first), &[]));
+        assert!(!state.is_section_visible(RoomListSection::People));
+        assert!(!state.is_section_visible(RoomListSection::Latest));
+    }
+
+    #[test]
+    fn older_sections_answer_ignored_after_later_answer() {
+        let mut state = loaded();
+        state.on_event(&sections_event(None, &[]));
+        let _ = state.update(Message::ToggleSection(RoomListSection::People, false));
+        let first = match only_sections(&mut state) {
+            ExtrasCmd::SetRoomListSection { request, .. } => request,
+            other => panic!("expected SetRoomListSection, got {other:?}"),
+        };
+        let _ = state.update(Message::ToggleSection(RoomListSection::People, true));
+        let second = match only_sections(&mut state) {
+            ExtrasCmd::SetRoomListSection { request, .. } => request,
+            other => panic!("expected SetRoomListSection, got {other:?}"),
+        };
+
+        // The core ran the second change first: its answer comes before the first one's.
+        state.on_event(&sections_event(Some(second), &[]));
+        state.on_event(&sections_event(Some(first), &[RoomListSection::People]));
+
+        assert!(state.is_section_visible(RoomListSection::People));
+    }
+
+    #[test]
+    fn sections_push_applied_only_when_idle() {
+        let mut state = loaded();
+        state.on_event(&sections_event(None, &[]));
+        let _ = state.update(Message::ToggleSection(RoomListSection::People, false));
+        let request = match only_sections(&mut state) {
+            ExtrasCmd::SetRoomListSection { request, .. } => request,
+            other => panic!("expected SetRoomListSection, got {other:?}"),
+        };
+        state.on_event(&sections_event(None, &[RoomListSection::Rooms]));
+        assert!(!state.is_section_visible(RoomListSection::People));
+        assert!(state.is_section_visible(RoomListSection::Rooms));
+
+        state.on_event(&sections_event(Some(request), &[RoomListSection::People]));
+        state.on_event(&sections_event(None, &[RoomListSection::Rooms]));
+        assert!(state.is_section_visible(RoomListSection::People));
+        assert!(!state.is_section_visible(RoomListSection::Rooms));
+    }
+
+    #[test]
+    fn section_error_reverts_via_one_refetch() {
+        let mut state = loaded();
+        state.on_event(&sections_event(None, &[]));
+        let _ = state.update(Message::ToggleSection(RoomListSection::People, false));
+        let request = match only_sections(&mut state) {
+            ExtrasCmd::SetRoomListSection { request, .. } => request,
+            other => panic!("expected SetRoomListSection, got {other:?}"),
+        };
+        state.on_event(&section_error(request));
+        assert!(state.sections_error);
+        let refetch = match only_sections(&mut state) {
+            ExtrasCmd::GetRoomListSections { request } => request,
+            other => panic!("expected GetRoomListSections, got {other:?}"),
+        };
+        state.on_event(&sections_event(Some(refetch), &[]));
+        assert!(state.is_section_visible(RoomListSection::People));
+        assert!(state.sections_error);
+    }
+
+    #[test]
+    fn failed_sections_refetch_shows_chips_as_loading() {
+        let mut state = loaded();
+        state.on_event(&sections_event(None, &[]));
+        let _ = state.update(Message::ToggleSection(RoomListSection::People, false));
+        let request = match only_sections(&mut state) {
+            ExtrasCmd::SetRoomListSection { request, .. } => request,
+            other => panic!("expected SetRoomListSection, got {other:?}"),
+        };
+        state.on_event(&section_error(request));
+        let refetch = match only_sections(&mut state) {
+            ExtrasCmd::GetRoomListSections { request } => request,
+            other => panic!("expected GetRoomListSections, got {other:?}"),
+        };
+        state.on_event(&section_error(refetch));
+        assert!(state.sections_error);
+        assert!(state.hidden_sections.is_none());
+        assert!(state.sections_pending.is_none());
+        assert!(state.take_outbox().is_empty());
+    }
+
+    #[test]
+    fn sections_error_for_other_request_is_ignored() {
+        let mut state = loaded();
+        state.on_event(&sections_event(None, &[]));
+        let _ = state.update(Message::ToggleSection(RoomListSection::People, false));
+        let _ = only_sections(&mut state);
+        state.on_event(&section_error(RequestId(u64::MAX)));
+        assert!(!state.sections_error);
+        assert!(state.take_outbox().is_empty());
+    }
+
+    #[test]
+    fn room_list_sections_page_only_when_feature_on() {
+        let mut state = loaded();
+        assert!(
+            !state
+                .settings_pages()
+                .contains(&SettingsPage::RoomListSections)
+        );
+        state.on_event(&features(&[FeatureId::RoomListSections]));
+        assert_eq!(
+            state.settings_pages(),
+            vec![SettingsPage::Features, SettingsPage::RoomListSections]
+        );
+    }
+
+    #[test]
+    fn hidden_room_filters_empty_when_off_and_mapped_when_on() {
+        let mut state = loaded();
+        state.on_event(&sections_event(
+            None,
+            &[RoomListSection::People, RoomListSection::Latest],
+        ));
+        assert!(state.hidden_room_filters().is_empty());
+        state.on_event(&features(&[FeatureId::RoomListSections]));
+        assert_eq!(state.hidden_room_filters(), vec![RoomListFilter::People]);
+    }
+
+    #[test]
+    fn shows_latest_chip_needs_feature_on_and_latest_not_hidden() {
+        let mut state = loaded();
+        assert!(!state.shows_latest_chip());
+        state.on_event(&features(&[FeatureId::RoomListSections]));
+        assert!(state.shows_latest_chip());
+        state.on_event(&sections_event(None, &[RoomListSection::Latest]));
+        assert!(!state.shows_latest_chip());
+        state.on_event(&sections_event(None, &[]));
+        assert!(state.shows_latest_chip());
+        state.on_event(&features(&[]));
+        assert!(!state.shows_latest_chip());
     }
 }

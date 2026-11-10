@@ -23,7 +23,7 @@ use lattice_core::api::rooms::{RoomListFilter, RoomListQuery, RoomSort, RoomSumm
 use lattice_core::api::{Command, Event, ListDiff, RequestId, RoomId};
 
 use crate::app;
-use crate::extensions::{ExtCtx, Extensions, MenuItem, RoomTarget};
+use crate::extensions::{ExtCtx, Extensions, MenuItem, RoomListTarget, RoomTarget};
 use crate::t;
 use crate::widgets::menu::{self, ContextMenuState, Item, Menu};
 use crate::widgets::modal;
@@ -31,6 +31,8 @@ use crate::widgets::time;
 use crate::widgets::virtual_list::{self, State as ListState};
 
 pub use context_menu::Action as RoomAction;
+/// The filter chip builder, for the chips the extensions add to the row (W10 Latest chip).
+pub use header::chip;
 
 /// How many rows before the end of the list the viewport may be when more rooms are asked.
 const LOAD_MORE_MARGIN: usize = 20;
@@ -93,6 +95,9 @@ pub enum Message {
     SelectNext,
     /// A filter chip was clicked: selects its filter, or back to All when it was selected.
     Filter(RoomListFilter),
+    /// The Latest chip of W10 room list sections was clicked: every room, newest first (filter
+    /// All, sort Activity, no text).
+    ShowLatest,
     /// A sort was chosen from the sort menu.
     Sort(RoomSort),
     /// The sort menu opens (`true`) or closes (`false`).
@@ -154,6 +159,16 @@ impl State {
                     filter
                 };
                 self.query_changed();
+                Task::none()
+            }
+            Message::ShowLatest => {
+                // The default query is All, Activity, no text: every room, newest first.
+                let changed = self.query != RoomListQuery::default();
+                self.query = RoomListQuery::default();
+                self.sort_menu_open = false;
+                if changed {
+                    self.query_changed();
+                }
                 Task::none()
             }
             Message::Sort(sort) => {
@@ -394,9 +409,19 @@ impl State {
             },
             |message| app::Message::RoomList(Message::List(message)),
         );
+        let hidden = ctx.extras.hidden_room_filters();
+        let target = RoomListTarget {
+            query: self.query.clone(),
+        };
+        let extra_chips = ext.room_list_sections.views(ctx, &target);
         let base: Element<'a, app::Message> = column![
-            header::view(&self.query, self.sort_menu_open, self.compose_menu_open)
-                .map(app::Message::RoomList),
+            header::view(
+                &self.query,
+                self.sort_menu_open,
+                self.compose_menu_open,
+                &hidden,
+                extra_chips,
+            ),
             container(rows).height(Length::Fill)
         ]
         .height(Length::Fill)
@@ -800,6 +825,33 @@ mod tests {
                 RoomListQuery::default()
             )))
         );
+    }
+
+    #[test]
+    fn show_latest_resets_filter_sort_and_text() {
+        let mut state = with_rooms(&["!a:x"]);
+        let _task = state.update(Message::Filter(RoomListFilter::Mentions));
+        let _task = state.update(Message::Sort(RoomSort::Name));
+        state.query.text = "lattice".to_owned();
+        state.sort_menu_open = true;
+        let _ = state.take_outbox();
+        let _task = state.update(Message::ShowLatest);
+        assert_eq!(state.query, RoomListQuery::default());
+        assert!(!state.sort_menu_open);
+        assert_eq!(
+            state.take_outbox(),
+            [Command::Rooms(RoomsCmd::SetRoomListQuery(
+                RoomListQuery::default()
+            ))]
+        );
+    }
+
+    #[test]
+    fn show_latest_on_the_default_query_queues_nothing() {
+        let mut state = with_rooms(&["!a:x"]);
+        let _task = state.update(Message::ShowLatest);
+        assert!(state.take_outbox().is_empty());
+        assert_eq!(state.query, RoomListQuery::default());
     }
 
     #[test]

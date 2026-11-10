@@ -136,6 +136,22 @@ pub enum ExtrasCmd {
         /// Correlates the answer.
         request: RequestId,
     },
+    /// Reads the hidden room list sections of the logged-in account: answered with
+    /// [`ExtrasEvt::RoomListSections`].
+    GetRoomListSections {
+        /// Correlates the answer.
+        request: RequestId,
+    },
+    /// Hides or shows one room list section, whether the RoomListSections feature is on or not:
+    /// answered with [`ExtrasEvt::RoomListSections`] (the set after the change).
+    SetRoomListSection {
+        /// Correlates the answer.
+        request: RequestId,
+        /// The chip to hide or show.
+        section: RoomListSection,
+        /// `true` to show the chip, `false` to hide it.
+        visible: bool,
+    },
 }
 
 /// Events from the extras area.
@@ -173,6 +189,15 @@ pub enum ExtrasEvt {
         /// The pinned rooms, in pin order.
         rooms: Vec<PinnedRoom>,
     },
+    /// The hidden room list sections of the account, in [`RoomListSection::ALL`] order. `request`
+    /// is `Some` when it answers a command, and `None` when it is pushed after login (or empty
+    /// at logout).
+    RoomListSections {
+        /// The request being answered, if any.
+        request: Option<RequestId>,
+        /// The hidden sections, in [`RoomListSection::ALL`] order.
+        hidden: Vec<RoomListSection>,
+    },
 }
 
 /// A room hidden by the user.
@@ -197,4 +222,50 @@ pub struct PinnedRoom {
     pub unread_count: u64,
     /// The number of unread highlights (mentions) of the room.
     pub highlight_count: u64,
+}
+
+/// A chip of the room list that the RoomListSections feature can hide. All are shown by default.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum RoomListSection {
+    /// The chip of the rooms with unread messages.
+    Unreads,
+    /// The chip of the direct messages.
+    People,
+    /// The chip of the rooms.
+    Rooms,
+    /// The chip of the rooms with mentions.
+    Mentions,
+    /// The chip of the pending invites.
+    Invites,
+    /// The chip of the most recent rooms.
+    Latest,
+}
+
+impl RoomListSection {
+    /// Every section, in the order the UI shows the chips.
+    pub const ALL: [RoomListSection; 6] = [
+        RoomListSection::Unreads,
+        RoomListSection::People,
+        RoomListSection::Rooms,
+        RoomListSection::Mentions,
+        RoomListSection::Invites,
+        RoomListSection::Latest,
+    ];
+
+    /// The stable key of the section, as stored on disk.
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Unreads => "unreads",
+            Self::People => "people",
+            Self::Rooms => "rooms",
+            Self::Mentions => "mentions",
+            Self::Invites => "invites",
+            Self::Latest => "latest",
+        }
+    }
+
+    /// The section with this key, `None` for an unknown key.
+    pub fn from_key(key: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|section| section.key() == key)
+    }
 }

@@ -14,6 +14,7 @@
 //! through [`ExtCtx`] (W6 may ask W9 to add fields to a target).
 
 use iced::Element;
+use lattice_core::api::rooms::RoomListQuery;
 use lattice_core::api::{EventId, RoomId};
 
 mod w10;
@@ -103,9 +104,12 @@ pub struct ComposerTarget {
     pub text: String,
 }
 
-/// Target of the room list sections. Hosted by the room list; it has no per-item data.
+/// Target of the room list sections. Hosted by the room list, at the end of the filter chips.
 #[derive(Clone, Debug, PartialEq)]
-pub struct RoomListTarget;
+pub struct RoomListTarget {
+    /// The query the room list shows.
+    pub query: RoomListQuery,
+}
 
 /// Target of the timeline tile overlays. Hosted by the timeline (one tile per event).
 #[derive(Clone, Debug, PartialEq)]
@@ -319,7 +323,9 @@ mod tests {
     registry_test!(
         room_list_sections_renders_entry,
         room_list_sections,
-        RoomListTarget
+        RoomListTarget {
+            query: RoomListQuery::default()
+        }
     );
     registry_test!(
         tile_overlays_renders_entry,

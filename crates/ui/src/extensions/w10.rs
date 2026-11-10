@@ -2,11 +2,14 @@
 
 use iced::Element;
 use lattice_core::api::FeatureId;
+use lattice_core::api::rooms::{RoomListFilter, RoomSort};
 
 use super::{
-    ExtCtx, Extension, MenuItem, RoomTarget, SettingsScope, SettingsTarget, SpaceBarTarget,
+    ExtCtx, Extension, MenuItem, RoomListTarget, RoomTarget, SettingsScope, SettingsTarget,
+    SpaceBarTarget,
 };
 use crate::screens::extras::{Message, pinned_rooms, settings};
+use crate::screens::room_list;
 use crate::t;
 use crate::widgets::menu::Item;
 
@@ -16,6 +19,7 @@ pub fn register(extensions: &mut super::Extensions) {
     extensions.room_menu.register(Box::new(HideRoomEntry));
     extensions.room_menu.register(Box::new(PinRoomEntry));
     extensions.space_bar.register(Box::new(PinnedRoomsSlot));
+    extensions.room_list_sections.register(Box::new(LatestChip));
 }
 
 /// The Features page of the user settings' Extensions tab.
@@ -109,11 +113,42 @@ impl Extension<SpaceBarTarget> for PinnedRoomsSlot {
     }
 }
 
+/// The Latest chip at the end of the room list's chips, with the RoomListSections feature on and
+/// Latest not hidden. It shows every room, newest first; it is selected while the query is that.
+struct LatestChip;
+
+impl Extension<RoomListTarget> for LatestChip {
+    fn key(&self) -> &'static str {
+        "w10.latest"
+    }
+
+    fn view<'a>(
+        &'a self,
+        ctx: &ExtCtx<'a>,
+        target: &RoomListTarget,
+    ) -> Option<Element<'a, crate::app::Message>> {
+        if !ctx.extras.shows_latest_chip() {
+            return None;
+        }
+        let query = &target.query;
+        let selected = query.filter == RoomListFilter::All
+            && query.sort == RoomSort::Activity
+            && query.text.trim().is_empty();
+        Some(room_list::chip(
+            &t!("w10-section-latest"),
+            selected,
+            crate::app::Message::RoomList(room_list::Message::ShowLatest),
+        ))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::extensions::Extensions;
     use crate::screens::{call, extras};
+    use lattice_core::api::extras::RoomListSection;
+    use lattice_core::api::rooms::RoomListQuery;
     use lattice_core::api::{Event, ExtrasEvt, RoomId};
 
     #[test]
@@ -309,5 +344,52 @@ mod tests {
             call: &call,
         };
         assert!(extensions.space_bar.views(&ctx, &target).is_empty());
+    }
+
+    #[test]
+    fn latest_chip_is_shown_only_when_the_feature_is_on_and_latest_not_hidden() {
+        let extensions = Extensions::new();
+        assert!(extensions.room_list_sections.keys().contains(&"w10.latest"));
+        let call: call::State = Default::default();
+        let mut extras: extras::State = Default::default();
+        let target = RoomListTarget {
+            query: RoomListQuery::default(),
+        };
+
+        let ctx = ExtCtx {
+            extras: &extras,
+            call: &call,
+        };
+        assert!(
+            extensions
+                .room_list_sections
+                .views(&ctx, &target)
+                .is_empty()
+        );
+
+        extras.on_event(&Event::Extras(ExtrasEvt::Features {
+            request: None,
+            enabled: vec![FeatureId::RoomListSections],
+        }));
+        let ctx = ExtCtx {
+            extras: &extras,
+            call: &call,
+        };
+        assert_eq!(extensions.room_list_sections.views(&ctx, &target).len(), 1);
+
+        extras.on_event(&Event::Extras(ExtrasEvt::RoomListSections {
+            request: None,
+            hidden: vec![RoomListSection::Latest],
+        }));
+        let ctx = ExtCtx {
+            extras: &extras,
+            call: &call,
+        };
+        assert!(
+            extensions
+                .room_list_sections
+                .views(&ctx, &target)
+                .is_empty()
+        );
     }
 }

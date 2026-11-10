@@ -1,6 +1,6 @@
 //! The encrypted extras store (W10): one SQLCipher file per account, with a random passphrase
-//! kept in the keyring. Features, hidden rooms and pinned rooms are rows of the `features`,
-//! `hidden_rooms` and `pinned_rooms` tables.
+//! kept in the keyring. Features, hidden rooms, pinned rooms and hidden room list sections are rows
+//! of the `features`, `hidden_rooms`, `pinned_rooms` and `hidden_sections` tables.
 
 use std::collections::HashSet;
 use std::fmt::Write as _;
@@ -14,7 +14,7 @@ use rusqlite::{Connection, params};
 
 use super::error::ExtrasError;
 use crate::api::RoomId;
-use crate::api::extras::{FeatureId, HiddenRoom};
+use crate::api::extras::{FeatureId, HiddenRoom, RoomListSection};
 use crate::ports::{PortError, SecretStore};
 
 /// Directory under the data dir holding one directory per account.
@@ -28,6 +28,7 @@ const MIGRATIONS: &[&str] = &[
     "CREATE TABLE features (id TEXT PRIMARY KEY NOT NULL, enabled INTEGER NOT NULL)",
     "CREATE TABLE hidden_rooms (room_id TEXT PRIMARY KEY NOT NULL, name TEXT NOT NULL, hidden_at INTEGER NOT NULL)",
     "CREATE TABLE pinned_rooms (room_id TEXT PRIMARY KEY NOT NULL, position INTEGER NOT NULL)",
+    "CREATE TABLE hidden_sections (section TEXT PRIMARY KEY NOT NULL)",
 ];
 
 /// The encrypted extras store of one account. Shared between the commands and the watcher.
@@ -167,6 +168,46 @@ impl ExtrasStore {
             rows.collect::<rusqlite::Result<Vec<_>>>()
         })?;
         Ok(ids.into_iter().map(RoomId).collect())
+    }
+
+    /// Hides a room list section, or shows it again. Showing a visible section and hiding a hidden
+    /// one do nothing.
+    pub fn set_section_visible(
+        &self,
+        section: RoomListSection,
+        visible: bool,
+    ) -> Result<(), ExtrasError> {
+        self.with_conn(|conn| {
+            if visible {
+                conn.execute(
+                    "DELETE FROM hidden_sections WHERE section = ?1",
+                    params![section.key()],
+                )
+            } else {
+                conn.execute(
+                    "INSERT OR IGNORE INTO hidden_sections (section) VALUES (?1)",
+                    params![section.key()],
+                )
+            }
+        })?;
+        Ok(())
+    }
+
+    /// The hidden room list sections, in [`RoomListSection::ALL`] order. Unknown keys are ignored.
+    pub fn hidden_sections(&self) -> Result<Vec<RoomListSection>, ExtrasError> {
+        let keys = self.with_conn(|conn| {
+            let mut stmt = conn.prepare("SELECT section FROM hidden_sections")?;
+            let rows = stmt.query_map([], |row| row.get::<_, String>(0))?;
+            rows.collect::<rusqlite::Result<Vec<_>>>()
+        })?;
+        let hidden: HashSet<RoomListSection> = keys
+            .iter()
+            .filter_map(|key| RoomListSection::from_key(key))
+            .collect();
+        Ok(RoomListSection::ALL
+            .into_iter()
+            .filter(|section| hidden.contains(section))
+            .collect())
     }
 
     /// Runs `f` on the connection. For the features that come later: they add their queries
@@ -442,7 +483,7 @@ mod tests {
 
         let store = ExtrasStore::open(&path, KEY).unwrap();
 
-        assert_eq!(schema_version(&store), 3);
+        assert_eq!(schema_version(&store), 4);
         assert_eq!(store.enabled_features().unwrap(), vec![FeatureId::PinRooms]);
         let room = RoomId::from("!general:example.org");
         store.hide_room(&room, "General").unwrap();
@@ -469,7 +510,7 @@ mod tests {
 
         let store = ExtrasStore::open(&path, KEY).unwrap();
 
-        assert_eq!(schema_version(&store), 3);
+        assert_eq!(schema_version(&store), 4);
         assert_eq!(
             store.hidden_rooms().unwrap(),
             vec![HiddenRoom {
@@ -480,6 +521,110 @@ mod tests {
         assert!(store.pinned_rooms().unwrap().is_empty());
         store.pin_room(&RoomId::from("!a:example.org")).unwrap();
         assert_eq!(store.pinned_rooms().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn migration_v3_to_v4_keeps_pinned_rooms() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("extras.sqlite");
+        {
+            // A store written by the third version: the features, hidden and pinned rooms tables.
+            let conn = Connection::open(&path).unwrap();
+            conn.pragma_update(None, "key", KEY).unwrap();
+            conn.execute_batch(MIGRATIONS[0]).unwrap();
+            conn.execute_batch(MIGRATIONS[1]).unwrap();
+            conn.execute_batch(MIGRATIONS[2]).unwrap();
+            conn.pragma_update(None, "user_version", 3).unwrap();
+            conn.execute(
+                "INSERT INTO pinned_rooms (room_id, position) VALUES ('!a:example.org', 0)",
+                [],
+            )
+            .unwrap();
+        }
+
+        let store = ExtrasStore::open(&path, KEY).unwrap();
+
+        assert_eq!(schema_version(&store), 4);
+        assert_eq!(
+            store.pinned_rooms().unwrap(),
+            vec![RoomId::from("!a:example.org")]
+        );
+        assert!(store.hidden_sections().unwrap().is_empty());
+        store
+            .set_section_visible(RoomListSection::Unreads, false)
+            .unwrap();
+        assert_eq!(
+            store.hidden_sections().unwrap(),
+            vec![RoomListSection::Unreads]
+        );
+    }
+
+    #[test]
+    fn sections_all_visible_by_default() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("extras.sqlite");
+        let store = ExtrasStore::open(&path, KEY).unwrap();
+
+        assert!(store.hidden_sections().unwrap().is_empty());
+    }
+
+    #[test]
+    fn hide_then_show_section() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("extras.sqlite");
+        let store = ExtrasStore::open(&path, KEY).unwrap();
+
+        store
+            .set_section_visible(RoomListSection::Unreads, false)
+            .unwrap();
+        store
+            .set_section_visible(RoomListSection::Unreads, false)
+            .unwrap();
+        assert_eq!(
+            store.hidden_sections().unwrap(),
+            vec![RoomListSection::Unreads]
+        );
+
+        store
+            .set_section_visible(RoomListSection::Unreads, true)
+            .unwrap();
+        assert!(store.hidden_sections().unwrap().is_empty());
+    }
+
+    #[test]
+    fn hidden_sections_in_all_order() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("extras.sqlite");
+        let store = ExtrasStore::open(&path, KEY).unwrap();
+        store
+            .set_section_visible(RoomListSection::Latest, false)
+            .unwrap();
+        store
+            .set_section_visible(RoomListSection::Unreads, false)
+            .unwrap();
+        store
+            .set_section_visible(RoomListSection::Invites, false)
+            .unwrap();
+        store
+            .with_conn(|conn| {
+                conn.execute(
+                    "INSERT INTO hidden_sections (section) VALUES ('removed-chip')",
+                    [],
+                )
+            })
+            .unwrap();
+
+        let hidden = store.hidden_sections().unwrap();
+
+        // ALL order (Unreads before Invites before Latest), unknown keys ignored.
+        assert_eq!(
+            hidden,
+            vec![
+                RoomListSection::Unreads,
+                RoomListSection::Invites,
+                RoomListSection::Latest,
+            ]
+        );
     }
 
     #[test]

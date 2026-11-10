@@ -9,6 +9,7 @@ use iced::{Background, Border, Element, Length, Padding};
 use lattice_core::api::rooms::{RoomListFilter, RoomListQuery, RoomSort};
 
 use super::{Intent, Message};
+use crate::app;
 use crate::t;
 use crate::theme::{self, fonts};
 use crate::widgets::accessible;
@@ -47,25 +48,40 @@ fn filter_label(filter: RoomListFilter) -> String {
     }
 }
 
+/// The filters whose chips are drawn, in order: [`FILTERS`] without the `hidden` ones. The active
+/// filter is kept even when hidden, so the user can still clear it.
+pub fn visible_filters(query: &RoomListQuery, hidden: &[RoomListFilter]) -> Vec<RoomListFilter> {
+    FILTERS
+        .into_iter()
+        .filter(|filter| query.filter == *filter || !hidden.contains(filter))
+        .collect()
+}
+
 /// Renders the header for `query`. `sort_open` and `compose_open` say which menus are shown.
+/// `hidden` filters are not drawn (see [`visible_filters`]); `extra_chips` join the chip row
+/// after the filter chips.
 pub fn view<'a>(
     query: &RoomListQuery,
     sort_open: bool,
     compose_open: bool,
-) -> Element<'a, Message> {
+    hidden: &[RoomListFilter],
+    extra_chips: Vec<Element<'a, app::Message>>,
+) -> Element<'a, app::Message> {
     let tokens = theme::active();
 
-    let chips: Vec<Element<'a, Message>> = FILTERS
-        .iter()
-        .map(|&filter| {
+    let mut chips: Vec<Element<'a, app::Message>> = visible_filters(query, hidden)
+        .into_iter()
+        .map(|filter| {
             // The selected chip is filled; a second click on it clears the filter (see update).
             chip(
                 &filter_label(filter),
                 query.filter == filter,
                 Message::Filter(filter),
             )
+            .map(app::Message::RoomList)
         })
         .collect();
+    chips.extend(extra_chips);
     let chips = container(
         row(chips)
             .spacing(tokens.space.x2)
@@ -112,7 +128,7 @@ pub fn view<'a>(
         &t!("w6-room-list-compose"),
     );
 
-    let buttons = row![Space::new().width(Length::Fill), bell, sort, compose]
+    let buttons: Element<'a, Message> = row![Space::new().width(Length::Fill), bell, sort, compose]
         .spacing(tokens.space.x2)
         .padding(Padding {
             top: tokens.space.x3,
@@ -120,15 +136,16 @@ pub fn view<'a>(
             bottom: tokens.space.x2,
             left: tokens.space.x3,
         })
-        .align_y(iced::Alignment::Center);
+        .align_y(iced::Alignment::Center)
+        .into();
 
-    column![buttons, chips].into()
+    column![buttons.map(app::Message::RoomList), chips].into()
 }
 
 /// One filter chip (Compound's ChatFilter): a pill with a 1 px outline. The selected chip is
 /// filled with the primary action colour and has no outline; a hovered one is filled with the
-/// tertiary hover colour.
-fn chip<'a>(label: &str, selected: bool, on_press: Message) -> Element<'a, Message> {
+/// tertiary hover colour. `on_press` is the message of a click, whatever the screen.
+pub fn chip<'a, M: Clone + 'a>(label: &str, selected: bool, on_press: M) -> Element<'a, M> {
     let tokens = theme::active();
     let colors = &tokens.colors;
     let ink = if selected {
@@ -246,4 +263,31 @@ fn compose_menu() -> Menu<Message> {
         entry(t!("w6-room-list-compose-new-room"), Intent::NewRoom),
         entry(t!("w6-room-list-compose-explore"), Intent::ExploreRooms),
     ])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hidden_filters_are_not_drawn() {
+        let query = RoomListQuery::default();
+        let hidden = [RoomListFilter::People, RoomListFilter::Mentions];
+        let visible = visible_filters(&query, &hidden);
+        assert_eq!(visible.len(), FILTERS.len() - 2);
+        assert!(!visible.contains(&RoomListFilter::People));
+        assert!(!visible.contains(&RoomListFilter::Mentions));
+        assert_eq!(visible_filters(&query, &[]), FILTERS.to_vec());
+    }
+
+    #[test]
+    fn active_hidden_filter_is_still_drawn() {
+        let query = RoomListQuery {
+            filter: RoomListFilter::Mentions,
+            ..RoomListQuery::default()
+        };
+        let visible = visible_filters(&query, &[RoomListFilter::Mentions]);
+        assert!(visible.contains(&RoomListFilter::Mentions));
+        assert_eq!(visible.len(), FILTERS.len());
+    }
 }
