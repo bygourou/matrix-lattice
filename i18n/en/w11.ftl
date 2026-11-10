@@ -616,3 +616,20 @@ w11-home-create-room = Create a Group Chat
 w11-banner-verify-description = Soon, unverified devices will not be able to send and receive messages.
 w11-banner-set-up-description = Safeguard against losing access to encrypted messages & data by backing up encryption keys on your server.
 w11-banner-enter-key-title = Enter recovery key
+
+# Create a room dialog (F44a), from element-web's CreateRoomDialog and its create_room strings.
+w11-create-room-title = Create a room
+w11-create-room-name = Name
+w11-create-room-topic = Topic (optional)
+w11-create-room-visibility = Room visibility
+w11-create-room-rule-invite = Invite only
+w11-create-room-rule-knock = Ask to join
+w11-create-room-rule-public = Public room
+w11-create-room-encryption = Enable end-to-end encryption
+w11-create-room-encryption-warning = You can't disable this later. Bridges & most bots won't work yet.
+w11-create-room-address = Address
+w11-create-room-address-placeholder = e.g. my-room
+w11-create-room-cancel = Cancel
+w11-create-room-confirm = Create room
+w11-create-room-creating = Creating…
+w11-create-room-failed = Could not create the room. Try again.
