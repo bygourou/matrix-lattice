@@ -491,6 +491,7 @@ impl App {
         self.send(Command::Rooms(RoomsCmd::StartSync));
         self.shell.init();
         self.room_list.init();
+        self.extras.init();
         self.composer.load_prefs();
         // The emoji catalogue is parsed off the UI thread, before the first `:` or picker.
         let prewarm = Task::future(async {
@@ -724,6 +725,8 @@ impl App {
         match message {
             Message::Core(event) => {
                 tracing::trace!(?event, "core event");
+                // The mods read every event (features, room names, badges), not only Extras.
+                self.extras.on_event(&event);
                 if let Event::Rooms(RoomsEvt::Notification(item)) = &event {
                     self.show_notification(item);
                 }
@@ -1058,6 +1061,14 @@ impl App {
         for intent in self.shell.take_intents() {
             self.open_intent(intent);
         }
+        for intent in self.extras.take_intents() {
+            tasks.push(match intent {
+                screens::extras::Intent::OpenRoom(room) => self.open_room(&room),
+                screens::extras::Intent::JumpToEvent { room, event } => {
+                    self.open_event(room, event)
+                }
+            });
+        }
         for intent in self.composer.take_intents() {
             tasks.push(self.composer_intent(intent));
         }
@@ -1155,6 +1166,9 @@ impl App {
             self.send(cmd);
         }
         for cmd in self.thread_composer.take_outbox() {
+            self.send(cmd);
+        }
+        for cmd in self.extras.take_outbox() {
             self.send(cmd);
         }
         for cmd in self.right_panel.take_outbox() {

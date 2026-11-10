@@ -383,17 +383,4 @@ mod tests {
         assert_eq!(registry.menu_items(&ctx, &target).len(), 2);
         assert_eq!(registry.views(&ctx, &target).len(), 1);
     }
-
-    #[test]
-    fn new_has_no_entries_yet() {
-        let extensions = Extensions::new();
-        assert!(extensions.room_menu.is_empty());
-        assert!(extensions.message_menu.is_empty());
-        assert!(extensions.space_bar.is_empty());
-        assert!(extensions.settings_tabs.is_empty());
-        assert!(extensions.composer_buttons.is_empty());
-        assert!(extensions.composer_decorations.is_empty());
-        assert!(extensions.room_list_sections.is_empty());
-        assert!(extensions.tile_overlays.is_empty());
-    }
 }

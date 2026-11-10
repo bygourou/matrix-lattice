@@ -22,7 +22,7 @@ use serde::{Deserialize, Serialize};
 
 pub use calls::{CallsCmd, CallsEvt};
 pub use crypto::{CryptoCmd, CryptoEvt};
-pub use extras::{ExtrasCmd, ExtrasEvt};
+pub use extras::{ExtrasCmd, ExtrasEvt, FeatureId};
 pub use handle::{CoreClosed, CoreEndpoint, CoreHandle, EVENT_CAPACITY};
 pub use ids::{DeviceId, EventId, MxcUri, RequestId, RoomAlias, RoomId, UserId};
 pub use list::{
