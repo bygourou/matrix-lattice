@@ -19,10 +19,11 @@ Each task lists what it **Needs** (10.1 can start once W7.3 is merged, the rest
 mostly after the M1 merge); don't brief it before
 those are merged. Storage uses `rusqlite` + SQLCipher (D18).
 
-- [ ] **10.1 Extras store + feature registry** (M2) — `extras.sqlite` (migrations,
+- [x] **10.1 Extras store + feature registry** (M2) — `extras.sqlite` (migrations,
   per-account), `FeatureId` enum, enabled set persisted, `ExtrasCmd`/`ExtrasEvt` in
   `api/extras.rs`. Done: unit tests for store open/migrate/encrypt and toggle round-trip.
   Needs: W7.3 (keyring).
+  Store at `<data>/extras/<hex user>/extras.sqlite`, keyring `<user>/extras-passphrase`; `ui/screens/extras` got the app hooks stub (init, on_event, take_outbox, take_intents, Intent) for W9.
 - [ ] **10.2 Features settings tab** (M2) — replaces the "Modding" tab: list of features
   with name, description, toggle; applies live (no restart). Gallery page.
   Needs: 10.1, 5.3b, 6.12a.

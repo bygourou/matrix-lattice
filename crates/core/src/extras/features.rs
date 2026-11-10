@@ -1,0 +1,425 @@
+//! The enabled native mods of the account (W10), persisted in the extras store. The handler in
+//! `mod.rs` only dispatches here.
+
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+
+use crate::api::extras::FeatureId;
+use crate::api::{Area, Event, ExtrasEvt, RequestId};
+use crate::ctx::CoreCtx;
+
+use super::error::ExtrasError;
+use super::store::{ExtrasStore, passphrase, store_path};
+
+/// Key of the watcher task that opens the store at login.
+const WATCH_TASK: &str = "extras-store";
+
+/// The state shared by the commands and the watcher of one handler.
+#[derive(Debug, Default)]
+pub(super) struct StoreState {
+    /// The open store of the account, with the user id it belongs to. Only held for a short
+    /// read or write: never while a passphrase is read or a store is opened.
+    cache: Mutex<Option<(String, Arc<ExtrasStore>)>>,
+    /// Held while a store is opened, so two opens never create two passphrases for one account.
+    open_lock: Mutex<()>,
+}
+
+/// Handles `ExtrasCmd::GetFeatures`: answers with the enabled features.
+pub(super) async fn get(state: &Arc<StoreState>, request: RequestId, ctx: &CoreCtx) {
+    let result = read(state, ctx).await;
+    answer(request, result, ctx);
+}
+
+/// Handles `ExtrasCmd::SetFeature`: stores the new state, then answers with the enabled
+/// features after the change.
+pub(super) async fn set(
+    state: &Arc<StoreState>,
+    request: RequestId,
+    feature: FeatureId,
+    enabled: bool,
+    ctx: &CoreCtx,
+) {
+    let result = set_and_read(state, feature, enabled, ctx).await;
+    answer(request, result, ctx);
+}
+
+/// Starts the watcher: at each login it opens the account's store and pushes its features; at
+/// logout it drops the cached store.
+pub(super) fn watch(state: &Arc<StoreState>, ctx: &CoreCtx) {
+    let task = tokio::spawn(run_watch(Arc::clone(state), ctx.clone()));
+    ctx.replace_task(WATCH_TASK, task.abort_handle());
+}
+
+/// The enabled features of the logged-in account.
+async fn read(state: &Arc<StoreState>, ctx: &CoreCtx) -> Result<Vec<FeatureId>, ExtrasError> {
+    let store = account_store(state, ctx).await?;
+    blocking(move || store.enabled_features()).await
+}
+
+/// Stores one feature and returns the enabled features after the change.
+async fn set_and_read(
+    state: &Arc<StoreState>,
+    feature: FeatureId,
+    enabled: bool,
+    ctx: &CoreCtx,
+) -> Result<Vec<FeatureId>, ExtrasError> {
+    let store = account_store(state, ctx).await?;
+    blocking(move || {
+        store.set_feature(feature, enabled)?;
+        store.enabled_features()
+    })
+    .await
+}
+
+/// The store of the logged-in account. Fails with `NoAccount` when nobody is logged in.
+async fn account_store(
+    state: &Arc<StoreState>,
+    ctx: &CoreCtx,
+) -> Result<Arc<ExtrasStore>, ExtrasError> {
+    let user_id = logged_in_user(ctx).ok_or(ExtrasError::NoAccount)?;
+    open_for(state, user_id, ctx).await
+}
+
+/// The store of `user_id`, opened on a blocking thread when it is not cached yet.
+async fn open_for(
+    state: &Arc<StoreState>,
+    user_id: String,
+    ctx: &CoreCtx,
+) -> Result<Arc<ExtrasStore>, ExtrasError> {
+    let state = Arc::clone(state);
+    let ctx = ctx.clone();
+    blocking(move || open_blocking(&state, &user_id, &ctx)).await
+}
+
+/// Runs on a blocking thread. Returns the cached store when it belongs to `user_id`. Otherwise
+/// it opens the store under `open_lock` (the cache lock is not held meanwhile), and caches it
+/// only if `user_id` is still the logged-in account when the open is done.
+fn open_blocking(
+    state: &StoreState,
+    user_id: &str,
+    ctx: &CoreCtx,
+) -> Result<Arc<ExtrasStore>, ExtrasError> {
+    if let Some(store) = cached_for(state, user_id) {
+        return Ok(store);
+    }
+    let _opening = lock(&state.open_lock);
+    // Another open may have finished while this one waited for the lock.
+    if let Some(store) = cached_for(state, user_id) {
+        return Ok(store);
+    }
+    let path = store_path(&ctx.config().data_dir, user_id);
+    let passphrase = passphrase(ctx.secrets().as_ref(), user_id, path.exists())?;
+    let store = Arc::new(ExtrasStore::open(&path, &passphrase)?);
+    // A logout (or another login) during the open: the store still answers this command,
+    // but it must not be cached for an account that is no longer the logged-in one.
+    if logged_in_user(ctx).as_deref() == Some(user_id) {
+        *lock(&state.cache) = Some((user_id.to_owned(), Arc::clone(&store)));
+    }
+    Ok(store)
+}
+
+/// The cached store, when it belongs to `user_id`.
+fn cached_for(state: &StoreState, user_id: &str) -> Option<Arc<ExtrasStore>> {
+    lock(&state.cache)
+        .as_ref()
+        .filter(|(cached, _)| cached.as_str() == user_id)
+        .map(|(_, store)| Arc::clone(store))
+}
+
+/// Emits the answer to a request, or the error the UI can show.
+fn answer(request: RequestId, result: Result<Vec<FeatureId>, ExtrasError>, ctx: &CoreCtx) {
+    match result {
+        Ok(enabled) => ctx.emit(Event::Extras(ExtrasEvt::Features {
+            request: Some(request),
+            enabled,
+        })),
+        Err(err) => ctx.error(Area::Extras, Some(request), err.kind()),
+    }
+}
+
+/// Loops on login and logout. A failure to open the store at login is logged: the next command
+/// retries it.
+async fn run_watch(state: Arc<StoreState>, ctx: CoreCtx) {
+    let mut changes = ctx.client_changes();
+    loop {
+        let user_id = changes
+            .borrow_and_update()
+            .as_ref()
+            .and_then(|client| client.user_id().map(ToString::to_string));
+        match user_id {
+            Some(user_id) => push_at_login(&state, user_id, &ctx).await,
+            None => *lock(&state.cache) = None,
+        }
+        if changes.changed().await.is_err() {
+            return;
+        }
+    }
+}
+
+/// Opens the store of a newly logged-in account and pushes its features.
+async fn push_at_login(state: &Arc<StoreState>, user_id: String, ctx: &CoreCtx) {
+    let result = match open_for(state, user_id, ctx).await {
+        Ok(store) => blocking(move || store.enabled_features()).await,
+        Err(err) => Err(err),
+    };
+    match result {
+        Ok(enabled) => ctx.emit(Event::Extras(ExtrasEvt::Features {
+            request: None,
+            enabled,
+        })),
+        Err(err) => tracing::warn!(error = %err, "extras store unavailable"),
+    }
+}
+
+/// Locks a std mutex, recovering the value after a panic elsewhere.
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// The user id of the logged-in account, `None` without one.
+fn logged_in_user(ctx: &CoreCtx) -> Option<String> {
+    ctx.client()
+        .and_then(|client| client.user_id().map(ToString::to_string))
+}
+
+/// Runs a store call on a blocking thread, so the runtime is never blocked by SQLCipher.
+async fn blocking<T, F>(f: F) -> Result<T, ExtrasError>
+where
+    F: FnOnce() -> Result<T, ExtrasError> + Send + 'static,
+    T: Send + 'static,
+{
+    tokio::task::spawn_blocking(f)
+        .await
+        .map_err(|err| ExtrasError::Task(err.to_string()))?
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    use matrix_sdk::test_utils::mocks::MatrixMockServer;
+    use tokio::sync::broadcast;
+
+    use super::*;
+    use crate::api::{ErrorKind, Event, ExtrasCmd, ExtrasEvt, RequestId};
+    use crate::ctx::AreaHandler;
+    use crate::extras::ExtrasHandler;
+    use crate::extras::store::{ExtrasStore, store_path};
+    use crate::ports::{CoreConfig, SecretStore};
+    use crate::test_util::{self, MemorySecrets, await_event};
+
+    /// A context over `config`, and the receiver for the events it emits.
+    fn ctx_with(config: CoreConfig) -> (CoreCtx, broadcast::Receiver<Event>) {
+        let (events, rx) = broadcast::channel(64);
+        (CoreCtx::new(config, events), rx)
+    }
+
+    /// A context in `dir` with the in-memory fakes of `test_util`.
+    fn new_ctx(dir: &Path) -> (CoreCtx, broadcast::Receiver<Event>) {
+        ctx_with(test_util::test_config(dir))
+    }
+
+    /// The answer to `request`: a `Features` answer or an error carrying the request.
+    async fn next_answer(rx: &mut broadcast::Receiver<Event>, request: RequestId) -> Option<Event> {
+        await_event(rx, Duration::from_secs(5), move |evt| match evt {
+            Event::Extras(ExtrasEvt::Features {
+                request: Some(r), ..
+            }) => *r == request,
+            Event::Error {
+                request: Some(r), ..
+            } => *r == request,
+            _ => false,
+        })
+        .await
+    }
+
+    /// Position of a feature, written as an exhaustive match: a new variant does not compile
+    /// until it is given a place here.
+    fn ordinal(feature: FeatureId) -> usize {
+        match feature {
+            FeatureId::HideRoom => 0,
+            FeatureId::PinRooms => 1,
+            FeatureId::RoomListSections => 2,
+            FeatureId::StatusControl => 3,
+            FeatureId::UserStatus => 4,
+            FeatureId::MessageLogger => 5,
+            FeatureId::SaveMessage => 6,
+            FeatureId::MessageSubscriptions => 7,
+            FeatureId::GifPicker => 8,
+            FeatureId::Autocorrect => 9,
+            FeatureId::Themes => 10,
+        }
+    }
+
+    #[test]
+    fn all_lists_every_feature_once() {
+        let mut seen = [false; 11];
+        for feature in FeatureId::ALL {
+            seen[ordinal(feature)] = true;
+        }
+        assert!(seen.iter().all(|present| *present), "{seen:?}");
+        assert_eq!(FeatureId::ALL.len(), seen.len());
+    }
+
+    #[test]
+    fn feature_keys_round_trip() {
+        for feature in FeatureId::ALL {
+            assert_eq!(FeatureId::from_key(feature.key()), Some(feature));
+        }
+    }
+
+    #[tokio::test]
+    async fn get_features_fails_without_account() {
+        let dir = tempfile::tempdir().unwrap();
+        let (ctx, mut rx) = new_ctx(dir.path());
+        let request = RequestId::next();
+
+        ExtrasHandler::default()
+            .handle(ExtrasCmd::GetFeatures { request }, &ctx)
+            .await;
+
+        let got = next_answer(&mut rx, request).await;
+        assert_eq!(
+            got,
+            Some(Event::Error {
+                area: Area::Extras,
+                request: Some(request),
+                kind: ErrorKind::Auth,
+            })
+        );
+    }
+
+    #[tokio::test]
+    async fn set_feature_answers_with_enabled_set() {
+        let server = MatrixMockServer::new().await;
+        let dir = tempfile::tempdir().unwrap();
+        let (ctx, mut rx) = new_ctx(dir.path());
+        ctx.set_client(Some(server.client_builder().build().await));
+        let request = RequestId::next();
+
+        ExtrasHandler::default()
+            .handle(
+                ExtrasCmd::SetFeature {
+                    request,
+                    feature: FeatureId::GifPicker,
+                    enabled: true,
+                },
+                &ctx,
+            )
+            .await;
+
+        let got = next_answer(&mut rx, request).await;
+        assert_eq!(
+            got,
+            Some(Event::Extras(ExtrasEvt::Features {
+                request: Some(request),
+                enabled: vec![FeatureId::GifPicker],
+            }))
+        );
+    }
+
+    #[tokio::test]
+    async fn get_features_returns_stored_set() {
+        let server = MatrixMockServer::new().await;
+        let dir = tempfile::tempdir().unwrap();
+        let (ctx, mut rx) = new_ctx(dir.path());
+        ctx.set_client(Some(server.client_builder().build().await));
+        let handler = ExtrasHandler::default();
+        let set = RequestId::next();
+        handler
+            .handle(
+                ExtrasCmd::SetFeature {
+                    request: set,
+                    feature: FeatureId::PinRooms,
+                    enabled: true,
+                },
+                &ctx,
+            )
+            .await;
+        assert!(
+            next_answer(&mut rx, set).await.is_some(),
+            "no answer to set"
+        );
+        let get = RequestId::next();
+
+        handler
+            .handle(ExtrasCmd::GetFeatures { request: get }, &ctx)
+            .await;
+
+        let got = next_answer(&mut rx, get).await;
+        assert_eq!(
+            got,
+            Some(Event::Extras(ExtrasEvt::Features {
+                request: Some(get),
+                enabled: vec![FeatureId::PinRooms],
+            }))
+        );
+    }
+
+    #[tokio::test]
+    async fn get_features_reports_unreadable_store() {
+        let server = MatrixMockServer::new().await;
+        let client = server.client_builder().build().await;
+        let user_id = client.user_id().unwrap().to_string();
+        let dir = tempfile::tempdir().unwrap();
+        let secrets = Arc::new(MemorySecrets::default());
+        // The keyring holds a passphrase that does not open the file.
+        secrets
+            .set(
+                &format!("{user_id}/extras-passphrase"),
+                "passphrase-in-keyring",
+            )
+            .unwrap();
+        let config = CoreConfig {
+            secrets: secrets.clone() as Arc<dyn SecretStore>,
+            ..test_util::test_config(dir.path())
+        };
+        // The store file was written with another key.
+        let path = store_path(&config.data_dir, &user_id);
+        drop(ExtrasStore::open(&path, "passphrase-of-another-store").unwrap());
+        let (ctx, mut rx) = ctx_with(config);
+        ctx.set_client(Some(client));
+        let request = RequestId::next();
+
+        ExtrasHandler::default()
+            .handle(ExtrasCmd::GetFeatures { request }, &ctx)
+            .await;
+
+        let got = next_answer(&mut rx, request).await;
+        assert_eq!(
+            got,
+            Some(Event::Error {
+                area: Area::Extras,
+                request: Some(request),
+                kind: ErrorKind::Crypto,
+            })
+        );
+    }
+
+    #[tokio::test]
+    async fn watcher_pushes_features_on_login() {
+        let server = MatrixMockServer::new().await;
+        let dir = tempfile::tempdir().unwrap();
+        let (ctx, mut rx) = new_ctx(dir.path());
+        let handler = ExtrasHandler::default();
+        handler.start(&ctx);
+
+        ctx.set_client(Some(server.client_builder().build().await));
+
+        let got = await_event(&mut rx, Duration::from_secs(5), |evt| {
+            matches!(
+                evt,
+                Event::Extras(ExtrasEvt::Features { request: None, .. })
+            )
+        })
+        .await;
+        assert_eq!(
+            got,
+            Some(Event::Extras(ExtrasEvt::Features {
+                request: None,
+                enabled: vec![],
+            }))
+        );
+    }
+}
