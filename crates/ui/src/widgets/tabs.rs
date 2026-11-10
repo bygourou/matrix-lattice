@@ -25,11 +25,8 @@ use crate::theme::{self, Tokens, fonts};
 /// Height of the underline of a selected horizontal tab (px).
 const UNDERLINE: f32 = 2.0;
 
-/// Size of a horizontal tab's icon (px).
+/// Size of a tab's icon (px), horizontal or vertical.
 const ICON_SIZE: f32 = 20.0;
-
-/// Size of a vertical tab's icon (px).
-const VERTICAL_ICON_SIZE: f32 = 20.0;
 
 /// One tab of a bar: its id, label, optional icon, and whether a click on it does anything.
 #[derive(Debug, Clone)]
@@ -158,7 +155,7 @@ fn tab<'a, M: Clone + 'a>(
         ),
         Orientation::Vertical => (
             tokens.font.weight_medium,
-            VERTICAL_ICON_SIZE,
+            ICON_SIZE,
             tokens.space.x3,
             Padding {
                 top: tokens.space.x2,

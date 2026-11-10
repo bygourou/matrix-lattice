@@ -1208,6 +1208,7 @@ fn card_header<'a>(title: String, back: bool) -> Element<'a, Message> {
                 .size(tokens.font.size_body_md)
                 .font(fonts::weight(tokens.font.weight_medium))
                 .color(colors.text_secondary)
+                .wrapping(iced::widget::text::Wrapping::None)
                 .width(Length::Fill),
         )
         .push(icon::round_icon_button_labelled(
@@ -2148,6 +2149,25 @@ mod tests {
 
         assert_eq!(state.page_title(), "Room info");
         assert!(!state.has_back());
+    }
+
+    #[test]
+    fn every_sub_page_has_back_to_the_summary() {
+        for open in [
+            Message::OpenPeople,
+            Message::OpenPinned,
+            Message::OpenThreads,
+            Message::OpenFiles,
+            Message::OpenNotifications,
+            Message::OpenExtensions,
+        ] {
+            let mut state = panel(sample());
+            let _ = state.update(open);
+            assert!(state.has_back(), "{:?} has no back", state.page);
+
+            let _ = state.update(Message::Back);
+            assert_eq!(state.page, Page::Summary);
+        }
     }
 
     #[test]
