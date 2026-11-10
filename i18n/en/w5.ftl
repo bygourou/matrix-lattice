@@ -35,13 +35,6 @@ w5-spinner-label = Loading
 # composer.placeholder_encrypted (reference/element-web en_EN.json).
 w5-composer-placeholder = Send a message…
 
-# Composer (W5.6b): the format of the next sends, Markdown by default. The labels reuse
-# Element's "Enable Markdown" (reference/element-web en_EN.json, settings.enable_markdown).
-w5-composer-format-markdown = Markdown
-w5-composer-format-plain = Plain text
-w5-composer-enable-markdown = Enable Markdown
-w5-composer-disable-markdown = Disable Markdown
-
 # Composer (W5.6b): attachments. The × of a chip, and the size of a file, in bytes, KB or MB.
 w5-composer-attachment-remove = Remove attachment
 w5-composer-size-bytes = { $count } B

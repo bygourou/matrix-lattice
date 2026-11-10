@@ -758,7 +758,7 @@ impl State {
         let spacing = tokens.space.x2;
 
         let attach = self.can_attach().then(|| {
-            icon::icon_button_labelled_at(
+            editor::toolbar_button(
                 Icon::Attachment,
                 ICON_SIZE,
                 Some(app::Message::Composer(Message::ToggleAttachMenu)),
@@ -766,7 +766,7 @@ impl State {
                 Position::Top,
             )
         });
-        let emoji = icon::icon_button_labelled_at(
+        let emoji = editor::toolbar_button(
             Icon::Emoji,
             ICON_SIZE,
             Some(app::Message::Composer(Message::TogglePicker)),
@@ -778,13 +778,14 @@ impl State {
         } else {
             t!("w11-composer-mode-rich-text")
         };
-        let formatting = icon::icon_button_labelled(
+        let formatting = editor::toolbar_button(
             Icon::TextFormatting,
             ICON_SIZE,
             self.editor
                 .is_enabled()
                 .then_some(app::Message::Composer(Message::ToggleFormatting)),
             &formatting_label,
+            Position::Bottom,
         );
         let input: Element<'_, Message> =
             container(editor::view(&self.editor, Arc::clone(&tokens)).map(Message::Editor))
@@ -792,19 +793,23 @@ impl State {
                 .into();
         let input = self.spelling_popover(input).map(app::Message::Composer);
         let can_send = !self.editor.is_empty() || !self.editor.attachments().is_empty();
-        let send = icon::icon_button_labelled_at(
-            Icon::SendSolid,
-            ICON_SIZE,
+        let send = editor::send_button(
             can_send.then_some(app::Message::Composer(Message::Send)),
             &t!("w6-panel-send-message"),
             Position::Top,
         );
 
-        let mut bar = Row::new().spacing(spacing).align_y(Alignment::Center);
+        // Element's order: the editor, then its buttons on the right and the send button last;
+        // 6 px between them.
+        let mut bar = Row::new()
+            .spacing(tokens.space.x1_5)
+            .align_y(Alignment::Center)
+            .push(input)
+            .push(formatting)
+            .push(emoji);
         if let Some(attach) = attach {
             bar = bar.push(attach);
         }
-        bar = bar.push(emoji).push(formatting).push(input);
         if !ext.composer_buttons.is_empty() {
             let target = ComposerTarget {
                 room: room.clone(),
@@ -815,7 +820,7 @@ impl State {
                 bar = bar.push(button);
             }
         }
-        let bar = bar.push(send);
+        let bar = Column::new().push(editor::rule()).push(bar.push(send));
 
         let mut stack = Column::new().spacing(spacing);
         if let Some(banner) = banner::view(&self.mode) {
