@@ -358,7 +358,12 @@ Wave 7 shipped F28, F29, F35 (part), F26, F25, F38 (part), F39b, F37 (part) (com
 d8a0d50, 72b5f11, 5d5b282, c6ffde7, d58be7e, cd145b9, and "F37: Polls in threads…"). Not started in wave 7:
 F36, F21b, the W3 redaction signal (carried over unchanged, above). In W9's order:
 
-- [ ] **F36 Rooms gaps** (unchanged, above).
+- [x] **F36 Rooms gaps** (unchanged, above). F36a/F36b: explorer and quick-switcher opens go
+  through `open_room`; power-level and pinned-event errors keep their kind; failed re-invites after an
+  upgrade → `RoomsEvt::UpgradeInvitesFailed` and a toast; the recommended room version needs no cache
+  (the SDK caches capabilities 24 h in the state store); A–Z on 500 rooms measured at 1 ms
+  (`PERF name_sort_500_ms`). A rename re-sorts through the SDK's list batch (fixture test). Left:
+  other `RoomsError::Sdk(to_string)` sites (invites, space_manage, general, sync, room_list).
 - [ ] **F21b Wave 4 gaps, rest** (unchanged, above).
 - [ ] W3 contract signal: tell a remote redaction from the local echo (unchanged, above).
 - [ ] **F41 Auth and links, rest** (from F35): OIDC sign-up `prompt=create`; password registration
