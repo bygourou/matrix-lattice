@@ -1,7 +1,7 @@
 # W10 — Native "mods" (features from elements-modding)
 
 Owns `crates/core/src/extras/`, `crates/core/src/api/extras.rs`, `crates/ui/src/screens/extras/`.
-Reference (behaviour only, never port the DOM code): `~/Desktop/elements-modding/patches/<id>/index.js`.
+Reference (behaviour only, never port the DOM code): `~/Desktop/allowed/Tools/elements-modding/patches/<id>/index.js`.
 
 Each mod is a **native feature behind a toggle** (off by default, like the mods), listed in
 a "Features" settings tab. No runtime plugin system, no CSS, no JS.

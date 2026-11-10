@@ -9,7 +9,7 @@ Roots (fetched by `tools/fetch-reference`, pinned in `docs/decisions.md` D14):
 - Compound tokens + icons: `reference/compound-tokens/package/`
   (`assets/web/css/cpd-theme-{light,dark,light-hc,dark-hc}-{base,semantic}.css` = colour
   tokens, `cpd-common-*.css` = spacing/type/radii, `icons/*.svg` = 248 icons)
-- elements-modding: `~/Desktop/elements-modding/patches/<id>/index.js` (W10 only)
+- elements-modding: `~/Desktop/allowed/Tools/elements-modding/patches/<id>/index.js` (W10 only)
 
 ## Auth
 - Login form (password, SSO, QR) — `aw/components/structures/auth/Login.tsx`, `aw/components/views/auth/PasswordLogin.tsx`, `aw/components/views/auth/LoginWithQR.tsx`
