@@ -6,14 +6,16 @@
 use iced::alignment::Vertical;
 use iced::widget::text::Wrapping;
 use iced::widget::{column, container, row, space, text};
-use iced::{Background, Border, Element, Length, Padding};
+use iced::{Background, Element, Length, Padding};
 use lattice_core::api::rooms::RoomSummary;
 
 use crate::t;
 use crate::theme::{self, fonts};
 use crate::widgets::avatar::Avatar;
 use crate::widgets::button;
-use crate::widgets::icon::{self, Icon};
+use crate::widgets::icon::{
+    self, Icon, IconButtonSize, round_icon_button, round_icon_button_labelled,
+};
 use crate::widgets::tooltip::{self, Position};
 
 /// Height of the header, in logical pixels, its bottom rule included (Element's
@@ -28,9 +30,6 @@ const AVATAR_SIZE: f32 = 32.0;
 
 /// Side of the header's icons, in logical pixels.
 const ICON_SIZE: f32 = 20.0;
-
-/// Side of the header's icon buttons (their hit area), in logical pixels.
-const BUTTON_SIZE: f32 = 32.0;
 
 /// Longest topic shown in the header, in characters (the last one is the ellipsis).
 const TOPIC_MAX_CHARS: usize = 120;
@@ -86,7 +85,7 @@ pub fn view<'a, M: Clone + 'a>(
     // disabled, so the label (D27) is not the tooltip here.
     let voice = tooltip::tooltip(
         button::labelled(
-            header_button::<M>(Icon::MicOn, None),
+            round_icon_button::<M>(Icon::MicOn, IconButtonSize::Medium, None),
             &t!("w11-a11y-voice-call"),
         ),
         &t!("w6-room-calls-unavailable"),
@@ -94,19 +93,33 @@ pub fn view<'a, M: Clone + 'a>(
     );
     let video = tooltip::tooltip(
         button::labelled(
-            header_button::<M>(Icon::VideoCall, None),
+            round_icon_button::<M>(Icon::VideoCall, IconButtonSize::Medium, None),
             &t!("w11-a11y-video-call"),
         ),
         &t!("w6-room-calls-unavailable"),
         Position::Bottom,
     );
-    let notifications = labelled_button(
+    let notifications = round_icon_button_labelled(
         Icon::Notifications,
+        IconButtonSize::Medium,
         Some(on_notifications),
         &t!("w11-notif-title"),
+        Position::Bottom,
     );
-    let search = labelled_button(Icon::Search, Some(on_search), &t!("w11-search-open"));
-    let info = labelled_button(Icon::Info, Some(on_info), &t!("w6-room-info"));
+    let search = round_icon_button_labelled(
+        Icon::Search,
+        IconButtonSize::Medium,
+        Some(on_search),
+        &t!("w11-search-open"),
+        Position::Bottom,
+    );
+    let info = round_icon_button_labelled(
+        Icon::Info,
+        IconButtonSize::Medium,
+        Some(on_info),
+        &t!("w6-room-info"),
+        Position::Bottom,
+    );
 
     let actions = row![voice, video, notifications, search, info]
         .spacing(tokens.space.x2)
@@ -135,60 +148,6 @@ pub fn view<'a, M: Clone + 'a>(
     });
 
     column![bar, rule].width(Length::Fill).into()
-}
-
-/// An icon button of the header: a 32 px hit area around a 20 px glyph, `icon_secondary` (the
-/// glyph is `icon_disabled` when `on_press` is `None`, and the button is then disabled). It has
-/// the tertiary hover fill on a round background, as Element's header buttons. It takes the
-/// keyboard focus like any button. It has no accessible name of its own: [`labelled_button`]
-/// adds it.
-fn header_button<'a, M: Clone + 'a>(
-    icon_kind: Icon,
-    on_press: Option<M>,
-) -> iced::widget::Button<'a, M> {
-    let tokens = theme::active();
-    let colors = &tokens.colors;
-    let glyph = if on_press.is_some() {
-        colors.icon_secondary
-    } else {
-        colors.icon_disabled
-    };
-    let hovered = colors.bg_action_tertiary_hovered;
-    let radius = tokens.radius.full;
-    iced::widget::button(icon::icon::<M>(icon_kind, ICON_SIZE, glyph))
-        .padding((BUTTON_SIZE - ICON_SIZE) / 2.0)
-        .width(Length::Fixed(BUTTON_SIZE))
-        .height(Length::Fixed(BUTTON_SIZE))
-        .on_press_maybe(on_press)
-        .style(move |_: &iced::Theme, status| iced::widget::button::Style {
-            background: match status {
-                iced::widget::button::Status::Hovered | iced::widget::button::Status::Pressed => {
-                    Some(Background::Color(hovered))
-                }
-                iced::widget::button::Status::Active | iced::widget::button::Status::Disabled => {
-                    None
-                }
-            },
-            text_color: glyph,
-            border: Border {
-                radius: radius.into(),
-                ..Border::default()
-            },
-            ..iced::widget::button::Style::default()
-        })
-}
-
-/// A [`header_button`] with its accessible name `label` (D27), shown as its tooltip below it.
-fn labelled_button<'a, M: Clone + 'a>(
-    icon_kind: Icon,
-    on_press: Option<M>,
-    label: &str,
-) -> Element<'a, M> {
-    tooltip::tooltip(
-        button::labelled(header_button(icon_kind, on_press), label),
-        label,
-        Position::Bottom,
-    )
 }
 
 /// The topic as one line: its whitespace (line breaks included) collapsed to single spaces,

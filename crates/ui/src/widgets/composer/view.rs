@@ -27,7 +27,9 @@ use super::{Message, State, Stroke, keys};
 use crate::t;
 use crate::theme::{self, Tokens, fonts};
 use crate::widgets::accessible;
-use crate::widgets::icon::{Icon, icon, icon_button_labelled_at};
+use crate::widgets::icon::{
+    Icon, IconButtonSize, icon, icon_button_labelled_at, round_icon_button_labelled,
+};
 use crate::widgets::text_field::border_and_background;
 use crate::widgets::tooltip::{Position, tooltip};
 
@@ -144,41 +146,16 @@ pub fn rule<'a, M: 'a>() -> Element<'a, M> {
         .into()
 }
 
-/// A round icon button of the composer bar (attach, emoji, formatting): an `icon_secondary`
-/// glyph on a `bg_subtle_primary` disc on hover, as Element's composer buttons. `on_press` of
-/// `None` disables it. The label is its accessible name and its tooltip.
+/// A round icon button of the composer bar (attach, emoji, formatting), a small one: the shared
+/// [`round_icon_button_labelled`]. `on_press` of `None` disables it. The label is its accessible
+/// name and its tooltip.
 pub fn toolbar_button<'a, M: Clone + 'a>(
     glyph: Icon,
-    size: f32,
     on_press: Option<M>,
     label: &str,
     position: Position,
 ) -> Element<'a, M> {
-    let tokens = theme::active();
-    let colours = &tokens.colors;
-    let colour = if on_press.is_some() {
-        colours.icon_secondary
-    } else {
-        colours.icon_disabled
-    };
-    let hovered = colours.bg_subtle_primary;
-    let radius = tokens.radius.full;
-    let trigger = iced_button(icon(glyph, size, colour))
-        .padding(tokens.space.x1)
-        .on_press_maybe(on_press)
-        .style(move |_: &iced::Theme, status| iced_button::Style {
-            background: match status {
-                iced_button::Status::Hovered => Some(Background::Color(hovered)),
-                _ => None,
-            },
-            text_color: colour,
-            border: Border {
-                radius: radius.into(),
-                ..Border::default()
-            },
-            ..iced_button::Style::default()
-        });
-    tooltip(accessible::labelled(trigger, label), label, position)
+    round_icon_button_labelled(glyph, IconButtonSize::Small, on_press, label, position)
 }
 
 /// The send button: a disc of `bg_accent_rest` (darker on hover and press) with the paper

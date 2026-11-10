@@ -10,6 +10,7 @@ pub mod composer;
 pub mod dropdown;
 pub mod emoji_picker;
 pub mod icon;
+pub mod logo;
 pub mod media;
 pub mod menu;
 pub mod modal;
