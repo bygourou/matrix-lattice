@@ -4,6 +4,7 @@
 //! sends what [`State::take_outbox`] returns, and the core's answers come back to
 //! [`State::on_event`].
 
+pub mod gif_picker;
 pub mod hidden_rooms;
 pub mod pinned_rooms;
 pub mod saved_messages;
@@ -11,15 +12,19 @@ pub mod sections;
 pub mod settings;
 
 use std::collections::BTreeSet;
+use std::time::Instant;
 
 use iced::{Element, Task};
-use lattice_core::api::extras::{HiddenRoom, PinnedRoom, RoomListSection, SavedMessage};
+use lattice_core::api::extras::{
+    GifProvider, HiddenRoom, PinnedRoom, RoomListSection, SavedMessage, Secret,
+};
 use lattice_core::api::rooms::RoomListFilter;
 use lattice_core::api::{
     Area, Command, Event, EventId, ExtrasCmd, ExtrasEvt, FeatureId, RequestId, RoomId,
 };
 
 use crate::t;
+use crate::widgets::media::image;
 
 /// Screen state.
 #[derive(Debug, Default)]
@@ -79,6 +84,10 @@ pub struct State {
     saved_error: bool,
     /// The text of the saved messages search, as typed.
     saved_query: String,
+    /// The page of the extras dialog shown.
+    overlay_page: OverlayPage,
+    /// The GIF picker page (10.11a).
+    gif: gif_picker::GifState,
     /// The settings page shown.
     page: SettingsPage,
     /// Commands waiting for the app to send them.
@@ -98,6 +107,16 @@ pub enum SettingsPage {
     HiddenRooms,
     /// The room list sections, each with a switch. Shown when the RoomListSections feature is on.
     RoomListSections,
+}
+
+/// The pages of the extras dialog (`Overlay::Extras`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum OverlayPage {
+    /// The saved messages, opened from the space bar.
+    #[default]
+    SavedMessages,
+    /// The GIF picker of a composer.
+    GifPicker,
 }
 
 /// Screen messages.
@@ -129,6 +148,33 @@ pub enum Message {
     SavedSearch(String),
     /// The user chose Jump on a saved message.
     JumpToSaved(RoomId, EventId),
+    /// The composer asked for the GIF picker of its room (and thread).
+    OpenGifPicker(RoomId, Option<EventId>),
+    /// The user chose a GIF provider in the GIF picker.
+    SelectGifProvider(GifProvider),
+    /// The user typed in the GIF search.
+    GifSearch(String),
+    /// The pause after a typed GIF query ran out (the number is the query's generation).
+    GifSearchDue(u64),
+    /// The user clicked the star of a GIF tile: its GIF joins the favourites, or leaves them
+    /// (the number is the tile's serial).
+    ToggleGifFavourite(u64),
+    /// The user clicked a GIF tile: its GIF is recorded as picked (the number is the serial).
+    PickGif(u64),
+    /// The answer of a preview decode (the number is the preview's serial).
+    GifImage(u64, image::Message),
+    /// A frame of the clock that moves the animated previews.
+    GifFrame(Instant),
+    /// The user clicked the gear of a provider: its API key editor opens.
+    OpenGifKeys(GifProvider),
+    /// The user typed in the API key editor.
+    GifKeyInput(Secret),
+    /// The user chose Save in the API key editor.
+    SaveGifKey,
+    /// The user chose Remove key in the API key editor.
+    RemoveGifKey,
+    /// The user chose Cancel in the API key editor.
+    CloseGifKeys,
 }
 
 /// What the mods ask the app to do (drained by the app after each update).
@@ -175,6 +221,8 @@ impl State {
         self.saved_refetch = None;
         self.saved_error = false;
         self.saved_query.clear();
+        self.overlay_page = OverlayPage::default();
+        self.gif = gif_picker::GifState::default();
         self.outbox.push(Command::Extras(ExtrasCmd::GetFeatures {
             request: RequestId::next(),
         }));
@@ -185,6 +233,7 @@ impl State {
                 request: RequestId::next(),
             }));
         self.queue_saved(|request| ExtrasCmd::GetSavedMessages { request });
+        self.queue_gif(|request| ExtrasCmd::GetGifSettings { request });
     }
 
     /// Whether `feature` is on. False while the features are not loaded.
@@ -420,6 +469,23 @@ impl State {
                     }
                 }
             }
+            Event::Extras(ExtrasEvt::GifSettings {
+                request,
+                provider,
+                has_key,
+                favourites,
+            }) => self.gif_settings(*request, *provider, has_key, favourites),
+            Event::Extras(ExtrasEvt::GifResults { request, gifs, .. }) => {
+                self.gif_results(*request, gifs)
+            }
+            Event::Extras(ExtrasEvt::GifPreview { request, bytes, .. }) => {
+                self.gif_preview(*request, bytes)
+            }
+            Event::Error {
+                area: Area::Extras,
+                request: Some(request),
+                ..
+            } if self.gif_awaits(*request) => self.gif_error(*request),
             _ => {}
         }
     }
@@ -447,11 +513,27 @@ impl State {
             Message::ToggleSection(section, visible) => self.toggle_section(section, visible),
             Message::SaveMessage(room, event) => self.save_message(room, event),
             Message::RemoveSavedMessage(room, event) => self.remove_saved_message(room, event),
-            Message::OpenSavedMessages => self.intents.push(Intent::OpenOverlay),
+            Message::OpenSavedMessages => {
+                self.overlay_page = OverlayPage::SavedMessages;
+                self.intents.push(Intent::OpenOverlay);
+            }
             Message::SavedSearch(query) => self.saved_query = query,
             Message::JumpToSaved(room, event) => {
                 self.intents.push(Intent::JumpToEvent { room, event })
             }
+            Message::OpenGifPicker(room, thread) => self.open_gif_picker(room, thread),
+            Message::SelectGifProvider(provider) => self.select_gif_provider(provider),
+            Message::GifSearch(query) => return self.gif_search(query),
+            Message::GifSearchDue(generation) => self.gif_search_due(generation),
+            Message::ToggleGifFavourite(serial) => self.toggle_gif_favourite(serial),
+            Message::PickGif(serial) => self.pick_gif(serial),
+            Message::GifImage(serial, message) => self.gif_image(serial, message),
+            Message::GifFrame(now) => self.gif_frame(now),
+            Message::OpenGifKeys(provider) => self.open_gif_keys(provider),
+            Message::GifKeyInput(key) => self.gif_key_input(key),
+            Message::SaveGifKey => self.save_gif_key(),
+            Message::RemoveGifKey => self.remove_gif_key(),
+            Message::CloseGifKeys => self.close_gif_keys(),
         }
         Task::none()
     }
@@ -506,14 +588,20 @@ impl State {
             .collect()
     }
 
-    /// The title of the extras dialog.
+    /// The title of the extras dialog, of the page shown.
     pub fn overlay_title(&self) -> String {
-        t!("w10-saved-messages")
+        match self.overlay_page {
+            OverlayPage::SavedMessages => t!("w10-saved-messages"),
+            OverlayPage::GifPicker => t!("w10-gif-picker"),
+        }
     }
 
-    /// The body of the extras dialog: the saved messages page.
+    /// The body of the extras dialog: the page shown.
     pub fn overlay_view(&self) -> Element<'_, Message> {
-        saved_messages::view(self)
+        match self.overlay_page {
+            OverlayPage::SavedMessages => saved_messages::view(self),
+            OverlayPage::GifPicker => gif_picker::view(self),
+        }
     }
 
     /// Queues the pin of `room`. The core gives the summary; the list is refreshed by its answer.
@@ -681,10 +769,11 @@ mod tests {
                 Command::Extras(ExtrasCmd::GetPinnedRooms { .. }),
                 Command::Extras(ExtrasCmd::GetRoomListSections { .. }),
                 Command::Extras(ExtrasCmd::GetSavedMessages { .. }),
+                Command::Extras(ExtrasCmd::GetGifSettings { .. }),
             ] => {}
             other => panic!(
-                "expected GetFeatures, GetHiddenRooms, GetPinnedRooms, GetRoomListSections then \
-                 GetSavedMessages, got {other:?}"
+                "expected GetFeatures, GetHiddenRooms, GetPinnedRooms, GetRoomListSections, \
+                 GetSavedMessages then GetGifSettings, got {other:?}"
             ),
         }
     }

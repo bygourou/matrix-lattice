@@ -40,18 +40,63 @@ pub enum ExtrasError {
     /// Loading the event from the client or the server failed.
     #[error(transparent)]
     Sdk(matrix_sdk::Error),
+    /// The account has no API key for the GIF provider: the search cannot be sent.
+    #[error("no API key for the GIF provider")]
+    GifKeyMissing,
+    /// A GIF provider or a preview server answered with an error status.
+    #[error("HTTP status {0}")]
+    Http(u16),
+    /// The request did not get an answer: connection, timeout, TLS or a body that was cut.
+    #[error("network: {0}")]
+    Network(String),
+    /// A GIF provider answered with data this build does not understand.
+    #[error("unexpected answer from the GIF provider: {0}")]
+    Provider(String),
+    /// The URL is not `https://`, so it is not fetched.
+    #[error("refused a URL that is not https: {0}")]
+    InsecureUrl(String),
+    /// The GIF picker is off for the account: nothing is sent to a provider.
+    #[error("the GIF picker is off for this account")]
+    FeatureOff,
+    /// The GIF is not one this app accepts: its host is not a provider's, or it is not an image.
+    #[error("the GIF is not one this app accepts")]
+    InvalidGif,
+    /// The answer or the image is bigger than the cap for it.
+    #[error("the content is larger than the limit")]
+    TooLarge,
+    /// The GIF search query is blank once trimmed.
+    #[error("the GIF search query is empty")]
+    EmptyQuery,
+    /// A GIF stored as JSON could not be read or written.
+    #[error(transparent)]
+    Json(#[from] serde_json::Error),
 }
 
 impl ExtrasError {
     /// The category the UI shows for this failure.
     pub fn kind(&self) -> ErrorKind {
         match self {
-            Self::NoAccount => ErrorKind::Auth,
+            Self::NoAccount | Self::GifKeyMissing => ErrorKind::Auth,
             Self::Unreadable(_) | Self::KeyMissing | Self::NotDecrypted => ErrorKind::Crypto,
             Self::EventUnavailable(_) => ErrorKind::NotFound,
             Self::Sdk(err) => sdk_kind(err),
+            Self::Http(status) => status_kind(*status),
+            Self::Network(_) => ErrorKind::Network,
             other => ErrorKind::Other(other.to_string()),
         }
+    }
+}
+
+/// Maps an error status of a GIF provider or a preview server: the same rules as [`http_kind`].
+fn status_kind(status: u16) -> ErrorKind {
+    match status {
+        401 => ErrorKind::Auth,
+        403 => ErrorKind::Forbidden,
+        404 => ErrorKind::NotFound,
+        429 => ErrorKind::RateLimited {
+            retry_after_ms: None,
+        },
+        _ => ErrorKind::Other(format!("HTTP status {status}")),
     }
 }
 
@@ -114,5 +159,32 @@ mod tests {
     fn other_failures_map_to_other() {
         let kind = ExtrasError::Task("panicked".into()).kind();
         assert!(matches!(kind, ErrorKind::Other(_)), "{kind:?}");
+    }
+
+    #[test]
+    fn missing_gif_key_maps_to_auth() {
+        assert_eq!(ExtrasError::GifKeyMissing.kind(), ErrorKind::Auth);
+    }
+
+    #[test]
+    fn gif_provider_statuses_map_like_matrix_errors() {
+        assert_eq!(ExtrasError::Http(401).kind(), ErrorKind::Auth);
+        assert_eq!(ExtrasError::Http(403).kind(), ErrorKind::Forbidden);
+        assert_eq!(ExtrasError::Http(404).kind(), ErrorKind::NotFound);
+        assert_eq!(
+            ExtrasError::Http(429).kind(),
+            ErrorKind::RateLimited {
+                retry_after_ms: None
+            }
+        );
+        assert!(matches!(ExtrasError::Http(500).kind(), ErrorKind::Other(_)));
+    }
+
+    #[test]
+    fn transport_failures_map_to_network() {
+        assert_eq!(
+            ExtrasError::Network("timed out".into()).kind(),
+            ErrorKind::Network
+        );
     }
 }

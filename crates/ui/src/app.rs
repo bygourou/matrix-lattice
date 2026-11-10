@@ -485,6 +485,7 @@ impl App {
             Some(AuthOutcome::ShowAuth) => {
                 self.screen = Screen::Auth;
                 self.overlay = None;
+                self.extras.overlay_closed();
                 self.shell.reset_session();
                 self.room.close();
                 self.thread.close();
@@ -1039,6 +1040,10 @@ impl App {
                         self.message_dialogs.close();
                         self.overlay = None;
                     }
+                    Some(Overlay::Extras) => {
+                        self.extras.overlay_closed();
+                        self.overlay = None;
+                    }
                     _ => self.overlay = None,
                 }
                 Task::none()
@@ -1107,12 +1112,14 @@ impl App {
                 screens::extras::Intent::JumpToEvent { room, event } => {
                     // Jump closes the saved messages dialog first.
                     if self.overlay == Some(Overlay::Extras) {
+                        self.extras.overlay_closed();
                         self.overlay = None;
                     }
                     self.open_event(room, event)
                 }
             });
         }
+        tasks.push(self.extras.take_tasks().map(Message::Extras));
         for intent in self.composer.take_intents() {
             tasks.push(self.composer_intent(intent));
         }
@@ -2577,6 +2584,9 @@ impl App {
             subs.push(self.room_list.subscription().map(Message::RoomList));
             subs.push(self.room.subscription().map(Message::Room));
             subs.push(self.composer.subscription().map(Message::Composer));
+            if self.overlay == Some(Overlay::Extras) {
+                subs.push(self.extras.subscription().map(Message::Extras));
+            }
             subs.push(iced::event::listen_with(quick_switcher_shortcut));
             subs.push(iced::event::listen_with(search_shortcut));
             subs.push(iced::event::listen_with(unread_shortcut));

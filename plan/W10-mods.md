@@ -80,11 +80,12 @@ those are merged. Storage uses `rusqlite` + SQLCipher (D18).
   (initial letter + count of new matches); view newest first with sender, room, time,
   body, jump to event; settings tab to add/remove.
   Needs: 10.10a, 6.2.
-- [ ] **10.11a GIF picker: search UI** (M2) — composer button → popover: provider
+- [x] **10.11a GIF picker: search UI** (M2) — composer button → popover: provider
   dropdown (Giphy `api.giphy.com/v1/gifs/search`, Klipy `api.klipy.com/v2/search`),
   search with debounce, grid of animated previews, favourites, last provider
   remembered, API keys in keyring (gear in header).
   Needs: 5.10, 5.3c.
+  Picker is the extras dialog (w10-2/w10-3), not an anchored popover; core does HTTPS itself (own reqwest client), refuses while the feature is off, previews only from giphy.com/klipy.com hosts; keys user-entered (no embedded key), `Secret` redacts them in Debug; no debounce in the mod, 300 ms here.
 - [ ] **10.11b GIF picker: send** (M2) — download → upload → `m.image` with `info`
   (mimetype, w, h, size) + thumbnail.
   Needs: 10.11a, 3.7.

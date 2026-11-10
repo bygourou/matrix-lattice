@@ -1,6 +1,7 @@
 //! Gallery pages for extras (W10): register each page in [`all`].
 
 pub mod features;
+pub mod gif_picker;
 pub mod hidden_rooms;
 pub mod pinned_rooms;
 pub mod saved_messages;
@@ -12,6 +13,7 @@ use crate::registry::Page;
 pub fn all() -> Vec<Page> {
     vec![
         features::page(),
+        gif_picker::page(),
         hidden_rooms::page(),
         pinned_rooms::page(),
         saved_messages::page(),
