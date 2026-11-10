@@ -1,11 +1,14 @@
-//! Gallery page of the message dialogs (W11, task F15b): the forward, view source and report
-//! dialogs of a message. The page keeps the dialogs state: its messages are applied to it, and
-//! the commands it queues are answered by a fake core, as the app would answer them. Fixtures
-//! are plain `lattice_core::api` data; no network. The dark look is the gallery's `--dark` flag.
+//! Gallery page of the message dialogs (W11, tasks F15b and F33b): the forward, view source,
+//! report, create poll and end poll dialogs. The page keeps the dialogs state: its messages are
+//! applied to it, and the commands it queues are answered by a fake core, as the app would
+//! answer them. Fixtures are plain `lattice_core::api` data; no network. The dark look is the
+//! gallery's `--dark` flag.
 
 use iced::Element;
 use lattice_core::api::timeline::{TimelineCmd, TimelineEvt};
 use lattice_core::api::{Area, Command, ErrorKind, Event, RoomId};
+use ui::screens::message_dialogs::create_poll::Message as CreatePollMessage;
+use ui::screens::message_dialogs::end_poll::Message as EndPollMessage;
 use ui::screens::message_dialogs::forward::Message as ForwardMessage;
 use ui::screens::message_dialogs::report::Message as ReportMessage;
 use ui::screens::message_dialogs::{Message, State};
@@ -16,8 +19,12 @@ use crate::registry::{Page, PageMsg, PageView};
 /// The page, with fixtures `forward` (the rooms to forward to), `forward_sent_failed` (one copy
 /// sent, one refused), `source` (the JSON of the message), `source_decrypted` (an encrypted
 /// message: its stored JSON and the decrypted one), `source_loading` (no answer yet),
-/// `source_unavailable` (the core has no JSON for the event), `report` (the empty form) and
-/// `report_error` (a reason typed, and the core refuses the report).
+/// `source_unavailable` (the core has no JSON for the event), `report` (the empty form),
+/// `report_error` (a reason typed, and the core refuses the report), `create_poll` (the empty
+/// form), `create_poll_filled` (a question and three answers typed), `create_poll_error` (the
+/// same form, and the core refuses the poll), `create_poll_invalid` (the empty form, sent with
+/// nothing typed), `end_poll` (the confirmation to end a poll) and `end_poll_error` (the same
+/// confirmation, confirmed, and the core refuses to end the poll).
 pub fn page() -> Page {
     Page {
         name: "message_dialogs",
@@ -30,6 +37,12 @@ pub fn page() -> Page {
             "source_unavailable",
             "report",
             "report_error",
+            "create_poll",
+            "create_poll_filled",
+            "create_poll_error",
+            "create_poll_invalid",
+            "end_poll",
+            "end_poll_error",
         ],
         build,
     }
@@ -69,9 +82,46 @@ fn build(fixture: &str) -> Box<dyn PageView> {
             state.update(Message::Report(ReportMessage::Send));
             log = settle(&mut state, answer_refused);
         }
+        "create_poll" => state.open_create_poll(RoomId::from(fixtures::MESSAGE_ROOM)),
+        "create_poll_filled" => {
+            state.open_create_poll(RoomId::from(fixtures::MESSAGE_ROOM));
+            fill_poll(&mut state);
+        }
+        "create_poll_error" => {
+            state.open_create_poll(RoomId::from(fixtures::MESSAGE_ROOM));
+            fill_poll(&mut state);
+            state.update(Message::CreatePoll(CreatePollMessage::Send));
+            log = settle(&mut state, answer_refused);
+        }
+        "create_poll_invalid" => {
+            state.open_create_poll(RoomId::from(fixtures::MESSAGE_ROOM));
+            state.update(Message::CreatePoll(CreatePollMessage::Send));
+        }
+        "end_poll" => state.open_end_poll(fixtures::poll()),
+        "end_poll_error" => {
+            state.open_end_poll(fixtures::poll());
+            state.update(Message::EndPoll(EndPollMessage::Confirm));
+            log = settle(&mut state, answer_refused);
+        }
         _ => {}
     }
     Box::new(MessageDialogsPage { state, log })
+}
+
+/// Types the question and three answers of the poll form, as the user does.
+fn fill_poll(state: &mut State) {
+    state.update(Message::CreatePoll(CreatePollMessage::QuestionChanged(
+        "Where do we eat?".to_owned(),
+    )));
+    for (index, answer) in ["Pizza", "Sushi", "Ramen"].into_iter().enumerate() {
+        if index == 2 {
+            state.update(Message::CreatePoll(CreatePollMessage::AddOption));
+        }
+        state.update(Message::CreatePoll(CreatePollMessage::OptionChanged(
+            index,
+            answer.to_owned(),
+        )));
+    }
 }
 
 /// Queues the copy of the message to the room `to`, as the forward dialog's send button does.
@@ -111,6 +161,15 @@ fn answer_ok(command: &Command) -> Option<Event> {
                 decrypted: None,
             }))
         }
+        Command::Timeline(TimelineCmd::SendPoll { request, room, .. }) => {
+            Some(Event::Timeline(TimelineEvt::Queued {
+                request: *request,
+                room: room.clone(),
+            }))
+        }
+        Command::Timeline(TimelineCmd::EndPoll { request, .. }) => {
+            Some(Event::Timeline(TimelineEvt::Done { request: *request }))
+        }
         _ => None,
     }
 }
@@ -149,7 +208,9 @@ fn answer_refused(command: &Command) -> Option<Event> {
         Command::Timeline(
             TimelineCmd::Forward { request, .. }
             | TimelineCmd::Report { request, .. }
-            | TimelineCmd::GetEventSource { request, .. },
+            | TimelineCmd::GetEventSource { request, .. }
+            | TimelineCmd::SendPoll { request, .. }
+            | TimelineCmd::EndPoll { request, .. },
         ) => *request,
         _ => return None,
     };
@@ -256,6 +317,81 @@ mod tests {
         let out = dump("report_error");
         assert!(out.contains("Failed to send the report"), "{out}");
         assert!(out.contains("Spam about crypto"), "{out}");
+    }
+
+    #[test]
+    fn create_poll_fixture_asks_for_the_question_and_answers() {
+        let out = dump("create_poll");
+        for wanted in ["Question", "Answer 1", "Poll type", "Create poll"] {
+            assert!(out.contains(wanted), "{wanted} missing from:\n{out}");
+        }
+        assert!(!out.contains("could not be created"), "{out}");
+    }
+
+    #[test]
+    fn create_poll_filled_fixture_keeps_the_typed_poll() {
+        let out = dump("create_poll_filled");
+        for wanted in ["Where do we eat?", "Pizza", "Sushi", "Ramen", "Answer 3"] {
+            assert!(out.contains(wanted), "{wanted} missing from:\n{out}");
+        }
+    }
+
+    #[test]
+    fn create_poll_error_fixture_keeps_the_form_with_an_error() {
+        let out = dump("create_poll_error");
+        assert!(out.contains("The poll could not be created"), "{out}");
+        assert!(out.contains("Where do we eat?"), "{out}");
+    }
+
+    #[test]
+    fn create_poll_error_queues_the_poll_once() {
+        let mut page = build("create_poll_error");
+        let log = page.take_log();
+        assert_eq!(
+            log.iter()
+                .filter(|line| line.starts_with("cmd: Timeline(SendPoll"))
+                .count(),
+            1,
+            "{log:?}"
+        );
+    }
+
+    #[test]
+    fn create_poll_invalid_fixture_asks_for_a_question_and_answers() {
+        let out = dump("create_poll_invalid");
+        for wanted in ["Write a question.", "Write an answer."] {
+            assert!(out.contains(wanted), "{wanted} missing from:\n{out}");
+        }
+        assert!(!out.contains("could not be created"), "{out}");
+    }
+
+    #[test]
+    fn end_poll_fixture_asks_for_confirmation() {
+        let out = dump("end_poll");
+        for wanted in ["End poll", "Ending the poll closes it", "Cancel"] {
+            assert!(out.contains(wanted), "{wanted} missing from:\n{out}");
+        }
+        assert!(!out.contains("could not be ended"), "{out}");
+    }
+
+    #[test]
+    fn end_poll_error_fixture_keeps_the_dialog_with_an_error() {
+        let out = dump("end_poll_error");
+        assert!(out.contains("The poll could not be ended"), "{out}");
+        assert!(out.contains("Ending the poll closes it"), "{out}");
+    }
+
+    #[test]
+    fn end_poll_error_queues_the_end_once() {
+        let mut page = build("end_poll_error");
+        let log = page.take_log();
+        assert_eq!(
+            log.iter()
+                .filter(|line| line.starts_with("cmd: Timeline(EndPoll"))
+                .count(),
+            1,
+            "{log:?}"
+        );
     }
 
     #[test]

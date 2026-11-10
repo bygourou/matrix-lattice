@@ -12,6 +12,7 @@ mod link_preview;
 mod media;
 mod message;
 mod notice;
+mod poll;
 mod rich;
 mod state;
 mod summary;
@@ -26,9 +27,9 @@ use lattice_core::api::media::MediaRef;
 use lattice_core::api::session::SessionCmd;
 use lattice_core::api::timeline::{
     EventItem, EventKey, FileInfo as CoreFileInfo, MembershipKind, MessageKind, SendState,
-    TimelineContent, TimelineItem, TimelineItemId, TimelineItemKind, VirtualItem,
+    TimelineCmd, TimelineContent, TimelineItem, TimelineItemId, TimelineItemKind, VirtualItem,
 };
-use lattice_core::api::{Command, Event, RoomId};
+use lattice_core::api::{Command, Event, RequestId, RoomId};
 
 use crate::app;
 use crate::display_prefs::DisplayPrefs;
@@ -69,6 +70,9 @@ pub struct State {
     /// The upload of the attachments being sent, by local echo: bytes sent (never more than the
     /// total) and bytes total.
     uploads: HashMap<EventKey, (u64, u64)>,
+    /// The votes of the user sent and not yet shown by their polls, by poll. Kept until the
+    /// poll shows the choice sent, or until the core answers with an error. Reset by `clear`.
+    votes: HashMap<EventKey, poll::Pending>,
     /// The room of the timeline, set by `sync`.
     room: Option<RoomId>,
     /// Whether the tiles draw the thread view: its rows get no thread summary link. Kept by
@@ -162,6 +166,8 @@ pub enum Message {
     FileRead(TimelineItemId, media::Bytes),
     /// A message of the link previews (close, show the others, picture decodes).
     Preview(link_preview::Message),
+    /// A click on a poll answer: the vote is sent to the core.
+    Poll(poll::Message),
 }
 
 impl State {
@@ -211,8 +217,29 @@ impl State {
             Message::Preview(message) => {
                 return self.previews.update(message).map(Message::Preview);
             }
+            Message::Poll(poll::Message::Vote { poll, answers }) => self.vote(poll, answers),
         }
         Task::none()
+    }
+
+    /// Sends the user's vote in a poll (`answers` is the new choice) and shows it until the poll
+    /// shows it. Nothing is sent for a local echo, which the core cannot vote on, nor before the
+    /// room of the timeline is known.
+    fn vote(&mut self, poll: EventKey, answers: Vec<String>) {
+        let EventKey::Remote(_) = &poll else {
+            return;
+        };
+        let Some(room) = self.room.clone() else {
+            return;
+        };
+        let request = RequestId::next();
+        self.outbox.push(Command::Timeline(TimelineCmd::VotePoll {
+            request,
+            room,
+            poll: poll.clone(),
+            answers: answers.clone(),
+        }));
+        self.votes.insert(poll, poll::Pending { request, answers });
     }
 
     /// Updates the tiles after the timeline of `room` changed: the groups, the pictures and
@@ -235,10 +262,14 @@ impl State {
             Event::Error {
                 request: Some(request),
                 ..
-            } => Task::batch([
-                self.media.on_error(request),
-                self.previews.on_error(request).map(Message::Preview),
-            ]),
+            } => {
+                // A vote the core could not send is no longer shown as the user's choice.
+                self.votes.retain(|_, vote| vote.request != *request);
+                Task::batch([
+                    self.media.on_error(request),
+                    self.previews.on_error(request).map(Message::Preview),
+                ])
+            }
             _ => Task::none(),
         }
     }
@@ -335,6 +366,22 @@ impl State {
                 .collect();
             self.uploads.retain(|key, _| sending.contains(key));
         }
+        if self.votes.is_empty() {
+            return;
+        }
+        // A vote ends once its poll shows the choice sent (as a set, in any order), or when the
+        // poll is gone or has ended. A vote sent after an earlier one is kept while that earlier
+        // echo shows another choice.
+        self.votes.retain(|key, vote| {
+            items.iter().any(|item| match &item.kind {
+                TimelineItemKind::Event(event) if &event.key == key => matches!(
+                    &event.content,
+                    TimelineContent::Poll(poll)
+                        if !poll.ended && !poll::same_choice(&poll.own_votes, &vote.answers)
+                ),
+                _ => false,
+            })
+        });
     }
 
     /// Records the upload progress of the attachment whose local echo is `key`: `sent` of
@@ -439,6 +486,10 @@ impl State {
         event: &'a EventItem,
         tokens: &Tokens,
     ) -> Element<'a, Message> {
+        if let TimelineContent::Poll(poll) = &event.content {
+            let pending = self.votes.get(&event.key);
+            return poll::view(poll, &event.key, pending, tokens).map(Message::Poll);
+        }
         let TimelineContent::Message(message) = &event.content else {
             return self.picture_or_label(item, event, tokens);
         };
@@ -575,7 +626,11 @@ fn header<'a>(
 /// messages, which `message` draws.
 fn notice_text(event: &EventItem) -> Option<(String, Option<String>)> {
     let notice = match &event.content {
-        TimelineContent::Message(_) | TimelineContent::Sticker { .. } => return None,
+        TimelineContent::Message(_)
+        | TimelineContent::Sticker { .. }
+        | TimelineContent::Poll(_) => {
+            return None;
+        }
         TimelineContent::Redacted => (t!("w6-tile-redacted"), None),
         TimelineContent::UnableToDecrypt { reason, cause } => notice::utd(cause, reason),
         TimelineContent::Membership(_)
@@ -692,8 +747,8 @@ pub(crate) mod testing {
 mod tests {
     use lattice_core::api::media::MediaRef;
     use lattice_core::api::timeline::{
-        FileInfo, ImageInfo, MembershipChange, MembershipKind, MessageContent, MessageKind,
-        ProfileChange, TimelineContent, VirtualItem,
+        FileInfo, ImageInfo, MembershipChange, MembershipKind, MessageContent, MessageKind, Poll,
+        PollAnswer, PollKind, ProfileChange, TimelineContent, VirtualItem,
     };
     use std::path::PathBuf;
 
@@ -1300,5 +1355,157 @@ mod tests {
         state.set_thread_view(true);
         state.clear();
         assert!(state.thread_view);
+    }
+
+    /// A poll of three answers (`a`, `b`, `c`) with the user's `own` choice.
+    fn poll_of(own: &[&str]) -> Poll {
+        let answer = |id: &str| PollAnswer {
+            id: id.to_owned(),
+            text: id.to_owned(),
+            votes: 0,
+        };
+        Poll {
+            question: "Lunch?".to_owned(),
+            kind: PollKind::Disclosed,
+            max_selections: 1,
+            answers: vec![answer("a"), answer("b"), answer("c")],
+            total_votes: 0,
+            own_votes: own.iter().map(|id| (*id).to_owned()).collect(),
+            ended: false,
+            edited: false,
+        }
+    }
+
+    /// The row of the poll `p`, with the user's `own` choice.
+    fn poll_row(own: &[&str]) -> TimelineItem {
+        item_with_id("p", "@alice:x", None, TimelineContent::Poll(poll_of(own)))
+    }
+
+    /// The `VotePoll` commands of the outbox: their poll and answers.
+    fn votes_of(state: &mut State) -> Vec<(EventKey, Vec<String>)> {
+        state
+            .take_outbox()
+            .into_iter()
+            .filter_map(|command| match command {
+                Command::Timeline(TimelineCmd::VotePoll { poll, answers, .. }) => {
+                    Some((poll, answers))
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// A state of the room with the poll row `items`, whose key is returned.
+    fn poll_state(items: &[TimelineItem]) -> (State, EventKey) {
+        let mut state = State {
+            room: Some(room()),
+            ..State::default()
+        };
+        state.regroup(items);
+        let key = event_of(&items[0]).key.clone();
+        (state, key)
+    }
+
+    /// The row of the ended poll `p`, with the user's `own` choice.
+    fn ended_poll_row(own: &[&str]) -> TimelineItem {
+        let mut poll = poll_of(own);
+        poll.ended = true;
+        item_with_id("p", "@alice:x", None, TimelineContent::Poll(poll))
+    }
+
+    fn vote(key: &EventKey, answers: &[&str]) -> Message {
+        Message::Poll(poll::Message::Vote {
+            poll: key.clone(),
+            answers: answers.iter().map(|id| (*id).to_owned()).collect(),
+        })
+    }
+
+    #[test]
+    fn vote_is_sent_and_shown_until_the_poll_shows_it() {
+        let (mut state, key) = poll_state(&[poll_row(&[])]);
+        let _ = state.update(vote(&key, &["b"]));
+        assert_eq!(
+            votes_of(&mut state),
+            vec![(key.clone(), vec!["b".to_owned()])]
+        );
+        assert_eq!(
+            state.votes.get(&key).map(|v| v.answers.clone()),
+            Some(vec!["b".to_owned()])
+        );
+
+        // The poll shows the choice sent: the pending vote is over.
+        state.regroup(&[poll_row(&["b"])]);
+        assert!(state.votes.is_empty());
+    }
+
+    #[test]
+    fn pending_vote_is_kept_while_the_poll_shows_the_old_choice() {
+        let (mut state, key) = poll_state(&[poll_row(&["a"])]);
+        let _ = state.update(vote(&key, &["b"]));
+        state.regroup(&[poll_row(&["a"])]);
+        assert_eq!(state.votes.len(), 1);
+    }
+
+    #[test]
+    fn same_choice_in_another_order_ends_the_pending_vote() {
+        let (mut state, key) = poll_state(&[poll_row(&[])]);
+        let _ = state.update(vote(&key, &["b", "a"]));
+        state.regroup(&[poll_row(&["a", "b"])]);
+        assert!(state.votes.is_empty());
+    }
+
+    #[test]
+    fn ended_poll_drops_the_pending_vote() {
+        let (mut state, key) = poll_state(&[poll_row(&[])]);
+        let _ = state.update(vote(&key, &["b"]));
+        state.regroup(&[ended_poll_row(&[])]);
+        assert!(state.votes.is_empty());
+    }
+
+    #[test]
+    fn first_echo_does_not_drop_the_second_pending_vote() {
+        let (mut state, key) = poll_state(&[poll_row(&[])]);
+        let _ = state.update(vote(&key, &["b"]));
+        let _ = state.update(vote(&key, &["c"]));
+        state.regroup(&[poll_row(&["b"])]);
+        assert_eq!(
+            state.votes.get(&key).map(|v| v.answers.clone()),
+            Some(vec!["c".to_owned()])
+        );
+    }
+
+    #[test]
+    fn vote_error_drops_the_pending_vote() {
+        let (mut state, key) = poll_state(&[poll_row(&[])]);
+        let _ = state.update(vote(&key, &["c"]));
+        let request = state
+            .votes
+            .get(&key)
+            .map(|v| v.request)
+            .expect("a pending vote");
+        let _ = state.on_event(&Event::Error {
+            area: Area::Timeline,
+            request: Some(request),
+            kind: ErrorKind::Network,
+        });
+        assert!(state.votes.is_empty());
+    }
+
+    #[test]
+    fn local_echo_poll_takes_no_vote() {
+        let (mut state, _) = poll_state(&[poll_row(&[])]);
+        let local = EventKey::Local("txn-1".to_owned());
+        let _ = state.update(vote(&local, &["a"]));
+        assert!(votes_of(&mut state).is_empty());
+        assert!(state.votes.is_empty());
+    }
+
+    #[test]
+    fn vote_before_the_room_is_known_takes_no_vote() {
+        let (mut state, key) = poll_state(&[poll_row(&[])]);
+        state.room = None;
+        let _ = state.update(vote(&key, &["a"]));
+        assert!(votes_of(&mut state).is_empty());
+        assert!(state.votes.is_empty());
     }
 }

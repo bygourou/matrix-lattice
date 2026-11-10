@@ -2,7 +2,7 @@
 
 use matrix_sdk::room::edit::EditedContent;
 use matrix_sdk::ruma::events::room::message::MessageType;
-use matrix_sdk::ruma::{EventId as SdkEventId, OwnedEventId};
+use matrix_sdk::ruma::{EventId as SdkEventId, OwnedEventId, UserId as SdkUserId};
 use matrix_sdk_ui::timeline::{
     EditRevision as SdkRevision, Error as SdkError, RedactError, Timeline, TimelineEventItemId,
 };
@@ -132,11 +132,17 @@ pub(super) async fn history(
             .map_err(TimelineError::from),
         Err(err) => Err(err),
     };
+    let own_user = ctx
+        .client()
+        .and_then(|client| client.user_id().map(ToOwned::to_owned));
     match result {
         Ok(revisions) => ctx.emit(Event::Timeline(TimelineEvt::EditHistory {
             request,
             event,
-            revisions: revisions.iter().filter_map(revision_to_vm).collect(),
+            revisions: revisions
+                .iter()
+                .filter_map(|revision| revision_to_vm(revision, own_user.as_deref()))
+                .collect(),
         })),
         Err(err) => fail(ctx, request, err),
     }
@@ -173,8 +179,9 @@ async fn original_kind(timeline: &Timeline, target: &TimelineEventItemId) -> Tex
 /// An SDK revision as the contract shows it. A version that is not a message (the original
 /// once redacted) has no text to show, so it is left out, as is a message without a
 /// timestamp: its position in the history cannot be shown.
-fn revision_to_vm(revision: &SdkRevision) -> Option<EditRevision> {
-    let TimelineContent::Message(message) = item::content_to_vm(&revision.content) else {
+fn revision_to_vm(revision: &SdkRevision, own_user: Option<&SdkUserId>) -> Option<EditRevision> {
+    let TimelineContent::Message(message) = item::content_to_vm_for(&revision.content, own_user)
+    else {
         return None;
     };
     let Some(timestamp) = revision.timestamp.as_ref() else {
@@ -504,7 +511,7 @@ mod tests {
             .expect("the edit history is readable");
         let bodies: Vec<String> = revisions
             .iter()
-            .filter_map(revision_to_vm)
+            .filter_map(|revision| revision_to_vm(revision, Some(&*own)))
             .map(|rev| rev.body)
             .collect();
         assert_eq!(bodies, ["first", "second"]);

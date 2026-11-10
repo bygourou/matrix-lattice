@@ -29,7 +29,11 @@ use crate::registry::{Page, PageMsg, PageView};
 /// settings off), `room_tiles_twelve_hour_always` (12-hour times on every row), `link_previews`
 /// (link cards, with a hidden one behind the show button), `link_previews_disabled` (the same
 /// rows with the link previews turned off in the account settings) and `link_previews_image`
-/// (a card with the picture of its page, still loading).
+/// (a card with the picture of its page, still loading), `poll_disclosed` (a poll with the
+/// votes shown, not voted yet), `poll_disclosed_voted` (the same, the user voted for the first
+/// answer), `poll_undisclosed` (a poll whose votes are hidden until it ends), `poll_ended` (a
+/// closed poll with its final result) and `poll_multi` (a poll where two answers may be picked,
+/// both picked by the user).
 pub fn page() -> Page {
     Page {
         name: "room_tiles",
@@ -47,6 +51,11 @@ pub fn page() -> Page {
             "link_previews",
             "link_previews_disabled",
             "link_previews_image",
+            "poll_disclosed",
+            "poll_disclosed_voted",
+            "poll_undisclosed",
+            "poll_ended",
+            "poll_multi",
         ],
         build,
     }
@@ -156,6 +165,9 @@ impl PageView for TilesPage {
         };
         self.log.push(format!("tile: {message:?}"));
         let _ = self.state.update(message.clone());
+        for command in self.state.take_outbox() {
+            self.log.push(format!("cmd: {command:?}"));
+        }
     }
 
     fn take_log(&mut self) -> Vec<String> {
@@ -344,6 +356,52 @@ mod tests {
         assert!(times >= 2, "{out}");
         assert!(out.contains("First"), "{out}");
         assert!(out.contains("Second"), "{out}");
+    }
+
+    #[test]
+    fn poll_disclosed_shows_the_question_the_answers_and_the_count() {
+        let out = dump("poll_disclosed");
+        for expected in [
+            "Where do we eat?",
+            "Pizza",
+            "Sushi",
+            "Ramen",
+            "Based on 3 votes",
+        ] {
+            assert!(out.contains(expected), "{expected} missing in:\n{out}");
+        }
+    }
+
+    #[test]
+    fn poll_disclosed_voted_shows_the_poll_with_the_vote() {
+        let out = dump("poll_disclosed_voted");
+        assert!(out.contains("Where do we eat?"), "{out}");
+        assert!(out.contains("Based on 3 votes"), "{out}");
+    }
+
+    #[test]
+    fn poll_undisclosed_hides_the_results() {
+        let out = dump("poll_undisclosed");
+        assert!(out.contains("Pizza"), "{out}");
+        assert!(out.contains("Vote to see the results"), "{out}");
+        for hidden in ["Based on", "Final result", "votes", "Winner"] {
+            assert!(!out.contains(hidden), "{hidden} shown in:\n{out}");
+        }
+    }
+
+    #[test]
+    fn poll_ended_shows_the_final_result() {
+        let out = dump("poll_ended");
+        assert!(out.contains("Final result, based on 3 votes"), "{out}");
+        assert!(out.contains("Winner"), "{out}");
+    }
+
+    #[test]
+    fn poll_multi_draws_its_answers_and_count() {
+        let out = dump("poll_multi");
+        for expected in ["Pizza", "Ramen", "Based on 2 votes"] {
+            assert!(out.contains(expected), "{expected} missing in:\n{out}");
+        }
     }
 
     #[test]

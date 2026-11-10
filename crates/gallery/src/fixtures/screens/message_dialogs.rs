@@ -22,6 +22,15 @@ pub fn message() -> MessageRef {
     }
 }
 
+/// The poll the end poll dialog is about: a poll of the team room, sent by the user.
+pub fn poll() -> MessageRef {
+    MessageRef {
+        room: RoomId::from(MESSAGE_ROOM),
+        event: EventId::from("$poll:example.org"),
+        thread: None,
+    }
+}
+
 /// Who sent the message: the user the report ignores when asked.
 pub fn sender() -> UserId {
     UserId::from("@alina:example.org")

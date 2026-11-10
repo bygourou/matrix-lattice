@@ -107,7 +107,8 @@ pub enum Overlay {
     QuickSwitcher,
     /// The settings of one room or space (`screens::room_settings`).
     RoomSettings,
-    /// The dialog of a message: forward, view source or report (`screens::message_dialogs`).
+    /// A message dialog: forward, view source, report, or create or end a poll
+    /// (`screens::message_dialogs`).
     MessageDialog,
 }
 
@@ -1175,7 +1176,32 @@ impl App {
                 self.report_message(message, sender);
                 Task::none()
             }
+            Intent::EndPoll(message) => {
+                self.end_poll(message);
+                Task::none()
+            }
         }
+    }
+
+    /// Opens the dialog that ends a poll the user sent. Ignored while another overlay is open.
+    fn end_poll(&mut self, message: screens::message_dialogs::MessageRef) {
+        if self.overlay.is_none() {
+            self.message_dialogs.open_end_poll(message);
+            self.overlay = Some(Overlay::MessageDialog);
+        }
+    }
+
+    /// Opens the dialog that creates a poll in the open room. Ignored while another overlay is
+    /// open, and without an open room.
+    fn create_poll(&mut self) {
+        if self.overlay.is_some() {
+            return;
+        }
+        let Some(room) = self.room.timeline_room().cloned() else {
+            return;
+        };
+        self.message_dialogs.open_create_poll(room);
+        self.overlay = Some(Overlay::MessageDialog);
     }
 
     /// Opens the forward dialog for a message. Ignored while another overlay is open, so it is
@@ -1310,6 +1336,11 @@ impl App {
                 tracing::debug!(?intent, "files cannot be sent in a thread");
                 Task::none()
             }
+            // Polls cannot be sent in a thread: the attach menu does not offer them there.
+            Intent::CreatePoll => {
+                tracing::debug!(?intent, "polls cannot be sent in a thread");
+                Task::none()
+            }
         }
     }
 
@@ -1334,6 +1365,10 @@ impl App {
                     self.right_panel.members(),
                     self.room_list.rooms(),
                 );
+                Task::none()
+            }
+            Intent::CreatePoll => {
+                self.create_poll();
                 Task::none()
             }
         }

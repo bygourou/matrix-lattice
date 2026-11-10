@@ -5,8 +5,8 @@
 use lattice_core::api::media::{MediaRef, UrlPreview};
 use lattice_core::api::timeline::{
     EventItem, EventKey, FileInfo, ImageInfo, MembershipChange, MembershipKind, MessageContent,
-    MessageKind, ProfileChange, StateChange, TimelineContent, TimelineItem, TimelineItemId,
-    TimelineItemKind, VideoInfo, VirtualItem,
+    MessageKind, Poll, PollAnswer, PollKind, ProfileChange, StateChange, TimelineContent,
+    TimelineItem, TimelineItemId, TimelineItemKind, VideoInfo, VirtualItem,
 };
 use lattice_core::api::{EventId, MxcUri, UserId};
 
@@ -30,9 +30,71 @@ pub fn items(name: &str) -> Vec<TimelineItem> {
         "room_tiles_twelve_hour_always" => twelve_hour_always(),
         "link_previews" | "link_previews_disabled" => link_previews(),
         "link_previews_image" => link_previews_image(),
+        "poll_disclosed"
+        | "poll_disclosed_voted"
+        | "poll_undisclosed"
+        | "poll_ended"
+        | "poll_multi" => polls(name),
         "empty" => Vec::new(),
         _ => state(),
     }
+}
+
+/// A poll of Alice between two messages (W11, F33b). The fixture `name` picks its kind, its
+/// state and the answers of the user.
+fn polls(name: &str) -> Vec<TimelineItem> {
+    vec![
+        day("day-1"),
+        message("before", "@alice:example.org", Some("Alice"), "Lunch?"),
+        event(
+            "poll",
+            "@alice:example.org",
+            Some("Alice"),
+            TimelineContent::Poll(poll_of(name)),
+        ),
+        message("after", "@bob:example.org", Some("Bob"), "Pizza, obviously"),
+    ]
+}
+
+/// The poll of the fixture `name`: three answers, two votes for the first one. The variants are
+/// the undisclosed poll, the ended one, the one the user already voted in, and the one with
+/// two answers allowed.
+fn poll_of(name: &str) -> Poll {
+    let answer = |id: &str, text: &str, votes: u64| PollAnswer {
+        id: id.to_owned(),
+        text: text.to_owned(),
+        votes,
+    };
+    let mut poll = Poll {
+        question: "Where do we eat?".to_owned(),
+        kind: PollKind::Disclosed,
+        max_selections: 1,
+        answers: vec![
+            answer("a", "Pizza", 2),
+            answer("b", "Sushi", 1),
+            answer("c", "Ramen", 0),
+        ],
+        total_votes: 3,
+        own_votes: Vec::new(),
+        ended: false,
+        edited: false,
+    };
+    match name {
+        "poll_disclosed_voted" => poll.own_votes = vec!["a".to_owned()],
+        "poll_undisclosed" => poll.kind = PollKind::Undisclosed,
+        "poll_ended" => {
+            poll.ended = true;
+            poll.own_votes = vec!["b".to_owned()];
+        }
+        "poll_multi" => {
+            poll.max_selections = 2;
+            poll.answers[2].votes = 1;
+            poll.total_votes = 2;
+            poll.own_votes = vec!["a".to_owned(), "c".to_owned()];
+        }
+        _ => {}
+    }
+    poll
 }
 
 /// The formatted bodies of the rows, with the id of their row: the page parses them and feeds

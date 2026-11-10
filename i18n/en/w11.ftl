@@ -494,3 +494,35 @@ w11-roles-banned-load-failed = Could not load the banned users. Try again.
 w11-advanced-retry = Retry
 w11-room-replaced = This room was replaced by an upgrade.
 w11-room-replaced-link = Go to the new room
+w11-action-end-poll = End poll
+w11-poll-preview = Poll: { $question }
+w11-poll-footer-based = { $count ->
+    [one] Based on 1 vote
+   *[other] Based on { $count } votes
+}
+w11-poll-footer-final = { $count ->
+    [one] Final result, based on 1 vote
+   *[other] Final result, based on { $count } votes
+}
+w11-poll-footer-choose = Vote to see the results. Results are hidden until the poll ends.
+w11-poll-footer-hidden = Results are hidden until the poll ends.
+w11-poll-select-many = Select up to { $count } answers
+w11-poll-winner = Winner
+w11-poll-create-title = Create a poll
+w11-poll-question = Question
+w11-poll-missing-question = Write a question.
+w11-poll-option = Answer { $number }
+w11-poll-missing-option = Write an answer.
+w11-poll-add-option = Add an answer
+w11-poll-remove-option = Remove
+w11-poll-type-label = Poll type
+w11-poll-type-open = Open poll
+w11-poll-type-closed = Closed poll
+w11-poll-type-help = An open poll shows the results as votes come in. A closed poll shows them once it ends.
+w11-poll-create = Create poll
+w11-poll-cancel = Cancel
+w11-poll-create-failed = The poll could not be created. Try again.
+w11-poll-end-title = End poll
+w11-poll-end-body = Ending the poll closes it to new votes and shows the final results. This cannot be undone.
+w11-poll-end-confirm = End poll
+w11-poll-end-failed = The poll could not be ended. Try again.

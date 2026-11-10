@@ -177,6 +177,8 @@ pub enum Intent {
         /// Who sent it.
         sender: UserId,
     },
+    /// End the poll the user sent (the end poll dialog).
+    EndPoll(MessageRef),
 }
 
 impl State {
@@ -547,6 +549,7 @@ impl State {
                     actions::Intent::Report { message, sender } => {
                         Intent::Report { message, sender }
                     }
+                    actions::Intent::EndPoll(message) => Intent::EndPoll(message),
                 }),
         );
         intents

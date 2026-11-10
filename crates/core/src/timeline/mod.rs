@@ -8,6 +8,7 @@ mod edit;
 mod error;
 mod item;
 mod key;
+mod poll;
 mod queue;
 mod reactions;
 mod receipts;
@@ -102,6 +103,35 @@ impl AreaHandler for TimelineHandler {
                 key,
                 reaction,
             } => reactions::toggle(&self.registry, request, room, key, reaction, ctx).await,
+            TimelineCmd::SendPoll {
+                request,
+                room,
+                question,
+                answers,
+                kind,
+                max_selections,
+            } => {
+                let new = poll::NewPoll {
+                    request,
+                    room,
+                    question,
+                    answers,
+                    kind,
+                    max_selections,
+                };
+                poll::send(&self.registry, new, ctx).await
+            }
+            TimelineCmd::VotePoll {
+                request,
+                room,
+                poll: key,
+                answers,
+            } => poll::vote(&self.registry, request, room, key, answers, ctx).await,
+            TimelineCmd::EndPoll {
+                request,
+                room,
+                poll: key,
+            } => poll::end(&self.registry, request, room, key, ctx).await,
             TimelineCmd::MarkRead {
                 room,
                 event,

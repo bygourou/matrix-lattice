@@ -5,6 +5,8 @@
 //! The dialogs never talk to the core. `update` queues [`Command`]s, the app sends what
 //! [`State::take_outbox`] returns, and the core's answers come back to [`State::on_event`].
 
+pub mod create_poll;
+pub mod end_poll;
 pub mod forward;
 pub mod report;
 pub mod source;
@@ -33,6 +35,8 @@ enum Shown {
     Forward,
     Source,
     Report,
+    CreatePoll,
+    EndPoll,
 }
 
 /// Screen state: the shown dialog, and the state of each dialog.
@@ -46,6 +50,10 @@ pub struct State {
     source: source::State,
     /// The report dialog.
     report: report::State,
+    /// The create poll dialog.
+    create_poll: create_poll::State,
+    /// The end poll dialog.
+    end_poll: end_poll::State,
 }
 
 /// Screen messages: one variant per dialog.
@@ -55,6 +63,10 @@ pub enum Message {
     Forward(forward::Message),
     /// A message of the report dialog.
     Report(report::Message),
+    /// A message of the create poll dialog.
+    CreatePoll(create_poll::Message),
+    /// A message of the end poll dialog.
+    EndPoll(end_poll::Message),
 }
 
 impl State {
@@ -79,12 +91,28 @@ impl State {
         self.shown = Some(Shown::Report);
     }
 
+    /// Opens the create poll dialog, for a new poll in `room`.
+    pub fn open_create_poll(&mut self, room: RoomId) {
+        self.close();
+        self.create_poll.open(room);
+        self.shown = Some(Shown::CreatePoll);
+    }
+
+    /// Opens the end poll dialog for the poll `message` the user sent.
+    pub fn open_end_poll(&mut self, message: MessageRef) {
+        self.close();
+        self.end_poll.open(message);
+        self.shown = Some(Shown::EndPoll);
+    }
+
     /// Closes the shown dialog. Commands already queued are still sent.
     pub fn close(&mut self) {
         self.shown = None;
         self.forward.close();
         self.source.close();
         self.report.close();
+        self.create_poll.close();
+        self.end_poll.close();
     }
 
     /// Whether a dialog is shown.
@@ -92,7 +120,8 @@ impl State {
         self.shown.is_some()
     }
 
-    /// Applies a core event to the shown dialog. A report that was sent closes its dialog.
+    /// Applies a core event to the shown dialog. A report or a poll change that was sent closes
+    /// its dialog.
     pub fn on_event(&mut self, event: &Event) {
         match self.shown {
             Some(Shown::Forward) => self.forward.on_event(event),
@@ -100,6 +129,18 @@ impl State {
             Some(Shown::Report) => {
                 self.report.on_event(event);
                 if self.report.is_done() {
+                    self.close();
+                }
+            }
+            Some(Shown::CreatePoll) => {
+                self.create_poll.on_event(event);
+                if self.create_poll.is_done() {
+                    self.close();
+                }
+            }
+            Some(Shown::EndPoll) => {
+                self.end_poll.on_event(event);
+                if self.end_poll.is_done() {
                     self.close();
                 }
             }
@@ -112,6 +153,8 @@ impl State {
         let mut commands = self.forward.take_outbox();
         commands.extend(self.source.take_outbox());
         commands.extend(self.report.take_outbox());
+        commands.extend(self.create_poll.take_outbox());
+        commands.extend(self.end_poll.take_outbox());
         commands
     }
 
@@ -120,8 +163,12 @@ impl State {
         match message {
             Message::Forward(m) => self.forward.update(m),
             // Cancel closes the dialog: the parent holds which dialog is shown.
-            Message::Report(report::Message::Cancel) => self.close(),
+            Message::Report(report::Message::Cancel)
+            | Message::CreatePoll(create_poll::Message::Cancel)
+            | Message::EndPoll(end_poll::Message::Cancel) => self.close(),
             Message::Report(m) => self.report.update(m),
+            Message::CreatePoll(m) => self.create_poll.update(m),
+            Message::EndPoll(m) => self.end_poll.update(m),
         }
     }
 
@@ -131,6 +178,8 @@ impl State {
             Some(Shown::Forward) => t!("w11-forward-title"),
             Some(Shown::Source) => t!("w11-source-title"),
             Some(Shown::Report) => t!("w11-report-title"),
+            Some(Shown::CreatePoll) => t!("w11-poll-create-title"),
+            Some(Shown::EndPoll) => t!("w11-poll-end-title"),
             None => String::new(),
         }
     }
@@ -141,6 +190,8 @@ impl State {
             Some(Shown::Forward) => self.forward.view().map(Message::Forward),
             Some(Shown::Source) => self.source.view(),
             Some(Shown::Report) => self.report.view().map(Message::Report),
+            Some(Shown::CreatePoll) => self.create_poll.view().map(Message::CreatePoll),
+            Some(Shown::EndPoll) => self.end_poll.view().map(Message::EndPoll),
             None => text("").into(),
         }
     }
@@ -231,6 +282,30 @@ mod tests {
         assert!(state.is_open());
         assert!(!state.source.is_open());
         assert_eq!(state.title(), t!("w11-forward-title"));
+    }
+
+    #[test]
+    fn done_closes_the_end_poll_dialog() {
+        let mut state = State::default();
+        state.open_end_poll(message());
+        state.update(Message::EndPoll(end_poll::Message::Confirm));
+        let commands = state.take_outbox();
+        let request = match &commands[..] {
+            [Command::Timeline(TimelineCmd::EndPoll { request, .. })] => *request,
+            other => panic!("unexpected commands {other:?}"),
+        };
+        assert!(state.is_open());
+        state.on_event(&Event::Timeline(TimelineEvt::Done { request }));
+        assert!(!state.is_open());
+    }
+
+    #[test]
+    fn create_poll_cancel_closes_the_dialog() {
+        let mut state = State::default();
+        state.open_create_poll(RoomId::from("!room:example.org"));
+        assert_eq!(state.title(), t!("w11-poll-create-title"));
+        state.update(Message::CreatePoll(create_poll::Message::Cancel));
+        assert!(!state.is_open());
     }
 
     #[test]

@@ -349,20 +349,25 @@ fn to_vm(room: &Room) -> RoomSummary {
     }
 }
 
-/// Preview of the last event: the plain body when it is a remote message, else `None`.
+/// Preview of the last event: the plain body of a remote message or the question of a
+/// poll, else `None`.
 fn last_message(latest: &LatestEventValue) -> Option<String> {
     match latest {
-        LatestEventValue::Remote(event) => message_body(event.raw()),
+        LatestEventValue::Remote(event) => preview_text(event.raw()),
         _ => None,
     }
 }
 
-/// The plain body of an original `m.room.message`; `None` for any other event.
-fn message_body(raw: &Raw<AnySyncTimelineEvent>) -> Option<String> {
+/// The text a room list shows for `raw`: the plain body of an original `m.room.message`,
+/// the question of an original poll start, and `None` for any other event.
+fn preview_text(raw: &Raw<AnySyncTimelineEvent>) -> Option<String> {
     match raw.deserialize().ok()? {
         AnySyncTimelineEvent::MessageLike(AnySyncMessageLikeEvent::RoomMessage(
             SyncMessageLikeEvent::Original(event),
         )) => Some(event.content.body().to_owned()),
+        AnySyncTimelineEvent::MessageLike(AnySyncMessageLikeEvent::UnstablePollStart(
+            SyncMessageLikeEvent::Original(event),
+        )) => Some(event.content.poll_start().question.text.clone()),
         _ => None,
     }
 }
@@ -857,7 +862,7 @@ mod tests {
     }
 
     #[test]
-    fn message_body_reads_plain_text_messages_only() {
+    fn preview_text_reads_messages_and_poll_questions_only() {
         let text = json!({
             "type": "m.room.message",
             "event_id": "$event:example.org",
@@ -866,7 +871,28 @@ mod tests {
             "content": {"msgtype": "m.text", "body": "hello"}
         });
         let raw: Raw<AnySyncTimelineEvent> = Raw::new(&text).expect("raw").cast_unchecked();
-        assert_eq!(message_body(&raw), Some("hello".to_owned()));
+        assert_eq!(preview_text(&raw), Some("hello".to_owned()));
+
+        let poll = json!({
+            "type": "org.matrix.msc3381.poll.start",
+            "event_id": "$poll:example.org",
+            "sender": "@alice:example.org",
+            "origin_server_ts": 1,
+            "content": {
+                "org.matrix.msc3381.poll.start": {
+                    "question": {"org.matrix.msc1767.text": "Lunch?"},
+                    "kind": "org.matrix.msc3381.poll.disclosed",
+                    "max_selections": 1,
+                    "answers": [
+                        {"id": "0", "org.matrix.msc1767.text": "Pizza"},
+                        {"id": "1", "org.matrix.msc1767.text": "Soup"}
+                    ]
+                },
+                "org.matrix.msc1767.text": "Lunch?\n1. Pizza\n2. Soup"
+            }
+        });
+        let raw: Raw<AnySyncTimelineEvent> = Raw::new(&poll).expect("raw").cast_unchecked();
+        assert_eq!(preview_text(&raw), Some("Lunch?".to_owned()));
 
         let state = json!({
             "type": "m.room.topic",
@@ -877,6 +903,6 @@ mod tests {
             "content": {"topic": "not a message"}
         });
         let raw: Raw<AnySyncTimelineEvent> = Raw::new(&state).expect("raw").cast_unchecked();
-        assert_eq!(message_body(&raw), None);
+        assert_eq!(preview_text(&raw), None);
     }
 }

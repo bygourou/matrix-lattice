@@ -151,6 +151,11 @@ pub enum EditedContent { RoomMessage(RoomMessageEventContentWithoutRelation), Me
 - 3.10 polls: NOT FOUND `send_poll_response` / `end_poll`. Send through `send` with `AnyMessageLikeEventContent::UnstablePollResponse(..)`
   and `UnstablePollEnd(..)` (variants used at `ui/timeline/event_handler.rs:446-451`); starting a poll uses `UnstablePollStart`
   (`event_handler.rs:439`). Read results from `MsgLikeKind::Poll(PollState)`.
+  - Known SDK behaviour (not fixed in core): the SDK applies an `m.poll.end` from any sender, not only
+    from the poll's sender. The core checks the sender before it sends an end (`EndPoll`), but a
+    foreign end event received from the server still closes the poll in the timeline.
+  - Late votes (after the end) are ignored and each user's latest vote replaces the earlier one:
+    this is done by `compile_unstable_poll_results` (ruma-events 0.35.2 `poll.rs`), not by core.
 - 3.11: `send_location` covers static location. Live location (beacon) is `MsgLikeKind::LiveLocation(LiveLocationState)`; check source for the sending path.
 - 3.17: `Message::mentions()` reads incoming `m.mentions`; for outgoing mentions set them in the content you pass to `send`.
 - Media sending (`send_attachment`, `send_gallery`): see `plan/sdk-notes/media.md`.

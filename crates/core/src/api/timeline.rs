@@ -94,7 +94,7 @@ pub struct EventItem {
     pub can_reply: bool,
 }
 
-/// What the event says. Kinds for later milestones (polls, calls…) arrive as
+/// What the event says. Kinds for later milestones (calls…) arrive as
 /// [`TimelineContent::Unsupported`] until their task lands.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum TimelineContent {
@@ -107,6 +107,8 @@ pub enum TimelineContent {
         /// The image.
         source: MediaRef,
     },
+    /// A poll, with the votes counted so far.
+    Poll(Poll),
     /// The event was redacted.
     Redacted,
     /// The event could not be decrypted (yet).
@@ -221,6 +223,47 @@ pub struct VideoInfo {
     pub blurhash: Option<String>,
     /// Duration in milliseconds, if known.
     pub duration_ms: Option<u64>,
+}
+
+/// A poll (MSC3381): its question, answers and the votes counted so far.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Poll {
+    /// The question.
+    pub question: String,
+    /// Whether the votes are shown before the poll ends.
+    pub kind: PollKind,
+    /// How many answers one voter may pick.
+    pub max_selections: u64,
+    /// The answers, in the order the poll gave them.
+    pub answers: Vec<PollAnswer>,
+    /// How many distinct users have voted.
+    pub total_votes: u64,
+    /// The ids of the answers the logged-in user picked.
+    pub own_votes: Vec<String>,
+    /// The poll has been closed.
+    pub ended: bool,
+    /// The question or the answers were edited.
+    pub edited: bool,
+}
+
+/// One answer of a [`Poll`].
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PollAnswer {
+    /// The id voters send back.
+    pub id: String,
+    /// The text shown.
+    pub text: String,
+    /// How many users picked this answer.
+    pub votes: u64,
+}
+
+/// Whether a poll shows its votes while it is open.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PollKind {
+    /// The votes are shown while the poll is open.
+    Disclosed,
+    /// The votes are shown once the poll has ended.
+    Undisclosed,
 }
 
 /// Reactions sharing one key.
@@ -685,6 +728,49 @@ pub enum TimelineCmd {
         /// The thread root; `None` = the main timeline.
         thread: Option<EventId>,
     },
+    /// Creates a poll in `room` (local echo first); answers [`TimelineEvt::Queued`].
+    /// Needs 2 to 20 non-empty answers, and between one selection and as many selections as
+    /// answers. Answers are numbered from 0 in the order given: those ids are what votes use.
+    /// An invalid poll is refused with `ErrorKind::Other` and nothing is sent.
+    SendPoll {
+        /// Echoed back in the answer.
+        request: RequestId,
+        /// The room.
+        room: RoomId,
+        /// The question.
+        question: String,
+        /// The answers, in display order.
+        answers: Vec<String>,
+        /// Whether the votes show while the poll is open.
+        kind: PollKind,
+        /// How many answers one voter may pick.
+        max_selections: u64,
+    },
+    /// Votes for `answers` (answer ids) on a poll sent by the server; answers
+    /// [`TimelineEvt::Done`]. Refused with `ErrorKind::Other` when the target is not a poll
+    /// in the timeline, the poll has ended, an answer id is unknown or repeated, or there are
+    /// more answers than the poll allows. A new vote replaces the user's earlier one.
+    VotePoll {
+        /// Echoed back in the answer.
+        request: RequestId,
+        /// The room.
+        room: RoomId,
+        /// The poll (`EventKey::Remote`).
+        poll: EventKey,
+        /// The chosen answer ids; an empty list withdraws the vote.
+        answers: Vec<String>,
+    },
+    /// Closes a poll sent by the user (`EventKey::Remote`); answers [`TimelineEvt::Done`].
+    /// Refused with `ErrorKind::Other` when the target is not a poll in the timeline, was
+    /// not sent by the user, or has already ended.
+    EndPoll {
+        /// Echoed back in the answer.
+        request: RequestId,
+        /// The room.
+        room: RoomId,
+        /// The poll (`EventKey::Remote`).
+        poll: EventKey,
+    },
 }
 
 /// Events from the timeline area.
@@ -718,7 +804,8 @@ pub enum TimelineEvt {
         /// The room.
         room: RoomId,
     },
-    /// Answer to [`TimelineCmd::RetrySend`], `CancelSend`, `Edit` and `Redact`: done.
+    /// Answer to [`TimelineCmd::RetrySend`], `CancelSend`, `Edit`, `Redact`, `VotePoll` and
+    /// `EndPoll`: done.
     Done {
         /// The request being answered.
         request: RequestId,
