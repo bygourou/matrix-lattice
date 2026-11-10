@@ -34,7 +34,7 @@ pub fn view<'a, M: 'a>() -> Element<'a, M> {
             t!("w6-user-settings-keys-next-room"),
         ),
         (
-            t!("w6-user-settings-keyboard-close-dialog"),
+            t!("w11-keyboard-close-escape"),
             t!("w6-user-settings-keys-escape"),
         ),
     ];

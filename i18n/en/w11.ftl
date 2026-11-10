@@ -574,3 +574,11 @@ w11-jump-failed = Could not jump there. Try again.
 w11-jump-present = Jump to present
 w11-jump-event-unavailable = Could not load that message. It may have been deleted or you may not have access.
 w11-jump-present-failed = Could not return to the latest messages.
+
+# Keyboard tab (F29): the Escape row. Element's "Close dialog or context menu" is not used,
+# since the key also closes the search and the create-space form.
+w11-keyboard-close-escape = Close dialog or search
+
+# Alias permalinks (F35b): a #alias:server link opens the room when the user is in it.
+w11-alias-not-joined = You are not in { $alias }. Use /join { $alias } to join it.
+w11-alias-not-found = Could not find { $alias }
