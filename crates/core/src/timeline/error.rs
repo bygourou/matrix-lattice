@@ -36,6 +36,12 @@ pub enum TimelineError {
     /// The attachment's MIME type does not parse.
     #[error("invalid mime type")]
     InvalidMimeType,
+    /// The attachment is bigger than the homeserver takes.
+    #[error("file too large: the server takes at most {max} bytes")]
+    FileTooLarge {
+        /// The upload limit of the homeserver, in bytes.
+        max: u64,
+    },
     /// The timeline refused the operation.
     #[error(transparent)]
     Timeline(#[from] TimelineSdkError),
@@ -56,7 +62,8 @@ impl TimelineError {
             | Self::EmptyMessage
             | Self::EmptyFileName
             | Self::EmptyFile
-            | Self::InvalidMimeType => ErrorKind::Other(self.to_string()),
+            | Self::InvalidMimeType
+            | Self::FileTooLarge { .. } => ErrorKind::Other(self.to_string()),
             Self::Timeline(TimelineSdkError::EventNotInTimeline(_)) => ErrorKind::NotFound,
             Self::Timeline(TimelineSdkError::Sdk(err)) => sdk_kind(err),
             Self::Timeline(_) => ErrorKind::Other(self.to_string()),
@@ -161,6 +168,10 @@ mod tests {
             (TimelineError::EmptyFileName, "empty file name"),
             (TimelineError::EmptyFile, "empty file"),
             (TimelineError::InvalidMimeType, "invalid mime type"),
+            (
+                TimelineError::FileTooLarge { max: 3 },
+                "file too large: the server takes at most 3 bytes",
+            ),
         ];
         for (err, message) in cases {
             assert_eq!(err.kind(), ErrorKind::Other(message.to_owned()));

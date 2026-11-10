@@ -2,9 +2,12 @@
 //! the send queue (local echo first), and the upload progress of the queue.
 
 use std::collections::HashMap;
+use std::io::Cursor;
 
+use image::codecs::jpeg::JpegEncoder;
+use image::{DynamicImage, ImageFormat, ImageReader, Limits};
 use matrix_sdk::attachment::{
-    AttachmentInfo, BaseAudioInfo, BaseFileInfo, BaseImageInfo, BaseVideoInfo,
+    AttachmentInfo, BaseAudioInfo, BaseFileInfo, BaseImageInfo, BaseVideoInfo, Thumbnail,
 };
 use matrix_sdk::ruma::events::room::message::TextMessageEventContent;
 use matrix_sdk::ruma::{TransactionId, UInt};
@@ -69,8 +72,11 @@ async fn queue(reg: &Registry, upload: Upload, ctx: &CoreCtx) -> Result<(), Erro
         .map(registry::parse_event)
         .transpose()
         .map_err(|failure| failure.kind())?;
+    check_upload_size(ctx, bytes.len()).await?;
     let size = u64::try_from(bytes.len()).ok().and_then(UInt::new);
-    let info = info_for(&mime, size);
+    let meta = image_meta_for(&mime, &bytes).await;
+    let info = info_for(&mime, size, meta.as_ref());
+    let thumbnail = meta.and_then(|meta| meta.thumbnail).and_then(sdk_thumbnail);
     let caption = caption
         .filter(|text| !text.trim().is_empty())
         .map(TextMessageEventContent::plain);
@@ -91,6 +97,7 @@ async fn queue(reg: &Registry, upload: Upload, ctx: &CoreCtx) -> Result<(), Erro
     let config = AttachmentConfig {
         txn_id: Some(TransactionId::new()),
         info: Some(info),
+        thumbnail,
         caption,
         in_reply_to,
         ..Default::default()
@@ -106,19 +113,57 @@ async fn queue(reg: &Registry, upload: Upload, ctx: &CoreCtx) -> Result<(), Erro
     result.map_err(|err| TimelineError::from(err).kind())
 }
 
-/// The metadata sent with the file: its size, under the family the MIME type names. The
-/// family is read from the string `queue` has just parsed, with the SDK's own rule (the
-/// type before the `/`, compared without case).
-fn info_for(mime: &str, size: Option<UInt>) -> AttachmentInfo {
-    let family = mime
-        .split('/')
+/// Refuses a file over the server's upload limit, before anything is decoded or queued. When
+/// the limit cannot be read, nothing is refused here: the SDK checks again at upload.
+async fn check_upload_size(ctx: &CoreCtx, len: usize) -> Result<(), ErrorKind> {
+    // Not logged in: `queue` reports it with the other client checks.
+    let Some(client) = ctx.client() else {
+        return Ok(());
+    };
+    let max = match client.load_or_fetch_max_upload_size().await {
+        Ok(max) => u64::from(max),
+        Err(err) => {
+            tracing::debug!(
+                ?err,
+                "upload size limit unknown, the SDK checks it at upload"
+            );
+            return Ok(());
+        }
+    };
+    if u64::try_from(len).unwrap_or(u64::MAX) > max {
+        return Err(TimelineError::FileTooLarge { max }.kind());
+    }
+    Ok(())
+}
+
+/// The family of a MIME type: the type before the `/`, lowercased, as the SDK reads it.
+fn family(mime: &str) -> String {
+    mime.split('/')
         .next()
         .unwrap_or_default()
         .trim()
-        .to_ascii_lowercase();
-    match family.as_str() {
+        .to_ascii_lowercase()
+}
+
+/// Whether a MIME type is SVG, which is an image that is not decoded.
+fn is_svg(mime: &str) -> bool {
+    mime.split(';')
+        .next()
+        .unwrap_or_default()
+        .trim()
+        .eq_ignore_ascii_case("image/svg+xml")
+}
+
+/// The metadata sent with the file: its size, under the family the MIME type names. The
+/// family is read from the string `queue` has just parsed, with the SDK's own rule (the
+/// type before the `/`, compared without case). `meta` is the image metadata, for images.
+fn info_for(mime: &str, size: Option<UInt>, meta: Option<&ImageMeta>) -> AttachmentInfo {
+    match family(mime).as_str() {
         "image" => AttachmentInfo::Image(BaseImageInfo {
             size,
+            width: meta.map(|meta| UInt::from(meta.width)),
+            height: meta.map(|meta| UInt::from(meta.height)),
+            blurhash: meta.and_then(|meta| meta.blurhash.clone()),
             ..Default::default()
         }),
         "video" => AttachmentInfo::Video(BaseVideoInfo {
@@ -131,6 +176,128 @@ fn info_for(mime: &str, size: Option<UInt>) -> AttachmentInfo {
         }),
         _ => AttachmentInfo::File(BaseFileInfo { size }),
     }
+}
+
+/// Files over this size are not decoded for their metadata.
+const MAX_META_BYTES: usize = 20 * 1024 * 1024;
+/// The most memory the decoder may allocate for one image.
+const MAX_DECODE_ALLOC: u64 = 256 * 1024 * 1024;
+/// The most pixels per side the decoder accepts.
+const MAX_SIDE: u32 = 16_384;
+/// An image wider or taller than this gets a thumbnail (width, height).
+const THUMB_TRIGGER: (u32, u32) = (800, 600);
+/// The box a thumbnail fits in (width, height).
+const THUMB_BOX: (u32, u32) = (800, 600);
+/// The JPEG quality of a thumbnail of an image without alpha.
+const JPEG_QUALITY: u8 = 80;
+
+/// What is read from an image before it is sent.
+#[derive(Debug)]
+struct ImageMeta {
+    width: u32,
+    height: u32,
+    blurhash: Option<String>,
+    thumbnail: Option<Thumb>,
+}
+
+/// A thumbnail made from an image, not yet an SDK thumbnail.
+#[derive(Debug)]
+struct Thumb {
+    data: Vec<u8>,
+    mime: &'static str,
+    width: u32,
+    height: u32,
+}
+
+/// The image metadata of an `image/*` upload (not SVG), read on a blocking task so the decode
+/// does not hold up the runtime. No metadata for other types, big files, or a failed decode.
+async fn image_meta_for(mime: &str, bytes: &[u8]) -> Option<ImageMeta> {
+    if family(mime) != "image" || is_svg(mime) || bytes.len() > MAX_META_BYTES {
+        return None;
+    }
+    let owned = bytes.to_vec();
+    tokio::task::spawn_blocking(move || image_meta(&owned))
+        .await
+        .ok()
+        .flatten()
+}
+
+/// The size, blurhash and thumbnail of an image file. `None` when the bytes are not an image
+/// the decoder reads within its limits.
+fn image_meta(bytes: &[u8]) -> Option<ImageMeta> {
+    if bytes.len() > MAX_META_BYTES {
+        return None;
+    }
+    let mut reader = ImageReader::new(Cursor::new(bytes))
+        .with_guessed_format()
+        .ok()?;
+    let mut limits = Limits::default();
+    limits.max_alloc = Some(MAX_DECODE_ALLOC);
+    limits.max_image_width = Some(MAX_SIDE);
+    limits.max_image_height = Some(MAX_SIDE);
+    reader.limits(limits);
+    let img = reader.decode().ok()?;
+    Some(ImageMeta {
+        width: img.width(),
+        height: img.height(),
+        blurhash: blurhash_of(&img),
+        thumbnail: thumbnail_of(&img, bytes),
+    })
+}
+
+/// The BlurHash of an image, from a 32×32 preview (4×3 components). `None` if the preview
+/// buffer does not hold exactly its pixels.
+fn blurhash_of(img: &DynamicImage) -> Option<String> {
+    let preview = img.thumbnail(32, 32).to_rgba8();
+    let (width, height) = preview.dimensions();
+    let raw = preview.as_raw();
+    if raw.len() != (width as usize) * (height as usize) * 4 {
+        return None;
+    }
+    blurhash::encode(4, 3, width, height, raw).ok()
+}
+
+/// A thumbnail of an image wider than 800 or taller than 600, fitted in 800×600. It is PNG when
+/// the image has alpha, JPEG otherwise, and is kept only when smaller than the original bytes.
+fn thumbnail_of(img: &DynamicImage, original: &[u8]) -> Option<Thumb> {
+    let (trigger_width, trigger_height) = THUMB_TRIGGER;
+    if img.width() <= trigger_width && img.height() <= trigger_height {
+        return None;
+    }
+    let (box_width, box_height) = THUMB_BOX;
+    let small = img.thumbnail(box_width, box_height);
+    let (width, height) = (small.width(), small.height());
+    let mut data = Vec::new();
+    let mime = if img.color().has_alpha() {
+        small
+            .write_to(Cursor::new(&mut data), ImageFormat::Png)
+            .ok()?;
+        "image/png"
+    } else {
+        let rgb = DynamicImage::from(small.to_rgb8());
+        rgb.write_with_encoder(JpegEncoder::new_with_quality(&mut data, JPEG_QUALITY))
+            .ok()?;
+        "image/jpeg"
+    };
+    (data.len() < original.len()).then_some(Thumb {
+        data,
+        mime,
+        width,
+        height,
+    })
+}
+
+/// The SDK thumbnail of a thumbnail made here. `None` when its sizes or its type do not fit.
+fn sdk_thumbnail(thumb: Thumb) -> Option<Thumbnail> {
+    let size = UInt::new(u64::try_from(thumb.data.len()).ok()?)?;
+    let content_type = thumb.mime.parse().ok()?;
+    Some(Thumbnail {
+        data: thumb.data,
+        content_type,
+        height: UInt::from(thumb.height),
+        width: UInt::from(thumb.width),
+        size,
+    })
 }
 
 /// Called by `TimelineHandler::start`: starts the upload progress watch now, and again
@@ -259,6 +426,7 @@ mod tests {
     use std::time::Duration;
 
     use futures_util::StreamExt;
+    use image::{Rgb, RgbImage, Rgba, RgbaImage};
     use matrix_sdk::Client;
     use matrix_sdk::ruma::{event_id, mxc_uri, room_id, uint};
     use matrix_sdk::send_queue::AbstractProgress;
@@ -396,6 +564,47 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn file_over_the_server_limit_is_rejected() {
+        let (server, client) = logged_in_room().await;
+        let (_dir, ctx, mut rx) = context(&client);
+        server.mock_media_config().ok(uint!(3)).mount().await;
+        server
+            .mock_authenticated_media_config()
+            .ok(uint!(3))
+            .mount()
+            .await;
+        let request = RequestId::next();
+
+        send(
+            &Registry::default(),
+            upload(request, "pixel.png", "image/png"),
+            &ctx,
+        )
+        .await;
+
+        let got = await_event(&mut rx, TIMEOUT, |evt| {
+            matches!(
+                evt,
+                Event::Error {
+                    area: Area::Timeline,
+                    ..
+                }
+            )
+        })
+        .await;
+        assert_eq!(
+            got,
+            Some(Event::Error {
+                area: Area::Timeline,
+                request: Some(request),
+                kind: ErrorKind::Other(
+                    "file too large: the server takes at most 3 bytes".to_owned()
+                ),
+            })
+        );
+    }
+
+    #[tokio::test]
     async fn empty_name_is_rejected() {
         let dir = tempfile::tempdir().unwrap();
         let (events, mut rx) = broadcast::channel(16);
@@ -467,19 +676,19 @@ mod tests {
     fn info_follows_the_mime_family() {
         let size = UInt::new(4);
         assert!(matches!(
-            info_for("image/png", size),
+            info_for("image/png", size, None),
             AttachmentInfo::Image(info) if info.size == size
         ));
         assert!(matches!(
-            info_for("Video/mp4", size),
+            info_for("Video/mp4", size, None),
             AttachmentInfo::Video(info) if info.size == size
         ));
         assert!(matches!(
-            info_for("audio/ogg", size),
+            info_for("audio/ogg", size, None),
             AttachmentInfo::Audio(info) if info.size == size
         ));
         assert!(matches!(
-            info_for("application/pdf", size),
+            info_for("application/pdf", size, None),
             AttachmentInfo::File(info) if info.size == size
         ));
     }
@@ -554,5 +763,50 @@ mod tests {
         };
 
         assert_eq!(progress_event(update), None);
+    }
+
+    /// The PNG bytes of an image.
+    fn png(img: &DynamicImage) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        img.write_to(Cursor::new(&mut bytes), ImageFormat::Png)
+            .unwrap();
+        bytes
+    }
+
+    #[test]
+    fn image_meta_reads_size_and_blurhash() {
+        let bytes = png(&DynamicImage::from(RgbaImage::from_pixel(
+            100,
+            50,
+            Rgba([10, 200, 30, 255]),
+        )));
+
+        let meta = image_meta(&bytes).unwrap();
+
+        assert_eq!((meta.width, meta.height), (100, 50));
+        assert!(meta.blurhash.is_some());
+        assert!(meta.thumbnail.is_none());
+    }
+
+    #[test]
+    fn big_image_gets_a_smaller_thumbnail() {
+        // Opaque pixels: an RGB PNG, so the thumbnail is JPEG.
+        let bytes = png(&DynamicImage::from(RgbImage::from_pixel(
+            2000,
+            1000,
+            Rgb([200, 120, 40]),
+        )));
+
+        let thumb = image_meta(&bytes).unwrap().thumbnail.unwrap();
+
+        assert!(thumb.width <= 800 && thumb.height <= 600, "{thumb:?}");
+        assert_eq!(thumb.width, thumb.height * 2, "{thumb:?}");
+        assert_eq!(thumb.mime, "image/jpeg");
+        assert!(thumb.data.len() < bytes.len());
+    }
+
+    #[test]
+    fn non_image_bytes_have_no_meta() {
+        assert!(image_meta(b"not an image").is_none());
     }
 }

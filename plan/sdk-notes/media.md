@@ -216,6 +216,7 @@ No cancel method on `SendAttachment` (both crates), `SendMediaUploadRequest` or 
 - **Thumbnail sizes and methods.** `new(w, h)` = `Scale`; `with_method(Method::Crop, w, h)` = exact box. `width`/`height` are requests, not guarantees. The SDK does not resize our upload thumbnails: pass the real `width`/`height`/`size`.
 - **Video thumbnails.** The SDK does not extract video frames: "no thumbnail" = `thumbnail: None`.
 - **Size limit.** Read `load_or_fetch_max_upload_size()` (cached per `Client`). The check is in `SendMediaUploadRequest::into_future`, so every path awaiting `Media::upload` (including `Room::send_attachment`) is covered.
+- **What we send now (F45a).** `timeline/attachment.rs` refuses a file over the limit up front (`TimelineError::FileTooLarge`). For an `image/*` upload (not SVG, at most 20 MiB) it decodes on a blocking task: width, height, a blurhash (4×3 from a 32×32 preview) and, when wider than 800 or taller than 600, a thumbnail fitted in 800×600 (PNG with alpha, JPEG q80 otherwise), kept only when smaller than the original. Video, audio and files: no thumbnail.
 - **Mime types.** The SDK sends `content_type.essence_str()` (media.rs ~225).
 - **Errors.** Everything is `matrix_sdk::Error`; media cases are `Error::Media(MediaError::...)`. Map them to `thiserror` variants in `core`.
 
