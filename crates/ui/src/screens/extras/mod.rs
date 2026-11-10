@@ -33,19 +33,6 @@ pub struct State {
     intents: Vec<Intent>,
 }
 
-/// Temporary value-namespace alias so `extras::State` still builds in other workstreams'
-/// tests (W9 removes the call sites).
-#[allow(non_upper_case_globals)]
-pub const State: State = State {
-    features: None,
-    pending: None,
-    error: false,
-    reverting: false,
-    page: SettingsPage::Features,
-    outbox: Vec::new(),
-    intents: Vec::new(),
-};
-
 /// The pages of the user settings' Extensions tab. Later mods add pages, shown only when
 /// their feature is on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]

@@ -1315,7 +1315,7 @@ mod tests {
         let event = own_message();
         let mut ext = Extensions::default();
         ext.message_menu.register(Box::new(TestMessageMenu));
-        let extras = extras::State;
+        let extras = extras::State::default();
         let call = call::State;
         let ctx = ExtCtx {
             extras: &extras,
@@ -1338,7 +1338,7 @@ mod tests {
         let echo = local_failed();
         let mut ext = Extensions::default();
         ext.message_menu.register(Box::new(TestMessageMenu));
-        let extras = extras::State;
+        let extras = extras::State::default();
         let call = call::State;
         let ctx = ExtCtx {
             extras: &extras,
