@@ -29,7 +29,10 @@ use tokio::sync::mpsc;
 
 use crate::display_prefs::DisplayPrefs;
 use crate::extensions::{ExtCtx, Extensions, SpaceBarTarget};
-use crate::host::{ClipboardImage, Host, HostEvent, HostNotification, WindowGeometry, WindowInit};
+use crate::host::{
+    ClipboardImage, Host, HostEvent, HostNotification, MediaKind, MediaList, WindowGeometry,
+    WindowInit,
+};
 use crate::screens;
 use crate::screens::auth::Outcome as AuthOutcome;
 use crate::screens::dialogs::quick_switcher::Outcome as SwitcherOutcome;
@@ -37,6 +40,7 @@ use crate::screens::user_settings::appearance::{
     FONT_SCALE_KEY, HIGH_CONTRAST_KEY, Prefs, THEME_KEY,
 };
 use crate::screens::user_settings::desktop::{self, DesktopHost};
+use crate::screens::user_settings::voice;
 use crate::t;
 use crate::theme::{self, Mode, Variant};
 use crate::widgets::composer::{Attachment, MAX_ATTACHMENT_BYTES};
@@ -1619,6 +1623,28 @@ impl App {
                     },
                 )
             }
+            // The host lists the three kinds at once, each off the UI thread; the tab gets them as
+            // one answer.
+            screens::user_settings::Intent::ListMediaDevices(generation) => {
+                let list = self.host.list_media_devices.clone();
+                let jobs =
+                    [MediaKind::Microphone, MediaKind::Speaker, MediaKind::Camera].map(|kind| {
+                        let list = list.clone();
+                        tokio::task::spawn_blocking(move || list(kind))
+                    });
+                let [microphones, speakers, cameras] = jobs;
+                Task::perform(
+                    async move {
+                        voice::Message::Listed {
+                            generation,
+                            microphones: media_list(microphones.await),
+                            speakers: media_list(speakers.await),
+                            cameras: media_list(cameras.await),
+                        }
+                    },
+                    |listed| Message::UserSettings(screens::user_settings::Message::Voice(listed)),
+                )
+            }
             // The flow replaces the settings dialog, which closes: its state is not kept hidden.
             // A setting write still pending is dropped with it: the core answers it regardless,
             // and the tab shows the stored value when it is opened again.
@@ -2379,6 +2405,12 @@ fn read_files(paths: Vec<PathBuf>) -> Task<Message> {
         async move { job.await.unwrap_or_default() },
         |(read, failed)| Message::FilesRead(read, failed),
     )
+}
+
+/// The answer of a listing job on the blocking pool. A job that panicked or was cancelled counts
+/// as a failed listing.
+fn media_list(job: Result<MediaList, tokio::task::JoinError>) -> MediaList {
+    job.unwrap_or_else(|err| MediaList::Failed(err.to_string()))
 }
 
 /// Reads the first picked file as a picture on the blocking pool; `done` wraps the result as the

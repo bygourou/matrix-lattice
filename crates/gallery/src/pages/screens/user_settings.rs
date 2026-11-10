@@ -12,8 +12,9 @@ use lattice_core::api::rooms::{ChatCategory, NotifyMode, RoomsCmd, RoomsEvt};
 use lattice_core::api::search::{IndexState, SearchCmd, SearchEvt};
 use lattice_core::api::session::{EmailValidation, Password};
 use lattice_core::api::settings::{
-    DEVELOPER_MODE, EVENT_INDEXING, HARDWARE_ACCELERATION, MINIMISE_TO_TRAY, SEND_READ_RECEIPTS,
-    SPELL_CHECK, SPELL_CHECK_LANGUAGES, START_MINIMISED, SettingLevel,
+    AUDIO_INPUT_DEVICE, AUDIO_OUTPUT_DEVICE, DEVELOPER_MODE, EVENT_INDEXING, HARDWARE_ACCELERATION,
+    MINIMISE_TO_TRAY, SEND_READ_RECEIPTS, SPELL_CHECK, SPELL_CHECK_LANGUAGES, START_MINIMISED,
+    SettingLevel, VIDEO_INPUT_DEVICE,
 };
 use lattice_core::api::{
     Area, Command, CryptoCmd, CryptoEvt, DeviceId, ErrorKind, Event, RequestId, SessionCmd,
@@ -21,7 +22,7 @@ use lattice_core::api::{
 };
 use ui::app;
 use ui::extensions::{ExtCtx, Extensions};
-use ui::host::{AutostartState, SpellLanguages};
+use ui::host::{AutostartState, MediaDevice, MediaList, SpellLanguages};
 use ui::screens::call;
 use ui::screens::extras;
 use ui::screens::user_settings::account;
@@ -31,6 +32,7 @@ use ui::screens::user_settings::notifications;
 use ui::screens::user_settings::preferences;
 use ui::screens::user_settings::security;
 use ui::screens::user_settings::sessions;
+use ui::screens::user_settings::voice;
 use ui::screens::user_settings::{Intent, Message, Section, State};
 
 use crate::fixtures::screens::user_settings as fixtures;
@@ -83,7 +85,9 @@ use crate::registry::{Page, PageMsg, PageView};
 /// Desktop tab (`desktop`: the start at login, the tray icon, the hardware acceleration and the
 /// spell check on, with the dictionaries; `desktop_minimal`: no tray icon, no start at login (the
 /// host cannot set it), spell check off; `desktop_failed`: the reads fail and the start at login
-/// cannot be read).
+/// cannot be read), and the Voice & Video tab (`voice`: the microphone, the speaker and the camera
+/// listed, the microphone stored as the USB headset; `voice_unsupported`: this build cannot list
+/// the devices; `voice_failed`: the reads fail and the host cannot list the microphones).
 pub fn page() -> Page {
     Page {
         name: "user_settings",
@@ -117,6 +121,9 @@ pub fn page() -> Page {
             "desktop",
             "desktop_minimal",
             "desktop_failed",
+            "voice",
+            "voice_unsupported",
+            "voice_failed",
             "security",
             "security_loading",
             "security_empty",
@@ -186,6 +193,7 @@ fn build(fixture: &str) -> Box<dyn PageView> {
         | "notifications_change_failed" => Some(Section::Notifications),
         "labs" | "labs_failed" => Some(Section::Labs),
         "desktop" | "desktop_minimal" | "desktop_failed" => Some(Section::Desktop),
+        "voice" | "voice_unsupported" | "voice_failed" => Some(Section::Voice),
         "help" => Some(Section::Help),
         "preferences"
         | "preferences_loading"
@@ -252,9 +260,23 @@ fn build(fixture: &str) -> Box<dyn PageView> {
         ext: Extensions::new(),
         extras: extras::State,
         call: call::State,
+        listing: None,
         log: Vec::new(),
     };
     page.drain();
+    if matches!(fixture, "voice" | "voice_unsupported" | "voice_failed") {
+        let (microphones, speakers, cameras) = voice_lists(fixture);
+        // The host answers the listing the tab asked for: the generation of its intent.
+        if let Some(generation) = page.listing {
+            let _ = page.state.update(Message::Voice(voice::Message::Listed {
+                generation,
+                microphones,
+                speakers,
+                cameras,
+            }));
+        }
+        page.drain();
+    }
     drive(&mut page, fixture);
     Box::new(page)
 }
@@ -533,6 +555,7 @@ fn answer_loads(state: &mut State, fixture: &str) {
     );
     let appearance = matches!(fixture, "appearance" | "appearance_dark");
     let desktop = matches!(fixture, "desktop" | "desktop_minimal" | "desktop_failed");
+    let voice = matches!(fixture, "voice" | "voice_unsupported" | "voice_failed");
     let encryption = fixture.starts_with("encryption");
     let sessions = fixture.starts_with("sessions");
     let preferences = matches!(
@@ -711,6 +734,19 @@ fn answer_loads(state: &mut State, fixture: &str) {
                 request,
                 key,
                 level,
+            }) if voice && is_voice_key(&key) => match fixture {
+                "voice_failed" => failure(Area::Settings, request),
+                _ => Event::Settings(SettingsEvt::Value {
+                    request,
+                    value: Some(voice_value(fixture, &key)),
+                    key,
+                    level,
+                }),
+            },
+            Command::Settings(SettingsCmd::Get {
+                request,
+                key,
+                level,
             }) if appearance || encryption || sessions => {
                 let value = fixtures::appearance_values(dark)
                     .into_iter()
@@ -786,6 +822,54 @@ fn desktop_host(fixture: &str) -> DesktopHost {
     }
 }
 
+/// The stored device of a Voice & Video setting in its fixture: the USB headset as the microphone
+/// and the integrated camera; the system default (empty) everywhere else and in
+/// `voice_unsupported`.
+fn voice_value(fixture: &str, key: &str) -> serde_json::Value {
+    let stored = match (fixture, key) {
+        ("voice_unsupported", _) => "",
+        (_, AUDIO_INPUT_DEVICE) => "mic-2",
+        (_, VIDEO_INPUT_DEVICE) => "cam-1",
+        _ => "",
+    };
+    serde_json::json!(stored)
+}
+
+/// Whether `key` is one of the device settings the Voice & Video tab reads.
+fn is_voice_key(key: &str) -> bool {
+    [AUDIO_INPUT_DEVICE, AUDIO_OUTPUT_DEVICE, VIDEO_INPUT_DEVICE].contains(&key)
+}
+
+/// What the host lists for the Voice & Video tab of `fixture`: the microphones, the speakers and
+/// the cameras. Nothing in `voice_unsupported`; the microphones fail in `voice_failed`.
+fn voice_lists(fixture: &str) -> (MediaList, MediaList, MediaList) {
+    if fixture == "voice_unsupported" {
+        return (
+            MediaList::Unsupported,
+            MediaList::Unsupported,
+            MediaList::Unsupported,
+        );
+    }
+    let device = |id: &str, name: &str, is_default: bool| MediaDevice {
+        id: id.to_owned(),
+        name: name.to_owned(),
+        is_default,
+    };
+    let microphones = if fixture == "voice_failed" {
+        MediaList::Failed("The audio server does not answer.".to_owned())
+    } else {
+        MediaList::Listed(vec![
+            device("mic-1", "Built-in microphone", true),
+            device("mic-2", "USB headset", false),
+        ])
+    };
+    (
+        microphones,
+        MediaList::Listed(vec![device("spk-1", "Speakers", true)]),
+        MediaList::Listed(vec![device("cam-1", "Integrated camera", true)]),
+    )
+}
+
 /// Whether message search is on in the Security & Privacy fixtures: off for `security_search_off`.
 fn search_enabled(fixture: &str) -> bool {
     fixture != "security_search_off"
@@ -820,6 +904,8 @@ struct SettingsPage {
     ext: Extensions,
     extras: extras::State,
     call: call::State,
+    /// The generation of the Voice & Video listing the tab asked for, once it asked.
+    listing: Option<u64>,
     /// Intents queued since the last [`PageView::take_log`].
     log: Vec<String>,
 }
@@ -839,6 +925,10 @@ impl SettingsPage {
                 Intent::SaveKeysFile => "intent: save keys file".to_owned(),
                 Intent::LoadDesktop => "intent: load desktop".to_owned(),
                 Intent::SetAutostart(on) => format!("intent: set autostart {on}"),
+                Intent::ListMediaDevices(generation) => {
+                    self.listing = Some(generation);
+                    "intent: list media devices".to_owned()
+                }
             };
             self.log.push(line);
         }
@@ -1013,6 +1103,7 @@ impl PageView for SettingsPage {
 mod tests {
     use super::*;
     use crate::harness;
+    use ui::host::MediaKind;
 
     fn dump(fixture: &str) -> String {
         let mut page = build(fixture);
@@ -1036,6 +1127,7 @@ mod tests {
         assert!(out.contains("Encryption"), "{out}");
         assert!(out.contains("Appearance"), "{out}");
         assert!(out.contains("Desktop"), "{out}");
+        assert!(out.contains("Voice & Video"), "{out}");
         assert!(out.contains("Keyboard"), "{out}");
         assert!(!out.contains("Extensions"), "{out}");
     }
@@ -1383,6 +1475,102 @@ mod tests {
         let log = desktop_log(
             "desktop_failed",
             desktop::Message::Toggle(START_MINIMISED, true),
+        );
+        assert!(!log.iter().any(|line| line.starts_with("cmd: ")), "{log:?}");
+    }
+
+    /// Applies a Voice & Video message to the page of `fixture` as the view sends it, and returns
+    /// the log of what it queued.
+    fn voice_log(fixture: &str, message: voice::Message) -> Vec<String> {
+        let mut page = build(fixture);
+        page.take_log();
+        page.update(&PageMsg::new(app::Message::UserSettings(Message::Voice(
+            message,
+        ))));
+        page.take_log()
+    }
+
+    #[test]
+    fn voice_shows_the_devices_and_the_stored_choice() {
+        let out = dump("voice");
+        assert!(out.contains("Devices"), "{out}");
+        assert!(out.contains("Microphone"), "{out}");
+        assert!(out.contains("Speaker"), "{out}");
+        assert!(out.contains("Camera"), "{out}");
+        assert!(!out.contains("Could not"), "{out}");
+    }
+
+    #[test]
+    fn voice_asks_the_host_on_selection() {
+        // The reads the tab queues are answered by the fixture, so only the host request is logged.
+        let mut page = build("voice");
+        let log = page.take_log();
+        assert!(
+            log.iter().any(|line| line == "intent: list media devices"),
+            "{log:?}"
+        );
+        assert!(!log.iter().any(|line| line.starts_with("cmd: ")), "{log:?}");
+    }
+
+    #[test]
+    fn voice_choose_writes_the_device_setting() {
+        let log = voice_log(
+            "voice",
+            voice::Message::Choose(MediaKind::Microphone, "mic-1".to_owned()),
+        );
+        assert!(
+            log.iter()
+                .any(|line| line.starts_with("cmd: ") && line.contains(AUDIO_INPUT_DEVICE)),
+            "{log:?}"
+        );
+    }
+
+    #[test]
+    fn voice_choosing_the_stored_device_writes_nothing() {
+        let log = voice_log(
+            "voice",
+            voice::Message::Choose(MediaKind::Microphone, "mic-2".to_owned()),
+        );
+        assert!(!log.iter().any(|line| line.starts_with("cmd: ")), "{log:?}");
+    }
+
+    #[test]
+    fn voice_refresh_asks_the_host_again() {
+        let log = voice_log("voice", voice::Message::Refresh);
+        assert!(
+            log.iter().any(|line| line == "intent: list media devices"),
+            "{log:?}"
+        );
+    }
+
+    #[test]
+    fn voice_unsupported_says_so() {
+        let out = dump("voice_unsupported");
+        assert!(
+            out.contains("This build cannot list these devices."),
+            "{out}"
+        );
+    }
+
+    #[test]
+    fn voice_failed_says_so_and_offers_retry() {
+        let out = dump("voice_failed");
+        assert!(
+            out.contains("Could not read these settings. Select the tab again to retry."),
+            "{out}"
+        );
+        assert!(
+            out.contains("Could not list the devices. Try again."),
+            "{out}"
+        );
+    }
+
+    #[test]
+    fn voice_failed_choose_writes_nothing() {
+        // The reads failed: the stored choice is not known, so no choice is taken.
+        let log = voice_log(
+            "voice_failed",
+            voice::Message::Choose(MediaKind::Speaker, "spk-1".to_owned()),
         );
         assert!(!log.iter().any(|line| line.starts_with("cmd: ")), "{log:?}");
     }

@@ -15,6 +15,7 @@ use platform::badge::{Badge, UnreadBadge};
 #[cfg(target_os = "linux")]
 use platform::badge::{Deduplicating, linux::LauncherBadge};
 use platform::clipboard::{Clipboard, SystemClipboard};
+use platform::devices::{self, DevicesError, MediaDevices, SystemDevices};
 use platform::instance::ForwardedArgs;
 use platform::notifications::{DesktopNotifier, Notification, Notifier};
 use platform::spellcheck::SpellService;
@@ -23,8 +24,8 @@ use platform::window::WindowState;
 use tokio::runtime::Handle;
 use tokio::sync::{mpsc, watch};
 use ui::host::{
-    AutostartState, ClipboardImage, HostEvent, HostNotification, SpellChecker, SpellLanguages,
-    WindowGeometry, WindowInit,
+    AutostartState, ClipboardImage, HostEvent, HostNotification, MediaDevice, MediaKind, MediaList,
+    SpellChecker, SpellLanguages, WindowGeometry, WindowInit,
 };
 
 /// The Host's read of the login entry: its state, or the OS message when it cannot be read.
@@ -333,6 +334,33 @@ pub fn clipboard_reader() -> Arc<dyn Fn() -> Option<ClipboardImage> + Send + Syn
         Err(err) => {
             tracing::warn!(%err, "cannot read the clipboard image");
             None
+        }
+    })
+}
+
+/// The Host's listing of the microphones, speakers or cameras, from the OS. Blocking: it asks the
+/// OS, the UI calls it off the UI thread. The devices come in the order of
+/// [`devices::sorted`].
+pub fn media_devices() -> Arc<dyn Fn(MediaKind) -> MediaList + Send + Sync> {
+    let system = SystemDevices;
+    Arc::new(move |kind| {
+        let kind = match kind {
+            MediaKind::Microphone => devices::MediaKind::Microphone,
+            MediaKind::Speaker => devices::MediaKind::Speaker,
+            MediaKind::Camera => devices::MediaKind::Camera,
+        };
+        match system.list(kind) {
+            Ok(list) => MediaList::Listed(
+                list.into_iter()
+                    .map(|device| MediaDevice {
+                        id: device.id,
+                        name: device.name,
+                        is_default: device.is_default,
+                    })
+                    .collect(),
+            ),
+            Err(DevicesError::Unsupported) => MediaList::Unsupported,
+            Err(DevicesError::Os(message)) => MediaList::Failed(message),
         }
     })
 }

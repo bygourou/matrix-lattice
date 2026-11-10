@@ -298,4 +298,11 @@ New items from wave 6's gaps:
   on a misspelling (platform `suggest` exists, the composer only logs the click); no bundled
   dictionaries for macOS/Windows (they find none today); autostart unsupported with `--profile-dir`;
   macOS/Windows locale for the default language not read (falls back to en_US).
-- [ ] **F40 Voice & Video tab** (6.12c, 7.9 device list).
+- [x] **F40 Voice & Video tab** (6.12c, 7.9 device list): microphone, speaker and camera dropdowns
+  (Default + listed devices; a stored device no longer listed stays shown as "Not connected"), stored
+  as Element's device keys `webrtc_audioinput` / `webrtc_audiooutput` / `webrtc_videoinput`, Refresh.
+  `platform::devices` lists with cpal (feature `audio`) and nokhwa (feature `camera`); both off by
+  default (W9: they come on with `calls`), so a default build shows "not available in this build".
+  Gaps: no level meter or camera preview (need live streams, with W8); the call toggles of Element's
+  tab (echo cancellation, noise suppression, peer-to-peer, mirror video) wait for calls; the cpal path
+  is never compiled here (needs libasound2-dev; CI); macOS camera permission not handled.
