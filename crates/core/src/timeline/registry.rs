@@ -16,7 +16,7 @@ use matrix_sdk_ui::timeline::{
     RoomExt, Timeline, TimelineEventFocusThreadMode, TimelineFocus, TimelineItem as SdkItem,
 };
 use matrix_sdk_ui::unable_to_decrypt_hook::UtdHookManager;
-use tokio::sync::watch;
+use tokio::sync::{Mutex as AsyncMutex, watch};
 
 use crate::api::timeline::{TimelineEvt, TimelineItem};
 use crate::api::{
@@ -56,6 +56,13 @@ struct State {
     threads: Lru<(RoomId, OwnedEventId), Arc<Timeline>>,
     /// Rooms whose timeline is focused on an event. Absent: the live timeline.
     focus: HashMap<RoomId, OwnedEventId>,
+    /// One lock per room, held by a `Focus` command from its start to its answer, so the
+    /// focus commands of a room run one at a time. Created on first use; cleared by
+    /// `drop_all` (an entry is kept while the client lives: rooms are few).
+    focus_locks: HashMap<RoomId, Arc<AsyncMutex<()>>>,
+    /// The request of the last focus applied to each room. A request older than it is
+    /// superseded and changes nothing. Cleared by `drop_all`.
+    focus_applied: HashMap<RoomId, RequestId>,
     /// Lists that run, by key. Entries exist only while the list runs.
     producers: HashMap<ListKey, Producer>,
     /// Source of `Producer::id`, so a stopping list cannot remove a newer one.
@@ -76,6 +83,8 @@ impl Default for State {
             open: Lru::new(WARM),
             threads: Lru::new(WARM_THREADS),
             focus: HashMap::new(),
+            focus_locks: HashMap::new(),
+            focus_applied: HashMap::new(),
             producers: HashMap::new(),
             next_id: 0,
             watching: false,
@@ -282,6 +291,32 @@ impl Registry {
         })
     }
 
+    /// The lock that serialises the focus commands of `room`. The std mutex is only held
+    /// to clone the `Arc`, never across an await.
+    fn focus_lock(&self, room: &RoomId) -> Arc<AsyncMutex<()>> {
+        let mut state = lock(&self.state);
+        let entry = state
+            .focus_locks
+            .entry(room.clone())
+            .or_insert_with(|| Arc::new(AsyncMutex::new(())));
+        Arc::clone(entry)
+    }
+
+    /// Whether a focus newer than `request` was already applied to `room`.
+    fn superseded(&self, room: &RoomId, request: RequestId) -> bool {
+        lock(&self.state)
+            .focus_applied
+            .get(room)
+            .is_some_and(|applied| *applied > request)
+    }
+
+    /// Records `request` as the last focus applied to `room`.
+    fn record_focus(&self, room: &RoomId, request: RequestId) {
+        lock(&self.state)
+            .focus_applied
+            .insert(room.clone(), request);
+    }
+
     /// Registers the running list `key`, replacing the bookkeeping of an older one.
     fn start(&self, key: &ListKey) -> Run {
         let mut state = lock(&self.state);
@@ -349,6 +384,8 @@ impl Registry {
             state.open = Lru::new(WARM);
             state.threads = Lru::new(WARM_THREADS);
             state.focus.clear();
+            state.focus_locks.clear();
+            state.focus_applied.clear();
             state.utd = None;
             state.producers.drain().map(|(key, _)| key).collect()
         };
@@ -872,7 +909,8 @@ pub(super) async fn paginate_thread(
 }
 
 /// Handles `TimelineCmd::Focus`. `Focused` is sent once the running list, if any, has
-/// sent its new `Reset`.
+/// sent its new `Reset`. The focus commands of one room run one at a time; a request
+/// older than the focus already applied to the room is refused and changes nothing.
 pub(super) async fn focus(
     reg: &Registry,
     request: RequestId,
@@ -894,8 +932,20 @@ pub(super) async fn focus(
             return;
         }
     };
+    // Held until the answer below, ack wait included.
+    let room_lock = reg.focus_lock(&room);
+    let _turn = room_lock.lock().await;
+    if reg.superseded(&room, request) {
+        ctx.error(
+            Area::Timeline,
+            Some(request),
+            ErrorKind::Other("superseded by a newer focus".into()),
+        );
+        return;
+    }
     match set_focus(reg, ctx, &room, target).await {
         Ok(ack) => {
+            reg.record_focus(&room, request);
             if let Some(ack) = ack {
                 ack.wait().await;
             }
@@ -1452,6 +1502,118 @@ mod tests {
             ListDiff::Reset(items) if has_event(&items, "$target:localhost") => {}
             other => panic!("the first Reset lacks the focused event: {other:?}"),
         }
+    }
+
+    /// Serves the context of event `id` in `ROOM`, so a focus on it can be built.
+    async fn mock_context(server: &MatrixMockServer, id: &str) {
+        server
+            .mock_room_event_context()
+            .room(room_id!("!room:localhost"))
+            .match_event_id()
+            .ok(RoomContextResponseTemplate::new(
+                TimelineEvent::from_plaintext(
+                    serde_json::from_value::<Raw<AnySyncTimelineEvent>>(text(id, id))
+                        .expect("event parses"),
+                ),
+            ))
+            .mount()
+            .await;
+    }
+
+    #[tokio::test]
+    async fn focus_older_request_after_newer_is_superseded() {
+        let (server, client) = logged_in_room().await;
+        let (_dir, ctx, mut rx) = context(&client);
+        let reg = Registry::default();
+        let room = RoomId::from(ROOM);
+        mock_context(&server, "$new:localhost").await;
+        // The older request is never looked up: it must be refused before any build.
+        let older = RequestId::next();
+        let newer = RequestId::next();
+
+        focus(
+            &reg,
+            newer,
+            room.clone(),
+            Some(EventId::from("$new:localhost")),
+            &ctx,
+        )
+        .await;
+        let got = await_event(&mut rx, TIMEOUT, |evt| {
+            matches!(evt, Event::Timeline(TimelineEvt::Focused { request: got, .. }) if *got == newer)
+        })
+        .await;
+        assert!(got.is_some(), "no Focused event for the newer request");
+
+        focus(
+            &reg,
+            older,
+            room.clone(),
+            Some(EventId::from("$old:localhost")),
+            &ctx,
+        )
+        .await;
+        match error_of(&mut rx, older).await {
+            ErrorKind::Other(msg) => {
+                assert!(msg.contains("superseded"), "unexpected message: {msg}");
+            }
+            other => panic!("expected a superseded error, got {other:?}"),
+        }
+        assert_eq!(
+            reg.focus_of(&room),
+            Some(event_id!("$new:localhost").to_owned()),
+            "the older request replaced the newer focus"
+        );
+    }
+
+    #[tokio::test]
+    async fn focus_same_room_runs_one_at_a_time() {
+        let (server, client) = logged_in_room().await;
+        let (_dir, ctx, mut rx) = context(&client);
+        let reg = Registry::default();
+        let room = RoomId::from(ROOM);
+        mock_context(&server, "$older:localhost").await;
+        mock_context(&server, "$newer:localhost").await;
+        let older = RequestId::next();
+        let newer = RequestId::next();
+
+        // `join!` polls the older request first, so it takes the room's lock first.
+        tokio::join!(
+            focus(
+                &reg,
+                older,
+                room.clone(),
+                Some(EventId::from("$older:localhost")),
+                &ctx
+            ),
+            focus(
+                &reg,
+                newer,
+                room.clone(),
+                Some(EventId::from("$newer:localhost")),
+                &ctx
+            ),
+        );
+
+        // Both are answered once: a duplicate answer would already be queued.
+        let mut answers = Vec::new();
+        while let Ok(evt) = rx.try_recv() {
+            match evt {
+                Event::Timeline(TimelineEvt::Focused { request, .. }) => answers.push(request),
+                Event::Error {
+                    request: Some(request),
+                    ..
+                } => answers.push(request),
+                _ => {}
+            }
+        }
+        answers.sort();
+        assert_eq!(answers, vec![older, newer], "each request is answered once");
+        assert_eq!(
+            reg.focus_of(&room),
+            Some(event_id!("$newer:localhost").to_owned()),
+            "the final focus is not the newer request's event"
+        );
     }
 
     #[tokio::test]

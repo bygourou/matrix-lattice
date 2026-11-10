@@ -34,10 +34,16 @@ pub fn items(name: &str) -> Vec<TimelineItem> {
         | "poll_disclosed_voted"
         | "poll_undisclosed"
         | "poll_ended"
-        | "poll_multi" => polls(name),
+        | "poll_multi"
+        | "poll_pending_move" => polls(name),
         "empty" => Vec::new(),
         _ => state(),
     }
+}
+
+/// The key of the poll of the `polls` fixtures.
+pub fn poll_key() -> EventKey {
+    EventKey::Remote(EventId::from("$poll"))
 }
 
 /// A poll of Alice between two messages (W11, F33b). The fixture `name` picks its kind, its
@@ -81,6 +87,8 @@ fn poll_of(name: &str) -> Poll {
     };
     match name {
         "poll_disclosed_voted" => poll.own_votes = vec!["a".to_owned()],
+        // The user voted for Pizza; the page moves the vote to Sushi (F37b).
+        "poll_pending_move" => poll.own_votes = vec!["a".to_owned()],
         "poll_undisclosed" => poll.kind = PollKind::Undisclosed,
         "poll_ended" => {
             poll.ended = true;

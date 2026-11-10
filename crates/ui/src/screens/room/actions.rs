@@ -585,8 +585,8 @@ fn is_open_poll(content: &TimelineContent) -> bool {
 }
 
 /// The actions of a thread reply: the options button, and the menu of copy link, forward,
-/// view source, then report for the others' events. Only remote messages, stickers and polls
-/// have them, as on the main timeline.
+/// view source, end poll (own open polls, as on the main timeline), then report for the others'
+/// events. Only remote messages, stickers and polls have them, as on the main timeline.
 fn thread_actions(event: &EventItem) -> Actions {
     let EventKey::Remote(_) = &event.key else {
         return Actions::default();
@@ -602,6 +602,9 @@ fn thread_actions(event: &EventItem) -> Actions {
             MenuEntry::ViewSource,
         ],
     };
+    if event.is_own && is_open_poll(&event.content) {
+        actions.menu.push(MenuEntry::EndPoll);
+    }
     if !event.is_own {
         actions.menu.push(MenuEntry::Separator);
         actions.menu.push(MenuEntry::Report);
@@ -1496,11 +1499,46 @@ mod tests {
     }
 
     #[test]
-    fn end_poll_is_not_offered_in_a_thread() {
+    fn end_poll_is_offered_in_a_thread() {
         let root = EventId::from("$root");
         let event = remote("$poll", TimelineContent::Poll(poll_of(false)), true);
         let actions = actions_in(&event, &Surface::Thread(root));
-        assert!(!actions.menu.contains(&MenuEntry::EndPoll));
+        let source = actions
+            .menu
+            .iter()
+            .position(|e| *e == MenuEntry::ViewSource);
+        let end = actions.menu.iter().position(|e| *e == MenuEntry::EndPoll);
+        assert_eq!(end, source.map(|at| at + 1), "{:?}", actions.menu);
+    }
+
+    #[test]
+    fn end_poll_is_not_offered_on_others_or_ended_polls_in_a_thread() {
+        let root = Surface::Thread(EventId::from("$root"));
+        let others = remote("$poll", TimelineContent::Poll(poll_of(false)), false);
+        assert!(
+            !actions_in(&others, &root)
+                .menu
+                .contains(&MenuEntry::EndPoll)
+        );
+        let ended = remote("$poll", TimelineContent::Poll(poll_of(true)), true);
+        assert!(!actions_in(&ended, &root).menu.contains(&MenuEntry::EndPoll));
+    }
+
+    #[test]
+    fn end_poll_in_a_thread_queues_the_intent_with_the_root() {
+        let root = EventId::from("$root");
+        let event = remote("$poll", TimelineContent::Poll(poll_of(false)), true);
+        let mut state = State::default();
+        state.set_thread(root.clone());
+        state.update(Message::EndPoll(target(&event)));
+        assert_eq!(
+            state.take_intents(),
+            vec![Intent::EndPoll(MessageRef {
+                room: room(),
+                event: EventId::from("$poll"),
+                thread: Some(root),
+            })]
+        );
     }
 
     #[test]

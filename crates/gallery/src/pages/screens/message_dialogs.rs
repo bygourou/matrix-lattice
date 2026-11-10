@@ -84,19 +84,19 @@ fn build(fixture: &str) -> Box<dyn PageView> {
             state.update(Message::Report(ReportMessage::Send));
             log = settle(&mut state, answer_refused);
         }
-        "create_poll" => state.open_create_poll(RoomId::from(fixtures::MESSAGE_ROOM)),
+        "create_poll" => state.open_create_poll(RoomId::from(fixtures::MESSAGE_ROOM), None),
         "create_poll_filled" => {
-            state.open_create_poll(RoomId::from(fixtures::MESSAGE_ROOM));
+            state.open_create_poll(RoomId::from(fixtures::MESSAGE_ROOM), None);
             fill_poll(&mut state);
         }
         "create_poll_error" => {
-            state.open_create_poll(RoomId::from(fixtures::MESSAGE_ROOM));
+            state.open_create_poll(RoomId::from(fixtures::MESSAGE_ROOM), None);
             fill_poll(&mut state);
             state.update(Message::CreatePoll(CreatePollMessage::Send));
             log = settle(&mut state, answer_refused);
         }
         "create_poll_invalid" => {
-            state.open_create_poll(RoomId::from(fixtures::MESSAGE_ROOM));
+            state.open_create_poll(RoomId::from(fixtures::MESSAGE_ROOM), None);
             state.update(Message::CreatePoll(CreatePollMessage::Send));
         }
         "end_poll" => state.open_end_poll(fixtures::poll()),

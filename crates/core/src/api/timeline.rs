@@ -747,6 +747,8 @@ pub enum TimelineCmd {
         request: RequestId,
         /// The room.
         room: RoomId,
+        /// The thread root when the poll is in a thread; `None` = the main timeline.
+        thread: Option<EventId>,
         /// The question.
         question: String,
         /// The answers, in display order.
@@ -765,6 +767,8 @@ pub enum TimelineCmd {
         request: RequestId,
         /// The room.
         room: RoomId,
+        /// The thread root when the poll is in a thread; `None` = the main timeline.
+        thread: Option<EventId>,
         /// The poll (`EventKey::Remote`).
         poll: EventKey,
         /// The chosen answer ids; an empty list withdraws the vote.
@@ -778,8 +782,18 @@ pub enum TimelineCmd {
         request: RequestId,
         /// The room.
         room: RoomId,
+        /// The thread root when the poll is in a thread; `None` = the main timeline.
+        thread: Option<EventId>,
         /// The poll (`EventKey::Remote`).
         poll: EventKey,
+    },
+    /// Looks up the room's `m.fully_read` read marker in the account data; answers
+    /// [`TimelineEvt::FullyRead`].
+    GetFullyRead {
+        /// Echoed back in the answer.
+        request: RequestId,
+        /// The room.
+        room: RoomId,
     },
 }
 
@@ -936,6 +950,16 @@ pub enum TimelineEvt {
         thread: Option<EventId>,
         /// The stored draft, if any.
         draft: Option<Draft>,
+    },
+    /// Answer to [`TimelineCmd::GetFullyRead`]: the event of the read marker, or `None` when
+    /// the account has no `m.fully_read` marker for the room.
+    FullyRead {
+        /// The request being answered.
+        request: RequestId,
+        /// The room.
+        room: RoomId,
+        /// The event the read marker is at.
+        event: Option<EventId>,
     },
 }
 

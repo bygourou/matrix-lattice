@@ -32,7 +32,7 @@ use lattice_core::api::timeline::{
     EventItem, EventKey, FileInfo as CoreFileInfo, MembershipKind, MessageKind, SendState,
     TimelineCmd, TimelineContent, TimelineItem, TimelineItemId, TimelineItemKind, VirtualItem,
 };
-use lattice_core::api::{Command, Event, RequestId, RoomId};
+use lattice_core::api::{Command, Event, EventId, RequestId, RoomId};
 
 use crate::app;
 use crate::display_prefs::DisplayPrefs;
@@ -85,6 +85,8 @@ pub struct State {
     /// Whether the tiles draw the thread view: its rows get no thread summary link. Kept by
     /// `clear`.
     thread_view: bool,
+    /// The thread root the votes are sent in, `None` for the main timeline. Kept by `clear`.
+    thread: Option<EventId>,
     /// The account display settings. Kept by `clear`.
     prefs: DisplayPrefs,
     /// The rows the settings hide (see [`hidden_by`]). They are left out of the groups and of
@@ -241,7 +243,7 @@ impl State {
     /// Sends the user's vote in a poll (`answers` is the new choice) and shows it until the poll
     /// shows it. Nothing is sent for a local echo, which the core cannot vote on, nor before the
     /// room of the timeline is known.
-    fn vote(&mut self, poll: EventKey, answers: Vec<String>) {
+    pub fn vote(&mut self, poll: EventKey, answers: Vec<String>) {
         let EventKey::Remote(_) = &poll else {
             return;
         };
@@ -252,6 +254,7 @@ impl State {
         self.outbox.push(Command::Timeline(TimelineCmd::VotePoll {
             request,
             room,
+            thread: self.thread.clone(),
             poll: poll.clone(),
             answers: answers.clone(),
         }));
@@ -322,11 +325,13 @@ impl State {
     /// flag and the display settings are kept, and the link previews already fetched.
     pub fn clear(&mut self) {
         let thread_view = self.thread_view;
+        let thread = self.thread.clone();
         let prefs = self.prefs;
         let mut previews = std::mem::take(&mut self.previews);
         previews.clear_room();
         *self = Self {
             thread_view,
+            thread,
             prefs,
             previews,
             ..Self::default()
@@ -336,6 +341,12 @@ impl State {
     /// Tells the tiles whether they draw the thread view, where rows get no thread summary link.
     pub fn set_thread_view(&mut self, on: bool) {
         self.thread_view = on;
+    }
+
+    /// Tells the tiles the thread root the votes are sent in (`None` for the main timeline).
+    /// Kept by `clear`.
+    pub fn set_thread(&mut self, root: Option<EventId>) {
+        self.thread = root;
     }
 
     /// Closes the jump menu of the day separators. The room view calls it when a choice is run.
@@ -1553,6 +1564,58 @@ mod tests {
             kind: ErrorKind::Network,
         });
         assert!(state.votes.is_empty());
+    }
+
+    #[test]
+    fn thread_tile_vote_sends_thread() {
+        let (mut state, key) = poll_state(&[poll_row(&[])]);
+        state.set_thread(Some(EventId::from("$root")));
+        let _ = state.update(vote(&key, &["a"]));
+        let commands = state.take_outbox();
+        match &commands[..] {
+            [Command::Timeline(TimelineCmd::VotePoll { thread, .. })] => {
+                assert_eq!(*thread, Some(EventId::from("$root")));
+            }
+            other => panic!("unexpected commands {other:?}"),
+        }
+    }
+
+    #[test]
+    fn failed_vote_restores_counts() {
+        let answer = |id: &str, votes: u64| PollAnswer {
+            id: id.to_owned(),
+            text: id.to_owned(),
+            votes,
+        };
+        let poll = Poll {
+            question: "Lunch?".to_owned(),
+            kind: PollKind::Disclosed,
+            max_selections: 1,
+            answers: vec![answer("a", 1), answer("b", 1), answer("c", 0)],
+            total_votes: 2,
+            own_votes: vec!["a".to_owned()],
+            ended: false,
+            edited: false,
+        };
+        let row = item_with_id("p", "@alice:x", None, TimelineContent::Poll(poll.clone()));
+        let (mut state, key) = poll_state(&[row]);
+        let _ = state.update(vote(&key, &["c"]));
+        let moved = poll::shown_counts(&poll, state.votes.get(&key));
+        assert_eq!(moved, (vec![0, 1, 1], 2));
+
+        let request = state
+            .votes
+            .get(&key)
+            .map(|v| v.request)
+            .expect("a pending vote");
+        let _ = state.on_event(&Event::Error {
+            area: Area::Timeline,
+            request: Some(request),
+            kind: ErrorKind::Network,
+        });
+        assert!(state.votes.is_empty());
+        let restored = poll::shown_counts(&poll, state.votes.get(&key));
+        assert_eq!(restored, (vec![1, 1, 0], 2));
     }
 
     #[test]

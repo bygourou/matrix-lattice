@@ -14,7 +14,7 @@ use std::time::Duration;
 
 use commands::Slash;
 use iced::widget::{Column, Id, Row, container, operation, text};
-use iced::{Alignment, Background, Border, Element, Length, Subscription, Task};
+use iced::{Alignment, Background, Border, Element, Length, Point, Rectangle, Subscription, Task};
 use lattice_core::api::rooms::{Member, RoomSummary};
 use lattice_core::api::settings::{SettingLevel, SettingsCmd, SettingsEvt};
 use lattice_core::api::timeline::{
@@ -26,7 +26,7 @@ use lattice_core::api::{Command, Event, EventId, RequestId, RoomId, UserId};
 use crate::app;
 use crate::display_prefs::DisplayPrefs;
 use crate::extensions::{ComposerTarget, ExtCtx, Extensions};
-use crate::host::SpellChecker;
+use crate::host::{SpellChecker, SpellSuggester};
 use crate::t;
 use crate::theme::{self, Tokens};
 use crate::widgets::autocomplete;
@@ -36,7 +36,7 @@ use crate::widgets::composer::{
 };
 use crate::widgets::emoji_picker;
 use crate::widgets::icon::{self, Icon};
-use crate::widgets::menu::MENU_WIDTH;
+use crate::widgets::menu::{self, ContextMenuState, MENU_WIDTH};
 use crate::widgets::tooltip::Position;
 
 /// Longest excerpt of a replied-to message shown in the banner, in characters.
@@ -59,6 +59,9 @@ const PILLS: &str = "pills";
 
 /// Decoration source of the misspelled words: the words the spell checker returns, underlined.
 const SPELLING: &str = "spelling";
+
+/// How many replacements the spelling popover offers for a misspelled word.
+const SPELL_SUGGESTIONS: usize = 5;
 
 /// Device setting of the emoji recents: a list of glyphs, most recent first.
 const RECENT_KEY: &str = "composer.emoji_recent";
@@ -126,6 +129,25 @@ pub struct State {
     next_pill: u64,
     /// The spell checker of the text, `None` while there is none (see [`State::set_spell_checker`]).
     spell: Option<Arc<SpellChecker>>,
+    /// The spell suggester of the misspelled words, `None` while there is none (see
+    /// [`State::set_spell_suggester`]).
+    spell_suggest: Option<Arc<SpellSuggester>>,
+    /// The popover of replacements for the misspelled word clicked, while it is open.
+    spelling_popup: Option<SpellingPopup>,
+}
+
+/// The popover of a click on a misspelled word: the word and its range in the text, and the
+/// replacements the suggester gave for it.
+#[derive(Debug, Clone, PartialEq)]
+struct SpellingPopup {
+    /// The bytes of the word in the text when the popover opened.
+    range: Range<usize>,
+    /// The word at `range` when the popover opened.
+    word: String,
+    /// The replacements, best first, at most [`SPELL_SUGGESTIONS`].
+    suggestions: Vec<String>,
+    /// The rectangle of the word, in window coordinates: the popover opens under its left edge.
+    anchor: Rectangle,
 }
 
 /// A user picked in the `@` popup, shown as a pill: the label is the text the pill covers.
@@ -205,6 +227,8 @@ impl State {
             pills: HashMap::new(),
             next_pill: 0,
             spell: None,
+            spell_suggest: None,
+            spelling_popup: None,
         }
     }
 }
@@ -248,6 +272,10 @@ pub enum Message {
     /// The debounce of a draft save ran out: saves the draft when `generation` is still the
     /// current one (see [`State::schedule_draft`]).
     DraftTick(u64),
+    /// A replacement of the spelling popover was picked: the index in its suggestions.
+    SpellingPick(usize),
+    /// The spelling popover closes: Escape, a press outside it, a pick, or a right click.
+    SpellingClose,
 }
 
 /// What the composer asks the app to do.
@@ -480,10 +508,10 @@ impl State {
         operation::focus(self.editor.id())
     }
 
-    /// Whether the attach button is shown: only for a new message or a reply, outside a thread
-    /// (files cannot be sent in a thread yet).
+    /// Whether the attach button is shown: only for a new message or a reply, in the main
+    /// timeline or a thread. A thread offers polls only (files cannot be sent in a thread yet).
     fn can_attach(&self) -> bool {
-        self.thread.is_none() && matches!(self.mode, Mode::Normal | Mode::Reply { .. })
+        matches!(self.mode, Mode::Normal | Mode::Reply { .. })
     }
 
     /// The thread the composer writes to (its root), `None` for the main timeline.
@@ -619,6 +647,14 @@ impl State {
                 }
                 Task::none()
             }
+            Message::SpellingPick(index) => {
+                self.pick_spelling(index);
+                Task::none()
+            }
+            Message::SpellingClose => {
+                self.spelling_popup = None;
+                Task::none()
+            }
         };
         self.drain();
         self.settle_format();
@@ -750,12 +786,11 @@ impl State {
                 .then_some(app::Message::Composer(Message::ToggleFormatting)),
             &formatting_label,
         );
-        let input = container(
-            editor::view(&self.editor, Arc::clone(&tokens))
-                .map(Message::Editor)
-                .map(app::Message::Composer),
-        )
-        .width(Length::Fill);
+        let input: Element<'_, Message> =
+            container(editor::view(&self.editor, Arc::clone(&tokens)).map(Message::Editor))
+                .width(Length::Fill)
+                .into();
+        let input = self.spelling_popover(input).map(app::Message::Composer);
         let can_send = !self.editor.is_empty() || !self.editor.attachments().is_empty();
         let send = icon::icon_button_labelled_at(
             Icon::SendSolid,
@@ -844,12 +879,15 @@ impl State {
         )
     }
 
-    /// The attach menu: "File" (enabled) and the kinds not offered yet, shown disabled.
+    /// The attach menu: "File" (enabled in the main timeline only, as files cannot be sent in a
+    /// thread), "Poll" (enabled) and the kinds not offered yet, shown disabled.
     fn attach_panel(&self) -> Element<'_, app::Message> {
         let tokens = theme::active();
         let file = button::tertiary(
             &t!("w6-composer-attach-file"),
-            Some(app::Message::Composer(Message::PickFiles)),
+            self.thread
+                .is_none()
+                .then(|| app::Message::Composer(Message::PickFiles)),
         );
         let entries: Vec<Element<'_, app::Message>> = vec![
             file.width(Length::Fill).into(),
@@ -1004,6 +1042,86 @@ impl State {
         self.recheck_spelling();
     }
 
+    /// Sets the spell suggester of the misspelled words (see
+    /// [`crate::host::Host::spell_suggest`]), or `None` to offer no replacement.
+    pub fn set_spell_suggester(&mut self, suggester: Option<Arc<SpellSuggester>>) {
+        self.spell_suggest = suggester;
+    }
+
+    /// Opens the spelling popover for the misspelled word `id` clicked at `anchor`: its replacements
+    /// come from the suggester, asked once here. Nothing opens when no decoration has `id`, or
+    /// when its range no longer reads as a word of the text.
+    fn open_spelling(&mut self, id: u64, anchor: Rectangle) {
+        let Some(mark) = self
+            .editor
+            .decorations(SPELLING)
+            .iter()
+            .find(|mark| mark.id == id)
+        else {
+            return;
+        };
+        let range = mark.range.clone();
+        let text = self.editor.text();
+        let Some(word) = text.get(range.clone()).map(str::to_owned) else {
+            return;
+        };
+        let suggestions = match &self.spell_suggest {
+            Some(suggest) => {
+                let mut items = suggest(&word, SPELL_SUGGESTIONS);
+                items.truncate(SPELL_SUGGESTIONS);
+                items
+            }
+            None => Vec::new(),
+        };
+        self.spelling_popup = Some(SpellingPopup {
+            range,
+            word,
+            suggestions,
+            anchor,
+        });
+    }
+
+    /// Replaces the misspelled word of the open popover with its suggestion `index`, and keeps the
+    /// caret after it. Nothing changes when the text at the range is no longer that word (the
+    /// popover only closes). Either way the popover closes.
+    fn pick_spelling(&mut self, index: usize) {
+        let Some(popup) = self.spelling_popup.take() else {
+            return;
+        };
+        let Some(suggestion) = popup.suggestions.get(index) else {
+            return;
+        };
+        if self.editor.text().get(popup.range.clone()) != Some(popup.word.as_str()) {
+            return;
+        }
+        // The change goes through `text_changed`, which checks the spelling and schedules the save.
+        let _ = self.editor.replace_range(popup.range.clone(), suggestion);
+    }
+
+    /// The editor's box wrapped as the anchor of the spelling popover: the popover opens under the
+    /// misspelled word while there is one. The box is always wrapped, so that its state survives
+    /// the popover opening and closing. A right click on the box closes the popover.
+    fn spelling_popover<'a>(&'a self, input: Element<'a, Message>) -> Element<'a, Message> {
+        let (open_at, items) = match &self.spelling_popup {
+            Some(popup) => {
+                let anchor = popup.anchor;
+                (
+                    Some(Point::new(anchor.x, anchor.y + anchor.height)),
+                    spelling_items(popup),
+                )
+            }
+            None => (None, Vec::new()),
+        };
+        let state = ContextMenuState { open_at };
+        menu::context_menu(
+            input,
+            menu::Menu::new(items),
+            &state,
+            |_| Message::SpellingClose,
+            Message::SpellingClose,
+        )
+    }
+
     /// The byte ranges underlined as misspelled, in the order they were set. For tests.
     #[cfg(test)]
     pub fn spelled_ranges(&self) -> Vec<Range<usize>> {
@@ -1022,8 +1140,10 @@ impl State {
 
     /// Underlines the misspelled words of the text in [`SPELLING`]. A word under a mention pill is
     /// left alone. Without a checker the source is cleared. The source holds at most
-    /// [`MAX_DECORATIONS`]: the first words beyond that stay plain.
+    /// [`MAX_DECORATIONS`]: the first words beyond that stay plain. The spelling popover closes
+    /// too: it holds a range of the text, and every change of the text comes here.
     pub fn recheck_spelling(&mut self) {
+        self.spelling_popup = None;
         let Some(checker) = self.spell.clone() else {
             self.editor.clear_decorations(SPELLING);
             return;
@@ -1184,6 +1304,9 @@ impl State {
             Out::PasteRequested => self.intents.push(Intent::ReadClipboard),
             Out::AttachmentRejected(err) => self.intents.push(Intent::Notify(err.user_message())),
             Out::TextChanged => self.text_changed(),
+            Out::DecorationClicked { source, id, anchor } if source == SPELLING => {
+                self.open_spelling(id, anchor);
+            }
             Out::DecorationClicked { source, id, anchor } => {
                 tracing::debug!(source, id, ?anchor, "decoration clicked: no popover yet");
             }
@@ -1556,6 +1679,24 @@ fn format_bar<'a>(enabled: bool) -> Element<'a, app::Message> {
         .spacing(tokens.space.x1)
         .align_y(Alignment::Center)
         .into()
+}
+
+/// The rows of the spelling popover: one button per replacement, or a line saying there is none.
+fn spelling_items(popup: &SpellingPopup) -> Vec<menu::Item<Message>> {
+    if popup.suggestions.is_empty() {
+        return vec![menu::Item::Header(t!("w11-spell-no-suggestions"))];
+    }
+    popup
+        .suggestions
+        .iter()
+        .enumerate()
+        .map(|(index, suggestion)| menu::Item::Action {
+            label: suggestion.clone(),
+            icon: None,
+            on_select: Some(Message::SpellingPick(index)),
+            destructive: false,
+        })
+        .collect()
 }
 
 /// The surface of the attach menu: the same as the emoji picker's panel.
@@ -2796,12 +2937,18 @@ mod tests {
     }
 
     #[test]
-    fn attach_hidden_in_thread_mode() {
+    fn attach_in_thread_mode_offers_polls_only() {
         let mut state = open();
         state.set_thread(Some(room()), Some(EventId::from("$root")));
-        assert!(!state.can_attach());
+        assert!(state.can_attach());
         let _ = state.update(Message::ToggleAttachMenu);
-        assert!(!state.attach_open, "the menu does not open in a thread");
+        assert!(state.attach_open, "the menu opens in a thread");
+        let _ = state.update(Message::CreatePoll);
+        let intents = state.take_intents();
+        assert!(
+            matches!(intents.as_slice(), [Intent::CreatePoll]),
+            "the poll is offered in a thread: {intents:?}"
+        );
     }
 
     #[test]
@@ -3317,5 +3464,112 @@ mod tests {
         assert_eq!(state.spelled_ranges(), vec![0..3]);
         state.set_spell_checker(None);
         assert!(state.spelled_ranges().is_empty());
+    }
+
+    /// A composer open on "teh cat", with `checker` underlining "teh" (id 0 in [`SPELLING`]) and
+    /// `suggester` offering the replacements of the click.
+    fn spelled(suggester: Arc<SpellSuggester>) -> State {
+        let mut state = open();
+        state.set_spell_checker(Some(checker()));
+        state.set_spell_suggester(Some(suggester));
+        state.editor.set_text("teh cat");
+        state.recheck_spelling();
+        state
+    }
+
+    /// The window rectangle of a clicked word.
+    fn anchor() -> Rectangle {
+        Rectangle::new(Point::new(10.0, 20.0), iced::Size::new(30.0, 12.0))
+    }
+
+    /// The click on the misspelled word `id` of [`SPELLING`].
+    fn click(state: &mut State, source: &'static str, id: u64) {
+        state.on_out(Out::DecorationClicked {
+            source,
+            id,
+            anchor: anchor(),
+        });
+    }
+
+    #[test]
+    fn misspelled_click_opens_suggestions() {
+        let suggester: Arc<SpellSuggester> = Arc::new(|word: &str, limit: usize| -> Vec<String> {
+            (0..limit + 2).map(|i| format!("{word}-{i}")).collect()
+        });
+        let mut state = spelled(suggester);
+        click(&mut state, SPELLING, 0);
+        let popup = state.spelling_popup.as_ref().expect("the popover opens");
+        assert_eq!(popup.word, "teh");
+        assert_eq!(popup.range, 0..3);
+        assert_eq!(popup.anchor, anchor());
+        assert_eq!(popup.suggestions.len(), SPELL_SUGGESTIONS);
+        assert_eq!(popup.suggestions[0], "teh-0");
+    }
+
+    #[test]
+    fn suggestion_pick_replaces_word() {
+        let suggester: Arc<SpellSuggester> =
+            Arc::new(|_: &str, _: usize| vec!["the".to_owned(), "ten".to_owned()]);
+        let mut state = spelled(suggester);
+        click(&mut state, SPELLING, 0);
+        let generation = state.draft_generation;
+        let _ = state.update(Message::SpellingPick(0));
+        assert_eq!(state.editor.text(), "the cat");
+        assert_eq!(
+            state.editor.caret_byte(),
+            3,
+            "the caret stays after the word"
+        );
+        assert!(state.spelling_popup.is_none());
+        assert_ne!(
+            state.draft_generation, generation,
+            "the draft save is scheduled"
+        );
+    }
+
+    #[test]
+    fn no_suggestions_shows_empty_popup() {
+        let suggester: Arc<SpellSuggester> = Arc::new(|_: &str, _: usize| Vec::new());
+        let mut state = spelled(suggester);
+        click(&mut state, SPELLING, 0);
+        let popup = state.spelling_popup.as_ref().expect("the popover opens");
+        assert!(popup.suggestions.is_empty());
+        assert!(
+            matches!(
+                spelling_items(popup).as_slice(),
+                [menu::Item::Header(label)] if *label == t!("w11-spell-no-suggestions")
+            ),
+            "the popover says that there is no suggestion"
+        );
+    }
+
+    #[test]
+    fn stale_range_pick_only_closes() {
+        let suggester: Arc<SpellSuggester> = Arc::new(|_: &str, _: usize| vec!["the".to_owned()]);
+        let mut state = spelled(suggester);
+        click(&mut state, SPELLING, 0);
+        // The text moved on under the open popover: "teh" is no longer at 0..3.
+        state.editor.set_text("cat teh");
+        let _ = state.update(Message::SpellingPick(0));
+        assert_eq!(state.editor.text(), "cat teh");
+        assert!(state.spelling_popup.is_none());
+    }
+
+    #[test]
+    fn text_change_closes_spelling_popup() {
+        let suggester: Arc<SpellSuggester> = Arc::new(|_: &str, _: usize| vec!["the".to_owned()]);
+        let mut state = spelled(suggester);
+        click(&mut state, SPELLING, 0);
+        assert!(state.spelling_popup.is_some());
+        type_text(&mut state, "x");
+        assert!(state.spelling_popup.is_none());
+    }
+
+    #[test]
+    fn other_decoration_click_opens_nothing() {
+        let suggester: Arc<SpellSuggester> = Arc::new(|_: &str, _: usize| vec!["the".to_owned()]);
+        let mut state = spelled(suggester);
+        click(&mut state, PILLS, 0);
+        assert!(state.spelling_popup.is_none());
     }
 }

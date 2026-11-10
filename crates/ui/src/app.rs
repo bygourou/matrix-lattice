@@ -18,7 +18,7 @@ use lattice_core::api::search::SearchCmd;
 use lattice_core::api::settings::{
     EVENT_INDEXING, MINIMISE_TO_TRAY, SPELL_CHECK, SPELL_CHECK_LANGUAGES,
 };
-use lattice_core::api::timeline::{EventKey, TimelineItem};
+use lattice_core::api::timeline::{EventKey, TimelineCmd, TimelineItem};
 use lattice_core::api::{
     Command, CoreHandle, CryptoEvt, Event, EventId, ListDiff, ListKey, RequestId, RoomId, RoomsCmd,
     RoomsEvt, SessionEvt, SettingLevel, SettingsCmd, SettingsEvt, UserId,
@@ -418,6 +418,10 @@ impl App {
             .set_spell_checker(Some(app.host.spell_check.clone()));
         app.thread_composer
             .set_spell_checker(Some(app.host.spell_check.clone()));
+        app.composer
+            .set_spell_suggester(Some(app.host.spell_suggest.clone()));
+        app.thread_composer
+            .set_spell_suggester(Some(app.host.spell_suggest.clone()));
         if app.core.is_some() {
             // The appearance settings are read before the first view, the auth screen included.
             for key in [THEME_KEY, HIGH_CONTRAST_KEY, FONT_SCALE_KEY] {
@@ -1130,7 +1134,21 @@ impl App {
         for cmd in self.dialogs.quick_switcher.take_outbox() {
             self.send(cmd);
         }
-        for cmd in self.composer.take_outbox() {
+        let composer_cmds = self.composer.take_outbox();
+        // The composer sends to the open room only: a message it queued is the user's own.
+        if composer_cmds.iter().any(|cmd| {
+            matches!(
+                cmd,
+                Command::Timeline(
+                    TimelineCmd::SendText { .. }
+                        | TimelineCmd::Reply { .. }
+                        | TimelineCmd::SendAttachment { .. }
+                )
+            )
+        }) {
+            self.room.on_own_send();
+        }
+        for cmd in composer_cmds {
             self.send(cmd);
         }
         for cmd in self.thread.take_outbox() {
@@ -1315,16 +1333,21 @@ impl App {
         }
     }
 
-    /// Opens the dialog that creates a poll in the open room. Ignored while another overlay is
-    /// open, and without an open room.
-    fn create_poll(&mut self) {
+    /// Opens the dialog that creates a poll: in the open room (`thread` is `None`), or in the
+    /// open thread (`thread` is its root). Ignored while another overlay is open, and without an
+    /// open room or thread.
+    fn create_poll(&mut self, thread: Option<EventId>) {
         if self.overlay.is_some() {
             return;
         }
-        let Some(room) = self.room.timeline_room().cloned() else {
+        let room = match &thread {
+            Some(_) => self.thread.key().map(|(room, _)| room.clone()),
+            None => self.room.timeline_room().cloned(),
+        };
+        let Some(room) = room else {
             return;
         };
-        self.message_dialogs.open_create_poll(room);
+        self.message_dialogs.open_create_poll(room, thread);
         self.overlay = Some(Overlay::MessageDialog);
     }
 
@@ -1429,6 +1452,10 @@ impl App {
                 self.report_message(message, sender);
                 Task::none()
             }
+            Intent::EndPoll(message) => {
+                self.end_poll(message);
+                Task::none()
+            }
         }
     }
 
@@ -1460,9 +1487,10 @@ impl App {
                 tracing::debug!(?intent, "files cannot be sent in a thread");
                 Task::none()
             }
-            // Polls cannot be sent in a thread: the attach menu does not offer them there.
+            // The poll is created in the thread: its root is the thread of the poll.
             Intent::CreatePoll => {
-                tracing::debug!(?intent, "polls cannot be sent in a thread");
+                let root = self.thread.key().map(|(_, root)| root.clone());
+                self.create_poll(root);
                 Task::none()
             }
             Intent::ShowHelp => {
@@ -1499,7 +1527,7 @@ impl App {
                 Task::none()
             }
             Intent::CreatePoll => {
-                self.create_poll();
+                self.create_poll(None);
                 Task::none()
             }
             Intent::ShowHelp => {

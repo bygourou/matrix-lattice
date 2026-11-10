@@ -309,13 +309,24 @@ New items from wave 6's gaps:
   `RoomsError`); report failed member invites after an upgrade; cache the recommended room version
   instead of a `/capabilities` call per dialog open; A–Z sort re-sorts on a rename without a list
   batch, and its per-batch cost is measured on a large account.
-- [ ] **F37 Polls, rest**: create and end polls in threads; poll edits; poll history dialog;
+- [x] **F37 Polls, rest** (part): create and end polls in threads; poll edits; poll history dialog;
   optimistic vote counts; only show an end sent by the poll's sender (needs the end sender, which
   `PollState` does not keep: SDK note in plan/sdk-notes/timeline.md).
-- [ ] **F38 Jump, rest**: core serialises `TimelineCmd::Focus` per room (runtime spawns each
+  Done (wave 7): contract `thread: Option<EventId>` on `SendPoll`/`VotePoll`/`EndPoll`; a thread start
+  goes through the thread timeline (the SDK adds `m.thread` to a poll start), votes and ends look
+  the poll up in the thread. Thread composer offers Poll; thread tiles vote and end (End poll in
+  the thread menu). Pending votes move the shown counts (never below 0) until the answer.
+  Left for wave 8: poll edits, poll history dialog, end shown only from the poll's sender.
+- [x] **F38 Jump, rest** (part): core serialises `TimelineCmd::Focus` per room (runtime spawns each
   command, so answers can arrive out of order; the ui queues one focus at a time meanwhile);
   jump to date in threads; a calendar picker instead of the YYYY-MM-DD field; the highlight clears
   on send or after a few seconds; "jump to first unread" (3.18).
+  Done (wave 7): per-room async focus lock in the registry; an older request reaching it after a
+  newer one was applied gets `ErrorKind::Other("superseded by a newer focus")` (the ui stays silent).
+  Contract `TimelineCmd::GetFullyRead` → `TimelineEvt::FullyRead { event: Option<EventId> }` (m.fully_read).
+  The highlight clears after 5 s or on an own send; "Jump to first unread" shows when the room has
+  unreads and the marker is not loaded, and jumps through GetFullyRead. Left for wave 8: jump to
+  date in threads; the calendar picker (iced_aw is behind the ui `aw` feature, a W9 decision).
 - Not touched in wave 6: `list.rs`, `runtime.rs`, `Cargo.toml`, `crates/platform`.
 
 ## OS settings tabs (wave 7, Em: W7 paused, the lane owns platform and app sources)
@@ -328,6 +339,10 @@ New items from wave 6's gaps:
   on a misspelling (platform `suggest` exists, the composer only logs the click); no bundled
   dictionaries for macOS/Windows (they find none today); autostart unsupported with `--profile-dir`;
   macOS/Windows locale for the default language not read (falls back to en_US).
+  Wave 7 (F39b): suggestion popover done: a click on an underlined word opens up to 5 replacements
+  (or "No suggestions") in an anchored overlay; a pick replaces the word. Host gains
+  `spell_suggest: Arc<SpellSuggester>` (`dyn Fn(&str, usize) -> Vec<String>`), wired in app glue.
+  No "Add to dictionary" (platform has no personal dictionary).
 - [x] **F40 Voice & Video tab** (6.12c, 7.9 device list): microphone, speaker and camera dropdowns
   (Default + listed devices; a stored device no longer listed stays shown as "Not connected"), stored
   as Element's device keys `webrtc_audioinput` / `webrtc_audiooutput` / `webrtc_videoinput`, Refresh.
@@ -336,3 +351,26 @@ New items from wave 6's gaps:
   Gaps: no level meter or camera preview (need live streams, with W8); the call toggles of Element's
   tab (echo cancellation, noise suppression, peer-to-peer, mirror video) wait for calls; the cpal path
   is never compiled here (needs libasound2-dev; CI); macOS camera permission not handled.
+
+## Next features (wave 8)
+
+Wave 7 shipped F28, F29, F35 (part), F26, F25, F38 (part), F39b, F37 (part) (commits debfdb1,
+d8a0d50, 72b5f11, 5d5b282, c6ffde7, d58be7e, cd145b9, and "F37: Polls in threads…"). Not started in wave 7:
+F36, F21b, the W3 redaction signal (carried over unchanged, above). In W9's order:
+
+- [ ] **F36 Rooms gaps** (unchanged, above).
+- [ ] **F21b Wave 4 gaps, rest** (unchanged, above).
+- [ ] W3 contract signal: tell a remote redaction from the local echo (unchanged, above).
+- [ ] **F41 Auth and links, rest** (from F35): OIDC sign-up `prompt=create`; password registration
+  checked on a server without MAS; composer pill chip background; alias links use the link's `via`
+  and an unjoined alias room shows a preview with Join instead of a toast; thread tiles on the rich
+  path (links, pills); link previews share the parser's URL rules (`link_preview::clean_link`).
+- [ ] **F42 Polls and jump, rest** (from F37, F38): poll edits; poll history dialog; an end shown
+  only from the poll's sender (SDK `PollState` keeps no end sender); jump to date in threads;
+  calendar picker (needs the ui `aw` feature on, W9).
+- [ ] **F43 Polish from wave 7 gaps**: draft attachments (SDK `DraftAttachment`); a core drain on
+  shutdown so the quit-time draft save lands; Esc with search open leaves a pending composer
+  reply alone; help list scrollable by keyboard; `/roomavatar <mxc>`; manual check of decrypted
+  notification bodies (no mock test possible); room-less notifications gallery fixture.
+- Checkbox keyboard access stays with W5.13 (D24).
+- Not touched in wave 7: `list.rs`, `runtime.rs`, `Cargo.toml`.

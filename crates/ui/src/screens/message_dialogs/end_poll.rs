@@ -134,6 +134,7 @@ impl State {
         self.outbox.push(Command::Timeline(TimelineCmd::EndPoll {
             request,
             room: message.room,
+            thread: message.thread.clone(),
             poll: EventKey::Remote(message.event),
         }));
         self.phase = Phase::Ending(request);
@@ -185,6 +186,24 @@ mod tests {
         let (_, poll) = end_of(&mut state);
         assert_eq!(poll, EventKey::Remote(EventId::from("$poll")));
         assert!(!state.is_done());
+    }
+
+    #[test]
+    fn thread_end_poll_sends_thread() {
+        let mut state = State::default();
+        state.open(MessageRef {
+            room: RoomId::from("!room:example.org"),
+            event: EventId::from("$poll"),
+            thread: Some(EventId::from("$root")),
+        });
+        state.update(Message::Confirm);
+        let commands = state.take_outbox();
+        match &commands[..] {
+            [Command::Timeline(TimelineCmd::EndPoll { thread, .. })] => {
+                assert_eq!(*thread, Some(EventId::from("$root")));
+            }
+            other => panic!("unexpected commands {other:?}"),
+        }
     }
 
     #[test]

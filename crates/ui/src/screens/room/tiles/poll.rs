@@ -1,6 +1,7 @@
 //! Poll tiles (W11, F33b): the question, the answers with their votes, and the user's own
 //! choice. A click on an answer sends the new choice to the core. The choice shows at once
-//! (pending) until the poll shows it or the core answers with an error. An undisclosed poll
+//! (pending), and its counts move with it, until the poll shows it or the core answers with an
+//! error. An undisclosed poll
 //! shows no count at all until it ends; an ended poll highlights its winner(s).
 
 use iced::widget::{column, container, progress_bar, row, text};
@@ -78,6 +79,38 @@ pub fn shown_choice<'a>(poll: &'a Poll, pending: Option<&'a Pending>) -> &'a [St
     }
 }
 
+/// The counts the tile shows for `poll` and its number of voters: the server's, moved by the
+/// pending vote. The user's own answers leave their counts, the pending answers join theirs, and
+/// the user is a voter while they have a choice. Only where the results are shown (a disclosed
+/// poll, or an ended one) is anything moved, and an ended poll shows the server's counts. A
+/// count never goes below 0.
+pub fn shown_counts(poll: &Poll, pending: Option<&Pending>) -> (Vec<u64>, u64) {
+    let server: Vec<u64> = poll.answers.iter().map(|answer| answer.votes).collect();
+    let counted = poll.kind == PollKind::Disclosed;
+    let Some(pending) = pending.filter(|_| counted && !poll.ended) else {
+        return (server, poll.total_votes);
+    };
+    let counts = poll
+        .answers
+        .iter()
+        .zip(server)
+        .map(|(answer, votes)| {
+            let mut votes = votes;
+            if poll.own_votes.contains(&answer.id) {
+                votes = votes.saturating_sub(1);
+            }
+            if pending.answers.contains(&answer.id) {
+                votes += 1;
+            }
+            votes
+        })
+        .collect();
+    let had_vote = u64::from(!poll.own_votes.is_empty());
+    let has_vote = u64::from(!pending.answers.is_empty());
+    let total = poll.total_votes.saturating_sub(had_vote) + has_vote;
+    (counts, total)
+}
+
 /// Whether `answer` is a winner of `poll`: the poll has ended with votes, and the answer has the
 /// most votes (every answer tied at the top is a winner).
 pub fn is_winner(poll: &Poll, answer: &PollAnswer) -> bool {
@@ -105,6 +138,7 @@ pub fn view<'a>(
     let colors = &tokens.colors;
     let choice = shown_choice(poll, pending);
     let counted = poll.kind == PollKind::Disclosed || poll.ended;
+    let (counts, total) = shown_counts(poll, pending);
 
     let mut lines = column![
         text(poll.question.clone())
@@ -119,7 +153,7 @@ pub fn view<'a>(
                 .color(colors.text_secondary),
         );
     }
-    for answer in &poll.answers {
+    for (answer, votes) in poll.answers.iter().zip(counts) {
         let picked = choice.contains(&answer.id);
         let press = match key {
             EventKey::Remote(_) => {
@@ -137,10 +171,10 @@ pub fn view<'a>(
         };
         let mut block = column![option].spacing(tokens.space.x1);
         if counted {
-            let share = if poll.total_votes == 0 {
+            let share = if total == 0 {
                 0.0
             } else {
-                (answer.votes as f32 / poll.total_votes as f32).min(1.0)
+                (votes as f32 / total as f32).min(1.0)
             };
             let bar = progress_bar(0.0..=1.0, share)
                 .length(Length::Fill)
@@ -148,7 +182,7 @@ pub fn view<'a>(
             block = block.push(
                 row![
                     bar,
-                    text(answer.votes.to_string())
+                    text(votes.to_string())
                         .size(tokens.font.size_body_sm)
                         .color(colors.text_secondary),
                 ]
@@ -180,7 +214,7 @@ pub fn view<'a>(
         }
     }
 
-    let footer = footer_text(poll, choice.is_empty());
+    let footer = footer_text(poll, total, choice.is_empty());
     lines
         .push(
             text(footer)
@@ -190,10 +224,9 @@ pub fn view<'a>(
         .into()
 }
 
-/// The line under the answers: the results so far, or how they will be shown. An undisclosed
-/// poll that is not ended shows no count, before or after the user voted.
-fn footer_text(poll: &Poll, not_voted: bool) -> String {
-    let votes = poll.total_votes;
+/// The line under the answers: the results so far (`votes` voters), or how they will be shown. An
+/// undisclosed poll that is not ended shows no count, before or after the user voted.
+fn footer_text(poll: &Poll, votes: u64, not_voted: bool) -> String {
     if poll.ended {
         t!("w11-poll-footer-final", count = votes)
     } else if poll.kind == PollKind::Disclosed {
@@ -346,8 +379,8 @@ mod tests {
     fn undisclosed_footer_shows_no_count_before_or_after_voting() {
         let mut poll = counted([2, 1, 0], 3, false);
         poll.kind = PollKind::Undisclosed;
-        let before = footer_text(&poll, true);
-        let after = footer_text(&poll, false);
+        let before = footer_text(&poll, poll.total_votes, true);
+        let after = footer_text(&poll, poll.total_votes, false);
         assert_eq!(before, t!("w11-poll-footer-choose"));
         assert_eq!(after, t!("w11-poll-footer-hidden"));
         assert!(!before.chars().any(|c| c.is_ascii_digit()), "{before}");
@@ -358,13 +391,73 @@ mod tests {
     fn disclosed_and_ended_footers_show_the_count() {
         let disclosed = counted([2, 1, 0], 3, false);
         assert_eq!(
-            footer_text(&disclosed, true),
+            footer_text(&disclosed, 3, true),
             t!("w11-poll-footer-based", count = 3u64)
         );
         let ended = counted([2, 1, 0], 3, true);
         assert_eq!(
-            footer_text(&ended, false),
+            footer_text(&ended, 3, false),
             t!("w11-poll-footer-final", count = 3u64)
+        );
+    }
+
+    /// The user's pending choice `answers` on `poll`.
+    fn pending(answers: &[&str]) -> Pending {
+        Pending {
+            request: RequestId::next(),
+            answers: picked(answers),
+        }
+    }
+
+    #[test]
+    fn pending_vote_moves_count() {
+        let mut poll = counted([2, 1, 0], 3, false);
+        poll.own_votes = picked(&["a"]);
+        let (counts, total) = shown_counts(&poll, Some(&pending(&["b"])));
+        assert_eq!(counts, vec![1, 2, 0]);
+        assert_eq!(total, 3);
+    }
+
+    #[test]
+    fn pending_first_vote_adds_a_voter() {
+        let poll = counted([2, 1, 0], 3, false);
+        let (counts, total) = shown_counts(&poll, Some(&pending(&["c"])));
+        assert_eq!(counts, vec![2, 1, 1]);
+        assert_eq!(total, 4);
+    }
+
+    #[test]
+    fn pending_vote_withdraw_lowers_count() {
+        let mut poll = counted([2, 1, 0], 3, false);
+        poll.own_votes = picked(&["a"]);
+        let (counts, total) = shown_counts(&poll, Some(&pending(&[])));
+        assert_eq!(counts, vec![1, 1, 0]);
+        assert_eq!(total, 2);
+    }
+
+    #[test]
+    fn shown_counts_never_go_below_zero() {
+        let mut poll = counted([0, 0, 0], 0, false);
+        poll.own_votes = picked(&["a"]);
+        let (counts, total) = shown_counts(&poll, Some(&pending(&[])));
+        assert_eq!(counts, vec![0, 0, 0]);
+        assert_eq!(total, 0);
+    }
+
+    #[test]
+    fn shown_counts_keep_the_server_values_when_not_shown() {
+        let mut undisclosed = counted([2, 1, 0], 3, false);
+        undisclosed.kind = PollKind::Undisclosed;
+        undisclosed.own_votes = picked(&["a"]);
+        assert_eq!(
+            shown_counts(&undisclosed, Some(&pending(&["b"]))),
+            (vec![2, 1, 0], 3)
+        );
+        let mut ended = counted([2, 1, 0], 3, true);
+        ended.own_votes = picked(&["a"]);
+        assert_eq!(
+            shown_counts(&ended, Some(&pending(&["b"]))),
+            (vec![2, 1, 0], 3)
         );
     }
 }

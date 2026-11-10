@@ -1,6 +1,7 @@
 //! Polls (F33a, MSC3381): creating one, voting on it, closing it, and the view of its votes.
 
 use std::collections::HashSet;
+use std::sync::Arc;
 
 use matrix_sdk::ruma::events::AnyMessageLikeEventContent;
 use matrix_sdk::ruma::events::poll::start::PollKind as SdkPollKind;
@@ -14,7 +15,7 @@ use matrix_sdk::ruma::{EventId as SdkEventId, OwnedEventId, UInt, UserId as SdkU
 use matrix_sdk_ui::timeline::{PollState, Timeline};
 
 use crate::api::timeline::{EventKey, Poll, PollAnswer, PollKind, TimelineEvt};
-use crate::api::{Area, ErrorKind, Event, RequestId, RoomId};
+use crate::api::{Area, ErrorKind, Event, EventId, RequestId, RoomId};
 use crate::ctx::CoreCtx;
 
 use super::registry::Registry;
@@ -31,6 +32,8 @@ const ENDED_TEXT: &str = "The poll has ended.";
 pub(super) struct NewPoll {
     pub request: RequestId,
     pub room: RoomId,
+    /// The thread root when the poll is in a thread.
+    pub thread: Option<EventId>,
     pub question: String,
     pub answers: Vec<String>,
     pub kind: PollKind,
@@ -246,13 +249,38 @@ fn done(ctx: &CoreCtx, request: RequestId, result: Result<(), ErrorKind>) {
     }
 }
 
-/// Queues a poll start in the live timeline of `room`.
+/// The timeline a poll of `thread` is shown in: the thread's, or the one `room` shows.
+async fn shown_timeline(
+    reg: &Registry,
+    ctx: &CoreCtx,
+    room: &RoomId,
+    thread: Option<&EventId>,
+) -> Result<Arc<Timeline>, ErrorKind> {
+    match thread {
+        Some(root) => registry::thread(reg, ctx, room, root)
+            .await
+            .map_err(|failure| failure.kind()),
+        None => registry::current(reg, ctx, room)
+            .await
+            .map_err(|err| err.kind()),
+    }
+}
+
+/// Queues a poll start: in the thread `thread` when it is given, else in the live timeline of
+/// `room`. The SDK adds the thread relation to a poll start sent in a thread-focused timeline.
 async fn queue_start(
     reg: &Registry,
     ctx: &CoreCtx,
     room: &RoomId,
+    thread: Option<&EventId>,
     content: AnyMessageLikeEventContent,
 ) -> Result<(), ErrorKind> {
+    if let Some(root) = thread {
+        let timeline = registry::thread(reg, ctx, room, root)
+            .await
+            .map_err(|failure| failure.kind())?;
+        return send_content(&timeline, content).await;
+    }
     // A poll always goes to the live timeline, as a message does.
     let (timeline, returned_to_live) = registry::live_for_send(reg, ctx, room)
         .await
@@ -265,43 +293,56 @@ async fn queue_start(
     send_content(&timeline, content).await
 }
 
-/// Checks a vote against the poll it targets, then queues it.
+/// Sends a response or an end in the timeline `room` shows. They relate to the poll by
+/// reference, so they need no thread relation, wherever the poll is.
+async fn send_in_current(
+    reg: &Registry,
+    ctx: &CoreCtx,
+    room: &RoomId,
+    content: AnyMessageLikeEventContent,
+) -> Result<(), ErrorKind> {
+    let timeline = registry::current(reg, ctx, room)
+        .await
+        .map_err(|err| err.kind())?;
+    send_content(&timeline, content).await
+}
+
+/// Checks a vote against the poll it targets, in `thread` or in the room, then queues it.
 async fn queue_vote(
     reg: &Registry,
     ctx: &CoreCtx,
     room: &RoomId,
+    thread: Option<&EventId>,
     poll: &EventKey,
     answers: &[String],
 ) -> Result<(), ErrorKind> {
     let poll = remote_poll(poll)?;
-    let timeline = registry::current(reg, ctx, room)
-        .await
-        .map_err(|err| err.kind())?;
-    let target = poll_target(&timeline, &poll).await?;
+    let shown = shown_timeline(reg, ctx, room, thread).await?;
+    let target = poll_target(&shown, &poll).await?;
     check_vote(&target, answers)?;
     let content = AnyMessageLikeEventContent::UnstablePollResponse(
         UnstablePollResponseEventContent::new(answers.to_vec(), poll),
     );
-    send_content(&timeline, content).await
+    send_in_current(reg, ctx, room, content).await
 }
 
-/// Checks the end of a poll against the poll it targets, then queues it.
+/// Checks the end of a poll against the poll it targets, in `thread` or in the room, then
+/// queues it.
 async fn queue_end(
     reg: &Registry,
     ctx: &CoreCtx,
     room: &RoomId,
+    thread: Option<&EventId>,
     poll: &EventKey,
 ) -> Result<(), ErrorKind> {
     let poll = remote_poll(poll)?;
-    let timeline = registry::current(reg, ctx, room)
-        .await
-        .map_err(|err| err.kind())?;
-    let target = poll_target(&timeline, &poll).await?;
+    let shown = shown_timeline(reg, ctx, room, thread).await?;
+    let target = poll_target(&shown, &poll).await?;
     check_end(&target)?;
     let content = AnyMessageLikeEventContent::UnstablePollEnd(UnstablePollEndEventContent::new(
         ENDED_TEXT, poll,
     ));
-    send_content(&timeline, content).await
+    send_in_current(reg, ctx, room, content).await
 }
 
 /// Handles `TimelineCmd::SendPoll`: answers `Queued`, or an error when nothing was queued.
@@ -309,13 +350,14 @@ pub(super) async fn send(reg: &Registry, poll: NewPoll, ctx: &CoreCtx) {
     let NewPoll {
         request,
         room,
+        thread,
         question,
         answers,
         kind,
         max_selections,
     } = poll;
     let result = match start_content(&question, &answers, kind, max_selections) {
-        Ok(content) => queue_start(reg, ctx, &room, content).await,
+        Ok(content) => queue_start(reg, ctx, &room, thread.as_ref(), content).await,
         Err(reason) => Err(reason),
     };
     match result {
@@ -329,11 +371,12 @@ pub(super) async fn vote(
     reg: &Registry,
     request: RequestId,
     room: RoomId,
+    thread: Option<EventId>,
     poll: EventKey,
     answers: Vec<String>,
     ctx: &CoreCtx,
 ) {
-    let result = queue_vote(reg, ctx, &room, &poll, &answers).await;
+    let result = queue_vote(reg, ctx, &room, thread.as_ref(), &poll, &answers).await;
     done(ctx, request, result);
 }
 
@@ -342,18 +385,21 @@ pub(super) async fn end(
     reg: &Registry,
     request: RequestId,
     room: RoomId,
+    thread: Option<EventId>,
     poll: EventKey,
     ctx: &CoreCtx,
 ) {
-    let result = queue_end(reg, ctx, &room, &poll).await;
+    let result = queue_end(reg, ctx, &room, thread.as_ref(), &poll).await;
     done(ctx, request, result);
 }
 
 #[cfg(test)]
 mod tests {
     use std::future::Future;
+    use std::pin::pin;
     use std::time::Duration;
 
+    use futures_util::StreamExt;
     use matrix_sdk::Client;
     use matrix_sdk::ruma::events::AnySyncTimelineEvent;
     use matrix_sdk::ruma::serde::Raw;
@@ -362,11 +408,10 @@ mod tests {
     use serde::Serialize;
     use serde_json::{Value, json};
     use tokio::sync::broadcast;
-    use wiremock::matchers::{method, path};
+    use wiremock::matchers::{method, path, path_regex};
     use wiremock::{Mock, ResponseTemplate};
 
     use super::*;
-    use crate::api::EventId;
     use crate::test_util::{self, await_event};
 
     /// Upper bound for any wait in these tests. A passing test never comes close.
@@ -545,6 +590,7 @@ mod tests {
         NewPoll {
             request,
             room: RoomId::from(ROOM),
+            thread: None,
             question: "Lunch?".to_owned(),
             answers: answers.iter().map(|answer| (*answer).to_owned()).collect(),
             kind: PollKind::Disclosed,
@@ -701,6 +747,7 @@ mod tests {
             &reg,
             request,
             RoomId::from(ROOM),
+            None,
             poll_key(),
             vec!["1".to_owned()],
             &ctx,
@@ -734,6 +781,7 @@ mod tests {
             &reg,
             request,
             RoomId::from(ROOM),
+            None,
             poll_key(),
             Vec::new(),
             &ctx,
@@ -762,6 +810,7 @@ mod tests {
             &f.reg,
             request,
             RoomId::from(ROOM),
+            None,
             EventKey::Local("txn1".to_owned()),
             vec!["0".to_owned()],
             &f.ctx,
@@ -782,6 +831,7 @@ mod tests {
             &f.reg,
             request,
             RoomId::from(ROOM),
+            None,
             poll_key(),
             vec!["0".to_owned()],
             &f.ctx,
@@ -802,6 +852,7 @@ mod tests {
             &f.reg,
             request,
             RoomId::from(ROOM),
+            None,
             EventKey::Remote(EventId::from("$message:localhost")),
             vec!["0".to_owned()],
             &f.ctx,
@@ -822,6 +873,7 @@ mod tests {
             &f.reg,
             request,
             RoomId::from(ROOM),
+            None,
             poll_key(),
             vec!["0".to_owned()],
             &f.ctx,
@@ -842,6 +894,7 @@ mod tests {
             &f.reg,
             request,
             RoomId::from(ROOM),
+            None,
             poll_key(),
             vec!["7".to_owned()],
             &f.ctx,
@@ -862,6 +915,7 @@ mod tests {
             &f.reg,
             request,
             RoomId::from(ROOM),
+            None,
             poll_key(),
             vec!["0".to_owned(), "0".to_owned()],
             &f.ctx,
@@ -882,6 +936,7 @@ mod tests {
             &f.reg,
             request,
             RoomId::from(ROOM),
+            None,
             poll_key(),
             vec!["0".to_owned(), "1".to_owned()],
             &f.ctx,
@@ -900,7 +955,7 @@ mod tests {
         let request = RequestId::next();
 
         let Fixture { reg, ctx, .. } = f;
-        end(&reg, request, RoomId::from(ROOM), poll_key(), &ctx).await;
+        end(&reg, request, RoomId::from(ROOM), None, poll_key(), &ctx).await;
 
         let answer = answer_of(&mut rx, request).await;
         assert!(
@@ -920,7 +975,15 @@ mod tests {
         let mut rx = f.rx;
         let request = RequestId::next();
 
-        end(&f.reg, request, RoomId::from(ROOM), poll_key(), &f.ctx).await;
+        end(
+            &f.reg,
+            request,
+            RoomId::from(ROOM),
+            None,
+            poll_key(),
+            &f.ctx,
+        )
+        .await;
 
         let answer = answer_of(&mut rx, request).await;
         assert_eq!(refusal(&answer), "only the sender can end the poll");
@@ -932,7 +995,15 @@ mod tests {
         let mut rx = f.rx;
         let request = RequestId::next();
 
-        end(&f.reg, request, RoomId::from(ROOM), poll_key(), &f.ctx).await;
+        end(
+            &f.reg,
+            request,
+            RoomId::from(ROOM),
+            None,
+            poll_key(),
+            &f.ctx,
+        )
+        .await;
 
         let answer = answer_of(&mut rx, request).await;
         assert_eq!(refusal(&answer), "the poll has already ended");
@@ -948,6 +1019,7 @@ mod tests {
             &f.reg,
             request,
             RoomId::from(ROOM),
+            None,
             EventKey::Remote(EventId::from("$message:localhost")),
             &f.ctx,
         )
@@ -955,5 +1027,173 @@ mod tests {
 
         let answer = answer_of(&mut rx, request).await;
         assert_eq!(refusal(&answer), "not a poll");
+    }
+
+    /// The root of the thread the thread tests use.
+    const THREAD_ROOT: &str = "$root:localhost";
+
+    /// The poll `POLL`, sent by `sender` as a reply in the thread of `THREAD_ROOT`.
+    fn thread_poll(sender: &str) -> Value {
+        let mut event = poll_start(sender, 1);
+        event["content"]["m.relates_to"] = json!({
+            "rel_type": "m.thread",
+            "event_id": THREAD_ROOT,
+            "is_falling_back": true,
+            "m.in_reply_to": { "event_id": THREAD_ROOT },
+        });
+        event
+    }
+
+    /// Serves the root of the thread, for any room (what the SDK fetches for a reply).
+    async fn mount_root(server: &MatrixMockServer, sender: &str) {
+        Mock::given(method("GET"))
+            .and(path_regex(r"/_matrix/client/v3/rooms/[^/]+/event/[^/]+$"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "type": "m.room.message",
+                "event_id": THREAD_ROOT,
+                "sender": sender,
+                "origin_server_ts": 1_700_000_000_000u64,
+                "content": { "msgtype": "m.text", "body": "root" },
+            })))
+            .mount(server.server())
+            .await;
+    }
+
+    /// Serves the thread of `THREAD_ROOT`: its root, and the poll `POLL` as its only reply.
+    async fn mount_thread(server: &MatrixMockServer, sender: &str) {
+        mount_root(server, sender).await;
+        Mock::given(method("GET"))
+            .and(path_regex(
+                r"/_matrix/client/v1/rooms/[^/]+/relations/[^/]+(/m\.thread)?$",
+            ))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "chunk": [thread_poll(sender)],
+                "prev_batch": null,
+            })))
+            .mount(server.server())
+            .await;
+    }
+
+    /// Loads the thread of `THREAD_ROOT` in `reg`, and waits until `POLL` is in it.
+    async fn load_thread(reg: &Registry, ctx: &CoreCtx, room: &RoomId) {
+        let root = EventId::from(THREAD_ROOT);
+        registry::paginate_thread(reg, RequestId::next(), room.clone(), root.clone(), 20, ctx)
+            .await;
+        let thread = registry::thread(reg, ctx, room, &root)
+            .await
+            .expect("the thread opens");
+        let (_, diffs) = thread.subscribe().await;
+        let mut diffs = pin!(diffs);
+        tokio::time::timeout(TIMEOUT, async {
+            while thread
+                .item_by_event_id(event_id!("$poll:localhost"))
+                .await
+                .is_none()
+            {
+                if diffs.next().await.is_none() {
+                    panic!("the thread stopped");
+                }
+            }
+        })
+        .await
+        .expect("the poll reaches the thread in time");
+    }
+
+    #[tokio::test]
+    async fn send_poll_in_thread_relates_to_root() {
+        let (server, client) = logged_in_room().await;
+        let (_dir, ctx, mut rx) = context(&client);
+        let reg = Registry::default();
+        let own = client.user_id().expect("logged in").to_owned();
+        mount_root(&server, ALICE).await;
+        let sent = mount_send(&server, &own, event_id!("$poll:localhost")).await;
+        let request = RequestId::next();
+
+        send(
+            &reg,
+            NewPoll {
+                thread: Some(EventId::from(THREAD_ROOT)),
+                ..new_poll(request, &["Pizza", "Soup"], 1)
+            },
+            &ctx,
+        )
+        .await;
+
+        let answer = answer_of(&mut rx, request).await;
+        assert!(
+            matches!(answer, Event::Timeline(TimelineEvt::Queued { .. })),
+            "the poll was not queued: {answer:?}"
+        );
+        let event = sent_json(sent).await;
+        assert_eq!(event["type"], "org.matrix.msc3381.poll.start");
+        assert_eq!(event["content"]["m.relates_to"]["rel_type"], "m.thread");
+        assert_eq!(event["content"]["m.relates_to"]["event_id"], THREAD_ROOT);
+    }
+
+    #[tokio::test]
+    async fn vote_poll_in_thread_finds_poll() {
+        let f = fixture(vec![]).await;
+        mount_thread(&f.server, ALICE).await;
+        load_thread(&f.reg, &f.ctx, &RoomId::from(ROOM)).await;
+        let sent = mount_send(&f.server, &f.own, event_id!("$vote:localhost")).await;
+        let mut rx = f.rx;
+        let request = RequestId::next();
+
+        let Fixture { reg, ctx, .. } = f;
+        vote(
+            &reg,
+            request,
+            RoomId::from(ROOM),
+            Some(EventId::from(THREAD_ROOT)),
+            poll_key(),
+            vec!["1".to_owned()],
+            &ctx,
+        )
+        .await;
+
+        let answer = answer_of(&mut rx, request).await;
+        assert!(
+            matches!(answer, Event::Timeline(TimelineEvt::Done { .. })),
+            "the vote was not answered: {answer:?}"
+        );
+        let event = sent_json(sent).await;
+        assert_eq!(event["type"], "org.matrix.msc3381.poll.response");
+        assert_eq!(
+            event["content"]["org.matrix.msc3381.poll.response"]["answers"][0],
+            "1"
+        );
+        assert_eq!(event["content"]["m.relates_to"]["event_id"], POLL);
+        assert_eq!(event["content"]["m.relates_to"]["rel_type"], "m.reference");
+    }
+
+    #[tokio::test]
+    async fn end_poll_in_thread_finds_poll() {
+        let f = fixture(vec![]).await;
+        mount_thread(&f.server, f.own.as_str()).await;
+        load_thread(&f.reg, &f.ctx, &RoomId::from(ROOM)).await;
+        let sent = mount_send(&f.server, &f.own, event_id!("$end:localhost")).await;
+        let mut rx = f.rx;
+        let request = RequestId::next();
+
+        let Fixture { reg, ctx, .. } = f;
+        end(
+            &reg,
+            request,
+            RoomId::from(ROOM),
+            Some(EventId::from(THREAD_ROOT)),
+            poll_key(),
+            &ctx,
+        )
+        .await;
+
+        let answer = answer_of(&mut rx, request).await;
+        assert!(
+            matches!(answer, Event::Timeline(TimelineEvt::Done { .. })),
+            "the end was not answered: {answer:?}"
+        );
+        let event = sent_json(sent).await;
+        assert_eq!(event["type"], "org.matrix.msc3381.poll.end");
+        assert_eq!(event["content"]["m.relates_to"]["event_id"], POLL);
+        assert_eq!(event["content"]["m.relates_to"]["rel_type"], "m.reference");
     }
 }

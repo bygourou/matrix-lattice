@@ -25,7 +25,7 @@ use tokio::runtime::Handle;
 use tokio::sync::{mpsc, watch};
 use ui::host::{
     AutostartState, ClipboardImage, HostEvent, HostNotification, MediaDevice, MediaKind, MediaList,
-    SpellChecker, SpellLanguages, WindowGeometry, WindowInit,
+    SpellChecker, SpellLanguages, SpellSuggester, WindowGeometry, WindowInit,
 };
 
 /// The Host's read of the login entry: its state, or the OS message when it cannot be read.
@@ -311,6 +311,11 @@ pub fn configure_spell_check(
 /// The Host's spell checker: the misspelled words of a text, from the loaded dictionaries.
 pub fn spell_checker(spell: SpellService) -> Arc<SpellChecker> {
     Arc::new(move |text: &str| spell.check(text))
+}
+
+/// The Host's spell suggester: up to `limit` replacements for a misspelled word.
+pub fn spell_suggester(spell: SpellService) -> Arc<SpellSuggester> {
+    Arc::new(move |word: &str, limit: usize| spell.suggest(word, limit))
 }
 
 /// Shows or hides the tray icon. Without a tray there is nothing to show or hide. A failure is

@@ -4,6 +4,7 @@
 use matrix_sdk::ruma::api::Direction;
 use matrix_sdk::ruma::api::client::room::get_event_by_timestamp::v1::Request;
 use matrix_sdk::ruma::api::error::ErrorKind as MatrixErrorKind;
+use matrix_sdk::ruma::events::fully_read::FullyReadEventContent;
 use matrix_sdk::ruma::{MilliSecondsSinceUnixEpoch, UInt};
 
 use crate::api::timeline::TimelineEvt;
@@ -59,13 +60,44 @@ async fn read(
     }
 }
 
+/// Answers `TimelineEvt::FullyRead`: the event of the room's `m.fully_read` marker, or `None`
+/// when the account has none. An unknown room answers an `Event::Error` for the request.
+pub(super) async fn fully_read(request: RequestId, room: RoomId, ctx: &CoreCtx) {
+    match read_marker(&room, ctx).await {
+        Ok(event) => ctx.emit(Event::Timeline(TimelineEvt::FullyRead {
+            request,
+            room,
+            event,
+        })),
+        Err(err) => {
+            tracing::warn!(error = %err, "read marker lookup failed");
+            ctx.error(Area::Timeline, Some(request), err.kind());
+        }
+    }
+}
+
+/// The event of the room's read marker. A marker that does not parse counts as absent.
+async fn read_marker(room: &RoomId, ctx: &CoreCtx) -> Result<Option<EventId>, TimelineError> {
+    let room = find_room(room, ctx)?;
+    let Some(raw) = room.account_data_static::<FullyReadEventContent>().await? else {
+        return Ok(None);
+    };
+    match raw.deserialize() {
+        Ok(marker) => Ok(Some(EventId::from(marker.content.event_id.as_str()))),
+        Err(err) => {
+            tracing::warn!(error = %err, "read marker does not parse");
+            Ok(None)
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::time::Duration;
 
     use matrix_sdk::config::SyncSettings;
     use matrix_sdk::test_utils::mocks::MatrixMockServer;
-    use serde_json::json;
+    use serde_json::{Value, json};
     use tokio::sync::broadcast;
     use wiremock::matchers::{method, path_regex, query_param};
     use wiremock::{Mock, ResponseTemplate};
@@ -88,6 +120,11 @@ mod tests {
     }
 
     async fn harness() -> Harness {
+        harness_with_account(vec![]).await
+    }
+
+    /// Like `harness`, with `account` as the account data of `ROOM` in the first sync.
+    async fn harness_with_account(account: Vec<Value>) -> Harness {
         let server = MatrixMockServer::new().await;
         let client = server.client_builder().build().await;
         Mock::given(method("GET"))
@@ -98,7 +135,8 @@ mod tests {
                     "join": {
                         ROOM: {
                             "state": { "events": [] },
-                            "timeline": { "events": [], "limited": false, "prev_batch": "p" }
+                            "timeline": { "events": [], "limited": false, "prev_batch": "p" },
+                            "account_data": { "events": account }
                         }
                     }
                 },
@@ -256,6 +294,79 @@ mod tests {
         let mut h = harness().await;
 
         let (request, got) = answer_of(&mut h, "!other:localhost", DATE_MS).await;
+
+        let Some(Event::Error {
+            area,
+            request: got_request,
+            kind,
+        }) = got
+        else {
+            panic!("not an error: {got:?}");
+        };
+        assert_eq!(area, Area::Timeline);
+        assert_eq!(got_request, Some(request));
+        assert_eq!(kind, ErrorKind::NotFound);
+    }
+
+    /// Asks for the read marker of `room` and returns the answer to its request: a
+    /// `FullyRead` event, or an error for it. None on timeout.
+    async fn marker_answer_of(h: &mut Harness, room: &str) -> (RequestId, Option<Event>) {
+        let request = RequestId::next();
+        fully_read(request, RoomId::from(room), &h.ctx).await;
+        let got = await_event(&mut h.rx, TIMEOUT, move |evt| match evt {
+            Event::Timeline(TimelineEvt::FullyRead { request: got, .. }) => *got == request,
+            Event::Error {
+                area: Area::Timeline,
+                request: Some(got),
+                ..
+            } => *got == request,
+            _ => false,
+        })
+        .await;
+        (request, got)
+    }
+
+    #[tokio::test]
+    async fn fully_read_returns_marker_event() {
+        let mut h = harness_with_account(vec![json!({
+            "type": "m.fully_read",
+            "content": { "event_id": "$read:localhost" },
+        })])
+        .await;
+
+        let (request, got) = marker_answer_of(&mut h, ROOM).await;
+
+        assert_eq!(
+            got,
+            Some(Event::Timeline(TimelineEvt::FullyRead {
+                request,
+                room: RoomId::from(ROOM),
+                event: Some(EventId::from("$read:localhost")),
+            }))
+        );
+    }
+
+    #[tokio::test]
+    async fn fully_read_none_without_marker() {
+        let mut h = harness().await;
+
+        let (request, got) = marker_answer_of(&mut h, ROOM).await;
+
+        assert_eq!(
+            got,
+            Some(Event::Timeline(TimelineEvt::FullyRead {
+                request,
+                room: RoomId::from(ROOM),
+                event: None,
+            }))
+        );
+    }
+
+    #[tokio::test]
+    async fn fully_read_unknown_room_is_error() {
+        let mut h = harness().await;
+
+        let (request, got) = marker_answer_of(&mut h, "!other:localhost").await;
 
         let Some(Event::Error {
             area,

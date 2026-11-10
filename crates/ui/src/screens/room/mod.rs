@@ -11,6 +11,7 @@ pub mod jump;
 pub mod tiles;
 
 use std::path::PathBuf;
+use std::time::Duration;
 
 use chrono::TimeZone;
 use iced::widget::{Column, container, row, stack, text};
@@ -38,6 +39,9 @@ use crate::widgets::virtual_list::{self, Anchor, Edge};
 
 /// Events requested per backwards pagination.
 const PAGE_SIZE: u16 = 50;
+
+/// How long a jump's highlight stays on its event before it clears by itself.
+const HIGHLIGHT_FOR: Duration = Duration::from_secs(5);
 
 /// A jump to an event, pending until the timeline shows it.
 #[derive(Debug)]
@@ -118,11 +122,16 @@ pub struct State {
     /// jump, the return to the live end (by the button or a scroll, when not focused), a failed
     /// jump, or the room change.
     highlighted: Option<EventId>,
+    /// Counts the highlights set: the expiry of a highlight clears it only while it is the
+    /// current one.
+    highlight_generation: u64,
     /// Whether the core timeline is focused on an event rather than the live end (after a
     /// jump's `Focused`): the "Jump to present" button shows while it is.
     focused: bool,
     /// The focus requests to the core: one in flight, and the latest target waiting after it.
     focus: Focus,
+    /// The request for the event of the read marker, sent when the marker is not loaded.
+    fully_read: Option<RequestId>,
 }
 
 impl Default for State {
@@ -148,8 +157,10 @@ impl Default for State {
             date_search: None,
             date_entry: None,
             highlighted: None,
+            highlight_generation: 0,
             focused: false,
             focus: Focus::default(),
+            fully_read: None,
         }
     }
 }
@@ -165,8 +176,12 @@ pub enum Message {
     Timeline(virtual_list::Message),
     /// A button of the invite / join screen.
     Invite(invite::Message),
-    /// Scroll to the first unread message (its read marker).
+    /// Scroll to the first unread message (its read marker). When the marker is not loaded, the
+    /// core is asked where it is, and the answer jumps to it.
     JumpToUnread,
+    /// The highlight's timeout ran out. Clears the highlight only when the generation is the
+    /// current one (a newer highlight keeps its own timeout).
+    HighlightExpired(u64),
     /// Scroll to the newest message.
     JumpToBottom,
     /// Return from a jump to the live end: the core timeline is re-opened without focus.
@@ -290,10 +305,11 @@ impl State {
                 // The loaded event is highlighted now and the timeline stays where it is: no
                 // focus change, so no button. A focus in flight is settled, see below.
                 self.jump = None;
-                self.highlighted = Some(event);
+                let highlight = self.set_highlight(event);
                 self.settle_focus_for_loaded_jump();
                 let task = self.list.scroll_to(index).map(Message::Timeline);
-                self.after_list_change(task)
+                let task = self.after_list_change(task);
+                Task::batch([highlight, task])
             }
             None => {
                 self.jump = Some(Jump {
@@ -388,7 +404,7 @@ impl State {
                 }
             }
             (Target::Event(_), Some(kind)) => {
-                if !superseded {
+                if !superseded && !is_superseded(kind) {
                     self.jump = None;
                     self.highlighted = None;
                     self.intents.push(Intent::JumpNotice(jump_failure(kind)));
@@ -402,9 +418,11 @@ impl State {
                 }
                 Task::none()
             }
-            (Target::Present { .. }, Some(_)) => {
-                self.intents
-                    .push(Intent::JumpNotice(jump::Notice::PresentFailed));
+            (Target::Present { .. }, Some(kind)) => {
+                if !is_superseded(kind) {
+                    self.intents
+                        .push(Intent::JumpNotice(jump::Notice::PresentFailed));
+                }
                 Task::none()
             }
         };
@@ -424,8 +442,25 @@ impl State {
             return Task::none();
         };
         jump.confirmed = true;
-        self.highlighted = Some(event.clone());
-        self.land_jump()
+        let highlight = self.set_highlight(event.clone());
+        Task::batch([highlight, self.land_jump()])
+    }
+
+    /// Puts the highlight on `event`, a new highlight of its own generation. Returns the task
+    /// that expires it after [`HIGHLIGHT_FOR`]: the expiry of an older highlight does nothing.
+    fn set_highlight(&mut self, event: EventId) -> Task<Message> {
+        self.highlighted = Some(event);
+        self.highlight_generation = self.highlight_generation.wrapping_add(1);
+        let generation = self.highlight_generation;
+        Task::perform(
+            async { tokio::time::sleep(HIGHLIGHT_FOR).await },
+            move |()| Message::HighlightExpired(generation),
+        )
+    }
+
+    /// The user sent a message in the open room: the highlight of a jump goes.
+    pub fn on_own_send(&mut self) {
+        self.highlighted = None;
     }
 
     /// Closes the open room (logout, room left).
@@ -723,6 +758,30 @@ impl State {
                 self.intents.push(Intent::JumpNotice(jump::Notice::Failed));
                 Task::none()
             }
+            Event::Timeline(TimelineEvt::FullyRead {
+                request,
+                room,
+                event,
+            }) if self.fully_read == Some(*request) => {
+                self.fully_read = None;
+                match event {
+                    Some(event) if self.current() == Some(room) => {
+                        self.jump_to(room.clone(), event.clone())
+                    }
+                    _ => {
+                        tracing::debug!("no read marker to jump to");
+                        Task::none()
+                    }
+                }
+            }
+            Event::Error {
+                request: Some(request),
+                ..
+            } if self.fully_read == Some(*request) => {
+                self.fully_read = None;
+                tracing::debug!("the read marker could not be loaded");
+                Task::none()
+            }
             Event::Timeline(TimelineEvt::Typing { room, users })
                 if self.current() == Some(room) =>
             {
@@ -895,8 +954,14 @@ impl State {
                     let task = self.list.scroll_to(index).map(Message::Timeline);
                     self.after_list_change(task)
                 }
-                None => Task::none(),
+                None => self.ask_fully_read(),
             },
+            Message::HighlightExpired(generation) => {
+                if generation == self.highlight_generation {
+                    self.highlighted = None;
+                }
+                Task::none()
+            }
             Message::JumpToBottom => {
                 let task = self.list.scroll_to_end().map(Message::Timeline);
                 self.after_list_change(task)
@@ -1017,6 +1082,7 @@ impl State {
         self.highlighted = None;
         self.focused = false;
         self.focus = Focus::default();
+        self.fully_read = None;
         self.paginate_request = None;
         self.successor = None;
         self.successor_request = None;
@@ -1059,6 +1125,26 @@ impl State {
         }
         self.mark_read();
         task
+    }
+
+    /// Asks the core where the read marker of the open joined room is, for the first unread
+    /// message when the marker is not loaded. Answered by [`TimelineEvt::FullyRead`]. Nothing is
+    /// asked for a room without unread messages.
+    fn ask_fully_read(&mut self) -> Task<Message> {
+        let Some(room) = self.timeline_room().cloned() else {
+            return Task::none();
+        };
+        if !self.room.as_ref().is_some_and(|open| open.unread_count > 0) {
+            return Task::none();
+        }
+        let request = RequestId::next();
+        self.fully_read = Some(request);
+        self.outbox
+            .push(Command::Timeline(TimelineCmd::GetFullyRead {
+                request,
+                room,
+            }));
+        Task::none()
     }
 
     /// Answers a load-more request: backwards pagination at the start, nothing at the end.
@@ -1170,7 +1256,20 @@ impl State {
         body.into()
     }
 
-    /// The jump pills: to the first unread message while its marker is above the view, and
+    /// Whether the first unread message is above the view. With its marker loaded, that is the
+    /// marker scrolled past. Without it, the marker is above the loaded rows, so the room has
+    /// unread messages and the list has rows.
+    fn unread_above_view(&self) -> bool {
+        match self.read_marker {
+            Some(index) => self.list.visible_range().start > index,
+            None => {
+                !self.list.items().is_empty()
+                    && self.room.as_ref().is_some_and(|room| room.unread_count > 0)
+            }
+        }
+    }
+
+    /// The jump pills: to the first unread message while it is above the view, and
     /// to the newest message once the user scrolled away from the bottom. While the timeline
     /// is focused on a jumped-to event, the newest message is "Jump to present" instead: it
     /// also returns the core timeline to the live end, which "Jump to latest" does not.
@@ -1179,9 +1278,7 @@ impl State {
         let mut pills = Column::new()
             .spacing(tokens.space.x2)
             .align_x(iced::alignment::Horizontal::Center);
-        if let Some(index) = self.read_marker
-            && self.list.visible_range().start > index
-        {
+        if self.unread_above_view() {
             pills = pills.push(button::secondary(
                 &t!("w6-room-jump-unread"),
                 Some(app::Message::Room(Message::JumpToUnread)),
@@ -1241,6 +1338,12 @@ fn jump_failure(kind: &ErrorKind) -> jump::Notice {
         ErrorKind::NotFound | ErrorKind::Forbidden => jump::Notice::EventUnavailable,
         _ => jump::Notice::Failed,
     }
+}
+
+/// Whether the core refused a focus because a newer one came first: the newer one is the answer
+/// the user gets, so the refusal is silent.
+fn is_superseded(kind: &ErrorKind) -> bool {
+    matches!(kind, ErrorKind::Other(message) if message.contains("superseded"))
 }
 
 /// Whether `item` is the event the last jump landed on.
@@ -2602,6 +2705,146 @@ mod tests {
         let focuses = focus_requests(&state.take_outbox());
         assert_eq!(focuses.len(), 1, "{focuses:?}");
         assert_eq!(focuses[0].2, Some(EventId::from("$second")));
+    }
+
+    /// A joined room with `$one` and `$two` loaded, no read marker loaded, and `unread` unread
+    /// messages.
+    fn unread_room(unread: u64) -> State {
+        let mut state = State::default();
+        let mut room = joined("!design:lattice.test");
+        room.unread_count = unread;
+        state.open(room);
+        let _ = state.on_diff(ListDiff::Reset(vec![
+            message_item("$one"),
+            message_item("$two"),
+        ]));
+        state.take_outbox();
+        state
+    }
+
+    /// The `GetFullyRead` commands of `outbox`: their request and room.
+    fn fully_read_requests(outbox: &[Command]) -> Vec<(RequestId, RoomId)> {
+        outbox
+            .iter()
+            .filter_map(|command| match command {
+                Command::Timeline(TimelineCmd::GetFullyRead { request, room }) => {
+                    Some((*request, room.clone()))
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Sends the read marker jump and returns the request it asked with.
+    fn ask_unread(state: &mut State) -> RequestId {
+        let _ = state.update(Message::JumpToUnread);
+        let requests = fully_read_requests(&state.take_outbox());
+        assert_eq!(requests.len(), 1, "{requests:?}");
+        requests[0].0
+    }
+
+    #[test]
+    fn highlight_expires_after_timeout() {
+        let mut state = unread_room(0);
+        let _ = state.jump_to(design_room(), EventId::from("$one"));
+        assert_eq!(state.highlighted, Some(EventId::from("$one")));
+        let _ = state.update(Message::HighlightExpired(state.highlight_generation));
+        assert!(state.highlighted.is_none());
+    }
+
+    #[test]
+    fn stale_highlight_expiry_keeps_new_highlight() {
+        let mut state = unread_room(0);
+        let _ = state.jump_to(design_room(), EventId::from("$one"));
+        let first = state.highlight_generation;
+        // `$one` is not the newest row: the list stays off the live end and keeps the highlight.
+        let _ = state.jump_to(design_room(), EventId::from("$one"));
+        let _ = state.update(Message::HighlightExpired(first));
+        assert_eq!(state.highlighted, Some(EventId::from("$one")));
+        assert_ne!(state.highlight_generation, first);
+        let _ = state.update(Message::HighlightExpired(state.highlight_generation));
+        assert!(state.highlighted.is_none());
+    }
+
+    #[test]
+    fn own_send_clears_highlight() {
+        let mut state = unread_room(0);
+        let _ = state.jump_to(design_room(), EventId::from("$one"));
+        state.on_own_send();
+        assert!(state.highlighted.is_none());
+    }
+
+    #[test]
+    fn jump_to_unread_without_marker_asks_fully_read() {
+        let mut state = unread_room(3);
+        let request = ask_unread(&mut state);
+        assert_eq!(state.fully_read, Some(request));
+    }
+
+    #[test]
+    fn fully_read_answer_jumps_to_event() {
+        let mut state = unread_room(3);
+        let request = ask_unread(&mut state);
+        let _ = state.on_event(&Event::Timeline(TimelineEvt::FullyRead {
+            request,
+            room: design_room(),
+            event: Some(EventId::from("$one")),
+        }));
+        assert_eq!(state.highlighted, Some(EventId::from("$one")));
+        assert!(state.fully_read.is_none());
+        // An event that is not loaded is focused, as any jump does.
+        let request = ask_unread(&mut state);
+        let _ = state.on_event(&Event::Timeline(TimelineEvt::FullyRead {
+            request,
+            room: design_room(),
+            event: Some(EventId::from("$far")),
+        }));
+        let focuses = focus_requests(&state.take_outbox());
+        assert_eq!(focuses.len(), 1, "{focuses:?}");
+        assert_eq!(focuses[0].2, Some(EventId::from("$far")));
+    }
+
+    #[test]
+    fn fully_read_none_does_nothing() {
+        let mut state = unread_room(3);
+        let request = ask_unread(&mut state);
+        let _ = state.on_event(&Event::Timeline(TimelineEvt::FullyRead {
+            request,
+            room: design_room(),
+            event: None,
+        }));
+        assert!(state.fully_read.is_none());
+        assert!(state.highlighted.is_none());
+        assert!(state.jump.is_none());
+        assert!(focus_requests(&state.take_outbox()).is_empty());
+        assert!(state.take_intents().is_empty());
+        // The same silence for an error of the request.
+        let request = ask_unread(&mut state);
+        let _ = state.on_event(&Event::Error {
+            area: Area::Timeline,
+            request: Some(request),
+            kind: ErrorKind::Network,
+        });
+        assert!(state.fully_read.is_none());
+        assert!(state.take_intents().is_empty());
+    }
+
+    #[test]
+    fn unread_bar_needs_unread_messages_when_marker_is_not_loaded() {
+        assert!(unread_room(3).unread_above_view());
+        assert!(!unread_room(0).unread_above_view());
+    }
+
+    #[test]
+    fn superseded_focus_error_is_silent() {
+        let (mut state, request) = focus_pending("$target");
+        let _ = state.on_event(&Event::Error {
+            area: Area::Timeline,
+            request: Some(request),
+            kind: ErrorKind::Other("superseded by a newer focus".to_owned()),
+        });
+        assert!(state.take_intents().is_empty());
+        assert!(state.focus.in_flight.is_none());
     }
 
     #[test]
