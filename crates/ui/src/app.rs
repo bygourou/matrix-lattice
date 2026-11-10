@@ -2368,6 +2368,7 @@ impl App {
             window::events().map(|(id, event)| Message::WindowEvent(id, event)),
         ];
         subs.push(theme::system_theme_changes().map(Message::SystemTheme));
+        subs.push(iced::event::listen_with(quit_shortcut));
         let Some(core) = &self.core else {
             return Subscription::batch(subs);
         };
@@ -2845,6 +2846,25 @@ fn search_shortcut(
             modifiers,
             ..
         }) if modifiers.command() && key.eq_ignore_ascii_case("f") => Some(Message::SearchShortcut),
+        _ => None,
+    }
+}
+
+/// The quit shortcut: Ctrl+Q (Cmd+Q on macOS) quits on every screen, as in Element. It fires
+/// even when a widget captured the key, so it works from the composer.
+fn quit_shortcut(
+    event: iced::Event,
+    _status: iced::event::Status,
+    _window: iced::window::Id,
+) -> Option<Message> {
+    match event {
+        iced::Event::Keyboard(keyboard::Event::KeyPressed {
+            key: Key::Character(key),
+            modifiers,
+            ..
+        }) if modifiers.command() && !modifiers.shift() && key.eq_ignore_ascii_case("q") => {
+            Some(Message::Host(HostEvent::Quit))
+        }
         _ => None,
     }
 }
@@ -4773,6 +4793,42 @@ mod tests {
             text: None,
             repeat: false,
         })
+    }
+
+    /// A key press of the character `key` with `modifiers`.
+    fn char_press(key: &str, modifiers: keyboard::Modifiers) -> iced::Event {
+        iced::Event::Keyboard(keyboard::Event::KeyPressed {
+            key: Key::Character(key.into()),
+            modified_key: Key::Character(key.into()),
+            physical_key: keyboard::key::Physical::Unidentified(
+                keyboard::key::NativeCode::Unidentified,
+            ),
+            location: keyboard::Location::Standard,
+            modifiers,
+            text: None,
+            repeat: false,
+        })
+    }
+
+    #[test]
+    fn ctrl_q_quits() {
+        let map = |event| {
+            quit_shortcut(
+                event,
+                iced::event::Status::Captured,
+                iced::window::Id::unique(),
+            )
+        };
+        assert!(matches!(
+            map(char_press("q", keyboard::Modifiers::COMMAND)),
+            Some(Message::Host(HostEvent::Quit))
+        ));
+        assert!(matches!(
+            map(char_press("Q", keyboard::Modifiers::COMMAND)),
+            Some(Message::Host(HostEvent::Quit))
+        ));
+        assert!(map(char_press("q", keyboard::Modifiers::empty())).is_none());
+        assert!(map(char_press("w", keyboard::Modifiers::COMMAND)).is_none());
     }
 
     #[test]

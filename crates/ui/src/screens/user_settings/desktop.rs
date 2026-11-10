@@ -47,7 +47,8 @@ pub struct State {
     autostart_written: bool,
     /// Whether the host refused the start at login write: shows the error line.
     autostart_failed: bool,
-    /// Whether the host has a tray icon: the minimise-to-tray switch is shown only then.
+    /// Whether the host has a tray icon: without one the minimise-to-tray switch is disabled
+    /// and off, with a note that closing quits.
     tray: bool,
     /// The dictionaries as the host reported them; `None` until the host answers.
     dictionaries: Option<SpellLanguages>,
@@ -487,7 +488,7 @@ impl State {
         !self.autostart_unreadable && self.autostart != Some(AutostartState::Unsupported)
     }
 
-    /// Whether the minimise-to-tray switch is shown: the host has a tray icon.
+    /// Whether the minimise-to-tray switch is live: the host has a tray icon.
     fn tray_shown(&self) -> bool {
         self.tray
     }
@@ -528,6 +529,17 @@ impl State {
         content.push(switch(&self.items[0]));
         if self.tray_shown() {
             content.push(switch(&self.items[1]));
+        } else {
+            content.push(toggle::toggle(
+                label(MINIMISE_TO_TRAY),
+                false,
+                None::<fn(bool) -> Message>,
+            ));
+            content.push(line(
+                &tokens,
+                tokens.colors.text_secondary,
+                t!("w11-desktop-tray-unavailable"),
+            ));
         }
         content.push(switch(&self.items[2]));
         content.push(line(
