@@ -33,14 +33,16 @@ those are merged. Storage uses `rusqlite` + SQLCipher (D18).
   "Hidden rooms" settings tab with unhide.
   Needs: 10.1, 2.2, 6.3a.
   Filtered in core (`CoreCtx::hidden_rooms` watch, rooms/filters + space_hierarchy, W9-granted); invites/knocks never hidden; name resolved by core.
-- [ ] **10.4 Pin rooms** (M2) — pin/unpin in room context menu; pinned rooms as avatar
+- [x] **10.4 Pin rooms** (M2) — pin/unpin in room context menu; pinned rooms as avatar
   buttons in the space bar below the spaces, with unread/highlight badge, ordered as
   pinned, click opens the room. Independent of the Matrix `m.favourite` tag.
   Needs: 10.1, 6.2, 6.3a.
-- [ ] **10.5 Room list sections** (M2) — settings tab to show/hide each filter section
+  Core pushes live summaries (`ExtrasEvt::PinnedRooms`, watcher on room-info notable updates); only joined rooms listed (a left room stays stored); initials only, like spaces; a failed pin/unpin is silent (list refetched).
+- [x] **10.5 Room list sections** (M2) — settings tab to show/hide each filter section
   (Unreads, People, Rooms, Mentions, Invites) + a **Latest** section: all joined rooms and
   DMs sorted by last activity, newest first. Uses W2.3 filters, adds no network call.
   Needs: 2.3, 6.3a.
+  Per w10-1 (W10 now owns room_list/{mod,header}.rs, extensions/mod.rs): the list is flat, so Latest is a chip = filter All + sort Activity + no text (selected in that state); a hidden chip stays shown while it is the active filter; Favourites/Low priority chips are kept (the mod hid them).
 - [ ] **10.6 Status control** (M2) — right-click own avatar → Online / Away / Busy /
   Offline / Automatic. Forced mode is sent with `set_presence` and on every sync, and
   overrides the idle logic of W7.17 (idle reports go through this controller). Busy =

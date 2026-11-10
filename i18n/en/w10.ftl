@@ -37,3 +37,18 @@ w10-hidden-rooms-empty = No hidden rooms.
 w10-unhide-room = Unhide
 w10-unhide-room-named = Unhide { $room }
 w10-hidden-rooms-failed = Could not update the hidden rooms. Try again.
+
+## Pin rooms (10.4)
+w10-pin-room = Pin room
+w10-unpin-room = Unpin room
+
+## Room list sections (10.5)
+w10-settings-room-list = Room list
+w10-room-list-intro = Choose the filters shown above the room list. Latest shows every conversation, newest first.
+w10-section-unreads = Unreads
+w10-section-people = People
+w10-section-rooms = Rooms
+w10-section-mentions = Mentions
+w10-section-invites = Invites
+w10-section-latest = Latest
+w10-room-list-failed = Could not save the change. Try again.
