@@ -1,0 +1,229 @@
+//! Gallery page of the Features settings page (W10.2). The page keeps the screen state: its
+//! messages (switches, page tabs) are applied to it, and the commands the screen queues are
+//! answered by a fake core that keeps the enabled set, as the app would answer them. Fixtures
+//! are plain `lattice_core::api` data; no network.
+
+use std::collections::BTreeSet;
+
+use iced::Element;
+use lattice_core::api::{
+    Area, Command, ErrorKind, Event, ExtrasCmd, ExtrasEvt, FeatureId, RequestId,
+};
+use ui::screens::extras::{Message, State};
+
+use crate::fixtures::extras as fixtures;
+use crate::registry::{Page, PageMsg, PageView};
+
+/// The page, with fixtures `default` (all off), `loading`, `some_enabled` and `error`.
+pub fn page() -> Page {
+    Page {
+        name: "extras_features",
+        fixtures: &["default", "loading", "some_enabled", "error"],
+        build,
+    }
+}
+
+fn build(fixture: &str) -> Box<dyn PageView> {
+    let mut page = FeaturesPage {
+        state: State::default(),
+        stored: BTreeSet::new(),
+        log: Vec::new(),
+    };
+    page.state.init();
+    match fixture {
+        "loading" => {}
+        "default" => {
+            page.stored = fixtures::none();
+            page.answer_outbox();
+        }
+        "some_enabled" => {
+            page.stored = fixtures::some_enabled();
+            page.answer_outbox();
+        }
+        "error" => {
+            // The core refuses the change. The refetch that reverts it stays unanswered, so
+            // the failure line is still shown.
+            page.answer_outbox();
+            let _ = page
+                .state
+                .update(Message::Toggle(FeatureId::HideRoom, true));
+            let request = page
+                .state
+                .take_outbox()
+                .iter()
+                .find_map(|command| match command {
+                    Command::Extras(ExtrasCmd::SetFeature { request, .. }) => Some(*request),
+                    _ => None,
+                });
+            if let Some(request) = request {
+                page.state.on_event(&failure(request, ErrorKind::Network));
+            }
+        }
+        _ => page.answer_outbox(),
+    }
+    Box::new(page)
+}
+
+fn failure(request: RequestId, kind: ErrorKind) -> Event {
+    Event::Error {
+        area: Area::Extras,
+        request: Some(request),
+        kind,
+    }
+}
+
+/// The page: the screen, its messages wrapped as [`PageMsg`], and the core it talks to.
+struct FeaturesPage {
+    state: State,
+    /// The enabled features the fake core stores for the account.
+    stored: BTreeSet<FeatureId>,
+    /// Commands queued since the last [`PageView::take_log`].
+    log: Vec<String>,
+}
+
+impl FeaturesPage {
+    /// Answers the commands the screen queued, the way the core would: reads give the stored
+    /// set, a change updates it and answers with the set after the change.
+    fn answer_outbox(&mut self) {
+        for command in self.state.take_outbox() {
+            self.log.push(format!("cmd: {command:?}"));
+            match command {
+                Command::Extras(ExtrasCmd::GetFeatures { request }) => {
+                    self.answer(request);
+                }
+                Command::Extras(ExtrasCmd::SetFeature {
+                    request,
+                    feature,
+                    enabled,
+                }) => {
+                    if enabled {
+                        self.stored.insert(feature);
+                    } else {
+                        self.stored.remove(&feature);
+                    }
+                    self.answer(request);
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// Sends the stored set to the screen as the answer to `request`.
+    fn answer(&mut self, request: RequestId) {
+        let event = Event::Extras(ExtrasEvt::Features {
+            request: Some(request),
+            enabled: self.stored.iter().copied().collect(),
+        });
+        self.state.on_event(&event);
+    }
+}
+
+impl PageView for FeaturesPage {
+    fn view(&self) -> Element<'_, PageMsg> {
+        self.state.view().map(PageMsg::new)
+    }
+
+    /// Applies a screen message, then answers the commands it queued.
+    fn update(&mut self, msg: &PageMsg) {
+        let Some(message) = msg.downcast::<Message>() else {
+            return;
+        };
+        let _ = self.state.update(message.clone());
+        self.answer_outbox();
+    }
+
+    fn take_log(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.log)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::PoisonError;
+
+    use super::*;
+    use crate::harness::{self, ACTIVE_TOKENS};
+    use ui::theme::{Tokens, set_active};
+
+    fn dump(fixture: &str) -> String {
+        let mut page = build(fixture);
+        harness::transcript(page.as_mut(), None).expect("dump")
+    }
+
+    /// The descriptions under the switches. The dump prints no toggle labels, so the names
+    /// are checked by the screen's own tests; the descriptions show the eleven features.
+    const DESCRIPTIONS: [&str; 11] = [
+        "Right-click a room and choose",
+        "Pin rooms from the room menu",
+        "Show or hide each room list section",
+        "Right-click your avatar to choose",
+        "Set an emoji and a short text",
+        "Remembers message text on this device",
+        "Right-click a message to save it",
+        "Gather every message containing a word",
+        "Adds a button to the composer to search GIFs",
+        "Spelling and grammar checks in the composer",
+        "Apply and stack custom themes",
+    ];
+
+    #[test]
+    fn default_lists_the_eleven_features() {
+        let out = dump("default");
+        for description in DESCRIPTIONS {
+            assert!(
+                out.contains(description),
+                "{description} missing from:\n{out}"
+            );
+        }
+        assert!(!out.contains("Loading…"), "{out}");
+    }
+
+    #[test]
+    fn loading_shows_the_loading_line() {
+        let out = dump("loading");
+        assert!(out.contains("Loading…"), "{out}");
+    }
+
+    #[test]
+    fn error_shows_the_failure_line() {
+        let out = dump("error");
+        assert!(
+            out.contains("Could not save the change. Try again."),
+            "{out}"
+        );
+    }
+
+    #[test]
+    fn some_enabled_loads_the_stored_set() {
+        let out = dump("some_enabled");
+        assert!(out.contains("Apply and stack custom themes"), "{out}");
+        assert!(!out.contains("Loading…"), "{out}");
+    }
+
+    #[test]
+    fn switch_queues_set_feature_and_applies_the_answer() {
+        let mut page = build("default");
+        let msg = PageMsg::new(Message::Toggle(FeatureId::GifPicker, true));
+        page.update(&msg);
+        let log = page.take_log();
+        assert!(
+            log.iter()
+                .any(|line| line.contains("SetFeature") && line.contains("GifPicker")),
+            "{log:?}"
+        );
+    }
+
+    #[test]
+    fn dark_theme_changes_shot_pixels() {
+        let _serial = ACTIVE_TOKENS.lock().unwrap_or_else(PoisonError::into_inner);
+        let page = build("some_enabled");
+        set_active(Tokens::light());
+        let light = harness::pixels(page.as_ref());
+        set_active(Tokens::dark());
+        let dark = harness::pixels(page.as_ref());
+        set_active(Tokens::default());
+        let (light, dark) = (light.expect("light shot"), dark.expect("dark shot"));
+        assert_eq!((light.0, light.1), (dark.0, dark.1));
+        assert_ne!(&light.2[..4], &dark.2[..4]);
+    }
+}

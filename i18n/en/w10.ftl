@@ -1,2 +1,30 @@
 # W10 strings (Fluent). Reuse element-web key names (docs/rules/ui.md).
 w10-placeholder = W10
+
+## Features tab (10.2)
+w10-settings-features = Features
+w10-features-intro = Optional features, off by default. Changes apply at once.
+w10-features-loading = Loading…
+w10-features-failed = Could not save the change. Try again.
+w10-feature-hide-room = Hide rooms
+w10-feature-hide-room-description = Right-click a room and choose "Hide room" to remove it from the room list. Unhide it from the Hidden rooms tab.
+w10-feature-pin-rooms = Pinned rooms
+w10-feature-pin-rooms-description = Pin rooms from the room menu; they show as buttons in the space bar, below the spaces.
+w10-feature-room-list-sections = Room list sections
+w10-feature-room-list-sections-description = Show or hide each room list section, and add a Latest section with every conversation, newest first.
+w10-feature-status-control = Status control
+w10-feature-status-control-description = Right-click your avatar to choose Online, Away, Busy, Offline or Automatic.
+w10-feature-user-status = User status
+w10-feature-user-status-description = Set an emoji and a short text shown next to your name.
+w10-feature-message-logger = Deleted message logger
+w10-feature-message-logger-description = Remembers message text on this device and shows deleted messages in red, with a dismiss button.
+w10-feature-save-message = Saved messages
+w10-feature-save-message-description = Right-click a message to save it; open your saved messages from the space bar.
+w10-feature-message-subscriptions = Message subscriptions
+w10-feature-message-subscriptions-description = Gather every message containing a word you choose from a room you choose, in a space bar button.
+w10-feature-gif-picker = GIF picker
+w10-feature-gif-picker-description = Adds a button to the composer to search GIFs from Giphy or Klipy and send them.
+w10-feature-autocorrect = Autocorrect
+w10-feature-autocorrect-description = Spelling and grammar checks in the composer, using a LanguageTool server.
+w10-feature-themes = Custom themes
+w10-feature-themes-description = Apply and stack custom themes: bundled, imported, or generated from an image.

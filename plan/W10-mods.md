@@ -24,9 +24,10 @@ those are merged. Storage uses `rusqlite` + SQLCipher (D18).
   `api/extras.rs`. Done: unit tests for store open/migrate/encrypt and toggle round-trip.
   Needs: W7.3 (keyring).
   Store at `<data>/extras/<hex user>/extras.sqlite`, keyring `<user>/extras-passphrase`; `ui/screens/extras` got the app hooks stub (init, on_event, take_outbox, take_intents, Intent) for W9.
-- [ ] **10.2 Features settings tab** (M2) — replaces the "Modding" tab: list of features
+- [x] **10.2 Features settings tab** (M2) — replaces the "Modding" tab: list of features
   with name, description, toggle; applies live (no restart). Gallery page.
   Needs: 10.1, 5.3b, 6.12a.
+  One `settings_tabs` entry (`w10.features`) with its own sub-pages; temporary `pub const State` shim until W9 rewrites 4 test call sites.
 - [ ] **10.3 Hide room** (M2) — "Hide room" in room context menu; hidden **by room ID**
   (the mod matches by name, a bug); filtered out of the room list and space views;
   "Hidden rooms" settings tab with unhide.
