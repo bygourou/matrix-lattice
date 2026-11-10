@@ -1,5 +1,7 @@
 //! 2.5 Invites: what an invite is about, then accept, decline, or decline and ignore the inviter.
 
+use std::time::Duration;
+
 use matrix_sdk::room::Invite;
 use matrix_sdk::ruma::OwnedRoomId;
 use matrix_sdk::{Room, RoomState};
@@ -10,9 +12,16 @@ use crate::ctx::CoreCtx;
 
 use super::{RoomsError, report};
 
+/// How long a preview waits for our own membership event: an invite can reach the room list
+/// before the sync that stores its member state is processed.
+const OWN_MEMBER_WAIT: Duration = Duration::from_secs(5);
+
+/// How often the store is read again while waiting for our own membership event.
+const OWN_MEMBER_POLL: Duration = Duration::from_millis(100);
+
 /// Answers `RoomsEvt::InvitePreview`.
 pub(super) async fn preview(request: RequestId, room: RoomId, ctx: &CoreCtx) {
-    match load_preview(&room, ctx).await {
+    match load_preview(&room, ctx, OWN_MEMBER_WAIT).await {
         Ok(preview) => ctx.emit(Event::Rooms(RoomsEvt::InvitePreview { request, preview })),
         Err(err) => fail(request, "invite preview", &err, ctx),
     }
@@ -51,8 +60,31 @@ fn invited_room(room: &RoomId, ctx: &CoreCtx) -> Result<Room, RoomsError> {
     Ok(room)
 }
 
-async fn load_preview(room_id: &RoomId, ctx: &CoreCtx) -> Result<InvitePreview, RoomsError> {
+/// Waits up to `wait` until our own membership event of `room` is in the store. Returns
+/// whether it is; a store error ends the wait (the caller's read reports it).
+async fn wait_own_member(room: &Room, wait: Duration) -> bool {
+    let deadline = tokio::time::Instant::now() + wait;
+    loop {
+        match room.get_member_no_sync(room.own_user_id()).await {
+            Ok(Some(_)) => return true,
+            Err(_) => return false,
+            Ok(None) if tokio::time::Instant::now() >= deadline => return false,
+            Ok(None) => tokio::time::sleep(OWN_MEMBER_POLL).await,
+        }
+    }
+}
+
+/// The preview of the invite to `room_id`. The invite's own member event (who invited us,
+/// whether it is a DM) may be stored a little after the room: wait up to `wait` for it.
+async fn load_preview(
+    room_id: &RoomId,
+    ctx: &CoreCtx,
+    wait: Duration,
+) -> Result<InvitePreview, RoomsError> {
     let room = invited_room(room_id, ctx)?;
+    if !wait_own_member(&room, wait).await {
+        tracing::debug!(room = %room_id.as_str(), "own membership of the invite not stored yet");
+    }
     let name = room
         .display_name()
         .await
@@ -258,6 +290,31 @@ mod tests {
                 avatar: Some("mxc://localhost/alice".into()),
             })
         );
+    }
+
+    #[tokio::test]
+    async fn preview_without_own_member_fails_after_the_wait() {
+        let rooms = json!({
+            "invite": {
+                ROOM: {
+                    "invite_state": {
+                        "events": [{
+                            "type": "m.room.name",
+                            "state_key": "",
+                            "sender": "@alice:localhost",
+                            "content": { "name": "Tea Room" }
+                        }]
+                    }
+                }
+            }
+        });
+        let h = harness(rooms).await;
+
+        let started = std::time::Instant::now();
+        let got = load_preview(&RoomId::from(ROOM), &h.ctx, Duration::from_millis(300)).await;
+
+        assert!(got.is_err(), "a preview without our member event: {got:?}");
+        assert!(started.elapsed() >= Duration::from_millis(300));
     }
 
     #[tokio::test]

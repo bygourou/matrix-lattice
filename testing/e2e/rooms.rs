@@ -151,29 +151,21 @@ async fn public_room_found_joined_and_dm_opened() {
     .await;
     // Before the join, only the invite says it is a DM (its `is_direct`): the room list's
     // flag comes from `m.direct`, which Bob has not written yet.
-    // The invite can reach the list before Bob's own membership event is stored: retry the
-    // preview until it loads.
-    let deadline = Instant::now() + STEP;
-    let preview = loop {
-        let request = RequestId::next();
-        bob.send(Command::Rooms(RoomsCmd::GetInvitePreview {
-            request,
-            room: dm.clone(),
-        }));
-        let event = bob
-            .wait("the preview of the DM invite", |event| {
-                matches!(event, Event::Rooms(RoomsEvt::InvitePreview { request: r, .. }) if *r == request)
-                    || is_error(event, request)
-            })
-            .await;
-        match event {
-            Event::Rooms(RoomsEvt::InvitePreview { preview, .. }) => break preview,
-            event if Instant::now() >= deadline => {
-                no_error(event);
-                unreachable!()
-            }
-            _ => tokio::time::sleep(Duration::from_secs(1)).await,
-        }
+    // Asked as soon as the invite is listed: the core waits for Bob's own membership event,
+    // which can be stored a little after the room (F44f).
+    let request = RequestId::next();
+    bob.send(Command::Rooms(RoomsCmd::GetInvitePreview {
+        request,
+        room: dm.clone(),
+    }));
+    let event = bob
+        .wait("the preview of the DM invite", |event| {
+            matches!(event, Event::Rooms(RoomsEvt::InvitePreview { request: r, .. }) if *r == request)
+                || is_error(event, request)
+        })
+        .await;
+    let Event::Rooms(RoomsEvt::InvitePreview { preview, .. }) = no_error(event) else {
+        unreachable!()
     };
     assert!(preview.is_dm, "the DM invite of Bob is not flagged as a DM");
 
