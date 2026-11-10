@@ -10,8 +10,8 @@ use std::fmt;
 use std::time::Instant;
 
 use iced::alignment::Vertical;
-use iced::widget::{Column, Row, text};
-use iced::{Element, Subscription};
+use iced::widget::{Column, Row, operation, text};
+use iced::{Element, Subscription, Task, widget};
 use lattice_core::api::rooms::{CreateRoomOptions, RoomAccess, RoomsCmd, RoomsEvt};
 use lattice_core::api::{Command, Event, RequestId, RoomId};
 
@@ -28,6 +28,9 @@ const DIALOG_WIDTH: f32 = 480.0;
 
 /// Side of the spinner shown while the room is created, in logical pixels.
 const SPINNER_SIZE: f32 = 16.0;
+
+/// Stable ID of the name field, so the app can focus it (see [`State::focus_task`]).
+const FIELD_ID: &str = "w11-create-room-field";
 
 /// The join rule of the room, as the dropdown offers it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -67,7 +70,7 @@ impl fmt::Display for Rule {
 }
 
 /// Dialog state.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct State {
     /// Whether the dialog is shown.
     open: bool,
@@ -89,6 +92,24 @@ pub struct State {
     outbox: Vec<Command>,
     /// How the dialog ended, until the app takes it.
     outcome: Option<Outcome>,
+}
+
+impl Default for State {
+    /// Closed, with encryption on: a private room is encrypted unless the user turns it off.
+    fn default() -> Self {
+        Self {
+            open: false,
+            name: String::new(),
+            topic: String::new(),
+            rule: Rule::default(),
+            encryption_on: true,
+            alias: String::new(),
+            creating: None,
+            failed: false,
+            outbox: Vec::new(),
+            outcome: None,
+        }
+    }
 }
 
 /// A room being created: the request asked to the core and the spinner's clock.
@@ -161,6 +182,17 @@ impl State {
         self.open
     }
 
+    /// Whether a room is being created. The close button is off meanwhile.
+    pub fn busy(&self) -> bool {
+        self.creating.is_some()
+    }
+
+    /// The task that gives the name field the keyboard focus. The app runs it when the dialog
+    /// opens; [`State::open`] cannot return a task.
+    pub fn focus_task() -> Task<Message> {
+        operation::focus(field_id())
+    }
+
     /// Takes the commands the app must send.
     pub fn take_outbox(&mut self) -> Vec<Command> {
         std::mem::take(&mut self.outbox)
@@ -169,6 +201,14 @@ impl State {
     /// Takes how the dialog ended, if it did.
     pub fn take_outcome(&mut self) -> Option<Outcome> {
         self.outcome.take()
+    }
+
+    /// The core is not connected, so the creation was not sent: the dialog stops waiting and
+    /// shows its failure.
+    pub fn send_failed(&mut self) {
+        if self.creating.take().is_some() {
+            self.failed = true;
+        }
     }
 
     /// The spinner frames, while a room is created. Nothing otherwise.
@@ -247,11 +287,6 @@ impl State {
             .width(DIALOG_WIDTH)
     }
 
-    /// Whether a room is being created.
-    fn busy(&self) -> bool {
-        self.creating.is_some()
-    }
-
     /// Whether the room is encrypted: the toggle, for a room that is not public.
     pub fn encrypted(&self) -> bool {
         self.rule != Rule::Public && self.encryption_on
@@ -326,6 +361,7 @@ impl State {
                     "",
                     Message::NameChanged,
                 )
+                .id(field_id())
                 .on_submit(Message::Create),
                 busy,
             ))
@@ -393,6 +429,11 @@ impl State {
         }
         column.into()
     }
+}
+
+/// The stable ID of the name field.
+fn field_id() -> widget::Id {
+    widget::Id::new(FIELD_ID)
 }
 
 /// A text field, locked while the room is created.
@@ -537,5 +578,45 @@ mod tests {
         state.update(Message::Cancel);
         assert!(state.is_open());
         assert_eq!(state.take_outcome(), None);
+    }
+
+    #[test]
+    fn a_send_that_fails_stops_the_wait_and_shows_the_failure() {
+        let mut state = filled("Team");
+        state.update(Message::Create);
+        let _ = sent(&mut state);
+        state.send_failed();
+        assert!(state.is_open());
+        assert!(!state.busy());
+        assert!(state.failed);
+        state.update(Message::Cancel);
+        assert_eq!(state.take_outcome(), Some(Outcome::Closed));
+    }
+
+    #[test]
+    fn reopening_after_a_failure_is_fresh() {
+        let mut state = filled("Team");
+        state.update(Message::Create);
+        state.send_failed();
+        state.open();
+        assert!(state.is_open());
+        assert!(!state.busy());
+        assert!(!state.failed);
+        assert!(state.name.is_empty());
+    }
+
+    #[test]
+    fn reopening_while_busy_is_fresh() {
+        let mut state = filled("Team");
+        state.update(Message::Create);
+        state.open();
+        assert!(!state.busy());
+        assert!(state.name.is_empty());
+    }
+
+    #[test]
+    fn encryption_is_on_by_default() {
+        assert!(State::default().encrypted());
+        assert!(State::default().encryption_on);
     }
 }

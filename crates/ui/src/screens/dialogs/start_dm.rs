@@ -59,6 +59,9 @@ pub struct State {
     rows: Vec<Entry>,
     /// The people of the last answer to the search.
     users: Vec<UserHit>,
+    /// The last search failed; the dialog shows an error line instead of the results. Cleared
+    /// by the next search.
+    search_failed: bool,
     /// The person picked: Go opens a direct message with them.
     picked: Option<UserId>,
     /// The direct message being opened, while the core answers.
@@ -174,6 +177,23 @@ impl State {
         self.open
     }
 
+    /// Whether a direct message is being opened. The close button is off meanwhile.
+    pub fn busy(&self) -> bool {
+        self.opening.is_some()
+    }
+
+    /// The core is not connected, so the request was not sent. A direct message being opened
+    /// stops waiting and shows its failure; else the search being awaited is answered as failed.
+    /// No search runs while a direct message opens, so the two cannot be mixed up.
+    pub fn send_failed(&mut self) {
+        if self.opening.take().is_some() {
+            self.failed = true;
+        } else if let Search::Waiting(request) = self.search {
+            self.search = Search::Answered(request);
+            self.fail_search();
+        }
+    }
+
     /// The generation of the latest query: the pause tick of the search carries it. The
     /// gallery page sends that tick at once, as it has no timer.
     pub fn generation(&self) -> u64 {
@@ -251,14 +271,12 @@ impl State {
                 self.users = users.clone();
                 self.refresh();
             }
-            // A failed search counts as answered with no results.
             Event::Error {
                 request: Some(request),
                 ..
             } if self.search.awaits(*request) => {
                 self.search = Search::Answered(*request);
-                self.users.clear();
-                self.refresh();
+                self.fail_search();
             }
             Event::Rooms(RoomsEvt::DmReady { request, room, .. }) if self.is_opening(*request) => {
                 self.reset();
@@ -294,9 +312,11 @@ impl State {
             .width(DIALOG_WIDTH)
     }
 
-    /// Whether a direct message is being opened.
-    fn busy(&self) -> bool {
-        self.opening.is_some()
+    /// A failed search: no people, and the error line instead of the results.
+    fn fail_search(&mut self) {
+        self.users.clear();
+        self.search_failed = true;
+        self.refresh();
     }
 
     /// Whether Go is allowed: a person is picked, and no direct message is being opened.
@@ -323,6 +343,7 @@ impl State {
         self.query = query;
         self.generation = self.generation.wrapping_add(1);
         self.search = Search::Idle;
+        self.search_failed = false;
         self.users.clear();
         self.picked = None;
         self.refresh();
@@ -353,6 +374,7 @@ impl State {
             limit: SEARCH_LIMIT,
         }));
         self.search = Search::Waiting(request);
+        self.search_failed = false;
     }
 
     /// Queues the direct message with the person picked, when Go is allowed.
@@ -399,6 +421,7 @@ impl State {
         self.query.clear();
         self.generation = self.generation.wrapping_add(1);
         self.search = Search::Idle;
+        self.search_failed = false;
         self.rows.clear();
         self.users.clear();
         self.picked = None;
@@ -410,6 +433,7 @@ impl State {
     /// with no people, and no typed Matrix ID is shown.
     fn shows_no_results(&self) -> bool {
         self.rows.is_empty()
+            && !self.search_failed
             && self.term().chars().count() >= MIN_SEARCH_CHARS
             && matches!(self.search, Search::Answered(_))
     }
@@ -442,7 +466,13 @@ impl State {
             .push(field_view(field, busy))
             .push(list);
 
-        if self.shows_no_results() {
+        if self.search_failed {
+            column = column.push(
+                text(t!("w11-start-dm-search-failed"))
+                    .size(tokens.font.size_body_sm)
+                    .color(tokens.colors.text_critical_primary),
+            );
+        } else if self.shows_no_results() {
             column = column.push(
                 text(t!("w11-start-dm-no-results"))
                     .size(tokens.font.size_body_sm)
@@ -764,5 +794,69 @@ mod tests {
         let _ = state.update(Message::Cancel);
         assert!(state.is_open());
         assert_eq!(state.take_outcome(), None);
+    }
+
+    /// An open dialog where `query` was typed and its search is asked, not answered yet.
+    fn asked(query: &str) -> State {
+        let mut state = State::default();
+        state.open();
+        let _ = state.update(Message::QueryChanged(query.to_owned()));
+        let generation = state.generation();
+        let _ = state.update(Message::SearchDue(generation));
+        state
+    }
+
+    #[test]
+    fn a_failed_search_shows_its_line_and_the_next_search_clears_it() {
+        let mut state = asked("ann");
+        let (request, _) = searches(&mut state).remove(0);
+        state.on_event(&Event::Error {
+            area: Area::Rooms,
+            request: Some(request),
+            kind: ErrorKind::Network,
+        });
+        assert!(state.search_failed);
+        assert!(state.rows.is_empty());
+        assert!(!state.shows_no_results());
+        let _ = state.update(Message::QueryChanged("anna".to_owned()));
+        let generation = state.generation();
+        let _ = state.update(Message::SearchDue(generation));
+        assert_eq!(searches(&mut state).len(), 1);
+        assert!(!state.search_failed);
+    }
+
+    #[test]
+    fn a_send_that_fails_while_searching_shows_the_search_failure() {
+        let mut state = asked("ann");
+        let _ = searches(&mut state);
+        state.send_failed();
+        assert!(state.search_failed);
+        assert!(!state.busy());
+        assert!(state.is_open());
+    }
+
+    #[test]
+    fn a_send_that_fails_stops_the_direct_message_wait() {
+        let mut state = answered("ann", vec![hit("@ann:lattice.test", Some("Ann"))]);
+        let _ = state.update(Message::Pick(UserId::from("@ann:lattice.test")));
+        let _ = state.update(Message::Go);
+        let _ = dms(&mut state);
+        state.send_failed();
+        assert!(!state.busy());
+        assert!(state.failed);
+        assert!(state.is_open());
+        assert_eq!(state.take_outcome(), None);
+    }
+
+    #[test]
+    fn reopening_after_a_failure_is_fresh() {
+        let mut state = asked("ann");
+        let _ = searches(&mut state);
+        state.send_failed();
+        state.open();
+        assert!(state.is_open());
+        assert!(!state.search_failed);
+        assert!(!state.busy());
+        assert!(state.query.is_empty());
     }
 }

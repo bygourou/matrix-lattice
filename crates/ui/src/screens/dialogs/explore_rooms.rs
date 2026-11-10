@@ -14,10 +14,10 @@ use std::time::{Duration, Instant};
 
 use iced::alignment::Vertical;
 use iced::widget::text::Wrapping;
-use iced::widget::{Column, container, operation, row, scrollable, text};
+use iced::widget::{Column, container, operation, row, text};
 use iced::{Element, Length, Subscription, Task, widget};
 use lattice_core::api::rooms::{DirectoryRoom, RoomsCmd, RoomsEvt};
-use lattice_core::api::{Command, Event, RequestId, RoomId};
+use lattice_core::api::{Command, Event, ListDiff, RequestId, RoomId};
 
 use crate::t;
 use crate::theme::{self, fonts};
@@ -26,6 +26,7 @@ use crate::widgets::button::{self as kit, Kind, Size};
 use crate::widgets::modal::Dialog;
 use crate::widgets::spinner;
 use crate::widgets::text_field::{TextField, text_field};
+use crate::widgets::virtual_list;
 
 /// Width of the dialog, in logical pixels.
 const DIALOG_WIDTH: f32 = 480.0;
@@ -46,7 +47,7 @@ const DEBOUNCE: Duration = Duration::from_millis(300);
 const FIELD_ID: &str = "w11-explore-rooms-field";
 
 /// Dialog state.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct State {
     /// Whether the dialog is shown.
     open: bool,
@@ -60,19 +61,41 @@ pub struct State {
     rooms: Vec<DirectoryRoom>,
     /// Pass as `since` to load the next page; `None` at the end of the directory.
     next_batch: Option<String>,
-    /// The rows shown, computed when the rooms or the joined rooms change, so that the view only
-    /// walks them.
-    rows: Vec<Entry>,
+    /// The rows shown, on the virtualised list. Kept equal to the rooms, with the joined rooms
+    /// marked; reset with the dialog, so that its scroll goes back to the top too.
+    rows: virtual_list::State<Entry>,
     /// The rooms we are in (from the room list, given at open): their row says View.
     joined: HashSet<RoomId>,
     /// The join running: one at a time.
     joining: Option<Joining>,
     /// The room whose join failed: its row shows a line saying so.
     failed: Option<RoomId>,
+    /// The last search failed; the list shows an error line. Cleared by the next search.
+    search_failed: bool,
     /// Commands waiting for the app to send them.
     outbox: Vec<Command>,
     /// How the dialog ended, until the app takes it.
     outcome: Option<Outcome>,
+}
+
+impl Default for State {
+    fn default() -> Self {
+        Self {
+            open: false,
+            query: String::new(),
+            generation: 0,
+            search: Search::Idle,
+            rooms: Vec::new(),
+            next_batch: None,
+            rows: virtual_list::State::new(Vec::new()),
+            joined: HashSet::new(),
+            joining: None,
+            failed: None,
+            search_failed: false,
+            outbox: Vec::new(),
+            outcome: None,
+        }
+    }
 }
 
 /// Where the directory search stands.
@@ -170,6 +193,30 @@ impl Entry {
     }
 }
 
+/// The labels of the rows, computed once per view (not once per row).
+struct Labels {
+    /// The button of a room we are in.
+    view: String,
+    /// The button of a room to join.
+    join: String,
+    /// The button of the room being joined.
+    joining: String,
+    /// The line under the row whose join failed.
+    join_failed: String,
+}
+
+impl Labels {
+    /// The labels in the current language.
+    fn new() -> Self {
+        Self {
+            view: t!("w11-explore-rooms-view"),
+            join: t!("w11-explore-rooms-join"),
+            joining: t!("w11-explore-rooms-joining"),
+            join_failed: t!("w11-explore-rooms-join-failed"),
+        }
+    }
+}
+
 /// Dialog messages.
 #[derive(Debug, Clone)]
 pub enum Message {
@@ -181,13 +228,13 @@ pub enum Message {
     View(RoomId),
     /// Load more (the foot of the list).
     LoadMore,
-    /// The close button, or Escape.
-    Close,
     /// The pause after a query ran out: the search is sent when `generation` is still the
     /// latest one.
     SearchDue(u64),
     /// A frame of the spinners, while a page or a join is awaited.
     Tick(Instant),
+    /// A message of the virtualised list of rows (scroll, measures).
+    List(virtual_list::Message),
 }
 
 /// How the dialog ended; the app closes it on any outcome.
@@ -232,8 +279,12 @@ impl State {
         self.open
     }
 
-    /// The generation of the latest query: the pause tick of the search carries it. The
-    /// gallery page sends that tick at once, as it has no timer.
+    /// Whether a join is running. The close button is off meanwhile.
+    pub fn busy(&self) -> bool {
+        self.joining.is_some()
+    }
+
+    /// The generation of the latest query: the pause tick of the search carries it.
     pub fn generation(&self) -> u64 {
         self.generation
     }
@@ -254,6 +305,17 @@ impl State {
         operation::focus(field_id())
     }
 
+    /// The core is not connected, so the request was not sent. A join being asked goes first:
+    /// its row shows the failure. Else the search being awaited is answered as failed.
+    pub fn send_failed(&mut self) {
+        if let Some(joining) = self.joining.take() {
+            self.failed = Some(joining.room);
+        } else if let Search::Waiting(wait) = self.search {
+            self.search = Search::Answered;
+            self.fail_search(wait.more);
+        }
+    }
+
     /// The spinner frames, while a page or a join is awaited. Nothing otherwise.
     pub fn subscription(&self) -> Subscription<Message> {
         if self.busy() || matches!(self.search, Search::Waiting(_)) {
@@ -263,13 +325,16 @@ impl State {
         }
     }
 
-    /// Handles a message. The task is the pause of the search after a typed query.
+    /// Handles a message. The task is the pause of the search after a typed query, or the list's
+    /// own task (scroll, measures).
     pub fn update(&mut self, message: Message) -> Task<Message> {
         match message {
             Message::Tick(now) => {
                 self.tick(now);
                 Task::none()
             }
+            // The list follows its scroll and its measures while a join runs too.
+            Message::List(message) => self.rows.update(message).map(Message::List),
             // Nothing is changed while the dialog is closed or a join runs.
             _ if !self.open || self.busy() => Task::none(),
             Message::QueryChanged(query) => self.set_query(query),
@@ -285,10 +350,6 @@ impl State {
                 self.load_more();
                 Task::none()
             }
-            Message::Close => {
-                self.cancel();
-                Task::none()
-            }
             Message::SearchDue(generation) => {
                 self.send_search(generation);
                 Task::none()
@@ -298,7 +359,7 @@ impl State {
 
     /// Applies a core event: a page of the directory shows its rooms (a stale page is ignored),
     /// the answer to our join closes the dialog on its room, and a failure keeps the dialog open
-    /// with a line under its row (or, for a search, shows no rooms).
+    /// with a line under its row (or, for a search, a line instead of the rooms).
     pub fn on_event(&mut self, event: &Event) {
         if !self.open {
             return;
@@ -329,13 +390,8 @@ impl State {
                 ..
             } => {
                 if let Some(more) = self.search.awaited(*request) {
-                    // A failed page after the first keeps the rows, and Load more stays.
-                    if !more {
-                        self.rooms.clear();
-                        self.next_batch = None;
-                    }
                     self.search = Search::Answered;
-                    self.refresh();
+                    self.fail_search(more);
                 } else if self.is_joining(*request) {
                     self.failed = self.joining.take().map(|joining| joining.room);
                 }
@@ -353,11 +409,6 @@ impl State {
         Dialog::new(t!("w11-explore-rooms-title"), self.body().map(wrap))
             .close_button(true)
             .width(DIALOG_WIDTH)
-    }
-
-    /// Whether a join is running.
-    fn busy(&self) -> bool {
-        self.joining.is_some()
     }
 
     /// Whether `request` is the join being asked.
@@ -388,6 +439,7 @@ impl State {
         self.query = query;
         self.generation = self.generation.wrapping_add(1);
         self.search = Search::Idle;
+        self.search_failed = false;
         self.rooms.clear();
         self.next_batch = None;
         self.refresh();
@@ -411,7 +463,7 @@ impl State {
     }
 
     /// Asks a page of the directory for the term: the first one when `since` is `None`, the
-    /// next one otherwise.
+    /// next one otherwise. A new ask clears the search failure.
     fn ask(&mut self, since: Option<String>) {
         let request = RequestId::next();
         let now = Instant::now();
@@ -428,6 +480,7 @@ impl State {
             more,
             spin: Spin { started: now, now },
         });
+        self.search_failed = false;
     }
 
     /// Asks the next page, when the last one came with a next batch.
@@ -438,6 +491,17 @@ impl State {
         if let Some(since) = self.next_batch.clone() {
             self.ask(Some(since));
         }
+    }
+
+    /// A failed search: a failed page after the first keeps the rows, and Load more stays; a
+    /// failed first page shows no rooms.
+    fn fail_search(&mut self, more: bool) {
+        if !more {
+            self.rooms.clear();
+            self.next_batch = None;
+        }
+        self.search_failed = true;
+        self.refresh();
     }
 
     /// Queues the join of `room`, unless we are in it already.
@@ -467,25 +531,28 @@ impl State {
         self.outcome = Some(Outcome::OpenRoom(room));
     }
 
-    /// Recomputes the rows from the rooms and the joined rooms.
+    /// Brings the rows up to the rooms and the joined rooms.
     fn refresh(&mut self) {
-        self.rows = self
+        let entries: Vec<Entry> = self
             .rooms
             .iter()
             .map(|room| Entry::new(room, self.joined.contains(&room.room)))
             .collect();
+        self.rows.apply_diff(ListDiff::Reset(entries));
     }
 
     /// Clears the fields and closes the dialog. The outcome is left alone. The generation moves
-    /// on, so that the pause of a query typed before is stale.
+    /// on, so that the pause of a query typed before is stale. The list is a new one, so that
+    /// its scroll goes back to the top.
     fn reset(&mut self) {
         self.open = false;
         self.query.clear();
         self.generation = self.generation.wrapping_add(1);
         self.search = Search::Idle;
+        self.search_failed = false;
         self.rooms.clear();
         self.next_batch = None;
-        self.rows.clear();
+        self.rows = virtual_list::State::new(Vec::new());
         self.joined.clear();
         self.joining = None;
         self.failed = None;
@@ -506,82 +573,66 @@ impl State {
         )
         .id(field_id());
 
-        let mut list = Column::new().spacing(tokens.space.x2).width(Length::Fill);
-        for entry in &self.rows {
-            let failed = self.failed.as_ref() == Some(&entry.room);
-            list = list.push(row_view(entry, self.action(entry), failed));
-        }
-        let list: Element<'_, Message> = if self.rows.is_empty() {
-            list.into()
-        } else {
-            scrollable(list).height(Length::Fixed(LIST_HEIGHT)).into()
-        };
-
         let mut column = Column::new()
             .spacing(tokens.space.x3)
-            .push(field_view(field, busy))
-            .push(list);
+            .push(field_view(field, busy));
+        if !self.rows.items().is_empty() {
+            let labels = Labels::new();
+            let joining = self.joining.as_ref().map(|joining| joining.room.clone());
+            let failed = self.failed.clone();
+            let list = virtual_list::virtual_list(
+                &self.rows,
+                move |entry| {
+                    let action = action(entry, &labels, busy, joining.as_ref());
+                    let failed = failed.as_ref() == Some(&entry.room);
+                    row_view(entry, action, failed, &labels)
+                },
+                Message::List,
+            );
+            column = column.push(
+                container(list)
+                    .width(Length::Fill)
+                    .height(Length::Fixed(LIST_HEIGHT)),
+            );
+        }
         if let Some(foot) = self.footer(busy) {
             column = column.push(foot);
         }
         column.into()
     }
 
-    /// The button of `entry`: View for a room we are in, Joining while its join runs, else Join.
-    /// The others are disabled while a join runs.
-    fn action<'a>(&self, entry: &Entry) -> Element<'a, Message> {
-        let busy = self.busy();
-        if entry.joined {
-            kit::sized(
-                Kind::Secondary,
-                &t!("w11-explore-rooms-view"),
-                (!busy).then(|| Message::View(entry.room.clone())),
-                Size::Small,
-            )
-            .into()
-        } else if self.is_joining_room(&entry.room) {
-            kit::sized(
-                Kind::Secondary,
-                &t!("w11-explore-rooms-joining"),
-                None,
-                Size::Small,
-            )
-            .into()
-        } else {
-            kit::sized(
-                Kind::Primary,
-                &t!("w11-explore-rooms-join"),
-                (!busy).then(|| Message::Join(entry.room.clone())),
-                Size::Small,
-            )
-            .into()
-        }
-    }
-
-    /// Whether the join running is the one of `room`.
-    fn is_joining_room(&self, room: &RoomId) -> bool {
-        self.joining
-            .as_ref()
-            .is_some_and(|joining| &joining.room == room)
-    }
-
-    /// The foot of the list: a spinner while a page loads, Load more while the directory has
-    /// more, or "No results" when the search found no room. Nothing before the first answer.
+    /// The foot of the list: a spinner while a page loads; else the search failure, or "No
+    /// results" when the search found no room; and Load more while the directory has more.
+    /// Nothing before the first answer.
     fn footer(&self, busy: bool) -> Option<Element<'_, Message>> {
         let tokens = theme::active();
         match self.search {
             Search::Idle => None,
             Search::Waiting(wait) => Some(spinner::spinner(SPINNER_SIZE, wait.spin.phase())),
-            Search::Answered if self.rows.is_empty() => Some(
-                text(t!("w11-explore-rooms-no-results"))
-                    .size(tokens.font.size_body_sm)
-                    .color(tokens.colors.text_secondary)
-                    .into(),
-            ),
-            Search::Answered => self.next_batch.as_ref().map(|_| {
-                let on_press = (!busy).then_some(Message::LoadMore);
-                kit::secondary(&t!("w11-explore-rooms-load-more"), on_press).into()
-            }),
+            Search::Answered => {
+                let mut lines: Vec<Element<'_, Message>> = Vec::new();
+                if self.search_failed {
+                    lines.push(
+                        text(t!("w11-explore-rooms-search-failed"))
+                            .size(tokens.font.size_body_sm)
+                            .color(tokens.colors.text_critical_primary)
+                            .into(),
+                    );
+                } else if self.rows.items().is_empty() {
+                    lines.push(
+                        text(t!("w11-explore-rooms-no-results"))
+                            .size(tokens.font.size_body_sm)
+                            .color(tokens.colors.text_secondary)
+                            .into(),
+                    );
+                }
+                if self.next_batch.is_some() && !self.rows.items().is_empty() {
+                    let on_press = (!busy).then_some(Message::LoadMore);
+                    lines.push(kit::secondary(&t!("w11-explore-rooms-load-more"), on_press).into());
+                }
+                (!lines.is_empty())
+                    .then(|| Column::with_children(lines).spacing(tokens.space.x2).into())
+            }
         }
     }
 }
@@ -600,6 +651,35 @@ fn field_id() -> widget::Id {
     widget::Id::new(FIELD_ID)
 }
 
+/// The button of `entry`: View for a room we are in, Joining while its join runs, else Join.
+/// The others are disabled while a join runs.
+fn action<'a>(
+    entry: &Entry,
+    labels: &Labels,
+    busy: bool,
+    joining: Option<&RoomId>,
+) -> Element<'a, Message> {
+    if entry.joined {
+        kit::sized(
+            Kind::Secondary,
+            &labels.view,
+            (!busy).then(|| Message::View(entry.room.clone())),
+            Size::Small,
+        )
+        .into()
+    } else if joining == Some(&entry.room) {
+        kit::sized(Kind::Secondary, &labels.joining, None, Size::Small).into()
+    } else {
+        kit::sized(
+            Kind::Primary,
+            &labels.join,
+            (!busy).then(|| Message::Join(entry.room.clone())),
+            Size::Small,
+        )
+        .into()
+    }
+}
+
 /// A line of text that takes the free width and clips what does not fit.
 fn clipped<'a>(line: impl Into<Element<'a, Message>>) -> Element<'a, Message> {
     container(line).width(Length::Fill).clip(true).into()
@@ -607,7 +687,12 @@ fn clipped<'a>(line: impl Into<Element<'a, Message>>) -> Element<'a, Message> {
 
 /// One row: avatar, name, topic and members, the action on the right, and the line of a failed
 /// join under it.
-fn row_view<'a>(entry: &Entry, action: Element<'a, Message>, failed: bool) -> Element<'a, Message> {
+fn row_view<'a>(
+    entry: &Entry,
+    action: Element<'a, Message>,
+    failed: bool,
+    labels: &Labels,
+) -> Element<'a, Message> {
     let tokens = theme::active();
     let colors = &tokens.colors;
 
@@ -647,7 +732,7 @@ fn row_view<'a>(entry: &Entry, action: Element<'a, Message>, failed: bool) -> El
     );
     if failed {
         item = item.push(
-            text(t!("w11-explore-rooms-join-failed"))
+            text(labels.join_failed.clone())
                 .size(tokens.font.size_body_sm)
                 .color(colors.text_critical_primary),
         );
@@ -728,6 +813,24 @@ mod tests {
         state
     }
 
+    /// An open dialog whose first page is asked, not answered yet.
+    fn asked() -> State {
+        let mut state = State::default();
+        state.open(HashSet::new());
+        let _ = searches(&mut state);
+        state
+    }
+
+    /// The ids of the rows shown, in order.
+    fn shown(state: &State) -> Vec<&str> {
+        state
+            .rows
+            .items()
+            .iter()
+            .map(|row| row.room.as_str())
+            .collect()
+    }
+
     #[test]
     fn open_queues_the_first_page_with_an_empty_term() {
         let mut state = State::default();
@@ -760,14 +863,13 @@ mod tests {
             vec![room("!old:lattice.test", Some("Old"), 1)],
             None,
         ));
-        assert!(state.rows.is_empty());
+        assert!(state.rows.items().is_empty());
         state.on_event(&page(
             sent[0].0,
             vec![room("!ann:lattice.test", Some("Ann"), 2)],
             None,
         ));
-        assert_eq!(state.rows.len(), 1);
-        assert_eq!(state.rows[0].room, RoomId::from("!ann:lattice.test"));
+        assert_eq!(shown(&state), ["!ann:lattice.test"]);
     }
 
     #[test]
@@ -777,7 +879,7 @@ mod tests {
             vec![room("!a:lattice.test", Some("A"), 1)],
             Some("batch-1"),
         );
-        assert_eq!(state.rows.len(), 1);
+        assert_eq!(state.rows.items().len(), 1);
         let _ = state.update(Message::LoadMore);
         let sent = searches(&mut state);
         assert_eq!(sent.len(), 1);
@@ -787,8 +889,7 @@ mod tests {
             vec![room("!b:lattice.test", Some("B"), 2)],
             None,
         ));
-        let ids: Vec<&str> = state.rows.iter().map(|row| row.room.as_str()).collect();
-        assert_eq!(ids, ["!a:lattice.test", "!b:lattice.test"]);
+        assert_eq!(shown(&state), ["!a:lattice.test", "!b:lattice.test"]);
         assert_eq!(state.next_batch, None);
     }
 
@@ -800,7 +901,10 @@ mod tests {
         assert_eq!(sent.len(), 1);
         assert_eq!(sent[0].1, "!a:lattice.test");
         assert!(state.busy());
-        assert!(state.is_joining_room(&RoomId::from("!a:lattice.test")));
+        assert_eq!(
+            state.joining.as_ref().map(|joining| &joining.room),
+            Some(&RoomId::from("!a:lattice.test"))
+        );
     }
 
     #[test]
@@ -834,8 +938,8 @@ mod tests {
             ],
             None,
         );
-        assert!(state.rows[0].joined);
-        assert!(!state.rows[1].joined);
+        assert!(state.rows.items()[0].joined);
+        assert!(!state.rows.items()[1].joined);
         let _ = state.update(Message::Join(RoomId::from("!a:lattice.test")));
         assert!(joins(&mut state).is_empty());
         let _ = state.update(Message::View(RoomId::from("!a:lattice.test")));
@@ -870,11 +974,89 @@ mod tests {
     }
 
     #[test]
-    fn close_is_refused_while_the_join_runs() {
+    fn cancel_is_refused_while_the_join_runs() {
         let mut state = listed(&[], vec![room("!a:lattice.test", Some("A"), 1)], None);
         let _ = state.update(Message::Join(RoomId::from("!a:lattice.test")));
-        let _ = state.update(Message::Close);
+        state.cancel();
         assert!(state.is_open());
         assert_eq!(state.take_outcome(), None);
+    }
+
+    #[test]
+    fn a_failed_search_shows_its_line_and_the_next_search_clears_it() {
+        let mut state = asked();
+        let _ = state.update(Message::QueryChanged("ann".to_owned()));
+        let _ = state.update(Message::SearchDue(state.generation()));
+        let (request, _, _) = searches(&mut state).remove(0);
+        state.on_event(&Event::Error {
+            area: Area::Rooms,
+            request: Some(request),
+            kind: ErrorKind::Network,
+        });
+        assert!(state.search_failed);
+        assert!(state.rows.items().is_empty());
+        let _ = state.update(Message::QueryChanged("anna".to_owned()));
+        let _ = state.update(Message::SearchDue(state.generation()));
+        assert_eq!(searches(&mut state).len(), 1);
+        assert!(!state.search_failed);
+    }
+
+    #[test]
+    fn a_failed_page_after_the_first_keeps_the_rows() {
+        let mut state = listed(
+            &[],
+            vec![room("!a:lattice.test", Some("A"), 1)],
+            Some("batch-1"),
+        );
+        let _ = state.update(Message::LoadMore);
+        let (request, _, _) = searches(&mut state).remove(0);
+        state.on_event(&Event::Error {
+            area: Area::Rooms,
+            request: Some(request),
+            kind: ErrorKind::Network,
+        });
+        assert!(state.search_failed);
+        assert_eq!(shown(&state), ["!a:lattice.test"]);
+        assert_eq!(state.next_batch.as_deref(), Some("batch-1"));
+    }
+
+    #[test]
+    fn a_send_that_fails_while_searching_shows_the_search_failure() {
+        let mut state = asked();
+        state.send_failed();
+        assert!(state.search_failed);
+        assert!(!state.busy());
+        assert!(state.is_open());
+    }
+
+    #[test]
+    fn a_send_that_fails_while_joining_stops_the_join_and_shows_its_line() {
+        let mut state = listed(&[], vec![room("!a:lattice.test", Some("A"), 1)], None);
+        let _ = state.update(Message::Join(RoomId::from("!a:lattice.test")));
+        let _ = joins(&mut state);
+        state.send_failed();
+        assert!(!state.busy());
+        assert!(state.is_open());
+        assert_eq!(state.failed, Some(RoomId::from("!a:lattice.test")));
+    }
+
+    #[test]
+    fn reopening_after_a_failure_is_fresh() {
+        let mut state = asked();
+        state.send_failed();
+        state.open(HashSet::new());
+        assert!(state.is_open());
+        assert!(!state.search_failed);
+        assert!(state.rows.items().is_empty());
+    }
+
+    #[test]
+    fn reopening_while_a_join_runs_is_fresh() {
+        let mut state = listed(&[], vec![room("!a:lattice.test", Some("A"), 1)], None);
+        let _ = state.update(Message::Join(RoomId::from("!a:lattice.test")));
+        state.open(HashSet::new());
+        assert!(!state.busy());
+        assert_eq!(state.failed, None);
+        assert!(state.rows.items().is_empty());
     }
 }

@@ -1,4 +1,6 @@
-//! Modal dialogs (W6). Each dialog has its own module; [`State`] holds them.
+//! Modal dialogs (W6). Each dialog has its own module; [`State`] holds them. The dialogs that
+//! talk to the core are driven through the aggregators of [`State`]: one call for the commands
+//! to send, one for the core's answers, one for how a dialog ended.
 
 pub mod create_room;
 pub mod explore_rooms;
@@ -6,6 +8,29 @@ pub mod quick_switcher;
 pub mod start_dm;
 
 use iced::{Element, Task};
+use lattice_core::api::{Command, Event};
+
+/// A dialog that talks to the core: names the dialog a command or a failure belongs to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    /// The create-a-room dialog.
+    CreateRoom,
+    /// The start-chat dialog.
+    StartDm,
+    /// The explore-rooms dialog.
+    ExploreRooms,
+}
+
+/// How a dialog ended, for the app to act on.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Finished {
+    /// The create-a-room dialog ended.
+    CreateRoom(create_room::Outcome),
+    /// The start-chat dialog ended.
+    StartDm(start_dm::Outcome),
+    /// The explore-rooms dialog ended.
+    ExploreRooms(explore_rooms::Outcome),
+}
 
 /// Screen state: one field per dialog.
 #[derive(Debug, Default)]
@@ -45,6 +70,60 @@ impl State {
             Message::StartDm(m) => self.start_dm.update(m).map(Message::StartDm),
             Message::ExploreRooms(m) => self.explore_rooms.update(m).map(Message::ExploreRooms),
         }
+    }
+
+    /// Takes the commands the dialogs queued, each with the dialog that queued it.
+    pub fn take_outbox(&mut self) -> Vec<(Kind, Command)> {
+        let mut outbox = Vec::new();
+        outbox.extend(
+            self.create_room
+                .take_outbox()
+                .into_iter()
+                .map(|command| (Kind::CreateRoom, command)),
+        );
+        outbox.extend(
+            self.start_dm
+                .take_outbox()
+                .into_iter()
+                .map(|command| (Kind::StartDm, command)),
+        );
+        outbox.extend(
+            self.explore_rooms
+                .take_outbox()
+                .into_iter()
+                .map(|command| (Kind::ExploreRooms, command)),
+        );
+        outbox
+    }
+
+    /// Gives a core answer to the dialogs. Each one takes only the answers to its own requests.
+    pub fn on_event(&mut self, event: &Event) {
+        self.create_room.on_event(event);
+        self.start_dm.on_event(event);
+        self.explore_rooms.on_event(event);
+    }
+
+    /// Tells the dialog that queued a command of `kind` that the command was not sent (no core
+    /// is connected): the dialog stops waiting and shows its failure.
+    pub fn send_failed(&mut self, kind: Kind) {
+        match kind {
+            Kind::CreateRoom => self.create_room.send_failed(),
+            Kind::StartDm => self.start_dm.send_failed(),
+            Kind::ExploreRooms => self.explore_rooms.send_failed(),
+        }
+    }
+
+    /// Takes how a dialog ended, if one did.
+    pub fn take_outcome(&mut self) -> Option<Finished> {
+        if let Some(outcome) = self.create_room.take_outcome() {
+            return Some(Finished::CreateRoom(outcome));
+        }
+        if let Some(outcome) = self.start_dm.take_outcome() {
+            return Some(Finished::StartDm(outcome));
+        }
+        self.explore_rooms
+            .take_outcome()
+            .map(Finished::ExploreRooms)
     }
 
     /// Renders the open dialog's body (the app wraps it in a modal).

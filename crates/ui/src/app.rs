@@ -35,6 +35,7 @@ use crate::host::{
 };
 use crate::screens;
 use crate::screens::auth::Outcome as AuthOutcome;
+use crate::screens::dialogs::Finished;
 use crate::screens::dialogs::create_room::Outcome as CreateRoomOutcome;
 use crate::screens::dialogs::explore_rooms::Outcome as ExploreRoomsOutcome;
 use crate::screens::dialogs::quick_switcher::Outcome as SwitcherOutcome;
@@ -447,16 +448,21 @@ impl App {
         app
     }
 
-    /// Sends a command to the core. Does nothing (with a warning) when there is no core
-    /// or the core has stopped.
-    pub fn send(&self, cmd: Command) {
+    /// Sends a command to the core. Returns `false` (with a warning) when there is no core or
+    /// the core has stopped: the command is dropped.
+    pub fn send(&self, cmd: Command) -> bool {
         match &self.core {
-            Some(core) => {
-                if let Err(err) = core.send(cmd) {
+            Some(core) => match core.send(cmd) {
+                Ok(()) => true,
+                Err(err) => {
                     tracing::warn!(%err, "command dropped");
+                    false
                 }
+            },
+            None => {
+                tracing::warn!("command dropped: no core connected");
+                false
             }
-            None => tracing::warn!("command dropped: no core connected"),
         }
     }
 
@@ -775,9 +781,7 @@ impl App {
                 let room = self.room.on_event(&event).map(Message::Room);
                 let thread = self.thread.on_event(&event).map(Message::Thread);
                 self.dialogs.quick_switcher.on_event(&event);
-                self.dialogs.create_room.on_event(&event);
-                self.dialogs.start_dm.on_event(&event);
-                self.dialogs.explore_rooms.on_event(&event);
+                self.dialogs.on_event(&event);
                 self.message_dialogs.on_event(&event);
                 self.verification.on_event(&event);
                 self.composer.on_event(&event);
@@ -1111,14 +1115,8 @@ impl App {
         if let Some(outcome) = self.dialogs.quick_switcher.take_outcome() {
             tasks.push(self.quick_switcher_outcome(outcome));
         }
-        if let Some(outcome) = self.dialogs.create_room.take_outcome() {
-            tasks.push(self.create_room_outcome(outcome));
-        }
-        if let Some(outcome) = self.dialogs.start_dm.take_outcome() {
-            tasks.push(self.start_dm_outcome(outcome));
-        }
-        if let Some(outcome) = self.dialogs.explore_rooms.take_outcome() {
-            tasks.push(self.explore_rooms_outcome(outcome));
+        while let Some(finished) = self.dialogs.take_outcome() {
+            tasks.push(self.finish_dialog(finished));
         }
         for intent in self.search.take_intents() {
             tasks.push(self.search_intent(intent));
@@ -1181,14 +1179,10 @@ impl App {
         for cmd in self.dialogs.quick_switcher.take_outbox() {
             self.send(cmd);
         }
-        for cmd in self.dialogs.create_room.take_outbox() {
-            self.send(cmd);
-        }
-        for cmd in self.dialogs.start_dm.take_outbox() {
-            self.send(cmd);
-        }
-        for cmd in self.dialogs.explore_rooms.take_outbox() {
-            self.send(cmd);
+        for (kind, cmd) in self.dialogs.take_outbox() {
+            if !self.send(cmd) {
+                self.dialogs.send_failed(kind);
+            }
         }
         let composer_cmds = self.composer.take_outbox();
         // The composer sends to the open room only: a message it queued is the user's own.
@@ -1334,10 +1328,7 @@ impl App {
                 Task::none()
             }
             Intent::OpenNotifications => self.open_notifications(),
-            Intent::NewRoom => {
-                self.open_create_room();
-                Task::none()
-            }
+            Intent::NewRoom => self.open_create_room(),
             Intent::StartChat => self.open_start_dm(),
             Intent::ExploreRooms => self.open_explore_rooms(),
         }
@@ -2273,89 +2264,78 @@ impl App {
         task
     }
 
-    /// Opens the create-a-room dialog. Ignored while another dialog is open, so it is never
-    /// replaced.
-    fn open_create_room(&mut self) {
-        if self.overlay.is_none() {
-            self.dialogs.create_room.open();
-            self.overlay = Some(Overlay::CreateRoom);
-        }
-    }
-
-    /// Opens the start-chat dialog and focuses its search field. Ignored while another dialog
-    /// is open, so it is never replaced.
-    fn open_start_dm(&mut self) -> Task<Message> {
+    /// Opens one of the dialogs that talk to the core over the shell. `open` sets the dialog up
+    /// and returns the task that focuses its field. Ignored while another overlay is open, so it
+    /// is never replaced.
+    fn open_dialog(
+        &mut self,
+        overlay: Overlay,
+        open: impl FnOnce(&mut screens::dialogs::State) -> Task<screens::dialogs::Message>,
+    ) -> Task<Message> {
         if self.overlay.is_some() {
             return Task::none();
         }
-        self.dialogs.start_dm.open();
-        self.overlay = Some(Overlay::StartDm);
-        screens::dialogs::start_dm::State::focus_task()
-            .map(|m| Message::Dialogs(screens::dialogs::Message::StartDm(m)))
+        self.overlay = Some(overlay);
+        open(&mut self.dialogs).map(Message::Dialogs)
     }
 
-    /// Applies the outcome of the start-chat dialog: opens the direct message, then closes the
-    /// dialog whatever the outcome.
-    fn start_dm_outcome(&mut self, outcome: StartDmOutcome) -> Task<Message> {
-        if self.overlay == Some(Overlay::StartDm) {
-            self.overlay = None;
-        }
-        match outcome {
-            StartDmOutcome::OpenRoom(room) => {
-                self.close_explore();
-                self.open_room(&room)
-            }
-            StartDmOutcome::Closed => Task::none(),
-        }
+    /// Opens the create-a-room dialog and focuses its name field.
+    fn open_create_room(&mut self) -> Task<Message> {
+        self.open_dialog(Overlay::CreateRoom, |dialogs| {
+            dialogs.create_room.open();
+            screens::dialogs::create_room::State::focus_task()
+                .map(screens::dialogs::Message::CreateRoom)
+        })
+    }
+
+    /// Opens the start-chat dialog and focuses its search field.
+    fn open_start_dm(&mut self) -> Task<Message> {
+        self.open_dialog(Overlay::StartDm, |dialogs| {
+            dialogs.start_dm.open();
+            screens::dialogs::start_dm::State::focus_task().map(screens::dialogs::Message::StartDm)
+        })
     }
 
     /// Opens the explore-rooms dialog (the public room directory) and focuses its search field.
-    /// Ignored while another dialog is open, so it is never replaced. The rooms we are in are
-    /// given to it, so that their rows say View.
+    /// The rooms we are in are given to it, so that their rows say View.
     fn open_explore_rooms(&mut self) -> Task<Message> {
-        if self.overlay.is_some() {
-            return Task::none();
-        }
-        let joined = self
+        let joined: HashSet<RoomId> = self
             .room_list
             .rooms()
             .iter()
             .filter(|summary| summary.membership == Membership::Joined)
             .map(|summary| summary.id.clone())
             .collect();
-        self.dialogs.explore_rooms.open(joined);
-        self.overlay = Some(Overlay::ExploreRooms);
-        screens::dialogs::explore_rooms::State::focus_task()
-            .map(|m| Message::Dialogs(screens::dialogs::Message::ExploreRooms(m)))
+        self.open_dialog(Overlay::ExploreRooms, |dialogs| {
+            dialogs.explore_rooms.open(joined);
+            screens::dialogs::explore_rooms::State::focus_task()
+                .map(screens::dialogs::Message::ExploreRooms)
+        })
     }
 
-    /// Applies the outcome of the explore-rooms dialog: opens the room (joined or viewed), then
-    /// closes the dialog whatever the outcome.
-    fn explore_rooms_outcome(&mut self, outcome: ExploreRoomsOutcome) -> Task<Message> {
-        if self.overlay == Some(Overlay::ExploreRooms) {
+    /// Applies how a dialog ended: closes its overlay, then opens the room it chose, if any.
+    fn finish_dialog(&mut self, finished: Finished) -> Task<Message> {
+        let (overlay, room) = match finished {
+            Finished::CreateRoom(CreateRoomOutcome::OpenRoom(room)) => {
+                (Overlay::CreateRoom, Some(room))
+            }
+            Finished::CreateRoom(CreateRoomOutcome::Closed) => (Overlay::CreateRoom, None),
+            Finished::StartDm(StartDmOutcome::OpenRoom(room)) => (Overlay::StartDm, Some(room)),
+            Finished::StartDm(StartDmOutcome::Closed) => (Overlay::StartDm, None),
+            Finished::ExploreRooms(ExploreRoomsOutcome::OpenRoom(room)) => {
+                (Overlay::ExploreRooms, Some(room))
+            }
+            Finished::ExploreRooms(ExploreRoomsOutcome::Closed) => (Overlay::ExploreRooms, None),
+        };
+        if self.overlay == Some(overlay) {
             self.overlay = None;
         }
-        match outcome {
-            ExploreRoomsOutcome::OpenRoom(room) => {
+        match room {
+            Some(room) => {
                 self.close_explore();
                 self.open_room(&room)
             }
-            ExploreRoomsOutcome::Closed => Task::none(),
-        }
-    }
-
-    /// Applies the outcome of the create-a-room dialog: opens the new room, then closes the
-    /// dialog whatever the outcome.
-    fn create_room_outcome(&mut self, outcome: CreateRoomOutcome) -> Task<Message> {
-        if self.overlay == Some(Overlay::CreateRoom) {
-            self.overlay = None;
-        }
-        match outcome {
-            CreateRoomOutcome::OpenRoom(room) => {
-                self.close_explore();
-                self.open_room(&room)
-            }
-            CreateRoomOutcome::Closed => Task::none(),
+            None => Task::none(),
         }
     }
 
@@ -2389,27 +2369,31 @@ impl App {
         let base = self.shell.view(panes);
         match self.overlay {
             None => base,
-            Some(Overlay::CreateRoom) => modal::modal(
-                base,
-                self.dialogs
+            // The close X is off while the dialog works: its own button is then the way out.
+            Some(Overlay::CreateRoom) => {
+                let busy = self.dialogs.create_room.busy();
+                let dialog = self
+                    .dialogs
                     .create_room
-                    .dialog(|m| Message::Dialogs(screens::dialogs::Message::CreateRoom(m))),
-                Some(Message::CloseOverlay),
-            ),
-            Some(Overlay::StartDm) => modal::modal(
-                base,
-                self.dialogs
+                    .dialog(|m| Message::Dialogs(screens::dialogs::Message::CreateRoom(m)));
+                modal::modal(base, dialog, (!busy).then_some(Message::CloseOverlay))
+            }
+            Some(Overlay::StartDm) => {
+                let busy = self.dialogs.start_dm.busy();
+                let dialog = self
+                    .dialogs
                     .start_dm
-                    .dialog(|m| Message::Dialogs(screens::dialogs::Message::StartDm(m))),
-                Some(Message::CloseOverlay),
-            ),
-            Some(Overlay::ExploreRooms) => modal::modal(
-                base,
-                self.dialogs
+                    .dialog(|m| Message::Dialogs(screens::dialogs::Message::StartDm(m)));
+                modal::modal(base, dialog, (!busy).then_some(Message::CloseOverlay))
+            }
+            Some(Overlay::ExploreRooms) => {
+                let busy = self.dialogs.explore_rooms.busy();
+                let dialog = self
+                    .dialogs
                     .explore_rooms
-                    .dialog(|m| Message::Dialogs(screens::dialogs::Message::ExploreRooms(m))),
-                Some(Message::CloseOverlay),
-            ),
+                    .dialog(|m| Message::Dialogs(screens::dialogs::Message::ExploreRooms(m)));
+                modal::modal(base, dialog, (!busy).then_some(Message::CloseOverlay))
+            }
             Some(overlay) => {
                 let (title, body): (String, Element<'_, Message>) = match overlay {
                     Overlay::UserSettings => (
@@ -2429,12 +2413,10 @@ impl App {
                         t!("w6-app-quick-switcher"),
                         self.dialogs.view().map(Message::Dialogs),
                     ),
-                    // Built above: its buttons are its own.
-                    Overlay::CreateRoom => (String::new(), iced::widget::Space::new().into()),
-                    // Built above: its buttons are its own.
-                    Overlay::StartDm => (String::new(), iced::widget::Space::new().into()),
-                    // Built above: its buttons are its own.
-                    Overlay::ExploreRooms => (String::new(), iced::widget::Space::new().into()),
+                    // Built above: the three dialogs are their own modals.
+                    Overlay::CreateRoom | Overlay::StartDm | Overlay::ExploreRooms => {
+                        (String::new(), iced::widget::Space::new().into())
+                    }
                     Overlay::MessageDialog => (
                         self.message_dialogs.title(),
                         self.message_dialogs.view().map(Message::MessageDialogs),
@@ -3203,7 +3185,7 @@ mod tests {
     use lattice_core::api::crypto::{
         BackupStatus, CrossSigningStatus, CryptoStatus, DeviceVerification, RecoveryStatus,
     };
-    use lattice_core::api::rooms::{Membership, RoomPreviewInfo};
+    use lattice_core::api::rooms::{Membership, RoomPreviewInfo, RoomsCmd, RoomsEvt};
     use lattice_core::api::session::Account;
     use lattice_core::api::timeline::TimelineCmd;
     use lattice_core::api::{
@@ -4285,6 +4267,124 @@ mod tests {
         let _ = app.update(Message::CloseOverlay);
         assert_eq!(app.overlay, None);
         assert!(!app.dialogs.start_dm.is_open());
+    }
+
+    #[test]
+    fn created_room_closes_the_create_dialog_and_opens_the_room() {
+        let mut app = App::new(None);
+        app.screen = Screen::Shell;
+        let _ = app.room_list.on_diff(ListDiff::Reset(vec![room_summary(
+            "!new:lattice.test",
+            Membership::Joined,
+        )]));
+        let _ = app.room_list_intent(screens::room_list::Intent::NewRoom);
+        app.dialogs
+            .create_room
+            .update(screens::dialogs::create_room::Message::NameChanged(
+                "Design review".to_owned(),
+            ));
+        app.dialogs
+            .create_room
+            .update(screens::dialogs::create_room::Message::Create);
+        let request = app
+            .dialogs
+            .create_room
+            .take_outbox()
+            .into_iter()
+            .find_map(|cmd| match cmd {
+                Command::Rooms(RoomsCmd::CreateRoom { request, .. }) => Some(request),
+                _ => None,
+            })
+            .expect("the dialog asked the room");
+        let _ = app.update(Message::Core(Event::Rooms(RoomsEvt::RoomCreated {
+            request,
+            room: RoomId::from("!new:lattice.test"),
+        })));
+        assert_eq!(app.overlay, None);
+        assert!(!app.dialogs.create_room.is_open());
+        assert_eq!(
+            app.room.current().map(RoomId::as_str),
+            Some("!new:lattice.test")
+        );
+    }
+
+    #[test]
+    fn direct_message_ready_closes_the_start_chat_dialog_and_opens_the_room() {
+        let mut app = App::new(None);
+        app.screen = Screen::Shell;
+        let _ = app.room_list.on_diff(ListDiff::Reset(vec![room_summary(
+            "!dm:lattice.test",
+            Membership::Joined,
+        )]));
+        let _ = app.room_list_intent(screens::room_list::Intent::StartChat);
+        let _ = app
+            .dialogs
+            .start_dm
+            .update(screens::dialogs::start_dm::Message::Pick(UserId::from(
+                "@ann:lattice.test",
+            )));
+        let _ = app
+            .dialogs
+            .start_dm
+            .update(screens::dialogs::start_dm::Message::Go);
+        let request = app
+            .dialogs
+            .start_dm
+            .take_outbox()
+            .into_iter()
+            .find_map(|cmd| match cmd {
+                Command::Rooms(RoomsCmd::CreateDm { request, .. }) => Some(request),
+                _ => None,
+            })
+            .expect("the dialog asked the direct message");
+        let _ = app.update(Message::Core(Event::Rooms(RoomsEvt::DmReady {
+            request,
+            room: RoomId::from("!dm:lattice.test"),
+            existed: false,
+        })));
+        assert_eq!(app.overlay, None);
+        assert!(!app.dialogs.start_dm.is_open());
+        assert_eq!(
+            app.room.current().map(RoomId::as_str),
+            Some("!dm:lattice.test")
+        );
+    }
+
+    #[test]
+    fn joined_room_closes_the_explore_dialog_and_opens_the_room() {
+        let mut app = App::new(None);
+        app.screen = Screen::Shell;
+        let _ = app.room_list_intent(screens::room_list::Intent::ExploreRooms);
+        let _ = app
+            .dialogs
+            .explore_rooms
+            .update(screens::dialogs::explore_rooms::Message::Join(
+                RoomId::from("!new:lattice.test"),
+            ));
+        let request = app
+            .dialogs
+            .explore_rooms
+            .take_outbox()
+            .into_iter()
+            .find_map(|cmd| match cmd {
+                Command::Rooms(RoomsCmd::JoinRoom { request, .. }) => Some(request),
+                _ => None,
+            })
+            .expect("the dialog asked the join");
+        let _ = app.room_list.on_diff(ListDiff::Reset(vec![room_summary(
+            "!new:lattice.test",
+            Membership::Joined,
+        )]));
+        let _ = app.update(Message::Core(Event::Rooms(RoomsEvt::Joined {
+            request,
+            room: RoomId::from("!new:lattice.test"),
+        })));
+        assert_eq!(app.overlay, None);
+        assert!(!app.dialogs.explore_rooms.is_open());
+        assert_eq!(
+            app.room.current().map(RoomId::as_str),
+            Some("!new:lattice.test")
+        );
     }
 
     #[test]

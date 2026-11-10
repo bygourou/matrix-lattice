@@ -144,7 +144,7 @@ impl PageView for StartDmPage {
         modal::modal(
             Space::new().width(Length::Fill).height(BASE_HEIGHT).into(),
             self.state.dialog(PageMsg::new),
-            Some(PageMsg::new(Message::Cancel)),
+            (!self.state.busy()).then(|| PageMsg::new(Message::Cancel)),
         )
     }
 

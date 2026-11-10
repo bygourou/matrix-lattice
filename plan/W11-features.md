@@ -413,4 +413,11 @@ tokens. Before/after shots in `target/shots/before/` and `target/shots/`. Commit
   were never built: a feature task, not design); heading 24 px vs Element's 32; header buttons have no pressed state distinct from hover,
   and duplicate `icon_trigger` (a variant in widgets/icon.rs would remove the copy); the logo
   is decoded once per screen (auth, home), not shared.
+- [x] **F44 Create room, start chat, explore rooms** (W9: the + menu and home tiles only logged):
+  three Element dialogs on the existing core commands (CreateRoom, CreateDm, SearchUsers,
+  SearchDirectory, JoinRoom), shared wiring in `dialogs/mod.rs` and app.rs, the directory on the
+  virtual list. e2e 5/5 (none covers these commands: a create-room / DM / directory e2e test is
+  worth adding). Gaps: 1:1 DMs only (no multi-invite, no recents, no 3PID lookup); no "Ask to
+  join" in create room; explore keeps the joined set from its opening; the dialog subscriptions
+  in app.rs are still listed one by one.
 - [ ] **D6 The rest**: dialogs, settings, menus, right panel (shared look via tokens and widgets).

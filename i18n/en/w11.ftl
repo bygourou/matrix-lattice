@@ -644,6 +644,7 @@ w11-start-dm-opening = Opening…
 w11-start-dm-cancel = Cancel
 w11-start-dm-go = Go
 w11-start-dm-failed = Could not start the chat. Try again.
+w11-start-dm-search-failed = Could not search. Try again.
 
 # Explore rooms dialog (F44c), from element-web's public room directory (SpotlightDialog). Element
 # has the title ("Explore rooms"), "Join", "View", "Joining…", "No results" and "Load more"; the
@@ -662,3 +663,4 @@ w11-explore-rooms-members =
        *[other] { $count } members
     }
 w11-explore-rooms-join-failed = Could not join this room. Try again.
+w11-explore-rooms-search-failed = Could not search. Try again.
