@@ -5,6 +5,7 @@
 //! the field stays as typed. [`RoomsEvt::ActionDone`] forgets the change. Each setting and each
 //! address is reverted on its own: a failed change leaves the other changes alone.
 
+use iced::alignment::Vertical;
 use iced::widget::{column, row, text};
 use iced::{Element, Length};
 use lattice_core::api::rooms::{RoomAliases, RoomSettings, RoomsCmd, RoomsEvt};
@@ -405,12 +406,11 @@ impl State {
                     let publish_alias = alias.clone();
                     let main_choice = if is_main { None } else { Some(alias.clone()) };
                     let remove_alias = alias.clone();
-                    let mut cells: Vec<Element<'_, Message>> = vec![
+                    let alias_cell: Element<'_, Message> = column![
                         text(alias.clone())
                             .size(tokens.font.size_root)
                             .color(tokens.colors.text_primary)
-                            .width(Length::Fill)
-                            .into(),
+                            .width(Length::Fill),
                         checkbox(
                             t!("w6-room-settings-published"),
                             published,
@@ -418,7 +418,11 @@ impl State {
                                 Message::Publish(publish_alias.clone(), on)
                             }),
                         ),
-                    ];
+                    ]
+                    .spacing(tokens.space.x1)
+                    .width(Length::Fill)
+                    .into();
+                    let mut cells: Vec<Element<'_, Message>> = vec![alias_cell];
                     cells.push(match main_choice {
                         Some(main) => button::secondary(
                             &t!("w6-room-settings-main"),
@@ -438,7 +442,12 @@ impl State {
                         )
                         .into(),
                     );
-                    items.push(row(cells).spacing(tokens.space.x2).into());
+                    items.push(
+                        row(cells)
+                            .spacing(tokens.space.x2)
+                            .align_y(Vertical::Center)
+                            .into(),
+                    );
                 }
                 items.push(
                     row![

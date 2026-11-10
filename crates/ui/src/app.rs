@@ -56,7 +56,8 @@ use crate::widgets::toast::{Kind, Toast};
 const RECOVERY_KEY_FILE_NAME: &str = "recovery-key.txt";
 
 /// Width of the room and user settings dialogs (their tab list and tab body), in logical pixels.
-const ROOM_SETTINGS_WIDTH: f32 = 800.0;
+/// Element's settings dialogs are at most 980 px wide.
+const SETTINGS_WIDTH: f32 = 980.0;
 
 /// A core event receiver subscribed when the app is built, before its first command, so that
 /// the events answering the first commands are not lost. Taken once by the event stream.
@@ -2438,7 +2439,7 @@ impl App {
                 };
                 let mut dialog = Dialog::new(title, body).close_button(true);
                 if matches!(overlay, Overlay::RoomSettings | Overlay::UserSettings) {
-                    dialog = dialog.width(ROOM_SETTINGS_WIDTH);
+                    dialog = dialog.width(SETTINGS_WIDTH);
                 }
                 modal::modal(base, dialog, Some(Message::CloseOverlay))
             }

@@ -5,7 +5,8 @@
 //! chosen id into the screen's message. A click on an enabled tab sends `on_select(id)`; a
 //! disabled tab sends nothing and is drawn muted. The selection itself is the screen's state.
 //!
-//! - Hover: a tinted background on the enabled tab under the pointer.
+//! - Hover: a tinted background on the enabled horizontal tab under the pointer. A vertical
+//!   tab has no tint: its label turns to the primary ink instead (Element's settings tabs).
 //! - Keyboard: no focus and no arrow keys. Buttons take no keyboard focus in iced 0.14 (D24),
 //!   so a tab bar cannot be driven from the keyboard yet (W5.13). Not faked here.
 //!
@@ -16,7 +17,7 @@ use std::sync::Arc;
 
 use iced::widget::button::{self, Status};
 use iced::widget::{Space, button as button_widget, column, container, row, text};
-use iced::{Background, Border, Color, Element, Length};
+use iced::{Background, Border, Color, Element, Length, Padding};
 
 use super::icon::{Icon, icon};
 use crate::theme::{self, Tokens, fonts};
@@ -24,8 +25,11 @@ use crate::theme::{self, Tokens, fonts};
 /// Height of the underline of a selected horizontal tab (px).
 const UNDERLINE: f32 = 2.0;
 
-/// Size of a tab's icon (px).
+/// Size of a horizontal tab's icon (px).
 const ICON_SIZE: f32 = 20.0;
+
+/// Size of a vertical tab's icon (px).
+const VERTICAL_ICON_SIZE: f32 = 20.0;
 
 /// One tab of a bar: its id, label, optional icon, and whether a click on it does anything.
 #[derive(Debug, Clone)]
@@ -115,7 +119,10 @@ where
         .collect();
     match orientation {
         Orientation::Horizontal => row(tabs).spacing(tokens.space.x4).into(),
-        Orientation::Vertical => column(tabs).width(Length::Fill).into(),
+        Orientation::Vertical => column(tabs)
+            .spacing(tokens.space.x1)
+            .width(Length::Fill)
+            .into(),
     }
 }
 
@@ -132,16 +139,46 @@ fn tab<'a, M: Clone + 'a>(
 ) -> Element<'a, M> {
     let resting = look(tokens, orientation, selected, enabled, false);
     let ink = resting.ink;
-    let weight = if selected {
-        tokens.font.weight_semibold
-    } else {
-        tokens.font.weight_regular
+    let (weight, icon_size, gap, padding, radius) = match orientation {
+        Orientation::Horizontal => (
+            if selected {
+                tokens.font.weight_semibold
+            } else {
+                tokens.font.weight_regular
+            },
+            ICON_SIZE,
+            tokens.space.x2,
+            Padding {
+                top: tokens.space.x2,
+                right: tokens.space.x4,
+                bottom: tokens.space.x2,
+                left: tokens.space.x4,
+            },
+            tokens.radius.md,
+        ),
+        Orientation::Vertical => (
+            tokens.font.weight_medium,
+            VERTICAL_ICON_SIZE,
+            tokens.space.x3,
+            Padding {
+                top: tokens.space.x2,
+                right: tokens.space.x4,
+                bottom: tokens.space.x2,
+                left: tokens.space.x3,
+            },
+            tokens.radius.full,
+        ),
     };
     let mut line = row![]
-        .spacing(tokens.space.x2)
+        .spacing(gap)
         .align_y(iced::alignment::Vertical::Center);
-    if let Some(glyph) = glyph {
-        line = line.push(icon(glyph, ICON_SIZE, ink));
+    match glyph {
+        Some(glyph) => line = line.push(icon(glyph, icon_size, ink)),
+        // A vertical tab without an icon keeps its slot, so the labels of a list line up.
+        None if orientation == Orientation::Vertical => {
+            line = line.push(Space::new().width(icon_size));
+        }
+        None => {}
     }
     line = line.push(
         text(label.to_owned())
@@ -161,10 +198,9 @@ fn tab<'a, M: Clone + 'a>(
         Orientation::Horizontal => Length::Shrink,
         Orientation::Vertical => Length::Fill,
     };
-    let radius = tokens.radius.md;
     button_widget(body)
         .width(width)
-        .padding([tokens.space.x2, tokens.space.x4])
+        .padding(padding)
         .on_press_maybe(message)
         .style(move |_, status| {
             let look = look(&tokens, orientation, selected, enabled, is_hovered(status));
@@ -236,14 +272,10 @@ fn look(
             }),
         },
         Orientation::Vertical => Look {
-            background: if selected {
-                Some(c.bg_subtle_secondary)
-            } else {
-                hovered.then_some(c.bg_action_tertiary_hovered)
-            },
+            background: selected.then_some(c.bg_subtle_secondary),
             ink: if !enabled {
                 c.text_disabled
-            } else if selected {
+            } else if selected || hovered {
                 c.text_primary
             } else {
                 c.text_secondary
@@ -286,17 +318,39 @@ mod tests {
     #[test]
     fn hover_tints_an_unselected_tab() {
         let tokens = Tokens::default();
-        for orientation in [Orientation::Horizontal, Orientation::Vertical] {
-            let hovered = look(&tokens, orientation, false, true, true);
-            assert_eq!(
-                hovered.background,
-                Some(tokens.colors.bg_action_tertiary_hovered)
-            );
-            assert_eq!(
-                look(&tokens, orientation, false, true, false).background,
-                None
-            );
-        }
+        let hovered = look(&tokens, Orientation::Horizontal, false, true, true);
+        assert_eq!(
+            hovered.background,
+            Some(tokens.colors.bg_action_tertiary_hovered)
+        );
+        assert_eq!(
+            look(&tokens, Orientation::Horizontal, false, true, false).background,
+            None
+        );
+    }
+
+    #[test]
+    fn vertical_tab_selected_has_subtle_background() {
+        let tokens = Tokens::default();
+        let selected = look(&tokens, Orientation::Vertical, true, true, false);
+        assert_eq!(selected.background, Some(tokens.colors.bg_subtle_secondary));
+        assert_eq!(selected.ink, tokens.colors.text_primary);
+    }
+
+    #[test]
+    fn vertical_tab_rest_ink_is_secondary() {
+        let tokens = Tokens::default();
+        let rest = look(&tokens, Orientation::Vertical, false, true, false);
+        assert_eq!(rest.ink, tokens.colors.text_secondary);
+        assert_eq!(rest.background, None);
+    }
+
+    #[test]
+    fn vertical_tab_hover_turns_ink_primary_without_tint() {
+        let tokens = Tokens::default();
+        let hovered = look(&tokens, Orientation::Vertical, false, true, true);
+        assert_eq!(hovered.ink, tokens.colors.text_primary);
+        assert_eq!(hovered.background, None, "vertical tab tinted on hover");
     }
 
     #[test]

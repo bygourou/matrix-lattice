@@ -15,18 +15,19 @@ pub mod security;
 
 use iced::alignment::Vertical;
 use iced::widget::{column, container, row, scrollable, text};
-use iced::{Color, Element, Length, Task};
+use iced::{Color, Element, Length, Padding, Task};
 use lattice_core::api::rooms::Permissions;
 use lattice_core::api::{Command, Event, RequestId, RoomId, UserId};
 
 use crate::app;
 use crate::extensions::{ExtCtx, Extensions, SettingsScope, SettingsTarget};
 use crate::t;
-use crate::theme::{self, Tokens};
+use crate::theme::{self, Tokens, fonts};
+use crate::widgets::icon::Icon;
 use crate::widgets::tabs::{self, Tab};
 
-/// Width of the tab list, in logical pixels.
-const SIDEBAR_WIDTH: f32 = 200.0;
+/// Width of the tab list, in logical pixels (Element's settings dialogs).
+const SIDEBAR_WIDTH: f32 = 220.0;
 
 /// Screen state. Empty while the dialog is closed.
 #[derive(Debug, Default)]
@@ -93,6 +94,20 @@ impl Section {
             Section::Bridges => t!("w6-room-settings-tab-bridges"),
             Section::Advanced => t!("w6-room-settings-tab-advanced"),
             Section::Extensions => t!("w6-room-settings-tab-extensions"),
+        }
+    }
+
+    /// The icon of the tab, `None` when no icon of the set fits it.
+    fn icon(self) -> Option<Icon> {
+        match self {
+            Section::General => Some(Icon::Settings),
+            Section::Security => Some(Icon::Shield),
+            Section::Visibility => Some(Icon::Public),
+            Section::Roles => Some(Icon::User),
+            Section::Notifications => Some(Icon::Notifications),
+            Section::Bridges => None,
+            Section::Advanced => Some(Icon::InlineCode),
+            Section::Extensions => None,
         }
     }
 }
@@ -301,7 +316,7 @@ impl State {
             .collect();
         let items: Vec<Tab<'_, Section>> = labels
             .iter()
-            .map(|(section, label)| Tab::new(*section, label.as_str(), None))
+            .map(|(section, label)| Tab::new(*section, label.as_str(), section.icon()))
             .collect();
         let sidebar: Element<'a, app::Message> =
             tabs::vertical(&items, &session.section, Message::Select)
@@ -348,11 +363,18 @@ impl State {
 
         row![
             container(sidebar).width(Length::Fixed(SIDEBAR_WIDTH)),
-            scrollable(container(body).padding(tokens.space.x4).width(Length::Fill))
-                .width(Length::Fill)
-                .height(Length::Fill),
+            scrollable(
+                container(body)
+                    .padding(Padding {
+                        right: tokens.space.x4,
+                        ..Padding::ZERO
+                    })
+                    .width(Length::Fill)
+            )
+            .width(Length::Fill)
+            .height(Length::Fill),
         ]
-        .spacing(tokens.space.x4)
+        .spacing(tokens.space.x15)
         .into()
     }
 
@@ -448,7 +470,7 @@ fn may_send_state(permissions: Option<&Permissions>, event_type: &str) -> bool {
 /// One line of text in `color`, at the body size.
 fn line<'a, M: 'a>(tokens: &Tokens, color: Color, content: String) -> Element<'a, M> {
     text(content)
-        .size(tokens.font.size_root)
+        .size(tokens.font.size_body_md)
         .color(color)
         .into()
 }
@@ -459,10 +481,11 @@ fn placeholder<'a, M: 'a>(content: String) -> Element<'a, M> {
     line(&tokens, tokens.colors.text_secondary, content)
 }
 
-/// A section heading.
+/// A section heading: semibold, in the primary text colour.
 fn heading<'a, M: 'a>(tokens: &Tokens, content: String) -> Element<'a, M> {
     text(content)
-        .size(tokens.font.size_heading_md)
+        .size(tokens.font.size_heading_sm)
+        .font(fonts::weight(tokens.font.weight_semibold))
         .color(tokens.colors.text_primary)
         .into()
 }
@@ -471,7 +494,7 @@ fn heading<'a, M: 'a>(tokens: &Tokens, content: String) -> Element<'a, M> {
 fn labelled<'a, M: 'a>(tokens: &Tokens, label: String, control: Element<'a, M>) -> Element<'a, M> {
     row![
         text(label)
-            .size(tokens.font.size_root)
+            .size(tokens.font.size_body_md)
             .color(tokens.colors.text_primary)
             .width(Length::Fill),
         control,
