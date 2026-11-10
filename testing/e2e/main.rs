@@ -9,4 +9,5 @@ mod login;
 mod messaging;
 mod perf;
 mod recovery;
+mod rooms;
 mod verification;
