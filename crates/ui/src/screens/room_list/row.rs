@@ -10,7 +10,7 @@ use iced::alignment::Vertical;
 use iced::widget::button::{self, Status};
 use iced::widget::text::Wrapping;
 use iced::widget::{button as button_widget, column, container, row, text};
-use iced::{Background, Element, Font, Length};
+use iced::{Background, Border, Element, Font, Length};
 use lattice_core::api::rooms::{Membership, RoomSummary};
 
 use crate::t;
@@ -21,6 +21,10 @@ use crate::widgets::time::{self, ClockFormat};
 
 /// The clock format of the times of the room list. Settings do not carry it yet, so 24 hours.
 const CLOCK_FORMAT: ClockFormat = ClockFormat::H24;
+
+/// Height of the content of a row, in logical pixels (Element's 44 px item). The two lines of
+/// text and the 32 px avatar fit in it.
+const ROW_HEIGHT: f32 = 44.0;
 
 /// Renders the row of `room`. `selected` gives it the selection background; `now_ms` is the
 /// clock the time is shown against. The whole row is a button that sends `on_press`.
@@ -62,13 +66,8 @@ pub fn view<'a, M: Clone + 'a>(
     let (preview, preview_colour) = if invite {
         (text(t!("w6-room-list-invited")), colors.text_action_accent)
     } else {
-        let colour = if unread {
-            colors.text_primary
-        } else {
-            colors.text_secondary
-        };
         let last_message = room.last_message.as_deref().unwrap_or("");
-        (text(last_message), colour)
+        (text(last_message), colors.text_secondary)
     };
     let preview = preview
         .size(tokens.font.size_body_sm)
@@ -82,38 +81,46 @@ pub fn view<'a, M: Clone + 'a>(
     let body = column![heading, footer]
         .spacing(tokens.space.x1)
         .width(Length::Fill);
-    let avatar: Element<'a, M> = Avatar::new(room.id.as_str(), Some(&room.name))
-        .square()
-        .view();
+    let avatar: Element<'a, M> = Avatar::new(room.id.as_str(), Some(&room.name)).view();
     let content = row![avatar, body]
         .spacing(tokens.space.x3)
         .align_y(Vertical::Center);
+    // The content is 44 px high; the button is the rounded box around it, and the
+    // outer container leaves the 4 px gap between rows and the 12 px margin on each side.
+    let content = container(content)
+        .height(ROW_HEIGHT)
+        .align_y(Vertical::Center)
+        .width(Length::Fill);
 
-    let selected_background = selected.then_some(colors.bg_subtle_secondary);
+    let selected_background = selected.then_some(colors.bg_action_tertiary_selected);
     let hovered_background = colors.bg_action_tertiary_hovered;
     let pressed_background = colors.bg_subtle_primary;
     let text_color = colors.text_primary;
-    button_widget(
-        container(content)
-            .padding([tokens.space.x2, tokens.space.x4])
-            .width(Length::Fill),
-    )
-    .on_press(on_press)
-    .padding(0)
-    .width(Length::Fill)
-    .style(move |_, status: Status| {
-        let background = match status {
-            Status::Pressed => Some(pressed_background),
-            Status::Hovered => Some(hovered_background),
-            Status::Active | Status::Disabled => selected_background,
-        };
-        button::Style {
-            background: background.map(Background::Color),
-            text_color,
-            ..button::Style::default()
-        }
-    })
-    .into()
+    let radius = tokens.radius.md;
+    let boxed = button_widget(content)
+        .on_press(on_press)
+        .padding([0.0, tokens.space.x2])
+        .width(Length::Fill)
+        .style(move |_, status: Status| {
+            let background = match status {
+                Status::Pressed => Some(pressed_background),
+                Status::Hovered => Some(hovered_background),
+                Status::Active | Status::Disabled => selected_background,
+            };
+            button::Style {
+                background: background.map(Background::Color),
+                text_color,
+                border: Border {
+                    radius: radius.into(),
+                    ..Border::default()
+                },
+                ..button::Style::default()
+            }
+        });
+    container(boxed)
+        .padding([tokens.space.x1, tokens.space.x3])
+        .width(Length::Fill)
+        .into()
 }
 
 /// The time shown on a row whose last activity is at `timestamp`, seen at `now_ms`, in `zone`.
@@ -130,7 +137,7 @@ fn badges<'a, M: 'a>(room: &RoomSummary) -> Element<'a, M> {
     } else if room.unread_count > 0 {
         badge::badge(count(room.unread_count), Kind::Highlight)
     } else if room.marked_unread {
-        badge::dot(Kind::Highlight)
+        badge::unread_dot()
     } else {
         badge::badge(0, Kind::Neutral)
     }

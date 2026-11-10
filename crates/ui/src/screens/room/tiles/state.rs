@@ -5,12 +5,16 @@
 //! event when it has one, else the sender's display name when the sender is the subject, else
 //! the user id.
 
+use iced::Element;
+use iced::widget::{column, container, row, text};
 use lattice_core::api::UserId;
 use lattice_core::api::timeline::{
     EventItem, MembershipChange, MembershipKind, ProfileChange, StateChange, TimelineContent,
 };
 
+use crate::app;
 use crate::t;
+use crate::theme::Tokens;
 
 /// Name shown for `user` in `event`: the display name of the sender when `user` is the sender
 /// (the only display name the event carries), the user id otherwise.
@@ -53,6 +57,25 @@ pub fn target_name(event: &EventItem, change: &MembershipChange) -> String {
         Some(name) if !name.trim().is_empty() => name.clone(),
         _ => name(event, &change.user),
     }
+}
+
+/// A membership, profile or state row drawn as one line of secondary text, with its detail
+/// line under it, indented to the text column of the messages.
+pub fn view<'a>(
+    main: String,
+    detail: Option<String>,
+    tokens: &Tokens,
+) -> Element<'a, app::Message> {
+    let colour = tokens.colors.text_secondary;
+    let mut lines = column![text(main).size(tokens.font.size_body_sm).color(colour)];
+    if let Some(detail) = detail {
+        lines = lines.push(text(detail).size(tokens.font.size_body_xs).color(colour));
+    }
+    let indent: Element<'a, app::Message> = super::indent(tokens);
+    // No horizontal padding: the indent alone puts the text in the text column of the messages.
+    container(row![indent, lines])
+        .padding([tokens.space.x1, 0.0])
+        .into()
 }
 
 fn membership(event: &EventItem, change: &MembershipChange) -> String {

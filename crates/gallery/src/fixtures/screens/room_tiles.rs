@@ -18,10 +18,16 @@ pub fn group_first() -> TimelineItemId {
     TimelineItemId("membership-1".to_owned())
 }
 
+/// Id of the first row of the creation run of the `creation` fixtures.
+pub fn creation_first() -> TimelineItemId {
+    TimelineItemId("created".to_owned())
+}
+
 /// The rows of the fixture `name`. Unknown names get the `state` rows.
 pub fn items(name: &str) -> Vec<TimelineItem> {
     match name {
         "messages" => messages(),
+        "creation" | "creation_expanded" => creation(),
         "memberships" | "memberships_expanded" => memberships(),
         "utd" => utd(),
         "redacted" => redacted(),
@@ -401,6 +407,50 @@ fn memberships() -> Vec<TimelineItem> {
             MembershipKind::Left,
         ),
         message("after", "@alice:example.org", Some("Alice"), "Welcome"),
+    ]
+}
+
+/// A new room: its creator creates it, enables the encryption, names and topics it and joins
+/// it, then another user welcomes the room. The creator's events are one run (`creation`).
+fn creation() -> Vec<TimelineItem> {
+    vec![
+        day("day-1"),
+        event(
+            "created",
+            "@alice:example.org",
+            Some("Alice"),
+            TimelineContent::State(StateChange::Created),
+        ),
+        event(
+            "encryption",
+            "@alice:example.org",
+            Some("Alice"),
+            TimelineContent::State(StateChange::Encryption),
+        ),
+        event(
+            "name",
+            "@alice:example.org",
+            Some("Alice"),
+            TimelineContent::State(StateChange::Name(Some("Team".to_owned()))),
+        ),
+        event(
+            "topic",
+            "@alice:example.org",
+            Some("Alice"),
+            TimelineContent::State(StateChange::Topic(Some("Weekly sync".to_owned()))),
+        ),
+        membership(
+            "creator-join",
+            "@alice:example.org",
+            "Alice",
+            MembershipKind::Joined,
+        ),
+        message(
+            "welcome",
+            "@bob:example.org",
+            Some("Bob"),
+            "Welcome to Team",
+        ),
     ]
 }
 

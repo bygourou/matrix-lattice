@@ -1,8 +1,12 @@
-//! Runs of consecutive membership and profile events, and the one-line summary of each run.
+//! Runs of consecutive membership and profile events, runs of the room creation, and the
+//! one-line summary of each run.
 //!
-//! A run is at least two membership or profile events in a row, with no other row between
-//! them (virtual rows included). Its first row shows the summary and the Expand / Collapse
-//! button; the others are hidden while the run is collapsed.
+//! A membership run is at least two membership or profile events in a row, with no other row
+//! between them (virtual rows included). A creation run (element-web's CreationGrouper) starts
+//! at the `State(Created)` event of a room and goes on over the state events its creator sends,
+//! and over the creator's own join and profile changes. Another user's events end it, as do
+//! messages and virtual rows. Its first row shows the summary and the Expand / Collapse button;
+//! the others are hidden while the run is collapsed.
 //!
 //! `Groups::new` runs on every timeline diff and stores no formatted text: per run it keeps
 //! the ids of its rows and, per row, the kind of change and the user. `text` builds the
@@ -10,13 +14,24 @@
 
 use std::collections::HashMap;
 
+use iced::widget::{Row, container, row};
+use iced::{Element, alignment::Vertical};
 use lattice_core::api::UserId;
 use lattice_core::api::timeline::{
-    MembershipKind, TimelineContent, TimelineItem, TimelineItemId, TimelineItemKind,
+    MembershipKind, StateChange, TimelineContent, TimelineItem, TimelineItemId, TimelineItemKind,
 };
 
 use super::state;
+use crate::app;
 use crate::t;
+use crate::theme::Tokens;
+use crate::widgets::avatar::Avatar;
+use crate::widgets::button;
+
+/// Most users a membership summary shows an avatar of.
+const AVATARS: usize = 5;
+/// Side of the avatars of a membership summary (logical px).
+const AVATAR: f32 = 14.0;
 
 /// A run of grouped rows.
 #[derive(Debug, Clone)]
@@ -25,8 +40,27 @@ pub struct Run {
     pub first: TimelineItemId,
     /// Ids of all the rows of the run, in order.
     pub ids: Vec<TimelineItemId>,
-    /// One change per row, in order.
+    /// What the run is about.
+    kind: Kind,
+    /// One change per row, in order. Empty for a creation run.
     changes: Vec<Change>,
+}
+
+/// What a run is about.
+#[derive(Debug, Clone)]
+enum Kind {
+    /// Membership and profile changes.
+    Membership,
+    /// The creation of the room, summarised with the name of its creator.
+    Creation { name: String },
+}
+
+/// The creator of a room, from its `State(Created)` event.
+#[derive(Debug, Clone)]
+struct Creator {
+    user: UserId,
+    /// The name shown for `user` in the summary.
+    name: String,
 }
 
 /// What one row of a run did, and to whom.
@@ -50,14 +84,27 @@ impl Groups {
     pub fn new<'a>(items: impl IntoIterator<Item = &'a TimelineItem>) -> Self {
         let mut groups = Self::default();
         let mut run: Vec<&TimelineItem> = Vec::new();
+        // The creator of the open run, when it is a creation run.
+        let mut creator: Option<Creator> = None;
         for item in items {
-            if is_grouped(item) {
+            let continues = match (&creator, run.is_empty()) {
+                (Some(open), _) => continues_creation(item, &open.user),
+                (None, false) => is_grouped(item),
+                (None, true) => false,
+            };
+            if continues {
                 run.push(item);
-            } else {
-                groups.close(&mut run);
+                continue;
+            }
+            groups.close(&mut run, creator.take());
+            if let Some(found) = created_by(item) {
+                creator = Some(found);
+                run.push(item);
+            } else if is_grouped(item) {
+                run.push(item);
             }
         }
-        groups.close(&mut run);
+        groups.close(&mut run, creator.take());
         groups
     }
 
@@ -73,24 +120,33 @@ impl Groups {
             .and_then(|&index| self.runs.get(index))
     }
 
-    /// Stores the run being read as a group when it has at least two rows.
-    fn close(&mut self, run: &mut Vec<&TimelineItem>) {
+    /// Stores the run being read as a group when it has at least two rows. `creator` is set
+    /// for a creation run.
+    fn close(&mut self, run: &mut Vec<&TimelineItem>, creator: Option<Creator>) {
         if run.len() >= 2 {
             let index = self.runs.len();
             for item in run.iter() {
                 self.member_of.insert(item.id.clone(), index);
             }
+            let (kind, changes) = match creator {
+                Some(creator) => (Kind::Creation { name: creator.name }, Vec::new()),
+                None => (
+                    Kind::Membership,
+                    run.iter().filter_map(|item| change_of(item)).collect(),
+                ),
+            };
             self.runs.push(Run {
                 first: run[0].id.clone(),
                 ids: run.iter().map(|item| item.id.clone()).collect(),
-                changes: run.iter().filter_map(|item| change_of(item)).collect(),
+                kind,
+                changes,
             });
         }
         run.clear();
     }
 }
 
-/// Whether the row can be part of a run.
+/// Whether the row can be part of a membership run.
 fn is_grouped(item: &TimelineItem) -> bool {
     matches!(
         &item.kind,
@@ -100,6 +156,38 @@ fn is_grouped(item: &TimelineItem) -> bool {
                 TimelineContent::Membership(_) | TimelineContent::ProfileChange(_)
             )
     )
+}
+
+/// The creator of the room, when the row is its `State(Created)` event. The row starts a
+/// creation run.
+fn created_by(item: &TimelineItem) -> Option<Creator> {
+    let TimelineItemKind::Event(event) = &item.kind else {
+        return None;
+    };
+    matches!(event.content, TimelineContent::State(StateChange::Created)).then(|| Creator {
+        user: event.sender.clone(),
+        name: state::name(event, &event.sender),
+    })
+}
+
+/// Whether the row can be part of the creation run of `creator`: a state event the creator
+/// sends, or the creator's own join or profile change (the other members end the run, as do
+/// the messages).
+fn continues_creation(item: &TimelineItem, creator: &UserId) -> bool {
+    let TimelineItemKind::Event(event) = &item.kind else {
+        return false;
+    };
+    if event.sender != *creator {
+        return false;
+    }
+    match &event.content {
+        TimelineContent::State(_) => true,
+        TimelineContent::Membership(change) => {
+            change.change == MembershipKind::Joined && change.user == *creator
+        }
+        TimelineContent::ProfileChange(change) => change.user == *creator,
+        _ => false,
+    }
 }
 
 /// The change a grouped row made. `None` for the other rows.
@@ -168,9 +256,13 @@ fn bucket_of(kind: MembershipKind) -> Bucket {
     }
 }
 
-/// "5 membership changes: Bob and 2 others joined, Erin left". Each user is named once per
+/// The summary of a run. A creation run: "Alice created and configured the room." A membership
+/// run: "5 membership changes: Bob and 2 others joined, Erin left", each user named once per
 /// kind of change.
 pub fn text(run: &Run) -> String {
+    if let Kind::Creation { name } = &run.kind {
+        return t!("w11-timeline-created-and-configured", name = name.as_str());
+    }
     let mut buckets: Vec<(Bucket, Vec<&Change>)> = Vec::new();
     for change in &run.changes {
         match buckets
@@ -322,13 +414,194 @@ fn clause(bucket: Bucket, changes: &[&Change]) -> String {
     }
 }
 
+/// The summary line of a run, with the button that expands or collapses it. The line is
+/// indented to the text column of the messages. A membership run shows the avatars of up to
+/// five of its users before the text.
+pub fn header<'a>(run: &Run, open: bool, tokens: &Tokens) -> Element<'a, app::Message> {
+    let label = if open {
+        t!("w6-tile-collapse")
+    } else {
+        t!("w6-tile-expand")
+    };
+    let toggle = button::link(
+        &label,
+        Some(super::wrap(super::Message::ToggleGroup(run.first.clone()))),
+    );
+    let mut line = Row::new()
+        .spacing(tokens.space.x2)
+        .align_y(Vertical::Center);
+    let mut users: Vec<&Change> = Vec::new();
+    for change in &run.changes {
+        if users.len() == AVATARS {
+            break;
+        }
+        if !users.iter().any(|known| known.user == change.user) {
+            users.push(change);
+        }
+    }
+    if !users.is_empty() {
+        let avatars: Vec<Element<'a, app::Message>> = users
+            .iter()
+            .map(|change| {
+                Avatar::new(change.user.as_str(), Some(change.name.as_str()))
+                    .size(AVATAR)
+                    .view()
+            })
+            .collect();
+        line = line.push(row(avatars).spacing(tokens.space.x1));
+    }
+    line = line
+        .push(
+            iced::widget::text(text(run))
+                .size(tokens.font.size_body_sm)
+                .color(tokens.colors.text_secondary),
+        )
+        .push(toggle);
+    let indent: Element<'a, app::Message> = super::indent(tokens);
+    container(row![indent, line])
+        .padding([tokens.space.x1, 0.0])
+        .into()
+}
+
 #[cfg(test)]
 mod tests {
     use lattice_core::api::UserId;
-    use lattice_core::api::timeline::{MembershipChange, ProfileChange, VirtualItem};
+    use lattice_core::api::timeline::{MembershipChange, ProfileChange, StateChange, VirtualItem};
 
     use super::*;
     use crate::screens::room::tiles::testing::item;
+
+    /// The room creation of `@alice:x`, named Alice.
+    fn created() -> TimelineItem {
+        state_of("@alice:x", StateChange::Created)
+    }
+
+    /// A state event of `sender`, named Alice when it is alice.
+    fn state_of(sender: &str, change: StateChange) -> TimelineItem {
+        let name = (sender == "@alice:x").then_some("Alice");
+        item(sender, name, TimelineContent::State(change))
+    }
+
+    /// The join of `user`, made by `user` itself.
+    fn joined_by_self(user: &str) -> TimelineItem {
+        item(
+            user,
+            None,
+            TimelineContent::Membership(MembershipChange {
+                user: UserId::from(user),
+                change: MembershipKind::Joined,
+                reason: None,
+                user_name: None,
+            }),
+        )
+    }
+
+    #[test]
+    fn creation_run_takes_the_creators_state_events_and_join() {
+        let items = vec![
+            created(),
+            state_of("@alice:x", StateChange::Encryption),
+            joined_by_self("@alice:x"),
+            state_of("@alice:x", StateChange::Name(Some("Team".to_owned()))),
+            state_of("@alice:x", StateChange::JoinRules),
+        ];
+        let groups = Groups::new(&items);
+        for item in &items {
+            let run = groups.group_of(&item.id).expect("grouped");
+            assert_eq!(run.first, items[0].id);
+        }
+        assert_eq!(summary_of(&items), "Alice created and configured the room.");
+    }
+
+    #[test]
+    fn another_users_join_ends_the_creation_run() {
+        let items = vec![
+            created(),
+            state_of("@alice:x", StateChange::Name(Some("Team".to_owned()))),
+            joined_by_self("@bob:x"),
+            joined_by_self("@carol:x"),
+        ];
+        let groups = Groups::new(&items);
+        let run = groups.group_of(&items[0].id).expect("creation run");
+        assert_eq!(run.ids.len(), 2);
+        assert_eq!(text(run), "Alice created and configured the room.");
+        // Bob and Carol start a membership run of their own.
+        let joins = groups.group_of(&items[2].id).expect("membership run");
+        assert_eq!(joins.first, items[2].id);
+        assert_eq!(joins.ids.len(), 2);
+    }
+
+    #[test]
+    fn a_message_ends_the_creation_run() {
+        let items = vec![
+            created(),
+            state_of("@alice:x", StateChange::Encryption),
+            message(),
+            state_of("@alice:x", StateChange::Topic(Some("Hi".to_owned()))),
+        ];
+        let groups = Groups::new(&items);
+        assert_eq!(
+            groups.group_of(&items[0].id).map(|run| run.ids.len()),
+            Some(2)
+        );
+        assert!(groups.group_of(&items[3].id).is_none());
+    }
+
+    #[test]
+    fn a_state_event_of_another_user_ends_the_creation_run() {
+        let items = vec![
+            created(),
+            state_of("@alice:x", StateChange::Name(Some("Team".to_owned()))),
+            state_of("@bob:x", StateChange::Topic(Some("Hi".to_owned()))),
+            state_of("@alice:x", StateChange::JoinRules),
+        ];
+        let groups = Groups::new(&items);
+        assert_eq!(
+            groups.group_of(&items[0].id).map(|run| run.ids.len()),
+            Some(2)
+        );
+        assert!(groups.group_of(&items[3].id).is_none());
+    }
+
+    #[test]
+    fn a_lone_creation_is_not_a_run() {
+        let items = vec![created(), message()];
+        let groups = Groups::new(&items);
+        assert!(groups.group_of(&items[0].id).is_none());
+        let alone = vec![created()];
+        assert!(Groups::new(&alone).group_of(&alone[0].id).is_none());
+    }
+
+    #[test]
+    fn creation_summary_names_the_creator() {
+        let items = vec![created(), state_of("@alice:x", StateChange::Encryption)];
+        assert_eq!(summary_of(&items), "Alice created and configured the room.");
+    }
+
+    #[test]
+    fn creators_own_join_is_part_of_the_creation_run() {
+        let items = vec![created(), joined_by_self("@alice:x")];
+        assert_eq!(summary_of(&items), "Alice created and configured the room.");
+    }
+
+    #[test]
+    fn membership_run_before_a_creation_is_kept() {
+        let items = vec![
+            joined("@b:x"),
+            joined("@c:x"),
+            created(),
+            state_of("@alice:x", StateChange::Encryption),
+        ];
+        let groups = Groups::new(&items);
+        assert_eq!(
+            groups.group_of(&items[0].id).map(|run| run.ids.len()),
+            Some(2)
+        );
+        assert_eq!(
+            groups.group_of(&items[2].id).map(|run| &run.first),
+            Some(&items[2].id)
+        );
+    }
 
     fn joined(user: &str) -> TimelineItem {
         membership(user, MembershipKind::Joined)
