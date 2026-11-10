@@ -3,9 +3,11 @@
 
 use std::collections::HashMap;
 use std::io::Cursor;
+use std::time::Duration;
 
 use image::codecs::jpeg::JpegEncoder;
-use image::{DynamicImage, ImageFormat, ImageReader, Limits};
+use image::metadata::Orientation;
+use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader, Limits};
 use matrix_sdk::attachment::{
     AttachmentInfo, BaseAudioInfo, BaseFileInfo, BaseImageInfo, BaseVideoInfo, Thumbnail,
 };
@@ -113,19 +115,32 @@ async fn queue(reg: &Registry, upload: Upload, ctx: &CoreCtx) -> Result<(), Erro
     result.map_err(|err| TimelineError::from(err).kind())
 }
 
+/// How long the upload size limit may take to be read before the file is queued without it.
+/// Offline, the SDK checks again when it uploads.
+const UPLOAD_LIMIT_WAIT: Duration = Duration::from_secs(2);
+
 /// Refuses a file over the server's upload limit, before anything is decoded or queued. When
-/// the limit cannot be read, nothing is refused here: the SDK checks again at upload.
+/// the limit cannot be read in time, nothing is refused here: the SDK checks again at upload.
 async fn check_upload_size(ctx: &CoreCtx, len: usize) -> Result<(), ErrorKind> {
     // Not logged in: `queue` reports it with the other client checks.
     let Some(client) = ctx.client() else {
         return Ok(());
     };
-    let max = match client.load_or_fetch_max_upload_size().await {
-        Ok(max) => u64::from(max),
-        Err(err) => {
+    let limit =
+        tokio::time::timeout(UPLOAD_LIMIT_WAIT, client.load_or_fetch_max_upload_size()).await;
+    let max = match limit {
+        Ok(Ok(max)) => u64::from(max),
+        Ok(Err(err)) => {
             tracing::debug!(
                 ?err,
                 "upload size limit unknown, the SDK checks it at upload"
+            );
+            return Ok(());
+        }
+        Err(elapsed) => {
+            tracing::debug!(
+                ?elapsed,
+                "upload size limit not read in time, the SDK checks it at upload"
             );
             return Ok(());
         }
@@ -184,9 +199,7 @@ const MAX_META_BYTES: usize = 20 * 1024 * 1024;
 const MAX_DECODE_ALLOC: u64 = 256 * 1024 * 1024;
 /// The most pixels per side the decoder accepts.
 const MAX_SIDE: u32 = 16_384;
-/// An image wider or taller than this gets a thumbnail (width, height).
-const THUMB_TRIGGER: (u32, u32) = (800, 600);
-/// The box a thumbnail fits in (width, height).
+/// An image wider than 800 or taller than 600 gets a thumbnail, fitted in this box (width, height).
 const THUMB_BOX: (u32, u32) = (800, 600);
 /// The JPEG quality of a thumbnail of an image without alpha.
 const JPEG_QUALITY: u8 = 80;
@@ -210,33 +223,44 @@ struct Thumb {
 }
 
 /// The image metadata of an `image/*` upload (not SVG), read on a blocking task so the decode
-/// does not hold up the runtime. No metadata for other types, big files, or a failed decode.
+/// does not hold up the runtime. No metadata for other types, or when the decode fails.
 async fn image_meta_for(mime: &str, bytes: &[u8]) -> Option<ImageMeta> {
+    // The size guard is also here so a big image is not copied only to be skipped.
     if family(mime) != "image" || is_svg(mime) || bytes.len() > MAX_META_BYTES {
         return None;
     }
     let owned = bytes.to_vec();
-    tokio::task::spawn_blocking(move || image_meta(&owned))
-        .await
-        .ok()
-        .flatten()
+    match tokio::task::spawn_blocking(move || image_meta(&owned)).await {
+        Ok(meta) => meta,
+        Err(err) => {
+            tracing::debug!(?err, "image metadata task did not finish");
+            None
+        }
+    }
 }
 
-/// The size, blurhash and thumbnail of an image file. `None` when the bytes are not an image
-/// the decoder reads within its limits.
+/// The size, blurhash and thumbnail of an image file, turned as its Exif orientation says. `None`
+/// when the bytes are not an image the decoder reads within its limits.
 fn image_meta(bytes: &[u8]) -> Option<ImageMeta> {
     if bytes.len() > MAX_META_BYTES {
         return None;
     }
-    let mut reader = ImageReader::new(Cursor::new(bytes))
-        .with_guessed_format()
-        .ok()?;
     let mut limits = Limits::default();
     limits.max_alloc = Some(MAX_DECODE_ALLOC);
     limits.max_image_width = Some(MAX_SIDE);
     limits.max_image_height = Some(MAX_SIDE);
-    reader.limits(limits);
-    let img = reader.decode().ok()?;
+    let mut reader = ImageReader::new(Cursor::new(bytes))
+        .with_guessed_format()
+        .ok()?;
+    reader.limits(limits.clone());
+    let mut decoder = reader.into_decoder().ok()?;
+    let orientation = decoder.orientation().unwrap_or(Orientation::NoTransforms);
+    // What `ImageReader::decode` does before it reads the pixels: the pixel buffer counts
+    // against the allocation limit, and the decoder is given what is left.
+    limits.reserve(decoder.total_bytes()).ok()?;
+    decoder.set_limits(limits).ok()?;
+    let mut img = DynamicImage::from_decoder(decoder).ok()?;
+    img.apply_orientation(orientation);
     Some(ImageMeta {
         width: img.width(),
         height: img.height(),
@@ -245,26 +269,21 @@ fn image_meta(bytes: &[u8]) -> Option<ImageMeta> {
     })
 }
 
-/// The BlurHash of an image, from a 32×32 preview (4×3 components). `None` if the preview
-/// buffer does not hold exactly its pixels.
+/// The BlurHash of an image, from a 32×32 preview (4×3 components). `None` if the encoder
+/// refuses the preview.
 fn blurhash_of(img: &DynamicImage) -> Option<String> {
     let preview = img.thumbnail(32, 32).to_rgba8();
     let (width, height) = preview.dimensions();
-    let raw = preview.as_raw();
-    if raw.len() != (width as usize) * (height as usize) * 4 {
-        return None;
-    }
-    blurhash::encode(4, 3, width, height, raw).ok()
+    blurhash::encode(4, 3, width, height, preview.as_raw()).ok()
 }
 
 /// A thumbnail of an image wider than 800 or taller than 600, fitted in 800×600. It is PNG when
 /// the image has alpha, JPEG otherwise, and is kept only when smaller than the original bytes.
 fn thumbnail_of(img: &DynamicImage, original: &[u8]) -> Option<Thumb> {
-    let (trigger_width, trigger_height) = THUMB_TRIGGER;
-    if img.width() <= trigger_width && img.height() <= trigger_height {
+    let (box_width, box_height) = THUMB_BOX;
+    if img.width() <= box_width && img.height() <= box_height {
         return None;
     }
-    let (box_width, box_height) = THUMB_BOX;
     let small = img.thumbnail(box_width, box_height);
     let (width, height) = (small.width(), small.height());
     let mut data = Vec::new();
@@ -423,7 +442,6 @@ impl Throttle {
 mod tests {
     use std::pin::pin;
     use std::sync::Arc;
-    use std::time::Duration;
 
     use futures_util::StreamExt;
     use image::{Rgb, RgbImage, Rgba, RgbaImage};
@@ -601,6 +619,56 @@ mod tests {
                     "file too large: the server takes at most 3 bytes".to_owned()
                 ),
             })
+        );
+        // Nothing is queued for a refused file.
+        let queued = await_event(&mut rx, Duration::from_millis(200), |evt| {
+            matches!(evt, Event::Timeline(TimelineEvt::Queued { .. }))
+        })
+        .await;
+        assert_eq!(queued, None);
+    }
+
+    #[tokio::test]
+    async fn file_at_the_limit_is_accepted() {
+        let (server, client) = logged_in_room().await;
+        let (_dir, ctx, mut rx) = context(&client);
+        server.mock_room_state_encryption().plain().mount().await;
+        server.mock_media_config().ok(uint!(4)).mount().await;
+        server
+            .mock_authenticated_media_config()
+            .ok(uint!(4))
+            .mount()
+            .await;
+        server
+            .mock_upload()
+            .ok(mxc_uri!("mxc://localhost/pixel"))
+            .mount()
+            .await;
+        server
+            .mock_room_send()
+            .ok(event_id!("$sent:localhost"))
+            .mount()
+            .await;
+        let request = RequestId::next();
+
+        // `upload` sends 4 bytes: exactly the limit.
+        send(
+            &Registry::default(),
+            upload(request, "pixel.png", "image/png"),
+            &ctx,
+        )
+        .await;
+
+        let got = await_event(&mut rx, TIMEOUT, |evt| {
+            matches!(evt, Event::Timeline(TimelineEvt::Queued { .. }))
+        })
+        .await;
+        assert_eq!(
+            got,
+            Some(Event::Timeline(TimelineEvt::Queued {
+                request,
+                room: RoomId::from(ROOM),
+            }))
         );
     }
 
@@ -784,8 +852,93 @@ mod tests {
         let meta = image_meta(&bytes).unwrap();
 
         assert_eq!((meta.width, meta.height), (100, 50));
-        assert!(meta.blurhash.is_some());
+        // 4×3 components: one size, one maximum, four for the DC and two per AC component.
+        assert_eq!(meta.blurhash.as_deref().map(str::len), Some(28));
         assert!(meta.thumbnail.is_none());
+    }
+
+    #[test]
+    fn png_with_alpha_gets_a_png_thumbnail() {
+        let bytes = png(&DynamicImage::from(RgbaImage::from_fn(
+            2000,
+            1000,
+            |x, y| Rgba([(x % 256) as u8, (y % 256) as u8, 90, 128]),
+        )));
+
+        let thumb = image_meta(&bytes).unwrap().thumbnail.unwrap();
+
+        assert_eq!(thumb.mime, "image/png");
+        assert!(thumb.data.starts_with(b"\x89PNG"), "{thumb:?}");
+        assert!(thumb.width <= 800 && thumb.height <= 600, "{thumb:?}");
+        assert!(thumb.data.len() < bytes.len());
+    }
+
+    #[test]
+    fn info_for_fills_image_meta() {
+        let meta = ImageMeta {
+            width: 3,
+            height: 2,
+            blurhash: Some("LEHV6nWB2yk8".to_owned()),
+            thumbnail: None,
+        };
+
+        let info = info_for("image/png", UInt::new(4), Some(&meta));
+
+        assert!(matches!(
+            info,
+            AttachmentInfo::Image(info)
+                if info.width == Some(uint!(3))
+                    && info.height == Some(uint!(2))
+                    && info.blurhash.as_deref() == Some("LEHV6nWB2yk8")
+        ));
+    }
+
+    #[tokio::test]
+    async fn svg_has_no_meta() {
+        let bytes = png(&DynamicImage::from(RgbImage::from_pixel(
+            10,
+            10,
+            Rgb([1, 2, 3]),
+        )));
+
+        // The same bytes are read as a PNG, so the SVG answer comes from the type alone.
+        assert!(image_meta_for("image/png", &bytes).await.is_some());
+        assert!(image_meta_for("image/svg+xml", &bytes).await.is_none());
+    }
+
+    /// A JPEG of `width`×`height` whose Exif holds `orientation` (the TIFF orientation tag).
+    fn jpeg_with_orientation(width: u32, height: u32, orientation: u16) -> Vec<u8> {
+        let mut jpeg = Vec::new();
+        DynamicImage::from(RgbImage::from_pixel(width, height, Rgb([200, 120, 40])))
+            .write_to(Cursor::new(&mut jpeg), ImageFormat::Jpeg)
+            .unwrap();
+        // "Exif\0\0", then a big-endian TIFF: its header, one IFD with the orientation entry
+        // (SHORT, count 1, left-justified value), and no next IFD.
+        let mut payload = b"Exif\0\0MM\0\x2a\0\0\0\x08".to_vec();
+        payload.extend_from_slice(&1u16.to_be_bytes());
+        payload.extend_from_slice(&0x0112u16.to_be_bytes());
+        payload.extend_from_slice(&3u16.to_be_bytes());
+        payload.extend_from_slice(&1u32.to_be_bytes());
+        payload.extend_from_slice(&[(orientation >> 8) as u8, orientation as u8, 0, 0]);
+        payload.extend_from_slice(&0u32.to_be_bytes());
+        // An APP1 segment right after SOI (FF D8); its length counts itself.
+        let length = u16::try_from(payload.len() + 2).unwrap();
+        let mut out = jpeg[..2].to_vec();
+        out.extend_from_slice(&[0xFF, 0xE1]);
+        out.extend_from_slice(&length.to_be_bytes());
+        out.extend_from_slice(&payload);
+        out.extend_from_slice(&jpeg[2..]);
+        out
+    }
+
+    #[test]
+    fn oriented_jpeg_reports_the_rotated_size() {
+        // Stored 40×20; orientation 6 is a quarter turn, so it is reported 20×40.
+        let turned = image_meta(&jpeg_with_orientation(40, 20, 6)).unwrap();
+        assert_eq!((turned.width, turned.height), (20, 40));
+        // Orientation 1 leaves the stored size alone.
+        let upright = image_meta(&jpeg_with_orientation(40, 20, 1)).unwrap();
+        assert_eq!((upright.width, upright.height), (40, 20));
     }
 
     #[test]
