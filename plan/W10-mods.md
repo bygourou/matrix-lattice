@@ -96,7 +96,7 @@ those are merged. Storage uses `rusqlite` + SQLCipher (D18).
   (default `http://127.0.0.1:8091`), language, credentials (keyring), disable native
   spellcheck (W7.11). Port `autocorrect/test.js` cases.
   Needs: 5.6c, 7.3, 7.11.
-- [ ] **10.13a Theme engine: model** (M2) — code in `ui/src/theme/custom/`; a theme =
+- [x] **10.13a Theme engine: model** (M2) — code in `ui/src/theme/custom/`; a theme =
   token overrides (Compound token
   names, e.g. `cpd-color-gray-100`) applied on the W5.2 `Tokens` value + optional
   background image + `glass` / `blurred_background` flags; themes stack in order.
@@ -104,6 +104,7 @@ those are merged. Storage uses `rusqlite` + SQLCipher (D18).
   declarations. The 3 bundled themes (oled, tokyo-night, vibrant-glass) converted by
   hand into `crates/ui/assets/themes/`, vibrant-glass background bundled (no Unsplash).
   Needs: 5.2.
+  JSON is our theme format (no toml dep); vibrant-glass background is a bundled gradient (no image fetched); URL import comes with 10.13b (core HTTP).
 - [ ] **10.13b Theme engine: settings tab** (M2) — list, enable, reorder, rename, edit,
   delete; say in the UI that non-token CSS is ignored.
   Needs: 10.13a, 6.12a.
