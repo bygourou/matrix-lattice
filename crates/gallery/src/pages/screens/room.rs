@@ -5,8 +5,8 @@
 
 use iced::Element;
 use lattice_core::api::rooms::{RoomsCmd, RoomsEvt};
-use lattice_core::api::timeline::TimelineEvt;
-use lattice_core::api::{Area, Command, ErrorKind, Event, ListDiff, RoomId};
+use lattice_core::api::timeline::{TimelineCmd, TimelineEvt};
+use lattice_core::api::{Area, Command, ErrorKind, Event, EventId, ListDiff, RoomId};
 use ui::app;
 use ui::extensions::{ExtCtx, Extensions};
 use ui::screens::call;
@@ -26,7 +26,9 @@ const TYPING_ROWS: usize = 4;
 /// preview failed), `left` (a room we left, with the Join button) and `replaced` (the joined room
 /// with its tombstone and the banner to the room that replaced it), and `date_entry_invalid` (the
 /// joined room with the jump-to-date dialog open, and a day refused with its error line, F34b),
-/// and `date_entry_empty` (the same dialog, empty and without an error line).
+/// and `date_entry_empty` (the same dialog, empty and without an error line), and `focused` (the
+/// joined room after a jump to an event above the live end: the event is highlighted and the
+/// "Jump to present" button shows, F27).
 pub fn page() -> Page {
     Page {
         name: "room",
@@ -42,6 +44,7 @@ pub fn page() -> Page {
             "replaced",
             "date_entry_invalid",
             "date_entry_empty",
+            "focused",
         ],
         build,
     }
@@ -99,6 +102,25 @@ fn build(fixture: &str) -> Box<dyn PageView> {
                     _ => iced::Task::none(),
                 };
             }
+        }
+        "focused" => {
+            state.open(fixtures::joined_room());
+            // The event is not loaded yet: the jump asks the core to focus on it, the core
+            // answers, then the timeline carries the event (the order of a real jump).
+            let _ = state.on_diff(ListDiff::Reset(fixtures::timeline_tail(TYPING_ROWS)));
+            let room = RoomId::from(fixtures::ROOM_ID);
+            let _ = state.jump_to(room.clone(), EventId::from(fixtures::JUMP_EVENT));
+            let request = state
+                .take_outbox()
+                .into_iter()
+                .find_map(|command| match command {
+                    Command::Timeline(TimelineCmd::Focus { request, .. }) => Some(request),
+                    _ => None,
+                });
+            if let Some(request) = request {
+                let _ = state.on_event(&Event::Timeline(TimelineEvt::Focused { request, room }));
+            }
+            let _ = state.on_diff(ListDiff::Reset(fixtures::timeline()));
         }
         "left" => state.open(fixtures::left_room()),
         "date_entry_empty" | "date_entry_invalid" => {
@@ -291,6 +313,19 @@ mod tests {
     fn invite_error_shows_the_error_line() {
         let out = dump("invite_error");
         assert!(out.contains("Could not load this invite."), "{out}");
+    }
+
+    #[test]
+    fn focused_shows_the_present_button_and_the_focused_event() {
+        let out = dump_uncapped("focused");
+        assert!(out.contains("Jump to present"), "{out}");
+        assert!(out.contains("Does the room list still fit"), "{out}");
+    }
+
+    #[test]
+    fn live_timeline_has_no_present_button() {
+        let out = dump_uncapped("default");
+        assert!(!out.contains("Jump to present"), "{out}");
     }
 
     #[test]

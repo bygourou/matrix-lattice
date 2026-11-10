@@ -22,7 +22,7 @@ use lattice_core::api::timeline::{
     TimelineItem, TimelineItemKind, VirtualItem,
 };
 use lattice_core::api::{
-    Command, Event, EventId, ListDiff, RequestId, RoomId, RoomsCmd, RoomsEvt, UserId,
+    Command, ErrorKind, Event, EventId, ListDiff, RequestId, RoomId, RoomsCmd, RoomsEvt, UserId,
 };
 
 use crate::app;
@@ -46,10 +46,29 @@ struct Jump {
     room: RoomId,
     /// The event to scroll to.
     event: EventId,
-    /// The focus request sent to the core; `None` while the room is not open yet.
-    request: Option<RequestId>,
     /// Whether the core answered the focus: the list then carries the event once it is loaded.
     confirmed: bool,
+}
+
+/// What a focus request asks the core for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Target {
+    /// Focus on an event: a jump to a message the timeline does not have yet.
+    Event(EventId),
+    /// Return to the live end: "Jump to present", or the return a jump to a loaded event
+    /// settles. `keep_highlight` is set when such a jump came after the request: that jump owns
+    /// the highlight, so the answer must not clear it.
+    Present { keep_highlight: bool },
+}
+
+/// The focus requests to the core. One is in flight at a time: the core may answer out of order,
+/// so a newer target waits in `queued` until the answer to the request in flight comes.
+#[derive(Debug, Default)]
+struct Focus {
+    /// The request the core is answering, and what it asked for.
+    in_flight: Option<(RequestId, Target)>,
+    /// The latest target asked for while a request was in flight: sent once it answers.
+    queued: Option<Target>,
 }
 
 /// Screen state.
@@ -95,6 +114,15 @@ pub struct State {
     date_search: Option<jump::Search>,
     /// The "Jump to date…" dialog, while it is open.
     date_entry: Option<jump::Entry>,
+    /// The event the last jump landed on, drawn on the selected background until the next
+    /// jump, the return to the live end (by the button or a scroll, when not focused), a failed
+    /// jump, or the room change.
+    highlighted: Option<EventId>,
+    /// Whether the core timeline is focused on an event rather than the live end (after a
+    /// jump's `Focused`): the "Jump to present" button shows while it is.
+    focused: bool,
+    /// The focus requests to the core: one in flight, and the latest target waiting after it.
+    focus: Focus,
 }
 
 impl Default for State {
@@ -119,6 +147,9 @@ impl Default for State {
             jump: None,
             date_search: None,
             date_entry: None,
+            highlighted: None,
+            focused: false,
+            focus: Focus::default(),
         }
     }
 }
@@ -138,6 +169,8 @@ pub enum Message {
     JumpToUnread,
     /// Scroll to the newest message.
     JumpToBottom,
+    /// Return from a jump to the live end: the core timeline is re-opened without focus.
+    JumpToPresent,
     /// The header's room info button.
     ToggleRightPanel,
     /// The header's search button.
@@ -229,16 +262,8 @@ impl State {
             Membership::Left | Membership::Knocked | Membership::Banned => {}
         }
         if let Some(jump) = pending.filter(|_| joined) {
-            let request = RequestId::next();
-            self.outbox.push(Command::Timeline(TimelineCmd::Focus {
-                request,
-                room: jump.room.clone(),
-                event: Some(jump.event.clone()),
-            }));
-            self.jump = Some(Jump {
-                request: Some(request),
-                ..jump
-            });
+            self.request_focus(jump.room.clone(), Target::Event(jump.event.clone()));
+            self.jump = Some(jump);
         }
         self.room = Some(room);
     }
@@ -252,7 +277,6 @@ impl State {
             self.jump = Some(Jump {
                 room,
                 event,
-                request: None,
                 confirmed: false,
             });
             return Task::none();
@@ -263,26 +287,145 @@ impl State {
         }
         match self.event_index(&event) {
             Some(index) => {
+                // The loaded event is highlighted now and the timeline stays where it is: no
+                // focus change, so no button. A focus in flight is settled, see below.
                 self.jump = None;
+                self.highlighted = Some(event);
+                self.settle_focus_for_loaded_jump();
                 let task = self.list.scroll_to(index).map(Message::Timeline);
                 self.after_list_change(task)
             }
             None => {
-                let request = RequestId::next();
-                self.outbox.push(Command::Timeline(TimelineCmd::Focus {
-                    request,
-                    room: room.clone(),
-                    event: Some(event.clone()),
-                }));
                 self.jump = Some(Jump {
-                    room,
-                    event,
-                    request: Some(request),
+                    room: room.clone(),
+                    event: event.clone(),
                     confirmed: false,
                 });
+                self.request_focus(room, Target::Event(event));
                 Task::none()
             }
         }
+    }
+
+    /// Returns the open joined room to its live end. The core is asked to re-open the timeline
+    /// without a focus; a jump still pending is dropped. The highlight and the button go when
+    /// the core answers, and the list scrolls to the newest message now.
+    fn jump_to_present(&mut self) -> Task<Message> {
+        let Some(room) = self.timeline_room().cloned() else {
+            return Task::none();
+        };
+        self.jump = None;
+        self.request_focus(
+            room,
+            Target::Present {
+                keep_highlight: false,
+            },
+        );
+        let task = self.list.scroll_to_end().map(Message::Timeline);
+        self.after_list_change(task)
+    }
+
+    /// Asks the core for `target` in `room`: sent now when no focus request is in flight, else
+    /// kept as the latest target to send once the request in flight answers.
+    fn request_focus(&mut self, room: RoomId, target: Target) {
+        if self.focus.in_flight.is_some() {
+            self.focus.queued = Some(target);
+        } else {
+            self.send_focus(room, target);
+        }
+    }
+
+    /// Sends the focus request for `target` in `room`, and keeps it in flight.
+    fn send_focus(&mut self, room: RoomId, target: Target) {
+        let request = RequestId::next();
+        let event = match &target {
+            Target::Event(event) => Some(event.clone()),
+            Target::Present { .. } => None,
+        };
+        self.outbox.push(Command::Timeline(TimelineCmd::Focus {
+            request,
+            room,
+            event,
+        }));
+        self.focus.in_flight = Some((request, target));
+    }
+
+    /// Settles the focus for a jump to a loaded event: the highlight is that jump's, and the core
+    /// must end at the live end. A focus to an event still in flight is followed by a return to
+    /// the live end; a return in flight keeps the highlight when it answers.
+    fn settle_focus_for_loaded_jump(&mut self) {
+        let Some((_, target)) = self.focus.in_flight.as_mut() else {
+            return;
+        };
+        match target {
+            Target::Event(_) => {
+                self.focus.queued = Some(Target::Present {
+                    keep_highlight: true,
+                });
+            }
+            Target::Present { keep_highlight } => {
+                *keep_highlight = true;
+                self.focus.queued = None;
+            }
+        }
+    }
+
+    /// Applies the answer to the focus request in flight: `failure` is the error it got, `None`
+    /// for `Focused`. An answer a newer target superseded only moves the core's focus flag, and
+    /// the newer target is sent after it. Returns the task of the scroll the answer asks for.
+    fn focus_answered(&mut self, failure: Option<&ErrorKind>) -> Task<Message> {
+        let Some((_, target)) = self.focus.in_flight.take() else {
+            return Task::none();
+        };
+        let superseded = self.focus.queued.is_some();
+        let task = match (target, failure) {
+            (Target::Event(event), None) => {
+                self.focused = true;
+                if superseded {
+                    Task::none()
+                } else {
+                    self.land_focused_jump(&event)
+                }
+            }
+            (Target::Event(_), Some(kind)) => {
+                if !superseded {
+                    self.jump = None;
+                    self.highlighted = None;
+                    self.intents.push(Intent::JumpNotice(jump_failure(kind)));
+                }
+                Task::none()
+            }
+            (Target::Present { keep_highlight }, None) => {
+                self.focused = false;
+                if !keep_highlight {
+                    self.highlighted = None;
+                }
+                Task::none()
+            }
+            (Target::Present { .. }, Some(_)) => {
+                self.intents
+                    .push(Intent::JumpNotice(jump::Notice::PresentFailed));
+                Task::none()
+            }
+        };
+        let task = self.after_list_change(task);
+        if let Some(target) = self.focus.queued.take()
+            && let Some(room) = self.timeline_room().cloned()
+        {
+            self.send_focus(room, target);
+        }
+        task
+    }
+
+    /// The core focused on `event` for the pending jump: the highlight goes on it, and the list
+    /// scrolls to it once it is loaded.
+    fn land_focused_jump(&mut self, event: &EventId) -> Task<Message> {
+        let Some(jump) = self.jump.as_mut().filter(|jump| jump.event == *event) else {
+            return Task::none();
+        };
+        jump.confirmed = true;
+        self.highlighted = Some(event.clone());
+        self.land_jump()
     }
 
     /// Closes the open room (logout, room left).
@@ -482,9 +625,12 @@ impl State {
             .is_some_and(|search| search.request == request)
     }
 
-    /// Whether the pending jump waits for the answer to the focus `request`.
-    fn jump_awaits(&self, request: RequestId) -> bool {
-        self.jump.as_ref().and_then(|jump| jump.request) == Some(request)
+    /// Whether the focus request in flight is `request`.
+    fn awaits_focus(&self, request: RequestId) -> bool {
+        self.focus
+            .in_flight
+            .as_ref()
+            .is_some_and(|(sent, _)| *sent == request)
     }
 
     /// The event of the open timeline with this key, if loaded.
@@ -537,20 +683,16 @@ impl State {
                 self.list.finish_edge(Edge::Start);
                 Task::none()
             }
-            Event::Timeline(TimelineEvt::Focused { request, .. }) if self.jump_awaits(*request) => {
-                if let Some(jump) = self.jump.as_mut() {
-                    jump.confirmed = true;
-                }
-                let task = self.land_jump();
-                self.after_list_change(task)
+            Event::Timeline(TimelineEvt::Focused { request, .. })
+                if self.awaits_focus(*request) =>
+            {
+                self.focus_answered(None)
             }
             Event::Error {
                 request: Some(request),
+                kind,
                 ..
-            } if self.jump_awaits(*request) => {
-                self.jump = None;
-                Task::none()
-            }
+            } if self.awaits_focus(*request) => self.focus_answered(Some(kind)),
             Event::Timeline(TimelineEvt::EventAt {
                 request,
                 room,
@@ -759,6 +901,7 @@ impl State {
                 let task = self.list.scroll_to_end().map(Message::Timeline);
                 self.after_list_change(task)
             }
+            Message::JumpToPresent => self.jump_to_present(),
             Message::ToggleRightPanel => {
                 self.intents.push(Intent::ToggleRightPanel);
                 Task::none()
@@ -871,6 +1014,9 @@ impl State {
         self.jump = None;
         self.date_search = None;
         self.date_entry = None;
+        self.highlighted = None;
+        self.focused = false;
+        self.focus = Focus::default();
         self.paginate_request = None;
         self.successor = None;
         self.successor_request = None;
@@ -902,8 +1048,12 @@ impl State {
     }
 
     /// Runs what a list change asks for: the edge requests and the read marker. Returns
-    /// `task` with them batched in.
+    /// `task` with them batched in. At the live end without a focus, the highlight goes: the
+    /// event it marks is in view, and nothing else would clear it.
     fn after_list_change(&mut self, task: Task<Message>) -> Task<Message> {
+        if self.list.anchor() == Anchor::Bottom && !self.focused {
+            self.highlighted = None;
+        }
         while let Some(edge) = self.list.take_edge_request() {
             self.request_edge(edge);
         }
@@ -983,9 +1133,16 @@ impl State {
         let call = ctx.call;
         let tile_state = &self.tiles;
         let tile_actions = &self.actions;
+        let highlighted = self.highlighted.as_ref();
+        let surface = tokens.colors.bg_subtle_secondary;
         let row = move |item: &'a TimelineItem| -> Element<'a, app::Message> {
             let ctx = ExtCtx { extras, call };
             let tile = tile_state.view(item, &room.id, ext, &ctx);
+            let tile = if is_highlighted(item, highlighted) {
+                highlight(tile, surface)
+            } else {
+                tile
+            };
             match &item.kind {
                 TimelineItemKind::Event(event) => {
                     tile_actions.decorate(&room.id, event, tile, ext, &ctx)
@@ -1014,7 +1171,9 @@ impl State {
     }
 
     /// The jump pills: to the first unread message while its marker is above the view, and
-    /// to the newest message once the user scrolled away from the bottom.
+    /// to the newest message once the user scrolled away from the bottom. While the timeline
+    /// is focused on a jumped-to event, the newest message is "Jump to present" instead: it
+    /// also returns the core timeline to the live end, which "Jump to latest" does not.
     fn jump_pills<'a>(&'a self) -> Element<'a, app::Message> {
         let tokens = theme::active();
         let mut pills = Column::new()
@@ -1028,7 +1187,12 @@ impl State {
                 Some(app::Message::Room(Message::JumpToUnread)),
             ));
         }
-        if self.list.anchor() == Anchor::Free {
+        if self.focused {
+            pills = pills.push(button::secondary(
+                &t!("w11-jump-present"),
+                Some(app::Message::Room(Message::JumpToPresent)),
+            ));
+        } else if self.list.anchor() == Anchor::Free {
             pills = pills.push(button::secondary(
                 &t!("w6-room-jump-bottom"),
                 Some(app::Message::Room(Message::JumpToBottom)),
@@ -1068,6 +1232,40 @@ impl State {
             })
             .unwrap_or_else(|| user.as_str().to_owned())
     }
+}
+
+/// The notice of a jump whose focus the core refused: the event is missing or out of reach when
+/// the core says so, the generic failure for any other error.
+fn jump_failure(kind: &ErrorKind) -> jump::Notice {
+    match kind {
+        ErrorKind::NotFound | ErrorKind::Forbidden => jump::Notice::EventUnavailable,
+        _ => jump::Notice::Failed,
+    }
+}
+
+/// Whether `item` is the event the last jump landed on.
+fn is_highlighted(item: &TimelineItem, highlighted: Option<&EventId>) -> bool {
+    match (&item.kind, highlighted) {
+        (TimelineItemKind::Event(event), Some(id)) => {
+            matches!(&event.key, EventKey::Remote(key) if key == id)
+        }
+        _ => false,
+    }
+}
+
+/// The tile of the event a jump landed on, on the selected background (the room list's
+/// selected row uses the same token).
+fn highlight<'a>(
+    tile: Element<'a, app::Message>,
+    surface: iced::Color,
+) -> Element<'a, app::Message> {
+    container(tile)
+        .width(Length::Fill)
+        .style(move |_| container::Style {
+            background: Some(surface.into()),
+            ..container::Style::default()
+        })
+        .into()
 }
 
 /// The typing line for `names`: "Alice is typing…", "Alice and Bob are typing…", or
@@ -1927,7 +2125,7 @@ mod tests {
         assert_eq!(room.as_str(), "!other:lattice.test");
         assert_eq!(event.as_ref(), Some(&EventId::from("$event")));
         assert_eq!(
-            state.jump.as_ref().and_then(|jump| jump.request),
+            state.focus.in_flight.as_ref().map(|(sent, _)| *sent),
             Some(*request)
         );
     }
@@ -2036,6 +2234,374 @@ mod tests {
         state.open(joined("!third:lattice.test"));
         assert!(state.jump.is_none());
         assert!(focus_requests(&state.take_outbox()).is_empty());
+    }
+
+    /// The joined room of the tests.
+    fn design_room() -> RoomId {
+        RoomId::from("!design:lattice.test")
+    }
+
+    /// A joined room with `$before` loaded and a jump to `target` (not loaded) under way: the
+    /// state and the request of its focus.
+    fn focus_pending(target: &str) -> (State, RequestId) {
+        let mut state = State::default();
+        state.open(joined("!design:lattice.test"));
+        let _ = state.on_diff(ListDiff::Reset(vec![message_item("$before")]));
+        state.take_outbox();
+        let _ = state.jump_to(design_room(), EventId::from(target));
+        let request = focus_requests(&state.take_outbox())
+            .into_iter()
+            .next()
+            .map(|(request, _, _)| request)
+            .expect("a focus request");
+        (state, request)
+    }
+
+    /// Answers `request` with `Focused` for the design room.
+    fn focused(state: &mut State, request: RequestId) {
+        let _ = state.on_event(&Event::Timeline(TimelineEvt::Focused {
+            request,
+            room: design_room(),
+        }));
+    }
+
+    #[test]
+    fn focused_sets_the_highlight_and_shows_the_button() {
+        let (mut state, request) = focus_pending("$target");
+        assert!(!state.focused);
+        focused(&mut state, request);
+        assert_eq!(state.highlighted, Some(EventId::from("$target")));
+        assert!(state.focused);
+    }
+
+    #[test]
+    fn focused_event_is_highlighted_once_loaded() {
+        let (mut state, request) = focus_pending("$target");
+        focused(&mut state, request);
+        let _ = state.on_diff(ListDiff::Reset(vec![
+            message_item("$before"),
+            message_item("$target"),
+        ]));
+        let target = state.event(&EventKey::Remote(EventId::from("$target")));
+        assert!(target.is_some());
+        assert!(is_highlighted(
+            &message_item("$target"),
+            state.highlighted.as_ref()
+        ));
+        assert!(!is_highlighted(
+            &message_item("$before"),
+            state.highlighted.as_ref()
+        ));
+    }
+
+    #[test]
+    fn jump_to_present_sends_focus_without_event_and_clears_on_its_answer() {
+        let (mut state, request) = focus_pending("$target");
+        focused(&mut state, request);
+        state.take_outbox();
+        let _ = state.update(Message::JumpToPresent);
+        let focuses = focus_requests(&state.take_outbox());
+        assert_eq!(focuses.len(), 1, "{focuses:?}");
+        let (present, room, event) = &focuses[0];
+        assert_eq!(room, &design_room());
+        assert_eq!(event, &None);
+        // Nothing is cleared on send: the core's answer does it.
+        assert!(state.focused);
+        assert_eq!(state.highlighted, Some(EventId::from("$target")));
+        focused(&mut state, *present);
+        assert!(!state.focused);
+        assert!(state.highlighted.is_none());
+        assert!(state.jump.is_none());
+    }
+
+    #[test]
+    fn jump_to_present_drops_a_pending_jump() {
+        let (mut state, request) = focus_pending("$target");
+        let _ = state.update(Message::JumpToPresent);
+        assert!(state.jump.is_none());
+        // The late answer to the jump moves the core's flag only: no highlight.
+        focused(&mut state, request);
+        assert!(state.highlighted.is_none());
+        assert!(state.focused);
+        // The return goes out after that answer, and its answer ends the focus.
+        let focuses = focus_requests(&state.take_outbox());
+        assert_eq!(focuses.len(), 1, "{focuses:?}");
+        assert_eq!(focuses[0].2, None);
+        focused(&mut state, focuses[0].0);
+        assert!(!state.focused);
+        assert!(state.highlighted.is_none());
+    }
+
+    #[test]
+    fn present_pressed_while_a_jump_is_in_flight_is_sent_after_its_answer() {
+        let (mut state, request) = focus_pending("$target");
+        let _ = state.update(Message::JumpToPresent);
+        assert!(focus_requests(&state.take_outbox()).is_empty());
+        focused(&mut state, request);
+        let focuses = focus_requests(&state.take_outbox());
+        assert_eq!(focuses.len(), 1, "{focuses:?}");
+        assert_eq!(focuses[0].2, None);
+    }
+
+    #[test]
+    fn present_error_keeps_the_button_and_pushes_the_notice() {
+        let (mut state, request) = focus_pending("$target");
+        focused(&mut state, request);
+        state.take_outbox();
+        let _ = state.update(Message::JumpToPresent);
+        let (present, _, _) = focus_requests(&state.take_outbox())
+            .into_iter()
+            .next()
+            .expect("a present request");
+        let _ = state.on_event(&Event::Error {
+            area: Area::Timeline,
+            request: Some(present),
+            kind: ErrorKind::Network,
+        });
+        assert_eq!(
+            state.take_intents(),
+            [Intent::JumpNotice(jump::Notice::PresentFailed)]
+        );
+        assert!(state.focused);
+        assert_eq!(state.highlighted, Some(EventId::from("$target")));
+    }
+
+    #[test]
+    fn second_jump_is_sent_after_the_first_answers_and_wins() {
+        let (mut state, first) = focus_pending("$first");
+        let _ = state.jump_to(design_room(), EventId::from("$second"));
+        assert!(focus_requests(&state.take_outbox()).is_empty());
+        focused(&mut state, first);
+        let focuses = focus_requests(&state.take_outbox());
+        assert_eq!(focuses.len(), 1, "{focuses:?}");
+        assert_eq!(focuses[0].2, Some(EventId::from("$second")));
+        assert!(
+            state.highlighted.is_none(),
+            "the first answer is superseded"
+        );
+        focused(&mut state, focuses[0].0);
+        assert_eq!(state.highlighted, Some(EventId::from("$second")));
+        assert!(state.focused);
+    }
+
+    #[test]
+    fn loaded_jump_while_a_focus_is_in_flight_ends_at_the_live_end() {
+        let (mut state, target) = focus_pending("$target");
+        // `$after` is newer than `$before`, so the jump below is not to the newest row.
+        let _ = state.on_diff(ListDiff::Reset(vec![
+            message_item("$before"),
+            message_item("$after"),
+        ]));
+        let _ = state.jump_to(design_room(), EventId::from("$before"));
+        assert_eq!(state.highlighted, Some(EventId::from("$before")));
+        assert!(focus_requests(&state.take_outbox()).is_empty());
+        focused(&mut state, target);
+        let focuses = focus_requests(&state.take_outbox());
+        assert_eq!(focuses.len(), 1, "{focuses:?}");
+        assert_eq!(focuses[0].2, None);
+        assert_eq!(state.highlighted, Some(EventId::from("$before")));
+        focused(&mut state, focuses[0].0);
+        assert!(!state.focused);
+        assert_eq!(state.highlighted, Some(EventId::from("$before")));
+    }
+
+    #[test]
+    fn found_event_is_focused_then_highlighted_with_the_button() {
+        let (mut state, request) = searching(jump::Choice::LastWeek);
+        let _ = state.on_event(&event_at(request, DATE_ROOM, Some("$target")));
+        let focuses = focus_requests(&state.take_outbox());
+        assert_eq!(focuses.len(), 1, "{focuses:?}");
+        assert_eq!(focuses[0].2, Some(EventId::from("$target")));
+        assert!(state.highlighted.is_none());
+        focused(&mut state, focuses[0].0);
+        assert_eq!(state.highlighted, Some(EventId::from("$target")));
+        assert!(state.focused);
+    }
+
+    /// A jump to the newest loaded event lands at the live end, so its highlight goes at once:
+    /// the list is at the bottom and the core is not focused.
+    #[test]
+    fn jump_to_the_newest_loaded_event_clears_its_highlight_at_once() {
+        let mut state = State::default();
+        state.open(joined("!design:lattice.test"));
+        let _ = state.on_diff(ListDiff::Reset(vec![
+            message_item("$before"),
+            message_item("$target"),
+        ]));
+        state.take_outbox();
+        let _ = state.jump_to(design_room(), EventId::from("$target"));
+        assert_eq!(state.list.anchor(), Anchor::Bottom);
+        assert!(state.highlighted.is_none());
+    }
+
+    #[test]
+    fn focus_error_pushes_the_notice_and_keeps_the_live_state() {
+        let (mut state, request) = focus_pending("$target");
+        let _ = state.on_event(&Event::Error {
+            area: Area::Timeline,
+            request: Some(request),
+            kind: ErrorKind::NotFound,
+        });
+        assert_eq!(
+            state.take_intents(),
+            [Intent::JumpNotice(jump::Notice::EventUnavailable)]
+        );
+        assert!(state.jump.is_none());
+        assert!(state.highlighted.is_none());
+        assert!(!state.focused);
+    }
+
+    /// A failed jump clears the highlight of the previous jump, and the focus stays on:
+    /// the core is still focused on the live end of a previous jump.
+    #[test]
+    fn focus_error_clears_the_highlight_and_keeps_the_focus() {
+        let (mut state, request) = focus_pending("$target");
+        focused(&mut state, request);
+        state.take_outbox();
+        let _ = state.jump_to(design_room(), EventId::from("$other"));
+        let (request, _, _) = focus_requests(&state.take_outbox())
+            .into_iter()
+            .next()
+            .expect("a focus request");
+        let _ = state.on_event(&Event::Error {
+            area: Area::Timeline,
+            request: Some(request),
+            kind: ErrorKind::NotFound,
+        });
+        assert!(state.highlighted.is_none());
+        assert!(state.focused);
+        assert_eq!(
+            state.take_intents(),
+            [Intent::JumpNotice(jump::Notice::EventUnavailable)]
+        );
+    }
+
+    #[test]
+    fn jump_to_loaded_event_highlights_it_and_keeps_the_focus() {
+        let (mut state, request) = focus_pending("$target");
+        focused(&mut state, request);
+        let _ = state.on_diff(ListDiff::Reset(vec![
+            message_item("$before"),
+            message_item("$target"),
+        ]));
+        let _ = state.jump_to(design_room(), EventId::from("$before"));
+        assert_eq!(state.highlighted, Some(EventId::from("$before")));
+        assert!(state.focused);
+    }
+
+    #[test]
+    fn jump_to_loaded_event_without_a_focus_highlights_it_and_asks_nothing() {
+        let mut state = State::default();
+        state.open(joined("!design:lattice.test"));
+        let _ = state.on_diff(ListDiff::Reset(vec![
+            message_item("$before"),
+            message_item("$target"),
+        ]));
+        state.take_outbox();
+        let _ = state.jump_to(design_room(), EventId::from("$before"));
+        assert_eq!(state.highlighted, Some(EventId::from("$before")));
+        assert!(!state.focused);
+        assert!(focus_requests(&state.take_outbox()).is_empty());
+    }
+
+    #[test]
+    fn highlight_clears_at_the_live_end_when_not_focused() {
+        let mut state = State::default();
+        state.open(joined("!design:lattice.test"));
+        let _ = state.on_diff(ListDiff::Reset(vec![
+            message_item("$before"),
+            message_item("$target"),
+        ]));
+        state.take_outbox();
+        let _ = state.jump_to(design_room(), EventId::from("$before"));
+        assert_eq!(state.list.anchor(), Anchor::Free);
+        assert!(state.highlighted.is_some());
+        let _ = state.update(Message::JumpToBottom);
+        assert_eq!(state.list.anchor(), Anchor::Bottom);
+        assert!(state.highlighted.is_none());
+    }
+
+    #[test]
+    fn highlight_stays_at_the_live_end_while_focused() {
+        let (mut state, request) = focus_pending("$target");
+        focused(&mut state, request);
+        assert!(state.focused);
+        assert_eq!(state.highlighted, Some(EventId::from("$target")));
+        let _ = state.update(Message::JumpToBottom);
+        assert_eq!(state.highlighted, Some(EventId::from("$target")));
+    }
+
+    #[test]
+    fn room_change_clears_the_highlight_and_the_focus() {
+        let (mut state, request) = focus_pending("$target");
+        focused(&mut state, request);
+        state.open(joined("!other:lattice.test"));
+        assert!(state.highlighted.is_none());
+        assert!(!state.focused);
+    }
+
+    #[test]
+    fn stale_focused_answer_is_ignored() {
+        let (mut state, _) = focus_pending("$target");
+        // An answer to a request the state never sent: nothing in the state moves.
+        let _ = state.on_event(&Event::Timeline(TimelineEvt::Focused {
+            request: RequestId::next(),
+            room: design_room(),
+        }));
+        assert!(state.highlighted.is_none());
+        assert!(!state.focused);
+        assert!(state.jump.is_some(), "the jump still waits");
+    }
+
+    #[test]
+    fn network_error_on_a_jump_gives_the_generic_notice_and_clears_the_highlight() {
+        let (mut state, request) = focus_pending("$target");
+        focused(&mut state, request);
+        let _ = state.jump_to(design_room(), EventId::from("$other"));
+        let (request, _, _) = focus_requests(&state.take_outbox())
+            .into_iter()
+            .next()
+            .expect("a focus request");
+        let _ = state.on_event(&Event::Error {
+            area: Area::Timeline,
+            request: Some(request),
+            kind: ErrorKind::Network,
+        });
+        assert_eq!(
+            state.take_intents(),
+            [Intent::JumpNotice(jump::Notice::Failed)]
+        );
+        assert!(state.highlighted.is_none());
+        assert!(state.jump.is_none());
+    }
+
+    #[test]
+    fn forbidden_jump_gives_the_event_unavailable_notice() {
+        let (mut state, request) = focus_pending("$target");
+        let _ = state.on_event(&Event::Error {
+            area: Area::Timeline,
+            request: Some(request),
+            kind: ErrorKind::Forbidden,
+        });
+        assert_eq!(
+            state.take_intents(),
+            [Intent::JumpNotice(jump::Notice::EventUnavailable)]
+        );
+    }
+
+    #[test]
+    fn superseded_error_pushes_no_notice_and_sends_the_newest_target() {
+        let (mut state, first) = focus_pending("$first");
+        let _ = state.jump_to(design_room(), EventId::from("$second"));
+        let _ = state.on_event(&Event::Error {
+            area: Area::Timeline,
+            request: Some(first),
+            kind: ErrorKind::NotFound,
+        });
+        assert!(state.take_intents().is_empty());
+        let focuses = focus_requests(&state.take_outbox());
+        assert_eq!(focuses.len(), 1, "{focuses:?}");
+        assert_eq!(focuses[0].2, Some(EventId::from("$second")));
     }
 
     #[test]

@@ -99,6 +99,12 @@ pub enum Notice {
     NoMessages(Option<String>),
     /// The search failed.
     Failed,
+    /// The event of a jump (a search hit, a reply quote, a permalink) cannot be loaded: it may
+    /// be deleted, or the user may not have access to it.
+    EventUnavailable,
+    /// The return to the live end ("Jump to present") failed: the timeline stays focused on its
+    /// event.
+    PresentFailed,
 }
 
 /// Messages of the date entry.

@@ -250,7 +250,7 @@ F26, F21b), then the W3 signal.
   (thread event lookup); attachments in drafts if the SDK `DraftAttachment` fits.
 - [ ] **F26 Slash commands, rest**: /help (dialog), /myroomnick, /roomavatar, /converttodm,
   /converttoroom; /invite reason (`InviteUser.reason`); cap and scroll the `/` popup.
-- [ ] **F27 Jump polish**: highlight the focused event (Element's selected tile), "Jump to present"
+- [x] **F27 Jump polish**: highlight the focused event (Element's selected tile), "Jump to present"
   while the timeline is focused away from the live end, tell the user when the event cannot be loaded.
 - [ ] **F28 Notifications, rest**: decrypt encrypted notifications (SDK `NotificationClient` or
   `Room::decrypt_event`), "mentions only" filter in the panel, panel reachable without an open room.
@@ -263,3 +263,27 @@ F26, F21b), then the W3 signal.
   3.10 polls, 3.11 location, 3.12 voice, 3.14 link previews, 3.17 pills, 3.18 jump to date,
   3.19 stickers, 3.20 event taps; 6.10a/c dialogs, 6.15 misc; Sessions extras (verify other
   devices, filters, QR link) from F7; bulk invites live list from F9.
+
+## Next features (wave 7)
+
+Wave 6 shipped F30–F34 and F27 (commits 2597a3f, 8911fcb, 319fbac, 418288a, 2e2d36f, 36761b9).
+Carried over unchanged from wave 6: F28, F29, F25, F26, F21b, the W3 redaction signal (above).
+New items from wave 6's gaps:
+
+- [ ] **F35 Wave 6 gaps, auth and links**: F31 OIDC sign-up (`prompt=create`) and a check of
+  password registration on a server without MAS; alias permalinks (`#alias:server` opens the room);
+  plain-body URLs clickable; pills in /me and notices; composer pill chip background; checkbox
+  keyboard access.
+- [ ] **F36 Wave 6 gaps, rooms**: space explorer and quick-switcher opens clear `pending_open`
+  (route through `open_room`); power-level errors keep their kind (`matrix_sdk_base::Error` →
+  `RoomsError`); report failed member invites after an upgrade; cache the recommended room version
+  instead of a `/capabilities` call per dialog open; A–Z sort re-sorts on a rename without a list
+  batch, and its per-batch cost is measured on a large account.
+- [ ] **F37 Polls, rest**: create and end polls in threads; poll edits; poll history dialog;
+  optimistic vote counts; only show an end sent by the poll's sender (needs the end sender, which
+  `PollState` does not keep: SDK note in plan/sdk-notes/timeline.md).
+- [ ] **F38 Jump, rest**: core serialises `TimelineCmd::Focus` per room (runtime spawns each
+  command, so answers can arrive out of order; the ui queues one focus at a time meanwhile);
+  jump to date in threads; a calendar picker instead of the YYYY-MM-DD field; the highlight clears
+  on send or after a few seconds; "jump to first unread" (3.18).
+- Not touched in wave 6: `list.rs`, `runtime.rs`, `Cargo.toml`, `crates/platform`.
