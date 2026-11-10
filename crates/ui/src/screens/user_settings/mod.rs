@@ -15,6 +15,7 @@ pub mod notifications;
 pub mod preferences;
 pub mod security;
 pub mod sessions;
+pub mod voice;
 
 use iced::widget::{column, container, row, scrollable, text};
 use std::path::PathBuf;
@@ -69,6 +70,8 @@ struct Session {
     labs: labs::State,
     /// The Desktop tab.
     desktop: desktop::State,
+    /// The Voice & Video tab.
+    voice: voice::State,
 }
 
 /// The tabs of the dialog.
@@ -92,6 +95,8 @@ pub enum Section {
     Appearance,
     /// The settings of this device as the desktop app has them: startup, tray, spell check.
     Desktop,
+    /// The microphone, the speaker and the camera this device uses.
+    Voice,
     /// The keyboard shortcuts.
     Keyboard,
     /// The developer switches of the labs.
@@ -115,6 +120,7 @@ impl Section {
             Section::Sessions => t!("w11-user-settings-tab-sessions"),
             Section::Appearance => t!("w6-user-settings-tab-appearance"),
             Section::Desktop => t!("w11-user-settings-tab-desktop"),
+            Section::Voice => t!("w11-user-settings-tab-voice"),
             Section::Keyboard => t!("w6-user-settings-tab-keyboard"),
             Section::Labs => t!("w11-user-settings-tab-labs"),
             Section::Help => t!("w11-user-settings-tab-help"),
@@ -146,6 +152,8 @@ pub enum Message {
     Labs(labs::Message),
     /// A message of the Desktop tab.
     Desktop(desktop::Message),
+    /// A message of the Voice & Video tab.
+    Voice(voice::Message),
     /// A message of the Help & About tab.
     Help(help::Message),
 }
@@ -168,6 +176,9 @@ pub enum Intent {
     LoadDesktop,
     /// Ask the host to set the start at login; answer with [`desktop::Message::AutostartWritten`].
     SetAutostart(bool),
+    /// Ask the host for the microphones, speakers and cameras; answer with
+    /// [`voice::Message::Listed`] carrying the same generation.
+    ListMediaDevices(u64),
 }
 
 impl State {
@@ -186,6 +197,7 @@ impl State {
             sessions: sessions::State::default(),
             labs: labs::State::new(),
             desktop: desktop::State::new(),
+            voice: voice::State::new(),
         };
         session.account.load(&mut self.outbox);
         session.notifications.load(&mut self.outbox);
@@ -215,6 +227,7 @@ impl State {
             session.sessions.on_event(event);
             session.labs.on_event(event);
             session.desktop.on_event(event);
+            session.voice.on_event(event);
         }
     }
 
@@ -285,6 +298,9 @@ impl State {
                 if section == Section::Desktop {
                     session.desktop.load(&mut self.outbox, &mut self.intents);
                 }
+                if section == Section::Voice {
+                    session.voice.load(&mut self.outbox, &mut self.intents);
+                }
                 session.section = section;
             }
             Message::Encryption(message) => {
@@ -318,6 +334,11 @@ impl State {
             Message::Desktop(message) => {
                 session
                     .desktop
+                    .update(message, &mut self.outbox, &mut self.intents);
+            }
+            Message::Voice(message) => {
+                session
+                    .voice
                     .update(message, &mut self.outbox, &mut self.intents);
             }
             Message::Help(message) => {
@@ -366,6 +387,7 @@ impl State {
             Section::Sessions,
             Section::Appearance,
             Section::Desktop,
+            Section::Voice,
             Section::Keyboard,
             Section::Labs,
             Section::Help,
@@ -430,6 +452,11 @@ impl State {
                 .desktop
                 .view()
                 .map(Message::Desktop)
+                .map(app::Message::UserSettings),
+            Section::Voice => session
+                .voice
+                .view()
+                .map(Message::Voice)
                 .map(app::Message::UserSettings),
             Section::Keyboard => keyboard::view::<Message>().map(app::Message::UserSettings),
             Section::Labs => session

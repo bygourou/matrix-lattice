@@ -95,6 +95,8 @@ All OS-specific code lives here behind traits so other crates have no `#[cfg]`.
   exact tag (not SHA), linuxdeploy downloaded unpinned. Nothing of it ran: CI only.
 - [ ] **7.9 Audio I/O** (M2) — `cpal` recorder → opus/ogg + waveform for voice
   messages; playback; device list & selection (shared with calls).
+  W11 F40: device list & selection done (`devices/`, Voice & Video tab); recorder, opus/ogg,
+  waveform and playback left.
 - [x] **7.10 Autostart** (M2) — `auto-launch`, start hidden flag.
   W11 F39: `autostart/` (XDG autostart, LaunchAgent with the binary, HKCU Run quoted); start hidden
   stays the `Lattice.startMinimised` setting. macOS/Windows files never compiled here (CI).

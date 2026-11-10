@@ -30,6 +30,39 @@ pub struct SpellLanguages {
     pub active: Vec<String>,
 }
 
+/// The kinds of media device the Voice & Video tab chooses from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MediaKind {
+    /// An audio input.
+    Microphone,
+    /// An audio output.
+    Speaker,
+    /// A video input.
+    Camera,
+}
+
+/// A microphone, speaker or camera as the OS layer lists it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MediaDevice {
+    /// The identifier the OS layer opens the device with; stored as the device setting.
+    pub id: String,
+    /// The name to show to the user.
+    pub name: String,
+    /// Whether the OS uses this device by default for its kind.
+    pub is_default: bool,
+}
+
+/// The answer of the host to a listing of one kind of media device.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MediaList {
+    /// This build cannot list this kind of device.
+    Unsupported,
+    /// The OS refused or failed the listing: the OS message.
+    Failed(String),
+    /// The devices of the kind, possibly none.
+    Listed(Vec<MediaDevice>),
+}
+
 /// Window settings read at start-up.
 #[derive(Debug, Clone, PartialEq)]
 pub struct WindowInit {
@@ -153,6 +186,9 @@ pub struct Host {
     /// The spell check switch and dictionary tags (`None` for the system languages) stored at
     /// start, which the composers and the Desktop tab start with. `(true, None)` by default.
     pub spell_check_init: (bool, Option<Vec<String>>),
+    /// Lists the microphones, speakers or cameras of one kind. Blocking: it asks the OS, the UI
+    /// calls it on `spawn_blocking`. Answered by the Voice & Video tab.
+    pub list_media_devices: Arc<dyn Fn(MediaKind) -> MediaList + Send + Sync>,
 }
 
 /// Writes a file readable by the current user only: see [`Host::write_private_file`].
@@ -188,6 +224,7 @@ impl Default for Host {
             configure_spell_check: Arc::new(|_, _| {}),
             spell_check: Arc::new(|_| Vec::new()),
             spell_check_init: (true, None),
+            list_media_devices: Arc::new(|_| MediaList::Unsupported),
         }
     }
 }

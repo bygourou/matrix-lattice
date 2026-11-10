@@ -146,6 +146,7 @@ fn main() -> anyhow::Result<()> {
         configure_spell_check,
         spell_check: glue::spell_checker(spell),
         spell_check_init: (spell_enabled, spell_languages),
+        list_media_devices: glue::media_devices(),
     };
     ui::run(core, host)?;
 

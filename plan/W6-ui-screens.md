@@ -141,13 +141,13 @@ Needs from W5: every screen 5.1–5.3c; room list 5.4a; 6.4a 5.4b; 6.4b1 5.5a/5.
   clicks are ignored. Left: Security & Privacy (w6-9 ignore users), Encryption, Sessions.
   Finished in W11: Security & Privacy (F4, F9), Encryption (F6), Sessions (F7); radios disabled
   during the re-read (F10).
-- [ ] **6.12c User settings: Voice & Video, Labs, Help & About, Desktop** (M2/M3) —
+- [x] **6.12c User settings: Voice & Video, Labs, Help & About, Desktop** (M2/M3) —
   Labs includes developer toggles (view source, hidden events); Help & About = version,
   clear cache, submit debug logs, font attributions (i18n key `w5-emoji-attribution`:
   Twemoji art is CC-BY 4.0, D23); Desktop = start minimised, autostart, close to tray,
   spellcheck languages, hardware accel, menu bar visibility.
   W11 F10: Labs and Help & About done (no clear cache / debug logs); Voice & Video, Desktop left.
-  W11 F39: Desktop done.
+  W11 F39: Desktop done. W11 F40: Voice & Video done (devices only).
 - [ ] **6.13 Notifications panel & unread nav** (M2) — Alt+Shift+↓ next unread,
   mentions/keywords list.
 - [ ] **6.14 Search UI** (M2) — room search bar + results with context, all-rooms

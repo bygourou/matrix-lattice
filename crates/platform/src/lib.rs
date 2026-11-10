@@ -6,6 +6,7 @@ pub mod badge;
 pub mod cli;
 pub mod clipboard;
 pub mod config;
+pub mod devices;
 pub mod dialogs;
 pub mod instance;
 pub mod logging;
