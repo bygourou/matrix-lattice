@@ -410,5 +410,7 @@ tokens. Before/after shots in `target/shots/before/` and `target/shots/`. Commit
   Message / Explore Public Rooms / Create a Group Chat tiles) instead of "No room selected";
   64 px room header with 32 px icon buttons. Gaps: the tiles route like the room list's compose
   menu, whose Start chat / New room / Explore entries only log today (their dialogs, 6.10a,
-  were never built: a feature task, not design); heading 24 px vs Element's 32; no header hover.
+  were never built: a feature task, not design); heading 24 px vs Element's 32; header buttons have no pressed state distinct from hover,
+  and duplicate `icon_trigger` (a variant in widgets/icon.rs would remove the copy); the logo
+  is decoded once per screen (auth, home), not shared.
 - [ ] **D6 The rest**: dialogs, settings, menus, right panel (shared look via tokens and widgets).
