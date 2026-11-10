@@ -17,8 +17,9 @@ mod threads;
 
 use std::collections::HashSet;
 
-use iced::widget::{column, container, text};
-use iced::{Element, Length, Padding, Task};
+use iced::alignment::Vertical;
+use iced::widget::{column, container, row, space, text};
+use iced::{Background, Element, Length, Padding, Task};
 use lattice_core::api::media::MediaRef;
 use lattice_core::api::rooms::{
     Member, MemberState, NotificationEntry, RoomSummary, RoomsCmd, RoomsEvt,
@@ -31,9 +32,16 @@ use lattice_core::api::{
 use crate::t;
 use crate::theme::{self, fonts};
 use crate::widgets::button;
-use crate::widgets::icon::{self, Icon};
+use crate::widgets::icon::{self, Icon, IconButtonSize};
 use crate::widgets::separator;
+use crate::widgets::tooltip::Position;
 use crate::widgets::virtual_list::{self, State as ListState};
+
+/// Height of the card header, its bottom rule included (Element's BaseCard header: 64px).
+const HEADER_HEIGHT: f32 = 64.0;
+
+/// Thickness of the rule under the card header, in logical pixels.
+const RULE_THICKNESS: f32 = 1.0;
 
 /// Power level from which a member is a moderator.
 const MODERATOR_POWER: i64 = 50;
@@ -320,6 +328,8 @@ pub enum Message {
     OpenSettings,
     /// Goes back one page (member, people, pinned, extensions, summary).
     Back,
+    /// Closes the right panel (the close button of the card header).
+    Close,
     /// The people filter changed.
     Filter(String),
     /// Invites a user to the open room.
@@ -383,6 +393,8 @@ pub enum Intent {
     SaveFile { source: MediaRef, name: String },
     /// Open the room at this event (a notification was clicked).
     OpenEvent { room: RoomId, event: EventId },
+    /// Close the right panel.
+    Close,
 }
 
 impl State {
@@ -612,6 +624,7 @@ impl State {
                 self.failed = false;
                 self.set_page(page);
             }
+            Message::Close => self.intents.push(Intent::Close),
             Message::Filter(filter) => {
                 self.filter = filter;
                 // A fresh list: the filtered rows start at the top.
@@ -677,9 +690,16 @@ impl State {
     pub fn view(&self) -> Element<'_, Message> {
         let room = match self.room_id.as_ref() {
             Some(room) => room,
-            // The notifications are the account's: their page shows without a room.
+            // The notifications are the account's: their page shows without a room, under the
+            // same card header.
             None if self.page == Page::Notifications => {
-                return notifications::view(&self.notifications, self.notifications_mentions);
+                return column![
+                    card_header(self.page_title(), self.has_back()),
+                    notifications::view(&self.notifications, self.notifications_mentions),
+                ]
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .into();
             }
             None => {
                 let tokens = theme::active();
@@ -688,7 +708,7 @@ impl State {
                     .into();
             }
         };
-        match &self.page {
+        let page: Element<'_, Message> = match &self.page {
             Page::Summary => {
                 // The count waits for the first diff: before it, the list is empty, not zero.
                 let joined = self.members_loaded.then(|| self.joined_count());
@@ -718,7 +738,34 @@ impl State {
                 }
                 None => people::view(&self.people, self.filter.as_str()),
             },
+        };
+        column![card_header(self.page_title(), self.has_back()), page]
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .into()
+    }
+
+    /// The title of the page, in the card header. A member's page is titled with the member's
+    /// name (the people list when the member is not listed any more).
+    fn page_title(&self) -> String {
+        match &self.page {
+            Page::Summary => t!("w6-room-info"),
+            Page::People => t!("w6-panel-people"),
+            Page::Member(user) => match self.members.iter().find(|m| &m.id == user) {
+                Some(member) => display_name(member).to_owned(),
+                None => t!("w6-panel-people"),
+            },
+            Page::Pinned => t!("w6-panel-pinned"),
+            Page::Threads => t!("w11-panel-threads"),
+            Page::Files => t!("w11-panel-files"),
+            Page::Notifications => t!("w11-notif-title"),
+            Page::Extensions => t!("w6-panel-extensions"),
         }
+    }
+
+    /// Whether the card header shows a back button: every page but the summary has one.
+    fn has_back(&self) -> bool {
+        self.page != Page::Summary
     }
 
     /// Opens the pinned messages and queues the list of the room. A new open replaces the request
@@ -1139,42 +1186,67 @@ fn power_label(level: i64) -> Option<String> {
     }
 }
 
+/// The card header of the panel: a bar of 64 px with the back button (every page but the
+/// summary), the title of the page and the close button, over a 1 px rule. The buttons are
+/// Element's round icon buttons.
+fn card_header<'a>(title: String, back: bool) -> Element<'a, Message> {
+    let tokens = theme::active();
+    let colors = &tokens.colors;
+    let mut bar = row![].spacing(tokens.space.x3).align_y(Vertical::Center);
+    if back {
+        bar = bar.push(icon::round_icon_button_labelled(
+            Icon::ChevronLeft,
+            IconButtonSize::Small,
+            Some(Message::Back),
+            &t!("w6-panel-back"),
+            Position::Bottom,
+        ));
+    }
+    let bar = bar
+        .push(
+            text(title)
+                .size(tokens.font.size_body_md)
+                .font(fonts::weight(tokens.font.weight_medium))
+                .color(colors.text_secondary)
+                .width(Length::Fill),
+        )
+        .push(icon::round_icon_button_labelled(
+            Icon::Close,
+            IconButtonSize::Small,
+            Some(Message::Close),
+            &t!("w5-action-close"),
+            Position::Bottom,
+        ));
+    let bar = container(bar)
+        .width(Length::Fill)
+        .height(Length::Fixed(HEADER_HEIGHT - RULE_THICKNESS))
+        .padding(Padding::from([0.0, tokens.space.x4]))
+        .align_y(Vertical::Center);
+    let rule_colour = colors.separator_primary;
+    let rule = container(
+        space()
+            .width(Length::Fill)
+            .height(Length::Fixed(RULE_THICKNESS)),
+    )
+    .width(Length::Fill)
+    .style(move |_: &iced::Theme| container::Style {
+        background: Some(Background::Color(rule_colour)),
+        ..container::Style::default()
+    });
+    column![bar, rule].width(Length::Fill).into()
+}
+
 /// The extensions page: a placeholder until the extensions exist.
 fn extensions_view<'a>() -> Element<'a, Message> {
     let tokens = theme::active();
     let colors = &tokens.colors;
-    let title = text(t!("w6-panel-extensions"))
-        .size(tokens.font.size_heading_sm)
-        .font(fonts::weight(tokens.font.weight_semibold))
-        .color(colors.text_primary);
-    let page = column![
-        back_button(),
-        title,
-        text(t!("w6-panel-extensions-placeholder"))
-            .size(tokens.font.size_body_md)
-            .color(colors.text_secondary),
-    ]
-    .spacing(tokens.space.x4)
-    .width(Length::Fill);
+    let page = text(t!("w6-panel-extensions-placeholder"))
+        .size(tokens.font.size_body_md)
+        .color(colors.text_secondary);
     container(page)
         .padding(tokens.space.x4)
         .width(Length::Fill)
         .into()
-}
-
-/// The button back to the page before: a chevron and the word.
-fn back_button<'a>() -> Element<'a, Message> {
-    let tokens = theme::active();
-    let colors = &tokens.colors;
-    let content = iced::widget::row![
-        icon::icon::<Message>(Icon::ChevronLeft, ICON_SIZE, colors.icon_primary),
-        text(t!("w6-panel-back"))
-            .size(tokens.font.size_body_md)
-            .color(colors.text_primary),
-    ]
-    .spacing(tokens.space.x1)
-    .align_y(iced::alignment::Vertical::Center);
-    button::content(content, Some(Message::Back)).into()
 }
 
 /// Whether `item` is the last of `items`, by address: the row closure of a virtual list gets no
@@ -2056,6 +2128,36 @@ mod tests {
         });
 
         assert!(!state.failed);
+    }
+
+    #[test]
+    fn close_pushes_close_intent() {
+        let mut state = panel(sample());
+
+        let _ = state.update(Message::Close);
+
+        match state.take_intents().as_slice() {
+            [Intent::Close] => {}
+            other => panic!("expected one Close, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn summary_page_title_is_room_info() {
+        let state = panel(sample());
+
+        assert_eq!(state.page_title(), "Room info");
+        assert!(!state.has_back());
+    }
+
+    #[test]
+    fn member_page_has_back() {
+        let mut state = panel(sample());
+        let _ = state.update(Message::OpenPeople);
+        let _ = state.update(Message::OpenMember(UserId::from("@bob:lattice.test")));
+
+        assert!(state.has_back());
+        assert_eq!(state.page_title(), "Bob");
     }
 
     #[test]

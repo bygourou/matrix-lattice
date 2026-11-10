@@ -1649,6 +1649,15 @@ impl App {
             screens::right_panel::Intent::SaveFile { source, name } => {
                 self.save_media(source, name)
             }
+            screens::right_panel::Intent::Close => {
+                if self.shell.right_panel_open() {
+                    self.shell
+                        .update(screens::shell::Message::ToggleRightPanel)
+                        .map(Message::Shell)
+                } else {
+                    Task::none()
+                }
+            }
             intent => {
                 tracing::debug!(?intent, "right panel intent: its dialog is not wired yet");
                 self.error_toast(t!("w6-app-not-available"));

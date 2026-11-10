@@ -411,6 +411,7 @@ impl PanelPage {
                 PanelIntent::OpenEvent { room, event } => {
                     format!("intent: open event {} in {}", event.as_str(), room.as_str())
                 }
+                PanelIntent::Close => "intent: close the panel".to_owned(),
             };
             self.log.push(line);
         }

@@ -9,7 +9,7 @@ use iced::widget::{column, container, row, text};
 use iced::{Element, Length};
 use lattice_core::api::rooms::NotificationEntry;
 
-use super::{Kind, Message, Paged, back_button, divided, is_last, paged_footer};
+use super::{Kind, Message, Paged, divided, is_last, paged_footer};
 use crate::t;
 use crate::theme::{self, fonts};
 use crate::widgets::badge;
@@ -26,11 +26,7 @@ pub fn view<'a>(
     let tokens = theme::active();
     let colors = &tokens.colors;
 
-    let title = text(t!("w11-notif-title"))
-        .size(tokens.font.size_heading_sm)
-        .font(fonts::weight(tokens.font.weight_semibold))
-        .color(colors.text_primary);
-    let mut page = column![back_button(), title, filter_chips(mentions)]
+    let mut page = column![filter_chips(mentions)]
         .spacing(tokens.space.x3)
         .width(Length::Fill)
         .height(Length::Fill);
