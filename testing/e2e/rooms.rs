@@ -169,7 +169,20 @@ async fn public_room_found_joined_and_dm_opened() {
     };
     assert!(preview.is_dm, "the DM invite of Bob is not flagged as a DM");
 
-    // Opening the DM again reuses the same room.
+    // Opening the DM again reuses the same room, once Alice's `m.direct` came back through sync
+    // (the room list flags it then); before that the server's answer is not known locally.
+    let mut alice_rooms = alice.core.subscribe_list::<RoomSummary>(ListKey::RoomList);
+    alice.send(Command::Rooms(RoomsCmd::SetRoomListQuery(
+        RoomListQuery::default(),
+    )));
+    let mut alice_items = Vec::new();
+    wait_item(
+        &mut alice_rooms,
+        &mut alice_items,
+        "the DM flagged in Alice's room list",
+        |item| item.id == dm && item.is_dm,
+    )
+    .await;
     let (again, existed) = open_dm(&mut alice, 2).await;
     assert!(
         existed,

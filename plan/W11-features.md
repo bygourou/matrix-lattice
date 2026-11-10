@@ -454,6 +454,10 @@ Tick the original W1/W3/W7 checkbox when each lands, so W10's Needs read as met.
   `plan/W1-session.md` 1.14. Core only (`session/presence.rs`); no UI yet (W10 10.6 builds it).
 - [x] **F46a Taps follow the client synchronously** (F46 review): attach in `ctx.set_client`
   before the first sync, detach at once on logout/switch.
+- [x] **F46b Late-decrypted events tapped** (W9): the event cache's redecryptor reports
+  (`ResolvedUtds`) are read back from the cache and tapped; `Lagging` is an accepted gap.
+  Found by e2e: a second CreateDm sent before `m.direct` syncs back creates a second DM (the
+  test now waits for the flag; the UI race on a double click is left).
 - [x] **F48 Idle and power** (= W7 7.17): idle detection reported to the presence controller. See
   `plan/W7-platform.md` 7.17.
 - [x] **F49 User-menu hook**: an extension point rendering the user's own avatar/menu, so W10
