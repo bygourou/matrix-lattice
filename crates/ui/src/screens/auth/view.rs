@@ -1,11 +1,20 @@
 //! The auth views: restoring, the login form, the server picker, the browser wait, the re-auth
 //! page, and the create-account and password-reset forms. Colours, spacing and sizes come from
 //! the active tokens ([`theme::active`]), read once per frame.
+//!
+//! The screen is Element's auth page: a card centred on a gradient backdrop, with a brand
+//! header on the left and the step on the right. Under [`NARROW_WIDTH`] the header goes and the
+//! card fills the window.
 
-use std::sync::Arc;
+use std::f32::consts::FRAC_PI_4;
+use std::sync::{Arc, LazyLock};
 
-use iced::widget::{column, container, row, text};
-use iced::{Color, Element, Length};
+use iced::alignment::Horizontal;
+use iced::border::Radius;
+use iced::gradient::Linear;
+use iced::widget::image::Handle;
+use iced::widget::{column, container, image, responsive, row, scrollable, text};
+use iced::{Background, Border, Color, Element, Length, Padding, Shadow, Size, Vector};
 use lattice_core::api::ErrorKind;
 use lattice_core::api::session::{
     Account, Password, RegisterRefusal, RegisterStage, ServerInfo, SsoProvider,
@@ -15,45 +24,187 @@ use super::forgot::{ForgotStage, forgot_offered};
 use super::register::sign_up_offered;
 use super::{Message, Method, Picker, State, Step, methods};
 use crate::t;
-use crate::theme::{self, Tokens};
+use crate::theme::{self, Tokens, fonts};
 use crate::widgets::button;
 use crate::widgets::checkbox::checkbox;
 use crate::widgets::spinner::spinner_static;
 use crate::widgets::text_field::{TextField, text_field};
 
-/// Renders the screen.
+/// The app icon shown in the card header (128 px, from `packaging/icons`).
+const LOGO: &[u8] = include_bytes!("../../../assets/brand/logo.png");
+
+/// The logo, built once: iced decodes it on first draw and keeps the texture by its id.
+static LOGO_HANDLE: LazyLock<Handle> = LazyLock::new(|| Handle::from_bytes(LOGO));
+
+/// Width of the card header column (px).
+const HEADER_WIDTH: f32 = 206.0;
+/// Width of the card body column (px), its padding included.
+const BODY_WIDTH: f32 = 500.0;
+/// Padding of the card header (px, all sides).
+const HEADER_PADDING: f32 = 25.0;
+/// Padding of the card body (px): top and bottom, then left and right.
+const BODY_PADDING: [f32; 2] = [25.0, 60.0];
+/// Below this window width (px) the header is hidden and the card fills the window: the
+/// whole card and the 16 px page padding on each side no longer fit (Element hides the
+/// header under 480 px, but its card shrinks; ours has fixed widths).
+const NARROW_WIDTH: f32 = HEADER_WIDTH + BODY_WIDTH + 32.0;
+/// Below this window height (px) the card starts higher up.
+const SHORT_HEIGHT: f32 = 768.0;
+/// Space above the card (px): 100 in a tall window, 50 in a short one.
+const TOP_TALL: f32 = 100.0;
+const TOP_SHORT: f32 = 50.0;
+
+/// Renders the screen. The layout depends on the window size, so it is built in
+/// [`responsive`].
 pub fn view(state: &State) -> Element<'_, Message> {
+    responsive(move |size| page(state, size)).into()
+}
+
+/// The whole screen at `size`: the gradient backdrop, the card, the footer under it. The
+/// backdrop scrolls when the window is shorter than the content.
+fn page(state: &State, size: Size) -> Element<'_, Message> {
     let tokens: Arc<Tokens> = theme::active();
-    let body: Element<'_, Message> = match &state.step {
-        Step::Restoring => restoring(&tokens),
-        Step::Login => match &state.picker {
-            Some(picker) => picker_view(picker, &tokens),
-            None => login(state, &tokens),
-        },
-        Step::Browser { url } => browser(url.as_deref(), &tokens),
-        Step::SoftLogout { account } => soft_logout(state, account, &tokens),
-        Step::Register => register_form(state, &tokens),
-        Step::RegisterStage(stage) => stage_view(state, stage, &tokens),
-        Step::Forgot(stage) => forgot_view(state, stage, &tokens),
+    let narrow = size.width < NARROW_WIDTH;
+    let top = if size.height < SHORT_HEIGHT {
+        TOP_SHORT
+    } else {
+        TOP_TALL
     };
-    let canvas = tokens.colors.bg_canvas_default;
-    container(body)
-        .padding(tokens.space.x4)
+    let footer = container(
+        text(t!("w11-auth-footer-powered-by-matrix"))
+            .size(tokens.font.size_body_xs)
+            .color(tokens.colors.text_secondary),
+    )
+    .width(Length::Fill)
+    .align_x(Horizontal::Center);
+    let content = column![card(state, &tokens, narrow), footer]
+        .spacing(tokens.space.x4)
+        .align_x(Horizontal::Center);
+    let centred = container(content)
+        .padding(Padding {
+            top,
+            right: tokens.space.x4,
+            bottom: tokens.space.x4,
+            left: tokens.space.x4,
+        })
+        .width(Length::Fill)
+        .align_x(Horizontal::Center);
+    let backdrop = Linear::new(FRAC_PI_4 * 3.0)
+        .add_stop(0.0, tokens.colors.bg_accent_subtle)
+        .add_stop(1.0, tokens.colors.bg_info_subtle);
+    container(scrollable(centred).width(Length::Fill).height(Length::Fill))
         .width(Length::Fill)
         .height(Length::Fill)
         .style(move |_| container::Style {
-            background: Some(canvas.into()),
+            background: Some(Background::from(backdrop)),
             ..container::Style::default()
         })
         .into()
 }
 
-/// A heading at the heading size, in the primary colour.
-fn heading<'a>(tokens: &Tokens, content: String) -> Element<'a, Message> {
-    text(content)
-        .size(tokens.font.size_heading_md)
-        .color(tokens.colors.text_primary)
+/// The card: the brand header (left) and the step (right), on the surface colour, with a soft
+/// shadow. Narrow, it is the step alone, with all its corners rounded.
+fn card<'a>(state: &'a State, tokens: &Tokens, narrow: bool) -> Element<'a, Message> {
+    let colors = &tokens.colors;
+    let radius = tokens.space.x6;
+    let surface = colors.bg_subtle_secondary;
+    let canvas = colors.bg_canvas_default;
+    let shadow = Color {
+        a: 0.2,
+        ..colors.gray_1400
+    };
+    let body = container(step_body(state, tokens))
+        .width(if narrow {
+            Length::Fill
+        } else {
+            Length::Fixed(BODY_WIDTH)
+        })
+        .padding(Padding::from(BODY_PADDING))
+        .style(move |_| container::Style {
+            background: Some(canvas.into()),
+            border: Border {
+                radius: if narrow {
+                    Radius::from(radius)
+                } else {
+                    Radius::default().right(radius)
+                },
+                ..Border::default()
+            },
+            ..container::Style::default()
+        });
+    let inner: Element<'a, Message> = if narrow {
+        body.into()
+    } else {
+        row![header(tokens), body].into()
+    };
+    container(inner)
+        .width(if narrow { Length::Fill } else { Length::Shrink })
+        .style(move |_| container::Style {
+            background: Some(surface.into()),
+            border: Border {
+                radius: radius.into(),
+                ..Border::default()
+            },
+            shadow: Shadow {
+                color: shadow,
+                offset: Vector::new(0.0, 2.0),
+                blur_radius: 4.0,
+            },
+            ..container::Style::default()
+        })
         .into()
+}
+
+/// The card header: the logo, then the app name.
+fn header<'a>(tokens: &Tokens) -> Element<'a, Message> {
+    container(
+        column![
+            image(LOGO_HANDLE.clone()).width(Length::Fill),
+            text(brand::APP_NAME)
+                .size(tokens.font.size_heading_sm)
+                .font(fonts::weight(tokens.font.weight_semibold))
+                .color(tokens.colors.text_primary),
+        ]
+        .spacing(tokens.space.x4),
+    )
+    .width(Length::Fixed(HEADER_WIDTH))
+    .padding(HEADER_PADDING)
+    .into()
+}
+
+/// The content of the current step, as the card body shows it.
+fn step_body<'a>(state: &'a State, tokens: &Tokens) -> Element<'a, Message> {
+    let body: Element<'a, Message> = match &state.step {
+        Step::Restoring => restoring(tokens),
+        Step::Login => match &state.picker {
+            Some(picker) => picker_view(picker, tokens),
+            None => login(state, tokens),
+        },
+        Step::Browser { url } => browser(url.as_deref(), tokens),
+        Step::SoftLogout { account } => soft_logout(state, account, tokens),
+        Step::Register => register_form(state, tokens),
+        Step::RegisterStage(stage) => stage_view(state, stage, tokens),
+        Step::Forgot(stage) => forgot_view(state, stage, tokens),
+    };
+    container(body).width(Length::Fill).into()
+}
+
+/// A heading of the step (the page title), in the primary colour, semibold, with 8 px above
+/// it.
+fn heading<'a>(tokens: &Tokens, content: String) -> Element<'a, Message> {
+    container(
+        text(content)
+            .size(tokens.font.size_heading_md)
+            .font(fonts::weight(tokens.font.weight_semibold))
+            .color(tokens.colors.text_primary),
+    )
+    .padding(Padding {
+        top: tokens.space.x2,
+        right: 0.0,
+        bottom: 0.0,
+        left: 0.0,
+    })
+    .into()
 }
 
 /// One line of text in `color`, at the body size.
@@ -145,7 +296,9 @@ fn login<'a>(state: &'a State, tokens: &Tokens) -> Element<'a, Message> {
         heading(tokens, t!("auth-title")),
         row![
             column![
-                line(tokens, colors.text_secondary, t!("auth-homeserver")),
+                text(t!("auth-homeserver"))
+                    .size(tokens.font.size_body_sm)
+                    .color(colors.text_secondary),
                 line(tokens, colors.text_primary, homeserver),
             ]
             .spacing(tokens.space.x1)
@@ -182,7 +335,8 @@ fn methods_view<'a>(
     }
     if offered.contains(&Method::Oidc) {
         let continue_button =
-            button::primary(&t!("auth-continue"), (!busy).then_some(Message::Oidc));
+            button::primary(&t!("auth-continue"), (!busy).then_some(Message::Oidc))
+                .width(Length::Fill);
         let mut buttons: Vec<Element<'a, Message>> = vec![continue_button.into()];
         // The provider's page offers the sign-up too: it goes through the same browser login.
         if sign_up_offered(info) {
@@ -190,6 +344,7 @@ fn methods_view<'a>(
                 &t!("w11-auth-create-account"),
                 (!busy).then_some(Message::Oidc),
             )
+            .width(Length::Fill)
             .into();
             buttons.push(create);
         }
@@ -209,7 +364,11 @@ fn methods_view<'a>(
         let ready = !busy && !state.username.trim().is_empty() && !state.password.trim().is_empty();
         items.push(username.into());
         items.push(password.into());
-        items.push(button::primary(&t!("auth-sign-in"), ready.then_some(Message::Submit)).into());
+        items.push(
+            button::primary(&t!("auth-sign-in"), ready.then_some(Message::Submit))
+                .width(Length::Fill)
+                .into(),
+        );
         if forgot_offered(info) {
             items.push(
                 button::link(
@@ -236,7 +395,9 @@ fn methods_view<'a>(
                 None => (t!("auth-sso-button"), None),
             };
             items.push(
-                button::secondary(&label, (!busy).then_some(Message::Sso(provider_id))).into(),
+                button::secondary(&label, (!busy).then_some(Message::Sso(provider_id)))
+                    .width(Length::Fill)
+                    .into(),
             );
         }
     }
@@ -302,7 +463,9 @@ fn browser<'a>(url: Option<&str>, tokens: &Tokens) -> Element<'a, Message> {
                 t!("auth-browser-failed-body"),
             ),
             line(tokens, tokens.colors.text_primary, url.to_owned()),
-            button::secondary(&t!("auth-copy-link"), Some(Message::CopyUrl)).into(),
+            button::secondary(&t!("auth-copy-link"), Some(Message::CopyUrl))
+                .width(Length::Fill)
+                .into(),
         ],
     };
     items.push(button::tertiary(&t!("auth-cancel"), Some(Message::CancelBrowser)).into());
@@ -329,7 +492,11 @@ fn soft_logout<'a>(state: &'a State, account: &Account, tokens: &Tokens) -> Elem
         field.width(Length::Fill).into(),
     ];
     items.extend(error_line(tokens, state.error.as_ref(), Form::Reauth));
-    items.push(button::primary(&t!("auth-sign-in"), ready.then_some(Message::Submit)).into());
+    items.push(
+        button::primary(&t!("auth-sign-in"), ready.then_some(Message::Submit))
+            .width(Length::Fill)
+            .into(),
+    );
     column(items).spacing(tokens.space.x4).into()
 }
 
@@ -418,6 +585,7 @@ fn register_form<'a>(state: &'a State, tokens: &Tokens) -> Element<'a, Message> 
             &t!("w11-auth-create-account"),
             ready.then_some(Message::Submit),
         )
+        .width(Length::Fill)
         .into(),
     );
     items.push(button::tertiary(&t!("w11-auth-back"), (!busy).then_some(Message::Back)).into());
@@ -461,7 +629,9 @@ fn stage_body<'a>(
                 );
             }
             items.push(
-                button::primary(&t!("w11-auth-accept"), (!busy).then_some(Message::Submit)).into(),
+                button::primary(&t!("w11-auth-accept"), (!busy).then_some(Message::Submit))
+                    .width(Length::Fill)
+                    .into(),
             );
             items
         }
@@ -478,7 +648,9 @@ fn stage_body<'a>(
             vec![
                 heading(tokens, t!("w11-auth-email-stage-title")),
                 field.width(Length::Fill).into(),
-                button::primary(&t!("auth-continue"), ready.then_some(Message::Submit)).into(),
+                button::primary(&t!("auth-continue"), ready.then_some(Message::Submit))
+                    .width(Length::Fill)
+                    .into(),
             ]
         }
         RegisterStage::EmailSent { email } => vec![
@@ -492,6 +664,7 @@ fn stage_body<'a>(
                 &t!("w11-auth-email-verified"),
                 (!busy).then_some(Message::Submit),
             )
+            .width(Length::Fill)
             .into(),
             button::link(
                 &t!("w11-auth-resend"),
@@ -513,7 +686,9 @@ fn stage_body<'a>(
                 heading(tokens, t!("w11-auth-token-title")),
                 line(tokens, secondary, t!("w11-auth-token-prompt")),
                 field.width(Length::Fill).into(),
-                button::primary(&t!("auth-continue"), ready.then_some(Message::Submit)).into(),
+                button::primary(&t!("auth-continue"), ready.then_some(Message::Submit))
+                    .width(Length::Fill)
+                    .into(),
             ]
         }
         RegisterStage::Captcha { fallback_url } => vec![
@@ -523,8 +698,11 @@ fn stage_body<'a>(
                 &t!("w11-auth-captcha-start"),
                 Some(Message::OpenLink(fallback_url.clone())),
             )
+            .width(Length::Fill)
             .into(),
-            button::primary(&t!("auth-continue"), (!busy).then_some(Message::Submit)).into(),
+            button::primary(&t!("auth-continue"), (!busy).then_some(Message::Submit))
+                .width(Length::Fill)
+                .into(),
         ],
         RegisterStage::Unsupported => vec![
             heading(tokens, t!("w11-auth-unsupported-title")),
@@ -582,6 +760,7 @@ fn forgot_body<'a>(
                 ),
                 field.width(Length::Fill).into(),
                 button::primary(&t!("w11-auth-reset-send"), ready.then_some(Message::Submit))
+                    .width(Length::Fill)
                     .into(),
             ]
         }
@@ -596,6 +775,7 @@ fn forgot_body<'a>(
                 &t!("w11-auth-email-verified"),
                 (!busy).then_some(Message::Submit),
             )
+            .width(Length::Fill)
             .into(),
         ],
         ForgotStage::Reset => {
@@ -619,12 +799,15 @@ fn forgot_body<'a>(
                     &t!("w11-auth-reset-submit"),
                     ready.then_some(Message::Submit),
                 )
+                .width(Length::Fill)
                 .into(),
             ]
         }
         ForgotStage::Done => vec![
             heading(tokens, t!("w11-auth-reset-done-title")),
-            button::primary(&t!("w11-auth-reset-return"), Some(Message::Back)).into(),
+            button::primary(&t!("w11-auth-reset-return"), Some(Message::Back))
+                .width(Length::Fill)
+                .into(),
         ],
     }
 }

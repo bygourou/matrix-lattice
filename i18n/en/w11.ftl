@@ -476,6 +476,7 @@ w11-auth-back = Go back
 w11-auth-accept = Accept
 w11-auth-terms-title = Terms of service
 w11-auth-terms-intro = Accept the terms to continue:
+w11-auth-footer-powered-by-matrix = Powered by Matrix
 w11-auth-email-stage-title = Add your email address
 w11-auth-email-sent-title = Check your email to continue
 w11-auth-email-sent-body = To create your account, open the link in the email we just sent to { $email }.
