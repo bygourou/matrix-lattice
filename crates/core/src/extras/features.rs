@@ -1,6 +1,7 @@
 //! The enabled native mods of the account (W10), persisted in the extras store. The handler in
 //! `mod.rs` only dispatches here.
 
+use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use crate::api::extras::FeatureId;
@@ -8,6 +9,7 @@ use crate::api::{Area, Event, ExtrasEvt, RequestId};
 use crate::ctx::CoreCtx;
 
 use super::error::ExtrasError;
+use super::hidden;
 use super::store::{ExtrasStore, passphrase, store_path};
 
 /// Key of the watcher task that opens the store at login.
@@ -18,7 +20,7 @@ const WATCH_TASK: &str = "extras-store";
 pub(super) struct StoreState {
     /// The open store of the account, with the user id it belongs to. Only held for a short
     /// read or write: never while a passphrase is read or a store is opened.
-    cache: Mutex<Option<(String, Arc<ExtrasStore>)>>,
+    pub(super) cache: Mutex<Option<(String, Arc<ExtrasStore>)>>,
     /// Held while a store is opened, so two opens never create two passphrases for one account.
     open_lock: Mutex<()>,
 }
@@ -63,15 +65,17 @@ async fn set_and_read(
     ctx: &CoreCtx,
 ) -> Result<Vec<FeatureId>, ExtrasError> {
     let store = account_store(state, ctx).await?;
+    let (state, ctx) = (Arc::clone(state), ctx.clone());
     blocking(move || {
         store.set_feature(feature, enabled)?;
+        hidden::publish(&state, &ctx, &store)?;
         store.enabled_features()
     })
     .await
 }
 
 /// The store of the logged-in account. Fails with `NoAccount` when nobody is logged in.
-async fn account_store(
+pub(super) async fn account_store(
     state: &Arc<StoreState>,
     ctx: &CoreCtx,
 ) -> Result<Arc<ExtrasStore>, ExtrasError> {
@@ -137,7 +141,7 @@ fn answer(request: RequestId, result: Result<Vec<FeatureId>, ExtrasError>, ctx: 
 }
 
 /// Loops on login and logout. A failure to open the store at login is logged: the next command
-/// retries it.
+/// retries it. At logout the cached store is dropped and no hidden room stays published.
 async fn run_watch(state: Arc<StoreState>, ctx: CoreCtx) {
     let mut changes = ctx.client_changes();
     loop {
@@ -147,7 +151,18 @@ async fn run_watch(state: Arc<StoreState>, ctx: CoreCtx) {
             .and_then(|client| client.user_id().map(ToString::to_string));
         match user_id {
             Some(user_id) => push_at_login(&state, user_id, &ctx).await,
-            None => *lock(&state.cache) = None,
+            None => {
+                // Under the cache lock, so a publish of the account that is logging out cannot
+                // land after this clear.
+                let mut cache = lock(&state.cache);
+                *cache = None;
+                ctx.set_hidden_rooms(BTreeSet::new());
+                drop(cache);
+                ctx.emit(Event::Extras(ExtrasEvt::HiddenRooms {
+                    request: None,
+                    rooms: Vec::new(),
+                }));
+            }
         }
         if changes.changed().await.is_err() {
             return;
@@ -155,34 +170,52 @@ async fn run_watch(state: Arc<StoreState>, ctx: CoreCtx) {
     }
 }
 
-/// Opens the store of a newly logged-in account and pushes its features.
+/// Opens the store of a newly logged-in account, publishes its hidden rooms, and pushes its
+/// features and hidden rooms. Nothing is pushed when the account changed during the open: the
+/// answer would be for an account that is no longer the logged-in one.
 async fn push_at_login(state: &Arc<StoreState>, user_id: String, ctx: &CoreCtx) {
     let result = match open_for(state, user_id, ctx).await {
-        Ok(store) => blocking(move || store.enabled_features()).await,
+        Ok(store) => {
+            let (state, ctx) = (Arc::clone(state), ctx.clone());
+            blocking(move || {
+                let enabled = store.enabled_features()?;
+                let rooms = store.hidden_rooms()?;
+                let current = hidden::publish(&state, &ctx, &store)?;
+                Ok(current.then_some((enabled, rooms)))
+            })
+            .await
+        }
         Err(err) => Err(err),
     };
     match result {
-        Ok(enabled) => ctx.emit(Event::Extras(ExtrasEvt::Features {
-            request: None,
-            enabled,
-        })),
+        Ok(Some((enabled, rooms))) => {
+            ctx.emit(Event::Extras(ExtrasEvt::Features {
+                request: None,
+                enabled,
+            }));
+            ctx.emit(Event::Extras(ExtrasEvt::HiddenRooms {
+                request: None,
+                rooms,
+            }));
+        }
+        Ok(None) => {}
         Err(err) => tracing::warn!(error = %err, "extras store unavailable"),
     }
 }
 
 /// Locks a std mutex, recovering the value after a panic elsewhere.
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+pub(super) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// The user id of the logged-in account, `None` without one.
-fn logged_in_user(ctx: &CoreCtx) -> Option<String> {
+pub(super) fn logged_in_user(ctx: &CoreCtx) -> Option<String> {
     ctx.client()
         .and_then(|client| client.user_id().map(ToString::to_string))
 }
 
 /// Runs a store call on a blocking thread, so the runtime is never blocked by SQLCipher.
-async fn blocking<T, F>(f: F) -> Result<T, ExtrasError>
+pub(super) async fn blocking<T, F>(f: F) -> Result<T, ExtrasError>
 where
     F: FnOnce() -> Result<T, ExtrasError> + Send + 'static,
     T: Send + 'static,

@@ -2,32 +2,32 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::RequestId;
+use super::{RequestId, RoomId};
 
 /// A native mod of the extras. Each one is off by default and persisted per account.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum FeatureId {
     /// Hide a room from the room list.
     HideRoom,
-    /// Pin rooms to the top of the room list.
+    /// Pin rooms as buttons in the space bar.
     PinRooms,
-    /// Group the room list into custom sections.
+    /// Show or hide room list sections, plus a Latest section.
     RoomListSections,
-    /// Control the status message from the status bar.
+    /// Force the presence (Online, Away, Busy, Offline) from the own avatar.
     StatusControl,
-    /// Show and set a user status.
+    /// Show and set an emoji + text user status (MSC4426).
     UserStatus,
-    /// Keep a log of the messages seen by the client.
+    /// Keep message text locally and show deleted messages.
     MessageLogger,
     /// Save messages locally.
     SaveMessage,
-    /// Subscribe to messages matching rules.
+    /// Gather messages containing a word from a room.
     MessageSubscriptions,
     /// Insert GIFs in the composer.
     GifPicker,
-    /// Suggest spelling corrections in the composer.
+    /// LanguageTool spelling and grammar checks in the composer.
     Autocorrect,
-    /// Switch the client theme.
+    /// Custom themes (token overrides).
     Themes,
 }
 
@@ -92,6 +92,29 @@ pub enum ExtrasCmd {
         /// The new state.
         enabled: bool,
     },
+    /// Hides a room by ID, whether the HideRoom feature is on or not: answered with
+    /// [`ExtrasEvt::HiddenRooms`] (the set after the change).
+    HideRoom {
+        /// Correlates the answer.
+        request: RequestId,
+        /// The room to hide.
+        room: RoomId,
+        /// The room name as known now, kept for the settings list; empty = the core looks
+        /// it up (display name, else the room ID).
+        name: String,
+    },
+    /// Unhides a room by ID (no-op if it is not hidden): answered with [`ExtrasEvt::HiddenRooms`].
+    UnhideRoom {
+        /// Correlates the answer.
+        request: RequestId,
+        /// The room to show again.
+        room: RoomId,
+    },
+    /// Reads the hidden rooms of the logged-in account: answered with [`ExtrasEvt::HiddenRooms`].
+    GetHiddenRooms {
+        /// Correlates the answer.
+        request: RequestId,
+    },
 }
 
 /// Events from the extras area.
@@ -110,4 +133,22 @@ pub enum ExtrasEvt {
         /// The enabled features, in [`FeatureId::ALL`] order.
         enabled: Vec<FeatureId>,
     },
+    /// The hidden rooms of the account, sorted by name (case-insensitive) then by ID. `request`
+    /// is `Some` when it answers a command, and `None` when it is pushed after login (or cleared
+    /// at logout).
+    HiddenRooms {
+        /// The request being answered, if any.
+        request: Option<RequestId>,
+        /// The hidden rooms, sorted by name then ID.
+        rooms: Vec<HiddenRoom>,
+    },
+}
+
+/// A room hidden by the user.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct HiddenRoom {
+    /// The hidden room.
+    pub room: RoomId,
+    /// The room name as known when it was hidden, for the settings list.
+    pub name: String,
 }

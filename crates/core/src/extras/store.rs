@@ -6,12 +6,14 @@ use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use matrix_sdk::ruma::TransactionId;
 use rusqlite::{Connection, params};
 
 use super::error::ExtrasError;
-use crate::api::extras::FeatureId;
+use crate::api::RoomId;
+use crate::api::extras::{FeatureId, HiddenRoom};
 use crate::ports::{PortError, SecretStore};
 
 /// Directory under the data dir holding one directory per account.
@@ -21,8 +23,10 @@ const FILE_NAME: &str = "extras.sqlite";
 
 /// Schema migrations, applied in order. Migration `n` (1-based) brings `PRAGMA user_version`
 /// from `n - 1` to `n`. Only append to this list: a store already written carries its version.
-const MIGRATIONS: &[&str] =
-    &["CREATE TABLE features (id TEXT PRIMARY KEY NOT NULL, enabled INTEGER NOT NULL)"];
+const MIGRATIONS: &[&str] = &[
+    "CREATE TABLE features (id TEXT PRIMARY KEY NOT NULL, enabled INTEGER NOT NULL)",
+    "CREATE TABLE hidden_rooms (room_id TEXT PRIMARY KEY NOT NULL, name TEXT NOT NULL, hidden_at INTEGER NOT NULL)",
+];
 
 /// The encrypted extras store of one account. Shared between the commands and the watcher.
 #[derive(Debug)]
@@ -81,6 +85,52 @@ impl ExtrasStore {
         Ok(())
     }
 
+    /// Hides a room, or updates its name and hiding time when it is already hidden.
+    pub fn hide_room(&self, room: &RoomId, name: &str) -> Result<(), ExtrasError> {
+        let hidden_at = now_millis();
+        self.with_conn(|conn| {
+            conn.execute(
+                "INSERT INTO hidden_rooms (room_id, name, hidden_at) VALUES (?1, ?2, ?3) \
+                 ON CONFLICT(room_id) DO UPDATE SET name = excluded.name, \
+                 hidden_at = excluded.hidden_at",
+                params![room.as_str(), name, hidden_at],
+            )
+        })?;
+        Ok(())
+    }
+
+    /// Shows a room again. Does nothing when it is not hidden.
+    pub fn unhide_room(&self, room: &RoomId) -> Result<(), ExtrasError> {
+        self.with_conn(|conn| {
+            conn.execute(
+                "DELETE FROM hidden_rooms WHERE room_id = ?1",
+                params![room.as_str()],
+            )
+        })?;
+        Ok(())
+    }
+
+    /// The hidden rooms, sorted by name (case-insensitive) then by ID.
+    pub fn hidden_rooms(&self) -> Result<Vec<HiddenRoom>, ExtrasError> {
+        let mut rooms = self.with_conn(|conn| {
+            let mut stmt = conn.prepare("SELECT room_id, name FROM hidden_rooms")?;
+            let rows = stmt.query_map([], |row| {
+                Ok(HiddenRoom {
+                    room: RoomId(row.get::<_, String>(0)?),
+                    name: row.get::<_, String>(1)?,
+                })
+            })?;
+            rows.collect::<rusqlite::Result<Vec<_>>>()
+        })?;
+        rooms.sort_by(|a, b| {
+            a.name
+                .to_lowercase()
+                .cmp(&b.name.to_lowercase())
+                .then_with(|| a.room.cmp(&b.room))
+        });
+        Ok(rooms)
+    }
+
     /// Runs `f` on the connection. For the features that come later: they add their queries
     /// here, so the lock and the error mapping live in one place.
     pub(crate) fn with_conn<T>(
@@ -120,6 +170,15 @@ fn migrate(conn: &mut Connection) -> Result<(), ExtrasError> {
 /// The hex encoding keeps any user id to one safe path component.
 pub(crate) fn store_path(data_dir: &Path, user_id: &str) -> PathBuf {
     data_dir.join(EXTRAS_DIR).join(hex(user_id)).join(FILE_NAME)
+}
+
+/// Milliseconds since the Unix epoch, 0 when the clock is before it.
+fn now_millis() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |elapsed| {
+            i64::try_from(elapsed.as_millis()).unwrap_or(i64::MAX)
+        })
 }
 
 /// Lowercase hex of the bytes of `text`.
@@ -305,5 +364,50 @@ mod tests {
             None,
             "a passphrase was written"
         );
+    }
+
+    #[test]
+    fn hide_room_again_updates_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("extras.sqlite");
+        let store = ExtrasStore::open(&path, KEY).unwrap();
+        let room = RoomId::from("!general:example.org");
+
+        store.hide_room(&room, "General").unwrap();
+        store.hide_room(&room, "Renamed").unwrap();
+
+        assert_eq!(
+            store.hidden_rooms().unwrap(),
+            vec![HiddenRoom {
+                room,
+                name: "Renamed".to_owned(),
+            }]
+        );
+    }
+
+    #[test]
+    fn migration_v1_to_v2_keeps_features() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("extras.sqlite");
+        {
+            // A store written by the first version: the features table only.
+            let conn = Connection::open(&path).unwrap();
+            conn.pragma_update(None, "key", KEY).unwrap();
+            conn.execute_batch(MIGRATIONS[0]).unwrap();
+            conn.pragma_update(None, "user_version", 1).unwrap();
+            conn.execute(
+                "INSERT INTO features (id, enabled) VALUES (?1, 1)",
+                params![FeatureId::PinRooms.key()],
+            )
+            .unwrap();
+        }
+
+        let store = ExtrasStore::open(&path, KEY).unwrap();
+
+        assert_eq!(schema_version(&store), 2);
+        assert_eq!(store.enabled_features().unwrap(), vec![FeatureId::PinRooms]);
+        let room = RoomId::from("!general:example.org");
+        store.hide_room(&room, "General").unwrap();
+        assert_eq!(store.hidden_rooms().unwrap().len(), 1);
     }
 }

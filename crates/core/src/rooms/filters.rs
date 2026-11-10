@@ -3,9 +3,10 @@
 //! Sorting is not here: the SDK's dynamic-adapter stream sorts with a fixed order
 //! (see `build_filter`'s callers in 2.2), so only the filter is built.
 
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 use std::sync::Arc;
 
+use matrix_sdk::RoomState;
 use matrix_sdk::ruma::{OwnedRoomId, RoomId};
 use matrix_sdk_ui::room_list_service::RoomListItem;
 use matrix_sdk_ui::room_list_service::filters::{
@@ -40,21 +41,28 @@ impl ScopeFilter {
     }
 }
 
-/// The SDK filter for `query` within `scope` (scope AND category AND text). Called by the
-/// room list producer on every query or scope change, then passed to
-/// `RoomListDynamicEntriesController::set_filter`.
+/// The SDK filter for `query` within `scope` (scope AND category AND text), without the rooms
+/// in `hidden`. Called by the room list producer on every query, scope or hidden change, then
+/// passed to `RoomListDynamicEntriesController::set_filter`.
 ///
 /// Every filter keeps non-left rooms (`new_filter_non_left`, which keeps invites and
 /// knocks) and drops spaces (`new_filter_not(new_filter_space)`): spaces have their own
 /// navigation (2.14a) and never appear in the room list. So "All" means every joined
 /// room plus the pending invites and knocks.
-pub(super) fn build_filter(query: &RoomListQuery, scope: &ScopeFilter) -> BoxedFilterFn {
+pub(super) fn build_filter(
+    query: &RoomListQuery,
+    scope: &ScopeFilter,
+    hidden: Arc<BTreeSet<crate::api::RoomId>>,
+) -> BoxedFilterFn {
     let mut filters: Vec<BoxedFilterFn> = vec![
         Box::new(new_filter_non_left()),
         Box::new(new_filter_not(Box::new(new_filter_space()))),
     ];
     if let Some(scope) = scope_rule(scope) {
         filters.push(scope);
+    }
+    if let Some(hidden) = hidden_rule(&hidden) {
+        filters.push(hidden);
     }
     if let Some(category) = category_filter(query.filter) {
         filters.push(category);
@@ -73,6 +81,23 @@ fn scope_rule(scope: &ScopeFilter) -> Option<BoxedFilterFn> {
     }
     let scope = scope.clone();
     let filter: BoxedFilterFn = Box::new(move |room: &RoomListItem| scope.keeps(room.room_id()));
+    Some(filter)
+}
+
+/// The rule that drops the hidden rooms, or `None` when no room is hidden. Only joined and left
+/// rooms are dropped: an invite (or a knock) of a hidden room still shows.
+fn hidden_rule(hidden: &BTreeSet<crate::api::RoomId>) -> Option<BoxedFilterFn> {
+    if hidden.is_empty() {
+        return None;
+    }
+    let ids: HashSet<OwnedRoomId> = hidden
+        .iter()
+        .filter_map(|id| OwnedRoomId::try_from(id.as_str()).ok())
+        .collect();
+    let filter: BoxedFilterFn = Box::new(move |room: &RoomListItem| {
+        !(matches!(room.state(), RoomState::Joined | RoomState::Left)
+            && ids.contains(room.room_id()))
+    });
     Some(filter)
 }
 
@@ -219,7 +244,25 @@ mod tests {
         query: &RoomListQuery,
         scope: &ScopeFilter,
     ) -> Vec<String> {
-        let filter = build_filter(query, scope);
+        let filter = build_filter(query, scope, Arc::default());
+        rooms
+            .iter()
+            .filter(|room| filter(room))
+            .map(|room| room.room_id().to_string())
+            .collect()
+    }
+
+    /// The room IDs of `rooms` that pass the all-rooms filter with `hidden` hidden.
+    fn matching_hiding(rooms: &[RoomListItem], hidden: &[&str]) -> Vec<String> {
+        let hidden: BTreeSet<crate::api::RoomId> = hidden
+            .iter()
+            .map(|id| crate::api::RoomId::from(*id))
+            .collect();
+        let filter = build_filter(
+            &query(RoomListFilter::All, ""),
+            &ScopeFilter::Any,
+            Arc::new(hidden),
+        );
         rooms
             .iter()
             .filter(|room| filter(room))
@@ -413,6 +456,24 @@ mod tests {
         assert_eq!(people, [BOB]);
         assert_eq!(text, [LUNCH]);
         assert!(out_of_scope.is_empty());
+    }
+
+    #[tokio::test]
+    async fn filter_drops_hidden_room() {
+        let (_server, rooms) = synced_rooms().await;
+
+        let got = matching_hiding(&rooms, &[ALPHA]);
+
+        assert_eq!(got, [BOB, LUNCH, INVITE]);
+    }
+
+    #[tokio::test]
+    async fn filter_keeps_hidden_invite() {
+        let (_server, rooms) = synced_rooms().await;
+
+        let got = matching_hiding(&rooms, &[INVITE]);
+
+        assert_eq!(got, [ALPHA, BOB, LUNCH, INVITE]);
     }
 
     #[test]

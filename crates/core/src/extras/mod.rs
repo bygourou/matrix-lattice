@@ -2,6 +2,7 @@
 
 mod error;
 mod features;
+mod hidden;
 mod store;
 
 pub use error::ExtrasError;
@@ -31,6 +32,15 @@ impl AreaHandler for ExtrasHandler {
                 feature,
                 enabled,
             } => features::set(&self.state, request, feature, enabled, ctx).await,
+            ExtrasCmd::HideRoom {
+                request,
+                room,
+                name,
+            } => hidden::hide(&self.state, request, room, name, ctx).await,
+            ExtrasCmd::UnhideRoom { request, room } => {
+                hidden::unhide(&self.state, request, room, ctx).await
+            }
+            ExtrasCmd::GetHiddenRooms { request } => hidden::get(&self.state, request, ctx).await,
         }
     }
 

@@ -28,3 +28,12 @@ w10-feature-autocorrect = Autocorrect
 w10-feature-autocorrect-description = Spelling and grammar checks in the composer, using a LanguageTool server.
 w10-feature-themes = Custom themes
 w10-feature-themes-description = Apply and stack custom themes: bundled, imported, or generated from an image.
+
+## Hide room (10.3)
+w10-hide-room = Hide room
+w10-settings-hidden-rooms = Hidden rooms
+w10-hidden-rooms-intro = Hidden rooms don't show in the room list or in spaces. Invites still show.
+w10-hidden-rooms-empty = No hidden rooms.
+w10-unhide-room = Unhide
+w10-unhide-room-named = Unhide { $room }
+w10-hidden-rooms-failed = Could not update the hidden rooms. Try again.
