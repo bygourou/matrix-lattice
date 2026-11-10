@@ -446,7 +446,10 @@ Tick the original W1/W3/W7 checkbox when each lands, so W10's Needs read as met.
   upload limit refused before queueing, 2 s cap on the limit fetch), F45b composer notice naming
   a refused file, F45c review fixes. Gaps: no video first frame (no ffmpeg; video goes without
   thumbnail), no audio duration/waveform for plain audio files, `is_animated` not set for GIFs.
-- [ ] **F46 Internal event taps** (= W3 3.20): fill `ctx.taps()` as `plan/W3-timeline.md` 3.20 says.
+- [ ] **F45d GIF `is_animated`** (small F45 follow-up, W9): set `BaseImageInfo.is_animated` for
+  animated GIF/WebP/APNG uploads (image's animation decoders), so receivers can autoplay or not.
+- [x] **F46 Internal event taps** (= W3 3.20): fill `ctx.taps()` as `plan/W3-timeline.md` 3.20 says.
+  Handlers follow `ctx.client_changes()`; gap: late-decrypted events are not tapped.
 - [ ] **F47 Ignored users and presence** (= W1 1.14): ignore/unignore list, set own presence. See
   `plan/W1-session.md` 1.14.
 - [ ] **F48 Idle and power** (= W7 7.17): idle detection reported to the presence controller. See

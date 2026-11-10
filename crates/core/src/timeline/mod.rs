@@ -17,6 +17,7 @@ mod registry;
 mod room_lists;
 mod send;
 mod state;
+mod taps;
 mod thread;
 
 use crate::api::{Event, ListSubscription, TimelineCmd, TimelineEvt};
@@ -251,6 +252,7 @@ impl AreaHandler for TimelineHandler {
     fn start(&self, ctx: &CoreCtx) {
         queue::start(ctx);
         attachment::start(ctx);
+        taps::watch(ctx);
     }
 
     async fn subscribe_list(&self, sub: ListSubscription, ctx: &CoreCtx) {

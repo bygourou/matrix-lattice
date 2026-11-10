@@ -58,8 +58,12 @@ pub enum Tap {
         event: EventId,
         /// Sender.
         sender: UserId,
-        /// Plain-text body.
+        /// Plain-text body (for edits: the new body from `m.new_content`).
         body: String,
+        /// HTML body, when the format is `org.matrix.custom.html`.
+        formatted_body: Option<String>,
+        /// The original event, when this is an `m.replace` edit.
+        replaces: Option<EventId>,
         /// `origin_server_ts`, milliseconds since the Unix epoch.
         timestamp_ms: u64,
     },
