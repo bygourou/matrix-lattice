@@ -3,6 +3,7 @@
 mod error;
 mod features;
 mod hidden;
+mod pinned;
 mod store;
 
 pub use error::ExtrasError;
@@ -41,10 +42,18 @@ impl AreaHandler for ExtrasHandler {
                 hidden::unhide(&self.state, request, room, ctx).await
             }
             ExtrasCmd::GetHiddenRooms { request } => hidden::get(&self.state, request, ctx).await,
+            ExtrasCmd::PinRoom { request, room } => {
+                pinned::pin(&self.state, request, room, ctx).await
+            }
+            ExtrasCmd::UnpinRoom { request, room } => {
+                pinned::unpin(&self.state, request, room, ctx).await
+            }
+            ExtrasCmd::GetPinnedRooms { request } => pinned::get(&self.state, request, ctx).await,
         }
     }
 
     fn start(&self, ctx: &CoreCtx) {
         features::watch(&self.state, ctx);
+        pinned::watch(&self.state, ctx);
     }
 }

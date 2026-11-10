@@ -4,12 +4,15 @@
 use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
+use tokio::sync::watch;
+
 use crate::api::extras::FeatureId;
-use crate::api::{Area, Event, ExtrasEvt, RequestId};
+use crate::api::{Area, Event, ExtrasEvt, RequestId, RoomId};
 use crate::ctx::CoreCtx;
 
 use super::error::ExtrasError;
 use super::hidden;
+use super::pinned;
 use super::store::{ExtrasStore, passphrase, store_path};
 
 /// Key of the watcher task that opens the store at login.
@@ -18,11 +21,15 @@ const WATCH_TASK: &str = "extras-store";
 /// The state shared by the commands and the watcher of one handler.
 #[derive(Debug, Default)]
 pub(super) struct StoreState {
-    /// The open store of the account, with the user id it belongs to. Only held for a short
-    /// read or write: never while a passphrase is read or a store is opened.
+    /// The open store of the account, with the user id it belongs to. Held for a short read or
+    /// write, and never while a passphrase is read or a store is opened. The pinned rooms read
+    /// (`pinned::publish`) and summaries (`pinned::summaries`) hold it across their store read
+    /// and client read on purpose: the owner check and the read must not be split by a logout.
     pub(super) cache: Mutex<Option<(String, Arc<ExtrasStore>)>>,
     /// Held while a store is opened, so two opens never create two passphrases for one account.
     open_lock: Mutex<()>,
+    /// The pinned rooms of the cached account, in pin order. Read by the pinned rooms watcher.
+    pub(super) pinned: watch::Sender<Vec<RoomId>>,
 }
 
 /// Handles `ExtrasCmd::GetFeatures`: answers with the enabled features.
@@ -150,15 +157,27 @@ async fn run_watch(state: Arc<StoreState>, ctx: CoreCtx) {
             .as_ref()
             .and_then(|client| client.user_id().map(ToString::to_string));
         match user_id {
-            Some(user_id) => push_at_login(&state, user_id, &ctx).await,
+            Some(user_id) => {
+                // The pinned rooms of the previous account are not published any more. Cleared
+                // under the cache lock, like the logout, so a publish cannot land after it.
+                let cache = lock(&state.cache);
+                state.pinned.send_replace(Vec::new());
+                drop(cache);
+                push_at_login(&state, user_id, &ctx).await;
+            }
             None => {
                 // Under the cache lock, so a publish of the account that is logging out cannot
                 // land after this clear.
                 let mut cache = lock(&state.cache);
                 *cache = None;
                 ctx.set_hidden_rooms(BTreeSet::new());
+                state.pinned.send_replace(Vec::new());
                 drop(cache);
                 ctx.emit(Event::Extras(ExtrasEvt::HiddenRooms {
+                    request: None,
+                    rooms: Vec::new(),
+                }));
+                ctx.emit(Event::Extras(ExtrasEvt::PinnedRooms {
                     request: None,
                     rooms: Vec::new(),
                 }));
@@ -170,9 +189,9 @@ async fn run_watch(state: Arc<StoreState>, ctx: CoreCtx) {
     }
 }
 
-/// Opens the store of a newly logged-in account, publishes its hidden rooms, and pushes its
-/// features and hidden rooms. Nothing is pushed when the account changed during the open: the
-/// answer would be for an account that is no longer the logged-in one.
+/// Opens the store of a newly logged-in account, publishes its hidden and pinned rooms, and
+/// pushes its features, hidden rooms and pinned rooms. Nothing is pushed when the account changed
+/// during the open: the answer would be for an account that is no longer the logged-in one.
 async fn push_at_login(state: &Arc<StoreState>, user_id: String, ctx: &CoreCtx) {
     let result = match open_for(state, user_id, ctx).await {
         Ok(store) => {
@@ -180,15 +199,18 @@ async fn push_at_login(state: &Arc<StoreState>, user_id: String, ctx: &CoreCtx) 
             blocking(move || {
                 let enabled = store.enabled_features()?;
                 let rooms = store.hidden_rooms()?;
-                let current = hidden::publish(&state, &ctx, &store)?;
-                Ok(current.then_some((enabled, rooms)))
+                if !hidden::publish(&state, &ctx, &store)? {
+                    return Ok(None);
+                }
+                let ids = pinned::publish(&state, &ctx, &store)?;
+                Ok(ids.map(|ids| (enabled, rooms, ids)))
             })
             .await
         }
         Err(err) => Err(err),
     };
     match result {
-        Ok(Some((enabled, rooms))) => {
+        Ok(Some((enabled, rooms, ids))) => {
             ctx.emit(Event::Extras(ExtrasEvt::Features {
                 request: None,
                 enabled,
@@ -196,6 +218,10 @@ async fn push_at_login(state: &Arc<StoreState>, user_id: String, ctx: &CoreCtx) 
             ctx.emit(Event::Extras(ExtrasEvt::HiddenRooms {
                 request: None,
                 rooms,
+            }));
+            ctx.emit(Event::Extras(ExtrasEvt::PinnedRooms {
+                request: None,
+                rooms: pinned::summaries(state, ctx, &ids),
             }));
         }
         Ok(None) => {}

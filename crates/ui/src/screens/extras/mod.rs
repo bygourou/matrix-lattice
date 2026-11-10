@@ -5,12 +5,13 @@
 //! [`State::on_event`].
 
 pub mod hidden_rooms;
+pub mod pinned_rooms;
 pub mod settings;
 
 use std::collections::BTreeSet;
 
 use iced::{Element, Task};
-use lattice_core::api::extras::HiddenRoom;
+use lattice_core::api::extras::{HiddenRoom, PinnedRoom};
 use lattice_core::api::{
     Area, Command, Event, EventId, ExtrasCmd, ExtrasEvt, FeatureId, RequestId, RoomId,
 };
@@ -37,6 +38,15 @@ pub struct State {
     hidden_loaded: bool,
     /// The read queued after a failed hide or unhide, to show the stored list again.
     hidden_refetch: Option<RequestId>,
+    /// The pinned rooms in pin order, as the core last answered (or as changed since, by an
+    /// unpin).
+    pinned_rooms: Vec<PinnedRoom>,
+    /// The pin, unpin and read requests of the pinned rooms awaiting an answer.
+    pinned_pending: Vec<RequestId>,
+    /// The last pin, unpin or read of the pinned rooms queued: only its answer replaces the list.
+    pinned_latest: Option<RequestId>,
+    /// The read queued after a failed pin or unpin, to show the stored list again.
+    pinned_refetch: Option<RequestId>,
     /// The settings page shown.
     page: SettingsPage,
     /// Commands waiting for the app to send them.
@@ -67,6 +77,12 @@ pub enum Message {
     HideRoom(RoomId),
     /// The user chose Unhide on a hidden room.
     UnhideRoom(RoomId),
+    /// The user chose Pin room in a room menu.
+    PinRoom(RoomId),
+    /// The user chose Unpin room in a room menu.
+    UnpinRoom(RoomId),
+    /// The user clicked a pinned room button of the space bar.
+    OpenPinnedRoom(RoomId),
 }
 
 /// What the mods ask the app to do (drained by the app after each update).
@@ -96,10 +112,15 @@ impl State {
         self.hidden_pending.clear();
         self.hidden_loaded = false;
         self.hidden_refetch = None;
+        self.pinned_rooms.clear();
+        self.pinned_pending.clear();
+        self.pinned_latest = None;
+        self.pinned_refetch = None;
         self.outbox.push(Command::Extras(ExtrasCmd::GetFeatures {
             request: RequestId::next(),
         }));
         self.queue_hidden(|request| ExtrasCmd::GetHiddenRooms { request });
+        self.queue_pinned(|request| ExtrasCmd::GetPinnedRooms { request });
     }
 
     /// Whether `feature` is on. False while the features are not loaded.
@@ -112,6 +133,16 @@ impl State {
     /// Whether `room` is in the hidden rooms list.
     pub fn is_room_hidden(&self, room: &RoomId) -> bool {
         self.hidden_rooms.iter().any(|hidden| &hidden.room == room)
+    }
+
+    /// Whether `room` is in the pinned rooms list.
+    pub fn is_room_pinned(&self, room: &RoomId) -> bool {
+        self.pinned_rooms.iter().any(|pinned| &pinned.room == room)
+    }
+
+    /// The pinned rooms, in pin order.
+    pub fn pinned_rooms(&self) -> &[PinnedRoom] {
+        &self.pinned_rooms
     }
 
     /// The settings pages shown: Features always, Hidden rooms while the HideRoom feature is on.
@@ -135,6 +166,21 @@ impl State {
                 self.hidden_rooms = rooms.clone();
                 self.hidden_loaded = true;
             }
+            Event::Extras(ExtrasEvt::PinnedRooms { request, rooms }) => match request {
+                Some(request) => {
+                    self.pinned_pending.retain(|pending| pending != request);
+                    // An older answer would undo a later pin or unpin still in flight.
+                    if self.pinned_latest == Some(*request) {
+                        self.pinned_rooms = rooms.clone();
+                    }
+                }
+                // A push could undo an optimistic unpin: the answers in flight bring fresh data.
+                // An empty push (logout) always applies: the answers in flight will fail.
+                None if self.pinned_pending.is_empty() || rooms.is_empty() => {
+                    self.pinned_rooms = rooms.clone()
+                }
+                None => {}
+            },
             // An answer to an older toggle would undo a later one still in flight. The error
             // stays until the next toggle: the refetch it queued is answered at once.
             Event::Extras(ExtrasEvt::Features { request, enabled })
@@ -162,6 +208,19 @@ impl State {
                     self.outbox.push(Command::Extras(ExtrasCmd::GetHiddenRooms {
                         request: refetch,
                     }));
+                }
+            }
+            Event::Error {
+                area: Area::Extras,
+                request: Some(request),
+                ..
+            } if self.pinned_pending.contains(request) => {
+                self.pinned_pending.retain(|pending| pending != request);
+                // Only a failed latest change reverts the list; the refetch fails at most once.
+                if self.pinned_latest == Some(*request) && self.pinned_refetch != Some(*request) {
+                    let refetch =
+                        self.queue_pinned(|request| ExtrasCmd::GetPinnedRooms { request });
+                    self.pinned_refetch = Some(refetch);
                 }
             }
             Event::Error {
@@ -206,8 +265,22 @@ impl State {
             Message::Toggle(feature, enabled) => self.toggle(feature, enabled),
             Message::HideRoom(room) => self.hide_room(room),
             Message::UnhideRoom(room) => self.unhide_room(room),
+            Message::PinRoom(room) => self.pin_room(room),
+            Message::UnpinRoom(room) => self.unpin_room(room),
+            Message::OpenPinnedRoom(room) => self.intents.push(Intent::OpenRoom(room)),
         }
         Task::none()
+    }
+
+    /// Queues the pin of `room`. The core gives the summary; the list is refreshed by its answer.
+    fn pin_room(&mut self, room: RoomId) {
+        self.queue_pinned(|request| ExtrasCmd::PinRoom { request, room });
+    }
+
+    /// Removes `room` from the pinned list at once and queues the unpin.
+    fn unpin_room(&mut self, room: RoomId) {
+        self.pinned_rooms.retain(|pinned| pinned.room != room);
+        self.queue_pinned(|request| ExtrasCmd::UnpinRoom { request, room });
     }
 
     /// Queues the hide of `room`. The core resolves the name; the list is refreshed by its answer.
@@ -244,6 +317,16 @@ impl State {
         let request = RequestId::next();
         self.hidden_pending.push(request);
         self.outbox.push(Command::Extras(command(request)));
+    }
+
+    /// Queues a pinned rooms command with a new request, which becomes the latest one, and
+    /// returns that request.
+    fn queue_pinned(&mut self, command: impl FnOnce(RequestId) -> ExtrasCmd) -> RequestId {
+        let request = RequestId::next();
+        self.pinned_pending.push(request);
+        self.pinned_latest = Some(request);
+        self.outbox.push(Command::Extras(command(request)));
+        request
     }
 
     /// Applies a switch optimistically and queues the change for the core.
@@ -317,8 +400,11 @@ mod tests {
             [
                 Command::Extras(ExtrasCmd::GetFeatures { .. }),
                 Command::Extras(ExtrasCmd::GetHiddenRooms { .. }),
+                Command::Extras(ExtrasCmd::GetPinnedRooms { .. }),
             ] => {}
-            other => panic!("expected GetFeatures then GetHiddenRooms, got {other:?}"),
+            other => {
+                panic!("expected GetFeatures, GetHiddenRooms then GetPinnedRooms, got {other:?}")
+            }
         }
     }
 
@@ -592,6 +678,148 @@ mod tests {
         assert_eq!(
             state.settings_pages(),
             vec![SettingsPage::Features, SettingsPage::HiddenRooms]
+        );
+    }
+
+    fn pinned(room: &str, name: &str) -> PinnedRoom {
+        PinnedRoom {
+            room: RoomId::from(room),
+            name: name.to_owned(),
+            avatar: None,
+            unread_count: 0,
+            highlight_count: 0,
+        }
+    }
+
+    /// The single queued extras command, a pinned rooms one.
+    fn only_pinned(state: &mut State) -> ExtrasCmd {
+        match state.take_outbox().as_slice() {
+            [Command::Extras(command)] => command.clone(),
+            other => panic!("expected one extras command, got {other:?}"),
+        }
+    }
+
+    fn pinned_event(request: Option<RequestId>, rooms: Vec<PinnedRoom>) -> Event {
+        Event::Extras(ExtrasEvt::PinnedRooms { request, rooms })
+    }
+
+    #[test]
+    fn pin_queues_command_and_answer_fills_list() {
+        let mut state = loaded();
+        let _ = state.update(Message::PinRoom(RoomId::from("!a:example.org")));
+        let request = match only_pinned(&mut state) {
+            ExtrasCmd::PinRoom { request, room } => {
+                assert_eq!(room, RoomId::from("!a:example.org"));
+                request
+            }
+            other => panic!("expected PinRoom, got {other:?}"),
+        };
+        assert!(!state.is_room_pinned(&RoomId::from("!a:example.org")));
+        state.on_event(&pinned_event(
+            Some(request),
+            vec![pinned("!a:example.org", "A")],
+        ));
+        assert!(state.is_room_pinned(&RoomId::from("!a:example.org")));
+        assert_eq!(state.pinned_rooms(), [pinned("!a:example.org", "A")]);
+    }
+
+    #[test]
+    fn unpin_removes_at_once_and_queues() {
+        let mut state = loaded();
+        state.on_event(&pinned_event(
+            None,
+            vec![pinned("!a:example.org", "A"), pinned("!b:example.org", "B")],
+        ));
+        let _ = state.update(Message::UnpinRoom(RoomId::from("!a:example.org")));
+        assert!(!state.is_room_pinned(&RoomId::from("!a:example.org")));
+        assert!(state.is_room_pinned(&RoomId::from("!b:example.org")));
+        match only_pinned(&mut state) {
+            ExtrasCmd::UnpinRoom { room, .. } => {
+                assert_eq!(room, RoomId::from("!a:example.org"));
+            }
+            other => panic!("expected UnpinRoom, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn older_pinned_answer_is_ignored_while_later_request_pending() {
+        let mut state = loaded();
+        let _ = state.update(Message::PinRoom(RoomId::from("!a:example.org")));
+        let first = match only_pinned(&mut state) {
+            ExtrasCmd::PinRoom { request, .. } => request,
+            other => panic!("expected PinRoom, got {other:?}"),
+        };
+        let _ = state.update(Message::PinRoom(RoomId::from("!b:example.org")));
+        let _ = only_pinned(&mut state);
+        state.on_event(&pinned_event(
+            Some(first),
+            vec![pinned("!a:example.org", "A")],
+        ));
+        assert!(state.pinned_rooms().is_empty());
+    }
+
+    #[test]
+    fn push_ignored_while_pending_applied_when_idle() {
+        let mut state = loaded();
+        let _ = state.update(Message::PinRoom(RoomId::from("!a:example.org")));
+        let request = match only_pinned(&mut state) {
+            ExtrasCmd::PinRoom { request, .. } => request,
+            other => panic!("expected PinRoom, got {other:?}"),
+        };
+        state.on_event(&pinned_event(None, vec![pinned("!b:example.org", "B")]));
+        assert!(state.pinned_rooms().is_empty());
+
+        state.on_event(&pinned_event(
+            Some(request),
+            vec![pinned("!a:example.org", "A")],
+        ));
+        state.on_event(&pinned_event(None, vec![pinned("!b:example.org", "B")]));
+        assert!(state.is_room_pinned(&RoomId::from("!b:example.org")));
+        assert!(!state.is_room_pinned(&RoomId::from("!a:example.org")));
+    }
+
+    #[test]
+    fn empty_push_applies_while_pending() {
+        let mut state = loaded();
+        state.on_event(&pinned_event(None, vec![pinned("!a:example.org", "A")]));
+        let _ = state.update(Message::PinRoom(RoomId::from("!b:example.org")));
+        let _ = state.take_outbox();
+
+        // The logout push: the request in flight will fail, the old rooms must go now.
+        state.on_event(&pinned_event(None, Vec::new()));
+
+        assert!(state.pinned_rooms().is_empty());
+    }
+
+    #[test]
+    fn error_on_latest_pin_queues_one_refetch_and_failing_refetch_queues_none() {
+        let mut state = loaded();
+        let _ = state.update(Message::PinRoom(RoomId::from("!a:example.org")));
+        let request = match only_pinned(&mut state) {
+            ExtrasCmd::PinRoom { request, .. } => request,
+            other => panic!("expected PinRoom, got {other:?}"),
+        };
+        let error = |request| Event::Error {
+            area: Area::Extras,
+            request: Some(request),
+            kind: lattice_core::api::ErrorKind::Network,
+        };
+        state.on_event(&error(request));
+        let refetch = match only_pinned(&mut state) {
+            ExtrasCmd::GetPinnedRooms { request } => request,
+            other => panic!("expected GetPinnedRooms, got {other:?}"),
+        };
+        state.on_event(&error(refetch));
+        assert!(state.take_outbox().is_empty());
+    }
+
+    #[test]
+    fn open_pinned_room_pushes_open_room_intent() {
+        let mut state = loaded();
+        let _ = state.update(Message::OpenPinnedRoom(RoomId::from("!a:example.org")));
+        assert_eq!(
+            state.take_intents(),
+            vec![Intent::OpenRoom(RoomId::from("!a:example.org"))]
         );
     }
 }

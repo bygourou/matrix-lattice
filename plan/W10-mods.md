@@ -33,10 +33,11 @@ those are merged. Storage uses `rusqlite` + SQLCipher (D18).
   "Hidden rooms" settings tab with unhide.
   Needs: 10.1, 2.2, 6.3a.
   Filtered in core (`CoreCtx::hidden_rooms` watch, rooms/filters + space_hierarchy, W9-granted); invites/knocks never hidden; name resolved by core.
-- [ ] **10.4 Pin rooms** (M2) — pin/unpin in room context menu; pinned rooms as avatar
+- [x] **10.4 Pin rooms** (M2) — pin/unpin in room context menu; pinned rooms as avatar
   buttons in the space bar below the spaces, with unread/highlight badge, ordered as
   pinned, click opens the room. Independent of the Matrix `m.favourite` tag.
   Needs: 10.1, 6.2, 6.3a.
+  Core pushes live summaries (`ExtrasEvt::PinnedRooms`, watcher on room-info notable updates); only joined rooms listed (a left room stays stored); initials only, like spaces; a failed pin/unpin is silent (list refetched).
 - [ ] **10.5 Room list sections** (M2) — settings tab to show/hide each filter section
   (Unreads, People, Rooms, Mentions, Invites) + a **Latest** section: all joined rooms and
   DMs sorted by last activity, newest first. Uses W2.3 filters, adds no network call.

@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::{RequestId, RoomId};
+use super::{MxcUri, RequestId, RoomId};
 
 /// A native mod of the extras. Each one is off by default and persisted per account.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
@@ -115,6 +115,27 @@ pub enum ExtrasCmd {
         /// Correlates the answer.
         request: RequestId,
     },
+    /// Pins a room, whether the PinRooms feature is on or not: appended at the end of the pin
+    /// order, a no-op when already pinned (it keeps its place). Answered with
+    /// [`ExtrasEvt::PinnedRooms`].
+    PinRoom {
+        /// Correlates the answer.
+        request: RequestId,
+        /// The room to pin.
+        room: RoomId,
+    },
+    /// Unpins a room (no-op if it is not pinned): answered with [`ExtrasEvt::PinnedRooms`].
+    UnpinRoom {
+        /// Correlates the answer.
+        request: RequestId,
+        /// The room to unpin.
+        room: RoomId,
+    },
+    /// Reads the pinned rooms of the logged-in account: answered with [`ExtrasEvt::PinnedRooms`].
+    GetPinnedRooms {
+        /// Correlates the answer.
+        request: RequestId,
+    },
 }
 
 /// Events from the extras area.
@@ -142,6 +163,16 @@ pub enum ExtrasEvt {
         /// The hidden rooms, sorted by name then ID.
         rooms: Vec<HiddenRoom>,
     },
+    /// The pinned rooms of the account, in pin order. `request` is `Some` when it answers a
+    /// command, and `None` when it is pushed: after login, at logout (with an empty list), and
+    /// when a room info update of a pinned room changes its summary. A pinned room that is not
+    /// joined is left out.
+    PinnedRooms {
+        /// The request being answered, if any.
+        request: Option<RequestId>,
+        /// The pinned rooms, in pin order.
+        rooms: Vec<PinnedRoom>,
+    },
 }
 
 /// A room hidden by the user.
@@ -151,4 +182,19 @@ pub struct HiddenRoom {
     pub room: RoomId,
     /// The room name as known when it was hidden, for the settings list.
     pub name: String,
+}
+
+/// A pinned room, with the live values the space bar button shows.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PinnedRoom {
+    /// The pinned room.
+    pub room: RoomId,
+    /// The room name as known now (display name, else the room ID).
+    pub name: String,
+    /// The room avatar (an `mxc://` URI), if it has one.
+    pub avatar: Option<MxcUri>,
+    /// The number of unread messages, counted by the client.
+    pub unread_count: u64,
+    /// The number of unread highlights (mentions) of the room.
+    pub highlight_count: u64,
 }

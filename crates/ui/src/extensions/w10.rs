@@ -3,8 +3,10 @@
 use iced::Element;
 use lattice_core::api::FeatureId;
 
-use super::{ExtCtx, Extension, MenuItem, RoomTarget, SettingsScope, SettingsTarget};
-use crate::screens::extras::{Message, settings};
+use super::{
+    ExtCtx, Extension, MenuItem, RoomTarget, SettingsScope, SettingsTarget, SpaceBarTarget,
+};
+use crate::screens::extras::{Message, pinned_rooms, settings};
 use crate::t;
 use crate::widgets::menu::Item;
 
@@ -12,6 +14,8 @@ use crate::widgets::menu::Item;
 pub fn register(extensions: &mut super::Extensions) {
     extensions.settings_tabs.register(Box::new(FeaturesTab));
     extensions.room_menu.register(Box::new(HideRoomEntry));
+    extensions.room_menu.register(Box::new(PinRoomEntry));
+    extensions.space_bar.register(Box::new(PinnedRoomsSlot));
 }
 
 /// The Features page of the user settings' Extensions tab.
@@ -56,6 +60,52 @@ impl Extension<RoomTarget> for HideRoomEntry {
             ))),
             destructive: false,
         }]
+    }
+}
+
+/// The Pin room or Unpin room entry of the room context menu, with the PinRooms feature on.
+struct PinRoomEntry;
+
+impl Extension<RoomTarget> for PinRoomEntry {
+    fn key(&self) -> &'static str {
+        "w10.pin-room"
+    }
+
+    fn menu_items(&self, ctx: &ExtCtx<'_>, target: &RoomTarget) -> Vec<MenuItem> {
+        if !ctx.extras.is_enabled(FeatureId::PinRooms) {
+            return Vec::new();
+        }
+        let (label, message) = if ctx.extras.is_room_pinned(&target.room) {
+            (
+                t!("w10-unpin-room"),
+                Message::UnpinRoom(target.room.clone()),
+            )
+        } else {
+            (t!("w10-pin-room"), Message::PinRoom(target.room.clone()))
+        };
+        vec![Item::Action {
+            label,
+            icon: None,
+            on_select: Some(crate::app::Message::Extras(message)),
+            destructive: false,
+        }]
+    }
+}
+
+/// The pinned rooms, as buttons of the space bar below the spaces, with the PinRooms feature on.
+struct PinnedRoomsSlot;
+
+impl Extension<SpaceBarTarget> for PinnedRoomsSlot {
+    fn key(&self) -> &'static str {
+        "w10.pinned-rooms"
+    }
+
+    fn view<'a>(
+        &'a self,
+        ctx: &ExtCtx<'a>,
+        _target: &SpaceBarTarget,
+    ) -> Option<Element<'a, crate::app::Message>> {
+        pinned_rooms::view(ctx.extras).map(|element| element.map(crate::app::Message::Extras))
     }
 }
 
@@ -141,5 +191,123 @@ mod tests {
             call: &call,
         };
         assert!(extensions.room_menu.menu_items(&ctx, &target).is_empty());
+    }
+
+    fn pinned(room: &str) -> lattice_core::api::extras::PinnedRoom {
+        lattice_core::api::extras::PinnedRoom {
+            room: RoomId::from(room),
+            name: "Room".to_owned(),
+            avatar: None,
+            unread_count: 0,
+            highlight_count: 0,
+        }
+    }
+
+    #[test]
+    fn room_menu_offers_pin_then_unpin_only_when_enabled() {
+        let extensions = Extensions::new();
+        assert!(extensions.room_menu.keys().contains(&"w10.pin-room"));
+        let target = RoomTarget {
+            room: RoomId::from("!room:example.org"),
+        };
+        let call: call::State = Default::default();
+        let mut extras: extras::State = Default::default();
+        let ctx = ExtCtx {
+            extras: &extras,
+            call: &call,
+        };
+        assert!(extensions.room_menu.menu_items(&ctx, &target).is_empty());
+
+        extras.on_event(&Event::Extras(ExtrasEvt::Features {
+            request: None,
+            enabled: vec![FeatureId::PinRooms],
+        }));
+        let ctx = ExtCtx {
+            extras: &extras,
+            call: &call,
+        };
+        let items = extensions.room_menu.menu_items(&ctx, &target);
+        match items.as_slice() {
+            [
+                Item::Action {
+                    label,
+                    on_select: Some(crate::app::Message::Extras(Message::PinRoom(room))),
+                    destructive: false,
+                    ..
+                },
+            ] => {
+                assert_eq!(label, "Pin room");
+                assert_eq!(room, &target.room);
+            }
+            other => panic!("expected a Pin room action, got {}", other.len()),
+        }
+
+        extras.on_event(&Event::Extras(ExtrasEvt::PinnedRooms {
+            request: None,
+            rooms: vec![pinned("!room:example.org")],
+        }));
+        let ctx = ExtCtx {
+            extras: &extras,
+            call: &call,
+        };
+        let items = extensions.room_menu.menu_items(&ctx, &target);
+        match items.as_slice() {
+            [
+                Item::Action {
+                    label,
+                    on_select: Some(crate::app::Message::Extras(Message::UnpinRoom(room))),
+                    ..
+                },
+            ] => {
+                assert_eq!(label, "Unpin room");
+                assert_eq!(room, &target.room);
+            }
+            other => panic!("expected an Unpin room action, got {}", other.len()),
+        }
+    }
+
+    #[test]
+    fn space_bar_slot_registered_and_shows_pinned_rooms_only_when_enabled() {
+        let extensions = Extensions::new();
+        assert!(extensions.space_bar.keys().contains(&"w10.pinned-rooms"));
+        let call: call::State = Default::default();
+        let mut extras: extras::State = Default::default();
+        let target = SpaceBarTarget;
+
+        let ctx = ExtCtx {
+            extras: &extras,
+            call: &call,
+        };
+        assert!(extensions.space_bar.views(&ctx, &target).is_empty());
+
+        extras.on_event(&Event::Extras(ExtrasEvt::Features {
+            request: None,
+            enabled: vec![FeatureId::PinRooms],
+        }));
+        let ctx = ExtCtx {
+            extras: &extras,
+            call: &call,
+        };
+        assert!(extensions.space_bar.views(&ctx, &target).is_empty());
+
+        extras.on_event(&Event::Extras(ExtrasEvt::PinnedRooms {
+            request: None,
+            rooms: vec![pinned("!a:example.org"), pinned("!b:example.org")],
+        }));
+        let ctx = ExtCtx {
+            extras: &extras,
+            call: &call,
+        };
+        assert_eq!(extensions.space_bar.views(&ctx, &target).len(), 1);
+
+        extras.on_event(&Event::Extras(ExtrasEvt::Features {
+            request: None,
+            enabled: Vec::new(),
+        }));
+        let ctx = ExtCtx {
+            extras: &extras,
+            call: &call,
+        };
+        assert!(extensions.space_bar.views(&ctx, &target).is_empty());
     }
 }

@@ -37,3 +37,7 @@ w10-hidden-rooms-empty = No hidden rooms.
 w10-unhide-room = Unhide
 w10-unhide-room-named = Unhide { $room }
 w10-hidden-rooms-failed = Could not update the hidden rooms. Try again.
+
+## Pin rooms (10.4)
+w10-pin-room = Pin room
+w10-unpin-room = Unpin room

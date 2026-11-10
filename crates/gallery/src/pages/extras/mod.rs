@@ -2,10 +2,11 @@
 
 pub mod features;
 pub mod hidden_rooms;
+pub mod pinned_rooms;
 
 use crate::registry::Page;
 
 /// Every extras page, in display order.
 pub fn all() -> Vec<Page> {
-    vec![features::page(), hidden_rooms::page()]
+    vec![features::page(), hidden_rooms::page(), pinned_rooms::page()]
 }

@@ -1,5 +1,6 @@
 //! The encrypted extras store (W10): one SQLCipher file per account, with a random passphrase
-//! kept in the keyring. Features are stored as rows of the `features` table.
+//! kept in the keyring. Features, hidden rooms and pinned rooms are rows of the `features`,
+//! `hidden_rooms` and `pinned_rooms` tables.
 
 use std::collections::HashSet;
 use std::fmt::Write as _;
@@ -26,6 +27,7 @@ const FILE_NAME: &str = "extras.sqlite";
 const MIGRATIONS: &[&str] = &[
     "CREATE TABLE features (id TEXT PRIMARY KEY NOT NULL, enabled INTEGER NOT NULL)",
     "CREATE TABLE hidden_rooms (room_id TEXT PRIMARY KEY NOT NULL, name TEXT NOT NULL, hidden_at INTEGER NOT NULL)",
+    "CREATE TABLE pinned_rooms (room_id TEXT PRIMARY KEY NOT NULL, position INTEGER NOT NULL)",
 ];
 
 /// The encrypted extras store of one account. Shared between the commands and the watcher.
@@ -129,6 +131,42 @@ impl ExtrasStore {
                 .then_with(|| a.room.cmp(&b.room))
         });
         Ok(rooms)
+    }
+
+    /// Pins a room at the end of the pin order. Does nothing when it is already pinned, so it
+    /// keeps its position.
+    pub fn pin_room(&self, room: &RoomId) -> Result<(), ExtrasError> {
+        self.with_conn(|conn| {
+            // `WHERE true` keeps SQLite from reading `ON CONFLICT` as a join constraint.
+            conn.execute(
+                "INSERT INTO pinned_rooms (room_id, position) \
+                 SELECT ?1, COALESCE(MAX(position), -1) + 1 FROM pinned_rooms WHERE true \
+                 ON CONFLICT(room_id) DO NOTHING",
+                params![room.as_str()],
+            )
+        })?;
+        Ok(())
+    }
+
+    /// Unpins a room. Does nothing when it is not pinned.
+    pub fn unpin_room(&self, room: &RoomId) -> Result<(), ExtrasError> {
+        self.with_conn(|conn| {
+            conn.execute(
+                "DELETE FROM pinned_rooms WHERE room_id = ?1",
+                params![room.as_str()],
+            )
+        })?;
+        Ok(())
+    }
+
+    /// The pinned rooms, in pin order.
+    pub fn pinned_rooms(&self) -> Result<Vec<RoomId>, ExtrasError> {
+        let ids = self.with_conn(|conn| {
+            let mut stmt = conn.prepare("SELECT room_id FROM pinned_rooms ORDER BY position")?;
+            let rows = stmt.query_map([], |row| row.get::<_, String>(0))?;
+            rows.collect::<rusqlite::Result<Vec<_>>>()
+        })?;
+        Ok(ids.into_iter().map(RoomId).collect())
     }
 
     /// Runs `f` on the connection. For the features that come later: they add their queries
@@ -404,10 +442,99 @@ mod tests {
 
         let store = ExtrasStore::open(&path, KEY).unwrap();
 
-        assert_eq!(schema_version(&store), 2);
+        assert_eq!(schema_version(&store), 3);
         assert_eq!(store.enabled_features().unwrap(), vec![FeatureId::PinRooms]);
         let room = RoomId::from("!general:example.org");
         store.hide_room(&room, "General").unwrap();
         assert_eq!(store.hidden_rooms().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn migration_v2_to_v3_keeps_hidden_rooms() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("extras.sqlite");
+        {
+            // A store written by the second version: the features and hidden rooms tables.
+            let conn = Connection::open(&path).unwrap();
+            conn.pragma_update(None, "key", KEY).unwrap();
+            conn.execute_batch(MIGRATIONS[0]).unwrap();
+            conn.execute_batch(MIGRATIONS[1]).unwrap();
+            conn.pragma_update(None, "user_version", 2).unwrap();
+            conn.execute(
+                "INSERT INTO hidden_rooms (room_id, name, hidden_at) VALUES (?1, 'General', 0)",
+                params!["!general:example.org"],
+            )
+            .unwrap();
+        }
+
+        let store = ExtrasStore::open(&path, KEY).unwrap();
+
+        assert_eq!(schema_version(&store), 3);
+        assert_eq!(
+            store.hidden_rooms().unwrap(),
+            vec![HiddenRoom {
+                room: RoomId::from("!general:example.org"),
+                name: "General".to_owned(),
+            }]
+        );
+        assert!(store.pinned_rooms().unwrap().is_empty());
+        store.pin_room(&RoomId::from("!a:example.org")).unwrap();
+        assert_eq!(store.pinned_rooms().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn pin_rooms_keep_pin_order() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("extras.sqlite");
+        let store = ExtrasStore::open(&path, KEY).unwrap();
+        let (b, a, c) = (
+            RoomId::from("!b:example.org"),
+            RoomId::from("!a:example.org"),
+            RoomId::from("!c:example.org"),
+        );
+
+        store.pin_room(&b).unwrap();
+        store.pin_room(&a).unwrap();
+        store.pin_room(&c).unwrap();
+        drop(store);
+        let reopened = ExtrasStore::open(&path, KEY).unwrap();
+
+        // Pin order, not ID order, and kept after a reopen.
+        assert_eq!(reopened.pinned_rooms().unwrap(), vec![b, a, c]);
+    }
+
+    #[test]
+    fn pin_twice_keeps_position() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("extras.sqlite");
+        let store = ExtrasStore::open(&path, KEY).unwrap();
+        let (a, b) = (
+            RoomId::from("!a:example.org"),
+            RoomId::from("!b:example.org"),
+        );
+
+        store.pin_room(&a).unwrap();
+        store.pin_room(&b).unwrap();
+        store.pin_room(&a).unwrap();
+
+        assert_eq!(store.pinned_rooms().unwrap(), vec![a, b]);
+    }
+
+    #[test]
+    fn unpin_removes_room() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("extras.sqlite");
+        let store = ExtrasStore::open(&path, KEY).unwrap();
+        let (a, b) = (
+            RoomId::from("!a:example.org"),
+            RoomId::from("!b:example.org"),
+        );
+        store.pin_room(&a).unwrap();
+        store.pin_room(&b).unwrap();
+
+        store.unpin_room(&a).unwrap();
+        store.unpin_room(&a).unwrap();
+
+        assert_eq!(store.pinned_rooms().unwrap(), vec![b]);
     }
 }
