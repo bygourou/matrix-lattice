@@ -4,13 +4,13 @@
 //! queues are logged. Fixtures are plain `lattice_core::api` data; no network.
 
 use iced::Element;
-use lattice_core::api::rooms::{RoomsCmd, RoomsEvt, SecuritySettings};
+use lattice_core::api::rooms::{BannedMember, RoomAdvanced, RoomsCmd, RoomsEvt, SecuritySettings};
 use lattice_core::api::{Area, Command, ErrorKind, Event, RequestId};
 use ui::app;
 use ui::extensions::{ExtCtx, Extensions};
 use ui::screens::call;
 use ui::screens::extras;
-use ui::screens::room_settings::{Intent, Message, Section, State, general};
+use ui::screens::room_settings::{Intent, Message, Section, State, advanced, general};
 
 use crate::fixtures::screens::room_settings as fixtures;
 use crate::registry::{Page, PageMsg, PageView};
@@ -19,11 +19,16 @@ use crate::registry::{Page, PageMsg, PageView};
 /// (no answer yet), `general_no_power` (Carol, who may change nothing), `general_error` (a name
 /// that could not be saved, restored), `general_load_failed` (the settings and the addresses could
 /// not be loaded), `general_long` (a long name and topic, eight addresses), `security` (the
-/// Security & Privacy tab), `roles` (the Roles & Permissions tab), `notifications` (the
-/// Notifications tab), `bridges` (the Bridges placeholder), `advanced` (the room ID), `closed`
-/// (no dialog open), and the settings of a space: `space_general` (its General tab, without the
-/// URL previews), `space_visibility_public` (the Visibility tab of a public space, its preview
-/// on) and `space_visibility_private` (invite only, no preview).
+/// Security & Privacy tab), `roles` (the Roles & Permissions tab), `roles_banned` (the same, with
+/// two banned users, Alice may unban them), `roles_banned_no_unban` (the same, the banned users
+/// listed without the Unban button), `notifications` (the Notifications tab), `bridges` (the
+/// Bridges placeholder), `advanced` (the room ID, a room on the recommended version),
+/// `advanced_upgradable` (a room on version 10, upgradable to 11), `advanced_upgrade_confirm`
+/// (the same, with the upgrade warning open), `advanced_replaced` (a room that replaces an earlier
+/// one, with the link to it), `closed` (no dialog open), and the settings of a space:
+/// `space_general` (its General tab, without the URL previews), `space_visibility_public` (the
+/// Visibility tab of a public space, its preview on) and `space_visibility_private` (invite only,
+/// no preview).
 pub fn page() -> Page {
     Page {
         name: "room_settings",
@@ -36,9 +41,14 @@ pub fn page() -> Page {
             "general_long",
             "security",
             "roles",
+            "roles_banned",
+            "roles_banned_no_unban",
             "notifications",
             "bridges",
             "advanced",
+            "advanced_upgradable",
+            "advanced_upgrade_confirm",
+            "advanced_replaced",
             "closed",
             "space_general",
             "space_visibility_public",
@@ -60,15 +70,24 @@ fn build(fixture: &str) -> Box<dyn PageView> {
         _ => Answers::Normal,
     };
     let is_space = fixture.starts_with("space_");
-    let security = match fixture {
-        "space_visibility_public" => fixtures::space_security(true),
-        "space_visibility_private" => fixtures::space_security(false),
-        _ => fixtures::security(),
+    let data = Data {
+        security: match fixture {
+            "space_visibility_public" => fixtures::space_security(true),
+            "space_visibility_private" => fixtures::space_security(false),
+            _ => fixtures::security(),
+        },
+        advanced: match fixture {
+            "advanced_upgradable" | "advanced_upgrade_confirm" => fixtures::advanced_upgradable(),
+            "advanced_replaced" => fixtures::advanced_replaced(),
+            _ => fixtures::advanced_current(),
+        },
+        banned: fixtures::banned(),
+        can_unban: fixture != "roles_banned_no_unban",
     };
     if fixture != "closed" {
         state.open(fixtures::room_id(), Some(fixtures::user(own)), is_space);
         if fixture != "general_loading" {
-            answer_loads(&mut state, own_level, answers, &security);
+            answer_loads(&mut state, own_level, answers, &data);
         }
     }
     match fixture {
@@ -78,7 +97,7 @@ fn build(fixture: &str) -> Box<dyn PageView> {
         "space_visibility_public" | "space_visibility_private" => {
             let _ = state.update(Message::Select(Section::Visibility));
         }
-        "roles" => {
+        "roles" | "roles_banned" | "roles_banned_no_unban" => {
             let _ = state.update(Message::Select(Section::Roles));
         }
         "notifications" => {
@@ -87,8 +106,12 @@ fn build(fixture: &str) -> Box<dyn PageView> {
         "bridges" => {
             let _ = state.update(Message::Select(Section::Bridges));
         }
-        "advanced" => {
+        "advanced" | "advanced_upgradable" | "advanced_replaced" => {
             let _ = state.update(Message::Select(Section::Advanced));
+        }
+        "advanced_upgrade_confirm" => {
+            let _ = state.update(Message::Select(Section::Advanced));
+            let _ = state.update(Message::Advanced(advanced::Message::ShowUpgrade));
         }
         "general_error" => {
             let _ = state.update(Message::General(general::Message::Name(
@@ -131,10 +154,21 @@ enum Answers {
     Long,
 }
 
+/// The data the loads of the tabs are answered with.
+struct Data {
+    /// The security settings of the room.
+    security: SecuritySettings,
+    /// The version and upgrade state of the room.
+    advanced: RoomAdvanced,
+    /// The banned users of the room.
+    banned: Vec<BannedMember>,
+    /// Whether our level allows to unban them.
+    can_unban: bool,
+}
+
 /// Answers every load the dialog queued with the fixture's data (or with a failure, for
-/// [`Answers::Failed`] on the General tab). `security` answers the security settings. The outbox
-/// is taken: the loads are not logged.
-fn answer_loads(state: &mut State, own_level: i64, answers: Answers, security: &SecuritySettings) {
+/// [`Answers::Failed`] on the General tab). The outbox is taken: the loads are not logged.
+fn answer_loads(state: &mut State, own_level: i64, answers: Answers, data: &Data) {
     for command in state.take_outbox() {
         let event = match command {
             Command::Rooms(RoomsCmd::GetRoomSettings { request, .. })
@@ -166,7 +200,21 @@ fn answer_loads(state: &mut State, own_level: i64, answers: Answers, security: &
             Command::Rooms(RoomsCmd::GetSecuritySettings { request, .. }) => {
                 Event::Rooms(RoomsEvt::SecuritySettings {
                     request,
-                    settings: security.clone(),
+                    settings: data.security.clone(),
+                })
+            }
+            Command::Rooms(RoomsCmd::GetAdvanced { request, .. }) => {
+                Event::Rooms(RoomsEvt::Advanced {
+                    request,
+                    info: data.advanced.clone(),
+                })
+            }
+            Command::Rooms(RoomsCmd::GetBanned { request, room }) => {
+                Event::Rooms(RoomsEvt::Banned {
+                    request,
+                    room,
+                    banned: data.banned.clone(),
+                    can_unban: data.can_unban,
                 })
             }
             Command::Rooms(RoomsCmd::GetPermissions { request, .. }) => {
@@ -225,6 +273,7 @@ impl SettingsPage {
             let line = match intent {
                 Intent::PickAvatar(room) => format!("intent: pick avatar {}", room.as_str()),
                 Intent::Copy(text) => format!("intent: copy {text}"),
+                Intent::OpenRoom(room) => format!("intent: open {}", room.as_str()),
             };
             self.log.push(line);
         }
@@ -261,6 +310,8 @@ impl PageView for SettingsPage {
 mod tests {
     use super::*;
     use crate::harness;
+    use lattice_core::api::{RoomId, UserId};
+    use ui::screens::room_settings::roles;
 
     fn dump(fixture: &str) -> String {
         let mut page = build(fixture);
@@ -345,5 +396,81 @@ mod tests {
             !out.contains("Allow people to preview your space before they join."),
             "{out}"
         );
+    }
+
+    #[test]
+    fn advanced_upgradable_offers_the_upgrade() {
+        let out = dump("advanced_upgradable");
+        assert!(out.contains("Upgrade to version"), "{out}");
+        assert!(!out.contains("Upgrade this room"), "{out}");
+    }
+
+    #[test]
+    fn advanced_current_offers_no_upgrade() {
+        let out = dump("advanced");
+        assert!(!out.contains("Upgrade to version"), "{out}");
+    }
+
+    #[test]
+    fn advanced_upgrade_confirm_shows_the_warning() {
+        let out = dump("advanced_upgrade_confirm");
+        assert!(out.contains("Upgrade this room"), "{out}");
+        assert!(out.contains("Invite the members to the new room"), "{out}");
+    }
+
+    #[test]
+    fn advanced_replaced_links_to_the_predecessor() {
+        let out = dump("advanced_replaced");
+        assert!(out.contains("This room replaces an earlier room."), "{out}");
+        assert!(out.contains("Go to the earlier room"), "{out}");
+    }
+
+    #[test]
+    fn advanced_replaced_link_opens_the_predecessor() {
+        let mut page = build("advanced_replaced");
+        let _ = page.take_log();
+        page.update(&PageMsg::new(app::Message::RoomSettings(
+            Message::Advanced(advanced::Message::OpenRoom(RoomId::from(
+                fixtures::PREDECESSOR_ID,
+            ))),
+        )));
+        let log = page.take_log();
+        assert!(
+            log.iter()
+                .any(|line| line == "intent: open !design-v10:lattice.test"),
+            "{log:?}"
+        );
+    }
+
+    #[test]
+    fn roles_banned_lists_the_banned_users_with_unban() {
+        let out = dump("roles_banned");
+        assert!(out.contains("Banned users"), "{out}");
+        assert!(out.contains("Spam Bot"), "{out}");
+        assert!(
+            out.contains("Posting invite links to unrelated rooms"),
+            "{out}"
+        );
+        assert!(out.contains("Unban"), "{out}");
+    }
+
+    #[test]
+    fn roles_banned_no_unban_hides_the_unban_button() {
+        let out = dump("roles_banned_no_unban");
+        assert!(out.contains("Banned users"), "{out}");
+        assert!(out.contains("Spam Bot"), "{out}");
+        assert!(!out.contains("Unban"), "{out}");
+    }
+
+    #[test]
+    fn unban_queues_unban_user() {
+        let mut page = build("roles_banned");
+        let _ = page.take_log();
+        let spammer = UserId::from("@spam:matrix.test");
+        page.update(&PageMsg::new(app::Message::RoomSettings(Message::Roles(
+            roles::Message::Unban(spammer),
+        ))));
+        let log = page.take_log();
+        assert!(log.iter().any(|line| line.contains("UnbanUser")), "{log:?}");
     }
 }

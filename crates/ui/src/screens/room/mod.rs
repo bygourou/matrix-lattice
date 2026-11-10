@@ -11,13 +11,13 @@ pub mod tiles;
 
 use std::path::PathBuf;
 
-use iced::widget::{Column, container, stack, text};
+use iced::widget::{Column, container, row, stack, text};
 use iced::{Element, Length, Subscription, Task, event, window};
 use lattice_core::api::media::MediaRef;
 use lattice_core::api::rooms::{Membership, RoomSummary};
 use lattice_core::api::timeline::{
-    EventItem, EventKey, SendState, TimelineCmd, TimelineEvt, TimelineItem, TimelineItemKind,
-    VirtualItem,
+    EventItem, EventKey, SendState, StateChange, TimelineCmd, TimelineContent, TimelineEvt,
+    TimelineItem, TimelineItemKind, VirtualItem,
 };
 use lattice_core::api::{
     Command, Event, EventId, ListDiff, RequestId, RoomId, RoomsCmd, RoomsEvt, UserId,
@@ -71,6 +71,11 @@ pub struct State {
     paginate_request: Option<RequestId>,
     /// The room settings asked on open, for the link previews (see `tiles`).
     settings_request: Option<RequestId>,
+    /// The room that replaced the open room after an upgrade, when the core knows it. Shown in
+    /// a banner with a link to it.
+    successor: Option<RoomId>,
+    /// The successor asked for, while the core has not answered.
+    successor_request: Option<RequestId>,
     /// The event up to which the timeline was last marked read.
     marked: Option<EventKey>,
     /// The account display settings: the timestamps, the hidden events, the typing line and
@@ -97,6 +102,8 @@ impl Default for State {
             invite: invite::State::default(),
             paginate_request: None,
             settings_request: None,
+            successor: None,
+            successor_request: None,
             marked: None,
             prefs: DisplayPrefs::default(),
             outbox: Vec::new(),
@@ -129,6 +136,8 @@ pub enum Message {
     OpenNotifications,
     /// A file was dropped on the window.
     FileDropped(PathBuf),
+    /// The tombstone banner's link: opens the room that replaced the open room.
+    OpenSuccessor,
 }
 
 /// What the room view asks the app to do.
@@ -189,6 +198,7 @@ impl State {
             request,
             room: room.id.clone(),
         }));
+        self.request_successor(room.id.clone());
         self.list.set_has_more(true, false);
         match room.membership {
             Membership::Joined => self
@@ -320,14 +330,26 @@ impl State {
             return Task::none();
         };
         let reset = matches!(diff, ListDiff::Reset(_));
+        let tombstoned = carries_tombstone(&diff);
         let task = self.list.apply_diff_task(diff).map(Message::Timeline);
         if reset {
             self.forget_unloaded_jump();
         }
         let landed = self.land_jump();
         let tiles = self.tiles.sync(self.list.items(), &room).map(Message::Tile);
+        if tombstoned {
+            self.request_successor(room);
+        }
         self.refresh_derived();
         Task::batch([self.after_list_change(Task::batch([task, landed])), tiles])
+    }
+
+    /// Asks the core which room replaced `room`, answered by [`RoomsEvt::Successor`].
+    fn request_successor(&mut self, room: RoomId) {
+        let request = RequestId::next();
+        self.successor_request = Some(request);
+        self.outbox
+            .push(Command::Rooms(RoomsCmd::GetSuccessor { request, room }));
     }
 
     /// Scrolls to the event of the pending jump once the core confirmed the focus and the
@@ -468,6 +490,24 @@ impl State {
                 self.tiles.set_room_previews(true);
                 Task::none()
             }
+            Event::Rooms(RoomsEvt::Successor {
+                request,
+                room,
+                successor,
+            }) if Some(*request) == self.successor_request => {
+                self.successor_request = None;
+                if self.current() == Some(room) {
+                    self.successor = successor.as_ref().map(|next| next.room.clone());
+                }
+                Task::none()
+            }
+            Event::Error {
+                request: Some(request),
+                ..
+            } if Some(*request) == self.successor_request => {
+                self.successor_request = None;
+                Task::none()
+            }
             _ => Task::none(),
         }
     }
@@ -591,6 +631,15 @@ impl State {
                 }
                 Task::none()
             }
+            Message::OpenSuccessor => {
+                if let Some(successor) = self.successor.as_ref() {
+                    self.intents.push(Intent::OpenPermalink(format!(
+                        "https://matrix.to/#/{}",
+                        successor.as_str()
+                    )));
+                }
+                Task::none()
+            }
         }
     }
 
@@ -622,11 +671,12 @@ impl State {
         } else {
             invite::view(room, &self.invite).map(|m| app::Message::Room(Message::Invite(m)))
         };
-        let mut content = Column::new()
-            .width(Length::Fill)
-            .height(Length::Fill)
-            .push(header)
-            .push(body);
+        let mut content = Column::new().width(Length::Fill).height(Length::Fill);
+        content = content.push(header);
+        if self.successor.is_some() {
+            content = content.push(replaced_banner());
+        }
+        content = content.push(body);
         if joined {
             content = content.push(composer);
         }
@@ -666,6 +716,8 @@ impl State {
         self.typing.clear();
         self.jump = None;
         self.paginate_request = None;
+        self.successor = None;
+        self.successor_request = None;
         self.marked = None;
         self.tiles.clear();
         self.actions.forget_room();
@@ -881,6 +933,56 @@ fn typing_text(names: &[String]) -> Option<String> {
     }
 }
 
+/// Whether a diff of the timeline puts a tombstone event (the room was replaced) in the list.
+fn carries_tombstone(diff: &ListDiff<TimelineItem>) -> bool {
+    let is_tombstone = |item: &TimelineItem| {
+        matches!(
+            &item.kind,
+            TimelineItemKind::Event(event)
+                if matches!(event.content, TimelineContent::State(StateChange::Tombstone { .. }))
+        )
+    };
+    match diff {
+        ListDiff::Append(items) | ListDiff::Reset(items) => items.iter().any(is_tombstone),
+        ListDiff::PushFront(item)
+        | ListDiff::PushBack(item)
+        | ListDiff::Insert { value: item, .. }
+        | ListDiff::Set { value: item, .. } => is_tombstone(item),
+        ListDiff::Clear
+        | ListDiff::PopFront
+        | ListDiff::PopBack
+        | ListDiff::Remove { .. }
+        | ListDiff::Truncate { .. } => false,
+    }
+}
+
+/// The banner of a room that an upgrade replaced: its text and the link to the new room.
+fn replaced_banner<'a>() -> Element<'a, app::Message> {
+    let tokens = theme::active();
+    let background = tokens.colors.bg_info_subtle;
+    container(
+        row![
+            text(t!("w11-room-replaced"))
+                .size(tokens.font.size_body_sm)
+                .color(tokens.colors.text_primary)
+                .width(Length::Fill),
+            button::link(
+                &t!("w11-room-replaced-link"),
+                Some(app::Message::Room(Message::OpenSuccessor)),
+            ),
+        ]
+        .spacing(tokens.space.x4)
+        .align_y(iced::alignment::Vertical::Center),
+    )
+    .width(Length::Fill)
+    .padding([tokens.space.x2, tokens.space.x4])
+    .style(move |_| container::Style {
+        background: Some(background.into()),
+        ..container::Style::default()
+    })
+    .into()
+}
+
 /// Maps the window events of the room view to messages: a file dropped on the window.
 fn file_dropped(
     event: iced::Event,
@@ -896,6 +998,7 @@ fn file_dropped(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use lattice_core::api::rooms::RoomSuccessor;
     use lattice_core::api::{Area, ErrorKind, EventId, RoomsCmd};
 
     /// Page size of the backwards pagination in the tests.
@@ -958,6 +1061,127 @@ mod tests {
             )),
             "{outbox:?}"
         );
+    }
+
+    /// The request of the `GetSuccessor` command in `outbox`, if any.
+    fn successor_request(outbox: &[Command]) -> Option<RequestId> {
+        outbox.iter().find_map(|command| match command {
+            Command::Rooms(RoomsCmd::GetSuccessor { request, .. }) => Some(*request),
+            _ => None,
+        })
+    }
+
+    /// The answer to a `GetSuccessor` of `room`, saying `successor` replaced it.
+    fn successor_answer(room: &str, request: RequestId, successor: Option<&str>) -> Event {
+        Event::Rooms(RoomsEvt::Successor {
+            request,
+            room: RoomId::from(room),
+            successor: successor.map(|id| RoomSuccessor {
+                room: RoomId::from(id),
+                reason: None,
+            }),
+        })
+    }
+
+    /// A timeline item of the tombstone event: the room was replaced.
+    fn tombstone_item(id: &str) -> TimelineItem {
+        let mut item = message_item(id);
+        if let TimelineItemKind::Event(event) = &mut item.kind {
+            event.content = TimelineContent::State(StateChange::Tombstone {
+                body: "This room has been replaced".to_owned(),
+            });
+        }
+        item
+    }
+
+    #[test]
+    fn open_asks_for_the_successor() {
+        let mut state = State::default();
+        state.open(joined("!design:lattice.test"));
+        let outbox = state.take_outbox();
+        assert!(
+            outbox.iter().any(|command| matches!(
+                command,
+                Command::Rooms(RoomsCmd::GetSuccessor { room, .. })
+                    if room.as_str() == "!design:lattice.test"
+            )),
+            "{outbox:?}"
+        );
+    }
+
+    #[test]
+    fn successor_answer_sets_the_banner_link() {
+        let mut state = State::default();
+        state.open(joined("!design:lattice.test"));
+        let request = successor_request(&state.take_outbox()).expect("a GetSuccessor");
+        let _ = state.on_event(&successor_answer(
+            "!design:lattice.test",
+            request,
+            Some("!new:lattice.test"),
+        ));
+        assert_eq!(
+            state.successor.as_ref().map(RoomId::as_str),
+            Some("!new:lattice.test")
+        );
+    }
+
+    #[test]
+    fn successor_answer_for_another_room_is_ignored() {
+        let mut state = State::default();
+        state.open(joined("!design:lattice.test"));
+        let request = successor_request(&state.take_outbox()).expect("a GetSuccessor");
+        let _ = state.on_event(&successor_answer(
+            "!other:lattice.test",
+            request,
+            Some("!new:lattice.test"),
+        ));
+        assert!(state.successor.is_none());
+    }
+
+    #[test]
+    fn tombstone_diff_asks_for_the_successor_again() {
+        let mut state = State::default();
+        state.open(joined("!design:lattice.test"));
+        state.take_outbox();
+        let _ = state.on_diff(ListDiff::PushBack(message_item("$message")));
+        assert!(successor_request(&state.take_outbox()).is_none());
+        let _ = state.on_diff(ListDiff::PushBack(tombstone_item("$tombstone")));
+        assert!(successor_request(&state.take_outbox()).is_some());
+    }
+
+    #[test]
+    fn banner_link_opens_the_successor_permalink() {
+        let mut state = State::default();
+        state.open(joined("!design:lattice.test"));
+        let request = successor_request(&state.take_outbox()).expect("a GetSuccessor");
+        let _ = state.on_event(&successor_answer(
+            "!design:lattice.test",
+            request,
+            Some("!new:lattice.test"),
+        ));
+        state.take_intents();
+        let _ = state.update(Message::OpenSuccessor);
+        let intents = state.take_intents();
+        assert!(
+            intents.contains(&Intent::OpenPermalink(
+                "https://matrix.to/#/!new:lattice.test".to_owned()
+            )),
+            "{intents:?}"
+        );
+    }
+
+    #[test]
+    fn opening_another_room_forgets_the_successor() {
+        let mut state = State::default();
+        state.open(joined("!design:lattice.test"));
+        let request = successor_request(&state.take_outbox()).expect("a GetSuccessor");
+        let _ = state.on_event(&successor_answer(
+            "!design:lattice.test",
+            request,
+            Some("!new:lattice.test"),
+        ));
+        state.open(joined("!other:lattice.test"));
+        assert!(state.successor.is_none());
     }
 
     #[test]

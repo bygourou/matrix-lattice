@@ -4,7 +4,7 @@
 //! data; no network.
 
 use iced::Element;
-use lattice_core::api::rooms::RoomsEvt;
+use lattice_core::api::rooms::{RoomsCmd, RoomsEvt};
 use lattice_core::api::timeline::TimelineEvt;
 use lattice_core::api::{Area, Command, ErrorKind, Event, ListDiff, RoomId};
 use ui::app;
@@ -23,7 +23,8 @@ const TYPING_ROWS: usize = 4;
 /// timeline), `typing` (the same, with two users typing), `long` (a joined room with a very long
 /// name and many users typing), `invite` (the invite to a room, with its preview),
 /// `invite_loading` (the invite, its preview still pending), `invite_error` (the invite, its
-/// preview failed) and `left` (a room we left, with the Join button).
+/// preview failed), `left` (a room we left, with the Join button) and `replaced` (the joined room
+/// with its tombstone and the banner to the room that replaced it).
 pub fn page() -> Page {
     Page {
         name: "room",
@@ -36,6 +37,7 @@ pub fn page() -> Page {
             "invite_loading",
             "invite_error",
             "left",
+            "replaced",
         ],
         build,
     }
@@ -95,17 +97,47 @@ fn build(fixture: &str) -> Box<dyn PageView> {
             }
         }
         "left" => state.open(fixtures::left_room()),
+        "replaced" => {
+            state.open(fixtures::joined_room());
+            let mut rows = fixtures::timeline();
+            rows.push(fixtures::tombstone());
+            let _ = state.on_diff(ListDiff::Reset(rows));
+        }
         _ => {}
     }
+    // The answers take the outbox, so their commands are logged here, before the page drains it.
+    let log = if fixture == "replaced" {
+        answer_successors(&mut state)
+    } else {
+        Vec::new()
+    };
     let mut page = RoomPage {
         state,
         ext: Extensions::new(),
         extras: extras::State,
         call: call::State,
-        log: Vec::new(),
+        log,
     };
     page.drain();
     Box::new(page)
+}
+
+/// Answers every successor request the room queued with the fixture's successor, and returns the
+/// log lines of the commands taken. The requests superseded by a later one are answered too: the
+/// room ignores them.
+fn answer_successors(state: &mut State) -> Vec<String> {
+    let mut log = Vec::new();
+    for command in state.take_outbox() {
+        log.push(format!("cmd: {command:?}"));
+        if let Command::Rooms(RoomsCmd::GetSuccessor { request, room }) = command {
+            let _ = state.on_event(&Event::Rooms(RoomsEvt::Successor {
+                request,
+                room,
+                successor: Some(fixtures::successor()),
+            }));
+        }
+    }
+    log
 }
 
 /// The page: the room state, and the log of the commands and intents it queues.
@@ -228,6 +260,39 @@ mod tests {
     fn left_contains_join() {
         let out = dump("left");
         assert!(out.contains("Join"), "{out}");
+    }
+
+    #[test]
+    fn replaced_shows_the_banner_to_the_new_room() {
+        let out = dump("replaced");
+        assert!(
+            out.contains("This room was replaced by an upgrade."),
+            "{out}"
+        );
+        assert!(out.contains("Go to the new room"), "{out}");
+    }
+
+    #[test]
+    fn replaced_asks_for_the_successor() {
+        let mut page = build("replaced");
+        let log = page.take_log();
+        assert!(
+            log.iter().any(|line| line.contains("GetSuccessor")),
+            "{log:?}"
+        );
+    }
+
+    #[test]
+    fn replaced_banner_link_opens_the_new_room() {
+        let mut page = build("replaced");
+        let _ = page.take_log();
+        page.update(&PageMsg::new(Msg::Room(RoomMessage::OpenSuccessor)));
+        let log = page.take_log();
+        assert!(
+            log.iter()
+                .any(|line| line.contains("https://matrix.to/#/!design-v11:lattice.test")),
+            "{log:?}"
+        );
     }
 
     #[test]

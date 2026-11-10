@@ -3,6 +3,7 @@
 mod account_rules;
 mod actions;
 mod aliases;
+mod banned;
 mod create;
 mod directory;
 mod error;
@@ -27,6 +28,7 @@ mod spaces;
 mod state;
 mod state_writes;
 mod sync;
+mod upgrade;
 
 pub use error::RoomsError;
 pub use state::RoomsState;
@@ -362,6 +364,15 @@ impl AreaHandler for RoomsHandler {
                 from,
                 only_highlight,
             } => notif_list::list(request, from, only_highlight, ctx).await,
+            RoomsCmd::GetAdvanced { request, room } => upgrade::advanced(request, room, ctx).await,
+            RoomsCmd::GetSuccessor { request, room } => upgrade::successor(request, room, ctx),
+            RoomsCmd::UpgradeRoom {
+                request,
+                room,
+                version,
+                invite_members,
+            } => upgrade::upgrade(request, room, version, invite_members, ctx).await,
+            RoomsCmd::GetBanned { request, room } => banned::list(request, room, ctx).await,
             RoomsCmd::SetSpaceScope { scope } => spaces::set_scope(scope, &self.state),
             RoomsCmd::LoadMoreSpaceChildren { space } => {
                 space_hierarchy::load_more(space, ctx).await;

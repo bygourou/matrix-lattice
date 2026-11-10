@@ -7,10 +7,10 @@
 //! Radio groups cannot be disabled, so the changes the power levels do not allow are refused
 //! here (see [`State::update`]); the views disable the other controls with the same rule.
 
-mod advanced;
+pub mod advanced;
 pub mod general;
 mod notifications;
-mod roles;
+pub mod roles;
 pub mod security;
 
 use iced::alignment::Vertical;
@@ -56,6 +56,8 @@ struct Session {
     roles: roles::State,
     /// The Notifications tab.
     notifications: notifications::State,
+    /// The Advanced tab.
+    advanced: advanced::State,
 }
 
 /// The tabs of the dialog.
@@ -119,6 +121,9 @@ pub enum Intent {
     PickAvatar(RoomId),
     /// Copy this text to the clipboard.
     Copy(String),
+    /// Open this room (the one the room replaces, or the one that replaced it). The app closes
+    /// the dialog first.
+    OpenRoom(RoomId),
 }
 
 /// The title of the dialog for a room, or for a space (`is_space`), called `name`.
@@ -176,6 +181,7 @@ impl State {
             security: security::State::new(room.clone()),
             roles: roles::State::new(room.clone()),
             notifications: notifications::State::new(room.clone()),
+            advanced: advanced::State::new(room.clone()),
             room,
             is_space,
             section: Section::General,
@@ -185,6 +191,7 @@ impl State {
         session.roles.load(&mut self.outbox);
         if !is_space {
             session.notifications.load(&mut self.outbox);
+            session.advanced.load(&mut self.outbox);
         }
         self.session = Some(session);
     }
@@ -213,6 +220,7 @@ impl State {
             session.security.on_event(event);
             session.roles.on_event(event);
             session.notifications.on_event(event);
+            session.advanced.on_event(event, &mut self.intents);
         }
     }
 
@@ -250,8 +258,10 @@ impl State {
             Message::Notifications(message) => {
                 session.notifications.update(message, &mut self.outbox);
             }
-            Message::Advanced(advanced::Message::Copy(text)) => {
-                self.intents.push(Intent::Copy(text));
+            Message::Advanced(message) => {
+                session
+                    .advanced
+                    .update(message, &mut self.outbox, &mut self.intents);
             }
         }
         Task::none()
@@ -325,7 +335,9 @@ impl State {
                 .map(Message::Notifications)
                 .map(app::Message::RoomSettings),
             Section::Bridges => placeholder(t!("w6-room-settings-bridges-empty")),
-            Section::Advanced => advanced::view(&session.room)
+            Section::Advanced => session
+                .advanced
+                .view()
                 .map(Message::Advanced)
                 .map(app::Message::RoomSettings),
             Section::Extensions => column(extension_views)
@@ -472,8 +484,8 @@ fn labelled<'a, M: 'a>(tokens: &Tokens, label: String, control: Element<'a, M>) 
 #[cfg(test)]
 mod tests {
     use lattice_core::api::rooms::{
-        HistoryVisibilitySetting, JoinRuleSetting, NotifyMode, PowerDefaults, RoomAliases,
-        RoomSettings, RoomsCmd, RoomsEvt, SecuritySettings,
+        HistoryVisibilitySetting, JoinRuleSetting, NotifyMode, PowerDefaults, RoomAdvanced,
+        RoomAliases, RoomSettings, RoomsCmd, RoomsEvt, SecuritySettings,
     };
     use lattice_core::api::{Area, ErrorKind};
 
@@ -555,6 +567,23 @@ mod tests {
                         mode: NotifyMode::Default,
                     }
                 }
+                Command::Rooms(RoomsCmd::GetAdvanced { request, room }) => RoomsEvt::Advanced {
+                    request,
+                    info: RoomAdvanced {
+                        room,
+                        version: Some("10".to_owned()),
+                        recommended_version: Some("10".to_owned()),
+                        can_upgrade: false,
+                        predecessor: None,
+                        successor: None,
+                    },
+                },
+                Command::Rooms(RoomsCmd::GetBanned { request, room }) => RoomsEvt::Banned {
+                    request,
+                    room,
+                    banned: Vec::new(),
+                    can_unban: false,
+                },
                 other => panic!("unexpected {other:?}"),
             };
             state.on_event(&Event::Rooms(event));
@@ -569,7 +598,7 @@ mod tests {
         state.open(room(), Some(alice()), false);
 
         let commands = state.take_outbox();
-        assert_eq!(commands.len(), 5, "{commands:?}");
+        assert_eq!(commands.len(), 7, "{commands:?}");
         assert!(commands.iter().all(|command| matches!(
             command,
             Command::Rooms(
@@ -578,6 +607,8 @@ mod tests {
                     | RoomsCmd::GetSecuritySettings { .. }
                     | RoomsCmd::GetPermissions { .. }
                     | RoomsCmd::GetRoomNotificationMode { .. }
+                    | RoomsCmd::GetAdvanced { .. }
+                    | RoomsCmd::GetBanned { .. }
             )
         )));
     }
@@ -766,10 +797,10 @@ mod tests {
         assert!(state.is_space());
 
         let commands = state.take_outbox();
-        assert_eq!(commands.len(), 4, "{commands:?}");
+        assert_eq!(commands.len(), 5, "{commands:?}");
         assert!(!commands.iter().any(|command| matches!(
             command,
-            Command::Rooms(RoomsCmd::GetRoomNotificationMode { .. })
+            Command::Rooms(RoomsCmd::GetRoomNotificationMode { .. } | RoomsCmd::GetAdvanced { .. })
         )));
 
         state.open(room(), Some(alice()), false);

@@ -542,6 +542,41 @@ pub enum RoomsCmd {
         /// Only the notifications that highlight (mentions and keywords).
         only_highlight: bool,
     },
+    /// Reads the room's version, upgrade state and the rooms it links to, answered by
+    /// [`RoomsEvt::Advanced`].
+    GetAdvanced {
+        /// Request echoed in the answer.
+        request: RequestId,
+        /// The room.
+        room: RoomId,
+    },
+    /// Reads the room that replaced this one, from local state, answered by
+    /// [`RoomsEvt::Successor`].
+    GetSuccessor {
+        /// Request echoed in the answer.
+        request: RequestId,
+        /// The room.
+        room: RoomId,
+    },
+    /// Upgrades the room to `version`, answered by [`RoomsEvt::RoomUpgraded`]. With
+    /// `invite_members`, every joined member except us is invited to the new room.
+    UpgradeRoom {
+        /// Request echoed in the answer.
+        request: RequestId,
+        /// The room to upgrade.
+        room: RoomId,
+        /// The room version of the new room.
+        version: String,
+        /// Whether to invite the joined members to the new room.
+        invite_members: bool,
+    },
+    /// Reads the banned users of the room, answered by [`RoomsEvt::Banned`].
+    GetBanned {
+        /// Request echoed in the answer.
+        request: RequestId,
+        /// The room.
+        room: RoomId,
+    },
 }
 
 /// Events from the rooms area.
@@ -695,6 +730,42 @@ pub enum RoomsEvt {
         items: Vec<NotificationEntry>,
         /// Pass as `from` to get the next page; `None` at the end.
         next: Option<String>,
+    },
+    /// Answer to [`RoomsCmd::GetAdvanced`].
+    Advanced {
+        /// The request being answered.
+        request: RequestId,
+        /// The room's version and upgrade state.
+        info: RoomAdvanced,
+    },
+    /// Answer to [`RoomsCmd::GetSuccessor`].
+    Successor {
+        /// The request being answered.
+        request: RequestId,
+        /// The room asked about.
+        room: RoomId,
+        /// The room that replaced it, if it was upgraded.
+        successor: Option<RoomSuccessor>,
+    },
+    /// Answer to [`RoomsCmd::UpgradeRoom`].
+    RoomUpgraded {
+        /// The request being answered.
+        request: RequestId,
+        /// The room that was upgraded.
+        old: RoomId,
+        /// The room that replaces it.
+        new: RoomId,
+    },
+    /// Answer to [`RoomsCmd::GetBanned`].
+    Banned {
+        /// The request being answered.
+        request: RequestId,
+        /// The room asked about.
+        room: RoomId,
+        /// The banned users, sorted by display name, then ID.
+        banned: Vec<BannedMember>,
+        /// Whether our own level lets us unban (ban level or above).
+        can_unban: bool,
     },
 }
 
@@ -1267,4 +1338,44 @@ pub struct SpaceChild {
     pub suggested: bool,
     /// Number of children, when it is a space.
     pub children_count: u64,
+}
+
+/// The version and upgrade state of a room.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct RoomAdvanced {
+    /// Room ID.
+    pub room: RoomId,
+    /// Room version, from the create event; `None` when there is no create event.
+    pub version: Option<String>,
+    /// The server's default room version, if the server says it.
+    pub recommended_version: Option<String>,
+    /// Whether we can upgrade: the room has no successor yet, our level allows
+    /// `m.room.tombstone`, and the version is known and differs from the recommended one.
+    pub can_upgrade: bool,
+    /// The room this one replaced, if it is an upgrade.
+    pub predecessor: Option<RoomId>,
+    /// The room that replaced this one, if it was upgraded.
+    pub successor: Option<RoomSuccessor>,
+}
+
+/// The room that replaced a room, and why.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct RoomSuccessor {
+    /// The replacing room.
+    pub room: RoomId,
+    /// The reason given for the upgrade, if any.
+    pub reason: Option<String>,
+}
+
+/// A user banned from a room.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct BannedMember {
+    /// The banned user.
+    pub user: UserId,
+    /// Their display name in the room, if set.
+    pub display_name: Option<String>,
+    /// The reason given for the ban, if any.
+    pub reason: Option<String>,
+    /// Who banned them (the sender of the ban event).
+    pub banned_by: UserId,
 }
