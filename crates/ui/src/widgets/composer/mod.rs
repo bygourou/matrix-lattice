@@ -3,7 +3,8 @@
 //! Ctrl+Shift+Z (or Ctrl+Y) undo and redo, and Up in an empty composer asks to edit the last
 //! message.
 //!
-//! The text is Markdown by default; a format toggle switches it to plain text. A message can
+//! The text is Markdown by default; the Preferences switch it to plain text (see
+//! [`State::set_format`]). A message can
 //! start with `/plain ` or `/markdown ` (lower case, at the very start) to pick the format for
 //! that one send only. Files and images are attachments (see [`Attachment`]); the app reads
 //! them and hands them over with [`Message::AttachmentAdded`]. Ctrl/Cmd+V, Ctrl+Shift+V and
@@ -66,7 +67,7 @@ pub use attachments::{
     AttachError, Attachment, AttachmentKind, MAX_ATTACHMENT_BYTES, MAX_ATTACHMENTS, MAX_TOTAL_BYTES,
 };
 pub use decorations::{CAP as MAX_DECORATIONS, Decoration, DecorationError, Severity, Stroke};
-pub use view::{attachment_remove_id, format_toggle_id, view};
+pub use view::{attachment_remove_id, rule, send_button, toolbar_button, view};
 
 use attachments::{Chip, thumbnail_task, validate};
 use decorations::{Change, Decorations, change_between};
@@ -145,8 +146,6 @@ pub enum Message {
     ThumbnailReady { id: u64, thumbnail: Option<Handle> },
     /// Remove the attachment at this index (its × button).
     RemoveAttachment(usize),
-    /// Switch between Markdown and plain text for the next sends.
-    ToggleFormat,
     /// A left click on a decoration (no drag). Sent by the editor; see [`Out::DecorationClicked`].
     DecorationClicked {
         source: &'static str,
@@ -501,18 +500,6 @@ impl State {
             Message::RemoveAttachment(index) => {
                 if self.enabled {
                     self.remove_attachment(index);
-                }
-            }
-            Message::ToggleFormat => {
-                if self.enabled {
-                    self.format = match self.format {
-                        // The slash formats (Html, Rainbow) are never the editor's own: they
-                        // toggle as Markdown.
-                        TextFormat::Plain | TextFormat::Html | TextFormat::Rainbow => {
-                            TextFormat::Markdown
-                        }
-                        TextFormat::Markdown => TextFormat::Plain,
-                    };
                 }
             }
             Message::DecorationClicked { source, id, anchor } => {
@@ -1132,18 +1119,23 @@ mod tests {
     }
 
     #[test]
-    fn markdown_is_the_default_and_the_toggle_switches_it() {
+    fn markdown_is_the_default_and_the_preference_sets_the_format() {
         let mut state = State::new();
         assert_eq!(state.format(), TextFormat::Markdown);
-        let _ = state.update(Message::ToggleFormat);
-        assert_eq!(state.format(), TextFormat::Plain);
+        state.set_text("hi");
+        let _ = state.update(Message::Submit);
+        assert_eq!(
+            state.take_outbox(),
+            vec![submitted("hi", TextFormat::Markdown)]
+        );
+        state.set_format(TextFormat::Plain);
         state.set_text("hi");
         let _ = state.update(Message::Submit);
         assert_eq!(
             state.take_outbox(),
             vec![submitted("hi", TextFormat::Plain)]
         );
-        let _ = state.update(Message::ToggleFormat);
+        state.set_format(TextFormat::Markdown);
         assert_eq!(state.format(), TextFormat::Markdown);
     }
 
@@ -1166,7 +1158,7 @@ mod tests {
     }
 
     #[test]
-    fn markdown_prefix_overrides_the_plain_toggle() {
+    fn markdown_prefix_overrides_the_plain_format() {
         let mut state = State::new();
         state.set_format(TextFormat::Plain);
         state.set_text("/markdown **bold**");
@@ -1369,7 +1361,7 @@ mod tests {
     }
 
     #[test]
-    fn disabled_takes_no_attachments_and_no_format_or_paste_input() {
+    fn disabled_takes_no_attachments_and_no_paste_input() {
         let mut state = State::new();
         state.set_enabled(false);
         assert_eq!(
@@ -1382,8 +1374,6 @@ mod tests {
             vec![Out::AttachmentRejected(AttachError::Disabled)]
         );
         assert!(state.attachments().is_empty());
-        let _ = state.update(Message::ToggleFormat);
-        assert_eq!(state.format(), TextFormat::Markdown);
         let _ = state.update(Message::PasteRequested);
         assert!(state.take_outbox().is_empty());
     }
