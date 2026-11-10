@@ -633,3 +633,14 @@ w11-create-room-cancel = Cancel
 w11-create-room-confirm = Create room
 w11-create-room-creating = Creating…
 w11-create-room-failed = Could not create the room. Try again.
+
+# Start chat dialog (F44b), from element-web's InviteDialog. Element has no en_EN string for the
+# search label, the Go button or the failure line: new keys.
+w11-start-dm-title = Start chat
+w11-start-dm-search = Search for people
+w11-start-dm-placeholder = Name or Matrix ID
+w11-start-dm-no-results = No results
+w11-start-dm-opening = Opening…
+w11-start-dm-cancel = Cancel
+w11-start-dm-go = Go
+w11-start-dm-failed = Could not start the chat. Try again.

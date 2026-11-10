@@ -19,6 +19,7 @@ pub mod room_tiles;
 pub mod search;
 pub mod shell;
 pub mod spaces;
+pub mod start_dm;
 pub mod thread;
 pub mod user_settings;
 pub mod verification;
@@ -31,6 +32,7 @@ pub fn all() -> Vec<Page> {
         room_list::page(),
         quick_switcher::page(),
         create_room::page(),
+        start_dm::page(),
         room::page(),
         room_tiles::page(),
         room_decorations::page(),

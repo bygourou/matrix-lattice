@@ -2,6 +2,7 @@
 
 pub mod create_room;
 pub mod quick_switcher;
+pub mod start_dm;
 
 use iced::{Element, Task};
 
@@ -12,6 +13,8 @@ pub struct State {
     pub quick_switcher: quick_switcher::State,
     /// The create-a-room dialog (F44a).
     pub create_room: create_room::State,
+    /// The start-chat dialog (F44b).
+    pub start_dm: start_dm::State,
 }
 
 /// Screen messages: one variant per dialog.
@@ -21,6 +24,8 @@ pub enum Message {
     QuickSwitcher(quick_switcher::Message),
     /// A message of the create-a-room dialog.
     CreateRoom(create_room::Message),
+    /// A message of the start-chat dialog.
+    StartDm(start_dm::Message),
 }
 
 impl State {
@@ -32,6 +37,7 @@ impl State {
                 self.create_room.update(m);
                 Task::none()
             }
+            Message::StartDm(m) => self.start_dm.update(m).map(Message::StartDm),
         }
     }
 
