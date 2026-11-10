@@ -98,8 +98,12 @@ fn tiles_page(fixture: &str, ext: Extensions) -> TilesPage {
     let _ = state.sync(&items, &room);
     state.set_prefs(prefs_of(fixture), &items);
     answer_previews(&mut state);
-    for (id, html) in fixtures::formatted_bodies(&items) {
+    for item in &items {
+        let Some(html) = tiles::rich_source(item) else {
+            continue;
+        };
         let doc = Arc::new(parse(&html));
+        let id = item.id.clone();
         let _ = state.update(tiles::Message::Parsed { id, html, doc });
     }
     if fixture == "memberships_expanded" {

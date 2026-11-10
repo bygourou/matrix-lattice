@@ -2,6 +2,9 @@
 //! is kept per event. A spoiler is hidden until the user reveals it. A link click opens the web
 //! link in the browser; a permalink (a pill or a link to an event) goes to the room view, which
 //! routes it in the app.
+//!
+//! A plain body with a URL in it is parsed too, so that the URL is a link. An emote is parsed as
+//! `* name` and its body, so its links and pills work as in any message.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -9,10 +12,13 @@ use std::sync::Arc;
 use iced::widget::text;
 use iced::{Element, Task};
 use lattice_core::api::timeline::{
-    MessageContent, MessageKind, TimelineContent, TimelineItem, TimelineItemId, TimelineItemKind,
+    EventItem, MessageContent, MessageKind, TimelineContent, TimelineItem, TimelineItemId,
+    TimelineItemKind,
 };
 
 use super::Message;
+use super::message;
+use super::state;
 use crate::theme::Tokens;
 use crate::widgets::rich_text::{Doc, Target, parse, rich_text};
 
@@ -20,19 +26,20 @@ use crate::widgets::rich_text::{Doc, Target, parse, rich_text};
 /// progress.
 #[derive(Debug, Default)]
 pub struct Cache {
-    /// The formatted body each document was parsed from, and the document.
+    /// The source each document was parsed from, and the document.
     docs: HashMap<TimelineItemId, (String, Arc<Doc>)>,
-    /// The formatted body each parse in progress is for. An answer is kept only when it still
-    /// matches the body the message has.
+    /// The source each parse in progress is for. An answer is kept only when it still matches
+    /// the source the message has.
     pending: HashMap<TimelineItemId, String>,
     /// Spoilers the user revealed, by message and spoiler id.
     revealed: HashMap<TimelineItemId, HashSet<u32>>,
 }
 
 impl Cache {
-    /// Starts the parse of the formatted bodies that are not parsed yet, and forgets the
-    /// messages that are gone. A body that is already parsed cancels a parse still in progress
-    /// for an earlier body, so that a late answer for it is dropped.
+    /// Starts the parse of the sources that are not parsed yet, and forgets the messages that
+    /// are gone. A document whose source is gone or changed is dropped, so that a row is drawn
+    /// as plain text until its new source is parsed. A source that is already parsed cancels a
+    /// parse still in progress for an earlier one, so that a late answer for it is dropped.
     pub fn sync(&mut self, items: &[TimelineItem]) -> Task<Message> {
         let live: HashSet<&TimelineItemId> = items.iter().map(|item| &item.id).collect();
         self.docs.retain(|id, _| live.contains(id));
@@ -40,26 +47,30 @@ impl Cache {
         self.revealed.retain(|id, _| live.contains(id));
         let mut tasks = Vec::new();
         for item in items {
-            let Some(html) = formatted_html(item) else {
-                continue;
-            };
-            let parsed = self
+            let source = source(item);
+            let stale = self
                 .docs
                 .get(&item.id)
-                .is_some_and(|(seen, _)| seen == html);
-            if parsed {
+                .is_some_and(|(seen, _)| source.as_ref() != Some(seen));
+            if stale {
+                self.docs.remove(&item.id);
+            }
+            let Some(html) = source else {
+                self.pending.remove(&item.id);
+                continue;
+            };
+            if self.docs.contains_key(&item.id) {
                 self.pending.remove(&item.id);
                 continue;
             }
-            if self.pending.get(&item.id).is_some_and(|seen| seen == html) {
+            if self.pending.get(&item.id).is_some_and(|seen| *seen == html) {
                 continue;
             }
-            self.pending.insert(item.id.clone(), html.to_owned());
+            self.pending.insert(item.id.clone(), html.clone());
             let id = item.id.clone();
-            let source = html.to_owned();
-            let answer = html.to_owned();
+            let answer = html.clone();
             tasks.push(
-                Task::future(parse_off_thread(source)).then(move |doc| match doc {
+                Task::future(parse_off_thread(html)).then(move |doc| match doc {
                     Some(doc) => Task::done(Message::Parsed {
                         id: id.clone(),
                         html: answer.clone(),
@@ -73,7 +84,7 @@ impl Cache {
         Task::batch(tasks)
     }
 
-    /// Stores the parse of `html` for message `id`, unless the message has another body now.
+    /// Stores the parse of `html` for message `id`, unless the message has another source now.
     pub fn parsed(&mut self, id: TimelineItemId, html: String, doc: Arc<Doc>) {
         if self.pending.get(&id) != Some(&html) {
             return;
@@ -82,12 +93,10 @@ impl Cache {
         self.docs.insert(id, (html, doc));
     }
 
-    /// The document of message `id`, when it was parsed from `html`.
-    pub fn doc(&self, id: &TimelineItemId, html: &str) -> Option<&Arc<Doc>> {
-        self.docs
-            .get(id)
-            .filter(|(seen, _)| seen == html)
-            .map(|(_, doc)| doc)
+    /// The document of message `id`. It is the parse of the message's current source: `sync`
+    /// drops a document whose source changed.
+    pub fn doc(&self, id: &TimelineItemId) -> Option<&Arc<Doc>> {
+        self.docs.get(id).map(|(_, doc)| doc)
     }
 
     /// Marks spoiler `spoiler` of message `id` as revealed.
@@ -109,41 +118,100 @@ async fn parse_off_thread(source: String) -> Option<Arc<Doc>> {
         .ok()
 }
 
-/// The formatted body of a text or notice message, when it has one.
-fn formatted_html(item: &TimelineItem) -> Option<&str> {
-    match message_of(item)? {
-        MessageContent {
-            formatted_html: Some(html),
-            kind: MessageKind::Text | MessageKind::Notice,
-            ..
-        } => Some(html.as_str()),
-        _ => None,
-    }
-}
-
-/// The message content of a row, when it is a message.
-fn message_of(item: &TimelineItem) -> Option<&MessageContent> {
+/// The HTML a row is parsed from, and keyed by: the formatted body of a text, notice or emote,
+/// or its escaped plain body when that holds a URL. An emote is `* name ` and its body. `None`
+/// for the other rows, and for a plain body without a URL: it is drawn as it is.
+pub fn source(item: &TimelineItem) -> Option<String> {
     let TimelineItemKind::Event(event) = &item.kind else {
         return None;
     };
-    match &event.content {
-        TimelineContent::Message(message) => Some(message),
+    let TimelineContent::Message(message) = &event.content else {
+        return None;
+    };
+    match &message.kind {
+        MessageKind::Text | MessageKind::Notice => match &message.formatted_html {
+            Some(html) => Some(html.clone()),
+            None => plain_html(&message.body),
+        },
+        MessageKind::Emote => {
+            let body = match &message.formatted_html {
+                Some(html) => html.clone(),
+                None => plain_html(&message.body)?,
+            };
+            let name = escape(&state::name(event, &event.sender));
+            Some(format!("* {name} {body}"))
+        }
         _ => None,
     }
 }
 
-/// The body of a text or notice message: its rich text once parsed, else its plain body. A
-/// notice is drawn in the secondary colour when it is plain.
+/// The escaped plain body, with its line breaks as `br` and its spaces kept, when it holds a URL.
+/// `None` otherwise.
+fn plain_html(body: &str) -> Option<String> {
+    has_url(body).then(|| {
+        body.split('\n')
+            .map(plain_line)
+            .collect::<Vec<_>>()
+            .join("<br>")
+    })
+}
+
+/// One line of a plain body as HTML. HTML collapses spaces, so a space at the start of the line
+/// or after another blank is `&nbsp;`; the first space of a run stays a plain space.
+fn plain_line(line: &str) -> String {
+    let mut out = String::with_capacity(line.len());
+    // The line start counts as a blank: its spaces are kept too.
+    let mut after_blank = true;
+    for ch in line.chars() {
+        match ch {
+            ' ' | '\t' if after_blank => out.push_str("&nbsp;"),
+            ' ' | '\t' => out.push(' '),
+            _ => push_escaped(&mut out, ch),
+        }
+        after_blank = matches!(ch, ' ' | '\t');
+    }
+    out
+}
+
+/// Whether `text` holds a web URL, the scheme or the `www.` prefix in any case.
+fn has_url(text: &str) -> bool {
+    let lower = text.to_ascii_lowercase();
+    ["http://", "https://", "www."]
+        .iter()
+        .any(|needle| lower.contains(needle))
+}
+
+/// `text` with the characters that are special in HTML escaped.
+fn escape(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for ch in text.chars() {
+        push_escaped(&mut out, ch);
+    }
+    out
+}
+
+/// Pushes `ch` to `out`, escaped when it is special in HTML.
+fn push_escaped(out: &mut String, ch: char) {
+    match ch {
+        '&' => out.push_str("&amp;"),
+        '<' => out.push_str("&lt;"),
+        '>' => out.push_str("&gt;"),
+        '"' => out.push_str("&quot;"),
+        '\'' => out.push_str("&#39;"),
+        _ => out.push(ch),
+    }
+}
+
+/// The body of a text, notice or emote message: its rich text once parsed, else its plain
+/// text (an emote is `* name body`). A notice is drawn in the secondary colour when it is plain.
 pub fn body<'a>(
     cache: &'a Cache,
-    id: &'a TimelineItemId,
-    message: &'a MessageContent,
+    item: &'a TimelineItem,
+    event: &'a EventItem,
     tokens: &Tokens,
 ) -> Element<'a, Message> {
-    if let (MessageKind::Text | MessageKind::Notice, Some(html)) =
-        (&message.kind, message.formatted_html.as_deref())
-        && let Some(doc) = cache.doc(id, html)
-    {
+    let id = &item.id;
+    if let Some(doc) = cache.doc(id) {
         return rich_text(
             doc,
             move |spoiler| cache.is_revealed(id, spoiler),
@@ -154,11 +222,14 @@ pub fn body<'a>(
             },
         );
     }
-    let colour = match message.kind {
-        MessageKind::Notice => tokens.colors.text_secondary,
+    let colour = match &event.content {
+        TimelineContent::Message(MessageContent {
+            kind: MessageKind::Notice,
+            ..
+        }) => tokens.colors.text_secondary,
         _ => tokens.colors.text_primary,
     };
-    text(message.body.as_str())
+    text(message::body(event))
         .size(tokens.font.size_body_md)
         .color(colour)
         .into()
@@ -186,6 +257,19 @@ mod tests {
         )
     }
 
+    fn message_item(id: &str, kind: MessageKind, body: &str, html: Option<&str>) -> TimelineItem {
+        item_with_id(
+            id,
+            "@alice:x",
+            Some("Alice"),
+            TimelineContent::Message(MessageContent {
+                body: body.to_owned(),
+                formatted_html: html.map(str::to_owned),
+                kind,
+            }),
+        )
+    }
+
     #[test]
     fn parsed_doc_for_stale_html_is_dropped() {
         let items = vec![html_item("m", "<b>new</b>")];
@@ -198,15 +282,14 @@ mod tests {
             "<b>old</b>".to_owned(),
             Arc::new(parse("<b>old</b>")),
         );
-        assert!(cache.doc(&id, "<b>new</b>").is_none());
-        assert!(cache.doc(&id, "<b>old</b>").is_none());
+        assert!(cache.doc(&id).is_none());
         // The answer of the current body is kept.
         cache.parsed(
             id.clone(),
             "<b>new</b>".to_owned(),
             Arc::new(parse("<b>new</b>")),
         );
-        assert!(cache.doc(&id, "<b>new</b>").is_some());
+        assert!(cache.doc(&id).is_some());
     }
 
     #[test]
@@ -231,6 +314,26 @@ mod tests {
     }
 
     #[test]
+    fn changed_body_drops_its_old_doc_and_parses_the_new_one() {
+        let mut cache = Cache::default();
+        let id = TimelineItemId("m".to_owned());
+        let _ = cache.sync(&[html_item("m", "<b>old</b>")]);
+        cache.parsed(
+            id.clone(),
+            "<b>old</b>".to_owned(),
+            Arc::new(parse("<b>old</b>")),
+        );
+        assert!(cache.doc(&id).is_some());
+        // The body changed: the old doc is dropped and a parse of the new body is started.
+        let _ = cache.sync(&[html_item("m", "<b>new</b>")]);
+        assert!(cache.doc(&id).is_none());
+        assert_eq!(
+            cache.pending.get(&id).map(String::as_str),
+            Some("<b>new</b>")
+        );
+    }
+
+    #[test]
     fn revert_to_cached_html_drops_the_pending_parse() {
         let mut cache = Cache::default();
         let id = TimelineItemId("m".to_owned());
@@ -240,16 +343,16 @@ mod tests {
             "<b>old</b>".to_owned(),
             Arc::new(parse("<b>old</b>")),
         );
-        // The body changed: a parse of the new body is started.
+        // The body changed: the old doc is dropped and a parse of the new body is started.
         let _ = cache.sync(&[html_item("m", "<b>new</b>")]);
+        // The body is back to the first one: the parse of the new body is no longer wanted,
+        // and the old body is parsed again since its doc was dropped.
+        let _ = cache.sync(&[html_item("m", "<b>old</b>")]);
         assert_eq!(
             cache.pending.get(&id).map(String::as_str),
-            Some("<b>new</b>")
+            Some("<b>old</b>")
         );
-        // The body is back to the cached one: the parse of the new body is no longer wanted.
-        let _ = cache.sync(&[html_item("m", "<b>old</b>")]);
-        assert!(!cache.pending.contains_key(&id));
-        assert!(cache.doc(&id, "<b>old</b>").is_some());
+        assert!(cache.doc(&id).is_none());
     }
 
     #[test]
@@ -261,5 +364,79 @@ mod tests {
         assert!(cache.is_revealed(&a, 1));
         assert!(!cache.is_revealed(&a, 2));
         assert!(!cache.is_revealed(&b, 1));
+    }
+
+    #[test]
+    fn plain_body_with_url_is_parsed() {
+        let item = message_item("m", MessageKind::Text, "see https://x.org", None);
+        assert_eq!(source(&item).as_deref(), Some("see https://x.org"));
+        let mut cache = Cache::default();
+        let _ = cache.sync(&[item]);
+        assert!(cache.pending.contains_key(&TimelineItemId("m".to_owned())));
+    }
+
+    #[test]
+    fn plain_body_without_url_is_not_parsed() {
+        let item = message_item("m", MessageKind::Text, "just words", None);
+        assert_eq!(source(&item), None);
+        let mut cache = Cache::default();
+        let _ = cache.sync(&[item]);
+        assert!(cache.pending.is_empty());
+    }
+
+    #[test]
+    fn emote_source_has_sender_prefix() {
+        let plain = message_item("e", MessageKind::Emote, "waves https://x.org", None);
+        assert_eq!(
+            source(&plain).as_deref(),
+            Some("* Alice waves https://x.org")
+        );
+        let formatted = message_item("f", MessageKind::Emote, "waves", Some("<b>waves</b>"));
+        assert_eq!(source(&formatted).as_deref(), Some("* Alice <b>waves</b>"));
+        let no_link = message_item("n", MessageKind::Emote, "waves", None);
+        assert_eq!(source(&no_link), None);
+    }
+
+    /// A URL in an emote's sender name is in its source, so it is linked too.
+    #[test]
+    fn emote_name_url_is_linked() {
+        let item = item_with_id(
+            "e",
+            "@bob:x",
+            Some("Bob https://b.org"),
+            TimelineContent::Message(MessageContent {
+                body: "waves https://x.org".to_owned(),
+                formatted_html: None,
+                kind: MessageKind::Emote,
+            }),
+        );
+        assert_eq!(
+            source(&item).as_deref(),
+            Some("* Bob https://b.org waves https://x.org")
+        );
+    }
+
+    /// Spaces survive the HTML: a run of spaces keeps its width, lines break with `br`.
+    #[test]
+    fn plain_body_keeps_spaces() {
+        let item = message_item("m", MessageKind::Text, "a  b\n   c https://x", None);
+        assert_eq!(
+            source(&item).as_deref(),
+            Some("a &nbsp;b<br>&nbsp;&nbsp;&nbsp;c https://x")
+        );
+    }
+
+    #[test]
+    fn body_html_is_escaped() {
+        let item = message_item(
+            "m",
+            MessageKind::Text,
+            "<b>x</b> & \"y\" 'z'\nhttps://a.org",
+            None,
+        );
+        assert_eq!(
+            source(&item).as_deref(),
+            Some("&lt;b&gt;x&lt;/b&gt; &amp; &quot;y&quot; &#39;z&#39;<br>https://a.org")
+        );
     }
 }

@@ -17,6 +17,9 @@ mod rich;
 mod state;
 mod summary;
 
+/// The HTML a row's rich text is parsed from (see `rich`): the gallery parses the same source.
+pub use rich::source as rich_source;
+
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
@@ -517,8 +520,8 @@ impl State {
         // A local echo has no file on the server yet: nothing to download.
         let downloadable = matches!(event.key, EventKey::Remote(_));
         match &message.kind {
-            MessageKind::Text | MessageKind::Notice => {
-                rich::body(&self.rich, &item.id, message, tokens)
+            MessageKind::Text | MessageKind::Notice | MessageKind::Emote => {
+                rich::body(&self.rich, item, event, tokens)
             }
             MessageKind::Image(_) => self.picture_or_label(item, event, tokens),
             // A video without a poster has no picture: it is drawn as a file.
@@ -535,9 +538,7 @@ impl State {
             MessageKind::File(info) | MessageKind::Audio(info) => {
                 file_row(info, &message.body, downloadable.then_some(&event.key))
             }
-            MessageKind::Emote | MessageKind::Other { .. } | MessageKind::Location { .. } => {
-                plain_body(event, tokens)
-            }
+            MessageKind::Other { .. } | MessageKind::Location { .. } => plain_body(event, tokens),
         }
     }
 

@@ -280,10 +280,19 @@ Wave 6 shipped F30–F34 and F27 (commits 2597a3f, 8911fcb, 319fbac, 418288a, 2e
 Carried over unchanged from wave 6: F28, F29, F25, F26, F21b, the W3 redaction signal (above).
 New items from wave 6's gaps:
 
-- [ ] **F35 Wave 6 gaps, auth and links**: F31 OIDC sign-up (`prompt=create`) and a check of
+- [x] **F35 Wave 6 gaps, auth and links** (part): F31 OIDC sign-up (`prompt=create`) and a check of
   password registration on a server without MAS; alias permalinks (`#alias:server` opens the room);
   plain-body URLs clickable; pills in /me and notices; composer pill chip background; checkbox
   keyboard access.
+  Done (wave 7): the rich-text parser links bare `http(s)://` and `www.` URLs in text (not in links or
+  code; trailing punctuation, unmatched `)`/`]` and emoji trimmed; a bare `matrix.to` URL becomes a
+  pill); plain bodies with a URL and emotes go through the rich path (`rich::source`, spaces kept as
+  `&nbsp;`); docs cached per item, nothing rebuilt per frame. Alias permalinks: `GetRoomPreview` →
+  open when joined, else a toast ("Use /join"); not found → error toast.
+  Left for wave 8: OIDC `prompt=create`, password registration check without MAS, composer pill chip
+  background, checkbox keyboard access (D24/W5.13); a URL split by markup links its first part only;
+  link previews use their own URL rules (`link_preview::clean_link`); alias links ignore `via`;
+  thread tiles do not use the rich path.
 - [ ] **F36 Wave 6 gaps, rooms**: space explorer and quick-switcher opens clear `pending_open`
   (route through `open_room`); power-level errors keep their kind (`matrix_sdk_base::Error` →
   `RoomsError`); report failed member invites after an upgrade; cache the recommended room version

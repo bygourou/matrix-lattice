@@ -16,6 +16,9 @@
 //! that the link keeps its target). A `pre` in a spoiler is text, not a code
 //! block, and a `pre` with a known language is highlighted here (see `highlight`). Other `img`
 //! elements are skipped, their alt text kept.
+//!
+//! Plain text outside a link, an inline code and a code block is linked when it holds a URL
+//! (see [`split_links`]): the URL is a link run, drawn and opened as an `a` would be.
 
 use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
@@ -424,12 +427,14 @@ fn insert_child(nodes: &mut [Node], parent: Id, index: usize, child: Id) {
     }
 }
 
-/// The character style, link and spoiler of the text being read.
+/// The character style, link and spoiler of the text being read, and whether the text is
+/// verbatim (the code of a block read as its children): verbatim text makes no links.
 #[derive(Debug, Clone, Default)]
 struct Ctx {
     style: Style,
     link: Option<String>,
     spoiler: Option<u32>,
+    verbatim: bool,
 }
 
 /// A copy of `ctx` with the style changed by `change`.
@@ -494,7 +499,32 @@ impl Flow {
         if out.starts_with(' ') && self.ends_blank() {
             out.remove(0);
         }
-        self.push_text(out, ctx);
+        if ctx.link.is_some() || ctx.verbatim || ctx.style.code {
+            self.push_text(out, ctx);
+            return;
+        }
+        for (run, href) in split_links(&out) {
+            let Some(href) = href else {
+                self.push_text(run.to_owned(), ctx);
+                continue;
+            };
+            // A permalink in plain text is a pill, as an `a` to it is (not under a spoiler).
+            let permalink = ctx
+                .spoiler
+                .is_none()
+                .then(|| matrix_to_target(&href))
+                .flatten();
+            match permalink {
+                Some((kind, _)) => self.pill(kind, run.to_owned(), href),
+                None => self.push_text(
+                    run.to_owned(),
+                    &Ctx {
+                        link: Some(href),
+                        ..ctx.clone()
+                    },
+                ),
+            }
+        }
     }
 
     /// Appends text as it is, in the style of `ctx`, merged into the last run when that has the
@@ -845,8 +875,16 @@ impl Walk<'_> {
         flow.close();
         if ctx.spoiler.is_none() && self.has_spoiler(id) {
             // A spoiler inside the block: the block is read as its children, so the spoiler
-            // stays hidden. Its whitespace is not kept.
-            self.children(id, depth, ctx, flow);
+            // stays hidden. Its whitespace is not kept, and its text is verbatim: no links.
+            self.children(
+                id,
+                depth,
+                &Ctx {
+                    verbatim: true,
+                    ..ctx.clone()
+                },
+                flow,
+            );
             flow.close();
             return;
         }
@@ -952,6 +990,94 @@ fn safe_href(href: &str) -> Option<String> {
     }
     let scheme = scheme.to_ascii_lowercase();
     LINK_SCHEMES.contains(&scheme.as_str()).then_some(cleaned)
+}
+
+/// The prefixes a plain-text URL starts with. The scheme part is case-insensitive.
+const URL_PREFIXES: [&str; 3] = ["https://", "http://", "www."];
+
+/// Punctuation a plain-text URL does not end with: it closes the sentence.
+const URL_TRAILING_PUNCTUATION: &[char] = &['.', ',', ';', ':', '!', '?', '\'', '"'];
+
+/// Splits `text` into its runs: a URL is a run with its href (`www.` gets `https://`), and the
+/// text between the URLs is a run without one. Empty text gives one empty run.
+fn split_links(text: &str) -> Vec<(&str, Option<String>)> {
+    let mut runs = Vec::new();
+    let mut plain = 0;
+    for (start, _) in text.char_indices() {
+        if start < plain || !is_word_start(text, start) {
+            continue;
+        }
+        let Some((url, href)) = url_at(&text[start..]) else {
+            continue;
+        };
+        if start > plain {
+            runs.push((&text[plain..start], None));
+        }
+        runs.push((url, Some(href)));
+        plain = start + url.len();
+    }
+    runs.push((&text[plain..], None));
+    runs
+}
+
+/// Whether `start` is the start of a word: the text begins there, or the char before it is not
+/// a letter or a digit (in any script).
+fn is_word_start(text: &str, start: usize) -> bool {
+    text[..start]
+        .chars()
+        .next_back()
+        .is_none_or(|ch| !ch.is_alphanumeric())
+}
+
+/// The URL that `rest` starts with, as its text and its href. `None` when `rest` does not start
+/// with a URL prefix, or when the URL has nothing after its prefix, or when its href is not safe.
+fn url_at(rest: &str) -> Option<(&str, String)> {
+    let prefix: &str = URL_PREFIXES.into_iter().find(|prefix| {
+        rest.get(..prefix.len())
+            .is_some_and(|head| head.eq_ignore_ascii_case(prefix))
+    })?;
+    let end = rest
+        .find(|ch: char| ch.is_whitespace() || ch == '<')
+        .unwrap_or(rest.len());
+    let url = trim_url(&rest[..end], prefix.len())?;
+    let href = if prefix == "www." {
+        format!("https://{url}")
+    } else {
+        url.to_owned()
+    };
+    safe_href(&href).map(|href| (url, href))
+}
+
+/// `candidate` without the punctuation it ends with, and without a closing `)` or `]` that has
+/// no opener in it. `None` when nothing but the `prefix_len` bytes of the prefix are left.
+/// One pass from the end: the brackets are counted once, and each unmatched closer taken off
+/// lowers its count.
+fn trim_url(candidate: &str, prefix_len: usize) -> Option<&str> {
+    let mut parens = (
+        candidate.matches('(').count(),
+        candidate.matches(')').count(),
+    );
+    let mut brackets = (
+        candidate.matches('[').count(),
+        candidate.matches(']').count(),
+    );
+    let mut url = candidate;
+    while let Some(ch) = url.chars().next_back() {
+        match ch {
+            ')' if parens.1 > parens.0 => parens.1 -= 1,
+            ']' if brackets.1 > brackets.0 => brackets.1 -= 1,
+            _ if is_trailing_url_char(ch) => {}
+            _ => break,
+        }
+        url = &url[..url.len() - ch.len_utf8()];
+    }
+    (url.len() > prefix_len).then_some(url)
+}
+
+/// Whether a plain-text URL does not end with `ch`: the ASCII punctuation of
+/// [`URL_TRAILING_PUNCTUATION`], or a non-ASCII symbol such as an emoji.
+fn is_trailing_url_char(ch: char) -> bool {
+    URL_TRAILING_PUNCTUATION.contains(&ch) || (!ch.is_ascii() && !ch.is_alphanumeric())
 }
 
 /// The kind and target id of a matrix.to link to a user, a room or an event:
@@ -1891,5 +2017,131 @@ mod tests {
             &doc.blocks[0],
             Block::Code { highlight: Some(lines), .. } if lines.len() == 1
         ));
+    }
+
+    #[test]
+    fn plain_url_becomes_link_in_text() {
+        let out = runs(&parse("see HTTPS://example.org/a now"));
+        assert_eq!(out.len(), 3, "{out:?}");
+        assert_eq!(out[0].0, "see ");
+        assert_eq!(out[0].6, None);
+        assert_eq!(out[1].0, "HTTPS://example.org/a");
+        assert_eq!(out[1].6.as_deref(), Some("HTTPS://example.org/a"));
+        assert_eq!(out[2].0, " now");
+        assert_eq!(out[2].6, None);
+    }
+
+    #[test]
+    fn url_trailing_punctuation_is_trimmed() {
+        let out = runs(&parse("Visit https://example.org/page. Then"));
+        assert_eq!(out[1].0, "https://example.org/page");
+        assert_eq!(
+            out[2],
+            (". Then".to_owned(), false, false, false, false, false, None)
+        );
+        let out = runs(&parse("https://example.org/a?!"));
+        assert_eq!(out.len(), 2, "{out:?}");
+        assert_eq!(out[0].0, "https://example.org/a");
+        assert_eq!(out[0].6.as_deref(), Some("https://example.org/a"));
+        assert_eq!(out[1].0, "?!");
+    }
+
+    #[test]
+    fn url_closing_paren_kept_when_balanced() {
+        let out = runs(&parse("(https://en.wikipedia.org/wiki/Rust_(language))"));
+        assert_eq!(out.len(), 3, "{out:?}");
+        assert_eq!(out[0].0, "(");
+        assert_eq!(out[1].0, "https://en.wikipedia.org/wiki/Rust_(language)");
+        assert_eq!(out[2].0, ")");
+    }
+
+    #[test]
+    fn www_url_gets_https_href() {
+        let out = runs(&parse("www.example.org/x"));
+        assert_eq!(out.len(), 1, "{out:?}");
+        assert_eq!(out[0].0, "www.example.org/x");
+        assert_eq!(out[0].6.as_deref(), Some("https://www.example.org/x"));
+    }
+
+    #[test]
+    fn url_inside_link_is_not_split() {
+        let out = runs(&parse("<a href=\"https://a.org\">https://b.org/x</a>"));
+        assert_eq!(out.len(), 1, "{out:?}");
+        assert_eq!(out[0].0, "https://b.org/x");
+        assert_eq!(out[0].6.as_deref(), Some("https://a.org"));
+    }
+
+    #[test]
+    fn url_inside_code_is_not_linked() {
+        let out = runs(&parse("<code>https://a.org</code>"));
+        assert_eq!(out.len(), 1, "{out:?}");
+        assert_eq!(out[0].6, None);
+        assert!(out[0].5);
+        let doc = parse("<pre>https://a.org</pre>");
+        assert!(matches!(&doc.blocks[0], Block::Code { text, .. } if text == "https://a.org"));
+        let out = runs(&parse(
+            "<span data-mx-spoiler><pre>https://a.org</pre></span>",
+        ));
+        assert!(out.iter().all(|run| run.6.is_none()), "{out:?}");
+    }
+
+    #[test]
+    fn plain_permalink_becomes_pill() {
+        let doc = parse("ping https://matrix.to/#/@alice:example.org please");
+        let inlines = first_runs(&doc);
+        assert_eq!(inlines.len(), 3, "{inlines:?}");
+        assert!(matches!(
+            &inlines[1],
+            Inline::Pill { kind: PillKind::User, label, href }
+                if label == "https://matrix.to/#/@alice:example.org"
+                    && href == "https://matrix.to/#/@alice:example.org"
+        ));
+    }
+
+    /// A URL split by markup links only its first part; the rest is plain or styled text.
+    #[test]
+    fn url_split_by_markup_links_first_part() {
+        let out = runs(&parse("https://exa<b>mple</b>.org"));
+        assert_eq!(out.len(), 3, "{out:?}");
+        assert_eq!(out[0].0, "https://exa");
+        assert_eq!(out[0].6.as_deref(), Some("https://exa"));
+        assert_eq!(out[1].0, "mple");
+        assert!(out[1].1, "{out:?}");
+        assert_eq!(out[1].6, None);
+        assert_eq!(out[2].0, ".org");
+        assert_eq!(out[2].6, None);
+    }
+
+    #[test]
+    fn url_trailing_emoji_is_trimmed() {
+        let out = runs(&parse("see https://x.org/a🙂 ok"));
+        assert_eq!(out.len(), 3, "{out:?}");
+        assert_eq!(out[1].0, "https://x.org/a");
+        assert_eq!(out[1].6.as_deref(), Some("https://x.org/a"));
+        assert_eq!(out[2].0, "🙂 ok");
+        assert_eq!(out[2].6, None);
+    }
+
+    #[test]
+    fn non_ascii_before_url_is_safe() {
+        let out = runs(&parse("é https://x"));
+        assert_eq!(out.len(), 2, "{out:?}");
+        assert_eq!(out[0].0, "é ");
+        assert_eq!(out[1].0, "https://x");
+        assert_eq!(out[1].6.as_deref(), Some("https://x"));
+    }
+
+    #[test]
+    fn bare_scheme_is_not_linked() {
+        let out = runs(&parse("https://"));
+        assert_eq!(out.len(), 1, "{out:?}");
+        assert_eq!(out[0].6, None);
+    }
+
+    #[test]
+    fn bare_www_is_not_linked() {
+        let out = runs(&parse("www."));
+        assert_eq!(out.len(), 1, "{out:?}");
+        assert_eq!(out[0].6, None);
     }
 }

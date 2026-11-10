@@ -263,6 +263,8 @@ pub struct App {
     /// A room opened before the room list had it (a room just upgraded). It is opened when a
     /// room-list diff brings it in. A new explicit open of another room forgets it.
     pending_open: Option<RoomId>,
+    /// The room preview asked for by an alias permalink, with the alias. A new click replaces it.
+    pending_alias: Option<(RequestId, String)>,
     /// State of the room screen.
     pub room: screens::room::State,
     /// State of the composer screen.
@@ -380,6 +382,7 @@ impl App {
             shell: Default::default(),
             room_list: Default::default(),
             pending_open: None,
+            pending_alias: None,
             room: Default::default(),
             composer: Default::default(),
             thread_composer: screens::composer::State::for_thread(),
@@ -718,6 +721,7 @@ impl App {
                     self.show_notification(item);
                 }
                 self.save_answer(&event);
+                let alias = self.alias_answer(&event);
                 self.apply_appearance(&event);
                 self.apply_indexing(&event);
                 self.apply_display_prefs(&event);
@@ -761,7 +765,7 @@ impl App {
                 self.user_settings.on_event(&event);
                 self.spaces.on_event(&event);
                 let search = self.search.on_event(&event).map(Message::Search);
-                Task::batch([room, thread, search])
+                Task::batch([room, thread, search, alias])
             }
             Message::ToastAction(id, message) => {
                 let dismissed = self
@@ -1763,22 +1767,58 @@ impl App {
     }
 
     /// Routes a permalink clicked in a timeline (a pill or a link to an event): a room opens the
-    /// room, a user opens its member page in the right panel. Aliases are not resolved yet, and
-    /// a link that is not a permalink is logged and ignored.
+    /// room, a user opens its member page in the right panel, an alias asks the core for the room
+    /// (see [`Self::alias_answer`]). A link that is not a permalink is logged and ignored.
     fn open_permalink(&mut self, link: &str) -> Task<Message> {
         match parse_deep_link(link) {
             Some(DeepLink::Room(room)) => self.open_room(&RoomId::from(room)),
             Some(DeepLink::User(user)) => self.open_right_panel_page(
                 screens::right_panel::Message::OpenMember(UserId::from(user)),
             ),
-            Some(DeepLink::Alias(_)) => {
-                tracing::info!("alias permalink: not supported yet");
+            Some(DeepLink::Alias(alias)) => {
+                let request = RequestId::next();
+                self.pending_alias = Some((request, alias.clone()));
+                self.send(Command::Rooms(RoomsCmd::GetRoomPreview {
+                    request,
+                    target: alias,
+                    via: Vec::new(),
+                }));
                 Task::none()
             }
             None => {
                 tracing::info!("permalink not recognised, ignored");
                 Task::none()
             }
+        }
+    }
+
+    /// Answers the room preview asked for by an alias permalink. A room the user is in opens; any
+    /// other room gets an info toast on how to join it. A failed request is an error toast. Other
+    /// answers are left to the screens.
+    fn alias_answer(&mut self, event: &Event) -> Task<Message> {
+        let Some((pending, alias)) = self.pending_alias.clone() else {
+            return Task::none();
+        };
+        match event {
+            Event::Rooms(RoomsEvt::RoomPreview { request, preview }) if *request == pending => {
+                self.pending_alias = None;
+                if preview.membership == Some(Membership::Joined)
+                    || self.room_is_listed(&preview.room)
+                {
+                    return self.open_room(&preview.room);
+                }
+                self.info_toast(t!("w11-alias-not-joined", alias = alias.as_str()));
+                Task::none()
+            }
+            Event::Error {
+                request: Some(request),
+                ..
+            } if *request == pending => {
+                self.pending_alias = None;
+                self.error_toast(t!("w11-alias-not-found", alias = alias.as_str()));
+                Task::none()
+            }
+            _ => Task::none(),
         }
     }
 
@@ -2306,7 +2346,7 @@ fn host_sub(source: &HostSource) -> impl Stream<Item = Message> + use<> {
     })
 }
 
-/// A Matrix link the app understands. Aliases and users are parsed but not opened yet.
+/// A Matrix link the app understands. An alias is resolved through a room preview first.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum DeepLink {
     /// A room ID, `!id:server`. An event in the link is dropped: the room opens, not the event.
@@ -2824,7 +2864,7 @@ mod tests {
     use lattice_core::api::crypto::{
         BackupStatus, CrossSigningStatus, CryptoStatus, DeviceVerification, RecoveryStatus,
     };
-    use lattice_core::api::rooms::Membership;
+    use lattice_core::api::rooms::{Membership, RoomPreviewInfo};
     use lattice_core::api::session::Account;
     use lattice_core::api::timeline::TimelineCmd;
     use lattice_core::api::{
@@ -5027,6 +5067,125 @@ mod tests {
             "https://matrix.to/#/@alice:lattice.test".to_owned(),
         ));
         assert!(app.shell.right_panel_open());
+    }
+
+    /// The preview of `room` the core gives for an alias, with `membership` (`None`: not in it).
+    fn room_preview(room: &str, membership: Option<Membership>) -> RoomPreviewInfo {
+        RoomPreviewInfo {
+            room: RoomId::from(room),
+            name: Some("Design review".to_owned()),
+            topic: None,
+            alias: Some("#design:lattice.test".to_owned()),
+            avatar: None,
+            member_count: Some(3),
+            membership,
+            can_join: true,
+            can_knock: false,
+        }
+    }
+
+    /// The request of the alias preview the app is waiting for.
+    fn pending_alias_request(app: &App) -> RequestId {
+        match app.pending_alias.as_ref() {
+            Some((request, _)) => *request,
+            None => panic!("no alias preview is waiting"),
+        }
+    }
+
+    #[test]
+    fn alias_permalink_asks_preview() {
+        let (handle, mut endpoint) = CoreHandle::channel();
+        let mut app = App::new(Some(handle));
+        let _ = sent(&mut endpoint);
+        let _ = app.open_permalink("https://matrix.to/#/#design:lattice.test");
+        let asked = sent(&mut endpoint);
+        let [
+            Command::Rooms(RoomsCmd::GetRoomPreview {
+                request,
+                target,
+                via,
+            }),
+        ] = asked.as_slice()
+        else {
+            panic!("one preview is asked, got {asked:?}");
+        };
+        assert_eq!(target, "#design:lattice.test");
+        assert!(via.is_empty());
+        assert_eq!(
+            app.pending_alias,
+            Some((*request, "#design:lattice.test".to_owned()))
+        );
+    }
+
+    #[test]
+    fn alias_preview_joined_opens_room() {
+        let mut app = shell_with_room(Host::default(), "!design:lattice.test");
+        let _ = app.open_permalink("https://matrix.to/#/#design:lattice.test");
+        let request = pending_alias_request(&app);
+        let _ = app.update(Message::Core(Event::Rooms(RoomsEvt::RoomPreview {
+            request,
+            preview: room_preview("!design:lattice.test", Some(Membership::Joined)),
+        })));
+        let _ = app.flush();
+        assert_eq!(
+            app.room.current().map(RoomId::as_str),
+            Some("!design:lattice.test")
+        );
+        assert_eq!(app.pending_alias, None);
+    }
+
+    #[test]
+    fn alias_preview_not_joined_shows_toast() {
+        let mut app = shell_with_room(Host::default(), "!other:lattice.test");
+        let _ = app.open_permalink("https://matrix.to/#/#design:lattice.test");
+        let request = pending_alias_request(&app);
+        let toasts = app.next_toast_id;
+        let _ = app.update(Message::Core(Event::Rooms(RoomsEvt::RoomPreview {
+            request,
+            preview: room_preview("!design:lattice.test", None),
+        })));
+        let _ = app.flush();
+        assert_eq!(app.next_toast_id, toasts + 1, "the join hint is shown");
+        assert_eq!(app.pending_alias, None);
+        assert_eq!(app.room.current(), None, "no room opens");
+    }
+
+    #[test]
+    fn alias_preview_error_shows_toast() {
+        let mut app = shell_with_room(Host::default(), "!design:lattice.test");
+        let _ = app.open_permalink("https://matrix.to/#/#design:lattice.test");
+        let request = pending_alias_request(&app);
+        let toasts = app.next_toast_id;
+        let _ = app.update(Message::Core(Event::Error {
+            area: lattice_core::api::Area::Rooms,
+            request: Some(request),
+            kind: lattice_core::api::ErrorKind::NotFound,
+        }));
+        assert_eq!(
+            app.next_toast_id,
+            toasts + 1,
+            "the failed lookup is reported"
+        );
+        assert_eq!(app.pending_alias, None);
+    }
+
+    #[test]
+    fn alias_preview_for_other_request_is_ignored() {
+        let mut app = shell_with_room(Host::default(), "!design:lattice.test");
+        let _ = app.open_permalink("https://matrix.to/#/#design:lattice.test");
+        let waiting = pending_alias_request(&app);
+        let toasts = app.next_toast_id;
+        let _ = app.update(Message::Core(Event::Rooms(RoomsEvt::RoomPreview {
+            request: RequestId::next(),
+            preview: room_preview("!design:lattice.test", Some(Membership::Joined)),
+        })));
+        let _ = app.flush();
+        assert_eq!(app.pending_alias.as_ref().map(|(r, _)| *r), Some(waiting));
+        assert_eq!(
+            app.next_toast_id, toasts,
+            "another request's answer is not shown"
+        );
+        assert_eq!(app.room.current(), None, "no room opens");
     }
 
     #[test]

@@ -97,27 +97,9 @@ fn poll_of(name: &str) -> Poll {
     poll
 }
 
-/// The formatted bodies of the rows, with the id of their row: the page parses them and feeds
-/// the parses to the tile state, as the room view does when they are ready.
-pub fn formatted_bodies(items: &[TimelineItem]) -> Vec<(TimelineItemId, String)> {
-    items
-        .iter()
-        .filter_map(|item| match &item.kind {
-            TimelineItemKind::Event(event) => match &event.content {
-                TimelineContent::Message(MessageContent {
-                    formatted_html: Some(html),
-                    ..
-                }) => Some((item.id.clone(), html.clone())),
-                _ => None,
-            },
-            TimelineItemKind::Virtual(_) => None,
-        })
-        .collect()
-}
-
-/// The message kinds: plain and formatted text, an emote, a notice, a picture with a
-/// blurhash and no bytes yet, a file, a video, and a run of three messages of one sender
-/// before a message of another one.
+/// The message kinds: plain and formatted text, plain text with a link, an emote, an emote with
+/// a link, a notice, a picture with a blurhash and no bytes yet, a file, a video, and a run of
+/// three messages of one sender before a message of another one.
 fn messages() -> Vec<TimelineItem> {
     vec![
         day("day-1"),
@@ -134,6 +116,12 @@ fn messages() -> Vec<TimelineItem> {
             "Bold and italic",
             "<p><strong>Bold</strong> and <em>italic</em></p>",
         ),
+        message(
+            "plain-link",
+            "@alice:example.org",
+            Some("Alice"),
+            "Docs at https://example.org/docs, or www.example.org.",
+        ),
         message("run-1", "@bob:example.org", Some("Bob"), "First of a run"),
         message(
             "run-2",
@@ -147,6 +135,13 @@ fn messages() -> Vec<TimelineItem> {
             "@carol:example.org",
             Some("Carol"),
             "waves",
+            MessageKind::Emote,
+        ),
+        message_kind(
+            "emote-link",
+            "@carol:example.org",
+            Some("Carol"),
+            "shares https://example.org/news",
             MessageKind::Emote,
         ),
         message_kind(
