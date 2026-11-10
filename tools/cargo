@@ -4,7 +4,8 @@
 # jobs, low CPU/IO priority and a memory cap (the build is killed, not the machine).
 # Usage: tools/cargo <cargo args...>      e.g. tools/cargo build -p core
 # Exit 75 = waited LATTICE_LOCK_WAIT seconds for a slot without getting one: retry.
-# Env: LATTICE_BUILD_SLOTS (1), LATTICE_BUILD_JOBS (8), LATTICE_BUILD_MEM (9G),
+# Env: LATTICE_BUILD_SLOTS (1), LATTICE_BUILD_JOBS (4), LATTICE_BUILD_MEM (9G),
+#      LATTICE_BUILD_CPU (400% = 4 cores, applied with systemd),
 #      LATTICE_LOCK_WAIT (540, stays under the 600 s Bash tool limit).
 set -uo pipefail
 slots=${LATTICE_BUILD_SLOTS:-1}
@@ -26,11 +27,11 @@ while :; do
     exec {fd}<"$lockdir/slot$i.lock"
     if flock -n "$fd"; then
       printf '%s %s\n' "$PWD" "$*" 2>/dev/null > "$lockdir/slot$i.owner"
-      export CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS:-${LATTICE_BUILD_JOBS:-8}}
-      cmd=(nice -n 10 ionice -c 3 cargo "$@")
+      export CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS:-${LATTICE_BUILD_JOBS:-4}}
+      cmd=(nice -n 19 ionice -c 3 cargo "$@")
       if command -v systemd-run >/dev/null && systemd-run --user --scope -q true 2>/dev/null; then
         cmd=(systemd-run --user --scope -q -p "MemoryMax=${LATTICE_BUILD_MEM:-9G}" \
-             -p MemorySwapMax=2G "${cmd[@]}")
+             -p MemorySwapMax=2G -p "CPUQuota=${LATTICE_BUILD_CPU:-400%}" "${cmd[@]}")
       fi
       "${cmd[@]}"; status=$?
       [ $status -eq 137 ] && echo "tools/cargo: build killed at the ${LATTICE_BUILD_MEM:-9G} memory cap (lower LATTICE_BUILD_JOBS or build one crate)" >&2
