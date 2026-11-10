@@ -17,6 +17,13 @@ pub enum TimelineError {
     /// The id is not a valid event id.
     #[error("invalid event id")]
     InvalidEventId,
+    /// The timestamp is out of the range the protocol accepts.
+    #[error("invalid timestamp")]
+    InvalidTimestamp,
+    /// The homeserver does not know the endpoint (`M_UNRECOGNIZED`). It is not a missing room
+    /// or event, so it is not reported as not found.
+    #[error("endpoint not recognized by the homeserver")]
+    Unrecognized,
     /// The message body is blank.
     #[error("empty message")]
     EmptyMessage,
@@ -44,6 +51,8 @@ impl TimelineError {
             Self::NotLoggedIn => ErrorKind::Auth,
             Self::RoomNotFound => ErrorKind::NotFound,
             Self::InvalidEventId
+            | Self::InvalidTimestamp
+            | Self::Unrecognized
             | Self::EmptyMessage
             | Self::EmptyFileName
             | Self::EmptyFile
@@ -147,6 +156,7 @@ mod tests {
     fn validation_errors_keep_their_messages() {
         let cases = [
             (TimelineError::InvalidEventId, "invalid event id"),
+            (TimelineError::InvalidTimestamp, "invalid timestamp"),
             (TimelineError::EmptyMessage, "empty message"),
             (TimelineError::EmptyFileName, "empty file name"),
             (TimelineError::EmptyFile, "empty file"),

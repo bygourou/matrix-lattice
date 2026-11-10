@@ -35,12 +35,14 @@ use crate::app;
 use crate::display_prefs::DisplayPrefs;
 use crate::extensions::{ExtCtx, Extensions, TileTarget};
 use crate::screens::room;
+use crate::screens::room::jump;
 use crate::t;
 use crate::theme::{self, Tokens};
 use crate::widgets::button;
 use crate::widgets::media::file_tile::{FileInfo, file_tile};
 use crate::widgets::media::image;
 use crate::widgets::media::video_tile::video_tile;
+use crate::widgets::menu::{Item, Menu, menu_button};
 use crate::widgets::rich_text::Doc;
 use crate::widgets::separator;
 use crate::widgets::time::{local_zone, now_ms};
@@ -73,6 +75,8 @@ pub struct State {
     /// The votes of the user sent and not yet shown by their polls, by poll. Kept until the
     /// poll shows the choice sent, or until the core answers with an error. Reset by `clear`.
     votes: HashMap<EventKey, poll::Pending>,
+    /// The day separator whose jump menu is open, by its timestamp. Reset by `clear`.
+    day_menu: Option<u64>,
     /// The room of the timeline, set by `sync`.
     room: Option<RoomId>,
     /// Whether the tiles draw the thread view: its rows get no thread summary link. Kept by
@@ -168,6 +172,12 @@ pub enum Message {
     Preview(link_preview::Message),
     /// A click on a poll answer: the vote is sent to the core.
     Poll(poll::Message),
+    /// Opens (`Some`, with the timestamp of the day separator) or closes (`None`) the jump menu
+    /// of a day separator.
+    DayMenu(Option<u64>),
+    /// A choice of a day separator's jump menu. The room view runs it before it reaches the
+    /// tiles.
+    Jump(jump::Choice),
 }
 
 impl State {
@@ -218,6 +228,9 @@ impl State {
                 return self.previews.update(message).map(Message::Preview);
             }
             Message::Poll(poll::Message::Vote { poll, answers }) => self.vote(poll, answers),
+            Message::DayMenu(open) => self.day_menu = open,
+            // The room view takes the choice before it reaches the tiles, and closes the menu.
+            Message::Jump(_) => {}
         }
         Task::none()
     }
@@ -322,6 +335,11 @@ impl State {
         self.thread_view = on;
     }
 
+    /// Closes the jump menu of the day separators. The room view calls it when a choice is run.
+    pub fn close_day_menu(&mut self) {
+        self.day_menu = None;
+    }
+
     /// Sets the account display settings and recomputes the hidden rows, the groups and the
     /// runs of `items` (the whole timeline) with them.
     pub fn set_prefs(&mut self, prefs: DisplayPrefs, items: &[TimelineItem]) {
@@ -423,7 +441,10 @@ impl State {
         }
         let tokens = theme::active();
         match &item.kind {
-            TimelineItemKind::Virtual(separator) => virtual_row(separator, &tokens),
+            TimelineItemKind::Virtual(separator) => {
+                // The jumps are not offered in the thread view.
+                virtual_row(separator, self.day_menu, !self.thread_view, &tokens)
+            }
             TimelineItemKind::Event(event) => match self.groups.group_of(&item.id) {
                 None => self.own_row(item, event, room, ext, ctx, &tokens),
                 Some(run) if run.first == item.id => {
@@ -586,10 +607,18 @@ fn plain_body<'a>(event: &EventItem, tokens: &Tokens) -> Element<'a, Message> {
 }
 
 /// The row of a timeline separator: a day, the read marker or the beginning of the room.
-fn virtual_row<'a>(marker: &VirtualItem, tokens: &Tokens) -> Element<'a, app::Message> {
+/// `open_day` is the day separator whose jump menu is open, if any.
+fn virtual_row<'a>(
+    marker: &VirtualItem,
+    open_day: Option<u64>,
+    jumps: bool,
+    tokens: &Tokens,
+) -> Element<'a, app::Message> {
     match marker {
-        VirtualItem::DayDivider { timestamp_ms } => notice::centred(
-            notice::day_label(*timestamp_ms, now_ms(), &local_zone()),
+        VirtualItem::DayDivider { timestamp_ms } => day_divider(
+            *timestamp_ms,
+            open_day == Some(*timestamp_ms),
+            jumps,
             tokens,
         ),
         VirtualItem::ReadMarker => container(separator::with_label(t!("w6-tile-read-marker")))
@@ -597,6 +626,40 @@ fn virtual_row<'a>(marker: &VirtualItem, tokens: &Tokens) -> Element<'a, app::Me
             .into(),
         VirtualItem::TimelineStart => notice::centred(t!("w6-tile-timeline-start"), tokens),
     }
+}
+
+/// A day separator: the day, as a button that opens the menu of the jumps in the timeline
+/// (`open` when that menu is open). The button is disabled when `jumps` is off (the thread
+/// view), and the menu's entries are only built while it is open.
+fn day_divider<'a>(
+    timestamp_ms: u64,
+    open: bool,
+    jumps: bool,
+    tokens: &Tokens,
+) -> Element<'a, app::Message> {
+    let label = notice::day_label(timestamp_ms, now_ms(), &local_zone());
+    let items = if open {
+        jump::Choice::MENU
+            .iter()
+            .map(|choice| Item::Action {
+                label: choice.label(),
+                icon: None,
+                on_select: Some(wrap(Message::Jump(*choice))),
+                destructive: false,
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let trigger = button::tertiary(&label, None);
+    let menu = menu_button(trigger, Menu::new(items), open, jumps, move |open| {
+        wrap(Message::DayMenu(open.then_some(timestamp_ms)))
+    });
+    container(menu)
+        .width(iced::Length::Fill)
+        .align_x(iced::alignment::Horizontal::Center)
+        .padding(tokens.space.x2)
+        .into()
 }
 
 /// The summary line of a group, with the button that expands or collapses it.

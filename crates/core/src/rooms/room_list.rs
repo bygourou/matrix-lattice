@@ -1,5 +1,6 @@
 //! 2.2 Room list: the `ListKey::RoomList` producer over the SDK's "all rooms" list.
 
+use std::collections::HashSet;
 use std::pin::pin;
 use std::sync::Arc;
 
@@ -9,18 +10,22 @@ use matrix_sdk::ruma::events::{
     AnySyncMessageLikeEvent, AnySyncTimelineEvent, SyncMessageLikeEvent,
 };
 use matrix_sdk::ruma::serde::Raw;
-use matrix_sdk::{Client, Room, RoomState};
+use matrix_sdk::{Client, Room, RoomDisplayName, RoomState};
 use matrix_sdk_base::latest_event::LatestEventValue;
-use matrix_sdk_ui::room_list_service::{RoomListItem, RoomListLoadingState};
+use matrix_sdk_ui::room_list_service::{
+    RoomListDynamicEntriesController, RoomListItem, RoomListLoadingState,
+};
 use matrix_sdk_ui::sync_service::SyncService;
 use tokio::sync::broadcast::error::{RecvError, TryRecvError};
 use tokio::sync::{Notify, watch};
 
 use super::RoomsState;
 use super::error::RoomsError;
-use super::filters::build_filter;
+use super::filters::{ScopeFilter, build_filter};
 use super::spaces::{scope_filter, space_children, space_children_keeping};
-use crate::api::rooms::{Membership, RoomListQuery, RoomSummary, RoomsEvt, SpaceScope};
+use crate::api::rooms::{
+    Membership, RoomListFilter, RoomListQuery, RoomSort, RoomSummary, RoomsEvt, SpaceScope,
+};
 use crate::api::{
     Area, Event, ListDiff, ListKey, ListSink, ListSubscription, MxcUri, RoomId, SinkState,
 };
@@ -101,17 +106,44 @@ async fn produce(
     let mut children = space_children(&client).await;
     let mut scope = scope_rx.borrow_and_update().clone();
     let mut scope_rule = scope_filter(&scope, &children);
-    controller.set_filter(build_filter(&query_rx.borrow_and_update(), &scope_rule));
+    let mut applied = set_filter(&controller, &query_rx.borrow(), &scope_rule);
 
+    // The SDK order, always: `snapshot` mirrors the SDK list. `sort` is the order the sink holds.
     let mut snapshot: Vec<RoomSummary> = Vec::new();
+    // The rooms without a name, read from the same rooms as `snapshot`.
+    let mut unnamed: HashSet<RoomId> = HashSet::new();
+    // In name order, the rows the sink holds. Only kept while the sort is `Name`.
+    let mut sent: Vec<RoomSummary> = Vec::new();
+    let mut sort = query_rx.borrow().sort;
     let mut loaded_done = false;
     loop {
         tokio::select! {
             batch = entries.next() => {
                 let Some(batch) = batch else { return };
                 prime_batch(&batch).await;
-                let diffs = batch_to_diffs(batch, |room| to_vm(&room), &mut snapshot);
-                if !send_batch(&mut sink, &snapshot, diffs).await {
+                let diffs = batch_to_diffs(
+                    batch,
+                    |room| {
+                        let row = to_vm(&room);
+                        if is_unnamed(&room) {
+                            unnamed.insert(row.id.clone());
+                        } else {
+                            unnamed.remove(&row.id);
+                        }
+                        row
+                    },
+                    &mut snapshot,
+                );
+                // The name order is not the SDK order: the diffs are applied to `snapshot`
+                // above, and the sink gets the rows that moved or changed in name order.
+                let open = match sort {
+                    RoomSort::Activity => send_batch(&mut sink, &snapshot, diffs).await,
+                    RoomSort::Name => {
+                        diffs.is_empty()
+                            || send_name_order(&mut sink, &snapshot, &unnamed, &mut sent).await
+                    }
+                };
+                if !open {
                     return;
                 }
             }
@@ -119,7 +151,11 @@ async fn produce(
                 if changed.is_err() {
                     return;
                 }
-                controller.set_filter(build_filter(&query_rx.borrow_and_update(), &scope_rule));
+                // A sort change does not refilter: the sort is applied at the end of the turn.
+                let query = query_rx.borrow();
+                if filter_key(&query) != applied {
+                    applied = set_filter(&controller, &query, &scope_rule);
+                }
             }
             changed = scope_rx.changed() => {
                 if changed.is_err() {
@@ -127,8 +163,7 @@ async fn produce(
                 }
                 scope = scope_rx.borrow_and_update().clone();
                 scope_rule = scope_filter(&scope, &children);
-                // Marks a pending query change as seen, so the query arm does not refilter it.
-                controller.set_filter(build_filter(&query_rx.borrow_and_update(), &scope_rule));
+                applied = set_filter(&controller, &query_rx.borrow(), &scope_rule);
             }
             update = room_updates.recv() => {
                 // The children of a joined space come from its state, so a room update that
@@ -147,8 +182,7 @@ async fn produce(
                     if next != children {
                         children = next;
                         scope_rule = scope_filter(&scope, &children);
-                        // Marks a pending query change as seen, so the query arm does not refilter it.
-                        controller.set_filter(build_filter(&query_rx.borrow_and_update(), &scope_rule));
+                        applied = set_filter(&controller, &query_rx.borrow(), &scope_rule);
                     }
                 }
             }
@@ -173,12 +207,10 @@ async fn produce(
                         Err(TryRecvError::Closed) => return,
                     }
                 }
-                // Only a text query reads the names. The query change is marked seen here, so
-                // the query arm does not refilter a second time. Without text, the query arm
-                // applies the change when it fires.
+                // Only a text query reads the names, so only then is the filter set again.
                 let has_text = !query_rx.borrow().text.trim().is_empty();
                 if named && has_text {
-                    controller.set_filter(build_filter(&query_rx.borrow_and_update(), &scope_rule));
+                    applied = set_filter(&controller, &query_rx.borrow(), &scope_rule);
                 }
             }
             _ = more_rooms.notified() => controller.add_one_page(),
@@ -201,6 +233,14 @@ async fn produce(
                 }
             }
             () = sink.closed() => return,
+        }
+        // A sort change re-sends the list in its new order, as one reset.
+        let wanted = query_rx.borrow().sort;
+        if wanted != sort {
+            sort = wanted;
+            if !send_sorted(&mut sink, &snapshot, &unnamed, sort, &mut sent).await {
+                return;
+            }
         }
     }
 }
@@ -276,6 +316,124 @@ async fn send_batch(
         }
     }
     true
+}
+
+/// What the SDK filter reads from the query: the category and the trimmed text. The sort is
+/// not part of it, so a sort change never refilters.
+type FilterKey = (RoomListFilter, String);
+
+/// The filter key of `query`.
+fn filter_key(query: &RoomListQuery) -> FilterKey {
+    (query.filter, query.text.trim().to_owned())
+}
+
+/// Sets the SDK filter from the query and the scope. Returns the filter key it applied.
+fn set_filter(
+    controller: &RoomListDynamicEntriesController,
+    query: &RoomListQuery,
+    scope_rule: &ScopeFilter,
+) -> FilterKey {
+    controller.set_filter(build_filter(query, scope_rule));
+    filter_key(query)
+}
+
+/// Sends the whole list in `sort` order, as one reset. `sent` takes the rows when the sort is
+/// `Name`, so the following batches can send only what changed. Returns `false` once the
+/// stream is dropped.
+async fn send_sorted(
+    sink: &mut ListSink<RoomSummary>,
+    snapshot: &[RoomSummary],
+    unnamed: &HashSet<RoomId>,
+    sort: RoomSort,
+    sent: &mut Vec<RoomSummary>,
+) -> bool {
+    match sort {
+        RoomSort::Activity => {
+            sent.clear();
+            sink.reset(snapshot.to_vec()).await != SinkState::Closed
+        }
+        RoomSort::Name => {
+            let order = name_order(snapshot, unnamed);
+            reset_order(sink, snapshot, &order, sent).await
+        }
+    }
+}
+
+/// Brings the sink to the name order of `snapshot`, sending as little as it can: a `Set` for
+/// each row whose summary changed while the order stays the same, one reset when the order
+/// moved. `sent` is the name order the sink holds. Returns `false` once the stream is dropped.
+async fn send_name_order(
+    sink: &mut ListSink<RoomSummary>,
+    snapshot: &[RoomSummary],
+    unnamed: &HashSet<RoomId>,
+    sent: &mut Vec<RoomSummary>,
+) -> bool {
+    let order = name_order(snapshot, unnamed);
+    let same_order = order.len() == sent.len()
+        && order
+            .iter()
+            .zip(sent.iter())
+            .all(|(&index, row)| snapshot[index].id == row.id);
+    if !same_order {
+        return reset_order(sink, snapshot, &order, sent).await;
+    }
+    let mut changed = Vec::new();
+    for (position, (&index, row)) in order.iter().zip(sent.iter()).enumerate() {
+        if snapshot[index] != *row {
+            changed.push(position);
+        }
+    }
+    for position in changed {
+        let value = snapshot[order[position]].clone();
+        sent[position] = value.clone();
+        match sink.send(ListDiff::Set {
+            index: position,
+            value,
+        }) {
+            SinkState::Sent => {}
+            SinkState::NeedsReset => return reset_order(sink, snapshot, &order, sent).await,
+            SinkState::Closed => return false,
+        }
+    }
+    true
+}
+
+/// Sends the rows at `order` (indices into `snapshot`) as one reset, and keeps them as `sent`.
+/// Returns `false` once the stream is dropped.
+async fn reset_order(
+    sink: &mut ListSink<RoomSummary>,
+    snapshot: &[RoomSummary],
+    order: &[usize],
+    sent: &mut Vec<RoomSummary>,
+) -> bool {
+    let rows: Vec<RoomSummary> = order.iter().map(|&index| snapshot[index].clone()).collect();
+    sent.clone_from(&rows);
+    sink.reset(rows).await != SinkState::Closed
+}
+
+/// The indices of `snapshot` in A to Z order: named rooms first, then by lowercase name, then
+/// by ID. Only the keys are built here; the rows are cloned by the callers that send them.
+fn name_order(snapshot: &[RoomSummary], unnamed: &HashSet<RoomId>) -> Vec<usize> {
+    let mut order: Vec<usize> = (0..snapshot.len()).collect();
+    order.sort_by_cached_key(|&index| {
+        let row = &snapshot[index];
+        name_key(row, unnamed.contains(&row.id))
+    });
+    order
+}
+
+/// The A to Z key of a row: unnamed rooms last, then by lowercase name (Unicode), then by ID.
+fn name_key(row: &RoomSummary, unnamed: bool) -> (bool, String, String) {
+    (unnamed, row.name.to_lowercase(), row.id.as_str().to_owned())
+}
+
+/// Whether the room has no name of its own: none cached, or the placeholder the SDK shows for
+/// an empty room. Any other name counts as a name, the ones derived from the members included.
+fn is_unnamed(room: &Room) -> bool {
+    matches!(
+        room.cached_display_name(),
+        None | Some(RoomDisplayName::Empty)
+    )
 }
 
 /// Maps one batch of SDK diffs to list diffs, applying each to `snapshot` in order so the
@@ -636,6 +794,385 @@ mod tests {
             .expect("the pizza room is listed");
         assert_eq!(room.name, "Pizza Night");
         assert_eq!(room.membership, Membership::Joined);
+    }
+
+    /// The rooms of the sort fixture: three named rooms out of A to Z order, and one with no name.
+    fn sort_rooms() -> Vec<(&'static str, Vec<serde_json::Value>)> {
+        vec![
+            ("!c:b.c", vec![name_event("charlie")]),
+            ("!b:b.c", vec![name_event("Bravo")]),
+            ("!a:b.c", vec![name_event("alpha")]),
+            ("!z:b.c", Vec::new()),
+        ]
+    }
+
+    /// A subscribed room list over the sliding syncs `syncs`, answered in turn: the first one
+    /// until `advance` moves on. The server is kept, so the syncs it answers stay mounted.
+    struct SortList {
+        _server: MatrixMockServer,
+        handler: RoomsHandler,
+        ctx: CoreCtx,
+        stream: ListStream<RoomSummary>,
+        stage: Arc<AtomicUsize>,
+        _dir: tempfile::TempDir,
+    }
+
+    impl SortList {
+        async fn new() -> Self {
+            Self::with_syncs(vec![sync_response_with_state(&sort_rooms())]).await
+        }
+
+        async fn with_syncs(syncs: Vec<serde_json::Value>) -> Self {
+            let server = MatrixMockServer::new().await;
+            server
+                .mock_versions()
+                .with_simplified_sliding_sync()
+                .ok()
+                .mount()
+                .await;
+            let stage = Arc::new(AtomicUsize::new(0));
+            let answer = Arc::clone(&stage);
+            Mock::given(method("POST"))
+                .and(path(
+                    "/_matrix/client/unstable/org.matrix.simplified_msc3575/sync",
+                ))
+                .respond_with(move |_: &wiremock::Request| {
+                    let index = answer.load(Ordering::SeqCst);
+                    ResponseTemplate::new(200).set_body_json(&syncs[index])
+                })
+                .mount(server.server())
+                .await;
+            let client = server.client_builder().build().await;
+
+            let dir = tempfile::tempdir().unwrap();
+            let (events, _rx) = broadcast::channel(64);
+            let ctx = CoreCtx::new(test_util::test_config(dir.path()), events);
+            ctx.set_client(Some(client));
+
+            let handler = RoomsHandler::default();
+            let (sink, stream) = list_channel::<RoomSummary>(16);
+            handler
+                .subscribe_list(ListSubscription::new(ListKey::RoomList, sink), &ctx)
+                .await;
+            Self {
+                _server: server,
+                handler,
+                ctx,
+                stream,
+                stage,
+                _dir: dir,
+            }
+        }
+
+        /// Answers the syncs from the `stage`-th one on.
+        fn advance(&self, stage: usize) {
+            self.stage.store(stage, Ordering::SeqCst);
+        }
+
+        /// Sets the query of the list.
+        async fn set_query(&self, query: RoomListQuery) {
+            self.handler
+                .handle(RoomsCmd::SetRoomListQuery(query), &self.ctx)
+                .await;
+        }
+
+        /// Sets the sort of the list, keeping the default filter and no text.
+        async fn set_sort(&self, sort: RoomSort) {
+            self.set_query(RoomListQuery {
+                sort,
+                ..Default::default()
+            })
+            .await;
+        }
+    }
+
+    /// The room IDs of `rows`, in order.
+    fn ids(rows: &[RoomSummary]) -> Vec<RoomId> {
+        rows.iter().map(|room| room.id.clone()).collect()
+    }
+
+    /// The room IDs of `ids`, in order.
+    fn room_ids(ids: &[&str]) -> Vec<RoomId> {
+        ids.iter().map(|id| RoomId::from(*id)).collect()
+    }
+
+    /// The diffs that already reached `stream`, without waiting for more.
+    fn drain(stream: &mut ListStream<RoomSummary>) -> Vec<ListDiff<RoomSummary>> {
+        let mut diffs = Vec::new();
+        while let Some(diff) = stream.try_next() {
+            diffs.push(diff);
+        }
+        diffs
+    }
+
+    /// Waits for the next reset of `stream` and returns its rows. The diffs before it are
+    /// skipped: the SDK may still send batches of the previous sort before the new one applies.
+    async fn next_reset(stream: &mut ListStream<RoomSummary>) -> Vec<RoomSummary> {
+        loop {
+            let diff = stream.next().await.expect("the list stream ended early");
+            if let ListDiff::Reset(rows) = diff {
+                return rows;
+            }
+        }
+    }
+
+    /// Applies the diffs of `stream` to `list` until `done` holds, and returns them in order.
+    async fn fold_recording(
+        stream: &mut ListStream<RoomSummary>,
+        list: &mut Vec<RoomSummary>,
+        done: impl Fn(&[RoomSummary]) -> bool,
+    ) -> Vec<ListDiff<RoomSummary>> {
+        let mut diffs = Vec::new();
+        while !done(list) {
+            let diff = stream.next().await.expect("the list stream ended early");
+            diff.clone().apply(list).expect("diff applies to the list");
+            diffs.push(diff);
+        }
+        diffs
+    }
+
+    /// Name sort lists the rooms A to Z, ignoring case, and the room without a name last.
+    #[tokio::test]
+    async fn name_sort_orders_a_to_z_with_unnamed_last() {
+        let mut list = SortList::new().await;
+        let mut rows = Vec::new();
+        let by_name = vec![
+            RoomId::from("!a:b.c"),
+            RoomId::from("!b:b.c"),
+            RoomId::from("!c:b.c"),
+            RoomId::from("!z:b.c"),
+        ];
+        tokio::time::timeout(Duration::from_secs(5), async {
+            fold_until(&mut list.stream, &mut rows, |rows| rows.len() == 4).await;
+            list.set_sort(RoomSort::Name).await;
+            fold_until(&mut list.stream, &mut rows, |rows| ids(rows) == by_name).await;
+        })
+        .await
+        .expect("the sorted list arrives within 5s");
+
+        let names: Vec<&str> = rows.iter().map(|room| room.name.as_str()).collect();
+        assert_eq!(names[..3], ["alpha", "Bravo", "charlie"]);
+    }
+
+    /// Switching the sort back to Activity re-sends the list in the activity (SDK) order.
+    #[tokio::test]
+    async fn switching_back_to_activity_restores_activity_order() {
+        let mut list = SortList::new().await;
+        let mut rows = Vec::new();
+        let by_name = vec![
+            RoomId::from("!a:b.c"),
+            RoomId::from("!b:b.c"),
+            RoomId::from("!c:b.c"),
+            RoomId::from("!z:b.c"),
+        ];
+        tokio::time::timeout(Duration::from_secs(5), async {
+            fold_until(&mut list.stream, &mut rows, |rows| rows.len() == 4).await;
+            let activity = ids(&rows);
+            // The test is only meaningful when the two orders differ.
+            assert_ne!(activity, by_name);
+
+            list.set_sort(RoomSort::Name).await;
+            fold_until(&mut list.stream, &mut rows, |rows| ids(rows) == by_name).await;
+            list.set_sort(RoomSort::Activity).await;
+            fold_until(&mut list.stream, &mut rows, |rows| ids(rows) == activity).await;
+        })
+        .await
+        .expect("the activity order arrives within 5s");
+    }
+
+    /// Setting only the sort re-sends the list as one reset. The filter is not set again, so
+    /// the SDK does not refilter and send a second reset.
+    #[tokio::test]
+    async fn sort_only_change_sends_one_reset() {
+        let mut list = SortList::new().await;
+        let mut rows = Vec::new();
+        let by_name = room_ids(&["!a:b.c", "!b:b.c", "!c:b.c", "!z:b.c"]);
+        tokio::time::timeout(Duration::from_secs(5), async {
+            fold_until(&mut list.stream, &mut rows, |rows| rows.len() == 4).await;
+            list.set_sort(RoomSort::Name).await;
+            let sorted = next_reset(&mut list.stream).await;
+            assert_eq!(ids(&sorted), by_name);
+        })
+        .await
+        .expect("the sorted list arrives within 5s");
+
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        let extra = drain(&mut list.stream);
+        assert!(
+            !extra
+                .iter()
+                .any(|diff| matches!(diff, ListDiff::Reset(_) | ListDiff::Clear)),
+            "a second reset reached the list: {extra:?}"
+        );
+    }
+
+    /// In name order, a new message in one room changes that row only: one `Set` at its index
+    /// reaches the list, and the order is not sent again.
+    #[tokio::test]
+    async fn name_sort_sends_a_changed_row_as_one_set() {
+        let message = json!({
+            "type": "m.room.message",
+            "event_id": "$hi:b.c",
+            "sender": "@alice:b.c",
+            "origin_server_ts": 2,
+            "content": {"msgtype": "m.text", "body": "hi"},
+        });
+        let mut newer = sync_response_with_state(&sort_rooms());
+        newer["rooms"]["!b:b.c"]["timeline"] = json!([message]);
+        let mut list =
+            SortList::with_syncs(vec![sync_response_with_state(&sort_rooms()), newer]).await;
+        let mut rows = Vec::new();
+        let by_name = room_ids(&["!a:b.c", "!b:b.c", "!c:b.c", "!z:b.c"]);
+        tokio::time::timeout(Duration::from_secs(5), async {
+            fold_until(&mut list.stream, &mut rows, |rows| rows.len() == 4).await;
+            list.set_sort(RoomSort::Name).await;
+            fold_until(&mut list.stream, &mut rows, |rows| ids(rows) == by_name).await;
+            list.advance(1);
+            let mut diffs = fold_recording(&mut list.stream, &mut rows, |rows| {
+                rows[1].last_message.as_deref() == Some("hi")
+            })
+            .await;
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            diffs.extend(drain(&mut list.stream));
+            // The message also counts as unread, so the SDK may update the row in two steps:
+            // each step is a `Set` at the row's index, and the order is not sent again.
+            assert!(!diffs.is_empty(), "{diffs:?}");
+            assert!(
+                diffs
+                    .iter()
+                    .all(|diff| matches!(diff, ListDiff::Set { index: 1, .. })),
+                "{diffs:?}"
+            );
+        })
+        .await
+        .expect("the changed row arrives within 5s");
+    }
+
+    /// A rename that moves a room in name order sends the whole list in the new order, as one
+    /// reset.
+    #[tokio::test]
+    async fn name_sort_sends_a_moved_row_as_a_reset() {
+        let mut renamed = sort_rooms();
+        renamed[2].1 = vec![name_event("Zulu")];
+        let mut list = SortList::with_syncs(vec![
+            sync_response_with_state(&sort_rooms()),
+            sync_response_with_state(&renamed),
+        ])
+        .await;
+        let mut rows = Vec::new();
+        let by_name = room_ids(&["!a:b.c", "!b:b.c", "!c:b.c", "!z:b.c"]);
+        let zulu_order = room_ids(&["!b:b.c", "!c:b.c", "!a:b.c", "!z:b.c"]);
+        tokio::time::timeout(Duration::from_secs(5), async {
+            fold_until(&mut list.stream, &mut rows, |rows| rows.len() == 4).await;
+            list.set_sort(RoomSort::Name).await;
+            fold_until(&mut list.stream, &mut rows, |rows| ids(rows) == by_name).await;
+            list.advance(1);
+            let mut diffs =
+                fold_recording(&mut list.stream, &mut rows, |rows| ids(rows) == zulu_order).await;
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            diffs.extend(drain(&mut list.stream));
+            assert_eq!(diffs.len(), 1, "{diffs:?}");
+            assert!(matches!(diffs[0], ListDiff::Reset(_)), "{diffs:?}");
+        })
+        .await
+        .expect("the renamed room arrives within 5s");
+    }
+
+    /// A batch that changes no row sends nothing to a name-sorted list.
+    #[tokio::test]
+    async fn name_sort_with_no_change_sends_nothing() {
+        let mut list = SortList::with_syncs(vec![
+            sync_response_with_state(&sort_rooms()),
+            sync_response_with_state(&sort_rooms()),
+        ])
+        .await;
+        let mut rows = Vec::new();
+        let by_name = room_ids(&["!a:b.c", "!b:b.c", "!c:b.c", "!z:b.c"]);
+        tokio::time::timeout(Duration::from_secs(5), async {
+            fold_until(&mut list.stream, &mut rows, |rows| rows.len() == 4).await;
+            list.set_sort(RoomSort::Name).await;
+            fold_until(&mut list.stream, &mut rows, |rows| ids(rows) == by_name).await;
+            // The second sync repeats the same rows: nothing may reach the list.
+            list.advance(1);
+        })
+        .await
+        .expect("the sorted list arrives within 5s");
+
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let extra = drain(&mut list.stream);
+        assert!(
+            extra.is_empty(),
+            "a no-op batch reached the list: {extra:?}"
+        );
+    }
+
+    /// The text filter still applies in name order: only the matching rooms, still A to Z.
+    #[tokio::test]
+    async fn name_sort_still_applies_the_text_filter() {
+        let mut list = SortList::new().await;
+        let mut rows = Vec::new();
+        tokio::time::timeout(Duration::from_secs(5), async {
+            fold_until(&mut list.stream, &mut rows, |rows| rows.len() == 4).await;
+            list.set_query(RoomListQuery {
+                sort: RoomSort::Name,
+                text: "a".to_owned(),
+                ..Default::default()
+            })
+            .await;
+            fold_until(&mut list.stream, &mut rows, |rows| {
+                ids(rows) == room_ids(&["!a:b.c", "!b:b.c", "!c:b.c"])
+            })
+            .await;
+        })
+        .await
+        .expect("the filtered list arrives within 5s");
+    }
+
+    /// A room that arrives while the list is name-sorted lands at its place in the name order.
+    #[tokio::test]
+    async fn name_sort_places_a_late_room_in_order() {
+        let mut with_delta = sort_rooms();
+        with_delta.push(("!d:b.c", vec![name_event("Delta")]));
+        let mut list = SortList::with_syncs(vec![
+            sync_response_with_state(&sort_rooms()),
+            sync_response_with_state(&with_delta),
+        ])
+        .await;
+        let mut rows = Vec::new();
+        let by_name = room_ids(&["!a:b.c", "!b:b.c", "!c:b.c", "!z:b.c"]);
+        let with_late = room_ids(&["!a:b.c", "!b:b.c", "!c:b.c", "!d:b.c", "!z:b.c"]);
+        tokio::time::timeout(Duration::from_secs(5), async {
+            fold_until(&mut list.stream, &mut rows, |rows| rows.len() == 4).await;
+            list.set_sort(RoomSort::Name).await;
+            fold_until(&mut list.stream, &mut rows, |rows| ids(rows) == by_name).await;
+            list.advance(1);
+            fold_until(&mut list.stream, &mut rows, |rows| ids(rows) == with_late).await;
+        })
+        .await
+        .expect("the late room arrives within 5s");
+    }
+
+    /// Rooms with the same name go by room ID in name order.
+    #[tokio::test]
+    async fn name_sort_breaks_ties_by_room_id() {
+        let mut list = SortList::with_syncs(vec![sync_response_with_state(&[
+            ("!b:b.c", vec![name_event("Same")]),
+            ("!a:b.c", vec![name_event("Same")]),
+        ])])
+        .await;
+        let mut rows = Vec::new();
+        let activity = room_ids(&["!b:b.c", "!a:b.c"]);
+        let by_id = room_ids(&["!a:b.c", "!b:b.c"]);
+        tokio::time::timeout(Duration::from_secs(5), async {
+            fold_until(&mut list.stream, &mut rows, |rows| rows.len() == 2).await;
+            // The test is only meaningful when the two orders differ.
+            assert_eq!(ids(&rows), activity);
+            list.set_sort(RoomSort::Name).await;
+            let sorted = next_reset(&mut list.stream).await;
+            assert_eq!(ids(&sorted), by_id);
+        })
+        .await
+        .expect("the tied rooms arrive within 5s");
     }
 
     /// Home hides the children of the joined spaces; a space scope lists only the children
