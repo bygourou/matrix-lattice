@@ -212,6 +212,14 @@ pub fn notifications() -> Vec<NotificationEntry> {
     ]
 }
 
+/// The notifications with the "Mentions" filter on: what the core answers, the highlights only.
+pub fn notifications_mentions() -> Vec<NotificationEntry> {
+    notifications()
+        .into_iter()
+        .filter(|entry| entry.is_highlight)
+        .collect()
+}
+
 /// A longer list of notifications, for the `notifications_long` fixture: more rows than the panel
 /// shows at once, and a next page.
 pub fn notifications_long() -> Vec<NotificationEntry> {

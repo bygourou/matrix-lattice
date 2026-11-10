@@ -2,15 +2,15 @@
 //! (`GET /notifications`). The server keeps the history; the core only converts it.
 
 use matrix_sdk::Client;
+use matrix_sdk::ruma::UInt;
 use matrix_sdk::ruma::api::client::push::get_notifications::v3::{Notification, Request};
 use matrix_sdk::ruma::push::Action;
-use matrix_sdk::ruma::{UInt, UserId as SdkUserId};
 
 use crate::api::rooms::{NotificationEntry, RoomsEvt};
 use crate::api::{Event, EventId, RequestId, RoomId, UserId};
 use crate::ctx::CoreCtx;
 
-use super::notify::{body_of, sender_name};
+use super::notify::{body_of, readable, sender_name};
 use super::{RoomsError, report};
 
 /// Notifications asked per page.
@@ -62,29 +62,37 @@ async fn read_page(
 }
 
 /// The contract's view of one notification; `None` when its event does not deserialize.
-/// The room and the sender are named from the local state when the room is known.
+/// The room and the sender are named from the local state when the room is known, and an
+/// encrypted event is read through its room when the keys are known.
 async fn to_vm(notification: &Notification, client: &Client) -> Option<NotificationEntry> {
     let event = notification.event.deserialize().ok()?;
-    let sender: &SdkUserId = event.sender();
+    let sender = event.sender().to_owned();
+    let event_id = EventId::from(event.event_id().as_str());
     let room = client.get_room(&notification.room_id);
-    let (room_name, sender_name) = match &room {
+    let (room_name, sender_name, body) = match room {
         Some(room) => {
             let room_name = room
                 .display_name()
                 .await
                 .map_or_else(|_| room.room_id().to_string(), |name| name.to_string());
-            (room_name, sender_name(room, sender).await)
+            let sender_name = sender_name(&room, &sender).await;
+            let body = body_of(&readable(&room, &notification.event, event).await);
+            (room_name, sender_name, body)
         }
-        None => (notification.room_id.to_string(), sender.to_string()),
+        None => (
+            notification.room_id.to_string(),
+            sender.to_string(),
+            body_of(&event),
+        ),
     };
 
     Some(NotificationEntry {
         room: RoomId::from(notification.room_id.as_str()),
         room_name,
-        event: EventId::from(event.event_id().as_str()),
+        event: event_id,
         sender: UserId::from(sender.as_str()),
         sender_name,
-        body: body_of(&event),
+        body,
         ts: u64::from(notification.ts.0),
         is_highlight: notification.actions.iter().any(Action::is_highlight),
         read: notification.read,

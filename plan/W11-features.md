@@ -252,8 +252,13 @@ F26, F21b), then the W3 signal.
   /converttoroom; /invite reason (`InviteUser.reason`); cap and scroll the `/` popup.
 - [x] **F27 Jump polish**: highlight the focused event (Element's selected tile), "Jump to present"
   while the timeline is focused away from the live end, tell the user when the event cannot be loaded.
-- [ ] **F28 Notifications, rest**: decrypt encrypted notifications (SDK `NotificationClient` or
+- [x] **F28 Notifications, rest**: decrypt encrypted notifications (SDK `NotificationClient` or
   `Room::decrypt_event`), "mentions only" filter in the panel, panel reachable without an open room.
+  Done (wave 7): `notify::readable` decrypts a still-encrypted event with `Room::decrypt_event` (keys
+  known locally) for the panel list and live notifications; All / Mentions chips on the panel
+  (`only_highlight`, kept by Load more); bell in the room list header opens the panel with no room.
+  Gaps: the decrypted path is untested (mocks cannot build megolm sessions, needs a manual check);
+  no gallery fixture for the room-less panel.
 - [ ] **F29 Keyboard reach for Escape**: one Esc closes search / forms even from a focused text field
   (key subscription or text_field change), D24 follow-up.
 - [ ] W3 contract signal: tell a remote redaction from the local echo (`EventItem`), then make

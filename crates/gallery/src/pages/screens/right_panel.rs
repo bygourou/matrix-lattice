@@ -34,7 +34,8 @@ use crate::registry::{Page, PageMsg, PageView};
 /// `notifications` (the notifications, read and unread, a highlight), `notifications_loading` (the
 /// first page not answered yet), `notifications_empty` (none), `notifications_long` (more
 /// notifications than fit, with the "Load more" button), and `notifications_failed` (the core
-/// could not list them).
+/// could not list them), `notifications_mentions` (the "Mentions" filter on: the highlights only),
+/// and `notifications_mentions_empty` (the filter on, no highlight).
 pub fn page() -> Page {
     Page {
         name: "right_panel",
@@ -77,6 +78,8 @@ pub fn page() -> Page {
             "notifications_empty",
             "notifications_long",
             "notifications_failed",
+            "notifications_mentions",
+            "notifications_mentions_empty",
         ],
         build,
     }
@@ -276,6 +279,29 @@ fn build(fixture: &str) -> Box<dyn PageView> {
                     }),
                     _ => {}
                 }
+            }
+        }
+        "notifications_mentions" | "notifications_mentions_empty" => {
+            // The filter change starts the list for the highlights: the only request queued.
+            let _ = state.update(PanelMessage::NotificationsFilter(true));
+            let request = find_request(&mut state, |command| match command {
+                Command::Rooms(RoomsCmd::ListNotifications {
+                    request,
+                    only_highlight: true,
+                    ..
+                }) => Some(*request),
+                _ => None,
+            });
+            if let Some(request) = request {
+                let items = match fixture {
+                    "notifications_mentions" => fixtures::notifications_mentions(),
+                    _ => Vec::new(),
+                };
+                state.on_event(&Event::Rooms(RoomsEvt::Notifications {
+                    request,
+                    items,
+                    next: None,
+                }));
             }
         }
         "notifications"
@@ -729,5 +755,20 @@ mod tests {
         let out = dump("notifications_long");
         assert!(out.contains("Notification number 1 in"), "{out}");
         assert!(out.contains("Load more"), "{out}");
+    }
+
+    #[test]
+    fn notifications_mentions_shows_the_highlights_only() {
+        let out = dump("notifications_mentions");
+        assert!(out.contains("Mentions"), "{out}");
+        assert!(out.contains("Bob, the tiles are ready for review"), "{out}");
+        assert!(!out.contains("Can we move the review to Friday?"), "{out}");
+    }
+
+    #[test]
+    fn notifications_mentions_empty_says_no_mentions() {
+        let out = dump("notifications_mentions_empty");
+        assert!(out.contains("You have no mentions."), "{out}");
+        assert!(!out.contains("no visible notifications"), "{out}");
     }
 }
