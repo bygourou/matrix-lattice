@@ -70,7 +70,7 @@ async fn read_pins(room: &RoomId, ctx: &CoreCtx) -> Result<Vec<PinnedEvent>, Roo
         None => room
             .load_pinned_events()
             .await
-            .map_err(|err| RoomsError::Sdk(err.to_string()))?
+            .map_err(RoomsError::from_sdk)?
             .unwrap_or_default(),
     };
 
@@ -300,6 +300,40 @@ mod tests {
                 ],
             }))
         );
+    }
+
+    #[tokio::test]
+    async fn pins_forbidden_keeps_its_kind() {
+        // No pinned state in the local store, so the list asks the server for it.
+        let mut h = harness(Vec::new()).await;
+        Mock::given(method("GET"))
+            .and(path_regex(r"/state/m\.room\.pinned_events/?$"))
+            .respond_with(ResponseTemplate::new(403).set_body_json(json!({
+                "errcode": "M_FORBIDDEN",
+                "error": "not allowed",
+            })))
+            .expect(1)
+            .mount(h.server.server())
+            .await;
+        let request = RequestId::next();
+
+        list(request, RoomId::from(ROOM), &h.ctx).await;
+
+        let got = await_event(
+            &mut h.rx,
+            TIMEOUT,
+            |evt| matches!(evt, Event::Error { request: Some(got), .. } if *got == request),
+        )
+        .await;
+        assert_eq!(
+            got,
+            Some(Event::Error {
+                area: Area::Rooms,
+                request: Some(request),
+                kind: ErrorKind::Forbidden,
+            })
+        );
+        h.server.server().verify().await;
     }
 
     #[test]

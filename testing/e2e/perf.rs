@@ -1,12 +1,14 @@
-//! Performance of a device with 500 rooms: cold start to a full room list, and the memory
-//! held once idle. Budgets are warnings only: the test fails on errors and timeouts.
+//! Performance of a device with 500 rooms: cold start to a full room list, the memory held once
+//! idle, and the switch to the A to Z sort. Budgets are warnings only: the test fails on errors
+//! and timeouts.
 //! Run with `tools/perf` (prints the `PERF` lines).
 
 use std::time::{Duration, Instant};
 
-use lattice_core::api::rooms::{CreateRoomOptions, RoomSummary};
+use lattice_core::api::rooms::{CreateRoomOptions, RoomListQuery, RoomSort, RoomSummary};
 use lattice_core::api::{
-    Command, Event, ListKey, ListStream, RequestId, RoomsCmd, RoomsEvt, SessionCmd, SessionEvt,
+    Command, Event, ListDiff, ListKey, ListStream, RequestId, RoomsCmd, RoomsEvt, SessionCmd,
+    SessionEvt,
 };
 use lattice_core::test_util;
 use tokio::sync::broadcast::error::RecvError;
@@ -24,6 +26,8 @@ const PAGE: usize = 50;
 const COLD_START_BUDGET_MS: u128 = 1000;
 /// Budget of the resident memory once idle, in megabytes.
 const IDLE_RSS_BUDGET_MB: f64 = 200.0;
+/// Budget of a switch to the A to Z sort of the full room list, in milliseconds.
+const NAME_SORT_BUDGET_MS: u128 = 200;
 /// Time the restored core is left idle before its memory is read.
 const IDLE: Duration = Duration::from_secs(10);
 /// Longest wait for a batch of rooms or for the restore: seeding 500 rooms takes longer than
@@ -86,6 +90,31 @@ async fn wait_for_rooms(
     })
     .await
     .unwrap_or_else(|_| panic!("timed out with {} of {count} rooms", rooms.len()));
+}
+
+/// Applies the diffs of the room list until a reset brings it to `count` rooms. The reset is
+/// the whole list sent again, as a sort switch does.
+async fn wait_for_reset(
+    stream: &mut ListStream<RoomSummary>,
+    rooms: &mut Vec<RoomSummary>,
+    count: usize,
+) {
+    tokio::time::timeout(LONG, async {
+        loop {
+            let diff = stream
+                .next()
+                .await
+                .unwrap_or_else(|| panic!("the room list ended at {} rooms", rooms.len()));
+            let is_reset = matches!(diff, ListDiff::Reset(_));
+            diff.apply(rooms)
+                .unwrap_or_else(|err| panic!("a room list diff does not apply: {err}"));
+            if is_reset && rooms.len() == count {
+                return;
+            }
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("timed out waiting for a reset to {count} rooms"));
 }
 
 /// Shows `count` rooms in the room list: one page at first, then one `LoadMoreRooms` per
@@ -158,4 +187,17 @@ async fn cold_start_and_idle_memory_with_500_rooms() {
         ),
         None => println!("PERF idle_rss_500_rooms skipped: /proc/self/status is Linux only"),
     }
+
+    // A to Z: the clock runs from the sort switch until the list is reset in name order.
+    let started = Instant::now();
+    device.send(Command::Rooms(RoomsCmd::SetRoomListQuery(RoomListQuery {
+        sort: RoomSort::Name,
+        ..RoomListQuery::default()
+    })));
+    wait_for_reset(&mut stream, &mut rooms, ROOMS).await;
+    let sort_ms = started.elapsed().as_millis();
+    println!(
+        "PERF name_sort_500_ms={sort_ms} (budget {NAME_SORT_BUDGET_MS} ms) {}",
+        verdict(sort_ms <= NAME_SORT_BUDGET_MS)
+    );
 }

@@ -85,7 +85,7 @@ async fn permissions(room: &Room) -> Result<Permissions, RoomsError> {
     let levels = room
         .power_levels()
         .await
-        .map_err(|err| RoomsError::Sdk(err.to_string()))?;
+        .map_err(|err| RoomsError::from_sdk(err.into()))?;
     let own = OwnedUserId::from(room.own_user_id());
 
     let mut users: Vec<UserPowerLevel> = levels
