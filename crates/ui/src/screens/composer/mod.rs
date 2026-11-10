@@ -220,6 +220,8 @@ pub enum Message {
     ToggleAttachMenu,
     /// "File" in the attach menu: closes the menu and asks the app to pick files.
     PickFiles,
+    /// "Poll" in the attach menu: closes the menu and asks the app to open the create poll dialog.
+    CreatePoll,
     /// The formatting button: shows the format bar, or hides it when it is shown.
     ToggleFormatting,
     /// A button of the format bar: applies the format to the selection.
@@ -236,6 +238,8 @@ pub enum Intent {
     /// "File" was picked in the attach menu: the app opens the file dialog and hands the chosen
     /// files to [`State::add_attachment`].
     PickFiles,
+    /// "Poll" was picked in the attach menu: the app opens the create poll dialog.
+    CreatePoll,
     /// A message for the user (an attachment was refused, or cannot be sent in a thread): the
     /// app shows it as a toast.
     Notify(String),
@@ -533,6 +537,11 @@ impl State {
                 self.intents.push(Intent::PickFiles);
                 Task::none()
             }
+            Message::CreatePoll => {
+                self.attach_open = false;
+                self.intents.push(Intent::CreatePoll);
+                Task::none()
+            }
             Message::ToggleFormatting => {
                 self.show_formatting = !self.show_formatting;
                 Task::none()
@@ -772,9 +781,12 @@ impl State {
         );
         let entries: Vec<Element<'_, app::Message>> = vec![
             file.width(Length::Fill).into(),
-            button::tertiary::<app::Message>(&t!("w6-composer-attach-poll"), None)
-                .width(Length::Fill)
-                .into(),
+            button::tertiary(
+                &t!("w6-composer-attach-poll"),
+                Some(app::Message::Composer(Message::CreatePoll)),
+            )
+            .width(Length::Fill)
+            .into(),
             button::tertiary::<app::Message>(&t!("w6-composer-attach-location"), None)
                 .width(Length::Fill)
                 .into(),
@@ -1771,6 +1783,18 @@ mod tests {
         assert!(matches!(
             state.take_intents().as_slice(),
             [Intent::PickFiles]
+        ));
+    }
+
+    #[test]
+    fn poll_menu_entry_queues_create_poll_intent() {
+        let mut state = open();
+        let _ = state.update(Message::ToggleAttachMenu);
+        let _ = state.update(Message::CreatePoll);
+        assert!(!state.attach_open, "a pick closes the menu");
+        assert!(matches!(
+            state.take_intents().as_slice(),
+            [Intent::CreatePoll]
         ));
     }
 

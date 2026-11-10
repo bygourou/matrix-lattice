@@ -1,0 +1,370 @@
+//! Poll tiles (W11, F33b): the question, the answers with their votes, and the user's own
+//! choice. A click on an answer sends the new choice to the core. The choice shows at once
+//! (pending) until the poll shows it or the core answers with an error. An undisclosed poll
+//! shows no count at all until it ends; an ended poll highlights its winner(s).
+
+use iced::widget::{column, container, progress_bar, row, text};
+use iced::{Alignment, Background, Border, Element, Length, Theme};
+use lattice_core::api::RequestId;
+use lattice_core::api::timeline::{EventKey, Poll, PollAnswer, PollKind};
+
+use crate::t;
+use crate::theme::Tokens;
+use crate::widgets::button;
+
+/// A vote sent and not yet shown by the poll.
+#[derive(Debug, Clone)]
+pub struct Pending {
+    /// The request of the `VotePoll` command.
+    pub request: RequestId,
+    /// The choice sent: the answers the user picked.
+    pub answers: Vec<String>,
+}
+
+/// Poll messages.
+#[derive(Debug, Clone)]
+pub enum Message {
+    /// The user made the choice `answers` in the poll `poll`.
+    Vote {
+        /// The poll (`EventKey::Remote`).
+        poll: EventKey,
+        /// The new choice sent to the core.
+        answers: Vec<String>,
+    },
+}
+
+/// The choice the user makes by clicking the answer `id` while the choice is `current`: with
+/// one answer allowed, the clicked answer (none when it is the one already picked); otherwise
+/// the answer toggled. `None` when the poll is ended, when `id` is not one of its answers, or
+/// when the choice would go over `max_selections`.
+pub fn next_selection(poll: &Poll, current: &[String], id: &str) -> Option<Vec<String>> {
+    if poll.ended || !poll.answers.iter().any(|answer| answer.id == id) {
+        return None;
+    }
+    if poll.max_selections <= 1 {
+        if current.iter().any(|picked| picked == id) {
+            return None;
+        }
+        return Some(vec![id.to_owned()]);
+    }
+    if current.iter().any(|picked| picked == id) {
+        return Some(
+            current
+                .iter()
+                .filter(|picked| picked.as_str() != id)
+                .cloned()
+                .collect(),
+        );
+    }
+    if (current.len() as u64) < poll.max_selections {
+        let mut answers = current.to_vec();
+        answers.push(id.to_owned());
+        return Some(answers);
+    }
+    None
+}
+
+/// Whether the choices `a` and `b` are the same answers, in any order.
+pub fn same_choice(a: &[String], b: &[String]) -> bool {
+    a.len() == b.len() && a.iter().all(|answer| b.contains(answer))
+}
+
+/// The choice the tile shows: the pending vote if there is one, else the user's own choice in
+/// the poll.
+pub fn shown_choice<'a>(poll: &'a Poll, pending: Option<&'a Pending>) -> &'a [String] {
+    match pending {
+        Some(pending) => &pending.answers,
+        None => &poll.own_votes,
+    }
+}
+
+/// Whether `answer` is a winner of `poll`: the poll has ended with votes, and the answer has the
+/// most votes (every answer tied at the top is a winner).
+pub fn is_winner(poll: &Poll, answer: &PollAnswer) -> bool {
+    let top = poll.answers.iter().map(|a| a.votes).max().unwrap_or(0);
+    poll.ended && poll.total_votes > 0 && answer.votes > 0 && answer.votes == top
+}
+
+/// The hint under the question: how many answers the user may pick, for a poll that allows more
+/// than one. `None` for a single-choice poll, and once the poll has ended.
+pub fn select_many_hint(poll: &Poll) -> Option<String> {
+    (poll.max_selections > 1 && !poll.ended)
+        .then(|| t!("w11-poll-select-many", count = poll.max_selections))
+}
+
+/// Renders the poll `poll` sent as `key`. Each answer is a button: the picked ones are
+/// highlighted, and a click sends the new choice. The votes show when the poll is disclosed or
+/// ended; before that the footer says how the results come. A local echo, or an ended poll, takes
+/// no vote.
+pub fn view<'a>(
+    poll: &'a Poll,
+    key: &'a EventKey,
+    pending: Option<&'a Pending>,
+    tokens: &Tokens,
+) -> Element<'a, Message> {
+    let colors = &tokens.colors;
+    let choice = shown_choice(poll, pending);
+    let counted = poll.kind == PollKind::Disclosed || poll.ended;
+
+    let mut lines = column![
+        text(poll.question.clone())
+            .size(tokens.font.size_body_md)
+            .color(colors.text_primary)
+    ]
+    .spacing(tokens.space.x2);
+    if let Some(hint) = select_many_hint(poll) {
+        lines = lines.push(
+            text(hint)
+                .size(tokens.font.size_body_sm)
+                .color(colors.text_secondary),
+        );
+    }
+    for answer in &poll.answers {
+        let picked = choice.contains(&answer.id);
+        let press = match key {
+            EventKey::Remote(_) => {
+                next_selection(poll, choice, &answer.id).map(|answers| Message::Vote {
+                    poll: key.clone(),
+                    answers,
+                })
+            }
+            EventKey::Local(_) => None,
+        };
+        let option: Element<'a, Message> = if picked {
+            button::primary(&answer.text, press).into()
+        } else {
+            button::secondary(&answer.text, press).into()
+        };
+        let mut block = column![option].spacing(tokens.space.x1);
+        if counted {
+            let share = if poll.total_votes == 0 {
+                0.0
+            } else {
+                (answer.votes as f32 / poll.total_votes as f32).min(1.0)
+            };
+            let bar = progress_bar(0.0..=1.0, share)
+                .length(Length::Fill)
+                .girth(4.0);
+            block = block.push(
+                row![
+                    bar,
+                    text(answer.votes.to_string())
+                        .size(tokens.font.size_body_sm)
+                        .color(colors.text_secondary),
+                ]
+                .spacing(tokens.space.x2)
+                .align_y(Alignment::Center),
+            );
+        }
+        if is_winner(poll, answer) {
+            block = block.push(
+                text(t!("w11-poll-winner"))
+                    .size(tokens.font.size_body_sm)
+                    .color(colors.text_success_primary),
+            );
+            let surface = colors.bg_accent_subtle;
+            let radius = tokens.radius.sm;
+            let padding = tokens.space.x2;
+            lines = lines.push(container(block).padding(padding).width(Length::Fill).style(
+                move |_: &Theme| container::Style {
+                    background: Some(Background::Color(surface)),
+                    border: Border {
+                        radius: radius.into(),
+                        ..Border::default()
+                    },
+                    ..container::Style::default()
+                },
+            ));
+        } else {
+            lines = lines.push(block);
+        }
+    }
+
+    let footer = footer_text(poll, choice.is_empty());
+    lines
+        .push(
+            text(footer)
+                .size(tokens.font.size_body_sm)
+                .color(colors.text_secondary),
+        )
+        .into()
+}
+
+/// The line under the answers: the results so far, or how they will be shown. An undisclosed
+/// poll that is not ended shows no count, before or after the user voted.
+fn footer_text(poll: &Poll, not_voted: bool) -> String {
+    let votes = poll.total_votes;
+    if poll.ended {
+        t!("w11-poll-footer-final", count = votes)
+    } else if poll.kind == PollKind::Disclosed {
+        t!("w11-poll-footer-based", count = votes)
+    } else if not_voted {
+        t!("w11-poll-footer-choose")
+    } else {
+        t!("w11-poll-footer-hidden")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use lattice_core::api::timeline::PollAnswer;
+
+    use super::*;
+
+    fn poll(max_selections: u64, ended: bool) -> Poll {
+        let answer = |id: &str| PollAnswer {
+            id: id.to_owned(),
+            text: format!("answer {id}"),
+            votes: 0,
+        };
+        Poll {
+            question: "Lunch?".to_owned(),
+            kind: PollKind::Disclosed,
+            max_selections,
+            answers: vec![answer("a"), answer("b"), answer("c")],
+            total_votes: 0,
+            own_votes: Vec::new(),
+            ended,
+            edited: false,
+        }
+    }
+
+    fn picked(ids: &[&str]) -> Vec<String> {
+        ids.iter().map(|id| (*id).to_owned()).collect()
+    }
+
+    /// A poll with answers `a`, `b`, `c` of the given `votes`, and `total` voters.
+    fn counted(votes: [u64; 3], total: u64, ended: bool) -> Poll {
+        let mut poll = poll(1, ended);
+        for (answer, count) in poll.answers.iter_mut().zip(votes) {
+            answer.votes = count;
+        }
+        poll.total_votes = total;
+        poll
+    }
+
+    #[test]
+    fn single_choice_replaces_the_answer() {
+        let poll = poll(1, false);
+        assert_eq!(
+            next_selection(&poll, &picked(&["a"]), "b"),
+            Some(picked(&["b"]))
+        );
+        assert_eq!(next_selection(&poll, &[], "c"), Some(picked(&["c"])));
+    }
+
+    #[test]
+    fn single_choice_reclick_takes_no_vote() {
+        let poll = poll(1, false);
+        assert_eq!(next_selection(&poll, &picked(&["a"]), "a"), None);
+    }
+
+    #[test]
+    fn multiple_choice_toggles_within_the_maximum() {
+        let poll = poll(2, false);
+        assert_eq!(
+            next_selection(&poll, &picked(&["a"]), "b"),
+            Some(picked(&["a", "b"]))
+        );
+        assert_eq!(next_selection(&poll, &picked(&["a", "b"]), "c"), None);
+        assert_eq!(
+            next_selection(&poll, &picked(&["a", "b"]), "a"),
+            Some(picked(&["b"]))
+        );
+    }
+
+    #[test]
+    fn ended_poll_takes_no_vote() {
+        let poll = poll(1, true);
+        assert_eq!(next_selection(&poll, &[], "a"), None);
+    }
+
+    #[test]
+    fn unknown_answer_takes_no_vote() {
+        let poll = poll(1, false);
+        assert_eq!(next_selection(&poll, &[], "zzz"), None);
+    }
+
+    #[test]
+    fn shown_choice_prefers_the_pending_vote() {
+        let mut poll = poll(1, false);
+        poll.own_votes = picked(&["a"]);
+        assert_eq!(shown_choice(&poll, None), picked(&["a"]).as_slice());
+        let pending = Pending {
+            request: RequestId::next(),
+            answers: picked(&["c"]),
+        };
+        assert_eq!(
+            shown_choice(&poll, Some(&pending)),
+            picked(&["c"]).as_slice()
+        );
+    }
+
+    #[test]
+    fn same_choice_ignores_the_order() {
+        assert!(same_choice(&picked(&["a", "b"]), &picked(&["b", "a"])));
+        assert!(!same_choice(&picked(&["a"]), &picked(&["a", "b"])));
+        assert!(!same_choice(&picked(&["a"]), &picked(&["b"])));
+        assert!(same_choice(&[], &[]));
+    }
+
+    #[test]
+    fn ended_poll_highlights_every_tied_winner() {
+        let poll = counted([2, 2, 1], 3, true);
+        let winners: Vec<bool> = poll
+            .answers
+            .iter()
+            .map(|answer| is_winner(&poll, answer))
+            .collect();
+        assert_eq!(winners, vec![true, true, false]);
+    }
+
+    #[test]
+    fn no_winner_while_open_or_without_votes() {
+        let open = counted([2, 2, 1], 3, false);
+        assert!(open.answers.iter().all(|answer| !is_winner(&open, answer)));
+        let empty = counted([0, 0, 0], 0, true);
+        assert!(
+            empty
+                .answers
+                .iter()
+                .all(|answer| !is_winner(&empty, answer))
+        );
+    }
+
+    #[test]
+    fn select_many_hint_only_for_multi_choice_open_polls() {
+        assert_eq!(select_many_hint(&poll(1, false)), None);
+        assert_eq!(select_many_hint(&poll(2, true)), None);
+        assert_eq!(
+            select_many_hint(&poll(3, false)),
+            Some(t!("w11-poll-select-many", count = 3u64))
+        );
+    }
+
+    #[test]
+    fn undisclosed_footer_shows_no_count_before_or_after_voting() {
+        let mut poll = counted([2, 1, 0], 3, false);
+        poll.kind = PollKind::Undisclosed;
+        let before = footer_text(&poll, true);
+        let after = footer_text(&poll, false);
+        assert_eq!(before, t!("w11-poll-footer-choose"));
+        assert_eq!(after, t!("w11-poll-footer-hidden"));
+        assert!(!before.chars().any(|c| c.is_ascii_digit()), "{before}");
+        assert!(!after.chars().any(|c| c.is_ascii_digit()), "{after}");
+    }
+
+    #[test]
+    fn disclosed_and_ended_footers_show_the_count() {
+        let disclosed = counted([2, 1, 0], 3, false);
+        assert_eq!(
+            footer_text(&disclosed, true),
+            t!("w11-poll-footer-based", count = 3u64)
+        );
+        let ended = counted([2, 1, 0], 3, true);
+        assert_eq!(
+            footer_text(&ended, false),
+            t!("w11-poll-footer-final", count = 3u64)
+        );
+    }
+}

@@ -131,6 +131,8 @@ pub enum Message {
         /// Who sent it.
         sender: UserId,
     },
+    /// End the poll the user sent: the confirmation dialog opens.
+    EndPoll(Target),
 }
 
 /// What an action asks the app to do (the room view forwards these as its own intents).
@@ -153,6 +155,8 @@ pub enum Intent {
         /// Who sent it.
         sender: UserId,
     },
+    /// End the poll (the end poll dialog).
+    EndPoll(MessageRef),
 }
 
 /// One button of the hover bar.
@@ -192,6 +196,8 @@ enum MenuEntry {
     ViewSource,
     /// Reports a remote event sent by another user.
     Report,
+    /// Ends a poll the user sent and that is still open.
+    EndPoll,
     Remove,
     /// A rule between two groups of entries.
     Separator,
@@ -293,6 +299,12 @@ impl State {
             Message::Report { target, sender } => {
                 if let Some(message) = message_ref(target, &self.surface) {
                     self.intents.push(Intent::Report { message, sender });
+                }
+                self.close_menus();
+            }
+            Message::EndPoll(target) => {
+                if let Some(message) = message_ref(target, &self.surface) {
+                    self.intents.push(Intent::EndPoll(message));
                 }
                 self.close_menus();
             }
@@ -491,9 +503,6 @@ fn encode_id(id: &str) -> String {
     encoded
 }
 
-/// The poll start event, which the core hands over as unsupported content.
-const POLL_START: &str = "m.poll.start";
-
 /// The actions of an event in `surface`: see [`actions_for`] and [`thread_actions`].
 fn actions_in(event: &EventItem, surface: &Surface) -> Actions {
     match surface {
@@ -509,7 +518,7 @@ fn action_kind(content: &TimelineContent) -> Option<bool> {
     match content {
         TimelineContent::Message(_) => Some(true),
         TimelineContent::Sticker { .. } => Some(false),
-        TimelineContent::Unsupported { description } if description == POLL_START => Some(false),
+        TimelineContent::Poll(_) => Some(false),
         _ => None,
     }
 }
@@ -520,7 +529,7 @@ fn action_kind(content: &TimelineContent) -> Option<bool> {
 /// Reply in thread is offered on the remote events that are not thread replies themselves. Copy
 /// text is offered for messages, copy link for remote events, forward for remote messages,
 /// stickers and polls, view source for remote events, then remove for the own remote ones and
-/// report for the others'.
+/// report for the others'. An open poll the user sent has end poll after view source.
 fn actions_for(event: &EventItem) -> Actions {
     let Some(is_message) = action_kind(&event.content) else {
         return Actions::default();
@@ -557,6 +566,9 @@ fn actions_for(event: &EventItem) -> Actions {
         actions.menu.push(MenuEntry::CopyLink);
         actions.menu.push(MenuEntry::Forward);
         actions.menu.push(MenuEntry::ViewSource);
+        if event.is_own && is_open_poll(&event.content) {
+            actions.menu.push(MenuEntry::EndPoll);
+        }
         actions.menu.push(MenuEntry::Separator);
         if event.is_own {
             actions.menu.push(MenuEntry::Remove);
@@ -565,6 +577,11 @@ fn actions_for(event: &EventItem) -> Actions {
         }
     }
     actions
+}
+
+/// Whether the content is a poll that is still open.
+fn is_open_poll(content: &TimelineContent) -> bool {
+    matches!(content, TimelineContent::Poll(poll) if !poll.ended)
 }
 
 /// The actions of a thread reply: the options button, and the menu of copy link, forward,
@@ -842,6 +859,12 @@ fn menu_item(target: &Target, entry: MenuEntry, event: &EventItem) -> Option<Ite
             },
             false,
         ),
+        MenuEntry::EndPoll => item(
+            t!("w11-action-end-poll"),
+            None,
+            Message::EndPoll(target.clone()),
+            false,
+        ),
         MenuEntry::Remove => item(
             t!("w6-actions-remove"),
             Some(Icon::Delete),
@@ -868,8 +891,8 @@ fn menu_item(target: &Target, entry: MenuEntry, event: &EventItem) -> Option<Ite
 mod tests {
     use lattice_core::api::media::MediaRef;
     use lattice_core::api::timeline::{
-        EventItem, EventKey, ImageInfo, MessageContent, MessageKind, SendState, StateChange,
-        TimelineContent,
+        EventItem, EventKey, ImageInfo, MessageContent, MessageKind, Poll, PollAnswer, PollKind,
+        SendState, StateChange, TimelineContent,
     };
     use lattice_core::api::{MxcUri, UserId};
 
@@ -881,6 +904,25 @@ mod tests {
 
     fn room() -> RoomId {
         RoomId::from(ROOM)
+    }
+
+    /// A poll of two answers, open or ended.
+    fn poll_of(ended: bool) -> Poll {
+        let answer = |id: &str| PollAnswer {
+            id: id.to_owned(),
+            text: id.to_owned(),
+            votes: 0,
+        };
+        Poll {
+            question: "Lunch?".to_owned(),
+            kind: PollKind::Disclosed,
+            max_selections: 1,
+            answers: vec![answer("a"), answer("b")],
+            total_votes: 0,
+            own_votes: Vec::new(),
+            ended,
+            edited: false,
+        }
     }
 
     fn remote(id: &str, content: TimelineContent, own: bool) -> EventItem {
@@ -1416,13 +1458,7 @@ mod tests {
             }),
             false,
         );
-        let poll = remote(
-            "$poll",
-            TimelineContent::Unsupported {
-                description: POLL_START.to_owned(),
-            },
-            false,
-        );
+        let poll = remote("$poll", TimelineContent::Poll(poll_of(false)), false);
         for event in [&image, &sticker(), &poll] {
             let actions = actions_for(event);
             assert!(
@@ -1439,6 +1475,47 @@ mod tests {
             false,
         );
         assert!(actions_for(&other).menu.is_empty());
+    }
+
+    #[test]
+    fn own_open_poll_offers_end_poll_before_the_separator() {
+        let event = remote("$poll", TimelineContent::Poll(poll_of(false)), true);
+        let actions = actions_for(&event);
+        assert!(actions.menu.contains(&MenuEntry::EndPoll));
+        let end = actions.menu.iter().position(|e| *e == MenuEntry::EndPoll);
+        let rule = actions.menu.iter().position(|e| *e == MenuEntry::Separator);
+        assert!(end < rule);
+    }
+
+    #[test]
+    fn ended_or_others_poll_has_no_end_poll() {
+        let ended = remote("$poll", TimelineContent::Poll(poll_of(true)), true);
+        assert!(!actions_for(&ended).menu.contains(&MenuEntry::EndPoll));
+        let others = remote("$poll", TimelineContent::Poll(poll_of(false)), false);
+        assert!(!actions_for(&others).menu.contains(&MenuEntry::EndPoll));
+    }
+
+    #[test]
+    fn end_poll_is_not_offered_in_a_thread() {
+        let root = EventId::from("$root");
+        let event = remote("$poll", TimelineContent::Poll(poll_of(false)), true);
+        let actions = actions_in(&event, &Surface::Thread(root));
+        assert!(!actions.menu.contains(&MenuEntry::EndPoll));
+    }
+
+    #[test]
+    fn end_poll_queues_the_end_poll_intent() {
+        let event = remote("$poll", TimelineContent::Poll(poll_of(false)), true);
+        let mut state = State::default();
+        state.update(Message::EndPoll(target(&event)));
+        assert_eq!(
+            state.take_intents(),
+            vec![Intent::EndPoll(MessageRef {
+                room: room(),
+                event: EventId::from("$poll"),
+                thread: None,
+            })]
+        );
     }
 
     #[test]

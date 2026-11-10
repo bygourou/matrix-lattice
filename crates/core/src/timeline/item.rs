@@ -26,6 +26,7 @@ use crate::api::timeline::{
 use crate::api::{EventId, MxcUri, UserId};
 use crate::crypto::classify_utd;
 
+use super::poll;
 use super::state;
 
 /// Converts one SDK item with the default shield (`strict` false), for the tests that
@@ -76,7 +77,7 @@ fn event_to_vm(event: &EventTimelineItem, own_user: &SdkUserId, strict: bool) ->
         sender_avatar: profile_avatar(event.sender_profile()),
         timestamp_ms: u64::from(event.timestamp().0),
         is_own: event.is_own(),
-        content: content_to_vm(content),
+        content: content_to_vm_for(content, Some(own_user)),
         reactions,
         // Everyone who read it, except the logged-in user: the UI hides their own receipt.
         read_by: event
@@ -164,10 +165,17 @@ fn reply_to_vm(details: &InReplyToDetails) -> ReplyDetails {
         TimelineDetails::Ready(embedded) => Some(ReplyPreview {
             sender: UserId::from(embedded.sender.to_string()),
             sender_name: profile_name(&embedded.sender_profile),
+            // A poll shows its question, as the room list does; other kinds show no text.
             body: embedded
                 .content
                 .as_message()
                 .map(|message| message.body().to_owned())
+                .or_else(|| {
+                    embedded
+                        .content
+                        .as_poll()
+                        .map(|poll| poll.results().question)
+                })
                 .unwrap_or_default(),
         }),
         TimelineDetails::Unavailable | TimelineDetails::Pending | TimelineDetails::Error(_) => None,
@@ -178,13 +186,19 @@ fn reply_to_vm(details: &InReplyToDetails) -> ReplyDetails {
     }
 }
 
-/// Content of an event item. Every SDK variant is listed, so a new one breaks the build here.
-pub(super) fn content_to_vm(content: &TimelineItemContent) -> TimelineContent {
+/// Content of an event item. `own_user` (when known) marks the poll answers they picked.
+/// Every SDK variant is listed, so a new one breaks the build here.
+pub(super) fn content_to_vm_for(
+    content: &TimelineItemContent,
+    own_user: Option<&SdkUserId>,
+) -> TimelineContent {
     match content {
         TimelineItemContent::MsgLike(msg) => match &msg.kind {
             MsgLikeKind::Message(message) => message_to_vm(message),
             MsgLikeKind::Sticker(sticker) => sticker_to_vm(sticker),
-            MsgLikeKind::Poll(_) => unsupported("m.poll.start"),
+            MsgLikeKind::Poll(poll_state) => {
+                TimelineContent::Poll(poll::to_vm(poll_state, own_user))
+            }
             MsgLikeKind::Redacted => TimelineContent::Redacted,
             MsgLikeKind::UnableToDecrypt(encrypted) => {
                 let (reason, cause) = utd_reason(encrypted);
@@ -443,6 +457,7 @@ mod tests {
     use wiremock::{Mock, ResponseTemplate};
 
     use super::*;
+    use crate::api::timeline::{PollAnswer, PollKind};
 
     /// A logged-in client whose sync delivers `events` into the room, and the room's
     /// timeline. `{ME}` in the events stands for the logged-in user.
@@ -722,6 +737,199 @@ mod tests {
         assert!(events[0].reactions[0].reacted_by_me);
     }
 
+    /// A poll from alice, `$poll:localhost`, with two answers and one selection.
+    /// A disclosed poll by alice, with two answers and one selection.
+    fn poll_start() -> Value {
+        poll_start_with_kind("org.matrix.msc3381.poll.disclosed")
+    }
+
+    /// A poll by alice of the wire kind `kind`, with two answers and one selection.
+    fn poll_start_with_kind(kind: &str) -> Value {
+        json!({
+            "type": "org.matrix.msc3381.poll.start",
+            "event_id": "$poll:localhost",
+            "sender": "@alice:localhost",
+            "origin_server_ts": 1_700_000_000_000u64,
+            "content": {
+                "org.matrix.msc3381.poll.start": {
+                    "question": { "org.matrix.msc1767.text": "Lunch?" },
+                    "kind": kind,
+                    "max_selections": 1,
+                    "answers": [
+                        { "id": "0", "org.matrix.msc1767.text": "Pizza" },
+                        { "id": "1", "org.matrix.msc1767.text": "Soup" }
+                    ]
+                },
+                "org.matrix.msc1767.text": "Lunch?"
+            }
+        })
+    }
+
+    /// A vote by `sender` for the answer `answer`, on `$poll:localhost`, at `ts` ms.
+    fn poll_vote_at(sender: &str, answer: &str, ts: u64) -> Value {
+        json!({
+            "type": "org.matrix.msc3381.poll.response",
+            "event_id": format!("$vote-{answer}-{ts}:localhost"),
+            "sender": sender,
+            "origin_server_ts": ts,
+            "content": {
+                "org.matrix.msc3381.poll.response": { "answers": [answer] },
+                "m.relates_to": { "rel_type": "m.reference", "event_id": "$poll:localhost" }
+            }
+        })
+    }
+
+    /// A vote by `sender` for the answer `answer`, on `$poll:localhost`.
+    fn poll_vote(sender: &str, answer: &str) -> Value {
+        poll_vote_at(sender, answer, 1_700_000_000_001)
+    }
+
+    #[tokio::test]
+    async fn poll_start_maps_answers_when_disclosed() {
+        let (_server, client, timeline) = timeline_with(vec![poll_start()]).await;
+        let own = client.user_id().expect("logged in").to_owned();
+
+        let events = event_items(&timeline, &own).await;
+
+        let TimelineContent::Poll(poll) = &events[0].content else {
+            panic!("not a poll: {:?}", events[0].content);
+        };
+        assert_eq!(poll.question, "Lunch?");
+        assert_eq!(poll.kind, PollKind::Disclosed);
+        assert_eq!(poll.max_selections, 1);
+        assert_eq!(
+            poll.answers,
+            vec![
+                PollAnswer {
+                    id: "0".to_owned(),
+                    text: "Pizza".to_owned(),
+                    votes: 0,
+                },
+                PollAnswer {
+                    id: "1".to_owned(),
+                    text: "Soup".to_owned(),
+                    votes: 0,
+                },
+            ]
+        );
+        assert!(!poll.ended);
+    }
+
+    #[tokio::test]
+    async fn poll_start_maps_undisclosed_kind_when_undisclosed() {
+        let (_server, client, timeline) = timeline_with(vec![poll_start_with_kind(
+            "org.matrix.msc3381.poll.undisclosed",
+        )])
+        .await;
+        let own = client.user_id().expect("logged in").to_owned();
+
+        let events = event_items(&timeline, &own).await;
+
+        let TimelineContent::Poll(poll) = &events[0].content else {
+            panic!("not a poll: {:?}", events[0].content);
+        };
+        assert_eq!(poll.kind, PollKind::Undisclosed);
+    }
+
+    #[tokio::test]
+    async fn poll_vote_replaces_the_earlier_one_when_same_user_votes_again() {
+        let (_server, client, timeline) = timeline_with(vec![
+            poll_start(),
+            poll_vote_at("{ME}", "0", 1_700_000_000_001),
+            poll_vote_at("{ME}", "1", 1_700_000_000_002),
+        ])
+        .await;
+        let own = client.user_id().expect("logged in").to_owned();
+
+        let events = event_items(&timeline, &own).await;
+
+        let TimelineContent::Poll(poll) = &events[0].content else {
+            panic!("not a poll: {:?}", events[0].content);
+        };
+        assert_eq!(poll.total_votes, 1);
+        assert_eq!(poll.answers[0].votes, 0);
+        assert_eq!(poll.answers[1].votes, 1);
+        assert_eq!(poll.own_votes, vec!["1".to_owned()]);
+    }
+
+    #[tokio::test]
+    async fn poll_votes_after_end_are_ignored_when_they_arrive_late() {
+        let (_server, client, timeline) = timeline_with(vec![
+            poll_start(),
+            json!({
+                "type": "org.matrix.msc3381.poll.end",
+                "event_id": "$end:localhost",
+                "sender": "@alice:localhost",
+                "origin_server_ts": 1_700_000_000_002u64,
+                "content": {
+                    "org.matrix.msc1767.text": "The poll has ended.",
+                    "org.matrix.msc3381.poll.end": {},
+                    "m.relates_to": { "rel_type": "m.reference", "event_id": "$poll:localhost" }
+                }
+            }),
+            poll_vote_at("@bob:localhost", "0", 1_700_000_000_003),
+        ])
+        .await;
+        let own = client.user_id().expect("logged in").to_owned();
+
+        let events = event_items(&timeline, &own).await;
+
+        let TimelineContent::Poll(poll) = &events[0].content else {
+            panic!("not a poll: {:?}", events[0].content);
+        };
+        assert!(poll.ended);
+        assert_eq!(poll.total_votes, 0, "a vote sent after the end was counted");
+        assert_eq!(poll.answers[0].votes, 0);
+    }
+
+    #[tokio::test]
+    async fn poll_votes_count_per_answer_when_several_users_vote() {
+        let (_server, client, timeline) = timeline_with(vec![
+            poll_start(),
+            poll_vote("@alice:localhost", "1"),
+            poll_vote("{ME}", "0"),
+        ])
+        .await;
+        let own = client.user_id().expect("logged in").to_owned();
+
+        let events = event_items(&timeline, &own).await;
+
+        let TimelineContent::Poll(poll) = &events[0].content else {
+            panic!("not a poll: {:?}", events[0].content);
+        };
+        assert_eq!(poll.total_votes, 2);
+        assert_eq!(poll.answers[0].votes, 1);
+        assert_eq!(poll.answers[1].votes, 1);
+        assert_eq!(poll.own_votes, vec!["0".to_owned()]);
+    }
+
+    #[tokio::test]
+    async fn poll_end_marks_the_poll_ended() {
+        let (_server, client, timeline) = timeline_with(vec![
+            poll_start(),
+            json!({
+                "type": "org.matrix.msc3381.poll.end",
+                "event_id": "$end:localhost",
+                "sender": "@alice:localhost",
+                "origin_server_ts": 1_700_000_000_002u64,
+                "content": {
+                    "org.matrix.msc1767.text": "The poll has ended.",
+                    "org.matrix.msc3381.poll.end": {},
+                    "m.relates_to": { "rel_type": "m.reference", "event_id": "$poll:localhost" }
+                }
+            }),
+        ])
+        .await;
+        let own = client.user_id().expect("logged in").to_owned();
+
+        let events = event_items(&timeline, &own).await;
+
+        let TimelineContent::Poll(poll) = &events[0].content else {
+            panic!("not a poll: {:?}", events[0].content);
+        };
+        assert!(poll.ended);
+    }
+
     #[tokio::test]
     async fn read_by_leaves_out_the_logged_in_user() {
         let receipt = json!({
@@ -789,6 +997,37 @@ mod tests {
             .expect("the replied event is loaded");
         assert_eq!(preview.sender, UserId::from("@alice:localhost"));
         assert_eq!(preview.body, "hello");
+    }
+
+    #[tokio::test]
+    async fn reply_preview_shows_the_question_when_replying_to_a_poll() {
+        let (_server, client, timeline) = timeline_with(vec![
+            poll_start(),
+            message(
+                "$reply:localhost",
+                "@bob:localhost",
+                json!({
+                    "msgtype": "m.text",
+                    "body": "pizza please",
+                    "m.relates_to": { "m.in_reply_to": { "event_id": "$poll:localhost" } }
+                }),
+            ),
+        ])
+        .await;
+        let own = client.user_id().expect("logged in").to_owned();
+
+        let events = event_items(&timeline, &own).await;
+
+        let reply = events
+            .iter()
+            .find(|event| remote(event, "$reply:localhost"))
+            .expect("the reply is in the timeline");
+        let preview = reply
+            .in_reply_to
+            .as_ref()
+            .and_then(|details| details.preview.as_ref())
+            .expect("the replied poll is loaded");
+        assert_eq!(preview.body, "Lunch?");
     }
 
     #[tokio::test]

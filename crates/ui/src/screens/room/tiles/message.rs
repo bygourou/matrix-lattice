@@ -135,6 +135,7 @@ pub fn body(event: &EventItem) -> String {
             _ => message.body.clone(),
         },
         TimelineContent::Sticker { body, .. } => body.clone(),
+        TimelineContent::Poll(poll) => t!("w11-poll-preview", question = poll.question.as_str()),
         _ => String::new(),
     }
 }

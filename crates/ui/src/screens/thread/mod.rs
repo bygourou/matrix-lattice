@@ -222,7 +222,9 @@ impl State {
                     // belong to the room's timeline.
                     room::actions::Intent::Reply(_)
                     | room::actions::Intent::OpenThread(_)
-                    | room::actions::Intent::Edit(_) => None,
+                    | room::actions::Intent::Edit(_)
+                    // Polls are ended from the main timeline only.
+                    | room::actions::Intent::EndPoll(_) => None,
                 }),
         );
         intents
