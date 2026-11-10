@@ -452,7 +452,7 @@ Tick the original W1/W3/W7 checkbox when each lands, so W10's Needs read as met.
   Handlers follow `ctx.client_changes()`; gap: late-decrypted events are not tapped.
 - [x] **F47 Ignored users and presence** (= W1 1.14): ignore/unignore list, set own presence. See
   `plan/W1-session.md` 1.14. Core only (`session/presence.rs`); no UI yet (W10 10.6 builds it).
-- [ ] **F46a Taps follow the client synchronously** (F46 review): attach in `ctx.set_client`
+- [x] **F46a Taps follow the client synchronously** (F46 review): attach in `ctx.set_client`
   before the first sync, detach at once on logout/switch.
 - [ ] **F48 Idle and power** (= W7 7.17): idle detection reported to the presence controller. See
   `plan/W7-platform.md` 7.17.

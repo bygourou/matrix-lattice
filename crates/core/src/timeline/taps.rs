@@ -8,7 +8,7 @@
 
 use matrix_sdk::Client;
 use matrix_sdk::Room;
-use matrix_sdk::event_handler::EventHandlerHandle;
+use matrix_sdk::event_handler::EventHandlerDropGuard;
 use matrix_sdk::ruma::RoomId as MatrixRoomId;
 use matrix_sdk::ruma::events::room::message::{
     FormattedBody, MessageFormat, MessageType, OriginalSyncRoomMessageEvent, Relation,
@@ -19,32 +19,9 @@ use matrix_sdk::ruma::room_version_rules::RoomVersionRules;
 use crate::api::{EventId, RoomId, UserId};
 use crate::ctx::{CoreCtx, Tap};
 
-/// Task key of the watcher that follows the client.
-const TASK: &str = "timeline.taps";
-
-/// Starts the watcher: it attaches the tap handlers to each new client and detaches them
-/// from the previous one (logout, switch of account).
-pub(super) fn watch(ctx: &CoreCtx) {
-    // Subscribed before the task starts; the current value is read first, so no client is missed.
-    let mut changes = ctx.client_changes();
-    let watch_ctx = ctx.clone();
-    let task = tokio::spawn(async move {
-        let mut attached: Option<Attachment> = None;
-        loop {
-            let client = changes.borrow_and_update().clone();
-            // Detach the previous client before attaching the next one.
-            attached.take();
-            attached = client.map(|client| attach(&client, &watch_ctx));
-            if changes.changed().await.is_err() {
-                break;
-            }
-        }
-    });
-    ctx.replace_task(TASK, task.abort_handle());
-}
-
-/// Registers the tap handlers on `client`. Dropping the returned guard removes them.
-fn attach(client: &Client, ctx: &CoreCtx) -> Attachment {
+/// Registers the tap handlers on `client`. Dropping the returned guards removes them.
+/// Called by `CoreCtx::set_client`, which keeps the guards for as long as the client is set.
+pub(crate) fn attach(client: &Client, ctx: &CoreCtx) -> Vec<EventHandlerDropGuard> {
     let message_ctx = ctx.clone();
     let message =
         client.add_event_handler(move |event: OriginalSyncRoomMessageEvent, room: Room| {
@@ -64,25 +41,10 @@ fn attach(client: &Client, ctx: &CoreCtx) -> Attachment {
                 }
             }
         });
-    Attachment {
-        client: client.clone(),
-        handles: vec![message, redaction],
-    }
-}
-
-/// The handlers of one client. Dropping it unregisters them, so they go with the watcher,
-/// whether it ends or is aborted.
-struct Attachment {
-    client: Client,
-    handles: Vec<EventHandlerHandle>,
-}
-
-impl Drop for Attachment {
-    fn drop(&mut self) {
-        for handle in self.handles.drain(..) {
-            self.client.remove_event_handler(handle);
-        }
-    }
+    vec![
+        client.event_handler_drop_guard(message),
+        client.event_handler_drop_guard(redaction),
+    ]
 }
 
 /// Maps a sync message to its tap. For an `m.replace` edit the body and HTML come from
@@ -152,7 +114,7 @@ mod tests {
     use matrix_sdk::ruma::RoomVersionId;
     use matrix_sdk::test_utils::mocks::MatrixMockServer;
     use serde_json::{Value, json};
-    use tokio::sync::broadcast;
+    use tokio::sync::broadcast::{self, error::TryRecvError};
     use wiremock::matchers::{method, path};
     use wiremock::{Mock, ResponseTemplate};
 
@@ -247,7 +209,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn redaction_is_tapped() {
+    async fn redaction_is_tapped_through_sync() {
         let dir = tempfile::tempdir().unwrap();
         let (_ctx, server, client, mut taps) = setup(dir.path()).await;
         let redaction = json!({
@@ -272,19 +234,58 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn logout_detaches_handlers() {
+    async fn logout_detaches_handlers_at_once() {
         let dir = tempfile::tempdir().unwrap();
         let (ctx, server, client, mut taps) = setup(dir.path()).await;
         sync_timeline(&server, &client, vec![text_event("$before:localhost", "a")]).await;
         assert!(next_tap(&mut taps).await.is_some(), "handlers are attached");
 
         ctx.set_client(None);
-        settle().await;
         // The old client still syncs, but its handlers are gone: nothing is tapped.
         sync_timeline(&server, &client, vec![text_event("$after:localhost", "b")]).await;
 
-        let quiet = tokio::time::timeout(Duration::from_millis(300), taps.recv()).await;
-        assert!(quiet.is_err(), "no tap after logout: {quiet:?}");
+        assert_eq!(taps.try_recv(), Err(TryRecvError::Empty));
+    }
+
+    #[tokio::test]
+    async fn switching_clients_moves_the_handlers() {
+        let dir = tempfile::tempdir().unwrap();
+        let (ctx, server, client_a, mut taps) = setup(dir.path()).await;
+        let client_b = server.client_builder().build().await;
+
+        ctx.set_client(Some(client_b.clone()));
+        sync_timeline(&server, &client_a, vec![text_event("$on_a:localhost", "a")]).await;
+        assert_eq!(
+            taps.try_recv(),
+            Err(TryRecvError::Empty),
+            "the old client is detached"
+        );
+
+        sync_timeline(&server, &client_b, vec![text_event("$on_b:localhost", "b")]).await;
+        let Some(Tap::Message { event, .. }) = next_tap(&mut taps).await else {
+            panic!("expected a message tap from the new client");
+        };
+        assert_eq!(event, EventId::from("$on_b:localhost"));
+        assert_eq!(taps.try_recv(), Err(TryRecvError::Empty), "tapped once");
+    }
+
+    #[tokio::test]
+    async fn same_client_set_twice_taps_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let (ctx, server, client, mut taps) = setup(dir.path()).await;
+
+        ctx.set_client(Some(client.clone()));
+        sync_timeline(&server, &client, vec![text_event("$once:localhost", "a")]).await;
+
+        assert!(
+            next_tap(&mut taps).await.is_some(),
+            "the handlers are attached"
+        );
+        assert_eq!(
+            taps.try_recv(),
+            Err(TryRecvError::Empty),
+            "no duplicate tap"
+        );
     }
 
     #[test]
@@ -319,16 +320,7 @@ mod tests {
         let ctx = CoreCtx::new(test_util::test_config(dir), broadcast::Sender::new(8));
         let taps = ctx.taps();
         ctx.set_client(Some(client.clone()));
-        watch(&ctx);
-        settle().await;
         (ctx, server, client, taps)
-    }
-
-    /// Lets the watcher run until it is idle (the test runtime is single-threaded).
-    async fn settle() {
-        for _ in 0..10 {
-            tokio::task::yield_now().await;
-        }
     }
 
     /// Syncs `client` once, with `events` in the timeline of `ROOM`.
