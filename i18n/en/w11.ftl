@@ -603,3 +603,9 @@ w11-spell-no-suggestions = No suggestions
 # Room creation summary (D3a), from element-web's created_and_configured_the_room: the
 # creator's events of a new room folded into one line.
 w11-timeline-created-and-configured = { $name } created and configured the room.
+
+# Shell banners as toasts (D5a), from element-web's verify_toast_description and
+# key_backup.setup_secure_backup.description, and its enter_recovery_key.
+w11-banner-verify-description = Soon, unverified devices will not be able to send and receive messages.
+w11-banner-set-up-description = Safeguard against losing access to encrypted messages & data by backing up encryption keys on your server.
+w11-banner-enter-key-title = Enter recovery key
