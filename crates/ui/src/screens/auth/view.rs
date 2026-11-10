@@ -7,14 +7,13 @@
 //! card fills the window.
 
 use std::f32::consts::FRAC_PI_4;
-use std::sync::{Arc, LazyLock};
+use std::sync::Arc;
 
 use iced::alignment::Horizontal;
 use iced::border::Radius;
 use iced::gradient::Linear;
-use iced::widget::image::Handle;
 use iced::widget::{column, container, image, responsive, row, scrollable, text};
-use iced::{Background, Border, Color, Element, Length, Padding, Shadow, Size, Vector};
+use iced::{Background, Border, Color, Element, Length, Padding, Size};
 use lattice_core::api::ErrorKind;
 use lattice_core::api::session::{
     Account, Password, RegisterRefusal, RegisterStage, ServerInfo, SsoProvider,
@@ -27,14 +26,9 @@ use crate::t;
 use crate::theme::{self, Tokens, fonts};
 use crate::widgets::button;
 use crate::widgets::checkbox::checkbox;
+use crate::widgets::logo;
 use crate::widgets::spinner::spinner_static;
 use crate::widgets::text_field::{TextField, text_field};
-
-/// The app icon shown in the card header (128 px, from `packaging/icons`).
-const LOGO: &[u8] = include_bytes!("../../../assets/brand/logo.png");
-
-/// The logo, built once: iced decodes it on first draw and keeps the texture by its id.
-static LOGO_HANDLE: LazyLock<Handle> = LazyLock::new(|| Handle::from_bytes(LOGO));
 
 /// Width of the card header column (px).
 const HEADER_WIDTH: f32 = 206.0;
@@ -109,10 +103,7 @@ fn card<'a>(state: &'a State, tokens: &Tokens, narrow: bool) -> Element<'a, Mess
     let radius = tokens.space.x6;
     let surface = colors.bg_subtle_secondary;
     let canvas = colors.bg_canvas_default;
-    let shadow = Color {
-        a: 0.2,
-        ..colors.gray_1400
-    };
+    let shadow = tokens.shadow.floating;
     let body = container(step_body(state, tokens))
         .width(if narrow {
             Length::Fill
@@ -145,11 +136,7 @@ fn card<'a>(state: &'a State, tokens: &Tokens, narrow: bool) -> Element<'a, Mess
                 radius: radius.into(),
                 ..Border::default()
             },
-            shadow: Shadow {
-                color: shadow,
-                offset: Vector::new(0.0, 2.0),
-                blur_radius: 4.0,
-            },
+            shadow,
             ..container::Style::default()
         })
         .into()
@@ -159,7 +146,7 @@ fn card<'a>(state: &'a State, tokens: &Tokens, narrow: bool) -> Element<'a, Mess
 fn header<'a>(tokens: &Tokens) -> Element<'a, Message> {
     container(
         column![
-            image(LOGO_HANDLE.clone()).width(Length::Fill),
+            image(logo::handle()).width(Length::Fill),
             text(brand::APP_NAME)
                 .size(tokens.font.size_heading_sm)
                 .font(fonts::weight(tokens.font.weight_semibold))
@@ -334,17 +321,21 @@ fn methods_view<'a>(
         )];
     }
     if offered.contains(&Method::Oidc) {
-        let continue_button =
-            button::primary(&t!("auth-continue"), (!busy).then_some(Message::Oidc))
-                .width(Length::Fill);
+        let continue_button = button::wide(
+            button::Kind::Primary,
+            &t!("auth-continue"),
+            (!busy).then_some(Message::Oidc),
+            button::Size::Medium,
+        );
         let mut buttons: Vec<Element<'a, Message>> = vec![continue_button.into()];
         // The provider's page offers the sign-up too: it goes through the same browser login.
         if sign_up_offered(info) {
-            let create: Element<'a, Message> = button::secondary(
+            let create: Element<'a, Message> = button::wide(
+                button::Kind::Secondary,
                 &t!("w11-auth-create-account"),
                 (!busy).then_some(Message::Oidc),
+                button::Size::Medium,
             )
-            .width(Length::Fill)
             .into();
             buttons.push(create);
         }
@@ -365,9 +356,13 @@ fn methods_view<'a>(
         items.push(username.into());
         items.push(password.into());
         items.push(
-            button::primary(&t!("auth-sign-in"), ready.then_some(Message::Submit))
-                .width(Length::Fill)
-                .into(),
+            button::wide(
+                button::Kind::Primary,
+                &t!("auth-sign-in"),
+                ready.then_some(Message::Submit),
+                button::Size::Medium,
+            )
+            .into(),
         );
         if forgot_offered(info) {
             items.push(
@@ -395,9 +390,13 @@ fn methods_view<'a>(
                 None => (t!("auth-sso-button"), None),
             };
             items.push(
-                button::secondary(&label, (!busy).then_some(Message::Sso(provider_id)))
-                    .width(Length::Fill)
-                    .into(),
+                button::wide(
+                    button::Kind::Secondary,
+                    &label,
+                    (!busy).then_some(Message::Sso(provider_id)),
+                    button::Size::Medium,
+                )
+                .into(),
             );
         }
     }
@@ -463,9 +462,13 @@ fn browser<'a>(url: Option<&str>, tokens: &Tokens) -> Element<'a, Message> {
                 t!("auth-browser-failed-body"),
             ),
             line(tokens, tokens.colors.text_primary, url.to_owned()),
-            button::secondary(&t!("auth-copy-link"), Some(Message::CopyUrl))
-                .width(Length::Fill)
-                .into(),
+            button::wide(
+                button::Kind::Secondary,
+                &t!("auth-copy-link"),
+                Some(Message::CopyUrl),
+                button::Size::Medium,
+            )
+            .into(),
         ],
     };
     items.push(button::tertiary(&t!("auth-cancel"), Some(Message::CancelBrowser)).into());
@@ -493,9 +496,13 @@ fn soft_logout<'a>(state: &'a State, account: &Account, tokens: &Tokens) -> Elem
     ];
     items.extend(error_line(tokens, state.error.as_ref(), Form::Reauth));
     items.push(
-        button::primary(&t!("auth-sign-in"), ready.then_some(Message::Submit))
-            .width(Length::Fill)
-            .into(),
+        button::wide(
+            button::Kind::Primary,
+            &t!("auth-sign-in"),
+            ready.then_some(Message::Submit),
+            button::Size::Medium,
+        )
+        .into(),
     );
     column(items).spacing(tokens.space.x4).into()
 }
@@ -581,11 +588,12 @@ fn register_form<'a>(state: &'a State, tokens: &Tokens) -> Element<'a, Message> 
         items.push(working(tokens));
     }
     items.push(
-        button::primary(
+        button::wide(
+            button::Kind::Primary,
             &t!("w11-auth-create-account"),
             ready.then_some(Message::Submit),
+            button::Size::Medium,
         )
-        .width(Length::Fill)
         .into(),
     );
     items.push(button::tertiary(&t!("w11-auth-back"), (!busy).then_some(Message::Back)).into());
@@ -629,9 +637,13 @@ fn stage_body<'a>(
                 );
             }
             items.push(
-                button::primary(&t!("w11-auth-accept"), (!busy).then_some(Message::Submit))
-                    .width(Length::Fill)
-                    .into(),
+                button::wide(
+                    button::Kind::Primary,
+                    &t!("w11-auth-accept"),
+                    (!busy).then_some(Message::Submit),
+                    button::Size::Medium,
+                )
+                .into(),
             );
             items
         }
@@ -648,9 +660,13 @@ fn stage_body<'a>(
             vec![
                 heading(tokens, t!("w11-auth-email-stage-title")),
                 field.width(Length::Fill).into(),
-                button::primary(&t!("auth-continue"), ready.then_some(Message::Submit))
-                    .width(Length::Fill)
-                    .into(),
+                button::wide(
+                    button::Kind::Primary,
+                    &t!("auth-continue"),
+                    ready.then_some(Message::Submit),
+                    button::Size::Medium,
+                )
+                .into(),
             ]
         }
         RegisterStage::EmailSent { email } => vec![
@@ -660,11 +676,12 @@ fn stage_body<'a>(
                 secondary,
                 t!("w11-auth-email-sent-body", email = email.as_str()),
             ),
-            button::primary(
+            button::wide(
+                button::Kind::Primary,
                 &t!("w11-auth-email-verified"),
                 (!busy).then_some(Message::Submit),
+                button::Size::Medium,
             )
-            .width(Length::Fill)
             .into(),
             button::link(
                 &t!("w11-auth-resend"),
@@ -686,23 +703,32 @@ fn stage_body<'a>(
                 heading(tokens, t!("w11-auth-token-title")),
                 line(tokens, secondary, t!("w11-auth-token-prompt")),
                 field.width(Length::Fill).into(),
-                button::primary(&t!("auth-continue"), ready.then_some(Message::Submit))
-                    .width(Length::Fill)
-                    .into(),
+                button::wide(
+                    button::Kind::Primary,
+                    &t!("auth-continue"),
+                    ready.then_some(Message::Submit),
+                    button::Size::Medium,
+                )
+                .into(),
             ]
         }
         RegisterStage::Captcha { fallback_url } => vec![
             heading(tokens, t!("w11-auth-captcha-title")),
             line(tokens, secondary, t!("w11-auth-captcha-body")),
-            button::secondary(
+            button::wide(
+                button::Kind::Secondary,
                 &t!("w11-auth-captcha-start"),
                 Some(Message::OpenLink(fallback_url.clone())),
+                button::Size::Medium,
             )
-            .width(Length::Fill)
             .into(),
-            button::primary(&t!("auth-continue"), (!busy).then_some(Message::Submit))
-                .width(Length::Fill)
-                .into(),
+            button::wide(
+                button::Kind::Primary,
+                &t!("auth-continue"),
+                (!busy).then_some(Message::Submit),
+                button::Size::Medium,
+            )
+            .into(),
         ],
         RegisterStage::Unsupported => vec![
             heading(tokens, t!("w11-auth-unsupported-title")),
@@ -759,9 +785,13 @@ fn forgot_body<'a>(
                     t!("w11-auth-reset-intro", homeserver = homeserver.as_str()),
                 ),
                 field.width(Length::Fill).into(),
-                button::primary(&t!("w11-auth-reset-send"), ready.then_some(Message::Submit))
-                    .width(Length::Fill)
-                    .into(),
+                button::wide(
+                    button::Kind::Primary,
+                    &t!("w11-auth-reset-send"),
+                    ready.then_some(Message::Submit),
+                    button::Size::Medium,
+                )
+                .into(),
             ]
         }
         ForgotStage::EmailSent => vec![
@@ -771,11 +801,12 @@ fn forgot_body<'a>(
                 secondary,
                 t!("w11-auth-reset-sent-body", email = state.email.as_str()),
             ),
-            button::primary(
+            button::wide(
+                button::Kind::Primary,
                 &t!("w11-auth-email-verified"),
                 (!busy).then_some(Message::Submit),
+                button::Size::Medium,
             )
-            .width(Length::Fill)
             .into(),
         ],
         ForgotStage::Reset => {
@@ -795,19 +826,24 @@ fn forgot_body<'a>(
                     state.logout_devices,
                     (!busy).then_some(Message::LogoutDevicesChanged),
                 ),
-                button::primary(
+                button::wide(
+                    button::Kind::Primary,
                     &t!("w11-auth-reset-submit"),
                     ready.then_some(Message::Submit),
+                    button::Size::Medium,
                 )
-                .width(Length::Fill)
                 .into(),
             ]
         }
         ForgotStage::Done => vec![
             heading(tokens, t!("w11-auth-reset-done-title")),
-            button::primary(&t!("w11-auth-reset-return"), Some(Message::Back))
-                .width(Length::Fill)
-                .into(),
+            button::wide(
+                button::Kind::Primary,
+                &t!("w11-auth-reset-return"),
+                Some(Message::Back),
+                button::Size::Medium,
+            )
+            .into(),
         ],
     }
 }

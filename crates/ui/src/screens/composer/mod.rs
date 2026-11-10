@@ -760,7 +760,6 @@ impl State {
         let attach = self.can_attach().then(|| {
             editor::toolbar_button(
                 Icon::Attachment,
-                ICON_SIZE,
                 Some(app::Message::Composer(Message::ToggleAttachMenu)),
                 &t!("w6-composer-attach"),
                 Position::Top,
@@ -768,7 +767,6 @@ impl State {
         });
         let emoji = editor::toolbar_button(
             Icon::Emoji,
-            ICON_SIZE,
             Some(app::Message::Composer(Message::TogglePicker)),
             &t!("w6-composer-emoji"),
             Position::Top,
@@ -780,7 +778,6 @@ impl State {
         };
         let formatting = editor::toolbar_button(
             Icon::TextFormatting,
-            ICON_SIZE,
             self.editor
                 .is_enabled()
                 .then_some(app::Message::Composer(Message::ToggleFormatting)),

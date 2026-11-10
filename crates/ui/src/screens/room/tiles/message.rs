@@ -145,19 +145,7 @@ fn hover_background(tokens: &Tokens) -> Color {
 /// The colour of a sender's name: the decorative text colour its avatar takes, by the same
 /// hash of the id.
 fn name_colour(id: &str, tokens: &Tokens) -> Color {
-    let colours = &tokens.colors;
-    let pairs = [
-        colours.text_decorative_1,
-        colours.text_decorative_2,
-        colours.text_decorative_3,
-        colours.text_decorative_4,
-        colours.text_decorative_5,
-        colours.text_decorative_6,
-    ];
-    pairs
-        .get(avatar::colour_index(id))
-        .copied()
-        .unwrap_or(colours.text_primary)
+    avatar::decorative_pair(tokens, avatar::colour_index(id)).1
 }
 
 /// The rows that continue a run: the message rows that follow a message of the same sender,

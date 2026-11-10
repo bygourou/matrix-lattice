@@ -6,7 +6,7 @@ use iced::{Element, Length, Task};
 use lattice_core::api::ListDiff;
 use lattice_core::api::rooms::{Member, MemberState};
 
-use super::{Kind, Message, back_button, display_name, is_last, power_label};
+use super::{Kind, Message, display_name, is_last, power_label};
 use crate::t;
 use crate::theme;
 use crate::widgets::avatar::Avatar;
@@ -78,10 +78,6 @@ pub fn view<'a>(people: &'a Rows, filter: &'a str) -> Element<'a, Message> {
     let tokens = theme::active();
     let colors = &tokens.colors;
 
-    let title = text(t!("w6-panel-people"))
-        .size(tokens.font.size_heading_sm)
-        .font(theme::fonts::weight(tokens.font.weight_semibold))
-        .color(colors.text_primary);
     let search = text_field(None, filter, &t!("w6-panel-filter"), Message::Filter);
 
     let rows = people.state().items();
@@ -100,7 +96,7 @@ pub fn view<'a>(people: &'a Rows, filter: &'a str) -> Element<'a, Message> {
         .into()
     };
 
-    let content = column![back_button(), title, search, separator::horizontal(), list,]
+    let content = column![search, separator::horizontal(), list,]
         .spacing(tokens.space.x3)
         .width(Length::Fill)
         .height(Length::Fill);

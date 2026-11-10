@@ -8,9 +8,9 @@ use iced::{Element, Length, Task};
 use lattice_core::api::rooms::{Member, PinnedEvent};
 use lattice_core::api::{EventId, ListDiff, RequestId};
 
-use super::{ICON_SIZE, Kind, Message, back_button, display_name, divided, is_last};
+use super::{ICON_SIZE, Kind, Message, display_name, divided, is_last};
 use crate::t;
-use crate::theme::{self, fonts};
+use crate::theme;
 use crate::widgets::icon::{self, Icon};
 use crate::widgets::time::{ClockFormat, local_zone, timeline_time};
 use crate::widgets::tooltip::Position;
@@ -197,11 +197,7 @@ pub fn view<'a>(pinned: &'a Pinned, members: &'a [Member], failed: bool) -> Elem
     let tokens = theme::active();
     let colors = &tokens.colors;
 
-    let title = text(t!("w6-panel-pinned"))
-        .size(tokens.font.size_heading_sm)
-        .font(fonts::weight(tokens.font.weight_semibold))
-        .color(colors.text_primary);
-    let mut page = column![back_button(), title]
+    let mut page = column![]
         .spacing(tokens.space.x3)
         .width(Length::Fill)
         .height(Length::Fill);

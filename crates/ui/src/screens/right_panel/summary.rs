@@ -1,7 +1,7 @@
 //! Room summary: the first page of the right panel. The room's avatar and name, its encryption
 //! and topic, the people count (opens the people list) and the invite action.
 
-use iced::alignment::Horizontal;
+use iced::alignment::{Horizontal, Vertical};
 use iced::widget::{column, container, row, text};
 use iced::{Element, Length};
 use lattice_core::api::RoomId;
@@ -12,10 +12,16 @@ use crate::t;
 use crate::theme::{self, fonts};
 use crate::widgets::avatar::Avatar;
 use crate::widgets::icon::{self, Icon};
-use crate::widgets::{button, separator};
+use crate::widgets::{button, menu, separator};
 
 /// Side of the room avatar, in logical pixels.
-const AVATAR_SIZE: f32 = 64.0;
+const AVATAR_SIZE: f32 = 80.0;
+
+/// Height of a row of the summary, in logical pixels.
+const ROW_HEIGHT: f32 = 48.0;
+
+/// Side of the icon of a row of the summary, in logical pixels.
+const ROW_ICON_SIZE: f32 = 24.0;
 
 /// Renders the summary of the room `room`. `summary` is the room's summary when the app has it:
 /// without it the room id stands for the name, and the encryption, topic and invite are left
@@ -33,7 +39,7 @@ pub fn view<'a>(
         .size(AVATAR_SIZE)
         .view();
     let title = text(name)
-        .size(tokens.font.size_heading_sm)
+        .size(tokens.font.size_heading_md)
         .font(fonts::weight(tokens.font.weight_semibold))
         .color(colors.text_primary);
     let mut heading = column![avatar, title]
@@ -115,16 +121,26 @@ pub fn view<'a>(
         .into()
 }
 
-/// A row of the summary: an icon and a label, pressed to send `message`.
+/// A row of the summary: an icon and a label, pressed to send `message`. Full width, the menu
+/// row look.
 fn row_button<'a>(icon_name: Icon, label: String, message: Message) -> Element<'a, Message> {
     let tokens = theme::active();
     let colors = &tokens.colors;
     let row_content = row![
-        icon::icon::<Message>(icon_name, ICON_SIZE, colors.icon_primary),
+        icon::icon::<Message>(icon_name, ROW_ICON_SIZE, colors.icon_secondary),
         text(label)
             .size(tokens.font.size_body_md)
+            .font(fonts::weight(tokens.font.weight_medium))
             .color(colors.text_primary),
     ]
-    .spacing(tokens.space.x2);
-    button::content(row_content, Some(message)).into()
+    .spacing(tokens.space.x3)
+    .align_y(Vertical::Center);
+    let style_tokens = tokens.clone();
+    iced::widget::button(row_content)
+        .width(Length::Fill)
+        .height(Length::Fixed(ROW_HEIGHT))
+        .padding([0.0, tokens.space.x4])
+        .on_press(message)
+        .style(move |_, status| menu::row_style(&style_tokens, status, false))
+        .into()
 }

@@ -8,11 +8,9 @@ use iced::widget::{column, container, text};
 use iced::{Element, Length};
 use lattice_core::api::rooms::{Member, MemberState};
 
-use super::{
-    ADMIN_POWER, Confirm, MODERATOR_POWER, Message, back_button, display_name, power_label,
-};
+use super::{ADMIN_POWER, Confirm, MODERATOR_POWER, Message, display_name, power_label};
 use crate::t;
-use crate::theme::{self, fonts};
+use crate::theme;
 use crate::widgets::avatar::Avatar;
 use crate::widgets::button;
 use crate::widgets::dropdown::dropdown;
@@ -98,15 +96,11 @@ pub fn view<'a>(member: &'a Member, actions: Actions<'a>) -> Element<'a, Message
     let avatar: Element<'_, Message> = Avatar::new(member.id.as_str(), Some(name))
         .size(AVATAR_SIZE)
         .view();
-    let title = text(name)
-        .size(tokens.font.size_heading_sm)
-        .font(fonts::weight(tokens.font.weight_semibold))
-        .color(colors.text_primary);
     let id = text(member.id.as_str())
         .size(tokens.font.size_body_sm)
         .color(colors.text_secondary);
 
-    let mut content = column![avatar, title, id]
+    let mut content = column![avatar, id]
         .spacing(tokens.space.x2)
         .width(Length::Fill);
     match actions.own_power {
@@ -170,11 +164,7 @@ pub fn view<'a>(member: &'a Member, actions: Actions<'a>) -> Element<'a, Message
         );
     }
 
-    let page = column![back_button(), content]
-        .spacing(tokens.space.x4)
-        .width(Length::Fill);
-
-    container(page)
+    container(content)
         .padding(tokens.space.x4)
         .width(Length::Fill)
         .into()

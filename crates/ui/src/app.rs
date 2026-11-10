@@ -56,7 +56,8 @@ use crate::widgets::toast::{Kind, Toast};
 const RECOVERY_KEY_FILE_NAME: &str = "recovery-key.txt";
 
 /// Width of the room and user settings dialogs (their tab list and tab body), in logical pixels.
-const ROOM_SETTINGS_WIDTH: f32 = 800.0;
+/// Element's settings dialogs are at most 980 px wide.
+const SETTINGS_WIDTH: f32 = 980.0;
 
 /// A core event receiver subscribed when the app is built, before its first command, so that
 /// the events answering the first commands are not lost. Taken once by the event stream.
@@ -1648,6 +1649,15 @@ impl App {
             screens::right_panel::Intent::SaveFile { source, name } => {
                 self.save_media(source, name)
             }
+            screens::right_panel::Intent::Close => {
+                if self.shell.right_panel_open() {
+                    self.shell
+                        .update(screens::shell::Message::ToggleRightPanel)
+                        .map(Message::Shell)
+                } else {
+                    Task::none()
+                }
+            }
             intent => {
                 tracing::debug!(?intent, "right panel intent: its dialog is not wired yet");
                 self.error_toast(t!("w6-app-not-available"));
@@ -2438,7 +2448,7 @@ impl App {
                 };
                 let mut dialog = Dialog::new(title, body).close_button(true);
                 if matches!(overlay, Overlay::RoomSettings | Overlay::UserSettings) {
-                    dialog = dialog.width(ROOM_SETTINGS_WIDTH);
+                    dialog = dialog.width(SETTINGS_WIDTH);
                 }
                 modal::modal(base, dialog, Some(Message::CloseOverlay))
             }

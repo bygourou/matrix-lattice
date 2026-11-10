@@ -420,4 +420,32 @@ tokens. Before/after shots in `target/shots/before/` and `target/shots/`. Commit
   worth adding). Gaps: 1:1 DMs only (no multi-invite, no recents, no 3PID lookup); no "Ask to
   join" in create room; explore keeps the joined set from its opening; the dialog subscriptions
   in app.rs are still listed one by one.
-- [ ] **D6 The rest**: dialogs, settings, menus, right panel (shared look via tokens and widgets).
+- [x] **D6 The rest**: dialogs, settings, menus, right panel (shared look via tokens and widgets).
+  D6a shared widgets: `icon::round_icon_button` (28/32 px) replaces the room header, room list
+  header and composer copies; `button::wide` centres full-width labels (auth); `tokens.shadow`
+  (raised, floating); `widgets::logo::handle()`; `avatar::decorative_pair` public. D6b dialogs
+  (Element BaseDialog: 32/40 padding, heading-md title, 28 px cancel disc, glass ring, backdrop)
+  and menus (12 px radius, raised shadow, 36 px rows). D6c settings (980 px dialog, 220 px pill
+  tabs with icons, 60 px gap, heading-sm semibold titles; address rows no longer overlap).
+  D6d right panel BaseCard header (64 px: back, title, close via new `Intent::Close`), summary
+  rows 48 px. D6e review fixes. Gaps: Element's dialog is heading-md and 32/40 padding, not
+  the heading-sm/24 first noted (reference wins); the Glass ring values are from memory of
+  compound-web (not in reference/), check against a real Element; round icon glyphs don't
+  change colour on hover (iced svg ignores the button status); settings dialog has no 80vh
+  height; settings sub-sections don't use Element's 32/24 spacing; some tabs have no icon
+  (Desktop, Keyboard, Labs, Bridges, Extensions: no fitting `Icon`); summary rows are inset 16 px
+  inside the page padding, Element's run edge to edge.
+
+## Queue after D6 (W9; unblocks W10 10.6–10.8, 10.10a, 10.11b; one implementer at a time)
+
+Tick the original W1/W3/W7 checkbox when each lands, so W10's Needs read as met. Report F45 to W9.
+
+- [ ] **F45 Media upload** (= W3 3.7): images with thumbnail, dimensions and blurhash; video and
+  files. See `plan/W3-timeline.md` 3.7.
+- [ ] **F46 Internal event taps** (= W3 3.20): fill `ctx.taps()` as `plan/W3-timeline.md` 3.20 says.
+- [ ] **F47 Ignored users and presence** (= W1 1.14): ignore/unignore list, set own presence. See
+  `plan/W1-session.md` 1.14.
+- [ ] **F48 Idle and power** (= W7 7.17): idle detection reported to the presence controller. See
+  `plan/W7-platform.md` 7.17.
+- [ ] **F49 User-menu hook**: an extension point rendering the user's own avatar/menu, so W10
+  10.6/10.7 can attach a status control.

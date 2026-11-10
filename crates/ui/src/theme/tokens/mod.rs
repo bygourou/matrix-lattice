@@ -9,8 +9,8 @@ mod dark_hc;
 mod light;
 mod light_hc;
 
-use iced::Color;
 use iced::font::Weight;
+use iced::{Color, Shadow, Vector};
 
 /// Slots below this index are primitives; the rest are semantic aliases.
 const PRIMITIVES: usize = 310;
@@ -2856,7 +2856,40 @@ impl Radius {
     };
 }
 
-/// The active theme: colours, spacing, type scale and radii. Widgets read the active
+/// Shadows of the surfaces that float above the content (Element's `0 4px 24px` shadows).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Shadows {
+    /// Menus and dialogs: `0 4px 24px rgb(0 0 0 / 10%)`, from `gray_1400`.
+    pub raised: Shadow,
+    /// Toasts and the auth card: the same shadow, twice as dark.
+    pub floating: Shadow,
+}
+
+impl Shadows {
+    /// The shadows of the palette `colors`, drawn in its darkest grey.
+    pub const fn from_colors(colors: &Colors) -> Self {
+        Self {
+            raised: Shadow {
+                color: Color {
+                    a: 0.1,
+                    ..colors.gray_1400
+                },
+                offset: Vector { x: 0.0, y: 4.0 },
+                blur_radius: 24.0,
+            },
+            floating: Shadow {
+                color: Color {
+                    a: 0.2,
+                    ..colors.gray_1400
+                },
+                offset: Vector { x: 0.0, y: 4.0 },
+                blur_radius: 24.0,
+            },
+        }
+    }
+}
+
+/// The active theme: colours, spacing, type scale, radii and shadows. Widgets read the active
 /// value, never constants; a theme overrides any field.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Tokens {
@@ -2868,6 +2901,8 @@ pub struct Tokens {
     pub font: Font,
     /// Corner radii.
     pub radius: Radius,
+    /// Shadows.
+    pub shadow: Shadows,
 }
 
 impl Tokens {
@@ -2892,11 +2927,13 @@ impl Tokens {
     }
 
     const fn with_colors(colors: Colors) -> Self {
+        let shadow = Shadows::from_colors(&colors);
         Self {
             colors,
             space: Space::COMPOUND,
             font: Font::COMPOUND,
             radius: Radius::DEFAULT,
+            shadow,
         }
     }
 }
@@ -3392,6 +3429,18 @@ mod tests {
     #[test]
     fn palettes_differ_between_light_and_dark() {
         assert_ne!(Tokens::light().colors, Tokens::dark().colors);
+    }
+
+    #[test]
+    fn shadows_raised_is_lighter_than_floating() {
+        for tokens in [Tokens::light(), Tokens::dark()] {
+            let shadow = tokens.shadow;
+            assert!(shadow.raised.color.a < shadow.floating.color.a);
+            assert_eq!(shadow.raised.color.a, 0.1);
+            assert_eq!(shadow.floating.color.a, 0.2);
+            assert_eq!(shadow.raised.offset, Vector { x: 0.0, y: 4.0 });
+            assert_eq!(shadow.floating.blur_radius, 24.0);
+        }
     }
 
     #[test]

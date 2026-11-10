@@ -3,10 +3,7 @@
 //! directory, a new room. Each button sends its message; the room view turns it into the intent
 //! the room list's compose menu asks for. Colours and sizes come from the active tokens.
 
-use std::sync::LazyLock;
-
 use iced::alignment::Horizontal;
-use iced::widget::image::Handle;
 use iced::widget::{column, container, image, row, text};
 use iced::{Background, Border, Color, Element, Length};
 
@@ -14,12 +11,7 @@ use crate::t;
 use crate::theme::{self, fonts};
 use crate::widgets::button;
 use crate::widgets::icon::{self, Icon};
-
-/// The app icon (the same file as the auth card's logo).
-const LOGO: &[u8] = include_bytes!("../../../assets/brand/logo.png");
-
-/// The logo, built once: iced decodes it on first draw and keeps the texture by its id.
-static LOGO_HANDLE: LazyLock<Handle> = LazyLock::new(|| Handle::from_bytes(LOGO));
+use crate::widgets::logo;
 
 /// Height of the logo, in logical pixels (Element's `img { height: 48px }`).
 const LOGO_HEIGHT: f32 = 48.0;
@@ -47,7 +39,7 @@ pub fn view<'a, M: Clone + 'a>(on_send_dm: M, on_explore: M, on_new_room: M) -> 
         .size(tokens.font.size_body_lg)
         .color(colors.text_secondary)
         .align_x(Horizontal::Center);
-    let logo = image(LOGO_HANDLE.clone()).height(Length::Fixed(LOGO_HEIGHT));
+    let logo = image(logo::handle()).height(Length::Fixed(LOGO_HEIGHT));
     let intro = column![logo, title, byline]
         .spacing(tokens.space.x1)
         .align_x(Horizontal::Center);

@@ -10,11 +10,9 @@ use lattice_core::api::media::MediaRef;
 use lattice_core::api::rooms::Member;
 use lattice_core::api::timeline::{MessageKind, RoomFile};
 
-use super::{
-    ICON_SIZE, Kind, Message, Paged, back_button, display_name, divided, is_last, paged_footer,
-};
+use super::{ICON_SIZE, Kind, Message, Paged, display_name, divided, is_last, paged_footer};
 use crate::t;
-use crate::theme::{self, fonts};
+use crate::theme;
 use crate::widgets::icon::{self, Icon};
 use crate::widgets::media::file_tile::size_label;
 use crate::widgets::tooltip::Position;
@@ -25,11 +23,7 @@ pub fn view<'a>(files: &'a Paged<RoomFile>, members: &'a [Member]) -> Element<'a
     let tokens = theme::active();
     let colors = &tokens.colors;
 
-    let title = text(t!("w11-panel-files"))
-        .size(tokens.font.size_heading_sm)
-        .font(fonts::weight(tokens.font.weight_semibold))
-        .color(colors.text_primary);
-    let mut page = column![back_button(), title]
+    let mut page = column![]
         .spacing(tokens.space.x3)
         .width(Length::Fill)
         .height(Length::Fill);

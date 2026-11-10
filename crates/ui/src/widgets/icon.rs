@@ -4,8 +4,8 @@
 
 use std::sync::OnceLock;
 
-use iced::widget::{Button, button, svg};
-use iced::{Background, Border, Color, Element};
+use iced::widget::{Button, button, container, svg};
+use iced::{Background, Border, Color, Element, Length};
 
 use super::accessible;
 use super::tooltip::{Position, tooltip};
@@ -216,6 +216,92 @@ pub fn icon_trigger<'a, M: Clone + 'a>(
         })
 }
 
+/// The side of a round icon button (its hit area), in logical pixels.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IconButtonSize {
+    /// 28 px square.
+    Small,
+    /// 32 px square.
+    Medium,
+}
+
+impl IconButtonSize {
+    /// The side of the button, in logical pixels.
+    pub const fn side(self) -> f32 {
+        match self {
+            IconButtonSize::Small => 28.0,
+            IconButtonSize::Medium => 32.0,
+        }
+    }
+}
+
+/// The side of the glyph of a round icon button, in logical pixels, whatever the button's size.
+const ROUND_GLYPH_SIZE: f32 = 20.0;
+
+/// An icon-only button, `size` square, as a [`Button`] (Element's round icon button): the glyph
+/// centred in it, no padding, a fully round background. The glyph is `icon_secondary`, or
+/// `icon_disabled` when `on_press` is `None` (the button is then disabled and sends nothing).
+/// The background is none at rest, `bg_action_tertiary_hovered` when hovered and
+/// `bg_action_tertiary_selected` when pressed. It takes the keyboard focus like any button.
+///
+/// It has no accessible name of its own: [`round_icon_button_labelled`] adds the label
+/// ([`accessible::labelled`], D27) and a tooltip. It is a [`Button`] so it can be the trigger
+/// of a menu ([`super::menu::menu_button`]).
+pub fn round_icon_button<'a, M: Clone + 'a>(
+    icon: Icon,
+    size: IconButtonSize,
+    on_press: Option<M>,
+) -> Button<'a, M> {
+    let tokens = theme::active();
+    let colors = &tokens.colors;
+    let glyph = if on_press.is_some() {
+        colors.icon_secondary
+    } else {
+        colors.icon_disabled
+    };
+    let hovered = colors.bg_action_tertiary_hovered;
+    let pressed = colors.bg_action_tertiary_selected;
+    let radius = tokens.radius.full;
+    let side = size.side();
+    button(container(self::icon(icon, ROUND_GLYPH_SIZE, glyph)).center(Length::Fill))
+        .width(side)
+        .height(side)
+        .padding(0)
+        .on_press_maybe(on_press)
+        .style(move |_: &iced::Theme, status| {
+            let background = match status {
+                button::Status::Hovered => Some(Background::Color(hovered)),
+                button::Status::Pressed => Some(Background::Color(pressed)),
+                button::Status::Active | button::Status::Disabled => None,
+            };
+            button::Style {
+                background,
+                text_color: glyph,
+                border: Border {
+                    radius: radius.into(),
+                    ..Border::default()
+                },
+                ..button::Style::default()
+            }
+        })
+}
+
+/// [`round_icon_button`] with its accessible name `label` (D27), shown as its tooltip at
+/// `position`. The look is [`round_icon_button`]'s.
+pub fn round_icon_button_labelled<'a, M: Clone + 'a>(
+    icon: Icon,
+    size: IconButtonSize,
+    on_press: Option<M>,
+    label: &str,
+    position: Position,
+) -> Element<'a, M> {
+    tooltip(
+        accessible::labelled(round_icon_button(icon, size, on_press), label),
+        label,
+        position,
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use std::any::Any;
@@ -307,6 +393,12 @@ mod tests {
                 icon.name()
             );
         }
+    }
+
+    #[test]
+    fn icon_button_sizes_are_28_and_32() {
+        assert_eq!(IconButtonSize::Small.side(), 28.0);
+        assert_eq!(IconButtonSize::Medium.side(), 32.0);
     }
 
     #[test]

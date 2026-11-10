@@ -4,7 +4,7 @@
 //! belongs to the screen; this file draws it and maps each click to a screen message.
 
 use iced::widget::button::{self, Status};
-use iced::widget::{Button, Space, button as button_widget, column, container, row, text};
+use iced::widget::{Space, button as button_widget, column, container, row, text};
 use iced::{Background, Border, Element, Length, Padding};
 use lattice_core::api::rooms::{RoomListFilter, RoomListQuery, RoomSort};
 
@@ -12,15 +12,9 @@ use super::{Intent, Message};
 use crate::t;
 use crate::theme::{self, fonts};
 use crate::widgets::accessible;
-use crate::widgets::icon::{self, Icon};
+use crate::widgets::icon::{Icon, IconButtonSize, round_icon_button, round_icon_button_labelled};
 use crate::widgets::menu::{self, Item, Menu};
 use crate::widgets::tooltip::{self, Position};
-
-/// Side of the hit area of an icon button, in logical pixels.
-const BUTTON_SIZE: f32 = 32.0;
-
-/// Side of the icon of an icon button, in logical pixels.
-const ICON_SIZE: f32 = 20.0;
 
 /// The filter chips, in the order they are drawn.
 pub const FILTERS: [RoomListFilter; 7] = [
@@ -82,34 +76,52 @@ pub fn view<'a>(
     })
     .width(Length::Fill);
 
-    let bell = labelled(
-        icon_button(Icon::Notifications, Some(Message::OpenNotifications)).into(),
+    let bell = round_icon_button_labelled(
+        Icon::Notifications,
+        IconButtonSize::Medium,
+        Some(Message::OpenNotifications),
         &t!("w11-notif-title"),
+        Position::Bottom,
     );
 
-    let sort = labelled(
-        menu::menu_button(
-            icon_button(
-                Icon::OverflowHorizontal,
-                Some(Message::SortMenu(!sort_open)),
+    let sort_label = t!("w11-room-list-options");
+    let sort = tooltip::tooltip(
+        accessible::labelled(
+            menu::menu_button(
+                round_icon_button(
+                    Icon::OverflowHorizontal,
+                    IconButtonSize::Medium,
+                    Some(Message::SortMenu(!sort_open)),
+                ),
+                sort_menu(query.sort),
+                sort_open,
+                true,
+                Message::SortMenu,
             ),
-            sort_menu(query.sort),
-            sort_open,
-            true,
-            Message::SortMenu,
+            &sort_label,
         ),
-        &t!("w11-room-list-options"),
+        &sort_label,
+        Position::Bottom,
     );
 
-    let compose = labelled(
-        menu::menu_button(
-            icon_button(Icon::Plus, Some(Message::ComposeMenu(!compose_open))),
-            compose_menu(),
-            compose_open,
-            true,
-            Message::ComposeMenu,
+    let compose_label = t!("w6-room-list-compose");
+    let compose = tooltip::tooltip(
+        accessible::labelled(
+            menu::menu_button(
+                round_icon_button(
+                    Icon::Plus,
+                    IconButtonSize::Medium,
+                    Some(Message::ComposeMenu(!compose_open)),
+                ),
+                compose_menu(),
+                compose_open,
+                true,
+                Message::ComposeMenu,
+            ),
+            &compose_label,
         ),
-        &t!("w6-room-list-compose"),
+        &compose_label,
+        Position::Bottom,
     );
 
     let buttons = row![Space::new().width(Length::Fill), bell, sort, compose]
@@ -174,49 +186,6 @@ fn chip<'a>(label: &str, selected: bool, on_press: Message) -> Element<'a, Messa
             }
         })
         .into()
-}
-
-/// An icon button of the header (Element's icon button): a [`BUTTON_SIZE`] square hit area, the
-/// icon in `icon_secondary`, a round transparent background that fills with the tertiary hover
-/// colour on hover and the selected one on press, no border. It is a [`Button`] so it can be the
-/// trigger of a menu.
-fn icon_button<'a>(icon: Icon, on_press: Option<Message>) -> Button<'a, Message> {
-    let tokens = theme::active();
-    let colors = &tokens.colors;
-    let glyph = colors.icon_secondary;
-    let hovered = colors.bg_action_tertiary_hovered;
-    let pressed = colors.bg_action_tertiary_selected;
-    let radius = tokens.radius.full;
-    button_widget(container(icon::icon(icon, ICON_SIZE, glyph)).center(Length::Fill))
-        .width(BUTTON_SIZE)
-        .height(BUTTON_SIZE)
-        .padding(0)
-        .on_press_maybe(on_press)
-        .style(move |_, status: Status| {
-            let background = match status {
-                Status::Hovered => Some(Background::Color(hovered)),
-                Status::Pressed => Some(Background::Color(pressed)),
-                Status::Active | Status::Disabled => None,
-            };
-            button::Style {
-                background,
-                text_color: glyph,
-                border: Border {
-                    radius: radius.into(),
-                    ..Border::default()
-                },
-                ..button::Style::default()
-            }
-        })
-}
-
-/// `content` with the accessible name `label`, and the label as its tooltip below it.
-fn labelled<'a>(content: Element<'a, Message>, label: &str) -> Element<'a, Message> {
-    tooltip::tooltip(
-        accessible::labelled(content, label),
-        label,
-        Position::Bottom,
-    )
 }
 
 /// The entries of the sort menu. The current sort is marked with a check.

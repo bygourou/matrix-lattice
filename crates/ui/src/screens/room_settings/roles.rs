@@ -21,7 +21,7 @@ use lattice_core::api::{Command, Event, RequestId, RoomId, UserId};
 
 use super::Load;
 use crate::t;
-use crate::theme::{self, Tokens};
+use crate::theme::{self, Tokens, fonts};
 use crate::widgets::button;
 use crate::widgets::dropdown::dropdown;
 
@@ -601,15 +601,16 @@ fn event_label(event_type: &str) -> String {
 /// One line of text in `color`, at the body size.
 fn line<'a>(tokens: &Tokens, color: Color, content: String) -> Element<'a, Message> {
     text(content)
-        .size(tokens.font.size_root)
+        .size(tokens.font.size_body_md)
         .color(color)
         .into()
 }
 
-/// A section heading.
+/// A section heading: semibold, in the primary text colour.
 fn heading<'a>(tokens: &Tokens, content: String) -> Element<'a, Message> {
     text(content)
-        .size(tokens.font.size_heading_md)
+        .size(tokens.font.size_heading_sm)
+        .font(fonts::weight(tokens.font.weight_semibold))
         .color(tokens.colors.text_primary)
         .into()
 }
@@ -622,7 +623,7 @@ fn labelled<'a>(
 ) -> Element<'a, Message> {
     row![
         text(label)
-            .size(tokens.font.size_root)
+            .size(tokens.font.size_body_md)
             .color(tokens.colors.text_primary)
             .width(Length::Fill),
         control,

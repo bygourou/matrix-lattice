@@ -4,7 +4,7 @@
 
 use iced::alignment::{Horizontal, Vertical};
 use iced::widget::{Space, column, container, mouse_area, opaque, row, stack, text};
-use iced::{Border, Color, Element, Length, Padding, Shadow, Vector, mouse};
+use iced::{Border, Element, Length, Padding, mouse};
 
 use super::{Banner, Message, Panes, Splitter, State};
 use crate::app;
@@ -210,10 +210,7 @@ fn banner_card<'a>(tokens: &Tokens, banner: Banner) -> Element<'a, app::Message>
 
     let canvas = colors.bg_canvas_default;
     let edge = colors.border_interactive_secondary;
-    let shadow = Color {
-        a: 0.2,
-        ..colors.gray_1400
-    };
+    let shadow = tokens.shadow.floating;
     let radius = tokens.radius.md;
     let card = container(column(items).spacing(tokens.space.x2))
         .width(Length::Fill)
@@ -226,11 +223,7 @@ fn banner_card<'a>(tokens: &Tokens, banner: Banner) -> Element<'a, app::Message>
                 width: 1.0,
                 radius: radius.into(),
             },
-            shadow: Shadow {
-                color: shadow,
-                offset: Vector::new(0.0, 4.0),
-                blur_radius: 24.0,
-            },
+            shadow,
             ..container::Style::default()
         });
     // The card takes the clicks on itself (they would reach the room list under it); the

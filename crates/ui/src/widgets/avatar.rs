@@ -227,7 +227,7 @@ pub fn colour_index(id: &str) -> usize {
 }
 
 /// The background and text colours of decorative pair `index` (taken modulo the count).
-fn decorative_pair(tokens: &Tokens, index: usize) -> (Color, Color) {
+pub fn decorative_pair(tokens: &Tokens, index: usize) -> (Color, Color) {
     let colors = &tokens.colors;
     let pairs = [
         (colors.bg_decorative_1, colors.text_decorative_1),
@@ -237,7 +237,7 @@ fn decorative_pair(tokens: &Tokens, index: usize) -> (Color, Color) {
         (colors.bg_decorative_5, colors.text_decorative_5),
         (colors.bg_decorative_6, colors.text_decorative_6),
     ];
-    pairs[index % DECORATIVE_COUNT]
+    pairs[index % pairs.len()]
 }
 
 /// The presence dot colour.

@@ -5,6 +5,7 @@
 //!   [`destructive_secondary`]: filled or outlined buttons, at [`Size::Medium`].
 //! - [`sized`] takes the [`Kind`] and the [`Size`] explicitly (the other functions are
 //!   shortcuts for it).
+//! - [`wide`]: as [`sized`], but it fills the width of its parent, the label centred.
 //! - [`link`]: an inline text link, no background.
 //! - [`content`]: any content as a button, transparent at rest (reply quotes, rows, tiles).
 //! - [`labelled`]: any button above with an accessible label (D27). No tooltip: a text button
@@ -109,12 +110,42 @@ pub fn sized<'a, M: Clone + 'a>(
     on_press: Option<M>,
     size: Size,
 ) -> Button<'a, M> {
+    build(kind, label, on_press, size, false)
+}
+
+/// A button of `kind` at `size` that fills the width of its parent, its label centred in it
+/// (a form's full-width action). `None` disables it. [`sized`] keeps its own width: a button
+/// that fills would stretch every button of a row.
+pub fn wide<'a, M: Clone + 'a>(
+    kind: Kind,
+    label: &str,
+    on_press: Option<M>,
+    size: Size,
+) -> Button<'a, M> {
+    build(kind, label, on_press, size, true)
+}
+
+/// The button of [`sized`] (`wide` false) or of [`wide`] (`wide` true).
+fn build<'a, M: Clone + 'a>(
+    kind: Kind,
+    label: &str,
+    on_press: Option<M>,
+    size: Size,
+    wide: bool,
+) -> Button<'a, M> {
     let tokens = theme::active();
     let enabled = is_enabled(&on_press);
-    let content = container(text(label.to_owned()).size(size.label_size(&tokens)))
+    let mut content = container(text(label.to_owned()).size(size.label_size(&tokens)))
         .height(Length::Fill)
         .align_y(Vertical::Center);
+    let width = if wide {
+        content = content.center_x(Length::Fill);
+        Length::Fill
+    } else {
+        Length::Shrink
+    };
     button_widget(content)
+        .width(width)
         .height(size.height())
         .padding([0.0, tokens.space.x4])
         .on_press_maybe(on_press)
@@ -532,5 +563,15 @@ mod tests {
         assert_eq!(link_colour(&tokens, Status::Hovered), c.text_action_primary);
         assert_eq!(link_colour(&tokens, Status::Pressed), c.text_action_primary);
         assert_eq!(link_colour(&tokens, Status::Disabled), c.text_disabled);
+    }
+
+    #[test]
+    fn wide_button_fills_width() {
+        use iced::advanced::Widget;
+
+        let full: Button<'_, ()> = wide(Kind::Primary, "Continue", Some(()), Size::Medium);
+        assert_eq!(Widget::size(&full).width, Length::Fill);
+        let shrunk: Button<'_, ()> = sized(Kind::Primary, "Continue", Some(()), Size::Medium);
+        assert_eq!(Widget::size(&shrunk).width, Length::Shrink);
     }
 }
