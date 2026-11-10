@@ -747,6 +747,8 @@ pub enum TimelineCmd {
         request: RequestId,
         /// The room.
         room: RoomId,
+        /// The thread root when the poll is in a thread; `None` = the main timeline.
+        thread: Option<EventId>,
         /// The question.
         question: String,
         /// The answers, in display order.
@@ -765,6 +767,8 @@ pub enum TimelineCmd {
         request: RequestId,
         /// The room.
         room: RoomId,
+        /// The thread root when the poll is in a thread; `None` = the main timeline.
+        thread: Option<EventId>,
         /// The poll (`EventKey::Remote`).
         poll: EventKey,
         /// The chosen answer ids; an empty list withdraws the vote.
@@ -778,6 +782,8 @@ pub enum TimelineCmd {
         request: RequestId,
         /// The room.
         room: RoomId,
+        /// The thread root when the poll is in a thread; `None` = the main timeline.
+        thread: Option<EventId>,
         /// The poll (`EventKey::Remote`).
         poll: EventKey,
     },

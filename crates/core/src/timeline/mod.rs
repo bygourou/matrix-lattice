@@ -115,6 +115,7 @@ impl AreaHandler for TimelineHandler {
             TimelineCmd::SendPoll {
                 request,
                 room,
+                thread,
                 question,
                 answers,
                 kind,
@@ -123,6 +124,7 @@ impl AreaHandler for TimelineHandler {
                 let new = poll::NewPoll {
                     request,
                     room,
+                    thread,
                     question,
                     answers,
                     kind,
@@ -133,14 +135,16 @@ impl AreaHandler for TimelineHandler {
             TimelineCmd::VotePoll {
                 request,
                 room,
+                thread,
                 poll: key,
                 answers,
-            } => poll::vote(&self.registry, request, room, key, answers, ctx).await,
+            } => poll::vote(&self.registry, request, room, thread, key, answers, ctx).await,
             TimelineCmd::EndPoll {
                 request,
                 room,
+                thread,
                 poll: key,
-            } => poll::end(&self.registry, request, room, key, ctx).await,
+            } => poll::end(&self.registry, request, room, thread, key, ctx).await,
             TimelineCmd::MarkRead {
                 room,
                 event,

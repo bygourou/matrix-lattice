@@ -17,12 +17,12 @@ use crate::fixtures::screens::thread as fixtures;
 use crate::registry::{Page, PageMsg, PageView};
 
 /// The page, with fixtures `loaded` (the root and three replies), `loading` (the replies not
-/// received yet), `failed` (the pagination failed, nothing loaded) and `empty` (the first
-/// pagination answered with no replies).
+/// received yet), `failed` (the pagination failed, nothing loaded), `empty` (the first
+/// pagination answered with no replies) and `poll` (the loaded thread with a poll reply).
 pub fn page() -> Page {
     Page {
         name: "thread",
-        fixtures: &["loaded", "loading", "failed", "empty"],
+        fixtures: &["loaded", "loading", "failed", "empty", "poll"],
         build,
     }
 }
@@ -57,7 +57,7 @@ fn build(fixture: &str) -> Box<dyn PageView> {
             }));
         }
         (_, Some(request)) => {
-            let _ = state.on_diff(ListDiff::Reset(fixtures::items()));
+            let _ = state.on_diff(ListDiff::Reset(fixtures::items_of(fixture)));
             let _ = state.on_event(&Event::Timeline(TimelineEvt::Paginated {
                 request,
                 room: fixtures::room_id(),
@@ -102,6 +102,9 @@ impl ThreadPage {
                 }
                 Intent::ViewSource(message) => {
                     format!("intent: view source {}", message.event.as_str())
+                }
+                Intent::EndPoll(message) => {
+                    format!("intent: end poll {}", message.event.as_str())
                 }
                 Intent::Report { message, .. } => {
                     format!("intent: report {}", message.event.as_str())
@@ -165,6 +168,14 @@ mod tests {
         assert!(out.contains("Friday works for me"), "{out}");
         assert!(out.contains("Great, I will send the invite"), "{out}");
         assert!(!out.contains("Loading thread"), "{out}");
+    }
+
+    #[test]
+    fn poll_shows_the_poll_reply_in_the_thread() {
+        let out = dump("poll");
+        for expected in ["Which day?", "Friday", "Monday", "Based on 3 votes"] {
+            assert!(out.contains(expected), "{expected} missing in:\n{out}");
+        }
     }
 
     #[test]

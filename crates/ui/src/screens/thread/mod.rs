@@ -112,6 +112,9 @@ pub enum Intent {
         /// Who sent it.
         sender: UserId,
     },
+    /// End the poll the user sent in the thread (the end poll dialog). The message carries the
+    /// thread root.
+    EndPoll(MessageRef),
 }
 
 impl State {
@@ -123,6 +126,7 @@ impl State {
         }
         self.reset();
         self.actions.set_thread(root.clone());
+        self.tiles.set_thread(Some(root.clone()));
         self.list.set_has_more(true, false);
         let request = RequestId::next();
         self.paginate = Some(request);
@@ -218,13 +222,12 @@ impl State {
                     room::actions::Intent::Report { message, sender } => {
                         Some(Intent::Report { message, sender })
                     }
+                    room::actions::Intent::EndPoll(message) => Some(Intent::EndPoll(message)),
                     // The thread's replies are offered no reply, edit or thread action: those
                     // belong to the room's timeline.
                     room::actions::Intent::Reply(_)
                     | room::actions::Intent::OpenThread(_)
-                    | room::actions::Intent::Edit(_)
-                    // Polls are ended from the main timeline only.
-                    | room::actions::Intent::EndPoll(_) => None,
+                    | room::actions::Intent::Edit(_) => None,
                 }),
         );
         intents

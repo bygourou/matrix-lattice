@@ -2,8 +2,8 @@
 //! `lattice_core::api` rows, no network.
 
 use lattice_core::api::timeline::{
-    EventItem, EventKey, MessageContent, MessageKind, TimelineContent, TimelineItem,
-    TimelineItemId, TimelineItemKind,
+    EventItem, EventKey, MessageContent, MessageKind, Poll, PollAnswer, PollKind, TimelineContent,
+    TimelineItem, TimelineItemId, TimelineItemKind,
 };
 use lattice_core::api::{EventId, RoomId, UserId};
 
@@ -21,6 +21,40 @@ pub fn room_id() -> RoomId {
 /// The root event of the thread.
 pub fn root_id() -> EventId {
     EventId::from(ROOT_ID)
+}
+
+/// The rows of the fixture `name`: the loaded thread, and for `poll` the same thread with a poll
+/// reply from Bob added after the others (F37b).
+pub fn items_of(name: &str) -> Vec<TimelineItem> {
+    let mut rows = items();
+    if name == "poll" {
+        rows.push(poll_reply());
+    }
+    rows
+}
+
+/// A poll reply of Bob in the thread: "Which day?", Friday with two votes, Monday with one.
+fn poll_reply() -> TimelineItem {
+    let answer = |id: &str, text: &str, votes: u64| PollAnswer {
+        id: id.to_owned(),
+        text: text.to_owned(),
+        votes,
+    };
+    let poll = Poll {
+        question: "Which day?".to_owned(),
+        kind: PollKind::Disclosed,
+        max_selections: 1,
+        answers: vec![answer("fri", "Friday", 2), answer("mon", "Monday", 1)],
+        total_votes: 3,
+        own_votes: Vec::new(),
+        ended: false,
+        edited: false,
+    };
+    let mut row = message("poll", "@bob:example.org", "Bob", "", Some(ROOT_ID));
+    if let TimelineItemKind::Event(event) = &mut row.kind {
+        event.content = TimelineContent::Poll(poll);
+    }
+    row
 }
 
 /// The rows of the loaded thread: the root first, then its three replies.

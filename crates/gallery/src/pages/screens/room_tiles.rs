@@ -32,8 +32,10 @@ use crate::registry::{Page, PageMsg, PageView};
 /// (a card with the picture of its page, still loading), `poll_disclosed` (a poll with the
 /// votes shown, not voted yet), `poll_disclosed_voted` (the same, the user voted for the first
 /// answer), `poll_undisclosed` (a poll whose votes are hidden until it ends), `poll_ended` (a
-/// closed poll with its final result) and `poll_multi` (a poll where two answers may be picked,
-/// both picked by the user), `day_menu_open` (the day separator with its jump menu open, F34b).
+/// closed poll with its final result), `poll_multi` (a poll where two answers may be picked,
+/// both picked by the user) and `poll_pending_move` (the user voted for the first answer and a
+/// vote for the second one is pending: the counts show it moved, F37b), `day_menu_open` (the day
+/// separator with its jump menu open, F34b).
 pub fn page() -> Page {
     Page {
         name: "room_tiles",
@@ -56,6 +58,7 @@ pub fn page() -> Page {
             "poll_undisclosed",
             "poll_ended",
             "poll_multi",
+            "poll_pending_move",
             "day_menu_open",
         ],
         build,
@@ -98,6 +101,11 @@ fn tiles_page(fixture: &str, ext: Extensions) -> TilesPage {
     let _ = state.sync(&items, &room);
     state.set_prefs(prefs_of(fixture), &items);
     answer_previews(&mut state);
+    if fixture == "poll_pending_move" {
+        // The vote is sent and still pending: its command is not sent anywhere here.
+        state.vote(fixtures::poll_key(), vec!["b".to_owned()]);
+        let _ = state.take_outbox();
+    }
     for item in &items {
         let Some(html) = tiles::rich_source(item) else {
             continue;
@@ -410,6 +418,25 @@ mod tests {
         let out = dump("poll_ended");
         assert!(out.contains("Final result, based on 3 votes"), "{out}");
         assert!(out.contains("Winner"), "{out}");
+    }
+
+    #[test]
+    fn poll_pending_move_shows_the_count_moved_to_the_pending_answer() {
+        let out = dump("poll_pending_move");
+        assert!(out.contains("Based on 3 votes"), "{out}");
+        // The texts in drawing order: each answer is followed by its count. Pizza loses the
+        // user's vote (2 -> 1), Sushi gains the pending one (1 -> 2), Ramen stays at 0.
+        let texts: Vec<&str> = out
+            .lines()
+            .filter_map(|line| line.trim().strip_prefix("text \"")?.split('"').next())
+            .collect();
+        for (answer, count) in [("Pizza", "1"), ("Sushi", "2"), ("Ramen", "0")] {
+            let at = texts
+                .iter()
+                .position(|text| *text == answer)
+                .unwrap_or_else(|| panic!("{answer} not drawn in:\n{out}"));
+            assert_eq!(texts.get(at + 1), Some(&count), "{answer} count in:\n{out}");
+        }
     }
 
     #[test]

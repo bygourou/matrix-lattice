@@ -5,7 +5,7 @@
 use iced::widget::{Space, column, row, text};
 use iced::{Alignment, Element, Length};
 use lattice_core::api::timeline::{PollKind, TimelineCmd, TimelineEvt};
-use lattice_core::api::{Command, Event, RequestId, RoomId};
+use lattice_core::api::{Command, Event, EventId, RequestId, RoomId};
 
 use crate::t;
 use crate::theme;
@@ -24,6 +24,8 @@ const MAX_ANSWERS: usize = 20;
 pub struct State {
     /// The room the poll is sent to, `None` while the dialog is closed.
     room: Option<RoomId>,
+    /// The thread root the poll is sent in, `None` for the main timeline.
+    thread: Option<EventId>,
     /// The question typed.
     question: String,
     /// The answers typed, in order: at least [`MIN_ANSWERS`] while the dialog is open.
@@ -72,10 +74,12 @@ pub enum Message {
 }
 
 impl State {
-    /// Opens the dialog for a poll in `room`, with two blank answers.
-    pub fn open(&mut self, room: RoomId) {
+    /// Opens the dialog for a poll in `room` (in the thread `thread` when it is given), with two
+    /// blank answers.
+    pub fn open(&mut self, room: RoomId, thread: Option<EventId>) {
         self.reset();
         self.room = Some(room);
+        self.thread = thread;
     }
 
     /// Closes the dialog. Commands already queued are still sent.
@@ -266,6 +270,7 @@ impl State {
         self.outbox.push(Command::Timeline(TimelineCmd::SendPoll {
             request,
             room,
+            thread: self.thread.clone(),
             question,
             answers,
             kind: self.kind(),
@@ -287,6 +292,7 @@ impl State {
     /// Clears the dialog for the next opening. Queued commands are kept.
     fn reset(&mut self) {
         self.room = None;
+        self.thread = None;
         self.question.clear();
         self.options = vec![String::new(); MIN_ANSWERS];
         self.closed = false;
@@ -307,8 +313,35 @@ mod tests {
 
     fn open() -> State {
         let mut state = State::default();
-        state.open(room());
+        state.open(room(), None);
         state
+    }
+
+    /// The thread of the send command of the outbox.
+    fn thread_of(state: &mut State) -> Option<EventId> {
+        let commands = state.take_outbox();
+        assert_eq!(commands.len(), 1, "one command expected: {commands:?}");
+        match &commands[0] {
+            Command::Timeline(TimelineCmd::SendPoll { thread, .. }) => thread.clone(),
+            other => panic!("unexpected command {other:?}"),
+        }
+    }
+
+    #[test]
+    fn thread_poll_dialog_sends_thread() {
+        let mut state = State::default();
+        state.open(room(), Some(EventId::from("$root")));
+        fill(&mut state, "Lunch?", &["pizza", "sushi"]);
+        state.update(Message::Send);
+        assert_eq!(thread_of(&mut state), Some(EventId::from("$root")));
+    }
+
+    #[test]
+    fn main_poll_sends_no_thread() {
+        let mut state = open();
+        fill(&mut state, "Lunch?", &["pizza", "sushi"]);
+        state.update(Message::Send);
+        assert_eq!(thread_of(&mut state), None);
     }
 
     fn fill(state: &mut State, question: &str, answers: &[&str]) {

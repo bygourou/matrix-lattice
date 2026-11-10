@@ -104,10 +104,11 @@ impl State {
         self.shown = Some(Shown::Report);
     }
 
-    /// Opens the create poll dialog, for a new poll in `room`.
-    pub fn open_create_poll(&mut self, room: RoomId) {
+    /// Opens the create poll dialog, for a new poll in `room` (in the thread `thread` when it is
+    /// given).
+    pub fn open_create_poll(&mut self, room: RoomId, thread: Option<EventId>) {
         self.close();
-        self.create_poll.open(room);
+        self.create_poll.open(room, thread);
         self.shown = Some(Shown::CreatePoll);
     }
 
@@ -327,7 +328,7 @@ mod tests {
     #[test]
     fn create_poll_cancel_closes_the_dialog() {
         let mut state = State::default();
-        state.open_create_poll(RoomId::from("!room:example.org"));
+        state.open_create_poll(RoomId::from("!room:example.org"), None);
         assert_eq!(state.title(), t!("w11-poll-create-title"));
         state.update(Message::CreatePoll(create_poll::Message::Cancel));
         assert!(!state.is_open());

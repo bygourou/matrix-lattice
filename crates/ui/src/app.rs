@@ -1333,16 +1333,21 @@ impl App {
         }
     }
 
-    /// Opens the dialog that creates a poll in the open room. Ignored while another overlay is
-    /// open, and without an open room.
-    fn create_poll(&mut self) {
+    /// Opens the dialog that creates a poll: in the open room (`thread` is `None`), or in the
+    /// open thread (`thread` is its root). Ignored while another overlay is open, and without an
+    /// open room or thread.
+    fn create_poll(&mut self, thread: Option<EventId>) {
         if self.overlay.is_some() {
             return;
         }
-        let Some(room) = self.room.timeline_room().cloned() else {
+        let room = match &thread {
+            Some(_) => self.thread.key().map(|(room, _)| room.clone()),
+            None => self.room.timeline_room().cloned(),
+        };
+        let Some(room) = room else {
             return;
         };
-        self.message_dialogs.open_create_poll(room);
+        self.message_dialogs.open_create_poll(room, thread);
         self.overlay = Some(Overlay::MessageDialog);
     }
 
@@ -1447,6 +1452,10 @@ impl App {
                 self.report_message(message, sender);
                 Task::none()
             }
+            Intent::EndPoll(message) => {
+                self.end_poll(message);
+                Task::none()
+            }
         }
     }
 
@@ -1478,9 +1487,10 @@ impl App {
                 tracing::debug!(?intent, "files cannot be sent in a thread");
                 Task::none()
             }
-            // Polls cannot be sent in a thread: the attach menu does not offer them there.
+            // The poll is created in the thread: its root is the thread of the poll.
             Intent::CreatePoll => {
-                tracing::debug!(?intent, "polls cannot be sent in a thread");
+                let root = self.thread.key().map(|(_, root)| root.clone());
+                self.create_poll(root);
                 Task::none()
             }
             Intent::ShowHelp => {
@@ -1517,7 +1527,7 @@ impl App {
                 Task::none()
             }
             Intent::CreatePoll => {
-                self.create_poll();
+                self.create_poll(None);
                 Task::none()
             }
             Intent::ShowHelp => {

@@ -21,7 +21,7 @@ use crate::registry::{Page, PageMsg, PageView};
 /// The page, with fixtures `empty` (an open room, nothing typed), `with_text` (a draft),
 /// `replying` (the banner of a reply to another user's message), `editing` (the banner of an
 /// edit, with the message in the editor), `attach_open` (the attach menu shown), `thread` (the
-/// composer of a thread: no attach button), `formatting` (the format bar shown, with "hello"
+/// composer of a thread: the attach menu offers only a poll), `formatting` (the format bar shown, with "hello"
 /// selected in "say hello"), `no_room` (no joined room open: nothing shown), `spelling` (the
 /// spelling popover open on the misspelled "Teh", with its replacements) and `spelling_none` (the
 /// same, for a word with no replacement).
@@ -241,16 +241,17 @@ mod tests {
     }
 
     #[test]
-    fn thread_has_no_attach_menu() {
+    fn thread_attach_menu_offers_a_poll() {
         let mut page = build("thread");
         let out = harness::transcript(page.as_mut(), None).expect("dump");
         assert!(!out.contains("Poll"), "{out}");
-        // The attach button is gone: the menu cannot be opened from the thread composer.
+        // The attach button is there: the menu offers the poll in a thread. The file entry is
+        // drawn disabled (files cannot be sent in a thread), so it is not checked here.
         page.update(&PageMsg::new(Msg::Composer(
             ComposerMessage::ToggleAttachMenu,
         )));
         let out = harness::transcript(page.as_mut(), None).expect("dump");
-        assert!(!out.contains("Poll"), "{out}");
+        assert!(out.contains("Poll"), "{out}");
     }
 
     #[test]

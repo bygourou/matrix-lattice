@@ -508,10 +508,10 @@ impl State {
         operation::focus(self.editor.id())
     }
 
-    /// Whether the attach button is shown: only for a new message or a reply, outside a thread
-    /// (files cannot be sent in a thread yet).
+    /// Whether the attach button is shown: only for a new message or a reply, in the main
+    /// timeline or a thread. A thread offers polls only (files cannot be sent in a thread yet).
     fn can_attach(&self) -> bool {
-        self.thread.is_none() && matches!(self.mode, Mode::Normal | Mode::Reply { .. })
+        matches!(self.mode, Mode::Normal | Mode::Reply { .. })
     }
 
     /// The thread the composer writes to (its root), `None` for the main timeline.
@@ -879,12 +879,15 @@ impl State {
         )
     }
 
-    /// The attach menu: "File" (enabled) and the kinds not offered yet, shown disabled.
+    /// The attach menu: "File" (enabled in the main timeline only, as files cannot be sent in a
+    /// thread), "Poll" (enabled) and the kinds not offered yet, shown disabled.
     fn attach_panel(&self) -> Element<'_, app::Message> {
         let tokens = theme::active();
         let file = button::tertiary(
             &t!("w6-composer-attach-file"),
-            Some(app::Message::Composer(Message::PickFiles)),
+            self.thread
+                .is_none()
+                .then(|| app::Message::Composer(Message::PickFiles)),
         );
         let entries: Vec<Element<'_, app::Message>> = vec![
             file.width(Length::Fill).into(),
@@ -2934,12 +2937,18 @@ mod tests {
     }
 
     #[test]
-    fn attach_hidden_in_thread_mode() {
+    fn attach_in_thread_mode_offers_polls_only() {
         let mut state = open();
         state.set_thread(Some(room()), Some(EventId::from("$root")));
-        assert!(!state.can_attach());
+        assert!(state.can_attach());
         let _ = state.update(Message::ToggleAttachMenu);
-        assert!(!state.attach_open, "the menu does not open in a thread");
+        assert!(state.attach_open, "the menu opens in a thread");
+        let _ = state.update(Message::CreatePoll);
+        let intents = state.take_intents();
+        assert!(
+            matches!(intents.as_slice(), [Intent::CreatePoll]),
+            "the poll is offered in a thread: {intents:?}"
+        );
     }
 
     #[test]
