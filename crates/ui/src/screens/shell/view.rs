@@ -1,28 +1,39 @@
-//! The shell's view: the banners over the panes, the space bar, the splitters and the right
-//! panel. Colours, spacing and sizes come from the active tokens ([`theme::active`]), read
-//! once per frame.
+//! The shell's view: the offline bar over the panes, the banner cards floating over them, the
+//! space bar, the splitters and the right panel. Colours, spacing and sizes come from the active
+//! tokens ([`theme::active`]), read once per frame.
 
-use iced::alignment::Vertical;
-use iced::widget::{Space, column, container, mouse_area, row, text};
-use iced::{Element, Length, mouse};
+use iced::alignment::{Horizontal, Vertical};
+use iced::widget::{Space, column, container, mouse_area, row, stack, text};
+use iced::{Border, Color, Element, Length, Padding, Shadow, Vector, mouse};
 
 use super::{Banner, Message, Panes, Splitter, State};
 use crate::app;
 use crate::t;
-use crate::theme::{self, Tokens};
+use crate::theme::{self, Tokens, fonts};
 use crate::widgets::button;
 use crate::widgets::icon::{self, Icon};
 use crate::widgets::tooltip::Position;
 
-/// Width of the space bar column, in logical pixels.
-const SPACE_BAR_WIDTH: f32 = 72.0;
+/// Width of the space bar column, in logical pixels (Element's space panel).
+const SPACE_BAR_WIDTH: f32 = 68.0;
 /// Width of the grab area of a splitter, in logical pixels.
 const SPLITTER_WIDTH: f32 = 4.0;
-/// Side of the glyphs of the space bar buttons, in logical pixels.
-const ICON_SIZE: f32 = 20.0;
+/// Side of the settings glyph: with the button's padding it makes a 32 px button.
+const SETTINGS_ICON_SIZE: f32 = 16.0;
+/// Height of the offline bar, in logical pixels.
+const OFFLINE_BAR_HEIGHT: f32 = 32.0;
+/// Width of a banner card at most, in logical pixels.
+const TOAST_WIDTH: f32 = 400.0;
+/// Offset of the banner cards from the top left of the panes: they overlap the edge of the space
+/// bar, as Element's toasts do (`_ToastContainer.pcss`: top 12 px, left 62 px).
+const TOAST_TOP: f32 = 12.0;
+const TOAST_LEFT: f32 = 62.0;
+/// Side of the icon of a banner card, in logical pixels.
+const TOAST_ICON_SIZE: f32 = 20.0;
 
-/// The whole shell: the banners on top, then the space bar, the room list, the room and the
-/// right panel when it is open, with a splitter between the resizable panes.
+/// The whole shell: the offline bar on top, then the space bar, the room list, the room and the
+/// right panel when it is open, with a splitter between the resizable panes. The banner cards
+/// float over the panes.
 pub fn layout<'a>(state: &'a State, panes: Panes<'a>) -> Element<'a, app::Message> {
     let tokens = theme::active();
     let Panes {
@@ -54,13 +65,28 @@ pub fn layout<'a>(state: &'a State, panes: Panes<'a>) -> Element<'a, app::Messag
         );
     }
 
-    let mut stack: Vec<Element<'a, app::Message>> = state
-        .banners()
-        .into_iter()
-        .map(|banner| banner_row(&tokens, banner))
-        .collect();
-    stack.push(row(items).height(Length::Fill).into());
-    column(stack).height(Length::Fill).into()
+    let mut offline = false;
+    let mut card_banner = None;
+    for banner in state.banners() {
+        match banner {
+            Banner::Offline => offline = true,
+            other => {
+                card_banner = card_banner.or(Some(other));
+            }
+        }
+    }
+
+    let body: Element<'a, app::Message> = row(items).height(Length::Fill).into();
+    let body = match card_banner {
+        Some(banner) => stack([body, banner_card(&tokens, banner)]).into(),
+        None => body,
+    };
+    let mut column_items: Vec<Element<'a, app::Message>> = Vec::new();
+    if offline {
+        column_items.push(offline_bar(&tokens));
+    }
+    column_items.push(body);
+    column(column_items).height(Length::Fill).into()
 }
 
 /// The left column: the slots of the space bar, then the settings button at the bottom. The
@@ -74,14 +100,15 @@ fn space_bar<'a>(
     items.push(
         icon::icon_button_labelled_at(
             Icon::Settings,
-            ICON_SIZE,
+            SETTINGS_ICON_SIZE,
             Some(Message::OpenSettings),
             &t!("shell-settings"),
             Position::Right,
         )
         .map(app::Message::Shell),
     );
-    let background = tokens.colors.bg_subtle_secondary;
+    let background = tokens.colors.bg_canvas_default;
+    let edge = tokens.colors.bg_subtle_primary;
     container(
         column(items)
             .spacing(tokens.space.x2)
@@ -92,6 +119,11 @@ fn space_bar<'a>(
     .height(Length::Fill)
     .style(move |_| container::Style {
         background: Some(background.into()),
+        border: Border {
+            color: edge,
+            width: 1.0,
+            ..Border::default()
+        },
         ..container::Style::default()
     })
     .into()
@@ -114,39 +146,20 @@ fn splitter<'a>(tokens: &Tokens, splitter: Splitter) -> Element<'a, app::Message
         .into()
 }
 
-/// One banner: its text, and the button when it has an action.
-fn banner_row<'a>(tokens: &Tokens, banner: Banner) -> Element<'a, app::Message> {
+/// The offline bar: a slim full-width bar over the panes, its text centred.
+fn offline_bar<'a>(tokens: &Tokens) -> Element<'a, app::Message> {
     let colors = &tokens.colors;
-    let (label, action) = banner_text(banner);
-    let mut items: Vec<Element<'a, app::Message>> = vec![
-        text(label)
-            .size(tokens.font.size_body_md)
-            .color(colors.text_primary)
-            .width(Length::Fill)
-            .into(),
-    ];
-    if let Some(action) = action {
-        items.push(
-            button::primary(
-                &action,
-                Some(app::Message::Shell(Message::BannerAction(banner))),
-            )
-            .into(),
-        );
-    }
-    let background = match banner {
-        Banner::Offline => colors.bg_critical_subtle,
-        Banner::VerifySession | Banner::SetUpRecovery | Banner::EnterRecoveryKey => {
-            colors.bg_info_subtle
-        }
-    };
+    let glyph = colors.text_critical_primary;
+    let background = colors.bg_critical_subtle;
     container(
-        row(items)
-            .spacing(tokens.space.x4)
-            .align_y(Vertical::Center),
+        text(t!("shell-banner-offline"))
+            .size(tokens.font.size_body_sm)
+            .color(glyph),
     )
     .width(Length::Fill)
-    .padding([tokens.space.x2, tokens.space.x4])
+    .height(OFFLINE_BAR_HEIGHT)
+    .align_x(Horizontal::Center)
+    .align_y(Vertical::Center)
     .style(move |_| container::Style {
         background: Some(background.into()),
         ..container::Style::default()
@@ -154,20 +167,100 @@ fn banner_row<'a>(tokens: &Tokens, banner: Banner) -> Element<'a, app::Message> 
     .into()
 }
 
-/// The text of a banner and the label of its button, if it has one.
-fn banner_text(banner: Banner) -> (String, Option<String>) {
+/// A banner card, floating over the panes at the top left like Element's toasts: a title with
+/// its icon, the description when there is one, and the button, aligned right, when it has an
+/// action. The layer around it takes no clicks, so the panes under it keep them.
+fn banner_card<'a>(tokens: &Tokens, banner: Banner) -> Element<'a, app::Message> {
+    let colors = &tokens.colors;
+    let (glyph, title, description, action) = banner_text(banner);
+
+    let heading = row![
+        icon::icon(glyph, TOAST_ICON_SIZE, colors.icon_primary),
+        text(title)
+            .size(tokens.font.size_body_lg)
+            .font(fonts::weight(tokens.font.weight_semibold))
+            .color(colors.text_primary)
+            .width(Length::Fill),
+    ]
+    .spacing(tokens.space.x3)
+    .align_y(Vertical::Center);
+    let mut items: Vec<Element<'a, app::Message>> = vec![heading.into()];
+    if let Some(description) = description {
+        items.push(
+            text(description)
+                .size(tokens.font.size_body_md)
+                .color(colors.text_secondary)
+                .width(Length::Fill)
+                .into(),
+        );
+    }
+    if let Some(action) = action {
+        items.push(
+            row![
+                Space::new().width(Length::Fill),
+                button::primary(
+                    &action,
+                    Some(app::Message::Shell(Message::BannerAction(banner))),
+                ),
+            ]
+            .align_y(Vertical::Center)
+            .into(),
+        );
+    }
+
+    let canvas = colors.bg_canvas_default;
+    let edge = colors.border_interactive_secondary;
+    let shadow = Color {
+        a: 0.2,
+        ..colors.gray_1400
+    };
+    let radius = tokens.radius.md;
+    let card = container(column(items).spacing(tokens.space.x2))
+        .width(Length::Fill)
+        .max_width(TOAST_WIDTH)
+        .padding(tokens.space.x4)
+        .style(move |_| container::Style {
+            background: Some(canvas.into()),
+            border: Border {
+                color: edge,
+                width: 1.0,
+                radius: radius.into(),
+            },
+            shadow: Shadow {
+                color: shadow,
+                offset: Vector::new(0.0, 4.0),
+                blur_radius: 24.0,
+            },
+            ..container::Style::default()
+        });
+    container(card)
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .padding(Padding::ZERO.top(TOAST_TOP).left(TOAST_LEFT))
+        .into()
+}
+
+/// The icon, title, description and button label of a banner. The offline bar is not a card:
+/// its arm only keeps the match total.
+fn banner_text(banner: Banner) -> (Icon, String, Option<String>, Option<String>) {
     match banner {
-        Banner::Offline => (t!("shell-banner-offline"), None),
+        Banner::Offline => (Icon::Warning, t!("shell-banner-offline"), None, None),
         Banner::VerifySession => (
+            Icon::Shield,
             t!("shell-verify-device"),
+            Some(t!("w11-banner-verify-description")),
             Some(t!("shell-banner-verify-action")),
         ),
         Banner::SetUpRecovery => (
+            Icon::Shield,
             t!("shell-banner-set-up-backup"),
+            Some(t!("w11-banner-set-up-description")),
             Some(t!("shell-banner-create-recovery-key")),
         ),
         Banner::EnterRecoveryKey => (
-            t!("shell-banner-enter-key-text"),
+            Icon::Key,
+            t!("w11-banner-enter-key-title"),
+            Some(t!("shell-banner-enter-key-text")),
             Some(t!("shell-banner-enter-recovery-key")),
         ),
     }

@@ -4,6 +4,7 @@
 //! sends what it queues.
 
 mod header;
+mod home;
 mod invite;
 
 pub mod actions;
@@ -192,6 +193,12 @@ pub enum Message {
     OpenSearch,
     /// The header's notifications bell.
     OpenNotifications,
+    /// The home page's "Send a Direct Message" button.
+    StartChat,
+    /// The home page's "Explore Public Rooms" button.
+    ExploreRooms,
+    /// The home page's "Create a Group Chat" button.
+    NewRoom,
     /// A file was dropped on the window.
     FileDropped(PathBuf),
     /// The tombstone banner's link: opens the room that replaced the open room.
@@ -209,6 +216,12 @@ pub enum Intent {
     OpenSearch,
     /// Open the notifications page of the right panel (the header's bell).
     OpenNotifications,
+    /// Start a chat (the home page's button): the room list's "Start new chat" entry.
+    StartChat,
+    /// Explore the public rooms (the home page's button): the room list's "Explore public rooms".
+    ExploreRooms,
+    /// Create a room (the home page's button): the room list's "New room" entry.
+    NewRoom,
     /// Files were dropped on the room: upload them (the upload dialog is 6.5b).
     UploadFiles(Vec<std::path::PathBuf>),
     /// Reply to an event (the composer is 6.5a).
@@ -979,6 +992,18 @@ impl State {
                 self.intents.push(Intent::OpenNotifications);
                 Task::none()
             }
+            Message::StartChat => {
+                self.intents.push(Intent::StartChat);
+                Task::none()
+            }
+            Message::ExploreRooms => {
+                self.intents.push(Intent::ExploreRooms);
+                Task::none()
+            }
+            Message::NewRoom => {
+                self.intents.push(Intent::NewRoom);
+                Task::none()
+            }
             Message::FileDropped(path) => {
                 if self.timeline_room().is_some() {
                     self.intents.push(Intent::UploadFiles(vec![path]));
@@ -1007,10 +1032,8 @@ impl State {
         composer: Element<'a, app::Message>,
     ) -> Element<'a, app::Message> {
         let Some(room) = self.room.as_ref() else {
-            let tokens = theme::active();
-            return container(text(t!("w6-room-no-room")).color(tokens.colors.text_secondary))
-                .center(Length::Fill)
-                .into();
+            return home::view(Message::StartChat, Message::ExploreRooms, Message::NewRoom)
+                .map(app::Message::Room);
         };
         let header = header::view(
             room,
@@ -1814,6 +1837,18 @@ mod tests {
                 can_reply: true,
             })),
         }
+    }
+
+    #[test]
+    fn home_buttons_queue_the_room_list_compose_intents() {
+        let mut state = State::default();
+        let _task = state.update(Message::StartChat);
+        let _task = state.update(Message::NewRoom);
+        let _task = state.update(Message::ExploreRooms);
+        assert_eq!(
+            state.take_intents(),
+            [Intent::StartChat, Intent::NewRoom, Intent::ExploreRooms]
+        );
     }
 
     #[test]

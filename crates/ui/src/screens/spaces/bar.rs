@@ -324,6 +324,8 @@ fn create_button() -> Element<'static, Message> {
 fn home_button(state: &State) -> Element<'_, Message> {
     let selected = matches!(state.scope, SpaceScope::Home { .. });
     let tokens = theme::active();
+    let background = tokens.colors.bg_subtle_primary;
+    let radius = tokens.radius.md;
     let icon = container(icon::icon(
         Icon::Home,
         HOME_ICON_SIZE,
@@ -332,7 +334,15 @@ fn home_button(state: &State) -> Element<'_, Message> {
     .width(Length::Fixed(avatar::MD))
     .height(Length::Fixed(avatar::MD))
     .align_x(Horizontal::Center)
-    .align_y(Vertical::Center);
+    .align_y(Vertical::Center)
+    .style(move |_| container::Style {
+        background: Some(background.into()),
+        border: Border {
+            radius: radius.into(),
+            ..Border::default()
+        },
+        ..container::Style::default()
+    });
     let tile = tile(icon.into(), selected, Message::SelectHome);
     let tile = tooltip::tooltip(tile, &t!("w6-spaces-home"), Position::Right);
     let open = menu_for(state, None);
@@ -482,7 +492,7 @@ fn tile<'a>(
 ) -> Element<'a, Message> {
     let tokens = theme::active();
     let colors = &tokens.colors;
-    let selected_background = selected.then_some(colors.bg_subtle_secondary);
+    let selected_background = selected.then_some(colors.bg_action_tertiary_selected);
     let hovered_background = colors.bg_action_tertiary_hovered;
     let pressed_background = colors.bg_subtle_primary;
     let radius = tokens.radius.md;

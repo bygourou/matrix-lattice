@@ -19,8 +19,8 @@ use crate::registry::{Page, PageMsg, PageView};
 /// Rows of the timeline in the `typing` fixture, so that the typing line shows in the dump.
 const TYPING_ROWS: usize = 4;
 
-/// The page, with fixtures `no_room` (nothing open), `default` (the joined room with its
-/// timeline), `typing` (the same, with two users typing), `long` (a joined room with a very long
+/// The page, with fixtures `no_room` (nothing open: the home page), `default` (the joined room
+/// with its timeline),`typing` (the same, with two users typing), `long` (a joined room with a very long
 /// name and many users typing), `invite` (the invite to a room, with its preview),
 /// `invite_loading` (the invite, its preview still pending), `invite_error` (the invite, its
 /// preview failed), `left` (a room we left, with the Join button) and `replaced` (the joined room
@@ -267,6 +267,31 @@ mod tests {
         for fixture in page().fixtures {
             let out = dump(fixture);
             assert!(!out.is_empty(), "{fixture} drew nothing");
+        }
+    }
+
+    #[test]
+    fn no_room_shows_the_home_page() {
+        let out = dump("no_room");
+        assert!(out.contains("Welcome to Lattice"), "{out}");
+        assert!(out.contains("Own your conversations."), "{out}");
+        assert!(out.contains("Send a Direct Message"), "{out}");
+        assert!(out.contains("Explore Public Rooms"), "{out}");
+        assert!(out.contains("Create a Group Chat"), "{out}");
+    }
+
+    #[test]
+    fn home_buttons_log_the_compose_intents() {
+        let mut page = build("no_room");
+        let _ = page.take_log();
+        for (message, intent) in [
+            (RoomMessage::StartChat, "intent: StartChat"),
+            (RoomMessage::ExploreRooms, "intent: ExploreRooms"),
+            (RoomMessage::NewRoom, "intent: NewRoom"),
+        ] {
+            page.update(&PageMsg::new(Msg::Room(message)));
+            let log = page.take_log();
+            assert_eq!(log, [intent.to_owned()], "{log:?}");
         }
     }
 
