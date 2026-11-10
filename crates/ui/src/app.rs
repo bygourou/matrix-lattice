@@ -15,7 +15,9 @@ use lattice_core::api::rooms::{
     Member, Membership, NotificationItem, RoomSummary, SpaceChild, SpaceSummary,
 };
 use lattice_core::api::search::SearchCmd;
-use lattice_core::api::settings::EVENT_INDEXING;
+use lattice_core::api::settings::{
+    EVENT_INDEXING, MINIMISE_TO_TRAY, SPELL_CHECK, SPELL_CHECK_LANGUAGES,
+};
 use lattice_core::api::timeline::{EventKey, TimelineItem};
 use lattice_core::api::{
     Command, CoreHandle, CryptoEvt, Event, EventId, ListDiff, ListKey, RequestId, RoomId, RoomsCmd,
@@ -34,6 +36,7 @@ use crate::screens::dialogs::quick_switcher::Outcome as SwitcherOutcome;
 use crate::screens::user_settings::appearance::{
     FONT_SCALE_KEY, HIGH_CONTRAST_KEY, Prefs, THEME_KEY,
 };
+use crate::screens::user_settings::desktop::{self, DesktopHost};
 use crate::t;
 use crate::theme::{self, Mode, Variant};
 use crate::widgets::composer::{Attachment, MAX_ATTACHMENT_BYTES};
@@ -275,6 +278,10 @@ pub struct App {
     display_read: Option<RequestId>,
     /// The read of the device settings (the link previews) sent after login, until it is answered.
     display_device_read: Option<RequestId>,
+    /// The spell check setting as the last change set it (the default until a change comes).
+    spell_check_enabled: bool,
+    /// The spell check dictionaries as the last change set them; `None` for the system languages.
+    spell_check_languages: Option<Vec<String>>,
     /// State of the verification screen.
     pub verification: screens::verification::State,
     /// State of the right panel screen.
@@ -347,6 +354,7 @@ impl App {
         } else {
             Variant::Light
         };
+        let (spell_check_enabled, spell_check_languages) = host.spell_check_init.clone();
         let mut app = Self {
             core,
             early_events,
@@ -376,6 +384,8 @@ impl App {
             display_prefs: DisplayPrefs::default(),
             display_read: None,
             display_device_read: None,
+            spell_check_enabled,
+            spell_check_languages,
             verification: Default::default(),
             right_panel: Default::default(),
             thread: Default::default(),
@@ -392,6 +402,10 @@ impl App {
             appearance: Prefs::default(),
             system_variant,
         };
+        app.composer
+            .set_spell_checker(Some(app.host.spell_check.clone()));
+        app.thread_composer
+            .set_spell_checker(Some(app.host.spell_check.clone()));
         if app.core.is_some() {
             // The appearance settings are read before the first view, the auth screen included.
             for key in [THEME_KEY, HIGH_CONTRAST_KEY, FONT_SCALE_KEY] {
@@ -638,6 +652,40 @@ impl App {
             .collect()
     }
 
+    /// Applies a device setting of the Desktop tab that a change carries: the tray icon (and close
+    /// to tray), the spell check and its dictionaries. The values read when the tab opens are not
+    /// applied here: only changes are.
+    fn apply_desktop(&mut self, event: &Event) {
+        let Event::Settings(SettingsEvt::Changed {
+            key,
+            level: SettingLevel::Device,
+            value,
+        }) = event
+        else {
+            return;
+        };
+        if key == MINIMISE_TO_TRAY.key {
+            let on = MINIMISE_TO_TRAY.read(value.as_ref());
+            // Closing hides the window only where there is a tray icon to bring it back.
+            self.host.close_to_tray = on && self.host.tray_supported;
+            (self.host.set_tray_visible)(on);
+        } else if key == SPELL_CHECK.key {
+            self.spell_check_enabled = SPELL_CHECK.read(value.as_ref());
+            self.configure_spell_check();
+        } else if key == SPELL_CHECK_LANGUAGES {
+            self.spell_check_languages = desktop::stored_languages(value.as_ref());
+            self.configure_spell_check();
+        }
+    }
+
+    /// Gives the host the spell check settings: whether it is on, and the dictionaries to load.
+    fn configure_spell_check(&self) {
+        (self.host.configure_spell_check)(
+            self.spell_check_enabled,
+            self.spell_check_languages.clone(),
+        );
+    }
+
     /// Makes the tokens of the appearance settings the active ones. Views built after the call
     /// use them, and iced draws with the matching theme (see [`run`]).
     fn apply_theme(&self) {
@@ -667,6 +715,7 @@ impl App {
                 self.apply_appearance(&event);
                 self.apply_indexing(&event);
                 self.apply_display_prefs(&event);
+                self.apply_desktop(&event);
                 if matches!(event, Event::Session(SessionEvt::LoggedOut { .. })) {
                     self.indexing_sent = None;
                     self.display_prefs = DisplayPrefs::default();
@@ -1534,6 +1583,42 @@ impl App {
                 );
                 Task::perform(save, Message::KeysExportPath)
             }
+            // The host reads both at once, off the UI thread; the tab gets them as one answer.
+            screens::user_settings::Intent::LoadDesktop => {
+                let read = self.host.read_autostart.clone();
+                let autostart_job = tokio::task::spawn_blocking(move || read());
+                let dictionaries = self.host.spell_languages.clone();
+                let languages_job = tokio::task::spawn_blocking(move || dictionaries());
+                let tray = self.host.tray_supported;
+                Task::perform(
+                    async move {
+                        DesktopHost {
+                            autostart: autostart_job
+                                .await
+                                .unwrap_or_else(|err| Err(err.to_string())),
+                            languages: languages_job.await.unwrap_or_default(),
+                            tray,
+                        }
+                    },
+                    |host| {
+                        Message::UserSettings(screens::user_settings::Message::Desktop(
+                            desktop::Message::HostLoaded(host),
+                        ))
+                    },
+                )
+            }
+            screens::user_settings::Intent::SetAutostart(on) => {
+                let write = self.host.write_autostart.clone();
+                let job = tokio::task::spawn_blocking(move || write(on));
+                Task::perform(
+                    async move { job.await.unwrap_or_else(|err| Err(err.to_string())) },
+                    move |result| {
+                        Message::UserSettings(screens::user_settings::Message::Desktop(
+                            desktop::Message::AutostartWritten(on, result),
+                        ))
+                    },
+                )
+            }
             // The flow replaces the settings dialog, which closes: its state is not kept hidden.
             // A setting write still pending is dropped with it: the core answers it regardless,
             // and the tab shows the stored value when it is opened again.
@@ -1576,6 +1661,12 @@ impl App {
             HostEvent::DeepLinks(links) => self.deep_links(&links),
             HostEvent::OpenRoom(room) => {
                 Task::batch([self.show_window(), self.open_room(&RoomId::from(room))])
+            }
+            // The dictionaries are loaded: the composers mark their misspelled words again.
+            HostEvent::SpellCheckReady => {
+                self.composer.recheck_spelling();
+                self.thread_composer.recheck_spelling();
+                Task::none()
             }
         }
     }
@@ -4506,6 +4597,126 @@ mod tests {
         let id = window::Id::unique();
         let _ = app.update(Message::WindowEvent(id, window::Event::CloseRequested));
         assert!(!app.window_visible);
+    }
+
+    #[test]
+    fn tray_setting_change_updates_close_to_tray() {
+        let shown = Arc::new(Mutex::new(Vec::new()));
+        let sink = Arc::clone(&shown);
+        let host = Host {
+            tray_supported: true,
+            set_tray_visible: Arc::new(move |on| {
+                sink.lock().unwrap_or_else(PoisonError::into_inner).push(on)
+            }),
+            ..Host::default()
+        };
+        let mut app = App::with_host(None, host);
+        assert!(!app.host.close_to_tray);
+
+        let _ = app.update(Message::Core(Event::Settings(SettingsEvt::Changed {
+            key: MINIMISE_TO_TRAY.key.to_owned(),
+            level: SettingLevel::Device,
+            value: Some(serde_json::json!(true)),
+        })));
+
+        assert!(app.host.close_to_tray);
+        assert_eq!(
+            *shown.lock().unwrap_or_else(PoisonError::into_inner),
+            [true]
+        );
+
+        let _ = app.update(Message::Core(Event::Settings(SettingsEvt::Changed {
+            key: MINIMISE_TO_TRAY.key.to_owned(),
+            level: SettingLevel::Device,
+            value: Some(serde_json::json!(false)),
+        })));
+        assert!(!app.host.close_to_tray);
+    }
+
+    #[test]
+    fn spell_setting_change_configures_the_host() {
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let sink = Arc::clone(&calls);
+        let host = Host {
+            configure_spell_check: Arc::new(move |on, languages| {
+                sink.lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .push((on, languages))
+            }),
+            ..Host::default()
+        };
+        let mut app = App::with_host(None, host);
+
+        let _ = app.update(Message::Core(Event::Settings(SettingsEvt::Changed {
+            key: SPELL_CHECK.key.to_owned(),
+            level: SettingLevel::Device,
+            value: Some(serde_json::json!(false)),
+        })));
+        let _ = app.update(Message::Core(Event::Settings(SettingsEvt::Changed {
+            key: SPELL_CHECK_LANGUAGES.to_owned(),
+            level: SettingLevel::Device,
+            value: Some(serde_json::json!(["fr_FR", "en_US"])),
+        })));
+
+        assert_eq!(
+            *calls.lock().unwrap_or_else(PoisonError::into_inner),
+            [
+                (false, None),
+                (false, Some(vec!["fr_FR".to_owned(), "en_US".to_owned()])),
+            ]
+        );
+    }
+
+    #[test]
+    fn languages_change_keeps_the_stored_switch() {
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let sink = Arc::clone(&calls);
+        let host = Host {
+            configure_spell_check: Arc::new(move |on, languages| {
+                sink.lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .push((on, languages))
+            }),
+            spell_check_init: (false, None),
+            ..Host::default()
+        };
+        let mut app = App::with_host(None, host);
+
+        let _ = app.update(Message::Core(Event::Settings(SettingsEvt::Changed {
+            key: SPELL_CHECK_LANGUAGES.to_owned(),
+            level: SettingLevel::Device,
+            value: Some(serde_json::json!(["fr_FR"])),
+        })));
+
+        assert_eq!(
+            *calls.lock().unwrap_or_else(PoisonError::into_inner),
+            [(false, Some(vec!["fr_FR".to_owned()]))]
+        );
+    }
+
+    #[test]
+    fn spell_check_ready_rechecks_the_composers() {
+        let loaded = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let flag = Arc::clone(&loaded);
+        let host = Host {
+            spell_check: Arc::new(move |text: &str| {
+                if !flag.load(std::sync::atomic::Ordering::SeqCst) {
+                    return Vec::new();
+                }
+                text.find("teh").map(|at| at..at + 3).into_iter().collect()
+            }),
+            ..Host::default()
+        };
+        let mut app = App::with_host(None, host);
+        app.composer.set_text_unchecked("teh cat");
+        app.thread_composer.set_text_unchecked("teh");
+        assert!(app.composer.spelled_ranges().is_empty());
+
+        loaded.store(true, std::sync::atomic::Ordering::SeqCst);
+        let _ = app.update(Message::Host(HostEvent::SpellCheckReady));
+
+        assert_eq!(app.composer.spelled_ranges(), vec![0..3]);
+        assert_eq!(app.thread_composer.spelled_ranges(), vec![0..3]);
     }
 
     #[test]

@@ -32,7 +32,7 @@ const ZOOM_RESET: f32 = 1.0;
 
 /// Device-level setting: start with the window hidden. Lattice's own key (Element Desktop
 /// only has the `--hidden` argument, which `auto-launch` passes).
-pub const SETTING_START_MINIMISED: &str = "Lattice.startMinimised";
+pub const SETTING_START_MINIMISED: &str = lattice_core::api::settings::START_MINIMISED.key;
 
 /// Name of the saved window state file inside the config directory.
 const STATE_FILE: &str = "window-state.json";
@@ -207,6 +207,36 @@ pub fn zoom_reset() -> f32 {
 /// [`SETTING_START_MINIMISED`].
 pub fn start_hidden(cli_hidden: bool, setting_start_minimised: bool) -> bool {
     cli_hidden || setting_start_minimised
+}
+
+/// Environment variable that selects iced's renderer (`wgpu` or `tiny-skia`).
+const ICED_BACKEND_VAR: &str = "ICED_BACKEND";
+
+/// The iced renderer for the hardware-acceleration setting: `None` keeps iced's default (the
+/// GPU), `Some("tiny-skia")` selects the software renderer.
+pub fn renderer_backend(hardware_acceleration: bool) -> Option<&'static str> {
+    if hardware_acceleration {
+        None
+    } else {
+        Some("tiny-skia")
+    }
+}
+
+/// Selects the renderer for the hardware-acceleration setting, through `ICED_BACKEND`. A value
+/// the user already set in the environment wins.
+///
+/// Must be called at the very start of `main`, before any other thread exists: changing the
+/// environment is only sound while no other thread can read or write it.
+pub fn apply_renderer(hardware_acceleration: bool) {
+    let Some(value) = renderer_backend(hardware_acceleration) else {
+        return;
+    };
+    if std::env::var_os(ICED_BACKEND_VAR).is_some() {
+        return;
+    }
+    // SAFETY: the caller runs this at the start of `main`, before any other thread exists, so no
+    // other thread can read or write the environment at the same time.
+    unsafe { std::env::set_var(ICED_BACKEND_VAR, value) };
 }
 
 /// Path of the window state file in `config_dir`.
@@ -565,5 +595,11 @@ mod tests {
         assert!(start_hidden(true, false));
         assert!(start_hidden(false, true));
         assert!(start_hidden(true, true));
+    }
+
+    #[test]
+    fn renderer_backend_follows_hardware_acceleration() {
+        assert_eq!(renderer_backend(true), None);
+        assert_eq!(renderer_backend(false), Some("tiny-skia"));
     }
 }

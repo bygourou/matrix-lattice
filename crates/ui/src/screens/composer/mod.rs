@@ -25,12 +25,13 @@ use lattice_core::api::{Command, Event, EventId, RequestId, RoomId, UserId};
 use crate::app;
 use crate::display_prefs::DisplayPrefs;
 use crate::extensions::{ComposerTarget, ExtCtx, Extensions};
+use crate::host::SpellChecker;
 use crate::t;
 use crate::theme::{self, Tokens};
 use crate::widgets::autocomplete;
 use crate::widgets::button;
 use crate::widgets::composer::{
-    self as editor, Attachment, Decoration, FormatAction, Out, Severity, Stroke,
+    self as editor, Attachment, Decoration, FormatAction, MAX_DECORATIONS, Out, Severity, Stroke,
 };
 use crate::widgets::emoji_picker;
 use crate::widgets::icon::{self, Icon};
@@ -54,6 +55,9 @@ const THREAD_PICKER_ID: &str = "thread.emoji_picker.search";
 
 /// Decoration source of the mention pills: the labels of the users picked in the `@` popup.
 const PILLS: &str = "pills";
+
+/// Decoration source of the misspelled words: the words the spell checker returns, underlined.
+const SPELLING: &str = "spelling";
 
 /// Device setting of the emoji recents: a list of glyphs, most recent first.
 const RECENT_KEY: &str = "composer.emoji_recent";
@@ -110,6 +114,8 @@ pub struct State {
     pills: HashMap<u64, Pill>,
     /// The id of the next pill's decoration.
     next_pill: u64,
+    /// The spell checker of the text, `None` while there is none (see [`State::set_spell_checker`]).
+    spell: Option<Arc<SpellChecker>>,
 }
 
 /// A user picked in the `@` popup, shown as a pill: the label is the text the pill covers.
@@ -186,6 +192,7 @@ impl State {
             send_unparsed: false,
             pills: HashMap::new(),
             next_pill: 0,
+            spell: None,
         }
     }
 }
@@ -269,6 +276,7 @@ impl State {
         self.save_draft();
         self.editor.clear();
         self.clear_pills();
+        self.recheck_spelling();
         self.mode = Mode::Normal;
         self.pending_reply = None;
         self.command_error = None;
@@ -360,6 +368,7 @@ impl State {
         }
         self.clear_pills();
         self.editor.set_text(&draft.text);
+        self.recheck_spelling();
         self.answer_autocomplete();
         if let DraftKind::Reply(event) = &draft.kind {
             self.pending_reply = Some(event.clone());
@@ -484,6 +493,7 @@ impl State {
         };
         self.clear_pills();
         self.editor.set_text(&text);
+        self.recheck_spelling();
         self.answer_autocomplete();
         self.focus_editor()
     }
@@ -925,6 +935,67 @@ impl State {
         self.pills.clear();
     }
 
+    /// Sets the spell checker of the text (see [`crate::host::Host::spell_check`]), or `None` to
+    /// underline nothing, then checks the text again.
+    pub fn set_spell_checker(&mut self, checker: Option<Arc<SpellChecker>>) {
+        self.spell = checker;
+        self.recheck_spelling();
+    }
+
+    /// The byte ranges underlined as misspelled, in the order they were set. For tests.
+    #[cfg(test)]
+    pub fn spelled_ranges(&self) -> Vec<Range<usize>> {
+        self.editor
+            .decorations(SPELLING)
+            .iter()
+            .map(|mark| mark.range.clone())
+            .collect()
+    }
+
+    /// Replaces the text without checking it, as a draft load or an edit does. For tests.
+    #[cfg(test)]
+    pub fn set_text_unchecked(&mut self, text: &str) {
+        self.editor.set_text(text);
+    }
+
+    /// Underlines the misspelled words of the text in [`SPELLING`]. A word under a mention pill is
+    /// left alone. Without a checker the source is cleared. The source holds at most
+    /// [`MAX_DECORATIONS`]: the first words beyond that stay plain.
+    pub fn recheck_spelling(&mut self) {
+        let Some(checker) = self.spell.clone() else {
+            self.editor.clear_decorations(SPELLING);
+            return;
+        };
+        let text = self.editor.text();
+        let pills: Vec<Range<usize>> = self
+            .editor
+            .decorations(PILLS)
+            .iter()
+            .map(|pill| pill.range.clone())
+            .collect();
+        let items: Vec<Decoration> = (*checker)(&text)
+            .into_iter()
+            .filter(|word| {
+                !pills
+                    .iter()
+                    .any(|pill| word.start < pill.end && pill.start < word.end)
+            })
+            .take(MAX_DECORATIONS)
+            .enumerate()
+            .map(|(index, range)| Decoration {
+                id: index as u64,
+                range,
+                severity: Severity::Error,
+                stroke: Stroke::Squiggly,
+                tooltip: None,
+            })
+            .collect();
+        if let Err(err) = self.editor.set_decorations(SPELLING, items) {
+            tracing::debug!(%err, "cannot mark the misspelled words");
+            self.editor.clear_decorations(SPELLING);
+        }
+    }
+
     /// Opens the emoji picker above the composer with the saved recents and tone, or closes it.
     /// Nothing opens while no room is open.
     fn toggle_picker(&mut self) -> Task<Message> {
@@ -1130,6 +1201,7 @@ impl State {
         }
         self.editor.clear();
         self.clear_pills();
+        self.recheck_spelling();
         self.mode = Mode::Normal;
         self.attach_open = false;
         self.command_error = None;
@@ -1294,6 +1366,7 @@ impl State {
     /// is sent for typing while the typing notifications are off.
     fn text_changed(&mut self) {
         self.command_error = None;
+        self.recheck_spelling();
         if self.room.is_none() {
             return;
         }
@@ -1327,6 +1400,7 @@ impl State {
         if editing {
             self.clear_pills();
             self.editor.set_text("");
+            self.recheck_spelling();
             self.stop_typing();
         }
         self.settle_format();
@@ -2995,5 +3069,48 @@ mod tests {
             ),
             "{cmds:?}"
         );
+    }
+
+    /// A checker that marks the words `teh` and `wrold` of any text.
+    fn checker() -> Arc<SpellChecker> {
+        Arc::new(|text: &str| {
+            ["teh", "wrold"]
+                .iter()
+                .filter_map(|word| text.find(word).map(|at| at..at + word.len()))
+                .collect()
+        })
+    }
+
+    #[test]
+    fn spelling_marks_the_words_the_checker_returns() {
+        let mut state = open();
+        state.set_spell_checker(Some(checker()));
+        state.editor.set_text("teh cat wrold");
+        state.recheck_spelling();
+        assert_eq!(state.spelled_ranges(), vec![0..3, 8..13]);
+        let first = &state.editor.decorations(SPELLING)[0];
+        assert_eq!(first.severity, Severity::Error);
+        assert_eq!(first.stroke, Stroke::Squiggly);
+    }
+
+    #[test]
+    fn spelling_skips_pills() {
+        let mut state = open();
+        state.set_spell_checker(Some(checker()));
+        state.editor.set_text("hi Bob teh");
+        state.add_pill(3..6, "@bob:example.org", "Bob");
+        state.set_spell_checker(Some(Arc::new(|_: &str| vec![3..6, 7..10])));
+        assert_eq!(state.spelled_ranges(), vec![7..10]);
+    }
+
+    #[test]
+    fn spelling_cleared_without_checker() {
+        let mut state = open();
+        state.set_spell_checker(Some(checker()));
+        state.editor.set_text("teh");
+        state.recheck_spelling();
+        assert_eq!(state.spelled_ranges(), vec![0..3]);
+        state.set_spell_checker(None);
+        assert!(state.spelled_ranges().is_empty());
     }
 }

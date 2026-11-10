@@ -12,7 +12,8 @@ use lattice_core::api::rooms::{ChatCategory, NotifyMode, RoomsCmd, RoomsEvt};
 use lattice_core::api::search::{IndexState, SearchCmd, SearchEvt};
 use lattice_core::api::session::{EmailValidation, Password};
 use lattice_core::api::settings::{
-    DEVELOPER_MODE, EVENT_INDEXING, SEND_READ_RECEIPTS, SettingLevel,
+    DEVELOPER_MODE, EVENT_INDEXING, HARDWARE_ACCELERATION, MINIMISE_TO_TRAY, SEND_READ_RECEIPTS,
+    SPELL_CHECK, SPELL_CHECK_LANGUAGES, START_MINIMISED, SettingLevel,
 };
 use lattice_core::api::{
     Area, Command, CryptoCmd, CryptoEvt, DeviceId, ErrorKind, Event, RequestId, SessionCmd,
@@ -20,9 +21,11 @@ use lattice_core::api::{
 };
 use ui::app;
 use ui::extensions::{ExtCtx, Extensions};
+use ui::host::{AutostartState, SpellLanguages};
 use ui::screens::call;
 use ui::screens::extras;
 use ui::screens::user_settings::account;
+use ui::screens::user_settings::desktop::{self, DesktopHost};
 use ui::screens::user_settings::encryption;
 use ui::screens::user_settings::notifications;
 use ui::screens::user_settings::preferences;
@@ -76,7 +79,11 @@ use crate::registry::{Page, PageMsg, PageView};
 /// defaults of the others; `preferences_loading`: no answer yet; `preferences_failed`: the read
 /// fails; `preferences_set_failed`: a switch is refused and shown back as it was stored;
 /// `preferences_switched`: some stored choices switched from the defaults) and the Sidebar tab
-/// (`sidebar`: Home not showing all rooms; `sidebar_all_rooms_on`: it shows all rooms).
+/// (`sidebar`: Home not showing all rooms; `sidebar_all_rooms_on`: it shows all rooms), and the
+/// Desktop tab (`desktop`: the start at login, the tray icon, the hardware acceleration and the
+/// spell check on, with the dictionaries; `desktop_minimal`: no tray icon, no start at login (the
+/// host cannot set it), spell check off; `desktop_failed`: the reads fail and the start at login
+/// cannot be read).
 pub fn page() -> Page {
     Page {
         name: "user_settings",
@@ -107,6 +114,9 @@ pub fn page() -> Page {
             "preferences_switched",
             "sidebar",
             "sidebar_all_rooms_on",
+            "desktop",
+            "desktop_minimal",
+            "desktop_failed",
             "security",
             "security_loading",
             "security_empty",
@@ -175,6 +185,7 @@ fn build(fixture: &str) -> Box<dyn PageView> {
         | "notifications_long"
         | "notifications_change_failed" => Some(Section::Notifications),
         "labs" | "labs_failed" => Some(Section::Labs),
+        "desktop" | "desktop_minimal" | "desktop_failed" => Some(Section::Desktop),
         "help" => Some(Section::Help),
         "preferences"
         | "preferences_loading"
@@ -231,6 +242,11 @@ fn build(fixture: &str) -> Box<dyn PageView> {
         let _ = state.update(Message::Select(section));
     }
     answer_loads(&mut state, fixture);
+    if matches!(fixture, "desktop" | "desktop_minimal" | "desktop_failed") {
+        let _ = state.update(Message::Desktop(desktop::Message::HostLoaded(
+            desktop_host(fixture),
+        )));
+    }
     let mut page = SettingsPage {
         state,
         ext: Extensions::new(),
@@ -516,6 +532,7 @@ fn answer_loads(state: &mut State, fixture: &str) {
             | "security_invites_busy"
     );
     let appearance = matches!(fixture, "appearance" | "appearance_dark");
+    let desktop = matches!(fixture, "desktop" | "desktop_minimal" | "desktop_failed");
     let encryption = fixture.starts_with("encryption");
     let sessions = fixture.starts_with("sessions");
     let preferences = matches!(
@@ -681,6 +698,19 @@ fn answer_loads(state: &mut State, fixture: &str) {
                 request,
                 key,
                 level,
+            }) if desktop && is_desktop_key(&key) => match fixture {
+                "desktop_failed" => failure(Area::Settings, request),
+                _ => Event::Settings(SettingsEvt::Value {
+                    request,
+                    value: Some(desktop_value(fixture, &key)),
+                    key,
+                    level,
+                }),
+            },
+            Command::Settings(SettingsCmd::Get {
+                request,
+                key,
+                level,
             }) if appearance || encryption || sessions => {
                 let value = fixtures::appearance_values(dark)
                     .into_iter()
@@ -696,6 +726,63 @@ fn answer_loads(state: &mut State, fixture: &str) {
             _ => continue,
         };
         state.on_event(&event);
+    }
+}
+
+/// The stored value of a Desktop tab setting in its fixture. `desktop_minimal` starts minimised and
+/// has spell check off; the other fixtures keep the defaults, with the spell check languages set to
+/// the two dictionaries the host lists.
+fn desktop_value(fixture: &str, key: &str) -> serde_json::Value {
+    if key == SPELL_CHECK_LANGUAGES {
+        return serde_json::json!(["en_US", "fr_FR"]);
+    }
+    let minimal = fixture == "desktop_minimal";
+    // The other keys are the switches: only the start minimised is on in the minimal look.
+    let on = if key == START_MINIMISED.key {
+        minimal
+    } else {
+        !minimal
+    };
+    serde_json::json!(on)
+}
+
+/// Whether `key` is one of the settings the Desktop tab reads. The other reads a fixture queues
+/// (the tabs the dialog opens with) are not answered here.
+fn is_desktop_key(key: &str) -> bool {
+    [
+        START_MINIMISED.key,
+        MINIMISE_TO_TRAY.key,
+        HARDWARE_ACCELERATION.key,
+        SPELL_CHECK.key,
+        SPELL_CHECK_LANGUAGES,
+    ]
+    .contains(&key)
+}
+
+/// What the host tells the Desktop tab of `fixture`: the dictionaries of the system (English and
+/// French, English active); no tray icon and no start at login in `desktop_minimal`; the start at
+/// login cannot be read in `desktop_failed`.
+fn desktop_host(fixture: &str) -> DesktopHost {
+    let languages = SpellLanguages {
+        available: ["en_GB", "en_US", "fr_FR"].map(str::to_owned).to_vec(),
+        active: vec!["en_US".to_owned()],
+    };
+    match fixture {
+        "desktop_minimal" => DesktopHost {
+            autostart: Ok(AutostartState::Unsupported),
+            languages,
+            tray: false,
+        },
+        "desktop_failed" => DesktopHost {
+            autostart: Err("The start at login cannot be read.".to_owned()),
+            languages,
+            tray: true,
+        },
+        _ => DesktopHost {
+            autostart: Ok(AutostartState::Disabled),
+            languages,
+            tray: true,
+        },
     }
 }
 
@@ -750,6 +837,8 @@ impl SettingsPage {
                 Intent::OpenVerification(entry) => format!("intent: open verification {entry:?}"),
                 Intent::PickKeysFile => "intent: pick keys file".to_owned(),
                 Intent::SaveKeysFile => "intent: save keys file".to_owned(),
+                Intent::LoadDesktop => "intent: load desktop".to_owned(),
+                Intent::SetAutostart(on) => format!("intent: set autostart {on}"),
             };
             self.log.push(line);
         }
@@ -946,6 +1035,7 @@ mod tests {
         assert!(out.contains("Security & Privacy"), "{out}");
         assert!(out.contains("Encryption"), "{out}");
         assert!(out.contains("Appearance"), "{out}");
+        assert!(out.contains("Desktop"), "{out}");
         assert!(out.contains("Keyboard"), "{out}");
         assert!(!out.contains("Extensions"), "{out}");
     }
@@ -1178,6 +1268,122 @@ mod tests {
         use ui::screens::user_settings::labs::Message::Toggle;
         // The reads failed: the switches are disabled until the tab is selected again.
         let log = labs_log("labs_failed", Toggle(DEVELOPER_MODE, false));
+        assert!(!log.iter().any(|line| line.starts_with("cmd: ")), "{log:?}");
+    }
+
+    /// Applies a Desktop message to the page of `fixture` as the view sends it, and returns the log
+    /// of what it queued. The switches have no text in the dump, so the log is what is checked.
+    fn desktop_log(fixture: &str, message: desktop::Message) -> Vec<String> {
+        let mut page = build(fixture);
+        page.take_log();
+        page.update(&PageMsg::new(app::Message::UserSettings(Message::Desktop(
+            message,
+        ))));
+        page.take_log()
+    }
+
+    #[test]
+    fn desktop_shows_the_startup_and_spell_groups() {
+        let out = dump("desktop");
+        assert!(out.contains("Start-up and window behaviour"), "{out}");
+        assert!(out.contains("Spell check"), "{out}");
+        assert!(
+            out.contains("Takes effect the next time Lattice starts."),
+            "{out}"
+        );
+        assert!(!out.contains("Could not read these settings"), "{out}");
+        assert!(!out.contains("Could not read whether"), "{out}");
+    }
+
+    #[test]
+    fn desktop_asks_the_host_on_selection() {
+        // The reads the tab queues are answered by the fixture, so only the host request is logged.
+        let mut page = build("desktop");
+        let log = page.take_log();
+        assert!(
+            log.iter().any(|line| line == "intent: load desktop"),
+            "{log:?}"
+        );
+        assert!(!log.iter().any(|line| line.starts_with("cmd: ")), "{log:?}");
+    }
+
+    #[test]
+    fn desktop_minimal_has_no_autostart_to_set() {
+        // The host cannot set the start at login here: the switch is not shown and asks nothing.
+        let log = desktop_log("desktop_minimal", desktop::Message::SetAutostart(true));
+        assert!(
+            !log.iter()
+                .any(|line| line.starts_with("intent: set autostart")),
+            "{log:?}"
+        );
+        let out = dump("desktop_minimal");
+        assert!(out.contains("Start-up and window behaviour"), "{out}");
+        assert!(!out.contains("Could not read whether"), "{out}");
+    }
+
+    #[test]
+    fn desktop_autostart_switch_asks_the_host() {
+        let log = desktop_log("desktop", desktop::Message::SetAutostart(true));
+        assert!(
+            log.iter().any(|line| line == "intent: set autostart true"),
+            "{log:?}"
+        );
+    }
+
+    #[test]
+    fn desktop_toggle_writes_the_device_setting() {
+        use lattice_core::api::settings::START_MINIMISED;
+        let log = desktop_log("desktop", desktop::Message::Toggle(START_MINIMISED, true));
+        let write = log
+            .iter()
+            .find(|line| line.starts_with("cmd: "))
+            .expect("a write");
+        assert!(write.contains("key: \"Lattice.startMinimised\""), "{log:?}");
+        assert!(write.contains("level: Device"), "{log:?}");
+        assert!(write.contains("value: Bool(true)"), "{log:?}");
+    }
+
+    #[test]
+    fn desktop_language_toggle_writes_the_sorted_array() {
+        let log = desktop_log(
+            "desktop",
+            desktop::Message::ToggleLanguage("en_GB".to_owned(), true),
+        );
+        let write = log
+            .iter()
+            .find(|line| line.starts_with("cmd: "))
+            .expect("a write");
+        assert!(
+            write.contains("key: \"Lattice.spellCheckLanguages\""),
+            "{log:?}"
+        );
+        assert!(
+            write.contains("Array [String(\"en_GB\"), String(\"en_US\"), String(\"fr_FR\")]"),
+            "{log:?}"
+        );
+    }
+
+    #[test]
+    fn desktop_failed_says_so_and_offers_retry() {
+        let out = dump("desktop_failed");
+        assert!(
+            out.contains("Could not read these settings. Select the tab again to retry."),
+            "{out}"
+        );
+        assert!(
+            out.contains("Could not read whether Lattice starts at login."),
+            "{out}"
+        );
+    }
+
+    #[test]
+    fn desktop_failed_switches_write_nothing() {
+        use lattice_core::api::settings::START_MINIMISED;
+        // The reads failed: the switches are disabled until the tab is selected again.
+        let log = desktop_log(
+            "desktop_failed",
+            desktop::Message::Toggle(START_MINIMISED, true),
+        );
         assert!(!log.iter().any(|line| line.starts_with("cmd: ")), "{log:?}");
     }
 

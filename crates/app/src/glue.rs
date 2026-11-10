@@ -8,6 +8,7 @@ use std::sync::Arc;
 use std::sync::mpsc as std_mpsc;
 use std::time::Duration;
 
+use platform::autostart::{Autostart, AutostartError, SystemAutostart};
 #[cfg(not(target_os = "linux"))]
 use platform::badge::NoopBadge;
 use platform::badge::{Badge, UnreadBadge};
@@ -16,11 +17,21 @@ use platform::badge::{Deduplicating, linux::LauncherBadge};
 use platform::clipboard::{Clipboard, SystemClipboard};
 use platform::instance::ForwardedArgs;
 use platform::notifications::{DesktopNotifier, Notification, Notifier};
+use platform::spellcheck::SpellService;
 use platform::tray::{Tray, TrayEvent, TrayState};
 use platform::window::WindowState;
 use tokio::runtime::Handle;
 use tokio::sync::{mpsc, watch};
-use ui::host::{ClipboardImage, HostEvent, HostNotification, WindowGeometry, WindowInit};
+use ui::host::{
+    AutostartState, ClipboardImage, HostEvent, HostNotification, SpellChecker, SpellLanguages,
+    WindowGeometry, WindowInit,
+};
+
+/// The Host's read of the login entry: its state, or the OS message when it cannot be read.
+pub type ReadAutostart = Arc<dyn Fn() -> Result<AutostartState, String> + Send + Sync>;
+
+/// The Host's change of the login entry: enables or disables it, or gives the OS message.
+pub type WriteAutostart = Arc<dyn Fn(bool) -> Result<(), String> + Send + Sync>;
 
 /// How long the window must stay still before its state is written. Moves and resizes come in
 /// bursts while the user drags or resizes.
@@ -223,6 +234,94 @@ pub fn start_tray(events: mpsc::UnboundedSender<HostEvent>) -> Option<Arc<dyn Tr
 #[cfg(not(all(feature = "tray", target_os = "linux")))]
 pub fn start_tray(_events: mpsc::UnboundedSender<HostEvent>) -> Option<Arc<dyn Tray>> {
     None
+}
+
+/// The login entry of this profile, as the Host reads and sets it. `profile` is the profile of the
+/// login launch. With `in_profile_dir` (`--profile-dir`) there is no entry: the login launch could
+/// not find that directory, so the state is `Unsupported` and a change fails. Without a mechanism
+/// on this system it is the same, with a warning.
+pub fn autostart(profile: Option<&str>, in_profile_dir: bool) -> (ReadAutostart, WriteAutostart) {
+    let entry = if in_profile_dir {
+        Err(AutostartError::Unsupported)
+    } else {
+        SystemAutostart::new(profile)
+    };
+    match entry {
+        Ok(entry) => {
+            let entry = Arc::new(entry);
+            let reader = Arc::clone(&entry);
+            (
+                Arc::new(move || autostart_state(reader.is_enabled())),
+                Arc::new(move |enabled: bool| {
+                    entry.set_enabled(enabled).map_err(|err| err.to_string())
+                }),
+            )
+        }
+        Err(err) => {
+            tracing::warn!(%err, "autostart is not available");
+            let message = err.to_string();
+            (
+                Arc::new(|| -> Result<AutostartState, String> { Ok(AutostartState::Unsupported) }),
+                Arc::new(move |_enabled: bool| Err(message.clone())),
+            )
+        }
+    }
+}
+
+/// The state the Host reports for an `is_enabled` answer: the state, or the OS message when the
+/// entry cannot be read.
+fn autostart_state(read: Result<bool, AutostartError>) -> Result<AutostartState, String> {
+    match read {
+        Ok(true) => Ok(AutostartState::Enabled),
+        Ok(false) => Ok(AutostartState::Disabled),
+        Err(AutostartError::Unsupported) => Ok(AutostartState::Unsupported),
+        Err(AutostartError::Os(message)) => Err(message),
+    }
+}
+
+/// The callback the spell check runs once its dictionaries are loaded: tells the UI, which checks
+/// the composers again.
+pub fn spell_ready(events: mpsc::UnboundedSender<HostEvent>) -> impl FnOnce() + Send + 'static {
+    move || {
+        let _ = events.send(HostEvent::SpellCheckReady);
+    }
+}
+
+/// The Host's list of the spell check dictionaries: those installed, and those loaded now.
+/// Blocking (it scans the dictionary folders).
+pub fn spell_languages(spell: SpellService) -> Arc<dyn Fn() -> SpellLanguages + Send + Sync> {
+    Arc::new(move || SpellLanguages {
+        available: spell.available(),
+        active: spell.active(),
+    })
+}
+
+/// The Host's spell check settings: loads the dictionaries in the background (or drops them), then
+/// the UI is told with [`HostEvent::SpellCheckReady`].
+pub fn configure_spell_check(
+    spell: SpellService,
+    events: mpsc::UnboundedSender<HostEvent>,
+) -> Arc<dyn Fn(bool, Option<Vec<String>>) + Send + Sync> {
+    Arc::new(move |enabled: bool, languages: Option<Vec<String>>| {
+        spell.configure(enabled, languages, spell_ready(events.clone()));
+    })
+}
+
+/// The Host's spell checker: the misspelled words of a text, from the loaded dictionaries.
+pub fn spell_checker(spell: SpellService) -> Arc<SpellChecker> {
+    Arc::new(move |text: &str| spell.check(text))
+}
+
+/// Shows or hides the tray icon. Without a tray there is nothing to show or hide. A failure is
+/// logged: the Linux tray applies the change later, on its own thread.
+pub fn tray_visibility(tray: Option<Arc<dyn Tray>>) -> Arc<dyn Fn(bool) + Send + Sync> {
+    Arc::new(move |visible: bool| {
+        if let Some(tray) = &tray
+            && let Err(err) = tray.set_visible(visible)
+        {
+            tracing::warn!(%err, "cannot show or hide the tray icon");
+        }
+    })
 }
 
 /// The clipboard image reader: the system clipboard, read when the UI asks.

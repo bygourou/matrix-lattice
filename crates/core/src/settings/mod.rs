@@ -154,14 +154,19 @@ pub(crate) fn task_failed(err: tokio::task::JoinError) -> SettingsError {
 /// core runs (the app needs the window settings before it opens its window). Blocking.
 /// `default` when the setting is unset, not a boolean, or the file cannot be read (logged).
 pub fn read_device_bool(data_dir: &std::path::Path, key: &str, default: bool) -> bool {
+    read_device_value(data_dir, key)
+        .and_then(|value| value.as_bool())
+        .unwrap_or(default)
+}
+
+/// Reads a device-level setting from the settings file under `data_dir`, before any core runs.
+/// Blocking. `None` when the setting is unset or the file cannot be read (logged).
+pub fn read_device_value(data_dir: &std::path::Path, key: &str) -> Option<serde_json::Value> {
     match SettingsStore::open(data_dir.join(FILE_NAME)) {
-        Ok(store) => store
-            .get(&SettingLevel::Device, key)
-            .and_then(|value| value.as_bool())
-            .unwrap_or(default),
+        Ok(store) => store.get(&SettingLevel::Device, key),
         Err(err) => {
             tracing::warn!(%err, key, "settings file unreadable, using the default");
-            default
+            None
         }
     }
 }
@@ -395,6 +400,20 @@ mod tests {
         assert!(!read_device_bool(dir.path(), "a", true));
         fs::write(dir.path().join(FILE_NAME), "{ not json").unwrap();
         assert!(read_device_bool(dir.path(), "a", true));
+    }
+
+    #[test]
+    fn read_device_value_reads_the_file_or_none() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(read_device_value(dir.path(), "langs"), None);
+        let store = SettingsStore::open(dir.path().join(FILE_NAME)).unwrap();
+        store
+            .set(&SettingLevel::Device, "langs", json!(["en_US"]))
+            .unwrap();
+        assert_eq!(
+            read_device_value(dir.path(), "langs"),
+            Some(json!(["en_US"]))
+        );
     }
 
     #[tokio::test]
