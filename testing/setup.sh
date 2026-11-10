@@ -32,6 +32,8 @@ cfg.update({
     "rc_invites": {"per_room": fast, "per_user": fast, "per_issuer": fast},
     "rc_room_creation": fast,
     "rc_login": {"address": fast, "account": fast, "failed_attempts": fast},
+    # Synapse denies room directory publication by default since 1.164 (F44 e2e).
+    "room_list_publication_rules": [{"action": "allow"}],
 })
 yaml.safe_dump(cfg, open(path, "w"), sort_keys=False)
 EOF
