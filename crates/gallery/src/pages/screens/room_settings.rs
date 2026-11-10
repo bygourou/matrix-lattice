@@ -135,7 +135,7 @@ fn build(fixture: &str) -> Box<dyn PageView> {
     let mut page = SettingsPage {
         state,
         ext: Extensions::new(),
-        extras: extras::State,
+        extras: extras::State::default(),
         call: call::State,
         log: Vec::new(),
     };

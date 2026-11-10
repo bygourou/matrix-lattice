@@ -131,7 +131,7 @@ fn tiles_page(fixture: &str, ext: Extensions) -> TilesPage {
         items,
         state,
         ext,
-        extras: extras::State,
+        extras: extras::State::default(),
         call: call::State,
         log: Vec::new(),
     }

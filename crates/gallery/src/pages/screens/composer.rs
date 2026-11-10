@@ -80,7 +80,7 @@ fn build(fixture: &str) -> Box<dyn PageView> {
     Box::new(ComposerPage {
         state,
         extensions: Extensions::new(),
-        extras: extras::State,
+        extras: extras::State::default(),
         call: call::State,
         log: Vec::new(),
     })
