@@ -18,7 +18,7 @@ use lattice_core::api::search::SearchCmd;
 use lattice_core::api::settings::{
     EVENT_INDEXING, MINIMISE_TO_TRAY, SPELL_CHECK, SPELL_CHECK_LANGUAGES,
 };
-use lattice_core::api::timeline::{EventKey, TimelineItem};
+use lattice_core::api::timeline::{EventKey, TimelineCmd, TimelineItem};
 use lattice_core::api::{
     Command, CoreHandle, CryptoEvt, Event, EventId, ListDiff, ListKey, RequestId, RoomId, RoomsCmd,
     RoomsEvt, SessionEvt, SettingLevel, SettingsCmd, SettingsEvt, UserId,
@@ -1130,7 +1130,21 @@ impl App {
         for cmd in self.dialogs.quick_switcher.take_outbox() {
             self.send(cmd);
         }
-        for cmd in self.composer.take_outbox() {
+        let composer_cmds = self.composer.take_outbox();
+        // The composer sends to the open room only: a message it queued is the user's own.
+        if composer_cmds.iter().any(|cmd| {
+            matches!(
+                cmd,
+                Command::Timeline(
+                    TimelineCmd::SendText { .. }
+                        | TimelineCmd::Reply { .. }
+                        | TimelineCmd::SendAttachment { .. }
+                )
+            )
+        }) {
+            self.room.on_own_send();
+        }
+        for cmd in composer_cmds {
             self.send(cmd);
         }
         for cmd in self.thread.take_outbox() {

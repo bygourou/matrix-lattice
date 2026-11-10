@@ -54,6 +54,9 @@ impl AreaHandler for TimelineHandler {
                 room,
                 timestamp_ms,
             } => jump::find_event_at(request, room, timestamp_ms, ctx).await,
+            TimelineCmd::GetFullyRead { request, room } => {
+                jump::fully_read(request, room, ctx).await
+            }
             TimelineCmd::SendText {
                 request,
                 room,

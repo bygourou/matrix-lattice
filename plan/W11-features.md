@@ -312,10 +312,16 @@ New items from wave 6's gaps:
 - [ ] **F37 Polls, rest**: create and end polls in threads; poll edits; poll history dialog;
   optimistic vote counts; only show an end sent by the poll's sender (needs the end sender, which
   `PollState` does not keep: SDK note in plan/sdk-notes/timeline.md).
-- [ ] **F38 Jump, rest**: core serialises `TimelineCmd::Focus` per room (runtime spawns each
+- [x] **F38 Jump, rest** (part): core serialises `TimelineCmd::Focus` per room (runtime spawns each
   command, so answers can arrive out of order; the ui queues one focus at a time meanwhile);
   jump to date in threads; a calendar picker instead of the YYYY-MM-DD field; the highlight clears
   on send or after a few seconds; "jump to first unread" (3.18).
+  Done (wave 7): per-room async focus lock in the registry; an older request reaching it after a
+  newer one was applied gets `ErrorKind::Other("superseded by a newer focus")` (the ui stays silent).
+  Contract `TimelineCmd::GetFullyRead` → `TimelineEvt::FullyRead { event: Option<EventId> }` (m.fully_read).
+  The highlight clears after 5 s or on an own send; "Jump to first unread" shows when the room has
+  unreads and the marker is not loaded, and jumps through GetFullyRead. Left for wave 8: jump to
+  date in threads; the calendar picker (iced_aw is behind the ui `aw` feature, a W9 decision).
 - Not touched in wave 6: `list.rs`, `runtime.rs`, `Cargo.toml`, `crates/platform`.
 
 ## OS settings tabs (wave 7, Em: W7 paused, the lane owns platform and app sources)

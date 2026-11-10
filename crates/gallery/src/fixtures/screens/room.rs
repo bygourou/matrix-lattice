@@ -184,6 +184,28 @@ pub fn left_room() -> RoomSummary {
     room("!old:lattice.test", "Old project", Membership::Left)
 }
 
+/// The joined room with unread messages, whose read marker is not loaded (see
+/// [`timeline_without_marker`]).
+pub fn unread_room() -> RoomSummary {
+    RoomSummary {
+        unread_count: UNREAD as u64,
+        ..joined_room()
+    }
+}
+
+/// [`timeline`] without its read marker: the marker is older than the loaded rows.
+pub fn timeline_without_marker() -> Vec<TimelineItem> {
+    timeline()
+        .into_iter()
+        .filter(|item| {
+            !matches!(
+                item.kind,
+                TimelineItemKind::Virtual(VirtualItem::ReadMarker)
+            )
+        })
+        .collect()
+}
+
 /// The timeline of the joined room: a day divider, the messages, and the read marker
 /// before the last few of them.
 pub fn timeline() -> Vec<TimelineItem> {

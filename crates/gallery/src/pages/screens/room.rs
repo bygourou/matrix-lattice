@@ -28,7 +28,8 @@ const TYPING_ROWS: usize = 4;
 /// joined room with the jump-to-date dialog open, and a day refused with its error line, F34b),
 /// and `date_entry_empty` (the same dialog, empty and without an error line), and `focused` (the
 /// joined room after a jump to an event above the live end: the event is highlighted and the
-/// "Jump to present" button shows, F27).
+/// "Jump to present" button shows, F27), and `unread` (the joined room with unread messages and
+/// no read marker loaded: the "Jump to first unread message" button shows, F38c).
 pub fn page() -> Page {
     Page {
         name: "room",
@@ -45,6 +46,7 @@ pub fn page() -> Page {
             "date_entry_invalid",
             "date_entry_empty",
             "focused",
+            "unread",
         ],
         build,
     }
@@ -121,6 +123,10 @@ fn build(fixture: &str) -> Box<dyn PageView> {
                 let _ = state.on_event(&Event::Timeline(TimelineEvt::Focused { request, room }));
             }
             let _ = state.on_diff(ListDiff::Reset(fixtures::timeline()));
+        }
+        "unread" => {
+            state.open(fixtures::unread_room());
+            let _ = state.on_diff(ListDiff::Reset(fixtures::timeline_without_marker()));
         }
         "left" => state.open(fixtures::left_room()),
         "date_entry_empty" | "date_entry_invalid" => {
@@ -320,6 +326,12 @@ mod tests {
         let out = dump_uncapped("focused");
         assert!(out.contains("Jump to present"), "{out}");
         assert!(out.contains("Does the room list still fit"), "{out}");
+    }
+
+    #[test]
+    fn unread_without_marker_shows_the_jump_to_unread_button() {
+        let out = dump_uncapped("unread");
+        assert!(out.contains("Jump to first unread message"), "{out}");
     }
 
     #[test]

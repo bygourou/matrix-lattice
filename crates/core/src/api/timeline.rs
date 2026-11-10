@@ -781,6 +781,14 @@ pub enum TimelineCmd {
         /// The poll (`EventKey::Remote`).
         poll: EventKey,
     },
+    /// Looks up the room's `m.fully_read` read marker in the account data; answers
+    /// [`TimelineEvt::FullyRead`].
+    GetFullyRead {
+        /// Echoed back in the answer.
+        request: RequestId,
+        /// The room.
+        room: RoomId,
+    },
 }
 
 /// Events from the timeline area.
@@ -936,6 +944,16 @@ pub enum TimelineEvt {
         thread: Option<EventId>,
         /// The stored draft, if any.
         draft: Option<Draft>,
+    },
+    /// Answer to [`TimelineCmd::GetFullyRead`]: the event of the read marker, or `None` when
+    /// the account has no `m.fully_read` marker for the room.
+    FullyRead {
+        /// The request being answered.
+        request: RequestId,
+        /// The room.
+        room: RoomId,
+        /// The event the read marker is at.
+        event: Option<EventId>,
     },
 }
 
