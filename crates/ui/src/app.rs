@@ -1047,16 +1047,7 @@ impl App {
             tasks.push(self.room_intent(intent));
         }
         for intent in self.room_list.take_intents() {
-            match intent {
-                screens::room_list::Intent::OpenSettings(room) => {
-                    let is_space = self.room_is_space(&room);
-                    self.open_room_settings(room, is_space);
-                }
-                screens::room_list::Intent::OpenNotifications => {
-                    tasks.push(self.open_notifications());
-                }
-                intent => tracing::debug!(?intent, "room list intent: its dialogs are 6.10a"),
-            }
+            tasks.push(self.room_list_intent(intent));
         }
         for intent in self.shell.take_intents() {
             self.open_intent(intent);
@@ -1277,10 +1268,32 @@ impl App {
         Task::batch([jump, open])
     }
 
+    /// Handles what the room list asks for: its settings and notifications, and its compose menu
+    /// entries (their dialogs are 6.10a). The home page's buttons come here too (see
+    /// [`Self::room_intent`]), so they do what the compose menu does.
+    fn room_list_intent(&mut self, intent: screens::room_list::Intent) -> Task<Message> {
+        use screens::room_list::Intent;
+        match intent {
+            Intent::OpenSettings(room) => {
+                let is_space = self.room_is_space(&room);
+                self.open_room_settings(room, is_space);
+                Task::none()
+            }
+            Intent::OpenNotifications => self.open_notifications(),
+            intent => {
+                tracing::debug!(?intent, "room list intent: its dialogs are 6.10a");
+                Task::none()
+            }
+        }
+    }
+
     /// Handles what the room view asks for. Its composer and upload intents are 6.5.
     fn room_intent(&mut self, intent: screens::room::Intent) -> Task<Message> {
         use screens::room::Intent;
         match intent {
+            Intent::StartChat => self.room_list_intent(screens::room_list::Intent::StartChat),
+            Intent::ExploreRooms => self.room_list_intent(screens::room_list::Intent::ExploreRooms),
+            Intent::NewRoom => self.room_list_intent(screens::room_list::Intent::NewRoom),
             Intent::ToggleRightPanel => self
                 .shell
                 .update(screens::shell::Message::ToggleRightPanel)

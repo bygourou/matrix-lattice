@@ -401,6 +401,14 @@ tokens. Before/after shots in `target/shots/before/` and `target/shots/`. Commit
 - [x] **D4 Composer**: "Markdown · Disable Markdown" line gone (Preferences "Enable Markdown"
   drives the format); editor first, then formatting, emoji, attach and the accent send disc;
   Element's radius, padding and height. Gap: the formatting toolbar is still its own row above.
-- [ ] **D5 App chrome**: Secure Backup banner as a toast; room header icon sizes; space bar;
-  home page (welcome + quick actions) instead of "No room selected".
+- [x] **D5a Toasts and space bar**: verify / Secure Backup / recovery key banners are Element
+  toasts over the room list; slim offline strip; 68 px space panel with a selected highlight.
+  Gaps: the Home tile's selected state is invisible (the selected token equals its tile colour);
+  nested space rows (chevron + tile = 72 px) overflow the 68 px bar; no user avatar on the
+  settings button; no Dismiss on toasts; the offline strip is full width, not in the room list.
+- [x] **D5b Home page and room header**: Element's home page (logo, welcome, Send a Direct
+  Message / Explore Public Rooms / Create a Group Chat tiles) instead of "No room selected";
+  64 px room header with 32 px icon buttons. Gaps: the tiles route like the room list's compose
+  menu, whose Start chat / New room / Explore entries only log today (their dialogs, 6.10a,
+  were never built: a feature task, not design); heading 24 px vs Element's 32; no header hover.
 - [ ] **D6 The rest**: dialogs, settings, menus, right panel (shared look via tokens and widgets).
