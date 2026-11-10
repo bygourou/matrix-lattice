@@ -8,6 +8,7 @@
 pub mod create_poll;
 pub mod end_poll;
 pub mod forward;
+pub mod help;
 pub mod report;
 pub mod source;
 
@@ -37,6 +38,7 @@ enum Shown {
     Report,
     CreatePoll,
     EndPoll,
+    Help,
 }
 
 /// Screen state: the shown dialog, and the state of each dialog.
@@ -54,6 +56,8 @@ pub struct State {
     create_poll: create_poll::State,
     /// The end poll dialog.
     end_poll: end_poll::State,
+    /// The command help dialog's text, built when it opens.
+    help: help::Content,
 }
 
 /// Screen messages: one variant per dialog.
@@ -67,9 +71,18 @@ pub enum Message {
     CreatePoll(create_poll::Message),
     /// A message of the end poll dialog.
     EndPoll(end_poll::Message),
+    /// A message of the command help dialog.
+    Help(help::Message),
 }
 
 impl State {
+    /// Opens the command help dialog (`/help`). It has no state of its own.
+    pub fn open_help(&mut self) {
+        self.close();
+        self.help = help::content();
+        self.shown = Some(Shown::Help);
+    }
+
     /// Opens the forward dialog for `message`, to one of `rooms` (the joined rooms are kept).
     pub fn open_forward(&mut self, message: MessageRef, rooms: &[RoomSummary]) {
         self.close();
@@ -144,7 +157,7 @@ impl State {
                     self.close();
                 }
             }
-            None => {}
+            Some(Shown::Help) | None => {}
         }
     }
 
@@ -165,7 +178,8 @@ impl State {
             // Cancel closes the dialog: the parent holds which dialog is shown.
             Message::Report(report::Message::Cancel)
             | Message::CreatePoll(create_poll::Message::Cancel)
-            | Message::EndPoll(end_poll::Message::Cancel) => self.close(),
+            | Message::EndPoll(end_poll::Message::Cancel)
+            | Message::Help(help::Message::Close) => self.close(),
             Message::Report(m) => self.report.update(m),
             Message::CreatePoll(m) => self.create_poll.update(m),
             Message::EndPoll(m) => self.end_poll.update(m),
@@ -180,6 +194,7 @@ impl State {
             Some(Shown::Report) => t!("w11-report-title"),
             Some(Shown::CreatePoll) => t!("w11-poll-create-title"),
             Some(Shown::EndPoll) => t!("w11-poll-end-title"),
+            Some(Shown::Help) => t!("w11-slash-help-title"),
             None => String::new(),
         }
     }
@@ -192,6 +207,7 @@ impl State {
             Some(Shown::Report) => self.report.view().map(Message::Report),
             Some(Shown::CreatePoll) => self.create_poll.view().map(Message::CreatePoll),
             Some(Shown::EndPoll) => self.end_poll.view().map(Message::EndPoll),
+            Some(Shown::Help) => help::view(&self.help).map(Message::Help),
             None => text("").into(),
         }
     }
@@ -296,6 +312,15 @@ mod tests {
         };
         assert!(state.is_open());
         state.on_event(&Event::Timeline(TimelineEvt::Done { request }));
+        assert!(!state.is_open());
+    }
+
+    #[test]
+    fn help_close_closes_dialog() {
+        let mut state = State::default();
+        state.open_help();
+        assert!(state.is_open());
+        state.update(Message::Help(help::Message::Close));
         assert!(!state.is_open());
     }
 

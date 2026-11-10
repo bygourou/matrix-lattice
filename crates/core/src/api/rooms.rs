@@ -148,6 +148,9 @@ pub enum RoomsCmd {
         room: RoomId,
         /// Who to invite.
         user: UserId,
+        /// Sent as the invite's reason (unencrypted rooms only, see `members::invite`); `None`
+        /// sends none.
+        reason: Option<String>,
     },
     /// Kicks a member.
     KickUser {
@@ -576,6 +579,26 @@ pub enum RoomsCmd {
         request: RequestId,
         /// The room.
         room: RoomId,
+    },
+    /// Sets our display name in this room only (`None` goes back to the global name),
+    /// answered by [`RoomsEvt::ActionDone`] or `Event::Error`.
+    SetRoomNick {
+        /// Request answered by [`RoomsEvt::ActionDone`].
+        request: RequestId,
+        /// The room.
+        room: RoomId,
+        /// The new per-room name; `None` removes it.
+        name: Option<String>,
+    },
+    /// Marks the room as a direct message (`true`) or as a room (`false`), answered by
+    /// [`RoomsEvt::ActionDone`] or `Event::Error`.
+    SetDirect {
+        /// Request answered by [`RoomsEvt::ActionDone`].
+        request: RequestId,
+        /// The room.
+        room: RoomId,
+        /// Whether the room is a direct message.
+        is_direct: bool,
     },
 }
 

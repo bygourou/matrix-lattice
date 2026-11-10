@@ -17,12 +17,21 @@ use ui::widgets::composer::{self, Message as ComposerMessage};
 use crate::fixtures::widgets::autocomplete::{Start, start};
 use crate::registry::{Page, PageMsg, PageView};
 
-/// The page, with fixtures `users` (default), `rooms`, `emoji`, `commands`, `empty` (no match)
-/// and `long` (more matches than the popup shows).
+/// The page, with fixtures `users` (default), `rooms`, `emoji`, `commands`, `commands_long` (a
+/// `/` alone: more commands than the popup shows), `empty` (no match) and `long` (more matches
+/// than the popup shows).
 pub fn page() -> Page {
     Page {
         name: "autocomplete",
-        fixtures: &["users", "rooms", "emoji", "commands", "empty", "long"],
+        fixtures: &[
+            "users",
+            "rooms",
+            "emoji",
+            "commands",
+            "commands_long",
+            "empty",
+            "long",
+        ],
         build,
     }
 }
@@ -160,7 +169,15 @@ mod tests {
 
     use super::*;
 
-    const FIXTURES: [&str; 6] = ["users", "rooms", "emoji", "commands", "empty", "long"];
+    const FIXTURES: [&str; 7] = [
+        "users",
+        "rooms",
+        "emoji",
+        "commands",
+        "commands_long",
+        "empty",
+        "long",
+    ];
 
     fn dump(fixture: &str) -> String {
         let mut page = build(fixture);
@@ -221,10 +238,24 @@ mod tests {
     }
 
     #[test]
-    fn long_answers_are_capped_at_the_popup_rows() {
+    fn long_user_answers_are_cut_to_the_popup_rows() {
         let page = AutocompletePage::new("long");
         assert_eq!(page.popup.items().len(), MAX_ROWS);
+        assert_eq!(page.popup.visible().len(), MAX_ROWS);
         assert!(!dump("long").contains("Julia Costa"));
+    }
+
+    #[test]
+    fn commands_long_keeps_every_command_and_shows_a_window() {
+        let page = AutocompletePage::new("commands_long");
+        assert!(page.popup.items().len() > MAX_ROWS);
+        assert_eq!(page.popup.visible().len(), MAX_ROWS);
+        let out = dump("commands_long");
+        assert!(out.contains("shrug"), "{out}");
+        assert!(
+            !out.contains("Invite a user"),
+            "the last command is below the window:\n{out}"
+        );
     }
 
     #[test]

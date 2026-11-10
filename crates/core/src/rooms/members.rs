@@ -11,6 +11,9 @@ use std::cmp::Reverse;
 
 use matrix_sdk::deserialized_responses::TimelineEvent;
 use matrix_sdk::room::RoomMember;
+use matrix_sdk::ruma::api::client::membership::invite_user::v3::{
+    InvitationRecipient, InviteUserId, Request as InviteRequest,
+};
 use matrix_sdk::ruma::events::room::member::MembershipState;
 use matrix_sdk::ruma::events::room::power_levels::UserPowerLevel;
 use matrix_sdk::ruma::serde::Raw;
@@ -50,9 +53,34 @@ pub(super) enum Moderation {
     Unban,
 }
 
-/// Invites a user; answers `RoomsEvt::ActionDone`.
-pub(super) async fn invite(request: RequestId, room: RoomId, user: UserId, ctx: &CoreCtx) {
-    let outcome = invite_user(&room, &user, ctx).await;
+/// Invites a user, with an optional reason; answers `RoomsEvt::ActionDone`. A blank reason
+/// counts as none.
+pub(super) async fn invite(
+    request: RequestId,
+    room: RoomId,
+    user: UserId,
+    reason: Option<String>,
+    ctx: &CoreCtx,
+) {
+    let outcome = invite_user(&room, &user, non_blank(reason).as_deref(), ctx).await;
+    answer(request, outcome, ctx);
+}
+
+/// Sets our display name in one room (`None`, or a blank name, goes back to the global name);
+/// answers `RoomsEvt::ActionDone`.
+pub(super) async fn set_room_nick(
+    request: RequestId,
+    room: RoomId,
+    name: Option<String>,
+    ctx: &CoreCtx,
+) {
+    let outcome = set_nick(&room, non_blank(name), ctx).await;
+    answer(request, outcome, ctx);
+}
+
+/// Marks a room as a direct message or as a room; answers `RoomsEvt::ActionDone`.
+pub(super) async fn set_direct(request: RequestId, room: RoomId, is_direct: bool, ctx: &CoreCtx) {
+    let outcome = set_direct_flag(&room, is_direct, ctx).await;
     answer(request, outcome, ctx);
 }
 
@@ -336,10 +364,59 @@ fn parse_user(user: &UserId) -> Result<OwnedUserId, RoomsError> {
     OwnedUserId::try_from(user.as_str()).map_err(|_| RoomsError::Sdk("invalid user id".to_owned()))
 }
 
-async fn invite_user(room: &RoomId, user: &UserId, ctx: &CoreCtx) -> Result<(), RoomsError> {
+/// The value kept trimmed, or `None` when it is blank.
+fn non_blank(value: Option<String>) -> Option<String> {
+    value
+        .filter(|value| !value.trim().is_empty())
+        .map(|value| value.trim().to_owned())
+}
+
+/// Invites a user. The SDK helper `invite_user_by_id` also shares the room history with the
+/// invitee in an encrypted room; the raw request we send with a reason does not. So in an
+/// encrypted room the reason is dropped and the SDK helper is used (logged), and in an
+/// unencrypted room the raw request carries the reason.
+async fn invite_user(
+    room: &RoomId,
+    user: &UserId,
+    reason: Option<&str>,
+    ctx: &CoreCtx,
+) -> Result<(), RoomsError> {
     let room = find_room(room, ctx)?;
     let user = parse_user(user)?;
-    room.invite_user_by_id(&user)
+    let reason = match reason {
+        Some(_) if room.encryption_state().is_encrypted() => {
+            tracing::info!("invite reason dropped: the room is encrypted, keys are shared");
+            None
+        }
+        other => other,
+    };
+    let Some(reason) = reason else {
+        return room
+            .invite_user_by_id(&user)
+            .await
+            .map_err(RoomsError::from_sdk);
+    };
+    let mut recipient = InviteUserId::new(user);
+    recipient.reason = Some(reason.to_owned());
+    let request = InviteRequest::new(
+        room.room_id().to_owned(),
+        InvitationRecipient::UserId(recipient),
+    );
+    room.client().send(request).await?;
+    Ok(())
+}
+
+async fn set_nick(room: &RoomId, name: Option<String>, ctx: &CoreCtx) -> Result<(), RoomsError> {
+    let room = find_room(room, ctx)?;
+    room.set_own_member_display_name(name)
+        .await
+        .map(|_| ())
+        .map_err(RoomsError::from_sdk)
+}
+
+async fn set_direct_flag(room: &RoomId, is_direct: bool, ctx: &CoreCtx) -> Result<(), RoomsError> {
+    let room = find_room(room, ctx)?;
+    room.set_is_direct(is_direct)
         .await
         .map_err(RoomsError::from_sdk)
 }
@@ -415,7 +492,7 @@ mod tests {
     use matrix_sdk::test_utils::mocks::MatrixMockServer;
     use serde_json::{Value, json};
     use tokio::sync::broadcast;
-    use wiremock::matchers::{body_partial_json, method, path, path_regex};
+    use wiremock::matchers::{body_json, body_partial_json, method, path, path_regex};
     use wiremock::{Mock, ResponseTemplate};
 
     use super::*;
@@ -728,7 +805,14 @@ mod tests {
             .await;
         let request = RequestId::next();
 
-        invite(request, RoomId::from(ROOM), UserId::from(DAVE), &h.ctx).await;
+        invite(
+            request,
+            RoomId::from(ROOM),
+            UserId::from(DAVE),
+            None,
+            &h.ctx,
+        )
+        .await;
 
         let got = await_event(&mut h.rx, TIMEOUT, |evt| {
             matches!(evt, Event::Rooms(RoomsEvt::ActionDone { request: got }) if *got == request)
@@ -836,6 +920,7 @@ mod tests {
             request,
             RoomId::from("!missing:localhost"),
             UserId::from(BOB),
+            None,
             &h.ctx,
         )
         .await;
@@ -863,6 +948,7 @@ mod tests {
             request,
             RoomId::from(ROOM),
             UserId::from("not a user id"),
+            None,
             &h.ctx,
         )
         .await;
@@ -1091,6 +1177,401 @@ mod tests {
                 kind: ErrorKind::NotFound,
             })
         );
+    }
+
+    /// Like `harness`, with our own member event (joined as "Me") in the room state.
+    async fn harness_with_own_member() -> Harness {
+        let server = MatrixMockServer::new().await;
+        let client = server.client_builder().build().await;
+        let me = client
+            .user_id()
+            .expect("the mock client is logged in")
+            .to_string();
+        let mut state = members_state();
+        state.push(member(&me, "join", Some("Me")));
+        mount_sync(
+            &server,
+            json!({ "next_batch": "s1", "rooms": joined_rooms(&state) }),
+        )
+        .await;
+        client.sync_once(SyncSettings::default()).await.unwrap();
+
+        let dir = tempfile::tempdir().unwrap();
+        let (events, rx) = broadcast::channel(64);
+        let ctx = CoreCtx::new(test_util::test_config(dir.path()), events);
+        ctx.set_client(Some(client));
+        Harness {
+            server,
+            ctx,
+            rx,
+            _dir: dir,
+        }
+    }
+
+    #[tokio::test]
+    async fn invite_with_reason_sends_reason() {
+        let mut h = harness(joined_rooms(&members_state())).await;
+        Mock::given(method("POST"))
+            .and(path_regex(r"^/_matrix/client/v3/rooms/.*/invite$"))
+            .and(body_partial_json(
+                json!({ "user_id": DAVE, "reason": "welcome" }),
+            ))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
+            .expect(1)
+            .mount(h.server.server())
+            .await;
+        let request = RequestId::next();
+
+        invite(
+            request,
+            RoomId::from(ROOM),
+            UserId::from(DAVE),
+            Some("welcome".to_owned()),
+            &h.ctx,
+        )
+        .await;
+
+        let got = await_event(&mut h.rx, TIMEOUT, |evt| {
+            matches!(evt, Event::Rooms(RoomsEvt::ActionDone { request: got }) if *got == request)
+        })
+        .await;
+        assert_eq!(got, Some(Event::Rooms(RoomsEvt::ActionDone { request })));
+        h.server.server().verify().await;
+    }
+
+    #[tokio::test]
+    async fn set_room_nick_puts_member_event_when_joined() {
+        let mut h = harness_with_own_member().await;
+        Mock::given(method("PUT"))
+            .and(path_regex(
+                r"^/_matrix/client/v3/rooms/.*/state/m\.room\.member/.*$",
+            ))
+            .and(body_partial_json(
+                json!({ "membership": "join", "displayname": "Nick" }),
+            ))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "event_id": "$nick:localhost"
+            })))
+            .expect(1)
+            .mount(h.server.server())
+            .await;
+        let request = RequestId::next();
+
+        set_room_nick(request, RoomId::from(ROOM), Some("Nick".to_owned()), &h.ctx).await;
+
+        let got = await_event(&mut h.rx, TIMEOUT, |evt| {
+            matches!(evt, Event::Rooms(RoomsEvt::ActionDone { request: got }) if *got == request)
+        })
+        .await;
+        assert_eq!(got, Some(Event::Rooms(RoomsEvt::ActionDone { request })));
+        h.server.server().verify().await;
+    }
+
+    /// Without our member event in the store, the SDK cannot rewrite it: an error answers.
+    #[tokio::test]
+    async fn set_room_nick_fails_without_member_event() {
+        let mut h = harness(joined_rooms(&members_state())).await;
+        let request = RequestId::next();
+
+        set_room_nick(request, RoomId::from(ROOM), None, &h.ctx).await;
+
+        let got = await_event(&mut h.rx, TIMEOUT, |evt| {
+            matches!(evt, Event::Error { area: Area::Rooms, request: Some(got), .. } if *got == request)
+        })
+        .await;
+        assert!(matches!(
+            got,
+            Some(Event::Error {
+                area: Area::Rooms,
+                request: Some(got),
+                kind: ErrorKind::Other(_),
+            }) if got == request
+        ));
+    }
+
+    #[tokio::test]
+    async fn set_direct_true_marks_room_for_members() {
+        let mut h = harness(joined_rooms(&members_state())).await;
+        mount_members(&h.server, member_events()).await;
+        Mock::given(method("PUT"))
+            .and(path_regex(
+                r"^/_matrix/client/v3/user/.*/account_data/m\.direct$",
+            ))
+            .and(body_partial_json(json!({ (BOB): [ROOM] })))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
+            .expect(1)
+            .mount(h.server.server())
+            .await;
+        let request = RequestId::next();
+
+        set_direct(request, RoomId::from(ROOM), true, &h.ctx).await;
+
+        let got = await_event(&mut h.rx, TIMEOUT, |evt| {
+            matches!(evt, Event::Rooms(RoomsEvt::ActionDone { request: got }) if *got == request)
+        })
+        .await;
+        assert_eq!(got, Some(Event::Rooms(RoomsEvt::ActionDone { request })));
+        h.server.server().verify().await;
+    }
+
+    #[tokio::test]
+    async fn set_direct_unknown_room_is_not_found() {
+        let mut h = harness(json!({})).await;
+        let request = RequestId::next();
+
+        set_direct(request, RoomId::from("!missing:localhost"), true, &h.ctx).await;
+
+        let got = await_event(&mut h.rx, TIMEOUT, |evt| {
+            matches!(evt, Event::Error { area: Area::Rooms, request: Some(got), .. } if *got == request)
+        })
+        .await;
+        assert_eq!(
+            got,
+            Some(Event::Error {
+                area: Area::Rooms,
+                request: Some(request),
+                kind: ErrorKind::NotFound,
+            })
+        );
+    }
+
+    /// Matches a request whose JSON body has no `key`, or has it as null.
+    struct WithoutKey(&'static str);
+
+    impl wiremock::Match for WithoutKey {
+        fn matches(&self, request: &wiremock::Request) -> bool {
+            serde_json::from_slice::<Value>(&request.body)
+                .is_ok_and(|body| body.get(self.0).is_none_or(Value::is_null))
+        }
+    }
+
+    /// Like `harness`, with `body` as the first sync response (account data, encryption...).
+    async fn harness_with_body(body: Value) -> Harness {
+        let server = MatrixMockServer::new().await;
+        let client = server.client_builder().build().await;
+        mount_sync(&server, body).await;
+        client.sync_once(SyncSettings::default()).await.unwrap();
+
+        let dir = tempfile::tempdir().unwrap();
+        let (events, rx) = broadcast::channel(64);
+        let ctx = CoreCtx::new(test_util::test_config(dir.path()), events);
+        ctx.set_client(Some(client));
+        Harness {
+            server,
+            ctx,
+            rx,
+            _dir: dir,
+        }
+    }
+
+    /// The state event that turns `ROOM` encrypted.
+    fn encryption_event() -> Value {
+        json!({
+            "type": "m.room.encryption",
+            "event_id": "$encryption:localhost",
+            "origin_server_ts": 1,
+            "room_id": ROOM,
+            "state_key": "",
+            "sender": ALICE,
+            "content": { "algorithm": "m.megolm.v1.aes-sha2" },
+        })
+    }
+
+    /// An encrypted `ROOM` with the usual members: an invite goes through the SDK helper.
+    #[tokio::test]
+    async fn invite_with_reason_in_encrypted_room_uses_sdk_path() {
+        let mut state = members_state();
+        state.push(encryption_event());
+        let mut h = harness_with_body(json!({
+            "next_batch": "s1",
+            "rooms": joined_rooms(&state),
+        }))
+        .await;
+        Mock::given(method("POST"))
+            .and(path_regex(r"^/_matrix/client/v3/rooms/.*/invite$"))
+            .and(body_partial_json(json!({ "user_id": DAVE })))
+            .and(WithoutKey("reason"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
+            .expect(1)
+            .mount(h.server.server())
+            .await;
+        let request = RequestId::next();
+
+        invite(
+            request,
+            RoomId::from(ROOM),
+            UserId::from(DAVE),
+            Some("welcome".to_owned()),
+            &h.ctx,
+        )
+        .await;
+
+        let got = await_event(&mut h.rx, TIMEOUT, |evt| {
+            matches!(evt, Event::Rooms(RoomsEvt::ActionDone { request: got }) if *got == request)
+        })
+        .await;
+        assert_eq!(got, Some(Event::Rooms(RoomsEvt::ActionDone { request })));
+        h.server.server().verify().await;
+    }
+
+    /// A blank reason is no reason: the invite request carries none.
+    #[tokio::test]
+    async fn invite_with_blank_reason_sends_no_reason() {
+        let mut h = harness(joined_rooms(&members_state())).await;
+        Mock::given(method("POST"))
+            .and(path_regex(r"^/_matrix/client/v3/rooms/.*/invite$"))
+            .and(body_partial_json(json!({ "user_id": DAVE })))
+            .and(WithoutKey("reason"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
+            .expect(1)
+            .mount(h.server.server())
+            .await;
+        let request = RequestId::next();
+
+        invite(
+            request,
+            RoomId::from(ROOM),
+            UserId::from(DAVE),
+            Some("   ".to_owned()),
+            &h.ctx,
+        )
+        .await;
+
+        let got = await_event(&mut h.rx, TIMEOUT, |evt| {
+            matches!(evt, Event::Rooms(RoomsEvt::ActionDone { request: got }) if *got == request)
+        })
+        .await;
+        assert_eq!(got, Some(Event::Rooms(RoomsEvt::ActionDone { request })));
+        h.server.server().verify().await;
+    }
+
+    #[tokio::test]
+    async fn invite_with_reason_forbidden_is_forbidden() {
+        let mut h = harness(joined_rooms(&members_state())).await;
+        Mock::given(method("POST"))
+            .and(path_regex(r"^/_matrix/client/v3/rooms/.*/invite$"))
+            .and(body_partial_json(json!({ "reason": "welcome" })))
+            .respond_with(ResponseTemplate::new(403).set_body_json(json!({
+                "errcode": "M_FORBIDDEN",
+                "error": "You are not allowed to invite"
+            })))
+            .expect(1)
+            .mount(h.server.server())
+            .await;
+        let request = RequestId::next();
+
+        invite(
+            request,
+            RoomId::from(ROOM),
+            UserId::from(DAVE),
+            Some("welcome".to_owned()),
+            &h.ctx,
+        )
+        .await;
+
+        let got = await_event(&mut h.rx, TIMEOUT, |evt| {
+            matches!(evt, Event::Error { area: Area::Rooms, request: Some(got), .. } if *got == request)
+        })
+        .await;
+        assert_eq!(
+            got,
+            Some(Event::Error {
+                area: Area::Rooms,
+                request: Some(request),
+                kind: ErrorKind::Forbidden,
+            })
+        );
+        h.server.server().verify().await;
+    }
+
+    /// Blank resets our per-room name: the member event goes out with no displayname.
+    #[tokio::test]
+    async fn set_room_nick_blank_resets_to_global_name() {
+        let mut h = harness_with_own_member().await;
+        Mock::given(method("PUT"))
+            .and(path_regex(
+                r"^/_matrix/client/v3/rooms/.*/state/m\.room\.member/.*$",
+            ))
+            .and(body_partial_json(json!({ "membership": "join" })))
+            .and(WithoutKey("displayname"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "event_id": "$nick:localhost"
+            })))
+            .expect(1)
+            .mount(h.server.server())
+            .await;
+        let request = RequestId::next();
+
+        set_room_nick(request, RoomId::from(ROOM), Some("  ".to_owned()), &h.ctx).await;
+
+        let got = await_event(&mut h.rx, TIMEOUT, |evt| {
+            matches!(evt, Event::Rooms(RoomsEvt::ActionDone { request: got }) if *got == request)
+        })
+        .await;
+        assert_eq!(got, Some(Event::Rooms(RoomsEvt::ActionDone { request })));
+        h.server.server().verify().await;
+    }
+
+    #[tokio::test]
+    async fn set_room_nick_none_resets_to_global_name() {
+        let mut h = harness_with_own_member().await;
+        Mock::given(method("PUT"))
+            .and(path_regex(
+                r"^/_matrix/client/v3/rooms/.*/state/m\.room\.member/.*$",
+            ))
+            .and(body_partial_json(json!({ "membership": "join" })))
+            .and(WithoutKey("displayname"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "event_id": "$nick:localhost"
+            })))
+            .expect(1)
+            .mount(h.server.server())
+            .await;
+        let request = RequestId::next();
+
+        set_room_nick(request, RoomId::from(ROOM), None, &h.ctx).await;
+
+        let got = await_event(&mut h.rx, TIMEOUT, |evt| {
+            matches!(evt, Event::Rooms(RoomsEvt::ActionDone { request: got }) if *got == request)
+        })
+        .await;
+        assert_eq!(got, Some(Event::Rooms(RoomsEvt::ActionDone { request })));
+        h.server.server().verify().await;
+    }
+
+    /// Unmarking the only direct room leaves the `m.direct` content empty.
+    #[tokio::test]
+    async fn set_direct_false_unmarks_room() {
+        let mut h = harness_with_body(json!({
+            "next_batch": "s1",
+            "rooms": joined_rooms(&members_state()),
+            "account_data": {
+                "events": [{
+                    "type": "m.direct",
+                    "content": { (BOB): [ROOM] },
+                }],
+            },
+        }))
+        .await;
+        Mock::given(method("PUT"))
+            .and(path_regex(
+                r"^/_matrix/client/v3/user/.*/account_data/m\.direct$",
+            ))
+            .and(body_json(json!({})))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
+            .expect(1)
+            .mount(h.server.server())
+            .await;
+        let request = RequestId::next();
+
+        set_direct(request, RoomId::from(ROOM), false, &h.ctx).await;
+
+        let got = await_event(&mut h.rx, TIMEOUT, |evt| {
+            matches!(evt, Event::Rooms(RoomsEvt::ActionDone { request: got }) if *got == request)
+        })
+        .await;
+        assert_eq!(got, Some(Event::Rooms(RoomsEvt::ActionDone { request })));
+        h.server.server().verify().await;
     }
 
     #[test]

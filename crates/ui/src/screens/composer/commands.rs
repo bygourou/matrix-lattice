@@ -30,6 +30,10 @@ pub enum Slash {
     Unknown(String),
     /// A command with missing or invalid arguments. `usage` is the line that says how to call it.
     Invalid { usage: String },
+    /// `/help`: the list of the commands, shown in a read-only dialog.
+    Help,
+    /// `/roomavatar`: the composer asks the app to pick the picture of the room.
+    PickRoomAvatar,
 }
 
 /// What the composer does with a line starting with `/`: `None` for any other text.
@@ -74,11 +78,11 @@ pub fn parse(text: &str, room: &RoomId, default_format: TextFormat) -> Option<Sl
             room: room.clone(),
         })),
         "invite" => match user_and_reason(args) {
-            // The contract has no reason for an invite: the reason is not sent.
-            Some((user, _reason)) => Slash::Run(Command::Rooms(RoomsCmd::InviteUser {
+            Some((user, reason)) => Slash::Run(Command::Rooms(RoomsCmd::InviteUser {
                 request: RequestId::next(),
                 room: room.clone(),
                 user,
+                reason,
             })),
             None => usage("/invite <@user:server> [reason]"),
         },
@@ -124,6 +128,25 @@ pub fn parse(text: &str, room: &RoomId, default_format: TextFormat) -> Option<Sl
             name: args.to_owned(),
         })),
         "nick" => usage("/nick <name>"),
+        "myroomnick" if !args.is_empty() => Slash::Run(Command::Rooms(RoomsCmd::SetRoomNick {
+            request: RequestId::next(),
+            room: room.clone(),
+            name: Some(args.to_owned()),
+        })),
+        "myroomnick" => usage("/myroomnick <display_name>"),
+        "roomavatar" if args.is_empty() => Slash::PickRoomAvatar,
+        "roomavatar" => usage("/roomavatar"),
+        "converttodm" => Slash::Run(Command::Rooms(RoomsCmd::SetDirect {
+            request: RequestId::next(),
+            room: room.clone(),
+            is_direct: true,
+        })),
+        "converttoroom" => Slash::Run(Command::Rooms(RoomsCmd::SetDirect {
+            request: RequestId::next(),
+            room: room.clone(),
+            is_direct: false,
+        })),
+        "help" => Slash::Help,
         "topic" if !args.is_empty() => Slash::Run(Command::Rooms(RoomsCmd::SetRoomTopic {
             request: RequestId::next(),
             room: room.clone(),
@@ -251,6 +274,8 @@ fn usage_text(syntax: &str) -> String {
         Some("roomname") => t!("w11-slash-usage-roomname"),
         Some("ignore") => t!("w11-slash-usage-ignore"),
         Some("unignore") => t!("w11-slash-usage-unignore"),
+        Some("myroomnick") => t!("w11-slash-usage-myroomnick"),
+        Some("roomavatar") => t!("w11-slash-usage-roomavatar"),
         _ => syntax.to_owned(),
     }
 }
@@ -440,6 +465,64 @@ mod tests {
             parse_with("/frobnicate now"),
             Some(Slash::Unknown("frobnicate".to_owned()))
         );
-        assert_eq!(parse_with("/help"), Some(Slash::Unknown("help".to_owned())));
+        assert_eq!(parse_with("/help"), Some(Slash::Help));
+    }
+
+    #[test]
+    fn myroomnick_sets_room_nick() {
+        assert!(matches!(
+            run("/myroomnick Alice in Wonderland"),
+            Command::Rooms(RoomsCmd::SetRoomNick { room, name: Some(name), .. })
+                if room == self::room() && name == "Alice in Wonderland"
+        ));
+    }
+
+    #[test]
+    fn myroomnick_without_name_is_invalid() {
+        assert!(matches!(
+            parse_with("/myroomnick"),
+            Some(Slash::Invalid { usage }) if usage == "/myroomnick <display_name>"
+        ));
+    }
+
+    #[test]
+    fn converttodm_marks_direct() {
+        assert!(matches!(
+            run("/converttodm"),
+            Command::Rooms(RoomsCmd::SetDirect {
+                is_direct: true,
+                ..
+            })
+        ));
+    }
+
+    #[test]
+    fn converttoroom_unmarks_direct() {
+        assert!(matches!(
+            run("/converttoroom"),
+            Command::Rooms(RoomsCmd::SetDirect {
+                is_direct: false,
+                ..
+            })
+        ));
+    }
+
+    #[test]
+    fn roomavatar_asks_picker() {
+        assert_eq!(parse_with("/roomavatar"), Some(Slash::PickRoomAvatar));
+    }
+
+    #[test]
+    fn roomavatar_with_args_is_invalid() {
+        assert!(matches!(
+            parse_with("/roomavatar cat.png"),
+            Some(Slash::Invalid { .. })
+        ));
+    }
+
+    #[test]
+    fn help_shows_help() {
+        assert_eq!(parse_with("/help"), Some(Slash::Help));
+        assert_eq!(parse_with("/help me"), Some(Slash::Help));
     }
 }

@@ -416,6 +416,13 @@ w11-slash-topic = Gets or sets the room topic
 w11-slash-roomname = Sets the room name
 w11-slash-ignore = Ignores a user, hiding their messages from you
 w11-slash-unignore = Stops ignoring a user, showing their messages going forward
+w11-slash-help = Displays list of commands with usages and descriptions
+w11-slash-myroomnick = Changes your display nickname in the current room only
+w11-slash-roomavatar = Changes the avatar of the current room
+w11-slash-converttodm = Converts the room to a DM
+w11-slash-converttoroom = Converts the DM to a room
+w11-slash-help-title = Command Help
+w11-slash-help-busy = Close the open dialog first
 w11-slash-usage-plain = /plain <message>
 w11-slash-usage-html = /html <message>
 w11-slash-usage-rainbow = /rainbow <message>
@@ -433,6 +440,8 @@ w11-slash-usage-topic = /topic <text>
 w11-slash-usage-roomname = /roomname <name>
 w11-slash-usage-ignore = /ignore <@user:server>
 w11-slash-usage-unignore = /unignore <@user:server>
+w11-slash-usage-myroomnick = /myroomnick <display_name>
+w11-slash-usage-roomavatar = /roomavatar
 
 # The composer's refusal of a command (F19b), from element-web slash_command.unknown_command.
 w11-composer-unknown-command = Unrecognised command: /{ $command }

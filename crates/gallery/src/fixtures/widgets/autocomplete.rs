@@ -19,22 +19,29 @@ pub struct Start {
 
 /// The starting state of the named fixture: `users` (a `@` query with several matches), `rooms`
 /// (a `#` query), `emoji` (a `:` query, answered by the built-in provider), `commands` (a `/`
-/// query), `empty` (a query with no match: "No results") and `long` (a query whose answer has
-/// more rows than the popup shows).
+/// query), `commands_long` (a `/` alone, answered with more commands than the popup shows),
+/// `empty` (a query with no match: "No results") and `long` (a query whose answer has more rows
+/// than the popup shows).
 pub fn start(fixture: &str) -> Start {
     let text = match fixture {
         "rooms" => "see #ge",
         "emoji" => "ok :wa",
         "commands" => "/sh",
+        "commands_long" => "/",
         "empty" => "hello @zz",
         "long" => "@",
         _ => "hello @al",
+    };
+    let commands = if fixture == "commands_long" {
+        long_commands()
+    } else {
+        commands()
     };
     Start {
         text: text.to_owned(),
         users: users(),
         rooms: rooms(),
-        commands: commands(),
+        commands,
     }
 }
 
@@ -88,5 +95,24 @@ fn commands() -> Vec<Item> {
         Item::new("/shout", "shout").with_detail("Send the message in capitals"),
         Item::new("/spoiler", "spoiler").with_detail("Hide the message behind a spoiler"),
         Item::new("/me", "me").with_detail("Describe an action"),
+    ]
+}
+
+/// More commands than the popup shows at a time, for a `/` query with no letter typed.
+fn long_commands() -> Vec<Item> {
+    vec![
+        Item::new("/shrug", "shrug").with_detail("Prepend a shrug to the message"),
+        Item::new("/shout", "shout").with_detail("Send the message in capitals"),
+        Item::new("/spoiler", "spoiler").with_detail("Hide the message behind a spoiler"),
+        Item::new("/me", "me").with_detail("Describe an action"),
+        Item::new("/help", "help").with_detail("Show the list of commands"),
+        Item::new("/myroomnick", "myroomnick").with_detail("Set your nickname in this room"),
+        Item::new("/roomavatar", "roomavatar").with_detail("Set the avatar of this room"),
+        Item::new("/converttodm", "converttodm").with_detail("Mark this room as a direct chat"),
+        Item::new("/converttoroom", "converttoroom")
+            .with_detail("Unmark this room as a direct chat"),
+        Item::new("/roomname", "roomname").with_detail("Set the name of this room"),
+        Item::new("/topic", "topic").with_detail("Set the topic of this room"),
+        Item::new("/invite", "invite").with_detail("Invite a user to this room"),
     ]
 }

@@ -158,7 +158,8 @@ impl AreaHandler for RoomsHandler {
                 request,
                 room,
                 user,
-            } => members::invite(request, room, user, ctx).await,
+                reason,
+            } => members::invite(request, room, user, reason, ctx).await,
             RoomsCmd::KickUser {
                 request,
                 room,
@@ -373,6 +374,16 @@ impl AreaHandler for RoomsHandler {
                 invite_members,
             } => upgrade::upgrade(request, room, version, invite_members, ctx).await,
             RoomsCmd::GetBanned { request, room } => banned::list(request, room, ctx).await,
+            RoomsCmd::SetRoomNick {
+                request,
+                room,
+                name,
+            } => members::set_room_nick(request, room, name, ctx).await,
+            RoomsCmd::SetDirect {
+                request,
+                room,
+                is_direct,
+            } => members::set_direct(request, room, is_direct, ctx).await,
             RoomsCmd::SetSpaceScope { scope } => spaces::set_scope(scope, &self.state),
             RoomsCmd::LoadMoreSpaceChildren { space } => {
                 space_hierarchy::load_more(space, ctx).await;

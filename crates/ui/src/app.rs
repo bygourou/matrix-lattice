@@ -167,6 +167,9 @@ pub enum Message {
     /// The picture chosen as the avatar of a room, as its MIME type and bytes; `None` when the
     /// file could not be used.
     RoomAvatarRead(RoomId, Option<(String, Vec<u8>)>),
+    /// The picture chosen with `/roomavatar` for this room, as its MIME type and bytes; `None`
+    /// when the file could not be used.
+    SlashAvatarRead(RoomId, Option<(String, Vec<u8>)>),
     /// The picture chosen as our own avatar, as its MIME type and bytes; `None` when the file
     /// could not be used.
     OwnAvatarRead(Option<(String, Vec<u8>)>),
@@ -880,6 +883,20 @@ impl App {
                 self.error_toast(t!("w6-app-avatar-unreadable"));
                 Task::none()
             }
+            // `/roomavatar`: the picture goes to the room as it is picked.
+            Message::SlashAvatarRead(room, Some((mime, data))) => {
+                self.send(Command::Rooms(RoomsCmd::SetRoomAvatar {
+                    request: RequestId::next(),
+                    room,
+                    mime,
+                    data,
+                }));
+                Task::none()
+            }
+            Message::SlashAvatarRead(_, None) => {
+                self.error_toast(t!("w6-app-avatar-unreadable"));
+                Task::none()
+            }
             // The Account tab shows an unusable file itself; the picture is uploaded otherwise.
             Message::OwnAvatarRead(picked) => {
                 self.user_settings.set_avatar(picked);
@@ -1074,14 +1091,23 @@ impl App {
             self.composer.set_room(open);
         }
         self.sync_thread();
-        // A reply draft becomes the banner once its message is loaded; otherwise it is dropped.
-        // The thread panel has no event lookup, so the thread composer's reply is dropped.
+        // A reply draft becomes the banner once its message is loaded; otherwise the room's is
+        // dropped. The thread's waits for its message: the thread page may still be loading.
         if let Some(id) = self.composer.take_pending_reply()
             && let Some(event) = self.room.event(&EventKey::Remote(id))
         {
             tasks.push(self.composer.reply_to(event).map(Message::Composer));
         }
-        let _ = self.thread_composer.take_pending_reply();
+        if let Some(id) = self.thread_composer.pending_reply().cloned()
+            && let Some(event) = self.thread.event(&EventKey::Remote(id))
+        {
+            let _ = self.thread_composer.take_pending_reply();
+            tasks.push(
+                self.thread_composer
+                    .reply_to(event)
+                    .map(Message::ThreadComposer),
+            );
+        }
 
         for cmd in self.server_info.take_outbox() {
             self.send(cmd);
@@ -1136,6 +1162,20 @@ impl App {
             self.overlay = None;
         }
         Task::batch(tasks)
+    }
+
+    /// Saves the drafts of both composers and sends the commands they queued, before the app
+    /// exits. The save is only sent, not confirmed: the core may not finish the write before the
+    /// process exits.
+    fn flush_drafts(&mut self) {
+        self.composer.save_now();
+        self.thread_composer.save_now();
+        for cmd in self.composer.take_outbox() {
+            self.send(cmd);
+        }
+        for cmd in self.thread_composer.take_outbox() {
+            self.send(cmd);
+        }
     }
 
     /// Opens the room selected in the room list, unless it is open already. Only on the shell:
@@ -1425,6 +1465,13 @@ impl App {
                 tracing::debug!(?intent, "polls cannot be sent in a thread");
                 Task::none()
             }
+            Intent::ShowHelp => {
+                self.show_help();
+                Task::none()
+            }
+            Intent::PickRoomAvatar(room) => {
+                self.pick_picture(move |picked| Message::SlashAvatarRead(room.clone(), picked))
+            }
         }
     }
 
@@ -1455,7 +1502,35 @@ impl App {
                 self.create_poll();
                 Task::none()
             }
+            Intent::ShowHelp => {
+                self.show_help();
+                Task::none()
+            }
+            Intent::PickRoomAvatar(room) => {
+                self.pick_picture(move |picked| Message::SlashAvatarRead(room.clone(), picked))
+            }
         }
+    }
+
+    /// Opens the command help dialog (`/help`). With another overlay open, says so in a toast
+    /// and keeps that overlay: the composer has already cleared the command.
+    fn show_help(&mut self) {
+        if self.overlay.is_some() {
+            self.info_toast(t!("w11-slash-help-busy"));
+            return;
+        }
+        self.message_dialogs.open_help();
+        self.overlay = Some(Overlay::MessageDialog);
+    }
+
+    /// Asks the user for a picture, then reads it: `done` wraps the result (see
+    /// [`read_picture`]). Used by the room settings and by `/roomavatar`.
+    fn pick_picture(
+        &self,
+        done: impl Fn(Option<(String, Vec<u8>)>) -> Message + Clone + Send + 'static,
+    ) -> Task<Message> {
+        let pick = (self.host.pick_files)(t!("w6-app-avatar-pick-title"));
+        Task::future(pick).then(move |paths| read_picture(paths, done.clone()))
     }
 
     /// Handles what the right panel asks for. Its dialogs are 6.10a and 6.6.
@@ -1564,11 +1639,7 @@ impl App {
     fn room_settings_intent(&mut self, intent: screens::room_settings::Intent) -> Task<Message> {
         match intent {
             screens::room_settings::Intent::PickAvatar(room) => {
-                let pick = (self.host.pick_files)(t!("w6-app-avatar-pick-title"));
-                Task::perform(pick, |paths| paths).then(move |paths| {
-                    let room = room.clone();
-                    read_picture(paths, move |picked| Message::RoomAvatarRead(room, picked))
-                })
+                self.pick_picture(move |picked| Message::RoomAvatarRead(room.clone(), picked))
             }
             screens::room_settings::Intent::Copy(text) => iced::clipboard::write(text),
             screens::room_settings::Intent::OpenRoom(room) => {
@@ -1695,7 +1766,10 @@ impl App {
         match event {
             HostEvent::ToggleWindow if self.window_visible => self.hide_window(),
             HostEvent::ToggleWindow | HostEvent::ShowWindow => self.show_window(),
-            HostEvent::Quit => iced::exit(),
+            HostEvent::Quit => {
+                self.flush_drafts();
+                iced::exit()
+            }
             // The window is not shown here: a second launch shows it itself, unless it was --hidden.
             HostEvent::DeepLinks(links) => self.deep_links(&links),
             HostEvent::OpenRoom(room) => {
@@ -1863,7 +1937,10 @@ impl App {
                 Task::none()
             }
             window::Event::CloseRequested if self.host.close_to_tray => self.hide_window(),
-            window::Event::CloseRequested => iced::exit(),
+            window::Event::CloseRequested => {
+                self.flush_drafts();
+                iced::exit()
+            }
             _ => Task::none(),
         }
     }
@@ -2894,6 +2971,62 @@ mod tests {
     /// The commands the app sent to the core so far.
     fn sent(endpoint: &mut lattice_core::api::CoreEndpoint) -> Vec<Command> {
         std::iter::from_fn(|| endpoint.commands.try_recv().ok()).collect()
+    }
+
+    #[test]
+    fn slash_avatar_unreadable_shows_toast_and_sends_nothing() {
+        let (handle, mut endpoint) = CoreHandle::channel();
+        let mut app = App::new(Some(handle));
+        let room = RoomId::from("!room:lattice.test");
+        let toasts = app.next_toast_id;
+        let _ = app.update(Message::SlashAvatarRead(room, None));
+
+        assert_eq!(app.next_toast_id, toasts + 1, "the failure is reported");
+        let commands = sent(&mut endpoint);
+        assert!(
+            !commands
+                .iter()
+                .any(|cmd| matches!(cmd, Command::Rooms(RoomsCmd::SetRoomAvatar { .. }))),
+            "{commands:?}"
+        );
+    }
+
+    #[test]
+    fn show_help_with_overlay_open_shows_toast() {
+        let (handle, _endpoint) = CoreHandle::channel();
+        let mut app = App::new(Some(handle));
+        app.overlay = Some(Overlay::UserSettings);
+        let toasts = app.next_toast_id;
+        app.show_help();
+
+        assert_eq!(
+            app.overlay,
+            Some(Overlay::UserSettings),
+            "the open overlay stays"
+        );
+        assert!(!app.message_dialogs.is_open());
+        assert_eq!(app.next_toast_id, toasts + 1, "the refusal is said");
+    }
+
+    #[test]
+    fn slash_avatar_read_sends_set_room_avatar() {
+        let (handle, mut endpoint) = CoreHandle::channel();
+        let mut app = App::new(Some(handle));
+        let room = RoomId::from("!room:lattice.test");
+        let _ = app.update(Message::SlashAvatarRead(
+            room.clone(),
+            Some(("image/png".to_owned(), vec![1, 2])),
+        ));
+
+        let commands = sent(&mut endpoint);
+        assert!(
+            commands.iter().any(|cmd| matches!(
+                cmd,
+                Command::Rooms(RoomsCmd::SetRoomAvatar { room: sent_room, mime, data, .. })
+                    if *sent_room == room && mime == "image/png" && data == &[1, 2]
+            )),
+            "{commands:?}"
+        );
     }
 
     #[test]
@@ -4152,6 +4285,140 @@ mod tests {
         let _ = app.flush();
         let other = EventId::from("$other");
         assert_eq!(app.thread_composer.thread(), Some(&other));
+    }
+
+    /// An app with the room open and its thread `$root` open, its draft loads queued. The
+    /// commands the app sends are read from the returned endpoint.
+    fn app_in_thread() -> (App, lattice_core::api::CoreEndpoint) {
+        let (handle, endpoint) = CoreHandle::channel();
+        let mut app = App::new(Some(handle));
+        app.room
+            .open(room_summary("!design:lattice.test", Membership::Joined));
+        let _ = app.room_intent(screens::room::Intent::OpenThread(EventId::from("$root")));
+        let _ = app.flush();
+        (app, endpoint)
+    }
+
+    /// Answers the thread composer's draft load with a reply draft: "fine", a reply to `$r1`.
+    fn answer_thread_reply_draft(app: &mut App, endpoint: &mut lattice_core::api::CoreEndpoint) {
+        use lattice_core::api::timeline::{Draft, DraftKind, TimelineCmd, TimelineEvt};
+        let request = sent(endpoint)
+            .into_iter()
+            .find_map(|cmd| match cmd {
+                Command::Timeline(TimelineCmd::LoadDraft {
+                    request,
+                    thread: Some(_),
+                    ..
+                }) => Some(request),
+                _ => None,
+            })
+            .expect("the thread's draft load");
+        let _ = app.update(Message::Core(Event::Timeline(TimelineEvt::Draft {
+            request,
+            room: RoomId::from("!design:lattice.test"),
+            thread: Some(EventId::from("$root")),
+            draft: Some(Draft {
+                text: "fine".to_owned(),
+                html: None,
+                kind: DraftKind::Reply(EventId::from("$r1")),
+            }),
+        })));
+    }
+
+    /// Whether the commands save `text` as the draft of `thread` (`None`: the main timeline).
+    fn saves_draft(commands: &[Command], text: &str, thread: Option<&str>) -> bool {
+        use lattice_core::api::timeline::TimelineCmd;
+        commands.iter().any(|cmd| {
+            matches!(
+                cmd,
+                Command::Timeline(TimelineCmd::SaveDraft {
+                    thread: saved_thread,
+                    draft: Some(draft),
+                    ..
+                }) if draft.text == text && saved_thread.as_ref().map(EventId::as_str) == thread
+            )
+        })
+    }
+
+    /// Whether the commands send `body` into the thread as a reply to `reply`.
+    fn sent_thread_reply(commands: &[Command], body: &str, reply: &str) -> bool {
+        use lattice_core::api::timeline::TimelineCmd;
+        commands.iter().any(|cmd| {
+            matches!(
+                cmd,
+                Command::Timeline(TimelineCmd::SendThreadText {
+                    body: sent_body,
+                    in_reply_to: Some(to),
+                    ..
+                }) if sent_body == body && to.as_str() == reply
+            )
+        })
+    }
+
+    #[test]
+    fn quit_saves_drafts() {
+        for close in [false, true] {
+            let (mut app, mut endpoint) = app_in_thread();
+            app.composer.set_text_unchecked("room draft");
+            app.thread_composer.set_text_unchecked("thread draft");
+            let _ = sent(&mut endpoint);
+
+            let message = if close {
+                Message::WindowEvent(window::Id::unique(), window::Event::CloseRequested)
+            } else {
+                Message::Host(HostEvent::Quit)
+            };
+            let _ = app.update(message);
+            let commands = sent(&mut endpoint);
+            assert!(
+                saves_draft(&commands, "room draft", None),
+                "close {close}: {commands:?}"
+            );
+            assert!(
+                saves_draft(&commands, "thread draft", Some("$root")),
+                "close {close}: {commands:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn thread_reply_draft_restores_banner_when_loaded() {
+        let (mut app, mut endpoint) = app_in_thread();
+        let _ = app.update(Message::ThreadDiff(
+            RoomId::from("!design:lattice.test"),
+            EventId::from("$root"),
+            ListDiff::Reset(vec![message_item("$r1")]),
+        ));
+        answer_thread_reply_draft(&mut app, &mut endpoint);
+        assert!(app.thread_composer.pending_reply().is_none());
+
+        let _ = app.update(Message::ThreadComposer(screens::composer::Message::Send));
+        let commands = sent(&mut endpoint);
+        assert!(
+            sent_thread_reply(&commands, "fine", "$r1"),
+            "the restored banner answers $r1: {commands:?}"
+        );
+    }
+
+    #[test]
+    fn thread_reply_draft_waits_for_thread_events() {
+        let (mut app, mut endpoint) = app_in_thread();
+        answer_thread_reply_draft(&mut app, &mut endpoint);
+        assert_eq!(
+            app.thread_composer.pending_reply(),
+            Some(&EventId::from("$r1")),
+            "the reply waits: the thread has no events yet"
+        );
+
+        let _ = app.update(Message::ThreadDiff(
+            RoomId::from("!design:lattice.test"),
+            EventId::from("$root"),
+            ListDiff::Reset(vec![message_item("$r1")]),
+        ));
+        assert!(app.thread_composer.pending_reply().is_none());
+        let _ = app.update(Message::ThreadComposer(screens::composer::Message::Send));
+        let commands = sent(&mut endpoint);
+        assert!(sent_thread_reply(&commands, "fine", "$r1"), "{commands:?}");
     }
 
     #[test]
