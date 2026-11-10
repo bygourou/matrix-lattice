@@ -374,3 +374,33 @@ F36, F21b, the W3 redaction signal (carried over unchanged, above). In W9's orde
   notification bodies (no mock test possible); room-less notifications gallery fixture.
 - Checkbox keyboard access stays with W5.13 (D24).
 - Not touched in wave 7: `list.rs`, `runtime.rs`, `Cargo.toml`.
+
+## Design pass (Em: "very barebone"; looks and layout only, no new features)
+
+Values from element-web `res/css`, `packages/shared-components/**/*.module.css` and the Compound
+tokens. Before/after shots in `target/shots/before/` and `target/shots/`. Commits `D<n>: <title>`.
+
+- [x] **D0 Tray fix** (W9, urgent): Linux tray only with a StatusNotifierWatcher on the session
+  bus, else close quits and the Desktop tab's switch is disabled with a note; Ctrl+Q quits.
+  `tools/check -p platform` leaves the `tray` feature off: its tests ran with `--features tray`.
+- [x] **D1 Auth card**: centred card on a gradient backdrop, logo column, full-width actions,
+  "Powered by Matrix" footer. Gaps: button labels stay left-aligned (Compound centres them; a
+  change in `button::sized` would touch every button); dark and narrow layouts not shot.
+- [x] **D2 Room list**: wrapping filter chips (no scrollbar), light icon buttons for options/add,
+  round room avatars, 52 px rows with Element's hover/selected, NotificationDecoration badges.
+  Gaps: no selected-row accent marker; no ellipsis (iced clips); mention counter has no icon.
+- [x] **D3a Creation summary**: "created and configured the room" run (Element's creation
+  grouper), avatars before membership summaries, state rows aligned with message text. Gap: the
+  encryption event is not pulled out of the run as Element does.
+- [x] **D3b Timeline tiles**: group layout (64 px gutter, 30 px avatar, semibold sender in the
+  avatar's decorative colour, time in the gutter on hover or always, Element spacing); hover
+  background; day divider with rules on both sides. Gaps: action bar not lifted over the tile
+  and its buttons stay `icon_trigger` size (28 px buttons need a widgets/icon.rs variant); 22 px
+  line height not applied inside rich text and media; name colour mapping duplicated from
+  `avatar` (its decorative pair is private).
+- [x] **D4 Composer**: "Markdown · Disable Markdown" line gone (Preferences "Enable Markdown"
+  drives the format); editor first, then formatting, emoji, attach and the accent send disc;
+  Element's radius, padding and height. Gap: the formatting toolbar is still its own row above.
+- [ ] **D5 App chrome**: Secure Backup banner as a toast; room header icon sizes; space bar;
+  home page (welcome + quick actions) instead of "No room selected".
+- [ ] **D6 The rest**: dialogs, settings, menus, right panel (shared look via tokens and widgets).

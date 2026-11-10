@@ -5,33 +5,57 @@
 use std::collections::HashSet;
 
 use iced::widget::{column, container, row, text};
-use iced::{Element, Length};
+use iced::{Background, Color, Element, Length, Padding};
 use lattice_core::api::timeline::{
     EventItem, MessageKind, TimelineContent, TimelineItem, TimelineItemId, TimelineItemKind,
 };
 
-use super::{decorations, state};
+use super::{GUTTER, decorations, state};
 use crate::app;
 use crate::display_prefs::DisplayPrefs;
 use crate::t;
 use crate::theme::Tokens;
-use crate::widgets::avatar::Avatar;
+use crate::theme::fonts;
+use crate::widgets::avatar::{self, Avatar};
 use crate::widgets::time::{ClockFormat, local_zone, timeline_time};
 
-/// Side of the avatar, and of the gutter the rows after the first one keep (logical px).
-const AVATAR: f32 = 32.0;
+/// Diameter of the avatar of a group's first row (logical px). It sits at the top of the row,
+/// level with the sender name, and is inset from the left edge by the spacing unit.
+const AVATAR: f32 = 30.0;
+
+/// Top padding of the first row of a group (logical px). The rows that continue a group have none.
+const GROUP_TOP: f32 = 14.0;
+
+/// Space above and below each line of a row (logical px), and the height of one line of body
+/// text. Element's group layout.
+const LINE_TOP: f32 = 1.0;
+const LINE_BOTTOM: f32 = 3.0;
+const LINE_HEIGHT: f32 = 22.0;
+
+/// Width of the time shown in the gutter, centred in it (Element's timestamp column).
+const TIMESTAMP_WIDTH: f32 = 46.0;
 
 /// Longest gap between two messages of one run, in milliseconds: five minutes.
 pub const RUN_GAP_MS: u64 = 5 * 60 * 1000;
 
-/// A message tile: `body` (the rich text, the picture, the file) under the sender and the time
-/// when `continuation` is false. A continuation row keeps the gutter and shows only its body,
-/// or its time too when the account shows every timestamp (`prefs`).
+/// Where a message row sits: `continuation` is whether it continues the run of its sender (no
+/// sender line above it), `hovered` whether the pointer is over it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Place {
+    /// The row continues the run of its sender.
+    pub continuation: bool,
+    /// The pointer is over the row.
+    pub hovered: bool,
+}
+
+/// A message tile: `body` (the rich text, the picture, the file) under the sender when `place`
+/// is not a continuation. The time of the first line is shown in the gutter while the row is
+/// hovered, and on every row when the account shows every timestamp (`prefs`).
 /// `upload` is the percent of an attachment being sent, shown under the body. `thread_link` is
 /// whether the row offers its thread summary link (not in the thread view).
 pub fn view<'a>(
     event: &'a EventItem,
-    continuation: bool,
+    place: Place,
     body: Element<'a, app::Message>,
     upload: Option<u32>,
     thread_link: bool,
@@ -46,25 +70,18 @@ pub fn view<'a>(
     };
     let body_row = row![body].push(decorations::inline(event, tokens));
     let mut lines = column![];
-    if !continuation {
-        let time = timeline_time(event.timestamp_ms, &local_zone(), clock);
-        let head = row![
+    if !place.continuation {
+        // The name line is as high as the avatar beside it, so the body (and the time in the
+        // gutter) start just below both.
+        let head = container(
             text(state::name(event, &event.sender))
-                .size(tokens.font.size_body_xs)
-                .color(colours.text_secondary),
-            text(time)
-                .size(tokens.font.size_body_xs)
-                .color(colours.text_secondary),
-        ]
-        .spacing(tokens.space.x2);
+                .size(tokens.font.size_body_md)
+                .font(fonts::weight(tokens.font.weight_semibold))
+                .color(name_colour(event.sender.as_str(), tokens)),
+        )
+        .height(Length::Fixed(AVATAR))
+        .align_y(iced::alignment::Vertical::Center);
         lines = lines.push(head).push(decorations::above(event, tokens));
-    } else if prefs.always_show_timestamps {
-        let time = timeline_time(event.timestamp_ms, &local_zone(), clock);
-        lines = lines.push(
-            text(time)
-                .size(tokens.font.size_body_xs)
-                .color(colours.text_secondary),
-        );
     }
     lines = lines.push(body_row).push(decorations::below(
         event,
@@ -73,18 +90,74 @@ pub fn view<'a>(
         prefs.show_read_receipts,
         tokens,
     ));
-    let gutter: Element<'a, app::Message> = if continuation {
-        container(iced::widget::Space::new())
-            .width(Length::Fixed(AVATAR))
-            .into()
-    } else {
-        Avatar::new(event.sender.as_str(), event.sender_name.as_deref())
+    let show_time = place.hovered || prefs.always_show_timestamps;
+    // The gutter: the avatar beside the name line of a group's first row, then the time beside
+    // the first body line, while the row is hovered or on every row when the account shows all
+    // times (Element's group layout).
+    let mut gutter = column![].width(Length::Fixed(GUTTER));
+    if !place.continuation {
+        let avatar = Avatar::new(event.sender.as_str(), event.sender_name.as_deref())
             .size(AVATAR)
-            .view()
-    };
-    row![gutter, lines.width(Length::Fill)]
-        .spacing(tokens.space.x2)
+            .view();
+        gutter = gutter.push(container(avatar).padding(Padding::new(0.0).left(tokens.space.x2)));
+    }
+    if show_time {
+        let time = timeline_time(event.timestamp_ms, &local_zone(), clock);
+        let time = container(
+            text(time)
+                .size(tokens.font.size_body_xs)
+                .color(colours.text_secondary),
+        )
+        .width(Length::Fixed(TIMESTAMP_WIDTH))
+        .height(Length::Fixed(LINE_HEIGHT))
+        .align_x(iced::alignment::Horizontal::Center)
+        .align_y(iced::alignment::Vertical::Center);
+        gutter = gutter.push(time);
+    }
+    // The lines are the row's own; the hover background covers them, not the group's top padding.
+    let hovered_background = place
+        .hovered
+        .then(|| Background::Color(hover_background(tokens)));
+    let radius = tokens.radius.md;
+    let line = container(row![gutter, lines.width(Length::Fill)])
+        .width(Length::Fill)
+        .padding(Padding::new(0.0).top(LINE_TOP).bottom(LINE_BOTTOM))
+        .style(move |_| container::Style {
+            background: hovered_background,
+            border: iced::Border {
+                radius: radius.into(),
+                ..iced::Border::default()
+            },
+            ..container::Style::default()
+        });
+    let top = if place.continuation { 0.0 } else { GROUP_TOP };
+    container(line)
+        .width(Length::Fill)
+        .padding(Padding::new(0.0).top(top))
         .into()
+}
+
+/// The background of a hovered row: Element's event-selected colour.
+fn hover_background(tokens: &Tokens) -> Color {
+    tokens.colors.bg_subtle_secondary
+}
+
+/// The colour of a sender's name: the decorative text colour its avatar takes, by the same
+/// hash of the id.
+fn name_colour(id: &str, tokens: &Tokens) -> Color {
+    let colours = &tokens.colors;
+    let pairs = [
+        colours.text_decorative_1,
+        colours.text_decorative_2,
+        colours.text_decorative_3,
+        colours.text_decorative_4,
+        colours.text_decorative_5,
+        colours.text_decorative_6,
+    ];
+    pairs
+        .get(avatar::colour_index(id))
+        .copied()
+        .unwrap_or(colours.text_primary)
 }
 
 /// The rows that continue a run: the message rows that follow a message of the same sender,

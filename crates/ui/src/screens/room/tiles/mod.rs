@@ -26,8 +26,8 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
 
-use iced::widget::{Column, column, container, text};
-use iced::{Element, Task};
+use iced::widget::{Column, column, container, mouse_area, row, text};
+use iced::{Element, Length, Task};
 use lattice_core::api::media::MediaRef;
 use lattice_core::api::session::SessionCmd;
 use lattice_core::api::timeline::{
@@ -63,6 +63,8 @@ pub struct State {
     expanded: HashSet<TimelineItemId>,
     /// The rows that continue a run of messages: no sender or time above them.
     continuations: HashSet<TimelineItemId>,
+    /// The message row the pointer is over: its background and its time show. Reset by `clear`.
+    hovered: Option<TimelineItemId>,
     /// The parsed formatted bodies and the revealed spoilers.
     rich: rich::Cache,
     /// The pictures of the messages.
@@ -185,6 +187,10 @@ pub enum Message {
     /// A choice of a day separator's jump menu. The room view runs it before it reaches the
     /// tiles.
     Jump(jump::Choice),
+    /// The pointer entered the message row of this id.
+    Hover(TimelineItemId),
+    /// The pointer left the message row of this id.
+    Unhover(TimelineItemId),
 }
 
 impl State {
@@ -238,6 +244,13 @@ impl State {
             Message::DayMenu(open) => self.day_menu = open,
             // The room view takes the choice before it reaches the tiles, and closes the menu.
             Message::Jump(_) => {}
+            Message::Hover(id) => self.hovered = Some(id),
+            // Leaving a row after entering the next one must not clear the next one.
+            Message::Unhover(id) => {
+                if self.hovered.as_ref() == Some(&id) {
+                    self.hovered = None;
+                }
+            }
         }
         Task::none()
     }
@@ -494,7 +507,10 @@ impl State {
             Some((line, detail)) if is_state(event) => state::view(line, detail, tokens),
             Some((line, detail)) => notice::view(line, detail, tokens),
             None => {
-                let continuation = self.continuations.contains(&item.id);
+                let place = message::Place {
+                    continuation: self.continuations.contains(&item.id),
+                    hovered: self.hovered.as_ref() == Some(&item.id),
+                };
                 let mut body = self.body(item, event, tokens);
                 // The link previews go inside the body: message::view keeps its arguments.
                 if let Some(cards) = self.previews.view(&item.id, tokens) {
@@ -502,15 +518,20 @@ impl State {
                 }
                 let body = body.map(wrap);
                 let upload = self.upload(&event.key);
-                message::view(
+                let main = message::view(
                     event,
-                    continuation,
+                    place,
                     body,
                     upload,
                     !self.thread_view,
                     &self.prefs,
                     tokens,
-                )
+                );
+                // The whole row, its top padding included, reports the pointer.
+                mouse_area(main)
+                    .on_enter(wrap(Message::Hover(item.id.clone())))
+                    .on_exit(wrap(Message::Unhover(item.id.clone())))
+                    .into()
             }
         };
         with_overlays(main, event, room, ext, ctx, is_redacted(event))
@@ -670,22 +691,31 @@ fn day_divider<'a>(
     let menu = menu_button(trigger, Menu::new(items), open, jumps, move |open| {
         wrap(Message::DayMenu(open.then_some(timestamp_ms)))
     });
-    container(menu)
-        .width(iced::Length::Fill)
-        .align_x(iced::alignment::Horizontal::Center)
-        .padding(tokens.space.x2)
-        .into()
+    // Element's date separator: a rule on each side of the label, the label in the middle.
+    container(
+        row![
+            separator::horizontal::<app::Message>(),
+            menu,
+            separator::horizontal::<app::Message>(),
+        ]
+        .spacing(tokens.space.x6)
+        .align_y(iced::Alignment::Center)
+        .width(Length::Fill),
+    )
+    .width(Length::Fill)
+    .padding(tokens.space.x2)
+    .into()
 }
 
-/// The avatar of a message (the same size as `message`'s avatar): the indent of the state lines
-/// and of the summary lines is as wide as it and the gap that follows it.
-const MESSAGE_AVATAR: f32 = 32.0;
+/// The width of the left gutter of a message row: the avatar and the time sit in it, and the
+/// text column starts after it. The state and summary lines are indented to it too.
+pub(super) const GUTTER: f32 = 64.0;
 
-/// The indent of the state lines and of the summary lines: as wide as the avatar and the gap
-/// of a message, so that their text starts in the text column of the messages.
-fn indent<'a, M: 'a>(tokens: &Tokens) -> Element<'a, M> {
+/// The indent of the state lines and of the summary lines: the gutter of a message, so that
+/// their text starts in the text column of the messages.
+fn indent<'a, M: 'a>(_tokens: &Tokens) -> Element<'a, M> {
     container(iced::widget::Space::new())
-        .width(iced::Length::Fixed(MESSAGE_AVATAR + tokens.space.x2))
+        .width(Length::Fixed(GUTTER))
         .into()
 }
 

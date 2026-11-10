@@ -9,7 +9,7 @@
 
 use iced::alignment::{Horizontal, Vertical};
 use iced::widget::{Space, container, hover, row, text};
-use iced::{Border, Element, Length, Point, Task};
+use iced::{Border, Element, Length, Padding, Point, Task};
 use lattice_core::api::timeline::{EventItem, EventKey, SendState, TimelineCmd, TimelineContent};
 use lattice_core::api::{Command, EventId, RequestId, RoomId, UserId};
 
@@ -629,13 +629,13 @@ fn bar_view<'a>(
     options_open: bool,
     extra: &[MenuItem],
 ) -> Element<'a, app::Message> {
-    let spacing = theme::active().space.x1;
+    let space = theme::active().space;
     container(bar_content(target, event, actions, options_open, extra))
         .width(Length::Fill)
         .height(Length::Fill)
         .align_x(Horizontal::Right)
         .align_y(Vertical::Top)
-        .padding(spacing)
+        .padding(Padding::new(0.0).right(space.x2))
         .into()
 }
 
@@ -648,18 +648,18 @@ fn bar_content<'a>(
     extra: &[MenuItem],
 ) -> Element<'a, app::Message> {
     let tokens = theme::active();
-    let spacing = tokens.space.x1;
+    let padding = tokens.space.x1;
     let radius = tokens.radius.md;
     let background = tokens.colors.bg_canvas_default;
     let text_color = tokens.colors.text_primary;
-    let border_color = tokens.colors.border_interactive_secondary;
+    let border_color = tokens.colors.border_disabled;
     let buttons: Vec<Element<'a, app::Message>> = actions
         .bar
         .iter()
         .map(|action| bar_button(target, event, *action, &actions.menu, options_open, extra))
         .collect();
-    container(row(buttons).spacing(spacing))
-        .padding(spacing)
+    container(row(buttons).spacing(tokens.space.x0_5))
+        .padding(padding)
         .style(move |_| container::Style {
             background: Some(background.into()),
             text_color: Some(text_color),
