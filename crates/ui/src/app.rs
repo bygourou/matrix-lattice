@@ -176,6 +176,8 @@ pub enum Message {
     ToastAction(u64, Box<Message>),
     /// The open overlay is closed (scrim, close button).
     CloseOverlay,
+    /// An Escape key press. `captured` tells whether a widget used the key first.
+    Escape { captured: bool },
     /// A message for the server info screen.
     ServerInfo(screens::server_info::Message),
     /// A message for the auth screen.
@@ -932,12 +934,16 @@ impl App {
                 }
             }
             Message::UnreadRoom(_) => Task::none(),
-            Message::CloseOverlay if self.overlay.is_none() => {
-                // Escape with no dialog open: the search first, then the create-space form.
+            Message::Escape { captured } => {
+                // One level per press: the open dialog, else the search, else the create form.
+                if self.overlay.is_some() {
+                    return self.route(Message::CloseOverlay);
+                }
                 if self.search.is_open() {
                     self.search.close();
-                } else {
-                    self.spaces.close_create();
+                } else if !self.spaces.close_create() {
+                    // Nothing to close: a captured Escape belongs to the widget that took it.
+                    tracing::trace!(captured, "Escape with nothing to close");
                 }
                 Task::none()
             }
@@ -2221,7 +2227,11 @@ impl App {
             subs.push(iced::event::listen_with(quick_switcher_shortcut));
             subs.push(iced::event::listen_with(search_shortcut));
             subs.push(iced::event::listen_with(unread_shortcut));
-            subs.push(iced::event::listen_with(escape_shortcut));
+            // The quick switcher takes Escape from its own subscription: while it is open, the
+            // press must not reach the app too, or it would also close the search underneath.
+            if self.overlay != Some(Overlay::QuickSwitcher) {
+                subs.push(iced::event::listen_with(escape_shortcut));
+            }
             subs.push(
                 self.dialogs
                     .quick_switcher
@@ -2702,9 +2712,8 @@ fn unread_shortcut(
     }
 }
 
-/// The Escape key: closes the open dialog. It maps to `CloseOverlay`, which does nothing when no
-/// dialog is open. Only a key nobody captured counts, so a focused field or the composer keeps
-/// its own Escape.
+/// The Escape key: closes the open dialog, else the search, else the create-space form (see
+/// `Message::Escape`). Every press maps to a message; whether a widget captured it travels with it.
 fn escape_shortcut(
     event: iced::Event,
     status: iced::event::Status,
@@ -2714,7 +2723,9 @@ fn escape_shortcut(
         iced::Event::Keyboard(keyboard::Event::KeyPressed {
             key: Key::Named(keyboard::key::Named::Escape),
             ..
-        }) if status == iced::event::Status::Ignored => Some(Message::CloseOverlay),
+        }) => Some(Message::Escape {
+            captured: status == iced::event::Status::Captured,
+        }),
         _ => None,
     }
 }
@@ -4248,7 +4259,7 @@ mod tests {
         let mut app = shell_with_room(Host::default(), "!design:lattice.test");
         let _ = app.update(Message::Room(screens::room::Message::OpenSearch));
         assert!(app.search.is_open());
-        let _ = app.update(Message::CloseOverlay);
+        let _ = app.update(Message::Escape { captured: false });
         assert!(!app.search.is_open());
     }
 
@@ -4257,7 +4268,7 @@ mod tests {
         let mut app = shell_with_room(Host::default(), "!design:lattice.test");
         let _ = app.update(Message::Spaces(screens::spaces::Message::OpenCreateSpace));
         assert!(app.spaces.create_open());
-        let _ = app.update(Message::CloseOverlay);
+        let _ = app.update(Message::Escape { captured: false });
         assert!(!app.spaces.create_open());
     }
 
@@ -4436,20 +4447,16 @@ mod tests {
         let window = iced::window::Id::unique();
         let message = escape_shortcut(esc_press(), iced::event::Status::Ignored, window);
         assert!(
-            matches!(message, Some(Message::CloseOverlay)),
-            "an uncaptured Escape closes overlays"
+            matches!(message, Some(Message::Escape { captured: false })),
+            "an uncaptured Escape is mapped with captured false"
         );
-        let _ = app.update(Message::CloseOverlay);
+        let _ = app.update(Message::Escape { captured: false });
         assert_eq!(app.overlay, None);
         assert!(!app.dialogs.quick_switcher.is_open());
-        assert!(
-            escape_shortcut(esc_press(), iced::event::Status::Captured, window).is_none(),
-            "an Escape a widget used is not an overlay close"
-        );
     }
 
     #[test]
-    fn esc_captured_by_a_widget_is_left_to_it() {
+    fn esc_captured_by_a_widget_is_passed_on_as_captured() {
         let mut app = App::new(None);
         let _ = app.update(Message::OpenQuickSwitcher);
         let message = escape_shortcut(
@@ -4457,8 +4464,60 @@ mod tests {
             iced::event::Status::Captured,
             iced::window::Id::unique(),
         );
-        assert!(message.is_none());
+        assert!(matches!(message, Some(Message::Escape { captured: true })));
         assert_eq!(app.overlay, Some(Overlay::QuickSwitcher));
+    }
+
+    #[test]
+    fn captured_escape_closes_overlay() {
+        let mut app = App::new(None);
+        let _ = app.update(Message::OpenQuickSwitcher);
+        let _ = app.update(Message::Escape { captured: true });
+        assert_eq!(app.overlay, None);
+        assert!(!app.dialogs.quick_switcher.is_open());
+    }
+
+    #[test]
+    fn captured_escape_closes_search() {
+        let mut app = shell_with_room(Host::default(), "!design:lattice.test");
+        let _ = app.update(Message::Room(screens::room::Message::OpenSearch));
+        assert!(app.search.is_open());
+        let _ = app.update(Message::Escape { captured: true });
+        assert!(!app.search.is_open());
+    }
+
+    #[test]
+    fn captured_escape_closes_create_space_form() {
+        let mut app = shell_with_room(Host::default(), "!design:lattice.test");
+        let _ = app.update(Message::Spaces(screens::spaces::Message::OpenCreateSpace));
+        assert!(app.spaces.create_open());
+        let _ = app.update(Message::Escape { captured: true });
+        assert!(!app.spaces.create_open());
+    }
+
+    #[test]
+    fn escape_closes_one_level_only() {
+        let mut app = shell_with_room(Host::default(), "!design:lattice.test");
+        let _ = app.update(Message::Room(screens::room::Message::OpenSearch));
+        let _ = app.update(Message::OpenQuickSwitcher);
+        assert_eq!(app.overlay, Some(Overlay::QuickSwitcher));
+
+        let _ = app.update(Message::Escape { captured: false });
+        assert_eq!(app.overlay, None);
+        assert!(app.search.is_open(), "the search stays open");
+
+        let _ = app.update(Message::Escape { captured: false });
+        assert!(!app.search.is_open());
+    }
+
+    #[test]
+    fn captured_escape_without_anything_open_does_nothing() {
+        let mut app = App::new(None);
+        let _ = app.update(Message::Escape { captured: true });
+        assert_eq!(app.overlay, None);
+        assert!(!app.dialogs.quick_switcher.is_open());
+        assert!(!app.search.is_open());
+        assert!(!app.spaces.create_open());
     }
 
     #[test]

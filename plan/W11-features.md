@@ -259,8 +259,13 @@ F26, F21b), then the W3 signal.
   (`only_highlight`, kept by Load more); bell in the room list header opens the panel with no room.
   Gaps: the decrypted path is untested (mocks cannot build megolm sessions, needs a manual check);
   no gallery fixture for the room-less panel.
-- [ ] **F29 Keyboard reach for Escape**: one Esc closes search / forms even from a focused text field
+- [x] **F29 Keyboard reach for Escape**: one Esc closes search / forms even from a focused text field
   (key subscription or text_field change), D24 follow-up.
+  Done (wave 7): every Esc maps to `Message::Escape { captured }`, which closes one level (dialog,
+  else search, else create-space form); not subscribed while the quick switcher (own Esc) is open.
+  Keyboard tab row "Close dialog or search". Gaps: with search open, Esc closes it even when the
+  composer wanted it (pending reply); the leave dialog and emoji picker have their own Esc
+  subscriptions too (double message possible if open with search).
 - [ ] W3 contract signal: tell a remote redaction from the local echo (`EventItem`), then make
   `redact_marks_event_redacted` prove the remote one.
 - Later / elsewhere: 1.6 registration, 1.7 forgot password, 1.12 QR login, 1.13 multi-account,
