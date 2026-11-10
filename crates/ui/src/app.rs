@@ -36,6 +36,7 @@ use crate::host::{
 use crate::screens;
 use crate::screens::auth::Outcome as AuthOutcome;
 use crate::screens::dialogs::create_room::Outcome as CreateRoomOutcome;
+use crate::screens::dialogs::explore_rooms::Outcome as ExploreRoomsOutcome;
 use crate::screens::dialogs::quick_switcher::Outcome as SwitcherOutcome;
 use crate::screens::dialogs::start_dm::Outcome as StartDmOutcome;
 use crate::screens::user_settings::appearance::{
@@ -118,6 +119,8 @@ pub enum Overlay {
     CreateRoom,
     /// The start-chat dialog (`screens::dialogs::start_dm`).
     StartDm,
+    /// The explore-rooms dialog, the public room directory (`screens::dialogs::explore_rooms`).
+    ExploreRooms,
     /// The settings of one room or space (`screens::room_settings`).
     RoomSettings,
     /// A message dialog: forward, view source, report, or create or end a poll
@@ -480,6 +483,7 @@ impl App {
                 self.dialogs.quick_switcher.close();
                 self.dialogs.create_room.close();
                 self.dialogs.start_dm.close();
+                self.dialogs.explore_rooms.close();
                 self.room_settings.close();
                 self.user_settings.close();
                 self.spaces.reset();
@@ -773,6 +777,7 @@ impl App {
                 self.dialogs.quick_switcher.on_event(&event);
                 self.dialogs.create_room.on_event(&event);
                 self.dialogs.start_dm.on_event(&event);
+                self.dialogs.explore_rooms.on_event(&event);
                 self.message_dialogs.on_event(&event);
                 self.verification.on_event(&event);
                 self.composer.on_event(&event);
@@ -1005,6 +1010,13 @@ impl App {
                             self.overlay = None;
                         }
                     }
+                    // Refused while a join runs: the dialog stays open.
+                    Some(Overlay::ExploreRooms) => {
+                        self.dialogs.explore_rooms.cancel();
+                        if !self.dialogs.explore_rooms.is_open() {
+                            self.overlay = None;
+                        }
+                    }
                     // The dialog decides: it cancels the flow, and its close intent (flushed
                     // after this message) hides it. While a recovery key is shown, it stays.
                     Some(Overlay::Verification) => self.verification.dismiss(),
@@ -1105,6 +1117,9 @@ impl App {
         if let Some(outcome) = self.dialogs.start_dm.take_outcome() {
             tasks.push(self.start_dm_outcome(outcome));
         }
+        if let Some(outcome) = self.dialogs.explore_rooms.take_outcome() {
+            tasks.push(self.explore_rooms_outcome(outcome));
+        }
         for intent in self.search.take_intents() {
             tasks.push(self.search_intent(intent));
         }
@@ -1170,6 +1185,9 @@ impl App {
             self.send(cmd);
         }
         for cmd in self.dialogs.start_dm.take_outbox() {
+            self.send(cmd);
+        }
+        for cmd in self.dialogs.explore_rooms.take_outbox() {
             self.send(cmd);
         }
         let composer_cmds = self.composer.take_outbox();
@@ -1304,9 +1322,9 @@ impl App {
         Task::batch([jump, open])
     }
 
-    /// Handles what the room list asks for: its settings and notifications, and its compose menu
-    /// entries (their dialogs are 6.10a). The home page's buttons come here too (see
-    /// [`Self::room_intent`]), so they do what the compose menu does.
+    /// Handles what the room list asks for: its settings, notifications and dialogs, and its
+    /// compose menu entries. The home page's buttons come here too (see [`Self::room_intent`]),
+    /// so they do what the compose menu does.
     fn room_list_intent(&mut self, intent: screens::room_list::Intent) -> Task<Message> {
         use screens::room_list::Intent;
         match intent {
@@ -1321,10 +1339,7 @@ impl App {
                 Task::none()
             }
             Intent::StartChat => self.open_start_dm(),
-            intent => {
-                tracing::debug!(?intent, "room list intent: its dialogs are 6.10a");
-                Task::none()
-            }
+            Intent::ExploreRooms => self.open_explore_rooms(),
         }
     }
 
@@ -2294,6 +2309,41 @@ impl App {
         }
     }
 
+    /// Opens the explore-rooms dialog (the public room directory) and focuses its search field.
+    /// Ignored while another dialog is open, so it is never replaced. The rooms we are in are
+    /// given to it, so that their rows say View.
+    fn open_explore_rooms(&mut self) -> Task<Message> {
+        if self.overlay.is_some() {
+            return Task::none();
+        }
+        let joined = self
+            .room_list
+            .rooms()
+            .iter()
+            .filter(|summary| summary.membership == Membership::Joined)
+            .map(|summary| summary.id.clone())
+            .collect();
+        self.dialogs.explore_rooms.open(joined);
+        self.overlay = Some(Overlay::ExploreRooms);
+        screens::dialogs::explore_rooms::State::focus_task()
+            .map(|m| Message::Dialogs(screens::dialogs::Message::ExploreRooms(m)))
+    }
+
+    /// Applies the outcome of the explore-rooms dialog: opens the room (joined or viewed), then
+    /// closes the dialog whatever the outcome.
+    fn explore_rooms_outcome(&mut self, outcome: ExploreRoomsOutcome) -> Task<Message> {
+        if self.overlay == Some(Overlay::ExploreRooms) {
+            self.overlay = None;
+        }
+        match outcome {
+            ExploreRoomsOutcome::OpenRoom(room) => {
+                self.close_explore();
+                self.open_room(&room)
+            }
+            ExploreRoomsOutcome::Closed => Task::none(),
+        }
+    }
+
     /// Applies the outcome of the create-a-room dialog: opens the new room, then closes the
     /// dialog whatever the outcome.
     fn create_room_outcome(&mut self, outcome: CreateRoomOutcome) -> Task<Message> {
@@ -2353,6 +2403,13 @@ impl App {
                     .dialog(|m| Message::Dialogs(screens::dialogs::Message::StartDm(m))),
                 Some(Message::CloseOverlay),
             ),
+            Some(Overlay::ExploreRooms) => modal::modal(
+                base,
+                self.dialogs
+                    .explore_rooms
+                    .dialog(|m| Message::Dialogs(screens::dialogs::Message::ExploreRooms(m))),
+                Some(Message::CloseOverlay),
+            ),
             Some(overlay) => {
                 let (title, body): (String, Element<'_, Message>) = match overlay {
                     Overlay::UserSettings => (
@@ -2376,6 +2433,8 @@ impl App {
                     Overlay::CreateRoom => (String::new(), iced::widget::Space::new().into()),
                     // Built above: its buttons are its own.
                     Overlay::StartDm => (String::new(), iced::widget::Space::new().into()),
+                    // Built above: its buttons are its own.
+                    Overlay::ExploreRooms => (String::new(), iced::widget::Space::new().into()),
                     Overlay::MessageDialog => (
                         self.message_dialogs.title(),
                         self.message_dialogs.view().map(Message::MessageDialogs),
@@ -2532,6 +2591,12 @@ impl App {
                     .start_dm
                     .subscription()
                     .map(|m| Message::Dialogs(screens::dialogs::Message::StartDm(m))),
+            );
+            subs.push(
+                self.dialogs
+                    .explore_rooms
+                    .subscription()
+                    .map(|m| Message::Dialogs(screens::dialogs::Message::ExploreRooms(m))),
             );
             if let Some(room) = self.room.timeline_room() {
                 let source = TimelineSource {
@@ -4196,6 +4261,18 @@ mod tests {
         let _ = app.update(Message::CloseOverlay);
         assert_eq!(app.overlay, None);
         assert!(!app.dialogs.create_room.is_open());
+    }
+
+    #[test]
+    fn explore_rooms_intent_opens_the_explore_dialog() {
+        let mut app = App::new(None);
+        app.screen = Screen::Shell;
+        let _ = app.room_list_intent(screens::room_list::Intent::ExploreRooms);
+        assert_eq!(app.overlay, Some(Overlay::ExploreRooms));
+        assert!(app.dialogs.explore_rooms.is_open());
+        let _ = app.update(Message::CloseOverlay);
+        assert_eq!(app.overlay, None);
+        assert!(!app.dialogs.explore_rooms.is_open());
     }
 
     #[test]

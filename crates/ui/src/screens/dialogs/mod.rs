@@ -1,6 +1,7 @@
 //! Modal dialogs (W6). Each dialog has its own module; [`State`] holds them.
 
 pub mod create_room;
+pub mod explore_rooms;
 pub mod quick_switcher;
 pub mod start_dm;
 
@@ -15,6 +16,8 @@ pub struct State {
     pub create_room: create_room::State,
     /// The start-chat dialog (F44b).
     pub start_dm: start_dm::State,
+    /// The explore-rooms dialog (F44c).
+    pub explore_rooms: explore_rooms::State,
 }
 
 /// Screen messages: one variant per dialog.
@@ -26,6 +29,8 @@ pub enum Message {
     CreateRoom(create_room::Message),
     /// A message of the start-chat dialog.
     StartDm(start_dm::Message),
+    /// A message of the explore-rooms dialog.
+    ExploreRooms(explore_rooms::Message),
 }
 
 impl State {
@@ -38,6 +43,7 @@ impl State {
                 Task::none()
             }
             Message::StartDm(m) => self.start_dm.update(m).map(Message::StartDm),
+            Message::ExploreRooms(m) => self.explore_rooms.update(m).map(Message::ExploreRooms),
         }
     }
 

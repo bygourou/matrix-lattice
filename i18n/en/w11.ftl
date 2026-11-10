@@ -644,3 +644,21 @@ w11-start-dm-opening = Opening…
 w11-start-dm-cancel = Cancel
 w11-start-dm-go = Go
 w11-start-dm-failed = Could not start the chat. Try again.
+
+# Explore rooms dialog (F44c), from element-web's public room directory (SpotlightDialog). Element
+# has the title ("Explore rooms"), "Join", "View", "Joining…", "No results" and "Load more"; the
+# search label, its placeholder and the failure line are new keys.
+w11-explore-rooms-title = Explore rooms
+w11-explore-rooms-search-label = Search for rooms
+w11-explore-rooms-placeholder = Name or address
+w11-explore-rooms-join = Join
+w11-explore-rooms-joining = Joining…
+w11-explore-rooms-view = View
+w11-explore-rooms-no-results = No results
+w11-explore-rooms-load-more = Load more
+w11-explore-rooms-members =
+    { $count ->
+        [one] 1 member
+       *[other] { $count } members
+    }
+w11-explore-rooms-join-failed = Could not join this room. Try again.
