@@ -16,8 +16,11 @@
 //! dismiss instead of moving the caret or sending. Without rows, Enter still sends.
 //!
 //! Escape closes the popup until the trigger changes: typing more in the same token (the same
-//! start and kind) keeps it closed. A choice made by a click is [`Message::Pick`]. At most
-//! [`MAX_ROWS`] rows.
+//! start and kind) keeps it closed. A choice made by a click is [`Message::Pick`]. The answers of
+//! users, rooms and emoji are cut to [`MAX_ROWS`] rows. A command answer keeps every row: the popup
+//! shows [`MAX_ROWS`] of them at a time, and the other rows are reached by Up and Down (the window
+//! follows the chosen row) or by the mouse wheel ([`Message::ScrollBy`] and
+//! [`Message::ScrollPixels`]), which moves the window and keeps the chosen row in it.
 //!
 //! Accessibility (5.13): the popup has no screen-reader announcement and no focus of its own yet,
 //! so it is only reachable from the composer's keys and mouse.
@@ -25,14 +28,20 @@
 pub mod trigger;
 mod view;
 
+use std::ops::Range;
+
 use crate::widgets::composer;
 use crate::widgets::emoji_picker::data::search;
 
 pub use trigger::{Kind, Trigger, detect};
 pub use view::view;
 
-/// The most rows the popup shows, and the most suggestions a [`State`] keeps.
+/// The most rows the popup shows at a time, and the most a user, room or emoji answer keeps.
 pub const MAX_ROWS: usize = 8;
+
+/// The height of a row in px, nominal: a pixel wheel delta moves the window by one row per
+/// `ROW_HEIGHT` px.
+pub const ROW_HEIGHT: f32 = 48.0;
 
 /// What the row shows before its label.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -133,12 +142,18 @@ pub enum Key {
 }
 
 /// Input to [`State::update`].
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Message {
     /// A key of the composer (see [`Key`]).
     Key(Key),
     /// A click on row `index`: choose it and accept it.
     Pick(usize),
+    /// The mouse wheel over the popup, in rows (negative: up). Moves the window; the chosen row
+    /// stays in it.
+    ScrollBy(isize),
+    /// A pixel wheel delta over the popup, in px (negative: up). Carried over between events, one
+    /// row per [`ROW_HEIGHT`] px, so that a fling moves the window by a few rows at a time.
+    ScrollPixels(f32),
 }
 
 /// What the app must act on. Read with [`State::take_outbox`].
@@ -182,9 +197,13 @@ pub struct State {
     /// [`State::set_suggestions`]. Until then, the popup shows no rows.
     answered: bool,
     selected: usize,
+    /// The index of the first row shown: the window of [`MAX_ROWS`] rows.
+    first: usize,
     /// The start and the kind of the trigger Escape closed. The popup stays closed while the
     /// trigger has the same start and kind.
     dismissed: Option<(usize, Kind)>,
+    /// The pixel wheel delta not yet turned into rows (see [`Message::ScrollPixels`]).
+    wheel_px: f32,
     /// Set when the `:` emoji suggestions are off (see [`State::set_emoji_suggestions`]): a `:`
     /// trigger then opens no popup. `false` by default, so suggestions are on until the prefs
     /// turn them off.
@@ -215,6 +234,12 @@ impl State {
     /// The index of the chosen row.
     pub fn selected(&self) -> usize {
         self.selected
+    }
+
+    /// The indexes of the rows the popup shows: at most [`MAX_ROWS`], from the first one in view.
+    pub fn visible(&self) -> Range<usize> {
+        let end = (self.first + MAX_ROWS).min(self.items.len());
+        self.first.min(end)..end
     }
 
     /// Whether the popup is shown, rows or not (an empty answer shows "no results").
@@ -284,8 +309,9 @@ impl State {
     }
 
     /// The answer to an [`Out::Query`]. Kept only when it is for the trigger's current kind and
-    /// query: an answer that arrives after the text moved on is ignored. At most [`MAX_ROWS`]
-    /// rows are kept.
+    /// query: an answer that arrives after the text moved on is ignored. A command answer keeps
+    /// every row, the popup shows them a window at a time; the other answers are cut to
+    /// [`MAX_ROWS`].
     pub fn set_suggestions(&mut self, suggestions: Suggestions) {
         let current = match &self.trigger {
             Some(trigger) => trigger,
@@ -295,10 +321,13 @@ impl State {
             return;
         }
         let mut items = suggestions.items;
-        items.truncate(MAX_ROWS);
+        if suggestions.kind != Kind::Command {
+            items.truncate(MAX_ROWS);
+        }
         self.items = items;
         self.answered = true;
         self.selected = 0;
+        self.first = 0;
     }
 
     /// Closes the popup. It stays closed until the trigger changes (the text moves on to another
@@ -317,16 +346,46 @@ impl State {
             Message::Key(Key::Up) if self.wants_keys() => {
                 let len = self.items.len();
                 self.selected = (self.selected + len - 1) % len;
+                self.follow_selection();
             }
             Message::Key(Key::Down) if self.wants_keys() => {
                 self.selected = (self.selected + 1) % self.items.len();
+                self.follow_selection();
             }
             Message::Key(Key::Accept) if self.wants_keys() => self.accept(),
             Message::Pick(index) if self.wants_keys() && index < self.items.len() => {
                 self.selected = index;
                 self.accept();
             }
+            Message::ScrollBy(rows) if self.wants_keys() => self.scroll_window(rows),
+            Message::ScrollPixels(px) if self.wants_keys() && px.is_finite() => {
+                self.wheel_px += px;
+                let rows = (self.wheel_px / ROW_HEIGHT).trunc();
+                self.wheel_px -= rows * ROW_HEIGHT;
+                self.scroll_window(rows as isize);
+            }
             _ => {}
+        }
+    }
+
+    /// Moves the window so that the chosen row is in it.
+    fn follow_selection(&mut self) {
+        if self.selected < self.first {
+            self.first = self.selected;
+        } else if self.selected >= self.first + MAX_ROWS {
+            self.first = self.selected + 1 - MAX_ROWS;
+        }
+    }
+
+    /// Moves the window by `rows` (negative: up), never past the last row. The chosen row is
+    /// moved into the window when the window leaves it, so Enter and Tab never take a row the
+    /// popup does not draw.
+    fn scroll_window(&mut self, rows: isize) {
+        let last_first = self.items.len().saturating_sub(MAX_ROWS);
+        self.first = self.first.saturating_add_signed(rows).min(last_first);
+        let shown = self.visible();
+        if !shown.is_empty() {
+            self.selected = self.selected.clamp(shown.start, shown.end - 1);
         }
     }
 
@@ -352,6 +411,8 @@ impl State {
         self.items.clear();
         self.answered = false;
         self.selected = 0;
+        self.first = 0;
+        self.wheel_px = 0.0;
         self.trigger = None;
     }
 }
@@ -479,8 +540,7 @@ mod tests {
         assert!(!state.wants_keys());
     }
 
-    #[test]
-    fn rows_are_capped_at_max_rows() {
+    fn open_with_twelve_users() -> State {
         let mut state = State::default();
         type_at_end(&mut state, "@");
         let _ = state.take_outbox();
@@ -490,7 +550,112 @@ mod tests {
             items: users(&refs),
             ..query(Kind::User, "")
         });
+        state
+    }
+
+    /// A popup open on `/` with twelve commands `/cmd0` to `/cmd11`.
+    fn open_with_twelve_commands() -> State {
+        let mut state = State::default();
+        type_at_end(&mut state, "/");
+        let _ = state.take_outbox();
+        let items = (0..12)
+            .map(|i| Item::new(format!("/cmd{i}"), format!("cmd{i}")))
+            .collect();
+        state.set_suggestions(Suggestions {
+            items,
+            ..query(Kind::Command, "")
+        });
+        state
+    }
+
+    #[test]
+    fn user_answers_are_cut_to_max_rows() {
+        let state = open_with_twelve_users();
         assert_eq!(state.items().len(), MAX_ROWS);
+        assert_eq!(state.visible(), 0..MAX_ROWS);
+    }
+
+    #[test]
+    fn every_command_row_is_kept_and_a_window_is_shown() {
+        let state = open_with_twelve_commands();
+        assert_eq!(state.items().len(), 12);
+        assert_eq!(state.visible(), 0..MAX_ROWS);
+    }
+
+    #[test]
+    fn selection_past_visible_rows_scrolls() {
+        let mut state = open_with_twelve_commands();
+        for _ in 0..MAX_ROWS {
+            state.update(Message::Key(Key::Down));
+        }
+        assert_eq!(state.selected(), MAX_ROWS);
+        assert_eq!(
+            state.visible(),
+            1..MAX_ROWS + 1,
+            "the chosen row is in view"
+        );
+        // Up back to the first row, then once more: it wraps to the last row and the window
+        // follows it to the bottom.
+        for _ in 0..=MAX_ROWS {
+            state.update(Message::Key(Key::Up));
+        }
+        assert_eq!(state.selected(), 11);
+        assert_eq!(state.visible(), 12 - MAX_ROWS..12);
+    }
+
+    #[test]
+    fn the_wheel_moves_the_window_and_the_choice_stays_in_it() {
+        let mut state = open_with_twelve_commands();
+        state.update(Message::ScrollBy(3));
+        assert_eq!(state.visible(), 3..11);
+        assert_eq!(
+            state.selected(),
+            3,
+            "row 0 left the window, so the choice moved in"
+        );
+        state.update(Message::ScrollBy(100));
+        assert_eq!(state.visible(), 4..12, "never past the last row");
+        assert_eq!(state.selected(), 4);
+        state.update(Message::ScrollBy(-100));
+        assert_eq!(state.visible(), 0..MAX_ROWS);
+        assert_eq!(state.selected(), 4, "a row still in view keeps the choice");
+        assert!(state.take_outbox().is_empty());
+    }
+
+    #[test]
+    fn enter_after_the_wheel_takes_a_drawn_row() {
+        let mut state = open_with_twelve_commands();
+        state.update(Message::ScrollBy(3));
+        state.update(Message::Key(Key::Accept));
+        let outbox = state.take_outbox();
+        assert!(
+            matches!(
+                outbox.as_slice(),
+                [Out::Accepted { item, .. }] if item.label == "cmd3"
+            ),
+            "{outbox:?}"
+        );
+    }
+
+    #[test]
+    fn the_pixel_wheel_steps_one_row_per_row_height() {
+        let mut state = open_with_twelve_commands();
+        state.update(Message::ScrollPixels(ROW_HEIGHT * 0.5));
+        assert_eq!(state.visible(), 0..MAX_ROWS, "half a row is kept for later");
+        state.update(Message::ScrollPixels(ROW_HEIGHT * 0.5));
+        assert_eq!(state.visible(), 1..MAX_ROWS + 1);
+        state.update(Message::ScrollPixels(ROW_HEIGHT * 2.5));
+        assert_eq!(state.visible(), 3..MAX_ROWS + 3, "a fling moves a few rows");
+        state.update(Message::ScrollPixels(-ROW_HEIGHT * 10.0));
+        assert_eq!(state.visible(), 0..MAX_ROWS);
+        assert!(state.take_outbox().is_empty());
+    }
+
+    #[test]
+    fn a_pixel_delta_that_is_not_finite_is_ignored() {
+        let mut state = open_with_twelve_commands();
+        state.update(Message::ScrollPixels(f32::NAN));
+        assert_eq!(state.visible(), 0..MAX_ROWS);
     }
 
     #[test]

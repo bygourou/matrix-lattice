@@ -8,7 +8,7 @@ use crate::t;
 use crate::widgets::autocomplete::{Item, Leading, MAX_ROWS};
 
 /// The commands offered after `/`, without the slash, in element-web's order.
-const COMMANDS: [&str; 23] = [
+pub(crate) const COMMANDS: [&str; 28] = [
     "me",
     "shrug",
     "tableflip",
@@ -32,6 +32,11 @@ const COMMANDS: [&str; 23] = [
     "roomname",
     "ignore",
     "unignore",
+    "help",
+    "myroomnick",
+    "roomavatar",
+    "converttodm",
+    "converttoroom",
 ];
 
 /// The joined members whose display name or ID contains `query` (any case), names starting with
@@ -124,7 +129,7 @@ pub fn commands(query: &str) -> Vec<Item> {
 }
 
 /// The description of the command `name`, translated.
-fn description(name: &str) -> String {
+pub(crate) fn description(name: &str) -> String {
     match name {
         "me" => t!("w6-composer-cmd-me"),
         "shrug" => t!("w11-slash-shrug"),
@@ -148,6 +153,11 @@ fn description(name: &str) -> String {
         "topic" => t!("w11-slash-topic"),
         "roomname" => t!("w11-slash-roomname"),
         "ignore" => t!("w11-slash-ignore"),
+        "help" => t!("w11-slash-help"),
+        "myroomnick" => t!("w11-slash-myroomnick"),
+        "roomavatar" => t!("w11-slash-roomavatar"),
+        "converttodm" => t!("w11-slash-converttodm"),
+        "converttoroom" => t!("w11-slash-converttoroom"),
         _ => t!("w11-slash-unignore"),
     }
 }
@@ -267,10 +277,21 @@ mod tests {
         assert_eq!(items.len(), COMMANDS.len());
         assert_eq!(items[0].text, "/me");
         assert_eq!(items[0].label, "me");
-        assert_eq!(commands("m").len(), 1);
+        assert_eq!(commands("m").len(), 2, "/me and /myroomnick");
         assert_eq!(commands("me").len(), 1);
         assert!(commands("mex").is_empty());
         assert!(commands("zzz").is_empty());
+    }
+
+    #[test]
+    fn commands_lists_all_matches() {
+        // The empty query lists every command, none is cut off.
+        assert_eq!(commands("").len(), 28);
+        let texts = |query: &str| -> Vec<String> {
+            commands(query).into_iter().map(|item| item.text).collect()
+        };
+        assert_eq!(texts("room"), ["/roomname", "/roomavatar"]);
+        assert_eq!(texts("converttodm"), ["/converttodm"]);
     }
 
     #[test]

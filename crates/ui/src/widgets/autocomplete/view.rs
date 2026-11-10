@@ -1,14 +1,15 @@
-//! The autocomplete list (W5 5.8): a panel of at most [`MAX_ROWS`](super::MAX_ROWS) rows under a
-//! heading for the kind (People, Rooms, Emoji, Commands). A row shows its leading element (an
-//! avatar, an emoji), its label and its detail. The chosen row is filled with the selection
-//! token. With no rows, the panel says "No results" once the answer came in. The panel is 320 px
-//! wide and is drawn in the flow: the app places it where it needs it. Colours and sizes come from
-//! the tokens passed in.
+//! The autocomplete list (W5 5.8): a panel under a heading for the kind (People, Rooms, Emoji,
+//! Commands), showing a window of at most [`MAX_ROWS`](super::MAX_ROWS) rows; the mouse wheel and
+//! the keys move the window. A row shows its leading element (an avatar, an emoji), its label and
+//! its detail. The chosen row is filled with the selection token. With no rows, the panel says "No
+//! results" once the answer came in. The panel is 320 px wide and is drawn in the flow: the app
+//! places it where it needs it. Colours and sizes come from the tokens passed in.
 
 use std::sync::Arc;
 
+use iced::mouse;
 use iced::widget::button::Status;
-use iced::widget::{Column, Row, button, container, text};
+use iced::widget::{Column, Row, button, container, mouse_area, text};
 use iced::{Alignment, Border, Element, Length, Padding};
 
 use super::{Item, Kind, Leading, Message, State};
@@ -46,7 +47,8 @@ pub fn view(state: &State, tokens: Arc<Tokens>) -> Element<'_, Message> {
             );
         }
     } else {
-        for (index, item) in state.items().iter().enumerate() {
+        for index in state.visible() {
+            let item = &state.items()[index];
             let selected = index == state.selected();
             let row = container(row_button(index, item, selected, &tokens))
                 .width(Length::Fill)
@@ -54,6 +56,7 @@ pub fn view(state: &State, tokens: Arc<Tokens>) -> Element<'_, Message> {
             list = list.push(row);
         }
     }
+    let list = mouse_area(list).on_scroll(wheel_message);
 
     let background = colours.bg_canvas_default;
     let border = colours.border_interactive_secondary;
@@ -73,6 +76,24 @@ pub fn view(state: &State, tokens: Arc<Tokens>) -> Element<'_, Message> {
             ..container::Style::default()
         })
         .into()
+}
+
+/// What a wheel event does to the window. A line delta moves it one row per notch, up for a
+/// scroll up; a pixel delta is passed on in px, so that a touchpad moves it a row at a time.
+fn wheel_message(delta: mouse::ScrollDelta) -> Message {
+    match delta {
+        mouse::ScrollDelta::Lines { y, .. } => {
+            let rows = if y > 0.0 {
+                -1
+            } else if y < 0.0 {
+                1
+            } else {
+                0
+            };
+            Message::ScrollBy(rows)
+        }
+        mouse::ScrollDelta::Pixels { y, .. } => Message::ScrollPixels(-y),
+    }
 }
 
 /// The heading of the list for `kind`.
@@ -172,6 +193,25 @@ mod tests {
             sim.into_messages().collect()
         };
         assert!(messages.contains(&Message::Pick(1)), "{messages:?}");
+    }
+
+    #[test]
+    fn only_the_window_of_rows_is_drawn() {
+        let items = (0..12)
+            .map(|i| Item::new(format!("/cmd{i}"), format!("cmd{i}")))
+            .collect();
+        let mut state = State::default();
+        state.on_text("/", 1);
+        let _ = state.take_outbox();
+        state.set_suggestions(super::super::Suggestions {
+            kind: Kind::Command,
+            query: String::new(),
+            items,
+        });
+        let mut sim = iced_test::simulator(view(&state, Arc::new(Tokens::light())));
+        let rows = super::super::MAX_ROWS;
+        assert!(sim.find(selector::id(row_id(rows - 1))).is_ok());
+        assert!(sim.find(selector::id(row_id(rows))).is_err());
     }
 
     #[test]

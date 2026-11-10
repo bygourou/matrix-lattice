@@ -167,6 +167,9 @@ pub enum Message {
     /// The picture chosen as the avatar of a room, as its MIME type and bytes; `None` when the
     /// file could not be used.
     RoomAvatarRead(RoomId, Option<(String, Vec<u8>)>),
+    /// The picture chosen with `/roomavatar` for this room, as its MIME type and bytes; `None`
+    /// when the file could not be used.
+    SlashAvatarRead(RoomId, Option<(String, Vec<u8>)>),
     /// The picture chosen as our own avatar, as its MIME type and bytes; `None` when the file
     /// could not be used.
     OwnAvatarRead(Option<(String, Vec<u8>)>),
@@ -880,6 +883,20 @@ impl App {
                 self.error_toast(t!("w6-app-avatar-unreadable"));
                 Task::none()
             }
+            // `/roomavatar`: the picture goes to the room as it is picked.
+            Message::SlashAvatarRead(room, Some((mime, data))) => {
+                self.send(Command::Rooms(RoomsCmd::SetRoomAvatar {
+                    request: RequestId::next(),
+                    room,
+                    mime,
+                    data,
+                }));
+                Task::none()
+            }
+            Message::SlashAvatarRead(_, None) => {
+                self.error_toast(t!("w6-app-avatar-unreadable"));
+                Task::none()
+            }
             // The Account tab shows an unusable file itself; the picture is uploaded otherwise.
             Message::OwnAvatarRead(picked) => {
                 self.user_settings.set_avatar(picked);
@@ -1425,6 +1442,13 @@ impl App {
                 tracing::debug!(?intent, "polls cannot be sent in a thread");
                 Task::none()
             }
+            Intent::ShowHelp => {
+                self.show_help();
+                Task::none()
+            }
+            Intent::PickRoomAvatar(room) => {
+                self.pick_picture(move |picked| Message::SlashAvatarRead(room.clone(), picked))
+            }
         }
     }
 
@@ -1455,7 +1479,35 @@ impl App {
                 self.create_poll();
                 Task::none()
             }
+            Intent::ShowHelp => {
+                self.show_help();
+                Task::none()
+            }
+            Intent::PickRoomAvatar(room) => {
+                self.pick_picture(move |picked| Message::SlashAvatarRead(room.clone(), picked))
+            }
         }
+    }
+
+    /// Opens the command help dialog (`/help`). With another overlay open, says so in a toast
+    /// and keeps that overlay: the composer has already cleared the command.
+    fn show_help(&mut self) {
+        if self.overlay.is_some() {
+            self.info_toast(t!("w11-slash-help-busy"));
+            return;
+        }
+        self.message_dialogs.open_help();
+        self.overlay = Some(Overlay::MessageDialog);
+    }
+
+    /// Asks the user for a picture, then reads it: `done` wraps the result (see
+    /// [`read_picture`]). Used by the room settings and by `/roomavatar`.
+    fn pick_picture(
+        &self,
+        done: impl Fn(Option<(String, Vec<u8>)>) -> Message + Clone + Send + 'static,
+    ) -> Task<Message> {
+        let pick = (self.host.pick_files)(t!("w6-app-avatar-pick-title"));
+        Task::future(pick).then(move |paths| read_picture(paths, done.clone()))
     }
 
     /// Handles what the right panel asks for. Its dialogs are 6.10a and 6.6.
@@ -1564,11 +1616,7 @@ impl App {
     fn room_settings_intent(&mut self, intent: screens::room_settings::Intent) -> Task<Message> {
         match intent {
             screens::room_settings::Intent::PickAvatar(room) => {
-                let pick = (self.host.pick_files)(t!("w6-app-avatar-pick-title"));
-                Task::perform(pick, |paths| paths).then(move |paths| {
-                    let room = room.clone();
-                    read_picture(paths, move |picked| Message::RoomAvatarRead(room, picked))
-                })
+                self.pick_picture(move |picked| Message::RoomAvatarRead(room.clone(), picked))
             }
             screens::room_settings::Intent::Copy(text) => iced::clipboard::write(text),
             screens::room_settings::Intent::OpenRoom(room) => {
@@ -2894,6 +2942,62 @@ mod tests {
     /// The commands the app sent to the core so far.
     fn sent(endpoint: &mut lattice_core::api::CoreEndpoint) -> Vec<Command> {
         std::iter::from_fn(|| endpoint.commands.try_recv().ok()).collect()
+    }
+
+    #[test]
+    fn slash_avatar_unreadable_shows_toast_and_sends_nothing() {
+        let (handle, mut endpoint) = CoreHandle::channel();
+        let mut app = App::new(Some(handle));
+        let room = RoomId::from("!room:lattice.test");
+        let toasts = app.next_toast_id;
+        let _ = app.update(Message::SlashAvatarRead(room, None));
+
+        assert_eq!(app.next_toast_id, toasts + 1, "the failure is reported");
+        let commands = sent(&mut endpoint);
+        assert!(
+            !commands
+                .iter()
+                .any(|cmd| matches!(cmd, Command::Rooms(RoomsCmd::SetRoomAvatar { .. }))),
+            "{commands:?}"
+        );
+    }
+
+    #[test]
+    fn show_help_with_overlay_open_shows_toast() {
+        let (handle, _endpoint) = CoreHandle::channel();
+        let mut app = App::new(Some(handle));
+        app.overlay = Some(Overlay::UserSettings);
+        let toasts = app.next_toast_id;
+        app.show_help();
+
+        assert_eq!(
+            app.overlay,
+            Some(Overlay::UserSettings),
+            "the open overlay stays"
+        );
+        assert!(!app.message_dialogs.is_open());
+        assert_eq!(app.next_toast_id, toasts + 1, "the refusal is said");
+    }
+
+    #[test]
+    fn slash_avatar_read_sends_set_room_avatar() {
+        let (handle, mut endpoint) = CoreHandle::channel();
+        let mut app = App::new(Some(handle));
+        let room = RoomId::from("!room:lattice.test");
+        let _ = app.update(Message::SlashAvatarRead(
+            room.clone(),
+            Some(("image/png".to_owned(), vec![1, 2])),
+        ));
+
+        let commands = sent(&mut endpoint);
+        assert!(
+            commands.iter().any(|cmd| matches!(
+                cmd,
+                Command::Rooms(RoomsCmd::SetRoomAvatar { room: sent_room, mime, data, .. })
+                    if *sent_room == room && mime == "image/png" && data == &[1, 2]
+            )),
+            "{commands:?}"
+        );
     }
 
     #[test]

@@ -5,7 +5,7 @@
 
 mod banner;
 mod commands;
-mod suggest;
+pub(crate) mod suggest;
 
 use std::collections::HashMap;
 use std::ops::Range;
@@ -247,6 +247,10 @@ pub enum Intent {
     PickFiles,
     /// "Poll" was picked in the attach menu: the app opens the create poll dialog.
     CreatePoll,
+    /// `/help` was sent: the app opens the command help dialog.
+    ShowHelp,
+    /// `/roomavatar` was sent: the app asks for a picture and sets it as the avatar of the room.
+    PickRoomAvatar(RoomId),
     /// A message for the user (an attachment was refused, or cannot be sent in a thread): the
     /// app shows it as a toast.
     Notify(String),
@@ -1158,6 +1162,15 @@ impl State {
             // A command runs; the attachments go out as usual, the text is not a message.
             Some(Slash::Run(command)) => {
                 self.outbox.push(command);
+                body.clear();
+            }
+            // The app opens the help dialog or the room picture picker; the text is not a message.
+            Some(Slash::Help) => {
+                self.intents.push(Intent::ShowHelp);
+                body.clear();
+            }
+            Some(Slash::PickRoomAvatar) => {
+                self.intents.push(Intent::PickRoomAvatar(room.clone()));
                 body.clear();
             }
             // Refused: the text and the attachments stay in the composer.
@@ -3050,6 +3063,34 @@ mod tests {
             )),
             "{outbox:?}"
         );
+        assert!(state.editor.is_empty());
+        assert_eq!(state.command_error, None);
+    }
+
+    #[test]
+    fn roomavatar_queues_pick_room_avatar_intent() {
+        let mut state = open();
+        // The space closes the command popup, so Enter sends instead of picking a row.
+        type_text(&mut state, "/roomavatar ");
+        send(&mut state);
+        assert!(matches!(
+            state.take_intents().as_slice(),
+            [Intent::PickRoomAvatar(picked)] if *picked == room()
+        ));
+        assert!(state.editor.is_empty());
+        assert_eq!(state.command_error, None);
+    }
+
+    #[test]
+    fn help_queues_show_help_intent() {
+        let mut state = open();
+        // The space closes the command popup, so Enter sends instead of picking a row.
+        type_text(&mut state, "/help ");
+        send(&mut state);
+        assert!(matches!(
+            state.take_intents().as_slice(),
+            [Intent::ShowHelp]
+        ));
         assert!(state.editor.is_empty());
         assert_eq!(state.command_error, None);
     }

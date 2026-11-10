@@ -24,7 +24,8 @@ use crate::registry::{Page, PageMsg, PageView};
 /// form), `create_poll_filled` (a question and three answers typed), `create_poll_error` (the
 /// same form, and the core refuses the poll), `create_poll_invalid` (the empty form, sent with
 /// nothing typed), `end_poll` (the confirmation to end a poll) and `end_poll_error` (the same
-/// confirmation, confirmed, and the core refuses to end the poll).
+/// confirmation, confirmed, and the core refuses to end the poll) and `help` (the command help
+/// dialog, listing the slash commands).
 pub fn page() -> Page {
     Page {
         name: "message_dialogs",
@@ -43,6 +44,7 @@ pub fn page() -> Page {
             "create_poll_invalid",
             "end_poll",
             "end_poll_error",
+            "help",
         ],
         build,
     }
@@ -103,6 +105,7 @@ fn build(fixture: &str) -> Box<dyn PageView> {
             state.update(Message::EndPoll(EndPollMessage::Confirm));
             log = settle(&mut state, answer_refused);
         }
+        "help" => state.open_help(),
         _ => {}
     }
     Box::new(MessageDialogsPage { state, log })
@@ -392,6 +395,15 @@ mod tests {
             1,
             "{log:?}"
         );
+    }
+
+    #[test]
+    fn help_fixture_lists_the_commands() {
+        let out = dump("help");
+        // The title "Command Help" is drawn by the app's modal, not by the body.
+        for wanted in ["/myroomnick", "/roomavatar", "/help"] {
+            assert!(out.contains(wanted), "{wanted} missing from:\n{out}");
+        }
     }
 
     #[test]

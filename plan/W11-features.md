@@ -248,8 +248,15 @@ F26, F21b), then the W3 signal.
   in the space Visibility tab; Insert link unlinks.
 - [ ] **F25 Drafts, rest**: save while typing (debounced) and on app exit; thread reply drafts restored
   (thread event lookup); attachments in drafts if the SDK `DraftAttachment` fits.
-- [ ] **F26 Slash commands, rest**: /help (dialog), /myroomnick, /roomavatar, /converttodm,
+- [x] **F26 Slash commands, rest**: /help (dialog), /myroomnick, /roomavatar, /converttodm,
   /converttoroom; /invite reason (`InviteUser.reason`); cap and scroll the `/` popup.
+  Done (wave 7): contract `InviteUser.reason`, `RoomsCmd::SetRoomNick`, `RoomsCmd::SetDirect` (ActionDone);
+  blank reason/nick = None. A reason is sent only in unencrypted rooms: the raw invite request skips
+  the SDK's room-key sharing (`share_room_history`) and members reload, so an E2EE invite drops the
+  reason (logged). /help dialog (rows built once), /roomavatar opens the picker (shared
+  `pick_picture`), 28 commands; the popup keeps every command row in an 8-row window (keys and
+  wheel, pixel deltas per row height). Gaps: /roomavatar <mxc> unsupported; help list not scrollable
+  by keyboard; the window's row height is a nominal const.
 - [x] **F27 Jump polish**: highlight the focused event (Element's selected tile), "Jump to present"
   while the timeline is focused away from the live end, tell the user when the event cannot be loaded.
 - [x] **F28 Notifications, rest**: decrypt encrypted notifications (SDK `NotificationClient` or
