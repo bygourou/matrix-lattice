@@ -616,3 +616,51 @@ w11-home-create-room = Create a Group Chat
 w11-banner-verify-description = Soon, unverified devices will not be able to send and receive messages.
 w11-banner-set-up-description = Safeguard against losing access to encrypted messages & data by backing up encryption keys on your server.
 w11-banner-enter-key-title = Enter recovery key
+
+# Create a room dialog (F44a), from element-web's CreateRoomDialog and its create_room strings.
+w11-create-room-title = Create a room
+w11-create-room-name = Name
+w11-create-room-topic = Topic (optional)
+w11-create-room-visibility = Room visibility
+w11-create-room-rule-invite = Invite only
+w11-create-room-rule-knock = Ask to join
+w11-create-room-rule-public = Public room
+w11-create-room-encryption = Enable end-to-end encryption
+w11-create-room-encryption-warning = You can't disable this later. Bridges & most bots won't work yet.
+w11-create-room-address = Address
+w11-create-room-address-placeholder = e.g. my-room
+w11-create-room-cancel = Cancel
+w11-create-room-confirm = Create room
+w11-create-room-creating = Creating…
+w11-create-room-failed = Could not create the room. Try again.
+
+# Start chat dialog (F44b), from element-web's InviteDialog. Element has no en_EN string for the
+# search label, the Go button or the failure line: new keys.
+w11-start-dm-title = Start chat
+w11-start-dm-search = Search for people
+w11-start-dm-placeholder = Name or Matrix ID
+w11-start-dm-no-results = No results
+w11-start-dm-opening = Opening…
+w11-start-dm-cancel = Cancel
+w11-start-dm-go = Go
+w11-start-dm-failed = Could not start the chat. Try again.
+w11-start-dm-search-failed = Could not search. Try again.
+
+# Explore rooms dialog (F44c), from element-web's public room directory (SpotlightDialog). Element
+# has the title ("Explore rooms"), "Join", "View", "Joining…", "No results" and "Load more"; the
+# search label, its placeholder and the failure line are new keys.
+w11-explore-rooms-title = Explore rooms
+w11-explore-rooms-search-label = Search for rooms
+w11-explore-rooms-placeholder = Name or address
+w11-explore-rooms-join = Join
+w11-explore-rooms-joining = Joining…
+w11-explore-rooms-view = View
+w11-explore-rooms-no-results = No results
+w11-explore-rooms-load-more = Load more
+w11-explore-rooms-members =
+    { $count ->
+        [one] 1 member
+       *[other] { $count } members
+    }
+w11-explore-rooms-join-failed = Could not join this room. Try again.
+w11-explore-rooms-search-failed = Could not search. Try again.

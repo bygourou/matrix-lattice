@@ -3,7 +3,7 @@
 //! tokens ([`theme::active`]), read once per frame.
 
 use iced::alignment::{Horizontal, Vertical};
-use iced::widget::{Space, column, container, mouse_area, row, stack, text};
+use iced::widget::{Space, column, container, mouse_area, opaque, row, stack, text};
 use iced::{Border, Color, Element, Length, Padding, Shadow, Vector, mouse};
 
 use super::{Banner, Message, Panes, Splitter, State};
@@ -233,7 +233,9 @@ fn banner_card<'a>(tokens: &Tokens, banner: Banner) -> Element<'a, app::Message>
             },
             ..container::Style::default()
         });
-    container(card)
+    // The card takes the clicks on itself (they would reach the room list under it); the
+    // layer around it stays transparent to the panes.
+    container(opaque(card))
         .width(Length::Fill)
         .height(Length::Fill)
         .padding(Padding::ZERO.top(TOAST_TOP).left(TOAST_LEFT))
