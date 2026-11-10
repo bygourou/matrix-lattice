@@ -440,8 +440,12 @@ tokens. Before/after shots in `target/shots/before/` and `target/shots/`. Commit
 
 Tick the original W1/W3/W7 checkbox when each lands, so W10's Needs read as met. Report F45 to W9.
 
-- [ ] **F45 Media upload** (= W3 3.7): images with thumbnail, dimensions and blurhash; video and
-  files. See `plan/W3-timeline.md` 3.7.
+- [x] **F45 Media upload** (= W3 3.7): images with thumbnail, dimensions and blurhash; video and
+  files. See `plan/W3-timeline.md` 3.7. F44f first: the invite preview waits up to 5 s for the
+  own membership event. F45a core (orientation-correct size, 4×3 blurhash, ≤800×600 thumbnail,
+  upload limit refused before queueing, 2 s cap on the limit fetch), F45b composer notice naming
+  a refused file, F45c review fixes. Gaps: no video first frame (no ffmpeg; video goes without
+  thumbnail), no audio duration/waveform for plain audio files, `is_animated` not set for GIFs.
 - [ ] **F46 Internal event taps** (= W3 3.20): fill `ctx.taps()` as `plan/W3-timeline.md` 3.20 says.
 - [ ] **F47 Ignored users and presence** (= W1 1.14): ignore/unignore list, set own presence. See
   `plan/W1-session.md` 1.14.
