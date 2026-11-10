@@ -456,5 +456,7 @@ Tick the original W1/W3/W7 checkbox when each lands, so W10's Needs read as met.
   before the first sync, detach at once on logout/switch.
 - [x] **F48 Idle and power** (= W7 7.17): idle detection reported to the presence controller. See
   `plan/W7-platform.md` 7.17.
-- [ ] **F49 User-menu hook**: an extension point rendering the user's own avatar/menu, so W10
-  10.6/10.7 can attach a status control.
+- [x] **F49 User-menu hook**: an extension point rendering the user's own avatar/menu, so W10
+  10.6/10.7 can attach a status control. Own avatar at the top of the space bar opens Element's
+  user menu; `Extensions.user_menu` (menu items) and `Extensions.user_avatar` (badges on the
+  avatar, e.g. a presence dot) are the hooks. Gap: initials only, no avatar image.

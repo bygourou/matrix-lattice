@@ -30,7 +30,7 @@ use tokio::sync::broadcast::error::RecvError;
 use tokio::sync::mpsc;
 
 use crate::display_prefs::DisplayPrefs;
-use crate::extensions::{ExtCtx, Extensions, SpaceBarTarget};
+use crate::extensions::{ExtCtx, Extensions, SpaceBarTarget, UserMenuTarget};
 use crate::host::{
     ClipboardImage, Host, HostEvent, HostNotification, MediaKind, MediaList, WindowGeometry,
     WindowInit,
@@ -303,6 +303,9 @@ pub struct App {
     saves: HashSet<RequestId>,
     /// The signed-in user, once the session is known (room settings need its server).
     own_user: Option<UserId>,
+    /// Our display name, read after login and kept up to date by the profile events. Shown in
+    /// the user menu.
+    own_name: Option<String>,
     /// The read of the saved message search setting, sent after login, until it is answered.
     indexing_read: Option<RequestId>,
     /// The message search value last sent to the core, to skip an identical one. Reset at logout.
@@ -420,6 +423,7 @@ impl App {
             thread_composer: screens::composer::State::for_thread(),
             saves: HashSet::new(),
             own_user: None,
+            own_name: None,
             indexing_read: None,
             indexing_sent: None,
             display_prefs: DisplayPrefs::default(),
@@ -581,6 +585,14 @@ impl App {
 
     /// Asks the saved message search setting, once the account is known. Its answer starts or
     /// stops the local index (see [`App::apply_indexing`]).
+    /// Queues the read of our own profile, for the user menu. Its answer is
+    /// [`SessionEvt::OwnProfile`].
+    fn read_own_profile(&mut self) {
+        self.send(Command::Session(SessionCmd::GetOwnProfile {
+            request: RequestId::next(),
+        }));
+    }
+
     fn read_indexing(&mut self) {
         let request = RequestId::next();
         self.indexing_read = Some(request);
@@ -792,6 +804,7 @@ impl App {
                 self.apply_desktop(&event);
                 if matches!(event, Event::Session(SessionEvt::LoggedOut { .. })) {
                     self.indexing_sent = None;
+                    self.own_name = None;
                     self.display_prefs = DisplayPrefs::default();
                     self.display_read = None;
                     self.display_device_read = None;
@@ -810,6 +823,10 @@ impl App {
                     self.own_user = Some(account.user_id.clone());
                     self.read_indexing();
                     self.read_display_prefs();
+                    self.read_own_profile();
+                }
+                if let Event::Session(SessionEvt::OwnProfile { display_name, .. }) = &event {
+                    self.own_name = display_name.clone();
                 }
                 self.server_info.on_event(&event);
                 self.auth.on_event(&event);
@@ -2193,6 +2210,18 @@ impl App {
                 self.user_settings.set_invites(self.invites());
                 self.overlay = Some(Overlay::UserSettings);
             }
+            // The section is picked after the open, which resets the settings to the account tab.
+            Intent::OpenUserSettingsAt(_) if self.overlay.is_some() => {}
+            Intent::OpenUserSettingsAt(section) => {
+                self.user_settings.open(self.own_user.clone());
+                self.user_settings.set_crypto_status(self.shell.crypto());
+                self.user_settings.set_invites(self.invites());
+                // The loads it queues go out with the other settings commands.
+                let _ = self
+                    .user_settings
+                    .update(screens::user_settings::Message::Select(section));
+                self.overlay = Some(Overlay::UserSettings);
+            }
             Intent::OpenVerification => self.open_verification(Entry::VerifyDevice),
             Intent::OpenRecoverySetup => self.open_verification(Entry::SetUpRecovery),
             Intent::OpenRecoveryEnter => self.open_verification(Entry::EnterRecoveryKey),
@@ -2435,8 +2464,24 @@ impl App {
                 self.composer.view(&self.extensions, &ctx),
             )
         };
+        // The user menu: our name and avatar, then the extension items after the built-in ones
+        // and the extension badges over the avatar.
+        let (user_id, name, extra_items, badges) = match &self.own_user {
+            Some(user) => {
+                let target = UserMenuTarget { user: user.clone() };
+                (
+                    user.as_str(),
+                    self.own_name.as_deref(),
+                    self.extensions.user_menu.menu_items(&ctx, &target),
+                    self.extensions.user_avatar.views(&ctx, &target),
+                )
+            }
+            None => ("", None, Vec::new(), Vec::new()),
+        };
+        let user_menu = self.shell.user_menu(user_id, name, extra_items, badges);
         let panes = screens::shell::Panes {
             space_bar_slots,
+            user_menu,
             room_list: self.room_list.view(&self.extensions, &ctx),
             room,
             right_panel: self.shell.right_panel_open().then(|| self.right_side()),
