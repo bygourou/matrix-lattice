@@ -334,6 +334,10 @@ New items from wave 6's gaps:
   on a misspelling (platform `suggest` exists, the composer only logs the click); no bundled
   dictionaries for macOS/Windows (they find none today); autostart unsupported with `--profile-dir`;
   macOS/Windows locale for the default language not read (falls back to en_US).
+  Wave 7 (F39b): suggestion popover done: a click on an underlined word opens up to 5 replacements
+  (or "No suggestions") in an anchored overlay; a pick replaces the word. Host gains
+  `spell_suggest: Arc<SpellSuggester>` (`dyn Fn(&str, usize) -> Vec<String>`), wired in app glue.
+  No "Add to dictionary" (platform has no personal dictionary).
 - [x] **F40 Voice & Video tab** (6.12c, 7.9 device list): microphone, speaker and camera dropdowns
   (Default + listed devices; a stored device no longer listed stays shown as "Not connected"), stored
   as Element's device keys `webrtc_audioinput` / `webrtc_audiooutput` / `webrtc_videoinput`, Refresh.

@@ -183,6 +183,9 @@ pub struct Host {
     /// Byte ranges of the misspelled words of a text. Fast, in memory: called while a composer
     /// draws.
     pub spell_check: Arc<SpellChecker>,
+    /// Up to `limit` replacements for a misspelled word, best first. In memory: called once per
+    /// click on a misspelled word, not per frame.
+    pub spell_suggest: Arc<SpellSuggester>,
     /// The spell check switch and dictionary tags (`None` for the system languages) stored at
     /// start, which the composers and the Desktop tab start with. `(true, None)` by default.
     pub spell_check_init: (bool, Option<Vec<String>>),
@@ -196,6 +199,9 @@ pub type PrivateFileWriter = dyn Fn(&Path, &[u8]) -> std::io::Result<()> + Send 
 
 /// Finds the misspelled words of a text: see [`Host::spell_check`].
 pub type SpellChecker = dyn Fn(&str) -> Vec<Range<usize>> + Send + Sync;
+
+/// Suggests replacements for a misspelled word, at most the limit: see [`Host::spell_suggest`].
+pub type SpellSuggester = dyn Fn(&str, usize) -> Vec<String> + Send + Sync;
 
 impl Default for Host {
     fn default() -> Self {
@@ -223,6 +229,7 @@ impl Default for Host {
             spell_languages: Arc::new(SpellLanguages::default),
             configure_spell_check: Arc::new(|_, _| {}),
             spell_check: Arc::new(|_| Vec::new()),
+            spell_suggest: Arc::new(|_, _| Vec::new()),
             spell_check_init: (true, None),
             list_media_devices: Arc::new(|_| MediaList::Unsupported),
         }

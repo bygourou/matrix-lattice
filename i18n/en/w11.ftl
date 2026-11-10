@@ -591,3 +591,6 @@ w11-keyboard-close-escape = Close dialog or search
 # Alias permalinks (F35b): a #alias:server link opens the room when the user is in it.
 w11-alias-not-joined = You are not in { $alias }. Use /join { $alias } to join it.
 w11-alias-not-found = Could not find { $alias }
+
+# Spelling suggestions (F39b): the popover of a misspelled word in the composer.
+w11-spell-no-suggestions = No suggestions

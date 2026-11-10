@@ -5,10 +5,11 @@
 
 use std::sync::Arc;
 
-use iced::Element;
 use iced::widget::text_editor::{Action, Edit, Motion};
+use iced::{Element, Point, Rectangle, Size};
 use ui::app;
 use ui::extensions::{ExtCtx, Extensions};
+use ui::host::{SpellChecker, SpellSuggester};
 use ui::screens::call;
 use ui::screens::composer::{Message as ComposerMessage, State};
 use ui::screens::extras;
@@ -21,7 +22,9 @@ use crate::registry::{Page, PageMsg, PageView};
 /// `replying` (the banner of a reply to another user's message), `editing` (the banner of an
 /// edit, with the message in the editor), `attach_open` (the attach menu shown), `thread` (the
 /// composer of a thread: no attach button), `formatting` (the format bar shown, with "hello"
-/// selected in "say hello") and `no_room` (no joined room open: nothing shown).
+/// selected in "say hello"), `no_room` (no joined room open: nothing shown), `spelling` (the
+/// spelling popover open on the misspelled "Teh", with its replacements) and `spelling_none` (the
+/// same, for a word with no replacement).
 pub fn page() -> Page {
     Page {
         name: "composer_area",
@@ -34,6 +37,8 @@ pub fn page() -> Page {
             "thread",
             "formatting",
             "no_room",
+            "spelling",
+            "spelling_none",
         ],
         build,
     }
@@ -45,6 +50,8 @@ fn build(fixture: &str) -> Box<dyn PageView> {
         state.set_room(Some(fixtures::room()));
     }
     match fixture {
+        "spelling" => spelling(&mut state, true),
+        "spelling_none" => spelling(&mut state, false),
         "with_text" => type_text(&mut state, "Draft, not sent yet"),
         "replying" => {
             let _ = state.reply_to(&fixtures::alice_message());
@@ -84,6 +91,36 @@ fn type_text(state: &mut State, text: &str) {
     let _ = state.update(ComposerMessage::Editor(EditorMessage::Edit(Action::Edit(
         Edit::Paste(Arc::new(text.to_owned())),
     ))));
+}
+
+/// The spelling fixtures: "Teh cat" with "Teh" underlined, and a click on it, as the editor sends
+/// it, opens the popover. The popover offers three replacements, or none when `suggest` is false.
+fn spelling(state: &mut State, suggest: bool) {
+    type_text(state, "Teh cat");
+    let checker: Arc<SpellChecker> = Arc::new(|text: &str| {
+        text.find("Teh")
+            .map(|at| at..at + "Teh".len())
+            .into_iter()
+            .collect()
+    });
+    state.set_spell_checker(Some(checker));
+    let suggester: Arc<SpellSuggester> = Arc::new(move |_: &str, limit: usize| {
+        if !suggest {
+            return Vec::new();
+        }
+        ["The", "Ten", "Tea"]
+            .iter()
+            .take(limit)
+            .map(|word| (*word).to_owned())
+            .collect()
+    });
+    state.set_spell_suggester(Some(suggester));
+    let anchor = Rectangle::new(Point::new(40.0, 120.0), Size::new(28.0, 16.0));
+    let _ = state.update(ComposerMessage::Editor(EditorMessage::DecorationClicked {
+        source: "spelling",
+        id: 0,
+        anchor,
+    }));
 }
 
 /// The page: the composer, the extension registry it draws with, and the log of the commands
@@ -235,6 +272,34 @@ mod tests {
     fn no_room_shows_nothing() {
         let out = dump("no_room");
         assert!(!out.contains("Send"), "{out}");
+    }
+
+    #[test]
+    fn spelling_shows_the_replacements_of_the_word() {
+        let out = dump("spelling");
+        for word in ["The", "Ten", "Tea"] {
+            assert!(out.contains(word), "{out}");
+        }
+        assert!(!out.contains("No suggestions"), "{out}");
+    }
+
+    #[test]
+    fn spelling_none_says_there_is_no_suggestion() {
+        let out = dump("spelling_none");
+        assert!(out.contains("No suggestions"), "{out}");
+    }
+
+    #[test]
+    fn picking_a_replacement_replaces_the_word_and_closes_the_popover() {
+        let mut page = build("spelling");
+        page.update(&PageMsg::new(Msg::Composer(ComposerMessage::SpellingPick(
+            0,
+        ))));
+        let out = harness::transcript(page.as_mut(), None).expect("dump");
+        assert!(!out.contains("Ten"), "{out}");
+        page.update(&PageMsg::new(Msg::Composer(ComposerMessage::Send)));
+        let log = page.take_log();
+        assert!(log.iter().any(|line| line.contains("The cat")), "{log:?}");
     }
 
     #[test]

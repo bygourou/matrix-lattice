@@ -144,7 +144,8 @@ fn main() -> anyhow::Result<()> {
         set_tray_visible,
         spell_languages: glue::spell_languages(spell.clone()),
         configure_spell_check,
-        spell_check: glue::spell_checker(spell),
+        spell_check: glue::spell_checker(spell.clone()),
+        spell_suggest: glue::spell_suggester(spell),
         spell_check_init: (spell_enabled, spell_languages),
         list_media_devices: glue::media_devices(),
     };

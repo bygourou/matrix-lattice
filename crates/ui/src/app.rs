@@ -418,6 +418,10 @@ impl App {
             .set_spell_checker(Some(app.host.spell_check.clone()));
         app.thread_composer
             .set_spell_checker(Some(app.host.spell_check.clone()));
+        app.composer
+            .set_spell_suggester(Some(app.host.spell_suggest.clone()));
+        app.thread_composer
+            .set_spell_suggester(Some(app.host.spell_suggest.clone()));
         if app.core.is_some() {
             // The appearance settings are read before the first view, the auth screen included.
             for key in [THEME_KEY, HIGH_CONTRAST_KEY, FONT_SCALE_KEY] {
