@@ -5,7 +5,8 @@
 //! its request. An error of that request puts the previous level back and shows an error line;
 //! the answer [`RoomsEvt::ActionDone`] forgets it. The tab never asks for the permissions again.
 //!
-//! Banned users are not shown: the contract has no list of them.
+//! The banned users come with the permissions and are listed under them, when there are any.
+//! Unban lifts a ban; its row goes when the core confirms it, without reading the list again.
 
 use std::collections::HashMap;
 use std::fmt;
@@ -13,11 +14,15 @@ use std::fmt;
 use iced::alignment::Vertical;
 use iced::widget::{column, row, text};
 use iced::{Color, Element, Length};
-use lattice_core::api::rooms::{Permissions, PowerDefaults, RoomsCmd, RoomsEvt, UserPowerLevel};
+use lattice_core::api::rooms::{
+    BannedMember, Permissions, PowerDefaults, RoomsCmd, RoomsEvt, UserPowerLevel,
+};
 use lattice_core::api::{Command, Event, RequestId, RoomId, UserId};
 
+use super::Load;
 use crate::t;
 use crate::theme::{self, Tokens};
+use crate::widgets::button;
 use crate::widgets::dropdown::dropdown;
 
 /// Level of an admin.
@@ -45,6 +50,23 @@ pub struct State {
     /// The room-wide defaults the core confirmed. A defaults change is sent from these with
     /// its one field changed, so only one defaults change is in flight at a time.
     confirmed_defaults: Option<PowerDefaults>,
+    /// The banned users, as the core answered them. A reload keeps the previous list shown.
+    banned: Load<BannedUsers>,
+    /// The read of the banned users waiting for the core.
+    banned_request: Option<RequestId>,
+    /// The unbans waiting for the core, by request, with the user each one lifts.
+    unbans: HashMap<RequestId, UserId>,
+    /// The last unban failed.
+    unban_failed: bool,
+}
+
+/// The banned users of the room, and whether we may lift their bans.
+#[derive(Debug)]
+struct BannedUsers {
+    /// The banned users, in the order the core gave them.
+    members: Vec<BannedMember>,
+    /// Our level lets us unban.
+    can_unban: bool,
 }
 
 /// The state of the load.
@@ -69,6 +91,8 @@ pub enum Message {
     Event(String, i64),
     /// A room-wide default level was picked.
     Defaults(DefaultField, i64),
+    /// Lifts the ban of a banned user.
+    Unban(UserId),
 }
 
 /// A room-wide default level, one field of [`PowerDefaults`].
@@ -179,10 +203,14 @@ impl State {
             undo: HashMap::new(),
             failed: false,
             confirmed_defaults: None,
+            banned: Load::Idle,
+            banned_request: None,
+            unbans: HashMap::new(),
+            unban_failed: false,
         }
     }
 
-    /// Queues the commands that load the tab.
+    /// Queues the commands that load the tab: the power levels and the banned users.
     pub fn load(&mut self, out: &mut Vec<Command>) {
         let request = RequestId::next();
         self.status = Status::Loading { request };
@@ -190,6 +218,18 @@ impl State {
         self.failed = false;
         self.confirmed_defaults = None;
         out.push(Command::Rooms(RoomsCmd::GetPermissions {
+            request,
+            room: self.room.clone(),
+        }));
+        self.load_banned(out);
+    }
+
+    /// Queues the read of the banned users.
+    fn load_banned(&mut self, out: &mut Vec<Command>) {
+        let request = RequestId::next();
+        self.banned_request = Some(request);
+        self.unban_failed = false;
+        out.push(Command::Rooms(RoomsCmd::GetBanned {
             request,
             room: self.room.clone(),
         }));
@@ -205,6 +245,18 @@ impl State {
                 self.confirmed_defaults = Some(permissions.defaults);
                 self.status = Status::Loaded(permissions.clone());
             }
+            Event::Rooms(RoomsEvt::Banned {
+                request,
+                banned,
+                can_unban,
+                ..
+            }) if self.banned_request == Some(*request) => {
+                self.banned_request = None;
+                self.banned = Load::Loaded(BannedUsers {
+                    members: banned.clone(),
+                    can_unban: *can_unban,
+                });
+            }
             Event::Rooms(RoomsEvt::ActionDone { request }) => self.on_done(*request),
             Event::Error {
                 request: Some(request),
@@ -217,11 +269,32 @@ impl State {
     /// Handles a message, queuing commands in `out`.
     pub fn update(&mut self, message: Message, out: &mut Vec<Command>) {
         let (slot, level) = match message {
+            Message::Unban(user) => return self.unban(user, out),
             Message::User(user, level) => (Slot::User(user), level),
             Message::Event(event_type, level) => (Slot::Event(event_type), level),
             Message::Defaults(field, level) => (Slot::Default(field), level),
         };
         self.change(slot, level, out);
+    }
+
+    /// Queues the lift of the ban of `user`, when the list says we may unban, `user` is in it, and
+    /// no unban of `user` is already waiting for the core.
+    fn unban(&mut self, user: UserId, out: &mut Vec<Command>) {
+        let may = self.banned.loaded().is_some_and(|banned| {
+            banned.can_unban && banned.members.iter().any(|member| member.user == user)
+        });
+        if !may || self.unbans.values().any(|pending| *pending == user) {
+            return;
+        }
+        let request = RequestId::next();
+        self.unbans.insert(request, user.clone());
+        self.unban_failed = false;
+        out.push(Command::Rooms(RoomsCmd::UnbanUser {
+            request,
+            room: self.room.clone(),
+            user,
+            reason: None,
+        }));
     }
 
     /// The power levels, once loaded. Other tabs read it to know what we may change.
@@ -247,7 +320,29 @@ impl State {
                 t!("w6-room-roles-load-failed"),
             ),
             Status::Loaded(permissions) => {
-                loaded(permissions, self.failed, self.defaults_pending(), &tokens)
+                let mut items = vec![loaded(
+                    permissions,
+                    self.failed,
+                    self.defaults_pending(),
+                    &tokens,
+                )];
+                if matches!(self.banned, Load::Failed) {
+                    items.push(line(
+                        &tokens,
+                        tokens.colors.text_critical_primary,
+                        t!("w11-roles-banned-load-failed"),
+                    ));
+                } else if self.shows_banned()
+                    && let Some(banned) = self.banned.loaded()
+                {
+                    items.push(banned_section(
+                        banned,
+                        &self.unbans,
+                        self.unban_failed,
+                        &tokens,
+                    ));
+                }
+                column(items).spacing(tokens.space.x3).into()
             }
         }
     }
@@ -255,6 +350,13 @@ impl State {
     /// Whether `request` is the pending load.
     fn is_loading(&self, request: RequestId) -> bool {
         matches!(self.status, Status::Loading { request: pending } if pending == request)
+    }
+
+    /// Whether the banned users are listed: they are loaded and there are some.
+    fn shows_banned(&self) -> bool {
+        self.banned
+            .loaded()
+            .is_some_and(|banned| !banned.members.is_empty())
     }
 
     /// Whether a defaults change is waiting for the core.
@@ -296,8 +398,15 @@ impl State {
         out.push(command(request, &self.room, confirmed, &slot, level));
     }
 
-    /// The answer to a request that succeeded: a defaults change becomes the confirmed value.
+    /// The answer to a request that succeeded: a defaults change becomes the confirmed value, and
+    /// a confirmed unban removes its user from the list shown, without reading the list again.
     fn on_done(&mut self, request: RequestId) {
+        if let Some(user) = self.unbans.remove(&request) {
+            if let Load::Loaded(banned) = &mut self.banned {
+                banned.members.retain(|member| member.user != user);
+            }
+            return;
+        }
         let Some(undo) = self.undo.remove(&request) else {
             return;
         };
@@ -312,6 +421,15 @@ impl State {
     fn on_error(&mut self, request: RequestId) {
         if self.is_loading(request) {
             self.status = Status::Failed;
+            return;
+        }
+        if self.banned_request == Some(request) {
+            self.banned_request = None;
+            self.banned = Load::Failed;
+            return;
+        }
+        if self.unbans.remove(&request).is_some() {
+            self.unban_failed = true;
             return;
         }
         let Some(undo) = self.undo.remove(&request) else {
@@ -589,6 +707,71 @@ fn loaded<'a>(
     column(items).spacing(tokens.space.x2).into()
 }
 
+/// The banned users, under the permissions: one row each, with an Unban button when we may lift
+/// the bans, and an error line when the last unban failed. `unbans` are the unbans waiting for
+/// the core.
+fn banned_section<'a>(
+    banned: &'a BannedUsers,
+    unbans: &HashMap<RequestId, UserId>,
+    unban_failed: bool,
+    tokens: &Tokens,
+) -> Element<'a, Message> {
+    let mut items: Vec<Element<'a, Message>> = vec![heading(tokens, t!("w11-roles-banned-title"))];
+    if unban_failed {
+        items.push(line(
+            tokens,
+            tokens.colors.text_critical_primary,
+            t!("w11-roles-unban-failed"),
+        ));
+    }
+    items.extend(banned.members.iter().map(|member| {
+        let in_flight = unbans.values().any(|user| *user == member.user);
+        banned_row(member, banned.can_unban, in_flight, tokens)
+    }));
+    column(items).spacing(tokens.space.x2).into()
+}
+
+/// A banned user: the name (or the user ID), the reason and who banned them, and the Unban
+/// button when `can_unban`. The button is disabled while its unban is in flight.
+fn banned_row<'a>(
+    member: &'a BannedMember,
+    can_unban: bool,
+    in_flight: bool,
+    tokens: &Tokens,
+) -> Element<'a, Message> {
+    let name = member
+        .display_name
+        .clone()
+        .unwrap_or_else(|| member.user.to_string());
+    let reason = member
+        .reason
+        .clone()
+        .unwrap_or_else(|| t!("w11-roles-banned-no-reason"));
+    let details = column![
+        text(name)
+            .size(tokens.font.size_root)
+            .color(tokens.colors.text_primary),
+        text(t!("w11-roles-banned-reason", reason = reason))
+            .size(tokens.font.size_body_sm)
+            .color(tokens.colors.text_secondary),
+        text(t!(
+            "w11-roles-banned-by",
+            name = member.banned_by.to_string()
+        ))
+        .size(tokens.font.size_body_sm)
+        .color(tokens.colors.text_secondary),
+    ]
+    .width(Length::Fill);
+    let mut items = row![details]
+        .spacing(tokens.space.x4)
+        .align_y(Vertical::Center);
+    if can_unban {
+        let on_press = (!in_flight).then(|| Message::Unban(member.user.clone()));
+        items = items.push(button::secondary(&t!("w11-roles-unban"), on_press));
+    }
+    items.into()
+}
+
 /// A privileged user: the user ID and the role, the role a dropdown only when we may change it.
 fn user_row<'a>(
     permissions: &Permissions,
@@ -678,18 +861,62 @@ mod tests {
         state
     }
 
-    /// The request of the single command in `out`.
+    /// The request of the first request command in `out` (the load, a change or an unban).
     fn sent_request(out: &[Command]) -> RequestId {
-        match out {
-            [
-                Command::Rooms(
-                    RoomsCmd::GetPermissions { request, .. }
-                    | RoomsCmd::SetUserPowerLevel { request, .. }
-                    | RoomsCmd::SetEventPowerLevel { request, .. }
-                    | RoomsCmd::SetPowerDefaults { request, .. },
-                ),
-            ] => *request,
-            other => panic!("expected one request, got {other:?}"),
+        let found = out.iter().find_map(|command| match command {
+            Command::Rooms(
+                RoomsCmd::GetPermissions { request, .. }
+                | RoomsCmd::GetBanned { request, .. }
+                | RoomsCmd::UnbanUser { request, .. }
+                | RoomsCmd::SetUserPowerLevel { request, .. }
+                | RoomsCmd::SetEventPowerLevel { request, .. }
+                | RoomsCmd::SetPowerDefaults { request, .. },
+            ) => Some(*request),
+            _ => None,
+        });
+        found.unwrap_or_else(|| panic!("expected a request, got {out:?}"))
+    }
+
+    /// The request of the `GetBanned` command in `out`.
+    fn banned_request(out: &[Command]) -> RequestId {
+        let found = out.iter().find_map(|command| match command {
+            Command::Rooms(RoomsCmd::GetBanned { request, .. }) => Some(*request),
+            _ => None,
+        });
+        found.unwrap_or_else(|| panic!("expected GetBanned, got {out:?}"))
+    }
+
+    /// A tab whose load was answered with `permissions`, and whose banned users were answered
+    /// with `banned`, `can_unban`.
+    fn loaded_with_banned(
+        permissions: Permissions,
+        banned: Vec<BannedMember>,
+        can_unban: bool,
+    ) -> State {
+        let mut state = State::new(room());
+        let mut out = Vec::new();
+        state.load(&mut out);
+        let request = sent_request(&out);
+        let banned_answer = banned_request(&out);
+        state.on_event(&Event::Rooms(RoomsEvt::Permissions {
+            request,
+            permissions,
+        }));
+        state.on_event(&Event::Rooms(RoomsEvt::Banned {
+            request: banned_answer,
+            room: room(),
+            banned,
+            can_unban,
+        }));
+        state
+    }
+
+    fn spammer() -> BannedMember {
+        BannedMember {
+            user: UserId::from("@spam:lattice.test"),
+            display_name: Some("Spam".to_owned()),
+            reason: Some("Spam links".to_owned()),
+            banned_by: alice(),
         }
     }
 
@@ -703,15 +930,21 @@ mod tests {
     }
 
     #[test]
-    fn load_queues_get_permissions() {
+    fn load_queues_get_permissions_and_banned() {
         let mut state = State::new(room());
         let mut out = Vec::new();
         state.load(&mut out);
         match out.as_slice() {
-            [Command::Rooms(RoomsCmd::GetPermissions { room: target, .. })] => {
+            [
+                Command::Rooms(RoomsCmd::GetPermissions { room: target, .. }),
+                Command::Rooms(RoomsCmd::GetBanned {
+                    room: banned_room, ..
+                }),
+            ] => {
                 assert_eq!(target, &room());
+                assert_eq!(banned_room, &room());
             }
-            other => panic!("expected one GetPermissions, got {other:?}"),
+            other => panic!("expected GetPermissions then GetBanned, got {other:?}"),
         }
         assert!(state.permissions().is_none());
     }
@@ -741,6 +974,155 @@ mod tests {
         });
         assert!(matches!(state.status, Status::Failed));
         assert!(state.permissions().is_none());
+    }
+
+    #[test]
+    fn banned_list_shown_with_unban_when_allowed() {
+        let state = loaded_with_banned(permissions(100), vec![spammer()], true);
+        let banned = state.banned.loaded().expect("banned loaded");
+        assert_eq!(banned.members, vec![spammer()]);
+        assert!(banned.can_unban);
+    }
+
+    #[test]
+    fn banned_load_error_shows_the_failed_line() {
+        let mut state = State::new(room());
+        let mut out = Vec::new();
+        state.load(&mut out);
+        let permissions_request = sent_request(&out);
+        let banned_answer = banned_request(&out);
+        state.on_event(&Event::Rooms(RoomsEvt::Permissions {
+            request: permissions_request,
+            permissions: permissions(100),
+        }));
+        state.on_event(&Event::Error {
+            area: Area::Rooms,
+            request: Some(banned_answer),
+            kind: ErrorKind::Forbidden,
+        });
+        assert!(matches!(state.banned, Load::Failed));
+        assert!(!state.shows_banned());
+        assert!(state.permissions().is_some());
+    }
+
+    #[test]
+    fn reload_keeps_the_shown_members() {
+        let mut state = loaded_with_banned(permissions(100), vec![spammer()], true);
+        let mut out = Vec::new();
+        state.load(&mut out);
+        assert!(matches!(state.banned, Load::Loaded(_)));
+        assert!(state.shows_banned());
+        // The answer of the reload replaces the list.
+        let answer = banned_request(&out);
+        state.on_event(&Event::Rooms(RoomsEvt::Banned {
+            request: answer,
+            room: room(),
+            banned: Vec::new(),
+            can_unban: true,
+        }));
+        assert!(!state.shows_banned());
+    }
+
+    #[test]
+    fn first_load_shows_no_banned_section() {
+        let mut state = State::new(room());
+        let mut out = Vec::new();
+        state.load(&mut out);
+        assert!(matches!(state.banned, Load::Idle));
+        assert!(!state.shows_banned());
+    }
+
+    #[test]
+    fn unban_sends_unban_user_when_allowed() {
+        let mut state = loaded_with_banned(permissions(100), vec![spammer()], true);
+        let mut out = Vec::new();
+        state.update(Message::Unban(spammer().user), &mut out);
+        match out.as_slice() {
+            [
+                Command::Rooms(RoomsCmd::UnbanUser {
+                    room: target,
+                    user,
+                    reason: None,
+                    ..
+                }),
+            ] => {
+                assert_eq!(target, &room());
+                assert_eq!(user, &spammer().user);
+            }
+            other => panic!("expected one UnbanUser, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn unban_refused_without_can_unban() {
+        let mut state = loaded_with_banned(permissions(100), vec![spammer()], false);
+        let mut out = Vec::new();
+        state.update(Message::Unban(spammer().user), &mut out);
+        assert!(out.is_empty());
+    }
+
+    #[test]
+    fn unban_refused_for_a_user_not_banned() {
+        let mut state = loaded_with_banned(permissions(100), vec![spammer()], true);
+        let mut out = Vec::new();
+        state.update(Message::Unban(bob()), &mut out);
+        assert!(out.is_empty());
+    }
+
+    #[test]
+    fn confirmed_unban_removes_the_row_without_reading_again() {
+        let mut state = loaded_with_banned(permissions(100), vec![spammer()], true);
+        let mut out = Vec::new();
+        state.update(Message::Unban(spammer().user), &mut out);
+        let request = sent_request(&out);
+        out.clear();
+        state.on_event(&Event::Rooms(RoomsEvt::ActionDone { request }));
+        assert!(!state.shows_banned());
+        assert!(
+            state
+                .banned
+                .loaded()
+                .is_some_and(|banned| banned.members.is_empty())
+        );
+        assert!(state.unbans.is_empty());
+        // No GetBanned is queued: the list is changed in place.
+        assert!(out.is_empty());
+    }
+
+    #[test]
+    fn second_unban_of_the_same_user_in_flight_is_refused() {
+        let mut state = loaded_with_banned(permissions(100), vec![spammer()], true);
+        let mut out = Vec::new();
+        state.update(Message::Unban(spammer().user), &mut out);
+        state.update(Message::Unban(spammer().user), &mut out);
+        assert_eq!(out.len(), 1);
+        assert_eq!(state.unbans.len(), 1);
+    }
+
+    #[test]
+    fn unban_error_shows_failed_flag() {
+        let mut state = loaded_with_banned(permissions(100), vec![spammer()], true);
+        let mut out = Vec::new();
+        state.update(Message::Unban(spammer().user), &mut out);
+        let request = sent_request(&out);
+        out.clear();
+        state.on_event(&Event::Error {
+            area: Area::Rooms,
+            request: Some(request),
+            kind: ErrorKind::Forbidden,
+        });
+        assert!(state.unban_failed);
+        assert!(state.unbans.is_empty());
+        assert!(out.is_empty());
+        assert!(state.shows_banned());
+    }
+
+    #[test]
+    fn empty_banned_list_is_hidden() {
+        let state = loaded_with_banned(permissions(100), Vec::new(), true);
+        assert!(!state.shows_banned());
+        let filled = loaded_with_banned(permissions(100), vec![spammer()], true);
+        assert!(filled.shows_banned());
     }
 
     #[test]

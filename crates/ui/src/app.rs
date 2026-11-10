@@ -250,6 +250,9 @@ pub struct App {
     pub shell: screens::shell::State,
     /// State of the room list screen.
     pub room_list: screens::room_list::State,
+    /// A room opened before the room list had it (a room just upgraded). It is opened when a
+    /// room-list diff brings it in. A new explicit open of another room forgets it.
+    pending_open: Option<RoomId>,
     /// State of the room screen.
     pub room: screens::room::State,
     /// State of the composer screen.
@@ -361,6 +364,7 @@ impl App {
             auth: Default::default(),
             shell: Default::default(),
             room_list: Default::default(),
+            pending_open: None,
             room: Default::default(),
             composer: Default::default(),
             thread_composer: screens::composer::State::for_thread(),
@@ -728,9 +732,10 @@ impl App {
                 if self.search.is_open() {
                     self.search.set_rooms(self.room_list.rooms());
                 }
+                let opening = self.open_pending();
                 self.refresh_open_room();
                 self.notify_unread();
-                task
+                Task::batch([task, opening])
             }
             Message::Host(event) => self.host_event(event),
             Message::WindowEvent(id, event) => self.window_event(id, event),
@@ -914,6 +919,7 @@ impl App {
                 // Opening a room from the list leaves the space home shown in the room pane.
                 if matches!(m, screens::room_list::Message::Open(_)) {
                     self.close_explore();
+                    self.pending_open = None;
                 }
                 self.room_list.update(m).map(Message::RoomList)
             }
@@ -1446,6 +1452,11 @@ impl App {
                 })
             }
             screens::room_settings::Intent::Copy(text) => iced::clipboard::write(text),
+            screens::room_settings::Intent::OpenRoom(room) => {
+                self.room_settings.close();
+                self.overlay = None;
+                self.open_room(&room)
+            }
         }
     }
 
@@ -1535,8 +1546,6 @@ impl App {
         Task::batch(tasks)
     }
 
-    /// Opens `room` the way a click on its room-list row does. Logs and does nothing else when
-    /// the room is not in the room list (not joined, or not loaded yet).
     /// Whether `room` is in the room list.
     fn room_is_listed(&self, room: &RoomId) -> bool {
         self.room_list
@@ -1545,17 +1554,33 @@ impl App {
             .any(|summary| &summary.id == room)
     }
 
+    /// Opens `room` the way a click on its room-list row does. A room not in the room list yet
+    /// (not loaded, or just upgraded) is remembered and opened when a room-list diff brings it in.
     fn open_room(&mut self, room: &RoomId) -> Task<Message> {
         if !self.room_is_listed(room) {
             tracing::info!(
                 room = room.as_str(),
-                "the room is not in the room list, not opened"
+                "the room is not in the room list yet, it opens when it is"
             );
+            self.pending_open = Some(room.clone());
             return Task::none();
         }
+        self.pending_open = None;
         self.room_list
             .update(screens::room_list::Message::Open(room.clone()))
             .map(Message::RoomList)
+    }
+
+    /// Opens the room remembered by [`Self::open_room`] once the room list has it. Nothing when
+    /// no room is waiting or the list still lacks it.
+    fn open_pending(&mut self) -> Task<Message> {
+        let Some(room) = self.pending_open.clone() else {
+            return Task::none();
+        };
+        if !self.room_is_listed(&room) {
+            return Task::none();
+        }
+        self.open_room(&room)
     }
 
     /// Routes a permalink clicked in a timeline (a pill or a link to an event): a room opens the
@@ -3263,6 +3288,63 @@ mod tests {
         )));
         assert_eq!(app.overlay, Some(Overlay::RoomSettings));
         assert!(!app.room_settings.is_space());
+    }
+
+    #[test]
+    fn room_settings_open_room_intent_closes_the_dialog_and_opens_the_room() {
+        let mut app = shell_with_room(Host::default(), "!design:lattice.test");
+        app.overlay = Some(Overlay::RoomSettings);
+        app.room_settings
+            .open(RoomId::from("!design:lattice.test"), None, false);
+        let _ = app.room_settings_intent(screens::room_settings::Intent::OpenRoom(RoomId::from(
+            "!design:lattice.test",
+        )));
+        let _ = app.flush();
+        assert_eq!(app.overlay, None);
+        assert_eq!(app.room_settings.room(), None);
+        assert_eq!(
+            app.room.current().map(RoomId::as_str),
+            Some("!design:lattice.test")
+        );
+    }
+
+    #[test]
+    fn open_of_an_unlisted_room_waits_for_the_room_list_diff() {
+        let mut app = shell_with_room(Host::default(), "!design:lattice.test");
+        let upgraded = RoomId::from("!upgraded:lattice.test");
+        let _ = app.open_room(&upgraded);
+        assert_eq!(app.pending_open, Some(upgraded));
+
+        let _ = app.update(Message::RoomListDiff(ListDiff::PushBack(room_summary(
+            "!upgraded:lattice.test",
+            Membership::Joined,
+        ))));
+        let _ = app.flush();
+
+        assert_eq!(app.pending_open, None);
+        assert_eq!(
+            app.room.current().map(RoomId::as_str),
+            Some("!upgraded:lattice.test")
+        );
+    }
+
+    #[test]
+    fn explicit_open_of_another_room_forgets_the_waiting_room() {
+        let mut app = shell_with_room(Host::default(), "!design:lattice.test");
+        let _ = app.open_room(&RoomId::from("!upgraded:lattice.test"));
+
+        let _ = app.open_room(&RoomId::from("!design:lattice.test"));
+        let _ = app.update(Message::RoomListDiff(ListDiff::PushBack(room_summary(
+            "!upgraded:lattice.test",
+            Membership::Joined,
+        ))));
+        let _ = app.flush();
+
+        assert_eq!(app.pending_open, None);
+        assert_eq!(
+            app.room.current().map(RoomId::as_str),
+            Some("!design:lattice.test")
+        );
     }
 
     #[test]

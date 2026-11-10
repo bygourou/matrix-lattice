@@ -1,8 +1,8 @@
 //! Fixtures for the room view page (W6, task 6.4a): plain `lattice_core::api` data, no network.
 
-use lattice_core::api::rooms::{InvitePreview, Inviter, Membership, RoomSummary};
+use lattice_core::api::rooms::{InvitePreview, Inviter, Membership, RoomSuccessor, RoomSummary};
 use lattice_core::api::timeline::{
-    EventItem, EventKey, MessageContent, MessageKind, TimelineContent, TimelineItem,
+    EventItem, EventKey, MessageContent, MessageKind, StateChange, TimelineContent, TimelineItem,
     TimelineItemId, TimelineItemKind, VirtualItem,
 };
 use lattice_core::api::{EventId, RoomId, UserId};
@@ -13,6 +13,8 @@ pub const ROOM_ID: &str = "!design:lattice.test";
 pub const ROOM_NAME: &str = "Design review";
 /// ID of the invited room.
 pub const INVITE_ID: &str = "!team:lattice.test";
+/// ID of the room that replaced the joined room in the `replaced` fixture.
+pub const SUCCESSOR_ID: &str = "!design-v11:lattice.test";
 
 /// Messages of the timeline: sender ID, sender name, body.
 const MESSAGES: &[(&str, &str, &str)] = &[
@@ -142,6 +144,26 @@ pub fn joined_room() -> RoomSummary {
         topic: Some("Weekly sync of the Lattice team, notes in the pinned messages".to_owned()),
         ..room(ROOM_ID, ROOM_NAME, Membership::Joined)
     }
+}
+
+/// The room that replaced the joined room: the successor of the `replaced` fixture.
+pub fn successor() -> RoomSuccessor {
+    RoomSuccessor {
+        room: RoomId::from(SUCCESSOR_ID),
+        reason: Some("Moving the room to version 11".to_owned()),
+    }
+}
+
+/// The tombstone an admin posted when the joined room was replaced: the last row of the
+/// timeline of the `replaced` fixture.
+pub fn tombstone() -> TimelineItem {
+    let mut item = message(MESSAGES.len(), "@alice:lattice.test", "Alice", "");
+    if let TimelineItemKind::Event(event) = &mut item.kind {
+        event.content = TimelineContent::State(StateChange::Tombstone {
+            body: "This room has been replaced by an upgrade.".to_owned(),
+        });
+    }
+    item
 }
 
 /// The room we are invited to.

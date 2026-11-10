@@ -2,13 +2,15 @@
 //! network.
 
 use lattice_core::api::rooms::{
-    HistoryVisibilitySetting, JoinRuleSetting, Permissions, PowerDefaults, RoomAliases,
-    RoomSettings, SecuritySettings, UserPowerLevel,
+    BannedMember, HistoryVisibilitySetting, JoinRuleSetting, Permissions, PowerDefaults,
+    RoomAdvanced, RoomAliases, RoomSettings, SecuritySettings, UserPowerLevel,
 };
 use lattice_core::api::{MxcUri, RoomId, UserId};
 
 /// ID of the room of the fixtures.
 pub const ROOM_ID: &str = "!design:lattice.test";
+/// ID of the earlier room that the upgraded room replaces.
+pub const PREDECESSOR_ID: &str = "!design-v10:lattice.test";
 /// Name of the room of the fixtures.
 pub const ROOM_NAME: &str = "Design review";
 /// Topic of the room.
@@ -124,6 +126,56 @@ pub fn space_security(public: bool) -> SecuritySettings {
         }),
         encrypted: false,
     }
+}
+
+/// The Advanced tab of a room on version 10, the recommended one being 11: it can be upgraded.
+pub fn advanced_upgradable() -> RoomAdvanced {
+    RoomAdvanced {
+        room: room_id(),
+        version: Some("10".to_owned()),
+        recommended_version: Some("11".to_owned()),
+        can_upgrade: true,
+        predecessor: None,
+        successor: None,
+    }
+}
+
+/// The Advanced tab of a room on the recommended version 11: nothing to upgrade.
+pub fn advanced_current() -> RoomAdvanced {
+    RoomAdvanced {
+        room: room_id(),
+        version: Some("11".to_owned()),
+        recommended_version: Some("11".to_owned()),
+        can_upgrade: false,
+        predecessor: None,
+        successor: None,
+    }
+}
+
+/// The Advanced tab of a room that replaces an earlier room (its predecessor).
+pub fn advanced_replaced() -> RoomAdvanced {
+    RoomAdvanced {
+        predecessor: Some(RoomId::from(PREDECESSOR_ID)),
+        ..advanced_current()
+    }
+}
+
+/// The banned users of the room: one banned with a reason, one banned without one.
+pub fn banned() -> Vec<BannedMember> {
+    vec![
+        BannedMember {
+            user: user("@spam:matrix.test"),
+            display_name: Some("Spam Bot".to_owned()),
+            reason: Some("Posting invite links to unrelated rooms".to_owned()),
+            banned_by: user(ALICE),
+        },
+        BannedMember {
+            user: user("@troll:matrix.test"),
+            display_name: None,
+            reason: None,
+            banned_by: user(BOB),
+        },
+    ]
 }
 
 /// The power levels: Alice admin (100), Bob moderator (50), the defaults of a room. Our own
