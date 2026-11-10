@@ -3,11 +3,32 @@
 //! reaches this crate.
 
 use std::future::Future;
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 
 use tokio::sync::mpsc;
+
+/// Whether the app starts at system login (the OS autostart entry).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AutostartState {
+    /// The OS cannot start the app at login on this platform.
+    Unsupported,
+    /// The app starts at login.
+    Enabled,
+    /// The app does not start at login.
+    Disabled,
+}
+
+/// The spell check dictionaries of the system and of the app.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct SpellLanguages {
+    /// Dictionary tags such as `en_US` the system has.
+    pub available: Vec<String>,
+    /// The tags of the dictionaries loaded now.
+    pub active: Vec<String>,
+}
 
 /// Window settings read at start-up.
 #[derive(Debug, Clone, PartialEq)]
@@ -63,6 +84,8 @@ pub enum HostEvent {
     DeepLinks(Vec<String>),
     /// Show the window and open this room: the user clicked its desktop notification.
     OpenRoom(String),
+    /// The spell check dictionaries changed: the composers check their text again.
+    SpellCheckReady,
 }
 
 /// A desktop notification the UI asks the OS to show. Plain text only.
@@ -107,10 +130,36 @@ pub struct Host {
     /// Writes bytes to a path the user chose, readable by the current user only (secrets such
     /// as a recovery key). Blocking: the UI calls it on `spawn_blocking`.
     pub write_private_file: Arc<PrivateFileWriter>,
+    /// Reads whether the app starts at system login; `Err` with the OS message when it cannot be
+    /// read. Blocking: the UI calls it on `spawn_blocking`.
+    pub read_autostart: Arc<dyn Fn() -> Result<AutostartState, String> + Send + Sync>,
+    /// Sets whether the app starts at system login; `Err` with the OS message when refused.
+    /// Blocking: the UI calls it on `spawn_blocking`.
+    pub write_autostart: Arc<dyn Fn(bool) -> Result<(), String> + Send + Sync>,
+    /// Whether the OS layer has a tray icon, so that closing the window can hide it there.
+    pub tray_supported: bool,
+    /// Shows or hides the tray icon.
+    pub set_tray_visible: Arc<dyn Fn(bool) + Send + Sync>,
+    /// Lists the spell check dictionaries of the system and the ones loaded now. Blocking: it
+    /// scans the dictionary folders, the UI calls it on `spawn_blocking`.
+    pub spell_languages: Arc<dyn Fn() -> SpellLanguages + Send + Sync>,
+    /// Applies the spell check settings: whether it is on, and the dictionary tags to load (`None`
+    /// for the system languages). Loads the dictionaries in the background, then sends
+    /// [`HostEvent::SpellCheckReady`]. Does not block.
+    pub configure_spell_check: Arc<dyn Fn(bool, Option<Vec<String>>) + Send + Sync>,
+    /// Byte ranges of the misspelled words of a text. Fast, in memory: called while a composer
+    /// draws.
+    pub spell_check: Arc<SpellChecker>,
+    /// The spell check switch and dictionary tags (`None` for the system languages) stored at
+    /// start, which the composers and the Desktop tab start with. `(true, None)` by default.
+    pub spell_check_init: (bool, Option<Vec<String>>),
 }
 
 /// Writes a file readable by the current user only: see [`Host::write_private_file`].
 pub type PrivateFileWriter = dyn Fn(&Path, &[u8]) -> std::io::Result<()> + Send + Sync;
+
+/// Finds the misspelled words of a text: see [`Host::spell_check`].
+pub type SpellChecker = dyn Fn(&str) -> Vec<Range<usize>> + Send + Sync;
 
 impl Default for Host {
     fn default() -> Self {
@@ -131,6 +180,14 @@ impl Default for Host {
             pick_files: Arc::new(|_| Box::pin(async { Vec::new() })),
             save_file: Arc::new(|_, _| Box::pin(async { None })),
             write_private_file: Arc::new(|path, bytes| std::fs::write(path, bytes)),
+            read_autostart: Arc::new(|| Ok(AutostartState::Unsupported)),
+            write_autostart: Arc::new(|_| Err("unsupported".to_owned())),
+            tray_supported: false,
+            set_tray_visible: Arc::new(|_| {}),
+            spell_languages: Arc::new(SpellLanguages::default),
+            configure_spell_check: Arc::new(|_, _| {}),
+            spell_check: Arc::new(|_| Vec::new()),
+            spell_check_init: (true, None),
         }
     }
 }

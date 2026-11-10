@@ -113,7 +113,30 @@ bool_settings! {
     URL_PREVIEWS = "urlPreviewsEnabled", true;
     /// Device level, as in Element: show link previews in encrypted rooms.
     URL_PREVIEWS_E2EE = "urlPreviewsEnabled_e2ee", false;
+    /// Device level: start with the window hidden. Lattice's own key (Element Desktop only has the
+    /// `--hidden` argument). Read before the window opens, so a change applies on the next start.
+    START_MINIMISED = "Lattice.startMinimised", false;
+    /// Device level, Element's key: show the tray icon and hide the window to it on close.
+    MINIMISE_TO_TRAY = "Electron.showTrayIcon", true;
+    /// Device level, Element's key: render with the GPU. Read before the window opens, so a change
+    /// applies on the next start.
+    HARDWARE_ACCELERATION = "Electron.enableHardwareAcceleration", true;
+    /// Device level: underline the misspelled words in the composer. Lattice's own key (Element
+    /// keeps it in Electron's session).
+    SPELL_CHECK = "Lattice.spellCheck", true;
 }
+
+/// Device-level array of dictionary tags (`["en_US", "fr_FR"]`): the spellcheck languages.
+/// Lattice's own key; absent means the languages of the system locale.
+pub const SPELL_CHECK_LANGUAGES: &str = "Lattice.spellCheckLanguages";
+
+/// Device-level strings, element-web's keys: the chosen microphone, speaker and camera (the
+/// device ID the OS layer listed). Absent or empty means the system default.
+pub const AUDIO_INPUT_DEVICE: &str = "webrtc_audioinput";
+/// See [`AUDIO_INPUT_DEVICE`].
+pub const AUDIO_OUTPUT_DEVICE: &str = "webrtc_audiooutput";
+/// See [`AUDIO_INPUT_DEVICE`].
+pub const VIDEO_INPUT_DEVICE: &str = "webrtc_videoinput";
 
 /// Where a setting is stored.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

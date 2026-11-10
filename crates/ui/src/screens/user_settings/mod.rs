@@ -6,6 +6,7 @@
 
 pub mod account;
 pub mod appearance;
+pub mod desktop;
 pub mod encryption;
 pub mod help;
 mod keyboard;
@@ -66,6 +67,8 @@ struct Session {
     sessions: sessions::State,
     /// The Labs tab.
     labs: labs::State,
+    /// The Desktop tab.
+    desktop: desktop::State,
 }
 
 /// The tabs of the dialog.
@@ -87,6 +90,8 @@ pub enum Section {
     Sessions,
     /// The look of the app.
     Appearance,
+    /// The settings of this device as the desktop app has them: startup, tray, spell check.
+    Desktop,
     /// The keyboard shortcuts.
     Keyboard,
     /// The developer switches of the labs.
@@ -109,6 +114,7 @@ impl Section {
             Section::Encryption => t!("w11-user-settings-tab-encryption"),
             Section::Sessions => t!("w11-user-settings-tab-sessions"),
             Section::Appearance => t!("w6-user-settings-tab-appearance"),
+            Section::Desktop => t!("w11-user-settings-tab-desktop"),
             Section::Keyboard => t!("w6-user-settings-tab-keyboard"),
             Section::Labs => t!("w11-user-settings-tab-labs"),
             Section::Help => t!("w11-user-settings-tab-help"),
@@ -138,6 +144,8 @@ pub enum Message {
     Appearance(appearance::Message),
     /// A message of the Labs tab.
     Labs(labs::Message),
+    /// A message of the Desktop tab.
+    Desktop(desktop::Message),
     /// A message of the Help & About tab.
     Help(help::Message),
 }
@@ -155,6 +163,11 @@ pub enum Intent {
     PickKeysFile,
     /// Ask where the room keys are exported to; answer with [`State::set_export_path`].
     SaveKeysFile,
+    /// Ask the host for the start at login and the spell check dictionaries; answer with
+    /// [`desktop::Message::HostLoaded`].
+    LoadDesktop,
+    /// Ask the host to set the start at login; answer with [`desktop::Message::AutostartWritten`].
+    SetAutostart(bool),
 }
 
 impl State {
@@ -172,6 +185,7 @@ impl State {
             encryption: encryption::State::default(),
             sessions: sessions::State::default(),
             labs: labs::State::new(),
+            desktop: desktop::State::new(),
         };
         session.account.load(&mut self.outbox);
         session.notifications.load(&mut self.outbox);
@@ -200,6 +214,7 @@ impl State {
             session.encryption.on_event(event);
             session.sessions.on_event(event);
             session.labs.on_event(event);
+            session.desktop.on_event(event);
         }
     }
 
@@ -267,6 +282,9 @@ impl State {
                 if section == Section::Labs {
                     session.labs.load(&mut self.outbox);
                 }
+                if section == Section::Desktop {
+                    session.desktop.load(&mut self.outbox, &mut self.intents);
+                }
                 session.section = section;
             }
             Message::Encryption(message) => {
@@ -296,6 +314,11 @@ impl State {
             }
             Message::Labs(message) => {
                 session.labs.update(message, &mut self.outbox);
+            }
+            Message::Desktop(message) => {
+                session
+                    .desktop
+                    .update(message, &mut self.outbox, &mut self.intents);
             }
             Message::Help(message) => {
                 if let Some(intent) = help::update(message) {
@@ -342,6 +365,7 @@ impl State {
             Section::Encryption,
             Section::Sessions,
             Section::Appearance,
+            Section::Desktop,
             Section::Keyboard,
             Section::Labs,
             Section::Help,
@@ -401,6 +425,11 @@ impl State {
                 .appearance
                 .view()
                 .map(Message::Appearance)
+                .map(app::Message::UserSettings),
+            Section::Desktop => session
+                .desktop
+                .view()
+                .map(Message::Desktop)
                 .map(app::Message::UserSettings),
             Section::Keyboard => keyboard::view::<Message>().map(app::Message::UserSettings),
             Section::Labs => session

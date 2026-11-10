@@ -287,3 +287,15 @@ New items from wave 6's gaps:
   jump to date in threads; a calendar picker instead of the YYYY-MM-DD field; the highlight clears
   on send or after a few seconds; "jump to first unread" (3.18).
 - Not touched in wave 6: `list.rs`, `runtime.rs`, `Cargo.toml`, `crates/platform`.
+
+## OS settings tabs (wave 7, Em: W7 paused, the lane owns platform and app sources)
+
+- [x] **F39 Desktop tab** (6.12c, 7.10, 7.11): start at login (`auto-launch`; no `--hidden`, the
+  start-minimised switch decides), start minimised, tray icon + minimise on close (live), hardware
+  acceleration (off = `ICED_BACKEND=tiny-skia`, next start), spell check on/off + languages
+  (`spellbook`, system hunspell dictionaries, misspellings underlined in both composers). Menu bar
+  hidden: iced draws none on Windows/Linux, macOS always has the app menu. Gaps: suggestion popover
+  on a misspelling (platform `suggest` exists, the composer only logs the click); no bundled
+  dictionaries for macOS/Windows (they find none today); autostart unsupported with `--profile-dir`;
+  macOS/Windows locale for the default language not read (falls back to en_US).
+- [ ] **F40 Voice & Video tab** (6.12c, 7.9 device list).

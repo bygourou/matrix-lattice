@@ -1,6 +1,7 @@
 //! OS integration behind the `core` ports. The only crate with `#[cfg(target_os)]`
 //! and `unsafe`.
 
+pub mod autostart;
 pub mod badge;
 pub mod cli;
 pub mod clipboard;
@@ -13,5 +14,6 @@ pub mod notifications;
 pub mod open;
 pub mod paths;
 pub mod secrets;
+pub mod spellcheck;
 pub mod tray;
 pub mod window;

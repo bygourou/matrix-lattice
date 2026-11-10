@@ -95,10 +95,14 @@ All OS-specific code lives here behind traits so other crates have no `#[cfg]`.
   exact tag (not SHA), linuxdeploy downloaded unpinned. Nothing of it ran: CI only.
 - [ ] **7.9 Audio I/O** (M2) — `cpal` recorder → opus/ogg + waveform for voice
   messages; playback; device list & selection (shared with calls).
-- [ ] **7.10 Autostart** (M2) — `auto-launch`, start hidden flag.
-- [ ] **7.11 Spellcheck** (M2) — `spellbook` with system hunspell dicts (Linux) or
+- [x] **7.10 Autostart** (M2) — `auto-launch`, start hidden flag.
+  W11 F39: `autostart/` (XDG autostart, LaunchAgent with the binary, HKCU Run quoted); start hidden
+  stays the `Lattice.startMinimised` setting. macOS/Windows files never compiled here (CI).
+- [x] **7.11 Spellcheck** (M2) — `spellbook` with system hunspell dicts (Linux) or
   bundled dicts (mac/Windows), shown through the 5.6c decoration API, language list,
   suggestions API for composer context menu.
+  W11 F39: `spellcheck/` (`SpellService`, background loads, `words` skips URLs/IDs/acronyms).
+  Gaps: no bundled dicts shipped for mac/Windows; suggestions exist in platform, no UI popover yet.
 - [ ] **7.12 Rageshake** (M2) — collect logs + metadata, upload to configured
   `bug_report_endpoint_url` (element-compatible format).
 - [ ] **7.13 Auto-update** (M3) — signed update manifest, check/download/install per OS;

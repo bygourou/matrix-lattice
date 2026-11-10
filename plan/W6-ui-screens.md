@@ -147,6 +147,7 @@ Needs from W5: every screen 5.1–5.3c; room list 5.4a; 6.4a 5.4b; 6.4b1 5.5a/5.
   Twemoji art is CC-BY 4.0, D23); Desktop = start minimised, autostart, close to tray,
   spellcheck languages, hardware accel, menu bar visibility.
   W11 F10: Labs and Help & About done (no clear cache / debug logs); Voice & Video, Desktop left.
+  W11 F39: Desktop done.
 - [ ] **6.13 Notifications panel & unread nav** (M2) — Alt+Shift+↓ next unread,
   mentions/keywords list.
 - [ ] **6.14 Search UI** (M2) — room search bar + results with context, all-rooms

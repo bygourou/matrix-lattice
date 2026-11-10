@@ -7,19 +7,30 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use lattice_core::Core;
+use lattice_core::api::settings::{HARDWARE_ACCELERATION, SPELL_CHECK, SPELL_CHECK_LANGUAGES};
 use lattice_core::ports::CoreConfig;
 use platform::cli::CliArgs;
 use platform::dialogs::{FileDialogs, SystemDialogs};
 use platform::instance::{Acquired, ForwardedArgs};
 use platform::open::SystemOpener;
 use platform::paths::AppPaths;
+use platform::spellcheck::{SpellService, SystemDictionaries};
 use tokio::sync::{mpsc, watch};
 use ui::host::{Host, HostEvent};
+use ui::screens::user_settings::desktop;
 
 fn main() -> anyhow::Result<()> {
     let cli = platform::cli::parse(std::env::args().skip(1));
     let (paths, config_dir) = locations(&cli)?;
     paths.create_all()?;
+    // The renderer is an environment variable that iced reads when the window opens. Changing the
+    // environment is only sound while no other thread exists: this runs before the logs start
+    // theirs, and before the runtime.
+    platform::window::apply_renderer(lattice_core::settings::read_device_bool(
+        &paths.data_dir,
+        HARDWARE_ACCELERATION.key,
+        HARDWARE_ACCELERATION.default,
+    ));
     let _log_guard = platform::logging::init(&paths.log_dir)?;
 
     let runtime = tokio::runtime::Runtime::new()?;
@@ -67,6 +78,14 @@ fn main() -> anyhow::Result<()> {
         platform::tray::SETTING_MINIMISE_TO_TRAY,
         true,
     );
+    let spell_enabled = lattice_core::settings::read_device_bool(
+        &paths.data_dir,
+        SPELL_CHECK.key,
+        SPELL_CHECK.default,
+    );
+    let spell_languages = desktop::stored_languages(
+        lattice_core::settings::read_device_value(&paths.data_dir, SPELL_CHECK_LANGUAGES).as_ref(),
+    );
     let state_file = platform::window::state_path(&config_dir);
     let start_hidden = platform::window::start_hidden(cli.start_hidden, start_minimised);
     let initial = platform::window::sanitise(platform::window::load(&state_file), &[]);
@@ -83,11 +102,28 @@ fn main() -> anyhow::Result<()> {
     let core = Core::start(config);
     tracing::info!("{} started", brand::APP_NAME);
     let on_notification = glue::notification_reporter(runtime.handle(), host_tx.clone());
+
+    // The spell check: the dictionaries load in the background, then the UI is told. The stored
+    // switch and languages are the start; the Desktop tab changes them through the Host.
+    let spell = SpellService::new(Arc::new(SystemDictionaries::new()));
+    let configure_spell_check = glue::configure_spell_check(spell.clone(), host_tx.clone());
+    configure_spell_check(spell_enabled, spell_languages.clone());
+
     let tray = glue::start_tray(host_tx);
     let close_to_tray = matches!(
         platform::tray::on_close_requested(minimise_to_tray, tray.is_some()),
         platform::tray::CloseAction::Hide
     );
+    let set_tray_visible = glue::tray_visibility(tray.clone());
+    if !minimise_to_tray {
+        // The setting says no tray icon: it is hidden from the start, as Element hides it.
+        set_tray_visible(false);
+    }
+
+    // The login entry is not made for a `--profile-dir` launch: the login launch could not find
+    // that directory (see `glue::autostart`).
+    let (read_autostart, write_autostart) =
+        glue::autostart(cli.profile.as_deref(), cli.profile_dir.is_some());
 
     let host = Host {
         window: glue::window_init(&initial, start_hidden),
@@ -102,6 +138,14 @@ fn main() -> anyhow::Result<()> {
         pick_files: Arc::new(|title| SystemDialogs.pick_files(&title, &[])),
         save_file: Arc::new(|title, name| SystemDialogs.save_file(&title, &name, &[])),
         write_private_file: Arc::new(platform::paths::write_private_file),
+        read_autostart,
+        write_autostart,
+        tray_supported: tray.is_some(),
+        set_tray_visible,
+        spell_languages: glue::spell_languages(spell.clone()),
+        configure_spell_check,
+        spell_check: glue::spell_checker(spell),
+        spell_check_init: (spell_enabled, spell_languages),
     };
     ui::run(core, host)?;
 
