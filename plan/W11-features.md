@@ -242,7 +242,7 @@ F26, F21b), then the W3 signal.
 - [x] **F33 Polls** (3.10): create, vote, end, results tiles.
 - [x] **F34 Jump to date and A–Z sort** (3.18, 2.19).
 
-- [ ] **F21b Wave 4 gaps, rest**: failed first room of a new space shown (core: answer the room
+- [x] **F21b Wave 4 gaps, rest**: failed first room of a new space shown (core: answer the room
   creations with a request or the room name); live "show hidden events"; timestamps on hover when
   "always show" is off; an edit keeps its original format; Knock/Restricted access and space addresses
   in the space Visibility tab; Insert link unlinks.
@@ -364,8 +364,14 @@ F36, F21b, the W3 redaction signal (carried over unchanged, above). In W9's orde
   (the SDK caches capabilities 24 h in the state store); A–Z on 500 rooms measured at 1 ms
   (`PERF name_sort_500_ms`). A rename re-sorts through the SDK's list batch (fixture test). Left:
   other `RoomsError::Sdk(to_string)` sites (invites, space_manage, general, sync, room_list).
-- [ ] **F21b Wave 4 gaps, rest** (unchanged, above).
-- [ ] W3 contract signal: tell a remote redaction from the local echo (unchanged, above).
+- [x] **F21b Wave 4 gaps, rest** (unchanged, above). F21c/F21d: `RoomsEvt::SpaceRoomFailed` (same
+  request, before the space's `RoomCreated`) and an error notice naming the rooms; toggling "show
+  hidden events" rebuilds open room and thread timelines (each records its filter); an edit of a
+  formatted message is in Markdown, a plain one stays plain; Knock in the space Visibility tab;
+  Insert link on one `[label](url)` unlinks it. Already there: timestamps on hover. Space addresses
+  stay in the General tab (Element has them under Visibility).
+- [x] W3 contract signal: tell a remote redaction from the local echo (unchanged, above).
+  `EventItem.redaction_pending` (F21c).
 - [ ] **F41 Auth and links, rest** (from F35): OIDC sign-up `prompt=create`; password registration
   checked on a server without MAS; composer pill chip background; alias links use the link's `via`
   and an unjoined alias room shows a preview with Join instead of a toast; thread tiles on the rich
