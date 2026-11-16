@@ -269,6 +269,25 @@ pub enum PollKind {
     Undisclosed,
 }
 
+/// A poll of a room's history, as the poll history lists it (no votes: see the poll itself
+/// for those).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PollSummary {
+    /// The event that starts the poll.
+    pub event: EventId,
+    /// The user who sent the poll.
+    pub sender: UserId,
+    /// The question, the latest one when the poll was edited.
+    pub question: String,
+    /// When the poll was sent, in milliseconds since the Unix epoch.
+    pub ts: u64,
+    /// An end event sent by the poll's sender was found for it in the pages read.
+    pub ended: bool,
+    /// The thread root when the poll is in a thread; `None` = the main timeline. Pass it back
+    /// to `VotePoll`, `EndPoll`, `EditPoll` and `Focus`.
+    pub thread: Option<EventId>,
+}
+
 /// Reactions sharing one key.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ReactionGroup {
@@ -790,6 +809,45 @@ pub enum TimelineCmd {
         /// The poll (`EventKey::Remote`).
         poll: EventKey,
     },
+    /// Replaces the question and answers of a poll sent by the user, while nobody has voted;
+    /// answers [`TimelineEvt::Done`]. Refused with `ErrorKind::Other` when the target is not a
+    /// poll in the timeline, was not sent by the user, has ended, has votes, or the new poll is
+    /// invalid (the rules of [`TimelineCmd::SendPoll`], which apply to the new question, answers,
+    /// kind and selections). Answers are numbered from 0 in the order given.
+    ///
+    /// Known limit: the "no votes" check uses the votes this client has seen. A vote that is
+    /// not synced yet can land on an answer that the edit renumbers (Element has the same limit).
+    EditPoll {
+        /// Echoed back in the answer.
+        request: RequestId,
+        /// The room.
+        room: RoomId,
+        /// The thread root when the poll is in a thread; `None` = the main timeline.
+        thread: Option<EventId>,
+        /// The poll (`EventKey::Remote`).
+        poll: EventKey,
+        /// The new question.
+        question: String,
+        /// The new answers, in display order.
+        answers: Vec<String>,
+        /// Whether the votes show while the poll is open.
+        kind: PollKind,
+        /// How many answers one voter may pick.
+        max_selections: u64,
+    },
+    /// Lists the polls of the room sent within the last `days` days, newest first. One call reads
+    /// up to 10 server pages; answers [`TimelineEvt::PollHistory`].
+    GetPollHistory {
+        /// Echoed back in the answer.
+        request: RequestId,
+        /// The room.
+        room: RoomId,
+        /// How many days back the history is read.
+        days: u32,
+        /// `None` to start from the live end of the room, else the `next` of the previous
+        /// answer, passed back unchanged. Opaque: only the core reads it.
+        from: Option<String>,
+    },
     /// Looks up the room's `m.fully_read` read marker in the account data; answers
     /// [`TimelineEvt::FullyRead`].
     GetFullyRead {
@@ -841,8 +899,8 @@ pub enum TimelineEvt {
         /// The room.
         room: RoomId,
     },
-    /// Answer to [`TimelineCmd::RetrySend`], `CancelSend`, `Edit`, `Redact`, `VotePoll` and
-    /// `EndPoll`: done.
+    /// Answer to [`TimelineCmd::RetrySend`], `CancelSend`, `Edit`, `Redact`, `VotePoll`,
+    /// `EndPoll` and `EditPoll`: done.
     Done {
         /// The request being answered.
         request: RequestId,
@@ -918,6 +976,19 @@ pub enum TimelineEvt {
         files: Vec<RoomFile>,
         /// Token for the next (older) page; `None` once the end is reached.
         next: Option<String>,
+    },
+    /// Answer to [`TimelineCmd::GetPollHistory`]: the polls read, newest first (may be empty).
+    PollHistory {
+        /// The request being answered.
+        request: RequestId,
+        /// Polls read, newest first. Polls still encrypted for the client are left out.
+        polls: Vec<PollSummary>,
+        /// Opaque cursor for the next (older) read: pass it back as `from`. `None` when the
+        /// walk stopped: the history window or the room start was reached (see
+        /// `reached_start`), or the server repeated its token (then `reached_start` is false).
+        next: Option<String>,
+        /// The start of the room was reached: the server has no older events.
+        reached_start: bool,
     },
     /// Answer to [`TimelineCmd::GetEventSource`]: the pretty-printed original JSON, or
     /// `None` when the event is not in the open timeline or has no JSON yet (local echo).

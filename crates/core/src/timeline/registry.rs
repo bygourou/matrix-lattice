@@ -2364,6 +2364,7 @@ mod tests {
         let reg = Registry::default();
         let handler = TimelineHandler {
             registry: reg.clone(),
+            ..Default::default()
         };
         let unknown = RoomId::from("!unknown:localhost");
 
