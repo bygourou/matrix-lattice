@@ -5,7 +5,6 @@ use std::future::Future;
 use std::sync::{Arc, Mutex};
 
 use matrix_sdk::Client;
-use matrix_sdk::event_handler::EventHandlerDropGuard;
 use tokio::sync::{OnceCell, broadcast, watch};
 use tokio::task::AbortHandle;
 
@@ -13,6 +12,7 @@ use crate::api::{Area, ErrorKind, Event, EventId, ListSubscription, RequestId, R
 use crate::lists::ListRegistry;
 use crate::ports::{CoreConfig, SecretStore, UrlOpener};
 use crate::settings::{SettingsError, SettingsStore};
+use crate::timeline::taps::Attachment;
 
 /// Capacity of the internal taps broadcast.
 pub const TAP_CAPACITY: usize = 1024;
@@ -100,9 +100,9 @@ struct Inner {
     settings: OnceCell<Arc<SettingsStore>>,
     /// Rooms hidden by the user (W10 hide room).
     hidden_rooms: watch::Sender<Arc<BTreeSet<RoomId>>>,
-    /// Guards of the tap handlers attached to the current client (see `set_client`). Dropping
-    /// them detaches the handlers. A std `Mutex`: it is only held for a few sync calls.
-    tap_guards: Mutex<Vec<EventHandlerDropGuard>>,
+    /// The tap handlers attached to the current client, with the late-decryption task (see
+    /// `set_client`). Dropping it detaches both. A std `Mutex`: it is only held for a few sync calls.
+    tap_guards: Mutex<Option<Attachment>>,
 }
 
 impl Drop for Inner {
@@ -178,12 +178,13 @@ impl CoreCtx {
     /// published, the previous client's handlers are removed, and the new client gets its
     /// own. So no sync of a client misses its taps, and when this returns no handler of the
     /// previous client is left. Setting the same client again re-attaches it once.
+    /// Attaching needs a running tokio runtime (it starts the late-decryption task).
     pub fn set_client(&self, client: Option<Client>) {
         let mut guards = self.tap_guards();
-        // Detach first: the old guards are dropped here, before the new ones are created.
-        guards.clear();
+        // Detach first: the old attachment is dropped here, before the new one is created.
+        *guards = None;
         if let Some(client) = &client {
-            *guards = crate::timeline::taps::attach(client, self);
+            *guards = Some(crate::timeline::taps::attach(client, self));
         }
         self.inner.client.send_replace(client);
     }
@@ -258,7 +259,7 @@ impl CoreCtx {
         for (_, task) in self.tasks().drain() {
             task.abort();
         }
-        self.tap_guards().clear();
+        *self.tap_guards() = None;
     }
 
     /// Aborts and forgets the task registered under `key`, if any.
@@ -276,7 +277,7 @@ impl CoreCtx {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
-    fn tap_guards(&self) -> std::sync::MutexGuard<'_, Vec<EventHandlerDropGuard>> {
+    fn tap_guards(&self) -> std::sync::MutexGuard<'_, Option<Attachment>> {
         // The guards are plain values: a panic while holding this lock leaves them valid.
         self.inner
             .tap_guards

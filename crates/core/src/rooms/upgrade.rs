@@ -16,7 +16,7 @@ use tokio::task::JoinHandle;
 use super::general::find;
 use super::{RoomsError, report};
 use crate::api::rooms::{RoomAdvanced, RoomSuccessor};
-use crate::api::{Event, RequestId, RoomId, RoomsEvt};
+use crate::api::{Event, RequestId, RoomId, RoomsEvt, UserId};
 use crate::ctx::CoreCtx;
 
 /// Answers `RoomsEvt::Advanced`.
@@ -78,10 +78,22 @@ async fn run_upgrade(
         Ok(new) => {
             ctx.emit(Event::Rooms(RoomsEvt::RoomUpgraded {
                 request,
-                old: room,
+                old: room.clone(),
                 new: RoomId::from(new.as_str()),
             }));
-            invite_members.then(|| tokio::spawn(async move { invite_joined(&local, &new).await }))
+            invite_members.then(|| {
+                let ctx = ctx.clone();
+                tokio::spawn(async move {
+                    let users = invite_joined(&local, &new).await;
+                    if !users.is_empty() {
+                        ctx.emit(Event::Rooms(RoomsEvt::UpgradeInvitesFailed {
+                            old: room,
+                            new: RoomId::from(new.as_str()),
+                            users,
+                        }));
+                    }
+                })
+            })
         }
         Err(err) => {
             tracing::warn!(error = %err, "room upgrade failed");
@@ -96,7 +108,7 @@ async fn advanced_of(room: &Room) -> Result<RoomAdvanced, RoomsError> {
     let levels = room
         .power_levels()
         .await
-        .map_err(|err| RoomsError::Sdk(err.to_string()))?;
+        .map_err(|err| RoomsError::from_sdk(err.into()))?;
     let version = version_of(room);
     let recommended = recommended_version(&room.client()).await;
     let successor = successor_of(room);
@@ -155,25 +167,29 @@ async fn send_upgrade(room: &Room, version: &str) -> Result<OwnedRoomId, RoomsEr
     Ok(response.replacement_room)
 }
 
-/// Invites the joined members of `old` to `new`, except us. A failed invite is logged and does
-/// not undo the upgrade.
-async fn invite_joined(old: &Room, new: &OwnedRoomId) {
+/// Invites the joined members of `old` to `new`, except us. Returns the members whose invite
+/// failed. A failed invite is logged and does not undo the upgrade; a failed members read is
+/// logged and invites nobody.
+async fn invite_joined(old: &Room, new: &OwnedRoomId) -> Vec<UserId> {
     let members = match old.members(RoomMemberships::JOIN).await {
         Ok(members) => members,
         Err(err) => {
             tracing::warn!(error = %err, "reading the members to invite failed");
-            return;
+            return Vec::new();
         }
     };
     let own = old.own_user_id();
     let client = old.client();
+    let mut failed = Vec::new();
     for member in members.iter().filter(|member| member.user_id() != own) {
         let recipient = InvitationRecipient::UserId(InviteUserId::new(member.user_id().to_owned()));
         let request = invite_user::v3::Request::new(new.clone(), recipient);
         if let Err(err) = client.send(request).await {
             tracing::warn!(error = %err, "inviting a member to the upgraded room failed");
+            failed.push(UserId::from(member.user_id().as_str()));
         }
     }
+    failed
 }
 
 /// Helpers shared by the room settings tests (here and in `banned`).
@@ -280,14 +296,16 @@ pub(super) mod test_support {
 mod tests {
     use matrix_sdk::test_utils::mocks::MatrixMockServer;
     use serde_json::{Value, json};
+    use tokio::sync::broadcast;
     use wiremock::matchers::{body_partial_json, method, path, path_regex};
     use wiremock::{Mock, ResponseTemplate};
 
     use super::test_support::{
-        ROOM, answer_of, create_event, levels_event, state_event, synced_ctx,
+        ROOM, TIMEOUT, answer_of, create_event, levels_event, state_event, synced_ctx,
     };
     use super::*;
     use crate::api::{Area, ErrorKind};
+    use crate::test_util::await_event;
 
     const OLD: &str = "!old:localhost";
     const NEW_ROOM: &str = "!new:localhost";
@@ -330,6 +348,14 @@ mod tests {
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "chunk": members })))
             .mount(server.server())
             .await;
+    }
+
+    /// The `UpgradeInvitesFailed` events queued on `rx`. Only meaningful once the invites task was
+    /// awaited: every event it sends is queued by then.
+    fn queued_invite_failures(rx: &mut broadcast::Receiver<Event>) -> Vec<Event> {
+        std::iter::from_fn(|| rx.try_recv().ok())
+            .filter(|evt| matches!(evt, Event::Rooms(RoomsEvt::UpgradeInvitesFailed { .. })))
+            .collect()
     }
 
     /// Answers every upgrade of a room with `NEW_ROOM`, once.
@@ -666,6 +692,7 @@ mod tests {
             }))
         );
         invites.unwrap().await.unwrap();
+        assert_eq!(queued_invite_failures(&mut rx), Vec::<Event>::new());
         server.server().verify().await;
     }
 
@@ -706,6 +733,17 @@ mod tests {
             }))
         );
         invites.unwrap().await.unwrap();
+        assert_eq!(
+            await_event(&mut rx, TIMEOUT, |evt| {
+                matches!(evt, Event::Rooms(RoomsEvt::UpgradeInvitesFailed { .. }))
+            })
+            .await,
+            Some(Event::Rooms(RoomsEvt::UpgradeInvitesFailed {
+                old: RoomId::from(ROOM),
+                new: RoomId::from(NEW_ROOM),
+                users: vec![UserId::from(BOB)],
+            }))
+        );
         server.server().verify().await;
     }
 

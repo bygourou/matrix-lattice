@@ -5,9 +5,12 @@ use std::collections::HashMap;
 use std::io::Cursor;
 use std::time::Duration;
 
+use image::codecs::gif::GifDecoder;
 use image::codecs::jpeg::JpegEncoder;
+use image::codecs::png::PngDecoder;
+use image::codecs::webp::WebPDecoder;
 use image::metadata::Orientation;
-use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader, Limits};
+use image::{AnimationDecoder, DynamicImage, ImageDecoder, ImageFormat, ImageReader, Limits};
 use matrix_sdk::attachment::{
     AttachmentInfo, BaseAudioInfo, BaseFileInfo, BaseImageInfo, BaseVideoInfo, Thumbnail,
 };
@@ -179,7 +182,7 @@ fn info_for(mime: &str, size: Option<UInt>, meta: Option<&ImageMeta>) -> Attachm
             width: meta.map(|meta| UInt::from(meta.width)),
             height: meta.map(|meta| UInt::from(meta.height)),
             blurhash: meta.and_then(|meta| meta.blurhash.clone()),
-            ..Default::default()
+            is_animated: meta.and_then(|meta| meta.is_animated),
         }),
         "video" => AttachmentInfo::Video(BaseVideoInfo {
             size,
@@ -211,6 +214,8 @@ struct ImageMeta {
     height: u32,
     blurhash: Option<String>,
     thumbnail: Option<Thumb>,
+    /// Whether the image is animated, `None` for a format that has no animation flag here.
+    is_animated: Option<bool>,
 }
 
 /// A thumbnail made from an image, not yet an SDK thumbnail.
@@ -245,13 +250,11 @@ fn image_meta(bytes: &[u8]) -> Option<ImageMeta> {
     if bytes.len() > MAX_META_BYTES {
         return None;
     }
-    let mut limits = Limits::default();
-    limits.max_alloc = Some(MAX_DECODE_ALLOC);
-    limits.max_image_width = Some(MAX_SIDE);
-    limits.max_image_height = Some(MAX_SIDE);
+    let mut limits = decode_limits();
     let mut reader = ImageReader::new(Cursor::new(bytes))
         .with_guessed_format()
         .ok()?;
+    let format = reader.format()?;
     reader.limits(limits.clone());
     let mut decoder = reader.into_decoder().ok()?;
     let orientation = decoder.orientation().unwrap_or(Orientation::NoTransforms);
@@ -266,7 +269,55 @@ fn image_meta(bytes: &[u8]) -> Option<ImageMeta> {
         height: img.height(),
         blurhash: blurhash_of(&img),
         thumbnail: thumbnail_of(&img, bytes),
+        is_animated: animation_of(format, bytes),
     })
+}
+
+/// The limits every decode of an uploaded image runs under.
+fn decode_limits() -> Limits {
+    let mut limits = Limits::default();
+    limits.max_alloc = Some(MAX_DECODE_ALLOC);
+    limits.max_image_width = Some(MAX_SIDE);
+    limits.max_image_height = Some(MAX_SIDE);
+    limits
+}
+
+/// Whether an image of `format` is animated: a GIF with more than one frame, a WebP or a PNG
+/// (APNG) that says so. `None` for the other formats, for bytes over the size guard, and when
+/// the decoder fails.
+fn animation_of(format: ImageFormat, bytes: &[u8]) -> Option<bool> {
+    if bytes.len() > MAX_META_BYTES {
+        return None;
+    }
+    match format {
+        ImageFormat::Gif => gif_is_animated(bytes),
+        ImageFormat::WebP => {
+            let mut decoder = WebPDecoder::new(Cursor::new(bytes)).ok()?;
+            decoder.set_limits(decode_limits()).ok()?;
+            Some(decoder.has_animation())
+        }
+        ImageFormat::Png => {
+            let decoder = PngDecoder::with_limits(Cursor::new(bytes), decode_limits()).ok()?;
+            decoder.is_apng().ok()
+        }
+        _ => None,
+    }
+}
+
+/// Whether a GIF has more than one frame. The frames are read one by one, and counting stops
+/// at two: a second frame is enough to tell an animation.
+fn gif_is_animated(bytes: &[u8]) -> Option<bool> {
+    let mut decoder = GifDecoder::new(Cursor::new(bytes)).ok()?;
+    decoder.set_limits(decode_limits()).ok()?;
+    let mut frames: usize = 0;
+    for frame in decoder.into_frames() {
+        frame.ok()?;
+        frames += 1;
+        if frames == 2 {
+            break;
+        }
+    }
+    Some(frames > 1)
 }
 
 /// The BlurHash of an image, from a 32×32 preview (4×3 components). `None` if the encoder
@@ -444,7 +495,8 @@ mod tests {
     use std::sync::Arc;
 
     use futures_util::StreamExt;
-    use image::{Rgb, RgbImage, Rgba, RgbaImage};
+    use image::codecs::gif::GifEncoder;
+    use image::{Frame, Rgb, RgbImage, Rgba, RgbaImage};
     use matrix_sdk::Client;
     use matrix_sdk::ruma::{event_id, mxc_uri, room_id, uint};
     use matrix_sdk::send_queue::AbstractProgress;
@@ -880,6 +932,7 @@ mod tests {
             height: 2,
             blurhash: Some("LEHV6nWB2yk8".to_owned()),
             thumbnail: None,
+            is_animated: Some(true),
         };
 
         let info = info_for("image/png", UInt::new(4), Some(&meta));
@@ -890,7 +943,62 @@ mod tests {
                 if info.width == Some(uint!(3))
                     && info.height == Some(uint!(2))
                     && info.blurhash.as_deref() == Some("LEHV6nWB2yk8")
+                    && info.is_animated == Some(true)
         ));
+    }
+
+    /// A GIF of `frames` solid 4×4 frames, as the encoder writes them.
+    fn gif(frames: u32) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        {
+            let mut encoder = GifEncoder::new(&mut bytes);
+            encoder
+                .encode_frames((0..frames).map(|shade| {
+                    let red = u8::try_from(shade * 80).unwrap_or(u8::MAX);
+                    Frame::new(RgbaImage::from_pixel(4, 4, Rgba([red, 20, 30, 255])))
+                }))
+                .unwrap();
+        }
+        bytes
+    }
+
+    #[test]
+    fn animated_gif_is_animated() {
+        let bytes = gif(2);
+
+        assert_eq!(animation_of(ImageFormat::Gif, &bytes), Some(true));
+        assert_eq!(image_meta(&bytes).unwrap().is_animated, Some(true));
+    }
+
+    #[test]
+    fn still_gif_is_not_animated() {
+        let bytes = gif(1);
+
+        assert_eq!(animation_of(ImageFormat::Gif, &bytes), Some(false));
+        assert_eq!(image_meta(&bytes).unwrap().is_animated, Some(false));
+    }
+
+    #[test]
+    fn png_is_not_animated() {
+        let bytes = png(&DynamicImage::from(RgbImage::from_pixel(
+            4,
+            4,
+            Rgb([200, 120, 40]),
+        )));
+
+        assert_eq!(animation_of(ImageFormat::Png, &bytes), Some(false));
+        assert_eq!(image_meta(&bytes).unwrap().is_animated, Some(false));
+    }
+
+    #[test]
+    fn jpeg_has_no_animation_flag() {
+        let mut bytes = Vec::new();
+        DynamicImage::from(RgbImage::from_pixel(4, 4, Rgb([200, 120, 40])))
+            .write_to(Cursor::new(&mut bytes), ImageFormat::Jpeg)
+            .unwrap();
+
+        assert_eq!(animation_of(ImageFormat::Jpeg, &bytes), None);
+        assert_eq!(image_meta(&bytes).unwrap().is_animated, None);
     }
 
     #[tokio::test]

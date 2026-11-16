@@ -1,5 +1,9 @@
 # W11 strings (Fluent), feature lane. Reuse element-web key names (docs/rules/ui.md).
 w11-spaces-page-failed = Could not load more rooms.
+w11-upgrade-invites-failed = { $count ->
+    [one] 1 member could not be invited to the new room
+   *[other] { $count } members could not be invited to the new room
+}
 w11-spaces-retry = Retry
 w11-spaces-loading-more = Loading…
 w11-spaces-remove = Remove

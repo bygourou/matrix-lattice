@@ -3,25 +3,57 @@
 //! Nothing here reaches the UI.
 //!
 //! The SDK calls event handlers after it has decrypted the timeline, so a tap carries the
-//! clear event. Events that are still undecryptable are not tapped (they are `m.room.encrypted`
-//! when sync delivers them); a key that arrives later is not tapped either.
+//! clear event. Events that are still undecryptable are not tapped when sync delivers them
+//! (they are `m.room.encrypted` then). A key that arrives later is tapped once the SDK
+//! decrypts the event: see [`late_taps`].
 
+use std::collections::BTreeSet;
+use std::fmt::Display;
+
+use futures_util::{Stream, StreamExt};
 use matrix_sdk::Client;
 use matrix_sdk::Room;
+use matrix_sdk::deserialized_responses::TimelineEventKind;
+use matrix_sdk::event_cache::RedecryptorReport;
 use matrix_sdk::event_handler::EventHandlerDropGuard;
-use matrix_sdk::ruma::RoomId as MatrixRoomId;
 use matrix_sdk::ruma::events::room::message::{
     FormattedBody, MessageFormat, MessageType, OriginalSyncRoomMessageEvent, Relation,
 };
-use matrix_sdk::ruma::events::room::redaction::OriginalSyncRoomRedactionEvent;
+use matrix_sdk::ruma::events::room::redaction::{
+    OriginalSyncRoomRedactionEvent, SyncRoomRedactionEvent,
+};
+use matrix_sdk::ruma::events::{
+    AnySyncMessageLikeEvent, AnySyncTimelineEvent, SyncMessageLikeEvent,
+};
 use matrix_sdk::ruma::room_version_rules::RoomVersionRules;
+use matrix_sdk::ruma::serde::Raw;
+use matrix_sdk::ruma::{OwnedEventId, RoomId as MatrixRoomId};
+use tokio::task::AbortHandle;
 
 use crate::api::{EventId, RoomId, UserId};
 use crate::ctx::{CoreCtx, Tap};
 
-/// Registers the tap handlers on `client`. Dropping the returned guards removes them.
-/// Called by `CoreCtx::set_client`, which keeps the guards for as long as the client is set.
-pub(crate) fn attach(client: &Client, ctx: &CoreCtx) -> Vec<EventHandlerDropGuard> {
+/// What `CoreCtx::set_client` keeps for the current client: the tap handlers and the task
+/// that taps the late decryptions. Dropping it detaches both.
+#[derive(Debug)]
+pub(crate) struct Attachment {
+    _guards: Vec<EventHandlerDropGuard>,
+    /// The [`late_taps`] task, when the event cache could be subscribed.
+    late_task: Option<AbortHandle>,
+}
+
+impl Drop for Attachment {
+    fn drop(&mut self) {
+        if let Some(task) = &self.late_task {
+            task.abort();
+        }
+    }
+}
+
+/// Registers the tap handlers on `client` and starts the late-decryption task. Dropping the
+/// returned [`Attachment`] removes them and stops the task. Called by `CoreCtx::set_client`,
+/// which keeps the attachment for as long as the client is set.
+pub(crate) fn attach(client: &Client, ctx: &CoreCtx) -> Attachment {
     let message_ctx = ctx.clone();
     let message =
         client.add_event_handler(move |event: OriginalSyncRoomMessageEvent, room: Room| {
@@ -41,10 +73,126 @@ pub(crate) fn attach(client: &Client, ctx: &CoreCtx) -> Vec<EventHandlerDropGuar
                 }
             }
         });
-    vec![
-        client.event_handler_drop_guard(message),
-        client.event_handler_drop_guard(redaction),
-    ]
+    Attachment {
+        _guards: vec![
+            client.event_handler_drop_guard(message),
+            client.event_handler_drop_guard(redaction),
+        ],
+        late_task: spawn_late_taps(client, ctx),
+    }
+}
+
+/// Starts [`late_taps`] on the SDK's decryption reports. `None` when the event cache cannot be
+/// subscribed: sync taps still work, late decryptions are not tapped.
+///
+/// The report stream borrows the event cache, so the task makes it itself. A report sent before
+/// the task first runs would be missed; the redecryptor only reports after a sync response, which
+/// comes later than the task's start.
+fn spawn_late_taps(client: &Client, ctx: &CoreCtx) -> Option<AbortHandle> {
+    // Subscribing starts the SDK's redecryptor, room-wide. Idempotent.
+    if let Err(err) = client.event_cache().subscribe() {
+        tracing::warn!(error = %err, "event cache unavailable, late decryptions are not tapped");
+        return None;
+    }
+    let client = client.clone();
+    let ctx = ctx.clone();
+    let task = tokio::spawn(async move {
+        let reports = client.event_cache().subscribe_to_decryption_reports();
+        late_taps(&client, &ctx, reports).await;
+    });
+    Some(task.abort_handle())
+}
+
+/// Taps the events that sync delivered undecryptable and that became readable later (their room
+/// key arrived after them). The SDK reports them as `ResolvedUtds` once its event cache holds the
+/// decrypted event, so each is read back from the cache. Events that were decrypted at sync time
+/// are not in these reports, so nothing is tapped twice.
+///
+/// Accepted gap: when the report stream lags (`RedecryptorReport::Lagging`, or a receiver error),
+/// the events of the missed reports are not tapped. Those reports carry no event ids.
+async fn late_taps<S, E>(client: &Client, ctx: &CoreCtx, reports: S)
+where
+    S: Stream<Item = Result<RedecryptorReport, E>>,
+    E: Display,
+{
+    let mut reports = std::pin::pin!(reports);
+    while let Some(report) = reports.next().await {
+        match report {
+            Ok(RedecryptorReport::ResolvedUtds { room_id, events }) => {
+                tap_resolved(client, ctx, &room_id, events).await;
+            }
+            Ok(RedecryptorReport::Lagging) => {
+                tracing::debug!("decryption reports lagged, some late decryptions are not tapped");
+            }
+            Ok(RedecryptorReport::BackupAvailable) => {}
+            Err(err) => {
+                tracing::debug!(error = %err, "decryption reports lagged, some late decryptions are not tapped");
+            }
+        }
+    }
+}
+
+/// Taps the decrypted events among `events` of `room_id`, read back from the room's event cache.
+async fn tap_resolved(
+    client: &Client,
+    ctx: &CoreCtx,
+    room_id: &MatrixRoomId,
+    events: BTreeSet<OwnedEventId>,
+) {
+    let Some(room) = client.get_room(room_id) else {
+        tracing::debug!("resolved events of a room that is not known, not tapped");
+        return;
+    };
+    let cache = match room.event_cache().await {
+        Ok((cache, _drop_handles)) => cache,
+        Err(err) => {
+            tracing::debug!(error = %err, "room event cache unavailable, late decryptions not tapped");
+            return;
+        }
+    };
+    let rules = room.clone_info().room_version_rules_or_default();
+    for event_id in &events {
+        let event = match cache.find_event(event_id).await {
+            Ok(Some(event)) => event,
+            Ok(None) => {
+                tracing::debug!(event = %event_id, "resolved event missing from the cache");
+                continue;
+            }
+            Err(err) => {
+                tracing::debug!(error = %err, "resolved event could not be read from the cache");
+                continue;
+            }
+        };
+        if !matches!(event.kind, TimelineEventKind::Decrypted(_)) {
+            continue;
+        }
+        if let Some(tap) = decrypted_tap(room_id, event.raw(), &rules) {
+            ctx.publish_tap(tap);
+        }
+    }
+}
+
+/// Maps a decrypted event (the clear event of a `TimelineEventKind::Decrypted`) to its tap: a
+/// message or a redaction, as the sync handlers map them. `None` for any other event, or when
+/// the raw event does not parse.
+fn decrypted_tap(
+    room: &MatrixRoomId,
+    raw: &Raw<AnySyncTimelineEvent>,
+    rules: &RoomVersionRules,
+) -> Option<Tap> {
+    match raw.deserialize() {
+        Ok(AnySyncTimelineEvent::MessageLike(AnySyncMessageLikeEvent::RoomMessage(
+            SyncMessageLikeEvent::Original(event),
+        ))) => Some(message_tap(room, &event)),
+        Ok(AnySyncTimelineEvent::MessageLike(AnySyncMessageLikeEvent::RoomRedaction(
+            SyncRoomRedactionEvent::Original(event),
+        ))) => redaction_tap(room, &event, rules),
+        Ok(_) => None,
+        Err(err) => {
+            tracing::debug!(error = %err, "decrypted event does not parse, not tapped");
+            None
+        }
+    }
 }
 
 /// Maps a sync message to its tap. For an `m.replace` edit the body and HTML come from
@@ -312,6 +460,100 @@ mod tests {
             redaction_tap(&room(), &in_content, &rules_v10),
             Some(redaction_of("$in_content:localhost"))
         );
+    }
+
+    #[test]
+    fn decrypted_message_event_maps_to_a_tap() {
+        let raw = raw_event(json!({
+            "type": "m.room.message",
+            "event_id": "$late:localhost",
+            "sender": ALICE,
+            "origin_server_ts": TS,
+            "content": { "msgtype": "m.text", "body": "late" },
+        }));
+        let rules = RoomVersionId::V11.rules().unwrap();
+
+        assert_eq!(
+            decrypted_tap(&room(), &raw, &rules),
+            Some(Tap::Message {
+                room: RoomId::from(ROOM),
+                event: EventId::from("$late:localhost"),
+                sender: UserId::from(ALICE),
+                body: "late".to_owned(),
+                formatted_body: None,
+                replaces: None,
+                timestamp_ms: TS,
+            })
+        );
+    }
+
+    #[test]
+    fn decrypted_redaction_maps_to_a_tap() {
+        let raw = raw_event(json!({
+            "type": "m.room.redaction",
+            "event_id": "$red:localhost",
+            "sender": BOB,
+            "origin_server_ts": TS,
+            "content": { "redacts": "$late:localhost" },
+        }));
+        let rules = RoomVersionId::V11.rules().unwrap();
+
+        assert_eq!(
+            decrypted_tap(&room(), &raw, &rules),
+            Some(redaction_of("$late:localhost"))
+        );
+    }
+
+    #[test]
+    fn non_message_decrypted_event_is_ignored() {
+        let raw = raw_event(json!({
+            "type": "m.room.topic",
+            "state_key": "",
+            "event_id": "$topic:localhost",
+            "sender": ALICE,
+            "origin_server_ts": TS,
+            "content": { "topic": "not a message" },
+        }));
+        let rules = RoomVersionId::V11.rules().unwrap();
+
+        assert_eq!(decrypted_tap(&room(), &raw, &rules), None);
+    }
+
+    #[tokio::test]
+    async fn detach_aborts_the_report_task() {
+        let task = tokio::spawn(std::future::pending::<()>());
+        let attachment = Attachment {
+            _guards: Vec::new(),
+            late_task: Some(task.abort_handle()),
+        };
+
+        drop(attachment);
+
+        assert!(task.await.unwrap_err().is_cancelled());
+    }
+
+    #[tokio::test]
+    async fn late_taps_skip_lagging_and_unknown_rooms() {
+        let dir = tempfile::tempdir().unwrap();
+        let (ctx, _server, client, mut taps) = setup(dir.path()).await;
+        // The room is not known to the client: its resolved events are skipped.
+        let reports = futures_util::stream::iter(vec![
+            Ok(RedecryptorReport::Lagging),
+            Err("receiver lagged"),
+            Ok(RedecryptorReport::BackupAvailable),
+            Ok(RedecryptorReport::ResolvedUtds {
+                room_id: room(),
+                events: BTreeSet::from([OwnedEventId::try_from("$late:localhost").unwrap()]),
+            }),
+        ]);
+
+        late_taps(&client, &ctx, reports).await;
+
+        assert_eq!(taps.try_recv(), Err(TryRecvError::Empty));
+    }
+
+    fn raw_event(event: Value) -> Raw<AnySyncTimelineEvent> {
+        serde_json::from_value(event).unwrap()
     }
 
     async fn setup(dir: &Path) -> (CoreCtx, MatrixMockServer, Client, broadcast::Receiver<Tap>) {

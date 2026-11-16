@@ -36,7 +36,7 @@ async fn banned_of(room: &Room) -> Result<(Vec<BannedMember>, bool), RoomsError>
     let levels = room
         .power_levels()
         .await
-        .map_err(|err| RoomsError::Sdk(err.to_string()))?;
+        .map_err(|err| RoomsError::from_sdk(err.into()))?;
     let can_unban = levels.user_can_ban(room.own_user_id());
     let mut banned: Vec<BannedMember> = members.iter().map(to_vm).collect();
     sort_banned(&mut banned);

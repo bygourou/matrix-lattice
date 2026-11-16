@@ -779,6 +779,16 @@ pub enum RoomsEvt {
         /// The room that replaces it.
         new: RoomId,
     },
+    /// Sent after [`RoomsEvt::RoomUpgraded`] when some joined members of the old room could not
+    /// be invited to the new one. Not an answer: it carries no request.
+    UpgradeInvitesFailed {
+        /// The room that was upgraded.
+        old: RoomId,
+        /// The room that replaces it.
+        new: RoomId,
+        /// The members whose invite failed.
+        users: Vec<UserId>,
+    },
     /// Answer to [`RoomsCmd::GetBanned`].
     Banned {
         /// The request being answered.
