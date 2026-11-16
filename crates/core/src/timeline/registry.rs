@@ -16,12 +16,13 @@ use matrix_sdk_ui::timeline::{
     RoomExt, Timeline, TimelineEventFocusThreadMode, TimelineFocus, TimelineItem as SdkItem,
 };
 use matrix_sdk_ui::unable_to_decrypt_hook::UtdHookManager;
+use tokio::sync::broadcast::{self, error::RecvError};
 use tokio::sync::{Mutex as AsyncMutex, watch};
 
 use crate::api::timeline::{TimelineEvt, TimelineItem};
 use crate::api::{
     Area, ErrorKind, Event, EventId, ListDiff, ListKey, ListSink, ListSubscription, RequestId,
-    RoomId, SinkState,
+    RoomId, SettingsEvt, SinkState,
 };
 use crate::crypto::UtdHook;
 use crate::ctx::CoreCtx;
@@ -42,18 +43,28 @@ const FOCUS_CONTEXT: u16 = 20;
 /// How long `focus` waits for the running list to send its new `Reset`.
 const ACK_TIMEOUT: Duration = Duration::from_secs(5);
 
+/// How many passes `rebuild_open` makes before it logs the timelines still stale.
+const REBUILD_PASSES: usize = 3;
+
 /// Shared state of the timeline area. Clones share the same state.
 #[derive(Debug, Clone, Default)]
 pub(super) struct Registry {
     state: Arc<Mutex<State>>,
 }
 
+/// An open timeline and the "show hidden events" value it was built with.
+#[derive(Debug, Clone)]
+struct Warm {
+    timeline: Arc<Timeline>,
+    show_hidden: bool,
+}
+
 #[derive(Debug)]
 struct State {
     /// The open timelines, most recent first.
-    open: Lru<RoomId, Arc<Timeline>>,
+    open: Lru<RoomId, Warm>,
     /// The open thread timelines, most recent first, by room and thread root.
-    threads: Lru<(RoomId, OwnedEventId), Arc<Timeline>>,
+    threads: Lru<(RoomId, OwnedEventId), Warm>,
     /// Rooms whose timeline is focused on an event. Absent: the live timeline.
     focus: HashMap<RoomId, OwnedEventId>,
     /// One lock per room, held by a `Focus` command from its start to its answer, so the
@@ -97,20 +108,34 @@ impl Default for State {
 impl State {
     /// Stores `timeline` as the open timeline of `room`. Rooms with a running list are
     /// pinned: their producer keeps relaying the timeline stored here.
-    fn store(&mut self, room: &RoomId, timeline: Arc<Timeline>) {
+    fn store(&mut self, room: &RoomId, timeline: Arc<Timeline>, show_hidden: bool) {
         let producers = &self.producers;
-        self.open.insert(room.clone(), timeline, |key| {
-            producers.contains_key(&ListKey::Timeline(key.clone()))
-        });
+        self.open.insert(
+            room.clone(),
+            Warm {
+                timeline,
+                show_hidden,
+            },
+            |key| producers.contains_key(&ListKey::Timeline(key.clone())),
+        );
     }
 
     /// Stores `timeline` as the open timeline of thread `root` of `room`. A thread with a
     /// running list is pinned, as a room is.
-    fn store_thread(&mut self, room: &RoomId, root: &OwnedEventId, timeline: Arc<Timeline>) {
+    fn store_thread(
+        &mut self,
+        room: &RoomId,
+        root: &OwnedEventId,
+        timeline: Arc<Timeline>,
+        show_hidden: bool,
+    ) {
         let producers = &self.producers;
         self.threads.insert(
             (room.clone(), root.clone()),
-            timeline,
+            Warm {
+                timeline,
+                show_hidden,
+            },
             |key: &(RoomId, OwnedEventId)| producers.contains_key(&thread_key(&key.0, &key.1)),
         );
     }
@@ -171,6 +196,22 @@ impl Drop for Running {
     }
 }
 
+/// Asks the running list `key`, if any, to re-subscribe. The ack tells when it has sent its
+/// new `Reset`.
+fn request_resubscribe(state: &State, key: &ListKey) -> Option<Ack> {
+    let producer = state.producers.get(key)?;
+    let applied = producer.applied.subscribe();
+    let mut generation = 0;
+    producer.requested.send_modify(|requested| {
+        *requested = requested.wrapping_add(1);
+        generation = *requested;
+    });
+    Some(Ack {
+        generation,
+        applied,
+    })
+}
+
 /// Waits until the running list has sent the `Reset` for a focus change.
 struct Ack {
     generation: u64,
@@ -198,12 +239,46 @@ fn lock(state: &Mutex<State>) -> MutexGuard<'_, State> {
 impl Registry {
     /// The open timeline of `room`, if any. Marks it most recent.
     pub(super) fn cached(&self, room: &RoomId) -> Option<Arc<Timeline>> {
-        lock(&self.state).open.get(room)
+        lock(&self.state).open.get(room).map(|warm| warm.timeline)
     }
 
     /// The open timeline of thread `root` of `room`, if any. Marks it most recent.
     fn cached_thread(&self, room: &RoomId, root: &OwnedEventId) -> Option<Arc<Timeline>> {
-        lock(&self.state).threads.get(&(room.clone(), root.clone()))
+        lock(&self.state)
+            .threads
+            .get(&(room.clone(), root.clone()))
+            .map(|warm| warm.timeline)
+    }
+
+    /// The open timelines built with a value of "show hidden events" other than
+    /// `show_hidden`: the rooms, and the threads as (room, root).
+    fn stale(&self, show_hidden: bool) -> (Vec<RoomId>, Vec<(RoomId, OwnedEventId)>) {
+        let state = lock(&self.state);
+        (
+            state
+                .open
+                .keys_where(|warm| warm.show_hidden != show_hidden),
+            state
+                .threads
+                .keys_where(|warm| warm.show_hidden != show_hidden),
+        )
+    }
+
+    /// Whether the open timeline of `room` is still built with another value than
+    /// `show_hidden`. Checked again under the focus lock before a rebuild.
+    fn room_is_stale(&self, room: &RoomId, show_hidden: bool) -> bool {
+        lock(&self.state)
+            .open
+            .get(room)
+            .is_some_and(|warm| warm.show_hidden != show_hidden)
+    }
+
+    /// The thread counterpart of `room_is_stale`.
+    fn thread_is_stale(&self, room: &RoomId, root: &OwnedEventId, show_hidden: bool) -> bool {
+        lock(&self.state)
+            .threads
+            .get(&(room.clone(), root.clone()))
+            .is_some_and(|warm| warm.show_hidden != show_hidden)
     }
 
     /// The focus `room`'s timeline must be built with: an event, or live when `None`.
@@ -232,15 +307,21 @@ impl Registry {
     /// Keeps `timeline` as the open timeline of `room` and returns the one kept: a
     /// concurrent build may have stored one already. A timeline built under another
     /// generation (the client was dropped meanwhile) is returned but not stored.
-    fn keep(&self, room: &RoomId, timeline: Arc<Timeline>, generation: u64) -> Arc<Timeline> {
+    fn keep(
+        &self,
+        room: &RoomId,
+        timeline: Arc<Timeline>,
+        show_hidden: bool,
+        generation: u64,
+    ) -> Arc<Timeline> {
         let mut state = lock(&self.state);
         if state.generation != generation {
             return timeline;
         }
         if let Some(existing) = state.open.get(room) {
-            return existing;
+            return existing.timeline;
         }
-        state.store(room, Arc::clone(&timeline));
+        state.store(room, Arc::clone(&timeline), show_hidden);
         timeline
     }
 
@@ -251,6 +332,7 @@ impl Registry {
         room: &RoomId,
         root: &OwnedEventId,
         timeline: Arc<Timeline>,
+        show_hidden: bool,
         generation: u64,
     ) -> Arc<Timeline> {
         let mut state = lock(&self.state);
@@ -258,9 +340,9 @@ impl Registry {
             return timeline;
         }
         if let Some(existing) = state.threads.get(&(room.clone(), root.clone())) {
-            return existing;
+            return existing.timeline;
         }
-        state.store_thread(room, root, Arc::clone(&timeline));
+        state.store_thread(room, root, Arc::clone(&timeline), show_hidden);
         timeline
     }
 
@@ -271,24 +353,81 @@ impl Registry {
         room: &RoomId,
         target: Option<OwnedEventId>,
         timeline: Arc<Timeline>,
+        show_hidden: bool,
     ) -> Option<Ack> {
         let mut state = lock(&self.state);
         match target {
             Some(target) => state.focus.insert(room.clone(), target),
             None => state.focus.remove(room),
         };
-        state.store(room, timeline);
-        let producer = state.producers.get(&ListKey::Timeline(room.clone()))?;
-        let applied = producer.applied.subscribe();
-        let mut generation = 0;
-        producer.requested.send_modify(|requested| {
-            *requested = requested.wrapping_add(1);
-            generation = *requested;
-        });
-        Some(Ack {
-            generation,
-            applied,
-        })
+        state.store(room, timeline, show_hidden);
+        request_resubscribe(&state, &ListKey::Timeline(room.clone()))
+    }
+
+    /// `replace` for a rebuild: stores `timeline` only while the registry is still under
+    /// `generation`. The check and the store share one lock, so a client change cannot fall
+    /// between them. Returns `false` when nothing was stored. A list of `room` is asked to
+    /// re-subscribe; the rebuild does not wait for its `Reset`.
+    fn replace_if(
+        &self,
+        generation: u64,
+        room: &RoomId,
+        target: Option<OwnedEventId>,
+        timeline: Arc<Timeline>,
+        show_hidden: bool,
+    ) -> bool {
+        let mut state = lock(&self.state);
+        if state.generation != generation {
+            return false;
+        }
+        match target {
+            Some(target) => state.focus.insert(room.clone(), target),
+            None => state.focus.remove(room),
+        };
+        state.store(room, timeline, show_hidden);
+        request_resubscribe(&state, &ListKey::Timeline(room.clone()));
+        true
+    }
+
+    /// The thread counterpart of `replace_if`: stores `timeline` as the open timeline of
+    /// thread `root` of `room` under the same generation rule, and asks its running list,
+    /// if any, to re-subscribe. Returns `false` when nothing was stored.
+    fn replace_thread_if(
+        &self,
+        generation: u64,
+        room: &RoomId,
+        root: &OwnedEventId,
+        timeline: Arc<Timeline>,
+        show_hidden: bool,
+    ) -> bool {
+        let mut state = lock(&self.state);
+        if state.generation != generation {
+            return false;
+        }
+        state.store_thread(room, root, timeline, show_hidden);
+        request_resubscribe(&state, &thread_key(room, root));
+        true
+    }
+
+    /// Drops the open timeline of `room` and its focus, so the next open builds it again.
+    /// Does nothing when the registry moved to another generation: an entry of the new
+    /// generation must not be lost to a rebuild of the old one.
+    fn forget(&self, generation: u64, room: &RoomId) {
+        let mut state = lock(&self.state);
+        if state.generation != generation {
+            return;
+        }
+        state.open.remove(room);
+        state.focus.remove(room);
+    }
+
+    /// The thread counterpart of `forget`: drops the open timeline of thread `root`.
+    fn forget_thread(&self, generation: u64, room: &RoomId, root: &OwnedEventId) {
+        let mut state = lock(&self.state);
+        if state.generation != generation {
+            return;
+        }
+        state.threads.remove(&(room.clone(), root.clone()));
     }
 
     /// The lock that serialises the focus commands of `room`. The std mutex is only held
@@ -349,11 +488,12 @@ impl Registry {
     }
 
     /// Starts the task that drops every timeline on each client change, so a logout, a
-    /// login, or a switch of account all start from nothing. Started once per registry,
-    /// on first use.
+    /// login, or a switch of account all start from nothing, and the task that rebuilds the
+    /// open timelines when the "show hidden events" setting changes. Started once per
+    /// registry, on first use.
     ///
-    /// The task is registered with the core under `timeline.watch`: it is aborted when
-    /// the core stops, so it lives as long as the core, not longer.
+    /// The tasks are registered with the core under `timeline.watch` and `timeline.hidden`:
+    /// they are aborted when the core stops, so they live as long as the core, not longer.
     fn ensure_watcher(&self, ctx: &CoreCtx) {
         {
             let mut state = lock(&self.state);
@@ -373,6 +513,125 @@ impl Registry {
             }
         });
         ctx.replace_task("timeline.watch", task.abort_handle());
+        // Subscribed here rather than in the task, so no change emitted after this call is missed.
+        let events = ctx.subscribe_events();
+        let hidden = tokio::spawn(self.clone().watch_hidden_events(ctx.clone(), events));
+        ctx.replace_task("timeline.hidden", hidden.abort_handle());
+    }
+
+    /// Rebuilds the open timelines when the "show hidden events" setting changes. The setting is
+    /// read on each change seen and after a lag (events missed). Only the timelines built with
+    /// another value are rebuilt, so a change that does not move the value costs nothing.
+    async fn watch_hidden_events(self, ctx: CoreCtx, mut events: broadcast::Receiver<Event>) {
+        let key = crate::api::settings::SHOW_HIDDEN_EVENTS.key;
+        loop {
+            let check = match events.recv().await {
+                Ok(Event::Settings(SettingsEvt::Changed { key: changed, .. })) => changed == key,
+                Ok(_) => false,
+                Err(RecvError::Lagged(_)) => true,
+                Err(RecvError::Closed) => return,
+            };
+            if check {
+                let now = hidden_events_shown(&ctx).await;
+                self.rebuild_open(&ctx, now).await;
+            }
+        }
+    }
+
+    /// Rebuilds the open timelines (rooms and threads) built with a value of "show hidden
+    /// events" other than `show_hidden`. A room keeps its focus, and its running list
+    /// re-subscribes, so it sends a `Reset`. The setting is read again after each pass: a
+    /// timeline opened during the pass with the old value is caught by the next one, at most
+    /// `REBUILD_PASSES` passes. Work stops when the client changes meanwhile.
+    async fn rebuild_open(&self, ctx: &CoreCtx, mut show_hidden: bool) {
+        for _ in 0..REBUILD_PASSES {
+            if !self.rebuild_pass(ctx, show_hidden).await {
+                return;
+            }
+            show_hidden = hidden_events_shown(ctx).await;
+            let (rooms, threads) = self.stale(show_hidden);
+            if rooms.is_empty() && threads.is_empty() {
+                return;
+            }
+        }
+        tracing::warn!("open timelines still built with another setting after the passes");
+    }
+
+    /// One pass of `rebuild_open`. Returns `false` when it stopped because the client is gone
+    /// or changed: nothing built for it is stored.
+    async fn rebuild_pass(&self, ctx: &CoreCtx, show_hidden: bool) -> bool {
+        // Read before the client, as `open` does: a client change after this point makes
+        // `replace_if` and `replace_thread_if` refuse what was built for the old client.
+        let generation = self.generation();
+        let Some(client) = ctx.client() else {
+            return false;
+        };
+        let (rooms, threads) = self.stale(show_hidden);
+        for room in rooms {
+            // Held as a focus command holds it, so a focus change of the room waits for it.
+            let room_lock = self.focus_lock(&room);
+            let _turn = room_lock.lock().await;
+            if !self.room_is_stale(&room, show_hidden) {
+                continue;
+            }
+            let sdk_room = match sdk_room(&client, &room) {
+                Ok(sdk_room) => sdk_room,
+                Err(err) => {
+                    tracing::warn!(error = ?err, "open timeline dropped: not rebuilt");
+                    self.forget(generation, &room);
+                    continue;
+                }
+            };
+            let target = self.focus_of(&room);
+            let built = build(
+                &sdk_room,
+                target.clone(),
+                self.utd_hook(ctx, &client),
+                show_hidden,
+            )
+            .await;
+            let timeline = match built {
+                Ok(timeline) => timeline,
+                Err(err) => {
+                    tracing::warn!(error = %err, "open timeline dropped: not rebuilt");
+                    self.forget(generation, &room);
+                    continue;
+                }
+            };
+            if !self.replace_if(generation, &room, target, timeline, show_hidden) {
+                return false;
+            }
+        }
+        for (room, root) in threads {
+            if !self.thread_is_stale(&room, &root, show_hidden) {
+                continue;
+            }
+            let sdk_room = match sdk_room(&client, &room) {
+                Ok(sdk_room) => sdk_room,
+                Err(err) => {
+                    tracing::warn!(error = ?err, "open thread dropped: not rebuilt");
+                    self.forget_thread(generation, &room, &root);
+                    continue;
+                }
+            };
+            let focus = TimelineFocus::Thread {
+                root_event_id: root.clone(),
+            };
+            let built =
+                build_focused(&sdk_room, focus, self.utd_hook(ctx, &client), show_hidden).await;
+            let timeline = match built {
+                Ok(timeline) => timeline,
+                Err(err) => {
+                    tracing::warn!(error = %err, "open thread dropped: not rebuilt");
+                    self.forget_thread(generation, &room, &root);
+                    continue;
+                }
+            };
+            if !self.replace_thread_if(generation, &room, &root, timeline, show_hidden) {
+                return false;
+            }
+        }
+        true
     }
 
     /// Drops every warm timeline and focus, cancels the lists of the running ones, and
@@ -405,11 +664,27 @@ struct Lru<K, V> {
     capacity: usize,
 }
 
-impl<K: PartialEq, V: Clone> Lru<K, V> {
+impl<K: PartialEq + Clone, V: Clone> Lru<K, V> {
     fn new(capacity: usize) -> Self {
         Self {
             entries: VecDeque::new(),
             capacity,
+        }
+    }
+
+    /// The keys whose value satisfies `pred`, most recent first.
+    fn keys_where(&self, pred: impl Fn(&V) -> bool) -> Vec<K> {
+        self.entries
+            .iter()
+            .filter(|(_, value)| pred(value))
+            .map(|(key, _)| key.clone())
+            .collect()
+    }
+
+    /// Removes the entry under `key`, if any.
+    fn remove(&mut self, key: &K) {
+        if let Some(index) = self.entries.iter().position(|(k, _)| k == key) {
+            self.entries.remove(index);
         }
     }
 
@@ -557,7 +832,7 @@ async fn open(reg: &Registry, ctx: &CoreCtx, room: &RoomId) -> Result<Arc<Timeli
         show_hidden,
     )
     .await?;
-    Ok(reg.keep(room, timeline, generation))
+    Ok(reg.keep(room, timeline, show_hidden, generation))
 }
 
 /// The open timeline of thread `root` of `room`, building it if needed. A thread timeline
@@ -580,7 +855,7 @@ async fn open_thread(
     };
     let show_hidden = hidden_events_shown(ctx).await;
     let timeline = build_focused(&sdk_room, focus, reg.utd_hook(ctx, &client), show_hidden).await?;
-    Ok(reg.keep_thread(room, root, timeline, generation))
+    Ok(reg.keep_thread(room, root, timeline, show_hidden, generation))
 }
 
 /// The open timeline of `source`, building it if needed.
@@ -664,6 +939,10 @@ async fn live(
         return Ok((open(reg, ctx, room).await?, false));
     }
     reg.ensure_watcher(ctx);
+    // Held as the focus command holds it, ack wait included, so a rebuild cannot restore
+    // the old focus over this one.
+    let room_lock = reg.focus_lock(room);
+    let _turn = room_lock.lock().await;
     if let Some(ack) = set_focus(reg, ctx, room, None).await? {
         ack.wait().await;
     }
@@ -975,7 +1254,7 @@ async fn set_focus(
         show_hidden,
     )
     .await?;
-    Ok(reg.replace(room, target, timeline))
+    Ok(reg.replace(room, target, timeline, show_hidden))
 }
 
 #[cfg(test)]
@@ -1797,7 +2076,7 @@ mod tests {
         ctx.set_client(None);
         reg.drop_all(&ctx);
 
-        let kept = reg.keep(&room, Arc::clone(&timeline), generation);
+        let kept = reg.keep(&room, Arc::clone(&timeline), false, generation);
         assert!(
             Arc::ptr_eq(&kept, &timeline),
             "the caller gets its timeline"
@@ -1808,7 +2087,7 @@ mod tests {
         );
 
         // Control: with the current generation the same timeline is stored.
-        reg.keep(&room, Arc::clone(&timeline), reg.generation());
+        reg.keep(&room, Arc::clone(&timeline), false, reg.generation());
         assert!(
             reg.cached(&room).is_some(),
             "a current timeline is not stored"
@@ -1861,7 +2140,7 @@ mod tests {
         ctx.set_client(None);
         reg.drop_all(&ctx);
 
-        let kept = reg.keep_thread(&room, &root, Arc::clone(&timeline), generation);
+        let kept = reg.keep_thread(&room, &root, Arc::clone(&timeline), false, generation);
         assert!(
             Arc::ptr_eq(&kept, &timeline),
             "the caller gets its timeline"
@@ -1872,7 +2151,7 @@ mod tests {
         );
 
         // Control: with the current generation the same timeline is stored.
-        reg.keep_thread(&room, &root, Arc::clone(&timeline), reg.generation());
+        reg.keep_thread(&room, &root, Arc::clone(&timeline), false, reg.generation());
         assert!(
             reg.cached_thread(&room, &root).is_some(),
             "a current thread timeline is not stored"
@@ -2285,5 +2564,189 @@ mod tests {
     #[tokio::test]
     async fn hidden_event_dropped_when_setting_off() {
         assert!(!custom_event_listed(false).await);
+    }
+
+    #[tokio::test]
+    async fn hidden_events_setting_change_rebuilds_open_timeline() {
+        let (server, client) = logged_in_room().await;
+        let (_dir, ctx, _rx) = context(&client);
+        let reg = Registry::default();
+        let room = RoomId::from(ROOM);
+        let (sink, mut stream) = list_channel::<TimelineItem>(LIST_CAPACITY);
+        subscribe(
+            &reg,
+            ListSubscription::new(ListKey::Timeline(room.clone()), sink),
+            &ctx,
+        )
+        .await;
+        // The snapshot is sent once the room is open, so the setting watcher runs from here on.
+        let ListDiff::Reset(mut list) = next_diff(&mut stream).await else {
+            panic!("expected a snapshot");
+        };
+        let custom = json!({
+            "type": "m.room.message",
+            "event_id": "$custom:localhost",
+            "sender": "@alice:localhost",
+            "origin_server_ts": 1_700_000_000_000u64,
+            "content": { "msgtype": "org.example.custom", "body": "custom" },
+        });
+        sync_events(
+            &server,
+            &client,
+            json!([custom, text("$marker:localhost", "marker")]),
+        )
+        .await;
+        tokio::time::timeout(TIMEOUT, async {
+            loop {
+                if has_event(&list, "$marker:localhost") {
+                    return;
+                }
+                let diff = next_diff(&mut stream).await;
+                diff.apply(&mut list).expect("diff applies to the snapshot");
+            }
+        })
+        .await
+        .expect("the sync is processed");
+        assert!(
+            !has_event(&list, "$custom:localhost"),
+            "hidden while the setting is off"
+        );
+
+        crate::ctx::AreaHandler::handle(
+            &crate::settings::SettingsHandler::default(),
+            crate::api::SettingsCmd::Set {
+                request: RequestId::next(),
+                key: crate::api::settings::SHOW_HIDDEN_EVENTS.key.to_owned(),
+                level: crate::api::settings::SettingLevel::Device,
+                value: json!(true),
+            },
+            &ctx,
+        )
+        .await;
+
+        let rebuilt = tokio::time::timeout(TIMEOUT, async {
+            loop {
+                if let ListDiff::Reset(list) = next_diff(&mut stream).await {
+                    return list;
+                }
+            }
+        })
+        .await
+        .expect("the open timeline is rebuilt in time");
+        assert!(
+            has_event(&rebuilt, "$custom:localhost"),
+            "shown once the setting is on"
+        );
+    }
+
+    #[tokio::test]
+    async fn hidden_events_setting_change_rebuilds_open_thread() {
+        let (server, client) = logged_in_room().await;
+        let (_dir, ctx, _rx) = context(&client);
+        mount_thread(&server, text(ROOT, "root"), vec![]).await;
+        let reg = Registry::default();
+        let key = ListKey::Thread {
+            room: RoomId::from(ROOM),
+            root: EventId::from(ROOT),
+        };
+        let (sink, mut stream) = list_channel::<TimelineItem>(LIST_CAPACITY);
+        subscribe(&reg, ListSubscription::new(key.clone(), sink), &ctx).await;
+        // The snapshot is sent once the thread is open, so the setting watcher runs from here on.
+        let ListDiff::Reset(mut list) = next_diff(&mut stream).await else {
+            panic!("expected a snapshot");
+        };
+        let mut custom = thread_reply("$custom:localhost", ROOT, "custom");
+        custom["content"]["msgtype"] = json!("org.example.custom");
+        sync_events(
+            &server,
+            &client,
+            json!([custom, thread_reply("$marker:localhost", ROOT, "marker")]),
+        )
+        .await;
+        tokio::time::timeout(TIMEOUT, async {
+            loop {
+                if has_event(&list, "$marker:localhost") {
+                    return;
+                }
+                let diff = next_diff(&mut stream).await;
+                diff.apply(&mut list).expect("diff applies to the snapshot");
+            }
+        })
+        .await
+        .expect("the sync is processed");
+        assert!(
+            !has_event(&list, "$custom:localhost"),
+            "hidden while the setting is off"
+        );
+
+        crate::ctx::AreaHandler::handle(
+            &crate::settings::SettingsHandler::default(),
+            crate::api::SettingsCmd::Set {
+                request: RequestId::next(),
+                key: crate::api::settings::SHOW_HIDDEN_EVENTS.key.to_owned(),
+                level: crate::api::settings::SettingLevel::Device,
+                value: json!(true),
+            },
+            &ctx,
+        )
+        .await;
+
+        let rebuilt = tokio::time::timeout(TIMEOUT, async {
+            loop {
+                if let ListDiff::Reset(list) = next_diff(&mut stream).await {
+                    return list;
+                }
+            }
+        })
+        .await
+        .expect("the open thread is rebuilt in time");
+        assert!(
+            has_event(&rebuilt, "$custom:localhost"),
+            "shown once the setting is on"
+        );
+    }
+
+    #[tokio::test]
+    async fn unrelated_setting_change_does_not_rebuild() {
+        /// How long a list is watched for a rebuild that must not come.
+        const QUIET: Duration = Duration::from_millis(300);
+
+        let (_server, client) = logged_in_room().await;
+        let (_dir, ctx, _rx) = context(&client);
+        let reg = Registry::default();
+        let room = RoomId::from(ROOM);
+        let (sink, mut stream) = list_channel::<TimelineItem>(LIST_CAPACITY);
+        subscribe(
+            &reg,
+            ListSubscription::new(ListKey::Timeline(room.clone()), sink),
+            &ctx,
+        )
+        .await;
+        assert!(matches!(next_diff(&mut stream).await, ListDiff::Reset(_)));
+
+        crate::ctx::AreaHandler::handle(
+            &crate::settings::SettingsHandler::default(),
+            crate::api::SettingsCmd::Set {
+                request: RequestId::next(),
+                key: crate::api::settings::CTRL_F_FOR_SEARCH.key.to_owned(),
+                level: crate::api::settings::SettingLevel::Device,
+                value: json!(true),
+            },
+            &ctx,
+        )
+        .await;
+
+        // No event tells when the watcher has seen the change: the list is watched for a
+        // short time, and any `Reset` in it fails the test.
+        let quiet = tokio::time::timeout(QUIET, async {
+            while let Some(diff) = stream.next().await {
+                assert!(
+                    !matches!(diff, ListDiff::Reset(_)),
+                    "the open timeline was rebuilt for an unrelated setting"
+                );
+            }
+        })
+        .await;
+        assert!(quiet.is_err(), "the list ended");
     }
 }

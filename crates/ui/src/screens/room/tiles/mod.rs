@@ -845,6 +845,7 @@ pub(crate) mod testing {
                 shield: None,
                 can_edit: false,
                 can_reply: false,
+                redaction_pending: false,
             })),
         }
     }

@@ -947,6 +947,7 @@ mod tests {
             shield: None,
             can_edit: own,
             can_reply: true,
+            redaction_pending: false,
         }
     }
 
@@ -967,6 +968,7 @@ mod tests {
             }),
             can_edit: false,
             can_reply: false,
+            redaction_pending: false,
             ..remote("$unused", text_content("Lost message"), true)
         }
     }

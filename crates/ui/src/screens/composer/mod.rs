@@ -1799,6 +1799,7 @@ mod tests {
             shield: None,
             can_edit: own,
             can_reply: true,
+            redaction_pending: false,
         }
     }
 
