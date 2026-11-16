@@ -4,6 +4,7 @@ mod error;
 mod features;
 mod gif;
 mod hidden;
+mod logger;
 mod pinned;
 mod saved;
 mod sections;
@@ -106,11 +107,29 @@ impl AreaHandler for ExtrasHandler {
             ExtrasCmd::SetStatusMode { request, mode } => {
                 status::set(&self.state, request, mode, ctx).await
             }
+            ExtrasCmd::GetDeletedMessages { request } => {
+                logger::get_deleted(&self.state, request, ctx).await
+            }
+            ExtrasCmd::DismissDeleted { request, event } => {
+                logger::dismiss(&self.state, request, event, ctx).await
+            }
+            ExtrasCmd::ClearMessageLog { request } => {
+                logger::clear(&self.state, request, ctx).await
+            }
+            ExtrasCmd::GetLoggerLimits { request } => {
+                logger::get_limits(&self.state, request, ctx).await
+            }
+            ExtrasCmd::SetLoggerLimits {
+                request,
+                max_entries,
+                max_body,
+            } => logger::set_limits(&self.state, request, max_entries, max_body, ctx).await,
         }
     }
 
     fn start(&self, ctx: &CoreCtx) {
         features::watch(&self.state, ctx);
         pinned::watch(&self.state, ctx);
+        logger::watch(&self.state, ctx);
     }
 }

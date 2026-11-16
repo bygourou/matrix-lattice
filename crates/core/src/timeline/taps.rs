@@ -54,21 +54,34 @@ impl Drop for Attachment {
 /// returned [`Attachment`] removes them and stops the task. Called by `CoreCtx::set_client`,
 /// which keeps the attachment for as long as the client is set.
 pub(crate) fn attach(client: &Client, ctx: &CoreCtx) -> Attachment {
+    // The taps name the account they were seen on. A client without a user id has none to name:
+    // nothing is attached, so its events are not tapped at all.
+    let Some(account) = client.user_id().map(|id| UserId::from(id.as_str())) else {
+        tracing::warn!("client without a user id, its events are not tapped");
+        return Attachment {
+            _guards: Vec::new(),
+            late_task: None,
+        };
+    };
     let message_ctx = ctx.clone();
+    let message_account = account.clone();
     let message =
         client.add_event_handler(move |event: OriginalSyncRoomMessageEvent, room: Room| {
             let ctx = message_ctx.clone();
+            let account = message_account.clone();
             async move {
-                ctx.publish_tap(message_tap(room.room_id(), &event));
+                ctx.publish_tap(message_tap(room.room_id(), &event, account));
             }
         });
     let redaction_ctx = ctx.clone();
+    let redaction_account = account.clone();
     let redaction =
         client.add_event_handler(move |event: OriginalSyncRoomRedactionEvent, room: Room| {
             let ctx = redaction_ctx.clone();
+            let account = redaction_account.clone();
             async move {
                 let rules = room.clone_info().room_version_rules_or_default();
-                if let Some(tap) = redaction_tap(room.room_id(), &event, &rules) {
+                if let Some(tap) = redaction_tap(room.room_id(), &event, &rules, account) {
                     ctx.publish_tap(tap);
                 }
             }
@@ -78,7 +91,7 @@ pub(crate) fn attach(client: &Client, ctx: &CoreCtx) -> Attachment {
             client.event_handler_drop_guard(message),
             client.event_handler_drop_guard(redaction),
         ],
-        late_task: spawn_late_taps(client, ctx),
+        late_task: spawn_late_taps(client, ctx, account),
     }
 }
 
@@ -88,7 +101,7 @@ pub(crate) fn attach(client: &Client, ctx: &CoreCtx) -> Attachment {
 /// The report stream borrows the event cache, so the task makes it itself. A report sent before
 /// the task first runs would be missed; the redecryptor only reports after a sync response, which
 /// comes later than the task's start.
-fn spawn_late_taps(client: &Client, ctx: &CoreCtx) -> Option<AbortHandle> {
+fn spawn_late_taps(client: &Client, ctx: &CoreCtx, account: UserId) -> Option<AbortHandle> {
     // Subscribing starts the SDK's redecryptor, room-wide. Idempotent.
     if let Err(err) = client.event_cache().subscribe() {
         tracing::warn!(error = %err, "event cache unavailable, late decryptions are not tapped");
@@ -98,7 +111,7 @@ fn spawn_late_taps(client: &Client, ctx: &CoreCtx) -> Option<AbortHandle> {
     let ctx = ctx.clone();
     let task = tokio::spawn(async move {
         let reports = client.event_cache().subscribe_to_decryption_reports();
-        late_taps(&client, &ctx, reports).await;
+        late_taps(&client, &ctx, &account, reports).await;
     });
     Some(task.abort_handle())
 }
@@ -110,7 +123,7 @@ fn spawn_late_taps(client: &Client, ctx: &CoreCtx) -> Option<AbortHandle> {
 ///
 /// Accepted gap: when the report stream lags (`RedecryptorReport::Lagging`, or a receiver error),
 /// the events of the missed reports are not tapped. Those reports carry no event ids.
-async fn late_taps<S, E>(client: &Client, ctx: &CoreCtx, reports: S)
+async fn late_taps<S, E>(client: &Client, ctx: &CoreCtx, account: &UserId, reports: S)
 where
     S: Stream<Item = Result<RedecryptorReport, E>>,
     E: Display,
@@ -119,7 +132,7 @@ where
     while let Some(report) = reports.next().await {
         match report {
             Ok(RedecryptorReport::ResolvedUtds { room_id, events }) => {
-                tap_resolved(client, ctx, &room_id, events).await;
+                tap_resolved(client, ctx, account, &room_id, events).await;
             }
             Ok(RedecryptorReport::Lagging) => {
                 tracing::debug!("decryption reports lagged, some late decryptions are not tapped");
@@ -136,6 +149,7 @@ where
 async fn tap_resolved(
     client: &Client,
     ctx: &CoreCtx,
+    account: &UserId,
     room_id: &MatrixRoomId,
     events: BTreeSet<OwnedEventId>,
 ) {
@@ -166,7 +180,7 @@ async fn tap_resolved(
         if !matches!(event.kind, TimelineEventKind::Decrypted(_)) {
             continue;
         }
-        if let Some(tap) = decrypted_tap(room_id, event.raw(), &rules) {
+        if let Some(tap) = decrypted_tap(room_id, event.raw(), &rules, account) {
             ctx.publish_tap(tap);
         }
     }
@@ -179,14 +193,15 @@ fn decrypted_tap(
     room: &MatrixRoomId,
     raw: &Raw<AnySyncTimelineEvent>,
     rules: &RoomVersionRules,
+    account: &UserId,
 ) -> Option<Tap> {
     match raw.deserialize() {
         Ok(AnySyncTimelineEvent::MessageLike(AnySyncMessageLikeEvent::RoomMessage(
             SyncMessageLikeEvent::Original(event),
-        ))) => Some(message_tap(room, &event)),
+        ))) => Some(message_tap(room, &event, account.clone())),
         Ok(AnySyncTimelineEvent::MessageLike(AnySyncMessageLikeEvent::RoomRedaction(
             SyncRoomRedactionEvent::Original(event),
-        ))) => redaction_tap(room, &event, rules),
+        ))) => redaction_tap(room, &event, rules, account.clone()),
         Ok(_) => None,
         Err(err) => {
             tracing::debug!(error = %err, "decrypted event does not parse, not tapped");
@@ -197,7 +212,7 @@ fn decrypted_tap(
 
 /// Maps a sync message to its tap. For an `m.replace` edit the body and HTML come from
 /// `m.new_content`, and `replaces` names the original event; `event` stays the edit's id.
-fn message_tap(room: &MatrixRoomId, event: &OriginalSyncRoomMessageEvent) -> Tap {
+fn message_tap(room: &MatrixRoomId, event: &OriginalSyncRoomMessageEvent, account: UserId) -> Tap {
     let (msgtype, replaces) = match &event.content.relates_to {
         Some(Relation::Replacement(replacement)) => (
             &replacement.new_content.msgtype,
@@ -206,6 +221,7 @@ fn message_tap(room: &MatrixRoomId, event: &OriginalSyncRoomMessageEvent) -> Tap
         _ => (&event.content.msgtype, None),
     };
     Tap::Message {
+        account,
         room: RoomId::from(room.as_str()),
         event: EventId::from(event.event_id.as_str()),
         sender: UserId::from(event.sender.as_str()),
@@ -240,6 +256,7 @@ fn redaction_tap(
     room: &MatrixRoomId,
     event: &OriginalSyncRoomRedactionEvent,
     rules: &RoomVersionRules,
+    account: UserId,
 ) -> Option<Tap> {
     let redacts = if rules.redaction.content_field_redacts {
         event.content.redacts.as_ref().or(event.redacts.as_ref())
@@ -247,6 +264,7 @@ fn redaction_tap(
         event.redacts.as_ref().or(event.content.redacts.as_ref())
     }?;
     Some(Tap::Redaction {
+        account,
         room: RoomId::from(room.as_str()),
         redacts: EventId::from(redacts.as_str()),
         by: UserId::from(event.sender.as_str()),
@@ -272,6 +290,7 @@ mod tests {
     const ROOM: &str = "!room:localhost";
     const ALICE: &str = "@alice:localhost";
     const BOB: &str = "@bob:localhost";
+    const ME: &str = "@me:localhost";
     const TS: u64 = 1_700_000_000_000;
 
     #[tokio::test]
@@ -289,6 +308,7 @@ mod tests {
         assert_eq!(
             next_tap(&mut taps).await,
             Some(Tap::Message {
+                account: account_of(&client),
                 room: RoomId::from(ROOM),
                 event: EventId::from("$msg:localhost"),
                 sender: UserId::from(ALICE),
@@ -315,6 +335,7 @@ mod tests {
         assert_eq!(
             next_tap(&mut taps).await,
             Some(Tap::Message {
+                account: account_of(&client),
                 room: RoomId::from(ROOM),
                 event: EventId::from("$edit:localhost"),
                 sender: UserId::from(ALICE),
@@ -374,6 +395,7 @@ mod tests {
         assert_eq!(
             next_tap(&mut taps).await,
             Some(Tap::Redaction {
+                account: account_of(&client),
                 room: RoomId::from(ROOM),
                 redacts: EventId::from("$msg:localhost"),
                 by: UserId::from(BOB),
@@ -410,10 +432,11 @@ mod tests {
         );
 
         sync_timeline(&server, &client_b, vec![text_event("$on_b:localhost", "b")]).await;
-        let Some(Tap::Message { event, .. }) = next_tap(&mut taps).await else {
+        let Some(Tap::Message { event, account, .. }) = next_tap(&mut taps).await else {
             panic!("expected a message tap from the new client");
         };
         assert_eq!(event, EventId::from("$on_b:localhost"));
+        assert_eq!(account, account_of(&client_b), "tapped for the new account");
         assert_eq!(taps.try_recv(), Err(TryRecvError::Empty), "tapped once");
     }
 
@@ -444,20 +467,20 @@ mod tests {
         let at_top = redaction_event(Some("$at_top:localhost"), None);
 
         assert_eq!(
-            redaction_tap(&room(), &in_content, &rules_v11),
+            redaction_tap(&room(), &in_content, &rules_v11, me()),
             Some(redaction_of("$in_content:localhost"))
         );
         assert_eq!(
-            redaction_tap(&room(), &at_top, &rules_v10),
+            redaction_tap(&room(), &at_top, &rules_v10, me()),
             Some(redaction_of("$at_top:localhost"))
         );
         // The other field is the fallback when the proper one is missing.
         assert_eq!(
-            redaction_tap(&room(), &at_top, &rules_v11),
+            redaction_tap(&room(), &at_top, &rules_v11, me()),
             Some(redaction_of("$at_top:localhost"))
         );
         assert_eq!(
-            redaction_tap(&room(), &in_content, &rules_v10),
+            redaction_tap(&room(), &in_content, &rules_v10, me()),
             Some(redaction_of("$in_content:localhost"))
         );
     }
@@ -474,8 +497,9 @@ mod tests {
         let rules = RoomVersionId::V11.rules().unwrap();
 
         assert_eq!(
-            decrypted_tap(&room(), &raw, &rules),
+            decrypted_tap(&room(), &raw, &rules, &me()),
             Some(Tap::Message {
+                account: me(),
                 room: RoomId::from(ROOM),
                 event: EventId::from("$late:localhost"),
                 sender: UserId::from(ALICE),
@@ -499,7 +523,7 @@ mod tests {
         let rules = RoomVersionId::V11.rules().unwrap();
 
         assert_eq!(
-            decrypted_tap(&room(), &raw, &rules),
+            decrypted_tap(&room(), &raw, &rules, &me()),
             Some(redaction_of("$late:localhost"))
         );
     }
@@ -516,7 +540,7 @@ mod tests {
         }));
         let rules = RoomVersionId::V11.rules().unwrap();
 
-        assert_eq!(decrypted_tap(&room(), &raw, &rules), None);
+        assert_eq!(decrypted_tap(&room(), &raw, &rules, &me()), None);
     }
 
     #[tokio::test]
@@ -547,7 +571,7 @@ mod tests {
             }),
         ]);
 
-        late_taps(&client, &ctx, reports).await;
+        late_taps(&client, &ctx, &me(), reports).await;
 
         assert_eq!(taps.try_recv(), Err(TryRecvError::Empty));
     }
@@ -636,8 +660,24 @@ mod tests {
         serde_json::from_value(event).unwrap()
     }
 
+    /// The account of the pure mapper tests (they take it as an argument, no client).
+    fn me() -> UserId {
+        UserId::from(ME)
+    }
+
+    /// The account a client of `MatrixMockServer` is logged in as.
+    fn account_of(client: &Client) -> UserId {
+        UserId::from(
+            client
+                .user_id()
+                .expect("the test client has a user id")
+                .as_str(),
+        )
+    }
+
     fn redaction_of(redacted: &str) -> Tap {
         Tap::Redaction {
+            account: me(),
             room: RoomId::from(ROOM),
             redacts: EventId::from(redacted),
             by: UserId::from(BOB),

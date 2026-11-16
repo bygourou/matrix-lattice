@@ -6,18 +6,21 @@
 
 pub mod gif_picker;
 pub mod hidden_rooms;
+pub mod message_logger;
 pub mod pinned_rooms;
 pub mod saved_messages;
 pub mod sections;
 pub mod settings;
 pub mod status;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::time::Instant;
 
 use iced::{Element, Task};
 use lattice_core::api::extras::{
-    GifProvider, HiddenRoom, PinnedRoom, RoomListSection, SavedMessage, Secret, StatusMode,
+    DeletedMessage, GifProvider, HiddenRoom, LOGGER_DEFAULT_BODY, LOGGER_DEFAULT_ENTRIES,
+    LOGGER_LIMIT_MAX, LOGGER_LIMIT_MIN, PinnedRoom, RoomListSection, SavedMessage, Secret,
+    StatusMode,
 };
 use lattice_core::api::rooms::RoomListFilter;
 use lattice_core::api::session::PresenceState;
@@ -87,6 +90,40 @@ pub struct State {
     saved_error: bool,
     /// The text of the saved messages search, as typed.
     saved_query: String,
+    /// The deleted messages the logger kept, by event, as the core last answered (or as changed
+    /// since, by a live push, a dismiss or a clear).
+    deleted: HashMap<EventId, DeletedMessage>,
+    /// The dismiss, clear and read requests of the deleted messages awaiting an answer.
+    deleted_pending: Vec<RequestId>,
+    /// The last dismiss, clear or read of the deleted messages queued: only its answer replaces
+    /// the map.
+    deleted_latest: Option<RequestId>,
+    /// The read queued after a failed dismiss or clear, to show the stored messages again.
+    deleted_refetch: Option<RequestId>,
+    /// Whether the last dismiss, clear or read of the deleted messages failed.
+    deleted_error: bool,
+    /// The clear of the message log last queued: its failure is shown apart from the others.
+    clear_request: Option<RequestId>,
+    /// Whether the last clear of the message log failed.
+    clear_failed: bool,
+    /// Whether Clear log was chosen: the next Confirm clear empties the log.
+    clear_confirming: bool,
+    /// The limits of the message log, as the core last answered (the defaults until then).
+    logger_limits: LogLimits,
+    /// The limits requests (set or read) awaiting an answer.
+    limits_pending: Vec<RequestId>,
+    /// The last limits request queued: only its answer replaces the limits.
+    limits_latest: Option<RequestId>,
+    /// The read queued after a failed set of the limits, to show the stored limits again.
+    limits_refetch: Option<RequestId>,
+    /// Whether the last set or read of the limits failed.
+    limits_error: bool,
+    /// The max entries field, as typed.
+    entries_input: String,
+    /// The max body field, as typed.
+    body_input: String,
+    /// The note under the limit fields, after an apply.
+    limit_note: Option<LimitNote>,
     /// The page of the extras dialog shown.
     overlay_page: OverlayPage,
     /// The GIF picker page (10.11a).
@@ -122,6 +159,60 @@ pub enum SettingsPage {
     HiddenRooms,
     /// The room list sections, each with a switch. Shown when the RoomListSections feature is on.
     RoomListSections,
+    /// The limits of the message log, and Clear log. Shown when the MessageLogger feature is on.
+    MessageLogger,
+}
+
+/// The limits of the message log: the messages it keeps, and the characters it keeps per body.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LogLimits {
+    /// The number of messages kept.
+    pub max_entries: u32,
+    /// The number of characters kept per body.
+    pub max_body: u32,
+}
+
+impl Default for LogLimits {
+    /// The limits when none were set: the core's defaults.
+    fn default() -> Self {
+        Self {
+            max_entries: LOGGER_DEFAULT_ENTRIES,
+            max_body: LOGGER_DEFAULT_BODY,
+        }
+    }
+}
+
+/// What the limit fields say after an apply.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LimitNote {
+    /// A field is not a number: nothing was sent.
+    Invalid,
+    /// A field was out of range: it was sent clamped to the range.
+    Clamped,
+}
+
+/// Reads a limit field: the number it holds, clamped to the allowed range, and whether it was
+/// clamped. An optional sign and ASCII digits make a number; anything else is `None`. A number
+/// too large to read clamps by its sign: a huge positive one to the maximum, a negative one to
+/// the minimum.
+fn read_limit(input: &str) -> Option<(u32, bool)> {
+    let text = input.trim();
+    let (negative, digits) = match text.strip_prefix('-') {
+        Some(rest) => (true, rest),
+        None => (false, text.strip_prefix('+').unwrap_or(text)),
+    };
+    if digits.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    if negative {
+        return Some((LOGGER_LIMIT_MIN, true));
+    }
+    // A digit string too long for u128 is above the maximum anyway.
+    let value = digits.parse::<u128>().unwrap_or(u128::MAX);
+    let limit =
+        u32::try_from(value.clamp(u128::from(LOGGER_LIMIT_MIN), u128::from(LOGGER_LIMIT_MAX)))
+            .ok()?;
+    Some((limit, u128::from(limit) != value))
 }
 
 /// The pages of the extras dialog (`Overlay::Extras`).
@@ -193,6 +284,18 @@ pub enum Message {
     CloseGifKeys,
     /// The user chose a status in the user menu.
     SetStatusMode(StatusMode),
+    /// The user chose Dismiss on a deleted message shown in its tile.
+    DismissDeleted(EventId),
+    /// The user chose Clear log: the next Confirm clear empties the log.
+    AskClearLog,
+    /// The user chose Confirm clear: the log is emptied.
+    ConfirmClearLog,
+    /// The user typed in the max entries field of the message log.
+    LoggerEntriesInput(String),
+    /// The user typed in the max body field of the message log.
+    LoggerBodyInput(String),
+    /// The user applied the limits of the message log (Enter or Apply).
+    ApplyLoggerLimits,
 }
 
 /// What the mods ask the app to do (drained by the app after each update).
@@ -250,6 +353,7 @@ impl State {
         self.saved_refetch = None;
         self.saved_error = false;
         self.saved_query.clear();
+        self.reset_logger();
         self.overlay_page = OverlayPage::default();
         self.gif = gif_picker::GifState::default();
         self.status_mode = StatusMode::default();
@@ -272,6 +376,8 @@ impl State {
             }));
         self.queue_saved(|request| ExtrasCmd::GetSavedMessages { request });
         self.queue_gif(|request| ExtrasCmd::GetGifSettings { request });
+        self.queue_deleted(|request| ExtrasCmd::GetDeletedMessages { request });
+        self.queue_limits(|request| ExtrasCmd::GetLoggerLimits { request });
         self.outbox.push(Command::Extras(ExtrasCmd::GetStatusMode {
             request: status_read,
         }));
@@ -380,7 +486,8 @@ impl State {
     }
 
     /// The settings pages shown: Features always, Hidden rooms while the HideRoom feature is on,
-    /// Room list while the RoomListSections feature is on.
+    /// Room list while the RoomListSections feature is on, Message logger while the
+    /// MessageLogger feature is on.
     pub fn settings_pages(&self) -> Vec<SettingsPage> {
         let mut pages = vec![SettingsPage::Features];
         if self.is_enabled(FeatureId::HideRoom) {
@@ -388,6 +495,9 @@ impl State {
         }
         if self.is_enabled(FeatureId::RoomListSections) {
             pages.push(SettingsPage::RoomListSections);
+        }
+        if self.is_enabled(FeatureId::MessageLogger) {
+            pages.push(SettingsPage::MessageLogger);
         }
         pages
     }
@@ -434,6 +544,45 @@ impl State {
                 }
                 None => {}
             },
+            // Same guards as the saved messages: only the latest request's answer replaces the
+            // map, and a push waits for the answers in flight. An empty push (logout) applies.
+            Event::Extras(ExtrasEvt::DeletedMessages { request, messages }) => match request {
+                Some(request) => {
+                    self.deleted_pending.retain(|pending| pending != request);
+                    if self.deleted_latest == Some(*request) {
+                        self.set_deleted(messages);
+                    }
+                }
+                None if self.deleted_pending.is_empty() || messages.is_empty() => {
+                    self.set_deleted(messages)
+                }
+                None => {}
+            },
+            // A message the logger kept was redacted: it joins the map at once.
+            Event::Extras(ExtrasEvt::Deleted { message, .. }) => {
+                self.deleted.insert(message.event.clone(), message.clone());
+            }
+            Event::Extras(ExtrasEvt::LoggerLimits {
+                request,
+                max_entries,
+                max_body,
+            }) => {
+                let limits = LogLimits {
+                    max_entries: *max_entries,
+                    max_body: *max_body,
+                };
+                // Only the stored limits change: the fields keep what the user typed.
+                match request {
+                    Some(request) => {
+                        self.limits_pending.retain(|pending| pending != request);
+                        if self.limits_latest == Some(*request) {
+                            self.store_limits(limits);
+                        }
+                    }
+                    None if self.limits_pending.is_empty() => self.store_limits(limits),
+                    None => {}
+                }
+            }
             // An answer to an older toggle would undo a later one still in flight. The error
             // stays until the next toggle: the refetch it queued is answered at once.
             Event::Extras(ExtrasEvt::Features { request, enabled })
@@ -477,6 +626,7 @@ impl State {
                 self.status_reverting = false;
                 self.status_error = false;
                 self.gif.clear_download();
+                self.reset_logger();
             }
             // An answer to an older change would undo a later one, even after the later one
             // was answered: only the latest change's answer (or, before any change, the first
@@ -609,6 +759,42 @@ impl State {
                     }
                 }
             }
+            Event::Error {
+                area: Area::Extras,
+                request: Some(request),
+                ..
+            } if self.deleted_pending.contains(request) => {
+                self.deleted_pending.retain(|pending| pending != request);
+                // Only a failed latest request shows the error; its refetch fails at most once.
+                if self.deleted_latest == Some(*request) {
+                    if self.clear_request == Some(*request) {
+                        self.clear_failed = true;
+                    } else {
+                        self.deleted_error = true;
+                    }
+                    if self.deleted_refetch != Some(*request) {
+                        let refetch =
+                            self.queue_deleted(|request| ExtrasCmd::GetDeletedMessages { request });
+                        self.deleted_refetch = Some(refetch);
+                    }
+                }
+            }
+            Event::Error {
+                area: Area::Extras,
+                request: Some(request),
+                ..
+            } if self.limits_pending.contains(request) => {
+                self.limits_pending.retain(|pending| pending != request);
+                // Only a failed latest request shows the error; its refetch fails at most once.
+                if self.limits_latest == Some(*request) {
+                    self.limits_error = true;
+                    if self.limits_refetch != Some(*request) {
+                        let refetch =
+                            self.queue_limits(|request| ExtrasCmd::GetLoggerLimits { request });
+                        self.limits_refetch = Some(refetch);
+                    }
+                }
+            }
             Event::Extras(ExtrasEvt::GifSettings {
                 request,
                 provider,
@@ -656,7 +842,10 @@ impl State {
     /// Handles a message.
     pub fn update(&mut self, message: Message) -> Task<Message> {
         match message {
-            Message::SelectPage(page) => self.page = page,
+            Message::SelectPage(page) => {
+                self.page = page;
+                self.clear_confirming = false;
+            }
             Message::Toggle(feature, enabled) => self.toggle(feature, enabled),
             Message::HideRoom(room) => self.hide_room(room),
             Message::UnhideRoom(room) => self.unhide_room(room),
@@ -688,6 +877,12 @@ impl State {
             Message::RemoveGifKey => self.remove_gif_key(),
             Message::CloseGifKeys => self.close_gif_keys(),
             Message::SetStatusMode(mode) => self.set_status_mode(mode),
+            Message::DismissDeleted(event) => self.dismiss_deleted(event),
+            Message::AskClearLog => self.clear_confirming = true,
+            Message::ConfirmClearLog => self.confirm_clear_log(),
+            Message::LoggerEntriesInput(input) => self.entries_input = input,
+            Message::LoggerBodyInput(input) => self.body_input = input,
+            Message::ApplyLoggerLimits => self.apply_logger_limits(),
         }
         Task::none()
     }
@@ -758,6 +953,115 @@ impl State {
         }
     }
 
+    /// Forgets the message log: the next account starts from the defaults, and no answer in
+    /// flight applies.
+    fn reset_logger(&mut self) {
+        self.deleted.clear();
+        self.deleted_pending.clear();
+        self.deleted_latest = None;
+        self.deleted_refetch = None;
+        self.deleted_error = false;
+        self.clear_request = None;
+        self.clear_failed = false;
+        self.clear_confirming = false;
+        self.limits_pending.clear();
+        self.limits_latest = None;
+        self.limits_refetch = None;
+        self.limits_error = false;
+        self.limit_note = None;
+        self.set_limits(LogLimits::default());
+    }
+
+    /// Replaces the deleted messages by `messages`, as the core answered them.
+    fn set_deleted(&mut self, messages: &[DeletedMessage]) {
+        self.deleted = messages
+            .iter()
+            .map(|message| (message.event.clone(), message.clone()))
+            .collect();
+    }
+
+    /// The deleted message `event` of `room`, when the logger kept it and it is not dismissed.
+    pub fn deleted_message(&self, room: &RoomId, event: &EventId) -> Option<&DeletedMessage> {
+        self.deleted
+            .get(event)
+            .filter(|message| &message.room == room)
+    }
+
+    /// Removes the deleted message from the map at once and queues its dismiss.
+    fn dismiss_deleted(&mut self, event: EventId) {
+        self.deleted.remove(&event);
+        self.deleted_error = false;
+        self.queue_deleted(|request| ExtrasCmd::DismissDeleted { request, event });
+    }
+
+    /// Empties the map at once and queues the clear, but only once Clear log was chosen.
+    fn confirm_clear_log(&mut self) {
+        if !self.clear_confirming {
+            return;
+        }
+        self.clear_confirming = false;
+        self.deleted.clear();
+        self.deleted_error = false;
+        self.clear_failed = false;
+        let request = self.queue_deleted(|request| ExtrasCmd::ClearMessageLog { request });
+        self.clear_request = Some(request);
+    }
+
+    /// Stores the limits as the core knows them. The fields are left as they are.
+    fn store_limits(&mut self, limits: LogLimits) {
+        self.logger_limits = limits;
+    }
+
+    /// Stores the limits and shows them in the fields.
+    fn set_limits(&mut self, limits: LogLimits) {
+        self.store_limits(limits);
+        self.entries_input = limits.max_entries.to_string();
+        self.body_input = limits.max_body.to_string();
+    }
+
+    /// Checks both fields and queues the new limits. A field that is not a number sends
+    /// nothing; a number out of range is sent clamped to the allowed range.
+    fn apply_logger_limits(&mut self) {
+        let (Some((max_entries, entries_clamped)), Some((max_body, body_clamped))) = (
+            read_limit(&self.entries_input),
+            read_limit(&self.body_input),
+        ) else {
+            self.limit_note = Some(LimitNote::Invalid);
+            return;
+        };
+        self.limit_note = (entries_clamped || body_clamped).then_some(LimitNote::Clamped);
+        self.limits_error = false;
+        self.set_limits(LogLimits {
+            max_entries,
+            max_body,
+        });
+        self.queue_limits(|request| ExtrasCmd::SetLoggerLimits {
+            request,
+            max_entries,
+            max_body,
+        });
+    }
+
+    /// Queues a deleted messages command with a new request, which becomes the latest one, and
+    /// returns that request.
+    fn queue_deleted(&mut self, command: impl FnOnce(RequestId) -> ExtrasCmd) -> RequestId {
+        let request = RequestId::next();
+        self.deleted_pending.push(request);
+        self.deleted_latest = Some(request);
+        self.outbox.push(Command::Extras(command(request)));
+        request
+    }
+
+    /// Queues a logger limits command with a new request, which becomes the latest one, and
+    /// returns that request.
+    fn queue_limits(&mut self, command: impl FnOnce(RequestId) -> ExtrasCmd) -> RequestId {
+        let request = RequestId::next();
+        self.limits_pending.push(request);
+        self.limits_latest = Some(request);
+        self.outbox.push(Command::Extras(command(request)));
+        request
+    }
+
     /// Queues the pin of `room`. The core gives the summary; the list is refreshed by its answer.
     fn pin_room(&mut self, room: RoomId) {
         self.queue_pinned(|request| ExtrasCmd::PinRoom { request, room });
@@ -795,6 +1099,7 @@ impl State {
     fn leave_unavailable_page(&mut self) {
         if !self.settings_pages().contains(&self.page) {
             self.page = SettingsPage::Features;
+            self.clear_confirming = false;
         }
     }
 
@@ -886,9 +1191,11 @@ mod tests {
 
     use super::*;
 
-    /// A state whose features were read, all off.
+    /// A state whose features were read, all off. The limit fields show the defaults, as
+    /// `init` leaves them.
     fn loaded() -> State {
         let mut state = State::default();
+        state.set_limits(LogLimits::default());
         state.on_event(&features(&[]));
         state
     }
@@ -926,11 +1233,14 @@ mod tests {
                 Command::Extras(ExtrasCmd::GetRoomListSections { .. }),
                 Command::Extras(ExtrasCmd::GetSavedMessages { .. }),
                 Command::Extras(ExtrasCmd::GetGifSettings { .. }),
+                Command::Extras(ExtrasCmd::GetDeletedMessages { .. }),
+                Command::Extras(ExtrasCmd::GetLoggerLimits { .. }),
                 Command::Extras(ExtrasCmd::GetStatusMode { .. }),
             ] => {}
             other => panic!(
                 "expected GetFeatures, GetHiddenRooms, GetPinnedRooms, GetRoomListSections, \
-                 GetSavedMessages, GetGifSettings then GetStatusMode, got {other:?}"
+                 GetSavedMessages, GetGifSettings, GetDeletedMessages, GetLoggerLimits then \
+                 GetStatusMode, got {other:?}"
             ),
         }
     }
@@ -2057,5 +2367,481 @@ mod tests {
         assert!(state.take_outbox().is_empty());
         assert!(state.take_intents().is_empty());
         assert!(!state.status_failed());
+    }
+
+    fn deleted_msg(room: &str, event: &str, body: &str) -> DeletedMessage {
+        DeletedMessage {
+            room: RoomId::from(room),
+            event: EventId::from(event),
+            sender: UserId::from("@someone:example.org"),
+            body: body.to_owned(),
+            formatted_body: None,
+            ts_ms: 1_700_000_000_000,
+        }
+    }
+
+    fn deleted_event(request: Option<RequestId>, messages: Vec<DeletedMessage>) -> Event {
+        Event::Extras(ExtrasEvt::DeletedMessages { request, messages })
+    }
+
+    fn logger_error(request: RequestId) -> Event {
+        Event::Error {
+            area: Area::Extras,
+            request: Some(request),
+            kind: lattice_core::api::ErrorKind::Network,
+        }
+    }
+
+    /// The single queued extras command.
+    fn only_logger(state: &mut State) -> ExtrasCmd {
+        match state.take_outbox().as_slice() {
+            [Command::Extras(command)] => command.clone(),
+            other => panic!("expected one extras command, got {other:?}"),
+        }
+    }
+
+    /// A loaded state whose message log holds `$a` and `$b` in `!a:example.org`.
+    fn logger_loaded() -> State {
+        let mut state = loaded();
+        state.on_event(&deleted_event(
+            None,
+            vec![
+                deleted_msg("!a:example.org", "$a", "A"),
+                deleted_msg("!a:example.org", "$b", "B"),
+            ],
+        ));
+        state
+    }
+
+    fn is_deleted(state: &State, event: &str) -> bool {
+        state
+            .deleted_message(&RoomId::from("!a:example.org"), &EventId::from(event))
+            .is_some()
+    }
+
+    #[test]
+    fn older_deleted_answer_is_ignored_while_later_request_pending() {
+        let mut state = logger_loaded();
+        let _ = state.update(Message::DismissDeleted(EventId::from("$a")));
+        let first = match only_logger(&mut state) {
+            ExtrasCmd::DismissDeleted { request, .. } => request,
+            other => panic!("expected DismissDeleted, got {other:?}"),
+        };
+        let _ = state.update(Message::DismissDeleted(EventId::from("$b")));
+        let second = match only_logger(&mut state) {
+            ExtrasCmd::DismissDeleted { request, .. } => request,
+            other => panic!("expected DismissDeleted, got {other:?}"),
+        };
+        state.on_event(&deleted_event(
+            Some(first),
+            vec![deleted_msg("!a:example.org", "$b", "B")],
+        ));
+        assert!(!is_deleted(&state, "$b"));
+        state.on_event(&deleted_event(Some(second), vec![]));
+        assert!(!is_deleted(&state, "$b"));
+    }
+
+    #[test]
+    fn deleted_push_ignored_while_pending_applied_when_idle() {
+        let mut state = logger_loaded();
+        let _ = state.update(Message::DismissDeleted(EventId::from("$a")));
+        let request = match only_logger(&mut state) {
+            ExtrasCmd::DismissDeleted { request, .. } => request,
+            other => panic!("expected DismissDeleted, got {other:?}"),
+        };
+        state.on_event(&deleted_event(
+            None,
+            vec![deleted_msg("!a:example.org", "$c", "C")],
+        ));
+        assert!(!is_deleted(&state, "$c"));
+        state.on_event(&deleted_event(
+            Some(request),
+            vec![deleted_msg("!a:example.org", "$b", "B")],
+        ));
+        assert!(is_deleted(&state, "$b"));
+        state.on_event(&deleted_event(
+            None,
+            vec![deleted_msg("!a:example.org", "$c", "C")],
+        ));
+        assert!(is_deleted(&state, "$c"));
+        assert!(!is_deleted(&state, "$b"));
+    }
+
+    #[test]
+    fn empty_deleted_push_applies_while_pending() {
+        let mut state = logger_loaded();
+        let _ = state.update(Message::DismissDeleted(EventId::from("$a")));
+        let _ = state.take_outbox();
+        state.on_event(&deleted_event(None, vec![]));
+        assert!(!is_deleted(&state, "$b"));
+    }
+
+    #[test]
+    fn dismiss_is_optimistic_and_queues_command() {
+        let mut state = logger_loaded();
+        let _ = state.update(Message::DismissDeleted(EventId::from("$a")));
+        assert!(!is_deleted(&state, "$a"));
+        assert!(is_deleted(&state, "$b"));
+        match only_logger(&mut state) {
+            ExtrasCmd::DismissDeleted { event, .. } => assert_eq!(event, EventId::from("$a")),
+            other => panic!("expected DismissDeleted, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn error_on_latest_dismiss_queues_one_refetch() {
+        let mut state = logger_loaded();
+        let _ = state.update(Message::DismissDeleted(EventId::from("$a")));
+        let request = match only_logger(&mut state) {
+            ExtrasCmd::DismissDeleted { request, .. } => request,
+            other => panic!("expected DismissDeleted, got {other:?}"),
+        };
+        state.on_event(&logger_error(request));
+        assert!(state.deleted_error);
+        let refetch = match only_logger(&mut state) {
+            ExtrasCmd::GetDeletedMessages { request } => request,
+            other => panic!("expected GetDeletedMessages, got {other:?}"),
+        };
+        // A failing refetch queues nothing more.
+        state.on_event(&logger_error(refetch));
+        assert!(state.deleted_error);
+        assert!(state.take_outbox().is_empty());
+    }
+
+    #[test]
+    fn clear_log_needs_a_second_confirm() {
+        let mut state = logger_loaded();
+        let _ = state.update(Message::ConfirmClearLog);
+        assert!(state.take_outbox().is_empty());
+        assert!(is_deleted(&state, "$a"));
+        let _ = state.update(Message::AskClearLog);
+        let _ = state.update(Message::ConfirmClearLog);
+        assert!(matches!(
+            only_logger(&mut state),
+            ExtrasCmd::ClearMessageLog { .. }
+        ));
+        assert!(!is_deleted(&state, "$a"));
+        assert!(!is_deleted(&state, "$b"));
+    }
+
+    #[test]
+    fn leaving_the_page_cancels_clear_log() {
+        let mut state = logger_loaded();
+        let _ = state.update(Message::AskClearLog);
+        let _ = state.update(Message::SelectPage(SettingsPage::Features));
+        let _ = state.update(Message::ConfirmClearLog);
+        assert!(state.take_outbox().is_empty());
+        assert!(is_deleted(&state, "$a"));
+    }
+
+    #[test]
+    fn live_deleted_event_joins_the_map() {
+        let mut state = loaded();
+        state.on_event(&Event::Extras(ExtrasEvt::Deleted {
+            request: None,
+            message: deleted_msg("!a:example.org", "$a", "A"),
+        }));
+        assert!(is_deleted(&state, "$a"));
+        assert!(
+            state
+                .deleted_message(&RoomId::from("!other:example.org"), &EventId::from("$a"))
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn logout_clears_the_log_and_the_limits() {
+        let mut state = logger_loaded();
+        let _ = state.update(Message::LoggerEntriesInput("300".to_owned()));
+        let _ = state.update(Message::ApplyLoggerLimits);
+        let request = match only_logger(&mut state) {
+            ExtrasCmd::SetLoggerLimits { request, .. } => request,
+            other => panic!("expected SetLoggerLimits, got {other:?}"),
+        };
+        state.on_event(&Event::Session(SessionEvt::LoggedOut { request: None }));
+        assert!(!is_deleted(&state, "$a"));
+        assert_eq!(state.logger_limits, LogLimits::default());
+        assert_eq!(state.entries_input, "2000");
+        assert_eq!(state.body_input, "5000");
+        // The answer in flight is no longer the latest.
+        state.on_event(&Event::Extras(ExtrasEvt::LoggerLimits {
+            request: Some(request),
+            max_entries: 300,
+            max_body: 5000,
+        }));
+        assert_eq!(state.logger_limits, LogLimits::default());
+    }
+
+    #[test]
+    fn limits_are_clamped_and_sent_with_a_note() {
+        let mut state = loaded();
+        let _ = state.update(Message::LoggerEntriesInput("50".to_owned()));
+        let _ = state.update(Message::LoggerBodyInput("99999".to_owned()));
+        let _ = state.update(Message::ApplyLoggerLimits);
+        assert_eq!(state.limit_note, Some(LimitNote::Clamped));
+        match only_logger(&mut state) {
+            ExtrasCmd::SetLoggerLimits {
+                max_entries,
+                max_body,
+                ..
+            } => assert_eq!(
+                (max_entries, max_body),
+                (LOGGER_LIMIT_MIN, LOGGER_LIMIT_MAX)
+            ),
+            other => panic!("expected SetLoggerLimits, got {other:?}"),
+        }
+        assert_eq!(state.entries_input, "100");
+        assert_eq!(state.body_input, "20000");
+    }
+
+    #[test]
+    fn limits_that_are_not_numbers_send_nothing() {
+        let mut state = loaded();
+        let _ = state.update(Message::LoggerEntriesInput("many".to_owned()));
+        let _ = state.update(Message::ApplyLoggerLimits);
+        assert_eq!(state.limit_note, Some(LimitNote::Invalid));
+        assert!(state.take_outbox().is_empty());
+        assert_eq!(state.logger_limits, LogLimits::default());
+    }
+
+    #[test]
+    fn older_limits_answer_is_ignored_while_later_request_pending() {
+        let mut state = loaded();
+        let _ = state.update(Message::LoggerEntriesInput("500".to_owned()));
+        let _ = state.update(Message::ApplyLoggerLimits);
+        let first = match only_logger(&mut state) {
+            ExtrasCmd::SetLoggerLimits { request, .. } => request,
+            other => panic!("expected SetLoggerLimits, got {other:?}"),
+        };
+        let _ = state.update(Message::LoggerEntriesInput("300".to_owned()));
+        let _ = state.update(Message::ApplyLoggerLimits);
+        let second = match only_logger(&mut state) {
+            ExtrasCmd::SetLoggerLimits { request, .. } => request,
+            other => panic!("expected SetLoggerLimits, got {other:?}"),
+        };
+        state.on_event(&Event::Extras(ExtrasEvt::LoggerLimits {
+            request: Some(first),
+            max_entries: 500,
+            max_body: 5000,
+        }));
+        assert_eq!(state.logger_limits.max_entries, 300);
+        state.on_event(&Event::Extras(ExtrasEvt::LoggerLimits {
+            request: Some(second),
+            max_entries: 350,
+            max_body: 5000,
+        }));
+        assert_eq!(state.logger_limits.max_entries, 350);
+    }
+
+    #[test]
+    fn error_on_latest_limits_change_queues_one_refetch() {
+        let mut state = loaded();
+        let _ = state.update(Message::ApplyLoggerLimits);
+        let request = match only_logger(&mut state) {
+            ExtrasCmd::SetLoggerLimits { request, .. } => request,
+            other => panic!("expected SetLoggerLimits, got {other:?}"),
+        };
+        state.on_event(&logger_error(request));
+        assert!(state.limits_error);
+        let refetch = match only_logger(&mut state) {
+            ExtrasCmd::GetLoggerLimits { request } => request,
+            other => panic!("expected GetLoggerLimits, got {other:?}"),
+        };
+        state.on_event(&logger_error(refetch));
+        assert!(state.limits_error);
+        assert!(state.take_outbox().is_empty());
+    }
+
+    #[test]
+    fn limits_push_applies_only_when_idle() {
+        let mut state = loaded();
+        let _ = state.update(Message::ApplyLoggerLimits);
+        let _ = state.take_outbox();
+        state.on_event(&Event::Extras(ExtrasEvt::LoggerLimits {
+            request: None,
+            max_entries: 700,
+            max_body: 700,
+        }));
+        assert_eq!(state.logger_limits, LogLimits::default());
+    }
+
+    #[test]
+    fn read_limit_clamps_and_rejects_what_is_not_a_number() {
+        assert_eq!(read_limit(" 250 "), Some((250, false)));
+        assert_eq!(read_limit("20000"), Some((20_000, false)));
+        assert_eq!(read_limit("0"), Some((100, true)));
+        assert_eq!(read_limit("-3"), Some((100, true)));
+        assert_eq!(read_limit("30000"), Some((20_000, true)));
+        assert_eq!(read_limit("12a"), None);
+        assert_eq!(read_limit(""), None);
+    }
+
+    #[test]
+    fn read_limit_takes_an_optional_sign_and_ascii_digits_only() {
+        assert_eq!(read_limit("+250"), Some((250, false)));
+        assert_eq!(read_limit("-0"), Some((LOGGER_LIMIT_MIN, true)));
+        assert_eq!(read_limit("+"), None);
+        assert_eq!(read_limit("-"), None);
+        assert_eq!(read_limit("--5"), None);
+        assert_eq!(read_limit("1 000"), None);
+        assert_eq!(read_limit("1.5"), None);
+        assert_eq!(read_limit("1_000"), None);
+        assert_eq!(read_limit("\u{661}\u{662}"), None);
+    }
+
+    #[test]
+    fn read_limit_clamps_a_number_too_large_to_read_by_its_sign() {
+        let forty = "9".repeat(40);
+        assert_eq!(read_limit(&forty), Some((LOGGER_LIMIT_MAX, true)));
+        assert_eq!(
+            read_limit(&format!("+{forty}")),
+            Some((LOGGER_LIMIT_MAX, true))
+        );
+        assert_eq!(
+            read_limit(&format!("-{forty}")),
+            Some((LOGGER_LIMIT_MIN, true))
+        );
+    }
+
+    #[test]
+    fn typed_fields_survive_the_answer_to_an_apply() {
+        let mut state = loaded();
+        let _ = state.update(Message::LoggerBodyInput("6000".to_owned()));
+        let _ = state.update(Message::ApplyLoggerLimits);
+        let request = match only_logger(&mut state) {
+            ExtrasCmd::SetLoggerLimits { request, .. } => request,
+            other => panic!("expected SetLoggerLimits, got {other:?}"),
+        };
+        let _ = state.update(Message::LoggerBodyInput("7000".to_owned()));
+        state.on_event(&Event::Extras(ExtrasEvt::LoggerLimits {
+            request: Some(request),
+            max_entries: 2000,
+            max_body: 6000,
+        }));
+        assert_eq!(state.logger_limits.max_body, 6000);
+        assert_eq!(state.body_input, "7000");
+    }
+
+    #[test]
+    fn limits_push_leaves_the_typed_fields_alone() {
+        let mut state = loaded();
+        let _ = state.update(Message::LoggerEntriesInput("300".to_owned()));
+        state.on_event(&Event::Extras(ExtrasEvt::LoggerLimits {
+            request: None,
+            max_entries: 700,
+            max_body: 5000,
+        }));
+        assert_eq!(state.logger_limits.max_entries, 700);
+        assert_eq!(state.entries_input, "300");
+    }
+
+    #[test]
+    fn failed_clear_shows_its_own_error_and_refetch_restores_the_log() {
+        let mut state = logger_loaded();
+        let _ = state.update(Message::AskClearLog);
+        let _ = state.update(Message::ConfirmClearLog);
+        let clear = match only_logger(&mut state) {
+            ExtrasCmd::ClearMessageLog { request } => request,
+            other => panic!("expected ClearMessageLog, got {other:?}"),
+        };
+        assert!(!is_deleted(&state, "$a"));
+        state.on_event(&logger_error(clear));
+        assert!(state.clear_failed);
+        assert!(!state.deleted_error);
+        let refetch = match only_logger(&mut state) {
+            ExtrasCmd::GetDeletedMessages { request } => request,
+            other => panic!("expected GetDeletedMessages, got {other:?}"),
+        };
+        state.on_event(&deleted_event(
+            Some(refetch),
+            vec![
+                deleted_msg("!a:example.org", "$a", "A"),
+                deleted_msg("!a:example.org", "$b", "B"),
+            ],
+        ));
+        assert!(is_deleted(&state, "$a"));
+        assert!(is_deleted(&state, "$b"));
+        assert!(state.clear_failed);
+    }
+
+    #[test]
+    fn failed_dismiss_shows_the_update_error_and_refetch_restores_the_entry() {
+        let mut state = logger_loaded();
+        let _ = state.update(Message::DismissDeleted(EventId::from("$a")));
+        let request = match only_logger(&mut state) {
+            ExtrasCmd::DismissDeleted { request, .. } => request,
+            other => panic!("expected DismissDeleted, got {other:?}"),
+        };
+        state.on_event(&logger_error(request));
+        assert!(state.deleted_error);
+        assert!(!state.clear_failed);
+        let refetch = match only_logger(&mut state) {
+            ExtrasCmd::GetDeletedMessages { request } => request,
+            other => panic!("expected GetDeletedMessages, got {other:?}"),
+        };
+        state.on_event(&deleted_event(
+            Some(refetch),
+            vec![
+                deleted_msg("!a:example.org", "$a", "A"),
+                deleted_msg("!a:example.org", "$b", "B"),
+            ],
+        ));
+        assert!(is_deleted(&state, "$a"));
+    }
+
+    #[test]
+    fn live_deleted_while_clear_is_pending_joins_until_the_clear_answer() {
+        let mut state = logger_loaded();
+        let _ = state.update(Message::AskClearLog);
+        let _ = state.update(Message::ConfirmClearLog);
+        let clear = match only_logger(&mut state) {
+            ExtrasCmd::ClearMessageLog { request } => request,
+            other => panic!("expected ClearMessageLog, got {other:?}"),
+        };
+        state.on_event(&Event::Extras(ExtrasEvt::Deleted {
+            request: None,
+            message: deleted_msg("!a:example.org", "$c", "C"),
+        }));
+        assert!(is_deleted(&state, "$c"));
+        state.on_event(&deleted_event(Some(clear), vec![]));
+        assert!(!is_deleted(&state, "$c"));
+    }
+
+    #[test]
+    fn closing_the_dialog_cancels_clear_log() {
+        let mut state = logger_loaded();
+        let _ = state.update(Message::AskClearLog);
+        state.overlay_closed();
+        let _ = state.update(Message::ConfirmClearLog);
+        assert!(state.take_outbox().is_empty());
+        assert!(is_deleted(&state, "$a"));
+    }
+
+    #[test]
+    fn turning_the_logger_off_on_its_page_cancels_clear_log() {
+        let mut state = loaded();
+        state.on_event(&features(&[FeatureId::MessageLogger]));
+        let _ = state.update(Message::SelectPage(SettingsPage::MessageLogger));
+        let _ = state.update(Message::AskClearLog);
+        state.on_event(&features(&[]));
+        assert_eq!(state.page, SettingsPage::Features);
+        assert!(!state.clear_confirming);
+    }
+
+    #[test]
+    fn message_logger_page_only_when_feature_on() {
+        let mut state = State::default();
+        state.on_event(&features(&[FeatureId::MessageLogger]));
+        assert!(
+            state
+                .settings_pages()
+                .contains(&SettingsPage::MessageLogger)
+        );
+        state.on_event(&features(&[]));
+        assert!(
+            !state
+                .settings_pages()
+                .contains(&SettingsPage::MessageLogger)
+        );
     }
 }

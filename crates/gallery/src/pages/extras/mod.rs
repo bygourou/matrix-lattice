@@ -3,6 +3,7 @@
 pub mod features;
 pub mod gif_picker;
 pub mod hidden_rooms;
+pub mod message_logger;
 pub mod pinned_rooms;
 pub mod saved_messages;
 pub mod sections;
@@ -16,6 +17,7 @@ pub fn all() -> Vec<Page> {
         features::page(),
         gif_picker::page(),
         hidden_rooms::page(),
+        message_logger::page(),
         pinned_rooms::page(),
         saved_messages::page(),
         sections::page(),

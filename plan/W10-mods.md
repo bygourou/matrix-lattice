@@ -56,7 +56,7 @@ those are merged. Storage uses `rusqlite` + SQLCipher (D18).
   member tiles, editor in settings, automatic 📞 status while in a call (W8). Works even
   if the server does not advertise `org.matrix.msc4429` (that is the point of the mod).
   Needs: 1.14, 6.12a.
-- [ ] **10.8 Message logger** (M2) — store plaintext (body + formatted body, sender, ts)
+- [x] **10.8 Message logger** (M2) — store plaintext (body + formatted body, sender, ts)
   of every decrypted `m.room.message` seen, cap 2000 entries / 5000 chars per body
   (configurable); on `m.room.redaction` of a known event, the redacted tile shows the
   original text in red with a dismiss button (dismiss → normal "Message deleted").
@@ -65,6 +65,7 @@ those are merged. Storage uses `rusqlite` + SQLCipher (D18).
   emits `ExtrasEvt::Deleted{event_id, original}`; `ui/src/extensions/w10.rs` registers a
   timeline tile overlay that shows it from `ExtrasState` (W0.7 signature).
   Needs: 10.1, 3.20, 6.4b2.
+  Store v9 `logged_messages`; limits in a "Message logger" settings page (100..=20000, applied on Enter/Apply), two-step Clear log. Taps carry their account (w10-5) and the logger drops any tap not of the store owner. Edits update the original's text; deleted-not-dismissed rows are never trimmed. Feature off: nothing stored or shown, the log is kept. Plain text only (formatted body stored, not rendered); sender shown as user ID; W6's grey "Message deleted" stays above the red overlay (not hideable from an overlay).
 - [x] **10.9 Save message** (M2) — "Save" in message context menu; snapshot (room, event
   ID, sender name/avatar, ts, body from event content, formatted body); "Saved messages"
   button in the space bar opens a page newest first, text search on sender/room/body,
