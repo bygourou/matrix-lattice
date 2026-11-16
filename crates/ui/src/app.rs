@@ -797,6 +797,7 @@ impl App {
                     self.show_notification(item);
                 }
                 self.save_answer(&event);
+                self.upgrade_invites_answer(&event);
                 let alias = self.alias_answer(&event);
                 self.apply_appearance(&event);
                 self.apply_indexing(&event);
@@ -1818,9 +1819,7 @@ impl App {
             }
             screens::spaces::Intent::OpenRoom(room) => {
                 self.close_explore();
-                self.room_list
-                    .update(screens::room_list::Message::Open(room))
-                    .map(Message::RoomList)
+                self.open_room(&room)
             }
             screens::spaces::Intent::OpenSettings(space) => {
                 self.open_room_settings(space, true);
@@ -2306,6 +2305,14 @@ impl App {
         }
     }
 
+    /// Toasts the members that could not be invited to the room an upgrade created. Other events
+    /// are left to the screens.
+    fn upgrade_invites_answer(&mut self, event: &Event) {
+        if let Event::Rooms(RoomsEvt::UpgradeInvitesFailed { users, .. }) = event {
+            self.error_toast(t!("w11-upgrade-invites-failed", count = users.len()));
+        }
+    }
+
     /// Keeps the thread composer on the open thread. A thread that is no longer in the open room
     /// is closed. A draft belongs to one thread: switching to another thread starts it empty.
     fn sync_thread(&mut self) {
@@ -2355,9 +2362,7 @@ impl App {
         let task = match outcome {
             SwitcherOutcome::OpenRoom(room) => {
                 self.close_explore();
-                self.room_list
-                    .update(screens::room_list::Message::Open(room))
-                    .map(Message::RoomList)
+                self.open_room(&room)
             }
             SwitcherOutcome::Closed => Task::none(),
         };
@@ -4083,6 +4088,73 @@ mod tests {
         assert_eq!(
             app.room.current().map(RoomId::as_str),
             Some("!design:lattice.test")
+        );
+    }
+
+    #[test]
+    fn space_explorer_open_forgets_the_waiting_room() {
+        let mut app = shell_with_room(Host::default(), "!design:lattice.test");
+        let _ = app.open_room(&RoomId::from("!upgraded:lattice.test"));
+        assert!(app.pending_open.is_some());
+
+        let _ = app.spaces_intent(screens::spaces::Intent::OpenRoom(RoomId::from(
+            "!design:lattice.test",
+        )));
+        let _ = app.update(Message::RoomListDiff(ListDiff::PushBack(room_summary(
+            "!upgraded:lattice.test",
+            Membership::Joined,
+        ))));
+        let _ = app.flush();
+
+        assert_eq!(app.pending_open, None);
+        assert_eq!(
+            app.room.current().map(RoomId::as_str),
+            Some("!design:lattice.test"),
+            "the room picked in the explorer stays open"
+        );
+    }
+
+    #[test]
+    fn quick_switcher_open_forgets_the_waiting_room() {
+        let mut app = shell_with_room(Host::default(), "!design:lattice.test");
+        let _ = app.open_room(&RoomId::from("!upgraded:lattice.test"));
+        assert!(app.pending_open.is_some());
+
+        let _ = app.quick_switcher_outcome(SwitcherOutcome::OpenRoom(RoomId::from(
+            "!design:lattice.test",
+        )));
+        let _ = app.update(Message::RoomListDiff(ListDiff::PushBack(room_summary(
+            "!upgraded:lattice.test",
+            Membership::Joined,
+        ))));
+        let _ = app.flush();
+
+        assert_eq!(app.pending_open, None);
+        assert_eq!(
+            app.room.current().map(RoomId::as_str),
+            Some("!design:lattice.test"),
+            "the room picked in the switcher stays open"
+        );
+    }
+
+    #[test]
+    fn failed_upgrade_invites_show_a_toast() {
+        let mut app = shell_with_room(Host::default(), "!design:lattice.test");
+        let toasts = app.next_toast_id;
+        let _ = app.update(Message::Core(Event::Rooms(
+            RoomsEvt::UpgradeInvitesFailed {
+                old: RoomId::from("!design:lattice.test"),
+                new: RoomId::from("!upgraded:lattice.test"),
+                users: vec![
+                    UserId::from("@alice:lattice.test"),
+                    UserId::from("@bob:lattice.test"),
+                ],
+            },
+        )));
+        assert_eq!(
+            app.next_toast_id,
+            toasts + 1,
+            "the members that were not invited are reported"
         );
     }
 

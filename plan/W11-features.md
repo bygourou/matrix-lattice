@@ -358,7 +358,12 @@ Wave 7 shipped F28, F29, F35 (part), F26, F25, F38 (part), F39b, F37 (part) (com
 d8a0d50, 72b5f11, 5d5b282, c6ffde7, d58be7e, cd145b9, and "F37: Polls in threads…"). Not started in wave 7:
 F36, F21b, the W3 redaction signal (carried over unchanged, above). In W9's order:
 
-- [ ] **F36 Rooms gaps** (unchanged, above).
+- [x] **F36 Rooms gaps** (unchanged, above). F36a/F36b: explorer and quick-switcher opens go
+  through `open_room`; power-level and pinned-event errors keep their kind; failed re-invites after an
+  upgrade → `RoomsEvt::UpgradeInvitesFailed` and a toast; the recommended room version needs no cache
+  (the SDK caches capabilities 24 h in the state store); A–Z on 500 rooms measured at 1 ms
+  (`PERF name_sort_500_ms`). A rename re-sorts through the SDK's list batch (fixture test). Left:
+  other `RoomsError::Sdk(to_string)` sites (invites, space_manage, general, sync, room_list).
 - [ ] **F21b Wave 4 gaps, rest** (unchanged, above).
 - [ ] W3 contract signal: tell a remote redaction from the local echo (unchanged, above).
 - [ ] **F41 Auth and links, rest** (from F35): OIDC sign-up `prompt=create`; password registration
@@ -446,7 +451,7 @@ Tick the original W1/W3/W7 checkbox when each lands, so W10's Needs read as met.
   upload limit refused before queueing, 2 s cap on the limit fetch), F45b composer notice naming
   a refused file, F45c review fixes. Gaps: no video first frame (no ffmpeg; video goes without
   thumbnail), no audio duration/waveform for plain audio files, `is_animated` not set for GIFs.
-- [ ] **F45d GIF `is_animated`** (small F45 follow-up, W9): set `BaseImageInfo.is_animated` for
+- [x] **F45d GIF `is_animated`** (small F45 follow-up, W9): set `BaseImageInfo.is_animated` for
   animated GIF/WebP/APNG uploads (image's animation decoders), so receivers can autoplay or not.
 - [x] **F46 Internal event taps** (= W3 3.20): fill `ctx.taps()` as `plan/W3-timeline.md` 3.20 says.
   Handlers follow `ctx.client_changes()`; gap: late-decrypted events are not tapped.
@@ -454,6 +459,10 @@ Tick the original W1/W3/W7 checkbox when each lands, so W10's Needs read as met.
   `plan/W1-session.md` 1.14. Core only (`session/presence.rs`); no UI yet (W10 10.6 builds it).
 - [x] **F46a Taps follow the client synchronously** (F46 review): attach in `ctx.set_client`
   before the first sync, detach at once on logout/switch.
+- [x] **F46b Late-decrypted events tapped** (W9): the event cache's redecryptor reports
+  (`ResolvedUtds`) are read back from the cache and tapped; `Lagging` is an accepted gap.
+  Found by e2e: a second CreateDm sent before `m.direct` syncs back creates a second DM (the
+  test now waits for the flag; the UI race on a double click is left).
 - [x] **F48 Idle and power** (= W7 7.17): idle detection reported to the presence controller. See
   `plan/W7-platform.md` 7.17.
 - [x] **F49 User-menu hook**: an extension point rendering the user's own avatar/menu, so W10
