@@ -556,6 +556,11 @@ mod tests {
         })
         .await;
         assert!(done.is_some(), "the redaction was not answered with Done");
+        let pending = wait_for(&timeline, &own, &key, |event| event.redaction_pending).await;
+        assert!(
+            pending.redaction_pending,
+            "our redaction is pending before the sync"
+        );
         sync_events(
             &server,
             &client,
@@ -570,10 +575,14 @@ mod tests {
         )
         .await;
         let redacted = wait_for(&timeline, &own, &key, |event| {
-            matches!(event.content, TimelineContent::Redacted)
+            matches!(event.content, TimelineContent::Redacted) && !event.redaction_pending
         })
         .await;
         assert!(matches!(redacted.content, TimelineContent::Redacted));
+        assert!(
+            !redacted.redaction_pending,
+            "the remote echo confirms the redaction"
+        );
     }
 
     #[tokio::test]

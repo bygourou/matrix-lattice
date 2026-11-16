@@ -62,5 +62,6 @@ fn message(key: EventKey, sender: &str, name: &str, body: &str, own: bool) -> Ev
         shield: None,
         can_edit: own,
         can_reply: true,
+        redaction_pending: false,
     }
 }

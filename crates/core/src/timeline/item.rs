@@ -87,6 +87,7 @@ fn event_to_vm(event: &EventTimelineItem, own_user: &SdkUserId, strict: bool) ->
             .map(|user| UserId::from(user.to_string()))
             .collect(),
         send_state: event.send_state().map(send_state_to_vm),
+        redaction_pending: event.redaction_send_state().is_some(),
         edited: content.as_message().is_some_and(Message::is_edited),
         in_reply_to: content.in_reply_to().map(|details| reply_to_vm(&details)),
         thread_root: content

@@ -216,6 +216,12 @@ impl CoreCtx {
         let _ = self.inner.events.send(event);
     }
 
+    /// Subscribes to the events the core emits, for core-internal watchers (the UI gets the same
+    /// stream). A receiver that falls behind gets `RecvError::Lagged` and misses events.
+    pub fn subscribe_events(&self) -> broadcast::Receiver<Event> {
+        self.inner.events.subscribe()
+    }
+
     /// Broadcasts `Event::Error`.
     pub fn error(&self, area: Area, request: Option<RequestId>, kind: ErrorKind) {
         self.emit(Event::Error {

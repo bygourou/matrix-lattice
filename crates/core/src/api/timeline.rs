@@ -78,6 +78,9 @@ pub struct EventItem {
     pub read_by: Vec<UserId>,
     /// `Some` for local echoes and events sent from this device.
     pub send_state: Option<SendState>,
+    /// True while our own redaction of this event is not confirmed by the server (sent,
+    /// pending or failed); false once its remote echo arrived, or when someone else redacted it.
+    pub redaction_pending: bool,
     /// Whether an edit was applied.
     pub edited: bool,
     /// The event this one replies to.

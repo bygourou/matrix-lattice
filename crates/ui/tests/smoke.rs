@@ -158,6 +158,7 @@ fn message_item(id: &str, body: &str) -> TimelineItem {
             shield: None,
             can_edit: false,
             can_reply: true,
+            redaction_pending: false,
         })),
     }
 }

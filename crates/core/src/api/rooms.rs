@@ -510,7 +510,7 @@ pub enum RoomsCmd {
         child: RoomId,
     },
     /// Creates a space and its first rooms, answered by [`RoomsEvt::RoomCreated`] with the space.
-    /// A first room that fails is reported as an `Event::Error` without a request.
+    /// A first room that fails is reported by [`RoomsEvt::SpaceRoomFailed`] before the answer.
     CreateSpace {
         /// Request echoed in the answer.
         request: RequestId,
@@ -632,6 +632,16 @@ pub enum RoomsEvt {
         request: RequestId,
         /// The new room.
         room: RoomId,
+    },
+    /// A room asked with [`RoomsCmd::CreateSpace`] could not be created. Sent before the
+    /// space's [`RoomsEvt::RoomCreated`] with the same request; the space is still created.
+    SpaceRoomFailed {
+        /// The request of the space creation.
+        request: RequestId,
+        /// The name the room was asked with.
+        name: String,
+        /// Why it failed.
+        kind: ErrorKind,
     },
     /// Answer to [`RoomsCmd::MoveSpace`]; the new order is in the `Spaces` list.
     SpaceMoved {

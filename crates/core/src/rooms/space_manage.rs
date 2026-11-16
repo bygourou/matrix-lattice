@@ -27,7 +27,7 @@ use super::space_list::read_summaries;
 use super::space_order::{MAX_ORDER_LEN, OrderEcho, SPACE_ORDER_EVENT, reorder_lexicographically};
 use super::{RoomsError, report};
 use crate::api::rooms::{RoomAccess, SpaceSummary};
-use crate::api::{Area, Event, RequestId, RoomId, RoomsEvt};
+use crate::api::{Event, RequestId, RoomId, RoomsEvt};
 use crate::ctx::CoreCtx;
 
 /// Adds a child to a space, answered by `ActionDone`. Sent as a state event rather than through
@@ -72,10 +72,10 @@ pub(super) struct NewSpace {
 
 /// Creates a space and its first rooms, which become its children; answers
 /// `RoomsEvt::RoomCreated` with the space once the children were attempted. A child that fails
-/// is reported without a request and does not fail the space.
+/// is reported by `RoomsEvt::SpaceRoomFailed` and does not fail the space.
 pub(super) async fn create_space(request: RequestId, new: NewSpace, ctx: &CoreCtx) {
     let outcome = match ctx.client() {
-        Some(client) => create_with_rooms(&client, new, ctx).await,
+        Some(client) => create_with_rooms(&client, new, request, ctx).await,
         None => Err(RoomsError::NotLoggedIn),
     };
     match outcome {
@@ -94,6 +94,7 @@ pub(super) async fn create_space(request: RequestId, new: NewSpace, ctx: &CoreCt
 async fn create_with_rooms(
     client: &Client,
     new: NewSpace,
+    request: RequestId,
     ctx: &CoreCtx,
 ) -> Result<Room, RoomsError> {
     let NewSpace {
@@ -111,7 +112,11 @@ async fn create_with_rooms(
     {
         if let Err(err) = add_first_room(client, &space, room, access).await {
             tracing::warn!(error = %err, "first room of the space failed");
-            ctx.error(Area::Rooms, None, err.kind());
+            ctx.emit(Event::Rooms(RoomsEvt::SpaceRoomFailed {
+                request,
+                name: room.to_owned(),
+                kind: err.kind(),
+            }));
         }
     }
     Ok(space)
@@ -812,11 +817,32 @@ mod tests {
             })),
             "the space is answered: {events:?}"
         );
-        let child_errors = events
+        let failed = events
             .iter()
-            .filter(|evt| matches!(evt, Event::Error { request: None, .. }))
-            .count();
-        assert_eq!(child_errors, 1, "the failed child is reported: {events:?}");
+            .position(|evt| matches!(evt, Event::Rooms(RoomsEvt::SpaceRoomFailed { .. })));
+        let answered = events.iter().position(|evt| {
+            matches!(evt, Event::Rooms(RoomsEvt::RoomCreated { request: got, .. }) if *got == request)
+        });
+        assert_eq!(
+            events
+                .iter()
+                .filter(|evt| matches!(evt, Event::Rooms(RoomsEvt::SpaceRoomFailed { .. })))
+                .count(),
+            1,
+            "the failed child is reported: {events:?}"
+        );
+        assert!(
+            matches!(
+                failed.map(|index| &events[index]),
+                Some(Event::Rooms(RoomsEvt::SpaceRoomFailed { request: got, name, .. }))
+                    if *got == request && name == "Random"
+            ),
+            "the failed child is named, with the space's request: {events:?}"
+        );
+        assert!(
+            failed < answered,
+            "the failure comes before the space's answer: {events:?}"
+        );
     }
 
     #[tokio::test]

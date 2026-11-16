@@ -4375,6 +4375,7 @@ mod tests {
                 shield: None,
                 can_edit: false,
                 can_reply: true,
+                redaction_pending: false,
             })),
         }
     }

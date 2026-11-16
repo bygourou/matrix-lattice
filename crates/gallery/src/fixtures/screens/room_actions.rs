@@ -93,6 +93,7 @@ fn base(key: EventKey, sender: &str, content: TimelineContent, own: bool) -> Eve
         shield: None,
         can_edit: own,
         can_reply: true,
+        redaction_pending: false,
     }
 }
 
