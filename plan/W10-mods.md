@@ -43,7 +43,7 @@ those are merged. Storage uses `rusqlite` + SQLCipher (D18).
   DMs sorted by last activity, newest first. Uses W2.3 filters, adds no network call.
   Needs: 2.3, 6.3a.
   Per w10-1 (W10 now owns room_list/{mod,header}.rs, extensions/mod.rs): the list is flat, so Latest is a chip = filter All + sort Activity + no text (selected in that state); a hidden chip stays shown while it is the active filter; Favourites/Low priority chips are kept (the mod hid them).
-- [ ] **10.6 Status control** (M2) — right-click own avatar → Online / Away / Busy /
+- [x] **10.6 Status control** (M2) — right-click own avatar → Online / Away / Busy /
   Offline / Automatic. Forced mode is sent with `set_presence` and on every sync, and
   overrides the idle logic of W7.17 (idle reports go through this controller). Busy =
   presence `unavailable` + `status_msg` "Busy" (works on every server); use MSC3026
@@ -51,6 +51,7 @@ those are merged. Storage uses `rusqlite` + SQLCipher (D18).
   as Busy if their `status_msg` is "Busy". Presence dot on own avatar (red for Busy).
   Persist mode. (The mod's Busy path is broken: `BUSY` is never defined.)
   Needs: 1.14, 7.17, 6.2.
+  Mode stored in extras.sqlite (v8 settings); the choices and the dot are in the user menu (left click: there is no right-click host); a forced mode is resent on every change (Away and Busy differ only by status_msg), switching it off or Automatic gives the presence back to the idle logic. Gaps: MSC3026 busy is not used (Busy is always status_msg), and Busy for other users is not shown (member tiles have no presence).
 - [ ] **10.7 User status (MSC4426)** (M2) — emoji + text status shown in user menu and
   member tiles, editor in settings, automatic 📞 status while in a call (W8). Works even
   if the server does not advertise `org.matrix.msc4429` (that is the point of the mod).

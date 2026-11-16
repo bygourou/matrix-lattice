@@ -10,17 +10,19 @@ pub mod pinned_rooms;
 pub mod saved_messages;
 pub mod sections;
 pub mod settings;
+pub mod status;
 
 use std::collections::BTreeSet;
 use std::time::Instant;
 
 use iced::{Element, Task};
 use lattice_core::api::extras::{
-    GifProvider, HiddenRoom, PinnedRoom, RoomListSection, SavedMessage, Secret,
+    GifProvider, HiddenRoom, PinnedRoom, RoomListSection, SavedMessage, Secret, StatusMode,
 };
 use lattice_core::api::rooms::RoomListFilter;
+use lattice_core::api::session::PresenceState;
 use lattice_core::api::{
-    Area, Command, Event, EventId, ExtrasCmd, ExtrasEvt, FeatureId, RequestId, RoomId,
+    Area, Command, Event, EventId, ExtrasCmd, ExtrasEvt, FeatureId, RequestId, RoomId, SessionEvt,
 };
 
 use crate::t;
@@ -88,6 +90,18 @@ pub struct State {
     overlay_page: OverlayPage,
     /// The GIF picker page (10.11a).
     gif: gif_picker::GifState,
+    /// The forced presence mode of the account, as the core last answered (or as chosen since).
+    status_mode: StatusMode,
+    /// The request awaited for the status mode: the last `SetStatusMode`, or the refetch
+    /// reverting it.
+    status_pending: Option<RequestId>,
+    /// The last change or refetch of the status mode sent this session, kept after its answer:
+    /// an older answer can arrive after a later one.
+    status_latest: Option<RequestId>,
+    /// Whether `status_pending` is the refetch queued after a failed change.
+    status_reverting: bool,
+    /// Whether the last change of the status mode failed.
+    status_error: bool,
     /// The settings page shown.
     page: SettingsPage,
     /// Commands waiting for the app to send them.
@@ -175,11 +189,16 @@ pub enum Message {
     RemoveGifKey,
     /// The user chose Cancel in the API key editor.
     CloseGifKeys,
+    /// The user chose a status in the user menu.
+    SetStatusMode(StatusMode),
 }
 
 /// What the mods ask the app to do (drained by the app after each update).
 #[derive(Debug, Clone, PartialEq)]
 pub enum Intent {
+    /// Forces the presence (the status and its message), or gives the presence back to the idle
+    /// logic with `None`.
+    ApplyPresence(Option<(PresenceState, Option<String>)>),
     /// Opens a room (pinned room button).
     OpenRoom(RoomId),
     /// Opens a room scrolled to an event (saved message, subscription match).
@@ -223,6 +242,15 @@ impl State {
         self.saved_query.clear();
         self.overlay_page = OverlayPage::default();
         self.gif = gif_picker::GifState::default();
+        self.status_mode = StatusMode::default();
+        self.status_pending = None;
+        self.status_latest = None;
+        self.status_reverting = false;
+        self.status_error = false;
+        // The read is the latest request: an answer to a change of the previous session can't
+        // apply.
+        let status_read = RequestId::next();
+        self.status_latest = Some(status_read);
         self.outbox.push(Command::Extras(ExtrasCmd::GetFeatures {
             request: RequestId::next(),
         }));
@@ -234,6 +262,9 @@ impl State {
             }));
         self.queue_saved(|request| ExtrasCmd::GetSavedMessages { request });
         self.queue_gif(|request| ExtrasCmd::GetGifSettings { request });
+        self.outbox.push(Command::Extras(ExtrasCmd::GetStatusMode {
+            request: status_read,
+        }));
     }
 
     /// Whether `feature` is on. False while the features are not loaded.
@@ -241,6 +272,52 @@ impl State {
         self.features
             .as_ref()
             .is_some_and(|enabled| enabled.contains(&feature))
+    }
+
+    /// The forced presence mode of the account (Automatic until the core has answered).
+    pub fn status_mode(&self) -> StatusMode {
+        self.status_mode
+    }
+
+    /// Whether the last change of the status mode failed.
+    pub fn status_failed(&self) -> bool {
+        self.status_error
+    }
+
+    /// The presence the status mode forces now: none while the StatusControl feature is off.
+    fn applied_presence(&self) -> Option<(PresenceState, Option<String>)> {
+        if self.is_enabled(FeatureId::StatusControl) {
+            status::presence_of(self.status_mode)
+        } else {
+            None
+        }
+    }
+
+    /// Pushes the presence the StatusControl feature forces now (none when it is off), when the
+    /// feature was switched on or off since `was_on`.
+    fn status_feature_changed(&mut self, was_on: bool) {
+        if was_on != self.is_enabled(FeatureId::StatusControl) {
+            self.intents
+                .push(Intent::ApplyPresence(self.applied_presence()));
+        }
+    }
+
+    /// Sets the status mode at once and queues the change for the core, then pushes the presence
+    /// it forces. Ignored while the StatusControl feature is off.
+    fn set_status_mode(&mut self, mode: StatusMode) {
+        if !self.is_enabled(FeatureId::StatusControl) {
+            return;
+        }
+        self.status_mode = mode;
+        self.status_error = false;
+        self.status_reverting = false;
+        let request = RequestId::next();
+        self.status_pending = Some(request);
+        self.status_latest = Some(request);
+        self.outbox
+            .push(Command::Extras(ExtrasCmd::SetStatusMode { request, mode }));
+        self.intents
+            .push(Intent::ApplyPresence(self.applied_presence()));
     }
 
     /// Whether `room` is in the hidden rooms list.
@@ -356,8 +433,39 @@ impl State {
                     self.pending = None;
                     self.reverting = false;
                 }
+                let status_on = self.is_enabled(FeatureId::StatusControl);
                 self.features = Some(enabled.iter().copied().collect());
                 self.leave_unavailable_page();
+                self.status_feature_changed(status_on);
+            }
+            // Only the latest request's answer applies (the read of the session, then each
+            // change), as for the sections. A push only applies while no change is in flight. The
+            // error stays until the next choice.
+            Event::Extras(ExtrasEvt::StatusMode { request, mode })
+                if match request {
+                    Some(_) => *request == self.status_latest,
+                    None => self.status_pending.is_none(),
+                } =>
+            {
+                if request.is_some() && *request == self.status_pending {
+                    self.status_pending = None;
+                    self.status_reverting = false;
+                }
+                let before = self.applied_presence();
+                self.status_mode = *mode;
+                if self.applied_presence() != before {
+                    self.intents
+                        .push(Intent::ApplyPresence(self.applied_presence()));
+                }
+            }
+            // Logout: the next account starts from the automatic mode. Nothing is pushed, and
+            // the answers still in flight are ignored (their requests are no longer the latest).
+            Event::Session(SessionEvt::LoggedOut { .. }) => {
+                self.status_mode = StatusMode::Automatic;
+                self.status_pending = None;
+                self.status_latest = None;
+                self.status_reverting = false;
+                self.status_error = false;
             }
             // An answer to an older change would undo a later one, even after the later one
             // was answered: only the latest change's answer (or, before any change, the first
@@ -427,6 +535,27 @@ impl State {
                 self.reverting = true;
                 self.outbox
                     .push(Command::Extras(ExtrasCmd::GetFeatures { request: refetch }));
+            }
+            Event::Error {
+                area: Area::Extras,
+                request: Some(request),
+                ..
+            } if self.status_pending == Some(*request) => {
+                self.status_error = true;
+                if self.status_reverting {
+                    // The refetch failed too: the mode stays as it was last set.
+                    self.status_pending = None;
+                    self.status_reverting = false;
+                } else {
+                    // Reverts the optimistic choice to the stored mode.
+                    let refetch = RequestId::next();
+                    self.status_pending = Some(refetch);
+                    self.status_latest = Some(refetch);
+                    self.status_reverting = true;
+                    self.outbox.push(Command::Extras(ExtrasCmd::GetStatusMode {
+                        request: refetch,
+                    }));
+                }
             }
             Event::Error {
                 area: Area::Extras,
@@ -534,6 +663,7 @@ impl State {
             Message::SaveGifKey => self.save_gif_key(),
             Message::RemoveGifKey => self.remove_gif_key(),
             Message::CloseGifKeys => self.close_gif_keys(),
+            Message::SetStatusMode(mode) => self.set_status_mode(mode),
         }
         Task::none()
     }
@@ -674,6 +804,7 @@ impl State {
     /// Applies a switch optimistically and queues the change for the core.
     fn toggle(&mut self, feature: FeatureId, enabled: bool) {
         // The switches are disabled until the set is loaded.
+        let was_on = self.is_enabled(FeatureId::StatusControl);
         let Some(set) = self.features.as_mut() else {
             return;
         };
@@ -692,6 +823,7 @@ impl State {
             enabled,
         }));
         self.leave_unavailable_page();
+        self.status_feature_changed(was_on);
     }
 
     /// Applies a section switch optimistically and queues the change for the core. Ignored
@@ -770,10 +902,11 @@ mod tests {
                 Command::Extras(ExtrasCmd::GetRoomListSections { .. }),
                 Command::Extras(ExtrasCmd::GetSavedMessages { .. }),
                 Command::Extras(ExtrasCmd::GetGifSettings { .. }),
+                Command::Extras(ExtrasCmd::GetStatusMode { .. }),
             ] => {}
             other => panic!(
                 "expected GetFeatures, GetHiddenRooms, GetPinnedRooms, GetRoomListSections, \
-                 GetSavedMessages then GetGifSettings, got {other:?}"
+                 GetSavedMessages, GetGifSettings then GetStatusMode, got {other:?}"
             ),
         }
     }
@@ -1659,5 +1792,246 @@ mod tests {
                 event: EventId::from("$one"),
             }]
         );
+    }
+
+    /// A state whose features were read, with the StatusControl feature on.
+    fn status_loaded() -> State {
+        let mut state = State::default();
+        state.on_event(&features(&[FeatureId::StatusControl]));
+        state.take_intents();
+        state
+    }
+
+    /// The single queued extras command, a status mode one.
+    fn only_status(state: &mut State) -> ExtrasCmd {
+        match state.take_outbox().as_slice() {
+            [Command::Extras(command)] => command.clone(),
+            other => panic!("expected one extras command, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn set_status_mode_pushes_presence_and_queues_command() {
+        let mut state = status_loaded();
+        let _ = state.update(Message::SetStatusMode(StatusMode::Away));
+        assert_eq!(state.status_mode(), StatusMode::Away);
+        match only_status(&mut state) {
+            ExtrasCmd::SetStatusMode { mode, .. } => assert_eq!(mode, StatusMode::Away),
+            other => panic!("expected SetStatusMode, got {other:?}"),
+        }
+        assert_eq!(
+            state.take_intents(),
+            vec![Intent::ApplyPresence(Some((
+                PresenceState::Unavailable,
+                None
+            )))]
+        );
+    }
+
+    #[test]
+    fn set_status_mode_ignored_while_feature_off() {
+        let mut state = loaded();
+        let _ = state.update(Message::SetStatusMode(StatusMode::Busy));
+        assert_eq!(state.status_mode(), StatusMode::Automatic);
+        assert!(state.take_outbox().is_empty());
+        assert!(state.take_intents().is_empty());
+    }
+
+    #[test]
+    fn login_push_applies_the_stored_mode() {
+        let mut state = status_loaded();
+        state.on_event(&Event::Extras(ExtrasEvt::StatusMode {
+            request: None,
+            mode: StatusMode::Online,
+        }));
+        assert_eq!(state.status_mode(), StatusMode::Online);
+        assert_eq!(
+            state.take_intents(),
+            vec![Intent::ApplyPresence(Some((PresenceState::Online, None)))]
+        );
+    }
+
+    #[test]
+    fn turning_status_control_off_gives_presence_back() {
+        let mut state = status_loaded();
+        let _ = state.update(Message::SetStatusMode(StatusMode::Offline));
+        let _ = state.take_intents();
+        state.on_event(&features(&[]));
+        assert_eq!(state.take_intents(), vec![Intent::ApplyPresence(None)]);
+    }
+
+    #[test]
+    fn turning_status_control_on_applies_the_stored_mode() {
+        let mut state = loaded();
+        state.on_event(&Event::Extras(ExtrasEvt::StatusMode {
+            request: None,
+            mode: StatusMode::Away,
+        }));
+        assert!(state.take_intents().is_empty());
+        state.on_event(&features(&[FeatureId::StatusControl]));
+        assert_eq!(
+            state.take_intents(),
+            vec![Intent::ApplyPresence(Some((
+                PresenceState::Unavailable,
+                None
+            )))]
+        );
+    }
+
+    #[test]
+    fn answer_to_older_status_change_is_ignored() {
+        let mut state = status_loaded();
+        let _ = state.update(Message::SetStatusMode(StatusMode::Away));
+        let first = match only_status(&mut state) {
+            ExtrasCmd::SetStatusMode { request, .. } => request,
+            other => panic!("expected SetStatusMode, got {other:?}"),
+        };
+        let _ = state.update(Message::SetStatusMode(StatusMode::Busy));
+        let _ = only_status(&mut state);
+        state.on_event(&Event::Extras(ExtrasEvt::StatusMode {
+            request: Some(first),
+            mode: StatusMode::Online,
+        }));
+        assert_eq!(state.status_mode(), StatusMode::Busy);
+    }
+
+    #[test]
+    fn failed_status_change_reverts_via_one_refetch() {
+        let mut state = status_loaded();
+        let _ = state.update(Message::SetStatusMode(StatusMode::Away));
+        let request = match only_status(&mut state) {
+            ExtrasCmd::SetStatusMode { request, .. } => request,
+            other => panic!("expected SetStatusMode, got {other:?}"),
+        };
+        state.on_event(&Event::Error {
+            area: Area::Extras,
+            request: Some(request),
+            kind: lattice_core::api::ErrorKind::Network,
+        });
+        assert!(state.status_failed());
+        let refetch = match only_status(&mut state) {
+            ExtrasCmd::GetStatusMode { request } => request,
+            other => panic!("expected GetStatusMode, got {other:?}"),
+        };
+        state.on_event(&Event::Extras(ExtrasEvt::StatusMode {
+            request: Some(refetch),
+            mode: StatusMode::Automatic,
+        }));
+        assert_eq!(state.status_mode(), StatusMode::Automatic);
+        assert!(state.status_failed());
+    }
+
+    #[test]
+    fn init_resets_status_mode_to_automatic() {
+        let mut state = status_loaded();
+        let _ = state.update(Message::SetStatusMode(StatusMode::Busy));
+        state.init();
+        assert_eq!(state.status_mode(), StatusMode::Automatic);
+        assert!(!state.status_failed());
+    }
+
+    #[test]
+    fn toggling_status_control_off_while_busy_gives_presence_back_once() {
+        let mut state = status_loaded();
+        let _ = state.update(Message::SetStatusMode(StatusMode::Busy));
+        let _ = state.take_outbox();
+        let _ = state.take_intents();
+        let _ = state.update(Message::Toggle(FeatureId::StatusControl, false));
+        assert_eq!(state.take_intents(), vec![Intent::ApplyPresence(None)]);
+        state.on_event(&features(&[]));
+        assert!(state.take_intents().is_empty());
+    }
+
+    #[test]
+    fn toggling_status_control_on_applies_the_stored_away_once() {
+        let mut state = loaded();
+        state.on_event(&Event::Extras(ExtrasEvt::StatusMode {
+            request: None,
+            mode: StatusMode::Away,
+        }));
+        assert!(state.take_intents().is_empty());
+        let _ = state.update(Message::Toggle(FeatureId::StatusControl, true));
+        assert_eq!(
+            state.take_intents(),
+            vec![Intent::ApplyPresence(Some((
+                PresenceState::Unavailable,
+                None
+            )))]
+        );
+        state.on_event(&features(&[FeatureId::StatusControl]));
+        assert!(state.take_intents().is_empty());
+    }
+
+    #[test]
+    fn failed_status_control_toggle_restores_presence_once() {
+        let mut state = status_loaded();
+        let _ = state.update(Message::SetStatusMode(StatusMode::Busy));
+        let _ = state.take_outbox();
+        let _ = state.take_intents();
+        let _ = state.update(Message::Toggle(FeatureId::StatusControl, false));
+        let request = match state.take_outbox().as_slice() {
+            [Command::Extras(ExtrasCmd::SetFeature { request, .. })] => *request,
+            other => panic!("expected SetFeature, got {other:?}"),
+        };
+        assert_eq!(state.take_intents(), vec![Intent::ApplyPresence(None)]);
+        state.on_event(&Event::Error {
+            area: Area::Extras,
+            request: Some(request),
+            kind: lattice_core::api::ErrorKind::Network,
+        });
+        assert!(state.take_intents().is_empty());
+        let refetch = match state.take_outbox().as_slice() {
+            [Command::Extras(ExtrasCmd::GetFeatures { request })] => *request,
+            other => panic!("expected GetFeatures, got {other:?}"),
+        };
+        state.on_event(&Event::Extras(ExtrasEvt::Features {
+            request: Some(refetch),
+            enabled: vec![FeatureId::StatusControl],
+        }));
+        assert_eq!(
+            state.take_intents(),
+            vec![Intent::ApplyPresence(Some((
+                PresenceState::Unavailable,
+                Some("Busy".to_owned())
+            )))]
+        );
+    }
+
+    #[test]
+    fn logout_resets_status_and_ignores_the_answers_in_flight() {
+        let mut state = status_loaded();
+        let _ = state.update(Message::SetStatusMode(StatusMode::Busy));
+        let request = match state.take_outbox().as_slice() {
+            [Command::Extras(ExtrasCmd::SetStatusMode { request, .. })] => *request,
+            other => panic!("expected SetStatusMode, got {other:?}"),
+        };
+        let _ = state.take_intents();
+        state.on_event(&Event::Session(SessionEvt::LoggedOut { request: None }));
+        assert_eq!(state.status_mode(), StatusMode::Automatic);
+        assert!(state.take_intents().is_empty());
+
+        state.on_event(&Event::Extras(ExtrasEvt::StatusMode {
+            request: None,
+            mode: StatusMode::Automatic,
+        }));
+        assert_eq!(state.status_mode(), StatusMode::Automatic);
+        assert!(state.take_intents().is_empty());
+        assert!(state.take_outbox().is_empty());
+
+        state.on_event(&Event::Extras(ExtrasEvt::StatusMode {
+            request: Some(request),
+            mode: StatusMode::Busy,
+        }));
+        assert_eq!(state.status_mode(), StatusMode::Automatic);
+        assert!(state.take_intents().is_empty());
+
+        state.on_event(&Event::Error {
+            area: Area::Extras,
+            request: Some(request),
+            kind: lattice_core::api::ErrorKind::Network,
+        });
+        assert!(state.take_outbox().is_empty());
+        assert!(state.take_intents().is_empty());
+        assert!(!state.status_failed());
     }
 }

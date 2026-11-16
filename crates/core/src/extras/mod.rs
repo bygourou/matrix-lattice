@@ -7,6 +7,7 @@ mod hidden;
 mod pinned;
 mod saved;
 mod sections;
+mod status;
 mod store;
 
 pub use error::ExtrasError;
@@ -97,6 +98,10 @@ impl AreaHandler for ExtrasHandler {
             } => gif::search(&self.state, request, provider, query, ctx).await,
             ExtrasCmd::FetchGifPreview { request, url } => {
                 gif::fetch_preview(&self.state, request, url, ctx).await
+            }
+            ExtrasCmd::GetStatusMode { request } => status::get(&self.state, request, ctx).await,
+            ExtrasCmd::SetStatusMode { request, mode } => {
+                status::set(&self.state, request, mode, ctx).await
             }
         }
     }

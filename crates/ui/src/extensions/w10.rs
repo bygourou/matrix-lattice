@@ -1,18 +1,22 @@
 //! Entries contributed by W10. Owned by W10.
 
 use iced::alignment::Horizontal;
-use iced::widget::container;
-use iced::{Element, Length};
+use iced::widget::{container, space};
+use iced::{Background, Border, Color, Element, Length};
 use lattice_core::api::FeatureId;
+use lattice_core::api::extras::StatusMode;
 use lattice_core::api::rooms::{RoomListFilter, RoomSort};
 
 use super::{
     ComposerTarget, ExtCtx, Extension, MenuItem, MessageTarget, RoomListTarget, RoomTarget,
-    SettingsScope, SettingsTarget, SpaceBarTarget,
+    SettingsScope, SettingsTarget, SpaceBarTarget, UserMenuTarget,
 };
-use crate::screens::extras::{Message, pinned_rooms, settings};
+use crate::screens::extras::{Message, pinned_rooms, settings, status};
 use crate::screens::room_list;
 use crate::t;
+use crate::theme::{self, Tokens};
+use crate::widgets::accessible;
+use crate::widgets::avatar;
 use crate::widgets::button;
 use crate::widgets::icon::{self, Icon};
 use crate::widgets::menu::Item;
@@ -20,6 +24,21 @@ use crate::widgets::tooltip::Position;
 
 /// Side of the Saved messages button's icon, in logical pixels.
 const SAVED_ICON_SIZE: f32 = 20.0;
+
+/// Side of the own avatar in the user menu, which the presence dot is sized from.
+const OWN_AVATAR_SIZE: f32 = 32.0;
+
+/// Width of the canvas-coloured ring around the presence dot, in logical pixels.
+const DOT_RING_WIDTH: f32 = 2.0;
+
+/// The modes offered in the user menu, in menu order.
+const MENU_MODES: [StatusMode; 5] = [
+    StatusMode::Online,
+    StatusMode::Away,
+    StatusMode::Busy,
+    StatusMode::Offline,
+    StatusMode::Automatic,
+];
 
 /// Registers the W10 entries in the extension registries.
 pub fn register(extensions: &mut super::Extensions) {
@@ -31,6 +50,8 @@ pub fn register(extensions: &mut super::Extensions) {
     extensions.space_bar.register(Box::new(SavedMessagesButton));
     extensions.room_list_sections.register(Box::new(LatestChip));
     extensions.composer_buttons.register(Box::new(GifButton));
+    extensions.user_menu.register(Box::new(StatusMenu));
+    extensions.user_avatar.register(Box::new(StatusDot));
 }
 
 /// The Features page of the user settings' Extensions tab.
@@ -250,6 +271,96 @@ impl Extension<RoomListTarget> for LatestChip {
     }
 }
 
+/// The Online, Away, Busy, Offline and Automatic choices of the user menu, with the current one
+/// marked. A failed change adds a line saying so.
+struct StatusMenu;
+
+impl Extension<UserMenuTarget> for StatusMenu {
+    fn key(&self) -> &'static str {
+        "w10.status"
+    }
+
+    fn menu_items(&self, ctx: &ExtCtx<'_>, _target: &UserMenuTarget) -> Vec<MenuItem> {
+        if !ctx.extras.is_enabled(FeatureId::StatusControl) {
+            return Vec::new();
+        }
+        let current = ctx.extras.status_mode();
+        let mut items: Vec<MenuItem> = MENU_MODES
+            .into_iter()
+            .map(|mode| {
+                let name = status::label(mode);
+                let label = if mode == current {
+                    format!("✓ {name}")
+                } else {
+                    name
+                };
+                Item::Action {
+                    label,
+                    icon: None,
+                    on_select: Some(crate::app::Message::Extras(Message::SetStatusMode(mode))),
+                    destructive: false,
+                }
+            })
+            .collect();
+        if ctx.extras.status_failed() {
+            items.push(Item::Header(t!("w10-status-failed")));
+        }
+        items
+    }
+}
+
+/// The presence dot on the own avatar in the user menu, with the StatusControl feature on. No dot
+/// for Automatic: the presence then follows the activity.
+struct StatusDot;
+
+impl Extension<UserMenuTarget> for StatusDot {
+    fn key(&self) -> &'static str {
+        "w10.status-dot"
+    }
+
+    fn view<'a>(
+        &'a self,
+        ctx: &ExtCtx<'a>,
+        _target: &UserMenuTarget,
+    ) -> Option<Element<'a, crate::app::Message>> {
+        if !ctx.extras.is_enabled(FeatureId::StatusControl) {
+            return None;
+        }
+        let mode = ctx.extras.status_mode();
+        let tokens = theme::active();
+        let fill = dot_colour(mode, &tokens)?;
+        let ring = tokens.colors.bg_canvas_default;
+        let radius = tokens.radius.full;
+        let diameter = avatar::presence_diameter(OWN_AVATAR_SIZE);
+        let dot: Element<'a, Message> = container(space())
+            .width(diameter)
+            .height(diameter)
+            .style(move |_| container::Style {
+                background: Some(Background::Color(fill)),
+                border: Border {
+                    color: ring,
+                    width: DOT_RING_WIDTH,
+                    radius: radius.into(),
+                },
+                ..container::Style::default()
+            })
+            .into();
+        Some(accessible::labelled(dot, &status::label(mode)).map(crate::app::Message::Extras))
+    }
+}
+
+/// The colour of the presence dot of `mode`, as the avatar's presence colours. None for Automatic.
+fn dot_colour(mode: StatusMode, tokens: &Tokens) -> Option<Color> {
+    let colors = &tokens.colors;
+    match mode {
+        StatusMode::Automatic => None,
+        StatusMode::Online => Some(colors.bg_success_rest),
+        StatusMode::Away => Some(colors.text_warning_primary),
+        StatusMode::Busy => Some(colors.text_critical_primary),
+        StatusMode::Offline => Some(colors.icon_tertiary),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -257,7 +368,7 @@ mod tests {
     use crate::screens::{call, extras};
     use lattice_core::api::extras::RoomListSection;
     use lattice_core::api::rooms::RoomListQuery;
-    use lattice_core::api::{Event, EventId, ExtrasEvt, RoomId, UserId};
+    use lattice_core::api::{Area, Command, Event, EventId, ExtrasCmd, ExtrasEvt, RoomId, UserId};
 
     #[test]
     fn settings_tab_registered_for_user_scope_only() {
@@ -661,6 +772,149 @@ mod tests {
                 .room_list_sections
                 .views(&ctx, &target)
                 .is_empty()
+        );
+    }
+
+    fn user() -> UserMenuTarget {
+        UserMenuTarget {
+            user: UserId::from("@me:example.org"),
+        }
+    }
+
+    /// A state with the StatusControl feature on.
+    fn status_on() -> extras::State {
+        let mut extras: extras::State = Default::default();
+        extras.on_event(&Event::Extras(ExtrasEvt::Features {
+            request: None,
+            enabled: vec![FeatureId::StatusControl],
+        }));
+        extras
+    }
+
+    #[test]
+    fn status_menu_registered_and_empty_while_feature_off() {
+        let extensions = Extensions::new();
+        assert!(extensions.user_menu.keys().contains(&"w10.status"));
+        let call: call::State = Default::default();
+        let extras: extras::State = Default::default();
+        let ctx = ExtCtx {
+            extras: &extras,
+            call: &call,
+        };
+        assert!(extensions.user_menu.menu_items(&ctx, &user()).is_empty());
+    }
+
+    #[test]
+    fn status_menu_lists_five_modes_with_current_marked() {
+        let extensions = Extensions::new();
+        let call: call::State = Default::default();
+        let mut extras = status_on();
+        extras.on_event(&Event::Extras(ExtrasEvt::StatusMode {
+            request: None,
+            mode: StatusMode::Away,
+        }));
+        let ctx = ExtCtx {
+            extras: &extras,
+            call: &call,
+        };
+        let items = extensions.user_menu.menu_items(&ctx, &user());
+        let labels: Vec<&str> = items
+            .iter()
+            .map(|item| match item {
+                Item::Action { label, .. } => label.as_str(),
+                _ => "",
+            })
+            .collect();
+        assert_eq!(labels, ["Online", "✓ Away", "Busy", "Offline", "Automatic"]);
+        let selected: Vec<StatusMode> = items
+            .iter()
+            .filter_map(|item| match item {
+                Item::Action {
+                    on_select: Some(crate::app::Message::Extras(Message::SetStatusMode(mode))),
+                    ..
+                } => Some(*mode),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(selected, MENU_MODES);
+    }
+
+    #[test]
+    fn status_menu_adds_failure_line_after_a_failed_change() {
+        let extensions = Extensions::new();
+        let call: call::State = Default::default();
+        let mut extras = status_on();
+        let _ = extras.update(Message::SetStatusMode(StatusMode::Busy));
+        let request = match extras.take_outbox().as_slice() {
+            [Command::Extras(ExtrasCmd::SetStatusMode { request, .. })] => *request,
+            other => panic!("expected SetStatusMode, got {other:?}"),
+        };
+        extras.on_event(&Event::Error {
+            area: Area::Extras,
+            request: Some(request),
+            kind: lattice_core::api::ErrorKind::Network,
+        });
+        let ctx = ExtCtx {
+            extras: &extras,
+            call: &call,
+        };
+        let items = extensions.user_menu.menu_items(&ctx, &user());
+        assert_eq!(items.len(), 6);
+        assert!(matches!(items.last(), Some(Item::Header(_))));
+    }
+
+    #[test]
+    fn status_dot_shown_for_forced_modes_only_while_feature_on() {
+        let extensions = Extensions::new();
+        assert!(extensions.user_avatar.keys().contains(&"w10.status-dot"));
+        let call: call::State = Default::default();
+        let target = user();
+        let dots = |extras: &extras::State| {
+            let ctx = ExtCtx {
+                extras,
+                call: &call,
+            };
+            extensions.user_avatar.views(&ctx, &target).len()
+        };
+
+        let mut extras: extras::State = Default::default();
+        assert_eq!(dots(&extras), 0);
+        extras.on_event(&Event::Extras(ExtrasEvt::Features {
+            request: None,
+            enabled: vec![FeatureId::StatusControl],
+        }));
+        assert_eq!(dots(&extras), 0);
+        extras.on_event(&Event::Extras(ExtrasEvt::StatusMode {
+            request: None,
+            mode: StatusMode::Busy,
+        }));
+        assert_eq!(dots(&extras), 1);
+        extras.on_event(&Event::Extras(ExtrasEvt::StatusMode {
+            request: None,
+            mode: StatusMode::Automatic,
+        }));
+        assert_eq!(dots(&extras), 0);
+    }
+
+    #[test]
+    fn dot_colour_per_mode() {
+        let tokens = theme::active();
+        assert_eq!(dot_colour(StatusMode::Automatic, &tokens), None);
+        assert_eq!(
+            dot_colour(StatusMode::Online, &tokens),
+            Some(tokens.colors.bg_success_rest)
+        );
+        assert_eq!(
+            dot_colour(StatusMode::Away, &tokens),
+            Some(tokens.colors.text_warning_primary)
+        );
+        assert_eq!(
+            dot_colour(StatusMode::Busy, &tokens),
+            Some(tokens.colors.text_critical_primary)
+        );
+        assert_eq!(
+            dot_colour(StatusMode::Offline, &tokens),
+            Some(tokens.colors.icon_tertiary)
         );
     }
 }

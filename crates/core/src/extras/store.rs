@@ -2,6 +2,7 @@
 //! kept in the keyring. Features, hidden rooms, pinned rooms, hidden room list sections, saved
 //! messages, the GIF provider and the favourite GIFs are rows of the `features`, `hidden_rooms`,
 //! `pinned_rooms`, `hidden_sections`, `saved_messages`, `gif_settings` and `gif_favourites` tables.
+//! The forced presence mode is a row of the generic `settings` table (key/value).
 //! GIF API keys are not in the store: they are in the keyring (see `gif.rs`).
 
 use std::collections::HashSet;
@@ -15,7 +16,9 @@ use matrix_sdk::ruma::TransactionId;
 use rusqlite::{Connection, OptionalExtension, params};
 
 use super::error::ExtrasError;
-use crate::api::extras::{FeatureId, Gif, GifProvider, HiddenRoom, RoomListSection, SavedMessage};
+use crate::api::extras::{
+    FeatureId, Gif, GifProvider, HiddenRoom, RoomListSection, SavedMessage, StatusMode,
+};
 use crate::api::{EventId, MxcUri, RoomId, UserId};
 use crate::ports::{PortError, SecretStore};
 
@@ -34,6 +37,7 @@ const MIGRATIONS: &[&str] = &[
     "CREATE TABLE saved_messages (room_id TEXT NOT NULL, event_id TEXT NOT NULL, room_name TEXT NOT NULL, sender TEXT NOT NULL, sender_name TEXT NOT NULL, sender_avatar TEXT, ts INTEGER NOT NULL, body TEXT NOT NULL, formatted_body TEXT, saved_at INTEGER NOT NULL, PRIMARY KEY (room_id, event_id))",
     "CREATE TABLE gif_settings (key TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL)",
     "CREATE TABLE gif_favourites (provider TEXT NOT NULL, id TEXT NOT NULL, gif TEXT NOT NULL, added_at INTEGER NOT NULL, PRIMARY KEY (provider, id))",
+    "CREATE TABLE settings (key TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL)",
 ];
 
 /// The encrypted extras store of one account. Shared between the commands and the watcher.
@@ -351,6 +355,45 @@ impl ExtrasStore {
             .collect())
     }
 
+    /// The forced presence mode of the account. Automatic when none was chosen or the stored key is
+    /// unknown.
+    pub fn status_mode(&self) -> Result<StatusMode, ExtrasError> {
+        let value = self.setting("status_mode")?;
+        Ok(value
+            .as_deref()
+            .and_then(StatusMode::from_key)
+            .unwrap_or_default())
+    }
+
+    /// Stores the forced presence mode of the account (inserts the row or updates it).
+    pub fn set_status_mode(&self, mode: StatusMode) -> Result<(), ExtrasError> {
+        self.set_setting("status_mode", mode.key())
+    }
+
+    /// The value of a setting of the account, `None` when it is not set.
+    fn setting(&self, key: &str) -> Result<Option<String>, ExtrasError> {
+        self.with_conn(|conn| {
+            conn.query_row(
+                "SELECT value FROM settings WHERE key = ?1",
+                params![key],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()
+        })
+    }
+
+    /// Stores the value of a setting of the account (inserts the row or updates it).
+    fn set_setting(&self, key: &str, value: &str) -> Result<(), ExtrasError> {
+        self.with_conn(|conn| {
+            conn.execute(
+                "INSERT INTO settings (key, value) VALUES (?1, ?2) \
+                 ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                params![key, value],
+            )
+        })?;
+        Ok(())
+    }
+
     /// Runs `f` on the connection. For the features that come later: they add their queries
     /// here, so the lock and the error mapping live in one place.
     pub(crate) fn with_conn<T>(
@@ -641,7 +684,7 @@ mod tests {
 
         let store = ExtrasStore::open(&path, KEY).unwrap();
 
-        assert_eq!(schema_version(&store), 7);
+        assert_eq!(schema_version(&store), 8);
         assert_eq!(store.enabled_features().unwrap(), vec![FeatureId::PinRooms]);
         let room = RoomId::from("!general:example.org");
         store.hide_room(&room, "General").unwrap();
@@ -668,7 +711,7 @@ mod tests {
 
         let store = ExtrasStore::open(&path, KEY).unwrap();
 
-        assert_eq!(schema_version(&store), 7);
+        assert_eq!(schema_version(&store), 8);
         assert_eq!(
             store.hidden_rooms().unwrap(),
             vec![HiddenRoom {
@@ -702,7 +745,7 @@ mod tests {
 
         let store = ExtrasStore::open(&path, KEY).unwrap();
 
-        assert_eq!(schema_version(&store), 7);
+        assert_eq!(schema_version(&store), 8);
         assert_eq!(
             store.pinned_rooms().unwrap(),
             vec![RoomId::from("!a:example.org")]
@@ -738,7 +781,7 @@ mod tests {
 
         let store = ExtrasStore::open(&path, KEY).unwrap();
 
-        assert_eq!(schema_version(&store), 7);
+        assert_eq!(schema_version(&store), 8);
         assert_eq!(
             store.hidden_sections().unwrap(),
             vec![RoomListSection::Unreads]
@@ -1163,12 +1206,80 @@ mod tests {
 
         let store = ExtrasStore::open(&path, KEY).unwrap();
 
-        assert_eq!(schema_version(&store), 7);
+        assert_eq!(schema_version(&store), 8);
         assert_eq!(store.saved_messages().unwrap().len(), 1);
         assert_eq!(store.gif_provider().unwrap(), GifProvider::Giphy);
         store
             .add_gif_favourite(&gif(GifProvider::Klipy, "a"))
             .unwrap();
         assert_eq!(store.gif_favourites().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn migration_v7_to_v8_keeps_gif_settings() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("extras.sqlite");
+        {
+            // A store written by the seventh version: every table but the generic settings one.
+            let conn = Connection::open(&path).unwrap();
+            conn.pragma_update(None, "key", KEY).unwrap();
+            for sql in &MIGRATIONS[..7] {
+                conn.execute_batch(sql).unwrap();
+            }
+            conn.pragma_update(None, "user_version", 7).unwrap();
+            conn.execute(
+                "INSERT INTO gif_settings (key, value) VALUES ('provider', 'klipy')",
+                [],
+            )
+            .unwrap();
+        }
+
+        let store = ExtrasStore::open(&path, KEY).unwrap();
+
+        assert_eq!(schema_version(&store), 8);
+        assert_eq!(store.gif_provider().unwrap(), GifProvider::Klipy);
+        assert_eq!(store.status_mode().unwrap(), StatusMode::Automatic);
+        store.set_status_mode(StatusMode::Away).unwrap();
+        assert_eq!(store.status_mode().unwrap(), StatusMode::Away);
+    }
+
+    #[test]
+    fn status_mode_defaults_to_automatic() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("extras.sqlite");
+        let store = ExtrasStore::open(&path, KEY).unwrap();
+
+        assert_eq!(store.status_mode().unwrap(), StatusMode::Automatic);
+    }
+
+    #[test]
+    fn status_mode_persists_after_reopen() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("extras.sqlite");
+        let store = ExtrasStore::open(&path, KEY).unwrap();
+        store.set_status_mode(StatusMode::Offline).unwrap();
+        store.set_status_mode(StatusMode::Busy).unwrap();
+        drop(store);
+
+        let reopened = ExtrasStore::open(&path, KEY).unwrap();
+
+        assert_eq!(reopened.status_mode().unwrap(), StatusMode::Busy);
+    }
+
+    #[test]
+    fn status_mode_unknown_key_defaults_to_automatic() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("extras.sqlite");
+        let store = ExtrasStore::open(&path, KEY).unwrap();
+        store
+            .with_conn(|conn| {
+                conn.execute(
+                    "INSERT INTO settings (key, value) VALUES ('status_mode', 'invisible')",
+                    [],
+                )
+            })
+            .unwrap();
+
+        assert_eq!(store.status_mode().unwrap(), StatusMode::Automatic);
     }
 }

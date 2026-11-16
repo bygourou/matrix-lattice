@@ -6,6 +6,7 @@ pub mod hidden_rooms;
 pub mod pinned_rooms;
 pub mod saved_messages;
 pub mod sections;
+pub mod status;
 
 use crate::registry::Page;
 
@@ -18,5 +19,6 @@ pub fn all() -> Vec<Page> {
         pinned_rooms::page(),
         saved_messages::page(),
         sections::page(),
+        status::page(),
     ]
 }
