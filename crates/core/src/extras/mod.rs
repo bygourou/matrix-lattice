@@ -2,6 +2,7 @@
 
 mod error;
 mod features;
+mod gif;
 mod hidden;
 mod pinned;
 mod saved;
@@ -70,6 +71,33 @@ impl AreaHandler for ExtrasHandler {
                 event,
             } => saved::remove(&self.state, request, room, event, ctx).await,
             ExtrasCmd::GetSavedMessages { request } => saved::get(&self.state, request, ctx).await,
+            ExtrasCmd::GetGifSettings { request } => {
+                gif::get_settings(&self.state, request, ctx).await
+            }
+            ExtrasCmd::SetGifProvider { request, provider } => {
+                gif::set_provider(&self.state, request, provider, ctx).await
+            }
+            ExtrasCmd::SetGifKey {
+                request,
+                provider,
+                key,
+            } => gif::set_key(&self.state, request, provider, key, ctx).await,
+            ExtrasCmd::AddGifFavourite { request, gif } => {
+                gif::add_favourite(&self.state, request, gif, ctx).await
+            }
+            ExtrasCmd::RemoveGifFavourite {
+                request,
+                provider,
+                id,
+            } => gif::remove_favourite(&self.state, request, provider, id, ctx).await,
+            ExtrasCmd::SearchGifs {
+                request,
+                provider,
+                query,
+            } => gif::search(&self.state, request, provider, query, ctx).await,
+            ExtrasCmd::FetchGifPreview { request, url } => {
+                gif::fetch_preview(&self.state, request, url, ctx).await
+            }
         }
     }
 

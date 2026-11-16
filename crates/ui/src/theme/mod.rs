@@ -4,6 +4,7 @@
 //! or [`system_theme_changes`] to follow it live). Bundled fonts live in [`fonts`].
 //! Views read the active tokens ([`active`]), set by the app ([`set_active`]).
 
+pub mod custom;
 pub mod fonts;
 pub mod tokens;
 

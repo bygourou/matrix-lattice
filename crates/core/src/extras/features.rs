@@ -11,6 +11,7 @@ use crate::api::{Area, Event, ExtrasEvt, RequestId, RoomId};
 use crate::ctx::CoreCtx;
 
 use super::error::ExtrasError;
+use super::gif;
 use super::hidden;
 use super::pinned;
 use super::store::{ExtrasStore, passphrase, store_path};
@@ -91,7 +92,7 @@ pub(super) async fn account_store(
 }
 
 /// The store of `user_id`, opened on a blocking thread when it is not cached yet.
-async fn open_for(
+pub(super) async fn open_for(
     state: &Arc<StoreState>,
     user_id: String,
     ctx: &CoreCtx,
@@ -189,6 +190,7 @@ async fn run_watch(state: Arc<StoreState>, ctx: CoreCtx) {
                     request: None,
                     messages: Vec::new(),
                 }));
+                ctx.emit(gif::event(None, gif::Settings::default()));
             }
         }
         if changes.changed().await.is_err() {
@@ -198,11 +200,11 @@ async fn run_watch(state: Arc<StoreState>, ctx: CoreCtx) {
 }
 
 /// Opens the store of a newly logged-in account, publishes its hidden and pinned rooms, and
-/// pushes its features, hidden rooms, pinned rooms, hidden room list sections and saved messages.
-/// Nothing is pushed when the account changed during the open: the answer would be for an account
-/// that is no longer the logged-in one.
+/// pushes its features, hidden rooms, pinned rooms, hidden room list sections, saved messages and
+/// GIF settings. Nothing is pushed when the account changed during the open: the answer would be
+/// for an account that is no longer the logged-in one.
 async fn push_at_login(state: &Arc<StoreState>, user_id: String, ctx: &CoreCtx) {
-    let result = match open_for(state, user_id, ctx).await {
+    let result = match open_for(state, user_id.clone(), ctx).await {
         Ok(store) => {
             let (state, ctx) = (Arc::clone(state), ctx.clone());
             blocking(move || {
@@ -210,18 +212,19 @@ async fn push_at_login(state: &Arc<StoreState>, user_id: String, ctx: &CoreCtx) 
                 let rooms = store.hidden_rooms()?;
                 let hidden_sections = store.hidden_sections()?;
                 let saved = store.saved_messages()?;
+                let gif = gif::push_settings(&store, ctx.secrets().as_ref(), &user_id)?;
                 if !hidden::publish(&state, &ctx, &store)? {
                     return Ok(None);
                 }
                 let ids = pinned::publish(&state, &ctx, &store)?;
-                Ok(ids.map(|ids| (enabled, rooms, hidden_sections, ids, saved)))
+                Ok(ids.map(|ids| (enabled, rooms, hidden_sections, ids, saved, gif)))
             })
             .await
         }
         Err(err) => Err(err),
     };
     match result {
-        Ok(Some((enabled, rooms, hidden_sections, ids, messages))) => {
+        Ok(Some((enabled, rooms, hidden_sections, ids, messages, gif))) => {
             ctx.emit(Event::Extras(ExtrasEvt::Features {
                 request: None,
                 enabled,
@@ -242,6 +245,7 @@ async fn push_at_login(state: &Arc<StoreState>, user_id: String, ctx: &CoreCtx) 
                 request: None,
                 messages,
             }));
+            ctx.emit(gif::event(None, gif));
         }
         Ok(None) => {}
         Err(err) => tracing::warn!(error = %err, "extras store unavailable"),

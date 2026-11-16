@@ -70,6 +70,18 @@ impl FeatureId {
     }
 }
 
+/// A secret the user typed (an API key, a password). Its `Debug` prints `<redacted>`, so a logged
+/// command never shows it.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct Secret(pub String);
+
+impl std::fmt::Debug for Secret {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("<redacted>")
+    }
+}
+
 /// Commands for the extras area.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum ExtrasCmd {
@@ -176,6 +188,65 @@ pub enum ExtrasCmd {
         /// Correlates the answer.
         request: RequestId,
     },
+    /// Reads the GIF settings of the logged-in account (provider, keys present, favourites):
+    /// answered with [`ExtrasEvt::GifSettings`].
+    GetGifSettings {
+        /// Correlates the answer.
+        request: RequestId,
+    },
+    /// Remembers the GIF provider of the account: answered with [`ExtrasEvt::GifSettings`].
+    SetGifProvider {
+        /// Correlates the answer.
+        request: RequestId,
+        /// The provider to use from now on.
+        provider: GifProvider,
+    },
+    /// Stores the API key of a provider in the keyring. `None` or an empty key deletes it:
+    /// answered with [`ExtrasEvt::GifSettings`]. Keys never leave the core.
+    SetGifKey {
+        /// Correlates the answer.
+        request: RequestId,
+        /// The provider the key belongs to.
+        provider: GifProvider,
+        /// The new key, `None` (or empty) to delete the stored one.
+        key: Option<Secret>,
+    },
+    /// Adds a GIF to the favourites. Adding it again moves it to the top: answered with
+    /// [`ExtrasEvt::GifSettings`].
+    AddGifFavourite {
+        /// Correlates the answer.
+        request: RequestId,
+        /// The GIF to keep.
+        gif: Gif,
+    },
+    /// Removes a GIF from the favourites (no-op if it is not one): answered with
+    /// [`ExtrasEvt::GifSettings`].
+    RemoveGifFavourite {
+        /// Correlates the answer.
+        request: RequestId,
+        /// The provider of the GIF.
+        provider: GifProvider,
+        /// The provider's ID of the GIF.
+        id: String,
+    },
+    /// Searches GIFs with a provider, with the API key of the logged-in account: answered with
+    /// [`ExtrasEvt::GifResults`], or with an error when the query is blank or the key is missing.
+    SearchGifs {
+        /// Correlates the answer.
+        request: RequestId,
+        /// The provider to search.
+        provider: GifProvider,
+        /// The search text, trimmed by the core; it must not be blank.
+        query: String,
+    },
+    /// Downloads the bytes of a GIF preview or full image (`https://` only, size capped): answered
+    /// with [`ExtrasEvt::GifPreview`].
+    FetchGifPreview {
+        /// Correlates the answer.
+        request: RequestId,
+        /// The `https://` URL of the image, as given by a search result.
+        url: String,
+    },
 }
 
 /// Events from the extras area.
@@ -229,6 +300,39 @@ pub enum ExtrasEvt {
         request: Option<RequestId>,
         /// The saved messages, newest saved first.
         messages: Vec<SavedMessage>,
+    },
+    /// The GIF settings of the account. `request` is `Some` when it answers a command, and `None`
+    /// when it is pushed after login, or at logout (default provider, no keys, no favourites).
+    /// Keys never leave the core: only the providers that have one are listed.
+    GifSettings {
+        /// The request being answered, if any.
+        request: Option<RequestId>,
+        /// The provider the account uses.
+        provider: GifProvider,
+        /// The providers with a non-empty API key stored, in [`GifProvider::ALL`] order.
+        has_key: Vec<GifProvider>,
+        /// The favourite GIFs of all providers, newest added first.
+        favourites: Vec<Gif>,
+    },
+    /// The results of a GIF search, in the order the provider gave them.
+    GifResults {
+        /// The request being answered.
+        request: RequestId,
+        /// The provider that answered.
+        provider: GifProvider,
+        /// The trimmed query that was searched.
+        query: String,
+        /// The GIFs found; items without a usable `https://` image are left out.
+        gifs: Vec<Gif>,
+    },
+    /// The bytes of a GIF image asked by [`ExtrasCmd::FetchGifPreview`].
+    GifPreview {
+        /// The request being answered.
+        request: RequestId,
+        /// The URL that was fetched.
+        url: String,
+        /// The image bytes, at most 10 MiB.
+        bytes: Vec<u8>,
     },
 }
 
@@ -324,5 +428,78 @@ impl RoomListSection {
     /// The section with this key, `None` for an unknown key.
     pub fn from_key(key: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|section| section.key() == key)
+    }
+}
+
+/// A GIF provider of the GIF picker (W10). Giphy is the default.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+pub enum GifProvider {
+    /// Giphy (`api.giphy.com`).
+    #[default]
+    Giphy,
+    /// Klipy (`api.klipy.com`).
+    Klipy,
+}
+
+impl GifProvider {
+    /// Every provider, in the order the UI lists them.
+    pub const ALL: [GifProvider; 2] = [GifProvider::Giphy, GifProvider::Klipy];
+
+    /// The stable key of the provider, as stored on disk.
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Giphy => "giphy",
+            Self::Klipy => "klipy",
+        }
+    }
+
+    /// The provider with this key, `None` for an unknown key.
+    pub fn from_key(key: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|provider| provider.key() == key)
+    }
+}
+
+/// One image of a GIF: where it is, and its size in pixels (0 when the provider did not say).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct GifImage {
+    /// The `https://` URL of the image.
+    pub url: String,
+    /// The width in pixels, 0 when unknown.
+    pub width: u32,
+    /// The height in pixels, 0 when unknown.
+    pub height: u32,
+    /// The MIME type, from the URL extension (`image/gif` or `image/webp`).
+    pub mime: String,
+}
+
+/// A GIF found by a search, or kept as a favourite.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Gif {
+    /// The provider the GIF comes from.
+    pub provider: GifProvider,
+    /// The provider's ID of the GIF.
+    pub id: String,
+    /// The title of the GIF (may be empty).
+    pub title: String,
+    /// The small image shown in the picker.
+    pub preview: GifImage,
+    /// The image inserted in the composer.
+    pub full: GifImage,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_logged_key_command_does_not_show_the_key() {
+        let command = ExtrasCmd::SetGifKey {
+            request: RequestId::next(),
+            provider: GifProvider::Giphy,
+            key: Some(Secret("abc".to_owned())),
+        };
+        let line = format!("{command:?}");
+        assert!(!line.contains("abc"), "{line}");
+        assert!(line.contains("<redacted>"), "{line}");
     }
 }

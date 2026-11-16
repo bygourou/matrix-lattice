@@ -1,7 +1,8 @@
 //! The encrypted extras store (W10): one SQLCipher file per account, with a random passphrase
-//! kept in the keyring. Features, hidden rooms, pinned rooms, hidden room list sections and saved
-//! messages are rows of the `features`, `hidden_rooms`, `pinned_rooms`, `hidden_sections` and
-//! `saved_messages` tables.
+//! kept in the keyring. Features, hidden rooms, pinned rooms, hidden room list sections, saved
+//! messages, the GIF provider and the favourite GIFs are rows of the `features`, `hidden_rooms`,
+//! `pinned_rooms`, `hidden_sections`, `saved_messages`, `gif_settings` and `gif_favourites` tables.
+//! GIF API keys are not in the store: they are in the keyring (see `gif.rs`).
 
 use std::collections::HashSet;
 use std::fmt::Write as _;
@@ -11,10 +12,10 @@ use std::sync::{Mutex, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use matrix_sdk::ruma::TransactionId;
-use rusqlite::{Connection, params};
+use rusqlite::{Connection, OptionalExtension, params};
 
 use super::error::ExtrasError;
-use crate::api::extras::{FeatureId, HiddenRoom, RoomListSection, SavedMessage};
+use crate::api::extras::{FeatureId, Gif, GifProvider, HiddenRoom, RoomListSection, SavedMessage};
 use crate::api::{EventId, MxcUri, RoomId, UserId};
 use crate::ports::{PortError, SecretStore};
 
@@ -31,6 +32,8 @@ const MIGRATIONS: &[&str] = &[
     "CREATE TABLE pinned_rooms (room_id TEXT PRIMARY KEY NOT NULL, position INTEGER NOT NULL)",
     "CREATE TABLE hidden_sections (section TEXT PRIMARY KEY NOT NULL)",
     "CREATE TABLE saved_messages (room_id TEXT NOT NULL, event_id TEXT NOT NULL, room_name TEXT NOT NULL, sender TEXT NOT NULL, sender_name TEXT NOT NULL, sender_avatar TEXT, ts INTEGER NOT NULL, body TEXT NOT NULL, formatted_body TEXT, saved_at INTEGER NOT NULL, PRIMARY KEY (room_id, event_id))",
+    "CREATE TABLE gif_settings (key TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL)",
+    "CREATE TABLE gif_favourites (provider TEXT NOT NULL, id TEXT NOT NULL, gif TEXT NOT NULL, added_at INTEGER NOT NULL, PRIMARY KEY (provider, id))",
 ];
 
 /// The encrypted extras store of one account. Shared between the commands and the watcher.
@@ -277,6 +280,77 @@ impl ExtrasStore {
         })
     }
 
+    /// The GIF provider the account uses. Giphy when none was chosen or the stored key is unknown.
+    pub fn gif_provider(&self) -> Result<GifProvider, ExtrasError> {
+        let value = self.with_conn(|conn| {
+            conn.query_row(
+                "SELECT value FROM gif_settings WHERE key = 'provider'",
+                [],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()
+        })?;
+        Ok(value
+            .as_deref()
+            .and_then(GifProvider::from_key)
+            .unwrap_or_default())
+    }
+
+    /// Stores the GIF provider of the account (inserts the row or updates it).
+    pub fn set_gif_provider(&self, provider: GifProvider) -> Result<(), ExtrasError> {
+        self.with_conn(|conn| {
+            conn.execute(
+                "INSERT INTO gif_settings (key, value) VALUES (?1, ?2) \
+                 ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                params!["provider", provider.key()],
+            )
+        })?;
+        Ok(())
+    }
+
+    /// Adds a GIF to the favourites, or replaces it when it is already one. Either way it moves to
+    /// the top: `added_at` is the current time, or one millisecond past the newest favourite when
+    /// several are added in the same millisecond, so the order is always the order of the calls.
+    pub fn add_gif_favourite(&self, gif: &Gif) -> Result<(), ExtrasError> {
+        let json = serde_json::to_string(gif)?;
+        let now = now_millis();
+        self.with_conn(|conn| {
+            conn.execute(
+                "INSERT INTO gif_favourites (provider, id, gif, added_at) VALUES (?1, ?2, ?3, \
+                 MAX(?4, (SELECT COALESCE(MAX(added_at), -1) + 1 FROM gif_favourites))) \
+                 ON CONFLICT(provider, id) DO UPDATE SET gif = excluded.gif, \
+                 added_at = excluded.added_at",
+                params![gif.provider.key(), gif.id.as_str(), json.as_str(), now],
+            )
+        })?;
+        Ok(())
+    }
+
+    /// Removes a GIF from the favourites. Does nothing when it is not one.
+    pub fn remove_gif_favourite(&self, provider: GifProvider, id: &str) -> Result<(), ExtrasError> {
+        self.with_conn(|conn| {
+            conn.execute(
+                "DELETE FROM gif_favourites WHERE provider = ?1 AND id = ?2",
+                params![provider.key(), id],
+            )
+        })?;
+        Ok(())
+    }
+
+    /// The favourite GIFs of all providers, newest added first. A row that does not parse as a GIF
+    /// is skipped.
+    pub fn gif_favourites(&self) -> Result<Vec<Gif>, ExtrasError> {
+        let rows = self.with_conn(|conn| {
+            let mut stmt = conn.prepare("SELECT gif FROM gif_favourites ORDER BY added_at DESC")?;
+            let rows = stmt.query_map([], |row| row.get::<_, String>(0))?;
+            rows.collect::<rusqlite::Result<Vec<_>>>()
+        })?;
+        Ok(rows
+            .iter()
+            .filter_map(|json| serde_json::from_str(json).ok())
+            .collect())
+    }
+
     /// Runs `f` on the connection. For the features that come later: they add their queries
     /// here, so the lock and the error mapping live in one place.
     pub(crate) fn with_conn<T>(
@@ -383,13 +457,15 @@ fn new_password() -> String {
     )
 }
 
-fn keyring_error(err: PortError) -> ExtrasError {
+/// The keyring failure as an extras error.
+pub(super) fn keyring_error(err: PortError) -> ExtrasError {
     ExtrasError::Keyring(err.to_string())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::api::extras::GifImage;
     use crate::test_util::MemorySecrets;
 
     const KEY: &str = "correct-horse-battery";
@@ -565,7 +641,7 @@ mod tests {
 
         let store = ExtrasStore::open(&path, KEY).unwrap();
 
-        assert_eq!(schema_version(&store), 5);
+        assert_eq!(schema_version(&store), 7);
         assert_eq!(store.enabled_features().unwrap(), vec![FeatureId::PinRooms]);
         let room = RoomId::from("!general:example.org");
         store.hide_room(&room, "General").unwrap();
@@ -592,7 +668,7 @@ mod tests {
 
         let store = ExtrasStore::open(&path, KEY).unwrap();
 
-        assert_eq!(schema_version(&store), 5);
+        assert_eq!(schema_version(&store), 7);
         assert_eq!(
             store.hidden_rooms().unwrap(),
             vec![HiddenRoom {
@@ -626,7 +702,7 @@ mod tests {
 
         let store = ExtrasStore::open(&path, KEY).unwrap();
 
-        assert_eq!(schema_version(&store), 5);
+        assert_eq!(schema_version(&store), 7);
         assert_eq!(
             store.pinned_rooms().unwrap(),
             vec![RoomId::from("!a:example.org")]
@@ -662,7 +738,7 @@ mod tests {
 
         let store = ExtrasStore::open(&path, KEY).unwrap();
 
-        assert_eq!(schema_version(&store), 5);
+        assert_eq!(schema_version(&store), 7);
         assert_eq!(
             store.hidden_sections().unwrap(),
             vec![RoomListSection::Unreads]
@@ -891,5 +967,208 @@ mod tests {
         store.unpin_room(&a).unwrap();
 
         assert_eq!(store.pinned_rooms().unwrap(), vec![b]);
+    }
+
+    /// A GIF of `provider` with `id`, with the same images for the preview and the full size.
+    fn gif(provider: GifProvider, id: &str) -> Gif {
+        let image = GifImage {
+            url: format!("https://media.example.org/{id}.gif"),
+            width: 320,
+            height: 240,
+            mime: "image/gif".to_owned(),
+        };
+        Gif {
+            provider,
+            id: id.to_owned(),
+            title: format!("title of {id}"),
+            preview: image.clone(),
+            full: image,
+        }
+    }
+
+    #[test]
+    fn gif_provider_defaults_to_giphy() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("extras.sqlite");
+        let store = ExtrasStore::open(&path, KEY).unwrap();
+
+        assert_eq!(store.gif_provider().unwrap(), GifProvider::Giphy);
+    }
+
+    #[test]
+    fn gif_provider_persists_after_reopen() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("extras.sqlite");
+        let store = ExtrasStore::open(&path, KEY).unwrap();
+        store.set_gif_provider(GifProvider::Klipy).unwrap();
+        store.set_gif_provider(GifProvider::Giphy).unwrap();
+        store.set_gif_provider(GifProvider::Klipy).unwrap();
+        drop(store);
+
+        let reopened = ExtrasStore::open(&path, KEY).unwrap();
+
+        assert_eq!(reopened.gif_provider().unwrap(), GifProvider::Klipy);
+    }
+
+    #[test]
+    fn gif_provider_unknown_key_defaults_to_giphy() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("extras.sqlite");
+        let store = ExtrasStore::open(&path, KEY).unwrap();
+        store
+            .with_conn(|conn| {
+                conn.execute(
+                    "INSERT INTO gif_settings (key, value) VALUES ('provider', 'removed-provider')",
+                    [],
+                )
+            })
+            .unwrap();
+
+        assert_eq!(store.gif_provider().unwrap(), GifProvider::Giphy);
+    }
+
+    #[test]
+    fn gif_favourites_newest_first() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("extras.sqlite");
+        let store = ExtrasStore::open(&path, KEY).unwrap();
+        // Several adds may share a millisecond: `added_at` is monotonic, so the order stays the call order.
+        store
+            .add_gif_favourite(&gif(GifProvider::Giphy, "a"))
+            .unwrap();
+        store
+            .add_gif_favourite(&gif(GifProvider::Klipy, "b"))
+            .unwrap();
+        store
+            .add_gif_favourite(&gif(GifProvider::Giphy, "c"))
+            .unwrap();
+
+        let ids: Vec<String> = store
+            .gif_favourites()
+            .unwrap()
+            .into_iter()
+            .map(|gif| gif.id)
+            .collect();
+
+        assert_eq!(ids, vec!["c", "b", "a"]);
+    }
+
+    #[test]
+    fn gif_favourite_added_again_moves_to_top() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("extras.sqlite");
+        let store = ExtrasStore::open(&path, KEY).unwrap();
+        store
+            .add_gif_favourite(&gif(GifProvider::Giphy, "a"))
+            .unwrap();
+        store
+            .add_gif_favourite(&gif(GifProvider::Giphy, "b"))
+            .unwrap();
+        let mut again = gif(GifProvider::Giphy, "a");
+        again.title = "renamed".to_owned();
+
+        store.add_gif_favourite(&again).unwrap();
+
+        // One row per (provider, id): the newest copy, on top.
+        assert_eq!(
+            store.gif_favourites().unwrap(),
+            vec![again, gif(GifProvider::Giphy, "b")]
+        );
+    }
+
+    #[test]
+    fn same_id_of_two_providers_is_two_favourites() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("extras.sqlite");
+        let store = ExtrasStore::open(&path, KEY).unwrap();
+
+        store
+            .add_gif_favourite(&gif(GifProvider::Giphy, "same"))
+            .unwrap();
+        store
+            .add_gif_favourite(&gif(GifProvider::Klipy, "same"))
+            .unwrap();
+
+        assert_eq!(store.gif_favourites().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn remove_gif_favourite_deletes_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("extras.sqlite");
+        let store = ExtrasStore::open(&path, KEY).unwrap();
+        store
+            .add_gif_favourite(&gif(GifProvider::Giphy, "a"))
+            .unwrap();
+        store
+            .add_gif_favourite(&gif(GifProvider::Giphy, "b"))
+            .unwrap();
+
+        store.remove_gif_favourite(GifProvider::Giphy, "a").unwrap();
+        store.remove_gif_favourite(GifProvider::Giphy, "a").unwrap();
+        // Same ID, other provider: not removed.
+        store.remove_gif_favourite(GifProvider::Klipy, "b").unwrap();
+
+        assert_eq!(
+            store.gif_favourites().unwrap(),
+            vec![gif(GifProvider::Giphy, "b")]
+        );
+    }
+
+    #[test]
+    fn gif_favourites_skip_unreadable_rows() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("extras.sqlite");
+        let store = ExtrasStore::open(&path, KEY).unwrap();
+        store
+            .add_gif_favourite(&gif(GifProvider::Giphy, "a"))
+            .unwrap();
+        store
+            .with_conn(|conn| {
+                conn.execute(
+                    "INSERT INTO gif_favourites (provider, id, gif, added_at) \
+                     VALUES ('giphy', 'broken', 'not json', 0)",
+                    [],
+                )
+            })
+            .unwrap();
+
+        assert_eq!(
+            store.gif_favourites().unwrap(),
+            vec![gif(GifProvider::Giphy, "a")]
+        );
+    }
+
+    #[test]
+    fn migration_v5_to_v7_keeps_saved_messages() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("extras.sqlite");
+        {
+            // A store written by the fifth version: every table but the GIF ones.
+            let conn = Connection::open(&path).unwrap();
+            conn.pragma_update(None, "key", KEY).unwrap();
+            for sql in &MIGRATIONS[..5] {
+                conn.execute_batch(sql).unwrap();
+            }
+            conn.pragma_update(None, "user_version", 5).unwrap();
+            conn.execute(
+                "INSERT INTO saved_messages (room_id, event_id, room_name, sender, sender_name, \
+                 sender_avatar, ts, body, formatted_body, saved_at) \
+                 VALUES ('!r:example.org', '$a', 'General', '@alice:example.org', 'Alice', NULL, \
+                 1, 'hello', NULL, 1)",
+                [],
+            )
+            .unwrap();
+        }
+
+        let store = ExtrasStore::open(&path, KEY).unwrap();
+
+        assert_eq!(schema_version(&store), 7);
+        assert_eq!(store.saved_messages().unwrap().len(), 1);
+        assert_eq!(store.gif_provider().unwrap(), GifProvider::Giphy);
+        store
+            .add_gif_favourite(&gif(GifProvider::Klipy, "a"))
+            .unwrap();
+        assert_eq!(store.gif_favourites().unwrap().len(), 1);
     }
 }

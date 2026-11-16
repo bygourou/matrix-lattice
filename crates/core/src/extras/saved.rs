@@ -78,7 +78,7 @@ async fn save_and_read(
     if features::logged_in_user(ctx).as_deref() != Some(owner.as_str()) {
         return Err(ExtrasError::NoAccount);
     }
-    let store = features::account_store(state, ctx).await?;
+    let store = features::open_for(state, owner.clone(), ctx).await?;
     let messages = features::blocking(move || {
         store.save_message(&message)?;
         store.saved_messages()
@@ -98,12 +98,18 @@ async fn remove_and_read(
     event: EventId,
     ctx: &CoreCtx,
 ) -> Result<Vec<SavedMessage>, ExtrasError> {
-    let store = features::account_store(state, ctx).await?;
-    features::blocking(move || {
+    let owner = features::logged_in_user(ctx).ok_or(ExtrasError::NoAccount)?;
+    let store = features::open_for(state, owner.clone(), ctx).await?;
+    let messages = features::blocking(move || {
         store.remove_saved_message(&room, &event)?;
         store.saved_messages()
     })
-    .await
+    .await?;
+    // The account may have changed during the write: its answer must not go to another account.
+    if features::logged_in_user(ctx).as_deref() != Some(owner.as_str()) {
+        return Err(ExtrasError::NoAccount);
+    }
+    Ok(messages)
 }
 
 /// The saved messages of the logged-in account.

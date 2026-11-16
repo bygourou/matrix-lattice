@@ -2,7 +2,9 @@
 
 use std::collections::BTreeSet;
 
-use lattice_core::api::extras::{HiddenRoom, PinnedRoom, RoomListSection, SavedMessage};
+use lattice_core::api::extras::{
+    Gif, GifImage, GifProvider, HiddenRoom, PinnedRoom, RoomListSection, SavedMessage,
+};
 use lattice_core::api::{EventId, FeatureId, RoomId, UserId};
 
 /// No feature on: the account as it is after login.
@@ -183,5 +185,66 @@ fn saved_message(
         body: body.to_owned(),
         formatted_body: None,
         saved_at_ms: ts_ms + 1_000,
+    }
+}
+
+/// The features on for the GIF picker pages: the GifPicker feature.
+pub fn gif_picker_on() -> BTreeSet<FeatureId> {
+    [FeatureId::GifPicker].into_iter().collect()
+}
+
+/// No provider has a key stored.
+pub fn gif_keys_none() -> Vec<GifProvider> {
+    Vec::new()
+}
+
+/// Giphy has a key stored.
+pub fn gif_keys_giphy() -> Vec<GifProvider> {
+    vec![GifProvider::Giphy]
+}
+
+/// Three favourite GIFs, newest added first.
+pub fn gif_favourites() -> Vec<Gif> {
+    vec![
+        giphy_gif("gf1", "Cat jumping"),
+        giphy_gif("gf2", "Thumbs up"),
+        giphy_gif("gf3", "Applause"),
+    ]
+}
+
+/// The six GIFs a search for "cat" finds, in the order Giphy gave them.
+pub fn gif_search_hits() -> Vec<Gif> {
+    [
+        ("s1", "Cat jumping"),
+        ("s2", "Cat wash"),
+        ("s3", "Sleepy cat"),
+        ("s4", "Cat typing"),
+        ("s5", "Cat dance"),
+        ("s6", ""),
+    ]
+    .into_iter()
+    .map(|(id, title)| giphy_gif(id, title))
+    .collect()
+}
+
+/// A Giphy GIF with a preview and a full image on `media.giphy.com`. An empty title is kept as
+/// it is: the picker names such a GIF "GIF".
+fn giphy_gif(id: &str, title: &str) -> Gif {
+    Gif {
+        provider: GifProvider::Giphy,
+        id: id.to_owned(),
+        title: title.to_owned(),
+        preview: GifImage {
+            url: format!("https://media.giphy.com/media/{id}/200w.gif"),
+            width: 200,
+            height: 150,
+            mime: "image/gif".to_owned(),
+        },
+        full: GifImage {
+            url: format!("https://media.giphy.com/media/{id}/giphy.gif"),
+            width: 480,
+            height: 360,
+            mime: "image/gif".to_owned(),
+        },
     }
 }

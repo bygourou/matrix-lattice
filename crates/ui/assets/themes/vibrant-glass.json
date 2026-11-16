@@ -1,0 +1,43 @@
+{
+  "id": "bundled:vibrant-glass",
+  "name": "Vibrant Glass",
+  "author": "Kaynooo#8080",
+  "description": "Simple customizable glassmorphism theme (ported to Element Web).",
+  "overrides": [
+    { "token": "cpd-color-bg-canvas-default", "value": "rgba(0, 0, 0, 0.5)" },
+    { "token": "cpd-color-bg-canvas-default-level-1", "value": "rgba(0, 0, 0, 0.2)" },
+    { "token": "cpd-color-bg-subtle-primary", "value": "rgba(0, 0, 0, 0.2)" },
+    { "token": "cpd-color-bg-subtle-secondary", "value": "rgba(0, 0, 0, 0.2)" },
+    { "token": "cpd-color-bg-subtle-secondary-level-0", "value": "rgba(0, 0, 0, 0.75)" },
+    { "token": "cpd-color-bg-action-primary-rest", "value": "rgb(72, 222, 233)" },
+    { "token": "cpd-color-bg-action-primary-hovered", "value": "rgb(72, 222, 233)" },
+    { "token": "cpd-color-bg-action-primary-pressed", "value": "rgb(72, 222, 233)" },
+    { "token": "cpd-color-bg-action-secondary-rest", "value": "rgba(0, 0, 0, 0.5)" },
+    { "token": "cpd-color-bg-action-secondary-hovered", "value": "rgba(0, 0, 0, 0.2)" },
+    { "token": "cpd-color-bg-action-secondary-pressed", "value": "rgba(0, 0, 0, 0.75)" },
+    { "token": "cpd-color-bg-action-tertiary-rest", "value": "rgba(0, 0, 0, 0.5)" },
+    { "token": "cpd-color-bg-action-tertiary-hovered", "value": "rgba(0, 0, 0, 0.2)" },
+    { "token": "cpd-color-bg-accent-rest", "value": "rgb(72, 222, 233)" },
+    { "token": "cpd-color-bg-accent-hovered", "value": "rgb(72, 222, 233)" },
+    { "token": "cpd-color-bg-accent-pressed", "value": "rgb(72, 222, 233)" },
+    { "token": "cpd-color-text-primary", "value": "rgb(255, 255, 255)" },
+    { "token": "cpd-color-text-secondary", "value": "rgb(204, 204, 204)" },
+    { "token": "cpd-color-text-disabled", "value": "rgb(187, 187, 187)" },
+    { "token": "cpd-color-text-action-accent", "value": "rgb(72, 222, 233)" },
+    { "token": "cpd-color-text-link-external", "value": "rgb(72, 222, 233)" },
+    { "token": "cpd-color-text-on-solid-primary", "value": "rgb(0, 0, 0)" },
+    { "token": "cpd-color-text-action-primary", "value": "rgb(0, 0, 0)" },
+    { "token": "cpd-color-icon-primary", "value": "rgb(255, 255, 255)" },
+    { "token": "cpd-color-icon-secondary", "value": "rgb(204, 204, 204)" },
+    { "token": "cpd-color-icon-accent-primary", "value": "rgb(72, 222, 233)" },
+    { "token": "cpd-color-icon-on-solid-primary", "value": "rgb(0, 0, 0)" },
+    { "token": "cpd-color-border-interactive-primary", "value": "rgba(255, 255, 255, 0.18)" },
+    { "token": "cpd-color-border-interactive-secondary", "value": "rgba(255, 255, 255, 0.1)" },
+    { "token": "cpd-color-border-interactive-hovered", "value": "rgba(255, 255, 255, 0.28)" }
+  ],
+  "background": {
+    "Gradient": { "from": "rgb(72, 222, 233)", "to": "rgb(0, 0, 0)" }
+  },
+  "glass": true,
+  "blurred_background": false
+}

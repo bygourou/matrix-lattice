@@ -7,12 +7,13 @@ use lattice_core::api::FeatureId;
 use lattice_core::api::rooms::{RoomListFilter, RoomSort};
 
 use super::{
-    ExtCtx, Extension, MenuItem, MessageTarget, RoomListTarget, RoomTarget, SettingsScope,
-    SettingsTarget, SpaceBarTarget,
+    ComposerTarget, ExtCtx, Extension, MenuItem, MessageTarget, RoomListTarget, RoomTarget,
+    SettingsScope, SettingsTarget, SpaceBarTarget,
 };
 use crate::screens::extras::{Message, pinned_rooms, settings};
 use crate::screens::room_list;
 use crate::t;
+use crate::widgets::button;
 use crate::widgets::icon::{self, Icon};
 use crate::widgets::menu::Item;
 use crate::widgets::tooltip::Position;
@@ -29,6 +30,7 @@ pub fn register(extensions: &mut super::Extensions) {
     extensions.space_bar.register(Box::new(PinnedRoomsSlot));
     extensions.space_bar.register(Box::new(SavedMessagesButton));
     extensions.room_list_sections.register(Box::new(LatestChip));
+    extensions.composer_buttons.register(Box::new(GifButton));
 }
 
 /// The Features page of the user settings' Extensions tab.
@@ -185,6 +187,38 @@ impl Extension<SpaceBarTarget> for SavedMessagesButton {
             .into();
         Some(centred.map(crate::app::Message::Extras))
     }
+}
+
+/// The GIF button of the composer bar, with the GifPicker feature on. It opens the GIF picker
+/// for the room and thread the composer writes to.
+struct GifButton;
+
+impl Extension<ComposerTarget> for GifButton {
+    fn key(&self) -> &'static str {
+        "w10.gif"
+    }
+
+    fn view<'a>(
+        &'a self,
+        ctx: &ExtCtx<'a>,
+        target: &ComposerTarget,
+    ) -> Option<Element<'a, crate::app::Message>> {
+        if !ctx.extras.is_enabled(FeatureId::GifPicker) {
+            return None;
+        }
+        Some(button::labelled(
+            button::tertiary(&t!("w10-gif-button"), Some(open_gif_picker_message(target))),
+            &t!("w10-gif-picker"),
+        ))
+    }
+}
+
+/// The message that opens the GIF picker for the composer `target`.
+fn open_gif_picker_message(target: &ComposerTarget) -> crate::app::Message {
+    crate::app::Message::Extras(Message::OpenGifPicker(
+        target.room.clone(),
+        target.thread.clone(),
+    ))
 }
 
 /// The Latest chip at the end of the room list's chips, with the RoomListSections feature on and
@@ -535,6 +569,52 @@ mod tests {
             call: &call,
         };
         assert!(extensions.space_bar.views(&ctx, &target).is_empty());
+    }
+
+    #[test]
+    fn gif_button_shown_only_when_the_feature_is_on() {
+        let extensions = Extensions::new();
+        assert!(extensions.composer_buttons.keys().contains(&"w10.gif"));
+        let call: call::State = Default::default();
+        let mut extras: extras::State = Default::default();
+        let target = ComposerTarget {
+            room: RoomId::from("!room:example.org"),
+            thread: None,
+            text: String::new(),
+        };
+
+        let ctx = ExtCtx {
+            extras: &extras,
+            call: &call,
+        };
+        assert!(extensions.composer_buttons.views(&ctx, &target).is_empty());
+
+        extras.on_event(&Event::Extras(ExtrasEvt::Features {
+            request: None,
+            enabled: vec![FeatureId::GifPicker],
+        }));
+        let ctx = ExtCtx {
+            extras: &extras,
+            call: &call,
+        };
+        assert_eq!(extensions.composer_buttons.views(&ctx, &target).len(), 1);
+    }
+
+    #[test]
+    fn gif_button_message_carries_the_composer_room_and_thread() {
+        let thread = EventId::from("$root:example.org");
+        let target = ComposerTarget {
+            room: RoomId::from("!room:example.org"),
+            thread: Some(thread.clone()),
+            text: String::new(),
+        };
+        match open_gif_picker_message(&target) {
+            crate::app::Message::Extras(Message::OpenGifPicker(room, opened_thread)) => {
+                assert_eq!(room, RoomId::from("!room:example.org"));
+                assert_eq!(opened_thread, Some(thread));
+            }
+            _ => panic!("the GIF button must open the GIF picker"),
+        }
     }
 
     #[test]
