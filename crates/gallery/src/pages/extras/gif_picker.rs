@@ -9,10 +9,11 @@
 //! message right after the query.
 
 use std::collections::BTreeSet;
+use std::sync::Arc;
 
 use iced::widget::container;
 use iced::{Element, Length};
-use lattice_core::api::extras::{Gif, GifProvider};
+use lattice_core::api::extras::{Gif, GifBytes, GifProvider};
 use lattice_core::api::{
     Area, Command, ErrorKind, Event, ExtrasCmd, ExtrasEvt, FeatureId, RequestId, RoomId,
 };
@@ -29,12 +30,20 @@ const PICKER_WIDTH: f32 = 480.0;
 const ROOM: &str = "!general:example.org";
 
 /// The page, with fixtures `no_key` (Giphy, no key stored), `favourites` (a key stored, three
-/// favourites, empty query), `results` (the query "cat" searched) and `key_editor` (the gear of
-/// Giphy open).
+/// favourites, empty query), `results` (the query "cat" searched), `key_editor` (the gear of
+/// Giphy open), `downloading` (a favourite picked, its full image not yet answered) and
+/// `download_failed` (a favourite picked, the core refuses its full image).
 pub fn page() -> Page {
     Page {
         name: "extras_gif_picker",
-        fixtures: &["no_key", "favourites", "results", "key_editor"],
+        fixtures: &[
+            "no_key",
+            "favourites",
+            "results",
+            "key_editor",
+            "downloading",
+            "download_failed",
+        ],
         build,
     }
 }
@@ -58,6 +67,11 @@ fn new_page(fixture: &str) -> GifPickerPage {
             ..GifPickerPage::with_defaults()
         },
     };
+    match fixture {
+        "downloading" => page.downloads = DownloadAnswer::Hold,
+        "download_failed" => page.downloads = DownloadAnswer::Refuse,
+        _ => {}
+    }
     page.state.init();
     page.answer_outbox();
     let _ = page
@@ -67,9 +81,21 @@ fn new_page(fixture: &str) -> GifPickerPage {
     match fixture {
         "results" => page.send(Message::GifSearch("cat".to_owned())),
         "key_editor" => page.send(Message::OpenGifKeys(GifProvider::Giphy)),
+        "downloading" | "download_failed" => page.send(Message::PickGif(0)),
         _ => {}
     }
     page
+}
+
+/// How the fake core answers a `DownloadGif` command.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum DownloadAnswer {
+    /// The full image comes back as the animated GIF fixture.
+    Send,
+    /// The core keeps the download pending: the screen shows the downloading line.
+    Hold,
+    /// The core refuses the download: the screen shows the failure line.
+    Refuse,
 }
 
 /// The page: the screen, its messages wrapped as [`PageMsg`], and the core it talks to.
@@ -84,6 +110,8 @@ struct GifPickerPage {
     keys: Vec<GifProvider>,
     /// The favourite GIFs the fake core stores for the account, newest added first.
     favourites: Vec<Gif>,
+    /// How the fake core answers the download of a picked GIF.
+    downloads: DownloadAnswer,
     /// The searches typed so far: the number of the latest one is its generation.
     searches: u64,
     /// Commands queued since the last [`PageView::take_log`].
@@ -99,6 +127,7 @@ impl GifPickerPage {
             provider: GifProvider::Giphy,
             keys: Vec::new(),
             favourites: Vec::new(),
+            downloads: DownloadAnswer::Send,
             searches: 0,
             log: Vec::new(),
         }
@@ -208,6 +237,18 @@ impl GifPickerPage {
                         bytes: animated_gif(),
                     }));
                 }
+                ExtrasCmd::DownloadGif { request, gif } => match self.downloads {
+                    DownloadAnswer::Send => {
+                        self.state.on_event(&Event::Extras(ExtrasEvt::GifFile {
+                            request,
+                            name: format!("{}.gif", gif.id),
+                            mime: "image/gif".to_owned(),
+                            bytes: GifBytes(Arc::new(animated_gif())),
+                        }));
+                    }
+                    DownloadAnswer::Hold => {}
+                    DownloadAnswer::Refuse => self.refuse(request),
+                },
                 _ => {}
             }
         }
@@ -383,6 +424,38 @@ mod tests {
         page.send(Message::CloseGifKeys);
         let out = harness::transcript(&mut page, None).expect("dump");
         assert!(!out.contains("Giphy API key"), "{out}");
+    }
+
+    #[test]
+    fn picking_a_gif_asks_the_core_for_the_full_image() {
+        let mut page = new_page("favourites");
+        page.take_log();
+        page.send(Message::PickGif(0));
+        let log = page.take_log();
+        assert!(
+            log.iter().any(|line| line.contains("DownloadGif")),
+            "{log:?}"
+        );
+        let out = harness::transcript(&mut page, None).expect("dump");
+        assert!(!out.contains("Downloading the GIF..."), "{out}");
+        assert!(!out.contains("Could not download the GIF."), "{out}");
+    }
+
+    #[test]
+    fn a_download_in_progress_shows_the_downloading_line() {
+        let out = dump("downloading");
+        assert!(out.contains("Downloading the GIF..."), "{out}");
+        assert!(!out.contains("Could not download the GIF."), "{out}");
+    }
+
+    #[test]
+    fn a_refused_download_shows_the_failure_line() {
+        let out = dump("download_failed");
+        assert!(
+            out.contains("Could not download the GIF. Try again."),
+            "{out}"
+        );
+        assert!(!out.contains("Downloading the GIF..."), "{out}");
     }
 
     #[test]

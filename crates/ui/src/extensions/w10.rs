@@ -211,7 +211,8 @@ impl Extension<SpaceBarTarget> for SavedMessagesButton {
 }
 
 /// The GIF button of the composer bar, with the GifPicker feature on. It opens the GIF picker
-/// for the room and thread the composer writes to.
+/// for the room the composer writes to. Not offered in a thread: a downloaded GIF is attached to
+/// the main composer only.
 struct GifButton;
 
 impl Extension<ComposerTarget> for GifButton {
@@ -224,7 +225,7 @@ impl Extension<ComposerTarget> for GifButton {
         ctx: &ExtCtx<'a>,
         target: &ComposerTarget,
     ) -> Option<Element<'a, crate::app::Message>> {
-        if !ctx.extras.is_enabled(FeatureId::GifPicker) {
+        if target.thread.is_some() || !ctx.extras.is_enabled(FeatureId::GifPicker) {
             return None;
         }
         Some(button::labelled(
@@ -726,6 +727,27 @@ mod tests {
             }
             _ => panic!("the GIF button must open the GIF picker"),
         }
+    }
+
+    #[test]
+    fn gif_button_is_not_offered_in_a_thread() {
+        let extensions = Extensions::new();
+        let call: call::State = Default::default();
+        let mut extras: extras::State = Default::default();
+        extras.on_event(&Event::Extras(ExtrasEvt::Features {
+            request: None,
+            enabled: vec![FeatureId::GifPicker],
+        }));
+        let target = ComposerTarget {
+            room: RoomId::from("!room:example.org"),
+            thread: Some(EventId::from("$root:example.org")),
+            text: String::new(),
+        };
+        let ctx = ExtCtx {
+            extras: &extras,
+            call: &call,
+        };
+        assert!(extensions.composer_buttons.views(&ctx, &target).is_empty());
     }
 
     #[test]

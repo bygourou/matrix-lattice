@@ -12,7 +12,7 @@ use reqwest::StatusCode;
 use serde_json::Value;
 use url::Url;
 
-use crate::api::extras::{FeatureId, Gif, GifImage, GifProvider, Secret};
+use crate::api::extras::{FeatureId, Gif, GifBytes, GifImage, GifProvider, Secret};
 use crate::api::{Area, Event, ExtrasEvt, RequestId};
 use crate::ctx::CoreCtx;
 use crate::ports::SecretStore;
@@ -25,10 +25,18 @@ use super::store::{ExtrasStore, keyring_error};
 const SEARCH_LIMIT: u32 = 24;
 /// The time one request to a provider or a preview server may take.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
+/// The time a full GIF download may take in all: it is bigger than a preview.
+const FULL_TIMEOUT: Duration = Duration::from_secs(120);
+/// The time a full GIF download may wait between two reads of its body.
+const READ_TIMEOUT: Duration = Duration::from_secs(20);
 /// The size of the largest answer of a provider that is read.
 const MAX_JSON_BYTES: usize = 1024 * 1024;
 /// The size of the largest image that is downloaded.
 const MAX_PREVIEW_BYTES: usize = 10 * 1024 * 1024;
+/// The size of the largest full GIF that is downloaded to be sent.
+const MAX_GIF_BYTES: usize = 20 * 1024 * 1024;
+/// The number of characters of the GIF ID kept in the file name of a download.
+const MAX_NAME_CHARS: usize = 100;
 /// The number of redirects followed by a preview download. Each target must be an allowed host.
 const MAX_REDIRECTS: usize = 5;
 /// The domains of the GIF providers: their hosts and the subdomains of them are allowed.
@@ -38,11 +46,36 @@ const GIPHY_SEARCH: &str = "https://api.giphy.com/v1/gifs/search";
 /// The Klipy search endpoint.
 const KLIPY_SEARCH: &str = "https://api.klipy.com/v2/search";
 
-/// The HTTP client of the provider answers, built once. It follows no redirect. Its build error is
-/// kept, so that every request fails the same way.
-static API_CLIENT: OnceLock<Result<reqwest::Client, String>> = OnceLock::new();
-/// The HTTP client of the preview downloads, built once. Its build error is kept as well.
-static PREVIEW_CLIENT: OnceLock<Result<reqwest::Client, String>> = OnceLock::new();
+/// The HTTP client of the provider answers. It follows no redirect.
+static API_CLIENT: ClientSlot = ClientSlot::new(api_client);
+/// The HTTP client of the preview downloads.
+static PREVIEW_CLIENT: ClientSlot = ClientSlot::new(preview_client);
+/// The HTTP client of the full GIF downloads: a longer total timeout and a read timeout.
+static FULL_CLIENT: ClientSlot = ClientSlot::new(full_client);
+
+/// An HTTP client, built on first use by `build`. A build error is kept, so that every request
+/// fails the same way.
+struct ClientSlot {
+    cell: OnceLock<Result<reqwest::Client, String>>,
+    build: fn() -> Result<reqwest::Client, String>,
+}
+
+impl ClientSlot {
+    const fn new(build: fn() -> Result<reqwest::Client, String>) -> Self {
+        Self {
+            cell: OnceLock::new(),
+            build,
+        }
+    }
+
+    /// The client, or the error that building it gave.
+    fn get(&'static self) -> Result<&'static reqwest::Client, ExtrasError> {
+        self.cell
+            .get_or_init(self.build)
+            .as_ref()
+            .map_err(|err| ExtrasError::Network(err.clone()))
+    }
+}
 
 /// The settings of an account, as the UI sees them.
 #[derive(Debug, Default, PartialEq)]
@@ -182,13 +215,79 @@ pub(super) async fn fetch_preview(
     url: String,
     ctx: &CoreCtx,
 ) {
-    match fetch_image(state, &url, ctx).await {
+    match fetch_image(state, &url, MAX_PREVIEW_BYTES, &PREVIEW_CLIENT, ctx).await {
         Ok(bytes) => ctx.emit(Event::Extras(ExtrasEvt::GifPreview {
             request,
             url,
             bytes,
         })),
         Err(err) => ctx.error(Area::Extras, Some(request), err.kind()),
+    }
+}
+
+/// Handles `ExtrasCmd::DownloadGif`: checks the GIF, downloads its full image (at most
+/// [`MAX_GIF_BYTES`]) and answers with the file, named after the GIF.
+pub(super) async fn download(state: &Arc<StoreState>, request: RequestId, gif: Gif, ctx: &CoreCtx) {
+    match download_full(state, &gif, ctx).await {
+        Ok((name, mime, bytes)) => ctx.emit(Event::Extras(ExtrasEvt::GifFile {
+            request,
+            name,
+            mime,
+            bytes: GifBytes(Arc::new(bytes)),
+        })),
+        Err(err) => ctx.error(Area::Extras, Some(request), err.kind()),
+    }
+}
+
+/// The file name, MIME type and bytes of the full image of `gif`. The MIME type is checked before
+/// the download, so that no request is sent for a file that cannot be named.
+async fn download_full(
+    state: &Arc<StoreState>,
+    gif: &Gif,
+    ctx: &CoreCtx,
+) -> Result<(String, String, Vec<u8>), ExtrasError> {
+    valid_gif(gif)?;
+    let name = file_name(&gif.id, &gif.full.mime)?;
+    let bytes = fetch_image(state, &gif.full.url, MAX_GIF_BYTES, &FULL_CLIENT, ctx).await?;
+    Ok((name, gif.full.mime.clone(), bytes))
+}
+
+/// The file name of a GIF: its ID without the characters that a file name should not carry (at
+/// most [`MAX_NAME_CHARS`] of them), then the extension of `mime`. A stem that Windows reserves
+/// (`CON`, `COM1`...) gets a `_` in front. `InvalidGif` for a MIME type that is not `image/gif` or
+/// `image/webp`.
+fn file_name(id: &str, mime: &str) -> Result<String, ExtrasError> {
+    let extension = match mime {
+        "image/gif" => "gif",
+        "image/webp" => "webp",
+        _ => return Err(ExtrasError::InvalidGif),
+    };
+    let stem: String = id
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
+        .take(MAX_NAME_CHARS)
+        .collect();
+    let stem = if stem.is_empty() { "gif" } else { &stem };
+    if is_windows_reserved(stem) {
+        return Ok(format!("_{stem}.{extension}"));
+    }
+    Ok(format!("{stem}.{extension}"))
+}
+
+/// Whether `stem` is a device name Windows reserves, whatever the case: `CON`, `PRN`, `AUX`, `NUL`,
+/// `COM1` to `COM9` and `LPT1` to `LPT9`.
+fn is_windows_reserved(stem: &str) -> bool {
+    let upper = stem.to_ascii_uppercase();
+    match upper.as_str() {
+        "CON" | "PRN" | "AUX" | "NUL" => true,
+        _ => {
+            let number = upper
+                .strip_prefix("COM")
+                .or_else(|| upper.strip_prefix("LPT"));
+            number.is_some_and(|digits| {
+                digits.len() == 1 && digits.as_bytes()[0].is_ascii_digit() && digits != "0"
+            })
+        }
     }
 }
 
@@ -503,25 +602,37 @@ fn number(value: Option<&Value>) -> u32 {
     parsed.unwrap_or(0)
 }
 
-/// The client `cell` holds, built with `redirect` on first use, or the error that building it gave.
-fn client(
-    cell: &'static OnceLock<Result<reqwest::Client, String>>,
-    redirect: fn() -> reqwest::redirect::Policy,
-) -> Result<&'static reqwest::Client, ExtrasError> {
-    cell.get_or_init(|| build_client(redirect()))
-        .as_ref()
-        .map_err(|err| ExtrasError::Network(err.clone()))
+/// The client of the provider answers: no redirect, the request timeout.
+fn api_client() -> Result<reqwest::Client, String> {
+    build_client(reqwest::redirect::Policy::none(), REQUEST_TIMEOUT, None)
 }
 
-/// Builds a client with a timeout and the given redirect rule.
-fn build_client(redirect: reqwest::redirect::Policy) -> Result<reqwest::Client, String> {
+/// The client of the previews: the request timeout, and the redirects of [`preview_redirect`].
+fn preview_client() -> Result<reqwest::Client, String> {
+    build_client(preview_redirect(), REQUEST_TIMEOUT, None)
+}
+
+/// The client of the full GIFs: the longer [`FULL_TIMEOUT`], a [`READ_TIMEOUT`] between reads, and
+/// the redirects of [`preview_redirect`].
+fn full_client() -> Result<reqwest::Client, String> {
+    build_client(preview_redirect(), FULL_TIMEOUT, Some(READ_TIMEOUT))
+}
+
+/// Builds a client with the total `timeout`, an optional read timeout, and the `redirect` rule.
+fn build_client(
+    redirect: reqwest::redirect::Policy,
+    timeout: Duration,
+    read_timeout: Option<Duration>,
+) -> Result<reqwest::Client, String> {
     let user_agent = format!("{} ({})", brand::APP_NAME, brand::APP_URL);
-    reqwest::Client::builder()
+    let mut builder = reqwest::Client::builder()
         .user_agent(user_agent)
-        .timeout(REQUEST_TIMEOUT)
-        .redirect(redirect)
-        .build()
-        .map_err(|err| err.without_url().to_string())
+        .timeout(timeout)
+        .redirect(redirect);
+    if let Some(read_timeout) = read_timeout {
+        builder = builder.read_timeout(read_timeout);
+    }
+    builder.build().map_err(|err| err.without_url().to_string())
 }
 
 /// The redirects of a preview: followed only to an allowed host, at most [`MAX_REDIRECTS`].
@@ -585,26 +696,28 @@ async fn read_capped(response: reqwest::Response, cap: usize) -> Result<Vec<u8>,
 
 /// Fetches a JSON answer of a provider, at most [`MAX_JSON_BYTES`].
 async fn get_json(url: Url) -> Result<Value, ExtrasError> {
-    let client = client(&API_CLIENT, reqwest::redirect::Policy::none)?;
+    let client = API_CLIENT.get()?;
     let response = client.get(url).send().await.map_err(network)?;
     check_status(response.status())?;
     let body = read_capped(response, MAX_JSON_BYTES).await?;
     serde_json::from_slice(&body).map_err(|err| ExtrasError::Provider(err.to_string()))
 }
 
-/// Downloads the preview at `raw` for the account with its GIF picker on. The answer must still
-/// belong to that account when it is ready.
+/// Downloads the image at `raw` with `client`, for the account with its GIF picker on, at most
+/// `cap` bytes. The answer must still belong to that account when it is ready.
 async fn fetch_image(
     state: &Arc<StoreState>,
     raw: &str,
+    cap: usize,
+    client: &'static ClientSlot,
     ctx: &CoreCtx,
 ) -> Result<Vec<u8>, ExtrasError> {
     let url = preview_url(raw)?;
     let owner = picker_owner(state, ctx).await?;
-    let client = client(&PREVIEW_CLIENT, preview_redirect)?;
+    let client = client.get()?;
     let response = client.get(url).send().await.map_err(network)?;
     check_status(response.status())?;
-    let bytes = read_capped(response, MAX_PREVIEW_BYTES).await?;
+    let bytes = read_capped(response, cap).await?;
     still_owner(ctx, &owner)?;
     Ok(bytes)
 }
@@ -653,6 +766,7 @@ mod tests {
             }) => *r == request,
             Event::Extras(ExtrasEvt::GifResults { request: r, .. }) => *r == request,
             Event::Extras(ExtrasEvt::GifPreview { request: r, .. }) => *r == request,
+            Event::Extras(ExtrasEvt::GifFile { request: r, .. }) => *r == request,
             Event::Error {
                 request: Some(r), ..
             } => *r == request,
@@ -1399,6 +1513,199 @@ mod tests {
             read_capped(too_big, 99).await,
             Err(ExtrasError::TooLarge)
         ));
+    }
+
+    #[tokio::test]
+    async fn read_capped_refuses_a_gif_over_the_gif_cap() {
+        let server = wiremock::MockServer::start().await;
+        wiremock::Mock::given(wiremock::matchers::any())
+            .respond_with(wiremock::ResponseTemplate::new(200).set_body_bytes(vec![
+                7u8;
+                MAX_GIF_BYTES
+                    + 1
+            ]))
+            .mount(&server)
+            .await;
+        let response = reqwest::Client::new()
+            .get(server.uri())
+            .send()
+            .await
+            .unwrap();
+        assert!(matches!(
+            read_capped(response, MAX_GIF_BYTES).await,
+            Err(ExtrasError::TooLarge)
+        ));
+    }
+
+    #[test]
+    fn file_name_keeps_the_id_and_the_extension() {
+        assert_eq!(file_name("abc-1_2", "image/gif").unwrap(), "abc-1_2.gif");
+        assert_eq!(file_name("abc", "image/webp").unwrap(), "abc.webp");
+        assert_eq!(file_name("../x y/", "image/gif").unwrap(), "xy.gif");
+        assert_eq!(file_name("", "image/gif").unwrap(), "gif.gif");
+        assert_eq!(file_name("!!", "image/gif").unwrap(), "gif.gif");
+        let long = "a".repeat(300);
+        let name = file_name(&long, "image/gif").unwrap();
+        assert_eq!(name.len(), MAX_NAME_CHARS + ".gif".len());
+    }
+
+    #[test]
+    fn file_name_prefixes_windows_reserved_stems() {
+        for id in ["CON", "prn", "Aux", "nul", "COM1", "com9", "LPT1", "lpt9"] {
+            assert_eq!(
+                file_name(id, "image/gif").unwrap(),
+                format!("_{id}.gif"),
+                "{id}"
+            );
+        }
+        // Not reserved: COM0 and LPT0 are not device names, nor are longer names.
+        for id in ["COM0", "CONSOLE", "COM10", "abc"] {
+            assert_eq!(
+                file_name(id, "image/gif").unwrap(),
+                format!("{id}.gif"),
+                "{id}"
+            );
+        }
+    }
+
+    #[test]
+    fn file_name_refuses_other_mime_types() {
+        for mime in ["image/png", "video/mp4", "image/gif; charset=x", ""] {
+            assert!(
+                matches!(file_name("abc", mime), Err(ExtrasError::InvalidGif)),
+                "{mime}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn download_refuses_a_mime_type_that_cannot_be_named() {
+        let dir = tempfile::tempdir().unwrap();
+        let (ctx, mut rx) = new_ctx(dir.path());
+        let download = RequestId::next();
+        let mut gif = sample("abc");
+        gif.full.mime = "image/png".to_owned();
+
+        let answer = send(
+            &ExtrasHandler::default(),
+            &ctx,
+            &mut rx,
+            ExtrasCmd::DownloadGif {
+                request: download,
+                gif,
+            },
+            download,
+        )
+        .await;
+
+        assert_eq!(
+            answer,
+            Some(Event::Error {
+                area: Area::Extras,
+                request: Some(download),
+                kind: ErrorKind::Other(ExtrasError::InvalidGif.to_string()),
+            })
+        );
+    }
+
+    #[tokio::test]
+    async fn download_refuses_a_full_url_that_is_not_https_or_not_a_provider() {
+        let server = MatrixMockServer::new().await;
+        let dir = tempfile::tempdir().unwrap();
+        let (ctx, mut rx) = new_ctx(dir.path());
+        ctx.set_client(Some(server.client_builder().build().await));
+        let handler = ExtrasHandler::default();
+        enable_picker(&handler, &ctx, &mut rx).await;
+
+        // Refused before any request: the URL is checked with the GIF, not fetched.
+        for url in [
+            "http://media.giphy.com/x.gif",
+            "https://evil.example.com/x.gif",
+        ] {
+            let download = RequestId::next();
+            let mut gif = sample("abc");
+            gif.full.url = url.to_owned();
+
+            let answer = send(
+                &handler,
+                &ctx,
+                &mut rx,
+                ExtrasCmd::DownloadGif {
+                    request: download,
+                    gif,
+                },
+                download,
+            )
+            .await;
+
+            assert_eq!(
+                answer,
+                Some(Event::Error {
+                    area: Area::Extras,
+                    request: Some(download),
+                    kind: ErrorKind::Other(ExtrasError::InvalidGif.to_string()),
+                }),
+                "{url}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn download_refuses_when_picker_is_off() {
+        let server = MatrixMockServer::new().await;
+        let dir = tempfile::tempdir().unwrap();
+        let (ctx, mut rx) = new_ctx(dir.path());
+        ctx.set_client(Some(server.client_builder().build().await));
+        let download = RequestId::next();
+
+        let answer = send(
+            &ExtrasHandler::default(),
+            &ctx,
+            &mut rx,
+            ExtrasCmd::DownloadGif {
+                request: download,
+                gif: sample("abc"),
+            },
+            download,
+        )
+        .await;
+
+        assert_eq!(
+            answer,
+            Some(Event::Error {
+                area: Area::Extras,
+                request: Some(download),
+                kind: ErrorKind::Other(ExtrasError::FeatureOff.to_string()),
+            })
+        );
+    }
+
+    #[tokio::test]
+    async fn download_without_account_needs_login() {
+        let dir = tempfile::tempdir().unwrap();
+        let (ctx, mut rx) = new_ctx(dir.path());
+        let download = RequestId::next();
+
+        let answer = send(
+            &ExtrasHandler::default(),
+            &ctx,
+            &mut rx,
+            ExtrasCmd::DownloadGif {
+                request: download,
+                gif: sample("abc"),
+            },
+            download,
+        )
+        .await;
+
+        assert_eq!(
+            answer,
+            Some(Event::Error {
+                area: Area::Extras,
+                request: Some(download),
+                kind: ErrorKind::Auth,
+            })
+        );
     }
 
     #[test]

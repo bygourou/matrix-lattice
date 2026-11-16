@@ -1,7 +1,8 @@
 //! The GIF picker page of the extras dialog (W10.11a2): a provider dropdown, a search field
 //! (sent once the typing paused for [`DEBOUNCE`]), a grid of animated previews, the favourites
 //! while the query is empty, a star on each preview to keep it, and a gear opening the API key
-//! editor of the provider. A click on a preview only records it as picked: sending it is 10.11b.
+//! editor of the provider. A click on a preview asks the core for its full image, which is then
+//! attached to the composer the page was opened for (the dialog closes).
 //!
 //! The screen never fetches. It asks the core for the search and for the preview bytes, and
 //! decodes the bytes on the blocking pool through [`ImageView`]. The frame clock runs only while
@@ -21,6 +22,7 @@ use crate::t;
 use crate::theme;
 use crate::widgets::accessible;
 use crate::widgets::button;
+use crate::widgets::composer::Attachment;
 use crate::widgets::dropdown::dropdown;
 use crate::widgets::icon::{Icon, icon, icon_button_labelled};
 use crate::widgets::media::image::{self, ImageView};
@@ -45,6 +47,14 @@ pub struct GifTarget {
     pub room: RoomId,
     /// The thread root of the composer, `None` for the main timeline.
     pub thread: Option<EventId>,
+}
+
+/// The download of a picked GIF, awaited. Only its answer attaches the GIF.
+struct Download {
+    /// The request awaited.
+    request: RequestId,
+    /// The composer the GIF goes to, as it was when the GIF was picked.
+    target: GifTarget,
 }
 
 /// One preview of the grid.
@@ -98,8 +108,10 @@ pub struct GifState {
     favourite_tiles: Vec<Tile>,
     /// The serial of the next tile.
     next_serial: u64,
-    /// The GIF the user clicked last.
-    picked: Option<Gif>,
+    /// The download of the GIF the user clicked last, while it is awaited.
+    download: Option<Download>,
+    /// Whether the last download failed.
+    download_error: bool,
     /// The API key editor, when open.
     key_editor: Option<KeyEditor>,
     /// The decodes started by the answers, taken by the app after each update.
@@ -170,11 +182,6 @@ impl State {
         self.gif.target.as_ref()
     }
 
-    /// The GIF the user clicked last, if any.
-    pub fn picked_gif(&self) -> Option<&Gif> {
-        self.gif.picked.as_ref()
-    }
-
     /// Whether the frame clock is wanted: the page is open and an animated preview is shown.
     pub fn wants_frames(&self) -> bool {
         self.gif.wants_frames()
@@ -188,6 +195,7 @@ impl State {
         self.gif.key_editor = None;
         self.gif.last_tick = None;
         self.gif.search_latest = None;
+        self.gif.clear_download();
         self.gif.results.clear();
         self.gif.favourite_tiles.clear();
         self.sync_gif();
@@ -199,7 +207,7 @@ impl State {
         self.overlay_page = OverlayPage::GifPicker;
         self.gif.open = true;
         self.gif.target = Some(GifTarget { room, thread });
-        self.gif.picked = None;
+        self.gif.clear_download();
         self.intents.push(super::Intent::OpenOverlay);
         self.queue_gif(|request| ExtrasCmd::GetGifSettings { request });
         self.rebuild_favourite_tiles();
@@ -322,11 +330,40 @@ impl State {
         self.sync_gif();
     }
 
-    /// The user clicked the preview of the tile `serial`: its GIF is recorded as picked.
+    /// The user clicked the preview of the tile `serial`: its full image is downloaded, for the
+    /// composer the page was opened for. A pick while another download is awaited replaces it.
     pub(super) fn pick_gif(&mut self, serial: u64) {
-        if let Some(gif) = self.tile_gif(serial) {
-            self.gif.picked = Some(gif);
-        }
+        let (Some(gif), Some(target)) = (self.tile_gif(serial), self.gif.target.clone()) else {
+            return;
+        };
+        let request = RequestId::next();
+        self.gif.download = Some(Download { request, target });
+        self.gif.download_error = false;
+        self.outbox
+            .push(Command::Extras(ExtrasCmd::DownloadGif { request, gif }));
+        self.sync_gif();
+    }
+
+    /// The full image of the picked GIF, with the composer it goes to. Nothing when `request` is
+    /// not the download awaited (the page was closed, or another GIF was picked since). The bytes
+    /// are shared, not copied.
+    pub(super) fn gif_file(
+        &mut self,
+        request: RequestId,
+        name: &str,
+        mime: &str,
+        bytes: &Arc<Vec<u8>>,
+    ) -> Option<(GifTarget, Attachment)> {
+        let download = self
+            .gif
+            .download
+            .take_if(|download| download.request == request)?;
+        let attachment = Attachment {
+            name: name.to_owned(),
+            mime: mime.to_owned(),
+            data: Arc::clone(bytes),
+        };
+        Some((download.target, attachment))
     }
 
     /// The user clicked the gear of a provider: its key editor opens, empty.
@@ -485,6 +522,11 @@ impl State {
             || self.gif.search_latest == Some(request)
             || self
                 .gif
+                .download
+                .as_ref()
+                .is_some_and(|download| download.request == request)
+            || self
+                .gif
                 .results
                 .iter()
                 .chain(self.gif.favourite_tiles.iter())
@@ -510,6 +552,14 @@ impl State {
             self.gif.search_latest = None;
             self.gif.search_error = true;
             self.gif.results.clear();
+        } else if self
+            .gif
+            .download
+            .as_ref()
+            .is_some_and(|download| download.request == request)
+        {
+            self.gif.download = None;
+            self.gif.download_error = true;
         } else {
             for tile in self
                 .gif
@@ -594,6 +644,12 @@ impl GifState {
     /// Whether `gif` is one of the favourites.
     fn is_favourite(&self, gif: &Gif) -> bool {
         self.favourites.iter().any(|fav| same_gif(fav, gif))
+    }
+
+    /// Drops the download awaited and its error: the page was closed, or the account changed.
+    pub(super) fn clear_download(&mut self) {
+        self.download = None;
+        self.download_error = false;
     }
 }
 
@@ -684,8 +740,10 @@ pub fn view(state: &State) -> Element<'_, Message> {
             .into()
         }));
     }
-    if gif.picked.is_some() {
-        lines.push(secondary(t!("w10-gif-picked")));
+    if gif.download.is_some() {
+        lines.push(secondary(t!("w10-gif-downloading")));
+    } else if gif.download_error {
+        lines.push(critical(t!("w10-gif-download-failed")));
     }
     scrollable(column(lines).spacing(tokens.space.x2).width(Length::Fill))
         .width(Length::Fill)
@@ -1019,7 +1077,7 @@ mod tests {
         let mut state = with_result("a");
         let serial = state.gif.results[0].serial;
         let _ = state.update(Message::PickGif(serial));
-        assert!(state.picked_gif().is_some());
+        assert!(state.gif.download.is_some());
         state.overlay_closed();
         assert!(!state.gif.open);
         assert!(!state.gif.wants_frames());
@@ -1100,5 +1158,107 @@ mod tests {
         state.overlay_closed();
         state.gif_results(search, &[gif("late")]);
         assert!(state.gif.results.is_empty());
+    }
+
+    /// The request of the single download queued.
+    fn download_request(state: &mut State) -> RequestId {
+        match queued(state).as_slice() {
+            [ExtrasCmd::DownloadGif { request, .. }] => *request,
+            other => panic!("expected one DownloadGif, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn pick_downloads_the_full_gif_for_the_composer_room() {
+        let mut state = with_result("a");
+        let serial = state.gif.results[0].serial;
+        let _ = state.update(Message::PickGif(serial));
+        match queued(&mut state).as_slice() {
+            [ExtrasCmd::DownloadGif { request, gif }] => {
+                assert_eq!(gif.id, "a");
+                assert_eq!(gif.full.url, "https://media.example/a/full.gif");
+                assert!(state.gif_awaits(*request));
+            }
+            other => panic!("expected one DownloadGif, got {other:?}"),
+        }
+        let target = state.gif.download.as_ref().map(|download| &download.target);
+        assert_eq!(
+            target,
+            Some(&GifTarget {
+                room: RoomId::from("!a:example.org"),
+                thread: None,
+            })
+        );
+    }
+
+    #[test]
+    fn the_downloaded_gif_goes_to_its_composer_once() {
+        let mut state = with_result("a");
+        let serial = state.gif.results[0].serial;
+        let _ = state.update(Message::PickGif(serial));
+        let request = download_request(&mut state);
+        let bytes = Arc::new(vec![1, 2, 3]);
+        let (target, attachment) = state
+            .gif_file(request, "a.gif", "image/gif", &bytes)
+            .expect("the answer is the one awaited");
+        assert_eq!(target.room, RoomId::from("!a:example.org"));
+        assert_eq!(
+            attachment,
+            Attachment::new("a.gif", "image/gif", vec![1, 2, 3])
+        );
+        assert!(Arc::ptr_eq(&attachment.data, &bytes));
+        assert!(!state.gif_awaits(request));
+        assert!(
+            state
+                .gif_file(request, "a.gif", "image/gif", &Arc::new(vec![]))
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn logging_out_drops_the_download_awaited() {
+        let mut state = with_result("a");
+        let serial = state.gif.results[0].serial;
+        let _ = state.update(Message::PickGif(serial));
+        let request = download_request(&mut state);
+        state.gif.clear_download();
+        assert!(!state.gif_awaits(request));
+        assert!(
+            state
+                .gif_file(request, "a.gif", "image/gif", &Arc::new(vec![1]))
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn a_download_answer_after_a_newer_pick_or_the_close_is_ignored() {
+        let mut state = with_result("a");
+        let serial = state.gif.results[0].serial;
+        let _ = state.update(Message::PickGif(serial));
+        let first = download_request(&mut state);
+        let _ = state.update(Message::PickGif(serial));
+        let second = download_request(&mut state);
+        let file = |state: &mut State, request| {
+            state.gif_file(request, "a.gif", "image/gif", &Arc::new(vec![1]))
+        };
+        assert!(file(&mut state, first).is_none());
+        state.overlay_closed();
+        assert!(file(&mut state, second).is_none());
+    }
+
+    #[test]
+    fn a_failed_download_shows_the_error_and_a_new_pick_clears_it() {
+        let mut state = with_result("a");
+        let serial = state.gif.results[0].serial;
+        let _ = state.update(Message::PickGif(serial));
+        let request = download_request(&mut state);
+        assert!(state.gif_awaits(request));
+        state.gif_error(request);
+        assert!(state.gif.download.is_none());
+        assert!(state.gif.download_error);
+        assert!(!state.gif_awaits(request));
+        let _ = state.update(Message::PickGif(serial));
+        assert!(!state.gif.download_error);
+        assert!(state.gif.download.is_some());
     }
 }

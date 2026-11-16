@@ -1,5 +1,7 @@
 //! Extras contract: native mods, off by default (W10). Owned by one workstream; append-only.
 
+use std::sync::Arc;
+
 use serde::{Deserialize, Serialize};
 
 use super::{EventId, MxcUri, RequestId, RoomId, UserId};
@@ -247,6 +249,14 @@ pub enum ExtrasCmd {
         /// The `https://` URL of the image, as given by a search result.
         url: String,
     },
+    /// Downloads the full image of a GIF of a search result, to send it: answered with
+    /// [`ExtrasEvt::GifFile`]. Needs the GIF picker on; the image is at most 20 MiB.
+    DownloadGif {
+        /// Correlates the answer.
+        request: RequestId,
+        /// The GIF to download, as the search gave it.
+        gif: Gif,
+    },
     /// Reads the forced presence mode of the logged-in account: answered with
     /// [`ExtrasEvt::StatusMode`].
     GetStatusMode {
@@ -347,6 +357,17 @@ pub enum ExtrasEvt {
         url: String,
         /// The image bytes, at most 10 MiB.
         bytes: Vec<u8>,
+    },
+    /// The full image of a GIF asked by [`ExtrasCmd::DownloadGif`], ready to send.
+    GifFile {
+        /// The request being answered.
+        request: RequestId,
+        /// A file name made of the GIF ID and the extension of its MIME type (`gif` or `webp`).
+        name: String,
+        /// The MIME type of the image (`image/gif` or `image/webp`).
+        mime: String,
+        /// The image bytes, at most 20 MiB.
+        bytes: GifBytes,
     },
     /// The forced presence mode of the account. `request` is `Some` when it answers a command, and
     /// `None` when it is pushed after login, or at logout (`Automatic`).
@@ -507,6 +528,29 @@ pub struct Gif {
     pub preview: GifImage,
     /// The image inserted in the composer.
     pub full: GifImage,
+}
+
+/// The bytes of a downloaded GIF, shared so that an event can be cloned without copying them. Its
+/// `Debug` prints the size only, never the bytes. Serialized as a plain byte sequence.
+#[derive(Clone, PartialEq, Eq)]
+pub struct GifBytes(pub Arc<Vec<u8>>);
+
+impl std::fmt::Debug for GifBytes {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "GifBytes({} bytes)", self.0.len())
+    }
+}
+
+impl Serialize for GifBytes {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        self.0.as_slice().serialize(serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for GifBytes {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        Vec::<u8>::deserialize(deserializer).map(|bytes| Self(Arc::new(bytes)))
+    }
 }
 
 /// The presence mode the user forces from the own avatar (W10 status control). `Automatic` forces

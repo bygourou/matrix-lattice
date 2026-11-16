@@ -26,6 +26,7 @@ use lattice_core::api::{
 };
 
 use crate::t;
+use crate::widgets::composer::Attachment;
 use crate::widgets::media::image;
 
 /// Screen state.
@@ -173,7 +174,8 @@ pub enum Message {
     /// The user clicked the star of a GIF tile: its GIF joins the favourites, or leaves them
     /// (the number is the tile's serial).
     ToggleGifFavourite(u64),
-    /// The user clicked a GIF tile: its GIF is recorded as picked (the number is the serial).
+    /// The user clicked a GIF tile: its full image is downloaded to be attached (the number is the
+    /// serial).
     PickGif(u64),
     /// The answer of a preview decode (the number is the preview's serial).
     GifImage(u64, image::Message),
@@ -210,6 +212,14 @@ pub enum Intent {
     },
     /// Opens the extras dialog (the saved messages button of the space bar).
     OpenOverlay,
+    /// Attaches a downloaded GIF to the composer its picker was opened for, and closes the
+    /// dialog.
+    AttachGif {
+        /// The composer the picker was opened for.
+        target: gif_picker::GifTarget,
+        /// The GIF's image, named after the GIF.
+        attachment: Attachment,
+    },
 }
 
 impl State {
@@ -466,6 +476,7 @@ impl State {
                 self.status_latest = None;
                 self.status_reverting = false;
                 self.status_error = false;
+                self.gif.clear_download();
             }
             // An answer to an older change would undo a later one, even after the later one
             // was answered: only the latest change's answer (or, before any change, the first
@@ -609,6 +620,19 @@ impl State {
             }
             Event::Extras(ExtrasEvt::GifPreview { request, bytes, .. }) => {
                 self.gif_preview(*request, bytes)
+            }
+            Event::Extras(ExtrasEvt::GifFile {
+                request,
+                name,
+                mime,
+                bytes,
+            }) => {
+                if self.gif_awaits(*request)
+                    && let Some((target, attachment)) =
+                        self.gif_file(*request, name, mime, &bytes.0)
+                {
+                    self.intents.push(Intent::AttachGif { target, attachment });
+                }
             }
             Event::Error {
                 area: Area::Extras,
