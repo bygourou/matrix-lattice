@@ -1033,7 +1033,7 @@ impl State {
             id,
             range,
             severity: Severity::Info,
-            stroke: Stroke::Solid,
+            stroke: Stroke::Chip,
             tooltip: None,
         });
         if self.editor.set_decorations(PILLS, decorations).is_ok() {
@@ -2568,7 +2568,7 @@ mod tests {
         assert_eq!(pills.len(), 1);
         assert_eq!(pills[0].range, 3..8);
         assert!(matches!(pills[0].severity, Severity::Info));
-        assert!(matches!(pills[0].stroke, Stroke::Solid));
+        assert!(matches!(pills[0].stroke, Stroke::Chip));
         assert_eq!(state.pills.len(), 1);
     }
 

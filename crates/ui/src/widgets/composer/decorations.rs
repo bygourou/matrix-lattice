@@ -1,5 +1,5 @@
 //! Decorations of the composer text (W5.6c): ranges that a source marks with a severity and a
-//! stroke (solid or squiggly). This module is the model only: no iced, no drawing. The view
+//! stroke (solid, squiggly or chip). This module is the model only: no iced, no drawing. The view
 //! turns severities into colours from the tokens, and the editor paints them (see `editor.rs`).
 //!
 //! Rules. A source owns its decorations; a set replaces all of them. A range is a byte range on
@@ -26,11 +26,15 @@ pub enum Severity {
     Info,
 }
 
-/// How a decoration is drawn under its text.
+/// How a decoration is drawn.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Stroke {
+    /// A straight line under the text.
     Solid,
+    /// A zigzag line under the text.
     Squiggly,
+    /// A filled rounded background behind the text, drawn under it, as a timeline pill is.
+    Chip,
 }
 
 /// One decoration of a source.

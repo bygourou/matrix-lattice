@@ -59,8 +59,8 @@ pub fn start(fixture: &str) -> Start {
         _ => Vec::new(),
     };
     let decorations = match fixture {
-        "decorated" => marks(&text, &["Teh", "sentnce"], &["lazy"], &["fox"]),
-        "decorated_scrolled" => marks(&text, &["Line 2 "], &["Line 13 "], &["Line 14"]),
+        "decorated" => marks(&text, &["Teh", "sentnce"], &["lazy"], &["fox"], &["brown"]),
+        "decorated_scrolled" => marks(&text, &["Line 2 "], &["Line 13 "], &["Line 14"], &[]),
         _ => Vec::new(),
     };
     Start {
@@ -83,7 +83,8 @@ fn long_text() -> String {
 }
 
 /// The marks of a fixture: each word of `spelling` is a misspelling (red squiggle), of
-/// `grammar` a warning (solid amber line) and of `style` a hint (solid accent line). A word
+/// `grammar` a warning (solid amber line), of `style` a hint (solid accent line) and of `pills`
+/// a mention pill (filled chip). A word
 /// that is not in `text` gives an empty range, which the composer refuses, so the fixture
 /// tests catch it.
 fn marks(
@@ -91,11 +92,13 @@ fn marks(
     spelling: &[&str],
     grammar: &[&str],
     style: &[&str],
+    pills: &[&str],
 ) -> Vec<(&'static str, Vec<Decoration>)> {
     let groups = [
         ("spelling", spelling, Severity::Error, Stroke::Squiggly),
         ("grammar", grammar, Severity::Warning, Stroke::Solid),
         ("style", style, Severity::Info, Stroke::Solid),
+        ("pills", pills, Severity::Info, Stroke::Chip),
     ];
     let mut next_id = 0;
     groups

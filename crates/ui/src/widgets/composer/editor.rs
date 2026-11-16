@@ -1,10 +1,12 @@
 //! The composer's text editor (W5.6c): a fork of iced's `text_editor` widget, with three changes.
 //!
 //! 1. Decorations. [`Mark`]s are painted under ranges of the text in the same draw pass as the
-//!    text, so they follow the editor's internal scroll. Their rectangles come from the live
-//!    cosmic-text buffer that the text is drawn from (the concrete editor exposes it), limited to
-//!    the visible lines. Nothing is moved and no shadow editor is kept, so the caret, the
-//!    selection and the scroll are never disturbed by a measurement.
+//!    text, so they follow the editor's internal scroll. A chip ([`MarkShape::Chip`]) is painted
+//!    before the text, so the text stays on top of it; the other marks are painted after it.
+//!    Their rectangles come from the live cosmic-text buffer that the text is drawn from (the
+//!    concrete editor exposes it), limited to the visible lines. Nothing is moved and no shadow
+//!    editor is kept, so the caret, the selection and the scroll are never disturbed by a
+//!    measurement.
 //! 2. Clicks. A left press on a mark, released without a drag, publishes a [`MarkClick`] with the
 //!    rectangle of the clicked segment in window coordinates. The stock click (caret, selection,
 //!    focus) still runs.
@@ -46,8 +48,8 @@ use iced::advanced::widget::{self, Widget, operation};
 use iced::advanced::{Shell, text as core_text};
 use iced::widget::text_editor::{Binding, Catalog, Cursor, Edit, Status, Style, StyleFn};
 use iced::{
-    Color, Event, Font, Length, Padding, Pixels, Point, Rectangle, Size, Theme, Vector, keyboard,
-    window,
+    Border, Color, Event, Font, Length, Padding, Pixels, Point, Rectangle, Size, Theme, Vector,
+    keyboard, window,
 };
 
 pub use iced::widget::text_editor::Action;
@@ -73,10 +75,22 @@ pub struct Mark {
     pub id: u64,
     /// The byte range of the text it covers. The caller keeps it on character boundaries.
     pub range: Range<usize>,
-    /// The colour of the stroke.
+    /// The colour of the stroke. A chip is filled with its own colour and ignores this one.
     pub color: Color,
-    /// A squiggle when true, a straight underline when false.
-    pub squiggly: bool,
+    /// How the mark is painted.
+    pub shape: MarkShape,
+}
+
+/// How a [`Mark`] is painted.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum MarkShape {
+    /// A straight underline, in the colour of the mark.
+    Underline,
+    /// A zigzag underline, in the colour of the mark.
+    Squiggle,
+    /// A filled background behind the text, with corners of `radius`. It is drawn under the
+    /// text.
+    Chip { fill: Color, radius: f32 },
 }
 
 /// A left click on a [`Mark`] that did not drag.
@@ -479,46 +493,77 @@ fn mark_segments(buffer: &cosmic_text::Buffer, marks: &[Mark]) -> Vec<(usize, Re
     segments
 }
 
-/// Paints one segment of a mark along its bottom edge.
-fn paint_mark(renderer: &mut iced::Renderer, mark: &Mark, rect: Rectangle) {
+/// A filled rectangle that paints part of a mark: its bounds, the radius of its corners and its
+/// colour.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct MarkQuad {
+    bounds: Rectangle,
+    radius: f32,
+    color: Color,
+}
+
+/// The quads that paint one segment of `mark` at `rect`, in the order they are drawn. A chip is
+/// the segment itself; an underline and a squiggle sit along its bottom edge.
+fn mark_quads(mark: &Mark, rect: Rectangle) -> Vec<MarkQuad> {
     let bottom = rect.y + rect.height - UNDERLINE_THICKNESS;
 
-    if !mark.squiggly {
-        renderer.fill_quad(
-            Quad {
-                bounds: Rectangle::new(
-                    Point::new(rect.x, bottom),
-                    Size::new(rect.width, UNDERLINE_THICKNESS),
-                ),
-                ..Quad::default()
-            },
-            mark.color,
-        );
-        return;
+    match mark.shape {
+        MarkShape::Chip { fill, radius } => vec![MarkQuad {
+            bounds: rect,
+            radius,
+            color: fill,
+        }],
+        MarkShape::Underline => vec![MarkQuad {
+            bounds: Rectangle::new(
+                Point::new(rect.x, bottom),
+                Size::new(rect.width, UNDERLINE_THICKNESS),
+            ),
+            radius: 0.0,
+            color: mark.color,
+        }],
+        MarkShape::Squiggle => {
+            // At most SQUIGGLE_MAX_SEGMENTS quads per segment: a very long segment gets a coarser
+            // zigzag rather than one quad per SQUIGGLE_STEP. Each segment is one visible line of
+            // one mark.
+            let end = rect.x + rect.width;
+            let step = (rect.width / SQUIGGLE_MAX_SEGMENTS).max(SQUIGGLE_STEP);
+            let mut quads = Vec::new();
+            let mut x = rect.x;
+            let mut odd = false;
+            while x < end {
+                let width = step.min(end - x);
+                let y = if odd {
+                    bottom - SQUIGGLE_HEIGHT
+                } else {
+                    bottom
+                };
+                quads.push(MarkQuad {
+                    bounds: Rectangle::new(Point::new(x, y), Size::new(width, UNDERLINE_THICKNESS)),
+                    radius: 0.0,
+                    color: mark.color,
+                });
+                x += step;
+                odd = !odd;
+            }
+            quads
+        }
     }
+}
 
-    // At most SQUIGGLE_MAX_SEGMENTS quads per segment: a very long segment gets a coarser zigzag
-    // rather than one quad per SQUIGGLE_STEP. Each segment is one visible line of one mark.
-    let end = rect.x + rect.width;
-    let step = (rect.width / SQUIGGLE_MAX_SEGMENTS).max(SQUIGGLE_STEP);
-    let mut x = rect.x;
-    let mut odd = false;
-    while x < end {
-        let width = step.min(end - x);
-        let y = if odd {
-            bottom - SQUIGGLE_HEIGHT
-        } else {
-            bottom
-        };
+/// Paints one segment of a mark (see [`mark_quads`]).
+fn paint_mark(renderer: &mut iced::Renderer, mark: &Mark, rect: Rectangle) {
+    for quad in mark_quads(mark, rect) {
         renderer.fill_quad(
             Quad {
-                bounds: Rectangle::new(Point::new(x, y), Size::new(width, UNDERLINE_THICKNESS)),
+                bounds: quad.bounds,
+                border: Border {
+                    radius: quad.radius.into(),
+                    ..Border::default()
+                },
                 ..Quad::default()
             },
-            mark.color,
+            quad.color,
         );
-        x += step;
-        odd = !odd;
     }
 }
 
@@ -880,6 +925,23 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for TextEditor<'_, Message>
                 );
             }
         } else {
+            let translation = text_bounds.position() - Point::ORIGIN;
+            let segments = if self.marks.is_empty() {
+                Vec::new()
+            } else {
+                mark_segments(internal.editor.buffer(), &self.marks)
+            };
+            let is_chip = |index: usize| matches!(self.marks[index].shape, MarkShape::Chip { .. });
+
+            // Chips go under the text, in the same draw pass and without a layer: a layer is
+            // composited above the primitives drawn before it, which would hide the text. Each
+            // chip is clipped to the text bounds by hand instead.
+            for (index, rect) in segments.iter().filter(|(index, _)| is_chip(*index)) {
+                if let Some(clipped) = (*rect + translation).intersection(&text_bounds) {
+                    paint_mark(renderer, &self.marks[*index], clipped);
+                }
+            }
+
             renderer.fill_editor(
                 &internal.editor,
                 text_bounds.position(),
@@ -887,15 +949,11 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for TextEditor<'_, Message>
                 text_bounds,
             );
 
-            if !self.marks.is_empty() {
-                let translation = text_bounds.position() - Point::ORIGIN;
-                let segments = mark_segments(internal.editor.buffer(), &self.marks);
-                renderer.with_layer(text_bounds, |renderer| {
-                    for (index, rect) in segments {
-                        paint_mark(renderer, &self.marks[index], rect + translation);
-                    }
-                });
-            }
+            renderer.with_layer(text_bounds, |renderer| {
+                for (index, rect) in segments.iter().filter(|(index, _)| !is_chip(*index)) {
+                    paint_mark(renderer, &self.marks[*index], *rect + translation);
+                }
+            });
         }
 
         let translation = text_bounds.position() - Point::ORIGIN;
@@ -1191,5 +1249,47 @@ mod tests {
             text_size: None,
         };
         assert!(preedit_is_open(Some(&preedit)));
+    }
+
+    fn mark(shape: MarkShape) -> Mark {
+        Mark {
+            source: "pills",
+            id: 1,
+            range: 0..5,
+            color: Color::BLACK,
+            shape,
+        }
+    }
+
+    #[test]
+    fn a_chip_is_one_rounded_quad_over_its_segment() {
+        let fill = Color::WHITE;
+        let rect = Rectangle::new(Point::new(10.0, 20.0), Size::new(40.0, 18.0));
+        let quads = mark_quads(&mark(MarkShape::Chip { fill, radius: 4.0 }), rect);
+        assert_eq!(
+            quads,
+            vec![MarkQuad {
+                bounds: rect,
+                radius: 4.0,
+                color: fill,
+            }]
+        );
+    }
+
+    #[test]
+    fn an_underline_sits_on_the_bottom_edge_of_its_segment() {
+        let rect = Rectangle::new(Point::new(10.0, 20.0), Size::new(40.0, 18.0));
+        let quads = mark_quads(&mark(MarkShape::Underline), rect);
+        assert_eq!(
+            quads,
+            vec![MarkQuad {
+                bounds: Rectangle::new(
+                    Point::new(10.0, 36.5),
+                    Size::new(40.0, UNDERLINE_THICKNESS),
+                ),
+                radius: 0.0,
+                color: Color::BLACK,
+            }]
+        );
     }
 }

@@ -372,10 +372,16 @@ F36, F21b, the W3 redaction signal (carried over unchanged, above). In W9's orde
   stay in the General tab (Element has them under Visibility).
 - [x] W3 contract signal: tell a remote redaction from the local echo (unchanged, above).
   `EventItem.redaction_pending` (F21c).
-- [ ] **F41 Auth and links, rest** (from F35): OIDC sign-up `prompt=create`; password registration
+- [x] **F41 Auth and links, rest** (from F35): OIDC sign-up `prompt=create`; password registration
   checked on a server without MAS; composer pill chip background; alias links use the link's `via`
   and an unjoined alias room shows a preview with Join instead of a toast; thread tiles on the rich
   path (links, pills); link previews share the parser's URL rules (`link_preview::clean_link`).
+  F41a/F41b: `LoginOidc.sign_up` → `prompt=create`; alias `via` parsed and passed (invalid names
+  skipped in core); room preview dialog with Join (knock-only and invite-only say why not);
+  `Stroke::Chip` under the composer pill text; `rich_text::find_urls` shared by link previews
+  (now also `www.` links and links in brackets). Thread tiles were already on the rich path.
+  Left: password registration on a server without MAS is a manual check (the testing stack
+  always runs MAS); the preview dialog shows no room picture (no mxc image in dialogs yet).
 - [ ] **F42 Polls and jump, rest** (from F37, F38): poll edits; poll history dialog; an end shown
   only from the poll's sender (SDK `PollState` keeps no end sender); jump to date in threads;
   no calendar picker (W9: `iced_aw` is not turned on for one date field; the typed date stays).
