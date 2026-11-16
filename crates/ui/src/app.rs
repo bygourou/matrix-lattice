@@ -503,6 +503,33 @@ impl App {
         }
     }
 
+    /// Forces the presence the status control chose (W10 10.6), with its status message, or gives
+    /// the presence back to the idle logic with `None`. The controller only tracks the state, and
+    /// Away and Busy are both Unavailable: the state is always sent again, so the message is too.
+    fn apply_forced_presence(&mut self, forced: Option<(PresenceState, Option<String>)>) {
+        let now = Instant::now();
+        self.presence.reset(now);
+        let state = self
+            .presence
+            .force(now, forced.as_ref().map(|(state, _)| *state));
+        let status_msg = forced.and_then(|(_, status_msg)| status_msg);
+        if let Some(state) = state {
+            self.send(Command::Session(SessionCmd::SetPresence {
+                request: RequestId::next(),
+                state,
+                status_msg,
+            }));
+        }
+    }
+
+    /// Clears the forced presence at logout: nothing stays forced for the next account, and
+    /// nothing is sent at logout.
+    fn clear_forced_presence(&mut self) {
+        let now = Instant::now();
+        let _ = self.presence.force(now, None);
+        self.presence.reset(now);
+    }
+
     /// Handles a message and returns the follow-up work.
     pub fn update(&mut self, message: Message) -> Task<Message> {
         let task = self.route(message);
@@ -531,7 +558,7 @@ impl App {
                 self.room_settings.close();
                 self.user_settings.close();
                 self.spaces.reset();
-                self.presence.reset(Instant::now());
+                self.clear_forced_presence();
                 Task::none()
             }
             None => Task::none(),
@@ -809,7 +836,7 @@ impl App {
                     self.display_prefs = DisplayPrefs::default();
                     self.display_read = None;
                     self.display_device_read = None;
-                    self.presence.reset(Instant::now());
+                    self.clear_forced_presence();
                     self.push_display_prefs();
                     // The results of the last account are not kept.
                     self.search = screens::search::State::default();
@@ -1186,6 +1213,10 @@ impl App {
                         self.overlay = None;
                     }
                     self.open_event(room, event)
+                }
+                screens::extras::Intent::ApplyPresence(forced) => {
+                    self.apply_forced_presence(forced);
+                    Task::none()
                 }
             });
         }
@@ -3341,12 +3372,13 @@ mod tests {
     use lattice_core::api::crypto::{
         BackupStatus, CrossSigningStatus, CryptoStatus, DeviceVerification, RecoveryStatus,
     };
+    use lattice_core::api::extras::StatusMode;
     use lattice_core::api::rooms::{Membership, RoomPreviewInfo, RoomsCmd, RoomsEvt};
     use lattice_core::api::session::{Account, PresenceState};
     use lattice_core::api::timeline::TimelineCmd;
     use lattice_core::api::{
-        CryptoCmd, CryptoEvt, DeviceId, EVENT_CAPACITY, Event, EventId, RequestId, SessionCmd,
-        SessionEvt, UserId,
+        CryptoCmd, CryptoEvt, DeviceId, EVENT_CAPACITY, Event, EventId, ExtrasEvt, FeatureId,
+        RequestId, SessionCmd, SessionEvt, UserId,
     };
     use screens::shell::{Banner, Message as ShellMessage};
 
@@ -3494,6 +3526,125 @@ mod tests {
                 ..
             })
         )));
+    }
+
+    /// The presence and status message of each SetPresence in `commands`, in order.
+    fn set_presence(commands: &[Command]) -> Vec<(PresenceState, Option<String>)> {
+        commands
+            .iter()
+            .filter_map(|cmd| match cmd {
+                Command::Session(SessionCmd::SetPresence {
+                    state, status_msg, ..
+                }) => Some((*state, status_msg.clone())),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn forced_busy_then_away_resends_presence_each_time() {
+        let (handle, mut endpoint) = CoreHandle::channel();
+        let mut app = App::new(Some(handle));
+        app.screen = Screen::Shell;
+        app.extras.on_event(&Event::Extras(ExtrasEvt::Features {
+            request: None,
+            enabled: vec![FeatureId::StatusControl],
+        }));
+        // Enabling the feature queues an un-force intent; the app runs it in the flush of the
+        // event, which these tests skip, so it would send the automatic presence on the first
+        // update.
+        let _ = app.extras.take_intents();
+        let set = |mode| Message::Extras(screens::extras::Message::SetStatusMode(mode));
+
+        let _ = app.update(set(StatusMode::Busy));
+        assert_eq!(
+            set_presence(&sent(&mut endpoint)),
+            [(PresenceState::Unavailable, Some("Busy".to_owned()))]
+        );
+
+        let _ = app.update(set(StatusMode::Away));
+        assert_eq!(
+            set_presence(&sent(&mut endpoint)),
+            [(PresenceState::Unavailable, None)]
+        );
+    }
+
+    #[test]
+    fn forced_presence_stops_the_automatic_one() {
+        let (handle, mut endpoint) = CoreHandle::channel();
+        let mut app = App::new(Some(handle));
+        app.screen = Screen::Shell;
+        app.extras.on_event(&Event::Extras(ExtrasEvt::Features {
+            request: None,
+            enabled: vec![FeatureId::StatusControl],
+        }));
+        // Enabling the feature queues an un-force intent; the app runs it in the flush of the
+        // event, which these tests skip, so it would send the automatic presence on the first
+        // update.
+        let _ = app.extras.take_intents();
+        let _ = app.update(Message::Extras(screens::extras::Message::SetStatusMode(
+            StatusMode::Offline,
+        )));
+        let _ = sent(&mut endpoint);
+
+        // Without the force, the tick would send Online: the controller was reset to it.
+        let _ = app.update(Message::PresenceTick);
+        assert!(set_presence(&sent(&mut endpoint)).is_empty());
+    }
+
+    #[test]
+    fn logout_clears_the_forced_presence_and_sends_nothing() {
+        let (handle, mut endpoint) = CoreHandle::channel();
+        let mut app = App::new(Some(handle));
+        app.screen = Screen::Shell;
+        app.extras.on_event(&Event::Extras(ExtrasEvt::Features {
+            request: None,
+            enabled: vec![FeatureId::StatusControl],
+        }));
+        let _ = app.extras.take_intents();
+        let _ = app.update(Message::Extras(screens::extras::Message::SetStatusMode(
+            StatusMode::Busy,
+        )));
+        assert_eq!(
+            set_presence(&sent(&mut endpoint)),
+            [(PresenceState::Unavailable, Some("Busy".to_owned()))]
+        );
+
+        let _ = app.update(Message::Core(Event::Session(SessionEvt::LoggedOut {
+            request: None,
+        })));
+        let _ = app.update(Message::Core(Event::Extras(ExtrasEvt::StatusMode {
+            request: None,
+            mode: StatusMode::Automatic,
+        })));
+        assert!(set_presence(&sent(&mut endpoint)).is_empty());
+    }
+
+    #[test]
+    fn automatic_gives_presence_back_to_the_idle_logic() {
+        let (handle, mut endpoint) = CoreHandle::channel();
+        let mut app = App::new(Some(handle));
+        app.screen = Screen::Shell;
+        app.extras.on_event(&Event::Extras(ExtrasEvt::Features {
+            request: None,
+            enabled: vec![FeatureId::StatusControl],
+        }));
+        // Enabling the feature queues an un-force intent; the app runs it in the flush of the
+        // event, which these tests skip, so it would send the automatic presence on the first
+        // update.
+        let _ = app.extras.take_intents();
+        let _ = app.update(Message::Extras(screens::extras::Message::SetStatusMode(
+            StatusMode::Busy,
+        )));
+        let _ = sent(&mut endpoint);
+
+        let _ = app.update(Message::Extras(screens::extras::Message::SetStatusMode(
+            StatusMode::Automatic,
+        )));
+        assert_eq!(
+            set_presence(&sent(&mut endpoint)),
+            [(PresenceState::Online, None)]
+        );
     }
 
     #[test]

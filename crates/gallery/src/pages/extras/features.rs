@@ -156,7 +156,7 @@ mod tests {
         "Right-click a room and choose",
         "Pin rooms from the room menu",
         "Show or hide each room list section",
-        "Right-click your avatar to choose",
+        "from the menu of your avatar",
         "Set an emoji and a short text",
         "Remembers message text on this device",
         "Right-click a message to save it",

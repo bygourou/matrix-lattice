@@ -188,6 +188,11 @@ fn saved_message(
     }
 }
 
+/// The features on for the status pages: the StatusControl feature.
+pub fn status_control_on() -> BTreeSet<FeatureId> {
+    [FeatureId::StatusControl].into_iter().collect()
+}
+
 /// The features on for the GIF picker pages: the GifPicker feature.
 pub fn gif_picker_on() -> BTreeSet<FeatureId> {
     [FeatureId::GifPicker].into_iter().collect()

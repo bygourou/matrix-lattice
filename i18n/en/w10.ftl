@@ -13,7 +13,7 @@ w10-feature-pin-rooms-description = Pin rooms from the room menu; they show as b
 w10-feature-room-list-sections = Room list sections
 w10-feature-room-list-sections-description = Show or hide each room list section, and add a Latest section with every conversation, newest first.
 w10-feature-status-control = Status control
-w10-feature-status-control-description = Right-click your avatar to choose Online, Away, Busy, Offline or Automatic.
+w10-feature-status-control-description = Choose Online, Away, Busy, Offline or Automatic from the menu of your avatar.
 w10-feature-user-status = User status
 w10-feature-user-status-description = Set an emoji and a short text shown next to your name.
 w10-feature-message-logger = Deleted message logger
@@ -90,3 +90,11 @@ w10-gif-key-remove = Remove key
 w10-gif-key-cancel = Cancel
 w10-gif = GIF
 w10-gif-button = GIF
+
+## Status control (10.6)
+w10-status-online = Online
+w10-status-away = Away
+w10-status-busy = Busy
+w10-status-offline = Offline
+w10-status-automatic = Automatic
+w10-status-failed = Could not change your status.

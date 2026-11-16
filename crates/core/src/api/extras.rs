@@ -247,6 +247,20 @@ pub enum ExtrasCmd {
         /// The `https://` URL of the image, as given by a search result.
         url: String,
     },
+    /// Reads the forced presence mode of the logged-in account: answered with
+    /// [`ExtrasEvt::StatusMode`].
+    GetStatusMode {
+        /// Correlates the answer.
+        request: RequestId,
+    },
+    /// Stores the forced presence mode of the account, whether the StatusControl feature is on or
+    /// not: answered with [`ExtrasEvt::StatusMode`].
+    SetStatusMode {
+        /// Correlates the answer.
+        request: RequestId,
+        /// The mode to force from now on.
+        mode: StatusMode,
+    },
 }
 
 /// Events from the extras area.
@@ -333,6 +347,14 @@ pub enum ExtrasEvt {
         url: String,
         /// The image bytes, at most 10 MiB.
         bytes: Vec<u8>,
+    },
+    /// The forced presence mode of the account. `request` is `Some` when it answers a command, and
+    /// `None` when it is pushed after login, or at logout (`Automatic`).
+    StatusMode {
+        /// The request being answered, if any.
+        request: Option<RequestId>,
+        /// The mode the account forces.
+        mode: StatusMode,
     },
 }
 
@@ -487,6 +509,51 @@ pub struct Gif {
     pub full: GifImage,
 }
 
+/// The presence mode the user forces from the own avatar (W10 status control). `Automatic` forces
+/// nothing: the presence is the client's own. The others force Online, Away, Busy or Offline. Stored
+/// per account.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum StatusMode {
+    /// No forced presence.
+    #[default]
+    Automatic,
+    /// Forced online.
+    Online,
+    /// Forced away.
+    Away,
+    /// Forced busy.
+    Busy,
+    /// Forced offline.
+    Offline,
+}
+
+impl StatusMode {
+    /// Every mode, in the order the UI lists them.
+    pub const ALL: [StatusMode; 5] = [
+        StatusMode::Automatic,
+        StatusMode::Online,
+        StatusMode::Away,
+        StatusMode::Busy,
+        StatusMode::Offline,
+    ];
+
+    /// The stable key of the mode, as stored on disk.
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Automatic => "automatic",
+            Self::Online => "online",
+            Self::Away => "away",
+            Self::Busy => "busy",
+            Self::Offline => "offline",
+        }
+    }
+
+    /// The mode with this key, `None` for an unknown key.
+    pub fn from_key(key: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|mode| mode.key() == key)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -501,5 +568,14 @@ mod tests {
         let line = format!("{command:?}");
         assert!(!line.contains("abc"), "{line}");
         assert!(line.contains("<redacted>"), "{line}");
+    }
+
+    #[test]
+    fn status_mode_keys_round_trip() {
+        assert_eq!(StatusMode::default(), StatusMode::Automatic);
+        for mode in StatusMode::ALL {
+            assert_eq!(StatusMode::from_key(mode.key()), Some(mode));
+        }
+        assert_eq!(StatusMode::from_key("invisible"), None);
     }
 }

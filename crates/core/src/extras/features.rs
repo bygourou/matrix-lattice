@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use tokio::sync::watch;
 
-use crate::api::extras::FeatureId;
+use crate::api::extras::{FeatureId, StatusMode};
 use crate::api::{Area, Event, ExtrasEvt, RequestId, RoomId};
 use crate::ctx::CoreCtx;
 
@@ -14,6 +14,7 @@ use super::error::ExtrasError;
 use super::gif;
 use super::hidden;
 use super::pinned;
+use super::status;
 use super::store::{ExtrasStore, passphrase, store_path};
 
 /// Key of the watcher task that opens the store at login.
@@ -191,6 +192,10 @@ async fn run_watch(state: Arc<StoreState>, ctx: CoreCtx) {
                     messages: Vec::new(),
                 }));
                 ctx.emit(gif::event(None, gif::Settings::default()));
+                ctx.emit(Event::Extras(ExtrasEvt::StatusMode {
+                    request: None,
+                    mode: StatusMode::Automatic,
+                }));
             }
         }
         if changes.changed().await.is_err() {
@@ -200,9 +205,9 @@ async fn run_watch(state: Arc<StoreState>, ctx: CoreCtx) {
 }
 
 /// Opens the store of a newly logged-in account, publishes its hidden and pinned rooms, and
-/// pushes its features, hidden rooms, pinned rooms, hidden room list sections, saved messages and
-/// GIF settings. Nothing is pushed when the account changed during the open: the answer would be
-/// for an account that is no longer the logged-in one.
+/// pushes its features, hidden rooms, pinned rooms, hidden room list sections, saved messages,
+/// GIF settings and forced presence mode (last). Nothing is pushed when the account changed during
+/// the open: the answer would be for an account that is no longer the logged-in one.
 async fn push_at_login(state: &Arc<StoreState>, user_id: String, ctx: &CoreCtx) {
     let result = match open_for(state, user_id.clone(), ctx).await {
         Ok(store) => {
@@ -217,14 +222,15 @@ async fn push_at_login(state: &Arc<StoreState>, user_id: String, ctx: &CoreCtx) 
                     return Ok(None);
                 }
                 let ids = pinned::publish(&state, &ctx, &store)?;
-                Ok(ids.map(|ids| (enabled, rooms, hidden_sections, ids, saved, gif)))
+                let mode = status::login_mode(&store);
+                Ok(ids.map(|ids| (enabled, rooms, hidden_sections, ids, saved, gif, mode)))
             })
             .await
         }
         Err(err) => Err(err),
     };
     match result {
-        Ok(Some((enabled, rooms, hidden_sections, ids, messages, gif))) => {
+        Ok(Some((enabled, rooms, hidden_sections, ids, messages, gif, mode))) => {
             ctx.emit(Event::Extras(ExtrasEvt::Features {
                 request: None,
                 enabled,
@@ -246,6 +252,12 @@ async fn push_at_login(state: &Arc<StoreState>, user_id: String, ctx: &CoreCtx) 
                 messages,
             }));
             ctx.emit(gif::event(None, gif));
+            if let Some(mode) = mode {
+                ctx.emit(Event::Extras(ExtrasEvt::StatusMode {
+                    request: None,
+                    mode,
+                }));
+            }
         }
         Ok(None) => {}
         Err(err) => tracing::warn!(error = %err, "extras store unavailable"),
