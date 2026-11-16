@@ -87,9 +87,10 @@ those are merged. Storage uses `rusqlite` + SQLCipher (D18).
   remembered, API keys in keyring (gear in header).
   Needs: 5.10, 5.3c.
   Picker is the extras dialog (w10-2/w10-3), not an anchored popover; core does HTTPS itself (own reqwest client), refuses while the feature is off, previews only from giphy.com/klipy.com hosts; keys user-entered (no embedded key), `Secret` redacts them in Debug; no debounce in the mod, 300 ms here.
-- [ ] **10.11b GIF picker: send** (M2) — download → upload → `m.image` with `info`
+- [x] **10.11b GIF picker: send** (M2) — download → upload → `m.image` with `info`
   (mimetype, w, h, size) + thumbnail.
   Needs: 10.11a, 3.7.
+  Core downloads the full image (allowed hosts only, 20 MiB, 120 s) and the UI attaches it to the main composer like a pasted file; Send then goes through 3.7 (info, thumbnail, reply mode). No GIF button in threads (SendAttachment has no thread). A superseded download is not cancelled, its answer is ignored.
 - [ ] **10.12 Autocorrect (LanguageTool)** (M2) — POST `{server}/v2/check` (text,
   language or `auto`, username/apiKey), debounce 500 ms, 3–20 000 chars; matches as
   composer decorations (red = spelling, blue = grammar) via W5.6 decoration API; click →

@@ -99,6 +99,9 @@ impl AreaHandler for ExtrasHandler {
             ExtrasCmd::FetchGifPreview { request, url } => {
                 gif::fetch_preview(&self.state, request, url, ctx).await
             }
+            ExtrasCmd::DownloadGif { request, gif } => {
+                gif::download(&self.state, request, gif, ctx).await
+            }
             ExtrasCmd::GetStatusMode { request } => status::get(&self.state, request, ctx).await,
             ExtrasCmd::SetStatusMode { request, mode } => {
                 status::set(&self.state, request, mode, ctx).await

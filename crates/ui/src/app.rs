@@ -1207,6 +1207,14 @@ impl App {
                     }
                     Task::none()
                 }
+                screens::extras::Intent::AttachGif { target, attachment } => {
+                    // The GIF picker closes once its GIF is attached.
+                    if self.overlay == Some(Overlay::Extras) {
+                        self.extras.overlay_closed();
+                        self.overlay = None;
+                    }
+                    self.attach_gif(target, attachment)
+                }
                 screens::extras::Intent::JumpToEvent { room, event } => {
                     // Jump closes the saved messages dialog first.
                     if self.overlay == Some(Overlay::Extras) {
@@ -1355,6 +1363,22 @@ impl App {
             self.overlay = None;
         }
         Task::batch(tasks)
+    }
+
+    /// Attaches a GIF the picker downloaded to the main composer of its room. The GIF is dropped
+    /// when that room is no longer the composer's, or when the picker was opened in a thread.
+    fn attach_gif(
+        &mut self,
+        target: screens::extras::gif_picker::GifTarget,
+        attachment: Attachment,
+    ) -> Task<Message> {
+        if target.thread.is_some() || self.composer.room() != Some(&target.room) {
+            tracing::debug!("a downloaded GIF has no main composer of its room to go to");
+            return Task::none();
+        }
+        self.composer
+            .add_attachment(attachment)
+            .map(Message::Composer)
     }
 
     /// Saves the drafts of both composers and sends the commands they queued, before the app
@@ -3377,13 +3401,13 @@ mod tests {
     use lattice_core::api::crypto::{
         BackupStatus, CrossSigningStatus, CryptoStatus, DeviceVerification, RecoveryStatus,
     };
-    use lattice_core::api::extras::StatusMode;
+    use lattice_core::api::extras::{Gif, GifBytes, GifImage, GifProvider, StatusMode};
     use lattice_core::api::rooms::{Membership, RoomPreviewInfo, RoomsCmd, RoomsEvt};
     use lattice_core::api::session::{Account, PresenceState};
     use lattice_core::api::timeline::TimelineCmd;
     use lattice_core::api::{
-        CryptoCmd, CryptoEvt, DeviceId, EVENT_CAPACITY, Event, EventId, ExtrasEvt, FeatureId,
-        RequestId, SessionCmd, SessionEvt, UserId,
+        CryptoCmd, CryptoEvt, DeviceId, EVENT_CAPACITY, Event, EventId, ExtrasCmd, ExtrasEvt,
+        FeatureId, RequestId, SessionCmd, SessionEvt, UserId,
     };
     use screens::shell::{Banner, Message as ShellMessage};
 
@@ -3408,6 +3432,145 @@ mod tests {
     /// The commands the app sent to the core so far.
     fn sent(endpoint: &mut lattice_core::api::CoreEndpoint) -> Vec<Command> {
         std::iter::from_fn(|| endpoint.commands.try_recv().ok()).collect()
+    }
+
+    /// A GIF of Giphy with the ID `id`, as a search gives it.
+    fn gif_of(id: &str) -> Gif {
+        let image = |name: &str| GifImage {
+            url: format!("https://media.giphy.com/{id}/{name}.gif"),
+            width: 200,
+            height: 100,
+            mime: "image/gif".to_owned(),
+        };
+        Gif {
+            provider: GifProvider::Giphy,
+            id: id.to_owned(),
+            title: String::new(),
+            preview: image("preview"),
+            full: image("full"),
+        }
+    }
+
+    /// The app in the shell, in `room` open in the timeline, with the GIF picker on, a favourite
+    /// GIF, and the picker opened for the room's composer, or for `thread` in it.
+    fn app_with_gif_picker(
+        room: &str,
+        thread: Option<EventId>,
+    ) -> (App, lattice_core::api::CoreEndpoint) {
+        let (handle, endpoint) = CoreHandle::channel();
+        let mut app = App::new(Some(handle));
+        app.screen = Screen::Shell;
+        app.room.open(room_summary(room, Membership::Joined));
+        let _ = app.update(Message::Core(Event::Extras(ExtrasEvt::GifSettings {
+            request: None,
+            provider: GifProvider::Giphy,
+            has_key: vec![GifProvider::Giphy],
+            favourites: vec![gif_of("a")],
+        })));
+        let _ = app.update(Message::Extras(screens::extras::Message::OpenGifPicker(
+            RoomId::from(room),
+            thread,
+        )));
+        (app, endpoint)
+    }
+
+    /// Picks the first favourite of the open picker, and returns the request of its download.
+    fn pick_first_gif(app: &mut App, endpoint: &mut lattice_core::api::CoreEndpoint) -> RequestId {
+        let _ = sent(endpoint);
+        let _ = app.update(Message::Extras(screens::extras::Message::PickGif(0)));
+        sent(endpoint)
+            .into_iter()
+            .find_map(|command| match command {
+                Command::Extras(ExtrasCmd::DownloadGif { request, .. }) => Some(request),
+                _ => None,
+            })
+            .expect("the picked GIF is downloaded")
+    }
+
+    /// The core's answer to a download: the bytes of the GIF.
+    fn gif_file(request: RequestId) -> Message {
+        Message::Core(Event::Extras(ExtrasEvt::GifFile {
+            request,
+            name: "a.gif".to_owned(),
+            mime: "image/gif".to_owned(),
+            bytes: GifBytes(Arc::new(vec![1, 2, 3])),
+        }))
+    }
+
+    /// Whether the commands send the file `a.gif` of `bytes` as an attachment.
+    fn sends_gif(commands: &[Command]) -> bool {
+        commands.iter().any(|command| {
+            matches!(
+                command,
+                Command::Timeline(TimelineCmd::SendAttachment { name, mime, bytes, .. })
+                    if name == "a.gif" && mime == "image/gif" && bytes == &[1, 2, 3]
+            )
+        })
+    }
+
+    #[test]
+    fn downloaded_gif_is_attached_to_the_composer_and_sent_on_send() {
+        let (mut app, mut endpoint) = app_with_gif_picker("!design:lattice.test", None);
+        let download = pick_first_gif(&mut app, &mut endpoint);
+        assert_eq!(
+            app.overlay,
+            Some(Overlay::Extras),
+            "the dialog waits for the file"
+        );
+
+        let _ = app.update(gif_file(download));
+        assert_eq!(
+            app.overlay, None,
+            "the picker closes once the GIF is attached"
+        );
+        assert!(
+            !sends_gif(&sent(&mut endpoint)),
+            "nothing is sent before Send"
+        );
+
+        let _ = app.update(Message::Composer(screens::composer::Message::Send));
+        assert!(
+            sends_gif(&sent(&mut endpoint)),
+            "the GIF is sent as an attachment"
+        );
+    }
+
+    #[test]
+    fn gif_answer_for_a_thread_is_not_attached() {
+        let thread = EventId::from("$root:lattice.test");
+        let (mut app, mut endpoint) = app_with_gif_picker("!design:lattice.test", Some(thread));
+        let download = pick_first_gif(&mut app, &mut endpoint);
+
+        let _ = app.update(gif_file(download));
+        let _ = app.update(Message::Composer(screens::composer::Message::Send));
+        assert!(!sends_gif(&sent(&mut endpoint)));
+    }
+
+    #[test]
+    fn gif_answer_after_the_picker_closed_is_not_attached() {
+        let (mut app, mut endpoint) = app_with_gif_picker("!design:lattice.test", None);
+        let download = pick_first_gif(&mut app, &mut endpoint);
+        app.extras.overlay_closed();
+        app.overlay = None;
+
+        let _ = app.update(gif_file(download));
+        let _ = app.update(Message::Composer(screens::composer::Message::Send));
+        assert!(!sends_gif(&sent(&mut endpoint)));
+    }
+
+    #[test]
+    fn gif_answer_for_another_room_is_not_attached() {
+        let (mut app, mut endpoint) = app_with_gif_picker("!design:lattice.test", None);
+        let download = pick_first_gif(&mut app, &mut endpoint);
+        app.room
+            .open(room_summary("!other:lattice.test", Membership::Joined));
+        // An update moves the composer to the room now open.
+        let _ = app.update(Message::Composer(screens::composer::Message::Send));
+        let _ = sent(&mut endpoint);
+
+        let _ = app.update(gif_file(download));
+        let _ = app.update(Message::Composer(screens::composer::Message::Send));
+        assert!(!sends_gif(&sent(&mut endpoint)));
     }
 
     #[test]
