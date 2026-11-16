@@ -6,13 +6,16 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use tokio::sync::watch;
 
-use crate::api::extras::{FeatureId, StatusMode};
+use crate::api::extras::{
+    DeletedMessage, FeatureId, LOGGER_DEFAULT_BODY, LOGGER_DEFAULT_ENTRIES, StatusMode,
+};
 use crate::api::{Area, Event, ExtrasEvt, RequestId, RoomId};
 use crate::ctx::CoreCtx;
 
 use super::error::ExtrasError;
 use super::gif;
 use super::hidden;
+use super::logger;
 use super::pinned;
 use super::status;
 use super::store::{ExtrasStore, passphrase, store_path};
@@ -32,6 +35,9 @@ pub(super) struct StoreState {
     open_lock: Mutex<()>,
     /// The pinned rooms of the cached account, in pin order. Read by the pinned rooms watcher.
     pub(super) pinned: watch::Sender<Vec<RoomId>>,
+    /// Held across a write of the message log and its emits, and across a message log command's
+    /// read and its answer, so the events leave in the order the store changed.
+    pub(super) log_order: tokio::sync::Mutex<()>,
 }
 
 /// Handles `ExtrasCmd::GetFeatures`: answers with the enabled features.
@@ -49,8 +55,18 @@ pub(super) async fn set(
     enabled: bool,
     ctx: &CoreCtx,
 ) {
-    let result = set_and_read(state, feature, enabled, ctx).await;
-    answer(request, result, ctx);
+    match set_and_read(state, feature, enabled, ctx).await {
+        Ok((enabled_features, logged)) => {
+            answer(request, Ok(enabled_features), ctx);
+            if feature == FeatureId::MessageLogger {
+                ctx.emit(Event::Extras(ExtrasEvt::DeletedMessages {
+                    request: None,
+                    messages: logged,
+                }));
+            }
+        }
+        Err(err) => answer(request, Err(err), ctx),
+    }
 }
 
 /// Starts the watcher: at each login it opens the account's store and pushes its features; at
@@ -66,19 +82,26 @@ async fn read(state: &Arc<StoreState>, ctx: &CoreCtx) -> Result<Vec<FeatureId>, 
     blocking(move || store.enabled_features()).await
 }
 
-/// Stores one feature and returns the enabled features after the change.
+/// Stores one feature and returns the enabled features after the change, with the deleted messages
+/// to show (only read for the message logger, which pushes them).
 async fn set_and_read(
     state: &Arc<StoreState>,
     feature: FeatureId,
     enabled: bool,
     ctx: &CoreCtx,
-) -> Result<Vec<FeatureId>, ExtrasError> {
+) -> Result<(Vec<FeatureId>, Vec<DeletedMessage>), ExtrasError> {
     let store = account_store(state, ctx).await?;
     let (state, ctx) = (Arc::clone(state), ctx.clone());
     blocking(move || {
         store.set_feature(feature, enabled)?;
         hidden::publish(&state, &ctx, &store)?;
-        store.enabled_features()
+        let enabled_features = store.enabled_features()?;
+        let logged = if feature == FeatureId::MessageLogger {
+            logger::visible(&store)?
+        } else {
+            Vec::new()
+        };
+        Ok((enabled_features, logged))
     })
     .await
 }
@@ -191,6 +214,15 @@ async fn run_watch(state: Arc<StoreState>, ctx: CoreCtx) {
                     request: None,
                     messages: Vec::new(),
                 }));
+                ctx.emit(Event::Extras(ExtrasEvt::DeletedMessages {
+                    request: None,
+                    messages: Vec::new(),
+                }));
+                ctx.emit(Event::Extras(ExtrasEvt::LoggerLimits {
+                    request: None,
+                    max_entries: LOGGER_DEFAULT_ENTRIES,
+                    max_body: LOGGER_DEFAULT_BODY,
+                }));
                 ctx.emit(gif::event(None, gif::Settings::default()));
                 ctx.emit(Event::Extras(ExtrasEvt::StatusMode {
                     request: None,
@@ -223,14 +255,26 @@ async fn push_at_login(state: &Arc<StoreState>, user_id: String, ctx: &CoreCtx) 
                 }
                 let ids = pinned::publish(&state, &ctx, &store)?;
                 let mode = status::login_mode(&store);
-                Ok(ids.map(|ids| (enabled, rooms, hidden_sections, ids, saved, gif, mode)))
+                let logged = logger::login_events(&store);
+                Ok(ids.map(|ids| {
+                    (
+                        enabled,
+                        rooms,
+                        hidden_sections,
+                        ids,
+                        saved,
+                        gif,
+                        mode,
+                        logged,
+                    )
+                }))
             })
             .await
         }
         Err(err) => Err(err),
     };
     match result {
-        Ok(Some((enabled, rooms, hidden_sections, ids, messages, gif, mode))) => {
+        Ok(Some((enabled, rooms, hidden_sections, ids, messages, gif, mode, logged))) => {
             ctx.emit(Event::Extras(ExtrasEvt::Features {
                 request: None,
                 enabled,
@@ -251,6 +295,9 @@ async fn push_at_login(state: &Arc<StoreState>, user_id: String, ctx: &CoreCtx) 
                 request: None,
                 messages,
             }));
+            for event in logged {
+                ctx.emit(event);
+            }
             ctx.emit(gif::event(None, gif));
             if let Some(mode) = mode {
                 ctx.emit(Event::Extras(ExtrasEvt::StatusMode {
@@ -513,6 +560,89 @@ mod tests {
             Some(Event::Extras(ExtrasEvt::Features {
                 request: None,
                 enabled: vec![],
+            }))
+        );
+    }
+
+    /// Waits for the limits push of a login: the last message log push of it.
+    async fn next_login_limits(rx: &mut broadcast::Receiver<Event>) {
+        let pushed = await_event(rx, Duration::from_secs(5), |evt| {
+            matches!(
+                evt,
+                Event::Extras(ExtrasEvt::LoggerLimits { request: None, .. })
+            )
+        })
+        .await;
+        assert!(pushed.is_some(), "no login push of the limits");
+    }
+
+    #[tokio::test]
+    async fn set_message_logger_pushes_the_visible_list() {
+        let server = MatrixMockServer::new().await;
+        let dir = tempfile::tempdir().unwrap();
+        let (ctx, mut rx) = new_ctx(dir.path());
+        let handler = ExtrasHandler::default();
+        handler.start(&ctx);
+        ctx.set_client(Some(server.client_builder().build().await));
+        next_login_limits(&mut rx).await;
+        let set = RequestId::next();
+
+        handler
+            .handle(
+                ExtrasCmd::SetFeature {
+                    request: set,
+                    feature: FeatureId::MessageLogger,
+                    enabled: true,
+                },
+                &ctx,
+            )
+            .await;
+
+        assert!(
+            next_answer(&mut rx, set).await.is_some(),
+            "no answer to set"
+        );
+        let pushed = await_event(&mut rx, Duration::from_secs(5), |evt| {
+            matches!(
+                evt,
+                Event::Extras(ExtrasEvt::DeletedMessages { request: None, .. })
+            )
+        })
+        .await;
+        assert_eq!(
+            pushed,
+            Some(Event::Extras(ExtrasEvt::DeletedMessages {
+                request: None,
+                messages: vec![],
+            }))
+        );
+    }
+
+    #[tokio::test]
+    async fn logout_pushes_the_default_limits() {
+        let server = MatrixMockServer::new().await;
+        let dir = tempfile::tempdir().unwrap();
+        let (ctx, mut rx) = new_ctx(dir.path());
+        let handler = ExtrasHandler::default();
+        handler.start(&ctx);
+        ctx.set_client(Some(server.client_builder().build().await));
+        next_login_limits(&mut rx).await;
+
+        ctx.set_client(None);
+
+        let got = await_event(&mut rx, Duration::from_secs(5), |evt| {
+            matches!(
+                evt,
+                Event::Extras(ExtrasEvt::LoggerLimits { request: None, .. })
+            )
+        })
+        .await;
+        assert_eq!(
+            got,
+            Some(Event::Extras(ExtrasEvt::LoggerLimits {
+                request: None,
+                max_entries: LOGGER_DEFAULT_ENTRIES,
+                max_body: LOGGER_DEFAULT_BODY,
             }))
         );
     }

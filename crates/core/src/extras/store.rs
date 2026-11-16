@@ -2,7 +2,8 @@
 //! kept in the keyring. Features, hidden rooms, pinned rooms, hidden room list sections, saved
 //! messages, the GIF provider and the favourite GIFs are rows of the `features`, `hidden_rooms`,
 //! `pinned_rooms`, `hidden_sections`, `saved_messages`, `gif_settings` and `gif_favourites` tables.
-//! The forced presence mode is a row of the generic `settings` table (key/value).
+//! The forced presence mode and the message logger limits are rows of the generic `settings`
+//! table (key/value). The message logger keeps its messages in the `logged_messages` table.
 //! GIF API keys are not in the store: they are in the keyring (see `gif.rs`).
 
 use std::collections::HashSet;
@@ -13,11 +14,13 @@ use std::sync::{Mutex, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use matrix_sdk::ruma::TransactionId;
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, Transaction, params};
 
 use super::error::ExtrasError;
+use super::logger::Limits;
 use crate::api::extras::{
-    FeatureId, Gif, GifProvider, HiddenRoom, RoomListSection, SavedMessage, StatusMode,
+    DeletedMessage, FeatureId, Gif, GifProvider, HiddenRoom, RoomListSection, SavedMessage,
+    StatusMode,
 };
 use crate::api::{EventId, MxcUri, RoomId, UserId};
 use crate::ports::{PortError, SecretStore};
@@ -38,7 +41,44 @@ const MIGRATIONS: &[&str] = &[
     "CREATE TABLE gif_settings (key TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL)",
     "CREATE TABLE gif_favourites (provider TEXT NOT NULL, id TEXT NOT NULL, gif TEXT NOT NULL, added_at INTEGER NOT NULL, PRIMARY KEY (provider, id))",
     "CREATE TABLE settings (key TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL)",
+    "CREATE TABLE logged_messages (event_id TEXT PRIMARY KEY NOT NULL, room TEXT NOT NULL, sender TEXT NOT NULL, body TEXT NOT NULL, formatted_body TEXT, ts INTEGER NOT NULL, seq INTEGER NOT NULL, deleted INTEGER NOT NULL DEFAULT 0, dismissed INTEGER NOT NULL DEFAULT 0); CREATE INDEX logged_messages_seq ON logged_messages (seq)",
 ];
+
+/// Settings keys of the message logger limits.
+const LOGGER_MAX_ENTRIES: &str = "logger.max_entries";
+/// Settings key of the logger body limit.
+const LOGGER_MAX_BODY: &str = "logger.max_body";
+
+/// A message the logger keeps: the text of a `m.room.message` the feature saw. Its `Debug` prints
+/// the IDs and the body length, never the text.
+#[derive(Clone, PartialEq)]
+pub struct LoggedMessage {
+    /// The room of the message.
+    pub room: RoomId,
+    /// The message (for an edit: the original message, not the edit).
+    pub event: EventId,
+    /// The sender of the message.
+    pub sender: UserId,
+    /// The plain text, already cut to the body limit.
+    pub body: String,
+    /// The HTML, already dropped when over the body limit.
+    pub formatted_body: Option<String>,
+    /// When the message was sent, in milliseconds since the Unix epoch.
+    pub ts_ms: u64,
+}
+
+impl std::fmt::Debug for LoggedMessage {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("LoggedMessage")
+            .field("room", &self.room)
+            .field("event", &self.event)
+            .field("sender", &self.sender)
+            .field("body_len", &self.body.len())
+            .field("has_formatted_body", &self.formatted_body.is_some())
+            .field("ts_ms", &self.ts_ms)
+            .finish()
+    }
+}
 
 /// The encrypted extras store of one account. Shared between the commands and the watcher.
 #[derive(Debug)]
@@ -358,7 +398,7 @@ impl ExtrasStore {
     /// The forced presence mode of the account. Automatic when none was chosen or the stored key is
     /// unknown.
     pub fn status_mode(&self) -> Result<StatusMode, ExtrasError> {
-        let value = self.setting("status_mode")?;
+        let value = self.with_conn(|conn| setting_on(conn, "status_mode"))?;
         Ok(value
             .as_deref()
             .and_then(StatusMode::from_key)
@@ -370,16 +410,66 @@ impl ExtrasStore {
         self.set_setting("status_mode", mode.key())
     }
 
-    /// The value of a setting of the account, `None` when it is not set.
-    fn setting(&self, key: &str) -> Result<Option<String>, ExtrasError> {
-        self.with_conn(|conn| {
-            conn.query_row(
-                "SELECT value FROM settings WHERE key = ?1",
-                params![key],
-                |row| row.get::<_, String>(0),
+    /// Dismisses a deleted message: it leaves the deleted list and is not reported again when it is
+    /// redacted again. Returns whether a deleted message was dismissed.
+    pub fn dismiss_logged(&self, event: &EventId) -> Result<bool, ExtrasError> {
+        let changed = self.with_conn(|conn| {
+            conn.execute(
+                "UPDATE logged_messages SET dismissed = 1 \
+                 WHERE event_id = ?1 AND deleted = 1 AND dismissed = 0",
+                params![event.as_str()],
             )
-            .optional()
+        })?;
+        Ok(changed > 0)
+    }
+
+    /// The deleted messages that were not dismissed, newest first (by the order they were logged).
+    pub fn deleted_logged_messages(&self) -> Result<Vec<DeletedMessage>, ExtrasError> {
+        self.with_conn(|conn| {
+            let mut stmt = conn.prepare(
+                "SELECT room, event_id, sender, body, formatted_body, ts FROM logged_messages \
+                 WHERE deleted = 1 AND dismissed = 0 ORDER BY seq DESC",
+            )?;
+            let rows = stmt.query_map([], deleted_from_row)?;
+            rows.collect::<rusqlite::Result<Vec<_>>>()
         })
+    }
+
+    /// Deletes every logged message.
+    pub fn clear_message_log(&self) -> Result<(), ExtrasError> {
+        self.with_conn(|conn| conn.execute("DELETE FROM logged_messages", []))?;
+        Ok(())
+    }
+
+    /// Keeps the `max_entries` most recently logged live messages and deletes the others. Deleted
+    /// messages that were not dismissed are never trimmed: they wait to be shown. Dismissed ones
+    /// are dropped, they are not shown again.
+    pub(super) fn trim_message_log(&self, max_entries: u32) -> Result<(), ExtrasError> {
+        self.with_conn(|conn| trim_message_log_on(conn, max_entries))
+    }
+
+    /// Runs `f` in one transaction: its writes commit together, or none does when it fails.
+    pub(super) fn with_transaction<T>(
+        &self,
+        f: impl FnOnce(&Transaction<'_>) -> rusqlite::Result<T>,
+    ) -> Result<T, ExtrasError> {
+        let mut conn = self.conn.lock().unwrap_or_else(PoisonError::into_inner);
+        let tx = conn.transaction()?;
+        let value = f(&tx)?;
+        tx.commit()?;
+        Ok(value)
+    }
+
+    /// The limits of the message logger. The defaults when none was stored, clamped to the allowed
+    /// range.
+    pub(super) fn logger_limits(&self) -> Result<Limits, ExtrasError> {
+        self.with_conn(limits_on)
+    }
+
+    /// Stores the limits of the message logger (they are clamped by the caller).
+    pub(super) fn set_logger_limits(&self, limits: Limits) -> Result<(), ExtrasError> {
+        self.set_setting(LOGGER_MAX_ENTRIES, &limits.max_entries.to_string())?;
+        self.set_setting(LOGGER_MAX_BODY, &limits.max_body.to_string())
     }
 
     /// Stores the value of a setting of the account (inserts the row or updates it).
@@ -404,6 +494,124 @@ impl ExtrasStore {
         let conn = self.conn.lock().unwrap_or_else(PoisonError::into_inner);
         Ok(f(&conn)?)
     }
+}
+
+/// Whether a feature is enabled. Runs on a connection, so it can be read inside a transaction.
+pub(super) fn feature_on(conn: &Connection, feature: FeatureId) -> rusqlite::Result<bool> {
+    let enabled = conn
+        .query_row(
+            "SELECT enabled FROM features WHERE id = ?1",
+            params![feature.key()],
+            |row| row.get::<_, bool>(0),
+        )
+        .optional()?;
+    Ok(enabled.unwrap_or(false))
+}
+
+/// The limits of the message logger, read on a connection.
+pub(super) fn limits_on(conn: &Connection) -> rusqlite::Result<Limits> {
+    let max_entries = setting_on(conn, LOGGER_MAX_ENTRIES)?;
+    let max_body = setting_on(conn, LOGGER_MAX_BODY)?;
+    Ok(Limits::new(
+        max_entries
+            .and_then(|value| value.parse().ok())
+            .unwrap_or(Limits::DEFAULT.max_entries),
+        max_body
+            .and_then(|value| value.parse().ok())
+            .unwrap_or(Limits::DEFAULT.max_body),
+    ))
+}
+
+/// The value of a setting of the account, `None` when it is not set.
+fn setting_on(conn: &Connection, key: &str) -> rusqlite::Result<Option<String>> {
+    conn.query_row(
+        "SELECT value FROM settings WHERE key = ?1",
+        params![key],
+        |row| row.get::<_, String>(0),
+    )
+    .optional()
+}
+
+/// Stores a message the logger saw, on a connection. A message seen again keeps its place and its
+/// flags; its text is refreshed only while it is not deleted, so a deleted message keeps the text
+/// it was deleted with.
+pub(super) fn log_message_on(conn: &Connection, message: &LoggedMessage) -> rusqlite::Result<()> {
+    conn.execute(
+        "INSERT INTO logged_messages (event_id, room, sender, body, formatted_body, ts, seq) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, (SELECT COALESCE(MAX(seq), 0) + 1 FROM logged_messages)) \
+         ON CONFLICT(event_id) DO UPDATE SET body = excluded.body, \
+         formatted_body = excluded.formatted_body \
+         WHERE deleted = 0",
+        params![
+            message.event.as_str(),
+            message.room.as_str(),
+            message.sender.as_str(),
+            &message.body,
+            &message.formatted_body,
+            to_column(message.ts_ms),
+        ],
+    )?;
+    Ok(())
+}
+
+/// Replaces the text of a logged message by its edit, on a connection. Returns whether a message
+/// was changed (same room and sender, not deleted).
+pub(super) fn edit_logged_on(
+    conn: &Connection,
+    room: &RoomId,
+    original: &EventId,
+    sender: &UserId,
+    body: &str,
+    formatted_body: Option<&str>,
+) -> rusqlite::Result<bool> {
+    let changed = conn.execute(
+        "UPDATE logged_messages SET body = ?4, formatted_body = ?5 \
+         WHERE event_id = ?1 AND room = ?2 AND sender = ?3 AND deleted = 0",
+        params![
+            original.as_str(),
+            room.as_str(),
+            sender.as_str(),
+            body,
+            formatted_body
+        ],
+    )?;
+    Ok(changed > 0)
+}
+
+/// Marks a logged message as deleted, on a connection. Returns the message with its text when it
+/// was logged and was neither deleted nor dismissed before.
+pub(super) fn mark_deleted_on(
+    conn: &Connection,
+    room: &RoomId,
+    event: &EventId,
+) -> rusqlite::Result<Option<DeletedMessage>> {
+    let changed = conn.execute(
+        "UPDATE logged_messages SET deleted = 1 \
+         WHERE event_id = ?1 AND room = ?2 AND deleted = 0 AND dismissed = 0",
+        params![event.as_str(), room.as_str()],
+    )?;
+    if changed == 0 {
+        return Ok(None);
+    }
+    conn.query_row(
+        "SELECT room, event_id, sender, body, formatted_body, ts FROM logged_messages \
+         WHERE event_id = ?1",
+        params![event.as_str()],
+        deleted_from_row,
+    )
+    .optional()
+}
+
+/// Trims the log on a connection: the live messages past `max_entries` (the newest are kept) are
+/// deleted, and so are the dismissed ones. Deleted, not dismissed messages are not counted and
+/// not deleted.
+pub(super) fn trim_message_log_on(conn: &Connection, max_entries: u32) -> rusqlite::Result<()> {
+    conn.execute(
+        "DELETE FROM logged_messages WHERE dismissed = 1 OR (deleted = 0 AND event_id NOT IN \
+         (SELECT event_id FROM logged_messages WHERE deleted = 0 ORDER BY seq DESC LIMIT ?1))",
+        params![i64::from(max_entries)],
+    )?;
+    Ok(())
 }
 
 /// Applies every migration past the version recorded in the file, each in its own transaction.
@@ -433,6 +641,18 @@ fn migrate(conn: &mut Connection) -> Result<(), ExtrasError> {
 /// The hex encoding keeps any user id to one safe path component.
 pub(crate) fn store_path(data_dir: &Path, user_id: &str) -> PathBuf {
     data_dir.join(EXTRAS_DIR).join(hex(user_id)).join(FILE_NAME)
+}
+
+/// A row of `logged_messages` (room, event, sender, body, formatted body, ts) as a deleted message.
+fn deleted_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<DeletedMessage> {
+    Ok(DeletedMessage {
+        room: RoomId(row.get(0)?),
+        event: EventId(row.get(1)?),
+        sender: UserId(row.get(2)?),
+        body: row.get(3)?,
+        formatted_body: row.get(4)?,
+        ts_ms: from_column(row.get(5)?),
+    })
 }
 
 /// Milliseconds since the Unix epoch, 0 when the clock is before it.
@@ -684,7 +904,7 @@ mod tests {
 
         let store = ExtrasStore::open(&path, KEY).unwrap();
 
-        assert_eq!(schema_version(&store), 8);
+        assert_eq!(schema_version(&store), 9);
         assert_eq!(store.enabled_features().unwrap(), vec![FeatureId::PinRooms]);
         let room = RoomId::from("!general:example.org");
         store.hide_room(&room, "General").unwrap();
@@ -711,7 +931,7 @@ mod tests {
 
         let store = ExtrasStore::open(&path, KEY).unwrap();
 
-        assert_eq!(schema_version(&store), 8);
+        assert_eq!(schema_version(&store), 9);
         assert_eq!(
             store.hidden_rooms().unwrap(),
             vec![HiddenRoom {
@@ -745,7 +965,7 @@ mod tests {
 
         let store = ExtrasStore::open(&path, KEY).unwrap();
 
-        assert_eq!(schema_version(&store), 8);
+        assert_eq!(schema_version(&store), 9);
         assert_eq!(
             store.pinned_rooms().unwrap(),
             vec![RoomId::from("!a:example.org")]
@@ -781,7 +1001,7 @@ mod tests {
 
         let store = ExtrasStore::open(&path, KEY).unwrap();
 
-        assert_eq!(schema_version(&store), 8);
+        assert_eq!(schema_version(&store), 9);
         assert_eq!(
             store.hidden_sections().unwrap(),
             vec![RoomListSection::Unreads]
@@ -1012,6 +1232,105 @@ mod tests {
         assert_eq!(store.pinned_rooms().unwrap(), vec![b]);
     }
 
+    #[test]
+    fn migration_v8_to_v9_keeps_settings_and_status() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("extras.sqlite");
+        {
+            // A store written by the eighth version: the settings table is there, no logger table.
+            let conn = Connection::open(&path).unwrap();
+            conn.pragma_update(None, "key", KEY).unwrap();
+            for sql in &MIGRATIONS[..8] {
+                conn.execute_batch(sql).unwrap();
+            }
+            conn.pragma_update(None, "user_version", 8).unwrap();
+            conn.execute(
+                "INSERT INTO settings (key, value) VALUES ('status_mode', 'away')",
+                [],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO features (id, enabled) VALUES ('message-logger', 1)",
+                [],
+            )
+            .unwrap();
+        }
+
+        let store = ExtrasStore::open(&path, KEY).unwrap();
+
+        assert_eq!(schema_version(&store), 9);
+        assert_eq!(store.status_mode().unwrap(), StatusMode::Away);
+        assert_eq!(
+            store.enabled_features().unwrap(),
+            vec![FeatureId::MessageLogger]
+        );
+        assert!(store.deleted_logged_messages().unwrap().is_empty());
+    }
+
+    /// Logs a text message `event` sent in `room`, on the store connection.
+    fn log(store: &ExtrasStore, room: &str, event: &str, body: &str) {
+        let message = LoggedMessage {
+            room: RoomId::from(room),
+            event: EventId::from(event),
+            sender: UserId::from("@alice:example.org"),
+            body: body.to_owned(),
+            formatted_body: None,
+            ts_ms: 7,
+        };
+        store
+            .with_conn(|conn| log_message_on(conn, &message))
+            .unwrap();
+    }
+
+    /// Marks `event` of `room` as deleted, on the store connection.
+    fn mark_deleted(store: &ExtrasStore, room: &str, event: &str) -> Option<DeletedMessage> {
+        let (room, event) = (RoomId::from(room), EventId::from(event));
+        store
+            .with_conn(|conn| mark_deleted_on(conn, &room, &event))
+            .unwrap()
+    }
+
+    #[test]
+    fn redacted_logged_message_is_returned_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = ExtrasStore::open(&dir.path().join("extras.sqlite"), KEY).unwrap();
+        let event = EventId::from("$one:example.org");
+        log(&store, "!a:example.org", "$one:example.org", "hello");
+
+        let first = mark_deleted(&store, "!a:example.org", "$one:example.org");
+        let second = mark_deleted(&store, "!a:example.org", "$one:example.org");
+
+        assert_eq!(first.map(|message| message.body), Some("hello".to_owned()));
+        assert_eq!(second, None);
+        assert_eq!(store.deleted_logged_messages().unwrap().len(), 1);
+        assert!(store.dismiss_logged(&event).unwrap());
+        assert!(store.deleted_logged_messages().unwrap().is_empty());
+    }
+
+    #[test]
+    fn trim_counts_live_messages_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = ExtrasStore::open(&dir.path().join("extras.sqlite"), KEY).unwrap();
+        for i in 0..102 {
+            log(&store, "!a:example.org", &format!("${i}"), "text");
+        }
+        // $0 is deleted before the trim: it is kept (it waits to be shown) and not counted.
+        assert!(mark_deleted(&store, "!a:example.org", "$0").is_some());
+
+        store.trim_message_log(100).unwrap();
+
+        // Live: $1..=$101 (101 rows), so the oldest live row, $1, is trimmed.
+        let shown: Vec<EventId> = store
+            .deleted_logged_messages()
+            .unwrap()
+            .into_iter()
+            .map(|message| message.event)
+            .collect();
+        assert_eq!(shown, vec![EventId::from("$0")]);
+        assert_eq!(mark_deleted(&store, "!a:example.org", "$1"), None);
+        assert!(mark_deleted(&store, "!a:example.org", "$2").is_some());
+    }
+
     /// A GIF of `provider` with `id`, with the same images for the preview and the full size.
     fn gif(provider: GifProvider, id: &str) -> Gif {
         let image = GifImage {
@@ -1206,7 +1525,7 @@ mod tests {
 
         let store = ExtrasStore::open(&path, KEY).unwrap();
 
-        assert_eq!(schema_version(&store), 8);
+        assert_eq!(schema_version(&store), 9);
         assert_eq!(store.saved_messages().unwrap().len(), 1);
         assert_eq!(store.gif_provider().unwrap(), GifProvider::Giphy);
         store
@@ -1236,7 +1555,7 @@ mod tests {
 
         let store = ExtrasStore::open(&path, KEY).unwrap();
 
-        assert_eq!(schema_version(&store), 8);
+        assert_eq!(schema_version(&store), 9);
         assert_eq!(store.gif_provider().unwrap(), GifProvider::Klipy);
         assert_eq!(store.status_mode().unwrap(), StatusMode::Automatic);
         store.set_status_mode(StatusMode::Away).unwrap();

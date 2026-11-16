@@ -50,7 +50,11 @@ pub(super) fn login_mode(store: &ExtrasStore) -> Option<StatusMode> {
 /// `owner`, the account the work starts for, so the write is bound to `owner` by construction: a
 /// switch of account during the write cannot reach the new account's file. It only makes the answer
 /// `NoAccount`, when the account changed during the work: the answer must not go to another account.
-async fn for_account<T, F>(state: &Arc<StoreState>, ctx: &CoreCtx, f: F) -> Result<T, ExtrasError>
+pub(super) async fn for_account<T, F>(
+    state: &Arc<StoreState>,
+    ctx: &CoreCtx,
+    f: F,
+) -> Result<T, ExtrasError>
 where
     F: FnOnce(&ExtrasStore) -> Result<T, ExtrasError> + Send + 'static,
     T: Send + 'static,

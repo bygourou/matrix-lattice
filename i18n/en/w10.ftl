@@ -99,3 +99,22 @@ w10-status-busy = Busy
 w10-status-offline = Offline
 w10-status-automatic = Automatic
 w10-status-failed = Could not change your status.
+
+## Message logger (10.8)
+w10-settings-message-logger = Message logger
+w10-logger-intro = The message log stays on this device and is encrypted. It keeps the text of messages that are deleted, so you can still read them.
+w10-logger-entries = Max messages kept
+w10-logger-body = Max characters per message
+w10-logger-range = Between { $min } and { $max }. The oldest messages are dropped first.
+w10-logger-apply = Apply
+w10-logger-invalid = Enter a whole number in each field. Nothing was changed.
+w10-logger-clamped = Values out of range were set to the nearest limit ({ $min } to { $max }).
+w10-logger-failed = Could not update the message log limits. Try again.
+w10-logger-clear = Clear log
+w10-logger-clear-help = Deletes every message in the log. This cannot be undone.
+w10-logger-confirm-clear = Confirm clear
+w10-logger-clear-failed = Could not clear the message log. Try again.
+w10-logger-update-failed = Could not update the message log. Try again.
+w10-logger-deleted = Deleted message
+w10-logger-dismiss = ×
+w10-logger-dismiss-label = Dismiss deleted message

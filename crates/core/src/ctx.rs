@@ -56,6 +56,8 @@ pub trait AreaHandler: Send + Sync + 'static {
 pub enum Tap {
     /// An `m.room.message` (edits carry the new body).
     Message {
+        /// The logged-in account whose sync delivered it (the client it was seen on).
+        account: UserId,
         /// Room it was sent in.
         room: RoomId,
         /// The event (for edits: the edit event).
@@ -73,6 +75,8 @@ pub enum Tap {
     },
     /// An `m.room.redaction`.
     Redaction {
+        /// The logged-in account whose sync delivered it (the client it was seen on).
+        account: UserId,
         /// Room it was sent in.
         room: RoomId,
         /// The redacted event.
@@ -80,6 +84,15 @@ pub enum Tap {
         /// Who redacted it.
         by: UserId,
     },
+}
+
+impl Tap {
+    /// The logged-in account the tap was seen on.
+    pub fn account(&self) -> &UserId {
+        match self {
+            Self::Message { account, .. } | Self::Redaction { account, .. } => account,
+        }
+    }
 }
 
 /// Shared state handed to every handler. Cheap to clone.

@@ -1,15 +1,15 @@
 //! Entries contributed by W10. Owned by W10.
 
 use iced::alignment::Horizontal;
-use iced::widget::{container, space};
-use iced::{Background, Border, Color, Element, Length};
+use iced::widget::{column, container, row, space, text};
+use iced::{Alignment, Background, Border, Color, Element, Length};
 use lattice_core::api::FeatureId;
-use lattice_core::api::extras::StatusMode;
+use lattice_core::api::extras::{DeletedMessage, StatusMode};
 use lattice_core::api::rooms::{RoomListFilter, RoomSort};
 
 use super::{
     ComposerTarget, ExtCtx, Extension, MenuItem, MessageTarget, RoomListTarget, RoomTarget,
-    SettingsScope, SettingsTarget, SpaceBarTarget, UserMenuTarget,
+    SettingsScope, SettingsTarget, SpaceBarTarget, TileTarget, UserMenuTarget,
 };
 use crate::screens::extras::{Message, pinned_rooms, settings, status};
 use crate::screens::room_list;
@@ -52,6 +52,7 @@ pub fn register(extensions: &mut super::Extensions) {
     extensions.composer_buttons.register(Box::new(GifButton));
     extensions.user_menu.register(Box::new(StatusMenu));
     extensions.user_avatar.register(Box::new(StatusDot));
+    extensions.tile_overlays.register(Box::new(DeletedOverlay));
 }
 
 /// The Features page of the user settings' Extensions tab.
@@ -143,6 +144,66 @@ impl Extension<SpaceBarTarget> for PinnedRoomsSlot {
     ) -> Option<Element<'a, crate::app::Message>> {
         pinned_rooms::view(ctx.extras).map(|element| element.map(crate::app::Message::Extras))
     }
+}
+
+/// The deleted message under a redacted tile, with the MessageLogger feature on: the text the
+/// logger kept, its sender, and a button to dismiss it. Shown only when the logger kept the
+/// message, in the room of the tile.
+struct DeletedOverlay;
+
+impl Extension<TileTarget> for DeletedOverlay {
+    fn key(&self) -> &'static str {
+        "w10.deleted-message"
+    }
+
+    fn view<'a>(
+        &'a self,
+        ctx: &ExtCtx<'a>,
+        target: &TileTarget,
+    ) -> Option<Element<'a, crate::app::Message>> {
+        if !target.redacted || !ctx.extras.is_enabled(FeatureId::MessageLogger) {
+            return None;
+        }
+        let message = ctx.extras.deleted_message(&target.room, &target.event)?;
+        Some(deleted_overlay(message).map(crate::app::Message::Extras))
+    }
+}
+
+/// The overlay of a deleted message: the label and the dismiss button on top, the sender, then
+/// the text the logger kept.
+fn deleted_overlay(message: &DeletedMessage) -> Element<'_, Message> {
+    let tokens = theme::active();
+    let colours = &tokens.colors;
+    let dismiss_label = t!("w10-logger-dismiss-label");
+    let dismiss = button::labelled(
+        button::tertiary(
+            &t!("w10-logger-dismiss"),
+            Some(Message::DismissDeleted(message.event.clone())),
+        ),
+        &dismiss_label,
+    );
+    let heading = row![
+        text(t!("w10-logger-deleted"))
+            .size(tokens.font.size_body_sm)
+            .color(colours.text_secondary)
+            .width(Length::Fill),
+        dismiss,
+    ]
+    .spacing(tokens.space.x2)
+    .align_y(Alignment::Center);
+    column![
+        heading,
+        text(message.sender.as_str())
+            .size(tokens.font.size_body_sm)
+            .color(colours.text_secondary),
+        text(message.body.as_str())
+            .size(tokens.font.size_body_md)
+            .color(colours.text_critical_primary)
+            .width(Length::Fill),
+    ]
+    .spacing(tokens.space.x1)
+    .width(Length::Fill)
+    .into()
 }
 
 /// The Save message or Remove from saved messages entry of the message context menu, with the
@@ -938,5 +999,86 @@ mod tests {
             dot_colour(StatusMode::Offline, &tokens),
             Some(tokens.colors.icon_tertiary)
         );
+    }
+
+    /// The extras state with `features` on, and `message` kept by the logger when given.
+    fn extras_with(features: &[FeatureId], message: Option<DeletedMessage>) -> extras::State {
+        let mut extras: extras::State = Default::default();
+        extras.on_event(&Event::Extras(ExtrasEvt::Features {
+            request: None,
+            enabled: features.to_vec(),
+        }));
+        if let Some(message) = message {
+            extras.on_event(&Event::Extras(ExtrasEvt::Deleted {
+                request: None,
+                message,
+            }));
+        }
+        extras
+    }
+
+    fn kept(room: &str, event: &str) -> DeletedMessage {
+        DeletedMessage {
+            room: RoomId::from(room),
+            event: EventId::from(event),
+            sender: UserId::from("@someone:example.org"),
+            body: "The kept text".to_owned(),
+            formatted_body: None,
+            ts_ms: 1_700_000_000_000,
+        }
+    }
+
+    fn tile(room: &str, event: &str, redacted: bool) -> TileTarget {
+        TileTarget {
+            room: RoomId::from(room),
+            event: EventId::from(event),
+            redacted,
+        }
+    }
+
+    /// How many overlays the registry shows for `target`.
+    fn overlay_count(extras: &extras::State, target: &TileTarget) -> usize {
+        let call: call::State = Default::default();
+        let ctx = ExtCtx {
+            extras,
+            call: &call,
+        };
+        Extensions::new().tile_overlays.views(&ctx, target).len()
+    }
+
+    #[test]
+    fn deleted_overlay_registered() {
+        assert!(
+            Extensions::new()
+                .tile_overlays
+                .keys()
+                .contains(&"w10.deleted-message")
+        );
+    }
+
+    #[test]
+    fn deleted_overlay_shown_for_a_redacted_logged_message_of_the_room() {
+        let room = "!room:example.org";
+        let extras = extras_with(&[FeatureId::MessageLogger], Some(kept(room, "$gone")));
+        assert_eq!(overlay_count(&extras, &tile(room, "$gone", true)), 1);
+    }
+
+    #[test]
+    fn deleted_overlay_hidden_when_not_redacted_not_logged_or_another_room() {
+        let room = "!room:example.org";
+        let extras = extras_with(&[FeatureId::MessageLogger], Some(kept(room, "$gone")));
+        assert_eq!(overlay_count(&extras, &tile(room, "$gone", false)), 0);
+        assert_eq!(overlay_count(&extras, &tile(room, "$other", true)), 0);
+        assert_eq!(
+            overlay_count(&extras, &tile("!elsewhere:example.org", "$gone", true)),
+            0
+        );
+    }
+
+    #[test]
+    fn deleted_overlay_hidden_while_the_feature_is_off() {
+        let room = "!room:example.org";
+        let extras = extras_with(&[], Some(kept(room, "$gone")));
+        assert_eq!(overlay_count(&extras, &tile(room, "$gone", true)), 0);
     }
 }

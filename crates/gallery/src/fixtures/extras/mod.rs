@@ -3,7 +3,8 @@
 use std::collections::BTreeSet;
 
 use lattice_core::api::extras::{
-    Gif, GifImage, GifProvider, HiddenRoom, PinnedRoom, RoomListSection, SavedMessage,
+    DeletedMessage, Gif, GifImage, GifProvider, HiddenRoom, PinnedRoom, RoomListSection,
+    SavedMessage,
 };
 use lattice_core::api::{EventId, FeatureId, RoomId, UserId};
 
@@ -186,6 +187,48 @@ fn saved_message(
         formatted_body: None,
         saved_at_ms: ts_ms + 1_000,
     }
+}
+
+/// The features on for the message logger pages: the MessageLogger feature, so its page is
+/// listed and its overlay shows.
+pub fn message_logger_on() -> BTreeSet<FeatureId> {
+    [FeatureId::MessageLogger].into_iter().collect()
+}
+
+/// The limits the fake core stores for the message log: 2000 messages, 5000 characters each.
+pub fn logger_limits() -> (u32, u32) {
+    (2_000, 5_000)
+}
+
+/// Two deleted messages the logger kept, newest first. The first one, in `!ops`, has a long
+/// body: the overlay draws it over its tile. The second one is in another room.
+pub fn deleted_none() -> Vec<DeletedMessage> {
+    Vec::new()
+}
+
+pub fn deleted_some() -> Vec<DeletedMessage> {
+    vec![
+        DeletedMessage {
+            room: RoomId::from("!ops:example.org"),
+            event: EventId::from("$deleted"),
+            sender: UserId::from("@marc:example.org"),
+            body:
+                "Sorry, I sent the wrong file earlier. The corrected version of the design brief \
+                   is attached below, with the colour notes from Monday and the revised timeline \
+                   for the review on Friday."
+                    .to_owned(),
+            formatted_body: None,
+            ts_ms: 1_700_000_300_000,
+        },
+        DeletedMessage {
+            room: RoomId::from("!general:example.org"),
+            event: EventId::from("$gone"),
+            sender: UserId::from("@ines:example.org"),
+            body: "See you at the review.".to_owned(),
+            formatted_body: None,
+            ts_ms: 1_700_000_200_000,
+        },
+    ]
 }
 
 /// The features on for the status pages: the StatusControl feature.
