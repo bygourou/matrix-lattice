@@ -23,6 +23,7 @@ async fn oidc_registration_is_accepted_by_mas() {
     device.send(Command::Session(SessionCmd::LoginOidc {
         request,
         homeserver_url: homeserver(),
+        sign_up: false,
     }));
     let event = device
         .wait("the browser step or an error", |event| match event {

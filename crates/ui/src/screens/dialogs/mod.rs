@@ -5,6 +5,7 @@
 pub mod create_room;
 pub mod explore_rooms;
 pub mod quick_switcher;
+pub mod room_preview;
 pub mod start_dm;
 
 use iced::{Element, Task};
@@ -19,6 +20,8 @@ pub enum Kind {
     StartDm,
     /// The explore-rooms dialog.
     ExploreRooms,
+    /// The room preview of an alias link (F41a).
+    RoomPreview,
 }
 
 /// How a dialog ended, for the app to act on.
@@ -30,6 +33,8 @@ pub enum Finished {
     StartDm(start_dm::Outcome),
     /// The explore-rooms dialog ended.
     ExploreRooms(explore_rooms::Outcome),
+    /// The room preview ended.
+    RoomPreview(room_preview::Outcome),
 }
 
 /// Screen state: one field per dialog.
@@ -43,6 +48,8 @@ pub struct State {
     pub start_dm: start_dm::State,
     /// The explore-rooms dialog (F44c).
     pub explore_rooms: explore_rooms::State,
+    /// The room preview of an alias link (F41a).
+    pub room_preview: room_preview::State,
 }
 
 /// Screen messages: one variant per dialog.
@@ -56,6 +63,8 @@ pub enum Message {
     StartDm(start_dm::Message),
     /// A message of the explore-rooms dialog.
     ExploreRooms(explore_rooms::Message),
+    /// A message of the room preview.
+    RoomPreview(room_preview::Message),
 }
 
 impl State {
@@ -69,6 +78,10 @@ impl State {
             }
             Message::StartDm(m) => self.start_dm.update(m).map(Message::StartDm),
             Message::ExploreRooms(m) => self.explore_rooms.update(m).map(Message::ExploreRooms),
+            Message::RoomPreview(m) => {
+                self.room_preview.update(m);
+                Task::none()
+            }
         }
     }
 
@@ -93,6 +106,12 @@ impl State {
                 .into_iter()
                 .map(|command| (Kind::ExploreRooms, command)),
         );
+        outbox.extend(
+            self.room_preview
+                .take_outbox()
+                .into_iter()
+                .map(|command| (Kind::RoomPreview, command)),
+        );
         outbox
     }
 
@@ -101,6 +120,7 @@ impl State {
         self.create_room.on_event(event);
         self.start_dm.on_event(event);
         self.explore_rooms.on_event(event);
+        self.room_preview.on_event(event);
     }
 
     /// Tells the dialog that queued a command of `kind` that the command was not sent (no core
@@ -110,6 +130,7 @@ impl State {
             Kind::CreateRoom => self.create_room.send_failed(),
             Kind::StartDm => self.start_dm.send_failed(),
             Kind::ExploreRooms => self.explore_rooms.send_failed(),
+            Kind::RoomPreview => self.room_preview.send_failed(),
         }
     }
 
@@ -121,9 +142,10 @@ impl State {
         if let Some(outcome) = self.start_dm.take_outcome() {
             return Some(Finished::StartDm(outcome));
         }
-        self.explore_rooms
-            .take_outcome()
-            .map(Finished::ExploreRooms)
+        if let Some(outcome) = self.explore_rooms.take_outcome() {
+            return Some(Finished::ExploreRooms(outcome));
+        }
+        self.room_preview.take_outcome().map(Finished::RoomPreview)
     }
 
     /// Renders the open dialog's body (the app wraps it in a modal).

@@ -18,5 +18,6 @@ mod view;
 
 pub use highlight::prewarm;
 pub use model::{Block, Doc, Inline, PillKind, Segment, Style, Token};
+pub(crate) use parse::find_urls;
 pub use parse::parse;
 pub use view::{Target, rich_text};

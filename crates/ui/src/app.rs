@@ -42,6 +42,7 @@ use crate::screens::dialogs::Finished;
 use crate::screens::dialogs::create_room::Outcome as CreateRoomOutcome;
 use crate::screens::dialogs::explore_rooms::Outcome as ExploreRoomsOutcome;
 use crate::screens::dialogs::quick_switcher::Outcome as SwitcherOutcome;
+use crate::screens::dialogs::room_preview::Outcome as RoomPreviewOutcome;
 use crate::screens::dialogs::start_dm::Outcome as StartDmOutcome;
 use crate::screens::user_settings::appearance::{
     FONT_SCALE_KEY, HIGH_CONTRAST_KEY, Prefs, THEME_KEY,
@@ -129,6 +130,9 @@ pub enum Overlay {
     StartDm,
     /// The explore-rooms dialog, the public room directory (`screens::dialogs::explore_rooms`).
     ExploreRooms,
+    /// The preview of a room an alias link names, when we are not in it
+    /// (`screens::dialogs::room_preview`).
+    RoomPreview,
     /// The settings of one room or space (`screens::room_settings`).
     RoomSettings,
     /// A message dialog: forward, view source, report, or create or end a poll
@@ -291,8 +295,9 @@ pub struct App {
     /// A room opened before the room list had it (a room just upgraded). It is opened when a
     /// room-list diff brings it in. A new explicit open of another room forgets it.
     pending_open: Option<RoomId>,
-    /// The room preview asked for by an alias permalink, with the alias. A new click replaces it.
-    pending_alias: Option<(RequestId, String)>,
+    /// The room preview asked for by an alias permalink, with the alias and the servers of the
+    /// link. A new click replaces it.
+    pending_alias: Option<(RequestId, String, Vec<String>)>,
     /// State of the room screen.
     pub room: screens::room::State,
     /// State of the composer screen.
@@ -555,6 +560,7 @@ impl App {
                 self.dialogs.create_room.close();
                 self.dialogs.start_dm.close();
                 self.dialogs.explore_rooms.close();
+                self.dialogs.room_preview.close();
                 self.room_settings.close();
                 self.user_settings.close();
                 self.spaces.reset();
@@ -1120,6 +1126,13 @@ impl App {
                     Some(Overlay::ExploreRooms) => {
                         self.dialogs.explore_rooms.cancel();
                         if !self.dialogs.explore_rooms.is_open() {
+                            self.overlay = None;
+                        }
+                    }
+                    // Refused while the room is joined: the dialog stays open.
+                    Some(Overlay::RoomPreview) => {
+                        self.dialogs.room_preview.cancel();
+                        if !self.dialogs.room_preview.is_open() {
                             self.overlay = None;
                         }
                     }
@@ -2046,7 +2059,7 @@ impl App {
         for link in links {
             match parse_deep_link(link) {
                 Some(DeepLink::Room(room)) => tasks.push(self.open_room(&RoomId::from(room))),
-                Some(DeepLink::Alias(_)) => {
+                Some(DeepLink::Alias(_, _)) => {
                     tracing::info!("alias deep link: not supported yet");
                 }
                 Some(DeepLink::User(_)) => {
@@ -2104,13 +2117,13 @@ impl App {
             Some(DeepLink::User(user)) => self.open_right_panel_page(
                 screens::right_panel::Message::OpenMember(UserId::from(user)),
             ),
-            Some(DeepLink::Alias(alias)) => {
+            Some(DeepLink::Alias(alias, via)) => {
                 let request = RequestId::next();
-                self.pending_alias = Some((request, alias.clone()));
+                self.pending_alias = Some((request, alias.clone(), via.clone()));
                 self.send(Command::Rooms(RoomsCmd::GetRoomPreview {
                     request,
                     target: alias,
-                    via: Vec::new(),
+                    via,
                 }));
                 Task::none()
             }
@@ -2122,10 +2135,11 @@ impl App {
     }
 
     /// Answers the room preview asked for by an alias permalink. A room the user is in opens; any
-    /// other room gets an info toast on how to join it. A failed request is an error toast. Other
-    /// answers are left to the screens.
+    /// other room opens its preview dialog, which joins it through the servers of the link. When
+    /// another overlay is open, the preview is not opened and an info toast says so. A failed
+    /// request is an error toast. Other answers are left to the screens.
     fn alias_answer(&mut self, event: &Event) -> Task<Message> {
-        let Some((pending, alias)) = self.pending_alias.clone() else {
+        let Some((pending, alias, via)) = self.pending_alias.clone() else {
             return Task::none();
         };
         match event {
@@ -2136,8 +2150,15 @@ impl App {
                 {
                     return self.open_room(&preview.room);
                 }
-                self.info_toast(t!("w11-alias-not-joined", alias = alias.as_str()));
-                Task::none()
+                if self.overlay.is_some() {
+                    self.info_toast(t!("w11-alias-preview-busy", alias = alias.as_str()));
+                    return Task::none();
+                }
+                let preview = preview.clone();
+                self.open_dialog(Overlay::RoomPreview, |dialogs| {
+                    dialogs.room_preview.open(preview, alias, via);
+                    Task::none()
+                })
             }
             Event::Error {
                 request: Some(request),
@@ -2497,6 +2518,10 @@ impl App {
                 (Overlay::ExploreRooms, Some(room))
             }
             Finished::ExploreRooms(ExploreRoomsOutcome::Closed) => (Overlay::ExploreRooms, None),
+            Finished::RoomPreview(RoomPreviewOutcome::OpenRoom(room)) => {
+                (Overlay::RoomPreview, Some(room))
+            }
+            Finished::RoomPreview(RoomPreviewOutcome::Closed) => (Overlay::RoomPreview, None),
         };
         if self.overlay == Some(overlay) {
             self.overlay = None;
@@ -2581,6 +2606,14 @@ impl App {
                     .dialog(|m| Message::Dialogs(screens::dialogs::Message::ExploreRooms(m)));
                 modal::modal(base, dialog, (!busy).then_some(Message::CloseOverlay))
             }
+            Some(Overlay::RoomPreview) => {
+                let busy = self.dialogs.room_preview.busy();
+                let dialog = self
+                    .dialogs
+                    .room_preview
+                    .dialog(|m| Message::Dialogs(screens::dialogs::Message::RoomPreview(m)));
+                modal::modal(base, dialog, (!busy).then_some(Message::CloseOverlay))
+            }
             Some(overlay) => {
                 let (title, body): (String, Element<'_, Message>) = match overlay {
                     Overlay::UserSettings => (
@@ -2601,9 +2634,10 @@ impl App {
                         self.dialogs.view().map(Message::Dialogs),
                     ),
                     // Built above: the three dialogs are their own modals.
-                    Overlay::CreateRoom | Overlay::StartDm | Overlay::ExploreRooms => {
-                        (String::new(), iced::widget::Space::new().into())
-                    }
+                    Overlay::CreateRoom
+                    | Overlay::StartDm
+                    | Overlay::ExploreRooms
+                    | Overlay::RoomPreview => (String::new(), iced::widget::Space::new().into()),
                     Overlay::MessageDialog => (
                         self.message_dialogs.title(),
                         self.message_dialogs.view().map(Message::MessageDialogs),
@@ -2852,20 +2886,21 @@ fn host_sub(source: &HostSource) -> impl Stream<Item = Message> + use<> {
 enum DeepLink {
     /// A room ID, `!id:server`. An event in the link is dropped: the room opens, not the event.
     Room(String),
-    /// A room alias, `#alias:server`.
-    Alias(String),
+    /// A room alias, `#alias:server`, with the servers of the link (`via`).
+    Alias(String, Vec<String>),
     /// A user ID, `@user:server`.
     User(String),
 }
 
 /// Parses a `https://matrix.to/#/…` permalink or a `matrix:` URI (MSC2312, where the sigil is
-/// left out: `matrix:roomid/abc:server`). Query strings (`?via=…`) and event IDs are ignored.
-/// `None` for anything else.
+/// left out: `matrix:roomid/abc:server`). The `via=` servers of the query string are kept for an
+/// alias; a room ID takes none, and event IDs are ignored. `None` for anything else.
 fn parse_deep_link(link: &str) -> Option<DeepLink> {
     let link = link.trim();
+    let via = query_via(link);
     if let Some(rest) = link.strip_prefix("https://matrix.to/#/") {
         let target = percent_decode(rest.split(['?', '/']).next()?)?;
-        return classify_id(&target);
+        return classify_id(&target, via);
     }
     let rest = link.strip_prefix("matrix:")?;
     let mut parts = rest.split(['?', '/']);
@@ -2879,11 +2914,25 @@ fn parse_deep_link(link: &str) -> Option<DeepLink> {
     if id.starts_with(['!', '#', '@']) {
         return None;
     }
-    classify_id(&format!("{sigil}{id}"))
+    classify_id(&format!("{sigil}{id}"), via)
+}
+
+/// The servers named by the `via=` parameters of the query string of `link`, decoded and in
+/// order. A bad or empty value is dropped.
+fn query_via(link: &str) -> Vec<String> {
+    let Some((_, query)) = link.split_once('?') else {
+        return Vec::new();
+    };
+    query
+        .split('&')
+        .filter_map(|pair| pair.strip_prefix("via="))
+        .filter_map(percent_decode)
+        .filter(|server| !server.is_empty())
+        .collect()
 }
 
 /// The kind of a Matrix identifier, from its sigil. Needs a local part and a server name.
-fn classify_id(id: &str) -> Option<DeepLink> {
+fn classify_id(id: &str, via: Vec<String>) -> Option<DeepLink> {
     let mut chars = id.chars();
     let sigil = chars.next()?;
     let (local, server) = chars.as_str().split_once(':')?;
@@ -2892,7 +2941,7 @@ fn classify_id(id: &str) -> Option<DeepLink> {
     }
     match sigil {
         '!' => Some(DeepLink::Room(id.to_owned())),
-        '#' => Some(DeepLink::Alias(id.to_owned())),
+        '#' => Some(DeepLink::Alias(id.to_owned(), via)),
         '@' => Some(DeepLink::User(id.to_owned())),
         _ => None,
     }
@@ -6349,7 +6398,7 @@ mod tests {
     /// The request of the alias preview the app is waiting for.
     fn pending_alias_request(app: &App) -> RequestId {
         match app.pending_alias.as_ref() {
-            Some((request, _)) => *request,
+            Some((request, _, _)) => *request,
             None => panic!("no alias preview is waiting"),
         }
     }
@@ -6375,7 +6424,26 @@ mod tests {
         assert!(via.is_empty());
         assert_eq!(
             app.pending_alias,
-            Some((*request, "#design:lattice.test".to_owned()))
+            Some((*request, "#design:lattice.test".to_owned(), Vec::new()))
+        );
+    }
+
+    #[test]
+    fn alias_permalink_asks_preview_through_its_via() {
+        let (handle, mut endpoint) = CoreHandle::channel();
+        let mut app = App::new(Some(handle));
+        let _ = sent(&mut endpoint);
+        let _ = app.open_permalink("https://matrix.to/#/#design:lattice.test?via=lattice.test");
+        let asked = sent(&mut endpoint);
+        let [Command::Rooms(RoomsCmd::GetRoomPreview { target, via, .. })] = asked.as_slice()
+        else {
+            panic!("one preview is asked, got {asked:?}");
+        };
+        assert_eq!(target, "#design:lattice.test");
+        assert_eq!(via, &vec!["lattice.test".to_owned()]);
+        assert_eq!(
+            app.pending_alias.as_ref().map(|(_, _, via)| via.clone()),
+            Some(vec!["lattice.test".to_owned()])
         );
     }
 
@@ -6397,19 +6465,150 @@ mod tests {
     }
 
     #[test]
-    fn alias_preview_not_joined_shows_toast() {
+    fn alias_link_to_unjoined_room_opens_preview() {
         let mut app = shell_with_room(Host::default(), "!other:lattice.test");
-        let _ = app.open_permalink("https://matrix.to/#/#design:lattice.test");
+        let _ = app.open_permalink("https://matrix.to/#/#design:lattice.test?via=lattice.test");
         let request = pending_alias_request(&app);
+        let _ = app.update(Message::Core(Event::Rooms(RoomsEvt::RoomPreview {
+            request,
+            preview: room_preview("!design:lattice.test", None),
+        })));
+        let _ = app.flush();
+        assert_eq!(app.overlay, Some(Overlay::RoomPreview));
+        assert!(app.dialogs.room_preview.is_open());
+        assert_eq!(app.pending_alias, None);
+        assert_eq!(app.room.current(), None, "no room opens before the join");
+    }
+
+    #[test]
+    fn preview_joined_opens_the_room() {
+        let (handle, mut endpoint) = CoreHandle::channel();
+        let mut app = App::new(Some(handle));
+        app.screen = Screen::Shell;
+        let _ = sent(&mut endpoint);
+        let _ = app.open_permalink("https://matrix.to/#/#design:lattice.test?via=lattice.test");
+        let request = pending_alias_request(&app);
+        let _ = app.update(Message::Core(Event::Rooms(RoomsEvt::RoomPreview {
+            request,
+            preview: room_preview("!design:lattice.test", None),
+        })));
+        let _ = app.flush();
+        let _ = sent(&mut endpoint);
+
+        let _ = app.update(Message::Dialogs(screens::dialogs::Message::RoomPreview(
+            screens::dialogs::room_preview::Message::Join,
+        )));
+        let _ = app.flush();
+        let asked = sent(&mut endpoint);
+        let [Command::Rooms(RoomsCmd::JoinRoom { request, via, .. })] = asked.as_slice() else {
+            panic!("one join is asked, got {asked:?}");
+        };
+        assert_eq!(via, &vec!["lattice.test".to_owned()]);
+
+        let _ = app.update(Message::Core(Event::Rooms(RoomsEvt::Joined {
+            request: *request,
+            room: RoomId::from("!design:lattice.test"),
+        })));
+        let _ = app.flush();
+        assert_eq!(
+            app.overlay, None,
+            "the preview closes once the room is joined"
+        );
+        assert!(!app.dialogs.room_preview.is_open());
+        assert_eq!(
+            app.pending_open,
+            Some(RoomId::from("!design:lattice.test")),
+            "the room is waiting for the room list"
+        );
+
+        let _ = app.update(Message::RoomListDiff(ListDiff::PushBack(room_summary(
+            "!design:lattice.test",
+            Membership::Joined,
+        ))));
+        let _ = app.flush();
+        assert_eq!(app.pending_open, None);
+        assert_eq!(
+            app.room.current().map(RoomId::as_str),
+            Some("!design:lattice.test"),
+            "the joined room opens once the list has it"
+        );
+    }
+
+    #[test]
+    fn logout_while_joining_ignores_the_late_join() {
+        let (handle, mut endpoint) = CoreHandle::channel();
+        let mut app = App::new(Some(handle));
+        let restore = restore_request(&mut endpoint);
+        let _ = app.update(Message::Core(Event::Session(SessionEvt::Restored {
+            request: restore,
+            account: account(),
+        })));
+        let _ = app.flush();
+        let _ = sent(&mut endpoint);
+        let _ = app.open_permalink("https://matrix.to/#/#design:lattice.test?via=lattice.test");
+        let request = pending_alias_request(&app);
+        let _ = app.update(Message::Core(Event::Rooms(RoomsEvt::RoomPreview {
+            request,
+            preview: room_preview("!design:lattice.test", None),
+        })));
+        let _ = app.flush();
+        let _ = app.update(Message::Dialogs(screens::dialogs::Message::RoomPreview(
+            screens::dialogs::room_preview::Message::Join,
+        )));
+        let _ = app.flush();
+        let asked: Vec<RequestId> = sent(&mut endpoint)
+            .iter()
+            .filter_map(|command| match command {
+                Command::Rooms(RoomsCmd::JoinRoom { request, .. }) => Some(*request),
+                _ => None,
+            })
+            .collect();
+        let [join] = asked.as_slice() else {
+            panic!("one join is asked, got {asked:?}");
+        };
+
+        let _ = app.update(Message::Core(Event::Session(SessionEvt::SoftLogout {
+            request: None,
+            account: account(),
+        })));
+        assert_eq!(app.screen, Screen::Auth);
+        assert_eq!(app.overlay, None);
+        assert!(!app.dialogs.room_preview.is_open());
+
+        let _ = app.update(Message::Core(Event::Rooms(RoomsEvt::Joined {
+            request: *join,
+            room: RoomId::from("!design:lattice.test"),
+        })));
+        let _ = app.flush();
+        assert_eq!(app.room.current(), None, "the late join opens nothing");
+        assert_eq!(app.pending_open, None);
+        assert_eq!(app.overlay, None);
+    }
+
+    #[test]
+    fn alias_answer_with_another_overlay_open_shows_a_toast() {
+        let mut app = shell_with_room(Host::default(), "!other:lattice.test");
+        let _ = app.open_permalink("https://matrix.to/#/#design:lattice.test?via=lattice.test");
+        let request = pending_alias_request(&app);
+        app.overlay = Some(Overlay::UserSettings);
         let toasts = app.next_toast_id;
         let _ = app.update(Message::Core(Event::Rooms(RoomsEvt::RoomPreview {
             request,
             preview: room_preview("!design:lattice.test", None),
         })));
         let _ = app.flush();
-        assert_eq!(app.next_toast_id, toasts + 1, "the join hint is shown");
+        assert_eq!(
+            app.next_toast_id,
+            toasts + 1,
+            "the link says why the room does not open"
+        );
+        assert_eq!(
+            app.overlay,
+            Some(Overlay::UserSettings),
+            "the open dialog stays"
+        );
+        assert!(!app.dialogs.room_preview.is_open());
         assert_eq!(app.pending_alias, None);
-        assert_eq!(app.room.current(), None, "no room opens");
     }
 
     #[test]
@@ -6442,7 +6641,10 @@ mod tests {
             preview: room_preview("!design:lattice.test", Some(Membership::Joined)),
         })));
         let _ = app.flush();
-        assert_eq!(app.pending_alias.as_ref().map(|(r, _)| *r), Some(waiting));
+        assert_eq!(
+            app.pending_alias.as_ref().map(|(r, _, _)| *r),
+            Some(waiting)
+        );
         assert_eq!(
             app.next_toast_id, toasts,
             "another request's answer is not shown"
@@ -6524,9 +6726,7 @@ mod tests {
             room
         );
         assert_eq!(
-            parse_deep_link(
-                "https://matrix.to/#/!abc:example.org/$ev:example.org?via=example.org&via=b.org"
-            ),
+            parse_deep_link("https://matrix.to/#/!abc:example.org/$ev:example.org"),
             room
         );
         assert_eq!(
@@ -6535,7 +6735,10 @@ mod tests {
         );
         assert_eq!(
             parse_deep_link("https://matrix.to/#/#general:example.org"),
-            Some(DeepLink::Alias("#general:example.org".to_owned()))
+            Some(DeepLink::Alias(
+                "#general:example.org".to_owned(),
+                Vec::new()
+            ))
         );
         assert_eq!(
             parse_deep_link("https://matrix.to/#/@alice:example.org"),
@@ -6548,16 +6751,46 @@ mod tests {
         let room = Some(DeepLink::Room("!abc:example.org".to_owned()));
         assert_eq!(parse_deep_link("matrix:roomid/abc:example.org"), room);
         assert_eq!(
-            parse_deep_link("matrix:roomid/abc:example.org/e/xyz?via=example.org"),
-            room
-        );
-        assert_eq!(
             parse_deep_link("matrix:r/general:example.org"),
-            Some(DeepLink::Alias("#general:example.org".to_owned()))
+            Some(DeepLink::Alias(
+                "#general:example.org".to_owned(),
+                Vec::new()
+            ))
         );
         assert_eq!(
             parse_deep_link("matrix:u/alice:example.org"),
             Some(DeepLink::User("@alice:example.org".to_owned()))
+        );
+    }
+
+    #[test]
+    fn permalink_via_is_parsed() {
+        let servers = |names: &[&str]| names.iter().map(|name| name.to_string()).collect();
+        assert_eq!(
+            parse_deep_link(
+                "https://matrix.to/#/!abc:example.org/$ev:example.org?via=example.org&via=b.org"
+            ),
+            Some(DeepLink::Room("!abc:example.org".to_owned()))
+        );
+        assert_eq!(
+            parse_deep_link(
+                "https://matrix.to/#/#general:example.org?via=a.org%3A8448&foo=bar&via="
+            ),
+            Some(DeepLink::Alias(
+                "#general:example.org".to_owned(),
+                servers(&["a.org:8448"])
+            ))
+        );
+        assert_eq!(
+            parse_deep_link("matrix:r/general:example.org?via=example.org&via=b.org"),
+            Some(DeepLink::Alias(
+                "#general:example.org".to_owned(),
+                servers(&["example.org", "b.org"])
+            ))
+        );
+        assert_eq!(
+            parse_deep_link("matrix:roomid/abc:example.org/e/xyz?via=example.org"),
+            Some(DeepLink::Room("!abc:example.org".to_owned()))
         );
     }
 

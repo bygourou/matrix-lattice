@@ -22,6 +22,7 @@ use crate::theme::Tokens;
 use crate::widgets::button;
 use crate::widgets::icon::{Icon, icon_button_labelled};
 use crate::widgets::media::image::{ImageView, Message as ImageMessage};
+use crate::widgets::rich_text::find_urls;
 
 /// Cards drawn per message before the user shows the others.
 const VISIBLE_CARDS: usize = 2;
@@ -439,15 +440,14 @@ fn links_of(item: &TimelineItem) -> Vec<String> {
     }
 }
 
-/// The links of a plain body: the words that are http or https links, without the punctuation
-/// that ends a sentence. Permalinks are left out (they are pills).
+/// The links of a plain body, found with the rules of the body's own links (see
+/// [`find_urls`]): a `www.` link gets `https://`, and the punctuation that ends a sentence is
+/// left out. Only http or https links with a host are kept, without duplicates. Permalinks are
+/// left out (they are pills).
 fn links_in(body: &str) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
-    for word in body.split_whitespace() {
-        let Some(url) = clean_link(word) else {
-            continue;
-        };
-        if super::is_permalink(&url) || out.contains(&url) {
+    for url in find_urls(body) {
+        if super::is_permalink(&url) || out.contains(&url) || !is_web_link(&url) {
             continue;
         }
         out.push(url);
@@ -455,28 +455,11 @@ fn links_in(body: &str) -> Vec<String> {
     out
 }
 
-/// The link of a word, when the word is an http or https URL once its trailing punctuation is
-/// cut.
-fn clean_link(word: &str) -> Option<String> {
-    if !(word.starts_with("https://") || word.starts_with("http://")) {
-        return None;
-    }
-    let mut link = word;
-    while let Some(last) = link.chars().last() {
-        let cut = match last {
-            '.' | ',' | ';' | ':' | '!' | '?' | ']' | '>' | '"' | '\'' => true,
-            // A closing parenthesis ends the sentence only when it has no opening one in the link.
-            ')' => link.matches(')').count() > link.matches('(').count(),
-            _ => false,
-        };
-        if !cut {
-            break;
-        }
-        link = &link[..link.len() - last.len_utf8()];
-    }
-    let parsed = url::Url::parse(link).ok()?;
-    parsed.host_str()?;
-    Some(link.to_owned())
+/// Whether `url` is an http or https URL with a host, which is what a preview is fetched for.
+fn is_web_link(url: &str) -> bool {
+    url::Url::parse(url).is_ok_and(|parsed| {
+        matches!(parsed.scheme(), "http" | "https") && parsed.host_str().is_some()
+    })
 }
 
 #[cfg(test)]
@@ -547,6 +530,30 @@ mod tests {
             vec!["https://a.example/x", "https://b.example/y"]
         );
         assert!(links_in("no link here, ftp://x.example/").is_empty());
+    }
+
+    #[test]
+    fn links_in_uses_the_body_link_rules() {
+        // Trailing punctuation is left out.
+        assert_eq!(
+            links_in("Visit https://a.example/page?!"),
+            vec!["https://a.example/page"]
+        );
+        // A closing parenthesis with no opener in the link is left out.
+        assert_eq!(
+            links_in("(see https://x.example/a)"),
+            vec!["https://x.example/a"]
+        );
+        // A `www.` link is previewed as https.
+        assert_eq!(
+            links_in("see www.x.example/page."),
+            vec!["https://www.x.example/page"]
+        );
+        // A link in angle brackets loses the brackets.
+        assert_eq!(
+            links_in("<https://a.example/b>"),
+            vec!["https://a.example/b"]
+        );
     }
 
     #[test]

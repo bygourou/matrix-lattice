@@ -22,7 +22,7 @@ use iced::{Alignment, Background, Border, ContentFit, Element, Length, Padding, 
 
 use super::attachments::{AttachmentKind, Chip, MAX_ATTACHMENTS, THUMBNAIL_PX};
 use super::decorations::Severity;
-use super::editor::{self, Mark};
+use super::editor::{self, Mark, MarkShape};
 use super::{Message, State, Stroke, keys};
 use crate::t;
 use crate::theme::{self, Tokens, fonts};
@@ -262,7 +262,8 @@ fn chip_view<'a>(
 }
 
 /// The decorations of every source as editor marks. The colour comes from the tokens: an error
-/// is critical, a warning is warning, and an info uses the accent colour.
+/// is critical, a warning is warning, and an info uses the accent colour. A chip is filled with
+/// the subtle accent background, as a timeline pill is.
 fn marks(state: &State, tokens: &Tokens) -> Vec<Mark> {
     let colours = &tokens.colors;
     state
@@ -277,7 +278,14 @@ fn marks(state: &State, tokens: &Tokens) -> Vec<Mark> {
                 Severity::Warning => colours.text_warning_primary,
                 Severity::Info => colours.text_action_accent,
             },
-            squiggly: item.stroke == Stroke::Squiggly,
+            shape: match item.stroke {
+                Stroke::Solid => MarkShape::Underline,
+                Stroke::Squiggly => MarkShape::Squiggle,
+                Stroke::Chip => MarkShape::Chip {
+                    fill: colours.bg_accent_subtle,
+                    radius: tokens.radius.sm,
+                },
+            },
         })
         .collect()
 }
@@ -616,6 +624,33 @@ mod tests {
         assert_eq!(marks[0].color, tokens.colors.text_critical_primary);
         assert_eq!(marks[1].color, tokens.colors.text_warning_primary);
         assert_eq!(marks[2].color, tokens.colors.text_action_accent);
-        assert!(marks[0].squiggly && !marks[1].squiggly);
+        assert_eq!(marks[0].shape, MarkShape::Squiggle);
+        assert_eq!(marks[1].shape, MarkShape::Underline);
+    }
+
+    #[test]
+    fn a_chip_decoration_is_a_background_mark_over_its_range() {
+        let mut state = State::new();
+        state.set_text("hi Alice ");
+        let chip = Decoration {
+            id: 7,
+            range: 3..8,
+            severity: Severity::Info,
+            stroke: Stroke::Chip,
+            tooltip: None,
+        };
+        state.set_decorations("pills", vec![chip]).expect("valid");
+        let tokens = Tokens::light();
+        let marks = marks(&state, &tokens);
+        assert_eq!(marks.len(), 1);
+        assert_eq!(marks[0].range, 3..8);
+        assert_eq!(marks[0].id, 7);
+        assert_eq!(
+            marks[0].shape,
+            MarkShape::Chip {
+                fill: tokens.colors.bg_accent_subtle,
+                radius: tokens.radius.sm,
+            }
+        );
     }
 }

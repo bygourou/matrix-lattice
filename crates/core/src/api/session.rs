@@ -85,6 +85,9 @@ pub enum SessionCmd {
         request: RequestId,
         /// The homeserver URL from [`ServerInfo::homeserver_url`].
         homeserver_url: String,
+        /// Opens the provider's account-creation page first (OAuth `prompt=create`). `false`
+        /// for a sign-in.
+        sign_up: bool,
     },
     /// Cancels a browser login in progress. The cancelled login is answered with
     /// [`SessionEvt::LoginCancelled`]; cancelling nothing is a no-op.

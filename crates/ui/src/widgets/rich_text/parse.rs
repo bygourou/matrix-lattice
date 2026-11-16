@@ -1020,6 +1020,15 @@ fn split_links(text: &str) -> Vec<(&str, Option<String>)> {
     runs
 }
 
+/// The hrefs of the URLs in `text`, in order, as [`split_links`] finds them (`www.` gets
+/// `https://`). The link previews use it, so a body and its previews agree on what a link is.
+pub(crate) fn find_urls(text: &str) -> Vec<String> {
+    split_links(text)
+        .into_iter()
+        .filter_map(|(_, href)| href)
+        .collect()
+}
+
 /// Whether `start` is the start of a word: the text begins there, or the char before it is not
 /// a letter or a digit (in any script).
 fn is_word_start(text: &str, start: usize) -> bool {
@@ -1075,9 +1084,10 @@ fn trim_url(candidate: &str, prefix_len: usize) -> Option<&str> {
 }
 
 /// Whether a plain-text URL does not end with `ch`: the ASCII punctuation of
-/// [`URL_TRAILING_PUNCTUATION`], or a non-ASCII symbol such as an emoji.
+/// [`URL_TRAILING_PUNCTUATION`], a non-ASCII symbol such as an emoji, or a `>` that closes an
+/// `<url>` wrapper (a URL never holds a `<`, so a `>` at its end has no opener).
 fn is_trailing_url_char(ch: char) -> bool {
-    URL_TRAILING_PUNCTUATION.contains(&ch) || (!ch.is_ascii() && !ch.is_alphanumeric())
+    URL_TRAILING_PUNCTUATION.contains(&ch) || ch == '>' || (!ch.is_ascii() && !ch.is_alphanumeric())
 }
 
 /// The kind and target id of a matrix.to link to a user, a room or an event:
@@ -2143,5 +2153,23 @@ mod tests {
         let out = runs(&parse("www."));
         assert_eq!(out.len(), 1, "{out:?}");
         assert_eq!(out[0].6, None);
+    }
+
+    #[test]
+    fn url_in_angle_brackets_leaves_the_bracket() {
+        let out = runs(&parse("see &lt;https://x.org/a&gt; ok"));
+        assert_eq!(out.len(), 3, "{out:?}");
+        assert_eq!(out[0].0, "see <");
+        assert_eq!(out[1].0, "https://x.org/a");
+        assert_eq!(out[1].6.as_deref(), Some("https://x.org/a"));
+        assert_eq!(out[2].0, "> ok");
+    }
+
+    #[test]
+    fn find_urls_lists_the_hrefs_of_the_plain_text_links() {
+        assert_eq!(
+            find_urls("a www.x.org/p. and HTTPS://y.org/q), <b.org>"),
+            vec!["https://www.x.org/p", "HTTPS://y.org/q"]
+        );
     }
 }
