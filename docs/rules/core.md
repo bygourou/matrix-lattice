@@ -26,6 +26,8 @@
 - Cancellation: commands carrying a `RequestId` can be cancelled; ignore late results.
 - A command carrying a `RequestId` always gets exactly one answer (its `Evt` or
   `Event::Error`), even when it changes nothing: the UI may be waiting on it.
+  Only exception: `CreateSpace` may send `SpaceRoomFailed` before its final `RoomCreated`
+  (documented on the event); the final answer still comes exactly once.
 
 ## Tests
 
