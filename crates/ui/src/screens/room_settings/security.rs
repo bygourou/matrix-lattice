@@ -281,8 +281,8 @@ impl State {
         column(items).spacing(tokens.space.x3).into()
     }
 
-    /// Renders the Visibility tab of a space: who may join (invite only or public), and the
-    /// preview of the space when it is public. Guest access, knocking and encryption are not
+    /// Renders the Visibility tab of a space: who may join (the join rules of [`join_options`]),
+    /// and the preview of the space when it is public. Guest access and encryption are not
     /// offered for a space. `can` is as in [`State::view`].
     pub fn view_visibility(&self, can: impl Fn(&str) -> bool) -> Element<'_, Message> {
         let tokens = theme::active();
@@ -305,18 +305,14 @@ impl State {
         };
         let access_may = can("m.room.join_rules");
         let history_may = can("m.room.history_visibility");
-        let options = [
-            (JoinChoice::Invite, t!("w11-room-settings-access-private")),
-            (JoinChoice::Public, t!("w11-room-settings-access-public")),
-        ];
+        let current = join_choice(settings.join_rule.as_ref());
+        let options: Vec<(JoinChoice, String)> = join_options(current)
+            .into_iter()
+            .map(|choice| (choice, space_access_label(choice)))
+            .collect();
         let mut items: Vec<Element<'_, Message>> = vec![
             heading(&tokens, t!("w11-room-settings-access-title")),
-            choice_group(
-                &options,
-                join_choice(settings.join_rule.as_ref()),
-                access_may,
-                Message::Join,
-            ),
+            choice_group(&options, current, access_may, Message::Join),
         ];
         if public_offered(settings) {
             items.push(toggle(
@@ -513,6 +509,15 @@ fn join_options(current: Option<JoinChoice>) -> Vec<JoinChoice> {
         options.push(JoinChoice::Restricted);
     }
     options
+}
+
+/// The label of a join choice in the Visibility tab of a space.
+fn space_access_label(choice: JoinChoice) -> String {
+    match choice {
+        JoinChoice::Invite => t!("w11-room-settings-access-private"),
+        JoinChoice::Public => t!("w11-room-settings-access-public"),
+        JoinChoice::Knock | JoinChoice::Restricted => join_label(choice),
+    }
 }
 
 /// The label of a join choice.
@@ -724,6 +729,28 @@ mod tests {
             [JoinChoice::Invite, JoinChoice::Public, JoinChoice::Knock]
         );
         assert!(join_options(Some(JoinChoice::Restricted)).contains(&JoinChoice::Restricted));
+    }
+
+    #[test]
+    fn space_visibility_offers_knock() {
+        for rule in [JoinRuleSetting::Invite, JoinRuleSetting::Public] {
+            let options = join_options(join_choice(Some(&rule)));
+            assert!(
+                options.contains(&JoinChoice::Knock),
+                "{rule:?}: {options:?}"
+            );
+            assert!(!options.contains(&JoinChoice::Restricted));
+        }
+        let mut state = loaded_state(security(Some(JoinRuleSetting::Invite)));
+        let mut out = Vec::new();
+        state.update(Message::Join(JoinChoice::Knock), &mut out);
+        assert!(matches!(
+            out.as_slice(),
+            [Command::Rooms(RoomsCmd::SetJoinRule {
+                rule: JoinRuleSetting::Knock,
+                ..
+            })]
+        ));
     }
 
     #[test]

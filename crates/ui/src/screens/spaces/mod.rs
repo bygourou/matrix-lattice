@@ -91,6 +91,9 @@ pub struct State {
     /// The create request sent and not answered yet. It outlives the form: closing the form does
     /// not forget the answer. While it waits, no other form opens and the form is read-only.
     creating: Option<RequestId>,
+    /// The names of the first rooms of the creation in flight that failed: reported with the
+    /// space when its answer comes, then forgotten.
+    failed_rooms: Vec<String>,
     /// The space just created, to select once it is in the list of the joined spaces. The user's
     /// own navigation (Home, a space, Explore, the create form) clears it: the selection no
     /// longer applies once the user has moved on.
@@ -130,6 +133,7 @@ impl Default for State {
             adding: None,
             create: None,
             creating: None,
+            failed_rooms: Vec::new(),
             select_when_joined: None,
             own_server: None,
         }
@@ -557,10 +561,24 @@ impl State {
                     self.refresh_rows();
                 }
             }
+            Event::Rooms(RoomsEvt::SpaceRoomFailed { request, name, .. }) => {
+                if self.creating.as_ref() == Some(request) {
+                    self.failed_rooms.push(name.clone());
+                }
+            }
             Event::Rooms(RoomsEvt::RoomCreated { request, room }) => {
                 if self.creating.as_ref() == Some(request) {
                     self.creating = None;
                     self.create = None;
+                    // The space is created and opened; the first rooms that failed are said once.
+                    let failed = std::mem::take(&mut self.failed_rooms);
+                    if !failed.is_empty() {
+                        let names = failed.join(", ");
+                        self.intents.push(Intent::Error(t!(
+                            "w11-space-rooms-failed",
+                            names = names.as_str()
+                        )));
+                    }
                     self.select_when_joined = Some(room.clone());
                     self.select_created();
                 }
@@ -1166,6 +1184,7 @@ impl State {
             .collect();
         let request = RequestId::next();
         self.creating = Some(request);
+        self.failed_rooms.clear();
         if let Some(create) = self.create.as_mut() {
             create.failed = false;
         }
@@ -3220,6 +3239,38 @@ mod tests {
                 .take_intents()
                 .contains(&Intent::Explore(RoomId::from("!new:x")))
         );
+    }
+
+    #[test]
+    fn failed_first_room_is_reported_after_the_space() {
+        let mut state = creating("Team");
+        let _ = state.update(Message::CreateConfirm);
+        let request = create_requests(&state.take_outbox())[0].request;
+        for name in ["Random", "Support"] {
+            state.on_event(&Event::Rooms(RoomsEvt::SpaceRoomFailed {
+                request,
+                name: name.to_owned(),
+                kind: ErrorKind::Forbidden,
+            }));
+        }
+        assert!(state.take_intents().is_empty(), "reported with the answer");
+        state.on_event(&Event::Rooms(RoomsEvt::RoomCreated {
+            request,
+            room: RoomId::from("!new:x"),
+        }));
+        let intents = state.take_intents();
+        assert_eq!(
+            intents
+                .iter()
+                .filter(|intent| matches!(intent, Intent::Error(_)))
+                .collect::<Vec<_>>(),
+            vec![&Intent::Error(t!(
+                "w11-space-rooms-failed",
+                names = "Random, Support"
+            ))]
+        );
+        assert!(state.create.is_none(), "the form closes with the space");
+        assert!(state.failed_rooms.is_empty());
     }
 
     #[test]

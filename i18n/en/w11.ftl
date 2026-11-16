@@ -400,6 +400,7 @@ w11-notif-filter-all = All
 w11-notif-filter-mentions = Mentions
 w11-notif-empty-mentions = You have no mentions.
 w11-space-move-failed = Failed to move space
+w11-space-rooms-failed = Could not create { $names }
 
 # Slash commands (F19b): descriptions and usage lines, from element-web en_EN.json (slash_command).
 w11-slash-shrug = Prepends ¯\_(ツ)_/¯ to a plain-text message

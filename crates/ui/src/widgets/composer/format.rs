@@ -142,10 +142,18 @@ fn quote(text: &str, selection: Range<usize>) -> Edit {
     }
 }
 
-/// `[text](url)`, with `url` selected so that typing replaces it.
+/// `[text](url)`, with `url` selected so that typing replaces it. A selection that is exactly one
+/// such link is unlinked instead: its text stays, selected.
 fn link(text: &str, selection: Range<usize>) -> Edit {
     const URL: &str = "url";
     let inner = &text[selection.clone()];
+    if let Some(label) = unlinked(inner) {
+        return Edit {
+            range: selection,
+            with: label.to_owned(),
+            select: 0..label.len(),
+        };
+    }
     // `[` is one byte, `](` two.
     let url = 1 + inner.len() + 2;
     Edit {
@@ -153,6 +161,53 @@ fn link(text: &str, selection: Range<usize>) -> Edit {
         with: format!("[{inner}]({URL})"),
         select: url..url + URL.len(),
     }
+}
+
+/// The label of `inner` when it is exactly one Markdown link `[label](url)`: the brackets of the
+/// label are balanced (a `\` escapes the next character), the `](` after it is the only one at
+/// the top level, and the parentheses of the url are balanced up to the closing `)`.
+fn unlinked(inner: &str) -> Option<&str> {
+    let body = inner.strip_prefix('[')?;
+    let mut depth = 1usize;
+    let mut chars = body.char_indices();
+    let mut close = None;
+    while let Some((at, c)) = chars.next() {
+        match c {
+            '\\' => {
+                chars.next();
+            }
+            '[' => depth += 1,
+            ']' => {
+                depth -= 1;
+                if depth == 0 {
+                    close = Some(at);
+                    break;
+                }
+            }
+            _ => {}
+        }
+    }
+    let close = close?;
+    let url = body[close..].strip_prefix("](")?.strip_suffix(')')?;
+    if url.contains("](") {
+        return None;
+    }
+    // The `(` of the url is open: its closing `)` is the last character, so no `)` may close it
+    // earlier.
+    let mut parens = 1usize;
+    for c in url.chars() {
+        match c {
+            '(' => parens += 1,
+            ')' => {
+                parens -= 1;
+                if parens == 0 {
+                    return None;
+                }
+            }
+            _ => {}
+        }
+    }
+    Some(&body[..close])
 }
 
 /// The length of the longest run of backticks in `text`.
@@ -246,6 +301,40 @@ mod tests {
         let selected =
             &text[edit.range.start + edit.select.start..edit.range.start + edit.select.end];
         assert_eq!(selected, "url");
+    }
+
+    #[test]
+    fn link_on_a_link_unlinks_it() {
+        let text = "see [docs](https://x.org/a(b)) now";
+        let start = text.find('[').expect("a link");
+        let end = text.find(" now").expect("the end");
+        let edit = plan(text, start..end, FormatAction::Link);
+        assert_eq!(apply(text, start..end, FormatAction::Link), "see docs now");
+        assert_eq!(edit.select, 0..4, "the label is selected");
+        let mut state = State::new();
+        state.set_text(text);
+        select(&mut state, start..end);
+        state.apply_format(FormatAction::Link);
+        assert_eq!(state.text(), "see docs now");
+        assert_eq!(state.selection_range(), 4..8);
+    }
+
+    #[test]
+    fn link_on_text_with_brackets_still_wraps() {
+        assert_eq!(
+            apply("[note] now", 0..6, FormatAction::Link),
+            "[[note]](url) now"
+        );
+        assert_eq!(
+            apply("[a](b) [c](d)", 0..13, FormatAction::Link),
+            "[[a](b) [c](d)](url)"
+        );
+        // Balanced brackets inside the label: still one link.
+        assert_eq!(apply("[a [b] c](d)", 0..12, FormatAction::Link), "a [b] c");
+        assert_eq!(
+            apply("see [a\\](b)", 4..11, FormatAction::Link),
+            "see [[a\\](b)](url)"
+        );
     }
 
     #[test]
