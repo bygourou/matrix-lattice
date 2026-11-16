@@ -569,6 +569,15 @@ impl State {
         self.mode = Mode::Edit {
             key: event.key.clone(),
         };
+        // The edit is sent in the format of the message it changes: a formatted message stays
+        // formatted (Markdown, the editor has no HTML source mode), a plain one stays plain. The
+        // default format comes back when the edit ends (see `settle_format`).
+        let format = match content.formatted_html {
+            Some(_) => TextFormat::Markdown,
+            None => TextFormat::Plain,
+        };
+        self.editor.set_format(format);
+        self.format_pending = true;
         // An edit has no attach menu: the menu would reappear when the edit ends.
         self.attach_open = false;
         self.command_error = None;
@@ -1803,6 +1812,15 @@ mod tests {
         }
     }
 
+    /// An own message with a formatted body, as the timeline gives it.
+    fn formatted(id: &str, body: &str, html: &str) -> EventItem {
+        let mut item = event(id, "@em:example.org", body, true);
+        if let TimelineContent::Message(content) = &mut item.content {
+            content.formatted_html = Some(html.to_owned());
+        }
+        item
+    }
+
     /// Types `text` one character at a time, as the keyboard does.
     fn type_text(state: &mut State, text: &str) {
         for c in text.chars() {
@@ -1945,9 +1963,55 @@ mod tests {
         };
         assert_eq!(key, &EventKey::Remote(EventId::from("$own")));
         assert_eq!(body, "Fine, thanks");
-        assert_eq!(*format, TextFormat::Markdown);
+        assert_eq!(*format, TextFormat::Plain);
         assert_eq!(state.mode, Mode::Normal);
         assert!(state.editor.is_empty());
+    }
+
+    #[test]
+    fn edit_of_a_formatted_message_keeps_a_formatted_format() {
+        let mut state = open();
+        let mine = formatted("$own", "Fine", "<strong>Fine</strong>");
+        let _ = state.edit(&mine);
+        assert_eq!(state.editor.format(), TextFormat::Markdown);
+        state.editor.set_text("Fine, **thanks**");
+        send(&mut state);
+        let cmds = messages(&mut state);
+        assert!(
+            matches!(
+                cmds.as_slice(),
+                [TimelineCmd::Edit {
+                    body,
+                    format: TextFormat::Markdown,
+                    ..
+                }] if body == "Fine, **thanks**"
+            ),
+            "{cmds:?}"
+        );
+        // The default format is back once the edit is sent.
+        assert_eq!(state.editor.format(), TextFormat::Markdown);
+    }
+
+    #[test]
+    fn edit_of_a_plain_message_stays_plain() {
+        let mut state = open();
+        let mine = event("$own", "@em:example.org", "Fine", true);
+        let _ = state.edit(&mine);
+        assert_eq!(state.editor.format(), TextFormat::Plain);
+        state.editor.set_text("Fine, *thanks*");
+        send(&mut state);
+        let cmds = messages(&mut state);
+        assert!(
+            matches!(
+                cmds.as_slice(),
+                [TimelineCmd::Edit {
+                    body,
+                    format: TextFormat::Plain,
+                    ..
+                }] if body == "Fine, *thanks*"
+            ),
+            "{cmds:?}"
+        );
     }
 
     #[test]
@@ -2766,9 +2830,10 @@ mod tests {
 
     #[test]
     fn format_pref_waits_for_edit_end() {
-        // Cancelled edit: the pref applies once the edit is gone.
+        // Cancelled edit: the pref applies once the edit is gone. The message is formatted, so
+        // its edit is in Markdown whatever the pref says.
         let mut state = open();
-        let mine = event("$own", "@em:example.org", "Fine", true);
+        let mine = formatted("$own", "Fine", "<strong>Fine</strong>");
         let _ = state.edit(&mine);
         state.set_prefs(DisplayPrefs {
             use_markdown: false,
