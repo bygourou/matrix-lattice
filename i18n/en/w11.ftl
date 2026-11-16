@@ -603,8 +603,23 @@ w11-jump-present-failed = Could not return to the latest messages.
 w11-keyboard-close-escape = Close dialog or search
 
 # Alias permalinks (F35b): a #alias:server link opens the room when the user is in it.
-w11-alias-not-joined = You are not in { $alias }. Use /join { $alias } to join it.
 w11-alias-not-found = Could not find { $alias }
+w11-alias-preview-busy = Close the open dialog, then open the link to { $alias } again
+
+# Room preview (F41a): an alias link to a room we are not in opens its preview, with Join when
+# anyone can join it. The network line is the failure of a join that never reached the core.
+w11-room-preview-title = Room preview
+w11-room-preview-join = Join
+w11-room-preview-joining = Joining…
+w11-room-preview-members =
+    { $count ->
+        [one] 1 member
+       *[other] { $count } members
+    }
+w11-room-preview-cannot-join = You need an invite to join this room.
+w11-room-preview-knock-only = This room only accepts requests to join, which Lattice can't send yet
+w11-room-preview-join-failed = Could not join this room. Try again.
+w11-room-preview-network-failed = Could not reach the server. Try again.
 
 # Spelling suggestions (F39b): the popover of a misspelled word in the composer.
 w11-spell-no-suggestions = No suggestions

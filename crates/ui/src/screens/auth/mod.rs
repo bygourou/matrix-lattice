@@ -121,6 +121,9 @@ pub enum Message {
     Sso(Option<String>),
     /// The user pressed Continue for OIDC.
     Oidc,
+    /// The user pressed Create account on an OIDC server: the browser opens the provider's
+    /// account-creation page.
+    OidcSignUp,
     /// The user pressed Cancel while waiting for the browser.
     CancelBrowser,
     /// The user copied the URL the browser did not open.
@@ -184,19 +187,8 @@ impl State {
                     self.step = Step::Browser { url: None };
                 }
             }
-            Message::Oidc => {
-                if let Some(homeserver_url) = self.login_server() {
-                    let request = RequestId::next();
-                    self.start(
-                        SessionCmd::LoginOidc {
-                            request,
-                            homeserver_url,
-                        },
-                        request,
-                    );
-                    self.step = Step::Browser { url: None };
-                }
-            }
+            Message::Oidc => self.oidc_login(false),
+            Message::OidcSignUp => self.oidc_login(true),
             Message::CancelBrowser => self.cancel_browser(),
             Message::CopyUrl => return self.copy_url(),
             Message::OpenPicker => self.open_picker(),
@@ -258,6 +250,23 @@ impl State {
             },
             request,
         );
+    }
+
+    /// Queues a browser login with the homeserver's OIDC provider. `sign_up` opens the provider's
+    /// account-creation page first.
+    fn oidc_login(&mut self, sign_up: bool) {
+        if let Some(homeserver_url) = self.login_server() {
+            let request = RequestId::next();
+            self.start(
+                SessionCmd::LoginOidc {
+                    request,
+                    homeserver_url,
+                    sign_up,
+                },
+                request,
+            );
+            self.step = Step::Browser { url: None };
+        }
     }
 
     /// Queues the re-auth of the soft-logout page.
@@ -617,6 +626,7 @@ impl fmt::Debug for Message {
             Message::Submit => f.write_str("Submit"),
             Message::Sso(provider) => f.debug_tuple("Sso").field(provider).finish(),
             Message::Oidc => f.write_str("Oidc"),
+            Message::OidcSignUp => f.write_str("OidcSignUp"),
             Message::CancelBrowser => f.write_str("CancelBrowser"),
             Message::CopyUrl => f.write_str("CopyUrl"),
             Message::OpenPicker => f.write_str("OpenPicker"),
@@ -961,6 +971,24 @@ mod tests {
             sent(&mut state),
             Command::Session(SessionCmd::LoginOidc { .. })
         ));
+    }
+
+    #[test]
+    fn create_account_on_oidc_server_asks_sign_up() {
+        let oidc = || info(vec![LoginFlow::Password], Some("https://auth.example.org"));
+        let mut state = at_login(oidc());
+        let _ = state.update(Message::OidcSignUp);
+        match sent(&mut state) {
+            Command::Session(SessionCmd::LoginOidc { sign_up, .. }) => assert!(sign_up),
+            other => panic!("unexpected {other:?}"),
+        }
+        // Sign-in keeps asking for the plain login.
+        let mut state = at_login(oidc());
+        let _ = state.update(Message::Oidc);
+        match sent(&mut state) {
+            Command::Session(SessionCmd::LoginOidc { sign_up, .. }) => assert!(!sign_up),
+            other => panic!("unexpected {other:?}"),
+        }
     }
 
     #[test]

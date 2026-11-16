@@ -10,6 +10,7 @@ use std::time::Duration;
 use matrix_sdk::Client;
 use matrix_sdk::authentication::oauth::registration::ClientMetadata;
 use matrix_sdk::ruma::OwnedDeviceId;
+use matrix_sdk::ruma::api::client::discovery::get_authorization_server_metadata::v1::Prompt;
 use matrix_sdk::ruma::serde::Raw;
 use matrix_sdk::utils::UrlOrQuery;
 use serde_json::json;
@@ -34,8 +35,11 @@ enum Finished {
 
 /// What a browser login is for.
 enum Flow {
-    /// A new account on this homeserver.
-    New(String),
+    /// A new account on this homeserver. `sign_up` opens the provider's account-creation page.
+    New {
+        homeserver_url: String,
+        sign_up: bool,
+    },
     /// The saved OAuth account, logged in again on its own store.
     Reauth,
 }
@@ -53,6 +57,7 @@ struct Reauth {
 pub(super) async fn login_oidc(
     request: RequestId,
     homeserver_url: String,
+    sign_up: bool,
     ctx: &CoreCtx,
     lock: &SessionLock,
     pending: &PendingLogins,
@@ -60,7 +65,10 @@ pub(super) async fn login_oidc(
 ) {
     run(
         request,
-        Flow::New(homeserver_url),
+        Flow::New {
+            homeserver_url,
+            sign_up,
+        },
         ctx,
         lock,
         pending,
@@ -134,6 +142,7 @@ async fn oidc_login(
     pending: PendingLogins,
     timeout: Duration,
 ) -> Result<Finished, SessionError> {
+    let sign_up = matches!(flow, Flow::New { sign_up: true, .. });
     let (homeserver_url, reauth) = {
         let _guard = lock.lock().await;
         if ctx.client().is_some() {
@@ -142,7 +151,7 @@ async fn oidc_login(
         // Before any store is opened: finish the erases a previous logout could not do.
         store::erase_pending(&ctx.config().data_dir).await;
         match flow {
-            Flow::New(homeserver_url) => (homeserver_url, None),
+            Flow::New { homeserver_url, .. } => (homeserver_url, None),
             Flow::Reauth => {
                 let target = reauth_target(&ctx).await?;
                 (target.saved.homeserver_url.clone(), Some(target))
@@ -164,7 +173,7 @@ async fn oidc_login(
     // Accepted window: a cancel or the time limit that lands while the token exchange is in
     // flight drops it. If the server already created the device, it stays unrevoked on the server
     // until the user removes it there.
-    let authorization = authorize(request, &login_client, &ctx, device_id);
+    let authorization = authorize(request, &login_client, &ctx, device_id, sign_up);
     let outcome = browser_login::run_cancellable(request, cancelled, timeout, authorization).await;
     drop(registration);
     match outcome {
@@ -190,19 +199,25 @@ async fn oidc_login(
 
 /// Registers the client, sends the browser to the authorization page and finishes the login with
 /// the redirect. On return the login client holds the session. `device_id` asks the server for
-/// that device (a re-login), or for a new one.
+/// that device (a re-login), or for a new one. `sign_up` asks the provider to open its
+/// account-creation page (OAuth `prompt=create`).
 async fn authorize(
     request: RequestId,
     login_client: &Client,
     ctx: &CoreCtx,
     device_id: Option<OwnedDeviceId>,
+    sign_up: bool,
 ) -> Result<(), SessionError> {
     let listener = LoopbackServer::bind().await?;
     let redirect = listener.redirect_uri()?;
     let oauth = login_client.oauth();
 
     oauth.register_client(&client_metadata(&redirect)?).await?;
-    let authorization = oauth.login(redirect, device_id, None, None).build().await?;
+    let mut login = oauth.login(redirect, device_id, None, None);
+    if sign_up {
+        login = login.prompt(vec![Prompt::Create]);
+    }
+    let authorization = login.build().await?;
 
     let opener = Arc::clone(ctx.url_opener());
     browser_login::open_browser(ctx, opener, request, authorization.url.to_string()).await;
@@ -398,6 +413,7 @@ mod tests {
         SessionCmd::LoginOidc {
             request,
             homeserver_url: server.server().uri(),
+            sign_up: false,
         }
     }
 
@@ -456,6 +472,8 @@ mod tests {
             );
             // The registration gave the client an ID, which the page carries.
             assert!(opened[0].query_pairs().any(|(key, _)| key == "client_id"));
+            // A sign-in does not ask for the account-creation page.
+            assert!(!opened[0].query_pairs().any(|(key, _)| key == "prompt"));
             finish_in_browser(&opened[0], &[("code", "abc")]).await;
         });
 
@@ -472,6 +490,38 @@ mod tests {
                 .is_some()
         );
         assert!(dir.path().join("data").join("accounts.json").exists());
+    }
+
+    #[tokio::test]
+    async fn login_oidc_sign_up_asks_the_provider_for_account_creation() {
+        let server = server_with_oidc().await;
+        let dir = tempfile::tempdir().unwrap();
+        let opener = Arc::new(RecordingOpener::default());
+        let (ctx, mut rx) = ctx_with_opener(dir.path(), opener.clone());
+        let request = RequestId::next();
+        let handler = SessionHandler::default();
+        let cmd = SessionCmd::LoginOidc {
+            request,
+            homeserver_url: server.server().uri(),
+            sign_up: true,
+        };
+
+        tokio::join!(handler.handle(cmd, &ctx), async {
+            let waiting = await_event(&mut rx, TIMEOUT, waiting_for_browser(request)).await;
+            assert!(waiting.is_some(), "no waiting event");
+            let opened = opener.opened();
+            assert!(
+                opened[0]
+                    .query_pairs()
+                    .any(|(key, value)| key == "prompt" && value == "create"),
+                "{}",
+                opened[0]
+            );
+            finish_in_browser(&opened[0], &[("code", "abc")]).await;
+        });
+
+        let got = await_event(&mut rx, TIMEOUT, logged_in(request)).await;
+        assert!(got.is_some(), "no LoggedIn event");
     }
 
     #[tokio::test]
@@ -578,6 +628,7 @@ mod tests {
         login_oidc(
             request,
             server.server().uri(),
+            false,
             &ctx,
             &handler.lock,
             &handler.pending,

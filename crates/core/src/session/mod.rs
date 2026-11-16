@@ -97,10 +97,12 @@ impl AreaHandler for SessionHandler {
             SessionCmd::LoginOidc {
                 request,
                 homeserver_url,
+                sign_up,
             } => {
                 oidc::login_oidc(
                     request,
                     homeserver_url,
+                    sign_up,
                     ctx,
                     &self.lock,
                     &self.pending,

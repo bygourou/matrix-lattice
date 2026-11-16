@@ -59,7 +59,7 @@ fn invalid_target() -> RoomsError {
 /// Turns a user-typed target into the room ID or alias the SDK takes, and the servers to try.
 /// Accepts `!id:server`, `#alias:server` and `https://matrix.to/#/<id-or-alias>?via=...`
 /// (also `http://`, or no scheme, and event permalinks, which resolve to their room).
-/// The vias of the link come first, then `via`; duplicates are dropped.
+/// The vias of the link come first, then `via`; duplicates and invalid names are dropped.
 fn parse_target(
     target: &str,
     via: &[String],
@@ -86,7 +86,7 @@ fn parse_target(
     };
 
     let mut servers: Vec<OwnedServerName> = Vec::new();
-    for server in link_via.into_iter().chain(parse_servers(via)?) {
+    for server in link_via.into_iter().chain(parse_servers(via)) {
         if !servers.contains(&server) {
             servers.push(server);
         }
@@ -94,10 +94,17 @@ fn parse_target(
     Ok((id, servers))
 }
 
-/// Parses server names; one invalid name rejects the whole list.
-fn parse_servers(via: &[String]) -> Result<Vec<OwnedServerName>, RoomsError> {
+/// Parses the servers of a `via` list. An invalid name is logged and skipped: the other servers
+/// still serve the join.
+fn parse_servers(via: &[String]) -> Vec<OwnedServerName> {
     via.iter()
-        .map(|server| OwnedServerName::try_from(server.as_str()).map_err(|_| invalid_target()))
+        .filter_map(|server| match OwnedServerName::try_from(server.as_str()) {
+            Ok(server) => Some(server),
+            Err(err) => {
+                tracing::warn!(via = server.as_str(), error = %err, "skipping an invalid via server");
+                None
+            }
+        })
         .collect()
 }
 
@@ -286,8 +293,67 @@ mod tests {
                 got.map(|(id, _)| id)
             );
         }
-        let got = parse_target(ROOM, &["bad server".to_owned()]);
-        assert!(matches!(got, Err(RoomsError::Sdk(_))));
+    }
+
+    #[test]
+    fn parse_target_skips_an_invalid_via() {
+        let (id, got) = parse_target(ROOM, &["bad server".to_owned(), "good.org".to_owned()])
+            .expect("the target is valid");
+        assert_eq!(id.as_str(), ROOM);
+        assert_eq!(got, servers(&["good.org"]));
+    }
+
+    #[tokio::test]
+    async fn join_with_an_invalid_via_uses_the_good_one() {
+        let server = MatrixMockServer::new().await;
+        let dir = tempfile::tempdir().unwrap();
+        let (ctx, mut rx) = ctx_for(&server, dir.path()).await;
+        Mock::given(method("POST"))
+            .and(path_regex(r"^/_matrix/client/.*/join/"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "room_id": ROOM })))
+            .expect(1)
+            .mount(server.server())
+            .await;
+        let request = RequestId::next();
+
+        join(
+            request,
+            ROOM.to_owned(),
+            vec!["bad server".to_owned(), "good.org".to_owned()],
+            &ctx,
+        )
+        .await;
+
+        let got = await_event(&mut rx, TIMEOUT, |evt| {
+            matches!(evt, Event::Rooms(RoomsEvt::Joined { request: got, .. }) if *got == request)
+                || matches!(evt, Event::Error { request: Some(got), .. } if *got == request)
+        })
+        .await;
+        assert_eq!(
+            got,
+            Some(Event::Rooms(RoomsEvt::Joined {
+                request,
+                room: RoomId::from(ROOM),
+            }))
+        );
+        // The join names the good server (in `via` or `server_name`, by the server's versions),
+        // and not the invalid one.
+        let sent = server
+            .server()
+            .received_requests()
+            .await
+            .unwrap_or_default();
+        let joins: Vec<_> = sent
+            .iter()
+            .filter(|req| req.url.path().contains("/join/"))
+            .collect();
+        let [join_request] = joins.as_slice() else {
+            panic!("one join is sent, got {}", joins.len());
+        };
+        let query = join_request.url.query().unwrap_or_default();
+        assert!(query.contains("good.org"), "{query}");
+        assert!(!query.contains("bad"), "{query}");
+        server.server().verify().await;
     }
 
     #[tokio::test]

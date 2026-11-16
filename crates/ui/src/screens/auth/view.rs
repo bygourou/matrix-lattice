@@ -328,12 +328,13 @@ fn methods_view<'a>(
             button::Size::Medium,
         );
         let mut buttons: Vec<Element<'a, Message>> = vec![continue_button.into()];
-        // The provider's page offers the sign-up too: it goes through the same browser login.
+        // The provider's page offers the sign-up too: it goes through the same browser login,
+        // which opens that page first.
         if sign_up_offered(info) {
             let create: Element<'a, Message> = button::wide(
                 button::Kind::Secondary,
                 &t!("w11-auth-create-account"),
-                (!busy).then_some(Message::Oidc),
+                (!busy).then_some(Message::OidcSignUp),
                 button::Size::Medium,
             )
             .into();

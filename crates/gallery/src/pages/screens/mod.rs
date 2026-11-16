@@ -15,6 +15,7 @@ pub mod room;
 pub mod room_actions;
 pub mod room_decorations;
 pub mod room_list;
+pub mod room_preview;
 pub mod room_settings;
 pub mod room_tiles;
 pub mod search;
@@ -35,6 +36,7 @@ pub fn all() -> Vec<Page> {
         create_room::page(),
         start_dm::page(),
         explore_rooms::page(),
+        room_preview::page(),
         room::page(),
         room_tiles::page(),
         room_decorations::page(),
