@@ -271,6 +271,41 @@ pub enum ExtrasCmd {
         /// The mode to force from now on.
         mode: StatusMode,
     },
+    /// Reads the deleted messages the logger kept (deleted, not dismissed), newest first: answered
+    /// with [`ExtrasEvt::DeletedMessages`].
+    GetDeletedMessages {
+        /// Correlates the answer.
+        request: RequestId,
+    },
+    /// Dismisses a deleted message: it is no longer shown as deleted, and it is not shown again if
+    /// it is redacted again. Answered with [`ExtrasEvt::DeletedMessages`] (the list after the change).
+    DismissDeleted {
+        /// Correlates the answer.
+        request: RequestId,
+        /// The redacted message to dismiss.
+        event: EventId,
+    },
+    /// Deletes every message of the message log. Answered with an empty [`ExtrasEvt::DeletedMessages`].
+    ClearMessageLog {
+        /// Correlates the answer.
+        request: RequestId,
+    },
+    /// Reads the limits of the message log: answered with [`ExtrasEvt::LoggerLimits`].
+    GetLoggerLimits {
+        /// Correlates the answer.
+        request: RequestId,
+    },
+    /// Sets the limits of the message log, clamped by the core to the allowed range. Lowering
+    /// `max_entries` drops the oldest entries at once. Answered with [`ExtrasEvt::LoggerLimits`]
+    /// (the values after the clamp).
+    SetLoggerLimits {
+        /// Correlates the answer.
+        request: RequestId,
+        /// The number of messages kept.
+        max_entries: u32,
+        /// The number of characters kept per body.
+        max_body: u32,
+    },
 }
 
 /// Events from the extras area.
@@ -377,6 +412,72 @@ pub enum ExtrasEvt {
         /// The mode the account forces.
         mode: StatusMode,
     },
+    /// A message the logger kept was redacted: the original text is shown instead of "Message
+    /// deleted". `request` is always `None` (pushed by the logger, not an answer).
+    Deleted {
+        /// Always `None`: the event is pushed, not answered.
+        request: Option<RequestId>,
+        /// The redacted message, with the text the logger kept.
+        message: DeletedMessage,
+    },
+    /// The deleted messages kept by the logger, newest first. `request` is `Some` when it answers a
+    /// command, and `None` when it is pushed after login (or empty at logout).
+    DeletedMessages {
+        /// The request being answered, if any.
+        request: Option<RequestId>,
+        /// The deleted messages, newest first.
+        messages: Vec<DeletedMessage>,
+    },
+    /// The limits of the message log. `request` is `Some` when it answers a command, and `None`
+    /// when it is pushed after login (or at logout, with the defaults).
+    LoggerLimits {
+        /// The request being answered, if any.
+        request: Option<RequestId>,
+        /// The number of messages kept.
+        max_entries: u32,
+        /// The number of characters kept per body.
+        max_body: u32,
+    },
+}
+
+/// The smallest number of messages the message log keeps (`SetLoggerLimits` is clamped to it).
+pub const LOGGER_LIMIT_MIN: u32 = 100;
+/// The largest number of messages the message log keeps (`SetLoggerLimits` is clamped to it).
+pub const LOGGER_LIMIT_MAX: u32 = 20_000;
+/// The number of messages kept when no limit was set.
+pub const LOGGER_DEFAULT_ENTRIES: u32 = 2000;
+/// The number of characters kept per body (text and HTML) when no limit was set.
+pub const LOGGER_DEFAULT_BODY: u32 = 5000;
+
+/// A redacted message the logger kept, with the text it had. Its `Debug` prints the IDs and the
+/// body length, never the text.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub struct DeletedMessage {
+    /// The room of the message.
+    pub room: RoomId,
+    /// The redacted message.
+    pub event: EventId,
+    /// The sender of the message.
+    pub sender: UserId,
+    /// The plain text of the message as kept (cut to the body limit).
+    pub body: String,
+    /// The HTML of the message as kept, when its format is HTML and it was within the limit.
+    pub formatted_body: Option<String>,
+    /// When the message was sent (`origin_server_ts`), in milliseconds since the Unix epoch.
+    pub ts_ms: u64,
+}
+
+impl std::fmt::Debug for DeletedMessage {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DeletedMessage")
+            .field("room", &self.room)
+            .field("event", &self.event)
+            .field("sender", &self.sender)
+            .field("body_len", &self.body.len())
+            .field("has_formatted_body", &self.formatted_body.is_some())
+            .field("ts_ms", &self.ts_ms)
+            .finish()
+    }
 }
 
 /// A message saved by the user, with a snapshot of what it showed when it was saved.
@@ -612,6 +713,21 @@ mod tests {
         let line = format!("{command:?}");
         assert!(!line.contains("abc"), "{line}");
         assert!(line.contains("<redacted>"), "{line}");
+    }
+
+    #[test]
+    fn a_deleted_message_debug_does_not_show_the_body() {
+        let message = DeletedMessage {
+            room: RoomId::from("!room:example.org"),
+            event: EventId::from("$event:example.org"),
+            sender: UserId::from("@alice:example.org"),
+            body: "secret words".to_owned(),
+            formatted_body: Some("<b>secret words</b>".to_owned()),
+            ts_ms: 1,
+        };
+        let line = format!("{message:?}");
+        assert!(!line.contains("secret"), "{line}");
+        assert!(line.contains("body_len: 12"), "{line}");
     }
 
     #[test]

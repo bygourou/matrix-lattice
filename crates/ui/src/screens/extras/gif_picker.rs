@@ -189,8 +189,10 @@ impl State {
 
     /// Called when the extras dialog closes (Escape, the close button, or a jump to a message):
     /// the previews stop and are freed with the results, the key editor is dropped with its key,
-    /// and a search still in flight is ignored. The favourites are fetched again on reopen.
+    /// and a search still in flight is ignored. The favourites are fetched again on reopen. A
+    /// Clear log waiting for its second press is cancelled too.
     pub fn overlay_closed(&mut self) {
+        self.clear_confirming = false;
         self.gif.open = false;
         self.gif.key_editor = None;
         self.gif.last_tick = None;
