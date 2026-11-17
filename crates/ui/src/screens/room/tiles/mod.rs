@@ -27,6 +27,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
 
+use iced::widget::image::Handle;
 use iced::widget::{Column, column, container, mouse_area, row, text};
 use iced::{Element, Length, Task};
 use lattice_core::api::media::MediaRef;
@@ -71,6 +72,8 @@ pub struct State {
     rich: rich::Cache,
     /// The pictures of the messages.
     media: media::Media,
+    /// The custom emoji of the messages and of their reactions, by `mxc://` URI. Bounded.
+    emoji: media::Emoji,
     /// The link previews under the messages.
     previews: link_preview::Previews,
     /// The room's answer on link previews: `None` until the room settings (or their error) are
@@ -154,6 +157,19 @@ fn hidden_by(item: &TimelineItem, prefs: &DisplayPrefs) -> bool {
     }
 }
 
+/// The custom emoji keys of the reactions of `items`, to ask the core for.
+fn reaction_emoji(items: &[TimelineItem]) -> Vec<String> {
+    items
+        .iter()
+        .filter_map(|item| match &item.kind {
+            TimelineItemKind::Event(event) => Some(event.reactions.iter()),
+            TimelineItemKind::Virtual(_) => None,
+        })
+        .flatten()
+        .map(|group| group.key.clone())
+        .collect()
+}
+
 /// Tile messages.
 #[derive(Debug, Clone)]
 pub enum Message {
@@ -182,6 +198,10 @@ pub enum Message {
     Image(TimelineItemId, image::Message),
     /// The cache file of a picture was read (empty when it could not be read).
     FileRead(TimelineItemId, media::Bytes),
+    /// The cache file of a custom emoji was read (empty when it could not be read), by URI.
+    EmojiFile(String, media::Bytes),
+    /// The first frame of a custom emoji was decoded (`None` when it did not decode), by URI.
+    Emoji(String, Option<Handle>),
     /// A message of the link previews (close, show the others, picture decodes).
     Preview(link_preview::Message),
     /// A click on a poll answer: the vote is sent to the core.
@@ -229,7 +249,10 @@ impl State {
                     self.expanded.extend(run.ids.iter().cloned());
                 }
             }
-            Message::Parsed { id, html, doc } => self.rich.parsed(id, html, doc),
+            Message::Parsed { id, html, doc } => {
+                self.outbox.extend(self.emoji.want(doc.emoji_mxc_uris()));
+                self.rich.parsed(id, html, doc);
+            }
             Message::RevealSpoiler(id, spoiler) => self.rich.reveal(id, spoiler),
             Message::OpenLink(url) => {
                 if is_permalink(&url) {
@@ -244,6 +267,8 @@ impl State {
             Message::OpenPermalink(_) => {}
             Message::Image(id, message) => self.media.update(&id, message),
             Message::FileRead(id, bytes) => return self.media.decode(id, bytes.0),
+            Message::EmojiFile(uri, bytes) => return self.emoji.decode(uri, bytes.0),
+            Message::Emoji(uri, handle) => self.emoji.loaded(&uri, handle),
             Message::Preview(message) => {
                 return self.previews.update(message).map(Message::Preview);
             }
@@ -291,6 +316,7 @@ impl State {
         self.room = Some(room.clone());
         self.regroup(items);
         self.outbox.extend(self.media.sync(items));
+        self.outbox.extend(self.emoji.want(reaction_emoji(items)));
         self.rich.sync(items)
     }
 
@@ -299,6 +325,7 @@ impl State {
         match event {
             Event::Media(evt) => Task::batch([
                 self.media.on_evt(evt),
+                self.emoji.on_evt(evt),
                 self.previews.on_evt(evt).map(Message::Preview),
             ]),
             Event::Error {
@@ -307,6 +334,7 @@ impl State {
             } => {
                 // A vote the core could not send is no longer shown as the user's choice.
                 self.votes.retain(|_, vote| vote.request != *request);
+                self.emoji.on_error(request);
                 Task::batch([
                     self.media.on_error(request),
                     self.previews.on_error(request).map(Message::Preview),
@@ -525,6 +553,7 @@ impl State {
                 let place = message::Place {
                     continuation: self.continuations.contains(&item.id),
                     hovered: self.hovered.as_ref() == Some(&item.id),
+                    thread_link: !self.thread_view,
                 };
                 let mut body = self.body(item, event, tokens);
                 // The link previews go inside the body: message::view keeps its arguments.
@@ -538,8 +567,8 @@ impl State {
                     place,
                     body,
                     upload,
-                    !self.thread_view,
                     &self.prefs,
+                    &|mxc| self.emoji.image(mxc),
                     tokens,
                 );
                 // The whole row, its top padding included, reports the pointer.
@@ -570,9 +599,13 @@ impl State {
         // A local echo has no file on the server yet: nothing to download.
         let downloadable = matches!(event.key, EventKey::Remote(_));
         match &message.kind {
-            MessageKind::Text | MessageKind::Notice | MessageKind::Emote => {
-                rich::body(&self.rich, item, event, tokens)
-            }
+            MessageKind::Text | MessageKind::Notice | MessageKind::Emote => rich::body(
+                &self.rich,
+                item,
+                event,
+                &|mxc| self.emoji.image(mxc),
+                tokens,
+            ),
             MessageKind::Image(_) => self.picture_or_label(item, event, tokens),
             // A video without a poster has no picture: it is drawn as a file.
             MessageKind::Video(info) => match self.media.view(&item.id) {

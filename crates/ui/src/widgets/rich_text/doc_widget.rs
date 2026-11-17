@@ -11,6 +11,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use iced::advanced::clipboard::{Clipboard, Kind};
+use iced::advanced::image::{Image, Renderer as _};
 use iced::advanced::layout::{self, Layout};
 use iced::advanced::mouse::Click;
 use iced::advanced::mouse::click::Kind as ClickKind;
@@ -18,6 +19,7 @@ use iced::advanced::renderer::{self, Quad, Renderer as _};
 use iced::advanced::text::{self, Hit, Paragraph as _, Renderer as _};
 use iced::advanced::widget::{Operation, Tree, tree};
 use iced::advanced::{Shell, Widget};
+use iced::widget::image::Handle;
 use iced::widget::text::{LineHeight, Shaping, Span, Wrapping};
 use iced::{
     Border, Color, Event, Font, Length, Pixels, Point, Rectangle, Size, Theme, Vector, keyboard,
@@ -67,6 +69,9 @@ pub struct DocWidget<'a, M> {
     key: u64,
     tokens: Arc<Tokens>,
     on_click: Box<dyn Fn(Target) -> M + 'a>,
+    /// The loaded custom emoji of the document, by `mxc://` URI: the runs of these are drawn as
+    /// images over their placeholder.
+    images: BTreeMap<String, Handle>,
 }
 
 impl<'a, M> DocWidget<'a, M> {
@@ -75,12 +80,14 @@ impl<'a, M> DocWidget<'a, M> {
         key: u64,
         tokens: Arc<Tokens>,
         on_click: Box<dyn Fn(Target) -> M + 'a>,
+        images: BTreeMap<String, Handle>,
     ) -> Self {
         Self {
             flow,
             key,
             tokens,
             on_click,
+            images,
         }
     }
 }
@@ -148,6 +155,8 @@ struct Piece {
     color: Color,
     size: f32,
     line_height: f32,
+    /// The image drawn over the span: a custom emoji.
+    image: Option<Handle>,
 }
 
 /// Where each row and each code block is, relative to the widget. Rebuilt by every layout.
@@ -342,6 +351,20 @@ impl<M> Widget<M, Theme, Renderer> for DocWidget<'_, M> {
             }
 
             renderer.fill_paragraph(paragraph, at, t.colors.text_primary, clip);
+
+            // A custom emoji is drawn over its placeholder: the square of the span, centred.
+            for (span, piece) in build.pieces.iter().enumerate() {
+                let Some(handle) = piece.image.as_ref() else {
+                    continue;
+                };
+                for region in build.regions.get(span).into_iter().flatten() {
+                    renderer.draw_image(
+                        Image::new(handle.clone()),
+                        emoji_box(shifted(at, *region)),
+                        clip,
+                    );
+                }
+            }
 
             // iced draws glyphs only: the underline and the strike are lines under the span,
             // at the baseline of the text (the middle of its line height).
@@ -663,7 +686,7 @@ impl<M> DocWidget<'_, M> {
         } else {
             (width - text_x).max(0.0)
         };
-        let (spans, pieces) = spans_of(t, row, &cuts, size);
+        let (spans, pieces) = spans_of(t, row, &cuts, size, &self.images);
         let paragraph = <Paragraph as text::Paragraph>::with_spans(text::Text {
             content: spans.as_slice(),
             bounds: Size::new(wrap, f32::INFINITY),
@@ -997,6 +1020,7 @@ fn spans_of<'r>(
     row: &'r Row,
     cuts: &[usize],
     size: f32,
+    images: &BTreeMap<String, Handle>,
 ) -> (Vec<Span<'r, Target>>, Vec<Piece>) {
     let mut spans: Vec<Span<'r, Target>> = Vec::new();
     let mut pieces = Vec::new();
@@ -1004,6 +1028,13 @@ fn spans_of<'r>(
     for run in &row.runs {
         let end = start + run.text.len();
         let attr = attr_of(t, row, run);
+        // The image of a custom emoji: its run is one placeholder, never split by a cut.
+        let image = match &run.role {
+            Role::Emoji {
+                mxc, image: true, ..
+            } => images.get(mxc).cloned(),
+            _ => None,
+        };
         let mut from = start;
         let inside = cuts
             .iter()
@@ -1035,6 +1066,7 @@ fn spans_of<'r>(
                     color: attr.color,
                     size,
                     line_height: line_height(size),
+                    image: image.clone(),
                 });
             }
             from = to;
@@ -1104,7 +1136,7 @@ fn attr_of(t: &Tokens, row: &Row, run: &Run) -> Attr {
             strike,
             target: Some(Target::Spoiler(*id)),
         },
-        Role::Emoji => Attr {
+        Role::Emoji { .. } => Attr {
             font: plain_font,
             color: t.colors.text_secondary,
             background: None,
@@ -1169,6 +1201,19 @@ fn line_height(size: f32) -> f32 {
 /// A rectangle of the paragraph at `at`, moved to where the paragraph is drawn.
 fn shifted(at: Point, region: Rectangle) -> Rectangle {
     Rectangle::new(at + Vector::new(region.x, region.y), region.size())
+}
+
+/// The square a custom emoji is drawn in: the side of the span (its width, with the line height
+/// of the text as the other side at most), centred in the span.
+fn emoji_box(span: Rectangle) -> Rectangle {
+    let side = span.width.min(span.height);
+    Rectangle::new(
+        Point::new(
+            span.x + (span.width - side) / 2.0,
+            span.y + (span.height - side) / 2.0,
+        ),
+        Size::new(side, side),
+    )
 }
 
 /// A rectangle relative to the widget, in window coordinates.
@@ -1282,6 +1327,7 @@ mod tests {
             key,
             Arc::new(Tokens::default()),
             Box::new(|_: Target| ()),
+            BTreeMap::new(),
         )
     }
 

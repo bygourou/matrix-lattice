@@ -1,6 +1,8 @@
 //! Fixtures of the rich text page (5.5a, 5.5b): sanitised HTML bodies, as core puts them in
 //! `formatted_html`. Plain data, no network.
 
+use iced::widget::image::Handle;
+
 /// The body of a fixture. Unknown names give the `simple` body.
 pub fn body(fixture: &str) -> String {
     match fixture {
@@ -10,6 +12,7 @@ pub fn body(fixture: &str) -> String {
         "spoilers" => SPOILERS,
         "pills" => PILLS,
         "emoji" => EMOJI,
+        "emoji_missing" => EMOJI_MISSING,
         "emoji_only" => EMOJI_ONLY,
         "code" => CODE,
         "empty" => "",
@@ -65,6 +68,37 @@ const PILLS: &str = "<p><a href=\"https://matrix.to/#/@alice:example.org\">Alice
 /// A custom emoji between words.
 const EMOJI: &str = "<p>Hi <img data-mx-emoticon src=\"mxc://example.org/party\" alt=\":party:\"> \
     there</p>";
+
+/// A custom emoji whose image does not load: its `:name:` text is drawn instead.
+const EMOJI_MISSING: &str = "<p>Hi <img data-mx-emoticon src=\"mxc://example.org/missing\" \
+    alt=\":missing:\"> there</p>";
+
+/// The custom emoji URIs of `fixture` whose image is loaded (the others stay text).
+pub fn loaded_emoji(fixture: &str) -> &'static [&'static str] {
+    match fixture {
+        "emoji" => &["mxc://example.org/party"],
+        _ => &[],
+    }
+}
+
+/// A yellow disc on a transparent square: the picture of a loaded custom emoji.
+pub fn emoji_picture() -> Handle {
+    const SIDE: u32 = 32;
+    let mut rgba = Vec::with_capacity((SIDE * SIDE * 4) as usize);
+    for y in 0..SIDE {
+        for x in 0..SIDE {
+            let dx = x as f32 - 15.5;
+            let dy = y as f32 - 15.5;
+            let pixel = if dx * dx + dy * dy <= 14.0 * 14.0 {
+                [255, 200, 0, 255]
+            } else {
+                [0, 0, 0, 0]
+            };
+            rgba.extend_from_slice(&pixel);
+        }
+    }
+    Handle::from_rgba(SIDE, SIDE, rgba)
+}
 
 /// Emoji only: drawn big.
 const EMOJI_ONLY: &str = "<p>\u{1F980} \u{1F389} \u{2764}\u{FE0F}</p>";

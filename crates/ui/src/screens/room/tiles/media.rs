@@ -2,19 +2,20 @@
 //! image view, made by the first sync that sees its message. The file is asked from the core
 //! once per message; the answer with the bytes is decoded by the image view.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 
 use iced::Task;
+use iced::widget::image::Handle;
 use lattice_core::api::media::{MediaRef, ThumbnailSize};
 use lattice_core::api::timeline::{
     MessageKind, TimelineContent, TimelineItem, TimelineItemId, TimelineItemKind,
 };
-use lattice_core::api::{Command, MediaCmd, MediaEvt, RequestId};
+use lattice_core::api::{Command, MediaCmd, MediaEvt, MxcUri, RequestId};
 
 use super::Message;
 use crate::widgets::media::blurhash;
-use crate::widgets::media::image::{ImageView, Message as ImageMessage};
+use crate::widgets::media::image::{ImageView, Message as ImageMessage, decode_first_frame};
 
 /// Largest side of a picture in the timeline, in logical pixels.
 const MAX_FRAME: (f32, f32) = (360.0, 360.0);
@@ -200,4 +201,231 @@ fn need_of(item: &TimelineItem) -> Option<Need<'_>> {
 /// The declared size, when both sides are known.
 fn declared(width: Option<u32>, height: Option<u32>) -> Option<(u32, u32)> {
     Some((width?, height?))
+}
+
+/// Most custom emoji kept at once. The oldest one is dropped to make room, and asked again if it
+/// is needed again.
+const MAX_EMOJI: usize = 256;
+
+/// The size asked for a custom emoji: a square thumbnail, big enough for the largest emoji-only
+/// message on a high density screen.
+const EMOJI_THUMBNAIL: ThumbnailSize = ThumbnailSize {
+    width: 96,
+    height: 96,
+    crop: true,
+};
+
+/// The custom emoji of the screen, by `mxc://` URI: the image each one is drawn with, once its
+/// thumbnail is decoded. Each URI is asked from the core once while it is kept. The cache is
+/// bounded by [`MAX_EMOJI`].
+#[derive(Default)]
+pub struct Emoji {
+    slots: HashMap<String, Slot>,
+    /// The URIs in the order they were asked: the oldest goes first when the cache is full.
+    order: VecDeque<String>,
+    /// The URI each fetch in flight is for.
+    requests: HashMap<RequestId, String>,
+}
+
+/// The state of one custom emoji.
+enum Slot {
+    /// Asked from the core, not answered yet: drawn as its `:name:` text.
+    Loading,
+    /// Decoded: drawn as its image.
+    Ready(Handle),
+    /// The fetch or the decode failed: drawn as its `:name:` text, and not asked again.
+    Failed,
+}
+
+// The slots hold decoded pictures: only their count is printed.
+impl std::fmt::Debug for Emoji {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Emoji")
+            .field("slots", &self.slots.len())
+            .field("requests", &self.requests.len())
+            .finish()
+    }
+}
+
+impl Emoji {
+    /// The image of the custom emoji `mxc`, once it is decoded.
+    pub fn image(&self, mxc: &str) -> Option<Handle> {
+        match self.slots.get(mxc) {
+            Some(Slot::Ready(handle)) => Some(handle.clone()),
+            _ => None,
+        }
+    }
+
+    /// Asks the core for the emoji of `uris` that are not in the cache yet: one fetch per URI,
+    /// and the oldest emoji are dropped to make room. A URI that is not `mxc://` is not asked.
+    pub fn want(&mut self, uris: impl IntoIterator<Item = String>) -> Vec<Command> {
+        let mut commands = Vec::new();
+        for uri in uris {
+            if !uri.starts_with("mxc://") || self.slots.contains_key(&uri) {
+                continue;
+            }
+            if self.slots.len() >= MAX_EMOJI
+                && let Some(oldest) = self.order.pop_front()
+            {
+                self.slots.remove(&oldest);
+            }
+            let request = RequestId::next();
+            commands.push(Command::Media(MediaCmd::Fetch {
+                request,
+                source: MediaRef::plain(MxcUri::from(uri.as_str())),
+                thumbnail: Some(EMOJI_THUMBNAIL),
+            }));
+            self.requests.insert(request, uri.clone());
+            self.slots.insert(uri.clone(), Slot::Loading);
+            self.order.push_back(uri);
+        }
+        commands
+    }
+
+    /// Applies a media event: the bytes of an emoji fetch are read, then decoded. The answer of
+    /// an unknown request is ignored.
+    pub fn on_evt(&mut self, event: &MediaEvt) -> Task<Message> {
+        match event {
+            MediaEvt::FetchedBytes { request, bytes } => match self.requests.remove(request) {
+                Some(uri) => self.decode(uri, bytes.clone()),
+                None => Task::none(),
+            },
+            MediaEvt::Fetched { request, path } => match self.requests.remove(request) {
+                Some(uri) => {
+                    let path = path.clone();
+                    Task::perform(
+                        async move { tokio::fs::read(path).await.unwrap_or_default() },
+                        move |bytes| Message::EmojiFile(uri, Bytes(bytes)),
+                    )
+                }
+                None => Task::none(),
+            },
+            _ => Task::none(),
+        }
+    }
+
+    /// A fetch failed: the emoji is drawn as its text, and not asked again.
+    pub fn on_error(&mut self, request: &RequestId) {
+        if let Some(uri) = self.requests.remove(request)
+            && let Some(slot) = self.slots.get_mut(&uri)
+        {
+            *slot = Slot::Failed;
+        }
+    }
+
+    /// Starts the decode of `bytes` for the emoji `uri`, unless it was dropped from the cache.
+    pub fn decode(&mut self, uri: String, bytes: Vec<u8>) -> Task<Message> {
+        if !matches!(self.slots.get(&uri), Some(Slot::Loading)) {
+            return Task::none();
+        }
+        Task::perform(decode_in_background(bytes), move |handle| {
+            Message::Emoji(uri, handle)
+        })
+    }
+
+    /// Stores the decoded emoji `uri`: a `None` is a failed decode.
+    pub fn loaded(&mut self, uri: &str, handle: Option<Handle>) {
+        if let Some(slot) = self.slots.get_mut(uri)
+            && matches!(slot, Slot::Loading)
+        {
+            *slot = handle.map_or(Slot::Failed, Slot::Ready);
+        }
+    }
+}
+
+/// The first frame of a custom emoji, decoded on the blocking pool. `None` when it does not
+/// decode.
+async fn decode_in_background(bytes: Vec<u8>) -> Option<Handle> {
+    tokio::task::spawn_blocking(move || decode_first_frame(&bytes))
+        .await
+        .ok()
+        .flatten()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn uris(names: &[&str]) -> Vec<String> {
+        names.iter().map(|name| format!("mxc://h/{name}")).collect()
+    }
+
+    fn pixel() -> Handle {
+        Handle::from_rgba(1, 1, vec![0, 0, 0, 255])
+    }
+
+    #[test]
+    fn each_emoji_is_asked_once_while_it_is_kept() {
+        let mut emoji = Emoji::default();
+        assert_eq!(emoji.want(uris(&["a", "b", "a"])).len(), 2);
+        assert!(emoji.want(uris(&["a", "b"])).is_empty());
+    }
+
+    #[test]
+    fn an_emoji_is_fetched_as_a_thumbnail_of_its_plain_mxc() {
+        let mut emoji = Emoji::default();
+        let commands = emoji.want(uris(&["a"]));
+        let [
+            Command::Media(MediaCmd::Fetch {
+                source, thumbnail, ..
+            }),
+        ] = commands.as_slice()
+        else {
+            panic!("one fetch expected");
+        };
+        assert_eq!(source, &MediaRef::plain(MxcUri::from("mxc://h/a")));
+        assert_eq!(*thumbnail, Some(EMOJI_THUMBNAIL));
+    }
+
+    #[test]
+    fn a_uri_that_is_not_mxc_is_not_asked() {
+        let mut emoji = Emoji::default();
+        assert!(emoji.want(vec!["https://h/a".to_owned()]).is_empty());
+    }
+
+    #[test]
+    fn the_cache_is_bounded_and_drops_the_oldest() {
+        let mut emoji = Emoji::default();
+        let names: Vec<String> = (0..MAX_EMOJI + 10)
+            .map(|n| format!("mxc://h/{n}"))
+            .collect();
+        assert_eq!(emoji.want(names.clone()).len(), MAX_EMOJI + 10);
+        assert_eq!(emoji.slots.len(), MAX_EMOJI);
+        assert!(!emoji.slots.contains_key(&names[0]));
+        assert!(emoji.slots.contains_key(&names[MAX_EMOJI + 9]));
+        assert_eq!(emoji.order.len(), MAX_EMOJI);
+    }
+
+    #[test]
+    fn a_decoded_emoji_is_its_image_and_a_failed_one_is_not_asked_again() {
+        let mut emoji = Emoji::default();
+        emoji.want(uris(&["ok", "bad"]));
+        emoji.loaded("mxc://h/ok", Some(pixel()));
+        emoji.loaded("mxc://h/bad", None);
+        assert!(emoji.image("mxc://h/ok").is_some());
+        assert!(emoji.image("mxc://h/bad").is_none());
+        assert!(emoji.want(uris(&["ok", "bad"])).is_empty());
+    }
+
+    #[test]
+    fn a_failed_fetch_leaves_the_text_of_the_emoji() {
+        let mut emoji = Emoji::default();
+        let commands = emoji.want(uris(&["a"]));
+        let [Command::Media(MediaCmd::Fetch { request, .. })] = commands.as_slice() else {
+            panic!("one fetch expected");
+        };
+        emoji.on_error(request);
+        assert!(emoji.image("mxc://h/a").is_none());
+        assert!(emoji.want(uris(&["a"])).is_empty());
+    }
+
+    #[test]
+    fn an_answer_for_an_evicted_emoji_is_dropped() {
+        let mut emoji = Emoji::default();
+        emoji.want(uris(&["a"]));
+        emoji.slots.clear();
+        emoji.order.clear();
+        emoji.loaded("mxc://h/a", Some(pixel()));
+        assert!(emoji.image("mxc://h/a").is_none());
+    }
 }

@@ -16,6 +16,15 @@ pub struct MediaRef {
     pub source_json: String,
 }
 
+impl MediaRef {
+    /// Unencrypted media named by its `mxc://` URI alone, such as a custom emoji. The core builds
+    /// its `source_json`. An invalid URI is kept as written: its fetch fails like any bad source.
+    pub fn plain(uri: MxcUri) -> Self {
+        let source_json = crate::media::plain_source_json(&uri);
+        Self { uri, source_json }
+    }
+}
+
 // `source_json` holds the AES key and IV of encrypted media: never print it.
 impl std::fmt::Debug for MediaRef {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {

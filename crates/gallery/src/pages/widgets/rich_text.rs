@@ -7,18 +7,20 @@
 //! The dump does not see iced rich text, only the plain `text` widgets (list markers, code
 //! blocks, the lines above). Links and spoilers are checked by a simulator click in the tests.
 
+use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 
 use iced::Element;
+use iced::widget::image::Handle;
 use iced::widget::{column, text};
 use ui::theme;
-use ui::widgets::rich_text::{Doc, Target, parse, rich_text};
+use ui::widgets::rich_text::{Doc, Target, parse, rich_text_with_emoji};
 
-use crate::fixtures::widgets::rich_text::body;
+use crate::fixtures::widgets::rich_text::{body, emoji_picture, loaded_emoji};
 use crate::registry::{Page, PageMsg, PageView};
 
 /// The page, with fixtures `simple` (default), `blocks`, `long`, `hostile`, `spoilers`,
-/// `pills`, `emoji`, `emoji_only`, `code` and `empty`.
+/// `pills`, `emoji`, `emoji_missing`, `emoji_only`, `code` and `empty`.
 pub fn page() -> Page {
     Page {
         name: "rich_text",
@@ -30,6 +32,7 @@ pub fn page() -> Page {
             "spoilers",
             "pills",
             "emoji",
+            "emoji_missing",
             "emoji_only",
             "code",
             "empty",
@@ -46,9 +49,15 @@ fn new_page(fixture: &str) -> RichTextPage {
     let doc = parse(&body(fixture));
     // Computed once here: the text does not depend on the revealed spoilers.
     let plain_line = format!("Plain text: {}", doc.plain_text_hiding_spoilers());
+    // The emoji of the fixture whose image is loaded; the others stay as their text.
+    let emoji = loaded_emoji(fixture)
+        .iter()
+        .map(|mxc| ((*mxc).to_owned(), emoji_picture()))
+        .collect();
     RichTextPage {
         doc,
         plain_line,
+        emoji,
         revealed: BTreeSet::new(),
         last_link: None,
         log: Vec::new(),
@@ -68,6 +77,8 @@ struct RichTextPage {
     doc: Doc,
     /// `Plain text: ...` with the hidden spoilers, computed at build.
     plain_line: String,
+    /// The loaded custom emoji, by mxc URI.
+    emoji: BTreeMap<String, Handle>,
     revealed: BTreeSet<u32>,
     last_link: Option<String>,
     /// Events since the last [`PageView::take_log`].
@@ -79,10 +90,11 @@ impl PageView for RichTextPage {
         let spacing = theme::active().space.x3;
         let last = self.last_link.as_deref().unwrap_or("none");
         column![
-            rich_text(
+            rich_text_with_emoji(
                 &self.doc,
                 |id| self.revealed.contains(&id),
                 |target| PageMsg::new(Msg::Clicked(target)),
+                &|mxc| self.emoji.get(mxc).cloned(),
             ),
             text(format!("Last link: {last}")),
             text(self.plain_line.as_str()),
@@ -119,7 +131,7 @@ mod tests {
     use iced::{Event, Point, keyboard, mouse};
 
     use super::*;
-    use ui::widgets::rich_text::Block;
+    use ui::widgets::rich_text::{Block, rich_text};
 
     fn dump(fixture: &str) -> String {
         let mut page = build(fixture);
@@ -270,6 +282,12 @@ mod tests {
     fn a_custom_emoji_is_drawn_as_its_name_in_the_text() {
         let out = dump("emoji");
         assert!(out.contains("Plain text: Hi :party: there"), "{out}");
+    }
+
+    #[test]
+    fn a_missing_custom_emoji_keeps_its_name_in_the_text() {
+        let out = dump("emoji_missing");
+        assert!(out.contains("Plain text: Hi :missing: there"), "{out}");
     }
 
     #[test]

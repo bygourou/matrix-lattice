@@ -125,7 +125,19 @@ pub fn wide<'a, M: Clone + 'a>(
     build(kind, label, on_press, size, true)
 }
 
-/// The button of [`sized`] (`wide` false) or of [`wide`] (`wide` true).
+/// A button of `kind` at `size` around any `content`, with the look of [`sized`]: the same
+/// height, padding, radius, fill and outline in every status. The content is centred vertically.
+/// `None` disables it.
+pub fn sized_content<'a, M: Clone + 'a>(
+    kind: Kind,
+    content: impl Into<Element<'a, M>>,
+    on_press: Option<M>,
+    size: Size,
+) -> Button<'a, M> {
+    framed(kind, content, on_press, size, false)
+}
+
+/// The button of [`sized`] (`wide` false) or of [`wide`] (`wide` true), around its label.
 fn build<'a, M: Clone + 'a>(
     kind: Kind,
     label: &str,
@@ -134,8 +146,22 @@ fn build<'a, M: Clone + 'a>(
     wide: bool,
 ) -> Button<'a, M> {
     let tokens = theme::active();
+    let label = text(label.to_owned()).size(size.label_size(&tokens));
+    framed(kind, label, on_press, size, wide)
+}
+
+/// A button of `kind` at `size` around `content`, centred vertically (and horizontally when
+/// `wide`, the button then filling its parent's width).
+fn framed<'a, M: Clone + 'a>(
+    kind: Kind,
+    content: impl Into<Element<'a, M>>,
+    on_press: Option<M>,
+    size: Size,
+    wide: bool,
+) -> Button<'a, M> {
+    let tokens = theme::active();
     let enabled = is_enabled(&on_press);
-    let mut content = container(text(label.to_owned()).size(size.label_size(&tokens)))
+    let mut content = container(content)
         .height(Length::Fill)
         .align_y(Vertical::Center);
     let width = if wide {
