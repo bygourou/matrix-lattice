@@ -6,6 +6,7 @@
 //! [`State::take_outbox`] returns, and the core's answers come back to [`State::on_event`].
 
 pub mod create_poll;
+pub mod edit_history;
 pub mod end_poll;
 pub mod forward;
 pub mod help;
@@ -36,6 +37,7 @@ pub struct MessageRef {
 enum Shown {
     Forward,
     Source,
+    EditHistory,
     Report,
     CreatePoll,
     EditPoll,
@@ -52,6 +54,8 @@ pub struct State {
     forward: forward::State,
     /// The source dialog.
     source: source::State,
+    /// The edit history dialog.
+    edit_history: edit_history::State,
     /// The report dialog.
     report: report::State,
     /// The create poll dialog.
@@ -67,6 +71,8 @@ pub struct State {
 pub enum Message {
     /// A message of the forward dialog.
     Forward(forward::Message),
+    /// A message of the edit history dialog.
+    EditHistory(edit_history::Message),
     /// A message of the report dialog.
     Report(report::Message),
     /// A message of the create poll dialog.
@@ -97,6 +103,14 @@ impl State {
         self.close();
         self.source.open(message);
         self.shown = Some(Shown::Source);
+    }
+
+    /// Opens the edit history dialog for `message`: asks the core for its versions. `twelve_hour`
+    /// is the account's clock setting for the times of the versions.
+    pub fn open_edit_history(&mut self, message: MessageRef, twelve_hour: bool) {
+        self.close();
+        self.edit_history.open(message, twelve_hour);
+        self.shown = Some(Shown::EditHistory);
     }
 
     /// Opens the report dialog for `message`, sent by `sender`.
@@ -134,6 +148,7 @@ impl State {
         self.shown = None;
         self.forward.close();
         self.source.close();
+        self.edit_history.close();
         self.report.close();
         self.create_poll.close();
         self.end_poll.close();
@@ -155,6 +170,7 @@ impl State {
         match self.shown {
             Some(Shown::Forward) => self.forward.on_event(event),
             Some(Shown::Source) => self.source.on_event(event),
+            Some(Shown::EditHistory) => self.edit_history.on_event(event),
             Some(Shown::Report) => {
                 self.report.on_event(event);
                 if self.report.is_done() {
@@ -181,6 +197,7 @@ impl State {
     pub fn take_outbox(&mut self) -> Vec<Command> {
         let mut commands = self.forward.take_outbox();
         commands.extend(self.source.take_outbox());
+        commands.extend(self.edit_history.take_outbox());
         commands.extend(self.report.take_outbox());
         commands.extend(self.create_poll.take_outbox());
         commands.extend(self.end_poll.take_outbox());
@@ -191,6 +208,7 @@ impl State {
     pub fn update(&mut self, message: Message) {
         match message {
             Message::Forward(m) => self.forward.update(m),
+            Message::EditHistory(m) => self.edit_history.update(m),
             // Cancel closes the dialog: the parent holds which dialog is shown.
             Message::Report(report::Message::Cancel)
             | Message::CreatePoll(create_poll::Message::Cancel)
@@ -207,6 +225,7 @@ impl State {
         match self.shown {
             Some(Shown::Forward) => t!("w11-forward-title"),
             Some(Shown::Source) => t!("w11-source-title"),
+            Some(Shown::EditHistory) => t!("w11-edit-history-title"),
             Some(Shown::Report) => t!("w11-report-title"),
             Some(Shown::CreatePoll) => t!("w11-poll-create-title"),
             Some(Shown::EditPoll) => t!("w11-poll-edit-title"),
@@ -221,6 +240,7 @@ impl State {
         match self.shown {
             Some(Shown::Forward) => self.forward.view().map(Message::Forward),
             Some(Shown::Source) => self.source.view(),
+            Some(Shown::EditHistory) => self.edit_history.view().map(Message::EditHistory),
             Some(Shown::Report) => self.report.view().map(Message::Report),
             Some(Shown::CreatePoll) | Some(Shown::EditPoll) => {
                 self.create_poll.view().map(Message::CreatePoll)

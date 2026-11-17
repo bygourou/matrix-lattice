@@ -1540,6 +1540,10 @@ impl App {
                 self.view_source(message);
                 Task::none()
             }
+            Intent::EditHistory(message) => {
+                self.edit_history(message);
+                Task::none()
+            }
             Intent::Report { message, sender } => {
                 self.report_message(message, sender);
                 Task::none()
@@ -1639,6 +1643,15 @@ impl App {
         }
     }
 
+    /// Opens the edit history dialog of a message. Ignored while another overlay is open.
+    fn edit_history(&mut self, message: screens::message_dialogs::MessageRef) {
+        if self.overlay.is_none() {
+            let twelve_hour = self.display_prefs.twelve_hour_timestamps;
+            self.message_dialogs.open_edit_history(message, twelve_hour);
+            self.overlay = Some(Overlay::MessageDialog);
+        }
+    }
+
     /// Opens the report dialog of a message. Ignored while another overlay is open.
     fn report_message(
         &mut self,
@@ -1720,6 +1733,10 @@ impl App {
             }
             Intent::ViewSource(message) => {
                 self.view_source(message);
+                Task::none()
+            }
+            Intent::EditHistory(message) => {
+                self.edit_history(message);
                 Task::none()
             }
             Intent::Report { message, sender } => {
@@ -5367,6 +5384,24 @@ mod tests {
         let _ = app.update(Message::CloseOverlay);
         assert_eq!(app.overlay, None);
         assert!(!app.message_dialogs.is_open());
+    }
+
+    #[test]
+    fn edit_history_intent_opens_dialog() {
+        let mut app = App::new(None);
+        let message = screens::message_dialogs::MessageRef {
+            room: RoomId::from("!from:lattice.test"),
+            event: EventId::from("$msg"),
+            thread: None,
+        };
+        let _ = app.room_intent(screens::room::Intent::EditHistory(message.clone()));
+        assert_eq!(app.overlay, Some(Overlay::MessageDialog));
+        assert!(app.message_dialogs.is_open());
+        assert_eq!(app.message_dialogs.title(), t!("w11-edit-history-title"));
+
+        // An intent while the dialog is open does not replace it.
+        let _ = app.room_intent(screens::room::Intent::ViewSource(message));
+        assert_eq!(app.message_dialogs.title(), t!("w11-edit-history-title"));
     }
 
     #[test]

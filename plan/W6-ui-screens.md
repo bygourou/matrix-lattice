@@ -111,8 +111,7 @@ Needs from W5: every screen 5.1–5.3c; room list 5.4a; 6.4a 5.4b; 6.4b1 5.5a/5.
 - [ ] **6.10a Dialogs: rooms & people** (M2) — (wave 9 audit gap: no share room/link dialog;
   invite from the right panel is not wired) create room, start DM / invite (user
   search), room directory/explore, share room/link.
-- [ ] **6.10b Dialogs: message** (M2) — (wave 9 audit gap: only the edit history dialog is
-  missing; core already loads edit history) forward message, report, view source, edit
+- [x] **6.10b Dialogs: message** (M2) — (edit history dialog done in W11 F51) forward message, report, view source, edit
   history, leave room confirm.
 - [ ] **6.10c Dialogs: media & rich** (M2) — image lightbox, poll create, location picker
   (static map tiles from OSM-compatible server configured like element's

@@ -505,7 +505,10 @@ dehydrated devices.
   Done: start-DM dialog in an invite mode (several picks as removable chips, members marked "In the
   room"/"Invited", one `InviteUser` each, failed ones listed); `Entry::VerifyUser` runs the SAS
   flow for another user. Gap: member marks only when the panel shows that room's members.
-- [ ] **F51 Edit history dialog** (6.10b): "View edit history" on edited messages.
+- [x] **F51 Edit history dialog** (6.10b): "View edit history" on edited messages.
+  Done: menu entry and a clickable "(edited)" marker open "Message edits" (newest first, day
+  headers, "Original", rich bodies, account clock format). Gaps: no diff view; links in a version
+  are not followed; rich bodies are parsed on the UI thread.
 - [ ] **F52 Image lightbox** (5.10b): full-window image view with zoom and pan.
 - [ ] **F53 Static location** (3.11): a location tile (map link, coordinates) and sending the
   current/typed location from the attach menu (no live sharing).

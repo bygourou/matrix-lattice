@@ -124,6 +124,8 @@ pub enum Message {
     Forward(Target),
     /// View the original JSON of the event: the source dialog opens.
     ViewSource(Target),
+    /// View the earlier versions of the edited event: the edit history dialog opens.
+    ViewEditHistory(Target),
     /// Report the event, sent by `sender`: the report dialog opens.
     Report {
         /// The event reported.
@@ -150,6 +152,8 @@ pub enum Intent {
     Forward(MessageRef),
     /// Show the original JSON of the event (the source dialog).
     ViewSource(MessageRef),
+    /// Show the earlier versions of the edited event (the edit history dialog).
+    EditHistory(MessageRef),
     /// Report the event, sent by `sender` (the report dialog).
     Report {
         /// The event reported.
@@ -198,6 +202,8 @@ enum MenuEntry {
     Forward,
     /// Shows the original JSON of a remote event.
     ViewSource,
+    /// Shows the earlier versions of an edited remote event.
+    ViewEditHistory,
     /// Reports a remote event sent by another user.
     Report,
     /// Ends a poll the user sent and that is still open.
@@ -299,6 +305,12 @@ impl State {
             Message::ViewSource(target) => {
                 if let Some(message) = message_ref(target, &self.surface) {
                     self.intents.push(Intent::ViewSource(message));
+                }
+                self.close_menus();
+            }
+            Message::ViewEditHistory(target) => {
+                if let Some(message) = message_ref(target, &self.surface) {
+                    self.intents.push(Intent::EditHistory(message));
                 }
                 self.close_menus();
             }
@@ -540,8 +552,8 @@ fn action_kind(content: &TimelineContent) -> Option<bool> {
 /// button; a local echo has retry and cancel when its send failed, and no bar while it is sent.
 /// Reply in thread is offered on the remote events that are not thread replies themselves. Copy
 /// text is offered for messages, copy link for remote events, forward for remote messages,
-/// stickers and polls, view source for remote events, then remove for the own remote ones and
-/// report for the others'. An open poll the user sent has end poll after view source, and edit
+/// stickers and polls, view source for remote events, view edit history for the edited ones,
+/// then remove for the own remote ones and report for the others'. An open poll the user sent has end poll after view source, and edit
 /// poll before it while nobody has voted.
 fn actions_for(event: &EventItem) -> Actions {
     let Some(is_message) = action_kind(&event.content) else {
@@ -579,6 +591,9 @@ fn actions_for(event: &EventItem) -> Actions {
         actions.menu.push(MenuEntry::CopyLink);
         actions.menu.push(MenuEntry::Forward);
         actions.menu.push(MenuEntry::ViewSource);
+        if event.edited {
+            actions.menu.push(MenuEntry::ViewEditHistory);
+        }
         if event.is_own && is_editable_poll(&event.content) {
             actions.menu.push(MenuEntry::EditPoll);
         }
@@ -624,6 +639,9 @@ fn thread_actions(event: &EventItem) -> Actions {
             MenuEntry::ViewSource,
         ],
     };
+    if event.edited {
+        actions.menu.push(MenuEntry::ViewEditHistory);
+    }
     if event.is_own && is_editable_poll(&event.content) {
         actions.menu.push(MenuEntry::EditPoll);
     }
@@ -876,6 +894,12 @@ fn menu_item(target: &Target, entry: MenuEntry, event: &EventItem) -> Option<Ite
             t!("w11-action-view-source"),
             None,
             Message::ViewSource(target.clone()),
+            false,
+        ),
+        MenuEntry::ViewEditHistory => item(
+            t!("w11-action-edit-history"),
+            None,
+            Message::ViewEditHistory(target.clone()),
             false,
         ),
         MenuEntry::Report => item(
@@ -1691,6 +1715,100 @@ mod tests {
                     thread: Some(root),
                 }),
             ]
+        );
+    }
+
+    /// A message of alice, edited or not.
+    fn edited_message(edited: bool) -> EventItem {
+        EventItem {
+            edited,
+            ..other_message()
+        }
+    }
+
+    #[test]
+    fn edit_history_offered_only_for_edited_remote_events() {
+        let edited = edited_message(true);
+        let actions = actions_for(&edited);
+        assert!(actions.menu.contains(&MenuEntry::ViewEditHistory));
+        let menu = menu_items(&target(&edited), &actions.menu, &edited);
+        assert_eq!(
+            labels(&menu),
+            vec![
+                "Reply".to_owned(),
+                "Reply in thread".to_owned(),
+                "Copy text".to_owned(),
+                "Copy link".to_owned(),
+                "Forward".to_owned(),
+                "View source".to_owned(),
+                "View edit history".to_owned(),
+                "---".to_owned(),
+                "Report".to_owned(),
+            ]
+        );
+
+        let plain = edited_message(false);
+        assert!(
+            !actions_for(&plain)
+                .menu
+                .contains(&MenuEntry::ViewEditHistory)
+        );
+        let local = EventItem {
+            key: EventKey::Local("txn-1".to_owned()),
+            edited: true,
+            ..local_failed()
+        };
+        assert!(
+            !actions_for(&local)
+                .menu
+                .contains(&MenuEntry::ViewEditHistory)
+        );
+    }
+
+    #[test]
+    fn edit_history_offered_in_a_thread_only_for_edited_replies() {
+        let surface = Surface::Thread(EventId::from("$root"));
+        let actions = actions_in(&edited_message(true), &surface);
+        let source = actions
+            .menu
+            .iter()
+            .position(|e| *e == MenuEntry::ViewSource);
+        let history = actions
+            .menu
+            .iter()
+            .position(|e| *e == MenuEntry::ViewEditHistory);
+        assert_eq!(history, source.map(|at| at + 1), "{:?}", actions.menu);
+        assert!(
+            !actions_in(&edited_message(false), &surface)
+                .menu
+                .contains(&MenuEntry::ViewEditHistory)
+        );
+    }
+
+    #[test]
+    fn view_edit_history_queues_the_intent_with_the_thread_root() {
+        let event = edited_message(true);
+        let mut state = State::default();
+        state.update(Message::ViewEditHistory(target(&event)));
+        assert_eq!(
+            state.take_intents(),
+            vec![Intent::EditHistory(MessageRef {
+                room: room(),
+                event: EventId::from("$other"),
+                thread: None,
+            })]
+        );
+
+        let root = EventId::from("$root");
+        state.set_thread(root.clone());
+        state.update(Message::ViewEditHistory(target(&event)));
+        assert_eq!(
+            state.take_intents(),
+            vec![Intent::EditHistory(MessageRef {
+                room: room(),
+                event: EventId::from("$other"),
+                thread: Some(root),
+            })]
         );
     }
 

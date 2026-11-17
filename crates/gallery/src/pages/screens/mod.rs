@@ -7,6 +7,7 @@ use crate::registry::Page;
 pub mod auth;
 pub mod composer;
 pub mod create_room;
+pub mod edit_history_dialog;
 pub mod explore_rooms;
 pub mod invite_dialog;
 pub mod message_dialogs;
@@ -47,6 +48,7 @@ pub fn all() -> Vec<Page> {
         right_panel_polls::page(),
         room_actions::page(),
         message_dialogs::page(),
+        edit_history_dialog::page(),
         search::page(),
         composer::page(),
         verification::page(),

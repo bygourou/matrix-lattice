@@ -103,6 +103,9 @@ impl ThreadPage {
                 Intent::ViewSource(message) => {
                     format!("intent: view source {}", message.event.as_str())
                 }
+                Intent::EditHistory(message) => {
+                    format!("intent: edit history {}", message.event.as_str())
+                }
                 Intent::EndPoll(message) => {
                     format!("intent: end poll {}", message.event.as_str())
                 }
