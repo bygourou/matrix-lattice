@@ -389,6 +389,27 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn plain_ref_thumbnail_reaches_the_thumbnail_endpoint() {
+        let server = MatrixMockServer::new().await;
+        mount_download(&server).await;
+        let dir = tempfile::tempdir().unwrap();
+        let (ctx, mut rx) = ctx_with_client(&server, dir.path()).await;
+        let source = MediaRef::plain(MxcUri::from("mxc://example.org/emoji"));
+        let thumb = ThumbnailSize {
+            width: 32,
+            height: 32,
+            crop: true,
+        };
+
+        let path = fetched_path(answer(&ctx, &mut rx, source, Some(thumb)).await);
+
+        assert_eq!(std::fs::read(&path).unwrap(), BYTES);
+        let requests = media_requests(&server).await;
+        assert_eq!(requests.len(), 1, "{requests:?}");
+        assert!(requests[0].0.contains("/thumbnail/"), "{requests:?}");
+    }
+
+    #[tokio::test]
     async fn fetch_bad_source_json_reports_error() {
         let dir = tempfile::tempdir().unwrap();
         let (tx, mut rx) = broadcast::channel(16);

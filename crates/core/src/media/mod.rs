@@ -4,12 +4,14 @@ mod blurhash;
 mod cache;
 mod error;
 mod fetch;
+mod plain;
 mod save;
 #[cfg(test)]
 mod test_support;
 mod url_preview;
 
 pub use error::MediaError;
+pub(crate) use plain::plain_source_json;
 
 use crate::api::{Event, MediaCmd, MediaEvt};
 use crate::ctx::{AreaHandler, CoreCtx};

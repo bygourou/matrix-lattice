@@ -96,12 +96,35 @@ pub enum Role {
     Pill(String),
     /// A spoiler that is hidden, by its id.
     Hidden(u32),
-    /// A custom emoji, drawn as its `:name:` text.
-    Emoji,
+    /// A custom emoji. Drawn as its image when `image` is set: its run is then the
+    /// [`EMOJI_PLACEHOLDER`], the box the image is drawn over, and a copy gives `label`. Without
+    /// an image it is drawn as its `label` text (`:name:`), while the image loads or when it fails.
+    Emoji {
+        label: String,
+        mxc: String,
+        image: bool,
+    },
 }
 
-/// Flattens `doc`. `revealed(id)` says whether spoiler `id` is shown.
+/// The text of the run of a custom emoji drawn as an image: one em space, the width of the box the
+/// image is drawn in (the widget draws it over the span, it does not reserve the width itself).
+pub const EMOJI_PLACEHOLDER: &str = "\u{2003}";
+
+/// Flattens `doc` with no custom emoji drawn as images. `revealed(id)` says whether spoiler `id`
+/// is shown.
+#[cfg(test)]
 pub fn flatten(doc: &Doc, revealed: &dyn Fn(u32) -> bool) -> Flow {
+    flatten_with(doc, revealed, &|_| false)
+}
+
+/// Flattens `doc`, drawing each custom emoji as an image when `has_image(mxc)` says its image is
+/// loaded (see [`Role::Emoji`]). The image state is part of the flow, so a loaded image is a new
+/// flow, and the widget lays it out again.
+pub fn flatten_with(
+    doc: &Doc,
+    revealed: &dyn Fn(u32) -> bool,
+    has_image: &dyn Fn(&str) -> bool,
+) -> Flow {
     let mut flat = Flatten {
         flow: Flow::default(),
         open: Vec::new(),
@@ -110,6 +133,7 @@ pub fn flatten(doc: &Doc, revealed: &dyn Fn(u32) -> bool) -> Flow {
         next_id: 0,
         big: doc.is_emoji_only(),
         revealed,
+        has_image,
     };
     for (index, block) in doc.blocks.iter().enumerate() {
         flat.block_index = index;
@@ -137,6 +161,7 @@ struct Flatten<'r> {
     next_id: u32,
     big: bool,
     revealed: &'r dyn Fn(u32) -> bool,
+    has_image: &'r dyn Fn(&str) -> bool,
 }
 
 impl Flatten<'_> {
@@ -242,12 +267,23 @@ impl Flatten<'_> {
                     token: Token::Plain,
                     role: Role::Pill(href.clone()),
                 }),
-                Inline::Emoji { label, .. } => runs.push(Run {
-                    text: label.clone(),
-                    style: Style::default(),
-                    token: Token::Plain,
-                    role: Role::Emoji,
-                }),
+                Inline::Emoji { label, mxc } => {
+                    let image = (self.has_image)(mxc);
+                    runs.push(Run {
+                        text: if image {
+                            EMOJI_PLACEHOLDER.to_owned()
+                        } else {
+                            label.clone()
+                        },
+                        style: Style::default(),
+                        token: Token::Plain,
+                        role: Role::Emoji {
+                            label: label.clone(),
+                            mxc: mxc.clone(),
+                            image,
+                        },
+                    });
+                }
             }
         }
         // A trailing line break does not add a row; an empty paragraph still has one.
@@ -381,6 +417,12 @@ fn selection_line(frames: &[Frame], runs: &[Run], keep_empty: bool, block: usize
                 copies.push((range, copy));
             }
             (None, Role::Pill(_)) => copies.push((range, run.text.trim().to_owned())),
+            (
+                None,
+                Role::Emoji {
+                    label, image: true, ..
+                },
+            ) => copies.push((range, label.clone())),
             _ => {}
         }
         hidden_before = hidden;
@@ -642,6 +684,47 @@ mod tests {
         assert_eq!(flow.rows[0].size, TextSize::Big);
         let text = flatten(&doc(vec![para("hi")]), &hide_all);
         assert_eq!(text.rows[0].size, TextSize::Body);
+    }
+
+    fn custom_emoji(mxc: &str) -> Inline {
+        Inline::Emoji {
+            label: ":ok:".to_owned(),
+            mxc: mxc.to_owned(),
+        }
+    }
+
+    #[test]
+    fn a_loaded_emoji_reserves_a_placeholder_and_copies_its_label() {
+        let block = Block::Paragraph(vec![run("a "), custom_emoji("mxc://h/ok"), run(" b")]);
+        let body = doc(vec![block]);
+        let flow = flatten_with(&body, &hide_all, &|mxc| mxc == "mxc://h/ok");
+        assert_eq!(flow.lines[0].text, format!("a {EMOJI_PLACEHOLDER} b"));
+        assert_eq!(copy_text(&flow.lines[0]), "a :ok: b");
+        let Role::Emoji { image, .. } = &flow.rows[0].runs[1].role else {
+            panic!("not an emoji run");
+        };
+        assert!(image);
+    }
+
+    #[test]
+    fn an_emoji_without_its_image_is_its_label_text() {
+        let block = Block::Paragraph(vec![run("a "), custom_emoji("mxc://h/ok")]);
+        let flow = flatten_with(&doc(vec![block]), &hide_all, &|_| false);
+        assert_eq!(flow.lines[0].text, "a :ok:");
+        assert_eq!(copy_text(&flow.lines[0]), "a :ok:");
+    }
+
+    #[test]
+    fn a_loaded_image_changes_the_hash_of_the_flow() {
+        let body = doc(vec![Block::Paragraph(vec![custom_emoji("mxc://h/ok")])]);
+        let hash = |flow: &Flow| {
+            let mut hasher = DefaultHasher::new();
+            flow.hash(&mut hasher);
+            hasher.finish()
+        };
+        let loading = flatten_with(&body, &hide_all, &|_| false);
+        let loaded = flatten_with(&body, &hide_all, &|_| true);
+        assert_ne!(hash(&loading), hash(&loaded));
     }
 
     #[test]

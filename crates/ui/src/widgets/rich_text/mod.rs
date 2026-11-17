@@ -3,9 +3,10 @@
 //!
 //! Only the view reads HTML-derived content, and it never runs markup: a link keeps its
 //! target only when the scheme is safe (see `parse`). Spoilers are hidden until the user
-//! reveals them, matrix.to links are pills, custom emoji are drawn as their `:name:` text,
-//! an emoji-only body is drawn big, and code blocks with a known language are highlighted
-//! (see `highlight`). Emoji recognition lives in `emoji`.
+//! reveals them, matrix.to links are pills, custom emoji are drawn as their image (their
+//! `:name:` text while it loads or when it failed), an emoji-only body is drawn big, and code
+//! blocks with a known language are highlighted (see `highlight`). Emoji recognition lives in
+//! `emoji`.
 
 mod doc_widget;
 mod emoji;
@@ -20,4 +21,4 @@ pub use highlight::prewarm;
 pub use model::{Block, Doc, Inline, PillKind, Segment, Style, Token};
 pub(crate) use parse::find_urls;
 pub use parse::parse;
-pub use view::{Target, rich_text};
+pub use view::{Target, rich_text, rich_text_with_emoji};
