@@ -16,6 +16,7 @@ use lattice_core::api::{Command, EventId, RequestId, RoomId, UserId};
 use crate::app;
 use crate::extensions::{ExtCtx, Extensions, MenuItem, MessageTarget};
 use crate::i18n::tr;
+use crate::permalink::event_link;
 use crate::screens::message_dialogs::MessageRef;
 use crate::t;
 use crate::theme;
@@ -491,40 +492,6 @@ fn message_ref(target: Target, surface: &Surface) -> Option<MessageRef> {
         }),
         EventKey::Local(_) => None,
     }
-}
-
-/// The `matrix.to` link of an event of a room. Ids are percent-encoded where they would
-/// break the link (`/`, `?`, `#`, `%`, spaces and the other characters outside the ones
-/// Matrix ids use).
-pub fn event_link(room: &RoomId, event: &EventId) -> String {
-    format!(
-        "https://matrix.to/#/{}/{}",
-        encode_id(&room.to_string()),
-        encode_id(&event.to_string())
-    )
-}
-
-/// Percent-encodes every byte of `id` but the unreserved characters and the `!$:@` of the
-/// Matrix id syntax.
-fn encode_id(id: &str) -> String {
-    let mut encoded = String::with_capacity(id.len());
-    for byte in id.bytes() {
-        match byte {
-            b'A'..=b'Z'
-            | b'a'..=b'z'
-            | b'0'..=b'9'
-            | b'-'
-            | b'.'
-            | b'_'
-            | b'~'
-            | b'!'
-            | b'$'
-            | b':'
-            | b'@' => encoded.push(char::from(byte)),
-            _ => encoded.push_str(&format!("%{byte:02X}")),
-        }
-    }
-    encoded
 }
 
 /// The actions of an event in `surface`: see [`actions_for`] and [`thread_actions`].
@@ -1263,18 +1230,6 @@ mod tests {
         assert!(actions.menu.contains(&MenuEntry::CopyLink));
         let menu = menu_items(&target(&event), &actions.menu, &event);
         assert!(labels(&menu).contains(&"Copy link".to_owned()));
-    }
-
-    #[test]
-    fn event_link_encodes_reserved_characters() {
-        let link = event_link(
-            &RoomId::from("!a/b?c:example.org"),
-            &EventId::from("$e#1 %"),
-        );
-        assert_eq!(
-            link,
-            "https://matrix.to/#/!a%2Fb%3Fc:example.org/$e%231%20%25"
-        );
     }
 
     #[test]

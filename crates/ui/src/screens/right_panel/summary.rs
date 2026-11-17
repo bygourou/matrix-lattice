@@ -105,6 +105,16 @@ pub fn view<'a>(
             Icon::Explore,
             t!("w6-panel-extensions"),
             Message::OpenExtensions,
+        ))
+        .push(row_button(
+            Icon::Link,
+            t!("w6-actions-copy-link"),
+            Message::CopyLink,
+        ))
+        .push(row_button(
+            Icon::Share,
+            t!("w11-panel-share-room"),
+            Message::ShareRoom,
         ));
 
     if summary.is_some_and(|summary| summary.membership == Membership::Joined) {

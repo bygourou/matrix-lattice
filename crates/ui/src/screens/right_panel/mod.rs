@@ -353,6 +353,10 @@ pub enum Message {
     Filter(String),
     /// Invites a user to the open room.
     Invite,
+    /// Opens the share-room dialog of the open room (F54).
+    ShareRoom,
+    /// Copies the link of the open room to the clipboard (F54).
+    CopyLink,
     /// Opens a DM with a member.
     StartDm(UserId),
     /// Starts verifying a member.
@@ -412,6 +416,10 @@ pub enum Message {
 pub enum Intent {
     /// Open the invite dialog for the room (6.10a).
     Invite(RoomId),
+    /// Open the share-room dialog of the room (F54).
+    ShareRoom(RoomId),
+    /// Copy the link of the room to the clipboard (F54).
+    CopyRoomLink(RoomId),
     /// Start verifying the user (6.6).
     Verify(UserId),
     /// Open the settings of the room.
@@ -686,6 +694,16 @@ impl State {
             Message::Invite => {
                 if let Some(room) = self.room_id.clone() {
                     self.intents.push(Intent::Invite(room));
+                }
+            }
+            Message::ShareRoom => {
+                if let Some(room) = self.room_id.clone() {
+                    self.intents.push(Intent::ShareRoom(room));
+                }
+            }
+            Message::CopyLink => {
+                if let Some(room) = self.room_id.clone() {
+                    self.intents.push(Intent::CopyRoomLink(room));
                 }
             }
             Message::StartDm(user) => {
@@ -2317,6 +2335,30 @@ mod tests {
         match state.take_intents().as_slice() {
             [Intent::OpenSettings(room)] => assert_eq!(room, &RoomId::from("!a:lattice.test")),
             other => panic!("expected one OpenSettings, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn share_room_row_emits_share_room() {
+        let mut state = panel(sample());
+
+        let _ = state.update(Message::ShareRoom);
+
+        match state.take_intents().as_slice() {
+            [Intent::ShareRoom(room)] => assert_eq!(room, &RoomId::from("!a:lattice.test")),
+            other => panic!("expected one ShareRoom, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn copy_link_row_emits_copy_room_link() {
+        let mut state = panel(sample());
+
+        let _ = state.update(Message::CopyLink);
+
+        match state.take_intents().as_slice() {
+            [Intent::CopyRoomLink(room)] => assert_eq!(room, &RoomId::from("!a:lattice.test")),
+            other => panic!("expected one CopyRoomLink, got {other:?}"),
         }
     }
 

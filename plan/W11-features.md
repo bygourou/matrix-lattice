@@ -521,7 +521,11 @@ dehydrated devices.
   check); location tile (pin, description, coordinates, "Open in map" to OpenStreetMap); attach
   menu Location opens "Share location" (typed "lat, lon", `geo:` or OSM/Google Maps URL, optional
   description; threads too). Gaps: no device geolocation, no map image, no live location.
-- [ ] **F54 Share room** (6.10a): share dialog with the matrix.to link and copy.
+- [x] **F54 Share room** (6.10a): share dialog with the matrix.to link and copy.
+  Done: `ui::permalink` (Element's raw `#/<id or alias>` form, `via` = room server, own server,
+  then member servers by count, max 3; event links share it); "Share room" and "Copy link" in
+  room info, "Copy room link" in the room list menu. Gaps: no QR code or social links; `via`
+  order is not Element's power-level ranking.
 - [ ] **F55 Central keymap** (5.12): one keymap table (element-web defaults) driving the shortcuts
   and the keyboard settings tab.
 - [ ] **F56 Custom emoji, read-only** (3.19): MSC2545 image packs and inline `:shortcode:` images.
