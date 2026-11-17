@@ -515,8 +515,12 @@ dehydrated devices.
   cursor, drag pan with clamping, double-click fit/100%, +/- keys, bar with sender, date (account
   clock), zoom, Fit, Save, Close; Esc or backdrop closes; animations play. Gaps: Ctrl+wheel is the
   plain wheel; the thumbnail is not used as the placeholder; a tall picture at fit runs under the bar.
-- [ ] **F53 Static location** (3.11): a location tile (map link, coordinates) and sending the
+- [x] **F53 Static location** (3.11): a location tile (map link, coordinates) and sending the
   current/typed location from the attach menu (no live sharing).
+  Done: `MessageKind::Location.description`, `TimelineCmd::SendLocation` (pin, `geo:` URI, range
+  check); location tile (pin, description, coordinates, "Open in map" to OpenStreetMap); attach
+  menu Location opens "Share location" (typed "lat, lon", `geo:` or OSM/Google Maps URL, optional
+  description; threads too). Gaps: no device geolocation, no map image, no live location.
 - [ ] **F54 Share room** (6.10a): share dialog with the matrix.to link and copy.
 - [ ] **F55 Central keymap** (5.12): one keymap table (element-web defaults) driving the shortcuts
   and the keyboard settings tab.

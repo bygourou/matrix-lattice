@@ -36,7 +36,8 @@ use crate::registry::{Page, PageMsg, PageView};
 /// closed poll with its final result), `poll_multi` (a poll where two answers may be picked,
 /// both picked by the user) and `poll_pending_move` (the user voted for the first answer and a
 /// vote for the second one is pending: the counts show it moved, F37b), `day_menu_open` (the day
-/// separator with its jump menu open, F34b).
+/// separator with its jump menu open, F34b), `locations` (a pin with a description, a pin without
+/// one, and a `geo:` URI that is not a place, which shows its fallback text, F53).
 pub fn page() -> Page {
     Page {
         name: "room_tiles",
@@ -56,6 +57,7 @@ pub fn page() -> Page {
             "link_previews",
             "link_previews_disabled",
             "link_previews_image",
+            "locations",
             "poll_disclosed",
             "poll_disclosed_voted",
             "poll_undisclosed",
@@ -385,6 +387,20 @@ mod tests {
             "* Carol waves",
             "Automated notice",
             "report.pdf",
+        ] {
+            assert!(out.contains(expected), "{expected} missing in:\n{out}");
+        }
+    }
+
+    #[test]
+    fn locations_draw_the_place_and_the_map_link() {
+        let out = dump("locations");
+        for expected in [
+            "Lunch spot",
+            "48.85660, 2.35220",
+            "-33.86880, 151.20930",
+            "Open in map",
+            "Location at geo:91,0",
         ] {
             assert!(out.contains(expected), "{expected} missing in:\n{out}");
         }

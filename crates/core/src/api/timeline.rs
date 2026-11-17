@@ -173,6 +173,8 @@ pub enum MessageKind {
     Location {
         /// `geo:` URI.
         geo_uri: String,
+        /// The label of the place, when the sender gave one.
+        description: Option<String>,
     },
     /// Any other `msgtype`; the body is shown as text.
     Other {
@@ -759,6 +761,24 @@ pub enum TimelineCmd {
         room: RoomId,
         /// The thread root; `None` = the main timeline.
         thread: Option<EventId>,
+    },
+    /// Shares a pinned location in `room` or in `thread` (local echo first); answers
+    /// [`TimelineEvt::Queued`]. The coordinates are in degrees: latitude in -90..=90, longitude
+    /// in -180..=180. An empty or blank `description` is sent as none. An invalid location is
+    /// refused with `ErrorKind::Other` and nothing is sent.
+    SendLocation {
+        /// Echoed back in the answer.
+        request: RequestId,
+        /// The room.
+        room: RoomId,
+        /// The thread root when the location is in a thread; `None` = the main timeline.
+        thread: Option<EventId>,
+        /// Latitude in degrees, north positive.
+        latitude: f64,
+        /// Longitude in degrees, east positive.
+        longitude: f64,
+        /// The label of the place, when there is one.
+        description: Option<String>,
     },
     /// Creates a poll in `room` (local echo first); answers [`TimelineEvt::Queued`].
     /// Needs 2 to 20 non-empty answers, and between one selection and as many selections as

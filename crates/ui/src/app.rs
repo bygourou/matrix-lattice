@@ -1667,6 +1667,22 @@ impl App {
         self.overlay = Some(Overlay::MessageDialog);
     }
 
+    /// Opens the share location dialog for a location in `thread`, or in the room's timeline.
+    fn share_location(&mut self, thread: Option<EventId>) {
+        if self.overlay.is_some() {
+            return;
+        }
+        let room = match &thread {
+            Some(_) => self.thread.key().map(|(room, _)| room.clone()),
+            None => self.room.timeline_room().cloned(),
+        };
+        let Some(room) = room else {
+            return;
+        };
+        self.message_dialogs.open_share_location(room, thread);
+        self.overlay = Some(Overlay::MessageDialog);
+    }
+
     /// Opens the forward dialog for a message. Ignored while another overlay is open, so it is
     /// never replaced.
     fn forward_message(&mut self, message: screens::message_dialogs::MessageRef) {
@@ -1905,6 +1921,12 @@ impl App {
                 self.create_poll(root);
                 Task::none()
             }
+            // The location is shared in the thread: its root is the thread of the location.
+            Intent::ShareLocation => {
+                let root = self.thread.key().map(|(_, root)| root.clone());
+                self.share_location(root);
+                Task::none()
+            }
             Intent::ShowHelp => {
                 self.show_help();
                 Task::none()
@@ -1948,6 +1970,10 @@ impl App {
             }
             Intent::CreatePoll => {
                 self.create_poll(None);
+                Task::none()
+            }
+            Intent::ShareLocation => {
+                self.share_location(None);
                 Task::none()
             }
             Intent::ShowHelp => {

@@ -742,3 +742,15 @@ w11-lightbox-save = Save
 w11-lightbox-close = Close
 w11-lightbox-loading = Loading image…
 w11-lightbox-failed = This image could not be loaded.
+
+## Locations (F53)
+w11-location-title = Location
+w11-location-open-map = Open in map
+w11-location-share-title = Share location
+w11-location-place = Place
+w11-location-place-help = "lat, lon", a geo: link, or an OpenStreetMap or Google Maps link.
+w11-location-description = Description (optional)
+w11-location-invalid = This is not a place. Use "lat, lon", a geo: link, or a map link.
+w11-location-share = Share location
+w11-location-cancel = Cancel
+w11-location-share-failed = The location could not be shared. Try again.

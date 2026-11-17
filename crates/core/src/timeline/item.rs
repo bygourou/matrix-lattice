@@ -347,6 +347,10 @@ pub(super) fn message_parts(
             None,
             MessageKind::Location {
                 geo_uri: c.geo_uri.clone(),
+                description: c
+                    .location
+                    .as_ref()
+                    .and_then(|location| location.description.clone()),
             },
         ),
         other => (
@@ -570,6 +574,62 @@ mod tests {
         let html = message.formatted_html.as_deref().expect("html kept");
         assert!(html.contains("<b>hello</b>"), "{html}");
         assert!(!html.contains("script"), "{html}");
+    }
+
+    #[tokio::test]
+    async fn location_keeps_its_geo_uri_and_description() {
+        let (_server, client, timeline) = timeline_with(vec![
+            message(
+                "$pin:localhost",
+                "@alice:localhost",
+                json!({
+                    "msgtype": "m.location",
+                    "body": "Cafe",
+                    "geo_uri": "geo:48.85660,2.35220",
+                    "org.matrix.msc3488.location": {
+                        "uri": "geo:48.85660,2.35220",
+                        "description": "Cafe"
+                    }
+                }),
+            ),
+            message(
+                "$bare:localhost",
+                "@alice:localhost",
+                json!({
+                    "msgtype": "m.location",
+                    "body": "Location at geo:-33.5,151.25",
+                    "geo_uri": "geo:-33.5,151.25"
+                }),
+            ),
+        ])
+        .await;
+        let own = client.user_id().expect("logged in").to_owned();
+
+        let events = event_items(&timeline, &own).await;
+
+        let [pin, bare] = events.as_slice() else {
+            panic!("expected two events, got {events:?}");
+        };
+        let TimelineContent::Message(message) = &pin.content else {
+            panic!("expected a message, got {:?}", pin.content);
+        };
+        assert_eq!(
+            message.kind,
+            MessageKind::Location {
+                geo_uri: "geo:48.85660,2.35220".to_owned(),
+                description: Some("Cafe".to_owned()),
+            }
+        );
+        let TimelineContent::Message(message) = &bare.content else {
+            panic!("expected a message, got {:?}", bare.content);
+        };
+        assert_eq!(
+            message.kind,
+            MessageKind::Location {
+                geo_uri: "geo:-33.5,151.25".to_owned(),
+                description: None,
+            }
+        );
     }
 
     #[tokio::test]
