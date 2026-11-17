@@ -237,6 +237,16 @@ pub enum RoomsCmd {
         /// Target room.
         room: RoomId,
     },
+    /// Sets the room avatar to an existing `mxc://` URL, without uploading anything
+    /// (the `/roomavatar <mxc>` command). A malformed URL is refused before any request.
+    SetRoomAvatarUrl {
+        /// Request answered by [`RoomsEvt::ActionDone`].
+        request: RequestId,
+        /// Target room.
+        room: RoomId,
+        /// The `mxc://` URL of the avatar.
+        url: MxcUri,
+    },
     /// Turns URL previews on or off for a room (for us only).
     SetUrlPreviews {
         /// Request answered by [`RoomsEvt::ActionDone`].

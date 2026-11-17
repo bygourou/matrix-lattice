@@ -216,6 +216,9 @@ impl AreaHandler for RoomsHandler {
             RoomsCmd::RemoveRoomAvatar { request, room } => {
                 general::remove_avatar(request, room, ctx).await;
             }
+            RoomsCmd::SetRoomAvatarUrl { request, room, url } => {
+                general::set_avatar_url(request, room, url, ctx).await;
+            }
             RoomsCmd::SetUrlPreviews {
                 request,
                 room,

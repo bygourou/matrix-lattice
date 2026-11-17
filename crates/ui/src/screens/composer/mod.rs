@@ -361,11 +361,13 @@ impl State {
                 text,
                 html: None,
                 kind: DraftKind::NewMessage,
+                attachments: Vec::new(),
             }),
             Mode::Reply { event, .. } => Some(Draft {
                 text,
                 html: None,
                 kind: DraftKind::Reply(event.clone()),
+                attachments: Vec::new(),
             }),
         };
         self.outbox.push(Command::Timeline(TimelineCmd::SaveDraft {
@@ -2093,6 +2095,7 @@ mod tests {
             text: text.to_owned(),
             html: None,
             kind: DraftKind::NewMessage,
+            attachments: Vec::new(),
         }
     }
 
@@ -3264,6 +3267,7 @@ mod tests {
             text: text.to_owned(),
             html: None,
             kind: DraftKind::NewMessage,
+            attachments: Vec::new(),
         }
     }
 
@@ -3379,6 +3383,7 @@ mod tests {
             text: "fine".to_owned(),
             html: None,
             kind: DraftKind::Reply(EventId::from("$alice")),
+            attachments: Vec::new(),
         };
         state.on_event(&draft_answer(request, &room(), None, Some(draft)));
         assert_eq!(state.editor.text(), "fine");

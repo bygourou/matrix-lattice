@@ -5364,6 +5364,7 @@ mod tests {
                 text: "fine".to_owned(),
                 html: None,
                 kind: DraftKind::Reply(EventId::from("$r1")),
+                attachments: Vec::new(),
             }),
         })));
     }

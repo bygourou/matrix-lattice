@@ -1091,6 +1091,21 @@ pub struct Draft {
     pub html: Option<String>,
     /// What the text is for.
     pub kind: DraftKind,
+    /// The files attached to the draft. Their data is stored with the draft, so the total
+    /// is capped at 20 MiB: a draft over the cap is saved with its text and without the files
+    /// (a warning is logged).
+    pub attachments: Vec<DraftFile>,
+}
+
+/// A file attached to a composer draft, as the UI holds it before sending.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DraftFile {
+    /// The file name shown to the user.
+    pub name: String,
+    /// The MIME type, e.g. `image/png`; `application/octet-stream` when unknown.
+    pub mime: String,
+    /// The file content.
+    pub data: Vec<u8>,
 }
 
 /// What a composer draft is for.

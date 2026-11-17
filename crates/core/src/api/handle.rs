@@ -69,8 +69,9 @@ impl CoreHandle {
         stream
     }
 
-    /// Resolves once the core has stopped. The event broadcast never closes (this
-    /// handle keeps a sender), so the UI watches this instead.
+    /// Resolves once the core has stopped, or once a drain starts: the command channel
+    /// closes at that point, so the UI should stop sending. The event broadcast never closes
+    /// (this handle keeps a sender), so the UI watches this instead.
     pub async fn closed(&self) {
         self.commands.closed().await;
     }

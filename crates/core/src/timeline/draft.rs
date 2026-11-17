@@ -1,16 +1,24 @@
 //! Composer drafts of a room or a thread, kept in the SDK state store (W11 F19a).
 
 use matrix_sdk::ruma::{OwnedEventId, RoomId as SdkRoomId};
-use matrix_sdk::{Client, ComposerDraft, ComposerDraftType, Room};
+use matrix_sdk::{
+    Client, ComposerDraft, ComposerDraftType, DraftAttachment, DraftAttachmentContent, Room,
+};
 
-use crate::api::timeline::{Draft, DraftKind, TimelineEvt};
+use crate::api::timeline::{Draft, DraftFile, DraftKind, TimelineEvt};
 use crate::api::{Area, Event, EventId, RequestId, RoomId};
 use crate::ctx::CoreCtx;
 
 use super::TimelineError;
 
+/// The most attachment data a stored draft keeps, in bytes: 20 MiB.
+const MAX_ATTACHMENT_BYTES: usize = 20 * 1024 * 1024;
+
+/// The MIME type of an attachment whose type the store does not give.
+const FALLBACK_MIME: &str = "application/octet-stream";
+
 /// Handles `TimelineCmd::SaveDraft`: no answer. A `None` draft, or a new message without
-/// text, clears the stored draft. Failures are logged only.
+/// text or files, clears the stored draft. Failures are logged only.
 pub(super) async fn save(
     room: RoomId,
     thread: Option<EventId>,
@@ -47,7 +55,7 @@ async fn store(
 ) -> Result<(), TimelineError> {
     let room = sdk_room(ctx, room)?;
     let thread = parse_thread(thread)?;
-    match draft.filter(|draft| !is_empty(draft)) {
+    match draft.map(within_limit).filter(|draft| !is_empty(draft)) {
         Some(draft) => {
             room.save_composer_draft(from_vm(draft)?, thread.as_deref())
                 .await?
@@ -69,8 +77,23 @@ async fn fetch(
     Ok(draft.and_then(to_vm))
 }
 
+/// The draft as it is stored. Attachments past the 20 MiB cap are dropped with a warning:
+/// the text is kept.
+fn within_limit(mut draft: Draft) -> Draft {
+    let bytes: usize = draft.attachments.iter().map(|file| file.data.len()).sum();
+    if bytes > MAX_ATTACHMENT_BYTES {
+        tracing::warn!(
+            bytes,
+            files = draft.attachments.len(),
+            "composer draft attachments are over 20 MiB, saving the text only"
+        );
+        draft.attachments.clear();
+    }
+    draft
+}
+
 /// A draft as the contract shows it, or `None` when there is nothing to restore (a new
-/// message without text). Attachments are not kept in the contract.
+/// message without text or files).
 fn to_vm(draft: ComposerDraft) -> Option<Draft> {
     let kind = match draft.draft_type {
         ComposerDraftType::NewMessage => DraftKind::NewMessage,
@@ -81,11 +104,12 @@ fn to_vm(draft: ComposerDraft) -> Option<Draft> {
         text: draft.plain_text,
         html: draft.html_text,
         kind,
+        attachments: draft.attachments.into_iter().map(file_to_vm).collect(),
     };
     (!is_empty(&draft)).then_some(draft)
 }
 
-/// The SDK form of `draft`. A draft has no attachments: the SDK ones are never written.
+/// The SDK form of `draft`.
 fn from_vm(draft: Draft) -> Result<ComposerDraft, TimelineError> {
     let draft_type = match draft.kind {
         DraftKind::NewMessage => ComposerDraftType::NewMessage,
@@ -100,13 +124,78 @@ fn from_vm(draft: Draft) -> Result<ComposerDraft, TimelineError> {
         plain_text: draft.text,
         html_text: draft.html,
         draft_type,
-        attachments: Vec::new(),
+        attachments: draft.attachments.into_iter().map(file_from_vm).collect(),
     })
 }
 
-/// A new message without text: the same as no draft.
+/// A stored attachment as a file of the contract. A missing MIME type becomes
+/// `application/octet-stream`.
+fn file_to_vm(attachment: DraftAttachment) -> DraftFile {
+    let (data, mimetype) = match attachment.content {
+        DraftAttachmentContent::Image { data, mimetype, .. }
+        | DraftAttachmentContent::Video { data, mimetype, .. }
+        | DraftAttachmentContent::Audio { data, mimetype, .. }
+        | DraftAttachmentContent::File { data, mimetype, .. } => (data, mimetype),
+    };
+    DraftFile {
+        name: attachment.filename,
+        mime: mimetype.unwrap_or_else(|| FALLBACK_MIME.to_owned()),
+        data,
+    }
+}
+
+/// A file of the contract as an SDK attachment: `Image`, `Video` or `Audio` by MIME type,
+/// `File` otherwise. Only the data, the MIME type and the size are set.
+fn file_from_vm(file: DraftFile) -> DraftAttachment {
+    let size = u64::try_from(file.data.len()).ok();
+    let mimetype = Some(file.mime.clone());
+    // MIME types are case-insensitive: `IMAGE/PNG` is an image too.
+    let kind = file.mime.to_lowercase();
+    let data = file.data;
+    let content = if kind.starts_with("image/") {
+        DraftAttachmentContent::Image {
+            data,
+            mimetype,
+            size,
+            width: None,
+            height: None,
+            blurhash: None,
+            thumbnail: None,
+        }
+    } else if kind.starts_with("video/") {
+        DraftAttachmentContent::Video {
+            data,
+            mimetype,
+            size,
+            width: None,
+            height: None,
+            duration: None,
+            blurhash: None,
+            thumbnail: None,
+        }
+    } else if kind.starts_with("audio/") {
+        DraftAttachmentContent::Audio {
+            data,
+            mimetype,
+            size,
+            duration: None,
+        }
+    } else {
+        DraftAttachmentContent::File {
+            data,
+            mimetype,
+            size,
+        }
+    };
+    DraftAttachment {
+        filename: file.name,
+        content,
+    }
+}
+
+/// A new message without text or files: the same as no draft.
 fn is_empty(draft: &Draft) -> bool {
-    draft.kind == DraftKind::NewMessage && draft.text.is_empty()
+    draft.kind == DraftKind::NewMessage && draft.text.is_empty() && draft.attachments.is_empty()
 }
 
 /// The SDK form of the thread root, `None` for the main timeline.
@@ -175,6 +264,7 @@ mod tests {
             text: text.to_owned(),
             html: None,
             kind: DraftKind::Reply(EventId::from("$orig:localhost")),
+            attachments: Vec::new(),
         }
     }
 
@@ -184,6 +274,16 @@ mod tests {
             text: text.to_owned(),
             html: None,
             kind: DraftKind::NewMessage,
+            attachments: Vec::new(),
+        }
+    }
+
+    /// A file of `size` bytes with the MIME type `mime`.
+    fn file(name: &str, mime: &str, size: usize) -> DraftFile {
+        DraftFile {
+            name: name.to_owned(),
+            mime: mime.to_owned(),
+            data: vec![7; size],
         }
     }
 
@@ -296,6 +396,55 @@ mod tests {
         );
     }
 
+    #[tokio::test]
+    async fn attachments_round_trip_through_the_store() {
+        let (_server, client) = logged_in_room().await;
+        let (_dir, ctx, mut rx) = context(&client);
+        let draft = Draft {
+            text: "photo and notes".to_owned(),
+            html: None,
+            kind: DraftKind::NewMessage,
+            attachments: vec![
+                file("cat.png", "image/png", 12),
+                file("notes.txt", "text/plain", 5),
+            ],
+        };
+
+        save(RoomId::from(ROOM), None, Some(draft.clone()), &ctx).await;
+
+        assert_eq!(load_draft(&ctx, &mut rx, None).await, Some(draft));
+    }
+
+    #[tokio::test]
+    async fn oversized_attachments_are_dropped_and_text_kept() {
+        let (_server, client) = logged_in_room().await;
+        let (_dir, ctx, mut rx) = context(&client);
+        let draft = Draft {
+            text: "too big".to_owned(),
+            html: None,
+            kind: DraftKind::NewMessage,
+            attachments: vec![
+                file(
+                    "a.bin",
+                    "application/octet-stream",
+                    MAX_ATTACHMENT_BYTES / 2,
+                ),
+                file(
+                    "b.bin",
+                    "application/octet-stream",
+                    MAX_ATTACHMENT_BYTES / 2 + 1,
+                ),
+            ],
+        };
+
+        save(RoomId::from(ROOM), None, Some(draft), &ctx).await;
+
+        assert_eq!(
+            load_draft(&ctx, &mut rx, None).await,
+            Some(new_draft("too big"))
+        );
+    }
+
     #[test]
     fn to_vm_maps_each_kind() {
         let text = |draft_type| ComposerDraft {
@@ -312,6 +461,7 @@ mod tests {
                 text: "text".to_owned(),
                 html: Some("<p>text</p>".to_owned()),
                 kind: DraftKind::NewMessage,
+                attachments: Vec::new(),
             })
         );
         assert_eq!(
@@ -332,5 +482,65 @@ mod tests {
             attachments: Vec::new(),
         };
         assert_eq!(to_vm(blank), None);
+    }
+
+    #[test]
+    fn files_map_to_the_sdk_kind_of_their_mime_type() {
+        let kind = |mime: &str| match file_from_vm(file("f", mime, 3)).content {
+            DraftAttachmentContent::Image { .. } => "image",
+            DraftAttachmentContent::Video { .. } => "video",
+            DraftAttachmentContent::Audio { .. } => "audio",
+            DraftAttachmentContent::File { .. } => "file",
+        };
+
+        assert_eq!(kind("image/png"), "image");
+        assert_eq!(kind("IMAGE/PNG"), "image");
+        assert_eq!(kind("video/mp4"), "video");
+        assert_eq!(kind("audio/ogg"), "audio");
+        assert_eq!(kind("application/pdf"), "file");
+    }
+
+    #[test]
+    fn file_round_trips_through_the_sdk_form() {
+        let image = file("cat.png", "image/png", 4);
+        let back = file_to_vm(file_from_vm(image.clone()));
+        assert_eq!(back, image);
+
+        let missing_mime = DraftAttachment {
+            filename: "x".to_owned(),
+            content: DraftAttachmentContent::File {
+                data: vec![1],
+                mimetype: None,
+                size: Some(1),
+            },
+        };
+        assert_eq!(file_to_vm(missing_mime).mime, FALLBACK_MIME);
+    }
+
+    #[test]
+    fn draft_within_the_cap_keeps_its_files() {
+        let draft = Draft {
+            text: String::new(),
+            html: None,
+            kind: DraftKind::NewMessage,
+            attachments: vec![file("a", "image/png", MAX_ATTACHMENT_BYTES)],
+        };
+
+        assert_eq!(within_limit(draft.clone()), draft);
+    }
+
+    #[test]
+    fn draft_over_the_cap_keeps_only_its_text() {
+        let draft = Draft {
+            text: "text".to_owned(),
+            html: None,
+            kind: DraftKind::NewMessage,
+            attachments: vec![
+                file("a", "image/png", MAX_ATTACHMENT_BYTES / 2),
+                file("b", "image/png", MAX_ATTACHMENT_BYTES / 2 + 1),
+            ],
+        };
+
+        assert_eq!(within_limit(draft), new_draft("text"));
     }
 }

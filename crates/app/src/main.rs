@@ -5,6 +5,7 @@ mod glue;
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use lattice_core::Core;
 use lattice_core::api::settings::{HARDWARE_ACCELERATION, SPELL_CHECK, SPELL_CHECK_LANGUAGES};
@@ -99,7 +100,10 @@ fn main() -> anyhow::Result<()> {
         secrets: platform::secrets::system_store(),
         url_opener: Arc::new(SystemOpener),
     };
-    let core = Core::start(config);
+    let (core, shutdown) = Core::start_with_shutdown(config);
+    // The UI drops its handle when the window closes. This clone keeps the command channel open
+    // until the drain below, so the commands queued before the close still run.
+    let core_alive = core.clone();
     tracing::info!("{} started", brand::APP_NAME);
     let on_notification = glue::notification_reporter(runtime.handle(), host_tx.clone());
 
@@ -149,7 +153,13 @@ fn main() -> anyhow::Result<()> {
         spell_check_init: (spell_enabled, spell_languages),
         list_media_devices: glue::media_devices(),
     };
-    ui::run(core, host)?;
+    let result = ui::run(core, host);
+
+    let started = Instant::now();
+    runtime.block_on(shutdown.drain(Duration::from_secs(3)));
+    tracing::info!(elapsed = ?started.elapsed(), "core drained");
+    drop(core_alive);
+    result?;
 
     // The debounced save may not have run for the last move or resize: save it now.
     let last = last_state.borrow().clone();
