@@ -216,6 +216,9 @@ impl AreaHandler for ExtrasHandler {
             ExtrasCmd::FetchThemeUrl { request, url } => {
                 themes::fetch(&self.state, request, url, ctx).await
             }
+            ExtrasCmd::SetThemeBackground { request, id, image } => {
+                themes::set_background(&self.state, request, id, image, ctx).await
+            }
         }
     }
 

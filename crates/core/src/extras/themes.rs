@@ -1,28 +1,42 @@
-//! The Themes feature (W10): the list of the account's themes, and the theme files fetched from an
-//! `https://` URL. The store keeps the theme text as it is: the UI parses it and owns the theme
-//! model. The bundled themes are rows like the user's ones, with an empty text, since their content
-//! is built into the app. The store refuses to rename, edit or delete them. The handler in `mod.rs`
-//! only dispatches here.
+//! The Themes feature (W10): the list of the account's themes, the theme files fetched from an
+//! `https://` URL, and the background images of the user's themes. The store keeps the theme text
+//! as it is: the UI parses it and owns the theme model. The bundled themes are rows like the user's
+//! ones, with an empty text, since their content is built into the app. The store refuses to
+//! rename, edit or delete them. A background image is a file in the account's `themes` directory,
+//! named after the theme ID; its bytes are not decoded. The handler in `mod.rs` only dispatches
+//! here.
 
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
 use matrix_sdk::ruma::TransactionId;
 use url::Url;
 
-use crate::api::extras::{StoredTheme, THEME_MAX_BYTES, THEME_NAME_MAX_CHARS, ThemeText, ThemeUrl};
+use crate::api::extras::{
+    StoredTheme, THEME_IMAGE_MAX_BYTES, THEME_MAX_BYTES, THEME_NAME_MAX_CHARS, ThemeImage,
+    ThemeImageFormat, ThemeText, ThemeUrl, is_bundled_theme,
+};
 use crate::api::{Area, Event, ExtrasEvt, RequestId};
 use crate::ctx::CoreCtx;
 
 use super::error::ExtrasError;
 use super::features::{self, StoreState};
 use super::gif::{self, ClientSlot};
-use super::store::ExtrasStore;
+use super::store::{ExtrasStore, themes_dir};
 
 /// The time one theme download may take.
 const FETCH_TIMEOUT: Duration = Duration::from_secs(15);
 /// The number of hex characters of a new theme ID.
 const ID_CHARS: usize = 16;
+/// The signature every PNG file starts with.
+const PNG_SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";
+/// The signature every JPEG file starts with.
+const JPEG_SIGNATURE: &[u8] = b"\xFF\xD8\xFF";
+/// The formats a background can have. Their extensions come from [`extension`].
+const FORMATS: [ThemeImageFormat; 2] = [ThemeImageFormat::Png, ThemeImageFormat::Jpeg];
 
 /// The client of a theme download. A redirect is not followed: the file comes from the host of the
 /// URL the user gave, or not at all.
@@ -41,7 +55,7 @@ fn fetch_client(proxy: Option<&str>) -> Result<reqwest::Client, String> {
 /// Handles `ExtrasCmd::GetThemes`.
 pub(super) async fn get(state: &Arc<StoreState>, request: RequestId, ctx: &CoreCtx) {
     let _order = state.themes_order.lock().await;
-    let result = for_account(state, ctx, |store| store.themes()).await;
+    let result = for_account(state, ctx, listed).await;
     answer(request, result, ctx);
 }
 
@@ -57,8 +71,8 @@ pub(super) async fn add(
     let _order = state.themes_order.lock().await;
     let result = match checked_theme(&name, json) {
         Ok((name, json)) => {
-            for_account(state, ctx, move |store| {
-                add_with_new_id(store, &name, &json)
+            for_account(state, ctx, move |store, dir| {
+                add_with_new_id(store, dir, &name, &json)
             })
             .await
         }
@@ -76,9 +90,9 @@ pub(super) async fn set_enabled(
     ctx: &CoreCtx,
 ) {
     let _order = state.themes_order.lock().await;
-    let result = for_account(state, ctx, move |store| {
+    let result = for_account(state, ctx, move |store, dir| {
         store.set_theme_enabled(&id, enabled)?;
-        store.themes()
+        listed(store, dir)
     })
     .await;
     answer(request, result, ctx);
@@ -93,9 +107,9 @@ pub(super) async fn move_to(
     ctx: &CoreCtx,
 ) {
     let _order = state.themes_order.lock().await;
-    let result = for_account(state, ctx, move |store| {
+    let result = for_account(state, ctx, move |store, dir| {
         store.move_theme(&id, position)?;
-        store.themes()
+        listed(store, dir)
     })
     .await;
     answer(request, result, ctx);
@@ -112,9 +126,9 @@ pub(super) async fn rename(
     let _order = state.themes_order.lock().await;
     let result = match checked_name(&name) {
         Ok(name) => {
-            for_account(state, ctx, move |store| {
+            for_account(state, ctx, move |store, dir| {
                 store.rename_theme(&id, &name)?;
-                store.themes()
+                listed(store, dir)
             })
             .await
         }
@@ -134,9 +148,9 @@ pub(super) async fn update(
     let _order = state.themes_order.lock().await;
     let result = match checked_text(json) {
         Ok(json) => {
-            for_account(state, ctx, move |store| {
+            for_account(state, ctx, move |store, dir| {
                 store.update_theme_json(&id, &json)?;
-                store.themes()
+                listed(store, dir)
             })
             .await
         }
@@ -145,14 +159,44 @@ pub(super) async fn update(
     answer(request, result, ctx);
 }
 
-/// Handles `ExtrasCmd::DeleteTheme`. The store refuses a bundled theme.
+/// Handles `ExtrasCmd::DeleteTheme`. The store refuses a bundled theme. The background file of the
+/// theme is removed with it.
 pub(super) async fn delete(state: &Arc<StoreState>, request: RequestId, id: String, ctx: &CoreCtx) {
     let _order = state.themes_order.lock().await;
-    let result = for_account(state, ctx, move |store| {
+    let result = for_account(state, ctx, move |store, dir| {
+        // The files go first: when they cannot be removed, the row stays and the theme is still listed.
+        remove_background(dir, &id)?;
         store.delete_theme(&id)?;
-        store.themes()
+        listed(store, dir)
     })
     .await;
+    answer(request, result, ctx);
+}
+
+/// Handles `ExtrasCmd::SetThemeBackground`: stores the image as the background of a user theme, or
+/// removes it. The bundled themes are refused before anything is read or written.
+pub(super) async fn set_background(
+    state: &Arc<StoreState>,
+    request: RequestId,
+    id: String,
+    image: Option<ThemeImage>,
+    ctx: &CoreCtx,
+) {
+    let _order = state.themes_order.lock().await;
+    let result = match checked_background(&id, image) {
+        Ok(image) => {
+            for_account(state, ctx, move |store, dir| {
+                require_theme(store, &id)?;
+                match &image {
+                    Some(image) => write_background(dir, &id, image)?,
+                    None => remove_background(dir, &id)?,
+                }
+                listed(store, dir)
+            })
+            .await
+        }
+        Err(err) => Err(err),
+    };
     answer(request, result, ctx);
 }
 
@@ -277,6 +321,7 @@ fn checked_theme(name: &str, json: ThemeText) -> Result<(String, String), Extras
 /// rare (about 60 random bits): the add is tried once more with a new ID.
 fn add_with_new_id(
     store: &ExtrasStore,
+    dir: &Path,
     name: &str,
     json: &str,
 ) -> Result<Vec<StoredTheme>, ExtrasError> {
@@ -289,7 +334,7 @@ fn add_with_new_id(
         other => other,
     };
     added?;
-    store.themes()
+    listed(store, dir)
 }
 
 /// A new theme ID: the first 16 hex characters of a UUIDv4 from the OS CSPRNG (the same source as
@@ -299,19 +344,220 @@ fn new_id() -> String {
     TransactionId::new().as_str()[..ID_CHARS].to_owned()
 }
 
-/// Runs `f` on a blocking thread with the store of the logged-in account. Fails with `NoAccount`
-/// when nobody is logged in, and with `AccountChanged` when the account changed during the work:
-/// the answer must not go to another account.
+/// Runs `f` on a blocking thread with the store of the logged-in account and the directory of its
+/// theme backgrounds. Fails with `NoAccount` when nobody is logged in, and with `AccountChanged`
+/// when the account changed during the work: the answer must not go to another account.
 async fn for_account<T, F>(state: &Arc<StoreState>, ctx: &CoreCtx, f: F) -> Result<T, ExtrasError>
 where
-    F: FnOnce(&ExtrasStore) -> Result<T, ExtrasError> + Send + 'static,
+    F: FnOnce(&ExtrasStore, &Path) -> Result<T, ExtrasError> + Send + 'static,
     T: Send + 'static,
 {
     let owner = features::logged_in_user(ctx).ok_or(ExtrasError::NoAccount)?;
     let store = features::open_for(state, owner.clone(), ctx).await?;
-    let value = features::blocking(move || f(&store)).await?;
+    let dir = themes_dir(&ctx.config().data_dir, &owner);
+    let value = features::blocking(move || f(&store, &dir)).await?;
     still_owner(ctx, &owner)?;
     Ok(value)
+}
+
+/// The themes of the store, in list order, with the path of each background file that exists.
+/// The bundled themes have none.
+pub(super) fn listed(store: &ExtrasStore, dir: &Path) -> Result<Vec<StoredTheme>, ExtrasError> {
+    let mut themes = store.themes()?;
+    for theme in themes.iter_mut().filter(|theme| !theme.bundled) {
+        theme.background = background_file(dir, &theme.id);
+    }
+    Ok(themes)
+}
+
+/// Fails with `ThemeNotFound` when the store has no theme `id`.
+fn require_theme(store: &ExtrasStore, id: &str) -> Result<(), ExtrasError> {
+    if store.has_theme(id)? {
+        Ok(())
+    } else {
+        Err(ExtrasError::ThemeNotFound)
+    }
+}
+
+/// The checked background of a theme: `None` removes it. A bundled theme is refused, and so is an
+/// image that is too big or not in its format.
+fn checked_background(
+    id: &str,
+    image: Option<ThemeImage>,
+) -> Result<Option<ThemeImage>, ExtrasError> {
+    if is_bundled_theme(id) {
+        return Err(ExtrasError::InvalidTheme(
+            "a bundled theme cannot take a background",
+        ));
+    }
+    image.map(checked_image).transpose()
+}
+
+/// The image if it is at most [`THEME_IMAGE_MAX_BYTES`] bytes and starts with the signature of its
+/// format. The image is not decoded.
+fn checked_image(image: ThemeImage) -> Result<ThemeImage, ExtrasError> {
+    if image.bytes.len() > THEME_IMAGE_MAX_BYTES {
+        return Err(ExtrasError::TooLarge);
+    }
+    if image.bytes.starts_with(signature(image.format)) {
+        Ok(image)
+    } else {
+        Err(ExtrasError::InvalidTheme(
+            "the background is not an image in its format",
+        ))
+    }
+}
+
+/// The signature the files of `format` start with.
+fn signature(format: ThemeImageFormat) -> &'static [u8] {
+    match format {
+        ThemeImageFormat::Png => PNG_SIGNATURE,
+        ThemeImageFormat::Jpeg => JPEG_SIGNATURE,
+    }
+}
+
+/// The extension of the background files of `format`.
+fn extension(format: ThemeImageFormat) -> &'static str {
+    match format {
+        ThemeImageFormat::Png => "png",
+        ThemeImageFormat::Jpeg => "jpg",
+    }
+}
+
+/// The extensions of all the background files, in [`FORMATS`] order.
+fn extensions() -> [&'static str; 2] {
+    FORMATS.map(extension)
+}
+
+/// The file stem of theme `id`: the ID with only ASCII letters, digits, `-` and `_` kept, and `:`
+/// written as `_`, so that no path separator or dot is ever kept. `None` when nothing is left.
+/// This is only safe for the IDs the store generates (hex) and the bundled ones, which never get a
+/// file: the mapping is not injective, so `a:b` and `a_b` would share a stem.
+fn file_stem(id: &str) -> Option<String> {
+    let stem: String = id
+        .chars()
+        .filter_map(|c| match c {
+            ':' => Some('_'),
+            c if c.is_ascii_alphanumeric() || c == '-' || c == '_' => Some(c),
+            _ => None,
+        })
+        .collect();
+    (!stem.is_empty()).then_some(stem)
+}
+
+/// The background file of theme `id` in `dir`, when one exists. Only regular files count: a symlink
+/// or a directory with the name is not listed. When both formats exist, the newer file wins.
+fn background_file(dir: &Path, id: &str) -> Option<PathBuf> {
+    let stem = file_stem(id)?;
+    extensions()
+        .into_iter()
+        .filter_map(|extension| {
+            let path = dir.join(format!("{stem}.{extension}"));
+            let meta = fs::symlink_metadata(&path).ok()?;
+            meta.file_type()
+                .is_file()
+                .then(|| (meta.modified().ok(), path))
+        })
+        .max_by_key(|(modified, _)| *modified)
+        .map(|(_, path)| path)
+}
+
+/// Writes `image` as the background of theme `id` in `dir`, and removes the background of the
+/// other format. The bytes go to a temporary file first. The other format is removed, then the
+/// temporary file is renamed over the target and the directory is flushed, so a reader never sees
+/// half of an image. A failure before the rename leaves no new file. The directory is private to
+/// the user, and so is the file. The path is never in an error.
+fn write_background(dir: &Path, id: &str, image: &ThemeImage) -> Result<(), ExtrasError> {
+    let stem = file_stem(id).ok_or(ExtrasError::ThemeNotFound)?;
+    create_private_dir(dir)?;
+    let extension = extension(image.format);
+    let target = dir.join(format!("{stem}.{extension}"));
+    let tmp = dir.join(format!("{stem}.{extension}.tmp"));
+    let written = write_synced(&tmp, &image.bytes).and_then(|()| {
+        for other in extensions().into_iter().filter(|other| *other != extension) {
+            remove_if_exists(&dir.join(format!("{stem}.{other}")))?;
+        }
+        fs::rename(&tmp, &target)?;
+        sync_dir(dir)
+    });
+    if written.is_err() {
+        let _ = fs::remove_file(&tmp);
+    }
+    written?;
+    Ok(())
+}
+
+/// Removes the background files of theme `id` in `dir`, and the temporary files left by a failed
+/// write. Nothing is removed when the ID has no file stem.
+fn remove_background(dir: &Path, id: &str) -> Result<(), ExtrasError> {
+    let Some(stem) = file_stem(id) else {
+        return Ok(());
+    };
+    for extension in extensions() {
+        remove_if_exists(&dir.join(format!("{stem}.{extension}")))?;
+        remove_if_exists(&dir.join(format!("{stem}.{extension}.tmp")))?;
+    }
+    Ok(())
+}
+
+/// Removes `path`, unless it does not exist.
+fn remove_if_exists(path: &Path) -> io::Result<()> {
+    match fs::remove_file(path) {
+        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(()),
+        other => other,
+    }
+}
+
+/// Creates `dir` and its missing parents. On unix the directory is readable and writable by the
+/// owner only, even when it existed before with wider rights. A symlink in its place is refused.
+#[cfg(unix)]
+fn create_private_dir(dir: &Path) -> io::Result<()> {
+    use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+    fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(dir)?;
+    if !fs::symlink_metadata(dir)?.file_type().is_dir() {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "the theme directory is not a real directory",
+        ));
+    }
+    fs::set_permissions(dir, fs::Permissions::from_mode(0o700))
+}
+
+/// Creates `dir` and its missing parents.
+#[cfg(not(unix))]
+fn create_private_dir(dir: &Path) -> io::Result<()> {
+    fs::create_dir_all(dir)
+}
+
+/// Flushes the directory `dir`, so that a rename in it is on disk.
+#[cfg(unix)]
+fn sync_dir(dir: &Path) -> io::Result<()> {
+    File::open(dir)?.sync_all()
+}
+
+/// Does nothing: directories cannot be flushed on this platform.
+#[cfg(not(unix))]
+fn sync_dir(_dir: &Path) -> io::Result<()> {
+    Ok(())
+}
+
+/// Creates a new file at `path` (any old file there is removed first), writes `bytes` and flushes
+/// them to disk. Only the owner can read or write it on unix.
+fn write_synced(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    remove_if_exists(path)?;
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file: File = options.open(path)?;
+    file.write_all(bytes)?;
+    file.sync_all()
 }
 
 /// Fails with `AccountChanged` when the logged-in account is no longer `owner`.
@@ -923,9 +1169,9 @@ mod tests {
         let state = Arc::new(StoreState::default());
         // The work switches to another account, then reads: the answer must not go out.
         let during = ctx.clone();
-        let result = for_account(&state, &ctx, move |store| {
+        let result = for_account(&state, &ctx, move |store, dir| {
             during.set_client(Some(other));
-            store.themes()
+            listed(store, dir)
         })
         .await;
 
@@ -1088,5 +1334,472 @@ mod tests {
             .unwrap_err();
 
         assert!(matches!(err, ExtrasError::InvalidTheme(_)), "{err:?}");
+    }
+
+    /// A PNG image: its signature, then `body`.
+    fn png(body: &[u8]) -> ThemeImage {
+        let mut bytes = PNG_SIGNATURE.to_vec();
+        bytes.extend_from_slice(body);
+        ThemeImage {
+            bytes: Arc::new(bytes),
+            format: ThemeImageFormat::Png,
+        }
+    }
+
+    /// A JPEG image: its signature, then `body`.
+    fn jpeg(body: &[u8]) -> ThemeImage {
+        let mut bytes = JPEG_SIGNATURE.to_vec();
+        bytes.extend_from_slice(body);
+        ThemeImage {
+            bytes: Arc::new(bytes),
+            format: ThemeImageFormat::Jpeg,
+        }
+    }
+
+    /// The directory of the background files of the logged-in account.
+    fn background_dir(ctx: &CoreCtx) -> PathBuf {
+        let owner = features::logged_in_user(ctx).unwrap();
+        themes_dir(&ctx.config().data_dir, &owner)
+    }
+
+    /// Adds a user theme and returns its ID.
+    async fn add_one(
+        handler: &ExtrasHandler,
+        ctx: &CoreCtx,
+        rx: &mut broadcast::Receiver<Event>,
+    ) -> String {
+        add_theme(handler, ctx, rx, "A", "a")
+            .await
+            .last()
+            .unwrap()
+            .id
+            .clone()
+    }
+
+    /// Sets (or removes, with `None`) the background of theme `id`, and returns the answer.
+    async fn set_image(
+        handler: &ExtrasHandler,
+        ctx: &CoreCtx,
+        rx: &mut broadcast::Receiver<Event>,
+        id: &str,
+        image: Option<ThemeImage>,
+    ) -> Option<Event> {
+        let request = RequestId::next();
+        let cmd = ExtrasCmd::SetThemeBackground {
+            request,
+            id: id.to_owned(),
+            image,
+        };
+        send(handler, ctx, rx, cmd, request).await
+    }
+
+    /// The background path of theme `id` in `themes`.
+    fn background_of(themes: &[StoredTheme], id: &str) -> Option<PathBuf> {
+        themes
+            .iter()
+            .find(|theme| theme.id == id)
+            .and_then(|theme| theme.background.clone())
+    }
+
+    #[tokio::test]
+    async fn set_background_writes_the_file_and_lists_its_path() {
+        let (handler, ctx, mut rx, _dir) = account().await;
+        let id = add_one(&handler, &ctx, &mut rx).await;
+        let image = png(b"picture");
+        let expected = image.bytes.as_slice().to_vec();
+
+        let themes = themes_of(set_image(&handler, &ctx, &mut rx, &id, Some(image)).await);
+
+        let path = background_dir(&ctx).join(format!("{id}.png"));
+        assert_eq!(background_of(&themes, &id), Some(path.clone()));
+        assert_eq!(fs::read(&path).unwrap(), expected);
+    }
+
+    #[tokio::test]
+    async fn set_background_with_the_other_format_removes_the_first_file() {
+        let (handler, ctx, mut rx, _dir) = account().await;
+        let id = add_one(&handler, &ctx, &mut rx).await;
+        set_image(&handler, &ctx, &mut rx, &id, Some(png(b"one"))).await;
+        let jpeg_image = jpeg(b"two");
+        let expected = jpeg_image.bytes.as_slice().to_vec();
+
+        let themes = themes_of(set_image(&handler, &ctx, &mut rx, &id, Some(jpeg_image)).await);
+
+        let dir = background_dir(&ctx);
+        assert!(!dir.join(format!("{id}.png")).exists());
+        assert_eq!(fs::read(dir.join(format!("{id}.jpg"))).unwrap(), expected);
+        assert_eq!(
+            background_of(&themes, &id),
+            Some(dir.join(format!("{id}.jpg")))
+        );
+    }
+
+    #[tokio::test]
+    async fn set_background_none_removes_the_file_and_is_fine_without_one() {
+        let (handler, ctx, mut rx, _dir) = account().await;
+        let id = add_one(&handler, &ctx, &mut rx).await;
+
+        let none_first = themes_of(set_image(&handler, &ctx, &mut rx, &id, None).await);
+        assert_eq!(background_of(&none_first, &id), None);
+
+        set_image(&handler, &ctx, &mut rx, &id, Some(png(b"one"))).await;
+        let themes = themes_of(set_image(&handler, &ctx, &mut rx, &id, None).await);
+
+        assert_eq!(background_of(&themes, &id), None);
+        assert!(!background_dir(&ctx).join(format!("{id}.png")).exists());
+    }
+
+    #[tokio::test]
+    async fn delete_theme_removes_its_background_file() {
+        let (handler, ctx, mut rx, _dir) = account().await;
+        let id = add_one(&handler, &ctx, &mut rx).await;
+        set_image(&handler, &ctx, &mut rx, &id, Some(png(b"one"))).await;
+        let path = background_dir(&ctx).join(format!("{id}.png"));
+        assert!(path.is_file());
+
+        let request = RequestId::next();
+        let themes = themes_of(
+            send(
+                &handler,
+                &ctx,
+                &mut rx,
+                ExtrasCmd::DeleteTheme {
+                    request,
+                    id: id.clone(),
+                },
+                request,
+            )
+            .await,
+        );
+
+        assert!(!path.exists());
+        assert_eq!(background_of(&themes, &id), None);
+    }
+
+    #[tokio::test]
+    async fn bundled_theme_refuses_a_background_and_writes_nothing() {
+        let (handler, ctx, mut rx, _dir) = account().await;
+        add_one(&handler, &ctx, &mut rx).await;
+
+        let set = set_image(&handler, &ctx, &mut rx, "bundled:oled", Some(png(b"one"))).await;
+        let removed = set_image(&handler, &ctx, &mut rx, "bundled:oled", None).await;
+
+        for answer in [set, removed] {
+            assert_eq!(
+                error_of(answer),
+                ErrorKind::Other("invalid theme: a bundled theme cannot take a background".into())
+            );
+        }
+        assert!(!background_dir(&ctx).exists());
+    }
+
+    #[tokio::test]
+    async fn unknown_theme_refuses_a_background_and_writes_nothing() {
+        let (handler, ctx, mut rx, _dir) = account().await;
+
+        let answer = set_image(
+            &handler,
+            &ctx,
+            &mut rx,
+            "0123456789abcdef",
+            Some(png(b"one")),
+        )
+        .await;
+
+        assert_eq!(error_of(answer), ErrorKind::NotFound);
+        assert!(!background_dir(&ctx).exists());
+    }
+
+    #[tokio::test]
+    async fn background_refuses_bytes_that_are_not_the_format() {
+        let (handler, ctx, mut rx, _dir) = account().await;
+        let id = add_one(&handler, &ctx, &mut rx).await;
+        let wrong = [
+            ThemeImage {
+                bytes: Arc::new(JPEG_SIGNATURE.to_vec()),
+                format: ThemeImageFormat::Png,
+            },
+            ThemeImage {
+                bytes: Arc::new(PNG_SIGNATURE.to_vec()),
+                format: ThemeImageFormat::Jpeg,
+            },
+            ThemeImage {
+                bytes: Arc::new(b"GIF89a".to_vec()),
+                format: ThemeImageFormat::Png,
+            },
+            ThemeImage {
+                bytes: Arc::new(Vec::new()),
+                format: ThemeImageFormat::Jpeg,
+            },
+        ];
+
+        for image in wrong {
+            let answer = set_image(&handler, &ctx, &mut rx, &id, Some(image)).await;
+            assert_eq!(
+                error_of(answer),
+                ErrorKind::Other(
+                    "invalid theme: the background is not an image in its format".into()
+                )
+            );
+        }
+        assert!(!background_dir(&ctx).exists());
+    }
+
+    #[tokio::test]
+    async fn background_refuses_a_file_over_the_cap() {
+        let (handler, ctx, mut rx, _dir) = account().await;
+        let id = add_one(&handler, &ctx, &mut rx).await;
+        let too_big = png(&vec![0u8; THEME_IMAGE_MAX_BYTES]);
+
+        let answer = set_image(&handler, &ctx, &mut rx, &id, Some(too_big)).await;
+
+        assert_eq!(
+            error_of(answer),
+            ErrorKind::Other("the content is larger than the limit".into())
+        );
+        assert!(!background_dir(&ctx).exists());
+    }
+
+    #[tokio::test]
+    async fn background_accepts_a_file_of_exactly_the_cap() {
+        let (handler, ctx, mut rx, _dir) = account().await;
+        let id = add_one(&handler, &ctx, &mut rx).await;
+        let at_cap = png(&vec![0u8; THEME_IMAGE_MAX_BYTES - PNG_SIGNATURE.len()]);
+
+        let themes = themes_of(set_image(&handler, &ctx, &mut rx, &id, Some(at_cap)).await);
+
+        assert!(background_of(&themes, &id).is_some());
+    }
+
+    #[tokio::test]
+    async fn background_is_written_in_the_owner_directory_when_the_account_changes() {
+        let (handler, ctx, mut rx, _dir) = account().await;
+        let id = add_one(&handler, &ctx, &mut rx).await;
+        let server = MatrixMockServer::new().await;
+        let other = server
+            .client_builder()
+            .logged_in_with_token(
+                "token".to_owned(),
+                matrix_sdk::ruma::OwnedUserId::try_from("@bob:localhost").unwrap(),
+                matrix_sdk::ruma::OwnedDeviceId::from("BOBDEVICE"),
+            )
+            .build()
+            .await;
+        let owner_dir = background_dir(&ctx);
+        let bob_dir = themes_dir(&ctx.config().data_dir, "@bob:localhost");
+        let (during, image_id, state) = (ctx.clone(), id.clone(), Arc::clone(&handler.state));
+        // The work switches to another account after the write: the answer must not go out.
+        let result = for_account(&state, &ctx, move |store, dir| {
+            require_theme(store, &image_id)?;
+            write_background(dir, &image_id, &png(b"one"))?;
+            during.set_client(Some(other));
+            listed(store, dir)
+        })
+        .await;
+
+        assert!(
+            matches!(result, Err(ExtrasError::AccountChanged)),
+            "{result:?}"
+        );
+        assert!(owner_dir.join(format!("{id}.png")).is_file());
+        assert!(!bob_dir.exists());
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn background_directory_and_file_are_private_to_the_owner() {
+        use std::os::unix::fs::PermissionsExt;
+        let (handler, ctx, mut rx, _dir) = account().await;
+        let id = add_one(&handler, &ctx, &mut rx).await;
+        set_image(&handler, &ctx, &mut rx, &id, Some(png(b"one"))).await;
+
+        let dir = background_dir(&ctx);
+        let dir_mode = fs::metadata(&dir).unwrap().permissions().mode() & 0o777;
+        let file_mode = fs::metadata(dir.join(format!("{id}.png")))
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777;
+
+        assert_eq!(dir_mode, 0o700);
+        assert_eq!(file_mode, 0o600);
+    }
+
+    #[test]
+    fn file_stem_keeps_only_safe_characters() {
+        assert_eq!(file_stem("user:abc-1_2").as_deref(), Some("user_abc-1_2"));
+        assert_eq!(file_stem("../../etc/passwd").as_deref(), Some("etcpasswd"));
+        assert_eq!(file_stem("a\\b c").as_deref(), Some("abc"));
+        assert_eq!(file_stem(".."), None);
+        assert_eq!(file_stem(""), None);
+    }
+
+    #[test]
+    fn write_background_never_writes_outside_the_directory() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("themes");
+
+        write_background(&dir, "../../x", &png(b"one")).unwrap();
+
+        assert!(dir.join("x.png").is_file());
+        assert!(!root.path().join("x.png").exists());
+    }
+
+    #[tokio::test]
+    async fn set_background_with_the_same_format_replaces_the_file() {
+        let (handler, ctx, mut rx, _dir) = account().await;
+        let id = add_one(&handler, &ctx, &mut rx).await;
+        set_image(&handler, &ctx, &mut rx, &id, Some(png(b"one"))).await;
+        let second = png(b"two");
+        let expected = second.bytes.as_slice().to_vec();
+
+        let themes = themes_of(set_image(&handler, &ctx, &mut rx, &id, Some(second)).await);
+
+        let dir = background_dir(&ctx);
+        let path = dir.join(format!("{id}.png"));
+        assert_eq!(background_of(&themes, &id), Some(path.clone()));
+        assert_eq!(fs::read(&path).unwrap(), expected);
+        assert!(!dir.join(format!("{id}.png.tmp")).exists());
+    }
+
+    #[tokio::test]
+    async fn delete_theme_keeps_the_row_when_its_background_cannot_be_removed() {
+        let (handler, ctx, mut rx, _dir) = account().await;
+        let id = add_one(&handler, &ctx, &mut rx).await;
+        set_image(&handler, &ctx, &mut rx, &id, Some(png(b"one"))).await;
+        // A directory where the file is: it cannot be removed as a file.
+        let dir = background_dir(&ctx);
+        fs::remove_file(dir.join(format!("{id}.png"))).unwrap();
+        fs::create_dir(dir.join(format!("{id}.png"))).unwrap();
+
+        let request = RequestId::next();
+        let answer = send(
+            &handler,
+            &ctx,
+            &mut rx,
+            ExtrasCmd::DeleteTheme {
+                request,
+                id: id.clone(),
+            },
+            request,
+        )
+        .await;
+        error_of(answer);
+
+        let request = RequestId::next();
+        let themes = themes_of(
+            send(
+                &handler,
+                &ctx,
+                &mut rx,
+                ExtrasCmd::GetThemes { request },
+                request,
+            )
+            .await,
+        );
+        assert!(themes.iter().any(|theme| theme.id == id));
+    }
+
+    #[test]
+    fn write_background_failure_removing_the_other_format_leaves_no_new_file() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("themes");
+        fs::create_dir_all(&dir).unwrap();
+        // A directory named like the PNG file: it cannot be removed, so the write must fail.
+        fs::create_dir(dir.join("x.png")).unwrap();
+
+        let result = write_background(&dir, "x", &jpeg(b"two"));
+
+        assert!(result.is_err(), "{result:?}");
+        assert!(!dir.join("x.jpg").exists());
+        assert!(!dir.join("x.jpg.tmp").exists());
+    }
+
+    #[test]
+    fn background_file_ignores_a_directory_with_the_name() {
+        let root = tempfile::tempdir().unwrap();
+        fs::create_dir(root.path().join("x.png")).unwrap();
+
+        assert_eq!(background_file(root.path(), "x"), None);
+    }
+
+    #[test]
+    fn background_file_prefers_the_newer_format_when_both_exist() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path();
+        fs::write(dir.join("x.png"), PNG_SIGNATURE).unwrap();
+        fs::write(dir.join("x.jpg"), JPEG_SIGNATURE).unwrap();
+        let set_time = |name: &str, time: std::time::SystemTime| {
+            let file = OpenOptions::new().write(true).open(dir.join(name)).unwrap();
+            file.set_modified(time).unwrap();
+        };
+        let old = std::time::UNIX_EPOCH + Duration::from_secs(1_000);
+
+        set_time("x.png", std::time::SystemTime::now());
+        set_time("x.jpg", old);
+        assert_eq!(background_file(dir, "x"), Some(dir.join("x.png")));
+
+        set_time("x.png", old);
+        set_time("x.jpg", std::time::SystemTime::now());
+        assert_eq!(background_file(dir, "x"), Some(dir.join("x.jpg")));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn background_file_ignores_a_symlink_to_a_file() {
+        use std::os::unix::fs::symlink;
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path();
+        fs::write(dir.join("real.bin"), PNG_SIGNATURE).unwrap();
+        symlink(dir.join("real.bin"), dir.join("x.png")).unwrap();
+
+        assert_eq!(background_file(dir, "x"), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn create_private_dir_tightens_an_existing_directory() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("themes");
+        fs::create_dir(&dir).unwrap();
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o755)).unwrap();
+
+        create_private_dir(&dir).unwrap();
+
+        let mode = fs::metadata(&dir).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o700);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn create_private_dir_refuses_a_symlink_and_leaves_its_target_alone() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+        let root = tempfile::tempdir().unwrap();
+        let real = root.path().join("real");
+        fs::create_dir(&real).unwrap();
+        fs::set_permissions(&real, fs::Permissions::from_mode(0o755)).unwrap();
+        let link = root.path().join("themes");
+        symlink(&real, &link).unwrap();
+
+        assert!(create_private_dir(&link).is_err());
+
+        let mode = fs::metadata(&real).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o755);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn set_background_refuses_a_symlinked_directory_and_writes_nothing() {
+        use std::os::unix::fs::symlink;
+        let (handler, ctx, mut rx, _dir) = account().await;
+        let id = add_one(&handler, &ctx, &mut rx).await;
+        let real = tempfile::tempdir().unwrap();
+        symlink(real.path(), background_dir(&ctx)).unwrap();
+
+        let answer = set_image(&handler, &ctx, &mut rx, &id, Some(png(b"one"))).await;
+
+        error_of(answer);
+        assert!(fs::read_dir(real.path()).unwrap().next().is_none());
     }
 }

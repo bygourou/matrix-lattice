@@ -7,27 +7,36 @@
 //! [`custom::bundled`], a user theme is read from its stored text. [`State::set_base_tokens`]
 //! keeps the stacked result for the base the app uses, so a frame does not stack again.
 //!
-//! File backgrounds are not shown: the UI has no data folder to check them against, so a theme
-//! with a file background is applied for its tokens only. Gradient backgrounds are shown.
+//! The background of a theme is its image file (the core gives its path, see
+//! [`StoredTheme::background`]) or, failing that, its gradient. The last enabled theme with a
+//! background gives the one shown. The image is decoded once per path, into a handle kept by the
+//! state. A file background set on the theme JSON itself is not shown.
+//!
+//! A theme from an image is added with its palette, then its background file is set on it: the
+//! core answers the add with the list, and the new theme is the last user theme of that list.
 //!
 //! The theme text is never logged: [`StoredTheme`] and [`ThemeText`] print their length only,
 //! and the messages and state of this module print lengths for the typed text.
 
 use std::fmt;
+use std::path::PathBuf;
 
 use iced::gradient::Linear;
+use iced::widget::image::Handle;
 use iced::widget::{column, container, row, scrollable, text};
-use iced::{Background, Element, Gradient, Length};
+use iced::{Alignment, Background, ContentFit, Element, Gradient, Length};
 use lattice_core::api::extras::{
-    StoredTheme, THEME_MAX_BYTES, THEME_NAME_MAX_CHARS, ThemeText, ThemeUrl,
+    StoredTheme, THEME_MAX_BYTES, THEME_NAME_MAX_CHARS, ThemeImage, ThemeText, ThemeUrl,
 };
 use lattice_core::api::{Command, ErrorKind, ExtrasCmd, RequestId};
 
 use super::Intent;
 use crate::t;
 use crate::theme::Tokens;
+use crate::theme::custom::image::{PrepareError, Prepared};
 use crate::theme::custom::{self, CustomTheme, ThemeError, TokenOverride, css};
 use crate::widgets::button;
+use crate::widgets::checkbox::checkbox;
 use crate::widgets::text_field::text_field;
 use crate::widgets::toggle::toggle;
 
@@ -115,6 +124,25 @@ enum ImportNote {
     /// The text was read and added: `count` of its tokens are unknown and ignored. `css` is set
     /// when the text was CSS, which keeps only its colour tokens.
     Ignored { count: usize, css: bool },
+    /// The image cannot be read as a picture, or its theme cannot be made.
+    ImageInvalid,
+    /// The image file is larger than the app takes.
+    ImageTooLarge,
+    /// The theme of the image was added, but its background was not saved.
+    ImageBackgroundFailed,
+}
+
+/// Where the "From image" import is. One image at a time: while it is not idle, and while the
+/// theme it made (or its background) is being saved, another image is not taken.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum ImageState {
+    /// No image is being taken.
+    #[default]
+    Idle,
+    /// The file dialog is open.
+    Picking,
+    /// The chosen file is being read and prepared.
+    Preparing,
 }
 
 /// The import fields and their state.
@@ -128,6 +156,8 @@ struct Import {
     fetch: Option<RequestId>,
     /// The note under the import fields.
     note: Option<ImportNote>,
+    /// Whether the image taken next is blurred for the background.
+    blurred: bool,
 }
 
 impl fmt::Debug for Import {
@@ -137,8 +167,20 @@ impl fmt::Debug for Import {
             .field("url_len", &self.url.len())
             .field("fetch", &self.fetch)
             .field("note", &self.note)
+            .field("blurred", &self.blurred)
             .finish()
     }
+}
+
+/// A theme made from an image, waiting for its background. The add is answered first; then the
+/// background is set on the theme the add made.
+struct Staged {
+    /// The request of the add.
+    add: RequestId,
+    /// The IDs of the themes the list had when the add was sent.
+    before: Vec<String>,
+    /// The background to set. Its `Debug` prints the size only.
+    image: ThemeImage,
 }
 
 /// Screen state of the Themes mod.
@@ -169,8 +211,17 @@ pub struct State {
     editing: Option<Editor>,
     /// The import fields.
     import: Import,
+    /// The theme made from an image whose add is in flight, until its background is set.
+    staged: Option<Staged>,
+    /// The request of the background being set on a theme made from an image.
+    background: Option<RequestId>,
+    /// Where the "From image" import is (see [`ImageState`]).
+    image: ImageState,
     /// The stacked tokens of the base the app last gave to [`State::set_base_tokens`].
     applied: Option<(Tokens, Tokens)>,
+    /// The background images of the themes, one handle per path, kept so a frame does not decode
+    /// the file again.
+    images: Vec<(PathBuf, Handle)>,
     /// Commands waiting for the app to send them.
     outbox: Vec<Command>,
     /// Requests of the themes waiting for the app to act on them.
@@ -190,7 +241,11 @@ impl fmt::Debug for State {
             .field("error", &self.error)
             .field("editing", &self.editing.as_ref().map(|editor| &editor.id))
             .field("import", &self.import)
+            .field("staged", &self.staged.as_ref().map(|staged| staged.add))
+            .field("background", &self.background)
+            .field("image", &self.image)
             .field("applied", &self.applied.is_some())
+            .field("images_len", &self.images.len())
             .field("outbox_len", &self.outbox.len())
             .field("intents_len", &self.intents.len())
             .finish()
@@ -247,6 +302,16 @@ pub enum Message {
     PickFile,
     /// The text of the chosen file, `None` when it could not be read.
     File(Option<ThemeText>),
+    /// The user chose From image: the image dialog opens.
+    PickImage,
+    /// The user switched the blurred background on or off for the next image.
+    BlurToggle(bool),
+    /// The image chosen was prepared (or could not be): its theme is added.
+    ImagePrepared(Result<Prepared, PrepareError>),
+    /// The file dialog returned an image, which is being prepared.
+    ImageStarted,
+    /// The file dialog returned nothing: no image is taken.
+    ImageCancelled,
 }
 
 impl fmt::Debug for Message {
@@ -290,8 +355,21 @@ impl fmt::Debug for Message {
                 .debug_tuple("File")
                 .field(&text.as_ref().map(|text| text.0.len()))
                 .finish(),
+            Message::PickImage => f.write_str("PickImage"),
+            Message::BlurToggle(on) => f.debug_tuple("BlurToggle").field(on).finish(),
+            Message::ImagePrepared(result) => f.debug_tuple("ImagePrepared").field(result).finish(),
+            Message::ImageStarted => f.write_str("ImageStarted"),
+            Message::ImageCancelled => f.write_str("ImageCancelled"),
         }
     }
+}
+
+/// The background shown behind the shell: the image file of a theme, or its gradient.
+enum Backdrop<'a> {
+    /// The background file of a theme, as the core stores it.
+    Image(&'a PathBuf),
+    /// The two colours of a gradient.
+    Gradient(&'a str, &'a str),
 }
 
 /// The stacking of the enabled themes over the base tokens (see [`State::themed`]).
@@ -400,7 +478,11 @@ impl State {
         self.rename_invalid = false;
         self.editing = None;
         self.import = Import::default();
+        self.staged = None;
+        self.background = None;
+        self.image = ImageState::Idle;
         self.applied = None;
+        self.images.clear();
         if was_applying {
             self.intents.push(Intent::ThemeChanged);
         }
@@ -474,45 +556,94 @@ impl State {
         stack(base, &enabled)
     }
 
-    /// The background of the applied themes: the last enabled theme with a gradient. File
-    /// backgrounds are not shown (see the module note). `None` when no gradient applies.
+    /// The background of the applied themes: the image file or the gradient of the last enabled
+    /// theme that has one. A file background of the theme JSON is not shown (see the module
+    /// note). `None` when no background applies.
     ///
-    /// The app paints this gradient behind the shell. The shell paints its panes with
-    /// `bg_canvas_default`, so the gradient shows only through translucent glass tokens: a
-    /// glass theme sets that token's alpha below 1 (see `stack`), and the gradient then
-    /// shows through the panes. An opaque theme hides it.
+    /// The app paints this behind the shell. The shell paints its panes with `bg_canvas_default`,
+    /// so the background shows only through translucent glass tokens: a glass theme sets that
+    /// token's alpha below 1 (see `stack`), and the background then shows through the panes. An
+    /// opaque theme hides it.
     pub fn background<'a, M: 'a>(&self) -> Option<Element<'a, M>> {
         if !self.is_applying() {
             return None;
         }
-        let (from, to) = self
-            .themes
+        match self.backdrop()? {
+            Backdrop::Image(path) => {
+                let handle = self
+                    .images
+                    .iter()
+                    .find(|(known, _)| known == path)
+                    .map(|(_, handle)| handle.clone())?;
+                Some(
+                    iced::widget::image(handle)
+                        .content_fit(ContentFit::Cover)
+                        .width(Length::Fill)
+                        .height(Length::Fill)
+                        .into(),
+                )
+            }
+            Backdrop::Gradient(from, to) => {
+                let from = custom::parse_color(from)?;
+                let to = custom::parse_color(to)?;
+                let linear = Linear::new(std::f32::consts::FRAC_PI_4 * 3.0)
+                    .add_stop(0.0, from)
+                    .add_stop(1.0, to);
+                Some(
+                    container(text(""))
+                        .width(Length::Fill)
+                        .height(Length::Fill)
+                        .style(move |_| container::Style {
+                            background: Some(Background::Gradient(Gradient::Linear(linear))),
+                            ..container::Style::default()
+                        })
+                        .into(),
+                )
+            }
+        }
+    }
+
+    /// The backdrop of the last enabled theme that has an image file or a gradient, `None` when
+    /// no enabled theme has one.
+    fn backdrop(&self) -> Option<Backdrop<'_>> {
+        self.themes
             .iter()
             .flatten()
             .filter(|slot| slot.stored.enabled)
-            .filter_map(|slot| slot.parsed.as_ref())
-            .filter_map(|theme| match &theme.background {
-                Some(custom::ThemeBackground::Gradient { from, to }) => {
-                    Some((from.as_str(), to.as_str()))
+            .rev()
+            .find_map(|slot| {
+                if let Some(path) = &slot.stored.background {
+                    return Some(Backdrop::Image(path));
                 }
-                _ => None,
+                match slot.parsed.as_ref()?.background.as_ref()? {
+                    custom::ThemeBackground::Gradient { from, to } => {
+                        Some(Backdrop::Gradient(from, to))
+                    }
+                    _ => None,
+                }
             })
-            .next_back()?;
-        let from = custom::parse_color(from)?;
-        let to = custom::parse_color(to)?;
-        let linear = Linear::new(std::f32::consts::FRAC_PI_4 * 3.0)
-            .add_stop(0.0, from)
-            .add_stop(1.0, to);
-        Some(
-            container(text(""))
-                .width(Length::Fill)
-                .height(Length::Fill)
-                .style(move |_| container::Style {
-                    background: Some(Background::Gradient(Gradient::Linear(linear))),
-                    ..container::Style::default()
-                })
-                .into(),
-        )
+    }
+
+    /// Keeps one image handle per background file of the list: the handles of the files still
+    /// listed are kept, a new file gets a new handle, and the others are dropped.
+    fn refresh_images(&mut self) {
+        let mut images: Vec<(PathBuf, Handle)> = Vec::new();
+        for path in self
+            .themes
+            .iter()
+            .flatten()
+            .filter_map(|slot| slot.stored.background.as_ref())
+        {
+            if images.iter().any(|(known, _)| known == path) {
+                continue;
+            }
+            let handle = match self.images.iter().find(|(known, _)| known == path) {
+                Some((_, handle)) => handle.clone(),
+                None => Handle::from_path(path.clone()),
+            };
+            images.push((path.clone(), handle));
+        }
+        self.images = images;
     }
 
     /// Whether `request` is a request of this mod still awaiting its answer.
@@ -531,18 +662,20 @@ impl State {
             .push(Command::Extras(ExtrasCmd::GetThemes { request }));
     }
 
-    /// Queues a change; its answer replaces the list when it is the latest request.
-    fn queue_change(&mut self, make: impl FnOnce(RequestId) -> ExtrasCmd) {
+    /// Queues a change; its answer replaces the list when it is the latest request. Returns the
+    /// request, to tell its answer later.
+    fn queue_change(&mut self, make: impl FnOnce(RequestId) -> ExtrasCmd) -> RequestId {
         let request = RequestId::next();
         self.pending.push(request);
         self.latest = Some(request);
         self.error = false;
         self.outbox.push(Command::Extras(make(request)));
+        request
     }
 
-    /// The identity of the applied themes: their order, switches and texts. A rename does not
-    /// change it.
-    fn applied_key(&self) -> Vec<(String, bool, String)> {
+    /// The identity of the applied themes: their order, switches, texts and background files. A
+    /// rename does not change it.
+    fn applied_key(&self) -> Vec<(String, bool, String, Option<PathBuf>)> {
         self.themes
             .iter()
             .flatten()
@@ -551,6 +684,7 @@ impl State {
                     slot.stored.id.clone(),
                     slot.stored.enabled,
                     slot.stored.json.0.clone(),
+                    slot.stored.background.clone(),
                 )
             })
             .collect()
@@ -561,9 +695,62 @@ impl State {
         let before = self.applied_key();
         self.themes = Some(list.iter().cloned().map(Slot::new).collect());
         self.failed = false;
+        self.refresh_images();
         if self.applied_key() != before {
             self.changed();
         }
+    }
+
+    /// Adds the theme made from an image: its palette is sent as a new theme, and the image
+    /// becomes its background once the add is answered (see [`State::stage_background`]).
+    fn add_image_theme(&mut self, prepared: Prepared) {
+        let Prepared { theme, background } = prepared;
+        let Ok(json) = custom::to_json(&theme) else {
+            self.import.note = Some(ImportNote::ImageInvalid);
+            return;
+        };
+        let name = usable_name(&theme.name).unwrap_or_else(|| t!("w10-themes-default-name"));
+        let before = self
+            .themes
+            .iter()
+            .flatten()
+            .map(|slot| slot.stored.id.clone())
+            .collect();
+        self.import.note = None;
+        let add = self.queue_change(|request| ExtrasCmd::AddTheme {
+            request,
+            name,
+            json: ThemeText(json),
+        });
+        self.staged = Some(Staged {
+            add,
+            before,
+            image: background,
+        });
+    }
+
+    /// Sets the background of the theme staged, when `request` is its add. The new theme is the
+    /// last user theme of the list that was not there before the add. The background is queued
+    /// as a change of its own, so its answer replaces the list.
+    fn stage_background(&mut self, request: RequestId, list: &[StoredTheme]) {
+        let Some(staged) = self.staged.take_if(|staged| staged.add == request) else {
+            return;
+        };
+        let Some(added) = list
+            .iter()
+            .rev()
+            .find(|theme| !theme.bundled && !staged.before.contains(&theme.id))
+        else {
+            return;
+        };
+        let id = added.id.clone();
+        let image = staged.image;
+        let request = self.queue_change(|next| ExtrasCmd::SetThemeBackground {
+            request: next,
+            id,
+            image: Some(image),
+        });
+        self.background = Some(request);
     }
 
     /// Answer to a read or a change of the themes. Only the latest request's answer replaces
@@ -573,6 +760,10 @@ impl State {
         match request {
             Some(request) => {
                 self.pending.retain(|pending| *pending != request);
+                if self.background == Some(request) {
+                    self.background = None;
+                }
+                self.stage_background(request, list);
                 if self.latest != Some(request) {
                     return;
                 }
@@ -615,6 +806,19 @@ impl State {
             self.changed();
             return;
         }
+        if self
+            .staged
+            .as_ref()
+            .is_some_and(|staged| staged.add == request)
+        {
+            // The theme of the image was not added: its background is not set either.
+            self.staged = None;
+        }
+        if self.background == Some(request) {
+            // The theme was added without its background: it stays, and the user is told.
+            self.background = None;
+            self.import.note = Some(ImportNote::ImageBackgroundFailed);
+        }
         if self.latest == Some(request) {
             self.error = true;
             self.read();
@@ -628,6 +832,11 @@ impl State {
             .as_mut()?
             .iter_mut()
             .find(|slot| slot.stored.id == id)
+    }
+
+    /// Whether an image is being taken or its theme is being saved: no other image is taken then.
+    fn image_busy(&self) -> bool {
+        self.image != ImageState::Idle || self.staged.is_some() || self.background.is_some()
     }
 
     /// Whether `id` is a user theme (not bundled, so it can be renamed, edited and deleted).
@@ -716,6 +925,43 @@ impl State {
             Message::PickFile => self.intents.push(Intent::PickThemeFile),
             Message::File(Some(text)) => self.import_text(&text.0),
             Message::File(None) => self.import.note = Some(ImportNote::Read),
+            Message::PickImage => {
+                if !self.image_busy() {
+                    self.image = ImageState::Picking;
+                    self.intents.push(Intent::PickThemeImage {
+                        blurred: self.import.blurred,
+                    });
+                }
+            }
+            Message::BlurToggle(on) => self.import.blurred = on,
+            Message::ImageStarted => {
+                if self.image == ImageState::Picking {
+                    self.image = ImageState::Preparing;
+                }
+            }
+            Message::ImageCancelled => {
+                if self.image == ImageState::Picking {
+                    self.image = ImageState::Idle;
+                }
+            }
+            Message::ImagePrepared(result) => {
+                if self.image != ImageState::Preparing {
+                    // No image is being prepared (the session ended, or the result is late).
+                    tracing::debug!("image result dropped: none was being prepared");
+                    return;
+                }
+                self.image = ImageState::Idle;
+                match result {
+                    Ok(prepared) => self.add_image_theme(prepared),
+                    Err(err) => {
+                        self.import.note = Some(match err {
+                            PrepareError::Read => ImportNote::Read,
+                            PrepareError::TooLarge => ImportNote::ImageTooLarge,
+                            PrepareError::Decode | PrepareError::Encode => ImportNote::ImageInvalid,
+                        });
+                    }
+                }
+            }
         }
     }
 
@@ -857,6 +1103,7 @@ impl State {
         if let Some(list) = self.themes.as_mut() {
             list.retain(|slot| slot.stored.id != id);
         }
+        self.refresh_images();
         if self.editing.as_ref().is_some_and(|editor| editor.id == id) {
             self.editing = None;
         }
@@ -1186,6 +1433,35 @@ impl State {
             .spacing(tokens.space.x2)
             .into(),
         );
+        let from_image = t!("w10-themes-from-image");
+        let blur = t!("w10-themes-blur");
+        let from_image_message = (!self.image_busy()).then_some(Message::PickImage);
+        lines.push(
+            row![
+                button::labelled(
+                    button::secondary(&from_image, from_image_message),
+                    &from_image
+                ),
+                checkbox(blur, self.import.blurred, Some(Message::BlurToggle)),
+            ]
+            .spacing(tokens.space.x2)
+            .align_y(Alignment::Center)
+            .into(),
+        );
+        lines.push(
+            text(t!("w10-themes-image-note"))
+                .size(tokens.font.size_body_sm)
+                .color(colours.text_secondary)
+                .into(),
+        );
+        if self.image == ImageState::Preparing {
+            lines.push(
+                text(t!("w10-themes-image-preparing"))
+                    .size(tokens.font.size_body_sm)
+                    .color(colours.text_secondary)
+                    .into(),
+            );
+        }
         let url_label = t!("w10-themes-url");
         let url_placeholder = t!("w10-themes-url-placeholder");
         lines.push(
@@ -1207,6 +1483,11 @@ impl State {
             Some(ImportNote::TooLarge) => Some(t!("w10-themes-import-too-large")),
             Some(ImportNote::Read) => Some(t!("w10-themes-import-read")),
             Some(ImportNote::Fetch) => Some(t!("w10-themes-import-fetch")),
+            Some(ImportNote::ImageInvalid) => Some(t!("w10-themes-image-invalid")),
+            Some(ImportNote::ImageTooLarge) => Some(t!("w10-themes-image-too-large")),
+            Some(ImportNote::ImageBackgroundFailed) => {
+                Some(t!("w10-themes-image-background-failed"))
+            }
             Some(ImportNote::Ignored { .. }) | None => None,
         };
         if let Some(note) = note {
@@ -1275,6 +1556,7 @@ mod tests {
             enabled,
             bundled,
             json: ThemeText(json.to_owned()),
+            background: None,
         }
     }
 
@@ -1313,9 +1595,36 @@ mod tests {
             | ExtrasCmd::DeleteTheme { request, .. }
             | ExtrasCmd::AddTheme { request, .. }
             | ExtrasCmd::GetThemes { request }
-            | ExtrasCmd::FetchThemeUrl { request, .. } => *request,
+            | ExtrasCmd::FetchThemeUrl { request, .. }
+            | ExtrasCmd::SetThemeBackground { request, .. } => *request,
             other => panic!("no request in {other:?}"),
         }
+    }
+
+    /// A stored theme with the background file `path`.
+    fn with_background(mut stored: StoredTheme, path: &str) -> StoredTheme {
+        stored.background = Some(PathBuf::from(path));
+        stored
+    }
+
+    /// Takes an image as the app does: the dialog returns one, and its preparing starts.
+    fn started(state: &mut State) {
+        state.update(Message::PickImage);
+        state.update(Message::ImageStarted);
+        state.take_intents();
+    }
+
+    /// A real picture prepared as the app prepares a picked image.
+    fn prepared() -> Prepared {
+        let rgba = image::RgbaImage::from_pixel(4, 4, image::Rgba([200, 30, 30, 255]));
+        let mut bytes = Vec::new();
+        image::DynamicImage::ImageRgba8(rgba)
+            .write_to(
+                &mut std::io::Cursor::new(&mut bytes),
+                image::ImageFormat::Png,
+            )
+            .expect("png");
+        crate::theme::custom::image::prepare(&bytes, "Red", false).expect("prepared")
     }
 
     #[test]
@@ -1361,6 +1670,18 @@ mod tests {
         assert_eq!(tokens.colors.bg_canvas_default.a, GLASS_ALPHA);
         assert_eq!(tokens.colors.bg_subtle_primary.a, GLASS_ALPHA);
         assert!(tokens.colors.bg_canvas_default.a < 1.0);
+    }
+
+    #[test]
+    fn a_prepared_theme_with_its_background_is_glass() {
+        let json = custom::to_json(&prepared().theme).expect("json");
+        let state = loaded(&[with_background(
+            stored("user-p", "Red", true, false, &json),
+            "/data/red.jpg",
+        )]);
+        let tokens = state.themed(light());
+        assert!(tokens.colors.bg_canvas_default.a < 1.0);
+        assert_eq!(tokens.colors.bg_canvas_default.a, GLASS_ALPHA);
     }
 
     #[test]
@@ -1512,6 +1833,175 @@ mod tests {
         assert_eq!(read_text("hello"), Err(ImportNote::Invalid));
         let big = " ".repeat(THEME_MAX_BYTES + 1);
         assert_eq!(read_text(&big), Err(ImportNote::TooLarge));
+    }
+
+    #[test]
+    fn a_picked_image_is_added_then_its_background_is_set() {
+        let mut state = loaded(&[]);
+        state.update(Message::BlurToggle(true));
+        state.update(Message::PickImage);
+        assert_eq!(
+            state.take_intents(),
+            vec![Intent::PickThemeImage { blurred: true }]
+        );
+        state.update(Message::ImageStarted);
+        state.update(Message::ImagePrepared(Ok(prepared())));
+        let add = request_of(&last_command(&mut state));
+        let added = stored("user-new", "Red", false, false, "{}");
+        state.on_list(Some(add), std::slice::from_ref(&added));
+        match last_command(&mut state) {
+            ExtrasCmd::SetThemeBackground { id, image, .. } => {
+                assert_eq!(id, "user-new");
+                assert!(image.is_some());
+            }
+            other => panic!("a background was expected: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_failed_image_says_why_and_adds_nothing() {
+        let mut state = loaded(&[]);
+        started(&mut state);
+        state.update(Message::ImagePrepared(Err(PrepareError::TooLarge)));
+        assert_eq!(state.import.note, Some(ImportNote::ImageTooLarge));
+        assert!(state.take_outbox().is_empty());
+    }
+
+    #[test]
+    fn only_one_image_is_taken_at_a_time() {
+        let mut state = loaded(&[]);
+        state.update(Message::PickImage);
+        assert_eq!(
+            state.take_intents(),
+            vec![Intent::PickThemeImage { blurred: false }]
+        );
+        state.update(Message::PickImage);
+        assert!(state.take_intents().is_empty(), "a second pick is ignored");
+        state.update(Message::ImageStarted);
+        assert_eq!(state.image, ImageState::Preparing);
+        state.update(Message::PickImage);
+        assert!(state.take_intents().is_empty(), "a pick while preparing");
+        state.update(Message::ImagePrepared(Ok(prepared())));
+        assert_eq!(state.image, ImageState::Idle);
+        // The theme is being added: the import stays busy until it is saved.
+        state.update(Message::PickImage);
+        assert!(state.take_intents().is_empty(), "a pick while adding");
+        assert!(state.image_busy());
+    }
+
+    #[test]
+    fn a_result_after_logout_is_dropped() {
+        let mut state = loaded(&[]);
+        started(&mut state);
+        state.reset();
+        state.update(Message::ImagePrepared(Ok(prepared())));
+        assert!(state.take_outbox().is_empty());
+        assert!(state.staged.is_none());
+        assert_eq!(state.import.note, None);
+    }
+
+    #[test]
+    fn a_result_without_a_started_image_is_dropped() {
+        let mut state = loaded(&[]);
+        state.update(Message::ImagePrepared(Err(PrepareError::Decode)));
+        assert_eq!(state.import.note, None);
+        assert!(state.take_outbox().is_empty());
+    }
+
+    #[test]
+    fn a_cancelled_dialog_frees_the_import() {
+        let mut state = loaded(&[]);
+        state.update(Message::PickImage);
+        state.take_intents();
+        state.update(Message::ImageCancelled);
+        assert!(!state.image_busy());
+        state.update(Message::PickImage);
+        assert_eq!(
+            state.take_intents(),
+            vec![Intent::PickThemeImage { blurred: false }]
+        );
+    }
+
+    #[test]
+    fn a_failed_add_clears_the_staged_background() {
+        let mut state = loaded(&[]);
+        started(&mut state);
+        state.update(Message::ImagePrepared(Ok(prepared())));
+        let add = request_of(&last_command(&mut state));
+        state.on_error(add, &ErrorKind::Other(String::new()));
+        assert!(state.staged.is_none());
+        assert!(!state.image_busy());
+        assert!(state.background.is_none());
+    }
+
+    #[test]
+    fn a_background_that_is_not_saved_says_so() {
+        let mut state = loaded(&[]);
+        started(&mut state);
+        state.update(Message::ImagePrepared(Ok(prepared())));
+        let add = request_of(&last_command(&mut state));
+        let added = stored("user-new", "Red", false, false, "{}");
+        state.on_list(Some(add), std::slice::from_ref(&added));
+        let background = request_of(&last_command(&mut state));
+        state.on_error(background, &ErrorKind::Other(String::new()));
+        assert_eq!(state.import.note, Some(ImportNote::ImageBackgroundFailed));
+        assert!(!state.image_busy());
+        // The error queues one read of the list, as any failed change does.
+        assert!(matches!(
+            last_command(&mut state),
+            ExtrasCmd::GetThemes { .. }
+        ));
+    }
+
+    #[test]
+    fn a_saved_background_says_nothing() {
+        let mut state = loaded(&[]);
+        started(&mut state);
+        state.update(Message::ImagePrepared(Ok(prepared())));
+        let add = request_of(&last_command(&mut state));
+        let added = stored("user-new", "Red", false, false, "{}");
+        state.on_list(Some(add), std::slice::from_ref(&added));
+        let background = request_of(&last_command(&mut state));
+        let with_image = with_background(added, "/data/red.jpg");
+        state.on_list(Some(background), std::slice::from_ref(&with_image));
+        assert_eq!(state.import.note, None);
+        assert!(!state.image_busy());
+    }
+
+    #[test]
+    fn a_new_background_file_pushes_the_change() {
+        let mut state = loaded(&[user(true)]);
+        state.take_intents();
+        state.on_list(None, &[with_background(user(true), "/data/photo.jpg")]);
+        assert!(state.take_intents().contains(&Intent::ThemeChanged));
+    }
+
+    #[test]
+    fn the_last_enabled_background_wins() {
+        const GRADIENT_JSON: &str = r##"{"id":"user-d","name":"Dusk","background":{"Gradient":{"from":"#111","to":"#222"}},"overrides":[{"token":"cpd-color-bg-canvas-default","value":"#333"}]}"##;
+        let photo = with_background(user(true), "/data/photo.jpg");
+        let dusk = stored("user-d", "Dusk", true, false, GRADIENT_JSON);
+        let state = loaded(&[photo.clone(), dusk]);
+        assert!(matches!(state.backdrop(), Some(Backdrop::Gradient(..))));
+        let state = loaded(std::slice::from_ref(&photo));
+        assert!(
+            matches!(state.backdrop(), Some(Backdrop::Image(path)) if path.ends_with("photo.jpg"))
+        );
+        let state = loaded(&[photo, stored("user-d", "Dusk", false, false, GRADIENT_JSON)]);
+        assert!(matches!(state.backdrop(), Some(Backdrop::Image(_))));
+    }
+
+    #[test]
+    fn logout_forgets_the_staged_image_and_its_files() {
+        let mut state = loaded(&[with_background(user(true), "/data/photo.jpg")]);
+        assert_eq!(state.images.len(), 1);
+        started(&mut state);
+        state.update(Message::ImagePrepared(Ok(prepared())));
+        assert!(state.staged.is_some());
+        state.reset();
+        assert!(state.staged.is_none());
+        assert!(state.images.is_empty());
+        assert!(!state.image_busy());
     }
 
     #[test]

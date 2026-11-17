@@ -2,9 +2,11 @@
 //! token editor, the rename and delete confirmation, the paste import and the failures. The page
 //! keeps the screen state; a fake core keeps the themes and answers the commands the screen
 //! queues, as the app would answer them. The stacked colours and the gradient behind the shell
-//! are not drawn here. Fixtures are plain `lattice_core::api` data; no network.
+//! are not drawn here. Fixtures are `lattice_core::api` data and the palette of an image (a `ui`
+//! type built from fixed pixels); no network.
 
 use std::collections::BTreeSet;
+use std::path::PathBuf;
 
 use iced::Element;
 use lattice_core::api::extras::{StoredTheme, ThemeText};
@@ -14,6 +16,7 @@ use lattice_core::api::{
 use ui::app;
 use ui::screens::extras::themes;
 use ui::screens::extras::{Message, SettingsPage, State};
+use ui::theme::custom::image::PrepareError;
 
 use crate::fixtures::extras as fixtures;
 use crate::registry::{Page, PageMsg, PageView};
@@ -23,7 +26,9 @@ use crate::registry::{Page, PageMsg, PageView};
 /// `enabled` (a bundled theme and two user themes, one of them off), `long` (long names and many
 /// themes), `editor` (the token editor of a user theme), `rename` (the rename of a user theme),
 /// `delete_confirm` (the question before a delete), `import_error` (a pasted text that is not a
-/// theme), `error` (the core refuses a change) and `empty` (no theme at all).
+/// theme), `image_blur` (the blurred background switched on for the next image), `image_error`
+/// (a picked image that does not decode), `image_palette` (a theme made from a picture, added with
+/// its background), `error` (the core refuses a change) and `empty` (no theme at all).
 pub fn page() -> Page {
     Page {
         name: "extras_themes",
@@ -38,6 +43,9 @@ pub fn page() -> Page {
             "rename",
             "delete_confirm",
             "import_error",
+            "image_blur",
+            "image_error",
+            "image_palette",
             "error",
         ],
         build,
@@ -47,7 +55,9 @@ pub fn page() -> Page {
 fn build(fixture: &str) -> Box<dyn PageView> {
     let themes = match fixture {
         "empty" => Vec::new(),
-        "defaults" | "off" | "loading" | "import_error" => fixtures::themes_defaults(),
+        "defaults" | "off" | "loading" | "import_error" | "image_blur" | "image_error" => {
+            fixtures::themes_defaults()
+        }
         "long" => fixtures::themes_long(),
         _ => fixtures::themes_enabled(),
     };
@@ -68,11 +78,21 @@ fn build(fixture: &str) -> Box<dyn PageView> {
     if fixture != "off" {
         screen(&mut page, Message::SelectPage(SettingsPage::Themes));
     }
+    if fixture == "image_error" || fixture == "image_palette" {
+        // An image is taken first: its preparing starts, then its result comes back.
+        screen(&mut page, Message::Themes(themes::Message::PickImage));
+        screen(&mut page, Message::Themes(themes::Message::ImageStarted));
+    }
     let step = match fixture {
         "editor" => Some(themes::Message::EditStart("user-ocean".to_owned())),
         "rename" => Some(themes::Message::RenameStart("user-ocean".to_owned())),
         "delete_confirm" => Some(themes::Message::DeleteAsk("user-mono".to_owned())),
         "error" => Some(themes::Message::ToggleEnabled("user-mono".to_owned(), true)),
+        "image_blur" => Some(themes::Message::BlurToggle(true)),
+        "image_error" => Some(themes::Message::ImagePrepared(Err(PrepareError::Decode))),
+        "image_palette" => Some(themes::Message::ImagePrepared(Ok(
+            fixtures::image_prepared(),
+        ))),
         _ => None,
     };
     if let Some(step) = step {
@@ -149,6 +169,7 @@ impl ThemesPage {
             | ExtrasCmd::RenameTheme { request, .. }
             | ExtrasCmd::UpdateThemeJson { request, .. }
             | ExtrasCmd::DeleteTheme { request, .. }
+            | ExtrasCmd::SetThemeBackground { request, .. }
                 if self.fail_writes =>
             {
                 self.send_error(request);
@@ -165,6 +186,7 @@ impl ThemesPage {
                     enabled: false,
                     bundled: false,
                     json,
+                    background: None,
                 });
                 self.send_themes(request);
             }
@@ -204,6 +226,13 @@ impl ThemesPage {
             }
             ExtrasCmd::DeleteTheme { request, id } => {
                 self.themes.retain(|theme| theme.id != id);
+                self.send_themes(request);
+            }
+            ExtrasCmd::SetThemeBackground { request, id, image } => {
+                if let Some(theme) = self.themes.iter_mut().find(|theme| theme.id == id) {
+                    // The core keeps the stored file; the fake keeps a made-up path to it.
+                    theme.background = image.map(|_| PathBuf::from(format!("fixtures/{id}.jpg")));
+                }
                 self.send_themes(request);
             }
             _ => {}
@@ -358,6 +387,37 @@ mod tests {
             out.contains("This is not a theme that can be read."),
             "{out}"
         );
+    }
+
+    #[test]
+    fn image_blur_fixture_shows_the_blur_switch() {
+        let out = dump("image_blur");
+        assert!(out.contains("Blurred background"), "{out}");
+        assert!(out.contains("From image"), "{out}");
+    }
+
+    #[test]
+    fn image_error_fixture_says_the_image_cannot_be_used() {
+        let out = dump("image_error");
+        assert!(
+            out.contains("This image cannot be used as a theme."),
+            "{out}"
+        );
+    }
+
+    #[test]
+    fn image_palette_fixture_adds_the_theme_then_its_background() {
+        let mut page = build("image_palette");
+        let log = page.take_log();
+        let add = log
+            .iter()
+            .position(|line| line.contains("AddTheme") && line.contains("Dusk"));
+        let background = log
+            .iter()
+            .position(|line| line.contains("SetThemeBackground"));
+        assert!(add.is_some(), "{log:?}");
+        assert!(background.is_some(), "{log:?}");
+        assert!(add < background, "{log:?}");
     }
 
     #[test]

@@ -1,5 +1,6 @@
 //! Extras contract: native mods, off by default (W10). Owned by one workstream; append-only.
 
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
@@ -504,6 +505,18 @@ pub enum ExtrasCmd {
         request: RequestId,
         /// The URL of the file.
         url: ThemeUrl,
+    },
+    /// Sets or removes the background image of a user theme: answered with
+    /// [`ExtrasEvt::Themes`], whose [`StoredTheme::background`] gives the file. `None` removes
+    /// it. A bundled theme is refused. The image is at most [`THEME_IMAGE_MAX_BYTES`] bytes and
+    /// must start with the signature of its format; it is not decoded.
+    SetThemeBackground {
+        /// Correlates the answer.
+        request: RequestId,
+        /// The theme ID.
+        id: String,
+        /// The new image, or `None` to remove the background.
+        image: Option<ThemeImage>,
     },
 }
 
@@ -1184,8 +1197,63 @@ impl std::fmt::Debug for ThemeUrl {
     }
 }
 
+/// The largest background image in bytes, as sent with [`ExtrasCmd::SetThemeBackground`].
+pub const THEME_IMAGE_MAX_BYTES: usize = 8 * 1024 * 1024;
+
+/// The format of a theme background image. The core checks that the bytes start with the
+/// signature of the format.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ThemeImageFormat {
+    /// PNG.
+    Png,
+    /// JPEG.
+    Jpeg,
+}
+
+/// A theme background image: the file bytes and their format. Its `Debug` prints the format and
+/// the size only, never the bytes.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ThemeImage {
+    /// The image file, as it is.
+    #[serde(with = "image_bytes")]
+    pub bytes: Arc<Vec<u8>>,
+    /// The format the bytes are in.
+    pub format: ThemeImageFormat,
+}
+
+impl std::fmt::Debug for ThemeImage {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ThemeImage")
+            .field("format", &self.format)
+            .field("len", &self.bytes.len())
+            .finish()
+    }
+}
+
+/// Serde for the shared bytes of a [`ThemeImage`]: a plain byte sequence.
+mod image_bytes {
+    use std::sync::Arc;
+
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    /// Writes the bytes as a sequence.
+    pub fn serialize<S: Serializer>(
+        bytes: &Arc<Vec<u8>>,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        bytes.as_slice().serialize(serializer)
+    }
+
+    /// Reads a sequence of bytes.
+    pub fn deserialize<'de, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<Arc<Vec<u8>>, D::Error> {
+        Vec::<u8>::deserialize(deserializer).map(Arc::new)
+    }
+}
+
 /// A theme of the account, in list order.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StoredTheme {
     /// The stable ID: `bundled:<name>` for a bundled theme, a generated one otherwise.
     pub id: String,
@@ -1197,6 +1265,22 @@ pub struct StoredTheme {
     pub bundled: bool,
     /// The theme text. Empty for a bundled theme, whose content is built into the app.
     pub json: ThemeText,
+    /// The absolute path of the background image file, when the theme has one. Its `Debug` does
+    /// not show it.
+    pub background: Option<PathBuf>,
+}
+
+impl std::fmt::Debug for StoredTheme {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("StoredTheme")
+            .field("id", &self.id)
+            .field("name", &self.name)
+            .field("enabled", &self.enabled)
+            .field("bundled", &self.bundled)
+            .field("json", &self.json)
+            .field("has_background", &self.background.is_some())
+            .finish()
+    }
 }
 
 #[cfg(test)]
@@ -1228,10 +1312,38 @@ mod tests {
             enabled: true,
             bundled: false,
             json: ThemeText("secret-css-body".to_owned()),
+            background: None,
         };
         let line = format!("{theme:?}");
         assert!(!line.contains("secret-css-body"), "{line}");
         assert!(line.contains("len: 15"), "{line}");
+    }
+
+    #[test]
+    fn a_stored_theme_debug_does_not_show_the_background_path() {
+        let theme = StoredTheme {
+            id: "0123456789abcdef".to_owned(),
+            name: "Mine".to_owned(),
+            enabled: true,
+            bundled: false,
+            json: ThemeText("body {}".to_owned()),
+            background: Some(PathBuf::from("/home/someone/private/0123456789abcdef.png")),
+        };
+        let line = format!("{theme:?}");
+        assert!(!line.contains("private"), "{line}");
+        assert!(line.contains("has_background: true"), "{line}");
+    }
+
+    #[test]
+    fn a_theme_image_debug_shows_the_format_and_size_only() {
+        let image = ThemeImage {
+            bytes: Arc::new(vec![0x89, b'P', b'N', b'G', 1, 2, 3]),
+            format: ThemeImageFormat::Png,
+        };
+        let line = format!("{image:?}");
+        assert!(line.contains("Png"), "{line}");
+        assert!(line.contains("len: 7"), "{line}");
+        assert!(!line.contains("137"), "{line}");
     }
 
     #[test]

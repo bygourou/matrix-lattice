@@ -1,4 +1,5 @@
-//! Fixtures (plain `lattice_core::api` data) for the extras pages (W10).
+//! Fixtures (`lattice_core::api` data, and the palette of an image built from `ui` types) for the
+//! extras pages (W10).
 
 use std::collections::BTreeSet;
 
@@ -6,7 +7,8 @@ use lattice_core::api::extras::{
     AUTOCORRECT_DEFAULT_LANGUAGE, AUTOCORRECT_DEFAULT_SERVER, AutocorrectIgnored,
     AutocorrectSettings, ComposerText, DeletedMessage, Gif, GifImage, GifProvider, HiddenRoom,
     PinnedRoom, RoomListSection, SavedMessage, ServerUrl, StoredTheme, Subscription,
-    SubscriptionMatch, SubscriptionWord, THEME_BUNDLED, ThemeText, Username,
+    SubscriptionMatch, SubscriptionWord, THEME_BUNDLED, ThemeImage, ThemeImageFormat, ThemeText,
+    Username,
 };
 use lattice_core::api::{EventId, FeatureId, RoomId, UserId};
 
@@ -459,6 +461,7 @@ fn user_theme(id: &str, name: &str, enabled: bool, json: &str) -> StoredTheme {
         enabled,
         bundled: false,
         json: ThemeText(json.to_owned()),
+        background: None,
     }
 }
 
@@ -472,6 +475,7 @@ pub fn themes_defaults() -> Vec<StoredTheme> {
             enabled: false,
             bundled: true,
             json: ThemeText(String::new()),
+            background: None,
         })
         .collect()
 }
@@ -493,6 +497,35 @@ pub fn themes_enabled() -> Vec<StoredTheme> {
         r##"{"id":"user-mono","name":"Mono","overrides":[{"token":"cpd-color-bg-subtle-primary","value":"#eee"}]}"##,
     ));
     themes
+}
+
+/// The theme made from a picture, as the image import hands it to the Themes mod: a palette named
+/// `Dusk`, and a background that is only a JPEG signature (the page never decodes it).
+pub fn image_prepared() -> ui::theme::custom::image::Prepared {
+    let token = |token: &str, value: &str| ui::theme::custom::TokenOverride {
+        token: token.to_owned(),
+        value: value.to_owned(),
+    };
+    ui::theme::custom::image::Prepared {
+        theme: ui::theme::custom::CustomTheme {
+            id: String::new(),
+            name: "Dusk".to_owned(),
+            author: String::new(),
+            description: String::new(),
+            overrides: vec![
+                token("cpd-color-bg-canvas-default", "#112"),
+                token("cpd-color-bg-subtle-primary", "#225"),
+                token("cpd-color-text-primary", "#fec"),
+            ],
+            background: None,
+            glass: true,
+            blurred_background: true,
+        },
+        background: ThemeImage {
+            bytes: std::sync::Arc::new(vec![0xff, 0xd8, 0xff]),
+            format: ThemeImageFormat::Jpeg,
+        },
+    }
 }
 
 /// The bundled themes, then twelve user themes with long names, every other one on.
