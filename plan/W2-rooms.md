@@ -52,8 +52,8 @@ Reference (in `reference/element-web/`, see `docs/reference-map.md`): `apps/web/
 - [x] **2.14c Spaces: manage** (M2) — add/remove child rooms, create space, space
   settings (reuses 2.10/2.11).
   Deviation: direct `m.space.child` state events (the SDK helper ignores `suggested`); `m.space.parent` is not written on the child; re-adding keeps `order`; create_space access mapping duplicated from create.rs.
-- [ ] **2.15 Room upgrade & tombstone** (M3) — upgrade room, follow tombstone, show
-  predecessor link.
+- [x] **2.15 Room upgrade & tombstone** (M3) — upgrade room, follow tombstone, show
+  predecessor link. Done in W11 F32/F36 (`rooms/upgrade.rs`, room settings Advanced, tombstone tile).
 - [x] **2.15b Serialize room-state writes** (M3, W9) — one queue per room for aliases, power
   levels and pins so quick successive edits don't overwrite each other before the sync
   echo; keep unknown power-level keys on write.
@@ -65,5 +65,6 @@ Reference (in `reference/element-web/`, see `docs/reference-map.md`): `apps/web/
   Deviation: `Mute` is not a valid default mode (the SDK writes the same actions as mentions-only); email = pusher kind email, app_id `m.email`; `set_default_mode` writes unencrypted then encrypted rules with no rollback (UI re-reads after an error). Reads only the unencrypted default.
 - [ ] **2.18 Moderation extras** (M3) — report room/user, server ACL view, bridges info
   (`m.bridge` state).
-- [ ] **2.19 Sort A–Z** (M2) — `RoomSort::Name` for the room list: a custom pipeline over
+- [x] **2.19 Sort A–Z** (M2) — `RoomSort::Name` for the room list: a custom pipeline over
   `client.rooms_stream()` (the SDK's dynamic adapters hard-code the activity sort).
+  Done in W11 F34/F36 (`rooms/room_list.rs` name order over the room list; 500 rooms in 1 ms).

@@ -38,9 +38,12 @@ Reference (in `reference/element-web/`, see `docs/reference-map.md`): `apps/web/
 - [x] **1.5b OIDC: tokens** (M1) — token refresh, persisted in the keyring, refresh
   failure → soft logout (1.3).
   Deviations: an OAuth `UnknownToken`/whoami 401 is always a soft logout (MAS has no reliable `soft_logout` flag); new contract `ReauthOidc{request}` re-authenticates in the browser on the existing store; `ReauthPassword` on an OAuth account is refused. Gap: SSO re-auth after a soft logout is not covered.
-- [ ] **1.6 Registration** (M2) — UIA flows: dummy, terms, email, reCAPTCHA (open in
+- [x] **1.6 Registration** (M2) — UIA flows: dummy, terms, email, reCAPTCHA (open in
   browser fallback), OIDC registration via MAS.
-- [ ] **1.7 Forgot password** (M2) — email token flow, sign out other devices option.
+  Done in W11 (`session/register.rs`, `auth/register.rs`; MAS sign-up `prompt=create`, F41a).
+  Gap: never run against a real server without MAS (the testing stack always runs MAS).
+- [x] **1.7 Forgot password** (M2) — email token flow, sign out other devices option.
+  Done in W11 (`session/reset.rs`, `auth/forgot.rs`). Same real-server gap as 1.6.
 - [x] **1.8 Profile** (M2) — get/set display name, avatar upload, own user profile evt.
 - [x] **1.9 3PIDs** (M3) — list/add/remove emails & phones (with UIA), password change.
 - [x] **1.10 Sessions manager** (M3) — list devices (name, last seen IP/time, verified),

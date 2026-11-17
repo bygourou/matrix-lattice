@@ -113,6 +113,8 @@ All OS-specific code lives here behind traits so other crates have no `#[cfg]`.
   OpenURI, secret).
 - [ ] **7.15 Proxy & network** (M3) — system proxy, custom proxy setting, certificate
   store (rustls-platform-verifier).
+  Gap (wave 9 audit): not started (`rustls-platform-verifier` is declared in core but unused; no
+  proxy setting).
 - [x] **7.16 File dialogs & clipboard** (M1) — `rfd` open/save dialogs, clipboard
   text + image (`arboard`), open file/URL with system handler (`open`).
 - [x] **7.17 Idle & power** (M2) — idle detection reported to the presence controller

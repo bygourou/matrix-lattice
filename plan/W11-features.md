@@ -196,7 +196,7 @@ From wave 4's open items and gaps. Same rules as wave 4.
   panel, space bar, shell and thread buttons labelled (Element wording); voice/video use
   `button::labelled`.
   Gaps: row buttons other than the new ones are not all `button::labelled` yet (no dump check for them).
-- [ ] **F21 Wave 4 gaps, small** — split; F21a done:
+- [x] **F21 Wave 4 gaps, small** — split; F21a done, F21b done (wave 8):
   Done (F21a): Esc closes search, then the create-space form (a focused text field takes the first Esc);
   refused space move shown as an error toast; create-space address shown `#local:server`, follows the
   name until edited; search hits and context lines carry `sender_name` (local member state); search
@@ -277,8 +277,8 @@ F26, F21b), then the W3 signal.
   Keyboard tab row "Close dialog or search". Gaps: with search open, Esc closes it even when the
   composer wanted it (pending reply); the leave dialog and emoji picker have their own Esc
   subscriptions too (double message possible if open with search).
-- [ ] W3 contract signal: tell a remote redaction from the local echo (`EventItem`), then make
-  `redact_marks_event_redacted` prove the remote one.
+- [x] W3 contract signal: tell a remote redaction from the local echo (`EventItem`), then make
+  `redact_marks_event_redacted` prove the remote one. Done in F21c (`EventItem.redaction_pending`).
 - Later / elsewhere: 1.6 registration, 1.7 forgot password, 1.12 QR login, 1.13 multi-account,
   1.14 presence; 2.15 room upgrade, 2.18 moderation extras, 2.19 A–Z sort; 3.7 media upload,
   3.10 polls, 3.11 location, 3.12 voice, 3.14 link previews, 3.17 pills, 3.18 jump to date,
@@ -304,7 +304,7 @@ New items from wave 6's gaps:
   background, checkbox keyboard access (D24/W5.13); a URL split by markup links its first part only;
   link previews use their own URL rules (`link_preview::clean_link`); alias links ignore `via`;
   thread tiles do not use the rich path.
-- [ ] **F36 Wave 6 gaps, rooms**: space explorer and quick-switcher opens clear `pending_open`
+- [x] **F36 Wave 6 gaps, rooms** (done in wave 8, see F36 below): space explorer and quick-switcher opens clear `pending_open`
   (route through `open_room`); power-level errors keep their kind (`matrix_sdk_base::Error` →
   `RoomsError`); report failed member invites after an upgrade; cache the recommended room version
   instead of a `/capabilities` call per dialog open; A–Z sort re-sorts on a rename without a list
@@ -491,3 +491,23 @@ Tick the original W1/W3/W7 checkbox when each lands, so W10's Needs read as met.
   10.6/10.7 can attach a status control. Own avatar at the top of the space bar opens Element's
   user menu; `Extensions.user_menu` (menu items) and `Extensions.user_avatar` (badges on the
   avatar, e.g. a presence dot) are the hooks. Gap: initials only, no avatar image.
+
+## Wave 9 (real gaps from the plan audit, by user impact)
+
+The audit ticked 1.6, 1.7, 2.15, 2.19, 3.10, 3.13a, 3.14–3.18, 6.9, 6.13, 6.14, F21, F36 and the W3
+redaction signal; gaps are written under 3.11, 3.13b, 3.19, 5.10b, 5.12, 6.5b, 6.7, 6.10a, 6.10b,
+7.15. Out of scope (W9): voice/audio, rageshake, auto-update, Flatpak, multi-account, QR login,
+dehydrated devices.
+
+- [ ] **F50 Right-panel Invite and Verify** (6.7, 6.10a): the people list's Invite opens an invite
+  dialog (user search, like start DM) and member Verify starts user verification, instead of the
+  "not available yet" toast.
+- [ ] **F51 Edit history dialog** (6.10b): "View edit history" on edited messages.
+- [ ] **F52 Image lightbox** (5.10b): full-window image view with zoom and pan.
+- [ ] **F53 Static location** (3.11): a location tile (map link, coordinates) and sending the
+  current/typed location from the attach menu (no live sharing).
+- [ ] **F54 Share room** (6.10a): share dialog with the matrix.to link and copy.
+- [ ] **F55 Central keymap** (5.12): one keymap table (element-web defaults) driving the shortcuts
+  and the keyboard settings tab.
+- [ ] **F56 Custom emoji, read-only** (3.19): MSC2545 image packs and inline `:shortcode:` images.
+- [ ] **F57 Proxy and certificates** (7.15): system/custom proxy setting, platform verifier.
