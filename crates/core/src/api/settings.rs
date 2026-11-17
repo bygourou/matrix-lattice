@@ -138,6 +138,34 @@ pub const AUDIO_OUTPUT_DEVICE: &str = "webrtc_audiooutput";
 /// See [`AUDIO_INPUT_DEVICE`].
 pub const VIDEO_INPUT_DEVICE: &str = "webrtc_videoinput";
 
+/// Device-level string: the proxy URL every Matrix connection goes through (`http://` or
+/// `https://`). Lattice's own key. Absent or empty means no proxy. Applied at start, restart to
+/// change.
+pub const PROXY_URL: &str = "Lattice.proxyUrl";
+
+/// A proxy setting that cannot be used. The messages never show the URL: it may hold a password.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum ProxyError {
+    /// The text is not a URL.
+    #[error("the proxy is not a valid URL")]
+    Invalid,
+    /// The scheme is not one this build supports.
+    #[error("the proxy scheme `{0}` is not supported, use http or https")]
+    Scheme(String),
+}
+
+/// The pure part of the proxy rule, shared by core and the settings screen. Only `http` and
+/// `https` proxies are accepted: `socks5` needs reqwest's `socks` feature, which the workspace does
+/// not enable (matrix-sdk's `socks` feature turns it on, and the workspace features are W9's).
+/// Core also runs the SDK's own parser on top of this check before it uses the proxy.
+pub fn check_proxy_url(url: &str) -> Result<(), ProxyError> {
+    let parsed = url::Url::parse(url).map_err(|_| ProxyError::Invalid)?;
+    match parsed.scheme() {
+        "http" | "https" => Ok(()),
+        other => Err(ProxyError::Scheme(other.to_owned())),
+    }
+}
+
 /// Where a setting is stored.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum SettingLevel {

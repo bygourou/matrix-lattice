@@ -13,13 +13,15 @@ use crate::api::{Area, Event, RequestId, SessionEvt};
 use crate::ctx::CoreCtx;
 
 use super::SessionError;
+use super::store::with_proxy;
 
 /// Version reported for `MatrixVersion::V1_0`, which the SDK does not name.
 const V1_0: &str = "v1.0";
 
-/// Reads the server info of `server` (a server name or a homeserver URL).
-pub(super) async fn fetch(server: &str) -> Result<ServerInfo, SessionError> {
-    let client = Client::builder()
+/// Reads the server info of `server` (a server name or a homeserver URL), through `proxy` (see
+/// [`super::store::client_builder`]).
+pub(super) async fn fetch(server: &str, proxy: Option<&str>) -> Result<ServerInfo, SessionError> {
+    let client = with_proxy(Client::builder(), proxy)
         .server_name_or_homeserver_url(server)
         .request_config(RequestConfig::new().disable_retry())
         .build()
@@ -95,7 +97,7 @@ fn flow_to_vm(flow: &LoginType) -> LoginFlow {
 
 /// Handles `SessionCmd::FetchServerInfo`: answers with the server info or an error.
 pub(super) async fn handle(request: RequestId, server: String, ctx: &CoreCtx) {
-    match fetch(&server).await {
+    match fetch(&server, ctx.config().proxy.as_deref()).await {
         Ok(info) => ctx.emit(Event::Session(SessionEvt::ServerInfo { request, info })),
         Err(err) => {
             tracing::warn!(error = %err, "server info failed");
@@ -151,7 +153,7 @@ mod tests {
         mock_login_flows(&server).await;
         let uri = server.server().uri();
 
-        let info = fetch(&uri).await.unwrap();
+        let info = fetch(&uri, None).await.unwrap();
 
         assert_eq!(info.homeserver_url.trim_end_matches('/'), uri);
         // The SDK maps the `r0.*` entries of the mock to `v1.0`.
@@ -175,7 +177,7 @@ mod tests {
 
     #[tokio::test]
     async fn fetch_fails_with_network_on_unreachable_server() {
-        let err = fetch(UNREACHABLE).await.unwrap_err();
+        let err = fetch(UNREACHABLE, None).await.unwrap_err();
 
         assert_eq!(err.kind(), ErrorKind::Network);
     }
@@ -348,7 +350,7 @@ mod tests {
             .await;
         let issuer = format!("{}/", server.uri().replace("http://", "https://"));
 
-        let info = fetch(&server.uri()).await.unwrap();
+        let info = fetch(&server.uri(), None).await.unwrap();
 
         assert_eq!(info.oidc_issuer, Some(issuer));
     }
@@ -360,7 +362,7 @@ mod tests {
         mock_login_flows(&server).await;
         // No auth_metadata mock: the server answers 404, which the SDK reports as not supported.
 
-        let info = fetch(&server.uri()).await.unwrap();
+        let info = fetch(&server.uri(), None).await.unwrap();
 
         assert_eq!(info.oidc_issuer, None);
         assert_eq!(info.login_flows.len(), 4);
@@ -381,7 +383,7 @@ mod tests {
         // over http, because of the `http://` prefix.
         let server_name = front.uri();
 
-        let info = fetch(&server_name).await.unwrap();
+        let info = fetch(&server_name, None).await.unwrap();
 
         assert_eq!(info.homeserver_url.trim_end_matches('/'), delegated.uri());
     }

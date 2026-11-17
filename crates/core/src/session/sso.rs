@@ -89,10 +89,13 @@ async fn sso_login(
 
     // Registered before the client is built, so a cancel sent from now on is not lost.
     let (registration, cancelled) = pending.register(request);
-    let login_client = store::login_client_builder(login::exclude_insecure_devices(&ctx).await)
-        .homeserver_url(homeserver_url.as_str())
-        .build()
-        .await?;
+    let login_client = store::login_client_builder(
+        login::exclude_insecure_devices(&ctx).await,
+        ctx.config().proxy.as_deref(),
+    )
+    .homeserver_url(homeserver_url.as_str())
+    .build()
+    .await?;
 
     let ctx_ref = &ctx;
     let opener = Arc::clone(ctx.url_opener());

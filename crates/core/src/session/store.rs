@@ -14,6 +14,7 @@ use matrix_sdk::ruma::TransactionId;
 use matrix_sdk::{AuthSession, Client, ClientBuilder, ThreadingSupport};
 use serde::{Deserialize, Serialize};
 
+use crate::api::settings::{ProxyError, check_proxy_url};
 use crate::ctx::CoreCtx;
 use crate::ports::{CoreConfig, PortError, SecretStore};
 
@@ -438,11 +439,11 @@ async fn remove_from_index(data_dir: &Path, user_id: &str) -> Result<(), Session
 /// keys only this client holds, then drop them with it: the persistent client would then
 /// upload clashing one-time keys and find an identity it cannot use. So nothing is set up
 /// here; the persistent client sets up encryption when it restores the session.
-pub(super) fn login_client_builder(exclude_insecure: bool) -> ClientBuilder {
+pub(super) fn login_client_builder(exclude_insecure: bool, proxy: Option<&str>) -> ClientBuilder {
     let mut settings = crate::crypto::encryption_settings();
     settings.auto_enable_cross_signing = false;
     settings.auto_enable_backups = false;
-    client_builder(exclude_insecure).with_encryption_settings(settings)
+    client_builder(exclude_insecure, proxy).with_encryption_settings(settings)
 }
 
 /// The builder of every client the session area opens, with Lattice's encryption settings
@@ -450,15 +451,53 @@ pub(super) fn login_client_builder(exclude_insecure: bool) -> ClientBuilder {
 /// OIDC login reuse it. The sharing settings are builder-only: a change needs a new client.
 /// Threading is on (threaded receipts and unreads, thread summaries); thread subscriptions
 /// (MSC4306) are off until servers support them.
-pub(super) fn client_builder(exclude_insecure: bool) -> ClientBuilder {
+///
+/// `proxy` is the `proxy` setting of `CoreConfig`, checked by [`check_proxy`]. A value that fails
+/// the check is logged and ignored, and the client goes direct. `None` keeps reqwest's defaults:
+/// with no custom proxy, reqwest reads `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY` and `NO_PROXY`
+/// from the environment (hyper-util's `Matcher::from_env`, always compiled in; the `system-proxy`
+/// feature only adds the macOS and Windows settings). A custom proxy replaces those variables.
+///
+/// Certificates: the client verifies against the OS certificate store, not a bundled list.
+/// matrix-sdk 0.19.1 (`http_client/native.rs`, `make_client`) calls `tls_certs_merge` with its
+/// extra roots, which are empty here, and does not call `tls_certs_only`. reqwest 0.13.5 with the
+/// `rustls` feature (workspace `Cargo.toml`) then builds `rustls_platform_verifier::Verifier::new`
+/// when `root_certs` is empty (`async_impl/client.rs`, the `rustls_platform_verifier::Verifier`
+/// branch). So the OS store is used on every platform; the bundled webpki roots are not.
+pub(super) fn client_builder(exclude_insecure: bool, proxy: Option<&str>) -> ClientBuilder {
     let sharing = crate::crypto::sharing_settings(exclude_insecure);
-    Client::builder()
+    let builder = Client::builder()
         .with_threading_support(ThreadingSupport::Enabled {
             with_subscriptions: false,
         })
         .with_encryption_settings(crate::crypto::encryption_settings())
         .with_room_key_recipient_strategy(sharing.room_key_recipient_strategy)
-        .with_decryption_settings(sharing.decryption)
+        .with_decryption_settings(sharing.decryption);
+    with_proxy(builder, proxy)
+}
+
+/// Gives `builder` the proxy setting, if it passes [`check_proxy`]; see [`client_builder`]. Used by
+/// every client the session area builds, the throwaway server-info client included.
+pub(super) fn with_proxy(builder: ClientBuilder, proxy: Option<&str>) -> ClientBuilder {
+    match proxy.map(str::trim).filter(|url| !url.is_empty()) {
+        None => builder,
+        Some(url) => match check_proxy(url) {
+            Ok(()) => builder.proxy(url),
+            Err(err) => {
+                tracing::warn!(error = %err, "proxy setting ignored, connecting directly");
+                builder
+            }
+        },
+    }
+}
+
+/// Checks a proxy setting before the SDK gets it: the pure rule of [`check_proxy_url`], then the
+/// parser the SDK uses. matrix-sdk parses the URL when the client is built, and a bad URL fails
+/// that build, so the URL must also pass `reqwest::Proxy::all`.
+pub(super) fn check_proxy(url: &str) -> Result<(), ProxyError> {
+    check_proxy_url(url)?;
+    reqwest::Proxy::all(url).map_err(|_| ProxyError::Invalid)?;
+    Ok(())
 }
 
 /// Opens the persistent client of an account `user_id`: the store at `store_dir`, opened with
@@ -474,7 +513,7 @@ pub(super) async fn build_client(
     user_id: &str,
 ) -> Result<Client, SessionError> {
     tokio::fs::create_dir_all(store_dir).await?;
-    let builder = client_builder(exclude_insecure)
+    let builder = client_builder(exclude_insecure, config.proxy.as_deref())
         .homeserver_url(homeserver_url)
         .sqlite_store(store_dir, Some(passphrase))
         .handle_refresh_tokens();
@@ -569,7 +608,7 @@ pub(in crate::session) mod tests {
         let server = matrix_sdk::test_utils::mocks::MatrixMockServer::new().await;
 
         for exclude_insecure in [false, true] {
-            let client = client_builder(exclude_insecure)
+            let client = client_builder(exclude_insecure, None)
                 .homeserver_url(server.uri())
                 .build()
                 .await
@@ -577,6 +616,69 @@ pub(in crate::session) mod tests {
 
             assert!(client.homeserver().as_str().starts_with(&server.uri()));
         }
+    }
+
+    #[tokio::test]
+    async fn client_builder_sends_requests_through_the_proxy() {
+        // The homeserver name does not resolve, so the versions answer can only come through
+        // the proxy, a mock server that receives the absolute URL.
+        let proxy = matrix_sdk::test_utils::mocks::MatrixMockServer::new().await;
+        proxy.mock_versions().ok().mount().await;
+
+        let client = client_builder(false, Some(&proxy.uri()))
+            .homeserver_url("http://homeserver.invalid")
+            .build()
+            .await
+            .unwrap();
+
+        client.server_versions().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn client_builder_ignores_an_unsupported_proxy() {
+        // A socks5 setting is logged and dropped: the client connects to the server directly.
+        let server = matrix_sdk::test_utils::mocks::MatrixMockServer::new().await;
+        server.mock_versions().ok().mount().await;
+
+        for proxy in ["socks5://127.0.0.1:1", "   "] {
+            let client = client_builder(false, Some(proxy))
+                .homeserver_url(server.uri())
+                .build()
+                .await
+                .unwrap();
+
+            client.server_versions().await.unwrap();
+        }
+    }
+
+    #[test]
+    fn check_proxy_accepts_http_and_https() {
+        for url in [
+            "http://proxy.example.org:8080",
+            "https://proxy.example.org",
+            "http://user:secret@127.0.0.1:3128",
+        ] {
+            assert_eq!(check_proxy(url), Ok(()), "{url}");
+        }
+    }
+
+    #[test]
+    fn check_proxy_refuses_socks_and_other_schemes() {
+        assert_eq!(
+            check_proxy("socks5://127.0.0.1:1080"),
+            Err(ProxyError::Scheme("socks5".to_owned()))
+        );
+        assert_eq!(
+            check_proxy("ftp://proxy.example.org"),
+            Err(ProxyError::Scheme("ftp".to_owned()))
+        );
+    }
+
+    #[test]
+    fn check_proxy_refuses_text_that_is_not_a_url() {
+        assert_eq!(check_proxy("not a url"), Err(ProxyError::Invalid));
+        assert_eq!(check_proxy(""), Err(ProxyError::Invalid));
+        assert_eq!(check_proxy("http://"), Err(ProxyError::Invalid));
     }
 
     /// A store directory with one file in it, under `data_dir/accounts/`.
@@ -913,7 +1015,7 @@ pub(in crate::session) mod tests {
         use matrix_sdk::authentication::oauth::{ClientId, OAuthSession, UserSession};
 
         let server = matrix_sdk::test_utils::mocks::MatrixMockServer::new().await;
-        let client = client_builder(false)
+        let client = client_builder(false, None)
             .homeserver_url(server.uri())
             .build()
             .await
