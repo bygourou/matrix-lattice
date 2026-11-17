@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 
 use lattice_core::api::extras::{
     DeletedMessage, Gif, GifImage, GifProvider, HiddenRoom, PinnedRoom, RoomListSection,
-    SavedMessage,
+    SavedMessage, Subscription, SubscriptionMatch, SubscriptionWord,
 };
 use lattice_core::api::{EventId, FeatureId, RoomId, UserId};
 
@@ -186,6 +186,96 @@ fn saved_message(
         body: body.to_owned(),
         formatted_body: None,
         saved_at_ms: ts_ms + 1_000,
+    }
+}
+
+/// The features on for the message subscriptions pages: the MessageSubscriptions feature.
+pub fn subscriptions_on() -> BTreeSet<FeatureId> {
+    [FeatureId::MessageSubscriptions].into_iter().collect()
+}
+
+/// Three subscriptions, in creation order: "rust" in Design with 120 new matches (its badge
+/// shows 120), "release" in General with 3 new matches, and "backup" in Ops alerts with none new.
+pub fn subscriptions_some() -> Vec<Subscription> {
+    vec![
+        subscription(1, "!design:example.org", "Design", "rust", 7, 120, 120),
+        subscription(2, "!general:example.org", "General", "release", 0, 4, 3),
+        subscription(3, "!ops:example.org", "Ops alerts", "backup", 30, 1, 0),
+    ]
+}
+
+fn subscription(
+    id: u64,
+    room: &str,
+    room_name: &str,
+    word: &str,
+    days: u32,
+    total: u32,
+    new: u32,
+) -> Subscription {
+    Subscription {
+        id,
+        room: RoomId::from(room),
+        room_name: room_name.to_owned(),
+        word: SubscriptionWord(word.to_owned()),
+        days,
+        total,
+        new,
+    }
+}
+
+/// No match for a subscription.
+pub fn subscription_matches_none() -> Vec<SubscriptionMatch> {
+    Vec::new()
+}
+
+/// Three matches of the first subscription, in the order the core gives them (newest first).
+/// The first one has no sender name, so its sender is shown by id. The second one has several
+/// lines and a long body, which the page shows in full.
+pub fn subscription_matches_some() -> Vec<SubscriptionMatch> {
+    vec![
+        subscription_match(
+            "!design:example.org",
+            "$rust3",
+            "@ines:example.org",
+            Some("Ines"),
+            "Rust 1.90 is out, and the release notes mention the new borrow checker diagnostics.",
+            1_700_000_300_000,
+        ),
+        subscription_match(
+            "!design:example.org",
+            "$rust2",
+            "@marc:example.org",
+            None,
+            "Rust workshop notes:\nbring a laptop with the toolchain installed.\n\nWe will port the parser crate together, then review the error handling with the whole team, and agree on the naming of the public types before the end of the week.",
+            1_700_000_200_000,
+        ),
+        subscription_match(
+            "!design:example.org",
+            "$rust1",
+            "@lea:example.org",
+            Some("Léa"),
+            "rust is the answer for the new service",
+            1_700_000_100_000,
+        ),
+    ]
+}
+
+fn subscription_match(
+    room: &str,
+    event: &str,
+    sender: &str,
+    sender_name: Option<&str>,
+    body: &str,
+    timestamp_ms: u64,
+) -> SubscriptionMatch {
+    SubscriptionMatch {
+        event: EventId::from(event),
+        room: RoomId::from(room),
+        sender: UserId::from(sender),
+        sender_name: sender_name.map(str::to_owned),
+        body: body.to_owned(),
+        timestamp_ms,
     }
 }
 

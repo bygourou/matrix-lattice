@@ -8,7 +8,7 @@ use iced::widget::{column, scrollable, text};
 use iced::{Element, Length};
 use lattice_core::api::FeatureId;
 
-use super::{Message, SettingsPage, State, hidden_rooms, message_logger, sections};
+use super::{Message, SettingsPage, State, hidden_rooms, message_logger, sections, subscriptions};
 use crate::t;
 use crate::theme::{self, Tokens};
 use crate::widgets::tabs::{self, Tab};
@@ -39,6 +39,7 @@ pub fn view(state: &State) -> Element<'_, Message> {
         SettingsPage::HiddenRooms => hidden_rooms::view(state, &tokens),
         SettingsPage::RoomListSections => sections::view(state, &tokens),
         SettingsPage::MessageLogger => message_logger::view(state, &tokens),
+        SettingsPage::Subscriptions => subscriptions::view(state, &tokens),
     };
     column![bar, body]
         .spacing(tokens.space.x4)
@@ -53,6 +54,7 @@ fn page_label(page: SettingsPage) -> String {
         SettingsPage::HiddenRooms => t!("w10-settings-hidden-rooms"),
         SettingsPage::RoomListSections => t!("w10-settings-room-list"),
         SettingsPage::MessageLogger => t!("w10-settings-message-logger"),
+        SettingsPage::Subscriptions => t!("w10-settings-subscriptions"),
     }
 }
 

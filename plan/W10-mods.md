@@ -79,10 +79,11 @@ those are merged. Storage uses `rusqlite` + SQLCipher (D18).
   encrypted rooms work, live matches from the sync stream. Port `test.js` cases.
   Needs: 10.1, 3.20, 4.11b.
   Store v10; live from the owner's taps while the feature is on; backfill (at add, login, feature on, after a lagged tap stream) from the event cache and the local index (index = whole-word candidates, loaded from the cache only, then the substring rule). Edits count only when the original is known and from the same sender, filed under the original with its sender and time; a redacted edit restores the original's text. One context-free lowercase fold on both sides. "New" = arrived on this device after the last view. Words are redacted in Debug (`SubscriptionWord`). Untested end to end: the backfill against a real event cache.
-- [ ] **10.10b Message subscriptions: UI** (M2) — one space-bar button per subscription
+- [x] **10.10b Message subscriptions: UI** (M2) — one space-bar button per subscription
   (initial letter + count of new matches); view newest first with sender, room, time,
   body, jump to event; settings tab to add/remove.
   Needs: 10.10a, 6.2.
+  Added from the room menu ("Subscribe to a word…": extras has no room list for the mod's dropdown); at most 8 space-bar buttons (new first), "+N" opens the Subscriptions settings page, whose rows open each subscription; matches page is a plain column (core keeps 500 per subscription); badge caps at the widget's 999+.
 - [x] **10.11a GIF picker: search UI** (M2) — composer button → popover: provider
   dropdown (Giphy `api.giphy.com/v1/gifs/search`, Klipy `api.klipy.com/v2/search`),
   search with debounce, grid of animated previews, favourites, last provider

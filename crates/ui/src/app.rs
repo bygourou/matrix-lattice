@@ -1226,9 +1226,28 @@ impl App {
             tasks.push(match intent {
                 screens::extras::Intent::OpenRoom(room) => self.open_room(&room),
                 screens::extras::Intent::OpenOverlay => {
-                    if self.overlay.is_none() {
-                        self.overlay = Some(Overlay::Extras);
+                    match self.overlay {
+                        None => self.overlay = Some(Overlay::Extras),
+                        // The settings "Open" button of a subscription: its matches replace the
+                        // settings dialog.
+                        Some(Overlay::UserSettings) => {
+                            self.user_settings.close();
+                            self.overlay = Some(Overlay::Extras);
+                        }
+                        Some(_) => {}
                     }
+                    Task::none()
+                }
+                // The "+N" button: the Subscriptions settings page, in the user settings. Another
+                // dialog stays and the intent is dropped (open_intent does nothing then).
+                screens::extras::Intent::OpenSubscriptionSettings => {
+                    if self.overlay == Some(Overlay::Extras) {
+                        self.extras.overlay_closed();
+                        self.overlay = None;
+                    }
+                    self.open_intent(screens::shell::Intent::OpenUserSettingsAt(
+                        screens::user_settings::Section::Extensions,
+                    ));
                     Task::none()
                 }
                 screens::extras::Intent::AttachGif { target, attachment } => {
@@ -3785,6 +3804,72 @@ mod tests {
         );
         assert!(!app.message_dialogs.is_open());
         assert_eq!(app.next_toast_id, toasts + 1, "the refusal is said");
+    }
+
+    /// An app with the message subscriptions on, and no dialog open.
+    fn app_with_subscriptions() -> App {
+        let (handle, _endpoint) = CoreHandle::channel();
+        let mut app = App::new(Some(handle));
+        app.extras.on_event(&Event::Extras(ExtrasEvt::Features {
+            request: None,
+            enabled: vec![FeatureId::MessageSubscriptions],
+        }));
+        let _ = app.extras.take_intents();
+        app
+    }
+
+    #[test]
+    fn plus_n_opens_the_user_settings_with_no_dialog_open() {
+        let mut app = app_with_subscriptions();
+        let _ = app.update(Message::Extras(
+            screens::extras::Message::OpenSubscriptionSettings,
+        ));
+        assert_eq!(app.overlay, Some(Overlay::UserSettings));
+        assert!(app.user_settings.is_open());
+    }
+
+    #[test]
+    fn plus_n_closes_the_extras_dialog_then_opens_the_user_settings() {
+        let mut app = app_with_subscriptions();
+        app.overlay = Some(Overlay::Extras);
+        let _ = app.update(Message::Extras(
+            screens::extras::Message::OpenSubscriptionSettings,
+        ));
+        assert_eq!(app.overlay, Some(Overlay::UserSettings));
+        assert!(app.user_settings.is_open());
+    }
+
+    #[test]
+    fn plus_n_with_another_dialog_open_does_nothing() {
+        let mut app = app_with_subscriptions();
+        app.overlay = Some(Overlay::RoomSettings);
+        let _ = app.update(Message::Extras(
+            screens::extras::Message::OpenSubscriptionSettings,
+        ));
+        assert_eq!(app.overlay, Some(Overlay::RoomSettings));
+        assert!(!app.user_settings.is_open());
+    }
+
+    #[test]
+    fn open_from_the_settings_replaces_the_settings_with_the_matches() {
+        let mut app = app_with_subscriptions();
+        app.user_settings.open(None);
+        app.overlay = Some(Overlay::UserSettings);
+        let _ = app.update(Message::Extras(screens::extras::Message::OpenSubscription(
+            1,
+        )));
+        assert_eq!(app.overlay, Some(Overlay::Extras));
+        assert!(!app.user_settings.is_open());
+    }
+
+    #[test]
+    fn open_from_the_settings_keeps_another_dialog() {
+        let mut app = app_with_subscriptions();
+        app.overlay = Some(Overlay::RoomSettings);
+        let _ = app.update(Message::Extras(screens::extras::Message::OpenSubscription(
+            1,
+        )));
+        assert_eq!(app.overlay, Some(Overlay::RoomSettings));
     }
 
     #[test]
