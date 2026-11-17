@@ -133,6 +133,8 @@ pub enum Message {
     },
     /// End the poll the user sent: the confirmation dialog opens.
     EndPoll(Target),
+    /// Edit the poll the user sent: the poll dialog opens in edit mode.
+    EditPoll(Target),
 }
 
 /// What an action asks the app to do (the room view forwards these as its own intents).
@@ -157,6 +159,8 @@ pub enum Intent {
     },
     /// End the poll (the end poll dialog).
     EndPoll(MessageRef),
+    /// Edit the poll (the create poll dialog in edit mode).
+    EditPoll(MessageRef),
 }
 
 /// One button of the hover bar.
@@ -198,6 +202,8 @@ enum MenuEntry {
     Report,
     /// Ends a poll the user sent and that is still open.
     EndPoll,
+    /// Edits a poll the user sent, open and without votes.
+    EditPoll,
     Remove,
     /// A rule between two groups of entries.
     Separator,
@@ -305,6 +311,12 @@ impl State {
             Message::EndPoll(target) => {
                 if let Some(message) = message_ref(target, &self.surface) {
                     self.intents.push(Intent::EndPoll(message));
+                }
+                self.close_menus();
+            }
+            Message::EditPoll(target) => {
+                if let Some(message) = message_ref(target, &self.surface) {
+                    self.intents.push(Intent::EditPoll(message));
                 }
                 self.close_menus();
             }
@@ -529,7 +541,8 @@ fn action_kind(content: &TimelineContent) -> Option<bool> {
 /// Reply in thread is offered on the remote events that are not thread replies themselves. Copy
 /// text is offered for messages, copy link for remote events, forward for remote messages,
 /// stickers and polls, view source for remote events, then remove for the own remote ones and
-/// report for the others'. An open poll the user sent has end poll after view source.
+/// report for the others'. An open poll the user sent has end poll after view source, and edit
+/// poll before it while nobody has voted.
 fn actions_for(event: &EventItem) -> Actions {
     let Some(is_message) = action_kind(&event.content) else {
         return Actions::default();
@@ -566,6 +579,9 @@ fn actions_for(event: &EventItem) -> Actions {
         actions.menu.push(MenuEntry::CopyLink);
         actions.menu.push(MenuEntry::Forward);
         actions.menu.push(MenuEntry::ViewSource);
+        if event.is_own && is_editable_poll(&event.content) {
+            actions.menu.push(MenuEntry::EditPoll);
+        }
         if event.is_own && is_open_poll(&event.content) {
             actions.menu.push(MenuEntry::EndPoll);
         }
@@ -582,6 +598,12 @@ fn actions_for(event: &EventItem) -> Actions {
 /// Whether the content is a poll that is still open.
 fn is_open_poll(content: &TimelineContent) -> bool {
     matches!(content, TimelineContent::Poll(poll) if !poll.ended)
+}
+
+/// Whether the content is a poll that is still open and has no vote yet: only such a poll
+/// can be edited.
+fn is_editable_poll(content: &TimelineContent) -> bool {
+    matches!(content, TimelineContent::Poll(poll) if !poll.ended && poll.total_votes == 0)
 }
 
 /// The actions of a thread reply: the options button, and the menu of copy link, forward,
@@ -602,6 +624,9 @@ fn thread_actions(event: &EventItem) -> Actions {
             MenuEntry::ViewSource,
         ],
     };
+    if event.is_own && is_editable_poll(&event.content) {
+        actions.menu.push(MenuEntry::EditPoll);
+    }
     if event.is_own && is_open_poll(&event.content) {
         actions.menu.push(MenuEntry::EndPoll);
     }
@@ -860,6 +885,12 @@ fn menu_item(target: &Target, entry: MenuEntry, event: &EventItem) -> Option<Ite
                 target: target.clone(),
                 sender: event.sender.clone(),
             },
+            false,
+        ),
+        MenuEntry::EditPoll => item(
+            t!("w11-action-edit-poll"),
+            Some(Icon::Edit),
+            Message::EditPoll(target.clone()),
             false,
         ),
         MenuEntry::EndPoll => item(
@@ -1500,6 +1531,65 @@ mod tests {
         assert!(!actions_for(&others).menu.contains(&MenuEntry::EndPoll));
     }
 
+    /// A poll of two answers, open, with the given number of votes, sent by the user.
+    fn own_poll_with_votes(total_votes: u64) -> EventItem {
+        let mut poll = poll_of(false);
+        poll.total_votes = total_votes;
+        remote("$poll", TimelineContent::Poll(poll), true)
+    }
+
+    #[test]
+    fn own_poll_without_votes_offers_edit_poll_before_end_poll() {
+        let event = own_poll_with_votes(0);
+        let actions = actions_for(&event);
+        let edit = actions.menu.iter().position(|e| *e == MenuEntry::EditPoll);
+        let end = actions.menu.iter().position(|e| *e == MenuEntry::EndPoll);
+        assert!(edit.is_some());
+        assert!(edit < end, "{:?}", actions.menu);
+    }
+
+    #[test]
+    fn edit_poll_is_hidden_once_voted_ended_or_not_own() {
+        let voted = own_poll_with_votes(3);
+        assert!(!actions_for(&voted).menu.contains(&MenuEntry::EditPoll));
+        let ended = remote("$poll", TimelineContent::Poll(poll_of(true)), true);
+        assert!(!actions_for(&ended).menu.contains(&MenuEntry::EditPoll));
+        let others = remote("$poll", TimelineContent::Poll(poll_of(false)), false);
+        assert!(!actions_for(&others).menu.contains(&MenuEntry::EditPoll));
+    }
+
+    #[test]
+    fn edit_poll_is_offered_in_a_thread_only_without_votes() {
+        let root = Surface::Thread(EventId::from("$root"));
+        let event = own_poll_with_votes(0);
+        assert!(
+            actions_in(&event, &root)
+                .menu
+                .contains(&MenuEntry::EditPoll)
+        );
+        let voted = own_poll_with_votes(1);
+        assert!(
+            !actions_in(&voted, &root)
+                .menu
+                .contains(&MenuEntry::EditPoll)
+        );
+    }
+
+    #[test]
+    fn edit_poll_queues_the_edit_poll_intent() {
+        let event = own_poll_with_votes(0);
+        let mut state = State::default();
+        state.update(Message::EditPoll(target(&event)));
+        assert_eq!(
+            state.take_intents(),
+            vec![Intent::EditPoll(MessageRef {
+                room: room(),
+                event: EventId::from("$poll"),
+                thread: None,
+            })]
+        );
+    }
+
     #[test]
     fn end_poll_is_offered_in_a_thread() {
         let root = EventId::from("$root");
@@ -1509,8 +1599,10 @@ mod tests {
             .menu
             .iter()
             .position(|e| *e == MenuEntry::ViewSource);
+        let edit = actions.menu.iter().position(|e| *e == MenuEntry::EditPoll);
         let end = actions.menu.iter().position(|e| *e == MenuEntry::EndPoll);
-        assert_eq!(end, source.map(|at| at + 1), "{:?}", actions.menu);
+        assert_eq!(edit, source.map(|at| at + 1), "{:?}", actions.menu);
+        assert_eq!(end, edit.map(|at| at + 1), "{:?}", actions.menu);
     }
 
     #[test]

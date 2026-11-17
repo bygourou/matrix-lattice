@@ -115,6 +115,12 @@ pub enum Intent {
     /// End the poll the user sent in the thread (the end poll dialog). The message carries the
     /// thread root.
     EndPoll(MessageRef),
+    /// Edit the poll the user sent in the thread (the create poll dialog in edit mode). The
+    /// message carries the thread root.
+    EditPoll(MessageRef),
+    /// A choice of a day separator's jump menu in the thread. The app runs it on the room's
+    /// timeline, which the thread view sits beside.
+    JumpByChoice(room::jump::Choice),
 }
 
 impl State {
@@ -223,6 +229,7 @@ impl State {
                         Some(Intent::Report { message, sender })
                     }
                     room::actions::Intent::EndPoll(message) => Some(Intent::EndPoll(message)),
+                    room::actions::Intent::EditPoll(message) => Some(Intent::EditPoll(message)),
                     // The thread's replies are offered no reply, edit or thread action: those
                     // belong to the room's timeline.
                     room::actions::Intent::Reply(_)
@@ -250,6 +257,11 @@ impl State {
                 event,
             ))) => {
                 self.intents.push(Intent::JumpTo(event));
+                Task::none()
+            }
+            Message::Tile(tiles::Message::Jump(choice)) => {
+                self.tiles.close_day_menu();
+                self.intents.push(Intent::JumpByChoice(choice));
                 Task::none()
             }
             Message::Tile(m) => self.tiles.update(m).map(Message::Tile),
@@ -674,6 +686,31 @@ mod tests {
         assert_eq!(
             state.take_intents(),
             vec![Intent::JumpTo(EventId::from("$quoted"))]
+        );
+    }
+
+    #[test]
+    fn thread_day_separator_offers_the_jump_menu() {
+        let mut state = State::default();
+        state.open(thread_room(), root("$root"));
+        state.take_outbox();
+        let _ = state.update(Message::Tile(tiles::Message::DayMenu(Some(86_400_000))));
+        assert_eq!(state.tiles.day_menu(), Some(86_400_000));
+    }
+
+    #[test]
+    fn thread_jump_choice_asks_the_app_for_the_room_jump() {
+        let mut state = State::default();
+        state.open(thread_room(), root("$root"));
+        state.take_outbox();
+        let _ = state.update(Message::Tile(tiles::Message::DayMenu(Some(86_400_000))));
+        let _ = state.update(Message::Tile(tiles::Message::Jump(
+            room::jump::Choice::Beginning,
+        )));
+        assert_eq!(state.tiles.day_menu(), None, "the menu closes on a choice");
+        assert_eq!(
+            state.take_intents(),
+            vec![Intent::JumpByChoice(room::jump::Choice::Beginning)]
         );
     }
 

@@ -15,6 +15,7 @@ pub mod source;
 use iced::Element;
 use iced::widget::text;
 use lattice_core::api::rooms::RoomSummary;
+use lattice_core::api::timeline::Poll;
 use lattice_core::api::{Command, Event, EventId, RoomId, UserId};
 
 use crate::t;
@@ -37,6 +38,7 @@ enum Shown {
     Source,
     Report,
     CreatePoll,
+    EditPoll,
     EndPoll,
     Help,
 }
@@ -112,6 +114,14 @@ impl State {
         self.shown = Some(Shown::CreatePoll);
     }
 
+    /// Opens the create poll dialog in edit mode, for the poll `message` the user sent, with
+    /// its current content `poll`.
+    pub fn open_edit_poll(&mut self, message: &MessageRef, poll: &Poll) {
+        self.close();
+        self.create_poll.open_edit(message, poll);
+        self.shown = Some(Shown::EditPoll);
+    }
+
     /// Opens the end poll dialog for the poll `message` the user sent.
     pub fn open_end_poll(&mut self, message: MessageRef) {
         self.close();
@@ -146,7 +156,7 @@ impl State {
                     self.close();
                 }
             }
-            Some(Shown::CreatePoll) => {
+            Some(Shown::CreatePoll) | Some(Shown::EditPoll) => {
                 self.create_poll.on_event(event);
                 if self.create_poll.is_done() {
                     self.close();
@@ -194,6 +204,7 @@ impl State {
             Some(Shown::Source) => t!("w11-source-title"),
             Some(Shown::Report) => t!("w11-report-title"),
             Some(Shown::CreatePoll) => t!("w11-poll-create-title"),
+            Some(Shown::EditPoll) => t!("w11-poll-edit-title"),
             Some(Shown::EndPoll) => t!("w11-poll-end-title"),
             Some(Shown::Help) => t!("w11-slash-help-title"),
             None => String::new(),
@@ -206,7 +217,9 @@ impl State {
             Some(Shown::Forward) => self.forward.view().map(Message::Forward),
             Some(Shown::Source) => self.source.view(),
             Some(Shown::Report) => self.report.view().map(Message::Report),
-            Some(Shown::CreatePoll) => self.create_poll.view().map(Message::CreatePoll),
+            Some(Shown::CreatePoll) | Some(Shown::EditPoll) => {
+                self.create_poll.view().map(Message::CreatePoll)
+            }
             Some(Shown::EndPoll) => self.end_poll.view().map(Message::EndPoll),
             Some(Shown::Help) => help::view(&self.help).map(Message::Help),
             None => text("").into(),
@@ -217,7 +230,7 @@ impl State {
 #[cfg(test)]
 mod tests {
     use lattice_core::api::rooms::RoomsEvt;
-    use lattice_core::api::timeline::{TimelineCmd, TimelineEvt};
+    use lattice_core::api::timeline::{PollAnswer, PollKind, TimelineCmd, TimelineEvt};
     use lattice_core::api::{Area, ErrorKind, RequestId};
 
     use super::*;
@@ -312,6 +325,36 @@ mod tests {
             other => panic!("unexpected commands {other:?}"),
         };
         assert!(state.is_open());
+        state.on_event(&Event::Timeline(TimelineEvt::Done { request }));
+        assert!(!state.is_open());
+    }
+
+    #[test]
+    fn edit_poll_dialog_has_its_title_and_closes_when_done() {
+        let answer = |text: &str| PollAnswer {
+            id: text.to_owned(),
+            text: text.to_owned(),
+            votes: 0,
+        };
+        let poll = Poll {
+            question: "Lunch?".to_owned(),
+            kind: PollKind::Disclosed,
+            max_selections: 1,
+            answers: vec![answer("pizza"), answer("sushi")],
+            total_votes: 0,
+            own_votes: Vec::new(),
+            ended: false,
+            edited: false,
+        };
+        let mut state = State::default();
+        state.open_edit_poll(&message(), &poll);
+        assert_eq!(state.title(), t!("w11-poll-edit-title"));
+        state.update(Message::CreatePoll(create_poll::Message::Send));
+        let commands = state.take_outbox();
+        let request = match &commands[..] {
+            [Command::Timeline(TimelineCmd::EditPoll { request, .. })] => *request,
+            other => panic!("unexpected commands {other:?}"),
+        };
         state.on_event(&Event::Timeline(TimelineEvt::Done { request }));
         assert!(!state.is_open());
     }

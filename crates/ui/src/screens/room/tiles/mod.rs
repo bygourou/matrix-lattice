@@ -184,8 +184,8 @@ pub enum Message {
     /// Opens (`Some`, with the timestamp of the day separator) or closes (`None`) the jump menu
     /// of a day separator.
     DayMenu(Option<u64>),
-    /// A choice of a day separator's jump menu. The room view runs it before it reaches the
-    /// tiles.
+    /// A choice of a day separator's jump menu. The room view (or the thread) runs it before it
+    /// reaches the tiles.
     Jump(jump::Choice),
     /// The pointer entered the message row of this id.
     Hover(TimelineItemId),
@@ -242,7 +242,8 @@ impl State {
             }
             Message::Poll(poll::Message::Vote { poll, answers }) => self.vote(poll, answers),
             Message::DayMenu(open) => self.day_menu = open,
-            // The room view takes the choice before it reaches the tiles, and closes the menu.
+            // The room view (or the thread) takes the choice before it reaches the tiles, and
+            // closes the menu.
             Message::Jump(_) => {}
             Message::Hover(id) => self.hovered = Some(id),
             // Leaving a row after entering the next one must not clear the next one.
@@ -369,6 +370,13 @@ impl State {
         self.day_menu = None;
     }
 
+    /// The timestamp of the day separator whose jump menu is open, for the tests of the screens
+    /// that hold the tiles.
+    #[cfg(test)]
+    pub fn day_menu(&self) -> Option<u64> {
+        self.day_menu
+    }
+
     /// Sets the account display settings and recomputes the hidden rows, the groups and the
     /// runs of `items` (the whole timeline) with them.
     pub fn set_prefs(&mut self, prefs: DisplayPrefs, items: &[TimelineItem]) {
@@ -471,8 +479,8 @@ impl State {
         let tokens = theme::active();
         match &item.kind {
             TimelineItemKind::Virtual(separator) => {
-                // The jumps are not offered in the thread view.
-                virtual_row(separator, self.day_menu, !self.thread_view, &tokens)
+                // The thread view offers the jumps too: a choice moves the room's timeline.
+                virtual_row(separator, self.day_menu, true, &tokens)
             }
             TimelineItemKind::Event(event) => match self.groups.group_of(&item.id) {
                 None => self.own_row(item, event, room, ext, ctx, &tokens),

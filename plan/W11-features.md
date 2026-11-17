@@ -382,9 +382,14 @@ F36, F21b, the W3 redaction signal (carried over unchanged, above). In W9's orde
   (now also `www.` links and links in brackets). Thread tiles were already on the rich path.
   Left: password registration on a server without MAS is a manual check (the testing stack
   always runs MAS); the preview dialog shows no room picture (no mxc image in dialogs yet).
-- [ ] **F42 Polls and jump, rest** (from F37, F38): poll edits; poll history dialog; an end shown
+- [x] **F42 Polls and jump, rest** (from F37, F38): poll edits; poll history dialog; an end shown
   only from the poll's sender (SDK `PollState` keeps no end sender); jump to date in threads;
   no calendar picker (W9: `iced_aw` is not turned on for one date field; the typed date stays).
+  F42a/F42b: `TimelineCmd::EditPoll` (own open poll, no votes seen) with an "Edit poll" menu entry
+  and the create dialog in edit mode; "(edited)" on poll tiles; `GetPollHistory` (opaque cursor,
+  30-day window widened by "Load more polls") and a right-panel Polls page (active / past); a
+  thread's day separators jump the main timeline. Left: in the live timeline an end from another
+  sender still closes the poll (SDK applies any `m.poll.end`); only the history checks the sender.
 - [ ] **F43 Polish from wave 7 gaps**: draft attachments (SDK `DraftAttachment`); a core drain on
   shutdown so the quit-time draft save lands; Esc with search open leaves a pending composer
   reply alone; help list scrollable by keyboard; `/roomavatar <mxc>`; manual check of decrypted

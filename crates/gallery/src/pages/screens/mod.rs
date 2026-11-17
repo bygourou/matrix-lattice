@@ -11,6 +11,7 @@ pub mod explore_rooms;
 pub mod message_dialogs;
 pub mod quick_switcher;
 pub mod right_panel;
+pub mod right_panel_polls;
 pub mod room;
 pub mod room_actions;
 pub mod room_decorations;
@@ -41,6 +42,7 @@ pub fn all() -> Vec<Page> {
         room_tiles::page(),
         room_decorations::page(),
         right_panel::page(),
+        right_panel_polls::page(),
         room_actions::page(),
         message_dialogs::page(),
         search::page(),

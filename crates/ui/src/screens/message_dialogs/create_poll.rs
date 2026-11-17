@@ -1,12 +1,16 @@
 //! Create poll dialog (W11, F33b): asks a question and two or more answers, then sends the poll
 //! to the room. An open poll shows its votes as they come; a closed poll shows them once it
 //! ends. The poll takes one answer per voter. A failed send keeps the form filled in.
+//!
+//! The same form edits a poll the user sent, while nobody has voted: it is prefilled with the
+//! poll, and the send replaces the poll.
 
 use iced::widget::{Space, column, row, text};
 use iced::{Alignment, Element, Length};
-use lattice_core::api::timeline::{PollKind, TimelineCmd, TimelineEvt};
+use lattice_core::api::timeline::{EventKey, Poll, PollKind, TimelineCmd, TimelineEvt};
 use lattice_core::api::{Command, Event, EventId, RequestId, RoomId};
 
+use crate::screens::message_dialogs::MessageRef;
 use crate::t;
 use crate::theme;
 use crate::widgets::button;
@@ -26,6 +30,8 @@ pub struct State {
     room: Option<RoomId>,
     /// The thread root the poll is sent in, `None` for the main timeline.
     thread: Option<EventId>,
+    /// The poll being edited, `None` when the dialog sends a new poll.
+    edit_of: Option<EventId>,
     /// The question typed.
     question: String,
     /// The answers typed, in order: at least [`MIN_ANSWERS`] while the dialog is open.
@@ -82,6 +88,25 @@ impl State {
         self.thread = thread;
     }
 
+    /// Opens the dialog to edit the poll `message` with the content `poll`: the form starts
+    /// with its question, answers and poll type.
+    pub fn open_edit(&mut self, message: &MessageRef, poll: &Poll) {
+        self.reset();
+        self.room = Some(message.room.clone());
+        self.thread = message.thread.clone();
+        self.edit_of = Some(message.event.clone());
+        self.question = poll.question.clone();
+        self.options = poll
+            .answers
+            .iter()
+            .map(|answer| answer.text.clone())
+            .collect();
+        while self.options.len() < MIN_ANSWERS {
+            self.options.push(String::new());
+        }
+        self.closed = poll.kind == PollKind::Undisclosed;
+    }
+
     /// Closes the dialog. Commands already queued are still sent.
     pub fn close(&mut self) {
         self.reset();
@@ -96,6 +121,11 @@ impl State {
     pub fn on_event(&mut self, event: &Event) {
         match event {
             Event::Timeline(TimelineEvt::Queued { request, .. })
+                if self.phase == Phase::Sending(*request) =>
+            {
+                self.phase = Phase::Done;
+            }
+            Event::Timeline(TimelineEvt::Done { request })
                 if self.phase == Phase::Sending(*request) =>
             {
                 self.phase = Phase::Done;
@@ -234,10 +264,15 @@ impl State {
                 body.push(text(t!("w11-poll-create-failed")).color(colors.text_critical_primary));
         }
 
+        let submit = if self.edit_of.is_some() {
+            t!("w11-poll-save")
+        } else {
+            t!("w11-poll-create")
+        };
         let actions = row![
             Space::new().width(Length::Fill),
             button::secondary(&t!("w11-poll-cancel"), Some(Message::Cancel)),
-            button::primary(&t!("w11-poll-create"), (!sending).then_some(Message::Send)),
+            button::primary(&submit, (!sending).then_some(Message::Send)),
         ]
         .spacing(tokens.space.x2);
 
@@ -267,15 +302,29 @@ impl State {
             return;
         }
         let request = RequestId::next();
-        self.outbox.push(Command::Timeline(TimelineCmd::SendPoll {
-            request,
-            room,
-            thread: self.thread.clone(),
-            question,
-            answers,
-            kind: self.kind(),
-            max_selections: 1,
-        }));
+        let kind = self.kind();
+        let command = match &self.edit_of {
+            Some(event) => TimelineCmd::EditPoll {
+                request,
+                room,
+                thread: self.thread.clone(),
+                poll: EventKey::Remote(event.clone()),
+                question,
+                answers,
+                kind,
+                max_selections: 1,
+            },
+            None => TimelineCmd::SendPoll {
+                request,
+                room,
+                thread: self.thread.clone(),
+                question,
+                answers,
+                kind,
+                max_selections: 1,
+            },
+        };
+        self.outbox.push(Command::Timeline(command));
         self.phase = Phase::Sending(request);
         self.invalid = false;
     }
@@ -293,6 +342,7 @@ impl State {
     fn reset(&mut self) {
         self.room = None;
         self.thread = None;
+        self.edit_of = None;
         self.question.clear();
         self.options = vec![String::new(); MIN_ANSWERS];
         self.closed = false;
@@ -303,6 +353,7 @@ impl State {
 
 #[cfg(test)]
 mod tests {
+    use lattice_core::api::timeline::PollAnswer;
     use lattice_core::api::{Area, ErrorKind};
 
     use super::*;
@@ -512,5 +563,116 @@ mod tests {
         state.update(Message::Send);
         state.update(Message::QuestionChanged("Dinner?".to_owned()));
         assert!(matches!(state.phase, Phase::Sending(_)));
+    }
+
+    fn edit_message() -> MessageRef {
+        MessageRef {
+            room: room(),
+            event: EventId::from("$poll"),
+            thread: None,
+        }
+    }
+
+    /// A poll of the given answers and kind, with no vote.
+    fn poll_of(answers: &[&str], kind: PollKind) -> Poll {
+        Poll {
+            question: "Lunch?".to_owned(),
+            kind,
+            max_selections: 1,
+            answers: answers
+                .iter()
+                .map(|text| PollAnswer {
+                    id: (*text).to_owned(),
+                    text: (*text).to_owned(),
+                    votes: 0,
+                })
+                .collect(),
+            total_votes: 0,
+            own_votes: Vec::new(),
+            ended: false,
+            edited: false,
+        }
+    }
+
+    #[test]
+    fn edit_opens_prefilled_with_the_poll() {
+        let mut state = State::default();
+        let poll = poll_of(&["pizza", "sushi", "ramen"], PollKind::Undisclosed);
+        state.open_edit(&edit_message(), &poll);
+        assert_eq!(state.question, "Lunch?");
+        assert_eq!(
+            state.options,
+            vec!["pizza".to_owned(), "sushi".to_owned(), "ramen".to_owned()]
+        );
+        assert!(state.closed);
+        assert_eq!(state.edit_of, Some(EventId::from("$poll")));
+    }
+
+    #[test]
+    fn edit_send_queues_edit_poll_for_the_poll() {
+        let mut state = State::default();
+        let poll = poll_of(&["pizza", "sushi"], PollKind::Disclosed);
+        state.open_edit(&edit_message(), &poll);
+        state.update(Message::QuestionChanged("Dinner?".to_owned()));
+        state.update(Message::Send);
+        let commands = state.take_outbox();
+        match &commands[..] {
+            [
+                Command::Timeline(TimelineCmd::EditPoll {
+                    poll,
+                    question,
+                    answers,
+                    kind,
+                    thread,
+                    ..
+                }),
+            ] => {
+                assert_eq!(poll, &EventKey::Remote(EventId::from("$poll")));
+                assert_eq!(question, "Dinner?");
+                assert_eq!(answers, &vec!["pizza".to_owned(), "sushi".to_owned()]);
+                assert_eq!(*kind, PollKind::Disclosed);
+                assert_eq!(thread, &None);
+            }
+            other => panic!("unexpected commands {other:?}"),
+        }
+    }
+
+    #[test]
+    fn done_closes_the_edit_dialog() {
+        let mut state = State::default();
+        let poll = poll_of(&["pizza", "sushi"], PollKind::Disclosed);
+        state.open_edit(&edit_message(), &poll);
+        state.update(Message::Send);
+        let (request, _, _, _) = send_of_edit(&mut state);
+        state.on_event(&Event::Timeline(TimelineEvt::Done { request }));
+        assert!(state.is_done());
+    }
+
+    #[test]
+    fn opening_a_new_poll_after_an_edit_sends_a_new_poll() {
+        let mut state = State::default();
+        let poll = poll_of(&["pizza", "sushi"], PollKind::Disclosed);
+        state.open_edit(&edit_message(), &poll);
+        state.open(room(), None);
+        assert_eq!(state.edit_of, None);
+        fill(&mut state, "Lunch?", &["pizza", "sushi"]);
+        state.update(Message::Send);
+        let _ = send_of(&mut state);
+    }
+
+    /// The request, question, answers and kind of the edit command of the outbox.
+    fn send_of_edit(state: &mut State) -> (RequestId, String, Vec<String>, PollKind) {
+        let commands = state.take_outbox();
+        assert_eq!(commands.len(), 1, "one command expected: {commands:?}");
+        match &commands[0] {
+            Command::Timeline(TimelineCmd::EditPoll {
+                request,
+                question,
+                answers,
+                kind,
+                ..
+            }) => (*request, question.clone(), answers.clone(), *kind),
+            other => panic!("unexpected command {other:?}"),
+        }
     }
 }

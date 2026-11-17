@@ -1,9 +1,15 @@
-//! Polls (F33a, MSC3381): creating one, voting on it, closing it, and the view of its votes.
+//! Polls (F33a, MSC3381): creating one, editing it, voting on it, closing it, the view of its
+//! votes, and the poll history of a room.
 
-use std::collections::HashSet;
-use std::sync::Arc;
+use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::{SystemTime, UNIX_EPOCH};
 
-use matrix_sdk::ruma::events::AnyMessageLikeEventContent;
+use matrix_sdk::deserialized_responses::TimelineEvent;
+use matrix_sdk::room::MessagesOptions;
+use matrix_sdk::room::edit::EditedContent;
+use matrix_sdk::ruma::api::client::filter::RoomEventFilter;
+use matrix_sdk::ruma::events::message::TextContentBlock;
 use matrix_sdk::ruma::events::poll::start::PollKind as SdkPollKind;
 use matrix_sdk::ruma::events::poll::unstable_end::UnstablePollEndEventContent;
 use matrix_sdk::ruma::events::poll::unstable_response::UnstablePollResponseEventContent;
@@ -11,15 +17,23 @@ use matrix_sdk::ruma::events::poll::unstable_start::{
     NewUnstablePollStartEventContent, UnstablePollAnswer, UnstablePollAnswers,
     UnstablePollStartContentBlock, UnstablePollStartEventContent,
 };
-use matrix_sdk::ruma::{EventId as SdkEventId, OwnedEventId, UInt, UserId as SdkUserId};
+use matrix_sdk::ruma::events::room::message::{Relation, RelationWithoutReplacement};
+use matrix_sdk::ruma::events::{
+    AnyMessageLikeEventContent, AnySyncMessageLikeEvent, AnySyncTimelineEvent, SyncMessageLikeEvent,
+};
+use matrix_sdk::ruma::{
+    EventId as SdkEventId, MilliSecondsSinceUnixEpoch, OwnedEventId, OwnedUserId, UInt,
+    UserId as SdkUserId, uint,
+};
 use matrix_sdk_ui::timeline::{PollState, Timeline};
 
-use crate::api::timeline::{EventKey, Poll, PollAnswer, PollKind, TimelineEvt};
-use crate::api::{Area, ErrorKind, Event, EventId, RequestId, RoomId};
+use crate::api::timeline::{EventKey, Poll, PollAnswer, PollKind, PollSummary, TimelineEvt};
+use crate::api::{Area, ErrorKind, Event, EventId, RequestId, RoomId, UserId};
 use crate::ctx::CoreCtx;
 
+use super::key::item_id;
 use super::registry::Registry;
-use super::{TimelineError, registry};
+use super::{TimelineError, registry, room_lists};
 
 /// Fewest answers a poll can have.
 const MIN_ANSWERS: usize = 2;
@@ -27,6 +41,21 @@ const MIN_ANSWERS: usize = 2;
 const MAX_ANSWERS: usize = 20;
 /// The fallback text of a poll that is closed.
 const ENDED_TEXT: &str = "The poll has ended.";
+/// Server pages one `GetPollHistory` reads, at most: bounds the work of a command.
+const MAX_HISTORY_PAGES: usize = 10;
+/// Open poll-history walks kept for `GetPollHistory { from }`: the oldest is dropped beyond this.
+const MAX_CURSORS: usize = 16;
+/// Milliseconds in a day.
+const DAY_MS: u64 = 86_400_000;
+/// The types of poll starts and poll ends, stable and unstable. A poll edit has the start type.
+const POLL_TYPES: [&str; 4] = [
+    "m.poll.start",
+    "org.matrix.msc3381.poll.start",
+    "m.poll.end",
+    "org.matrix.msc3381.poll.end",
+];
+/// The type of an encrypted event: a poll in an encrypted room is read from it, decrypted.
+const ENCRYPTED_TYPE: &str = "m.room.encrypted";
 
 /// The fields of `TimelineCmd::SendPoll`.
 pub(super) struct NewPoll {
@@ -40,7 +69,21 @@ pub(super) struct NewPoll {
     pub max_selections: u64,
 }
 
-/// What the vote and end commands need to know about the poll they target.
+/// The fields of `TimelineCmd::EditPoll`.
+pub(super) struct PollEdit {
+    pub request: RequestId,
+    pub room: RoomId,
+    /// The thread root when the poll is in a thread.
+    pub thread: Option<EventId>,
+    /// The poll (`EventKey::Remote`).
+    pub poll: EventKey,
+    pub question: String,
+    pub answers: Vec<String>,
+    pub kind: PollKind,
+    pub max_selections: u64,
+}
+
+/// What the vote, end and edit commands need to know about the poll they target.
 #[derive(Debug)]
 struct PollTarget {
     /// The ids of the answers, in the order the poll gave them.
@@ -51,6 +94,8 @@ struct PollTarget {
     ended: bool,
     /// The logged-in user sent the poll.
     is_own: bool,
+    /// Someone has voted on the poll.
+    has_votes: bool,
 }
 
 /// The view of `poll`: the votes counted per answer. `own_user` (when known) marks the
@@ -109,13 +154,14 @@ fn invalid(reason: &str) -> ErrorKind {
     ErrorKind::Other(reason.to_owned())
 }
 
-/// The `m.poll.start` content of a new poll, or the reason it is invalid.
-fn start_content(
+/// The fallback text and the start block of a poll, or the reason it is invalid. A new poll and
+/// an edit of one share them.
+fn start_parts(
     question: &str,
     answers: &[String],
     kind: PollKind,
     max_selections: u64,
-) -> Result<AnyMessageLikeEventContent, ErrorKind> {
+) -> Result<(String, UnstablePollStartContentBlock), ErrorKind> {
     let question = question.trim();
     if question.is_empty() {
         return Err(invalid("empty poll question"));
@@ -156,11 +202,36 @@ fn start_content(
         .map(|(index, text)| format!("{}. {text}", index + 1))
         .collect();
     let fallback = format!("{question}\n{}", lines.join("\n"));
+    Ok((fallback, block))
+}
+
+/// The `m.poll.start` content of a new poll, or the reason it is invalid.
+fn start_content(
+    question: &str,
+    answers: &[String],
+    kind: PollKind,
+    max_selections: u64,
+) -> Result<AnyMessageLikeEventContent, ErrorKind> {
+    let (fallback, block) = start_parts(question, answers, kind, max_selections)?;
     Ok(AnyMessageLikeEventContent::UnstablePollStart(
         UnstablePollStartEventContent::New(NewUnstablePollStartEventContent::plain_text(
             fallback, block,
         )),
     ))
+}
+
+/// A timestamp in milliseconds since the Unix epoch.
+fn millis(ts: MilliSecondsSinceUnixEpoch) -> u64 {
+    u64::from(ts.0)
+}
+
+/// The current time, in milliseconds since the Unix epoch.
+fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |elapsed| {
+            u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX)
+        })
 }
 
 /// The event ID of the poll `key` points to. Only a poll the server has can be answered.
@@ -192,6 +263,7 @@ async fn poll_target(timeline: &Timeline, poll: &SdkEventId) -> Result<PollTarge
         max_selections: results.max_selections,
         ended: results.end_time.is_some(),
         is_own: item.is_own(),
+        has_votes: results.votes.values().any(|voters| !voters.is_empty()),
     })
 }
 
@@ -224,6 +296,21 @@ fn check_end(poll: &PollTarget) -> Result<(), ErrorKind> {
     }
     if poll.ended {
         return Err(invalid("the poll has already ended"));
+    }
+    Ok(())
+}
+
+/// Whether `poll` can be edited: the logged-in user sent it, it is still open, and nobody has
+/// voted yet, so no vote refers to answers that are about to change.
+fn check_edit(poll: &PollTarget) -> Result<(), ErrorKind> {
+    if !poll.is_own {
+        return Err(invalid("only the sender can edit the poll"));
+    }
+    if poll.ended {
+        return Err(invalid("the poll has ended"));
+    }
+    if poll.has_votes {
+        return Err(invalid("the poll has votes"));
     }
     Ok(())
 }
@@ -345,6 +432,32 @@ async fn queue_end(
     send_in_current(reg, ctx, room, content).await
 }
 
+/// Checks an edit against the poll it targets, in `thread` or in the room, then replaces the poll
+/// in that timeline. The replacement goes through the send queue like a message edit.
+async fn queue_edit(reg: &Registry, ctx: &CoreCtx, edit: &PollEdit) -> Result<(), ErrorKind> {
+    let poll = remote_poll(&edit.poll)?;
+    let (fallback_text, new_content) = start_parts(
+        &edit.question,
+        &edit.answers,
+        edit.kind,
+        edit.max_selections,
+    )?;
+    let shown = shown_timeline(reg, ctx, &edit.room, edit.thread.as_ref()).await?;
+    let target = poll_target(&shown, &poll).await?;
+    check_edit(&target)?;
+    let item = item_id(&edit.poll)?;
+    shown
+        .edit(
+            &item,
+            EditedContent::PollStart {
+                fallback_text,
+                new_content,
+            },
+        )
+        .await
+        .map_err(|err| TimelineError::from(err).kind())
+}
+
 /// Handles `TimelineCmd::SendPoll`: answers `Queued`, or an error when nothing was queued.
 pub(super) async fn send(reg: &Registry, poll: NewPoll, ctx: &CoreCtx) {
     let NewPoll {
@@ -393,6 +506,374 @@ pub(super) async fn end(
     done(ctx, request, result);
 }
 
+/// Handles `TimelineCmd::EditPoll`: answers `Done`.
+pub(super) async fn edit(reg: &Registry, poll: PollEdit, ctx: &CoreCtx) {
+    let result = queue_edit(reg, ctx, &poll).await;
+    done(ctx, poll.request, result);
+}
+
+/// The polls of one call of the history, and where the call stops.
+struct History {
+    /// The polls read, newest first.
+    polls: Vec<PollSummary>,
+    /// The opaque id of the cursor that resumes the walk, when it stopped before the room's start
+    /// and before the end of the window.
+    next: Option<String>,
+    /// The start of the room was reached.
+    reached_start: bool,
+}
+
+/// Where a walk of the poll history stopped, kept so that the next call resumes it.
+#[derive(Clone, Debug)]
+struct Cursor {
+    /// Order of creation: the lowest is the oldest.
+    seq: u64,
+    /// The room walked.
+    room: RoomId,
+    /// The server's token for the next older page.
+    server_token: String,
+    /// What the walk read so far, which the polls read later need.
+    scan: Scan,
+}
+
+/// The cursors of the poll histories, shared by the commands of one core.
+#[derive(Debug, Default)]
+pub(super) struct PollCursors {
+    book: Mutex<CursorBook>,
+}
+
+/// The open cursors, by id.
+#[derive(Debug, Default)]
+struct CursorBook {
+    /// The sequence number of the next cursor.
+    next_seq: u64,
+    cursors: HashMap<String, Cursor>,
+}
+
+impl PollCursors {
+    /// The book. A poisoned lock still holds valid entries, so it is used as it is.
+    fn book(&self) -> MutexGuard<'_, CursorBook> {
+        self.book.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Stores a walk that stopped before `server_token` and returns its id. Beyond `MAX_CURSORS`
+    /// the oldest cursor is dropped.
+    fn insert(&self, room: &RoomId, server_token: String, scan: Scan) -> String {
+        let mut book = self.book();
+        let seq = book.next_seq;
+        book.next_seq = seq.saturating_add(1);
+        let id = seq.to_string();
+        book.cursors.insert(
+            id.clone(),
+            Cursor {
+                seq,
+                room: room.clone(),
+                server_token,
+                scan,
+            },
+        );
+        while book.cursors.len() > MAX_CURSORS {
+            let oldest = book
+                .cursors
+                .iter()
+                .min_by_key(|(_, cursor)| cursor.seq)
+                .map(|(id, _)| id.clone());
+            let Some(oldest) = oldest else { break };
+            book.cursors.remove(&oldest);
+        }
+        id
+    }
+
+    /// The token and the scan of the walk `id` of `room`. They are copied, not taken: the cursor
+    /// stays valid, so a call that fails can be retried.
+    fn resume(&self, id: &str, room: &RoomId) -> Result<(String, Scan), ErrorKind> {
+        match self.book().cursors.get(id) {
+            Some(cursor) if cursor.room == *room => {
+                Ok((cursor.server_token.clone(), cursor.scan.clone()))
+            }
+            _ => Err(invalid("unknown poll history cursor")),
+        }
+    }
+}
+
+/// A poll start read, resolved into a `PollSummary` when its call ends.
+#[derive(Clone, Debug)]
+struct Start {
+    id: OwnedEventId,
+    sender: OwnedUserId,
+    /// When the poll was sent, in milliseconds since the Unix epoch.
+    ts: u64,
+    question: String,
+    /// The thread root, when the poll is in a thread.
+    thread: Option<OwnedEventId>,
+}
+
+/// What a walk of the poll history has read, newest events first. The edits and the ends are
+/// kept across calls: a poll's edits and end are newer than its start, so a later call needs them.
+#[derive(Clone, Debug, Default)]
+struct Scan {
+    /// The poll starts read by the current call, newest first. Drained into its answer.
+    starts: Vec<Start>,
+    /// The questions of the edits read, by the poll each one replaces, with the editor.
+    edits: HashMap<OwnedEventId, Vec<(OwnedUserId, String)>>,
+    /// The polls ended, by the poll and the sender of the end.
+    ends: HashSet<(OwnedEventId, OwnedUserId)>,
+}
+
+/// The question text of a stable poll: its plain text, else its first text representation.
+fn text_of(block: &TextContentBlock) -> String {
+    block
+        .find_plain()
+        .or_else(|| block.first().map(|text| text.body.as_str()))
+        .unwrap_or_default()
+        .to_owned()
+}
+
+impl Scan {
+    /// Reads one page of events, newest first. An event older than `cutoff` (in milliseconds) is
+    /// skipped, and a later one may still be inside the window: events are not always in time
+    /// order. Returns whether any event is inside the window: an empty page, or one whose events
+    /// are all older, ends the walk.
+    fn page(&mut self, events: &[TimelineEvent], cutoff: u64) -> bool {
+        let mut in_window = false;
+        for event in events {
+            if event.timestamp().is_some_and(|ts| millis(ts) < cutoff) {
+                continue;
+            }
+            in_window = true;
+            // An event that does not parse, or is still encrypted for the client, is no poll.
+            if let Ok(AnySyncTimelineEvent::MessageLike(message)) = event.raw().deserialize() {
+                self.message(message);
+            }
+        }
+        in_window
+    }
+
+    /// Reads one message-like event: a poll start, an edit of a poll, or the end of a poll.
+    fn message(&mut self, event: AnySyncMessageLikeEvent) {
+        match event {
+            AnySyncMessageLikeEvent::PollStart(SyncMessageLikeEvent::Original(ev)) => {
+                match &ev.content.relates_to {
+                    Some(Relation::Replacement(edit)) => {
+                        let question = text_of(&edit.new_content.poll.question.text);
+                        self.edit(&edit.event_id, &ev.sender, question);
+                    }
+                    relation => {
+                        let thread = match relation {
+                            Some(Relation::Thread(thread)) => Some(thread.event_id.clone()),
+                            _ => None,
+                        };
+                        let question = text_of(&ev.content.poll.question.text);
+                        self.start(
+                            &ev.event_id,
+                            &ev.sender,
+                            ev.origin_server_ts,
+                            question,
+                            thread,
+                        );
+                    }
+                }
+            }
+            AnySyncMessageLikeEvent::UnstablePollStart(SyncMessageLikeEvent::Original(ev)) => {
+                match &ev.content {
+                    UnstablePollStartEventContent::New(new) => {
+                        let thread = match &new.relates_to {
+                            Some(RelationWithoutReplacement::Thread(thread)) => {
+                                Some(thread.event_id.clone())
+                            }
+                            _ => None,
+                        };
+                        let question = new.poll_start.question.text.clone();
+                        self.start(
+                            &ev.event_id,
+                            &ev.sender,
+                            ev.origin_server_ts,
+                            question,
+                            thread,
+                        );
+                    }
+                    UnstablePollStartEventContent::Replacement(edit) => {
+                        let question = edit.relates_to.new_content.poll_start.question.text.clone();
+                        self.edit(&edit.relates_to.event_id, &ev.sender, question);
+                    }
+                    _ => {}
+                }
+            }
+            AnySyncMessageLikeEvent::PollEnd(SyncMessageLikeEvent::Original(ev)) => {
+                self.ends
+                    .insert((ev.content.relates_to.event_id.clone(), ev.sender.clone()));
+            }
+            AnySyncMessageLikeEvent::UnstablePollEnd(SyncMessageLikeEvent::Original(ev)) => {
+                self.ends
+                    .insert((ev.content.relates_to.event_id.clone(), ev.sender.clone()));
+            }
+            _ => {}
+        }
+    }
+
+    /// Records an edit of the poll `poll` by `editor`, with the question it gives.
+    fn edit(&mut self, poll: &OwnedEventId, editor: &OwnedUserId, question: String) {
+        self.edits
+            .entry(poll.clone())
+            .or_default()
+            .push((editor.clone(), question));
+    }
+
+    /// Records the poll `id` sent by `sender` at `ts`. It is resolved by `take_polls` at the end
+    /// of the call, once every event of the page is read, so that an edit or an end on the same
+    /// page counts whatever its position.
+    fn start(
+        &mut self,
+        id: &OwnedEventId,
+        sender: &OwnedUserId,
+        ts: MilliSecondsSinceUnixEpoch,
+        question: String,
+        thread: Option<OwnedEventId>,
+    ) {
+        self.starts.push(Start {
+            id: id.clone(),
+            sender: sender.clone(),
+            ts: millis(ts),
+            question,
+            thread,
+        });
+    }
+
+    /// The polls started since the last call, newest first. The question is the latest one
+    /// their sender gave, and `ended` tells whether their sender ended them.
+    fn take_polls(&mut self) -> Vec<PollSummary> {
+        let starts = std::mem::take(&mut self.starts);
+        let edits = &self.edits;
+        let ends = &self.ends;
+        starts
+            .into_iter()
+            .map(|start| {
+                let question = edits
+                    .get(&start.id)
+                    .and_then(|edits| edits.iter().find(|(editor, _)| *editor == start.sender))
+                    .map_or(start.question, |(_, text)| text.clone());
+                PollSummary {
+                    event: EventId::from(start.id.as_str()),
+                    sender: UserId::from(start.sender.as_str()),
+                    question,
+                    ts: start.ts,
+                    ended: ends.contains(&(start.id.clone(), start.sender.clone())),
+                    thread: start
+                        .thread
+                        .as_ref()
+                        .map(|root| EventId::from(root.as_str())),
+                }
+            })
+            .collect()
+    }
+}
+
+/// The filter of the poll history: poll starts and ends. In an encrypted room the server cannot
+/// see the types inside, so the encrypted events are asked for and read after decryption.
+fn poll_filter(encrypted: bool) -> RoomEventFilter {
+    let mut types: Vec<String> = POLL_TYPES.iter().map(|kind| (*kind).to_owned()).collect();
+    if encrypted {
+        types.push(ENCRYPTED_TYPE.to_owned());
+    }
+    let mut filter = RoomEventFilter::default();
+    filter.types = Some(types);
+    filter
+}
+
+/// Reads the polls of `room` sent within the last `days` days, in at most `max_pages` server
+/// pages. `from` is the cursor of an earlier call (`None` starts at the live end of the room).
+/// `now` is the current time.
+async fn read_history(
+    ctx: &CoreCtx,
+    cursors: &PollCursors,
+    room: &RoomId,
+    days: u32,
+    from: Option<String>,
+    now: u64,
+    max_pages: usize,
+) -> Result<History, ErrorKind> {
+    if days == 0 {
+        return Err(invalid("the history covers at least one day"));
+    }
+    // A cursor is copied, not taken: a call that fails below can be retried with it.
+    let (mut token, mut scan) = match from.as_deref() {
+        Some(id) => {
+            let (token, scan) = cursors.resume(id, room)?;
+            (Some(token), scan)
+        }
+        None => (None, Scan::default()),
+    };
+    let found = room_lists::find_room(room, ctx).map_err(|err| err.kind())?;
+    let encrypted = found.encryption_state().is_encrypted();
+    let cutoff = now.saturating_sub(u64::from(days) * DAY_MS);
+    for _ in 0..max_pages {
+        let mut options = MessagesOptions::backward().from(token.as_deref());
+        options.limit = uint!(50);
+        options.filter = poll_filter(encrypted);
+        let page = found
+            .messages(options)
+            .await
+            .map_err(|err| TimelineError::from(err).kind())?;
+        let in_window = scan.page(&page.chunk, cutoff);
+        // The window ends with a page that has nothing inside it, and the room's start with a
+        // page that names no older one.
+        let end = page.end;
+        if !in_window {
+            return Ok(History {
+                polls: scan.take_polls(),
+                next: None,
+                reached_start: end.is_none(),
+            });
+        }
+        match end {
+            None => {
+                return Ok(History {
+                    polls: scan.take_polls(),
+                    next: None,
+                    reached_start: true,
+                });
+            }
+            // The token of the page just read: the server repeats itself, so the walk stops here.
+            Some(end) if token.as_deref() == Some(end.as_str()) => {
+                return Ok(History {
+                    polls: scan.take_polls(),
+                    next: None,
+                    reached_start: false,
+                });
+            }
+            Some(end) => token = Some(end),
+        }
+    }
+    let polls = scan.take_polls();
+    // The page cap was hit: the walk resumes from the next older page.
+    let next = token.map(|server_token| cursors.insert(room, server_token, scan));
+    Ok(History {
+        polls,
+        next,
+        reached_start: false,
+    })
+}
+
+/// Handles `TimelineCmd::GetPollHistory`: answers `PollHistory`, or the error the read hit.
+pub(super) async fn history(
+    request: RequestId,
+    room: RoomId,
+    days: u32,
+    from: Option<String>,
+    cursors: &PollCursors,
+    ctx: &CoreCtx,
+) {
+    match read_history(ctx, cursors, &room, days, from, now_ms(), MAX_HISTORY_PAGES).await {
+        Ok(read) => ctx.emit(Event::Timeline(TimelineEvt::PollHistory {
+            request,
+            polls: read.polls,
+            next: read.next,
+            reached_start: read.reached_start,
+        })),
+        Err(kind) => ctx.error(Area::Timeline, Some(request), kind),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::future::Future;
@@ -408,7 +889,7 @@ mod tests {
     use serde::Serialize;
     use serde_json::{Value, json};
     use tokio::sync::broadcast;
-    use wiremock::matchers::{method, path, path_regex};
+    use wiremock::matchers::{method, path, path_regex, query_param, query_param_is_missing};
     use wiremock::{Mock, ResponseTemplate};
 
     use super::*;
@@ -484,11 +965,17 @@ mod tests {
 
     /// A poll by `sender` in `ROOM`, with two answers and `max_selections` selections.
     fn poll_start(sender: &str, max_selections: u64) -> Value {
+        poll_at(POLL, sender, 1_700_000_000_000, max_selections)
+    }
+
+    /// A poll `id` by `sender` sent at `ts`, in `ROOM`, with two answers and `max_selections`
+    /// selections.
+    fn poll_at(id: &str, sender: &str, ts: u64, max_selections: u64) -> Value {
         json!({
             "type": "org.matrix.msc3381.poll.start",
-            "event_id": POLL,
+            "event_id": id,
             "sender": sender,
-            "origin_server_ts": 1_700_000_000_000u64,
+            "origin_server_ts": ts,
             "content": {
                 "org.matrix.msc3381.poll.start": {
                     "question": { "org.matrix.msc1767.text": "Lunch?" },
@@ -517,14 +1004,33 @@ mod tests {
 
     /// The end of `POLL` by `sender`.
     fn poll_end(sender: &str) -> Value {
+        end_at("$end:localhost", sender, 1_700_000_000_001, POLL)
+    }
+
+    /// An end `id` by `sender`, sent at `ts`, of the poll `poll`.
+    fn end_at(id: &str, sender: &str, ts: u64, poll: &str) -> Value {
         json!({
             "type": "org.matrix.msc3381.poll.end",
-            "event_id": "$end:localhost",
+            "event_id": id,
             "sender": sender,
-            "origin_server_ts": 1_700_000_000_001u64,
+            "origin_server_ts": ts,
             "content": {
                 "org.matrix.msc1767.text": ENDED_TEXT,
                 "org.matrix.msc3381.poll.end": {},
+                "m.relates_to": { "rel_type": "m.reference", "event_id": poll }
+            }
+        })
+    }
+
+    /// A vote by `sender` for `answer` on `POLL`.
+    fn poll_vote(sender: &str, answer: &str) -> Value {
+        json!({
+            "type": "org.matrix.msc3381.poll.response",
+            "event_id": "$vote:localhost",
+            "sender": sender,
+            "origin_server_ts": 1_700_000_000_002u64,
+            "content": {
+                "org.matrix.msc3381.poll.response": { "answers": [answer] },
                 "m.relates_to": { "rel_type": "m.reference", "event_id": POLL }
             }
         })
@@ -1195,5 +1701,572 @@ mod tests {
         assert_eq!(event["type"], "org.matrix.msc3381.poll.end");
         assert_eq!(event["content"]["m.relates_to"]["event_id"], POLL);
         assert_eq!(event["content"]["m.relates_to"]["rel_type"], "m.reference");
+    }
+
+    /// The edit of `POLL` the edit tests send: the question `Tea?` and two answers.
+    fn poll_edit(request: RequestId) -> PollEdit {
+        PollEdit {
+            request,
+            room: RoomId::from(ROOM),
+            thread: None,
+            poll: poll_key(),
+            question: "Tea?".to_owned(),
+            answers: vec!["Tea".to_owned(), "Coffee".to_owned()],
+            kind: PollKind::Disclosed,
+            max_selections: 1,
+        }
+    }
+
+    #[tokio::test]
+    async fn edit_poll_replaces_question_and_answers() {
+        let f = fixture(vec![poll_start("{ME}", 1)]).await;
+        let sent = mount_send(&f.server, &f.own, event_id!("$edit:localhost")).await;
+        let mut rx = f.rx;
+        let request = RequestId::next();
+
+        let Fixture { reg, ctx, .. } = f;
+        edit(&reg, poll_edit(request), &ctx).await;
+
+        let answer = answer_of(&mut rx, request).await;
+        assert!(
+            matches!(answer, Event::Timeline(TimelineEvt::Done { .. })),
+            "the edit was not answered: {answer:?}"
+        );
+        let event = sent_json(sent).await;
+        assert_eq!(event["type"], "org.matrix.msc3381.poll.start");
+        assert_eq!(event["content"]["m.relates_to"]["rel_type"], "m.replace");
+        assert_eq!(event["content"]["m.relates_to"]["event_id"], POLL);
+        let new = &event["content"]["m.new_content"];
+        let start = &new["org.matrix.msc3381.poll.start"];
+        assert_eq!(start["question"]["org.matrix.msc1767.text"], "Tea?");
+        assert_eq!(start["answers"][0]["org.matrix.msc1767.text"], "Tea");
+        assert_eq!(start["answers"][1]["org.matrix.msc1767.text"], "Coffee");
+    }
+
+    #[tokio::test]
+    async fn edit_poll_refused_after_a_vote() {
+        let f = fixture(vec![poll_start("{ME}", 1), poll_vote(ALICE, "0")]).await;
+        let mut rx = f.rx;
+        let request = RequestId::next();
+
+        edit(&f.reg, poll_edit(request), &f.ctx).await;
+
+        let answer = answer_of(&mut rx, request).await;
+        assert_eq!(refusal(&answer), "the poll has votes");
+    }
+
+    #[tokio::test]
+    async fn edit_poll_refused_for_another_senders_poll() {
+        let f = fixture(vec![poll_start(ALICE, 1)]).await;
+        let mut rx = f.rx;
+        let request = RequestId::next();
+
+        edit(&f.reg, poll_edit(request), &f.ctx).await;
+
+        let answer = answer_of(&mut rx, request).await;
+        assert_eq!(refusal(&answer), "only the sender can edit the poll");
+    }
+
+    #[tokio::test]
+    async fn edit_poll_refused_when_ended() {
+        let f = fixture(vec![poll_start("{ME}", 1), poll_end("{ME}")]).await;
+        let mut rx = f.rx;
+        let request = RequestId::next();
+
+        edit(&f.reg, poll_edit(request), &f.ctx).await;
+
+        let answer = answer_of(&mut rx, request).await;
+        assert_eq!(refusal(&answer), "the poll has ended");
+    }
+
+    /// Serves one page of the messages of `ROOM`: the page that starts at `from` (the live end of
+    /// the room when `None`), with the token `end` of the next older page.
+    async fn mount_page(
+        server: &MatrixMockServer,
+        from: Option<&str>,
+        chunk: Vec<Value>,
+        end: Option<&str>,
+    ) {
+        let mock =
+            Mock::given(method("GET")).and(path_regex(r"/_matrix/client/v3/rooms/[^/]+/messages$"));
+        let mock = match from {
+            Some(token) => mock.and(query_param("from", token)),
+            None => mock.and(query_param_is_missing("from")),
+        };
+        mock.respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "chunk": chunk,
+            "start": "start",
+            "end": end,
+        })))
+        .mount(server.server())
+        .await;
+    }
+
+    /// The answer to a `GetPollHistory` command: the polls, the next token and whether the start
+    /// of the room was reached.
+    async fn history_of(
+        rx: &mut broadcast::Receiver<Event>,
+        request: RequestId,
+    ) -> (Vec<PollSummary>, Option<String>, bool) {
+        let answer = await_event(rx, TIMEOUT, |evt| match evt {
+            Event::Timeline(TimelineEvt::PollHistory { request: got, .. }) => *got == request,
+            Event::Error {
+                request: Some(got), ..
+            } => *got == request,
+            _ => false,
+        })
+        .await
+        .expect("the history is answered");
+        match answer {
+            Event::Timeline(TimelineEvt::PollHistory {
+                polls,
+                next,
+                reached_start,
+                ..
+            }) => (polls, next, reached_start),
+            other => panic!("the history was not read: {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn poll_history_lists_polls_newest_first() {
+        let (server, client) = logged_in_room().await;
+        let (_dir, ctx, mut rx) = context(&client);
+        let now = now_ms();
+        mount_page(
+            &server,
+            None,
+            vec![
+                poll_at("$p3:localhost", ALICE, now - 1_000, 1),
+                poll_at("$p2:localhost", ALICE, now - 2_000, 1),
+                poll_at("$p1:localhost", ALICE, now - 3_000, 1),
+            ],
+            None,
+        )
+        .await;
+        let request = RequestId::next();
+
+        history(
+            request,
+            RoomId::from(ROOM),
+            1,
+            None,
+            &PollCursors::default(),
+            &ctx,
+        )
+        .await;
+
+        let (polls, next, reached_start) = history_of(&mut rx, request).await;
+        let ids: Vec<&str> = polls.iter().map(|poll| poll.event.as_str()).collect();
+        assert_eq!(ids, ["$p3:localhost", "$p2:localhost", "$p1:localhost"]);
+        assert_eq!(next, None);
+        assert!(reached_start);
+    }
+
+    #[tokio::test]
+    async fn poll_history_end_from_another_sender_is_ignored() {
+        let (server, client) = logged_in_room().await;
+        let (_dir, ctx, mut rx) = context(&client);
+        let now = now_ms();
+        mount_page(
+            &server,
+            None,
+            vec![
+                end_at("$e2:localhost", ALICE, now - 200, "$p2:localhost"),
+                end_at(
+                    "$e1:localhost",
+                    "@bob:localhost",
+                    now - 500,
+                    "$p1:localhost",
+                ),
+                poll_at("$p2:localhost", ALICE, now - 1_000, 1),
+                poll_at("$p1:localhost", ALICE, now - 2_000, 1),
+            ],
+            None,
+        )
+        .await;
+        let request = RequestId::next();
+
+        history(
+            request,
+            RoomId::from(ROOM),
+            1,
+            None,
+            &PollCursors::default(),
+            &ctx,
+        )
+        .await;
+
+        let (polls, _, _) = history_of(&mut rx, request).await;
+        let ended: Vec<(&str, bool)> = polls
+            .iter()
+            .map(|poll| (poll.event.as_str(), poll.ended))
+            .collect();
+        assert_eq!(ended, [("$p2:localhost", true), ("$p1:localhost", false)]);
+    }
+
+    #[tokio::test]
+    async fn poll_history_stops_at_the_day_limit() {
+        let (server, client) = logged_in_room().await;
+        let (_dir, ctx, mut rx) = context(&client);
+        let now = now_ms();
+        // The first page is inside the window and names an older one. The second page is all
+        // older than the window, so the walk stops there and never asks for the page it names.
+        mount_page(
+            &server,
+            None,
+            vec![poll_at("$recent:localhost", ALICE, now - 3_600_000, 1)],
+            Some("t2"),
+        )
+        .await;
+        mount_page(
+            &server,
+            Some("t2"),
+            vec![poll_at("$old:localhost", ALICE, now - 3 * DAY_MS, 1)],
+            Some("t3"),
+        )
+        .await;
+        let request = RequestId::next();
+
+        history(
+            request,
+            RoomId::from(ROOM),
+            1,
+            None,
+            &PollCursors::default(),
+            &ctx,
+        )
+        .await;
+
+        let (polls, next, reached_start) = history_of(&mut rx, request).await;
+        let ids: Vec<&str> = polls.iter().map(|poll| poll.event.as_str()).collect();
+        assert_eq!(ids, ["$recent:localhost"]);
+        assert_eq!(next, None);
+        assert!(!reached_start);
+    }
+
+    #[tokio::test]
+    async fn poll_history_reports_reached_start() {
+        let (server, client) = logged_in_room().await;
+        let (_dir, ctx, mut rx) = context(&client);
+        let now = now_ms();
+        mount_page(
+            &server,
+            None,
+            vec![poll_at("$p2:localhost", ALICE, now - 1_000, 1)],
+            Some("t1"),
+        )
+        .await;
+        mount_page(
+            &server,
+            Some("t1"),
+            vec![poll_at("$p1:localhost", ALICE, now - 2_000, 1)],
+            None,
+        )
+        .await;
+        let request = RequestId::next();
+
+        history(
+            request,
+            RoomId::from(ROOM),
+            1,
+            None,
+            &PollCursors::default(),
+            &ctx,
+        )
+        .await;
+
+        let (polls, next, reached_start) = history_of(&mut rx, request).await;
+        let ids: Vec<&str> = polls.iter().map(|poll| poll.event.as_str()).collect();
+        assert_eq!(ids, ["$p2:localhost", "$p1:localhost"]);
+        assert_eq!(next, None);
+        assert!(reached_start);
+    }
+
+    /// The content of a stable poll with the question `question`.
+    fn stable_body(question: &str) -> Value {
+        // The stable text blocks are lists of representations.
+        json!({
+            "m.poll": {
+                "question": { "m.text": [{ "body": question, "mimetype": "text/plain" }] },
+                "kind": "m.disclosed",
+                "max_selections": 1,
+                "answers": [
+                    { "m.id": "0", "m.text": [{ "body": "Pizza", "mimetype": "text/plain" }] },
+                    { "m.id": "1", "m.text": [{ "body": "Soup", "mimetype": "text/plain" }] }
+                ]
+            },
+            "m.text": [{ "body": question, "mimetype": "text/plain" }]
+        })
+    }
+
+    /// A stable poll `id` by `sender` sent at `ts`, in `ROOM`, with the question `question`.
+    fn stable_poll_at(id: &str, sender: &str, ts: u64, question: &str) -> Value {
+        json!({
+            "type": "m.poll.start",
+            "event_id": id,
+            "sender": sender,
+            "origin_server_ts": ts,
+            "content": stable_body(question),
+        })
+    }
+
+    /// A stable edit `id` by `sender` sent at `ts`, which replaces the poll `poll` with `question`.
+    fn stable_edit_at(id: &str, sender: &str, ts: u64, poll: &str, question: &str) -> Value {
+        let mut event = stable_poll_at(id, sender, ts, question);
+        event["content"]["m.relates_to"] = json!({ "rel_type": "m.replace", "event_id": poll });
+        event["content"]["m.new_content"] = stable_body(question);
+        event
+    }
+
+    #[tokio::test]
+    async fn poll_history_applies_a_stable_edit_from_the_sender_only() {
+        let (server, client) = logged_in_room().await;
+        let (_dir, ctx, mut rx) = context(&client);
+        let now = now_ms();
+        mount_page(
+            &server,
+            None,
+            vec![
+                stable_edit_at("$edit:localhost", ALICE, now - 500, "$p1:localhost", "Tea?"),
+                stable_edit_at(
+                    "$hack:localhost",
+                    "@bob:localhost",
+                    now - 400,
+                    "$p1:localhost",
+                    "Hacked?",
+                ),
+                stable_poll_at("$p1:localhost", ALICE, now - 1_000, "Lunch?"),
+            ],
+            None,
+        )
+        .await;
+        let request = RequestId::next();
+
+        history(
+            request,
+            RoomId::from(ROOM),
+            1,
+            None,
+            &PollCursors::default(),
+            &ctx,
+        )
+        .await;
+
+        let (polls, _, _) = history_of(&mut rx, request).await;
+        let found: Vec<(&str, &str)> = polls
+            .iter()
+            .map(|poll| (poll.event.as_str(), poll.question.as_str()))
+            .collect();
+        assert_eq!(found, [("$p1:localhost", "Tea?")]);
+    }
+
+    #[tokio::test]
+    async fn poll_history_reports_the_thread_of_a_poll() {
+        let (server, client) = logged_in_room().await;
+        let (_dir, ctx, mut rx) = context(&client);
+        let now = now_ms();
+        let mut threaded = poll_at("$p2:localhost", ALICE, now - 1_000, 1);
+        threaded["content"]["m.relates_to"] = json!({
+            "rel_type": "m.thread",
+            "event_id": THREAD_ROOT,
+            "is_falling_back": true,
+            "m.in_reply_to": { "event_id": THREAD_ROOT },
+        });
+        mount_page(
+            &server,
+            None,
+            vec![threaded, poll_at("$p1:localhost", ALICE, now - 2_000, 1)],
+            None,
+        )
+        .await;
+        let request = RequestId::next();
+
+        history(
+            request,
+            RoomId::from(ROOM),
+            1,
+            None,
+            &PollCursors::default(),
+            &ctx,
+        )
+        .await;
+
+        let (polls, _, _) = history_of(&mut rx, request).await;
+        let threads: Vec<Option<&str>> = polls
+            .iter()
+            .map(|poll| poll.thread.as_ref().map(|root| root.as_str()))
+            .collect();
+        assert_eq!(threads, [Some(THREAD_ROOT), None]);
+    }
+
+    #[tokio::test]
+    async fn poll_history_keeps_a_recent_poll_listed_after_an_old_one() {
+        let (server, client) = logged_in_room().await;
+        let (_dir, ctx, mut rx) = context(&client);
+        let now = now_ms();
+        mount_page(
+            &server,
+            None,
+            vec![
+                poll_at("$old:localhost", ALICE, now - 3 * DAY_MS, 1),
+                poll_at("$recent:localhost", ALICE, now - 1_000, 1),
+            ],
+            None,
+        )
+        .await;
+        let request = RequestId::next();
+
+        history(
+            request,
+            RoomId::from(ROOM),
+            1,
+            None,
+            &PollCursors::default(),
+            &ctx,
+        )
+        .await;
+
+        let (polls, next, reached_start) = history_of(&mut rx, request).await;
+        let ids: Vec<&str> = polls.iter().map(|poll| poll.event.as_str()).collect();
+        assert_eq!(ids, ["$recent:localhost"]);
+        assert_eq!(next, None);
+        assert!(reached_start);
+    }
+
+    #[tokio::test]
+    async fn poll_history_reads_an_end_found_in_an_earlier_call() {
+        let (server, client) = logged_in_room().await;
+        let (_dir, ctx, _rx) = context(&client);
+        let now = now_ms();
+        // The end is in the first page, the start in the second: the first call reads one page.
+        mount_page(
+            &server,
+            None,
+            vec![end_at("$e:localhost", ALICE, now - 100, "$p1:localhost")],
+            Some("t1"),
+        )
+        .await;
+        mount_page(
+            &server,
+            Some("t1"),
+            vec![poll_at("$p1:localhost", ALICE, now - 1_000, 1)],
+            None,
+        )
+        .await;
+        let cursors = PollCursors::default();
+        let room = RoomId::from(ROOM);
+
+        let first = read_history(&ctx, &cursors, &room, 1, None, now, 1)
+            .await
+            .expect("the first call reads");
+        assert!(first.polls.is_empty());
+        assert!(!first.reached_start);
+        let id = first.next.expect("the walk is kept open");
+
+        let second = read_history(&ctx, &cursors, &room, 1, Some(id), now, 1)
+            .await
+            .expect("the resumed call reads");
+        let ended: Vec<(&str, bool)> = second
+            .polls
+            .iter()
+            .map(|poll| (poll.event.as_str(), poll.ended))
+            .collect();
+        assert_eq!(ended, [("$p1:localhost", true)]);
+        assert_eq!(second.next, None);
+        assert!(second.reached_start);
+    }
+
+    #[tokio::test]
+    async fn poll_history_resumes_after_the_page_cap() {
+        let (server, client) = logged_in_room().await;
+        let (_dir, ctx, _rx) = context(&client);
+        let now = now_ms();
+        // Eleven pages of one poll each: a call reads at most `MAX_HISTORY_PAGES`, ten.
+        for page in 1..=11u64 {
+            let from = (page > 1).then(|| format!("t{}", page - 1));
+            let end = (page < 11).then(|| format!("t{page}"));
+            let id = format!("$p{page}:localhost");
+            mount_page(
+                &server,
+                from.as_deref(),
+                vec![poll_at(&id, ALICE, now - page * 1_000, 1)],
+                end.as_deref(),
+            )
+            .await;
+        }
+        let cursors = PollCursors::default();
+        let room = RoomId::from(ROOM);
+
+        let first = read_history(&ctx, &cursors, &room, 1, None, now, MAX_HISTORY_PAGES)
+            .await
+            .expect("the first call reads");
+        assert_eq!(first.polls.len(), MAX_HISTORY_PAGES);
+        assert!(!first.reached_start);
+        let id = first.next.expect("the walk resumes");
+
+        // The cursor is not consumed: a resumed call that is repeated reads the same rest.
+        for _ in 0..2 {
+            let rest = read_history(
+                &ctx,
+                &cursors,
+                &room,
+                1,
+                Some(id.clone()),
+                now,
+                MAX_HISTORY_PAGES,
+            )
+            .await
+            .expect("the resumed call reads");
+            let ids: Vec<&str> = rest.polls.iter().map(|poll| poll.event.as_str()).collect();
+            assert_eq!(ids, ["$p11:localhost"]);
+            assert_eq!(rest.next, None);
+            assert!(rest.reached_start);
+        }
+    }
+
+    #[tokio::test]
+    async fn poll_history_refuses_zero_days() {
+        let (_server, client) = logged_in_room().await;
+        let (_dir, ctx, _rx) = context(&client);
+
+        let result = read_history(
+            &ctx,
+            &PollCursors::default(),
+            &RoomId::from(ROOM),
+            0,
+            None,
+            now_ms(),
+            MAX_HISTORY_PAGES,
+        )
+        .await;
+
+        let Err(kind) = result else {
+            panic!("a history of no day was read");
+        };
+        let ErrorKind::Other(reason) = kind else {
+            panic!("the history was not refused with a reason");
+        };
+        assert_eq!(reason, "the history covers at least one day");
+    }
+
+    #[tokio::test]
+    async fn poll_history_refuses_an_unknown_cursor() {
+        let (_server, client) = logged_in_room().await;
+        let (_dir, ctx, mut rx) = context(&client);
+        let request = RequestId::next();
+
+        history(
+            request,
+            RoomId::from(ROOM),
+            1,
+            Some("42".to_owned()),
+            &PollCursors::default(),
+            &ctx,
+        )
+        .await;
+
+        let answer = answer_of(&mut rx, request).await;
+        assert_eq!(refusal(&answer), "unknown poll history cursor");
     }
 }

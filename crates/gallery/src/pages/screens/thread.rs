@@ -106,6 +106,10 @@ impl ThreadPage {
                 Intent::EndPoll(message) => {
                     format!("intent: end poll {}", message.event.as_str())
                 }
+                Intent::EditPoll(message) => {
+                    format!("intent: edit poll {}", message.event.as_str())
+                }
+                Intent::JumpByChoice(choice) => format!("intent: jump by {choice:?}"),
                 Intent::Report { message, .. } => {
                     format!("intent: report {}", message.event.as_str())
                 }

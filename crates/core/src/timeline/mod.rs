@@ -29,6 +29,8 @@ pub use error::TimelineError;
 #[derive(Debug, Default)]
 pub struct TimelineHandler {
     registry: registry::Registry,
+    /// The open poll-history walks, resumed by `GetPollHistory { from }`.
+    poll_cursors: poll::PollCursors,
 }
 
 impl AreaHandler for TimelineHandler {
@@ -146,6 +148,34 @@ impl AreaHandler for TimelineHandler {
                 thread,
                 poll: key,
             } => poll::end(&self.registry, request, room, thread, key, ctx).await,
+            TimelineCmd::EditPoll {
+                request,
+                room,
+                thread,
+                poll: key,
+                question,
+                answers,
+                kind,
+                max_selections,
+            } => {
+                let edit = poll::PollEdit {
+                    request,
+                    room,
+                    thread,
+                    poll: key,
+                    question,
+                    answers,
+                    kind,
+                    max_selections,
+                };
+                poll::edit(&self.registry, edit, ctx).await
+            }
+            TimelineCmd::GetPollHistory {
+                request,
+                room,
+                days,
+                from,
+            } => poll::history(request, room, days, from, &self.poll_cursors, ctx).await,
             TimelineCmd::MarkRead {
                 room,
                 event,
