@@ -20,6 +20,7 @@ use crate::screens::room::{self, tiles};
 use crate::t;
 use crate::theme::{self, fonts};
 use crate::widgets::icon::{self, Icon};
+use crate::widgets::media::lightbox::Picture;
 use crate::widgets::virtual_list::{self, Edge};
 
 /// Events requested per backwards pagination of the thread.
@@ -97,6 +98,8 @@ pub enum Intent {
         /// The name it is saved under.
         name: String,
     },
+    /// Open a picture or a sticker of the thread in the lightbox (the app fetches the file).
+    OpenImage(Picture),
     /// Jump the open room's timeline to this event (the reply quote was clicked).
     JumpTo(EventId),
     /// Forward the reply (the forward dialog). The message carries the thread root.
@@ -252,6 +255,12 @@ impl State {
             Message::Tile(tiles::Message::Download(key)) => {
                 if let Some((source, name)) = self.event(&key).and_then(tiles::download_of) {
                     self.intents.push(Intent::SaveMedia { source, name });
+                }
+                Task::none()
+            }
+            Message::Tile(tiles::Message::OpenImage(key)) => {
+                if let Some(picture) = self.event(&key).and_then(tiles::lightbox_of) {
+                    self.intents.push(Intent::OpenImage(picture));
                 }
                 Task::none()
             }
@@ -691,6 +700,51 @@ mod tests {
             });
         }
         row
+    }
+
+    /// A picture reply of `id`, from alice, with a declared size of 640 by 480.
+    fn image_reply(id: &str) -> TimelineItem {
+        let mut row = reply(id);
+        if let TimelineItemKind::Event(event) = &mut row.kind {
+            event.content = TimelineContent::Message(MessageContent {
+                body: "photo.png".to_owned(),
+                formatted_html: None,
+                kind: MessageKind::Image(lattice_core::api::timeline::ImageInfo {
+                    source: MediaRef {
+                        uri: MxcUri::from("mxc://example.org/photo"),
+                        source_json: "{}".to_owned(),
+                    },
+                    thumbnail: None,
+                    width: Some(640),
+                    height: Some(480),
+                    blurhash: None,
+                    mimetype: None,
+                }),
+            });
+        }
+        row
+    }
+
+    #[test]
+    fn thread_image_click_queues_open_image() {
+        let mut state = State::default();
+        state.open(thread_room(), root("$root"));
+        state.take_outbox();
+        let _ = state.on_diff(ListDiff::Reset(vec![image_reply("$photo")]));
+        let _ = state.update(Message::Tile(tiles::Message::OpenImage(EventKey::Remote(
+            EventId::from("$photo"),
+        ))));
+        let intents = state.take_intents();
+        assert!(
+            intents.iter().any(|intent| matches!(
+                intent,
+                Intent::OpenImage(picture)
+                    if picture.source.uri.as_str() == "mxc://example.org/photo"
+                        && picture.name == "photo.png"
+                        && picture.declared == Some((640, 480))
+            )),
+            "{intents:?}"
+        );
     }
 
     #[test]

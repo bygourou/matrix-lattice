@@ -10,6 +10,7 @@ pub mod emoji;
 pub mod emoji_picker;
 pub mod i18n;
 pub mod inputs;
+pub mod lightbox;
 pub mod media;
 pub mod overlays_dialogs;
 pub mod overlays_menu;
@@ -27,6 +28,7 @@ pub fn all() -> Vec<Page> {
         display_basics::page(),
         inputs::page(),
         media::page(),
+        lightbox::page(),
         overlays_dialogs::page(),
         overlays_menu::page(),
         rich_text::page(),

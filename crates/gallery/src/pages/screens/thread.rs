@@ -96,6 +96,7 @@ impl ThreadPage {
             let line = match intent {
                 Intent::Close => "intent: close".to_owned(),
                 Intent::SaveMedia { name, .. } => format!("intent: save media {name}"),
+                Intent::OpenImage(picture) => format!("intent: open image {}", picture.name),
                 Intent::JumpTo(event) => format!("intent: jump to {}", event.as_str()),
                 Intent::Forward(message) => {
                     format!("intent: forward {}", message.event.as_str())

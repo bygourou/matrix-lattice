@@ -509,7 +509,12 @@ dehydrated devices.
   Done: menu entry and a clickable "(edited)" marker open "Message edits" (newest first, day
   headers, "Original", rich bodies, account clock format). Gaps: no diff view; links in a version
   are not followed; rich bodies are parsed on the UI thread.
-- [ ] **F52 Image lightbox** (5.10b): full-window image view with zoom and pan.
+- [x] **F52 Image lightbox** (5.10b): full-window image view with zoom and pan.
+  Done: image and sticker tiles (main and thread) open `widgets::media::lightbox` over a dark
+  scrim: full file fetched and decoded off-thread (blurhash until then), wheel zoom about the
+  cursor, drag pan with clamping, double-click fit/100%, +/- keys, bar with sender, date (account
+  clock), zoom, Fit, Save, Close; Esc or backdrop closes; animations play. Gaps: Ctrl+wheel is the
+  plain wheel; the thumbnail is not used as the placeholder; a tall picture at fit runs under the bar.
 - [ ] **F53 Static location** (3.11): a location tile (map link, coordinates) and sending the
   current/typed location from the attach menu (no live sharing).
 - [ ] **F54 Share room** (6.10a): share dialog with the matrix.to link and copy.

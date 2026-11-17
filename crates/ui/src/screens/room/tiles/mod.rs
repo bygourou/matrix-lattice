@@ -46,6 +46,7 @@ use crate::theme::{self, Tokens};
 use crate::widgets::button;
 use crate::widgets::media::file_tile::{FileInfo, file_tile};
 use crate::widgets::media::image;
+use crate::widgets::media::lightbox::Picture;
 use crate::widgets::media::video_tile::video_tile;
 use crate::widgets::menu::{Item, Menu, menu_button};
 use crate::widgets::rich_text::Doc;
@@ -161,6 +162,9 @@ pub enum Message {
     Decoration(decorations::Message),
     /// The Download button of a file: the room view (or the thread) saves the file of this event.
     Download(EventKey),
+    /// A click on a picture or a sticker: the room view (or the thread) opens the lightbox of
+    /// this event.
+    OpenImage(EventKey),
     /// A formatted body was parsed. Kept only if the message still has this body.
     Parsed {
         id: TimelineItemId,
@@ -206,6 +210,8 @@ impl State {
             }
             // The room view (or the thread) takes the download before it reaches the tiles.
             Message::Download(_) => {}
+            // The room view (or the thread) takes the click before it reaches the tiles.
+            Message::OpenImage(_) => {}
             Message::ToggleGroup(first) => {
                 let Some(run) = self
                     .groups
@@ -593,10 +599,44 @@ impl State {
         tokens: &Tokens,
     ) -> Element<'a, Message> {
         match self.media.view(&item.id) {
-            Some(view) => view.view::<Message>(None),
+            // A local echo has no full file on the server yet: nothing to open.
+            Some(view) => {
+                let on_press = matches!(event.key, EventKey::Remote(_))
+                    .then(|| Message::OpenImage(event.key.clone()));
+                view.view(on_press)
+            }
             None => plain_body(event, tokens),
         }
     }
+}
+
+/// The picture of an image or a sticker event, as the lightbox shows it: the full file, and the
+/// name, sender and date of the event. `None` for the other events.
+pub fn lightbox_of(event: &EventItem) -> Option<Picture> {
+    let (source, name, declared, blurhash) = match &event.content {
+        TimelineContent::Sticker { body, source } => (source.clone(), body.clone(), None, None),
+        TimelineContent::Message(message) => match &message.kind {
+            MessageKind::Image(info) => (
+                info.source.clone(),
+                message.body.clone(),
+                info.width.zip(info.height),
+                info.blurhash.clone(),
+            ),
+            _ => return None,
+        },
+        _ => return None,
+    };
+    Some(Picture {
+        source,
+        name,
+        sender: event
+            .sender_name
+            .clone()
+            .unwrap_or_else(|| event.sender.as_str().to_owned()),
+        timestamp_ms: event.timestamp_ms,
+        declared,
+        blurhash,
+    })
 }
 
 /// Wraps a tile message as an app message, the way the room view forwards it.
@@ -1448,6 +1488,36 @@ mod tests {
             Some((notes_source(), "notes".to_owned()))
         );
         assert!(download_of(event_of(&image("img"))).is_none());
+    }
+
+    #[test]
+    fn lightbox_of_an_image_is_its_full_file_and_declared_size() {
+        let picture = lightbox_of(event_of(&image("img"))).expect("an image opens");
+        assert_eq!(picture.source.uri, MxcUri::from("mxc://example.org/photo"));
+        assert_eq!(picture.declared, Some((640, 480)));
+        assert_eq!(picture.sender, "Alice");
+        assert_eq!(picture.name, "photo.png");
+        assert!(lightbox_of(event_of(&file("f1", None))).is_none());
+    }
+
+    #[test]
+    fn lightbox_of_a_sticker_is_its_image_named_by_its_alt_text() {
+        let sticker = item_with_id(
+            "st1",
+            "@alice:x",
+            Some("Alice"),
+            TimelineContent::Sticker {
+                body: "wave".to_owned(),
+                source: MediaRef {
+                    uri: MxcUri::from("mxc://example.org/wave"),
+                    source_json: "{}".to_owned(),
+                },
+            },
+        );
+        let picture = lightbox_of(event_of(&sticker)).expect("a sticker opens");
+        assert_eq!(picture.source.uri, MxcUri::from("mxc://example.org/wave"));
+        assert_eq!(picture.name, "wave");
+        assert_eq!(picture.declared, None);
     }
 
     #[test]

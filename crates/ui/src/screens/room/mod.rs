@@ -34,6 +34,7 @@ use crate::screens::message_dialogs::MessageRef;
 use crate::t;
 use crate::theme;
 use crate::widgets::button;
+use crate::widgets::media::lightbox::Picture;
 use crate::widgets::modal::modal;
 use crate::widgets::time::{format_day, local_zone, now_ms};
 use crate::widgets::virtual_list::{self, Anchor, Edge};
@@ -235,6 +236,8 @@ pub enum Intent {
         /// The name it is saved under.
         name: String,
     },
+    /// Open a picture or a sticker of the timeline in the lightbox (the app fetches the file).
+    OpenImage(Picture),
     /// Open the thread rooted on this event.
     OpenThread(EventId),
     /// A permalink was clicked (a pill or a link to an event): the app routes it.
@@ -910,6 +913,12 @@ impl State {
             Message::Tile(tiles::Message::Download(key)) => {
                 if let Some((source, name)) = self.event(&key).and_then(tiles::download_of) {
                     self.intents.push(Intent::SaveMedia { source, name });
+                }
+                Task::none()
+            }
+            Message::Tile(tiles::Message::OpenImage(key)) => {
+                if let Some(picture) = self.event(&key).and_then(tiles::lightbox_of) {
+                    self.intents.push(Intent::OpenImage(picture));
                 }
                 Task::none()
             }
@@ -2061,6 +2070,59 @@ mod tests {
             }]
         );
         assert!(state.take_outbox().is_empty());
+    }
+
+    #[test]
+    fn image_click_queues_open_image_intent_with_the_full_file() {
+        use lattice_core::api::MxcUri;
+        use lattice_core::api::timeline::{
+            ImageInfo, MessageContent, MessageKind, TimelineContent,
+        };
+        let mut state = State::default();
+        state.open(joined("!design:lattice.test"));
+        let source = MediaRef {
+            uri: MxcUri::from("mxc://lattice.test/photo"),
+            source_json: "{}".to_owned(),
+        };
+        let mut picture = message_item("$photo");
+        if let TimelineItemKind::Event(event) = &mut picture.kind {
+            event.content = TimelineContent::Message(MessageContent {
+                body: "photo.png".to_owned(),
+                formatted_html: None,
+                kind: MessageKind::Image(ImageInfo {
+                    source: source.clone(),
+                    thumbnail: None,
+                    width: Some(640),
+                    height: Some(480),
+                    blurhash: None,
+                    mimetype: None,
+                }),
+            });
+        }
+        let _ = state.on_diff(ListDiff::Reset(vec![picture]));
+        let _ = state.take_outbox();
+        let _ = state.update(Message::Tile(tiles::Message::OpenImage(EventKey::Remote(
+            EventId::from("$photo"),
+        ))));
+        let intents = state.take_intents();
+        assert_eq!(intents.len(), 1);
+        let Intent::OpenImage(opened) = &intents[0] else {
+            panic!("an open-image intent, got {intents:?}");
+        };
+        assert_eq!(opened.source, source);
+        assert_eq!(opened.name, "photo.png");
+        assert_eq!(opened.declared, Some((640, 480)));
+        assert!(state.take_outbox().is_empty());
+    }
+
+    #[test]
+    fn open_image_of_an_unknown_event_queues_nothing() {
+        let mut state = State::default();
+        state.open(joined("!design:lattice.test"));
+        let _ = state.update(Message::Tile(tiles::Message::OpenImage(EventKey::Remote(
+            EventId::from("$gone"),
+        ))));
+        assert!(state.take_intents().is_empty());
     }
 
     #[test]
