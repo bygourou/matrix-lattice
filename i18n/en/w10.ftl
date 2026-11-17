@@ -118,3 +118,48 @@ w10-logger-update-failed = Could not update the message log. Try again.
 w10-logger-deleted = Deleted message
 w10-logger-dismiss = ×
 w10-logger-dismiss-label = Dismiss deleted message
+
+## Message subscriptions (10.10b)
+w10-settings-subscriptions = Subscriptions
+w10-subs-settings-intro = Each subscription collects the messages that contain a word, in one room, over a look-back window.
+w10-subs-hint = Add one from a room's menu.
+w10-subs-settings-empty = No subscriptions yet.
+w10-subs-settings-failed = Could not load your subscriptions. Try again.
+w10-subs-row = { $word } — { $room } — { $look_back } — { $total }
+w10-subs-look-back = last { $count ->
+    [one] 1 day
+   *[other] { $count } days
+}
+w10-subs-no-limit = no limit
+w10-subs-total = { $count ->
+    [one] 1 match
+   *[other] { $count } matches
+}
+w10-subs-remove = Remove
+w10-subs-remove-named = Remove the subscription to { $word } in { $room }
+w10-subs-title = { $word } in { $room }
+w10-subs-dialog = Subscription
+w10-subs-add-entry = Subscribe to a word…
+w10-subs-add-title = Subscribe to a word
+w10-subs-add-submit = Subscribe
+w10-subs-add-failed = Could not add the subscription. Try again.
+w10-subs-word-label = Word
+w10-subs-word-placeholder = A word to follow
+w10-subs-days-label = Look back (days)
+w10-subs-days-placeholder = 7
+w10-subs-days-help = 0 means no limit. The largest look-back is { $max } days.
+w10-subs-invalid-word = Enter a word of 1 to { $max } characters.
+w10-subs-invalid-days = Enter a whole number of days, from 0 to { $max }.
+w10-subs-matches-loading = Loading…
+w10-subs-matches-empty = No messages match yet
+w10-subs-matches-failed = Could not load the messages. Try again.
+w10-subs-remove-failed = Could not remove the subscription. Try again.
+w10-subs-open = Open
+w10-subs-open-named = Open the subscription to { $word } in { $room }
+w10-subs-more = +{ $count }
+w10-subs-more-title = { $count ->
+    [one] One more subscription, in Settings
+   *[other] { $count } more subscriptions, in Settings
+}
+w10-subs-jump = Jump
+w10-subs-jump-named = Jump to the message from { $sender }

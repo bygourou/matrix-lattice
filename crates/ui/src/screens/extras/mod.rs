@@ -12,6 +12,8 @@ pub mod saved_messages;
 pub mod sections;
 pub mod settings;
 pub mod status;
+pub mod subscription_page;
+pub mod subscriptions;
 
 use std::collections::{BTreeSet, HashMap};
 use std::time::Instant;
@@ -19,8 +21,9 @@ use std::time::Instant;
 use iced::{Element, Task};
 use lattice_core::api::extras::{
     DeletedMessage, GifProvider, HiddenRoom, LOGGER_DEFAULT_BODY, LOGGER_DEFAULT_ENTRIES,
-    LOGGER_LIMIT_MAX, LOGGER_LIMIT_MIN, PinnedRoom, RoomListSection, SavedMessage, Secret,
-    StatusMode,
+    LOGGER_LIMIT_MAX, LOGGER_LIMIT_MIN, PinnedRoom, RoomListSection, SUBSCRIPTION_DEFAULT_DAYS,
+    SUBSCRIPTION_WORD_MAX_CHARS, SavedMessage, Secret, StatusMode, Subscription, SubscriptionMatch,
+    SubscriptionWord,
 };
 use lattice_core::api::rooms::RoomListFilter;
 use lattice_core::api::session::PresenceState;
@@ -90,6 +93,38 @@ pub struct State {
     saved_error: bool,
     /// The text of the saved messages search, as typed.
     saved_query: String,
+    /// The message subscriptions, in creation order, as the core last answered (or as changed
+    /// since, by a remove or a mark seen).
+    subscriptions: Vec<Subscription>,
+    /// The read, add, remove and mark seen requests of the subscriptions awaiting an answer.
+    subscription_pending: Vec<RequestId>,
+    /// The last read, add, remove or mark seen of the subscriptions queued: only its answer
+    /// replaces the list.
+    subscription_latest: Option<RequestId>,
+    /// What the request in `subscription_latest` does, so its failure is told apart.
+    subscription_latest_op: SubscriptionOp,
+    /// The read queued after a failed add, remove or mark seen, to show the stored list again.
+    subscription_refetch: Option<RequestId>,
+    /// Whether the last read of the subscriptions failed.
+    subscription_error: bool,
+    /// Whether the last remove of a subscription failed.
+    remove_error: bool,
+    /// The add awaiting its answer: its answer shows the subscription it added.
+    subscription_add: Option<SubscriptionAdd>,
+    /// The word of the add page, as typed. Kept as a `SubscriptionWord`, so its `Debug` is
+    /// redacted.
+    add_word: Option<SubscriptionWord>,
+    /// The look-back field of the add page, in days, as typed.
+    add_days: String,
+    /// The note under the fields of the add page, after a Subscribe.
+    add_note: Option<AddNote>,
+    /// The matches of the subscription shown in the dialog, newest first, as the core answered.
+    subscription_matches: Vec<SubscriptionMatch>,
+    /// The last matches read queued, while its answer is awaited: only its answer replaces the
+    /// matches.
+    matches_latest: Option<RequestId>,
+    /// Whether the last matches read of the open subscription failed.
+    matches_error: bool,
     /// The deleted messages the logger kept, by event, as the core last answered (or as changed
     /// since, by a live push, a dismiss or a clear).
     deleted: HashMap<EventId, DeletedMessage>,
@@ -161,6 +196,45 @@ pub enum SettingsPage {
     RoomListSections,
     /// The limits of the message log, and Clear log. Shown when the MessageLogger feature is on.
     MessageLogger,
+    /// The message subscriptions, each with Remove. Shown when the MessageSubscriptions feature
+    /// is on.
+    Subscriptions,
+}
+
+/// An add awaiting its answer: the room and the word it was sent for.
+#[derive(Clone, Debug)]
+pub struct SubscriptionAdd {
+    /// The request of the add.
+    request: RequestId,
+    /// The room the word is followed in.
+    room: RoomId,
+    /// The word followed.
+    word: SubscriptionWord,
+}
+
+/// What the add page says after a Subscribe.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AddNote {
+    /// The word is empty or longer than the allowed length: nothing was sent.
+    InvalidWord,
+    /// The look-back is not a whole number of days in range: nothing was sent.
+    InvalidDays,
+    /// The core refused the add.
+    Failed,
+}
+
+/// What a subscriptions request does: its failure is shown, or not, by what it was for.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum SubscriptionOp {
+    /// The read of the list.
+    #[default]
+    Read,
+    /// The add of a word.
+    Add,
+    /// The removal of a subscription.
+    Remove,
+    /// The mark seen of a subscription, when its dialog shows it.
+    MarkSeen,
 }
 
 /// The limits of the message log: the messages it keeps, and the characters it keeps per body.
@@ -215,14 +289,39 @@ fn read_limit(input: &str) -> Option<(u32, bool)> {
     Some((limit, u128::from(limit) != value))
 }
 
+/// The largest look-back a subscription accepts, in days.
+const SUBSCRIPTION_MAX_DAYS: u32 = 3650;
+
+/// Reads the word of the add page: trimmed, and from 1 to the allowed number of characters.
+fn read_word(input: &str) -> Option<String> {
+    let word = input.trim();
+    let longest = usize::try_from(SUBSCRIPTION_WORD_MAX_CHARS).ok()?;
+    (1..=longest)
+        .contains(&word.chars().count())
+        .then(|| word.to_owned())
+}
+
+/// Reads the look-back field of the add page: a whole number of days, `0` for no limit.
+fn read_days(input: &str) -> Option<u32> {
+    input
+        .trim()
+        .parse::<u32>()
+        .ok()
+        .filter(|days| *days <= SUBSCRIPTION_MAX_DAYS)
+}
+
 /// The pages of the extras dialog (`Overlay::Extras`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
 pub enum OverlayPage {
     /// The saved messages, opened from the space bar.
     #[default]
     SavedMessages,
     /// The GIF picker of a composer.
     GifPicker,
+    /// The matches of a message subscription, opened from the space bar.
+    Subscription(u64),
+    /// The form that subscribes to a word in the room, opened from the room's menu.
+    AddSubscription(RoomId),
 }
 
 /// Screen messages.
@@ -254,6 +353,22 @@ pub enum Message {
     SavedSearch(String),
     /// The user chose Jump on a saved message.
     JumpToSaved(RoomId, EventId),
+    /// The user clicked a subscription button of the space bar (the number is the subscription).
+    OpenSubscription(u64),
+    /// The user clicked the "+N" button of the space bar: opens the Subscriptions settings page.
+    OpenSubscriptionSettings,
+    /// The user chose Subscribe to a word in a room menu.
+    OpenAddSubscription(RoomId),
+    /// The user typed the word of the add page.
+    SubscriptionWordInput(SubscriptionWord),
+    /// The user typed the look-back of the add page.
+    SubscriptionDaysInput(String),
+    /// The user chose Subscribe on the add page.
+    SubmitSubscription,
+    /// The user chose Remove on a subscription of the settings page.
+    RemoveSubscription(u64),
+    /// The user chose Jump on a match of a subscription.
+    JumpToMatch(RoomId, EventId),
     /// The composer asked for the GIF picker of its room (and thread).
     OpenGifPicker(RoomId, Option<EventId>),
     /// The user chose a GIF provider in the GIF picker.
@@ -315,6 +430,9 @@ pub enum Intent {
     },
     /// Opens the extras dialog (the saved messages button of the space bar).
     OpenOverlay,
+    /// Opens the user settings on the Extensions tab, where the Subscriptions page is, with the
+    /// Subscriptions page selected (the "+N" button of the space bar).
+    OpenSubscriptionSettings,
     /// Attaches a downloaded GIF to the composer its picker was opened for, and closes the
     /// dialog.
     AttachGif {
@@ -353,6 +471,7 @@ impl State {
         self.saved_refetch = None;
         self.saved_error = false;
         self.saved_query.clear();
+        self.reset_subscriptions();
         self.reset_logger();
         self.overlay_page = OverlayPage::default();
         self.gif = gif_picker::GifState::default();
@@ -375,6 +494,7 @@ impl State {
                 request: RequestId::next(),
             }));
         self.queue_saved(|request| ExtrasCmd::GetSavedMessages { request });
+        self.queue_subscriptions(|request| ExtrasCmd::GetSubscriptions { request });
         self.queue_gif(|request| ExtrasCmd::GetGifSettings { request });
         self.queue_deleted(|request| ExtrasCmd::GetDeletedMessages { request });
         self.queue_limits(|request| ExtrasCmd::GetLoggerLimits { request });
@@ -499,6 +619,9 @@ impl State {
         if self.is_enabled(FeatureId::MessageLogger) {
             pages.push(SettingsPage::MessageLogger);
         }
+        if self.is_enabled(FeatureId::MessageSubscriptions) {
+            pages.push(SettingsPage::Subscriptions);
+        }
         pages
     }
 
@@ -544,6 +667,43 @@ impl State {
                 }
                 None => {}
             },
+            // Only the latest request's answer replaces the list. A push waits for the answers in
+            // flight, except an empty one (logout), which applies.
+            Event::Extras(ExtrasEvt::Subscriptions {
+                request,
+                subscriptions,
+            }) => match request {
+                Some(request) => {
+                    self.subscription_pending
+                        .retain(|pending| pending != request);
+                    if self.subscription_latest == Some(*request) {
+                        self.subscription_error = false;
+                        self.set_subscriptions(subscriptions);
+                    }
+                    // The answer to the add in flight opens its subscription, even when a later
+                    // request is in flight. An add the dialog left is not the add in flight.
+                    if let Some(add) = self.subscription_add.take_if(|add| add.request == *request)
+                    {
+                        self.finish_add(&add, subscriptions);
+                    }
+                }
+                None if self.subscription_pending.is_empty() || subscriptions.is_empty() => {
+                    self.set_subscriptions(subscriptions)
+                }
+                None => {}
+            },
+            // Only the answer to the latest read of the open subscription's matches applies.
+            Event::Extras(ExtrasEvt::SubscriptionMatches {
+                request,
+                id,
+                matches,
+            }) if self.matches_latest == Some(*request)
+                && self.open_subscription_id() == Some(*id) =>
+            {
+                self.subscription_matches = matches.clone();
+                self.matches_error = false;
+                self.matches_latest = None;
+            }
             // Same guards as the saved messages: only the latest request's answer replaces the
             // map, and a push waits for the answers in flight. An empty push (logout) applies.
             Event::Extras(ExtrasEvt::DeletedMessages { request, messages }) => match request {
@@ -626,6 +786,7 @@ impl State {
                 self.status_reverting = false;
                 self.status_error = false;
                 self.gif.clear_download();
+                self.reset_subscriptions();
                 self.reset_logger();
             }
             // An answer to an older change would undo a later one, even after the later one
@@ -795,6 +956,50 @@ impl State {
                     }
                 }
             }
+            Event::Error {
+                area: Area::Extras,
+                request: Some(request),
+                ..
+            } if self.subscription_pending.contains(request) => {
+                self.subscription_pending
+                    .retain(|pending| pending != request);
+                let adding = self
+                    .subscription_add
+                    .as_ref()
+                    .is_some_and(|add| add.request == *request);
+                if adding {
+                    self.subscription_add = None;
+                    self.add_note = Some(AddNote::Failed);
+                }
+                // Only a failed latest request shows its error and shows the stored list again;
+                // the refetch fails at most once.
+                if self.subscription_latest == Some(*request) {
+                    match self.subscription_latest_op {
+                        SubscriptionOp::Read => self.subscription_error = true,
+                        SubscriptionOp::Remove => self.remove_error = true,
+                        // The dialog shows no mark seen: the failure is only logged.
+                        SubscriptionOp::MarkSeen => {
+                            tracing::debug!(?request, "marking the subscription seen failed");
+                        }
+                        SubscriptionOp::Add => {}
+                    }
+                    if self.subscription_refetch != Some(*request) {
+                        let refetch = self
+                            .queue_subscriptions(|request| ExtrasCmd::GetSubscriptions { request });
+                        self.subscription_refetch = Some(refetch);
+                    }
+                }
+            }
+            // The matches of the open subscription failed to load: the page says so. Only the
+            // latest read's failure counts.
+            Event::Error {
+                area: Area::Extras,
+                request: Some(request),
+                ..
+            } if self.matches_latest == Some(*request) => {
+                self.matches_latest = None;
+                self.matches_error = true;
+            }
             Event::Extras(ExtrasEvt::GifSettings {
                 request,
                 provider,
@@ -861,6 +1066,20 @@ impl State {
             }
             Message::SavedSearch(query) => self.saved_query = query,
             Message::JumpToSaved(room, event) => {
+                self.intents.push(Intent::JumpToEvent { room, event })
+            }
+            Message::OpenSubscription(id) => self.open_subscription(id),
+            Message::OpenSubscriptionSettings => {
+                self.page = SettingsPage::Subscriptions;
+                self.clear_confirming = false;
+                self.intents.push(Intent::OpenSubscriptionSettings);
+            }
+            Message::OpenAddSubscription(room) => self.open_add_subscription(room),
+            Message::SubscriptionWordInput(word) => self.add_word = Some(word),
+            Message::SubscriptionDaysInput(days) => self.add_days = days,
+            Message::SubmitSubscription => self.submit_subscription(),
+            Message::RemoveSubscription(id) => self.remove_subscription(id),
+            Message::JumpToMatch(room, event) => {
                 self.intents.push(Intent::JumpToEvent { room, event })
             }
             Message::OpenGifPicker(room, thread) => self.open_gif_picker(room, thread),
@@ -939,18 +1158,211 @@ impl State {
 
     /// The title of the extras dialog, of the page shown.
     pub fn overlay_title(&self) -> String {
-        match self.overlay_page {
+        match &self.overlay_page {
             OverlayPage::SavedMessages => t!("w10-saved-messages"),
             OverlayPage::GifPicker => t!("w10-gif-picker"),
+            OverlayPage::Subscription(id) => match self.find_subscription(*id) {
+                Some(subscription) => t!(
+                    "w10-subs-title",
+                    word = subscription.word.0.as_str(),
+                    room = subscription.room_name.as_str()
+                ),
+                None => t!("w10-subs-dialog"),
+            },
+            OverlayPage::AddSubscription(_) => t!("w10-subs-add-title"),
         }
     }
 
     /// The body of the extras dialog: the page shown.
     pub fn overlay_view(&self) -> Element<'_, Message> {
-        match self.overlay_page {
+        match &self.overlay_page {
             OverlayPage::SavedMessages => saved_messages::view(self),
             OverlayPage::GifPicker => gif_picker::view(self),
+            OverlayPage::Subscription(id) => subscription_page::matches_view(self, *id),
+            OverlayPage::AddSubscription(_) => subscription_page::add_view(self),
         }
+    }
+
+    /// The subscription `id`, as the core last answered it.
+    pub fn find_subscription(&self, id: u64) -> Option<&Subscription> {
+        self.subscriptions
+            .iter()
+            .find(|subscription| subscription.id == id)
+    }
+
+    /// The message subscriptions, in creation order.
+    pub fn subscriptions(&self) -> &[Subscription] {
+        &self.subscriptions
+    }
+
+    /// The subscription the dialog shows, when its page is a subscription's.
+    fn open_subscription_id(&self) -> Option<u64> {
+        match self.overlay_page {
+            OverlayPage::Subscription(id) => Some(id),
+            _ => None,
+        }
+    }
+
+    /// The total and the new count of the subscription the dialog shows, when the list holds it.
+    fn open_counts(&self) -> Option<(u32, u32)> {
+        self.open_subscription_id()
+            .and_then(|id| self.find_subscription(id))
+            .map(|subscription| (subscription.total, subscription.new))
+    }
+
+    /// Queues a subscriptions command with a new request, which becomes the latest one, and
+    /// returns that request.
+    fn queue_subscriptions(&mut self, command: impl FnOnce(RequestId) -> ExtrasCmd) -> RequestId {
+        let request = RequestId::next();
+        let command = command(request);
+        self.subscription_latest_op = match command {
+            ExtrasCmd::AddSubscription { .. } => SubscriptionOp::Add,
+            ExtrasCmd::RemoveSubscription { .. } => SubscriptionOp::Remove,
+            ExtrasCmd::MarkSubscriptionSeen { .. } => SubscriptionOp::MarkSeen,
+            _ => SubscriptionOp::Read,
+        };
+        self.subscription_pending.push(request);
+        self.subscription_latest = Some(request);
+        self.outbox.push(Command::Extras(command));
+        request
+    }
+
+    /// Queues the read of the matches of the subscription `id`. Its answer replaces the matches
+    /// only while it is the latest read.
+    fn queue_matches(&mut self, id: u64) {
+        let request = RequestId::next();
+        self.matches_latest = Some(request);
+        self.matches_error = false;
+        self.outbox
+            .push(Command::Extras(ExtrasCmd::GetSubscriptionMatches {
+                request,
+                id,
+            }));
+    }
+
+    /// Replaces the subscriptions by `subscriptions`, as the core answered them. When the
+    /// subscription the dialog shows got a new total or a new count, its matches are read again;
+    /// new messages are marked seen at once, as the dialog shows them.
+    fn set_subscriptions(&mut self, subscriptions: &[Subscription]) {
+        let before = self.open_counts();
+        self.subscriptions = subscriptions.to_vec();
+        let after = self.open_counts();
+        let (Some(id), Some((_, new))) = (self.open_subscription_id(), after) else {
+            return;
+        };
+        if after != before {
+            self.queue_matches(id);
+            if new > 0 {
+                self.queue_subscriptions(|request| ExtrasCmd::MarkSubscriptionSeen { request, id });
+            }
+        }
+    }
+
+    /// Forgets the subscriptions: the next account starts without them, and no answer in flight
+    /// applies.
+    fn reset_subscriptions(&mut self) {
+        self.subscriptions.clear();
+        self.subscription_pending.clear();
+        self.subscription_latest = None;
+        self.subscription_latest_op = SubscriptionOp::Read;
+        self.subscription_refetch = None;
+        self.subscription_error = false;
+        self.remove_error = false;
+        self.reset_subscription_add();
+        self.subscription_matches.clear();
+        self.matches_latest = None;
+        self.matches_error = false;
+    }
+
+    /// Clears the add page: no word, the default look-back, no note, no add awaited.
+    fn reset_subscription_add(&mut self) {
+        self.subscription_add = None;
+        self.add_word = None;
+        self.add_days = SUBSCRIPTION_DEFAULT_DAYS.to_string();
+        self.add_note = None;
+    }
+
+    /// Shows the subscription `id` in the dialog, reads its matches and marks it seen.
+    fn show_subscription(&mut self, id: u64) {
+        self.overlay_page = OverlayPage::Subscription(id);
+        self.subscription_matches.clear();
+        self.queue_matches(id);
+        self.queue_subscriptions(|request| ExtrasCmd::MarkSubscriptionSeen { request, id });
+    }
+
+    /// The space bar button of a subscription: opens the dialog on its matches.
+    fn open_subscription(&mut self, id: u64) {
+        self.show_subscription(id);
+        self.intents.push(Intent::OpenOverlay);
+    }
+
+    /// The room menu entry: opens the dialog on the add page of `room`.
+    fn open_add_subscription(&mut self, room: RoomId) {
+        self.reset_subscription_add();
+        self.overlay_page = OverlayPage::AddSubscription(room);
+        self.intents.push(Intent::OpenOverlay);
+    }
+
+    /// Checks the add page's fields and queues the add. A field that does not read sends
+    /// nothing and shows which one it is.
+    fn submit_subscription(&mut self) {
+        let OverlayPage::AddSubscription(room) = &self.overlay_page else {
+            return;
+        };
+        let room = room.clone();
+        let Some(word) = self.add_word.as_ref().and_then(|word| read_word(&word.0)) else {
+            self.add_note = Some(AddNote::InvalidWord);
+            return;
+        };
+        let Some(days) = read_days(&self.add_days) else {
+            self.add_note = Some(AddNote::InvalidDays);
+            return;
+        };
+        self.add_note = None;
+        self.subscription_error = false;
+        let word = SubscriptionWord(word);
+        let request = self.queue_subscriptions(|request| ExtrasCmd::AddSubscription {
+            request,
+            room: room.clone(),
+            word: word.clone(),
+            days,
+        });
+        self.subscription_add = Some(SubscriptionAdd {
+            request,
+            room,
+            word,
+        });
+    }
+
+    /// Switches the dialog to the subscription the add made: the one of its room with its word,
+    /// ignoring case. Its answer holds no such subscription: the page says the add failed. The
+    /// dialog is switched only while it still shows the add page of that room: a dialog closed
+    /// or moved on since the add keeps its page.
+    fn finish_add(&mut self, add: &SubscriptionAdd, subscriptions: &[Subscription]) {
+        let word = add.word.0.to_lowercase();
+        let added = subscriptions
+            .iter()
+            .find(|subscription| {
+                subscription.room == add.room && subscription.word.0.to_lowercase() == word
+            })
+            .map(|subscription| subscription.id);
+        match added {
+            Some(id) => {
+                if self.overlay_page == OverlayPage::AddSubscription(add.room.clone()) {
+                    self.show_subscription(id);
+                }
+            }
+            None => self.add_note = Some(AddNote::Failed),
+        }
+    }
+
+    /// Removes the subscription from the list at once and queues the removal.
+    fn remove_subscription(&mut self, id: u64) {
+        self.subscriptions
+            .retain(|subscription| subscription.id != id);
+        self.subscription_error = false;
+        self.remove_error = false;
+        self.queue_subscriptions(|request| ExtrasCmd::RemoveSubscription { request, id });
     }
 
     /// Forgets the message log: the next account starts from the defaults, and no answer in
@@ -1232,6 +1644,7 @@ mod tests {
                 Command::Extras(ExtrasCmd::GetPinnedRooms { .. }),
                 Command::Extras(ExtrasCmd::GetRoomListSections { .. }),
                 Command::Extras(ExtrasCmd::GetSavedMessages { .. }),
+                Command::Extras(ExtrasCmd::GetSubscriptions { .. }),
                 Command::Extras(ExtrasCmd::GetGifSettings { .. }),
                 Command::Extras(ExtrasCmd::GetDeletedMessages { .. }),
                 Command::Extras(ExtrasCmd::GetLoggerLimits { .. }),
@@ -1239,8 +1652,8 @@ mod tests {
             ] => {}
             other => panic!(
                 "expected GetFeatures, GetHiddenRooms, GetPinnedRooms, GetRoomListSections, \
-                 GetSavedMessages, GetGifSettings, GetDeletedMessages, GetLoggerLimits then \
-                 GetStatusMode, got {other:?}"
+                 GetSavedMessages, GetSubscriptions, GetGifSettings, GetDeletedMessages, \
+                 GetLoggerLimits then GetStatusMode, got {other:?}"
             ),
         }
     }
@@ -2113,6 +2526,14 @@ mod tests {
     }
 
     #[test]
+    fn more_button_selects_the_subscriptions_page_and_asks_for_the_settings() {
+        let mut state = loaded();
+        let _ = state.update(Message::OpenSubscriptionSettings);
+        assert_eq!(state.page, SettingsPage::Subscriptions);
+        assert_eq!(state.take_intents(), vec![Intent::OpenSubscriptionSettings]);
+    }
+
+    #[test]
     fn jump_to_saved_pushes_jump_intent() {
         let mut state = loaded();
         let _ = state.update(Message::JumpToSaved(
@@ -2843,5 +3264,601 @@ mod tests {
                 .settings_pages()
                 .contains(&SettingsPage::MessageLogger)
         );
+    }
+
+    fn sub(id: u64, room: &str, word: &str, total: u32, new: u32) -> Subscription {
+        Subscription {
+            id,
+            room: RoomId::from(room),
+            room_name: format!("Room {id}"),
+            word: SubscriptionWord(word.to_owned()),
+            days: 7,
+            total,
+            new,
+        }
+    }
+
+    fn subscriptions_event(request: Option<RequestId>, subscriptions: Vec<Subscription>) -> Event {
+        Event::Extras(ExtrasEvt::Subscriptions {
+            request,
+            subscriptions,
+        })
+    }
+
+    /// A loaded state with the MessageSubscriptions feature on and no subscription yet.
+    fn subscriptions_on() -> State {
+        let mut state = loaded();
+        state.on_event(&features(&[FeatureId::MessageSubscriptions]));
+        state
+    }
+
+    /// The extras commands queued since the last call.
+    fn queued(state: &mut State) -> Vec<ExtrasCmd> {
+        state
+            .take_outbox()
+            .into_iter()
+            .filter_map(|command| match command {
+                Command::Extras(command) => Some(command),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The request of the only queued command, which must be a subscriptions one.
+    fn only_subscription_request(state: &mut State) -> RequestId {
+        match queued(state).as_slice() {
+            [command] => request_of(command),
+            other => panic!("expected one extras command, got {other:?}"),
+        }
+    }
+
+    fn request_of(command: &ExtrasCmd) -> RequestId {
+        match command {
+            ExtrasCmd::GetSubscriptions { request }
+            | ExtrasCmd::AddSubscription { request, .. }
+            | ExtrasCmd::RemoveSubscription { request, .. }
+            | ExtrasCmd::MarkSubscriptionSeen { request, .. }
+            | ExtrasCmd::GetSubscriptionMatches { request, .. } => *request,
+            other => panic!("expected a subscriptions command, got {other:?}"),
+        }
+    }
+
+    fn subscription_error(request: RequestId) -> Event {
+        Event::Error {
+            area: Area::Extras,
+            request: Some(request),
+            kind: lattice_core::api::ErrorKind::Network,
+        }
+    }
+
+    #[test]
+    fn older_subscriptions_answer_is_ignored_while_later_request_pending() {
+        let mut state = subscriptions_on();
+        state.on_event(&subscriptions_event(
+            None,
+            vec![
+                sub(1, "!a:example.org", "rust", 1, 0),
+                sub(2, "!b:example.org", "go", 1, 0),
+            ],
+        ));
+        let _ = state.update(Message::RemoveSubscription(1));
+        let first = only_subscription_request(&mut state);
+        let _ = state.update(Message::RemoveSubscription(2));
+        let second = only_subscription_request(&mut state);
+        state.on_event(&subscriptions_event(
+            Some(first),
+            vec![
+                sub(1, "!a:example.org", "rust", 1, 0),
+                sub(2, "!b:example.org", "go", 1, 0),
+            ],
+        ));
+        assert!(state.subscriptions().is_empty());
+        state.on_event(&subscriptions_event(Some(second), Vec::new()));
+        assert!(state.subscriptions().is_empty());
+    }
+
+    #[test]
+    fn push_without_request_waits_while_a_request_is_pending() {
+        let mut state = subscriptions_on();
+        state.on_event(&subscriptions_event(
+            None,
+            vec![sub(1, "!a:example.org", "rust", 1, 0)],
+        ));
+        let _ = state.update(Message::RemoveSubscription(1));
+        let request = only_subscription_request(&mut state);
+        state.on_event(&subscriptions_event(
+            None,
+            vec![sub(1, "!a:example.org", "rust", 1, 0)],
+        ));
+        assert!(state.subscriptions().is_empty());
+        state.on_event(&subscriptions_event(Some(request), Vec::new()));
+        state.on_event(&subscriptions_event(
+            None,
+            vec![sub(2, "!b:example.org", "go", 1, 0)],
+        ));
+        assert_eq!(state.subscriptions().len(), 1);
+    }
+
+    #[test]
+    fn empty_push_applies_while_a_request_is_pending() {
+        let mut state = subscriptions_on();
+        state.on_event(&subscriptions_event(
+            None,
+            vec![
+                sub(1, "!a:example.org", "rust", 1, 0),
+                sub(2, "!b:example.org", "go", 1, 0),
+            ],
+        ));
+        let _ = state.update(Message::RemoveSubscription(1));
+        let _ = only_subscription_request(&mut state);
+        state.on_event(&subscriptions_event(None, Vec::new()));
+        assert!(state.subscriptions().is_empty());
+    }
+
+    #[test]
+    fn failed_remove_refetches_once_and_the_refetch_restores_the_list() {
+        let mut state = subscriptions_on();
+        let rows = vec![
+            sub(1, "!a:example.org", "rust", 1, 0),
+            sub(2, "!b:example.org", "go", 1, 0),
+        ];
+        state.on_event(&subscriptions_event(None, rows.clone()));
+        let _ = state.update(Message::RemoveSubscription(1));
+        let remove = only_subscription_request(&mut state);
+        assert_eq!(state.subscriptions().len(), 1);
+        state.on_event(&subscription_error(remove));
+        let refetch = only_subscription_request(&mut state);
+        assert!(state.remove_error);
+        assert!(!state.subscription_error);
+        state.on_event(&subscriptions_event(Some(refetch), rows));
+        assert_eq!(state.subscriptions().len(), 2);
+        assert!(state.take_outbox().is_empty());
+    }
+
+    #[test]
+    fn failed_refetch_queues_no_more_requests() {
+        let mut state = subscriptions_on();
+        state.on_event(&subscriptions_event(
+            None,
+            vec![sub(1, "!a:example.org", "rust", 1, 0)],
+        ));
+        let _ = state.update(Message::RemoveSubscription(1));
+        let remove = only_subscription_request(&mut state);
+        state.on_event(&subscription_error(remove));
+        let refetch = only_subscription_request(&mut state);
+        state.on_event(&subscription_error(refetch));
+        assert!(state.take_outbox().is_empty());
+        assert!(state.subscription_error);
+    }
+
+    #[test]
+    fn remove_is_optimistic_and_queues_one_command() {
+        let mut state = subscriptions_on();
+        state.on_event(&subscriptions_event(
+            None,
+            vec![
+                sub(1, "!a:example.org", "rust", 1, 0),
+                sub(2, "!b:example.org", "go", 1, 0),
+            ],
+        ));
+        let _ = state.update(Message::RemoveSubscription(1));
+        assert_eq!(state.subscriptions().len(), 1);
+        match queued(&mut state).as_slice() {
+            [ExtrasCmd::RemoveSubscription { id: 1, .. }] => {}
+            other => panic!("expected RemoveSubscription for 1, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn click_queues_matches_and_mark_seen_and_opens_the_page() {
+        let mut state = subscriptions_on();
+        state.on_event(&subscriptions_event(
+            None,
+            vec![sub(1, "!a:example.org", "rust", 2, 2)],
+        ));
+        let _ = state.update(Message::OpenSubscription(1));
+        assert_eq!(state.overlay_page, OverlayPage::Subscription(1));
+        assert_eq!(state.take_intents().len(), 1);
+        match queued(&mut state).as_slice() {
+            [
+                ExtrasCmd::GetSubscriptionMatches { id: 1, .. },
+                ExtrasCmd::MarkSubscriptionSeen { id: 1, .. },
+            ] => {}
+            other => panic!("expected matches then mark seen, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn older_matches_answer_is_ignored_after_a_newer_read() {
+        let mut state = subscriptions_on();
+        state.on_event(&subscriptions_event(
+            None,
+            vec![sub(1, "!a:example.org", "rust", 2, 2)],
+        ));
+        let _ = state.update(Message::OpenSubscription(1));
+        let first = match queued(&mut state).first() {
+            Some(ExtrasCmd::GetSubscriptionMatches { request, .. }) => *request,
+            other => panic!("expected matches read, got {other:?}"),
+        };
+        let _ = state.update(Message::OpenSubscription(1));
+        let second = match queued(&mut state).first() {
+            Some(ExtrasCmd::GetSubscriptionMatches { request, .. }) => *request,
+            other => panic!("expected matches read, got {other:?}"),
+        };
+        let found = SubscriptionMatch {
+            event: EventId::from("$event:example.org"),
+            room: RoomId::from("!a:example.org"),
+            sender: UserId::from("@someone:example.org"),
+            sender_name: Some("Someone".to_owned()),
+            body: "rust is nice".to_owned(),
+            timestamp_ms: 1,
+        };
+        state.on_event(&Event::Extras(ExtrasEvt::SubscriptionMatches {
+            request: first,
+            id: 1,
+            matches: vec![found.clone()],
+        }));
+        assert!(state.subscription_matches.is_empty());
+        state.on_event(&Event::Extras(ExtrasEvt::SubscriptionMatches {
+            request: second,
+            id: 1,
+            matches: vec![found],
+        }));
+        assert_eq!(state.subscription_matches.len(), 1);
+    }
+
+    #[test]
+    fn changed_total_of_the_open_subscription_reads_its_matches_again() {
+        let mut state = subscriptions_on();
+        state.on_event(&subscriptions_event(
+            None,
+            vec![sub(1, "!a:example.org", "rust", 2, 2)],
+        ));
+        let _ = state.update(Message::OpenSubscription(1));
+        let mark = match queued(&mut state).last() {
+            Some(ExtrasCmd::MarkSubscriptionSeen { request, .. }) => *request,
+            other => panic!("expected mark seen last, got {other:?}"),
+        };
+        state.on_event(&subscriptions_event(
+            Some(mark),
+            vec![sub(1, "!a:example.org", "rust", 3, 0)],
+        ));
+        match queued(&mut state).as_slice() {
+            [ExtrasCmd::GetSubscriptionMatches { id: 1, .. }] => {}
+            other => panic!("expected one matches read, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn add_validates_the_word_and_the_days_and_sends_nothing_when_invalid() {
+        let mut state = subscriptions_on();
+        let room = RoomId::from("!a:example.org");
+        let _ = state.update(Message::OpenAddSubscription(room.clone()));
+        assert_eq!(state.overlay_page, OverlayPage::AddSubscription(room));
+        assert_eq!(state.add_days, SUBSCRIPTION_DEFAULT_DAYS.to_string());
+
+        let _ = state.update(Message::SubscriptionWordInput(SubscriptionWord(
+            "   ".into(),
+        )));
+        let _ = state.update(Message::SubmitSubscription);
+        assert_eq!(state.add_note, Some(AddNote::InvalidWord));
+
+        let _ = state.update(Message::SubscriptionWordInput(SubscriptionWord(
+            "rust".into(),
+        )));
+        let _ = state.update(Message::SubscriptionDaysInput("3651".into()));
+        let _ = state.update(Message::SubmitSubscription);
+        assert_eq!(state.add_note, Some(AddNote::InvalidDays));
+        assert!(queued(&mut state).is_empty());
+    }
+
+    #[test]
+    fn valid_add_sends_the_trimmed_word_and_the_days() {
+        let mut state = subscriptions_on();
+        let room = RoomId::from("!a:example.org");
+        let _ = state.update(Message::OpenAddSubscription(room.clone()));
+        let _ = state.update(Message::SubscriptionWordInput(SubscriptionWord(
+            "  Rust ".into(),
+        )));
+        let _ = state.update(Message::SubscriptionDaysInput("0".into()));
+        let _ = state.update(Message::SubmitSubscription);
+        match queued(&mut state).as_slice() {
+            [
+                ExtrasCmd::AddSubscription {
+                    room: sent_room,
+                    word,
+                    days: 0,
+                    ..
+                },
+            ] => {
+                assert_eq!(sent_room, &room);
+                assert_eq!(word.0, "Rust");
+            }
+            other => panic!("expected AddSubscription, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn add_answer_opens_the_new_subscription() {
+        let mut state = subscriptions_on();
+        let room = RoomId::from("!a:example.org");
+        let _ = state.update(Message::OpenAddSubscription(room.clone()));
+        let _ = state.update(Message::SubscriptionWordInput(SubscriptionWord(
+            "Rust".into(),
+        )));
+        let _ = state.update(Message::SubmitSubscription);
+        let add = only_subscription_request(&mut state);
+        state.on_event(&subscriptions_event(
+            Some(add),
+            vec![sub(5, "!a:example.org", "rust", 0, 0)],
+        ));
+        assert_eq!(state.overlay_page, OverlayPage::Subscription(5));
+        let kinds: Vec<ExtrasCmd> = queued(&mut state);
+        assert!(matches!(
+            kinds.as_slice(),
+            [
+                ExtrasCmd::GetSubscriptionMatches { id: 5, .. },
+                ExtrasCmd::MarkSubscriptionSeen { id: 5, .. },
+            ]
+        ));
+    }
+
+    #[test]
+    fn add_answer_without_the_word_or_an_error_says_it_failed() {
+        let mut state = subscriptions_on();
+        let room = RoomId::from("!a:example.org");
+        let _ = state.update(Message::OpenAddSubscription(room));
+        let _ = state.update(Message::SubscriptionWordInput(SubscriptionWord(
+            "Rust".into(),
+        )));
+        let _ = state.update(Message::SubmitSubscription);
+        let add = only_subscription_request(&mut state);
+        state.on_event(&subscriptions_event(Some(add), Vec::new()));
+        assert_eq!(state.add_note, Some(AddNote::Failed));
+        assert!(matches!(
+            state.overlay_page,
+            OverlayPage::AddSubscription(_)
+        ));
+
+        let _ = state.update(Message::SubmitSubscription);
+        let add = only_subscription_request(&mut state);
+        state.on_event(&subscription_error(add));
+        assert_eq!(state.add_note, Some(AddNote::Failed));
+        assert!(!state.subscription_error);
+    }
+
+    #[test]
+    fn subscriptions_page_only_when_feature_on() {
+        let mut state = State::default();
+        state.on_event(&features(&[FeatureId::MessageSubscriptions]));
+        assert!(
+            state
+                .settings_pages()
+                .contains(&SettingsPage::Subscriptions)
+        );
+        state.on_event(&features(&[]));
+        assert!(
+            !state
+                .settings_pages()
+                .contains(&SettingsPage::Subscriptions)
+        );
+    }
+
+    /// The request of the matches read at the head of the queue.
+    fn matches_request(state: &mut State) -> RequestId {
+        match queued(state).first() {
+            Some(ExtrasCmd::GetSubscriptionMatches { request, .. }) => *request,
+            other => panic!("expected matches read, got {other:?}"),
+        }
+    }
+
+    /// The request of the mark seen at the tail of the queue.
+    fn mark_request(state: &mut State) -> RequestId {
+        match queued(state).last() {
+            Some(ExtrasCmd::MarkSubscriptionSeen { request, .. }) => *request,
+            other => panic!("expected mark seen last, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn add_answer_after_the_dialog_closed_does_not_switch_the_page() {
+        let mut state = subscriptions_on();
+        let room = RoomId::from("!a:example.org");
+        let _ = state.update(Message::OpenAddSubscription(room.clone()));
+        let _ = state.update(Message::SubscriptionWordInput(SubscriptionWord(
+            "Rust".into(),
+        )));
+        let _ = state.update(Message::SubmitSubscription);
+        let add = only_subscription_request(&mut state);
+        state.overlay_closed();
+        state.on_event(&subscriptions_event(
+            Some(add),
+            vec![sub(5, "!a:example.org", "rust", 0, 0)],
+        ));
+        assert_eq!(state.overlay_page, OverlayPage::AddSubscription(room));
+        assert!(state.subscription_add.is_none());
+        assert!(queued(&mut state).is_empty());
+    }
+
+    #[test]
+    fn add_answer_of_an_earlier_submit_does_not_switch_the_page() {
+        let mut state = subscriptions_on();
+        let room = RoomId::from("!a:example.org");
+        let _ = state.update(Message::OpenAddSubscription(room.clone()));
+        let _ = state.update(Message::SubscriptionWordInput(SubscriptionWord(
+            "rust".into(),
+        )));
+        let _ = state.update(Message::SubmitSubscription);
+        let first = only_subscription_request(&mut state);
+        let _ = state.update(Message::SubmitSubscription);
+        let second = only_subscription_request(&mut state);
+        state.on_event(&subscriptions_event(
+            Some(first),
+            vec![sub(5, "!a:example.org", "rust", 0, 0)],
+        ));
+        assert_eq!(state.overlay_page, OverlayPage::AddSubscription(room));
+        assert!(state.subscription_add.is_some());
+        state.on_event(&subscriptions_event(
+            Some(second),
+            vec![sub(6, "!a:example.org", "rust", 0, 0)],
+        ));
+        assert_eq!(state.overlay_page, OverlayPage::Subscription(6));
+    }
+
+    #[test]
+    fn only_the_latest_matches_read_failure_shows_the_matches_error() {
+        let mut state = subscriptions_on();
+        state.on_event(&subscriptions_event(
+            None,
+            vec![sub(1, "!a:example.org", "rust", 2, 2)],
+        ));
+        let _ = state.update(Message::OpenSubscription(1));
+        let first = matches_request(&mut state);
+        let _ = state.update(Message::OpenSubscription(1));
+        let second = matches_request(&mut state);
+        state.on_event(&subscription_error(first));
+        assert!(!state.matches_error);
+        assert_eq!(state.matches_latest, Some(second));
+        state.on_event(&subscription_error(second));
+        assert!(state.matches_error);
+        assert!(state.matches_latest.is_none());
+        assert!(!state.subscription_error);
+        assert!(!state.remove_error);
+    }
+
+    #[test]
+    fn the_matches_are_loading_until_their_answer() {
+        let mut state = subscriptions_on();
+        state.on_event(&subscriptions_event(
+            None,
+            vec![sub(1, "!a:example.org", "rust", 2, 2)],
+        ));
+        let _ = state.update(Message::OpenSubscription(1));
+        let request = matches_request(&mut state);
+        assert!(state.matches_latest.is_some());
+        state.on_event(&Event::Extras(ExtrasEvt::SubscriptionMatches {
+            request,
+            id: 1,
+            matches: Vec::new(),
+        }));
+        assert!(state.matches_latest.is_none());
+        assert!(!state.matches_error);
+    }
+
+    #[test]
+    fn failed_mark_seen_shows_no_error_and_refetches_the_list_once() {
+        let mut state = subscriptions_on();
+        state.on_event(&subscriptions_event(
+            None,
+            vec![sub(1, "!a:example.org", "rust", 2, 2)],
+        ));
+        let _ = state.update(Message::OpenSubscription(1));
+        let mark = mark_request(&mut state);
+        state.on_event(&subscription_error(mark));
+        assert!(!state.subscription_error);
+        assert!(!state.remove_error);
+        let _ = only_subscription_request(&mut state);
+    }
+
+    #[test]
+    fn a_new_count_change_of_the_open_subscription_reads_it_again_and_marks_it_seen() {
+        let mut state = subscriptions_on();
+        state.on_event(&subscriptions_event(
+            None,
+            vec![sub(1, "!a:example.org", "rust", 2, 0)],
+        ));
+        let _ = state.update(Message::OpenSubscription(1));
+        let mark = mark_request(&mut state);
+        state.on_event(&subscriptions_event(
+            Some(mark),
+            vec![sub(1, "!a:example.org", "rust", 2, 0)],
+        ));
+        let _ = queued(&mut state);
+        state.on_event(&subscriptions_event(
+            None,
+            vec![sub(1, "!a:example.org", "rust", 2, 3)],
+        ));
+        match queued(&mut state).as_slice() {
+            [
+                ExtrasCmd::GetSubscriptionMatches { id: 1, .. },
+                ExtrasCmd::MarkSubscriptionSeen { id: 1, .. },
+            ] => {}
+            other => panic!("expected matches read then mark seen, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn logout_forgets_the_subscriptions_and_the_matches_in_flight() {
+        let mut state = subscriptions_on();
+        state.on_event(&subscriptions_event(
+            None,
+            vec![sub(1, "!a:example.org", "rust", 2, 2)],
+        ));
+        let _ = state.update(Message::OpenSubscription(1));
+        let request = matches_request(&mut state);
+        state.on_event(&Event::Session(SessionEvt::LoggedOut { request: None }));
+        assert!(state.subscriptions().is_empty());
+        assert!(state.subscription_matches.is_empty());
+        assert!(state.subscription_latest.is_none());
+        assert!(state.matches_latest.is_none());
+        assert!(!state.matches_error);
+        assert!(state.subscription_add.is_none());
+        state.on_event(&Event::Extras(ExtrasEvt::SubscriptionMatches {
+            request,
+            id: 1,
+            matches: vec![SubscriptionMatch {
+                event: EventId::from("$event:example.org"),
+                room: RoomId::from("!a:example.org"),
+                sender: UserId::from("@someone:example.org"),
+                sender_name: None,
+                body: "rust".to_owned(),
+                timestamp_ms: 1,
+            }],
+        }));
+        assert!(state.subscription_matches.is_empty());
+    }
+
+    #[test]
+    fn jump_to_match_asks_to_open_the_room_at_the_event() {
+        let mut state = subscriptions_on();
+        let room = RoomId::from("!a:example.org");
+        let event = EventId::from("$event:example.org");
+        let _ = state.update(Message::JumpToMatch(room.clone(), event.clone()));
+        match state.take_intents().as_slice() {
+            [
+                Intent::JumpToEvent {
+                    room: sent_room,
+                    event: sent_event,
+                },
+            ] => {
+                assert_eq!(sent_room, &room);
+                assert_eq!(sent_event, &event);
+            }
+            other => panic!("expected JumpToEvent, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn the_word_limit_counts_characters_not_bytes() {
+        let longest = "a".repeat(100);
+        assert_eq!(read_word(&longest), Some(longest.clone()));
+        assert_eq!(read_word(&"a".repeat(101)), None);
+        // One emoji is one character, however many bytes it takes.
+        let crabs = "\u{1F980}".repeat(100);
+        assert_eq!(read_word(&crabs), Some(crabs.clone()));
+        assert_eq!(read_word(&"\u{1F980}".repeat(101)), None);
+        assert_eq!(read_word("   "), None);
+        assert_eq!(read_word("  rust  "), Some("rust".to_owned()));
+    }
+
+    #[test]
+    fn the_look_back_is_a_whole_number_of_days_up_to_the_maximum() {
+        assert_eq!(read_days("0"), Some(0));
+        assert_eq!(read_days(" 3650 "), Some(3650));
+        assert_eq!(read_days("3651"), None);
+        assert_eq!(read_days("seven"), None);
+        assert_eq!(read_days("7.5"), None);
+        assert_eq!(read_days("-1"), None);
+        assert_eq!(read_days(""), None);
     }
 }

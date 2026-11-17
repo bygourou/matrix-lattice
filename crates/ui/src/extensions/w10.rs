@@ -11,7 +11,7 @@ use super::{
     ComposerTarget, ExtCtx, Extension, MenuItem, MessageTarget, RoomListTarget, RoomTarget,
     SettingsScope, SettingsTarget, SpaceBarTarget, TileTarget, UserMenuTarget,
 };
-use crate::screens::extras::{Message, pinned_rooms, settings, status};
+use crate::screens::extras::{Message, pinned_rooms, settings, status, subscriptions};
 use crate::screens::room_list;
 use crate::t;
 use crate::theme::{self, Tokens};
@@ -45,9 +45,11 @@ pub fn register(extensions: &mut super::Extensions) {
     extensions.settings_tabs.register(Box::new(FeaturesTab));
     extensions.room_menu.register(Box::new(HideRoomEntry));
     extensions.room_menu.register(Box::new(PinRoomEntry));
+    extensions.room_menu.register(Box::new(SubscribeEntry));
     extensions.message_menu.register(Box::new(SaveMessageEntry));
     extensions.space_bar.register(Box::new(PinnedRoomsSlot));
     extensions.space_bar.register(Box::new(SavedMessagesButton));
+    extensions.space_bar.register(Box::new(SubscriptionButtons));
     extensions.room_list_sections.register(Box::new(LatestChip));
     extensions.composer_buttons.register(Box::new(GifButton));
     extensions.user_menu.register(Box::new(StatusMenu));
@@ -124,6 +126,30 @@ impl Extension<RoomTarget> for PinRoomEntry {
             label,
             icon: None,
             on_select: Some(crate::app::Message::Extras(message)),
+            destructive: false,
+        }]
+    }
+}
+
+/// The Subscribe to a word entry of the room context menu, with the MessageSubscriptions feature
+/// on. It opens the add dialog for the room.
+struct SubscribeEntry;
+
+impl Extension<RoomTarget> for SubscribeEntry {
+    fn key(&self) -> &'static str {
+        "w10.subscribe"
+    }
+
+    fn menu_items(&self, ctx: &ExtCtx<'_>, target: &RoomTarget) -> Vec<MenuItem> {
+        if !ctx.extras.is_enabled(FeatureId::MessageSubscriptions) {
+            return Vec::new();
+        }
+        vec![Item::Action {
+            label: t!("w10-subs-add-entry"),
+            icon: None,
+            on_select: Some(crate::app::Message::Extras(Message::OpenAddSubscription(
+                target.room.clone(),
+            ))),
             destructive: false,
         }]
     }
@@ -268,6 +294,24 @@ impl Extension<SpaceBarTarget> for SavedMessagesButton {
             .align_x(Horizontal::Center)
             .into();
         Some(centred.map(crate::app::Message::Extras))
+    }
+}
+
+/// The message subscriptions, as round buttons of the space bar below the saved messages button,
+/// with the MessageSubscriptions feature on and at least one subscription.
+struct SubscriptionButtons;
+
+impl Extension<SpaceBarTarget> for SubscriptionButtons {
+    fn key(&self) -> &'static str {
+        "w10.subscriptions"
+    }
+
+    fn view<'a>(
+        &'a self,
+        ctx: &ExtCtx<'a>,
+        _target: &SpaceBarTarget,
+    ) -> Option<Element<'a, crate::app::Message>> {
+        subscriptions::space_bar(ctx.extras).map(|element| element.map(crate::app::Message::Extras))
     }
 }
 
@@ -736,6 +780,83 @@ mod tests {
         extras.on_event(&Event::Extras(ExtrasEvt::Features {
             request: None,
             enabled: Vec::new(),
+        }));
+        let ctx = ExtCtx {
+            extras: &extras,
+            call: &call,
+        };
+        assert!(extensions.space_bar.views(&ctx, &target).is_empty());
+    }
+
+    fn subscription(id: u64, word: &str, new: u32) -> lattice_core::api::extras::Subscription {
+        lattice_core::api::extras::Subscription {
+            id,
+            room: RoomId::from("!room:example.org"),
+            room_name: "Room".to_owned(),
+            word: lattice_core::api::extras::SubscriptionWord(word.to_owned()),
+            days: 7,
+            total: new,
+            new,
+        }
+    }
+
+    #[test]
+    fn subscribe_entry_offered_only_when_the_feature_is_on() {
+        let extensions = Extensions::new();
+        assert!(extensions.room_menu.keys().contains(&"w10.subscribe"));
+        let target = RoomTarget {
+            room: RoomId::from("!room:example.org"),
+        };
+        let call: call::State = Default::default();
+        let mut extras: extras::State = Default::default();
+        let ctx = ExtCtx {
+            extras: &extras,
+            call: &call,
+        };
+        assert!(extensions.room_menu.menu_items(&ctx, &target).is_empty());
+
+        extras.on_event(&Event::Extras(ExtrasEvt::Features {
+            request: None,
+            enabled: vec![FeatureId::MessageSubscriptions],
+        }));
+        let ctx = ExtCtx {
+            extras: &extras,
+            call: &call,
+        };
+        assert_eq!(extensions.room_menu.menu_items(&ctx, &target).len(), 1);
+    }
+
+    #[test]
+    fn subscription_buttons_shown_only_when_feature_on_and_one_exists() {
+        let extensions = Extensions::new();
+        assert!(extensions.space_bar.keys().contains(&"w10.subscriptions"));
+        let call: call::State = Default::default();
+        let mut extras: extras::State = Default::default();
+        let target = SpaceBarTarget;
+
+        extras.on_event(&Event::Extras(ExtrasEvt::Subscriptions {
+            request: None,
+            subscriptions: vec![subscription(1, "rust", 2)],
+        }));
+        let ctx = ExtCtx {
+            extras: &extras,
+            call: &call,
+        };
+        assert!(extensions.space_bar.views(&ctx, &target).is_empty());
+
+        extras.on_event(&Event::Extras(ExtrasEvt::Features {
+            request: None,
+            enabled: vec![FeatureId::MessageSubscriptions],
+        }));
+        let ctx = ExtCtx {
+            extras: &extras,
+            call: &call,
+        };
+        assert_eq!(extensions.space_bar.views(&ctx, &target).len(), 1);
+
+        extras.on_event(&Event::Extras(ExtrasEvt::Subscriptions {
+            request: None,
+            subscriptions: Vec::new(),
         }));
         let ctx = ExtCtx {
             extras: &extras,
