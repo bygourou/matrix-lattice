@@ -28,9 +28,14 @@ const ID_CHARS: usize = 16;
 /// URL the user gave, or not at all.
 static FETCH_CLIENT: ClientSlot = ClientSlot::new(fetch_client);
 
-/// The client of a theme download.
-fn fetch_client() -> Result<reqwest::Client, String> {
-    gif::build_client(reqwest::redirect::Policy::none(), FETCH_TIMEOUT, None)
+/// The client of a theme download, with the device proxy.
+fn fetch_client(proxy: Option<&str>) -> Result<reqwest::Client, String> {
+    gif::build_client(
+        reqwest::redirect::Policy::none(),
+        FETCH_TIMEOUT,
+        None,
+        proxy,
+    )
 }
 
 /// Handles `ExtrasCmd::GetThemes`.
@@ -175,7 +180,8 @@ async fn fetch_theme(
     ctx: &CoreCtx,
 ) -> Result<String, ExtrasError> {
     let url = checked_url(raw)?;
-    fetch_checked(state, url, ctx, FETCH_CLIENT.get()?, THEME_MAX_BYTES).await
+    let client = FETCH_CLIENT.get(ctx.config().proxy.as_deref())?;
+    fetch_checked(state, url, ctx, client, THEME_MAX_BYTES).await
 }
 
 /// The text of the file at `url`, for the logged-in account with the Themes feature on. The answer
@@ -872,7 +878,7 @@ mod tests {
             &handler.state,
             url,
             &ctx,
-            &fetch_client().unwrap(),
+            &fetch_client(None).unwrap(),
             THEME_MAX_BYTES,
         )
         .await
@@ -890,7 +896,7 @@ mod tests {
             &handler.state,
             url,
             &ctx,
-            &fetch_client().unwrap(),
+            &fetch_client(None).unwrap(),
             THEME_MAX_BYTES,
         )
         .await
@@ -1001,7 +1007,7 @@ mod tests {
             .await;
         let url = Url::parse(&format!("{}/oled.json", server.uri())).unwrap();
 
-        let text = download(&fetch_client().unwrap(), url, THEME_MAX_BYTES)
+        let text = download(&fetch_client(None).unwrap(), url, THEME_MAX_BYTES)
             .await
             .unwrap();
 
@@ -1021,7 +1027,7 @@ mod tests {
             .await;
         let url = Url::parse(&format!("{}/oled.json", server.uri())).unwrap();
 
-        let err = download(&fetch_client().unwrap(), url, THEME_MAX_BYTES)
+        let err = download(&fetch_client(None).unwrap(), url, THEME_MAX_BYTES)
             .await
             .unwrap_err();
 
@@ -1038,7 +1044,7 @@ mod tests {
             .await;
         let url = Url::parse(&format!("{}/oled.json", server.uri())).unwrap();
 
-        let err = download(&fetch_client().unwrap(), url, 4)
+        let err = download(&fetch_client(None).unwrap(), url, 4)
             .await
             .unwrap_err();
 
@@ -1049,7 +1055,7 @@ mod tests {
     async fn download_refuses_a_chunked_body_over_the_cap_without_content_length() {
         let url = chunked_url(vec![b"0123456789".to_vec(), b"0123456789".to_vec()]);
 
-        let err = download(&fetch_client().unwrap(), url, 19)
+        let err = download(&fetch_client(None).unwrap(), url, 19)
             .await
             .unwrap_err();
 
@@ -1060,7 +1066,9 @@ mod tests {
     async fn download_accepts_a_chunked_body_within_the_cap() {
         let url = chunked_url(vec![b"0123456789".to_vec(), b"0123456789".to_vec()]);
 
-        let text = download(&fetch_client().unwrap(), url, 20).await.unwrap();
+        let text = download(&fetch_client(None).unwrap(), url, 20)
+            .await
+            .unwrap();
 
         assert_eq!(text.len(), 20);
     }
@@ -1075,7 +1083,7 @@ mod tests {
             .await;
         let url = Url::parse(&format!("{}/oled.json", server.uri())).unwrap();
 
-        let err = download(&fetch_client().unwrap(), url, THEME_MAX_BYTES)
+        let err = download(&fetch_client(None).unwrap(), url, THEME_MAX_BYTES)
             .await
             .unwrap_err();
 

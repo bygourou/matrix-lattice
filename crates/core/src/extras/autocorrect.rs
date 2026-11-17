@@ -52,27 +52,29 @@ static LOCAL_CHECK_CLIENT: ClientSlot = ClientSlot::new(local_check_client);
 /// The client of a remote server (https). It uses the system proxy, TLS protects the form.
 static REMOTE_CHECK_CLIENT: ClientSlot = ClientSlot::new(remote_check_client);
 
-/// The client of a server on this machine.
-fn local_check_client() -> Result<reqwest::Client, String> {
-    check_client(true)
+/// The client of a server on this machine. The device proxy is never used.
+fn local_check_client(_proxy: Option<&str>) -> Result<reqwest::Client, String> {
+    check_client(true, None)
 }
 
-/// The client of a remote server.
-fn remote_check_client() -> Result<reqwest::Client, String> {
-    check_client(false)
+/// The client of a remote server, with the device proxy.
+fn remote_check_client(proxy: Option<&str>) -> Result<reqwest::Client, String> {
+    check_client(false, proxy)
 }
 
 /// Builds a check client: no redirect (the form never goes to another host), the [`CHECK_TIMEOUT`],
-/// and no proxy when `local`.
-fn check_client(local: bool) -> Result<reqwest::Client, String> {
+/// no proxy at all when `local`, otherwise the device `proxy` (see [`gif::with_proxy`]).
+fn check_client(local: bool, proxy: Option<&str>) -> Result<reqwest::Client, String> {
     let user_agent = format!("{} ({})", brand::APP_NAME, brand::APP_URL);
     let mut builder = reqwest::Client::builder()
         .user_agent(user_agent)
         .timeout(CHECK_TIMEOUT)
         .redirect(reqwest::redirect::Policy::none());
-    if local {
-        builder = builder.no_proxy();
-    }
+    builder = if local {
+        builder.no_proxy()
+    } else {
+        gif::with_proxy(builder, proxy)
+    };
     builder.build().map_err(|err| err.without_url().to_string())
 }
 
@@ -262,7 +264,7 @@ async fn check_text(
         &settings.username.0,
         key.as_deref(),
     );
-    let answer = send_check(&base, body).await?;
+    let answer = send_check(&base, body, ctx.config().proxy.as_deref()).await?;
     still_owner(ctx, &owner)?;
     let text = text.0;
     let matches = features::blocking(move || {
@@ -285,12 +287,13 @@ fn require_feature(store: &ExtrasStore) -> Result<(), ExtrasError> {
 }
 
 /// Posts the form to `{base}/v2/check` and returns the body of the answer. A server on this
-/// machine is reached without a proxy. A redirect is not followed, so it is an error status.
-async fn send_check(base: &str, body: String) -> Result<Vec<u8>, ExtrasError> {
+/// machine is reached without a proxy; a remote one through the device `proxy`. A redirect is not
+/// followed, so it is an error status.
+async fn send_check(base: &str, body: String, proxy: Option<&str>) -> Result<Vec<u8>, ExtrasError> {
     let client = if local_server(base) {
-        LOCAL_CHECK_CLIENT.get()?
+        LOCAL_CHECK_CLIENT.get(proxy)?
     } else {
-        REMOTE_CHECK_CLIENT.get()?
+        REMOTE_CHECK_CLIENT.get(proxy)?
     };
     let response = client
         .post(format!("{base}/v2/check"))
@@ -778,7 +781,7 @@ mod tests {
         settings: &AutocorrectSettings,
     ) -> Result<Vec<AutocorrectMatch>, ExtrasError> {
         let body = check_body(text, &settings.language, &settings.username.0, key);
-        let answer = send_check(base, body).await?;
+        let answer = send_check(base, body, None).await?;
         matches_of(text, &answer, settings)
     }
 
@@ -1078,7 +1081,7 @@ mod tests {
             .mount(&server)
             .await;
 
-        let err = send_check(&server.uri(), "text=helo".to_owned())
+        let err = send_check(&server.uri(), "text=helo".to_owned(), None)
             .await
             .unwrap_err();
 
@@ -1096,11 +1099,34 @@ mod tests {
             .mount(&server)
             .await;
 
-        let err = send_check(&server.uri(), "text=helo".to_owned())
+        let err = send_check(&server.uri(), "text=helo".to_owned(), None)
             .await
             .unwrap_err();
 
         assert!(matches!(err, ExtrasError::TooLarge), "{err:?}");
+    }
+
+    #[tokio::test]
+    async fn check_on_this_machine_never_uses_the_proxy() {
+        // A device proxy is set, but the server is on loopback: the form goes to the server, and
+        // the proxy (which expects no request, checked when it is dropped) gets none.
+        let proxy = MockServer::start().await;
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(500))
+            .expect(0)
+            .mount(&proxy)
+            .await;
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/v2/check"))
+            .respond_with(ResponseTemplate::new(200).set_body_string(r#"{"matches":[]}"#))
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let answer = send_check(&server.uri(), "text=helo".to_owned(), Some(&proxy.uri())).await;
+
+        assert!(answer.is_ok(), "{answer:?}");
     }
 
     #[tokio::test]
