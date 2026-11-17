@@ -49,27 +49,36 @@ passed sanitised (ammonia allow-list from element-web `HtmlUtils`), rendering is
   client builder does not enable `ThreadingSupport` (SDK default `Disabled`).
 - [x] **3.9 State events rendering data** (M1) — membership/name/topic/avatar/power/
   encryption/ACL changes as content variants; grouping hints for "N joined/left".
-- [ ] **3.10 Polls** (M2) — start (disclosed/undisclosed), vote, end, results.
+- [x] **3.10 Polls** (M2) — start (disclosed/undisclosed), vote, end, results.
+  Done in W11 F33/F37/F42 (plus edits and poll history).
 - [ ] **3.11 Location** (M2) — static location send/receive (geo URI); live location
   share (beacon) start/stop/updates (M3).
+  Gap (wave 9 audit): received locations show as plain body text (no map or link); no send path;
+  no beacon. W9 scope for wave 9: static only.
 - [ ] **3.12 Voice messages** (M2) — content for `org.matrix.msc3245.voice` with waveform;
   `TimelineCmd::SendVoice { bytes, duration, waveform }`: core never calls platform, the
   app wiring (W9.1) passes the recording made by W7.9.
-- [ ] **3.13a Slash commands: parser + message commands** (M2) — parser, help data,
+- [x] **3.13a Slash commands: parser + message commands** (M2) — parser, help data,
   /me /shrug /tableflip /plain /html /rainbow /rainbowme /lenny /spoiler.
 - [ ] **3.13b Slash commands: room & member commands** (M2) — /join /part /invite /kick
   /ban /unban /op /deop /nick /myroomnick /topic /roomname /roomavatar /ignore
   /unignore /converttodm /converttoroom /devtools-free subset.
-- [ ] **3.14 Link previews** (M2) — fetch `/preview_url`, respect room/user setting,
-  disabled in encrypted rooms by default.
-- [ ] **3.15 Message actions** (M2) — forward, view source (json), permalink
-  (matrix.to), report content, mark as spoiler content, copy text.
-- [ ] **3.16 Drafts** (M2) — per-room (and per-thread) composer draft persistence.
-- [ ] **3.17 Mentions & pills data** (M2) — parse user/room/@room mentions into
-  `m.mentions`, intentional mentions on send.
-- [ ] **3.18 Jump to date & unread** (M3) — `/timestamp_to_event`, jump to first unread.
+  Gap (wave 9 audit): every listed command exists (W11 F26/F43) except the /devtools-free subset.
+- [x] **3.14 Link previews** (M2) — fetch `/preview_url`, respect room/user setting,
+  disabled in encrypted rooms by default. Done in W11 (link_preview tiles, F41b shared URL rules).
+- [x] **3.15 Message actions** (M2) — forward, view source (json), permalink
+  (matrix.to), report content, mark as spoiler content, copy text. Done in W11 (message menu,
+  message dialogs; spoiler through `/spoiler`).
+- [x] **3.16 Drafts** (M2) — per-room (and per-thread) composer draft persistence.
+  Done in W11 F25/F43 (debounced save, thread drafts, attachments, drain at quit).
+- [x] **3.17 Mentions & pills data** (M2) — parse user/room/@room mentions into
+  `m.mentions`, intentional mentions on send. Done (`timeline/compose.rs`).
+- [x] **3.18 Jump to date & unread** (M3) — `/timestamp_to_event`, jump to first unread.
+  Done in W11 F34/F38/F42 (also from thread day separators).
 - [ ] **3.19 Stickers & custom emoji (read-only)** (M3) — render received stickers and
   MSC2545 image packs; sending stickers out of scope (widget).
+  Gap (wave 9 audit): stickers render (media tiles); MSC2545 custom emoji (`:shortcode:` images in
+  bodies, room/user image packs) are not read or shown.
 - [x] **3.20 Internal event taps** (M2) — fill `ctx.taps()` (W0.3): every decrypted
   `m.room.message` (with edits applied) and `m.room.redaction` seen by sync, via
   `Client::add_event_handler`, for W10.8/10.10a. Done: tests with mock sync.

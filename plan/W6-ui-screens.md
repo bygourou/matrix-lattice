@@ -52,6 +52,8 @@ Needs from W5: every screen 5.1–5.3c; room list 5.4a; 6.4a 5.4b; 6.4b1 5.5a/5.
   Deviation: emoji button disabled (no picker); send/cancel are text buttons (no send/close icon); attachments and clipboard files are intents the app logs until 6.5b (no clipboard file access in ui); no per-room drafts.
 - [ ] **6.5b Composer extras** (M2) — attach menu (file, poll, location, voice),
   formatting toggle, autocomplete, upload confirm dialog with progress.
+  Gap (wave 9 audit): attach menu Location and Voice stay disabled (voice is out of scope); files
+  go to the composer tray with progress on the local echo instead of Element's confirm dialog.
   Wave 4 (partial): autocomplete (@ members, # joined rooms, : emoji, / only `/me`), emoji picker
   (recents + tone in device settings `composer.emoji_recent`/`composer.emoji_tone`), icon buttons
   (send, emoji, close), dropped files become attachments.
@@ -72,6 +74,9 @@ Needs from W5: every screen 5.1–5.3c; room list 5.4a; 6.4a 5.4b; 6.4b1 5.5a/5.
 - [ ] **6.7 Right panel: room info** (M2) — summary, people list (filter, invite),
   member info (verify, DM, ignore, kick/ban/power), files list, pinned messages,
   threads list, search results, extensions placeholder.
+  Gap (wave 9 audit): files, pinned, threads, notifications, polls, ignore and power are done
+  (W11); the panel's Invite and Verify intents still end in the "not available yet" toast
+  (`app.rs` right-panel intent fallback). Search results live in the room pane, not the panel.
   Wave 4 (partial): summary, people list (filter, Joined then Invited), member info (DM, kick/ban
   gated by power level, never self). Left: files list, pinned, threads list, search results,
   extensions placeholder, ignore/power editing.
@@ -91,7 +96,8 @@ Needs from W5: every screen 5.1–5.3c; room list 5.4a; 6.4a 5.4b; 6.4b1 5.5a/5.
   edge; no files or clipboard images in a thread; the thread composer is not refocused after the
   emoji picker (shared editor id, contract request w6-8). Main timeline still shows thread replies
   (asked W9/W3 to hide them).
-- [ ] **6.9 Spaces UI** (M2) — space bar (icons, nesting, drag reorder, context menu),
+- [x] **6.9 Spaces UI** (M2) (done by W11: drag reorder, create space, add/remove children,
+  space settings tabs; see W11 F20/F21) — space bar (icons, nesting, drag reorder, context menu),
   space home (hierarchy explore), create space wizard, space settings.
   Wave 6 (6.9a): space bar (Home + joined spaces tree from `parents`, expand/collapse, badges,
   spaces in a parent cycle shown at top level), scope via `SetSpaceScope`, Home menu "Show all
@@ -102,9 +108,11 @@ Needs from W5: every screen 5.1–5.3c; room list 5.4a; 6.4a 5.4b; 6.4b1 5.5a/5.
   w6-10 (no end-of-pages signal; the producer's errors carry no request or space).
   Deviation: Load more always shown (the contract has no end marker); a failed hierarchy load
   shows as "no rooms"; bar and explore list are plain columns, not virtual lists.
-- [ ] **6.10a Dialogs: rooms & people** (M2) — create room, start DM / invite (user
+- [ ] **6.10a Dialogs: rooms & people** (M2) — (wave 9 audit gap: no share room/link dialog;
+  invite from the right panel is not wired) create room, start DM / invite (user
   search), room directory/explore, share room/link.
-- [ ] **6.10b Dialogs: message** (M2) — forward message, report, view source, edit
+- [ ] **6.10b Dialogs: message** (M2) — (wave 9 audit gap: only the edit history dialog is
+  missing; core already loads edit history) forward message, report, view source, edit
   history, leave room confirm.
 - [ ] **6.10c Dialogs: media & rich** (M2) — image lightbox, poll create, location picker
   (static map tiles from OSM-compatible server configured like element's
@@ -148,9 +156,11 @@ Needs from W5: every screen 5.1–5.3c; room list 5.4a; 6.4a 5.4b; 6.4b1 5.5a/5.
   spellcheck languages, hardware accel, menu bar visibility.
   W11 F10: Labs and Help & About done (no clear cache / debug logs); Voice & Video, Desktop left.
   W11 F39: Desktop done. W11 F40: Voice & Video done (devices only).
-- [ ] **6.13 Notifications panel & unread nav** (M2) — Alt+Shift+↓ next unread,
+- [x] **6.13 Notifications panel & unread nav** (M2) (done by W11: notifications and mentions
+  panel, Alt+Shift+↓) — Alt+Shift+↓ next unread,
   mentions/keywords list.
-- [ ] **6.14 Search UI** (M2) — room search bar + results with context, all-rooms
+- [x] **6.14 Search UI** (M2) (done by W11: room search bar with context, all-rooms scope,
+  index state) — room search bar + results with context, all-rooms
   toggle, index-building state.
 - [ ] **6.15 Misc** (M3) — welcome/home page, about/feedback, rageshake submit dialog,
   "what's new", deactivate account & sessions manager screens, QR login screens.
