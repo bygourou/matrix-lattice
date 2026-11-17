@@ -122,10 +122,10 @@ Every widget gets a gallery page with light + dark variants, verified with
   Deviations: `ui/src/i18n/{mod,langs,negotiate}.rs`. Process-wide switchable catalog (thread-safe Fluent bundle in an `RwLock<Arc<Catalog>>`), fallback chain selected -> English -> key, missing keys/format errors logged once each (capped at 1024). API: `languages()` (user-facing list: tag, endonym, rtl), `languages_with_qa()`, `language_name`, `current_language`, `set_language(tag) -> Result`, `initial_language(saved)`, `is_rtl`/`direction`, `revision()` (change counter), `negotiate(requested, available)`, `system_languages()` (GNU LC_ALL/LC_MESSAGES/LANG/LANGUAGE rules; Windows/macOS preferences are the platform's to feed into `negotiate`). Only English ships today: adding a language = a `langs.rs` table entry + `i18n/<tag>/*.ftl` (5.11b will generate the table). QA pseudo-locale `en-XA` transforms formatted output (string args untouched) to spot hard-coded strings. RTL is a flag only (iced has no mirroring; `set_use_isolating(false)` must be revisited when an RTL language ships). Tests that switch language use the `#[doc(hidden)] i18n::isolate_for_tests()` thread-local guard (public by necessity, test-only by convention); the global write path of `set_language` is not exercised by a test (it would race the other English-asserting tests). Negotiation has no CLDR aliases (zh-TW vs zh-Hant, no vs nb).
 - [ ] **5.11b i18n: import** (M2) — `tools/import_element_i18n.py`: element-web
   `apps/web/src/i18n/strings/*.json` → `i18n/<lang>/*.ftl` for the keys we use.
-- [ ] **5.12 Keyboard shortcuts** (M2) — central keymap mirroring element-web
+- [x] **5.12 Keyboard shortcuts** (M2) — central keymap mirroring element-web
   `KeyBindingsDefaults.ts` (Ctrl/Cmd+K, Alt+↑/↓, Esc, Ctrl+Shift+U…), help dialog data.
-  Gap (wave 9 audit): shortcuts are hard-coded in `ui/src/app.rs` subscriptions; the keyboard
-  settings tab is a static list; no central keymap and no check against element-web's defaults.
+  Done in W11 F55 (`ui::keymap`, generated keyboard tab). Gap: many Element actions are marked
+  unsupported (see F55).
 - [ ] **5.13 Accessibility** (M3) — AccessKit integration status, focus order, focus
   rings, screen reader labels on every widget; document gaps.
 - [ ] **5.14 Themes extra** (M3) — high contrast, custom theme JSON import (element

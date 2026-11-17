@@ -526,7 +526,13 @@ dehydrated devices.
   then member servers by count, max 3; event links share it); "Share room" and "Copy link" in
   room info, "Copy room link" in the room list menu. Gaps: no QR code or social links; `via`
   order is not Element's power-level ranking.
-- [ ] **F55 Central keymap** (5.12): one keymap table (element-web defaults) driving the shortcuts
+- [x] **F55 Central keymap** (5.12): one keymap table (element-web defaults) driving the shortcuts
   and the keyboard settings tab.
+  Done: `ui::keymap` (64 Element actions, categories, `supported` flag, `action_for`, OS-aware
+  combo text); one global shortcut subscription in app.rs (quick switcher, search, unread rooms,
+  side panel Ctrl+., keyboard settings Ctrl+/, upload Ctrl+Shift+U, jump to latest Ctrl+End,
+  Escape); the keyboard tab lists the supported ones. Modifiers now match exactly. Gaps: many
+  Element actions unsupported (format keys, space switching, landmarks, scroll, call keys); no
+  meta flag (macOS Cmd+, for settings); Ctrl+Shift+U does nothing in a thread composer.
 - [ ] **F56 Custom emoji, read-only** (3.19): MSC2545 image packs and inline `:shortcode:` images.
 - [ ] **F57 Proxy and certificates** (7.15): system/custom proxy setting, platform verifier.
