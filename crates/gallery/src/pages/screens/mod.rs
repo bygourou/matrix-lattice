@@ -23,6 +23,7 @@ pub mod room_settings;
 pub mod room_tiles;
 pub mod search;
 pub mod share_location_dialog;
+pub mod share_room_dialog;
 pub mod shell;
 pub mod spaces;
 pub mod start_dm;
@@ -50,6 +51,7 @@ pub fn all() -> Vec<Page> {
         room_actions::page(),
         message_dialogs::page(),
         share_location_dialog::page(),
+        share_room_dialog::page(),
         edit_history_dialog::page(),
         search::page(),
         composer::page(),

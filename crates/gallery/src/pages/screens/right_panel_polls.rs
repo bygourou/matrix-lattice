@@ -118,6 +118,12 @@ impl PanelPage {
                 PanelIntent::OpenEvent { room, event } => {
                     format!("intent: open event {} in {}", event.as_str(), room.as_str())
                 }
+                PanelIntent::ShareRoom(room) => {
+                    format!("intent: share room {}", room.as_str())
+                }
+                PanelIntent::CopyRoomLink(room) => {
+                    format!("intent: copy room link {}", room.as_str())
+                }
                 PanelIntent::Close => "intent: close the panel".to_owned(),
             };
             self.log.push(line);

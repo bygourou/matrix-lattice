@@ -108,8 +108,7 @@ Needs from W5: every screen 5.1–5.3c; room list 5.4a; 6.4a 5.4b; 6.4b1 5.5a/5.
   w6-10 (no end-of-pages signal; the producer's errors carry no request or space).
   Deviation: Load more always shown (the contract has no end marker); a failed hierarchy load
   shows as "no rooms"; bar and explore list are plain columns, not virtual lists.
-- [ ] **6.10a Dialogs: rooms & people** (M2) — (wave 9 audit gap: no share room/link dialog;
-  invite from the right panel is not wired) create room, start DM / invite (user
+- [x] **6.10a Dialogs: rooms & people** (M2) — (invite and share room done in W11 F50/F54) create room, start DM / invite (user
   search), room directory/explore, share room/link.
 - [x] **6.10b Dialogs: message** (M2) — (edit history dialog done in W11 F51) forward message, report, view source, edit
   history, leave room confirm.
