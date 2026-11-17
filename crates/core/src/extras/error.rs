@@ -89,6 +89,17 @@ pub enum ExtrasError {
     /// fixed text: it never contains the answer.
     #[error("unexpected answer from the spelling server: {0}")]
     CheckerAnswer(&'static str),
+    /// A theme name or text is not allowed, or a bundled theme is changed. The reason is a fixed
+    /// text: it never contains the name or the text.
+    #[error("invalid theme: {0}")]
+    InvalidTheme(&'static str),
+    /// A theme URL is not allowed (not `https://`, credentials, no host). The reason is a fixed
+    /// text: it never contains the URL.
+    #[error("invalid theme URL: {0}")]
+    InvalidThemeUrl(&'static str),
+    /// The theme is unknown to the account (deleted, or never added).
+    #[error("theme not found")]
+    ThemeNotFound,
 }
 
 impl ExtrasError {
@@ -97,7 +108,9 @@ impl ExtrasError {
         match self {
             Self::NoAccount | Self::GifKeyMissing => ErrorKind::Auth,
             Self::Unreadable(_) | Self::KeyMissing | Self::NotDecrypted => ErrorKind::Crypto,
-            Self::EventUnavailable(_) | Self::SubscriptionNotFound => ErrorKind::NotFound,
+            Self::EventUnavailable(_) | Self::SubscriptionNotFound | Self::ThemeNotFound => {
+                ErrorKind::NotFound
+            }
             Self::Sdk(err) => sdk_kind(err),
             Self::Http(status) => status_kind(*status),
             Self::Network(_) => ErrorKind::Network,
@@ -240,5 +253,28 @@ mod tests {
             kind,
             ErrorKind::Other("unexpected answer from the spelling server: no matches list".into())
         );
+    }
+
+    #[test]
+    fn unknown_theme_maps_to_not_found() {
+        assert_eq!(ExtrasError::ThemeNotFound.kind(), ErrorKind::NotFound);
+    }
+
+    #[test]
+    fn invalid_theme_maps_to_other_with_a_fixed_reason() {
+        let err = ExtrasError::InvalidTheme("a bundled theme cannot be deleted");
+        assert_eq!(
+            err.kind(),
+            ErrorKind::Other("invalid theme: a bundled theme cannot be deleted".into())
+        );
+    }
+
+    #[test]
+    fn invalid_theme_url_maps_to_other_without_the_url() {
+        let err = ExtrasError::InvalidThemeUrl("the URL is not https");
+        let ErrorKind::Other(text) = err.kind() else {
+            panic!("not an other error");
+        };
+        assert_eq!(text, "invalid theme URL: the URL is not https");
     }
 }

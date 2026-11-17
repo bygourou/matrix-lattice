@@ -5,8 +5,8 @@ use std::collections::BTreeSet;
 use lattice_core::api::extras::{
     AUTOCORRECT_DEFAULT_LANGUAGE, AUTOCORRECT_DEFAULT_SERVER, AutocorrectIgnored,
     AutocorrectSettings, ComposerText, DeletedMessage, Gif, GifImage, GifProvider, HiddenRoom,
-    PinnedRoom, RoomListSection, SavedMessage, ServerUrl, Subscription, SubscriptionMatch,
-    SubscriptionWord, Username,
+    PinnedRoom, RoomListSection, SavedMessage, ServerUrl, StoredTheme, Subscription,
+    SubscriptionMatch, SubscriptionWord, THEME_BUNDLED, ThemeText, Username,
 };
 use lattice_core::api::{EventId, FeatureId, RoomId, UserId};
 
@@ -444,6 +444,75 @@ fn autocorrect_ignored(rule: &str, text: &str) -> AutocorrectIgnored {
         rule: rule.to_owned(),
         text: ComposerText(text.to_owned()),
     }
+}
+
+/// The Themes feature on, and nothing else.
+pub fn themes_on() -> BTreeSet<FeatureId> {
+    [FeatureId::Themes].into_iter().collect()
+}
+
+/// A user theme of the account, as the core stores it: its text is the JSON of the theme.
+fn user_theme(id: &str, name: &str, enabled: bool, json: &str) -> StoredTheme {
+    StoredTheme {
+        id: id.to_owned(),
+        name: name.to_owned(),
+        enabled,
+        bundled: false,
+        json: ThemeText(json.to_owned()),
+    }
+}
+
+/// The three bundled themes, none enabled: the list of an account that has not chosen one.
+pub fn themes_defaults() -> Vec<StoredTheme> {
+    THEME_BUNDLED
+        .iter()
+        .map(|(id, name)| StoredTheme {
+            id: (*id).to_owned(),
+            name: (*name).to_owned(),
+            enabled: false,
+            bundled: true,
+            json: ThemeText(String::new()),
+        })
+        .collect()
+}
+
+/// The bundled OLED theme on, then a user theme with a gradient on, then a user theme off.
+pub fn themes_enabled() -> Vec<StoredTheme> {
+    let mut themes = themes_defaults();
+    themes[0].enabled = true;
+    themes.push(user_theme(
+        "user-ocean",
+        "Ocean",
+        true,
+        r##"{"id":"user-ocean","name":"Ocean","author":"Gallery","description":"A deep blue canvas with a gradient.","overrides":[{"token":"cpd-color-bg-canvas-default","value":"#0b2"},{"token":"cpd-color-text-primary","value":"#eef"}],"background":{"Gradient":{"from":"#0b2","to":"#136"}}}"##,
+    ));
+    themes.push(user_theme(
+        "user-mono",
+        "Mono",
+        false,
+        r##"{"id":"user-mono","name":"Mono","overrides":[{"token":"cpd-color-bg-subtle-primary","value":"#eee"}]}"##,
+    ));
+    themes
+}
+
+/// The bundled themes, then twelve user themes with long names, every other one on.
+pub fn themes_long() -> Vec<StoredTheme> {
+    let mut themes = themes_defaults();
+    for index in 0..12 {
+        let name = format!(
+            "Theme {index} with a long name, to check how the row of the list wraps when the name runs on"
+        );
+        let json = format!(
+            r##"{{"id":"user-{index}","name":"{name}","overrides":[{{"token":"cpd-color-bg-canvas-default","value":"#1a2b{index:02}"}}]}}"##
+        );
+        themes.push(user_theme(
+            &format!("user-{index}"),
+            &name,
+            index % 2 == 0,
+            &json,
+        ));
+    }
+    themes
 }
 
 /// A Giphy GIF with a preview and a full image on `media.giphy.com`. An empty title is kept as

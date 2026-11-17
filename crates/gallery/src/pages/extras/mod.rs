@@ -10,6 +10,7 @@ pub mod saved_messages;
 pub mod sections;
 pub mod status;
 pub mod subscriptions;
+pub mod themes;
 
 use crate::registry::Page;
 
@@ -26,5 +27,6 @@ pub fn all() -> Vec<Page> {
         sections::page(),
         status::page(),
         subscriptions::page(),
+        themes::page(),
     ]
 }

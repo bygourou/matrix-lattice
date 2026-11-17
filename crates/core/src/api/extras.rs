@@ -433,6 +433,78 @@ pub enum ExtrasCmd {
         /// Correlates the answer.
         request: RequestId,
     },
+    /// Reads the themes of the account, in list order: answered with [`ExtrasEvt::Themes`]. The
+    /// bundled themes are listed too; they are added on the first read.
+    GetThemes {
+        /// Correlates the answer.
+        request: RequestId,
+    },
+    /// Adds a theme after the others, disabled: answered with [`ExtrasEvt::Themes`]. The name is
+    /// trimmed and must be 1 to [`THEME_NAME_MAX_CHARS`] characters; the text is at most
+    /// [`THEME_MAX_BYTES`] bytes. Its content is not checked here: the UI parses it.
+    AddTheme {
+        /// Correlates the answer.
+        request: RequestId,
+        /// The name the user sees.
+        name: String,
+        /// The theme text.
+        json: ThemeText,
+    },
+    /// Applies or stops applying a theme: answered with [`ExtrasEvt::Themes`]. Allowed for a
+    /// bundled theme too.
+    SetThemeEnabled {
+        /// Correlates the answer.
+        request: RequestId,
+        /// The theme ID.
+        id: String,
+        /// The new state.
+        enabled: bool,
+    },
+    /// Moves a theme to a position of the list (0 is the first; a position past the end puts the
+    /// theme last): answered with [`ExtrasEvt::Themes`]. Allowed for a bundled theme too.
+    MoveTheme {
+        /// Correlates the answer.
+        request: RequestId,
+        /// The theme ID.
+        id: String,
+        /// The new position.
+        position: u32,
+    },
+    /// Renames a user theme: answered with [`ExtrasEvt::Themes`]. A bundled theme is refused.
+    RenameTheme {
+        /// Correlates the answer.
+        request: RequestId,
+        /// The theme ID.
+        id: String,
+        /// The new name, checked as in [`ExtrasCmd::AddTheme`].
+        name: String,
+    },
+    /// Replaces the text of a user theme: answered with [`ExtrasEvt::Themes`]. A bundled theme is
+    /// refused.
+    UpdateThemeJson {
+        /// Correlates the answer.
+        request: RequestId,
+        /// The theme ID.
+        id: String,
+        /// The new theme text, checked as in [`ExtrasCmd::AddTheme`].
+        json: ThemeText,
+    },
+    /// Deletes a user theme: answered with [`ExtrasEvt::Themes`]. A bundled theme is refused.
+    DeleteTheme {
+        /// Correlates the answer.
+        request: RequestId,
+        /// The theme ID.
+        id: String,
+    },
+    /// Fetches a theme file over `https://`: answered with [`ExtrasEvt::ThemeText`]. Nothing is
+    /// stored; the UI adds the text with [`ExtrasCmd::AddTheme`]. Refused with `FeatureOff` while
+    /// the Themes feature is off for the account, and no request is sent then.
+    FetchThemeUrl {
+        /// Correlates the answer.
+        request: RequestId,
+        /// The URL of the file.
+        url: ThemeUrl,
+    },
 }
 
 /// Events from the extras area.
@@ -596,6 +668,21 @@ pub enum ExtrasEvt {
         request: RequestId,
         /// The matches, in the order the server gave them.
         matches: Vec<AutocorrectMatch>,
+    },
+    /// The themes of the account, in list order. `request` is `Some` when it answers a command. It
+    /// is `None` when pushed after login, or empty at logout.
+    Themes {
+        /// The request being answered, if any.
+        request: Option<RequestId>,
+        /// The themes, in list order.
+        themes: Vec<StoredTheme>,
+    },
+    /// The text of a theme fetched from a URL: answer to [`ExtrasCmd::FetchThemeUrl`].
+    ThemeText {
+        /// The request being answered.
+        request: RequestId,
+        /// The theme text, as the server sent it.
+        json: ThemeText,
     },
 }
 
@@ -1050,9 +1137,109 @@ impl StatusMode {
     }
 }
 
+/// The bundled themes: their stable IDs and names, in their first order. They are added to the
+/// store on the first read of the themes, after the user's themes. They cannot be renamed, edited
+/// or deleted; their enabled state and position can change.
+pub const THEME_BUNDLED: [(&str, &str); 3] = [
+    ("bundled:oled", "OLED"),
+    ("bundled:tokyo-night", "Tokyo Night"),
+    ("bundled:vibrant-glass", "Vibrant Glass"),
+];
+/// The largest theme in bytes: the text sent with a command, or the file fetched from a URL.
+pub const THEME_MAX_BYTES: usize = 1024 * 1024;
+/// The longest theme name, in characters, once trimmed.
+pub const THEME_NAME_MAX_CHARS: usize = 100;
+
+/// Whether `id` is the ID of a bundled theme.
+pub fn is_bundled_theme(id: &str) -> bool {
+    THEME_BUNDLED.iter().any(|(bundled, _)| *bundled == id)
+}
+
+/// The text of a theme: its JSON, or a file fetched from a URL. Its `Debug` prints the length
+/// only, so a logged command or event never shows the theme.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct ThemeText(pub String);
+
+impl std::fmt::Debug for ThemeText {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ThemeText")
+            .field("len", &self.0.len())
+            .finish()
+    }
+}
+
+/// The URL of a theme file. Its `Debug` prints the host only: the path and the query stay out of
+/// logs.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct ThemeUrl(pub String);
+
+impl std::fmt::Debug for ThemeUrl {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let host = url::Url::parse(&self.0)
+            .ok()
+            .and_then(|url| url.host_str().map(str::to_owned));
+        f.debug_struct("ThemeUrl").field("host", &host).finish()
+    }
+}
+
+/// A theme of the account, in list order.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StoredTheme {
+    /// The stable ID: `bundled:<name>` for a bundled theme, a generated one otherwise.
+    pub id: String,
+    /// The name the user sees.
+    pub name: String,
+    /// Whether the theme is applied.
+    pub enabled: bool,
+    /// Whether the theme ships with the app: it cannot be renamed, edited or deleted.
+    pub bundled: bool,
+    /// The theme text. Empty for a bundled theme, whose content is built into the app.
+    pub json: ThemeText,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_theme_text_debug_shows_only_its_length() {
+        let text = ThemeText("body { color: red; }".to_owned());
+        let line = format!("{text:?}");
+        assert!(!line.contains("color"), "{line}");
+        assert!(line.contains("len: 20"), "{line}");
+    }
+
+    #[test]
+    fn a_theme_url_debug_shows_only_the_host() {
+        let url = ThemeUrl("https://themes.example.org/oled.json?token=secret".to_owned());
+        let line = format!("{url:?}");
+        assert!(line.contains("themes.example.org"), "{line}");
+        assert!(!line.contains("token"), "{line}");
+        assert!(!line.contains("oled.json"), "{line}");
+    }
+
+    #[test]
+    fn a_stored_theme_debug_does_not_show_the_text() {
+        let theme = StoredTheme {
+            id: "0123456789abcdef".to_owned(),
+            name: "Mine".to_owned(),
+            enabled: true,
+            bundled: false,
+            json: ThemeText("secret-css-body".to_owned()),
+        };
+        let line = format!("{theme:?}");
+        assert!(!line.contains("secret-css-body"), "{line}");
+        assert!(line.contains("len: 15"), "{line}");
+    }
+
+    #[test]
+    fn bundled_ids_are_recognised() {
+        assert!(is_bundled_theme("bundled:oled"));
+        assert!(!is_bundled_theme("0123456789abcdef"));
+        assert!(!is_bundled_theme("bundled:unknown"));
+    }
 
     #[test]
     fn a_logged_key_command_does_not_show_the_key() {

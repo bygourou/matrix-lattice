@@ -15,6 +15,7 @@ pub mod settings;
 pub mod status;
 pub mod subscription_page;
 pub mod subscriptions;
+pub mod themes;
 
 use std::collections::{BTreeSet, HashMap};
 use std::time::Instant;
@@ -185,6 +186,8 @@ pub struct State {
     intents: Vec<Intent>,
     /// The Autocorrect mod: the checks of the composers, and its settings.
     autocorrect: autocorrect::State,
+    /// The Themes mod: the themes of the account, their token editor and the applied tokens.
+    themes: themes::State,
 }
 
 /// The pages of the user settings' Extensions tab. Later mods add pages, shown only when
@@ -206,6 +209,9 @@ pub enum SettingsPage {
     /// The Autocorrect settings: the server, the language, the key, the rules. Shown when the
     /// Autocorrect feature is on.
     Autocorrect,
+    /// The themes of the account: each with its switch and position, the user themes with
+    /// their editor, and the import. Shown when the Themes feature is on.
+    Themes,
 }
 
 /// An add awaiting its answer: the room and the word it was sent for.
@@ -420,6 +426,8 @@ pub enum Message {
     ApplyLoggerLimits,
     /// A message of the Autocorrect mod (its settings page).
     Autocorrect(autocorrect::Message),
+    /// A message of the Themes mod (its settings page).
+    Themes(themes::Message),
 }
 
 /// What the mods ask the app to do (drained by the app after each update).
@@ -460,6 +468,11 @@ pub enum Intent {
         /// The decorations, one per match.
         items: Vec<Decoration>,
     },
+    /// The applied themes changed (a switch, a move, an edit, a delete, or the feature): the app
+    /// applies the tokens again.
+    ThemeChanged,
+    /// The Themes mod asks for a theme file: the app opens the file dialog and reads the file.
+    PickThemeFile,
 }
 
 impl State {
@@ -468,6 +481,7 @@ impl State {
         // A new session: nothing of the previous account's state is kept.
         self.features = None;
         self.autocorrect.reset();
+        self.themes.init();
         self.pending = None;
         self.reverting = false;
         self.error = false;
@@ -645,6 +659,9 @@ impl State {
         if self.is_enabled(FeatureId::Autocorrect) {
             pages.push(SettingsPage::Autocorrect);
         }
+        if self.is_enabled(FeatureId::Themes) {
+            pages.push(SettingsPage::Themes);
+        }
         pages
     }
 
@@ -657,6 +674,22 @@ impl State {
     /// since it is then the checker of the composers.
     pub fn native_spellcheck_off(&self) -> bool {
         self.autocorrect_on() && self.autocorrect.native_spellcheck_off()
+    }
+
+    /// Gives the app's base tokens (its appearance, before the Themes mod) to the Themes mod, which
+    /// keeps their stacked result. Called by the app when the appearance changes, and at start.
+    pub fn set_theme_base(&mut self, base: &crate::theme::Tokens) {
+        self.themes.set_base_tokens(base);
+    }
+
+    /// The tokens to show for `base`: the base with the enabled themes stacked over it.
+    pub fn themed(&self, base: crate::theme::Tokens) -> crate::theme::Tokens {
+        self.themes.themed(base)
+    }
+
+    /// The background of the enabled themes, when one is a gradient.
+    pub fn theme_background<'a, M: 'a>(&self) -> Option<Element<'a, M>> {
+        self.themes.background()
     }
 
     /// Gives the text of a composer to the Autocorrect check, after a change or a load. Nothing is
@@ -823,11 +856,16 @@ impl State {
                 }
                 let status_on = self.is_enabled(FeatureId::StatusControl);
                 let autocorrect_on = self.autocorrect_on();
+                let themes_on = self.is_enabled(FeatureId::Themes);
                 self.features = Some(enabled.iter().copied().collect());
                 self.leave_unavailable_page();
                 self.status_feature_changed(status_on);
                 if self.autocorrect_on() != autocorrect_on {
                     self.autocorrect.feature_changed(self.autocorrect_on());
+                }
+                if self.is_enabled(FeatureId::Themes) != themes_on {
+                    self.themes
+                        .feature_changed(self.is_enabled(FeatureId::Themes));
                 }
             }
             // Only the latest request's answer applies (the read of the session, then each
@@ -862,6 +900,7 @@ impl State {
                 self.reset_subscriptions();
                 self.reset_logger();
                 self.autocorrect.reset();
+                self.themes.reset();
             }
             // An answer to an older change would undo a later one, even after the later one
             // was answered: only the latest change's answer (or, before any change, the first
@@ -1098,6 +1137,18 @@ impl State {
                 kind,
                 ..
             } if self.autocorrect.awaits(*request) => self.autocorrect.on_error(*request, kind),
+            Event::Extras(ExtrasEvt::Themes { request, themes }) => {
+                self.themes.on_list(*request, themes);
+            }
+            Event::Extras(ExtrasEvt::ThemeText { request, json }) => {
+                self.themes.on_text(*request, json);
+            }
+            Event::Error {
+                area: Area::Extras,
+                request: Some(request),
+                kind,
+                ..
+            } if self.themes.awaits(*request) => self.themes.on_error(*request, kind),
             Event::Extras(ExtrasEvt::GifFile {
                 request,
                 name,
@@ -1124,12 +1175,14 @@ impl State {
     pub fn take_outbox(&mut self) -> Vec<Command> {
         let mut outbox = std::mem::take(&mut self.outbox);
         outbox.append(&mut self.autocorrect.take_outbox());
+        outbox.append(&mut self.themes.take_outbox());
         outbox
     }
 
     /// Takes what the mods ask the app to do.
     pub fn take_intents(&mut self) -> Vec<Intent> {
         let mut intents = std::mem::take(&mut self.intents);
+        intents.append(&mut self.themes.take_intents());
         intents.extend(self.autocorrect.take_paints().into_iter().map(|paint| {
             Intent::Decorations {
                 slot: paint.slot,
@@ -1201,6 +1254,7 @@ impl State {
             Message::Autocorrect(message) => {
                 return self.autocorrect.update(message).map(Message::Autocorrect);
             }
+            Message::Themes(message) => self.themes.update(message),
         }
         Task::none()
     }

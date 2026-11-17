@@ -11,6 +11,7 @@ use std::time::{Duration, Instant, SystemTime};
 use futures_util::stream::{self, Stream, StreamExt};
 use iced::keyboard::{self, Key};
 use iced::{Element, Point, Rectangle, Size, Subscription, Task, window};
+use lattice_core::api::extras::{THEME_MAX_BYTES, ThemeText};
 use lattice_core::api::media::{MediaCmd, MediaEvt, MediaRef};
 use lattice_core::api::rooms::{
     Member, Membership, NotificationItem, RoomSummary, SpaceChild, SpaceSummary,
@@ -829,7 +830,11 @@ impl App {
 
     /// Makes the tokens of the appearance settings the active ones. Views built after the call
     /// use them, and iced draws with the matching theme (see [`run`]).
-    fn apply_theme(&self) {
+    fn apply_theme(&mut self) {
+        // The Themes mod stacks its themes over the base tokens: it keeps that result for the
+        // base given here, so the stacking is not repeated on each view (see `themes::State`).
+        let base = self.appearance.tokens(self.system_variant);
+        self.extras.set_theme_base(&base);
         // The active tokens are process-wide: unit tests run in parallel and read them, so
         // they never change them from here.
         if cfg!(test) {
@@ -838,10 +843,11 @@ impl App {
         theme::set_active(self.theme_tokens());
     }
 
-    /// The tokens the appearance settings give: the theme (`system` follows the OS variant),
-    /// high contrast and the text size.
+    /// The tokens to show: those the appearance settings give (the theme (`system` follows the
+    /// OS variant), high contrast and the text size), with the enabled Themes stacked over them.
     fn theme_tokens(&self) -> theme::Tokens {
-        self.appearance.tokens(self.system_variant)
+        self.extras
+            .themed(self.appearance.tokens(self.system_variant))
     }
 
     /// Passes a message to the screen it is for.
@@ -1995,6 +2001,14 @@ impl App {
                 self.apply_forced_presence(forced);
                 Task::none()
             }
+            screens::extras::Intent::ThemeChanged => {
+                self.apply_theme();
+                Task::none()
+            }
+            screens::extras::Intent::PickThemeFile => {
+                let pick = (self.host.pick_files)(t!("w10-themes-pick-title"));
+                Task::perform(pick, |paths| paths).then(read_theme_file)
+            }
         }
     }
 
@@ -3020,6 +3034,11 @@ impl App {
             right_panel: self.shell.right_panel_open().then(|| self.right_side()),
         };
         let base = self.shell.view(panes);
+        // A gradient of the Themes mod is painted behind the shell.
+        let base = match self.extras.theme_background::<Message>() {
+            Some(background) => iced::widget::stack(vec![background, base]).into(),
+            None => base,
+        };
         match self.overlay {
             None => base,
             // Full-window: the lightbox covers the shell (it draws its own background).
@@ -3485,6 +3504,29 @@ fn media_list(job: Result<MediaList, tokio::task::JoinError>) -> MediaList {
     job.unwrap_or_else(|err| MediaList::Failed(err.to_string()))
 }
 
+/// Reads the first picked file as a theme on the blocking pool, and gives its text to the Themes
+/// mod. The text is not read above the theme size limit. Nothing comes back when nothing was
+/// picked.
+fn read_theme_file(paths: Vec<PathBuf>) -> Task<Message> {
+    let Some(path) = paths.into_iter().next() else {
+        return Task::none();
+    };
+    let job = tokio::task::spawn_blocking(move || {
+        let too_big = std::fs::metadata(&path)
+            .map(|meta| meta.len() > THEME_MAX_BYTES as u64)
+            .unwrap_or(true);
+        if too_big {
+            return None;
+        }
+        std::fs::read_to_string(&path).ok()
+    });
+    Task::perform(async move { job.await.ok().flatten() }, |text| {
+        Message::Extras(screens::extras::Message::Themes(
+            screens::extras::themes::Message::File(text.map(ThemeText)),
+        ))
+    })
+}
+
 /// Reads the first picked file as a picture on the blocking pool; `done` wraps the result as the
 /// MIME type and bytes, or `None` when the file is not an image, is above the attachment limit or
 /// cannot be read. Nothing comes back when nothing was picked.
@@ -3891,7 +3933,7 @@ pub fn run(core: CoreHandle, host: Host) -> iced::Result {
     let host = Mutex::new(Some(host));
     iced::application(
         move || {
-            let app = App::with_host(Some(core.clone()), take_host(&host));
+            let mut app = App::with_host(Some(core.clone()), take_host(&host));
             // The defaults are applied before the first frame: a dark system starts dark.
             app.apply_theme();
             app
@@ -3938,7 +3980,7 @@ mod tests {
     };
     use lattice_core::api::extras::{
         AutocorrectKind, AutocorrectMatch, AutocorrectSettings, ComposerText, Gif, GifBytes,
-        GifImage, GifProvider, ServerUrl, StatusMode, Username,
+        GifImage, GifProvider, ServerUrl, StatusMode, StoredTheme, ThemeText, Username,
     };
     use lattice_core::api::rooms::{Membership, RoomPreviewInfo, RoomsCmd, RoomsEvt, UserHit};
     use lattice_core::api::session::{Account, PresenceState};
@@ -5053,6 +5095,33 @@ mod tests {
         let _ = app.update(Message::SystemTheme(Variant::Dark));
 
         assert_eq!(app.system_variant, Variant::Dark);
+    }
+
+    #[test]
+    fn enabled_theme_is_stacked_on_the_tokens() {
+        let mut app = App::new(None);
+        app.extras.on_event(&Event::Extras(ExtrasEvt::Features {
+            request: None,
+            enabled: vec![FeatureId::Themes],
+        }));
+        app.extras.on_event(&Event::Extras(ExtrasEvt::Themes {
+            request: None,
+            themes: vec![StoredTheme {
+                id: "user-a".to_owned(),
+                name: "Mine".to_owned(),
+                enabled: true,
+                bundled: false,
+                json: ThemeText(
+                    r##"{"id":"user-a","name":"Mine","overrides":[{"token":"cpd-color-bg-canvas-default","value":"#111"}]}"##
+                        .to_owned(),
+                ),
+            }],
+        }));
+        app.apply_theme();
+        let base = app.appearance.tokens(app.system_variant);
+        let expected = crate::theme::custom::parse_color("#111").expect("a colour");
+        assert_eq!(app.theme_tokens().colors.bg_canvas_default, expected);
+        assert_ne!(app.theme_tokens(), base);
     }
 
     #[test]

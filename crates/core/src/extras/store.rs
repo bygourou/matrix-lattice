@@ -5,7 +5,8 @@
 //! The forced presence mode, the message logger limits and the Autocorrect settings are rows of the
 //! generic `settings` table (key/value). The message logger keeps its messages in the
 //! `logged_messages` table. The Autocorrect ignored matches and disabled rules are in the
-//! `autocorrect_ignored` and `autocorrect_disabled_rules` tables.
+//! `autocorrect_ignored` and `autocorrect_disabled_rules` tables. The themes (the bundled ones and
+//! the user's) are the rows of the `themes` table, with dense positions from 0.
 //! GIF and LanguageTool API keys are not in the store: they are in the keyring (see `gif.rs` and
 //! `autocorrect.rs`).
 
@@ -23,7 +24,7 @@ use super::error::ExtrasError;
 use super::logger::Limits;
 use crate::api::extras::{
     DeletedMessage, FeatureId, Gif, GifProvider, HiddenRoom, RoomListSection, SavedMessage,
-    StatusMode,
+    StatusMode, StoredTheme, THEME_BUNDLED, ThemeText, is_bundled_theme,
 };
 use crate::api::{EventId, MxcUri, RoomId, UserId};
 use crate::ports::{PortError, SecretStore};
@@ -47,6 +48,7 @@ const MIGRATIONS: &[&str] = &[
     "CREATE TABLE logged_messages (event_id TEXT PRIMARY KEY NOT NULL, room TEXT NOT NULL, sender TEXT NOT NULL, body TEXT NOT NULL, formatted_body TEXT, ts INTEGER NOT NULL, seq INTEGER NOT NULL, deleted INTEGER NOT NULL DEFAULT 0, dismissed INTEGER NOT NULL DEFAULT 0); CREATE INDEX logged_messages_seq ON logged_messages (seq)",
     "CREATE TABLE subscriptions (id INTEGER PRIMARY KEY AUTOINCREMENT, room_id TEXT NOT NULL, word TEXT NOT NULL, word_key TEXT NOT NULL, days INTEGER NOT NULL, seen_ms INTEGER NOT NULL DEFAULT 0, created_ms INTEGER NOT NULL, UNIQUE (room_id, word_key)); CREATE TABLE subscription_matches (subscription_id INTEGER NOT NULL, event_id TEXT NOT NULL, sender TEXT NOT NULL, body TEXT NOT NULL, ts INTEGER NOT NULL, arrived_ms INTEGER NOT NULL, edit_id TEXT NULL, PRIMARY KEY (subscription_id, event_id));CREATE INDEX subscription_matches_ts ON subscription_matches (subscription_id, ts)",
     "CREATE TABLE autocorrect_ignored (rule TEXT NOT NULL, text TEXT NOT NULL, PRIMARY KEY (rule, text)); CREATE TABLE autocorrect_disabled_rules (rule TEXT PRIMARY KEY NOT NULL)",
+    "CREATE TABLE themes (id TEXT PRIMARY KEY NOT NULL, name TEXT NOT NULL, enabled INTEGER NOT NULL, position INTEGER NOT NULL, json TEXT NOT NULL)",
 ];
 
 /// Settings keys of the message logger limits.
@@ -105,6 +107,7 @@ impl ExtrasStore {
         conn.query_row("SELECT count(*) FROM sqlite_master", [], |_| Ok(()))
             .map_err(|err| ExtrasError::Unreadable(err.to_string()))?;
         migrate(&mut conn)?;
+        seed_bundled(&conn)?;
         Ok(Self {
             conn: Mutex::new(conn),
         })
@@ -561,6 +564,117 @@ impl ExtrasStore {
         Ok(())
     }
 
+    /// The themes, in list order.
+    pub(super) fn themes(&self) -> Result<Vec<StoredTheme>, ExtrasError> {
+        self.with_transaction(|tx| {
+            let mut stmt =
+                tx.prepare("SELECT id, name, enabled, json FROM themes ORDER BY position")?;
+            let rows = stmt.query_map([], |row| {
+                let id: String = row.get(0)?;
+                Ok(StoredTheme {
+                    bundled: is_bundled_theme(&id),
+                    id,
+                    name: row.get(1)?,
+                    enabled: row.get(2)?,
+                    json: ThemeText(row.get(3)?),
+                })
+            })?;
+            rows.collect::<rusqlite::Result<Vec<_>>>()
+        })
+    }
+
+    /// Adds a theme after the others, disabled.
+    /// Adds a theme after the others, disabled. Fails with a database error when the ID is taken.
+    pub(super) fn add_theme(&self, id: &str, name: &str, json: &str) -> Result<(), ExtrasError> {
+        self.with_conn(|conn| {
+            conn.execute(
+                "INSERT INTO themes (id, name, enabled, position, json) \
+                 VALUES (?1, ?2, 0, (SELECT COALESCE(MAX(position) + 1, 0) FROM themes), ?3)",
+                params![id, name, json],
+            )
+        })?;
+        Ok(())
+    }
+
+    /// Turns a theme on or off. Fails with `ThemeNotFound` when the theme is unknown.
+    pub(super) fn set_theme_enabled(&self, id: &str, enabled: bool) -> Result<(), ExtrasError> {
+        let changed = self.with_conn(|conn| {
+            conn.execute(
+                "UPDATE themes SET enabled = ?2 WHERE id = ?1",
+                params![id, enabled],
+            )
+        })?;
+        theme_changed(changed)
+    }
+
+    /// Renames a theme. Fails with `InvalidTheme` for a bundled theme and with `ThemeNotFound`
+    /// when the theme is unknown.
+    pub(super) fn rename_theme(&self, id: &str, name: &str) -> Result<(), ExtrasError> {
+        refuse_bundled(id)?;
+        let changed = self.with_conn(|conn| {
+            conn.execute(
+                "UPDATE themes SET name = ?2 WHERE id = ?1",
+                params![id, name],
+            )
+        })?;
+        theme_changed(changed)
+    }
+
+    /// Replaces the text of a theme. Fails with `InvalidTheme` for a bundled theme and with
+    /// `ThemeNotFound` when the theme is unknown.
+    pub(super) fn update_theme_json(&self, id: &str, json: &str) -> Result<(), ExtrasError> {
+        refuse_bundled(id)?;
+        let changed = self.with_conn(|conn| {
+            conn.execute(
+                "UPDATE themes SET json = ?2 WHERE id = ?1",
+                params![id, json],
+            )
+        })?;
+        theme_changed(changed)
+    }
+
+    /// Moves a theme to `position` of the list (past the end: last). The other themes keep their
+    /// order. Fails with `ThemeNotFound` when the theme is unknown.
+    pub(super) fn move_theme(&self, id: &str, position: u32) -> Result<(), ExtrasError> {
+        let found = self.with_transaction(|tx| {
+            let mut ids = theme_ids(tx)?;
+            let Some(from) = ids.iter().position(|known| known == id) else {
+                return Ok(false);
+            };
+            let moved = ids.remove(from);
+            let to = usize::try_from(position)
+                .unwrap_or(usize::MAX)
+                .min(ids.len());
+            ids.insert(to, moved);
+            write_positions(tx, &ids)?;
+            Ok(true)
+        })?;
+        if found {
+            Ok(())
+        } else {
+            Err(ExtrasError::ThemeNotFound)
+        }
+    }
+
+    /// Deletes a theme, and gives the others the positions from 0 again. Fails with
+    /// `InvalidTheme` for a bundled theme and with `ThemeNotFound` when the theme is unknown.
+    pub(super) fn delete_theme(&self, id: &str) -> Result<(), ExtrasError> {
+        refuse_bundled(id)?;
+        let found = self.with_transaction(|tx| {
+            if tx.execute("DELETE FROM themes WHERE id = ?1", params![id])? == 0 {
+                return Ok(false);
+            }
+            let ids = theme_ids(tx)?;
+            write_positions(tx, &ids)?;
+            Ok(true)
+        })?;
+        if found {
+            Ok(())
+        } else {
+            Err(ExtrasError::ThemeNotFound)
+        }
+    }
+
     /// Stores the value of a setting of the account (inserts the row or updates it).
     fn set_setting(&self, key: &str, value: &str) -> Result<(), ExtrasError> {
         self.with_conn(|conn| {
@@ -583,6 +697,59 @@ impl ExtrasStore {
         let conn = self.conn.lock().unwrap_or_else(PoisonError::into_inner);
         Ok(f(&conn)?)
     }
+}
+
+/// `Ok` when a theme row was changed, `ThemeNotFound` when no row has the ID.
+fn theme_changed(changed: usize) -> Result<(), ExtrasError> {
+    if changed == 0 {
+        Err(ExtrasError::ThemeNotFound)
+    } else {
+        Ok(())
+    }
+}
+
+/// Fails with `InvalidTheme` when `id` is a bundled theme: only the user's themes are renamed,
+/// edited or deleted.
+fn refuse_bundled(id: &str) -> Result<(), ExtrasError> {
+    if is_bundled_theme(id) {
+        Err(ExtrasError::InvalidTheme(
+            "a bundled theme cannot be renamed, edited or deleted",
+        ))
+    } else {
+        Ok(())
+    }
+}
+
+/// Adds the bundled themes missing from the table, after the others, disabled and with an empty
+/// text. Runs when the store opens: a bundled row is never removed (see `refuse_bundled`), so the
+/// rows exist before any change names them.
+fn seed_bundled(conn: &Connection) -> rusqlite::Result<()> {
+    for (id, name) in THEME_BUNDLED {
+        conn.execute(
+            "INSERT OR IGNORE INTO themes (id, name, enabled, position, json) \
+             VALUES (?1, ?2, 0, (SELECT COALESCE(MAX(position) + 1, 0) FROM themes), '')",
+            params![id, name],
+        )?;
+    }
+    Ok(())
+}
+
+/// The IDs of the themes, in list order.
+fn theme_ids(conn: &Connection) -> rusqlite::Result<Vec<String>> {
+    let mut stmt = conn.prepare("SELECT id FROM themes ORDER BY position")?;
+    let rows = stmt.query_map([], |row| row.get::<_, String>(0))?;
+    rows.collect()
+}
+
+/// Gives the themes the positions 0, 1, 2… in the order of `ids`.
+fn write_positions(conn: &Connection, ids: &[String]) -> rusqlite::Result<()> {
+    for (position, id) in ids.iter().enumerate() {
+        conn.execute(
+            "UPDATE themes SET position = ?1 WHERE id = ?2",
+            params![i64::try_from(position).unwrap_or(i64::MAX), id],
+        )?;
+    }
+    Ok(())
 }
 
 /// Whether a feature is enabled. Runs on a connection, so it can be read inside a transaction.
@@ -799,8 +966,8 @@ pub(crate) fn passphrase(
     Ok(fresh)
 }
 
-/// 72 random characters: two `TransactionId::new()` strings, each a hyphenated UUIDv4 (36
-/// characters, ruma-common `rand` feature), drawn from the OS CSPRNG.
+/// 64 random hex characters: two `TransactionId::new()` strings, each a simple UUIDv4 (32 hex
+/// characters, no hyphens; ruma-common `rand` feature), drawn from the OS CSPRNG.
 fn new_password() -> String {
     format!(
         "{}{}",
@@ -993,7 +1160,7 @@ mod tests {
 
         let store = ExtrasStore::open(&path, KEY).unwrap();
 
-        assert_eq!(schema_version(&store), 11);
+        assert_eq!(schema_version(&store), 12);
         assert_eq!(store.enabled_features().unwrap(), vec![FeatureId::PinRooms]);
         let room = RoomId::from("!general:example.org");
         store.hide_room(&room, "General").unwrap();
@@ -1020,7 +1187,7 @@ mod tests {
 
         let store = ExtrasStore::open(&path, KEY).unwrap();
 
-        assert_eq!(schema_version(&store), 11);
+        assert_eq!(schema_version(&store), 12);
         assert_eq!(
             store.hidden_rooms().unwrap(),
             vec![HiddenRoom {
@@ -1054,7 +1221,7 @@ mod tests {
 
         let store = ExtrasStore::open(&path, KEY).unwrap();
 
-        assert_eq!(schema_version(&store), 11);
+        assert_eq!(schema_version(&store), 12);
         assert_eq!(
             store.pinned_rooms().unwrap(),
             vec![RoomId::from("!a:example.org")]
@@ -1090,7 +1257,7 @@ mod tests {
 
         let store = ExtrasStore::open(&path, KEY).unwrap();
 
-        assert_eq!(schema_version(&store), 11);
+        assert_eq!(schema_version(&store), 12);
         assert_eq!(
             store.hidden_sections().unwrap(),
             vec![RoomListSection::Unreads]
@@ -1347,7 +1514,7 @@ mod tests {
 
         let store = ExtrasStore::open(&path, KEY).unwrap();
 
-        assert_eq!(schema_version(&store), 11);
+        assert_eq!(schema_version(&store), 12);
         assert_eq!(store.status_mode().unwrap(), StatusMode::Away);
         assert_eq!(
             store.enabled_features().unwrap(),
@@ -1378,7 +1545,7 @@ mod tests {
 
         let store = ExtrasStore::open(&path, KEY).unwrap();
 
-        assert_eq!(schema_version(&store), 11);
+        assert_eq!(schema_version(&store), 12);
         let logged: i64 = store
             .with_conn(|conn| {
                 conn.query_row("SELECT COUNT(*) FROM logged_messages", [], |row| row.get(0))
@@ -1415,7 +1582,7 @@ mod tests {
 
         let store = ExtrasStore::open(&path, KEY).unwrap();
 
-        assert_eq!(schema_version(&store), 11);
+        assert_eq!(schema_version(&store), 12);
         let subscriptions: i64 = store
             .with_conn(|conn| {
                 conn.query_row("SELECT COUNT(*) FROM subscriptions", [], |row| row.get(0))
@@ -1760,7 +1927,7 @@ mod tests {
 
         let store = ExtrasStore::open(&path, KEY).unwrap();
 
-        assert_eq!(schema_version(&store), 11);
+        assert_eq!(schema_version(&store), 12);
         assert_eq!(store.saved_messages().unwrap().len(), 1);
         assert_eq!(store.gif_provider().unwrap(), GifProvider::Giphy);
         store
@@ -1790,7 +1957,7 @@ mod tests {
 
         let store = ExtrasStore::open(&path, KEY).unwrap();
 
-        assert_eq!(schema_version(&store), 11);
+        assert_eq!(schema_version(&store), 12);
         assert_eq!(store.gif_provider().unwrap(), GifProvider::Klipy);
         assert_eq!(store.status_mode().unwrap(), StatusMode::Automatic);
         store.set_status_mode(StatusMode::Away).unwrap();
@@ -1835,5 +2002,214 @@ mod tests {
             .unwrap();
 
         assert_eq!(store.status_mode().unwrap(), StatusMode::Automatic);
+    }
+
+    /// The IDs of the themes, in list order.
+    fn theme_ids_of(store: &ExtrasStore) -> Vec<String> {
+        store.themes().unwrap().into_iter().map(|t| t.id).collect()
+    }
+
+    #[test]
+    fn themes_start_with_the_bundled_ones_disabled() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = ExtrasStore::open(&dir.path().join("extras.sqlite"), KEY).unwrap();
+
+        let themes = store.themes().unwrap();
+
+        let ids: Vec<&str> = themes.iter().map(|t| t.id.as_str()).collect();
+        assert_eq!(
+            ids,
+            [
+                "bundled:oled",
+                "bundled:tokyo-night",
+                "bundled:vibrant-glass"
+            ]
+        );
+        assert!(themes.iter().all(|t| t.bundled && !t.enabled));
+        assert!(themes.iter().all(|t| t.json.0.is_empty()));
+    }
+
+    #[test]
+    fn bundled_themes_are_added_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = ExtrasStore::open(&dir.path().join("extras.sqlite"), KEY).unwrap();
+
+        store.themes().unwrap();
+        let again = store.themes().unwrap();
+
+        assert_eq!(again.len(), 3);
+    }
+
+    #[test]
+    fn added_theme_goes_after_the_others_disabled() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = ExtrasStore::open(&dir.path().join("extras.sqlite"), KEY).unwrap();
+        store.themes().unwrap();
+
+        store.add_theme("aaaa", "Mine", "body {}").unwrap();
+
+        let themes = store.themes().unwrap();
+        let last = themes.last().unwrap();
+        assert_eq!(last.id, "aaaa");
+        assert_eq!(last.name, "Mine");
+        assert_eq!(last.json.0, "body {}");
+        assert!(!last.enabled);
+        assert!(!last.bundled);
+    }
+
+    #[test]
+    fn move_theme_puts_it_at_the_position_and_keeps_the_others_order() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = ExtrasStore::open(&dir.path().join("extras.sqlite"), KEY).unwrap();
+        store.themes().unwrap();
+        store.add_theme("aaaa", "A", "a").unwrap();
+
+        store.move_theme("aaaa", 1).unwrap();
+
+        assert_eq!(
+            theme_ids_of(&store),
+            [
+                "bundled:oled",
+                "aaaa",
+                "bundled:tokyo-night",
+                "bundled:vibrant-glass"
+            ]
+        );
+    }
+
+    #[test]
+    fn move_theme_past_the_end_puts_it_last() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = ExtrasStore::open(&dir.path().join("extras.sqlite"), KEY).unwrap();
+        store.themes().unwrap();
+
+        store.move_theme("bundled:oled", 99).unwrap();
+
+        assert_eq!(theme_ids_of(&store).last().unwrap(), "bundled:oled");
+    }
+
+    #[test]
+    fn delete_theme_closes_the_gap_in_the_positions() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = ExtrasStore::open(&dir.path().join("extras.sqlite"), KEY).unwrap();
+        store.themes().unwrap();
+        store.add_theme("aaaa", "A", "a").unwrap();
+        store.add_theme("bbbb", "B", "b").unwrap();
+
+        store.delete_theme("aaaa").unwrap();
+        store.add_theme("cccc", "C", "c").unwrap();
+
+        let positions: Vec<i64> = store
+            .with_conn(|conn| {
+                let mut stmt = conn.prepare("SELECT position FROM themes ORDER BY position")?;
+                let rows = stmt.query_map([], |row| row.get(0))?;
+                rows.collect::<rusqlite::Result<Vec<_>>>()
+            })
+            .unwrap();
+        assert_eq!(positions, [0, 1, 2, 3, 4]);
+        assert_eq!(
+            theme_ids_of(&store),
+            [
+                "bundled:oled",
+                "bundled:tokyo-night",
+                "bundled:vibrant-glass",
+                "bbbb",
+                "cccc"
+            ]
+        );
+    }
+
+    #[test]
+    fn unknown_theme_is_not_found_by_every_change() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = ExtrasStore::open(&dir.path().join("extras.sqlite"), KEY).unwrap();
+        store.themes().unwrap();
+
+        assert!(matches!(
+            store.set_theme_enabled("nope", true),
+            Err(ExtrasError::ThemeNotFound)
+        ));
+        assert!(matches!(
+            store.rename_theme("nope", "x"),
+            Err(ExtrasError::ThemeNotFound)
+        ));
+        assert!(matches!(
+            store.update_theme_json("nope", "x"),
+            Err(ExtrasError::ThemeNotFound)
+        ));
+        assert!(matches!(
+            store.move_theme("nope", 0),
+            Err(ExtrasError::ThemeNotFound)
+        ));
+        assert!(matches!(
+            store.delete_theme("nope"),
+            Err(ExtrasError::ThemeNotFound)
+        ));
+    }
+
+    #[test]
+    fn bundled_theme_is_refused_by_rename_update_and_delete() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = ExtrasStore::open(&dir.path().join("extras.sqlite"), KEY).unwrap();
+
+        for result in [
+            store.rename_theme("bundled:oled", "Other"),
+            store.update_theme_json("bundled:oled", "x"),
+            store.delete_theme("bundled:oled"),
+        ] {
+            assert!(matches!(result, Err(ExtrasError::InvalidTheme(_))));
+        }
+        assert_eq!(theme_ids_of(&store).len(), 3);
+    }
+
+    #[test]
+    fn theme_changes_survive_reopen() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("extras.sqlite");
+        {
+            let store = ExtrasStore::open(&path, KEY).unwrap();
+            store.add_theme("aaaa", "A", "a").unwrap();
+            store.set_theme_enabled("aaaa", true).unwrap();
+            store.rename_theme("aaaa", "Renamed").unwrap();
+            store.update_theme_json("aaaa", "new text").unwrap();
+            store.move_theme("aaaa", 0).unwrap();
+        }
+
+        let store = ExtrasStore::open(&path, KEY).unwrap();
+
+        let themes = store.themes().unwrap();
+        assert_eq!(themes[0].id, "aaaa");
+        assert_eq!(themes[0].name, "Renamed");
+        assert_eq!(themes[0].json.0, "new text");
+        assert!(themes[0].enabled);
+    }
+
+    #[test]
+    fn migration_v11_to_v12_keeps_settings_and_adds_themes() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("extras.sqlite");
+        {
+            // A store written by the eleventh version: the Autocorrect settings are there, no themes.
+            let conn = Connection::open(&path).unwrap();
+            conn.pragma_update(None, "key", KEY).unwrap();
+            for sql in &MIGRATIONS[..11] {
+                conn.execute_batch(sql).unwrap();
+            }
+            conn.pragma_update(None, "user_version", 11).unwrap();
+            conn.execute(
+                "INSERT INTO settings (key, value) VALUES ('autocorrect.language', 'fr')",
+                [],
+            )
+            .unwrap();
+        }
+
+        let store = ExtrasStore::open(&path, KEY).unwrap();
+
+        assert_eq!(schema_version(&store), 12);
+        assert_eq!(
+            store.autocorrect_setting("autocorrect.language").unwrap(),
+            Some("fr".to_owned())
+        );
+        assert_eq!(store.themes().unwrap().len(), 3);
     }
 }
