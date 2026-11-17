@@ -578,14 +578,7 @@ w6-user-settings-soon = Coming soon.
 w6-user-settings-keyboard-title = Keyboard shortcuts
 w6-user-settings-keyboard-action = Action
 w6-user-settings-keyboard-keys = Keys
-w6-user-settings-keyboard-quick-switcher = Quick switcher
-w6-user-settings-keyboard-previous-room = Previous room
-w6-user-settings-keyboard-next-room = Next room
 w6-user-settings-keyboard-close-dialog = Close dialog or context menu
-w6-user-settings-keys-quick-switcher = Ctrl+K / ⌘K
-w6-user-settings-keys-previous-room = Alt+↑
-w6-user-settings-keys-next-room = Alt+↓
-w6-user-settings-keys-escape = Esc
 
 ## user settings: notifications (6.12b)
 w6-user-settings-notif-loading = Loading…

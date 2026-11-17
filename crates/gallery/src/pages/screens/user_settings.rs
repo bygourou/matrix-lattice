@@ -1226,9 +1226,16 @@ mod tests {
     fn keyboard_lists_the_shortcuts() {
         let out = dump("keyboard");
         assert!(out.contains("Quick switcher"), "{out}");
-        assert!(out.contains("Ctrl+K / ⌘K"), "{out}");
-        assert!(out.contains("Alt+↑"), "{out}");
-        assert!(out.contains("Alt+↓"), "{out}");
+        // The combo text depends on the OS ("Ctrl + K" or "⌘ K"): compare with the keymap's own.
+        for binding in ui::keymap::defaults()
+            .iter()
+            .filter(|binding| binding.supported)
+        {
+            let combo = ui::keymap::combo_text(binding.keys);
+            assert!(out.contains(&combo), "{combo} missing:\n{out}");
+        }
+        assert!(out.contains("Navigation"), "{out}");
+        assert!(!out.contains("Open user settings"), "{out}");
         assert!(!out.contains(fixtures::USER_ID), "{out}");
     }
 

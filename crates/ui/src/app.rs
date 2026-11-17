@@ -35,6 +35,7 @@ use crate::host::{
     ClipboardImage, Host, HostEvent, HostNotification, MediaKind, MediaList, WindowGeometry,
     WindowInit,
 };
+use crate::keymap::{self, Action};
 use crate::permalink;
 use crate::presence::{PresenceController, ResumeDetector};
 use crate::screens;
@@ -3138,9 +3139,10 @@ impl App {
             if self.overlay == Some(Overlay::Extras) {
                 subs.push(self.extras.subscription().map(Message::Extras));
             }
-            subs.push(iced::event::listen_with(quick_switcher_shortcut));
-            subs.push(iced::event::listen_with(search_shortcut));
-            subs.push(iced::event::listen_with(unread_shortcut));
+            // The global shortcuts stop while an overlay or the help dialog owns the keys.
+            if self.overlay.is_none() && !self.message_dialogs.help_is_open() {
+                subs.push(iced::event::listen_with(global_shortcut));
+            }
             subs.push(iced::event::listen_with(user_activity));
             subs.push(iced::time::every(PRESENCE_TICK).map(|_| Message::PresenceTick));
             // The quick switcher takes Escape from its own subscription: while it is open, the
@@ -3615,38 +3617,36 @@ fn file_label(path: &Path) -> String {
         .unwrap_or_else(|| path.display().to_string())
 }
 
-/// The quick switcher shortcut: Ctrl+K, or Cmd+K on macOS. The status is not checked: a
-/// focused field does not take this key.
-fn quick_switcher_shortcut(
+/// The global keyboard shortcuts, from the keymap (see `keymap::action_for`). Subscribed only
+/// while no overlay and no help dialog is open. The status is only checked for the end-of-timeline
+/// key: a focused composer keeps Ctrl+End to move its cursor.
+fn global_shortcut(
     event: iced::Event,
-    _status: iced::event::Status,
-    _window: iced::window::Id,
+    status: iced::event::Status,
+    window: iced::window::Id,
 ) -> Option<Message> {
-    match event {
-        iced::Event::Keyboard(keyboard::Event::KeyPressed {
-            key: Key::Character(key),
-            modifiers,
-            ..
-        }) if modifiers.command() && key.eq_ignore_ascii_case("k") => {
-            Some(Message::OpenQuickSwitcher)
-        }
-        _ => None,
-    }
+    unread_shortcut(event.clone(), status, window).or_else(|| keymap_shortcut(event, status))
 }
 
-/// The message search shortcut: Ctrl+F, or Cmd+F on macOS. The setting and the open dialog are
-/// checked by the app. The status is not checked: the search is opened even from a field.
-fn search_shortcut(
-    event: iced::Event,
-    _status: iced::event::Status,
-    _window: iced::window::Id,
-) -> Option<Message> {
-    match event {
-        iced::Event::Keyboard(keyboard::Event::KeyPressed {
-            key: Key::Character(key),
-            modifiers,
-            ..
-        }) if modifiers.command() && key.eq_ignore_ascii_case("f") => Some(Message::SearchShortcut),
+/// The shortcuts of the keymap that act on the app, mapped to the message of their target. The
+/// quick switcher is Ctrl+K here, where Element filters the room list with it.
+fn keymap_shortcut(event: iced::Event, status: iced::event::Status) -> Option<Message> {
+    let iced::Event::Keyboard(keyboard::Event::KeyPressed { key, modifiers, .. }) = event else {
+        return None;
+    };
+    match keymap::action_for(&key, modifiers)? {
+        Action::FilterRooms => Some(Message::OpenQuickSwitcher),
+        Action::SearchInRoom => Some(Message::SearchShortcut),
+        Action::ToggleRoomSidePanel => {
+            Some(Message::Shell(screens::shell::Message::ToggleRightPanel))
+        }
+        Action::ShowKeyboardSettings => Some(Message::Shell(
+            screens::shell::Message::OpenSettingsAt(screens::user_settings::Section::Keyboard),
+        )),
+        Action::UploadFile => Some(Message::Composer(screens::composer::Message::PickFiles)),
+        Action::JumpToLatestMessage if status == iced::event::Status::Ignored => {
+            Some(Message::Room(screens::room::Message::JumpToPresent))
+        }
         _ => None,
     }
 }
@@ -3696,15 +3696,13 @@ fn unread_shortcut(
     _window: iced::window::Id,
 ) -> Option<Message> {
     match event {
-        iced::Event::Keyboard(keyboard::Event::KeyPressed {
-            key: Key::Named(key),
-            modifiers,
-            ..
-        }) if modifiers.alt() && modifiers.shift() => match key {
-            keyboard::key::Named::ArrowDown => Some(Message::UnreadRoom(true)),
-            keyboard::key::Named::ArrowUp => Some(Message::UnreadRoom(false)),
-            _ => None,
-        },
+        iced::Event::Keyboard(keyboard::Event::KeyPressed { key, modifiers, .. }) => {
+            match keymap::action_for(&key, modifiers)? {
+                Action::SelectNextUnreadRoom => Some(Message::UnreadRoom(true)),
+                Action::SelectPrevUnreadRoom => Some(Message::UnreadRoom(false)),
+                _ => None,
+            }
+        }
         _ => None,
     }
 }
@@ -3717,12 +3715,13 @@ fn escape_shortcut(
     _window: iced::window::Id,
 ) -> Option<Message> {
     match event {
-        iced::Event::Keyboard(keyboard::Event::KeyPressed {
-            key: Key::Named(keyboard::key::Named::Escape),
-            ..
-        }) => Some(Message::Escape {
-            captured: status == iced::event::Status::Captured,
-        }),
+        iced::Event::Keyboard(keyboard::Event::KeyPressed { key, modifiers, .. })
+            if keymap::action_for(&key, modifiers) == Some(Action::Escape) =>
+        {
+            Some(Message::Escape {
+                captured: status == iced::event::Status::Captured,
+            })
+        }
         _ => None,
     }
 }
@@ -6759,6 +6758,56 @@ mod tests {
         assert!(app.shell.right_panel_open());
         let _ = app.room_intent(screens::room::Intent::ToggleRightPanel);
         assert!(!app.shell.right_panel_open());
+    }
+
+    #[test]
+    fn ctrl_period_toggles_the_right_panel() {
+        let mut app = App::new(None);
+        let message = keymap_shortcut(
+            char_press(".", keyboard::Modifiers::COMMAND),
+            iced::event::Status::Ignored,
+        );
+        let _ = app.update(message.expect("Ctrl+. maps to a message"));
+        assert!(app.shell.right_panel_open());
+    }
+
+    #[test]
+    fn ctrl_slash_opens_the_keyboard_settings() {
+        let message = keymap_shortcut(
+            char_press("/", keyboard::Modifiers::COMMAND),
+            iced::event::Status::Ignored,
+        );
+        assert!(matches!(
+            message,
+            Some(Message::Shell(screens::shell::Message::OpenSettingsAt(
+                screens::user_settings::Section::Keyboard
+            )))
+        ));
+    }
+
+    #[test]
+    fn ctrl_shift_u_asks_the_composer_for_files() {
+        let message = keymap_shortcut(
+            char_press(
+                "u",
+                keyboard::Modifiers::COMMAND | keyboard::Modifiers::SHIFT,
+            ),
+            iced::event::Status::Ignored,
+        );
+        assert!(matches!(
+            message,
+            Some(Message::Composer(screens::composer::Message::PickFiles))
+        ));
+    }
+
+    #[test]
+    fn ctrl_end_jumps_to_the_latest_message_unless_a_widget_took_it() {
+        let end = || arrow_press(keyboard::key::Named::End, keyboard::Modifiers::COMMAND);
+        assert!(matches!(
+            keymap_shortcut(end(), iced::event::Status::Ignored),
+            Some(Message::Room(screens::room::Message::JumpToPresent))
+        ));
+        assert!(keymap_shortcut(end(), iced::event::Status::Captured).is_none());
     }
 
     #[test]
