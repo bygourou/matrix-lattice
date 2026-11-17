@@ -18,10 +18,10 @@ use iced::{Alignment, Background, Border, Element, Length, Point, Rectangle, Sub
 use lattice_core::api::rooms::{Member, RoomSummary};
 use lattice_core::api::settings::{SettingLevel, SettingsCmd, SettingsEvt};
 use lattice_core::api::timeline::{
-    Draft, DraftKind, EventItem, EventKey, MessageKind, TextFormat, TextKind, TimelineCmd,
-    TimelineContent, TimelineEvt,
+    Draft, DraftFile, DraftKind, EventItem, EventKey, MessageKind, TextFormat, TextKind,
+    TimelineCmd, TimelineContent, TimelineEvt,
 };
-use lattice_core::api::{Command, ErrorKind, Event, EventId, RequestId, RoomId, UserId};
+use lattice_core::api::{Command, ErrorKind, Event, EventId, MxcUri, RequestId, RoomId, UserId};
 
 use crate::app;
 use crate::display_prefs::DisplayPrefs;
@@ -72,6 +72,10 @@ const TONE_KEY: &str = "composer.emoji_tone";
 /// How long the text must stay unchanged before its draft is saved: a crash loses at most this
 /// much typing.
 const DRAFT_DEBOUNCE: Duration = Duration::from_millis(1000);
+
+/// The files of a draft, in bytes in all. A draft over it is saved with its text only (the core
+/// caps the same size, see `DraftFile`).
+const DRAFT_FILES_MAX_BYTES: usize = 20 * 1024 * 1024;
 
 /// Screen state.
 pub struct State {
@@ -137,6 +141,9 @@ pub struct State {
     /// The file name of each `SendAttachment` not answered yet, by its request. A refused one
     /// gets a notice naming the file (see [`State::on_event`]).
     attachment_requests: HashMap<RequestId, String>,
+    /// Whether the notice that the files of a draft are not kept was shown. Once per composer:
+    /// the notice is not repeated on each save.
+    draft_files_notified: bool,
 }
 
 /// The popover of a click on a misspelled word: the word and its range in the text, and the
@@ -224,6 +231,7 @@ impl State {
             draft_request: None,
             pending_reply: None,
             draft_generation: 0,
+            draft_files_notified: false,
             text_edited: false,
             command_error: None,
             send_unparsed: false,
@@ -298,6 +306,8 @@ pub enum Intent {
     ShowHelp,
     /// `/roomavatar` was sent: the app asks for a picture and sets it as the avatar of the room.
     PickRoomAvatar(RoomId),
+    /// `/roomavatar <mxc://...>` was sent: the app sets the `mxc://` URL as the avatar of the room.
+    SetRoomAvatarUrl { room: RoomId, url: MxcUri },
     /// A message for the user (an attachment was refused, or cannot be sent in a thread): the
     /// app shows it as a toast.
     Notify(String),
@@ -346,26 +356,27 @@ impl State {
         self.load_draft();
     }
 
-    /// Queues the save of the draft of the open (room, thread) pair: its text, as a new message
-    /// or as a reply. An empty new message clears the stored draft. An edit saves nothing: its
-    /// text is not a draft.
+    /// Queues the save of the draft of the open (room, thread) pair: its text and its files, as a
+    /// new message or as a reply. A new message with neither text nor files clears the stored
+    /// draft. An edit saves nothing: its text is not a draft.
     fn save_draft(&mut self) {
         let Some(room) = self.room.clone() else {
             return;
         };
         let text = self.editor.text();
-        let draft = match &self.mode {
+        let kind = match &self.mode {
             Mode::Edit { .. } => return,
-            Mode::Normal if text.is_empty() => None,
-            Mode::Normal => Some(Draft {
+            Mode::Normal => DraftKind::NewMessage,
+            Mode::Reply { event, .. } => DraftKind::Reply(event.clone()),
+        };
+        let attachments = self.draft_files();
+        let draft = match kind {
+            DraftKind::NewMessage if text.is_empty() && attachments.is_empty() => None,
+            kind => Some(Draft {
                 text,
                 html: None,
-                kind: DraftKind::NewMessage,
-            }),
-            Mode::Reply { event, .. } => Some(Draft {
-                text,
-                html: None,
-                kind: DraftKind::Reply(event.clone()),
+                kind,
+                attachments,
             }),
         };
         self.outbox.push(Command::Timeline(TimelineCmd::SaveDraft {
@@ -373,6 +384,30 @@ impl State {
             thread: self.thread.clone(),
             draft,
         }));
+    }
+
+    /// The files the draft of the open pair keeps: the attachments of the composer. Over
+    /// [`DRAFT_FILES_MAX_BYTES`] in all, none are kept (the text is): the user is told once per
+    /// composer.
+    fn draft_files(&mut self) -> Vec<DraftFile> {
+        let attachments = self.editor.attachments();
+        let total: usize = attachments.iter().map(Attachment::size).sum();
+        if total > DRAFT_FILES_MAX_BYTES {
+            if !self.draft_files_notified {
+                self.draft_files_notified = true;
+                self.intents
+                    .push(Intent::Notify(t!("w11-draft-files-too-big")));
+            }
+            return Vec::new();
+        }
+        attachments
+            .into_iter()
+            .map(|attachment| DraftFile {
+                name: attachment.name,
+                mime: attachment.mime,
+                data: attachment.data.to_vec(),
+            })
+            .collect()
     }
 
     /// Queues the save of the open draft now, without the debounce. The app calls it before it
@@ -430,26 +465,31 @@ impl State {
         self.pending_reply.as_ref()
     }
 
-    /// Applies the answer to a draft load. The text fills the editor only while the composer still
-    /// shows that pair, the editor is empty and no reply or edit is in progress. A reply draft
-    /// keeps its reply as pending. Any other answer just ends the wait.
+    /// Applies the answer to a draft load. The text and the files fill the composer only while it
+    /// still shows that pair, it is empty and no reply or edit is in progress. A reply draft keeps
+    /// its reply as pending. Any other answer just ends the wait. The task decodes the thumbnails
+    /// of the files restored.
     fn draft_loaded(
         &mut self,
         request: RequestId,
         room: &RoomId,
         thread: &Option<EventId>,
         draft: Option<&Draft>,
-    ) {
+    ) -> Task<Message> {
         if self.draft_request != Some(request) {
-            return;
+            return Task::none();
         }
         self.draft_request = None;
         let Some(draft) = draft else {
-            return;
+            return Task::none();
         };
         let shown = self.room.as_ref() == Some(room) && self.thread == *thread;
-        if !shown || !self.editor.is_empty() || self.mode != Mode::Normal {
-            return;
+        if !shown
+            || !self.editor.is_empty()
+            || !self.editor.attachments().is_empty()
+            || self.mode != Mode::Normal
+        {
+            return Task::none();
         }
         self.clear_pills();
         self.editor.set_text(&draft.text);
@@ -458,6 +498,16 @@ impl State {
         if let DraftKind::Reply(event) = &draft.kind {
             self.pending_reply = Some(event.clone());
         }
+        let tasks = draft
+            .attachments
+            .iter()
+            .map(|file| {
+                let attachment =
+                    Attachment::new(file.name.as_str(), file.mime.as_str(), file.data.clone());
+                self.add_attachment(attachment)
+            })
+            .collect::<Vec<_>>();
+        Task::batch(tasks)
     }
 
     /// Hands the account display settings to the composer: the Ctrl+Enter send key, the default
@@ -526,6 +576,11 @@ impl State {
     /// The room the composer sends to.
     pub fn room(&self) -> Option<&RoomId> {
         self.room.as_ref()
+    }
+
+    /// Whether a reply is in progress: its banner shows above the editor.
+    pub fn is_replying(&self) -> bool {
+        matches!(self.mode, Mode::Reply { .. })
     }
 
     /// Starts a reply to `event`: shows the banner and focuses the editor. Nothing happens for
@@ -709,9 +764,10 @@ impl State {
         }
     }
 
-    /// Applies a core event: the saved emoji recents and skin tone.
-    pub fn on_event(&mut self, event: &Event) {
-        match event {
+    /// Applies a core event: a draft load (its files decode their thumbnails: the returned task
+    /// runs), the saved emoji recents and skin tone.
+    pub fn on_event(&mut self, event: &Event) -> Task<Message> {
+        let task = match event {
             Event::Timeline(TimelineEvt::Draft {
                 request,
                 room,
@@ -721,9 +777,13 @@ impl State {
             Event::Error {
                 request: Some(request),
                 ..
-            } if self.draft_request == Some(*request) => self.draft_request = None,
+            } if self.draft_request == Some(*request) => {
+                self.draft_request = None;
+                Task::none()
+            }
             Event::Timeline(TimelineEvt::Queued { request, .. }) => {
                 self.attachment_requests.remove(request);
+                Task::none()
             }
             Event::Error {
                 request: Some(request),
@@ -741,9 +801,10 @@ impl State {
                         reason = reason.as_str()
                     )));
                 }
+                Task::none()
             }
-            _ => {}
-        }
+            _ => Task::none(),
+        };
         if let Event::Settings(
             SettingsEvt::Value {
                 key,
@@ -760,6 +821,7 @@ impl State {
         {
             self.restore_setting(key, value);
         }
+        task
     }
 
     /// The keyboard of the emoji picker (Escape closes it), while it is open. The app keeps it
@@ -1380,13 +1442,21 @@ impl State {
                 self.outbox.push(command);
                 body.clear();
             }
-            // The app opens the help dialog or the room picture picker; the text is not a message.
+            // The app opens the help dialog, asks for the room picture or sets its `mxc://` URL;
+            // the text is not a message.
             Some(Slash::Help) => {
                 self.intents.push(Intent::ShowHelp);
                 body.clear();
             }
             Some(Slash::PickRoomAvatar) => {
                 self.intents.push(Intent::PickRoomAvatar(room.clone()));
+                body.clear();
+            }
+            Some(Slash::SetRoomAvatarUrl(url)) => {
+                self.intents.push(Intent::SetRoomAvatarUrl {
+                    room: room.clone(),
+                    url,
+                });
                 body.clear();
             }
             // Refused: the text and the attachments stay in the composer.
@@ -2093,6 +2163,7 @@ mod tests {
             text: text.to_owned(),
             html: None,
             kind: DraftKind::NewMessage,
+            attachments: Vec::new(),
         }
     }
 
@@ -2362,7 +2433,7 @@ mod tests {
         let _ = state.add_attachment(Attachment::new("video.mp4", "video/mp4", vec![1, 2]));
         send(&mut state);
         let request = attachment_request(&mut state);
-        state.on_event(&Event::Error {
+        let _ = state.on_event(&Event::Error {
             area: Area::Timeline,
             request: Some(request),
             kind: ErrorKind::Other("file too large: 60 MiB, the limit is 50 MiB".to_owned()),
@@ -2384,11 +2455,11 @@ mod tests {
         let _ = state.add_attachment(Attachment::new("notes.txt", "text/plain", vec![1]));
         send(&mut state);
         let request = attachment_request(&mut state);
-        state.on_event(&Event::Timeline(TimelineEvt::Queued {
+        let _ = state.on_event(&Event::Timeline(TimelineEvt::Queued {
             request,
             room: room(),
         }));
-        state.on_event(&Event::Error {
+        let _ = state.on_event(&Event::Error {
             area: Area::Timeline,
             request: Some(request),
             kind: ErrorKind::Other("late".to_owned()),
@@ -2928,13 +2999,13 @@ mod tests {
             .count();
         assert_eq!(gets, 2);
 
-        state.on_event(&Event::Settings(SettingsEvt::Value {
+        let _ = state.on_event(&Event::Settings(SettingsEvt::Value {
             request: RequestId::next(),
             key: RECENT_KEY.to_owned(),
             level: SettingLevel::Device,
             value: Some(serde_json::json!([WAVING, "not an emoji", WAVING])),
         }));
-        state.on_event(&Event::Settings(SettingsEvt::Changed {
+        let _ = state.on_event(&Event::Settings(SettingsEvt::Changed {
             key: TONE_KEY.to_owned(),
             level: SettingLevel::Device,
             value: Some(serde_json::json!(3)),
@@ -2948,7 +3019,7 @@ mod tests {
             serde_json::json!(6),
             serde_json::json!(255),
         ] {
-            state.on_event(&Event::Settings(SettingsEvt::Changed {
+            let _ = state.on_event(&Event::Settings(SettingsEvt::Changed {
                 key: TONE_KEY.to_owned(),
                 level: SettingLevel::Device,
                 value: Some(value),
@@ -2957,7 +3028,7 @@ mod tests {
         }
 
         // A recents value that is not a list keeps the saved recents.
-        state.on_event(&Event::Settings(SettingsEvt::Changed {
+        let _ = state.on_event(&Event::Settings(SettingsEvt::Changed {
             key: RECENT_KEY.to_owned(),
             level: SettingLevel::Device,
             value: Some(serde_json::json!("oops")),
@@ -2999,7 +3070,7 @@ mod tests {
         type_text(&mut state, "ab");
         let _ = state.update(Message::TogglePicker);
         // Saved recents arrive while the picker is open: the picker keeps its own copy.
-        state.on_event(&Event::Settings(SettingsEvt::Value {
+        let _ = state.on_event(&Event::Settings(SettingsEvt::Value {
             request: RequestId::next(),
             key: RECENT_KEY.to_owned(),
             level: SettingLevel::Device,
@@ -3264,6 +3335,7 @@ mod tests {
             text: text.to_owned(),
             html: None,
             kind: DraftKind::NewMessage,
+            attachments: Vec::new(),
         }
     }
 
@@ -3319,7 +3391,7 @@ mod tests {
         let mut state = State::default();
         state.set_room(Some(room()));
         let request = load_request(&mut state);
-        state.on_event(&draft_answer(
+        let _ = state.on_event(&draft_answer(
             request,
             &room(),
             None,
@@ -3329,13 +3401,134 @@ mod tests {
         assert_eq!(state.take_pending_reply(), None);
     }
 
+    /// The draft of the open pair saved last, if any. Drains the outbox.
+    fn saved_draft(state: &mut State) -> Option<Draft> {
+        state
+            .take_outbox()
+            .into_iter()
+            .filter_map(|cmd| match cmd {
+                Command::Timeline(TimelineCmd::SaveDraft { draft, .. }) => Some(draft),
+                _ => None,
+            })
+            .next_back()
+            .expect("a draft save was queued")
+    }
+
+    /// The notice that the draft files are not kept, among the intents.
+    fn too_big_notices(intents: &[Intent]) -> usize {
+        let notice = t!("w11-draft-files-too-big");
+        intents
+            .iter()
+            .filter(|intent| matches!(intent, Intent::Notify(text) if *text == notice))
+            .count()
+    }
+
+    #[test]
+    fn save_carries_the_files() {
+        let mut state = open();
+        type_text(&mut state, "hello");
+        let _ = state.add_attachment(Attachment::new("a.txt", "text/plain", vec![1, 2]));
+        state.save_now();
+        let draft = saved_draft(&mut state).expect("a draft");
+        assert_eq!(draft.text, "hello");
+        assert_eq!(
+            draft.attachments,
+            vec![DraftFile {
+                name: "a.txt".to_owned(),
+                mime: "text/plain".to_owned(),
+                data: vec![1, 2],
+            }]
+        );
+    }
+
+    #[test]
+    fn files_only_draft_is_kept() {
+        let mut state = open();
+        let _ = state.add_attachment(Attachment::new("a.txt", "text/plain", vec![1]));
+        state.save_now();
+        let draft = saved_draft(&mut state).expect("a draft with the file");
+        assert!(draft.text.is_empty());
+        assert_eq!(draft.kind, DraftKind::NewMessage);
+        assert_eq!(draft.attachments.len(), 1);
+    }
+
+    #[test]
+    fn draft_over_the_files_limit_saves_text_only_and_notifies_once() {
+        const HALF: usize = 11 * 1024 * 1024;
+        let mut state = open();
+        type_text(&mut state, "hello");
+        let _ = state.add_attachment(Attachment::new(
+            "a.bin",
+            "application/octet-stream",
+            vec![0; HALF],
+        ));
+        let _ = state.add_attachment(Attachment::new(
+            "b.bin",
+            "application/octet-stream",
+            vec![0; HALF],
+        ));
+        state.save_now();
+        let draft = saved_draft(&mut state).expect("a draft");
+        assert_eq!(draft.text, "hello");
+        assert!(draft.attachments.is_empty());
+        assert_eq!(too_big_notices(&state.take_intents()), 1);
+
+        // The notice is shown once for this composer, not on each save.
+        state.save_now();
+        let _ = saved_draft(&mut state);
+        assert_eq!(too_big_notices(&state.take_intents()), 0);
+    }
+
+    #[test]
+    fn draft_over_the_files_limit_without_text_is_cleared() {
+        const HALF: usize = 11 * 1024 * 1024;
+        let mut state = open();
+        let _ = state.add_attachment(Attachment::new(
+            "a.bin",
+            "application/octet-stream",
+            vec![0; HALF],
+        ));
+        let _ = state.add_attachment(Attachment::new(
+            "b.bin",
+            "application/octet-stream",
+            vec![0; HALF],
+        ));
+        state.save_now();
+        assert_eq!(saved_draft(&mut state), None);
+        assert_eq!(too_big_notices(&state.take_intents()), 1);
+    }
+
+    #[test]
+    fn loaded_draft_restores_the_files() {
+        let mut state = State::default();
+        state.set_room(Some(room()));
+        let request = load_request(&mut state);
+        let draft = Draft {
+            text: "see attached".to_owned(),
+            html: None,
+            kind: DraftKind::NewMessage,
+            attachments: vec![DraftFile {
+                name: "a.txt".to_owned(),
+                mime: "text/plain".to_owned(),
+                data: vec![1, 2],
+            }],
+        };
+        let _ = state.on_event(&draft_answer(request, &room(), None, Some(draft)));
+        assert_eq!(state.editor.text(), "see attached");
+        let attachments = state.editor.attachments();
+        assert_eq!(attachments.len(), 1);
+        assert_eq!(attachments[0].name, "a.txt");
+        assert_eq!(attachments[0].mime, "text/plain");
+        assert_eq!(attachments[0].data.as_slice(), &[1, 2]);
+    }
+
     #[test]
     fn loaded_draft_ignored_when_user_typed() {
         let mut state = State::default();
         state.set_room(Some(room()));
         let request = load_request(&mut state);
         type_text(&mut state, "mine");
-        state.on_event(&draft_answer(
+        let _ = state.on_event(&draft_answer(
             request,
             &room(),
             None,
@@ -3353,7 +3546,7 @@ mod tests {
         state.set_room(Some(other.clone()));
         let current = load_request(&mut state);
 
-        state.on_event(&draft_answer(
+        let _ = state.on_event(&draft_answer(
             stale,
             &room(),
             None,
@@ -3361,7 +3554,7 @@ mod tests {
         ));
         assert!(state.editor.is_empty());
 
-        state.on_event(&draft_answer(
+        let _ = state.on_event(&draft_answer(
             current,
             &other,
             None,
@@ -3379,8 +3572,9 @@ mod tests {
             text: "fine".to_owned(),
             html: None,
             kind: DraftKind::Reply(EventId::from("$alice")),
+            attachments: Vec::new(),
         };
-        state.on_event(&draft_answer(request, &room(), None, Some(draft)));
+        let _ = state.on_event(&draft_answer(request, &room(), None, Some(draft)));
         assert_eq!(state.editor.text(), "fine");
         assert_eq!(state.take_pending_reply(), Some(EventId::from("$alice")));
         assert_eq!(state.take_pending_reply(), None);
@@ -3536,6 +3730,33 @@ mod tests {
         ));
         assert!(state.editor.is_empty());
         assert_eq!(state.command_error, None);
+    }
+
+    #[test]
+    fn roomavatar_with_mxc_queues_set_room_avatar_url_intent() {
+        let mut state = open();
+        type_text(&mut state, "/roomavatar mxc://example.org/abc");
+        send(&mut state);
+        assert!(matches!(
+            state.take_intents().as_slice(),
+            [Intent::SetRoomAvatarUrl { room: sent, url }]
+                if *sent == room() && url.as_str() == "mxc://example.org/abc"
+        ));
+        assert!(state.editor.is_empty());
+        assert_eq!(state.command_error, None);
+    }
+
+    #[test]
+    fn roomavatar_with_a_bad_url_shows_usage_and_keeps_text() {
+        let mut state = open();
+        type_text(&mut state, "/roomavatar cat.png");
+        send(&mut state);
+        assert!(state.take_intents().is_empty());
+        assert!(!state.editor.is_empty());
+        assert!(matches!(
+            state.command_error,
+            Some(CommandError::Invalid(_))
+        ));
     }
 
     #[test]

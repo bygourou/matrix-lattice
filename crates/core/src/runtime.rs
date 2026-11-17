@@ -2,8 +2,15 @@
 //! each [`Command`] to its area handler and each list subscription to the area that
 //! serves it. Every command and every subscription runs in its own task, so the loop
 //! itself never waits on a handler.
+//!
+//! [`Core::start_with_shutdown`] adds a [`CoreShutdown`] that drains the core before it
+//! stops: the queued commands still run, and the command tasks in flight get a grace period.
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
+
+use tokio::sync::{Notify, oneshot};
 
 use crate::api::{Area, Command, CoreEndpoint, CoreHandle, ListKey, ListSubscription};
 use crate::calls::CallsHandler;
@@ -22,14 +29,135 @@ use crate::timeline::TimelineHandler;
 pub struct Core;
 
 impl Core {
-    /// Starts the core. Must be called inside a tokio runtime.
+    /// Starts the core. Must be called inside a tokio runtime. The core stops when its last
+    /// `CoreHandle` is dropped, without waiting for the commands in flight: use
+    /// [`Core::start_with_shutdown`] to drain it first.
     pub fn start(config: CoreConfig) -> CoreHandle {
+        let (handle, _shutdown) = Self::start_with_shutdown(config);
+        handle
+    }
+
+    /// Starts the core like [`Core::start`], and returns the [`CoreShutdown`] that drains it.
+    /// Dropping the `CoreShutdown` without draining leaves the core as `Core::start` does.
+    pub fn start_with_shutdown(config: CoreConfig) -> (CoreHandle, CoreShutdown) {
         let (handle, endpoint) = CoreHandle::channel();
         let ctx = CoreCtx::new(config, endpoint.events.clone());
         let handlers = Handlers::default();
         handlers.start(&ctx);
-        tokio::spawn(run(endpoint, ctx, handlers));
-        handle
+        let (shutdown, drain) = shutdown_link();
+        tokio::spawn(run(endpoint, ctx, handlers, drain));
+        (handle, shutdown)
+    }
+}
+
+/// Stops a core after draining it. Returned by [`Core::start_with_shutdown`].
+#[derive(Debug)]
+pub struct CoreShutdown {
+    /// Carries the grace period to the dispatch loop.
+    request: oneshot::Sender<Duration>,
+    /// Closes once the dispatch loop has stopped.
+    finished: oneshot::Receiver<()>,
+}
+
+impl CoreShutdown {
+    /// Drains the core and waits until it has stopped.
+    ///
+    /// The commands still queued are run, and no new command is taken. The command tasks
+    /// running at that point get `timeout` to finish; those still running after it are left
+    /// to the runtime. Then the core stops as when its last `CoreHandle` is dropped. Returns at
+    /// once when the core has already stopped.
+    pub async fn drain(self, timeout: Duration) {
+        if self.request.send(timeout).is_ok() {
+            // The loop drops its end when it returns, so this also ends when it stopped alone.
+            let _ = self.finished.await;
+        }
+    }
+}
+
+/// The dispatch loop's side of [`CoreShutdown`].
+struct DrainLink {
+    /// The drain request, `None` once it can no longer come (the `CoreShutdown` was dropped).
+    request: Option<oneshot::Receiver<Duration>>,
+    /// Sent to (or dropped) when the loop has stopped.
+    finished: oneshot::Sender<()>,
+}
+
+/// A connected [`CoreShutdown`] and the [`DrainLink`] that `run` listens to.
+fn shutdown_link() -> (CoreShutdown, DrainLink) {
+    let (request, request_rx) = oneshot::channel();
+    let (finished, finished_rx) = oneshot::channel();
+    let shutdown = CoreShutdown {
+        request,
+        finished: finished_rx,
+    };
+    let link = DrainLink {
+        request: Some(request_rx),
+        finished,
+    };
+    (shutdown, link)
+}
+
+impl DrainLink {
+    /// Resolves with the grace period once a drain is requested. Never resolves when no
+    /// request can come any more.
+    async fn requested(&mut self) -> Duration {
+        let Some(request) = self.request.as_mut() else {
+            return std::future::pending().await;
+        };
+        match request.await {
+            Ok(timeout) => timeout,
+            Err(_) => {
+                self.request = None;
+                std::future::pending().await
+            }
+        }
+    }
+}
+
+/// Counts the command tasks still running, so that a drain can wait for them. Each task
+/// holds an [`InFlightGuard`], so a finished task leaves nothing behind.
+#[derive(Debug, Default)]
+struct InFlight {
+    count: AtomicUsize,
+    /// Notified when the count drops to zero.
+    idle: Notify,
+}
+
+/// One running command task, counted until the guard is dropped (also when the task panics).
+struct InFlightGuard(Arc<InFlight>);
+
+impl InFlight {
+    /// Counts one more running task, until the returned guard is dropped.
+    fn enter(self: &Arc<Self>) -> InFlightGuard {
+        self.count.fetch_add(1, Ordering::SeqCst);
+        InFlightGuard(Arc::clone(self))
+    }
+
+    /// The number of tasks running now.
+    fn running(&self) -> usize {
+        self.count.load(Ordering::SeqCst)
+    }
+
+    /// Resolves once no task is running. Callers bound the wait with a timeout, since a task
+    /// may never finish.
+    async fn wait_idle(&self) {
+        loop {
+            // Registered before the check, so a task that ends in between still wakes us.
+            let mut idle = std::pin::pin!(self.idle.notified());
+            idle.as_mut().enable();
+            if self.running() == 0 {
+                return;
+            }
+            idle.await;
+        }
+    }
+}
+
+impl Drop for InFlightGuard {
+    fn drop(&mut self) {
+        if self.0.count.fetch_sub(1, Ordering::SeqCst) == 1 {
+            self.0.idle.notify_waiters();
+        }
     }
 }
 
@@ -45,6 +173,8 @@ struct Handlers {
     settings: Arc<SettingsHandler>,
     calls: Arc<CallsHandler>,
     extras: Arc<ExtrasHandler>,
+    /// The command tasks running, for the drain.
+    inflight: Arc<InFlight>,
 }
 
 impl Handlers {
@@ -62,46 +192,79 @@ impl Handlers {
     }
 }
 
-/// Routes commands and list subscriptions until the UI drops its handle, then aborts
-/// every running list producer.
-async fn run(mut endpoint: CoreEndpoint, ctx: CoreCtx, handlers: Handlers) {
-    loop {
+/// Routes commands and list subscriptions until the UI drops its handle or a drain is
+/// requested. A drain routes the queued commands, waits for the command tasks in flight, then
+/// stops. Either way it cancels the list producers and aborts the registered tasks. Command
+/// tasks still running at the end are left to the runtime, as before.
+async fn run(mut endpoint: CoreEndpoint, ctx: CoreCtx, handlers: Handlers, mut drain: DrainLink) {
+    let grace = loop {
         tokio::select! {
             cmd = endpoint.commands.recv() => match cmd {
                 Some(cmd) => dispatch(cmd, &handlers, &ctx),
-                None => break,
+                None => break None,
             },
             sub = endpoint.lists.recv() => match sub {
                 Some(sub) => route_list(sub, &handlers, &ctx),
-                None => break,
+                None => break None,
             },
+            timeout = drain.requested() => break Some(timeout),
+        }
+    };
+    // The list producers stop before the wait: nothing reads them during a drain.
+    ctx.lists().cancel_all();
+    if let Some(timeout) = grace {
+        // Closed first, then emptied: a command sent from now on is refused, and every command
+        // sent before is still in the channel and is routed here.
+        endpoint.commands.close();
+        while let Ok(cmd) = endpoint.commands.try_recv() {
+            dispatch(cmd, &handlers, &ctx);
+        }
+        if tokio::time::timeout(timeout, handlers.inflight.wait_idle())
+            .await
+            .is_err()
+        {
+            tracing::warn!(
+                running = handlers.inflight.running(),
+                "core drain timed out, command tasks left to the runtime"
+            );
         }
     }
-    ctx.lists().cancel_all();
     // Background tasks hold `CoreCtx` clones, so dropping the context alone would never
-    // abort them: stop them here, when the last `CoreHandle` is gone.
+    // abort them: stop them here, when the core stops.
     ctx.abort_all_tasks();
+    // Refuses new commands before the drain is reported as over.
+    drop(endpoint);
+    let _ = drain.finished.send(());
     tracing::debug!("core dispatch loop stopped");
 }
 
 fn dispatch(cmd: Command, handlers: &Handlers, ctx: &CoreCtx) {
     match cmd {
-        Command::Session(cmd) => spawn_command(&handlers.session, ctx, cmd),
-        Command::Rooms(cmd) => spawn_command(&handlers.rooms, ctx, cmd),
-        Command::Timeline(cmd) => spawn_command(&handlers.timeline, ctx, cmd),
-        Command::Media(cmd) => spawn_command(&handlers.media, ctx, cmd),
-        Command::Crypto(cmd) => spawn_command(&handlers.crypto, ctx, cmd),
-        Command::Search(cmd) => spawn_command(&handlers.search, ctx, cmd),
-        Command::Settings(cmd) => spawn_command(&handlers.settings, ctx, cmd),
-        Command::Calls(cmd) => spawn_command(&handlers.calls, ctx, cmd),
-        Command::Extras(cmd) => spawn_command(&handlers.extras, ctx, cmd),
+        Command::Session(cmd) => spawn_command(&handlers.session, ctx, &handlers.inflight, cmd),
+        Command::Rooms(cmd) => spawn_command(&handlers.rooms, ctx, &handlers.inflight, cmd),
+        Command::Timeline(cmd) => spawn_command(&handlers.timeline, ctx, &handlers.inflight, cmd),
+        Command::Media(cmd) => spawn_command(&handlers.media, ctx, &handlers.inflight, cmd),
+        Command::Crypto(cmd) => spawn_command(&handlers.crypto, ctx, &handlers.inflight, cmd),
+        Command::Search(cmd) => spawn_command(&handlers.search, ctx, &handlers.inflight, cmd),
+        Command::Settings(cmd) => spawn_command(&handlers.settings, ctx, &handlers.inflight, cmd),
+        Command::Calls(cmd) => spawn_command(&handlers.calls, ctx, &handlers.inflight, cmd),
+        Command::Extras(cmd) => spawn_command(&handlers.extras, ctx, &handlers.inflight, cmd),
     }
 }
 
-fn spawn_command<H: AreaHandler>(handler: &Arc<H>, ctx: &CoreCtx, cmd: H::Cmd) {
+fn spawn_command<H: AreaHandler>(
+    handler: &Arc<H>,
+    ctx: &CoreCtx,
+    inflight: &Arc<InFlight>,
+    cmd: H::Cmd,
+) {
     let handler = Arc::clone(handler);
     let ctx = ctx.clone();
-    tokio::spawn(async move { handler.handle(cmd, &ctx).await });
+    let running = inflight.enter();
+    tokio::spawn(async move {
+        let _running = running;
+        handler.handle(cmd, &ctx).await;
+    });
 }
 
 /// The area that serves a list. Exhaustive on `ListKey` on purpose: a new key forces a
@@ -141,6 +304,9 @@ mod tests {
         SettingsEvt, TimelineCmd, TimelineEvt,
     };
     use crate::test_util::{self, await_event};
+
+    /// Upper bound for any wait in these tests. A passing test never comes close.
+    const TIMEOUT: Duration = Duration::from_secs(5);
 
     #[test]
     fn list_keys_route_to_their_area() {
@@ -212,7 +378,8 @@ mod tests {
             std::future::pending::<()>().await
         });
         ctx.replace_task("test.watch", task.abort_handle());
-        let loop_task = tokio::spawn(run(endpoint, ctx, Handlers::default()));
+        let (_shutdown, drain) = shutdown_link();
+        let loop_task = tokio::spawn(run(endpoint, ctx, Handlers::default(), drain));
         drop(handle);
         loop_task.await.unwrap();
         assert!(task.await.unwrap_err().is_cancelled());
@@ -228,5 +395,111 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(next, None);
+    }
+
+    #[tokio::test]
+    async fn drain_runs_queued_commands_before_stopping() {
+        let dir = tempfile::tempdir().unwrap();
+        let (handle, shutdown) = Core::start_with_shutdown(test_util::test_config(dir.path()));
+        let mut rx = handle.subscribe();
+        let requests: Vec<RequestId> = (0..3).map(|_| RequestId::next()).collect();
+        for &request in &requests {
+            handle
+                .send(Command::Rooms(RoomsCmd::Ping { request }))
+                .unwrap();
+        }
+
+        // The commands are queued, not yet answered: the drain must still run them.
+        shutdown.drain(TIMEOUT).await;
+
+        for request in requests {
+            let want = Event::Rooms(RoomsEvt::Pong { request });
+            let got = await_event(&mut rx, TIMEOUT, |evt| *evt == want).await;
+            assert_eq!(got, Some(want));
+        }
+        // And the core refuses anything sent after the drain.
+        let late = RequestId::next();
+        assert_eq!(
+            handle.send(Command::Rooms(RoomsCmd::Ping { request: late })),
+            Err(crate::api::CoreClosed)
+        );
+    }
+
+    #[tokio::test]
+    async fn drain_gives_up_after_the_timeout() {
+        let dir = tempfile::tempdir().unwrap();
+        // The UI handle stays alive, so only the drain request stops the loop.
+        let (_handle, endpoint) = CoreHandle::channel();
+        let ctx = CoreCtx::new(test_util::test_config(dir.path()), endpoint.events.clone());
+        let handlers = Handlers::default();
+        let inflight = Arc::clone(&handlers.inflight);
+        // A command task that never finishes: the test holds the guard the dispatch would.
+        let _stuck = inflight.enter();
+        let (shutdown, drain) = shutdown_link();
+        let loop_task = tokio::spawn(run(endpoint, ctx, handlers, drain));
+
+        let drained = tokio::time::timeout(TIMEOUT, shutdown.drain(Duration::from_millis(10)));
+        assert!(
+            drained.await.is_ok(),
+            "the drain must not wait for the stuck task"
+        );
+        loop_task.await.unwrap();
+        assert_eq!(inflight.running(), 1);
+    }
+
+    #[tokio::test]
+    async fn wait_idle_resolves_once_the_last_task_ends() {
+        let inflight = Arc::new(InFlight::default());
+        let first = inflight.enter();
+        let second = inflight.enter();
+        let waiter = {
+            let inflight = Arc::clone(&inflight);
+            tokio::spawn(async move { inflight.wait_idle().await })
+        };
+
+        drop(first);
+        assert_eq!(inflight.running(), 1);
+        drop(second);
+
+        tokio::time::timeout(TIMEOUT, waiter)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(inflight.running(), 0);
+    }
+
+    #[tokio::test]
+    async fn panicking_command_task_releases_its_guard() {
+        let inflight = Arc::new(InFlight::default());
+        let running = inflight.enter();
+        let panicked = tokio::spawn(async move {
+            let _running = running;
+            panic!("handler failed");
+        });
+        assert!(panicked.await.unwrap_err().is_panic());
+
+        tokio::time::timeout(TIMEOUT, inflight.wait_idle())
+            .await
+            .unwrap();
+        assert_eq!(inflight.running(), 0);
+    }
+
+    #[tokio::test]
+    async fn dropping_shutdown_without_drain_keeps_core_running() {
+        let dir = tempfile::tempdir().unwrap();
+        let (handle, endpoint) = CoreHandle::channel();
+        let ctx = CoreCtx::new(test_util::test_config(dir.path()), endpoint.events.clone());
+        let mut rx = handle.subscribe();
+        let (shutdown, drain) = shutdown_link();
+        drop(shutdown);
+        let _loop_task = tokio::spawn(run(endpoint, ctx, Handlers::default(), drain));
+
+        let request = RequestId::next();
+        handle
+            .send(Command::Rooms(RoomsCmd::Ping { request }))
+            .unwrap();
+        let want = Event::Rooms(RoomsEvt::Pong { request });
+        let got = await_event(&mut rx, TIMEOUT, |evt| *evt == want).await;
+        assert_eq!(got, Some(want));
     }
 }

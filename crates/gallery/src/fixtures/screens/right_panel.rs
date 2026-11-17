@@ -232,6 +232,25 @@ pub fn notifications_long() -> Vec<NotificationEntry> {
         .collect()
 }
 
+/// A notification from a room the client does not know (no name to show): the room name and the
+/// sender name are the raw IDs, which are long and have no break.
+pub fn notifications_unknown_room() -> Vec<NotificationEntry> {
+    let room =
+        "!unknown-room-with-a-very-long-identifier-that-has-no-break:federation.lattice.test";
+    let sender = "@unknown-sender-with-a-very-long-identifier:federation.lattice.test";
+    vec![NotificationEntry {
+        room: RoomId::from(room),
+        room_name: room.to_owned(),
+        sender_name: sender.to_owned(),
+        ..notification(
+            "$notif-unknown",
+            sender,
+            sender,
+            "Hello from a room we have never joined",
+        )
+    }]
+}
+
 /// A notification of the fixtures, in the room of the fixtures and unread.
 fn notification(event: &str, sender: &str, sender_name: &str, body: &str) -> NotificationEntry {
     NotificationEntry {

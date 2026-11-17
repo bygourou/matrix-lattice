@@ -438,7 +438,7 @@ w11-slash-ignore = Ignores a user, hiding their messages from you
 w11-slash-unignore = Stops ignoring a user, showing their messages going forward
 w11-slash-help = Displays list of commands with usages and descriptions
 w11-slash-myroomnick = Changes your display nickname in the current room only
-w11-slash-roomavatar = Changes the avatar of the current room
+w11-slash-roomavatar = Changes the avatar of the current room, from a picture or an mxc:// link
 w11-slash-converttodm = Converts the room to a DM
 w11-slash-converttoroom = Converts the DM to a room
 w11-slash-help-title = Command Help
@@ -461,7 +461,7 @@ w11-slash-usage-roomname = /roomname <name>
 w11-slash-usage-ignore = /ignore <@user:server>
 w11-slash-usage-unignore = /unignore <@user:server>
 w11-slash-usage-myroomnick = /myroomnick <display_name>
-w11-slash-usage-roomavatar = /roomavatar
+w11-slash-usage-roomavatar = /roomavatar [mxc://server/id]
 
 # The composer's refusal of a command (F19b), from element-web slash_command.unknown_command.
 w11-composer-unknown-command = Unrecognised command: /{ $command }
@@ -471,6 +471,9 @@ w11-composer-send-as-message = Send as message
 # A file the server refused to send (F45b): the name and the reason the server gave.
 w11-composer-attachment-refused = Could not send { $name }: { $reason }
 w11-composer-attachment-refused-generic = the server refused it
+
+# The files of a draft are kept up to 20 MB in all (F43b): a larger set is saved as text only.
+w11-draft-files-too-big = Attachments over 20 MB are not kept in the draft
 
 # Accessible labels of icon buttons (F20, D27), from element-web en_EN.json. The other labels
 # reuse the keys that already hold their text.

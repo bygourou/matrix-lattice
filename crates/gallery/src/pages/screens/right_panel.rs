@@ -35,7 +35,8 @@ use crate::registry::{Page, PageMsg, PageView};
 /// first page not answered yet), `notifications_empty` (none), `notifications_long` (more
 /// notifications than fit, with the "Load more" button), and `notifications_failed` (the core
 /// could not list them), `notifications_mentions` (the "Mentions" filter on: the highlights only),
-/// and `notifications_mentions_empty` (the filter on, no highlight).
+/// and `notifications_mentions_empty` (the filter on, no highlight), and `notifications_unknown_room`
+/// (a room the client does not know: the raw room and sender IDs stand for the names).
 pub fn page() -> Page {
     Page {
         name: "right_panel",
@@ -80,6 +81,7 @@ pub fn page() -> Page {
             "notifications_failed",
             "notifications_mentions",
             "notifications_mentions_empty",
+            "notifications_unknown_room",
         ],
         build,
     }
@@ -308,6 +310,7 @@ fn build(fixture: &str) -> Box<dyn PageView> {
         | "notifications_loading"
         | "notifications_empty"
         | "notifications_long"
+        | "notifications_unknown_room"
         | "notifications_failed" => {
             let _ = state.update(PanelMessage::OpenNotifications);
             let request = find_request(&mut state, |command| match command {
@@ -326,6 +329,13 @@ fn build(fixture: &str) -> Box<dyn PageView> {
                             request,
                             items: fixtures::notifications_long(),
                             next: Some("gallery-token".to_owned()),
+                        }))
+                    }
+                    "notifications_unknown_room" => {
+                        state.on_event(&Event::Rooms(RoomsEvt::Notifications {
+                            request,
+                            items: fixtures::notifications_unknown_room(),
+                            next: None,
                         }))
                     }
                     "notifications_empty" => {
@@ -771,5 +781,22 @@ mod tests {
         let out = dump("notifications_mentions_empty");
         assert!(out.contains("You have no mentions."), "{out}");
         assert!(!out.contains("no visible notifications"), "{out}");
+    }
+
+    #[test]
+    fn notifications_unknown_room_shows_the_raw_ids() {
+        let out = dump("notifications_unknown_room");
+        assert!(
+            out.contains("!unknown-room-with-a-very-long-identifier"),
+            "{out}"
+        );
+        assert!(
+            out.contains("@unknown-sender-with-a-very-long-identifier"),
+            "{out}"
+        );
+        assert!(
+            out.contains("Hello from a room we have never joined"),
+            "{out}"
+        );
     }
 }

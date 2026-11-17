@@ -83,6 +83,31 @@ pub(super) async fn remove_avatar(request: RequestId, room: RoomId, ctx: &CoreCt
     answer(request, outcome, ctx);
 }
 
+/// Sets the avatar to an existing `mxc://` URL, without uploading anything, answered by
+/// `ActionDone`. A malformed URL is refused before any request is sent.
+pub(super) async fn set_avatar_url(request: RequestId, room: RoomId, url: MxcUri, ctx: &CoreCtx) {
+    let outcome = match parse_mxc(&url) {
+        Ok(mxc) => match find(&room, ctx) {
+            Ok(room) => room
+                .set_avatar_url(mxc, None)
+                .await
+                .map(|_| ())
+                .map_err(RoomsError::from_sdk),
+            Err(err) => Err(err),
+        },
+        Err(err) => Err(err),
+    };
+    answer(request, outcome, ctx);
+}
+
+/// The SDK form of `url`, or `Sdk` with the reason when it is not a valid `mxc://server/id`.
+fn parse_mxc(url: &MxcUri) -> Result<&matrix_sdk::ruma::MxcUri, RoomsError> {
+    let mxc = <&matrix_sdk::ruma::MxcUri>::from(url.as_str());
+    mxc.parts()
+        .map_err(|err| RoomsError::Sdk(format!("invalid mxc URL {url}: {err}")))?;
+    Ok(mxc)
+}
+
 /// Turns URL previews on or off for us, as per-user room account data
 /// (`org.matrix.room.preview_urls`, `{"disable": !enabled}`), answered by `ActionDone`.
 pub(super) async fn set_url_previews(
@@ -171,7 +196,7 @@ mod tests {
     use matrix_sdk::test_utils::mocks::MatrixMockServer;
     use serde_json::{Value, json};
     use tokio::sync::broadcast;
-    use wiremock::matchers::{body_json, method, path, path_regex};
+    use wiremock::matchers::{body_json, body_partial_json, method, path, path_regex};
     use wiremock::{Mock, ResponseTemplate};
 
     use super::*;
@@ -394,6 +419,74 @@ mod tests {
             Some(Event::Rooms(RoomsEvt::ActionDone { request }))
         );
         server.server().verify().await;
+    }
+
+    #[tokio::test]
+    async fn set_avatar_url_sends_state_event_with_url() {
+        let server = MatrixMockServer::new().await;
+        let dir = tempfile::tempdir().unwrap();
+        let (ctx, mut rx) = joined_ctx(&server, dir.path()).await;
+        Mock::given(method("PUT"))
+            .and(path_regex(
+                r"^/_matrix/client/v3/rooms/.*/state/m\.room\.avatar/?$",
+            ))
+            .and(body_partial_json(json!({ "url": "mxc://example.org/abc" })))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(json!({ "event_id": "$a:localhost" })),
+            )
+            .expect(1)
+            .mount(server.server())
+            .await;
+        let request = RequestId::next();
+
+        set_avatar_url(
+            request,
+            RoomId::from(ROOM),
+            MxcUri::from("mxc://example.org/abc"),
+            &ctx,
+        )
+        .await;
+
+        assert_eq!(
+            answer_of(&mut rx, request).await,
+            Some(Event::Rooms(RoomsEvt::ActionDone { request }))
+        );
+        server.server().verify().await;
+    }
+
+    #[tokio::test]
+    async fn set_avatar_url_refuses_invalid_url_before_any_request() {
+        let server = MatrixMockServer::new().await;
+        let dir = tempfile::tempdir().unwrap();
+        let (ctx, mut rx) = joined_ctx(&server, dir.path()).await;
+        let request = RequestId::next();
+
+        set_avatar_url(
+            request,
+            RoomId::from(ROOM),
+            MxcUri::from("https://example.org/abc"),
+            &ctx,
+        )
+        .await;
+
+        let Some(Event::Error {
+            area: Area::Rooms,
+            request: Some(got),
+            kind: ErrorKind::Other(_),
+        }) = answer_of(&mut rx, request).await
+        else {
+            panic!("an invalid mxc URL must be refused with ErrorKind::Other");
+        };
+        assert_eq!(got, request);
+        let writes = server
+            .server()
+            .received_requests()
+            .await
+            .unwrap_or_default()
+            .iter()
+            .filter(|req| req.method.as_str() == "PUT")
+            .count();
+        assert_eq!(writes, 0, "an invalid URL must not reach the server");
     }
 
     #[tokio::test]

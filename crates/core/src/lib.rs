@@ -24,4 +24,4 @@ pub mod session;
 pub mod settings;
 pub mod timeline;
 
-pub use runtime::Core;
+pub use runtime::{Core, CoreShutdown};
