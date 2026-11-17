@@ -15,6 +15,7 @@ use std::time::Duration;
 use commands::Slash;
 use iced::widget::{Column, Id, Row, container, operation, text};
 use iced::{Alignment, Background, Border, Element, Length, Point, Rectangle, Subscription, Task};
+use lattice_core::api::extras::ComposerText;
 use lattice_core::api::rooms::{Member, RoomSummary};
 use lattice_core::api::settings::{SettingLevel, SettingsCmd, SettingsEvt};
 use lattice_core::api::timeline::{
@@ -27,6 +28,7 @@ use crate::app;
 use crate::display_prefs::DisplayPrefs;
 use crate::extensions::{ComposerTarget, ExtCtx, Extensions};
 use crate::host::{SpellChecker, SpellSuggester};
+use crate::screens::extras;
 use crate::t;
 use crate::theme::{self, Tokens};
 use crate::widgets::autocomplete;
@@ -138,6 +140,15 @@ pub struct State {
     spell_suggest: Option<Arc<SpellSuggester>>,
     /// The popover of replacements for the misspelled word clicked, while it is open.
     spelling_popup: Option<SpellingPopup>,
+    /// The popover of an external source (the Autocorrect mod), while it is open: its items are
+    /// given by the mod (see [`State::open_external_popover`]).
+    external_popup: Option<ExternalPopup>,
+    /// Counts the changes of the text: bumped by every edit and every replacement of it (see
+    /// [`State::text_revision`]).
+    text_revision: u64,
+    /// Whether the native speller marks the misspelled words. Off while another source of
+    /// spelling marks them (see [`State::set_native_spelling`]).
+    native_spelling: bool,
     /// The file name of each `SendAttachment` not answered yet, by its request. A refused one
     /// gets a notice naming the file (see [`State::on_event`]).
     attachment_requests: HashMap<RequestId, String>,
@@ -158,6 +169,15 @@ struct SpellingPopup {
     suggestions: Vec<String>,
     /// The rectangle of the word, in window coordinates: the popover opens under its left edge.
     anchor: Rectangle,
+}
+
+/// The popover of an external source: the items are given by the source, and the popover opens
+/// at `anchor`, the rectangle of the decorated text, in window coordinates.
+struct ExternalPopup {
+    /// The rectangle of the decorated text: the popover opens under its left edge.
+    anchor: Rectangle,
+    /// The entries of the popover.
+    items: Vec<menu::Item<Message>>,
 }
 
 /// A user picked in the `@` popup, shown as a pill: the label is the text the pill covers.
@@ -240,6 +260,9 @@ impl State {
             spell: None,
             spell_suggest: None,
             spelling_popup: None,
+            external_popup: None,
+            text_revision: 0,
+            native_spelling: true,
             attachment_requests: HashMap::new(),
         }
     }
@@ -291,6 +314,16 @@ pub enum Message {
     SpellingPick(usize),
     /// The spelling popover closes: Escape, a press outside it, a pick, or a right click.
     SpellingClose,
+    /// A replacement of the external popover (the Autocorrect mod) was picked: the byte range of
+    /// the text it replaces, and the replacement (redacted in `Debug`).
+    ReplaceRange {
+        range: Range<usize>,
+        with: ComposerText,
+    },
+    /// A message of an external source (the Autocorrect mod), from its popover.
+    External(extras::Message),
+    /// The external popover closes: Escape, a press outside it, a pick, or a right click.
+    ExternalClose,
 }
 
 /// What the composer asks the app to do.
@@ -322,6 +355,17 @@ pub enum Intent {
         kind: autocomplete::Kind,
         query: String,
     },
+    /// A decoration of an external source (not the spelling) was clicked: the app opens its
+    /// popover at `anchor` with [`State::open_external_popover`], the items being given by the
+    /// source (see `screens::extras::State::autocorrect_popover`).
+    DecorationClicked {
+        source: &'static str,
+        id: u64,
+        anchor: Rectangle,
+    },
+    /// A message of an external source, from its popover or its settings: the app hands it to
+    /// the source.
+    External(extras::Message),
 }
 
 impl State {
@@ -342,6 +386,7 @@ impl State {
         self.save_draft();
         self.invalidate_draft_ticks();
         self.editor.clear();
+        self.text_replaced();
         self.clear_pills();
         self.recheck_spelling();
         self.mode = Mode::Normal;
@@ -498,6 +543,7 @@ impl State {
         }
         self.clear_pills();
         self.editor.set_text(&draft.text);
+        self.text_replaced();
         self.recheck_spelling();
         self.answer_autocomplete();
         if let DraftKind::Reply(event) = &draft.kind {
@@ -647,6 +693,7 @@ impl State {
         };
         self.clear_pills();
         self.editor.set_text(&text);
+        self.text_replaced();
         self.recheck_spelling();
         self.answer_autocomplete();
         self.focus_editor()
@@ -731,6 +778,23 @@ impl State {
             }
             Message::SpellingClose => {
                 self.spelling_popup = None;
+                Task::none()
+            }
+            Message::ReplaceRange { range, with } => {
+                // A refused range changes nothing: the text, the marks and the popover stay.
+                if self.editor.replace_range(range, &with.0) {
+                    self.text_replaced();
+                    self.external_popup = None;
+                }
+                Task::none()
+            }
+            Message::External(message) => {
+                self.external_popup = None;
+                self.intents.push(Intent::External(message));
+                Task::none()
+            }
+            Message::ExternalClose => {
+                self.external_popup = None;
                 Task::none()
             }
         };
@@ -893,7 +957,8 @@ impl State {
             container(editor::view(&self.editor, Arc::clone(&tokens)).map(Message::Editor))
                 .width(Length::Fill)
                 .into();
-        let input = self.spelling_popover(input).map(app::Message::Composer);
+        let input = self.external_popover(self.spelling_popover(input));
+        let input = input.map(app::Message::Composer);
         let can_send = !self.editor.is_empty() || !self.editor.attachments().is_empty();
         let send = editor::send_button(
             can_send.then_some(app::Message::Composer(Message::Send)),
@@ -1183,6 +1248,7 @@ impl State {
             }
             None => Vec::new(),
         };
+        self.external_popup = None;
         self.spelling_popup = Some(SpellingPopup {
             range,
             word,
@@ -1232,6 +1298,93 @@ impl State {
         )
     }
 
+    /// The text of the composer.
+    pub fn text(&self) -> String {
+        self.editor.text()
+    }
+
+    /// Turns the native speller on or off. Off while another source of spelling marks the words, so
+    /// that the two do not underline the same text twice. Turning it off clears its marks.
+    pub fn set_native_spelling(&mut self, on: bool) {
+        if self.native_spelling == on {
+            return;
+        }
+        self.native_spelling = on;
+        self.recheck_spelling();
+    }
+
+    /// Sets the decorations of an external source (the Autocorrect mod) on the text `text`, which
+    /// the source checked. They are applied only while the text is still `text`: otherwise the
+    /// source is cleared, and the source checks the text again. The decorations then follow the
+    /// edits of the text like the others.
+    pub fn set_external_decorations(
+        &mut self,
+        source: &'static str,
+        text: &str,
+        items: Vec<Decoration>,
+    ) {
+        if self.editor.text() != text {
+            self.editor.clear_decorations(source);
+            return;
+        }
+        if let Err(err) = self.editor.set_decorations(source, items) {
+            tracing::debug!(%err, "cannot mark the external decorations");
+            self.editor.clear_decorations(source);
+        }
+    }
+
+    /// Opens the popover of an external source at `anchor`, the rectangle of the decorated text,
+    /// with its `items`. The spelling popover closes. Nothing opens without items.
+    pub fn open_external_popover(&mut self, anchor: Rectangle, items: Vec<menu::Item<Message>>) {
+        self.spelling_popup = None;
+        self.external_popup = (!items.is_empty()).then_some(ExternalPopup { anchor, items });
+    }
+
+    /// The editor's box wrapped as the anchor of the external popover, while one is open. Without
+    /// one the box is returned as it is, so the widget tree is the one of a composer without the
+    /// mod.
+    fn external_popover<'a>(&'a self, input: Element<'a, Message>) -> Element<'a, Message> {
+        let Some(popup) = &self.external_popup else {
+            return input;
+        };
+        let anchor = popup.anchor;
+        let state = ContextMenuState {
+            open_at: Some(Point::new(anchor.x, anchor.y + anchor.height)),
+        };
+        menu::context_menu(
+            input,
+            menu::Menu::new(popup.items.clone()),
+            &state,
+            |_| Message::ExternalClose,
+            Message::ExternalClose,
+        )
+    }
+
+    /// The number of changes of the text. Every edit, draft load, switch, send, cancel and
+    /// replacement bumps it, so a caller that keeps the number it last read knows whether the text
+    /// may have changed without reading it.
+    pub fn text_revision(&self) -> u64 {
+        self.text_revision
+    }
+
+    /// The decorations the composer holds for a source.
+    pub fn decorations(&self, source: &str) -> &[Decoration] {
+        self.editor.decorations(source)
+    }
+
+    /// Whether the popover of an external source (the Autocorrect mod's matches) is open.
+    pub fn external_popover_open(&self) -> bool {
+        self.external_popup.is_some()
+    }
+
+    /// Records a replacement of the whole text (a switch, a draft load, an edit, a send, a cancel):
+    /// bumps the revision, and clears the marks of the Autocorrect mod, which were for the text
+    /// replaced. The mod checks the new text (see [`State::text_revision`]).
+    fn text_replaced(&mut self) {
+        self.text_revision = self.text_revision.wrapping_add(1);
+        self.editor.clear_decorations(extras::autocorrect::SOURCE);
+    }
+
     /// The byte ranges underlined as misspelled, in the order they were set. For tests.
     #[cfg(test)]
     pub fn spelled_ranges(&self) -> Vec<Range<usize>> {
@@ -1248,13 +1401,22 @@ impl State {
         self.editor.set_text(text);
     }
 
+    /// Enables the editor without a room, which the view does once a room is open. For tests.
+    #[cfg(test)]
+    pub fn enable_for_test(&mut self) {
+        self.editor.set_enabled(true);
+    }
+
     /// Underlines the misspelled words of the text in [`SPELLING`]. A word under a mention pill is
     /// left alone. Without a checker the source is cleared. The source holds at most
     /// [`MAX_DECORATIONS`]: the first words beyond that stay plain. The spelling popover closes
-    /// too: it holds a range of the text, and every change of the text comes here.
+    /// too: it holds a range of the text, and every change of the text comes here. The external
+    /// popover closes as well, for the same reason. Nothing is underlined while the native speller
+    /// is off (see [`State::set_native_spelling`]).
     pub fn recheck_spelling(&mut self) {
         self.spelling_popup = None;
-        let Some(checker) = self.spell.clone() else {
+        self.external_popup = None;
+        let Some(checker) = self.spell.clone().filter(|_| self.native_spelling) else {
             self.editor.clear_decorations(SPELLING);
             return;
         };
@@ -1418,7 +1580,8 @@ impl State {
                 self.open_spelling(id, anchor);
             }
             Out::DecorationClicked { source, id, anchor } => {
-                tracing::debug!(source, id, ?anchor, "decoration clicked: no popover yet");
+                self.intents
+                    .push(Intent::DecorationClicked { source, id, anchor });
             }
         }
     }
@@ -1514,6 +1677,7 @@ impl State {
         // A save still scheduled for the text just sent must not write it back.
         self.invalidate_draft_ticks();
         self.editor.clear();
+        self.text_replaced();
         self.clear_pills();
         self.recheck_spelling();
         self.mode = Mode::Normal;
@@ -1681,6 +1845,7 @@ impl State {
     /// one notice alive and ignores the repeats), and that they stopped when it empties. Nothing
     /// is sent for typing while the typing notifications are off.
     fn text_changed(&mut self) {
+        self.text_revision = self.text_revision.wrapping_add(1);
         self.command_error = None;
         self.recheck_spelling();
         if self.room.is_none() {
@@ -1718,6 +1883,7 @@ impl State {
         if editing {
             self.clear_pills();
             self.editor.set_text("");
+            self.text_replaced();
             self.recheck_spelling();
             self.stop_typing();
         }
@@ -3975,5 +4141,179 @@ mod tests {
         let mut state = spelled(suggester);
         click(&mut state, PILLS, 0);
         assert!(state.spelling_popup.is_none());
+    }
+
+    /// The source of the Autocorrect mod's decorations.
+    const AUTOCORRECT: &str = extras::autocorrect::SOURCE;
+
+    /// An external decoration of the Autocorrect source, a spelling mistake.
+    fn external(id: u64, range: Range<usize>) -> crate::widgets::composer::Decoration {
+        crate::widgets::composer::Decoration {
+            id,
+            range,
+            severity: crate::widgets::composer::Severity::Error,
+            stroke: crate::widgets::composer::Stroke::Squiggly,
+            tooltip: None,
+        }
+    }
+
+    #[test]
+    fn external_decorations_apply_only_to_the_checked_text() {
+        let mut state = open();
+        state.editor.set_text("teh cat");
+        state.set_external_decorations(AUTOCORRECT, "teh cat", vec![external(0, 0..3)]);
+        assert_eq!(state.editor.decorations(AUTOCORRECT).len(), 1);
+        // The text moved on: the source's decorations are cleared, not shown on the wrong text.
+        state.set_external_decorations(AUTOCORRECT, "teh dog", vec![external(0, 0..3)]);
+        assert!(state.editor.decorations(AUTOCORRECT).is_empty());
+    }
+
+    #[test]
+    fn turning_the_native_speller_off_keeps_the_external_decorations() {
+        let suggester: Arc<SpellSuggester> = Arc::new(|_: &str, _: usize| vec!["the".to_owned()]);
+        let mut state = spelled(suggester);
+        state.set_external_decorations(AUTOCORRECT, "teh cat", vec![external(0, 4..7)]);
+        state.set_native_spelling(false);
+        assert!(state.spelled_ranges().is_empty());
+        assert_eq!(state.editor.decorations(AUTOCORRECT).len(), 1);
+    }
+
+    #[test]
+    fn external_popover_needs_items_and_closes_on_a_text_change() {
+        let mut state = open();
+        state.editor.set_text("teh cat");
+        state.open_external_popover(anchor(), Vec::new());
+        assert!(state.external_popup.is_none());
+        state.open_external_popover(anchor(), vec![menu::Item::Header("Spelling".to_owned())]);
+        assert!(state.external_popup.is_some());
+        type_text(&mut state, "x");
+        assert!(state.external_popup.is_none());
+    }
+
+    #[test]
+    fn replace_range_replaces_the_text_and_closes_the_external_popover() {
+        let mut state = open();
+        state.editor.set_text("teh cat");
+        state.open_external_popover(anchor(), vec![menu::Item::Header("Spelling".to_owned())]);
+        let _ = state.update(Message::ReplaceRange {
+            range: 0..3,
+            with: ComposerText("the".to_owned()),
+        });
+        assert_eq!(state.text(), "the cat");
+        assert!(state.external_popup.is_none());
+    }
+
+    #[test]
+    fn external_message_is_handed_to_the_app() {
+        let mut state = open();
+        let _ = state.update(Message::External(extras::Message::AskClearLog));
+        let intents = state.take_intents();
+        assert!(
+            intents
+                .iter()
+                .any(|intent| matches!(intent, Intent::External(extras::Message::AskClearLog)))
+        );
+    }
+
+    #[test]
+    fn autocorrect_decoration_click_asks_the_app_for_its_popover() {
+        let mut state = open();
+        click(&mut state, AUTOCORRECT, 2);
+        let intents = state.take_intents();
+        assert!(intents.iter().any(|intent| matches!(
+            intent,
+            Intent::DecorationClicked { source, id: 2, .. } if *source == AUTOCORRECT
+        )));
+    }
+
+    /// Asserts that the text revision moved since `last` (the change made by `path`), and records it.
+    fn revision_moved(state: &State, last: &mut u64, path: &str) {
+        assert_ne!(state.text_revision(), *last, "{path} bumps the revision");
+        *last = state.text_revision();
+    }
+
+    #[test]
+    fn text_revision_moves_on_every_path_that_changes_the_text() {
+        let mut state = open();
+        let mut last = state.text_revision();
+        type_text(&mut state, "teh cat");
+        revision_moved(&state, &mut last, "typing");
+        let _ = state.update(Message::ReplaceRange {
+            range: 0..3,
+            with: ComposerText("the".to_owned()),
+        });
+        revision_moved(&state, &mut last, "a replacement");
+        let _ = state.edit(&event("$mine", "@me:example.org", "Hi", true));
+        revision_moved(&state, &mut last, "an edit");
+        let _ = state.update(Message::CancelMode);
+        revision_moved(&state, &mut last, "a cancel");
+        type_text(&mut state, "draft");
+        last = state.text_revision();
+        state.set_room(Some(RoomId::from("!other:example.org")));
+        revision_moved(&state, &mut last, "a switch");
+        type_text(&mut state, "hi");
+        last = state.text_revision();
+        let _ = state.update(Message::Send);
+        revision_moved(&state, &mut last, "a send");
+        let request = RequestId::next();
+        state.draft_request = Some(request);
+        let room = RoomId::from("!other:example.org");
+        let _ = state.draft_loaded(request, &room, &None, Some(&new_draft("from draft")));
+        revision_moved(&state, &mut last, "a draft load");
+    }
+
+    #[test]
+    fn a_refused_replace_range_changes_nothing() {
+        let mut state = open();
+        type_text(&mut state, "teh cat");
+        state.set_external_decorations(AUTOCORRECT, "teh cat", vec![external(0, 0..3)]);
+        state.open_external_popover(anchor(), vec![menu::Item::Header("Spelling".to_owned())]);
+        let revision = state.text_revision();
+        // The range runs past the text: the widget refuses it.
+        let _ = state.update(Message::ReplaceRange {
+            range: 4..99,
+            with: ComposerText("x".to_owned()),
+        });
+        assert_eq!(state.text(), "teh cat");
+        assert_eq!(state.text_revision(), revision);
+        assert_eq!(state.editor.decorations(AUTOCORRECT).len(), 1);
+        assert!(state.external_popup.is_some());
+    }
+
+    #[test]
+    fn replace_range_clears_the_autocorrect_marks() {
+        let mut state = open();
+        type_text(&mut state, "teh cat");
+        state.set_external_decorations(
+            AUTOCORRECT,
+            "teh cat",
+            vec![external(0, 0..3), external(1, 4..7)],
+        );
+        let _ = state.update(Message::ReplaceRange {
+            range: 0..3,
+            with: ComposerText("the".to_owned()),
+        });
+        assert_eq!(state.text(), "the cat");
+        assert!(state.editor.decorations(AUTOCORRECT).is_empty());
+    }
+
+    #[test]
+    fn a_switch_clears_the_autocorrect_marks_of_the_old_draft() {
+        let mut state = open();
+        type_text(&mut state, "teh cat");
+        state.set_external_decorations(AUTOCORRECT, "teh cat", vec![external(0, 0..3)]);
+        state.set_room(Some(RoomId::from("!other:example.org")));
+        assert!(state.editor.decorations(AUTOCORRECT).is_empty());
+    }
+
+    #[test]
+    fn the_replacement_is_redacted_in_debug() {
+        let message = Message::ReplaceRange {
+            range: 0..3,
+            with: ComposerText("secret-word".to_owned()),
+        };
+        let shown = format!("{message:?}");
+        assert!(shown.contains("ReplaceRange"));
+        assert!(!shown.contains("secret-word"));
     }
 }

@@ -94,13 +94,14 @@ those are merged. Storage uses `rusqlite` + SQLCipher (D18).
   (mimetype, w, h, size) + thumbnail.
   Needs: 10.11a, 3.7.
   Core downloads the full image (allowed hosts only, 20 MiB, 120 s) and the UI attaches it to the main composer like a pasted file; Send then goes through 3.7 (info, thumbnail, reply mode). No GIF button in threads (SendAttachment has no thread). A superseded download is not cancelled, its answer is ignored.
-- [ ] **10.12 Autocorrect (LanguageTool)** (M2) — POST `{server}/v2/check` (text,
+- [x] **10.12 Autocorrect (LanguageTool)** (M2) — POST `{server}/v2/check` (text,
   language or `auto`, username/apiKey), debounce 500 ms, 3–20 000 chars; matches as
   composer decorations (red = spelling, blue = grammar) via W5.6 decoration API; click →
   suggestions / Ignore word / Disable rule (persisted). Settings tab: enabled, server URL
   (default `http://127.0.0.1:8091`), language, credentials (keyring), disable native
   spellcheck (W7.11). Port `autocorrect/test.js` cases.
   Needs: 5.6c, 7.3, 7.11.
+  Per w10-4 (composer/mod.rs additions only): external decorations (red spelling, blue grammar) and popover (up to 5 replacements, Ignore word, Disable rule), checked 500 ms after the last edit per composer (main and thread); encrypted rooms checked too (Em: "Always, like mod"). http only to a loopback server (never through a proxy), https otherwise, no redirects; API key in the keyring only; text, key, URL and username redacted in Debug. "Turn off the system spell checker" is a composer flag, the device setting is untouched.
 - [x] **10.13a Theme engine: model** (M2) — code in `ui/src/theme/custom/`; a theme =
   token overrides (Compound token
   names, e.g. `cpd-color-gray-100`) applied on the W5.2 `Tokens` value + optional
