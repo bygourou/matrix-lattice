@@ -56,6 +56,7 @@ those are merged. Storage uses `rusqlite` + SQLCipher (D18).
   member tiles, editor in settings, automatic 📞 status while in a call (W8). Works even
   if the server does not advertise `org.matrix.msc4429` (that is the point of the mod).
   Needs: 1.14, 6.12a.
+  BLOCKED (W9, 2026-11-17): needs the SDK feature `unstable-msc4426`, which W9 will not enable until the MSC is stable; the automatic 📞 status also needs call state (calls are off). Nothing built.
 - [x] **10.8 Message logger** (M2) — store plaintext (body + formatted body, sender, ts)
   of every decrypted `m.room.message` seen, cap 2000 entries / 5000 chars per body
   (configurable); on `m.room.redaction` of a known event, the redacted tile shows the
