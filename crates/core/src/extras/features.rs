@@ -19,6 +19,7 @@ use super::logger;
 use super::pinned;
 use super::status;
 use super::store::{ExtrasStore, passphrase, store_path};
+use super::subscriptions;
 
 /// Key of the watcher task that opens the store at login.
 const WATCH_TASK: &str = "extras-store";
@@ -38,6 +39,12 @@ pub(super) struct StoreState {
     /// Held across a write of the message log and its emits, and across a message log command's
     /// read and its answer, so the events leave in the order the store changed.
     pub(super) log_order: tokio::sync::Mutex<()>,
+    /// Held across a write of the subscriptions and its push, and across a subscription command's
+    /// read and its answer, so the lists leave in the order the store changed. Taken before `cache`
+    /// when both are needed.
+    pub(super) subscription_order: tokio::sync::Mutex<()>,
+    /// The backfill of the subscriptions: one per account, with at most one more asked while it runs.
+    pub(super) subscriptions: subscriptions::Runner,
 }
 
 /// Handles `ExtrasCmd::GetFeatures`: answers with the enabled features.
@@ -63,6 +70,9 @@ pub(super) async fn set(
                     request: None,
                     messages: logged,
                 }));
+            }
+            if feature == FeatureId::MessageSubscriptions {
+                subscriptions::feature_changed(state, ctx, enabled).await;
             }
         }
         Err(err) => answer(request, Err(err), ctx),
@@ -198,6 +208,7 @@ async fn run_watch(state: Arc<StoreState>, ctx: CoreCtx) {
                 ctx.set_hidden_rooms(BTreeSet::new());
                 state.pinned.send_replace(Vec::new());
                 drop(cache);
+                subscriptions::logout(&state, &ctx);
                 ctx.emit(Event::Extras(ExtrasEvt::HiddenRooms {
                     request: None,
                     rooms: Vec::new(),
@@ -241,6 +252,10 @@ async fn run_watch(state: Arc<StoreState>, ctx: CoreCtx) {
 /// GIF settings and forced presence mode (last). Nothing is pushed when the account changed during
 /// the open: the answer would be for an account that is no longer the logged-in one.
 async fn push_at_login(state: &Arc<StoreState>, user_id: String, ctx: &CoreCtx) {
+    // Held to the end of the pushes: a subscription command or a live match cannot push a list of
+    // the previous state between the read below and the push of it.
+    let _subscriptions = state.subscription_order.lock().await;
+    let owner = user_id.clone();
     let result = match open_for(state, user_id.clone(), ctx).await {
         Ok(store) => {
             let (state, ctx) = (Arc::clone(state), ctx.clone());
@@ -256,6 +271,7 @@ async fn push_at_login(state: &Arc<StoreState>, user_id: String, ctx: &CoreCtx) 
                 let ids = pinned::publish(&state, &ctx, &store)?;
                 let mode = status::login_mode(&store);
                 let logged = logger::login_events(&store);
+                let subscriptions = subscriptions::snapshot(&store)?;
                 Ok(ids.map(|ids| {
                     (
                         enabled,
@@ -266,6 +282,7 @@ async fn push_at_login(state: &Arc<StoreState>, user_id: String, ctx: &CoreCtx) 
                         gif,
                         mode,
                         logged,
+                        subscriptions,
                     )
                 }))
             })
@@ -274,7 +291,7 @@ async fn push_at_login(state: &Arc<StoreState>, user_id: String, ctx: &CoreCtx) 
         Err(err) => Err(err),
     };
     match result {
-        Ok(Some((enabled, rooms, hidden_sections, ids, messages, gif, mode, logged))) => {
+        Ok(Some((enabled, rooms, hidden_sections, ids, messages, gif, mode, logged, subs))) => {
             ctx.emit(Event::Extras(ExtrasEvt::Features {
                 request: None,
                 enabled,
@@ -298,6 +315,7 @@ async fn push_at_login(state: &Arc<StoreState>, user_id: String, ctx: &CoreCtx) 
             for event in logged {
                 ctx.emit(event);
             }
+            subscriptions::emit_at_login(state, ctx, &owner, subs);
             ctx.emit(gif::event(None, gif));
             if let Some(mode) = mode {
                 ctx.emit(Event::Extras(ExtrasEvt::StatusMode {

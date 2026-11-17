@@ -108,7 +108,7 @@ async fn follow(
 }
 
 /// The first tap and every tap already waiting behind it, so one batch is one blocking call.
-fn drain(first: Tap, taps: &mut broadcast::Receiver<Tap>) -> Vec<Tap> {
+pub(super) fn drain(first: Tap, taps: &mut broadcast::Receiver<Tap>) -> Vec<Tap> {
     let mut batch = vec![first];
     loop {
         match taps.try_recv() {
@@ -167,7 +167,7 @@ async fn record(state: &Arc<StoreState>, ctx: &CoreCtx, owner: &str, taps: Vec<T
 
 /// The taps seen on the account `owner`. A tap of another account is dropped (fail closed): it is
 /// neither stored nor emitted. Only the count of dropped taps is logged.
-fn owned_by(taps: Vec<Tap>, owner: &str) -> Vec<Tap> {
+pub(super) fn owned_by(taps: Vec<Tap>, owner: &str) -> Vec<Tap> {
     let total = taps.len();
     let owned: Vec<Tap> = taps
         .into_iter()
@@ -251,7 +251,7 @@ pub(super) fn apply(store: &ExtrasStore, taps: &[Tap]) -> Result<Vec<DeletedMess
 }
 
 /// `text` cut to its first `max` characters, on a character boundary.
-fn cut_chars(text: &str, max: u32) -> &str {
+pub(super) fn cut_chars(text: &str, max: u32) -> &str {
     let max = usize::try_from(max).unwrap_or(usize::MAX);
     match text.char_indices().nth(max) {
         Some((index, _)) => &text[..index],

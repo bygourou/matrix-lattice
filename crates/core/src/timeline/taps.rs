@@ -189,7 +189,7 @@ async fn tap_resolved(
 /// Maps a decrypted event (the clear event of a `TimelineEventKind::Decrypted`) to its tap: a
 /// message or a redaction, as the sync handlers map them. `None` for any other event, or when
 /// the raw event does not parse.
-fn decrypted_tap(
+pub(crate) fn decrypted_tap(
     room: &MatrixRoomId,
     raw: &Raw<AnySyncTimelineEvent>,
     rules: &RoomVersionRules,

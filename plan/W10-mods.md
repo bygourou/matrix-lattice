@@ -72,12 +72,13 @@ those are merged. Storage uses `rusqlite` + SQLCipher (D18).
   jump to event, remove.
   Needs: 10.1, 3.1, 6.4c1.
   Page is a modal (`Overlay::Extras`, w10-2) sorted by save time like the mod; only m.text/m.notice/m.emote saved (edits, media, undecrypted refused); plain column, not the virtual list.
-- [ ] **10.10a Message subscriptions: engine** (M2) — subscription = (source room,
+- [x] **10.10a Message subscriptions: engine** (M2) — subscription = (source room,
   word, look-back days, default 7); dedup on room + lowercased word. Match:
   case-insensitive substring on body of `m.room.message` (use the edited text for
   `m.replace`; skip redacted). Backfill from the event cache + local search index (W4.11) so
   encrypted rooms work, live matches from the sync stream. Port `test.js` cases.
   Needs: 10.1, 3.20, 4.11b.
+  Store v10; live from the owner's taps while the feature is on; backfill (at add, login, feature on, after a lagged tap stream) from the event cache and the local index (index = whole-word candidates, loaded from the cache only, then the substring rule). Edits count only when the original is known and from the same sender, filed under the original with its sender and time; a redacted edit restores the original's text. One context-free lowercase fold on both sides. "New" = arrived on this device after the last view. Words are redacted in Debug (`SubscriptionWord`). Untested end to end: the backfill against a real event cache.
 - [ ] **10.10b Message subscriptions: UI** (M2) — one space-bar button per subscription
   (initial letter + count of new matches); view newest first with sender, room, time,
   body, jump to event; settings tab to add/remove.
