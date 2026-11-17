@@ -111,10 +111,12 @@ All OS-specific code lives here behind traits so other crates have no `#[cfg]`.
   disabled for Linux distro packages and Flatpak.
 - [ ] **7.14 Flatpak** (M3) — manifest, portal usage (notifications, file chooser,
   OpenURI, secret).
-- [ ] **7.15 Proxy & network** (M3) — system proxy, custom proxy setting, certificate
+- [x] **7.15 Proxy & network** (M3) — system proxy, custom proxy setting, certificate
   store (rustls-platform-verifier).
-  Gap (wave 9 audit): not started (`rustls-platform-verifier` is declared in core but unused; no
-  proxy setting).
+  Done in W11 F57: custom http(s) proxy setting; env proxies honoured; the OS certificate store is
+  used through reqwest's `rustls` feature. Gaps: SOCKS (W9: not enabling reqwest `socks` for now);
+  macOS/Windows system proxy settings (reqwest `system-proxy` off); the GIF and autocorrect HTTP
+  clients do not take the custom proxy.
 - [x] **7.16 File dialogs & clipboard** (M1) — `rfd` open/save dialogs, clipboard
   text + image (`arboard`), open file/URL with system handler (`open`).
 - [x] **7.17 Idle & power** (M2) — idle detection reported to the presence controller

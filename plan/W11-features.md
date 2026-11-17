@@ -540,4 +540,11 @@ dehydrated devices.
   placeholder span (big in emoji-only bodies, `:label:` while loading or on failure); mxc
   reaction keys drawn as images in the usual pill, a neutral placeholder until loaded. Gaps:
   image packs (`im.ponies.*`) are not read (only needed to send or pick); no animation.
-- [ ] **F57 Proxy and certificates** (7.15): system/custom proxy setting, platform verifier.
+- [x] **F57 Proxy and certificates** (7.15): system/custom proxy setting, platform verifier.
+  Done: device setting `Lattice.proxyUrl` (Settings → Desktop → Network, http/https only,
+  `check_proxy_url` in core::api, "Restart to apply"), read at start into `CoreConfig.proxy` and
+  applied to every Matrix client (login, register, SSO, OIDC, server info, session). Findings:
+  reqwest 0.13's `rustls` feature already verifies with the OS store (rustls-platform-verifier),
+  and env proxies (HTTP(S)_PROXY, NO_PROXY) are honoured; a custom proxy replaces them. Gaps:
+  SOCKS (needs reqwest `socks`, W9 declined); OS proxy settings on macOS/Windows (reqwest
+  `system-proxy` is off); GIF search and autocorrect clients ignore the custom proxy.

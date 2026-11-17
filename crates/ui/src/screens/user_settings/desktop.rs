@@ -1,7 +1,8 @@
 //! User settings tab "Desktop" (F39b): the settings of this device as the desktop app has them.
 //! The start at system login (the OS autostart entry, read and written by the host), the start
 //! minimised, the tray icon with minimise to tray on close, the hardware acceleration (read before
-//! the window opens, so it applies at the next start), and the spell check with its dictionaries.
+//! the window opens, so it applies at the next start), the spell check with its dictionaries, and
+//! the network proxy (read when the Matrix clients are built, so it applies at the next start).
 //! The menu bar setting of Element is not shown: iced draws no in-window menu bar on Windows and
 //! Linux, and macOS always has the app menu.
 //!
@@ -16,8 +17,9 @@
 use iced::Element;
 use iced::widget::column;
 use lattice_core::api::settings::{
-    BoolSetting, HARDWARE_ACCELERATION, MINIMISE_TO_TRAY, SPELL_CHECK, SPELL_CHECK_LANGUAGES,
-    START_MINIMISED, SettingLevel, SettingsCmd, SettingsEvt,
+    BoolSetting, HARDWARE_ACCELERATION, MINIMISE_TO_TRAY, PROXY_URL, ProxyError, SPELL_CHECK,
+    SPELL_CHECK_LANGUAGES, START_MINIMISED, SettingLevel, SettingsCmd, SettingsEvt,
+    check_proxy_url,
 };
 use lattice_core::api::{Command, Event, RequestId};
 use serde_json::{Value, json};
@@ -26,7 +28,10 @@ use super::{Intent, heading, line};
 use crate::host::{AutostartState, SpellLanguages};
 use crate::t;
 use crate::theme;
-use crate::widgets::{checkbox, toggle};
+use crate::widgets::{button, checkbox, text_field, toggle};
+
+/// The placeholder of the proxy field: an example, so it is not translated.
+const PROXY_PLACEHOLDER: &str = "http://proxy.example.org:8080";
 
 /// Tab state.
 #[derive(Debug)]
@@ -54,6 +59,8 @@ pub struct State {
     dictionaries: Option<SpellLanguages>,
     /// The spell check languages array.
     languages: Languages,
+    /// The network proxy.
+    proxy: Proxy,
     /// Whether the core refused a read: shows the error line.
     load_failed: bool,
     /// Whether the core refused a write: shows the error line.
@@ -110,6 +117,25 @@ struct Languages {
     write: Option<(RequestId, Vec<String>)>,
 }
 
+/// The network proxy: where it is stored, what the field shows, and what is in flight.
+#[derive(Debug, Default)]
+struct Proxy {
+    /// The read sent and not answered yet.
+    read: Option<RequestId>,
+    /// Whether the stored value is known: its read answered, or a change of it came.
+    known: bool,
+    /// The stored proxy URL; `None` when unset.
+    stored: Option<String>,
+    /// The text in the field.
+    draft: String,
+    /// The write sent and not answered yet, with the value it sets (`None` removes the setting).
+    write: Option<(RequestId, Option<String>)>,
+    /// Why the text is refused, shown under the field. The save is not sent while this is set.
+    invalid: Option<ProxyError>,
+    /// Whether a save went through since the load: the restart note is shown.
+    saved: bool,
+}
+
 /// What the host tells the tab when it loads.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DesktopHost {
@@ -134,6 +160,10 @@ pub enum Message {
     AutostartWritten(bool, Result<(), String>),
     /// Turns a spell check language on or off.
     ToggleLanguage(String, bool),
+    /// The proxy field changed: the new text.
+    ProxyEdit(String),
+    /// Saves the proxy field: an empty field removes the proxy.
+    ProxySave,
 }
 
 impl Default for State {
@@ -159,6 +189,14 @@ pub fn stored_languages(value: Option<&Value>) -> Option<Vec<String>> {
         .iter()
         .map(|tag| tag.as_str().map(str::to_owned))
         .collect()
+}
+
+/// The proxy URL a stored value holds: a non-empty string. `None` when unset, empty or not a string.
+pub fn stored_proxy(value: Option<&Value>) -> Option<String> {
+    value?
+        .as_str()
+        .filter(|url| !url.is_empty())
+        .map(str::to_owned)
 }
 
 /// Sorts and removes the repeated tags.
@@ -189,6 +227,7 @@ impl State {
             tray: false,
             dictionaries: None,
             languages: Languages::default(),
+            proxy: Proxy::default(),
             load_failed: false,
             save_failed: false,
         }
@@ -222,6 +261,14 @@ impl State {
         }
         self.languages.read = Some(request);
         outbox.push(get(request, SPELL_CHECK_LANGUAGES));
+        let request = RequestId::next();
+        if self.proxy.write.is_none() {
+            self.proxy.stored = None;
+            self.proxy.known = false;
+        }
+        self.proxy.saved = false;
+        self.proxy.read = Some(request);
+        outbox.push(get(request, PROXY_URL));
         intents.push(Intent::LoadDesktop);
     }
 
@@ -229,6 +276,27 @@ impl State {
     /// outcome of the writes. Other keys, other levels and other requests are ignored.
     pub fn on_event(&mut self, event: &Event) {
         match event {
+            Event::Settings(SettingsEvt::Value {
+                request,
+                key,
+                level,
+                value,
+            }) if self.proxy.read == Some(*request)
+                && key.as_str() == PROXY_URL
+                && *level == SettingLevel::Device =>
+            {
+                self.proxy.read = None;
+                // A read answered while a save is in flight is older than the save.
+                if self.proxy.write.is_none() {
+                    self.set_proxy_stored(value.as_ref());
+                }
+            }
+            Event::Settings(SettingsEvt::Changed { key, level, value })
+                if key.as_str() == PROXY_URL && *level == SettingLevel::Device =>
+            {
+                self.proxy.read = None;
+                self.set_proxy_stored(value.as_ref());
+            }
             Event::Settings(SettingsEvt::Value {
                 request,
                 key,
@@ -269,6 +337,7 @@ impl State {
                 }
             }
             Event::Settings(SettingsEvt::Done { request }) => {
+                self.proxy_written(*request);
                 for item in &mut self.items {
                     if item.write.is_some_and(|(pending, _)| pending == *request) {
                         item.write = None;
@@ -294,6 +363,9 @@ impl State {
     /// A refused read disables the switch (or the languages) and shows the error; a refused write
     /// shows the stored value again and the error.
     fn on_error(&mut self, request: RequestId) {
+        if self.proxy_refused(request) {
+            return;
+        }
         if let Some(item) = self
             .items
             .iter_mut()
@@ -348,6 +420,11 @@ impl State {
             Message::HostLoaded(host) => self.host_loaded(host),
             Message::AutostartWritten(on, result) => self.autostart_written(on, result),
             Message::ToggleLanguage(tag, on) => self.toggle_language(tag, on, outbox),
+            Message::ProxyEdit(text) => {
+                self.proxy.draft = text;
+                self.proxy.invalid = None;
+            }
+            Message::ProxySave => self.save_proxy(outbox),
         }
     }
 
@@ -475,6 +552,94 @@ impl State {
         self.languages.write = Some((request, next));
     }
 
+    /// Takes the stored proxy URL. The field shows it, unless a save is in flight.
+    fn set_proxy_stored(&mut self, value: Option<&Value>) {
+        self.proxy.known = true;
+        self.proxy.stored = stored_proxy(value);
+        if self.proxy.write.is_none() {
+            self.proxy.draft = self.proxy.stored.clone().unwrap_or_default();
+        }
+    }
+
+    /// Takes the answer to a save: the stored value is the one saved, and the restart note shows.
+    fn proxy_written(&mut self, request: RequestId) {
+        if self
+            .proxy
+            .write
+            .as_ref()
+            .is_some_and(|(pending, _)| *pending == request)
+            && let Some((_, value)) = self.proxy.write.take()
+        {
+            self.proxy.stored = value;
+            self.proxy.saved = true;
+        }
+    }
+
+    /// A refused read leaves the field disabled and shows the error; a refused save shows the
+    /// error and keeps the text. Returns whether the request was the proxy's.
+    fn proxy_refused(&mut self, request: RequestId) -> bool {
+        if self.proxy.read == Some(request) {
+            self.proxy.read = None;
+            if self.proxy.write.is_none() {
+                self.proxy.stored = None;
+                self.proxy.known = false;
+            }
+            self.load_failed = true;
+            return true;
+        }
+        if self
+            .proxy
+            .write
+            .as_ref()
+            .is_some_and(|(pending, _)| *pending == request)
+        {
+            self.proxy.write = None;
+            self.save_failed = true;
+            return true;
+        }
+        false
+    }
+
+    /// Checks the field and writes the proxy it holds, trimmed: an empty field removes the
+    /// setting. A text that is not a usable proxy is refused at once and nothing is queued. Nothing
+    /// is queued while the stored value is not read, or a write is in flight, or when the value
+    /// would not change.
+    fn save_proxy(&mut self, outbox: &mut Vec<Command>) {
+        if !self.proxy.known || self.proxy.write.is_some() {
+            return;
+        }
+        let typed = self.proxy.draft.trim();
+        let next = (!typed.is_empty()).then(|| typed.to_owned());
+        if let Some(url) = &next
+            && let Err(err) = check_proxy_url(url)
+        {
+            self.proxy.invalid = Some(err);
+            return;
+        }
+        self.proxy.invalid = None;
+        if next == self.proxy.stored {
+            return;
+        }
+        self.save_failed = false;
+        self.proxy.saved = false;
+        let request = RequestId::next();
+        let command = match &next {
+            Some(url) => SettingsCmd::Set {
+                request,
+                key: PROXY_URL.to_owned(),
+                level: SettingLevel::Device,
+                value: json!(url),
+            },
+            None => SettingsCmd::Unset {
+                request,
+                key: PROXY_URL.to_owned(),
+                level: SettingLevel::Device,
+            },
+        };
+        outbox.push(Command::Settings(command));
+        self.proxy.write = Some((request, next));
+    }
+
     /// The shown value of the bool switch of `setting`; `false` when there is no such switch.
     fn shown_of(&self, setting: BoolSetting) -> bool {
         self.items
@@ -553,6 +718,7 @@ impl State {
         if self.languages_shown() {
             content.extend(self.language_checkboxes(&tokens));
         }
+        content.extend(self.proxy_section(&tokens));
         if self.save_failed {
             content.push(line(
                 &tokens,
@@ -561,6 +727,45 @@ impl State {
             ));
         }
         column(content).spacing(tokens.space.x4).into()
+    }
+
+    /// The network proxy: the field, its save button, the refusal of the text and the restart note
+    /// after a save. The field is disabled until the stored value is read, and while a save is in
+    /// flight.
+    fn proxy_section(&self, tokens: &theme::Tokens) -> Vec<Element<'_, Message>> {
+        let enabled = self.proxy.known && self.proxy.write.is_none();
+        let mut field = text_field::text_field(
+            Some(&t!("w11-desktop-proxy-label")),
+            &self.proxy.draft,
+            PROXY_PLACEHOLDER,
+            Message::ProxyEdit,
+        )
+        .help(&t!("w11-desktop-proxy-help"));
+        if let Some(error) = &self.proxy.invalid {
+            field = field.error(&proxy_error_text(error));
+        }
+        field = if enabled {
+            field.on_submit(Message::ProxySave)
+        } else {
+            field.disabled()
+        };
+        let save = button::secondary(
+            &t!("w11-desktop-proxy-save"),
+            enabled.then_some(Message::ProxySave),
+        );
+        let mut items: Vec<Element<'_, Message>> = vec![
+            heading(tokens, t!("w11-desktop-group-network")),
+            field.into(),
+            save.into(),
+        ];
+        if self.proxy.saved {
+            items.push(line(
+                tokens,
+                tokens.colors.text_secondary,
+                t!("w11-desktop-proxy-restart", brand = brand::APP_NAME),
+            ));
+        }
+        items
     }
 
     /// The start at login switch: disabled until the host answers and while a write is in flight.
@@ -613,6 +818,14 @@ fn label(setting: BoolSetting) -> String {
         t!("w11-desktop-hardware-acceleration")
     } else {
         t!("w11-desktop-spell-check")
+    }
+}
+
+/// The text of a refused proxy setting. It never shows the address: it may hold a password.
+fn proxy_error_text(error: &ProxyError) -> String {
+    match error {
+        ProxyError::Invalid => t!("w11-desktop-proxy-invalid"),
+        ProxyError::Scheme(scheme) => t!("w11-desktop-proxy-scheme", scheme = scheme.as_str()),
     }
 }
 
@@ -741,6 +954,7 @@ mod tests {
                 (HARDWARE_ACCELERATION.key.to_owned(), SettingLevel::Device),
                 (SPELL_CHECK.key.to_owned(), SettingLevel::Device),
                 (SPELL_CHECK_LANGUAGES.to_owned(), SettingLevel::Device),
+                (PROXY_URL.to_owned(), SettingLevel::Device),
             ]
         );
         assert_eq!(intents, [Intent::LoadDesktop]);
@@ -1025,5 +1239,167 @@ mod tests {
             state.shown_of(MINIMISE_TO_TRAY),
             "the other switch keeps its value"
         );
+    }
+
+    /// A state with the proxy read and the rest loaded, the stored proxy as `proxy` (`None` for
+    /// unset).
+    fn with_proxy(proxy: Option<Value>) -> State {
+        let mut state = loaded(
+            true,
+            None,
+            host(Ok(AutostartState::Disabled), true, &[], &[]),
+        );
+        state.on_event(&Event::Settings(SettingsEvt::Changed {
+            key: PROXY_URL.to_owned(),
+            level: SettingLevel::Device,
+            value: proxy,
+        }));
+        state
+    }
+
+    /// The proxy field typed, then saved.
+    fn save_typed(state: &mut State, text: &str) -> Vec<Command> {
+        let mut outbox = Vec::new();
+        state.update(
+            Message::ProxyEdit(text.to_owned()),
+            &mut outbox,
+            &mut Vec::new(),
+        );
+        state.update(Message::ProxySave, &mut outbox, &mut Vec::new());
+        outbox
+    }
+
+    #[test]
+    fn proxy_read_fills_the_field() {
+        let state = with_proxy(Some(json!("http://proxy.example.org:8080")));
+
+        assert_eq!(state.proxy.draft, "http://proxy.example.org:8080");
+        assert_eq!(
+            state.proxy.stored.as_deref(),
+            Some("http://proxy.example.org:8080")
+        );
+        assert!(state.proxy.known);
+    }
+
+    #[test]
+    fn proxy_save_writes_the_trimmed_url_at_device_level() {
+        let mut state = with_proxy(None);
+
+        let outbox = save_typed(&mut state, "  http://proxy.example.org:8080 ");
+
+        let (request, key, level, value) = only_set(&outbox);
+        assert_eq!(key, PROXY_URL);
+        assert_eq!(level, SettingLevel::Device);
+        assert_eq!(value, json!("http://proxy.example.org:8080"));
+        assert_eq!(state.proxy.write.as_ref().map(|(id, _)| *id), Some(request));
+    }
+
+    #[test]
+    fn proxy_save_refuses_a_text_that_is_not_a_usable_proxy() {
+        let mut state = with_proxy(None);
+
+        let outbox = save_typed(&mut state, "socks5://127.0.0.1:1080");
+
+        assert!(outbox.is_empty(), "{outbox:?}");
+        assert_eq!(
+            state.proxy.invalid,
+            Some(ProxyError::Scheme("socks5".to_owned()))
+        );
+        let outbox = save_typed(&mut state, "not a url");
+        assert!(outbox.is_empty(), "{outbox:?}");
+        assert_eq!(state.proxy.invalid, Some(ProxyError::Invalid));
+    }
+
+    #[test]
+    fn proxy_save_of_an_empty_field_removes_the_setting() {
+        let mut state = with_proxy(Some(json!("http://proxy.example.org:8080")));
+
+        let outbox = save_typed(&mut state, "   ");
+
+        assert!(
+            outbox.iter().any(|command| matches!(
+                command,
+                Command::Settings(SettingsCmd::Unset { key, level, .. })
+                    if key == PROXY_URL && *level == SettingLevel::Device
+            )),
+            "{outbox:?}"
+        );
+    }
+
+    #[test]
+    fn proxy_save_of_an_unchanged_value_queues_nothing() {
+        let mut state = with_proxy(Some(json!("http://proxy.example.org:8080")));
+
+        let outbox = save_typed(&mut state, "http://proxy.example.org:8080");
+
+        assert!(outbox.is_empty(), "{outbox:?}");
+    }
+
+    #[test]
+    fn proxy_save_waits_for_the_stored_value_to_be_read() {
+        let mut state = State::new();
+        state.load(&mut Vec::new(), &mut Vec::new());
+        state.proxy.draft = "http://proxy.example.org:8080".to_owned();
+
+        let mut outbox = Vec::new();
+        state.update(Message::ProxySave, &mut outbox, &mut Vec::new());
+
+        assert!(outbox.is_empty(), "{outbox:?}");
+    }
+
+    #[test]
+    fn restart_note_shows_after_a_saved_proxy() {
+        let mut state = with_proxy(None);
+        let outbox = save_typed(&mut state, "http://proxy.example.org:8080");
+        let (request, _, _, _) = only_set(&outbox);
+        assert!(!state.proxy.saved, "not saved before the core answers");
+
+        state.on_event(&done(request));
+
+        assert!(state.proxy.saved);
+        assert!(state.proxy.write.is_none());
+        assert_eq!(
+            state.proxy.stored.as_deref(),
+            Some("http://proxy.example.org:8080")
+        );
+    }
+
+    #[test]
+    fn restart_note_hidden_after_a_refused_save() {
+        let mut state = with_proxy(None);
+        let outbox = save_typed(&mut state, "http://proxy.example.org:8080");
+        let (request, _, _, _) = only_set(&outbox);
+
+        state.on_event(&refused(request));
+
+        assert!(!state.proxy.saved);
+        assert!(state.save_failed);
+        assert_eq!(
+            state.proxy.draft, "http://proxy.example.org:8080",
+            "the text is kept"
+        );
+    }
+
+    #[test]
+    fn restart_note_cleared_by_the_next_load() {
+        let mut state = with_proxy(None);
+        let outbox = save_typed(&mut state, "http://proxy.example.org:8080");
+        let (request, _, _, _) = only_set(&outbox);
+        state.on_event(&done(request));
+
+        state.load(&mut Vec::new(), &mut Vec::new());
+
+        assert!(!state.proxy.saved);
+    }
+
+    #[test]
+    fn stored_proxy_keeps_only_non_empty_strings() {
+        assert_eq!(
+            stored_proxy(Some(&json!("http://proxy.example.org"))),
+            Some("http://proxy.example.org".to_owned())
+        );
+        assert_eq!(stored_proxy(Some(&json!(""))), None);
+        assert_eq!(stored_proxy(Some(&json!(3))), None);
+        assert_eq!(stored_proxy(None), None);
     }
 }

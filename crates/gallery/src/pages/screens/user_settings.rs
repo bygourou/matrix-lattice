@@ -13,8 +13,8 @@ use lattice_core::api::search::{IndexState, SearchCmd, SearchEvt};
 use lattice_core::api::session::{EmailValidation, Password};
 use lattice_core::api::settings::{
     AUDIO_INPUT_DEVICE, AUDIO_OUTPUT_DEVICE, DEVELOPER_MODE, EVENT_INDEXING, HARDWARE_ACCELERATION,
-    MINIMISE_TO_TRAY, SEND_READ_RECEIPTS, SPELL_CHECK, SPELL_CHECK_LANGUAGES, START_MINIMISED,
-    SettingLevel, VIDEO_INPUT_DEVICE,
+    MINIMISE_TO_TRAY, PROXY_URL, SEND_READ_RECEIPTS, SPELL_CHECK, SPELL_CHECK_LANGUAGES,
+    START_MINIMISED, SettingLevel, VIDEO_INPUT_DEVICE,
 };
 use lattice_core::api::{
     Area, Command, CryptoCmd, CryptoEvt, DeviceId, ErrorKind, Event, RequestId, SessionCmd,
@@ -767,10 +767,13 @@ fn answer_loads(state: &mut State, fixture: &str) {
 
 /// The stored value of a Desktop tab setting in its fixture. `desktop_minimal` starts minimised and
 /// has spell check off; the other fixtures keep the defaults, with the spell check languages set to
-/// the two dictionaries the host lists.
+/// the two dictionaries the host lists, and a proxy set.
 fn desktop_value(fixture: &str, key: &str) -> serde_json::Value {
     if key == SPELL_CHECK_LANGUAGES {
         return serde_json::json!(["en_US", "fr_FR"]);
+    }
+    if key == PROXY_URL {
+        return serde_json::json!("http://proxy.example.org:8080");
     }
     let minimal = fixture == "desktop_minimal";
     // The other keys are the switches: only the start minimised is on in the minimal look.
@@ -791,6 +794,7 @@ fn is_desktop_key(key: &str) -> bool {
         HARDWARE_ACCELERATION.key,
         SPELL_CHECK.key,
         SPELL_CHECK_LANGUAGES,
+        PROXY_URL,
     ]
     .contains(&key)
 }
@@ -1392,6 +1396,17 @@ mod tests {
         );
         assert!(!out.contains("Could not read these settings"), "{out}");
         assert!(!out.contains("Could not read whether"), "{out}");
+    }
+
+    #[test]
+    fn desktop_shows_the_network_proxy() {
+        let out = dump("desktop");
+        assert!(out.contains("Network proxy"), "{out}");
+        assert!(out.contains("Save proxy"), "{out}");
+        assert!(
+            !out.contains("Restart Lattice to apply."),
+            "the note comes after a save: {out}"
+        );
     }
 
     #[test]
