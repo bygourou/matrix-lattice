@@ -41,6 +41,7 @@ pub fn view(state: &State) -> Element<'_, Message> {
         SettingsPage::MessageLogger => message_logger::view(state, &tokens),
         SettingsPage::Subscriptions => subscriptions::view(state, &tokens),
         SettingsPage::Autocorrect => state.autocorrect.view(&tokens).map(Message::Autocorrect),
+        SettingsPage::Themes => state.themes.view(&tokens).map(Message::Themes),
     };
     column![bar, body]
         .spacing(tokens.space.x4)
@@ -57,6 +58,7 @@ fn page_label(page: SettingsPage) -> String {
         SettingsPage::MessageLogger => t!("w10-settings-message-logger"),
         SettingsPage::Subscriptions => t!("w10-settings-subscriptions"),
         SettingsPage::Autocorrect => t!("w10-settings-autocorrect"),
+        SettingsPage::Themes => t!("w10-settings-themes"),
     }
 }
 

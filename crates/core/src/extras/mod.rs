@@ -12,6 +12,7 @@ mod sections;
 mod status;
 mod store;
 mod subscriptions;
+mod themes;
 
 pub use error::ExtrasError;
 pub use store::ExtrasStore;
@@ -186,6 +187,34 @@ impl AreaHandler for ExtrasHandler {
             }
             ExtrasCmd::ClearAutocorrectIgnored { request } => {
                 autocorrect::clear_ignored(&self.state, request, ctx).await
+            }
+            ExtrasCmd::GetThemes { request } => themes::get(&self.state, request, ctx).await,
+            ExtrasCmd::AddTheme {
+                request,
+                name,
+                json,
+            } => themes::add(&self.state, request, name, json, ctx).await,
+            ExtrasCmd::SetThemeEnabled {
+                request,
+                id,
+                enabled,
+            } => themes::set_enabled(&self.state, request, id, enabled, ctx).await,
+            ExtrasCmd::MoveTheme {
+                request,
+                id,
+                position,
+            } => themes::move_to(&self.state, request, id, position, ctx).await,
+            ExtrasCmd::RenameTheme { request, id, name } => {
+                themes::rename(&self.state, request, id, name, ctx).await
+            }
+            ExtrasCmd::UpdateThemeJson { request, id, json } => {
+                themes::update(&self.state, request, id, json, ctx).await
+            }
+            ExtrasCmd::DeleteTheme { request, id } => {
+                themes::delete(&self.state, request, id, ctx).await
+            }
+            ExtrasCmd::FetchThemeUrl { request, url } => {
+                themes::fetch(&self.state, request, url, ctx).await
             }
         }
     }

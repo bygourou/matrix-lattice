@@ -48,6 +48,9 @@ pub(super) struct StoreState {
     /// Held across an Autocorrect settings or rule change and its answer, so the answers leave in
     /// the order the store changed.
     pub(super) autocorrect_order: tokio::sync::Mutex<()>,
+    /// Held across a theme change or read and its answer, and across the login push of the themes,
+    /// so the lists leave in the order the store changed.
+    pub(super) themes_order: tokio::sync::Mutex<()>,
 }
 
 /// Handles `ExtrasCmd::GetFeatures`: answers with the enabled features.
@@ -238,6 +241,10 @@ async fn run_watch(state: Arc<StoreState>, ctx: CoreCtx) {
                     max_body: LOGGER_DEFAULT_BODY,
                 }));
                 ctx.emit(gif::event(None, gif::Settings::default()));
+                ctx.emit(Event::Extras(ExtrasEvt::Themes {
+                    request: None,
+                    themes: Vec::new(),
+                }));
                 ctx.emit(Event::Extras(ExtrasEvt::StatusMode {
                     request: None,
                     mode: StatusMode::Automatic,
@@ -258,11 +265,13 @@ async fn push_at_login(state: &Arc<StoreState>, user_id: String, ctx: &CoreCtx) 
     // Held to the end of the pushes: a subscription command or a live match cannot push a list of
     // the previous state between the read below and the push of it.
     let _subscriptions = state.subscription_order.lock().await;
+    let _themes = state.themes_order.lock().await;
     let owner = user_id.clone();
     let result = match open_for(state, user_id.clone(), ctx).await {
         Ok(store) => {
             let (state, ctx) = (Arc::clone(state), ctx.clone());
-            blocking(move || {
+            let themes_store = Arc::clone(&store);
+            let pushed = blocking(move || {
                 let enabled = store.enabled_features()?;
                 let rooms = store.hidden_rooms()?;
                 let hidden_sections = store.hidden_sections()?;
@@ -289,12 +298,24 @@ async fn push_at_login(state: &Arc<StoreState>, user_id: String, ctx: &CoreCtx) 
                     )
                 }))
             })
-            .await
+            .await;
+            match pushed {
+                // The themes are read in their own step: a failure skips only their push.
+                Ok(Some(pushed)) => {
+                    let themes = blocking(move || themes_store.themes()).await;
+                    Ok(Some((pushed, themes)))
+                }
+                Ok(None) => Ok(None),
+                Err(err) => Err(err),
+            }
         }
         Err(err) => Err(err),
     };
     match result {
-        Ok(Some((enabled, rooms, hidden_sections, ids, messages, gif, mode, logged, subs))) => {
+        Ok(Some((
+            (enabled, rooms, hidden_sections, ids, messages, gif, mode, logged, subs),
+            themes,
+        ))) => {
             ctx.emit(Event::Extras(ExtrasEvt::Features {
                 request: None,
                 enabled,
@@ -320,6 +341,13 @@ async fn push_at_login(state: &Arc<StoreState>, user_id: String, ctx: &CoreCtx) 
             }
             subscriptions::emit_at_login(state, ctx, &owner, subs);
             ctx.emit(gif::event(None, gif));
+            match themes {
+                Ok(themes) => ctx.emit(Event::Extras(ExtrasEvt::Themes {
+                    request: None,
+                    themes,
+                })),
+                Err(err) => tracing::warn!(error = %err, "theme list unavailable at login"),
+            }
             if let Some(mode) = mode {
                 ctx.emit(Event::Extras(ExtrasEvt::StatusMode {
                     request: None,
@@ -583,6 +611,26 @@ mod tests {
                 enabled: vec![],
             }))
         );
+    }
+
+    #[tokio::test]
+    async fn watcher_pushes_the_themes_on_login() {
+        let server = MatrixMockServer::new().await;
+        let dir = tempfile::tempdir().unwrap();
+        let (ctx, mut rx) = new_ctx(dir.path());
+        let handler = ExtrasHandler::default();
+        handler.start(&ctx);
+
+        ctx.set_client(Some(server.client_builder().build().await));
+
+        let got = await_event(&mut rx, Duration::from_secs(5), |evt| {
+            matches!(evt, Event::Extras(ExtrasEvt::Themes { request: None, .. }))
+        })
+        .await;
+        let Some(Event::Extras(ExtrasEvt::Themes { themes, .. })) = got else {
+            panic!("no login push of the themes: {got:?}");
+        };
+        assert_eq!(themes.len(), 3);
     }
 
     /// Waits for the limits push of a login: the last message log push of it.

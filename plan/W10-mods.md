@@ -111,9 +111,10 @@ those are merged. Storage uses `rusqlite` + SQLCipher (D18).
   hand into `crates/ui/assets/themes/`, vibrant-glass background bundled (no Unsplash).
   Needs: 5.2.
   JSON is our theme format (no toml dep); vibrant-glass background is a bundled gradient (no image fetched); URL import comes with 10.13b (core HTTP).
-- [ ] **10.13b Theme engine: settings tab** (M2) — list, enable, reorder, rename, edit,
+- [x] **10.13b Theme engine: settings tab** (M2) — list, enable, reorder, rename, edit,
   delete; say in the UI that non-token CSS is ignored.
   Needs: 10.13a, 6.12a.
+  Stack stored per account (store v12; bundled rows hold only order and state); import from file, https URL (core fetch, 1 MiB) or paste (single line: no multi-line widget in ui::widgets), with the count of unknown tokens; Edit is a token list editor, not raw JSON; bundled themes cannot be edited, renamed or deleted. `extras.themed()` caches the stacked tokens (identity while off); glass = 0.85 alpha on canvas/subtle backgrounds, and the gradient shows through those only (the shell panes are W6's). File backgrounds are not drawn yet (the ui has no data dir; 10.14).
 - [ ] **10.14 Theme from image** (M3) — port `theme/image-theme.js`: downscale to 160 px,
   skip alpha < 128, median-cut up to 12 boxes, light if mean luma > 125, 14 grey steps
   (reversed for light), accent = most vivid colour; generate the same token set
