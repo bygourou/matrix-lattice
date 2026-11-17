@@ -42,6 +42,7 @@ const MIGRATIONS: &[&str] = &[
     "CREATE TABLE gif_favourites (provider TEXT NOT NULL, id TEXT NOT NULL, gif TEXT NOT NULL, added_at INTEGER NOT NULL, PRIMARY KEY (provider, id))",
     "CREATE TABLE settings (key TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL)",
     "CREATE TABLE logged_messages (event_id TEXT PRIMARY KEY NOT NULL, room TEXT NOT NULL, sender TEXT NOT NULL, body TEXT NOT NULL, formatted_body TEXT, ts INTEGER NOT NULL, seq INTEGER NOT NULL, deleted INTEGER NOT NULL DEFAULT 0, dismissed INTEGER NOT NULL DEFAULT 0); CREATE INDEX logged_messages_seq ON logged_messages (seq)",
+    "CREATE TABLE subscriptions (id INTEGER PRIMARY KEY AUTOINCREMENT, room_id TEXT NOT NULL, word TEXT NOT NULL, word_key TEXT NOT NULL, days INTEGER NOT NULL, seen_ms INTEGER NOT NULL DEFAULT 0, created_ms INTEGER NOT NULL, UNIQUE (room_id, word_key)); CREATE TABLE subscription_matches (subscription_id INTEGER NOT NULL, event_id TEXT NOT NULL, sender TEXT NOT NULL, body TEXT NOT NULL, ts INTEGER NOT NULL, arrived_ms INTEGER NOT NULL, edit_id TEXT NULL, PRIMARY KEY (subscription_id, event_id));CREATE INDEX subscription_matches_ts ON subscription_matches (subscription_id, ts)",
 ];
 
 /// Settings keys of the message logger limits.
@@ -670,12 +671,12 @@ pub(super) fn now_millis_u64() -> u64 {
 }
 
 /// A `u64` as an SQLite integer. Values past `i64::MAX` are not expected: they are clamped.
-fn to_column(value: u64) -> i64 {
+pub(super) fn to_column(value: u64) -> i64 {
     i64::try_from(value).unwrap_or(i64::MAX)
 }
 
 /// An SQLite integer as a `u64`, negative values read as 0.
-fn from_column(value: i64) -> u64 {
+pub(super) fn from_column(value: i64) -> u64 {
     u64::try_from(value).unwrap_or(0)
 }
 
@@ -904,7 +905,7 @@ mod tests {
 
         let store = ExtrasStore::open(&path, KEY).unwrap();
 
-        assert_eq!(schema_version(&store), 9);
+        assert_eq!(schema_version(&store), 10);
         assert_eq!(store.enabled_features().unwrap(), vec![FeatureId::PinRooms]);
         let room = RoomId::from("!general:example.org");
         store.hide_room(&room, "General").unwrap();
@@ -931,7 +932,7 @@ mod tests {
 
         let store = ExtrasStore::open(&path, KEY).unwrap();
 
-        assert_eq!(schema_version(&store), 9);
+        assert_eq!(schema_version(&store), 10);
         assert_eq!(
             store.hidden_rooms().unwrap(),
             vec![HiddenRoom {
@@ -965,7 +966,7 @@ mod tests {
 
         let store = ExtrasStore::open(&path, KEY).unwrap();
 
-        assert_eq!(schema_version(&store), 9);
+        assert_eq!(schema_version(&store), 10);
         assert_eq!(
             store.pinned_rooms().unwrap(),
             vec![RoomId::from("!a:example.org")]
@@ -1001,7 +1002,7 @@ mod tests {
 
         let store = ExtrasStore::open(&path, KEY).unwrap();
 
-        assert_eq!(schema_version(&store), 9);
+        assert_eq!(schema_version(&store), 10);
         assert_eq!(
             store.hidden_sections().unwrap(),
             vec![RoomListSection::Unreads]
@@ -1258,13 +1259,50 @@ mod tests {
 
         let store = ExtrasStore::open(&path, KEY).unwrap();
 
-        assert_eq!(schema_version(&store), 9);
+        assert_eq!(schema_version(&store), 10);
         assert_eq!(store.status_mode().unwrap(), StatusMode::Away);
         assert_eq!(
             store.enabled_features().unwrap(),
             vec![FeatureId::MessageLogger]
         );
         assert!(store.deleted_logged_messages().unwrap().is_empty());
+    }
+
+    #[test]
+    fn migration_v9_to_v10_keeps_logged_messages() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("extras.sqlite");
+        {
+            // A store written by the ninth version: the logger table is there, no subscriptions.
+            let conn = Connection::open(&path).unwrap();
+            conn.pragma_update(None, "key", KEY).unwrap();
+            for sql in &MIGRATIONS[..9] {
+                conn.execute_batch(sql).unwrap();
+            }
+            conn.pragma_update(None, "user_version", 9).unwrap();
+            conn.execute(
+                "INSERT INTO logged_messages (event_id, room, sender, body, formatted_body, ts, seq) \
+                 VALUES ('$old', '!room:example.org', '@alice:example.org', 'kept', NULL, 5, 1)",
+                [],
+            )
+            .unwrap();
+        }
+
+        let store = ExtrasStore::open(&path, KEY).unwrap();
+
+        assert_eq!(schema_version(&store), 10);
+        let logged: i64 = store
+            .with_conn(|conn| {
+                conn.query_row("SELECT COUNT(*) FROM logged_messages", [], |row| row.get(0))
+            })
+            .unwrap();
+        assert_eq!(logged, 1);
+        let subscriptions: i64 = store
+            .with_conn(|conn| {
+                conn.query_row("SELECT COUNT(*) FROM subscriptions", [], |row| row.get(0))
+            })
+            .unwrap();
+        assert_eq!(subscriptions, 0);
     }
 
     /// Logs a text message `event` sent in `room`, on the store connection.
@@ -1525,7 +1563,7 @@ mod tests {
 
         let store = ExtrasStore::open(&path, KEY).unwrap();
 
-        assert_eq!(schema_version(&store), 9);
+        assert_eq!(schema_version(&store), 10);
         assert_eq!(store.saved_messages().unwrap().len(), 1);
         assert_eq!(store.gif_provider().unwrap(), GifProvider::Giphy);
         store
@@ -1555,7 +1593,7 @@ mod tests {
 
         let store = ExtrasStore::open(&path, KEY).unwrap();
 
-        assert_eq!(schema_version(&store), 9);
+        assert_eq!(schema_version(&store), 10);
         assert_eq!(store.gif_provider().unwrap(), GifProvider::Klipy);
         assert_eq!(store.status_mode().unwrap(), StatusMode::Automatic);
         store.set_status_mode(StatusMode::Away).unwrap();

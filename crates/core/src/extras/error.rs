@@ -55,8 +55,9 @@ pub enum ExtrasError {
     /// The URL is not `https://`, so it is not fetched.
     #[error("refused a URL that is not https: {0}")]
     InsecureUrl(String),
-    /// The GIF picker is off for the account: nothing is sent to a provider.
-    #[error("the GIF picker is off for this account")]
+    /// The feature (the GIF picker, the message subscriptions) is off for the account: nothing is
+    /// sent to a provider and nothing is written.
+    #[error("the feature is off for this account")]
     FeatureOff,
     /// The GIF is not one this app accepts: its host is not a provider's, or it is not an image.
     #[error("the GIF is not one this app accepts")]
@@ -70,6 +71,13 @@ pub enum ExtrasError {
     /// A GIF stored as JSON could not be read or written.
     #[error(transparent)]
     Json(#[from] serde_json::Error),
+    /// A subscription command has a word or a room that is not allowed. The reason is a fixed
+    /// text: it never contains the word.
+    #[error("invalid subscription: {0}")]
+    InvalidSubscription(&'static str),
+    /// The subscription is unknown to the account (removed, or never created).
+    #[error("subscription not found")]
+    SubscriptionNotFound,
 }
 
 impl ExtrasError {
@@ -78,7 +86,7 @@ impl ExtrasError {
         match self {
             Self::NoAccount | Self::GifKeyMissing => ErrorKind::Auth,
             Self::Unreadable(_) | Self::KeyMissing | Self::NotDecrypted => ErrorKind::Crypto,
-            Self::EventUnavailable(_) => ErrorKind::NotFound,
+            Self::EventUnavailable(_) | Self::SubscriptionNotFound => ErrorKind::NotFound,
             Self::Sdk(err) => sdk_kind(err),
             Self::Http(status) => status_kind(*status),
             Self::Network(_) => ErrorKind::Network,
@@ -185,6 +193,23 @@ mod tests {
         assert_eq!(
             ExtrasError::Network("timed out".into()).kind(),
             ErrorKind::Network
+        );
+    }
+
+    #[test]
+    fn unknown_subscription_maps_to_not_found() {
+        assert_eq!(
+            ExtrasError::SubscriptionNotFound.kind(),
+            ErrorKind::NotFound
+        );
+    }
+
+    #[test]
+    fn invalid_subscription_maps_to_other_with_a_fixed_reason() {
+        let err = ExtrasError::InvalidSubscription("the word is empty");
+        assert_eq!(
+            err.kind(),
+            ErrorKind::Other("invalid subscription: the word is empty".into())
         );
     }
 }
