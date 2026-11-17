@@ -687,6 +687,26 @@ w11-start-dm-go = Go
 w11-start-dm-failed = Could not start the chat. Try again.
 w11-start-dm-search-failed = Could not search. Try again.
 
+# Invite dialog (F50): the start-chat dialog in invite mode, from element-web's InviteDialog.
+# The invite line and the toast have no element-web string: new keys.
+w11-invite-title = Invite to { $room }
+w11-invite-go = Invite
+w11-invite-inviting = Inviting…
+w11-invite-in-room = In the room
+w11-invite-invited = Invited
+w11-invite-unpick = Remove { $name }
+w11-invite-failed = Could not invite { $users }. Try again.
+w11-invite-done = { $count ->
+    [one] Invited 1 person.
+   *[other] Invited { $count } people.
+}
+
+# Verify a user (F50): from the right panel, the verification of one user (element-web's
+# user verification). The waiting and done lines name the user.
+w11-verify-user-title = Verify { $user }
+w11-verify-user-waiting = Waiting for { $user } to accept…
+w11-verify-user-done = You have verified { $user }.
+
 # Explore rooms dialog (F44c), from element-web's public room directory (SpotlightDialog). Element
 # has the title ("Explore rooms"), "Join", "View", "Joining…", "No results" and "Load more"; the
 # search label, its placeholder and the failure line are new keys.

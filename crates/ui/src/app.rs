@@ -1855,9 +1855,14 @@ impl App {
         Task::future(pick).then(move |paths| read_picture(paths, done.clone()))
     }
 
-    /// Handles what the right panel asks for. Its dialogs are 6.10a and 6.6.
+    /// Handles what the right panel asks for. Its dialogs are 6.10a, 6.6 and F50.
     fn right_panel_intent(&mut self, intent: screens::right_panel::Intent) -> Task<Message> {
         match intent {
+            screens::right_panel::Intent::Invite(room) => self.open_invite(room),
+            screens::right_panel::Intent::Verify(user) => {
+                self.open_user_verification(user);
+                Task::none()
+            }
             screens::right_panel::Intent::OpenSettings(room) => {
                 let is_space = self.room_is_space(&room);
                 self.open_room_settings(room, is_space);
@@ -1877,12 +1882,32 @@ impl App {
                     Task::none()
                 }
             }
-            intent => {
-                tracing::debug!(?intent, "right panel intent: its dialog is not wired yet");
-                self.error_toast(t!("w6-app-not-available"));
-                Task::none()
-            }
         }
+    }
+
+    /// Opens the invite dialog (the start-chat dialog in invite mode) for `room`, with the
+    /// members of the room the right panel shows, when it shows this room. Ignored while another
+    /// dialog is open, so it is never replaced.
+    fn open_invite(&mut self, room: RoomId) -> Task<Message> {
+        let name = self.room_name(&room);
+        let members = if self.right_panel.room() == Some(&room) {
+            self.right_panel.members().to_vec()
+        } else {
+            Vec::new()
+        };
+        self.open_dialog(Overlay::StartDm, |dialogs| {
+            dialogs.start_dm.open_invite(room, name, &members);
+            screens::dialogs::start_dm::State::focus_task().map(screens::dialogs::Message::StartDm)
+        })
+    }
+
+    /// Starts the verification of `user` (the right panel's Verify) and shows its dialog.
+    /// Ignored while another dialog is open, so it is never replaced.
+    fn open_user_verification(&mut self, user: UserId) {
+        if self.overlay.is_some() {
+            return;
+        }
+        self.open_verification(screens::verification::Entry::VerifyUser(user));
     }
 
     /// Opens the settings dialog of a room or space (`is_space`: its tabs). Ignored while another
@@ -2574,6 +2599,10 @@ impl App {
             }
             Finished::CreateRoom(CreateRoomOutcome::Closed) => (Overlay::CreateRoom, None),
             Finished::StartDm(StartDmOutcome::OpenRoom(room)) => (Overlay::StartDm, Some(room)),
+            Finished::StartDm(StartDmOutcome::Invited(count)) => {
+                self.info_toast(t!("w11-invite-done", count = count));
+                (Overlay::StartDm, None)
+            }
             Finished::StartDm(StartDmOutcome::Closed) => (Overlay::StartDm, None),
             Finished::ExploreRooms(ExploreRoomsOutcome::OpenRoom(room)) => {
                 (Overlay::ExploreRooms, Some(room))
@@ -3535,7 +3564,7 @@ mod tests {
         BackupStatus, CrossSigningStatus, CryptoStatus, DeviceVerification, RecoveryStatus,
     };
     use lattice_core::api::extras::{Gif, GifBytes, GifImage, GifProvider, StatusMode};
-    use lattice_core::api::rooms::{Membership, RoomPreviewInfo, RoomsCmd, RoomsEvt};
+    use lattice_core::api::rooms::{Membership, RoomPreviewInfo, RoomsCmd, RoomsEvt, UserHit};
     use lattice_core::api::session::{Account, PresenceState};
     use lattice_core::api::timeline::TimelineCmd;
     use lattice_core::api::{
@@ -5041,6 +5070,105 @@ mod tests {
         assert_eq!(
             app.room.current().map(RoomId::as_str),
             Some("!dm:lattice.test")
+        );
+    }
+
+    #[test]
+    fn right_panel_invite_opens_the_invite_dialog() {
+        let mut app = App::new(None);
+        app.screen = Screen::Shell;
+        let _ = app.right_panel_intent(screens::right_panel::Intent::Invite(RoomId::from(
+            "!design:lattice.test",
+        )));
+        assert_eq!(app.overlay, Some(Overlay::StartDm));
+        assert!(app.dialogs.start_dm.is_open());
+        assert!(!app.dialogs.start_dm.busy());
+    }
+
+    #[test]
+    fn invites_sent_close_the_invite_dialog_with_a_toast() {
+        let mut app = App::new(None);
+        app.screen = Screen::Shell;
+        let _ = app.right_panel_intent(screens::right_panel::Intent::Invite(RoomId::from(
+            "!design:lattice.test",
+        )));
+        let _ = app
+            .dialogs
+            .start_dm
+            .update(screens::dialogs::start_dm::Message::QueryChanged(
+                "ann".to_owned(),
+            ));
+        let generation = app.dialogs.start_dm.generation();
+        let _ = app
+            .dialogs
+            .start_dm
+            .update(screens::dialogs::start_dm::Message::SearchDue(generation));
+        let search = app
+            .dialogs
+            .start_dm
+            .take_outbox()
+            .into_iter()
+            .find_map(|cmd| match cmd {
+                Command::Rooms(RoomsCmd::SearchUsers { request, .. }) => Some(request),
+                _ => None,
+            })
+            .expect("the dialog searched the people");
+        let _ = app.update(Message::Core(Event::Rooms(RoomsEvt::UserSearchResults {
+            request: search,
+            users: vec![UserHit {
+                id: UserId::from("@ann:lattice.test"),
+                display_name: Some("Ann".to_owned()),
+                avatar: None,
+            }],
+        })));
+        let _ = app
+            .dialogs
+            .start_dm
+            .update(screens::dialogs::start_dm::Message::Pick(UserId::from(
+                "@ann:lattice.test",
+            )));
+        let _ = app
+            .dialogs
+            .start_dm
+            .update(screens::dialogs::start_dm::Message::Go);
+        let invite = app
+            .dialogs
+            .start_dm
+            .take_outbox()
+            .into_iter()
+            .find_map(|cmd| match cmd {
+                Command::Rooms(RoomsCmd::InviteUser { request, room, .. }) => {
+                    assert_eq!(room, RoomId::from("!design:lattice.test"));
+                    Some(request)
+                }
+                _ => None,
+            })
+            .expect("the dialog invited the person");
+        let _ = app.update(Message::Core(Event::Rooms(RoomsEvt::ActionDone {
+            request: invite,
+        })));
+        assert_eq!(app.overlay, None);
+        assert!(!app.dialogs.start_dm.is_open());
+    }
+
+    #[test]
+    fn right_panel_verify_starts_the_verification_with_the_user() {
+        let mut app = App::new(None);
+        app.screen = Screen::Shell;
+        let _ = app.right_panel_intent(screens::right_panel::Intent::Verify(UserId::from(
+            "@bob:lattice.test",
+        )));
+        assert_eq!(app.overlay, Some(Overlay::Verification));
+        let outbox = app.verification.take_outbox();
+        assert!(
+            matches!(
+                outbox.as_slice(),
+                [Command::Crypto(CryptoCmd::RequestVerification {
+                    user: Some(user),
+                    ..
+                })] if *user == UserId::from("@bob:lattice.test")
+            ),
+            "{outbox:?}"
         );
     }
 
