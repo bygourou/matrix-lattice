@@ -11,4 +11,5 @@ pub mod animation;
 pub mod blurhash;
 pub mod file_tile;
 pub mod image;
+pub mod lightbox;
 pub mod video_tile;

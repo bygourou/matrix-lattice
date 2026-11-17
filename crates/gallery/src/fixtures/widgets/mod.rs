@@ -8,6 +8,7 @@ pub mod emoji;
 pub mod emoji_picker;
 pub mod i18n;
 pub mod inputs;
+pub mod lightbox;
 pub mod media;
 pub mod overlays_dialogs;
 pub mod overlays_menu;

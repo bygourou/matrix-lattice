@@ -53,6 +53,7 @@ use crate::t;
 use crate::theme::{self, Mode, Variant};
 use crate::widgets::composer::{Attachment, MAX_ATTACHMENT_BYTES};
 use crate::widgets::emoji_picker;
+use crate::widgets::media::lightbox::{self, Lightbox, Picture};
 use crate::widgets::modal::{self, Dialog};
 use crate::widgets::time::{local_zone, now_ms};
 use crate::widgets::toast::{Kind, Toast};
@@ -141,6 +142,8 @@ pub enum Overlay {
     MessageDialog,
     /// The saved messages dialog, opened from the space bar (`screens::extras::saved_messages`).
     Extras,
+    /// The image lightbox: a picture of the timeline, full-window (`widgets::media::lightbox`).
+    Lightbox,
 }
 
 /// A message for the app: a core event, the core stopping, or a message for one screen.
@@ -207,6 +210,8 @@ pub enum Message {
     CloseOverlay,
     /// An Escape key press. `captured` tells whether a widget used the key first.
     Escape { captured: bool },
+    /// A message for the image lightbox (open while `Overlay::Lightbox` is).
+    Lightbox(lightbox::Message),
     /// A message for the server info screen.
     ServerInfo(screens::server_info::Message),
     /// A message for the auth screen.
@@ -309,6 +314,8 @@ pub struct App {
     pub thread_composer: screens::composer::State,
     /// The media saves asked of the core and not answered yet.
     saves: HashSet<RequestId>,
+    /// The picture of the lightbox, while it is open (`Overlay::Lightbox`).
+    lightbox: Option<Lightbox>,
     /// The signed-in user, once the session is known (room settings need its server).
     own_user: Option<UserId>,
     /// Our display name, read after login and kept up to date by the profile events. Shown in
@@ -430,6 +437,7 @@ impl App {
             composer: Default::default(),
             thread_composer: screens::composer::State::for_thread(),
             saves: HashSet::new(),
+            lightbox: None,
             own_user: None,
             own_name: None,
             indexing_read: None,
@@ -836,6 +844,7 @@ impl App {
                 self.save_answer(&event);
                 self.upgrade_invites_answer(&event);
                 let alias = self.alias_answer(&event);
+                let lightbox = self.lightbox_answer(&event);
                 self.apply_appearance(&event);
                 self.apply_indexing(&event);
                 self.apply_display_prefs(&event);
@@ -889,7 +898,15 @@ impl App {
                 self.user_settings.on_event(&event);
                 self.spaces.on_event(&event);
                 let search = self.search.on_event(&event).map(Message::Search);
-                Task::batch([room, thread, composer, thread_composer, search, alias])
+                Task::batch([
+                    room,
+                    thread,
+                    composer,
+                    thread_composer,
+                    search,
+                    alias,
+                    lightbox,
+                ])
             }
             Message::ToastAction(id, message) => {
                 let dismissed = self
@@ -957,6 +974,7 @@ impl App {
             }
             Message::FilesPicked(paths) if paths.is_empty() => Task::none(),
             Message::FilesPicked(paths) => read_files(paths),
+            Message::Lightbox(message) => self.lightbox_message(message),
             Message::SaveMediaTo(source, Some(destination)) => {
                 let request = RequestId::next();
                 self.saves.insert(request);
@@ -1160,6 +1178,10 @@ impl App {
                     }
                     Some(Overlay::MessageDialog) => {
                         self.message_dialogs.close();
+                        self.overlay = None;
+                    }
+                    Some(Overlay::Lightbox) => {
+                        self.lightbox = None;
                         self.overlay = None;
                     }
                     Some(Overlay::Extras) => {
@@ -1550,6 +1572,7 @@ impl App {
                 None => Task::none(),
             },
             Intent::SaveMedia { source, name } => self.save_media(source, name),
+            Intent::OpenImage(picture) => self.open_lightbox(picture),
             Intent::OpenThread(root) => self.open_thread(root),
             Intent::Forward(message) => {
                 self.forward_message(message);
@@ -1691,6 +1714,80 @@ impl App {
         })
     }
 
+    /// Opens the lightbox of a picture. The full file is fetched (no thumbnail): the picture
+    /// shows its placeholder until the file is decoded. Does nothing while another overlay is
+    /// open.
+    fn open_lightbox(&mut self, picture: Picture) -> Task<Message> {
+        if self.overlay.is_some() {
+            return Task::none();
+        }
+        let request = RequestId::next();
+        let source = picture.source.clone();
+        let twelve_hour = self.display_prefs.twelve_hour_timestamps;
+        self.lightbox = Some(Lightbox::new(picture, request).with_twelve_hour(twelve_hour));
+        self.overlay = Some(Overlay::Lightbox);
+        self.send(Command::Media(MediaCmd::Fetch {
+            request,
+            source,
+            thumbnail: None,
+        }));
+        // Drop the keyboard focus of the widgets: a focused text input would take `+`, `-` and
+        // Escape. The lightbox replaces the base view, so the composer is not in the tree it walks.
+        iced::advanced::widget::operate(iced::advanced::widget::operation::focusable::unfocus())
+    }
+
+    /// Applies the answers to the full file of the open lightbox. The bytes or the cache file are
+    /// decoded in a task, off the UI thread; a failed fetch shows the failure.
+    fn lightbox_answer(&mut self, event: &Event) -> Task<Message> {
+        let Some(lightbox) = self.lightbox.as_mut() else {
+            return Task::none();
+        };
+        let request = lightbox.request();
+        match event {
+            Event::Media(MediaEvt::Fetched {
+                request: answer,
+                path,
+            }) if *answer == request => {
+                Lightbox::read(request, path.clone()).map(Message::Lightbox)
+            }
+            Event::Media(MediaEvt::FetchedBytes {
+                request: answer,
+                bytes,
+            }) if *answer == request => {
+                Lightbox::decode(request, bytes.clone()).map(Message::Lightbox)
+            }
+            Event::Error {
+                request: Some(answer),
+                ..
+            } if *answer == request => {
+                lightbox.update(lightbox::Message::Failed(request));
+                Task::none()
+            }
+            _ => Task::none(),
+        }
+    }
+
+    /// Routes a message of the lightbox: Close closes the overlay, Save runs the save path, the
+    /// rest changes the view.
+    fn lightbox_message(&mut self, message: lightbox::Message) -> Task<Message> {
+        match message {
+            lightbox::Message::Close => self.route(Message::CloseOverlay),
+            lightbox::Message::Save => match &self.lightbox {
+                Some(lightbox) => {
+                    let picture = lightbox.picture();
+                    self.save_media(picture.source.clone(), picture.name.clone())
+                }
+                None => Task::none(),
+            },
+            message => {
+                if let Some(lightbox) = &mut self.lightbox {
+                    lightbox.update(message);
+                }
+                Task::none()
+            }
+        }
+    }
+
     /// Opens the thread rooted on `root` in the open room, and shows the right panel if it is
     /// hidden: the thread takes the panel's place. Does nothing without an open room.
     fn open_thread(&mut self, root: EventId) -> Task<Message> {
@@ -1738,6 +1835,7 @@ impl App {
                 Task::none()
             }
             Intent::SaveMedia { source, name } => self.save_media(source, name),
+            Intent::OpenImage(picture) => self.open_lightbox(picture),
             Intent::JumpTo(event) => match self.room.current().cloned() {
                 Some(room) => self.room.jump_to(room, event).map(Message::Room),
                 None => Task::none(),
@@ -2707,6 +2805,11 @@ impl App {
         let base = self.shell.view(panes);
         match self.overlay {
             None => base,
+            // Full-window: the lightbox covers the shell (it draws its own background).
+            Some(Overlay::Lightbox) => match &self.lightbox {
+                Some(lightbox) => lightbox.view().map(Message::Lightbox),
+                None => base,
+            },
             // The close X is off while the dialog works: its own button is then the way out.
             Some(Overlay::CreateRoom) => {
                 let busy = self.dialogs.create_room.busy();
@@ -2772,6 +2875,8 @@ impl App {
                         self.extras.overlay_title(),
                         self.extras.overlay_view().map(Message::Extras),
                     ),
+                    // Full-window, drawn by its own arm above: it is never framed here.
+                    Overlay::Lightbox => (String::new(), iced::widget::Space::new().into()),
                     Overlay::RoomSettings => {
                         let is_space = self.room_settings.is_space();
                         let title = self
@@ -2917,6 +3022,15 @@ impl App {
             }
             if self.message_dialogs.help_is_open() {
                 subs.push(iced::event::listen_with(help_shortcut));
+            }
+            if self.overlay == Some(Overlay::Lightbox) {
+                subs.push(iced::event::listen_with(lightbox::key_shortcut).map(Message::Lightbox));
+                // The frames drive an animation only while it moves: a still picture is drawn once.
+                if self.lightbox.as_ref().is_some_and(Lightbox::is_animated) {
+                    subs.push(
+                        window::frames().map(|now| Message::Lightbox(lightbox::Message::Tick(now))),
+                    );
+                }
             }
             subs.push(
                 self.dialogs
@@ -5367,6 +5481,159 @@ mod tests {
                 _ => None,
             })
             .collect()
+    }
+
+    /// A picture of the timeline with the full file of `media_ref()`, named `name`.
+    fn picture(name: &str) -> Picture {
+        Picture {
+            source: media_ref(),
+            name: name.to_owned(),
+            sender: "Alice".to_owned(),
+            timestamp_ms: 0,
+            declared: Some((640, 480)),
+            blurhash: None,
+        }
+    }
+
+    /// A still picture, decoded: one pixel, as the lightbox's decode gives it.
+    fn decoded_still() -> lightbox::Decoded {
+        let handle = iced::widget::image::Handle::from_rgba(1, 1, vec![0, 0, 0, 255]);
+        lightbox::still(handle, (640, 480)).expect("one frame")
+    }
+
+    #[test]
+    fn opening_a_picture_fetches_the_full_file_and_shows_a_placeholder_until_decoded() {
+        let (handle, mut endpoint) = CoreHandle::channel();
+        let mut app = App::new(Some(handle));
+        let _ = sent(&mut endpoint);
+        let _ = app.room_intent(screens::room::Intent::OpenImage(picture("photo.png")));
+        assert_eq!(app.overlay, Some(Overlay::Lightbox));
+
+        let commands = sent(&mut endpoint);
+        let fetches: Vec<(RequestId, MediaRef, bool)> = commands
+            .iter()
+            .filter_map(|command| match command {
+                Command::Media(MediaCmd::Fetch {
+                    request,
+                    source,
+                    thumbnail,
+                }) => Some((*request, source.clone(), thumbnail.is_none())),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(fetches.len(), 1, "{commands:?}");
+        let (request, source, full) = fetches[0].clone();
+        assert_eq!(source, media_ref());
+        assert!(full, "the full file is asked, not a thumbnail");
+
+        let lightbox = app.lightbox.as_ref().expect("the lightbox is open");
+        assert_eq!(lightbox.request(), request);
+        assert_eq!(lightbox.status(), lightbox::Status::Loading);
+
+        // The bytes arrive: the decode runs in a task, so the picture waits for its answer.
+        let _ = app.update(Message::Core(Event::Media(MediaEvt::FetchedBytes {
+            request,
+            bytes: vec![1, 2, 3],
+        })));
+        assert_eq!(
+            app.lightbox.as_ref().map(Lightbox::status),
+            Some(lightbox::Status::Loading)
+        );
+
+        let _ = app.update(Message::Lightbox(lightbox::Message::Decoded {
+            request,
+            decoded: Some(decoded_still()),
+        }));
+        assert_eq!(
+            app.lightbox.as_ref().map(Lightbox::status),
+            Some(lightbox::Status::Ready)
+        );
+    }
+
+    #[test]
+    fn a_failed_fetch_of_the_lightbox_shows_the_failure() {
+        let (handle, mut endpoint) = CoreHandle::channel();
+        let mut app = App::new(Some(handle));
+        let _ = sent(&mut endpoint);
+        let _ = app.room_intent(screens::room::Intent::OpenImage(picture("photo.png")));
+        let request = app.lightbox.as_ref().expect("open").request();
+        let _ = app.update(Message::Core(Event::Error {
+            area: lattice_core::api::Area::Media,
+            request: Some(RequestId::next()),
+            kind: lattice_core::api::ErrorKind::NotFound,
+        }));
+        assert_eq!(
+            app.lightbox.as_ref().map(Lightbox::status),
+            Some(lightbox::Status::Loading),
+            "another request's error is not this picture's"
+        );
+        let _ = app.update(Message::Core(Event::Error {
+            area: lattice_core::api::Area::Media,
+            request: Some(request),
+            kind: lattice_core::api::ErrorKind::NotFound,
+        }));
+        assert_eq!(
+            app.lightbox.as_ref().map(Lightbox::status),
+            Some(lightbox::Status::Failed)
+        );
+    }
+
+    #[test]
+    fn escape_closes_the_lightbox() {
+        let mut app = shell_with_room(Host::default(), "!design:lattice.test");
+        let _ = app.room_intent(screens::room::Intent::OpenImage(picture("photo.png")));
+        assert_eq!(app.overlay, Some(Overlay::Lightbox));
+        let _ = app.update(Message::Escape { captured: false });
+        assert_eq!(app.overlay, None);
+        assert!(app.lightbox.is_none());
+    }
+
+    #[test]
+    fn close_of_the_lightbox_closes_its_overlay() {
+        let mut app = shell_with_room(Host::default(), "!design:lattice.test");
+        let _ = app.room_intent(screens::room::Intent::OpenImage(picture("photo.png")));
+        let _ = app.update(Message::Lightbox(lightbox::Message::Close));
+        assert_eq!(app.overlay, None);
+        assert!(app.lightbox.is_none());
+    }
+
+    #[test]
+    fn save_in_the_lightbox_runs_the_save_path_with_the_picture_name() {
+        let asked = Arc::new(Mutex::new(Vec::new()));
+        let sink = asked.clone();
+        let host = Host {
+            save_file: Arc::new(move |title, name| {
+                sink.lock().unwrap().push((title, name));
+                let none: crate::host::DialogFuture<Option<PathBuf>> = Box::pin(async { None });
+                none
+            }),
+            ..Host::default()
+        };
+        let mut app = App::with_host(None, host);
+        let _ = app.room_intent(screens::room::Intent::OpenImage(picture("photo.png")));
+        let _ = app.update(Message::Lightbox(lightbox::Message::Save));
+        assert_eq!(
+            asked.lock().unwrap().as_slice(),
+            [(t!("w6-app-save-media-title"), "photo.png".to_owned())]
+        );
+    }
+
+    #[test]
+    fn a_thread_picture_opens_the_lightbox() {
+        let (mut app, mut endpoint) = app_in_thread();
+        let _ = sent(&mut endpoint);
+        let _ = app.thread_intent(screens::thread::Intent::OpenImage(picture("photo.png")));
+        assert_eq!(app.overlay, Some(Overlay::Lightbox));
+        let fetched = sent(&mut endpoint).iter().any(|command| {
+            matches!(
+                command,
+                Command::Media(MediaCmd::Fetch {
+                    thumbnail: None,
+                    ..
+                })
+            )
+        });
+        assert!(fetched, "the thread's picture asks for its full file");
     }
 
     #[test]
