@@ -144,6 +144,11 @@ impl State {
         self.shown.is_some()
     }
 
+    /// Whether the command help dialog is the one shown: its list takes the keyboard scroll.
+    pub fn help_is_open(&self) -> bool {
+        matches!(self.shown, Some(Shown::Help))
+    }
+
     /// Applies a core event to the shown dialog. A report or a poll change that was sent closes
     /// its dialog.
     pub fn on_event(&mut self, event: &Event) {
@@ -364,6 +369,7 @@ mod tests {
         let mut state = State::default();
         state.open_help();
         assert!(state.is_open());
+        assert!(state.help_is_open());
         state.update(Message::Help(help::Message::Close));
         assert!(!state.is_open());
     }

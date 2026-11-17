@@ -5,7 +5,7 @@
 use lattice_core::api::rooms::RoomsCmd;
 use lattice_core::api::session::SessionCmd;
 use lattice_core::api::timeline::{TextFormat, TextKind};
-use lattice_core::api::{Command, RequestId, RoomId, UserId};
+use lattice_core::api::{Command, MxcUri, RequestId, RoomId, UserId};
 
 use crate::t;
 
@@ -34,6 +34,9 @@ pub enum Slash {
     Help,
     /// `/roomavatar`: the composer asks the app to pick the picture of the room.
     PickRoomAvatar,
+    /// `/roomavatar <mxc://server/id>`: the composer asks the app to set this `mxc://` URL as the
+    /// picture of the room.
+    SetRoomAvatarUrl(MxcUri),
 }
 
 /// What the composer does with a line starting with `/`: `None` for any other text.
@@ -135,7 +138,10 @@ pub fn parse(text: &str, room: &RoomId, default_format: TextFormat) -> Option<Sl
         })),
         "myroomnick" => usage("/myroomnick <display_name>"),
         "roomavatar" if args.is_empty() => Slash::PickRoomAvatar,
-        "roomavatar" => usage("/roomavatar"),
+        "roomavatar" => match mxc_uri(args) {
+            Some(url) => Slash::SetRoomAvatarUrl(url),
+            None => usage("/roomavatar [mxc://server/id]"),
+        },
         "converttodm" => Slash::Run(Command::Rooms(RoomsCmd::SetDirect {
             request: RequestId::next(),
             room: room.clone(),
@@ -296,6 +302,13 @@ fn user_and_reason(args: &str) -> Option<(UserId, Option<String>)> {
 fn user_id(args: &str) -> Option<UserId> {
     let valid = args.starts_with('@') && args.contains(':') && !args.contains(char::is_whitespace);
     valid.then(|| UserId::from(args))
+}
+
+/// `args` as an `mxc://server/media-id` content URI, or `None`.
+fn mxc_uri(args: &str) -> Option<MxcUri> {
+    let (server, media) = args.strip_prefix("mxc://")?.split_once('/')?;
+    let valid = !server.is_empty() && !media.is_empty() && !args.contains(char::is_whitespace);
+    valid.then(|| MxcUri::from(args))
 }
 
 /// Escapes text for HTML.
@@ -513,11 +526,32 @@ mod tests {
     }
 
     #[test]
-    fn roomavatar_with_args_is_invalid() {
-        assert!(matches!(
-            parse_with("/roomavatar cat.png"),
-            Some(Slash::Invalid { .. })
-        ));
+    fn roomavatar_with_mxc_sets_url() {
+        assert_eq!(
+            parse_with("/roomavatar mxc://example.org/abc123"),
+            Some(Slash::SetRoomAvatarUrl(MxcUri::from(
+                "mxc://example.org/abc123"
+            )))
+        );
+    }
+
+    #[test]
+    fn roomavatar_with_other_args_shows_usage() {
+        for text in [
+            "/roomavatar cat.png",
+            "/roomavatar https://example.org/cat.png",
+            "/roomavatar mxc://example.org",
+            "/roomavatar mxc://example.org/",
+            "/roomavatar mxc:///abc123",
+            "/roomavatar mxc://example.org/a b",
+        ] {
+            match parse_with(text) {
+                Some(Slash::Invalid { usage }) => {
+                    assert_eq!(usage, usage_text("/roomavatar [mxc://server/id]"), "{text}");
+                }
+                other => panic!("usage expected for {text:?}: {other:?}"),
+            }
+        }
     }
 
     #[test]

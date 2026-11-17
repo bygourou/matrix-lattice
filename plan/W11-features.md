@@ -390,10 +390,15 @@ F36, F21b, the W3 redaction signal (carried over unchanged, above). In W9's orde
   30-day window widened by "Load more polls") and a right-panel Polls page (active / past); a
   thread's day separators jump the main timeline. Left: in the live timeline an end from another
   sender still closes the poll (SDK applies any `m.poll.end`); only the history checks the sender.
-- [ ] **F43 Polish from wave 7 gaps**: draft attachments (SDK `DraftAttachment`); a core drain on
+- [x] **F43 Polish from wave 7 gaps**: draft attachments (SDK `DraftAttachment`); a core drain on
   shutdown so the quit-time draft save lands; Esc with search open leaves a pending composer
   reply alone; help list scrollable by keyboard; `/roomavatar <mxc>`; manual check of decrypted
   notification bodies (no mock test possible); room-less notifications gallery fixture.
+  F43a/F43b: `Core::start_with_shutdown` + `CoreShutdown::drain` (app drains 3 s after the window
+  closes); `Draft.attachments` saved and restored (20 MiB cap, the composer warns once);
+  `RoomsCmd::SetRoomAvatarUrl` and `/roomavatar mxc://…`; /help scrolls with arrows, PageUp/Down,
+  Home/End; Esc test (it already kept the reply); `notifications_unknown_room` gallery fixture.
+  Left: the manual check of decrypted notification bodies (needs a real encrypted room).
 - Checkbox keyboard access stays with W5.13 (D24).
 - Not touched in wave 7: `list.rs`, `runtime.rs`, `Cargo.toml`.
 

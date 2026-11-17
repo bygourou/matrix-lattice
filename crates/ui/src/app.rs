@@ -194,6 +194,8 @@ pub enum Message {
     /// The picture chosen with `/roomavatar` for this room, as its MIME type and bytes; `None`
     /// when the file could not be used.
     SlashAvatarRead(RoomId, Option<(String, Vec<u8>)>),
+    /// A keyboard scroll of the command help dialog, while it is open.
+    HelpScroll(screens::message_dialogs::help::Scroll),
     /// The picture chosen as our own avatar, as its MIME type and bytes; `None` when the file
     /// could not be used.
     OwnAvatarRead(Option<(String, Vec<u8>)>),
@@ -874,8 +876,11 @@ impl App {
                 self.dialogs.on_event(&event);
                 self.message_dialogs.on_event(&event);
                 self.verification.on_event(&event);
-                self.composer.on_event(&event);
-                self.thread_composer.on_event(&event);
+                let composer = self.composer.on_event(&event).map(Message::Composer);
+                let thread_composer = self
+                    .thread_composer
+                    .on_event(&event)
+                    .map(Message::ThreadComposer);
                 self.right_panel.on_event(&event);
                 self.room_settings.on_event(&event);
                 if let Event::Crypto(CryptoEvt::Status(status)) = &event {
@@ -884,7 +889,7 @@ impl App {
                 self.user_settings.on_event(&event);
                 self.spaces.on_event(&event);
                 let search = self.search.on_event(&event).map(Message::Search);
-                Task::batch([room, thread, search, alias])
+                Task::batch([room, thread, composer, thread_composer, search, alias])
             }
             Message::ToastAction(id, message) => {
                 let dismissed = self
@@ -1013,6 +1018,11 @@ impl App {
                 self.error_toast(t!("w6-app-avatar-unreadable"));
                 Task::none()
             }
+            // The keys scroll the help dialog only while it is the one shown.
+            Message::HelpScroll(scroll) if self.message_dialogs.help_is_open() => {
+                screens::message_dialogs::help::scroll_task(scroll)
+            }
+            Message::HelpScroll(_) => Task::none(),
             // The Account tab shows an unusable file itself; the picture is uploaded otherwise.
             Message::OwnAvatarRead(picked) => {
                 self.user_settings.set_avatar(picked);
@@ -1768,6 +1778,14 @@ impl App {
             Intent::PickRoomAvatar(room) => {
                 self.pick_picture(move |picked| Message::SlashAvatarRead(room.clone(), picked))
             }
+            Intent::SetRoomAvatarUrl { room, url } => {
+                self.send(Command::Rooms(RoomsCmd::SetRoomAvatarUrl {
+                    request: RequestId::next(),
+                    room,
+                    url,
+                }));
+                Task::none()
+            }
         }
     }
 
@@ -1804,6 +1822,14 @@ impl App {
             }
             Intent::PickRoomAvatar(room) => {
                 self.pick_picture(move |picked| Message::SlashAvatarRead(room.clone(), picked))
+            }
+            Intent::SetRoomAvatarUrl { room, url } => {
+                self.send(Command::Rooms(RoomsCmd::SetRoomAvatarUrl {
+                    request: RequestId::next(),
+                    room,
+                    url,
+                }));
+                Task::none()
             }
         }
     }
@@ -2824,6 +2850,9 @@ impl App {
             if self.overlay != Some(Overlay::QuickSwitcher) {
                 subs.push(iced::event::listen_with(escape_shortcut));
             }
+            if self.message_dialogs.help_is_open() {
+                subs.push(iced::event::listen_with(help_shortcut));
+            }
             subs.push(
                 self.dialogs
                     .quick_switcher
@@ -3387,6 +3416,26 @@ fn escape_shortcut(
         }) => Some(Message::Escape {
             captured: status == iced::event::Status::Captured,
         }),
+        _ => None,
+    }
+}
+
+/// The keys that scroll the command help dialog (see `screens::message_dialogs::help`). Only
+/// subscribed while it is open. The press is taken whatever the widgets did with it: the list
+/// must scroll while the composer keeps the focus.
+fn help_shortcut(
+    event: iced::Event,
+    _status: iced::event::Status,
+    _window: iced::window::Id,
+) -> Option<Message> {
+    match event {
+        iced::Event::Keyboard(keyboard::Event::KeyPressed {
+            key: Key::Named(key),
+            modifiers,
+            ..
+        }) if modifiers.is_empty() => {
+            screens::message_dialogs::help::scroll_for(key).map(Message::HelpScroll)
+        }
         _ => None,
     }
 }
@@ -5962,6 +6011,54 @@ mod tests {
 
         let _ = app.update(Message::Escape { captured: false });
         assert!(!app.search.is_open());
+    }
+
+    #[test]
+    fn escape_with_search_open_keeps_the_composer_reply() {
+        use lattice_core::api::timeline::TimelineItemKind;
+        let mut app = shell_with_room(Host::default(), "!design:lattice.test");
+        app.room
+            .open(room_summary("!design:lattice.test", Membership::Joined));
+        let _ = app.flush();
+        let _ = app.update(Message::Room(screens::room::Message::OpenSearch));
+        assert!(app.search.is_open());
+        let TimelineItemKind::Event(event) = message_item("$hello").kind else {
+            panic!("an event expected");
+        };
+        let _ = app.composer.reply_to(&event);
+        assert!(app.composer.is_replying());
+
+        let _ = app.update(Message::Escape { captured: false });
+        assert!(!app.search.is_open());
+        assert!(app.composer.is_replying(), "the reply stays");
+    }
+
+    #[test]
+    fn set_room_avatar_url_intent_sends_the_command() {
+        use lattice_core::api::MxcUri;
+        let (handle, mut endpoint) = CoreHandle::channel();
+        let mut app = App::new(Some(handle));
+        let room = RoomId::from("!room:lattice.test");
+        let url = MxcUri::from("mxc://lattice.test/avatar");
+        let intent = || screens::composer::Intent::SetRoomAvatarUrl {
+            room: room.clone(),
+            url: url.clone(),
+        };
+        let _ = app.composer_intent(intent());
+        let _ = app.thread_composer_intent(intent());
+
+        let commands = sent(&mut endpoint);
+        let sent_urls = commands
+            .iter()
+            .filter(|cmd| {
+                matches!(
+                    cmd,
+                    Command::Rooms(RoomsCmd::SetRoomAvatarUrl { room: sent_room, url: sent_url, .. })
+                        if *sent_room == room && *sent_url == url
+                )
+            })
+            .count();
+        assert_eq!(sent_urls, 2, "{commands:?}");
     }
 
     #[test]
