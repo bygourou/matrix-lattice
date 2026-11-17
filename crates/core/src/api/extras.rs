@@ -84,6 +84,18 @@ impl std::fmt::Debug for Secret {
     }
 }
 
+/// A word of a message subscription. Its `Debug` prints `<redacted>`, so a logged command or
+/// event never shows the word the account follows.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct SubscriptionWord(pub String);
+
+impl std::fmt::Debug for SubscriptionWord {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("<redacted>")
+    }
+}
+
 /// Commands for the extras area.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum ExtrasCmd {
@@ -306,6 +318,50 @@ pub enum ExtrasCmd {
         /// The number of characters kept per body.
         max_body: u32,
     },
+    /// Reads the message subscriptions of the account: answered with [`ExtrasEvt::Subscriptions`].
+    /// Empty while the MessageSubscriptions feature is off.
+    GetSubscriptions {
+        /// Correlates the answer.
+        request: RequestId,
+    },
+    /// Subscribes to a word in a joined room: the messages of the room that contain it (case
+    /// insensitive) are kept as matches. The messages of the last `days` days are looked up at
+    /// once (`0` means no limit). A word already subscribed in the room is not added again: the
+    /// answer is the list as it is. Answered with [`ExtrasEvt::Subscriptions`] (the list after the
+    /// change).
+    AddSubscription {
+        /// Correlates the answer.
+        request: RequestId,
+        /// The room to follow. It must be a joined room of the account.
+        room: RoomId,
+        /// The word, at most [`SUBSCRIPTION_WORD_MAX_CHARS`] characters once trimmed.
+        word: SubscriptionWord,
+        /// The look-back, in days: `0` means no limit.
+        days: u32,
+    },
+    /// Removes a subscription and its matches. Answered with [`ExtrasEvt::Subscriptions`].
+    RemoveSubscription {
+        /// Correlates the answer.
+        request: RequestId,
+        /// The subscription to remove.
+        id: u64,
+    },
+    /// Marks the matches of a subscription as seen: from now on, only the matches that arrive later
+    /// count as new. Answered with [`ExtrasEvt::Subscriptions`].
+    MarkSubscriptionSeen {
+        /// Correlates the answer.
+        request: RequestId,
+        /// The subscription.
+        id: u64,
+    },
+    /// Reads the matches of a subscription, newest first: answered with
+    /// [`ExtrasEvt::SubscriptionMatches`].
+    GetSubscriptionMatches {
+        /// Correlates the answer.
+        request: RequestId,
+        /// The subscription.
+        id: u64,
+    },
 }
 
 /// Events from the extras area.
@@ -438,6 +494,93 @@ pub enum ExtrasEvt {
         /// The number of characters kept per body.
         max_body: u32,
     },
+    /// The message subscriptions of the account, in creation order. `request` is `Some` when it
+    /// answers a command. It is `None` when pushed after login, when the MessageSubscriptions
+    /// feature changes, when a match changes, or empty at logout.
+    Subscriptions {
+        /// The request being answered, if any.
+        request: Option<RequestId>,
+        /// The subscriptions, with their counts.
+        subscriptions: Vec<Subscription>,
+    },
+    /// The matches of one subscription, newest first, within its look-back window.
+    SubscriptionMatches {
+        /// The request being answered.
+        request: RequestId,
+        /// The subscription.
+        id: u64,
+        /// The matches, newest first.
+        matches: Vec<SubscriptionMatch>,
+    },
+}
+
+/// The look-back of a new subscription when the UI does not choose one, in days.
+pub const SUBSCRIPTION_DEFAULT_DAYS: u32 = 7;
+/// The longest word of a subscription, in characters, once trimmed.
+pub const SUBSCRIPTION_WORD_MAX_CHARS: u32 = 100;
+
+/// A word the account follows in one room (MessageSubscriptions). The counts are for the look-back
+/// window of the subscription. Its `Debug` prints the IDs and the word length, never the word.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub struct Subscription {
+    /// The subscription's ID, for the other commands.
+    pub id: u64,
+    /// The room the word is followed in.
+    pub room: RoomId,
+    /// The name of the room, or its ID when the client does not know the name.
+    pub room_name: String,
+    /// The word as it was added (trimmed, the case kept).
+    pub word: SubscriptionWord,
+    /// The look-back, in days: `0` means no limit.
+    pub days: u32,
+    /// The matches within the window.
+    pub total: u32,
+    /// The matches within the window that arrived after the subscription was last marked seen.
+    pub new: u32,
+}
+
+impl std::fmt::Debug for Subscription {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Subscription")
+            .field("id", &self.id)
+            .field("room", &self.room)
+            .field("word_len", &self.word.0.chars().count())
+            .field("days", &self.days)
+            .field("total", &self.total)
+            .field("new", &self.new)
+            .finish()
+    }
+}
+
+/// A message that matched a subscription. Its `Debug` prints the IDs and the body length, never
+/// the text.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub struct SubscriptionMatch {
+    /// The matching message (for an edit: the original message, with the edited text).
+    pub event: EventId,
+    /// The room of the message.
+    pub room: RoomId,
+    /// The sender of the message.
+    pub sender: UserId,
+    /// The display name of the sender in the room, when the client knows it.
+    pub sender_name: Option<String>,
+    /// The plain text, cut to the first 2000 characters.
+    pub body: String,
+    /// When the message was sent (`origin_server_ts`), in milliseconds since the Unix epoch.
+    pub timestamp_ms: u64,
+}
+
+impl std::fmt::Debug for SubscriptionMatch {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SubscriptionMatch")
+            .field("event", &self.event)
+            .field("room", &self.room)
+            .field("sender", &self.sender)
+            .field("has_sender_name", &self.sender_name.is_some())
+            .field("body_len", &self.body.chars().count())
+            .field("timestamp_ms", &self.timestamp_ms)
+            .finish()
+    }
 }
 
 /// The smallest number of messages the message log keeps (`SetLoggerLimits` is clamped to it).
@@ -728,6 +871,52 @@ mod tests {
         let line = format!("{message:?}");
         assert!(!line.contains("secret"), "{line}");
         assert!(line.contains("body_len: 12"), "{line}");
+    }
+
+    #[test]
+    fn a_subscription_debug_does_not_show_the_word() {
+        let subscription = Subscription {
+            id: 3,
+            room: RoomId::from("!room:example.org"),
+            room_name: "Room".to_owned(),
+            word: SubscriptionWord("secretword".to_owned()),
+            days: 7,
+            total: 2,
+            new: 1,
+        };
+        let line = format!("{subscription:?}");
+        assert!(!line.contains("secretword"), "{line}");
+        assert!(line.contains("word_len: 10"), "{line}");
+    }
+
+    #[test]
+    fn a_subscription_word_debug_is_redacted() {
+        let word = SubscriptionWord("secretword".to_owned());
+        assert_eq!(format!("{word:?}"), "<redacted>");
+        let command = ExtrasCmd::AddSubscription {
+            request: RequestId::next(),
+            room: RoomId::from("!room:example.org"),
+            word,
+            days: 7,
+        };
+        let line = format!("{command:?}");
+        assert!(!line.contains("secretword"), "{line}");
+    }
+
+    #[test]
+    fn a_subscription_match_debug_does_not_show_the_body() {
+        let found = SubscriptionMatch {
+            event: EventId::from("$event:example.org"),
+            room: RoomId::from("!room:example.org"),
+            sender: UserId::from("@alice:example.org"),
+            sender_name: Some("Alice".to_owned()),
+            body: "secret words".to_owned(),
+            timestamp_ms: 1,
+        };
+        let line = format!("{found:?}");
+        assert!(!line.contains("secret"), "{line}");
+        assert!(line.contains("body_len: 12"), "{line}");
+        assert!(line.contains("has_sender_name: true"), "{line}");
     }
 
     #[test]

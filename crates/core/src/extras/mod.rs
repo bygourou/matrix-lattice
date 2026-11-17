@@ -10,6 +10,7 @@ mod saved;
 mod sections;
 mod status;
 mod store;
+mod subscriptions;
 
 pub use error::ExtrasError;
 pub use store::ExtrasStore;
@@ -124,6 +125,24 @@ impl AreaHandler for ExtrasHandler {
                 max_entries,
                 max_body,
             } => logger::set_limits(&self.state, request, max_entries, max_body, ctx).await,
+            ExtrasCmd::GetSubscriptions { request } => {
+                subscriptions::get(&self.state, request, ctx).await
+            }
+            ExtrasCmd::AddSubscription {
+                request,
+                room,
+                word,
+                days,
+            } => subscriptions::add(&self.state, request, room, word, days, ctx).await,
+            ExtrasCmd::RemoveSubscription { request, id } => {
+                subscriptions::remove(&self.state, request, id, ctx).await
+            }
+            ExtrasCmd::MarkSubscriptionSeen { request, id } => {
+                subscriptions::mark_seen(&self.state, request, id, ctx).await
+            }
+            ExtrasCmd::GetSubscriptionMatches { request, id } => {
+                subscriptions::matches(&self.state, request, id, ctx).await
+            }
         }
     }
 
@@ -131,5 +150,6 @@ impl AreaHandler for ExtrasHandler {
         features::watch(&self.state, ctx);
         pinned::watch(&self.state, ctx);
         logger::watch(&self.state, ctx);
+        subscriptions::watch(&self.state, ctx);
     }
 }
