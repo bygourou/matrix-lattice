@@ -5,13 +5,21 @@
 use lattice_core::api::media::{MediaRef, UrlPreview};
 use lattice_core::api::timeline::{
     EventItem, EventKey, FileInfo, ImageInfo, MembershipChange, MembershipKind, MessageContent,
-    MessageKind, Poll, PollAnswer, PollKind, ProfileChange, StateChange, TimelineContent,
-    TimelineItem, TimelineItemId, TimelineItemKind, VideoInfo, VirtualItem,
+    MessageKind, Poll, PollAnswer, PollKind, ProfileChange, ReactionGroup, StateChange,
+    TimelineContent, TimelineItem, TimelineItemId, TimelineItemKind, VideoInfo, VirtualItem,
 };
 use lattice_core::api::{EventId, MxcUri, UserId};
 
 /// A blurhash of a small gradient, for the picture placeholder.
 const BLURHASH: &str = "LEHV6nWB2yk8pyo0adR*.7kCMdnj";
+
+/// The custom emoji of the `custom_emoji` fixture whose image is loaded (the others stay text).
+const LOADED_EMOJI: &[&str] = &["mxc://example.org/party"];
+
+/// The custom emoji URIs whose image the page answers with, as the core would after a fetch.
+pub fn loaded_emoji() -> &'static [&'static str] {
+    LOADED_EMOJI
+}
 
 /// Id of the first row of the membership run of the `memberships` fixtures.
 pub fn group_first() -> TimelineItemId {
@@ -37,6 +45,7 @@ pub fn items(name: &str) -> Vec<TimelineItem> {
         "link_previews" | "link_previews_disabled" => link_previews(),
         "link_previews_image" => link_previews_image(),
         "locations" => locations(),
+        "custom_emoji" => custom_emoji(),
         "poll_disclosed"
         | "poll_disclosed_voted"
         | "poll_undisclosed"
@@ -293,6 +302,62 @@ fn formatted(id: &str, sender: &str, name: Option<&str>, body: &str, html: &str)
             kind: MessageKind::Text,
         }),
     )
+}
+
+/// Custom emoji: one between words, two alone (drawn big), one whose image does not load (its
+/// text shows), and a message with reactions by a custom emoji (loaded), by a missing one and by
+/// a Unicode emoji.
+fn custom_emoji() -> Vec<TimelineItem> {
+    let party = "<img data-mx-emoticon src=\"mxc://example.org/party\" alt=\":party:\">";
+    let missing = "<img data-mx-emoticon src=\"mxc://example.org/missing\" alt=\":missing:\">";
+    let mut reacted = message("reacted", "@alice:example.org", Some("Alice"), "Nice work");
+    with_reactions(
+        &mut reacted,
+        &[
+            "mxc://example.org/party",
+            "mxc://example.org/missing",
+            "\u{1F44D}",
+        ],
+    );
+    vec![
+        formatted(
+            "inline",
+            "@alice:example.org",
+            Some("Alice"),
+            ":party: hi there",
+            &format!("<p>Hi {party} there</p>"),
+        ),
+        formatted(
+            "big",
+            "@bob:example.org",
+            None,
+            ":party::party:",
+            &format!("<p>{party}{party}</p>"),
+        ),
+        formatted(
+            "unloaded",
+            "@bob:example.org",
+            None,
+            ":missing: text",
+            &format!("<p>Text {missing} stays</p>"),
+        ),
+        reacted,
+    ]
+}
+
+/// Sets the reactions of `item`: one group per key, by Alice, not by the user.
+fn with_reactions(item: &mut TimelineItem, keys: &[&str]) {
+    let TimelineItemKind::Event(event) = &mut item.kind else {
+        return;
+    };
+    event.reactions = keys
+        .iter()
+        .map(|key| ReactionGroup {
+            key: (*key).to_owned(),
+            senders: vec![UserId::from("@alice:example.org")],
+            reacted_by_me: false,
+        })
+        .collect();
 }
 
 /// Thirteen membership changes naming many people, an undecryptable message with a long

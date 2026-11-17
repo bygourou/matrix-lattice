@@ -534,5 +534,17 @@ dehydrated devices.
   Escape); the keyboard tab lists the supported ones. Modifiers now match exactly. Gaps: many
   Element actions unsupported (format keys, space switching, landmarks, scroll, call keys); no
   meta flag (macOS Cmd+, for settings); Ctrl+Shift+U does nothing in a thread composer.
-- [ ] **F56 Custom emoji, read-only** (3.19): MSC2545 image packs and inline `:shortcode:` images.
-- [ ] **F57 Proxy and certificates** (7.15): system/custom proxy setting, platform verifier.
+- [x] **F56 Custom emoji, read-only** (3.19): MSC2545 image packs and inline `:shortcode:` images.
+  Done: `MediaRef::plain(mxc)` (core builds the SDK source); a bounded per-screen emoji cache
+  (96 px thumbnails, one fetch per mxc, first frame); `img[data-mx-emoticon]` drawn inline over a
+  placeholder span (big in emoji-only bodies, `:label:` while loading or on failure); mxc
+  reaction keys drawn as images in the usual pill, a neutral placeholder until loaded. Gaps:
+  image packs (`im.ponies.*`) are not read (only needed to send or pick); no animation.
+- [x] **F57 Proxy and certificates** (7.15): system/custom proxy setting, platform verifier.
+  Done: device setting `Lattice.proxyUrl` (Settings → Desktop → Network, http/https only,
+  `check_proxy_url` in core::api, "Restart to apply"), read at start into `CoreConfig.proxy` and
+  applied to every Matrix client (login, register, SSO, OIDC, server info, session). Findings:
+  reqwest 0.13's `rustls` feature already verifies with the OS store (rustls-platform-verifier),
+  and env proxies (HTTP(S)_PROXY, NO_PROXY) are honoured; a custom proxy replaces them. Gaps:
+  SOCKS (needs reqwest `socks`, W9 declined); OS proxy settings on macOS/Windows (reqwest
+  `system-proxy` is off); GIF search and autocorrect clients ignore the custom proxy.

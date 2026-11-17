@@ -75,10 +75,10 @@ passed sanitised (ammonia allow-list from element-web `HtmlUtils`), rendering is
   `m.mentions`, intentional mentions on send. Done (`timeline/compose.rs`).
 - [x] **3.18 Jump to date & unread** (M3) — `/timestamp_to_event`, jump to first unread.
   Done in W11 F34/F38/F42 (also from thread day separators).
-- [ ] **3.19 Stickers & custom emoji (read-only)** (M3) — render received stickers and
+- [x] **3.19 Stickers & custom emoji (read-only)** (M3) — render received stickers and
   MSC2545 image packs; sending stickers out of scope (widget).
-  Gap (wave 9 audit): stickers render (media tiles); MSC2545 custom emoji (`:shortcode:` images in
-  bodies, room/user image packs) are not read or shown.
+  Done: stickers (media tiles); custom emoji inline and in reactions (W11 F56). Gap: the image
+  pack events themselves are not read (no picker or sending).
 - [x] **3.20 Internal event taps** (M2) — fill `ctx.taps()` (W0.3): every decrypted
   `m.room.message` (with edits applied) and `m.room.redaction` seen by sync, via
   `Client::add_event_handler`, for W10.8/10.10a. Done: tests with mock sync.

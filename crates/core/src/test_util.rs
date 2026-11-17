@@ -65,6 +65,7 @@ pub fn test_config(dir: &Path) -> CoreConfig {
         cache_dir: dir.join("cache"),
         secrets: Arc::new(MemorySecrets::default()),
         url_opener: Arc::new(RecordingOpener::default()),
+        proxy: None,
     }
 }
 

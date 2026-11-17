@@ -8,7 +8,9 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use lattice_core::Core;
-use lattice_core::api::settings::{HARDWARE_ACCELERATION, SPELL_CHECK, SPELL_CHECK_LANGUAGES};
+use lattice_core::api::settings::{
+    HARDWARE_ACCELERATION, PROXY_URL, SPELL_CHECK, SPELL_CHECK_LANGUAGES,
+};
 use lattice_core::ports::CoreConfig;
 use platform::cli::CliArgs;
 use platform::dialogs::{FileDialogs, SystemDialogs};
@@ -87,6 +89,10 @@ fn main() -> anyhow::Result<()> {
     let spell_languages = desktop::stored_languages(
         lattice_core::settings::read_device_value(&paths.data_dir, SPELL_CHECK_LANGUAGES).as_ref(),
     );
+    // A proxy is applied when the Matrix clients are built: a change needs a restart. Core ignores
+    // a value it cannot use.
+    let proxy = lattice_core::settings::read_device_value(&paths.data_dir, PROXY_URL)
+        .and_then(|value| value.as_str().map(str::to_owned));
     let state_file = platform::window::state_path(&config_dir);
     let start_hidden = platform::window::start_hidden(cli.start_hidden, start_minimised);
     let initial = platform::window::sanitise(platform::window::load(&state_file), &[]);
@@ -99,6 +105,7 @@ fn main() -> anyhow::Result<()> {
         cache_dir: paths.cache_dir,
         secrets: platform::secrets::system_store(),
         url_opener: Arc::new(SystemOpener),
+        proxy,
     };
     let (core, shutdown) = Core::start_with_shutdown(config);
     // The UI drops its handle when the window closes. This clone keeps the command channel open

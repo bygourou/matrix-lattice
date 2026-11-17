@@ -18,6 +18,7 @@ use ui::screens::room::tiles;
 use ui::widgets::rich_text::parse;
 
 use crate::fixtures::screens::room_tiles as fixtures;
+use crate::fixtures::widgets::rich_text::emoji_picture;
 use crate::registry::{Page, PageMsg, PageView};
 
 /// The page, with fixtures `messages` (text, formatted text, emote, notice, picture, file,
@@ -65,6 +66,7 @@ pub fn page() -> Page {
             "poll_multi",
             "poll_pending_move",
             "day_menu_open",
+            "custom_emoji",
         ],
         build,
     }
@@ -119,6 +121,7 @@ fn tiles_page(fixture: &str, ext: Extensions) -> TilesPage {
         let id = item.id.clone();
         let _ = state.update(tiles::Message::Parsed { id, html, doc });
     }
+    answer_emoji(&mut state);
     if fixture == "memberships_expanded" {
         let _ = state.update(tiles::Message::ToggleGroup(fixtures::group_first()));
     }
@@ -151,6 +154,18 @@ fn answer_previews(state: &mut tiles::State) {
                 preview,
             }));
         }
+    }
+}
+
+/// Answers the custom emoji requests of the tile state for the loaded ones, with a picture, as
+/// the core does after a fetch. The others stay text. The requests were queued by the syncs and
+/// the parses, and are not sent anywhere.
+fn answer_emoji(state: &mut tiles::State) {
+    for uri in fixtures::loaded_emoji() {
+        let _ = state.update(tiles::Message::Emoji(
+            (*uri).to_owned(),
+            Some(emoji_picture()),
+        ));
     }
 }
 
@@ -375,6 +390,15 @@ mod tests {
     fn redacted_shows_the_notice() {
         let out = dump("redacted");
         assert!(out.contains("Message deleted"), "{out}");
+    }
+
+    #[test]
+    fn custom_emoji_reactions_show_their_key_only_while_not_loaded() {
+        // The loaded custom emoji is drawn as its picture (not in the text dump); the one that is
+        // not loaded shows a placeholder, never its mxc URI. The Unicode emoji stays text.
+        let out = dump("custom_emoji");
+        assert!(!out.contains("mxc://"), "{out}");
+        assert!(out.contains("\u{1F44D} 1"), "{out}");
     }
 
     #[test]

@@ -337,6 +337,18 @@ pub(super) fn decode_picture(bytes: &[u8]) -> Option<Player> {
     Player::new(vec![frame])
 }
 
+/// The first frame of the picture in `bytes`, for a custom emoji: an animation shows its first
+/// frame only. `None` when it does not decode, or when its header is over [`MAX_PIXELS`].
+pub fn decode_first_frame(bytes: &[u8]) -> Option<Handle> {
+    let (width, height) = reader(bytes)?.into_dimensions().ok()?;
+    if !within_pixel_limit(width, height) {
+        return None;
+    }
+    let rgba = reader(bytes)?.decode().ok()?.into_rgba8();
+    let (width, height) = rgba.dimensions();
+    Some(Handle::from_rgba(width, height, rgba.into_raw()))
+}
+
 /// A reader of `bytes` with the format guessed from the content and the allocation capped at
 /// [`MAX_ALLOC`]. The GIF decoder of the animation path gets the same cap; the WebP decoder has
 /// no limits in image 0.25 (see `animation::decode_animation`).

@@ -122,12 +122,13 @@ pub(super) async fn throwaway_client(
     homeserver_url: &str,
     ctx: &CoreCtx,
 ) -> Result<Client, SessionError> {
-    Ok(
-        store::login_client_builder(login::exclude_insecure_devices(ctx).await)
-            .homeserver_url(homeserver_url)
-            .build()
-            .await?,
+    Ok(store::login_client_builder(
+        login::exclude_insecure_devices(ctx).await,
+        ctx.config().proxy.as_deref(),
     )
+    .homeserver_url(homeserver_url)
+    .build()
+    .await?)
 }
 
 /// The pending registration of a new start: the throwaway client, and no stage yet.

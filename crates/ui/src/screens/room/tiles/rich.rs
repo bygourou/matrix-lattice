@@ -9,6 +9,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
+use iced::widget::image::Handle;
 use iced::widget::text;
 use iced::{Element, Task};
 use lattice_core::api::timeline::{
@@ -20,7 +21,7 @@ use super::Message;
 use super::message;
 use super::state;
 use crate::theme::Tokens;
-use crate::widgets::rich_text::{Doc, Target, parse, rich_text};
+use crate::widgets::rich_text::{Doc, Target, parse, rich_text_with_emoji};
 
 /// The parsed documents of the messages, the spoilers the user revealed, and the parses in
 /// progress.
@@ -204,15 +205,17 @@ fn push_escaped(out: &mut String, ch: char) {
 
 /// The body of a text, notice or emote message: its rich text once parsed, else its plain
 /// text (an emote is `* name body`). A notice is drawn in the secondary colour when it is plain.
+/// `emoji` is the loaded image of a custom emoji (see `rich_text_with_emoji`).
 pub fn body<'a>(
     cache: &'a Cache,
     item: &'a TimelineItem,
     event: &'a EventItem,
+    emoji: &dyn Fn(&str) -> Option<Handle>,
     tokens: &Tokens,
 ) -> Element<'a, Message> {
     let id = &item.id;
     if let Some(doc) = cache.doc(id) {
-        return rich_text(
+        return rich_text_with_emoji(
             doc,
             move |spoiler| cache.is_revealed(id, spoiler),
             move |target| match target {
@@ -220,6 +223,7 @@ pub fn body<'a>(
                 Target::Href(url) if super::is_permalink(&url) => Message::OpenPermalink(url),
                 Target::Href(url) => Message::OpenLink(url),
             },
+            emoji,
         );
     }
     let colour = match &event.content {

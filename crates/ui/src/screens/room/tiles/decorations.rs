@@ -5,7 +5,9 @@
 //! has nothing to show. Clicks produce a [`Message`], which the tiles turn into a core command
 //! with [`command`].
 
-use iced::widget::{column, container, progress_bar, row, space, text};
+use iced::widget::button::Status as ButtonStatus;
+use iced::widget::image::Handle;
+use iced::widget::{column, container, image, progress_bar, row, space, text};
 use iced::{Alignment, Border, Color, Element, Length};
 use lattice_core::api::crypto::{EventShield, ShieldReason};
 use lattice_core::api::timeline::{
@@ -18,6 +20,7 @@ use crate::app;
 use crate::screens::room;
 use crate::t;
 use crate::theme::Tokens;
+use crate::widgets::accessible;
 use crate::widgets::avatar::{self, Avatar};
 use crate::widgets::button::{self, Kind, Size};
 use crate::widgets::icon::{self, Icon};
@@ -187,16 +190,18 @@ fn shield_text(reason: ShieldReason) -> String {
 /// under the body. `upload` is the percent of the attachment being uploaded, if any.
 /// `thread_link` is whether the thread summary link is drawn (not in the thread view).
 /// `show_receipts` is whether the read receipt avatars are drawn (the account setting).
+/// `emoji` is the loaded image of a custom emoji, for the reaction keys that are `mxc://` URIs.
 pub fn below<'a>(
     event: &EventItem,
     upload: Option<u32>,
     thread_link: bool,
     show_receipts: bool,
+    emoji: &dyn Fn(&str) -> Option<Handle>,
     tokens: &Tokens,
 ) -> Option<Element<'a, app::Message>> {
     let mut lines: Vec<Element<'a, app::Message>> = Vec::new();
     if !event.reactions.is_empty() {
-        lines.push(reactions(&event.key, &event.reactions, tokens));
+        lines.push(reactions(&event.key, &event.reactions, emoji, tokens));
     }
     if let Some(line) =
         visible_send_state(event).and_then(|state| send_status(event, state, upload, tokens))
@@ -219,26 +224,93 @@ pub fn below<'a>(
 fn reactions<'a>(
     key: &EventKey,
     groups: &[ReactionGroup],
+    emoji: &dyn Fn(&str) -> Option<Handle>,
     tokens: &Tokens,
 ) -> Element<'a, app::Message> {
     let pills: Vec<Element<'a, app::Message>> = groups
         .iter()
-        .map(|group| reaction_pill(key, group))
+        .map(|group| reaction_pill(key, group, emoji, tokens))
         .collect();
     row(pills).spacing(tokens.space.x1).into()
 }
 
-/// One reaction: `key count`, highlighted when the user reacted with it.
-fn reaction_pill<'a>(key: &EventKey, group: &ReactionGroup) -> Element<'a, app::Message> {
-    let label = format!("{} {}", group.key, group.senders.len());
+/// One reaction: `key count`, highlighted when the user reacted with it. A custom emoji key is
+/// drawn as its image while it is loaded, else as a neutral placeholder: its key is never shown.
+fn reaction_pill<'a>(
+    key: &EventKey,
+    group: &ReactionGroup,
+    emoji: &dyn Fn(&str) -> Option<Handle>,
+    tokens: &Tokens,
+) -> Element<'a, app::Message> {
     let kind = if group.reacted_by_me {
         Kind::Primary
     } else {
         Kind::Secondary
     };
     let toggle = wrap(Message::ToggleReaction(key.clone(), group.key.clone()));
-    let pill = button::sized(kind, &label, Some(toggle), Size::Small);
+    let count = group.senders.len();
+    let pill: Element<'a, app::Message> = if group.key.starts_with("mxc://") {
+        let picture = match reaction_image(&group.key, emoji) {
+            Some(handle) => image(handle)
+                .height(Length::Fixed(tokens.font.size_body_md))
+                .into(),
+            None => emoji_placeholder(tokens),
+        };
+        custom_pill(picture, count, kind, toggle, tokens)
+    } else {
+        let label = format!("{} {}", group.key, count);
+        button::sized(kind, &label, Some(toggle), Size::Small).into()
+    };
     tooltip::tooltip(pill, &reactions_tooltip(&group.senders), Position::Top)
+}
+
+/// The image of a reaction whose key is a custom emoji (`mxc://`), once it is loaded. `None` for
+/// a text key, and while the emoji loads or when it failed: the pill then shows a placeholder.
+pub fn reaction_image(key: &str, emoji: &dyn Fn(&str) -> Option<Handle>) -> Option<Handle> {
+    if key.starts_with("mxc://") {
+        emoji(key)
+    } else {
+        None
+    }
+}
+
+/// The neutral stand-in of a custom emoji that is not loaded: a rounded square the size of the
+/// image, on a subtle background, named "Custom emoji" for accessibility.
+fn emoji_placeholder<'a>(tokens: &Tokens) -> Element<'a, app::Message> {
+    let side = tokens.font.size_body_md;
+    let background = tokens.colors.bg_subtle_primary;
+    let radius = tokens.radius.md;
+    let square = container(space().width(side).height(side)).style(move |_| container::Style {
+        background: Some(background.into()),
+        border: Border {
+            radius: radius.into(),
+            ..Border::default()
+        },
+        ..container::Style::default()
+    });
+    accessible::labelled(square, &t!("w11-custom-emoji"))
+}
+
+/// A reaction pill around `picture` (the image of a custom emoji, or its placeholder): the look
+/// of a pill of `kind` (see [`button::sized_content`]), the count after the picture, and a click
+/// on any of it toggles the reaction.
+fn custom_pill<'a>(
+    picture: Element<'a, app::Message>,
+    count: usize,
+    kind: Kind,
+    on_press: app::Message,
+    tokens: &Tokens,
+) -> Element<'a, app::Message> {
+    let (_, ink) = button::status_colours(tokens, kind, ButtonStatus::Active);
+    let content = row![
+        picture,
+        text(count.to_string())
+            .size(tokens.font.size_body_md)
+            .color(ink)
+    ]
+    .spacing(tokens.space.x1)
+    .align_y(Alignment::Center);
+    button::sized_content(kind, content, Some(on_press), Size::Small).into()
 }
 
 /// The tooltip of a reaction: up to five senders, then "and N others".
@@ -530,6 +602,14 @@ mod tests {
     fn failed_unrecoverable_offers_no_retry() {
         assert_eq!(failed_actions(true), (true, true));
         assert_eq!(failed_actions(false), (false, true));
+    }
+
+    #[test]
+    fn reaction_image_is_only_for_a_loaded_custom_emoji_key() {
+        let loaded = |mxc: &str| (mxc == "mxc://h/e").then(|| Handle::from_rgba(1, 1, vec![0; 4]));
+        assert!(reaction_image("mxc://h/e", &loaded).is_some());
+        assert!(reaction_image("mxc://h/other", &loaded).is_none());
+        assert!(reaction_image("👍", &loaded).is_none());
     }
 
     #[test]

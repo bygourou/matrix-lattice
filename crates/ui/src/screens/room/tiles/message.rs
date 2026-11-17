@@ -4,6 +4,7 @@
 
 use std::collections::HashSet;
 
+use iced::widget::image::Handle;
 use iced::widget::{column, container, row, text};
 use iced::{Background, Color, Element, Length, Padding};
 use lattice_core::api::timeline::{
@@ -39,27 +40,30 @@ const TIMESTAMP_WIDTH: f32 = 46.0;
 pub const RUN_GAP_MS: u64 = 5 * 60 * 1000;
 
 /// Where a message row sits: `continuation` is whether it continues the run of its sender (no
-/// sender line above it), `hovered` whether the pointer is over it.
+/// sender line above it), `hovered` whether the pointer is over it, `thread_link` whether it
+/// offers its thread summary link (not in the thread view).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Place {
     /// The row continues the run of its sender.
     pub continuation: bool,
     /// The pointer is over the row.
     pub hovered: bool,
+    /// The row offers its thread summary link.
+    pub thread_link: bool,
 }
 
 /// A message tile: `body` (the rich text, the picture, the file) under the sender when `place`
 /// is not a continuation. The time of the first line is shown in the gutter while the row is
 /// hovered, and on every row when the account shows every timestamp (`prefs`).
-/// `upload` is the percent of an attachment being sent, shown under the body. `thread_link` is
-/// whether the row offers its thread summary link (not in the thread view).
+/// `upload` is the percent of an attachment being sent, shown under the body. `emoji` is the
+/// loaded image of a custom emoji, for the reaction keys that are `mxc://` URIs.
 pub fn view<'a>(
     event: &'a EventItem,
     place: Place,
     body: Element<'a, app::Message>,
     upload: Option<u32>,
-    thread_link: bool,
     prefs: &DisplayPrefs,
+    emoji: &dyn Fn(&str) -> Option<Handle>,
     tokens: &Tokens,
 ) -> Element<'a, app::Message> {
     let colours = &tokens.colors;
@@ -86,8 +90,9 @@ pub fn view<'a>(
     lines = lines.push(body_row).push(decorations::below(
         event,
         upload,
-        thread_link,
+        place.thread_link,
         prefs.show_read_receipts,
+        emoji,
         tokens,
     ));
     let show_time = place.hovered || prefs.always_show_timestamps;
