@@ -11,6 +11,7 @@
 
 pub mod decorations;
 mod link_preview;
+pub mod location;
 mod media;
 mod message;
 mod notice;
@@ -587,7 +588,16 @@ impl State {
             MessageKind::File(info) | MessageKind::Audio(info) => {
                 file_row(info, &message.body, downloadable.then_some(&event.key))
             }
-            MessageKind::Other { .. } | MessageKind::Location { .. } => plain_body(event, tokens),
+            MessageKind::Location {
+                geo_uri,
+                description,
+            } => location::view(
+                message::body(event),
+                geo_uri,
+                description.as_deref(),
+                tokens,
+            ),
+            MessageKind::Other { .. } => plain_body(event, tokens),
         }
     }
 

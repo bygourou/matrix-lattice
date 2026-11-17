@@ -300,6 +300,9 @@ pub enum Message {
     PickFiles,
     /// "Poll" in the attach menu: closes the menu and asks the app to open the create poll dialog.
     CreatePoll,
+    /// "Location" in the attach menu: closes the menu and asks the app to open the share location
+    /// dialog.
+    ShareLocation,
     /// The formatting button: shows the format bar, or hides it when it is shown.
     ToggleFormatting,
     /// A button of the format bar: applies the format to the selection.
@@ -335,6 +338,8 @@ pub enum Intent {
     PickFiles,
     /// "Poll" was picked in the attach menu: the app opens the create poll dialog.
     CreatePoll,
+    /// "Location" was picked in the attach menu: the app opens the share location dialog.
+    ShareLocation,
     /// `/help` was sent: the app opens the command help dialog.
     ShowHelp,
     /// `/roomavatar` was sent: the app asks for a picture and sets it as the avatar of the room.
@@ -748,6 +753,11 @@ impl State {
                 self.intents.push(Intent::CreatePoll);
                 Task::none()
             }
+            Message::ShareLocation => {
+                self.attach_open = false;
+                self.intents.push(Intent::ShareLocation);
+                Task::none()
+            }
             Message::ToggleFormatting => {
                 self.show_formatting = !self.show_formatting;
                 Task::none()
@@ -1059,9 +1069,12 @@ impl State {
             )
             .width(Length::Fill)
             .into(),
-            button::tertiary::<app::Message>(&t!("w6-composer-attach-location"), None)
-                .width(Length::Fill)
-                .into(),
+            button::tertiary(
+                &t!("w6-composer-attach-location"),
+                Some(app::Message::Composer(Message::ShareLocation)),
+            )
+            .width(Length::Fill)
+            .into(),
             button::tertiary::<app::Message>(&t!("w6-composer-attach-voice"), None)
                 .width(Length::Fill)
                 .into(),
@@ -2519,6 +2532,30 @@ mod tests {
             state.take_intents().as_slice(),
             [Intent::CreatePoll]
         ));
+    }
+
+    #[test]
+    fn location_menu_entry_queues_share_location_intent() {
+        let mut state = open();
+        let _ = state.update(Message::ToggleAttachMenu);
+        let _ = state.update(Message::ShareLocation);
+        assert!(!state.attach_open, "a pick closes the menu");
+        assert!(matches!(
+            state.take_intents().as_slice(),
+            [Intent::ShareLocation]
+        ));
+    }
+
+    #[test]
+    fn location_is_offered_in_a_thread() {
+        let mut state = open();
+        state.set_thread(Some(room()), Some(EventId::from("$root")));
+        let _ = state.update(Message::ToggleAttachMenu);
+        let _ = state.update(Message::ShareLocation);
+        assert!(
+            matches!(state.take_intents().as_slice(), [Intent::ShareLocation]),
+            "the location is offered in a thread"
+        );
     }
 
     #[test]

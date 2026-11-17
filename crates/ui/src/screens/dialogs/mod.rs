@@ -6,6 +6,7 @@ pub mod create_room;
 pub mod explore_rooms;
 pub mod quick_switcher;
 pub mod room_preview;
+pub mod share_room;
 pub mod start_dm;
 
 use iced::{Element, Task};
@@ -22,6 +23,8 @@ pub enum Kind {
     ExploreRooms,
     /// The room preview of an alias link (F41a).
     RoomPreview,
+    /// The share-room dialog (F54).
+    ShareRoom,
 }
 
 /// How a dialog ended, for the app to act on.
@@ -35,6 +38,8 @@ pub enum Finished {
     ExploreRooms(explore_rooms::Outcome),
     /// The room preview ended.
     RoomPreview(room_preview::Outcome),
+    /// The share-room dialog ended.
+    ShareRoom(share_room::Outcome),
 }
 
 /// Screen state: one field per dialog.
@@ -50,6 +55,8 @@ pub struct State {
     pub explore_rooms: explore_rooms::State,
     /// The room preview of an alias link (F41a).
     pub room_preview: room_preview::State,
+    /// The share-room dialog (F54).
+    pub share_room: share_room::State,
 }
 
 /// Screen messages: one variant per dialog.
@@ -65,6 +72,8 @@ pub enum Message {
     ExploreRooms(explore_rooms::Message),
     /// A message of the room preview.
     RoomPreview(room_preview::Message),
+    /// A message of the share-room dialog.
+    ShareRoom(share_room::Message),
 }
 
 impl State {
@@ -82,7 +91,16 @@ impl State {
                 self.room_preview.update(m);
                 Task::none()
             }
+            Message::ShareRoom(m) => {
+                self.share_room.update(m);
+                Task::none()
+            }
         }
+    }
+
+    /// Takes the text a dialog asked to copy to the clipboard, if one did.
+    pub fn take_clipboard(&mut self) -> Option<String> {
+        self.share_room.take_clipboard()
     }
 
     /// Takes the commands the dialogs queued, each with the dialog that queued it.
@@ -112,6 +130,12 @@ impl State {
                 .into_iter()
                 .map(|command| (Kind::RoomPreview, command)),
         );
+        outbox.extend(
+            self.share_room
+                .take_outbox()
+                .into_iter()
+                .map(|command| (Kind::ShareRoom, command)),
+        );
         outbox
     }
 
@@ -121,6 +145,7 @@ impl State {
         self.start_dm.on_event(event);
         self.explore_rooms.on_event(event);
         self.room_preview.on_event(event);
+        self.share_room.on_event(event);
     }
 
     /// Tells the dialog that queued a command of `kind` that the command was not sent (no core
@@ -131,6 +156,7 @@ impl State {
             Kind::StartDm => self.start_dm.send_failed(),
             Kind::ExploreRooms => self.explore_rooms.send_failed(),
             Kind::RoomPreview => self.room_preview.send_failed(),
+            Kind::ShareRoom => self.share_room.send_failed(),
         }
     }
 
@@ -145,7 +171,10 @@ impl State {
         if let Some(outcome) = self.explore_rooms.take_outcome() {
             return Some(Finished::ExploreRooms(outcome));
         }
-        self.room_preview.take_outcome().map(Finished::RoomPreview)
+        if let Some(outcome) = self.room_preview.take_outcome() {
+            return Some(Finished::RoomPreview(outcome));
+        }
+        self.share_room.take_outcome().map(Finished::ShareRoom)
     }
 
     /// Renders the open dialog's body (the app wraps it in a modal).

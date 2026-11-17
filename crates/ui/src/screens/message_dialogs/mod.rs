@@ -11,6 +11,7 @@ pub mod end_poll;
 pub mod forward;
 pub mod help;
 pub mod report;
+pub mod share_location;
 pub mod source;
 
 use iced::Element;
@@ -42,6 +43,7 @@ enum Shown {
     CreatePoll,
     EditPoll,
     EndPoll,
+    ShareLocation,
     Help,
 }
 
@@ -62,6 +64,8 @@ pub struct State {
     create_poll: create_poll::State,
     /// The end poll dialog.
     end_poll: end_poll::State,
+    /// The share location dialog.
+    share_location: share_location::State,
     /// The command help dialog's text, built when it opens.
     help: help::Content,
 }
@@ -79,6 +83,8 @@ pub enum Message {
     CreatePoll(create_poll::Message),
     /// A message of the end poll dialog.
     EndPoll(end_poll::Message),
+    /// A message of the share location dialog.
+    ShareLocation(share_location::Message),
     /// A message of the command help dialog.
     Help(help::Message),
 }
@@ -143,6 +149,14 @@ impl State {
         self.shown = Some(Shown::EndPoll);
     }
 
+    /// Opens the share location dialog, for a new location in `room` (in the thread `thread`
+    /// when it is given).
+    pub fn open_share_location(&mut self, room: RoomId, thread: Option<EventId>) {
+        self.close();
+        self.share_location.open(room, thread);
+        self.shown = Some(Shown::ShareLocation);
+    }
+
     /// Closes the shown dialog. Commands already queued are still sent.
     pub fn close(&mut self) {
         self.shown = None;
@@ -152,6 +166,7 @@ impl State {
         self.report.close();
         self.create_poll.close();
         self.end_poll.close();
+        self.share_location.close();
     }
 
     /// Whether a dialog is shown.
@@ -189,6 +204,12 @@ impl State {
                     self.close();
                 }
             }
+            Some(Shown::ShareLocation) => {
+                self.share_location.on_event(event);
+                if self.share_location.is_done() {
+                    self.close();
+                }
+            }
             Some(Shown::Help) | None => {}
         }
     }
@@ -201,6 +222,7 @@ impl State {
         commands.extend(self.report.take_outbox());
         commands.extend(self.create_poll.take_outbox());
         commands.extend(self.end_poll.take_outbox());
+        commands.extend(self.share_location.take_outbox());
         commands
     }
 
@@ -213,10 +235,12 @@ impl State {
             Message::Report(report::Message::Cancel)
             | Message::CreatePoll(create_poll::Message::Cancel)
             | Message::EndPoll(end_poll::Message::Cancel)
+            | Message::ShareLocation(share_location::Message::Cancel)
             | Message::Help(help::Message::Close) => self.close(),
             Message::Report(m) => self.report.update(m),
             Message::CreatePoll(m) => self.create_poll.update(m),
             Message::EndPoll(m) => self.end_poll.update(m),
+            Message::ShareLocation(m) => self.share_location.update(m),
         }
     }
 
@@ -230,6 +254,7 @@ impl State {
             Some(Shown::CreatePoll) => t!("w11-poll-create-title"),
             Some(Shown::EditPoll) => t!("w11-poll-edit-title"),
             Some(Shown::EndPoll) => t!("w11-poll-end-title"),
+            Some(Shown::ShareLocation) => t!("w11-location-share-title"),
             Some(Shown::Help) => t!("w11-slash-help-title"),
             None => String::new(),
         }
@@ -246,6 +271,7 @@ impl State {
                 self.create_poll.view().map(Message::CreatePoll)
             }
             Some(Shown::EndPoll) => self.end_poll.view().map(Message::EndPoll),
+            Some(Shown::ShareLocation) => self.share_location.view().map(Message::ShareLocation),
             Some(Shown::Help) => help::view(&self.help).map(Message::Help),
             None => text("").into(),
         }
@@ -400,6 +426,35 @@ mod tests {
         state.open_create_poll(RoomId::from("!room:example.org"), None);
         assert_eq!(state.title(), t!("w11-poll-create-title"));
         state.update(Message::CreatePoll(create_poll::Message::Cancel));
+        assert!(!state.is_open());
+    }
+
+    #[test]
+    fn share_location_cancel_closes_the_dialog() {
+        let mut state = State::default();
+        state.open_share_location(RoomId::from("!room:example.org"), None);
+        assert_eq!(state.title(), t!("w11-location-share-title"));
+        state.update(Message::ShareLocation(share_location::Message::Cancel));
+        assert!(!state.is_open());
+    }
+
+    #[test]
+    fn shared_location_closes_the_dialog() {
+        let mut state = State::default();
+        state.open_share_location(RoomId::from("!room:example.org"), None);
+        state.update(Message::ShareLocation(
+            share_location::Message::PlaceChanged("1, 2".to_owned()),
+        ));
+        state.update(Message::ShareLocation(share_location::Message::Send));
+        let commands = state.take_outbox();
+        let request = match &commands[..] {
+            [Command::Timeline(TimelineCmd::SendLocation { request, .. })] => *request,
+            other => panic!("unexpected commands {other:?}"),
+        };
+        state.on_event(&Event::Timeline(TimelineEvt::Queued {
+            request,
+            room: RoomId::from("!room:example.org"),
+        }));
         assert!(!state.is_open());
     }
 

@@ -132,6 +132,8 @@ pub enum Intent {
     ExploreRooms,
     /// The room's "Settings" entry: the app opens the room settings dialog.
     OpenSettings(RoomId),
+    /// The room's "Copy room link" entry: the app copies the link of the room (F54).
+    CopyLink(RoomId),
     /// The header's bell: the app opens the notifications page of the right panel.
     OpenNotifications,
 }
@@ -287,6 +289,7 @@ impl State {
                     value,
                 }))
             }
+            RoomAction::CopyLink => self.intents.push(Intent::CopyLink(room)),
             RoomAction::Settings => self.intents.push(Intent::OpenSettings(room)),
             RoomAction::Leave => {
                 let name = self
@@ -954,6 +957,28 @@ mod tests {
         assert_eq!(
             state.take_intents(),
             vec![Intent::OpenSettings(RoomId::from("!a:x"))]
+        );
+    }
+
+    #[test]
+    fn copy_link_action_emits_copy_link() {
+        let mut state = with_rooms(&["!a:x"]);
+        let _task = state.update(Message::OpenMenu(
+            RoomId::from("!a:x"),
+            Point::new(10.0, 20.0),
+        ));
+        let _task = state.update(Message::MenuAction(
+            RoomId::from("!a:x"),
+            RoomAction::CopyLink,
+        ));
+        assert!(
+            !state.context_menu.is_open(),
+            "choosing an entry closes the menu"
+        );
+        assert!(state.take_outbox().is_empty());
+        assert_eq!(
+            state.take_intents(),
+            vec![Intent::CopyLink(RoomId::from("!a:x"))]
         );
     }
 

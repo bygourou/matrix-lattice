@@ -35,6 +35,7 @@ use crate::host::{
     ClipboardImage, Host, HostEvent, HostNotification, MediaKind, MediaList, WindowGeometry,
     WindowInit,
 };
+use crate::permalink;
 use crate::presence::{PresenceController, ResumeDetector};
 use crate::screens;
 use crate::screens::auth::Outcome as AuthOutcome;
@@ -43,6 +44,7 @@ use crate::screens::dialogs::create_room::Outcome as CreateRoomOutcome;
 use crate::screens::dialogs::explore_rooms::Outcome as ExploreRoomsOutcome;
 use crate::screens::dialogs::quick_switcher::Outcome as SwitcherOutcome;
 use crate::screens::dialogs::room_preview::Outcome as RoomPreviewOutcome;
+use crate::screens::dialogs::share_room::Outcome as ShareRoomOutcome;
 use crate::screens::dialogs::start_dm::Outcome as StartDmOutcome;
 use crate::screens::extras::autocorrect::ComposerSlot;
 use crate::screens::user_settings::appearance::{
@@ -136,6 +138,8 @@ pub enum Overlay {
     /// The preview of a room an alias link names, when we are not in it
     /// (`screens::dialogs::room_preview`).
     RoomPreview,
+    /// The share-room dialog: the link of a room, to copy (`screens::dialogs::share_room`).
+    ShareRoom,
     /// The settings of one room or space (`screens::room_settings`).
     RoomSettings,
     /// A message dialog: forward, view source, report, or create or end a poll
@@ -307,6 +311,9 @@ pub struct App {
     /// The room preview asked for by an alias permalink, with the alias and the servers of the
     /// link. A new click replaces it.
     pending_alias: Option<(RequestId, String, Vec<String>)>,
+    /// The room whose link the room list's "Copy room link" asked the alias of, with the servers
+    /// of the link. The answer (or an error) copies the link; a new copy replaces it.
+    pending_link: Option<(RequestId, RoomId, Vec<String>)>,
     /// State of the room screen.
     pub room: screens::room::State,
     /// State of the composer screen.
@@ -436,6 +443,7 @@ impl App {
             room_list: Default::default(),
             pending_open: None,
             pending_alias: None,
+            pending_link: None,
             room: Default::default(),
             composer: Default::default(),
             thread_composer: screens::composer::State::for_thread(),
@@ -848,6 +856,7 @@ impl App {
                 self.save_answer(&event);
                 self.upgrade_invites_answer(&event);
                 let alias = self.alias_answer(&event);
+                let link = self.link_answer(&event);
                 let lightbox = self.lightbox_answer(&event);
                 self.apply_appearance(&event);
                 self.apply_indexing(&event);
@@ -909,6 +918,7 @@ impl App {
                     thread_composer,
                     search,
                     alias,
+                    link,
                     lightbox,
                 ])
             }
@@ -1169,6 +1179,12 @@ impl App {
                             self.overlay = None;
                         }
                     }
+                    Some(Overlay::ShareRoom) => {
+                        self.dialogs.share_room.cancel();
+                        if !self.dialogs.share_room.is_open() {
+                            self.overlay = None;
+                        }
+                    }
                     // The dialog decides: it cancels the flow, and its close intent (flushed
                     // after this message) hides it. While a recovery key is shown, it stays.
                     Some(Overlay::Verification) => self.verification.dismiss(),
@@ -1216,7 +1232,13 @@ impl App {
             Message::RightPanel(m) => self.right_panel.update(m).map(Message::RightPanel),
             Message::Thread(m) => self.thread.update(m).map(Message::Thread),
             Message::Spaces(m) => self.spaces.update(m).map(Message::Spaces),
-            Message::Dialogs(m) => self.dialogs.update(m).map(Message::Dialogs),
+            Message::Dialogs(m) => {
+                let task = self.dialogs.update(m).map(Message::Dialogs);
+                match self.dialogs.take_clipboard() {
+                    Some(text) => Task::batch([task, iced::clipboard::write(text)]),
+                    None => task,
+                }
+            }
             Message::MessageDialogs(m) => {
                 self.message_dialogs.update(m);
                 Task::none()
@@ -1502,6 +1524,7 @@ impl App {
                 self.open_room_settings(room, is_space);
                 Task::none()
             }
+            Intent::CopyLink(room) => self.copy_room_link(room),
             Intent::OpenNotifications => self.open_notifications(),
             Intent::NewRoom => self.open_create_room(),
             Intent::StartChat => self.open_start_dm(),
@@ -1628,6 +1651,22 @@ impl App {
             return;
         };
         self.message_dialogs.open_create_poll(room, thread);
+        self.overlay = Some(Overlay::MessageDialog);
+    }
+
+    /// Opens the share location dialog for a location in `thread`, or in the room's timeline.
+    fn share_location(&mut self, thread: Option<EventId>) {
+        if self.overlay.is_some() {
+            return;
+        }
+        let room = match &thread {
+            Some(_) => self.thread.key().map(|(room, _)| room.clone()),
+            None => self.room.timeline_room().cloned(),
+        };
+        let Some(room) = room else {
+            return;
+        };
+        self.message_dialogs.open_share_location(room, thread);
         self.overlay = Some(Overlay::MessageDialog);
     }
 
@@ -1874,6 +1913,12 @@ impl App {
                 self.create_poll(root);
                 Task::none()
             }
+            // The location is shared in the thread: its root is the thread of the location.
+            Intent::ShareLocation => {
+                let root = self.thread.key().map(|(_, root)| root.clone());
+                self.share_location(root);
+                Task::none()
+            }
             Intent::ShowHelp => {
                 self.show_help();
                 Task::none()
@@ -2046,6 +2091,10 @@ impl App {
                 self.create_poll(None);
                 Task::none()
             }
+            Intent::ShareLocation => {
+                self.share_location(None);
+                Task::none()
+            }
             Intent::ShowHelp => {
                 self.show_help();
                 Task::none()
@@ -2089,6 +2138,8 @@ impl App {
     fn right_panel_intent(&mut self, intent: screens::right_panel::Intent) -> Task<Message> {
         match intent {
             screens::right_panel::Intent::Invite(room) => self.open_invite(room),
+            screens::right_panel::Intent::ShareRoom(room) => self.open_share_room(room),
+            screens::right_panel::Intent::CopyRoomLink(room) => self.copy_room_link(room),
             screens::right_panel::Intent::Verify(user) => {
                 self.open_user_verification(user);
                 Task::none()
@@ -2113,6 +2164,74 @@ impl App {
                 }
             }
         }
+    }
+
+    /// Opens the share-room dialog of `room`, which asks the core for its alias. Ignored while
+    /// another dialog is open, so it is never replaced.
+    fn open_share_room(&mut self, room: RoomId) -> Task<Message> {
+        let via = self.room_via(&room);
+        self.open_dialog(Overlay::ShareRoom, |dialogs| {
+            dialogs.share_room.open(room, via);
+            Task::none()
+        })
+    }
+
+    /// Copies the link of `room` to the clipboard (the room list's "Copy room link" and the right
+    /// panel's "Copy link"). The link names the room by its alias when the core has one, which
+    /// is asked for first (see [`Self::link_answer`]); without a core, the room ID link is copied.
+    fn copy_room_link(&mut self, room: RoomId) -> Task<Message> {
+        let via = self.room_via(&room);
+        let request = RequestId::next();
+        let asked = self.send(Command::Rooms(RoomsCmd::GetAliases {
+            request,
+            room: room.clone(),
+        }));
+        if asked {
+            self.pending_link = Some((request, room, via));
+            Task::none()
+        } else {
+            self.copy_link(permalink::room_link(&room, None, &via))
+        }
+    }
+
+    /// Answers the alias lookup asked for by [`Self::copy_room_link`]: the link names the room by
+    /// its alias, or by its ID when the lookup fails. Other answers are left to the screens.
+    fn link_answer(&mut self, event: &Event) -> Task<Message> {
+        let Some((pending, room, via)) = self.pending_link.clone() else {
+            return Task::none();
+        };
+        match event {
+            Event::Rooms(RoomsEvt::Aliases { request, aliases }) if *request == pending => {
+                self.pending_link = None;
+                let link = permalink::room_link(&room, aliases.canonical.as_deref(), &via);
+                self.copy_link(link)
+            }
+            Event::Error {
+                request: Some(request),
+                ..
+            } if *request == pending => {
+                self.pending_link = None;
+                self.copy_link(permalink::room_link(&room, None, &via))
+            }
+            _ => Task::none(),
+        }
+    }
+
+    /// Writes `link` to the clipboard and says so with a toast.
+    fn copy_link(&mut self, link: String) -> Task<Message> {
+        self.success_toast(t!("w11-link-copied"));
+        iced::clipboard::write(link)
+    }
+
+    /// The servers a link to `room` names: the members of the open room when the right panel shows
+    /// it, and the own user's server (see [`permalink::via_servers`]).
+    fn room_via(&self, room: &RoomId) -> Vec<String> {
+        let members = if self.right_panel.room() == Some(room) {
+            self.right_panel.members()
+        } else {
+            &[]
+        };
+        permalink::via_servers(room, members, self.own_user.as_ref())
     }
 
     /// Opens the invite dialog (the start-chat dialog in invite mode) for `room`, with the
@@ -2842,6 +2961,7 @@ impl App {
                 (Overlay::RoomPreview, Some(room))
             }
             Finished::RoomPreview(RoomPreviewOutcome::Closed) => (Overlay::RoomPreview, None),
+            Finished::ShareRoom(ShareRoomOutcome::Closed) => (Overlay::ShareRoom, None),
         };
         if self.overlay == Some(overlay) {
             self.overlay = None;
@@ -2939,6 +3059,13 @@ impl App {
                     .dialog(|m| Message::Dialogs(screens::dialogs::Message::RoomPreview(m)));
                 modal::modal(base, dialog, (!busy).then_some(Message::CloseOverlay))
             }
+            Some(Overlay::ShareRoom) => {
+                let dialog = self
+                    .dialogs
+                    .share_room
+                    .dialog(|m| Message::Dialogs(screens::dialogs::Message::ShareRoom(m)));
+                modal::modal(base, dialog, Some(Message::CloseOverlay))
+            }
             Some(overlay) => {
                 let (title, body): (String, Element<'_, Message>) = match overlay {
                     Overlay::UserSettings => (
@@ -2962,7 +3089,8 @@ impl App {
                     Overlay::CreateRoom
                     | Overlay::StartDm
                     | Overlay::ExploreRooms
-                    | Overlay::RoomPreview => (String::new(), iced::widget::Space::new().into()),
+                    | Overlay::RoomPreview
+                    | Overlay::ShareRoom => (String::new(), iced::widget::Space::new().into()),
                     Overlay::MessageDialog => (
                         self.message_dialogs.title(),
                         self.message_dialogs.view().map(Message::MessageDialogs),
@@ -7434,6 +7562,160 @@ mod tests {
             app.pending_alias.as_ref().map(|(_, _, via)| via.clone()),
             Some(vec!["lattice.test".to_owned()])
         );
+    }
+
+    /// The request of the alias lookup the core was asked for, among `commands`.
+    fn alias_lookup_request(commands: &[Command]) -> RequestId {
+        commands
+            .iter()
+            .find_map(|command| match command {
+                Command::Rooms(RoomsCmd::GetAliases { request, .. }) => Some(*request),
+                _ => None,
+            })
+            .expect("an alias lookup is asked")
+    }
+
+    /// The answer of the core to an alias lookup: `canonical` is the room's alias.
+    fn aliases_answer(request: RequestId, canonical: Option<&str>) -> Event {
+        Event::Rooms(RoomsEvt::Aliases {
+            request,
+            aliases: lattice_core::api::rooms::RoomAliases {
+                room: RoomId::from("!design:lattice.test"),
+                canonical: canonical.map(str::to_owned),
+                published: Vec::new(),
+                local: Vec::new(),
+            },
+        })
+    }
+
+    /// A shell with a core and the design room in the room list.
+    fn shell_with_core() -> (App, lattice_core::api::CoreEndpoint) {
+        let (handle, endpoint) = CoreHandle::channel();
+        let mut app = App::with_host(Some(handle), Host::default());
+        app.screen = Screen::Shell;
+        let _ = app.room_list.on_diff(ListDiff::Reset(vec![room_summary(
+            "!design:lattice.test",
+            Membership::Joined,
+        )]));
+        (app, endpoint)
+    }
+
+    #[test]
+    fn share_room_opens_the_dialog_and_asks_the_alias() {
+        let (mut app, mut endpoint) = shell_with_core();
+        let _ = app.right_panel_intent(screens::right_panel::Intent::ShareRoom(RoomId::from(
+            "!design:lattice.test",
+        )));
+        let _ = app.flush();
+        assert_eq!(app.overlay, Some(Overlay::ShareRoom));
+        assert!(app.dialogs.share_room.is_open());
+        let _ = alias_lookup_request(&sent(&mut endpoint));
+    }
+
+    #[test]
+    fn share_room_copy_writes_the_alias_link_and_says_copied() {
+        let (mut app, mut endpoint) = shell_with_core();
+        let _ = app.right_panel_intent(screens::right_panel::Intent::ShareRoom(RoomId::from(
+            "!design:lattice.test",
+        )));
+        let _ = app.flush();
+        let request = alias_lookup_request(&sent(&mut endpoint));
+        let _ = app.update(Message::Core(aliases_answer(
+            request,
+            Some("#design:lattice.test"),
+        )));
+        assert_eq!(
+            app.dialogs.share_room.link(),
+            Some("https://matrix.to/#/#design:lattice.test")
+        );
+
+        let _ = app.update(Message::Dialogs(screens::dialogs::Message::ShareRoom(
+            screens::dialogs::share_room::Message::Copy,
+        )));
+        assert!(app.dialogs.share_room.copied());
+        assert_eq!(
+            app.overlay,
+            Some(Overlay::ShareRoom),
+            "the dialog stays open"
+        );
+    }
+
+    #[test]
+    fn share_room_close_closes_the_overlay() {
+        let (mut app, _endpoint) = shell_with_core();
+        let _ = app.right_panel_intent(screens::right_panel::Intent::ShareRoom(RoomId::from(
+            "!design:lattice.test",
+        )));
+        let _ = app.update(Message::Dialogs(screens::dialogs::Message::ShareRoom(
+            screens::dialogs::share_room::Message::Close,
+        )));
+        let _ = app.flush();
+        assert_eq!(app.overlay, None);
+        assert!(!app.dialogs.share_room.is_open());
+    }
+
+    #[test]
+    fn room_list_copy_link_asks_the_alias_then_copies_with_a_toast() {
+        let (mut app, mut endpoint) = shell_with_core();
+        let toasts = app.next_toast_id;
+        let _ = app.room_list_intent(screens::room_list::Intent::CopyLink(RoomId::from(
+            "!design:lattice.test",
+        )));
+        let _ = app.flush();
+        let request = alias_lookup_request(&sent(&mut endpoint));
+        assert!(app.pending_link.is_some(), "the copy waits for the answer");
+        assert_eq!(app.next_toast_id, toasts, "nothing is copied yet");
+
+        let _ = app.update(Message::Core(aliases_answer(
+            request,
+            Some("#design:lattice.test"),
+        )));
+        assert_eq!(app.pending_link, None);
+        assert_eq!(app.next_toast_id, toasts + 1, "the copy is confirmed");
+        assert_eq!(app.overlay, None, "the room list copy opens no dialog");
+    }
+
+    #[test]
+    fn room_list_copy_link_without_alias_copies_the_id_link() {
+        let (mut app, mut endpoint) = shell_with_core();
+        let toasts = app.next_toast_id;
+        let _ = app.room_list_intent(screens::room_list::Intent::CopyLink(RoomId::from(
+            "!design:lattice.test",
+        )));
+        let _ = app.flush();
+        let request = alias_lookup_request(&sent(&mut endpoint));
+        let _ = app.update(Message::Core(aliases_answer(request, None)));
+        assert_eq!(app.pending_link, None);
+        assert_eq!(app.next_toast_id, toasts + 1);
+    }
+
+    #[test]
+    fn room_list_copy_link_failed_lookup_still_copies_the_id_link() {
+        let (mut app, mut endpoint) = shell_with_core();
+        let toasts = app.next_toast_id;
+        let _ = app.room_list_intent(screens::room_list::Intent::CopyLink(RoomId::from(
+            "!design:lattice.test",
+        )));
+        let _ = app.flush();
+        let request = alias_lookup_request(&sent(&mut endpoint));
+        let _ = app.update(Message::Core(Event::Error {
+            area: lattice_core::api::Area::Rooms,
+            request: Some(request),
+            kind: lattice_core::api::ErrorKind::Network,
+        }));
+        assert_eq!(app.pending_link, None);
+        assert_eq!(app.next_toast_id, toasts + 1);
+    }
+
+    #[test]
+    fn room_list_copy_link_without_core_copies_the_id_link_now() {
+        let mut app = shell_with_room(Host::default(), "!design:lattice.test");
+        let toasts = app.next_toast_id;
+        let _ = app.room_list_intent(screens::room_list::Intent::CopyLink(RoomId::from(
+            "!design:lattice.test",
+        )));
+        assert_eq!(app.pending_link, None, "nothing waits: no core");
+        assert_eq!(app.next_toast_id, toasts + 1, "the copy is confirmed");
     }
 
     #[test]

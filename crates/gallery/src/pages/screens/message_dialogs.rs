@@ -133,7 +133,7 @@ fn send_copy(state: &mut State, to: &str) {
 }
 
 /// Answers the commands the dialogs queued with `answer`, and returns their log.
-fn settle(state: &mut State, answer: fn(&Command) -> Option<Event>) -> Vec<String> {
+pub(super) fn settle(state: &mut State, answer: fn(&Command) -> Option<Event>) -> Vec<String> {
     let mut log = Vec::new();
     for command in state.take_outbox() {
         log.push(format!("cmd: {command:?}"));
@@ -146,7 +146,7 @@ fn settle(state: &mut State, answer: fn(&Command) -> Option<Event>) -> Vec<Strin
 
 /// The core's answers when everything works: the copy is sent, the report received, and the
 /// JSON of the message given.
-fn answer_ok(command: &Command) -> Option<Event> {
+pub(super) fn answer_ok(command: &Command) -> Option<Event> {
     match command {
         Command::Timeline(TimelineCmd::Forward { request, to, .. }) => {
             Some(Event::Timeline(TimelineEvt::Forwarded {
@@ -164,12 +164,13 @@ fn answer_ok(command: &Command) -> Option<Event> {
                 decrypted: None,
             }))
         }
-        Command::Timeline(TimelineCmd::SendPoll { request, room, .. }) => {
-            Some(Event::Timeline(TimelineEvt::Queued {
-                request: *request,
-                room: room.clone(),
-            }))
-        }
+        Command::Timeline(
+            TimelineCmd::SendPoll { request, room, .. }
+            | TimelineCmd::SendLocation { request, room, .. },
+        ) => Some(Event::Timeline(TimelineEvt::Queued {
+            request: *request,
+            room: room.clone(),
+        })),
         Command::Timeline(TimelineCmd::EndPoll { request, .. }) => {
             Some(Event::Timeline(TimelineEvt::Done { request: *request }))
         }
@@ -206,13 +207,14 @@ fn answer_decrypted(command: &Command) -> Option<Event> {
 }
 
 /// The core's answers when it refuses: a network error for each request.
-fn answer_refused(command: &Command) -> Option<Event> {
+pub(super) fn answer_refused(command: &Command) -> Option<Event> {
     let request = match command {
         Command::Timeline(
             TimelineCmd::Forward { request, .. }
             | TimelineCmd::Report { request, .. }
             | TimelineCmd::GetEventSource { request, .. }
             | TimelineCmd::SendPoll { request, .. }
+            | TimelineCmd::SendLocation { request, .. }
             | TimelineCmd::EndPoll { request, .. },
         ) => *request,
         _ => return None,

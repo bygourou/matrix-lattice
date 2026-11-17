@@ -515,9 +515,17 @@ dehydrated devices.
   cursor, drag pan with clamping, double-click fit/100%, +/- keys, bar with sender, date (account
   clock), zoom, Fit, Save, Close; Esc or backdrop closes; animations play. Gaps: Ctrl+wheel is the
   plain wheel; the thumbnail is not used as the placeholder; a tall picture at fit runs under the bar.
-- [ ] **F53 Static location** (3.11): a location tile (map link, coordinates) and sending the
+- [x] **F53 Static location** (3.11): a location tile (map link, coordinates) and sending the
   current/typed location from the attach menu (no live sharing).
-- [ ] **F54 Share room** (6.10a): share dialog with the matrix.to link and copy.
+  Done: `MessageKind::Location.description`, `TimelineCmd::SendLocation` (pin, `geo:` URI, range
+  check); location tile (pin, description, coordinates, "Open in map" to OpenStreetMap); attach
+  menu Location opens "Share location" (typed "lat, lon", `geo:` or OSM/Google Maps URL, optional
+  description; threads too). Gaps: no device geolocation, no map image, no live location.
+- [x] **F54 Share room** (6.10a): share dialog with the matrix.to link and copy.
+  Done: `ui::permalink` (Element's raw `#/<id or alias>` form, `via` = room server, own server,
+  then member servers by count, max 3; event links share it); "Share room" and "Copy link" in
+  room info, "Copy room link" in the room list menu. Gaps: no QR code or social links; `via`
+  order is not Element's power-level ranking.
 - [ ] **F55 Central keymap** (5.12): one keymap table (element-web defaults) driving the shortcuts
   and the keyboard settings tab.
 - [ ] **F56 Custom emoji, read-only** (3.19): MSC2545 image packs and inline `:shortcode:` images.
