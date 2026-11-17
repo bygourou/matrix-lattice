@@ -53,8 +53,8 @@ passed sanitised (ammonia allow-list from element-web `HtmlUtils`), rendering is
   Done in W11 F33/F37/F42 (plus edits and poll history).
 - [ ] **3.11 Location** (M2) — static location send/receive (geo URI); live location
   share (beacon) start/stop/updates (M3).
-  Gap (wave 9 audit): received locations show as plain body text (no map or link); no send path;
-  no beacon. W9 scope for wave 9: static only.
+  Static part done in W11 F53 (tile with map link, send from the attach menu). Gap: live location
+  (beacon) and a map image; device geolocation.
 - [ ] **3.12 Voice messages** (M2) — content for `org.matrix.msc3245.voice` with waveform;
   `TimelineCmd::SendVoice { bytes, duration, waveform }`: core never calls platform, the
   app wiring (W9.1) passes the recording made by W7.9.

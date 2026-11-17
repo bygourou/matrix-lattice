@@ -9,6 +9,7 @@ mod error;
 mod item;
 mod jump;
 mod key;
+mod location;
 mod poll;
 mod queue;
 mod reactions;
@@ -115,6 +116,24 @@ impl AreaHandler for TimelineHandler {
                 key,
                 reaction,
             } => reactions::toggle(&self.registry, request, room, key, reaction, ctx).await,
+            TimelineCmd::SendLocation {
+                request,
+                room,
+                thread,
+                latitude,
+                longitude,
+                description,
+            } => {
+                let new = location::NewLocation {
+                    request,
+                    room,
+                    thread,
+                    latitude,
+                    longitude,
+                    description,
+                };
+                location::send(&self.registry, new, ctx).await
+            }
             TimelineCmd::SendPoll {
                 request,
                 room,

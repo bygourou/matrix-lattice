@@ -36,6 +36,7 @@ pub fn items(name: &str) -> Vec<TimelineItem> {
         "room_tiles_twelve_hour_always" => twelve_hour_always(),
         "link_previews" | "link_previews_disabled" => link_previews(),
         "link_previews_image" => link_previews_image(),
+        "locations" => locations(),
         "poll_disclosed"
         | "poll_disclosed_voted"
         | "poll_undisclosed"
@@ -209,6 +210,44 @@ fn messages() -> Vec<TimelineItem> {
                 blurhash: None,
                 duration_ms: Some(83_000),
             }),
+        ),
+    ]
+}
+
+/// Locations (W11, F53): a pin with a description, a pin without one, and a `geo:` URI that is
+/// not a place, which shows its fallback text.
+fn locations() -> Vec<TimelineItem> {
+    vec![
+        day("day-1"),
+        message_kind(
+            "location",
+            "@alice:example.org",
+            Some("Alice"),
+            "Location at geo:48.85660,2.35220",
+            MessageKind::Location {
+                geo_uri: "geo:48.85660,2.35220".to_owned(),
+                description: Some("Lunch spot".to_owned()),
+            },
+        ),
+        message_kind(
+            "location-bare",
+            "@bob:example.org",
+            Some("Bob"),
+            "Location at geo:-33.86880,151.20930",
+            MessageKind::Location {
+                geo_uri: "geo:-33.86880,151.20930".to_owned(),
+                description: None,
+            },
+        ),
+        message_kind(
+            "location-invalid",
+            "@carol:example.org",
+            Some("Carol"),
+            "Location at geo:91,0",
+            MessageKind::Location {
+                geo_uri: "geo:91,0".to_owned(),
+                description: None,
+            },
         ),
     ]
 }
