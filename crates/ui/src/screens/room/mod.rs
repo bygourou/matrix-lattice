@@ -252,6 +252,8 @@ pub enum Intent {
     },
     /// End the poll the user sent (the end poll dialog).
     EndPoll(MessageRef),
+    /// Edit the poll the user sent (the create poll dialog in edit mode).
+    EditPoll(MessageRef),
     /// A jump to a date did not happen: the app tells the user why (a toast).
     JumpNotice(jump::Notice),
 }
@@ -887,6 +889,7 @@ impl State {
                         Intent::Report { message, sender }
                     }
                     actions::Intent::EndPoll(message) => Intent::EndPoll(message),
+                    actions::Intent::EditPoll(message) => Intent::EditPoll(message),
                 }),
         );
         intents

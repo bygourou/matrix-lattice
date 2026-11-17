@@ -97,6 +97,11 @@ pub fn view<'a>(
             Message::OpenFiles,
         ))
         .push(row_button(
+            Icon::History,
+            t!("w11-panel-polls"),
+            Message::OpenPolls,
+        ))
+        .push(row_button(
             Icon::Explore,
             t!("w6-panel-extensions"),
             Message::OpenExtensions,

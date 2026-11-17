@@ -125,6 +125,11 @@ pub fn select_many_hint(poll: &Poll) -> Option<String> {
         .then(|| t!("w11-poll-select-many", count = poll.max_selections))
 }
 
+/// The marker under the question of a poll that was edited after it was sent.
+pub fn edited_marker(poll: &Poll) -> Option<String> {
+    poll.edited.then(|| t!("w6-deco-edited"))
+}
+
 /// Renders the poll `poll` sent as `key`. Each answer is a button: the picked ones are
 /// highlighted, and a click sends the new choice. The votes show when the poll is disclosed or
 /// ended; before that the footer says how the results come. A local echo, or an ended poll, takes
@@ -146,6 +151,13 @@ pub fn view<'a>(
             .color(colors.text_primary)
     ]
     .spacing(tokens.space.x2);
+    if let Some(marker) = edited_marker(poll) {
+        lines = lines.push(
+            text(marker)
+                .size(tokens.font.size_body_sm)
+                .color(colors.text_secondary),
+        );
+    }
     if let Some(hint) = select_many_hint(poll) {
         lines = lines.push(
             text(hint)
@@ -363,6 +375,14 @@ mod tests {
                 .iter()
                 .all(|answer| !is_winner(&empty, answer))
         );
+    }
+
+    #[test]
+    fn edited_poll_shows_the_edited_marker() {
+        let mut edited = poll(1, false);
+        edited.edited = true;
+        assert_eq!(edited_marker(&edited), Some(t!("w6-deco-edited")));
+        assert_eq!(edited_marker(&poll(1, false)), None);
     }
 
     #[test]

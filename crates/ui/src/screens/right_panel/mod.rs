@@ -12,6 +12,7 @@ mod member;
 mod notifications;
 mod people;
 mod pinned;
+mod polls;
 mod summary;
 mod threads;
 
@@ -81,6 +82,8 @@ pub struct State {
     threads: Paged<ThreadRoot>,
     /// The files of the open room, one page at a time.
     files: Paged<RoomFile>,
+    /// The polls of the open room sent in the past 30 days, one page at a time.
+    polls: polls::Polls,
     /// The notifications of the account, newest first, one page at a time.
     notifications: Paged<NotificationEntry>,
     /// Whether the notifications are the highlights only (the "Mentions" filter).
@@ -117,6 +120,8 @@ pub enum Page {
     Threads,
     /// The files of the room, from the server.
     Files,
+    /// The polls of the room sent in the past 30 days, from the server.
+    Polls,
     /// The notifications of the account, from the server.
     Notifications,
     /// The extensions (placeholder).
@@ -171,6 +176,18 @@ impl<T> Paged<T> {
             }),
             ..Self::default()
         };
+    }
+
+    /// Starts the first page again as `request`, keeping the rows until its answer replaces them.
+    /// The token of the next page is forgotten: the answer brings a new one.
+    pub fn reopen(&mut self, request: RequestId) {
+        self.pending = Some(Pending {
+            request,
+            first: true,
+        });
+        self.next = None;
+        self.loaded = false;
+        self.failed = false;
     }
 
     /// Forgets the rows and the requests: the room changed, or the page closed.
@@ -307,6 +324,8 @@ pub enum Kind {
     Threads,
     /// The files.
     Files,
+    /// The polls.
+    Polls,
     /// The notifications.
     Notifications,
 }
@@ -360,6 +379,16 @@ pub enum Message {
     OpenFiles,
     /// Loads the next page of files (or retries the failed one).
     LoadMoreFiles,
+    /// Opens the polls of the room sent in the past 30 days, first page.
+    OpenPolls,
+    /// Loads the next page of polls (or retries the failed one).
+    LoadMorePolls,
+    /// Widens the polls window by 30 days at the end of the window, and loads its first page.
+    WidenPolls,
+    /// Sets the polls filter: `true` shows the past (ended) polls, `false` the active ones.
+    PollsFilter(bool),
+    /// Opens the poll that starts at this event in the timeline (in its thread when it is one).
+    OpenPoll(EventId),
     /// Opens the notifications of the account, first page.
     OpenNotifications,
     /// Loads the next page of notifications (or retries the failed one).
@@ -414,6 +443,7 @@ impl State {
             self.pinned.clear();
             self.threads.clear();
             self.files.clear();
+            self.polls.clear();
             self.ignored.clear();
             // The notifications are the account's, not the room's: they stay.
             self.ignored_request = None;
@@ -496,6 +526,15 @@ impl State {
                     self.files.answer(*request, files.clone(), next.clone());
                 }
             }
+            Event::Timeline(TimelineEvt::PollHistory {
+                request,
+                polls,
+                next,
+                reached_start,
+            }) => {
+                self.polls
+                    .answer(*request, polls.clone(), next.clone(), *reached_start);
+            }
             Event::Rooms(RoomsEvt::Notifications {
                 request,
                 items,
@@ -511,6 +550,7 @@ impl State {
                 if self.pinned.fail(*request)
                     || self.threads.fail(*request)
                     || self.files.fail(*request)
+                    || self.polls.fail(*request)
                     || self.notifications.fail(*request)
                 {
                     return;
@@ -545,6 +585,11 @@ impl State {
     /// The files of the open room, for the page and the tests.
     pub fn files(&self) -> &Paged<RoomFile> {
         &self.files
+    }
+
+    /// The polls of the open room, for the page and the tests.
+    pub fn polls(&self) -> &polls::Polls {
+        &self.polls
     }
 
     /// The notifications of the account, for the page and the tests.
@@ -584,6 +629,11 @@ impl State {
             Message::LoadMoreThreads => self.load_more_threads(),
             Message::OpenFiles => self.open_files(),
             Message::LoadMoreFiles => self.load_more_files(),
+            Message::OpenPolls => self.open_polls(),
+            Message::LoadMorePolls => self.load_more_polls(),
+            Message::WidenPolls => self.widen_polls(),
+            Message::PollsFilter(past) => self.polls.set_past(past),
+            Message::OpenPoll(event) => self.open_poll(event),
             Message::OpenNotifications => self.open_notifications(),
             Message::LoadMoreNotifications => self.load_more_notifications(),
             Message::NotificationsFilter(mentions) => self.set_notifications_filter(mentions),
@@ -608,6 +658,7 @@ impl State {
                     Page::Pinned => self.pinned.clear(),
                     Page::Threads => self.threads.clear(),
                     Page::Files => self.files.clear(),
+                    Page::Polls => self.polls.clear(),
                     Page::Notifications => self.notifications.clear(),
                     _ => {}
                 }
@@ -618,6 +669,7 @@ impl State {
                     | Page::Pinned
                     | Page::Threads
                     | Page::Files
+                    | Page::Polls
                     | Page::Notifications
                     | Page::Extensions => Page::Summary,
                 };
@@ -718,6 +770,7 @@ impl State {
             Page::Pinned => pinned::view(&self.pinned, &self.members, self.failed),
             Page::Threads => threads::view(&self.threads, &self.members),
             Page::Files => files::view(&self.files, &self.members),
+            Page::Polls => polls::view(&self.polls),
             Page::Notifications => {
                 notifications::view(&self.notifications, self.notifications_mentions)
             }
@@ -758,6 +811,7 @@ impl State {
             Page::Pinned => t!("w6-panel-pinned"),
             Page::Threads => t!("w11-panel-threads"),
             Page::Files => t!("w11-panel-files"),
+            Page::Polls => t!("w11-panel-polls"),
             Page::Notifications => t!("w11-notif-title"),
             Page::Extensions => t!("w6-panel-extensions"),
         }
@@ -846,6 +900,78 @@ impl State {
                 from: Some(from),
             }));
         }
+    }
+
+    /// Opens the polls of the room sent in the past 30 days, first page. A new open replaces the
+    /// request of the previous one.
+    fn open_polls(&mut self) {
+        let Some(room) = self.room_id.clone() else {
+            return;
+        };
+        let request = RequestId::next();
+        self.polls.open(request);
+        self.set_page(Page::Polls);
+        self.outbox
+            .push(Command::Timeline(TimelineCmd::GetPollHistory {
+                request,
+                room,
+                days: polls::HISTORY_DAYS,
+                from: None,
+            }));
+    }
+
+    /// Asks the next page of polls, or retries the failed one: both start from the token of the
+    /// last answer.
+    fn load_more_polls(&mut self) {
+        let Some(room) = self.room_id.clone() else {
+            return;
+        };
+        let request = RequestId::next();
+        if let Some(from) = self.polls.load_more(request) {
+            self.outbox
+                .push(Command::Timeline(TimelineCmd::GetPollHistory {
+                    request,
+                    room,
+                    days: self.polls.days(),
+                    from: Some(from),
+                }));
+        }
+    }
+
+    /// Asks the polls of the room over one more 30 days, first page. The rows stay until that
+    /// answer replaces them. Does nothing unless the window is at its end.
+    fn widen_polls(&mut self) {
+        let Some(room) = self.room_id.clone() else {
+            return;
+        };
+        let request = RequestId::next();
+        if let Some(days) = self.polls.widen(request) {
+            self.outbox
+                .push(Command::Timeline(TimelineCmd::GetPollHistory {
+                    request,
+                    room,
+                    days,
+                    from: None,
+                }));
+        }
+    }
+
+    /// Asks to open the poll `event` of the list. A poll of the main timeline opens in the room
+    /// at its event. A poll in a thread opens the thread it is in: the thread view does not focus
+    /// the poll yet.
+    fn open_poll(&mut self, event: EventId) {
+        let Some(poll) = self.polls.find(&event) else {
+            return;
+        };
+        let intent = match (&poll.thread, self.room_id.clone()) {
+            (Some(root), _) => Intent::OpenThread(root.clone()),
+            (None, Some(room)) => Intent::OpenEvent {
+                room,
+                event: poll.event.clone(),
+            },
+            (None, None) => return,
+        };
+        self.intents.push(intent);
     }
 
     /// Opens the notifications of the account, first page. A new open replaces the request of the
@@ -1067,6 +1193,7 @@ impl State {
             | Page::Pinned
             | Page::Threads
             | Page::Files
+            | Page::Polls
             | Page::Notifications
             | Page::Extensions => false,
         };
@@ -1129,6 +1256,7 @@ impl State {
             Kind::Pinned => self.pinned.update(message),
             Kind::Threads => self.threads.update(message),
             Kind::Files => self.files.update(message),
+            Kind::Polls => self.polls.update(message),
             Kind::Notifications => self.notifications.update(message),
         };
         task.map(move |message| Message::List(kind, message))

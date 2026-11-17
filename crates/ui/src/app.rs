@@ -20,7 +20,7 @@ use lattice_core::api::session::PresenceState;
 use lattice_core::api::settings::{
     EVENT_INDEXING, MINIMISE_TO_TRAY, SPELL_CHECK, SPELL_CHECK_LANGUAGES,
 };
-use lattice_core::api::timeline::{EventKey, TimelineCmd, TimelineItem};
+use lattice_core::api::timeline::{EventKey, TimelineCmd, TimelineContent, TimelineItem};
 use lattice_core::api::{
     Command, CoreHandle, CryptoEvt, Event, EventId, ListDiff, ListKey, RequestId, RoomId, RoomsCmd,
     RoomsEvt, SessionCmd, SessionEvt, SettingLevel, SettingsCmd, SettingsEvt, UserId,
@@ -54,6 +54,7 @@ use crate::theme::{self, Mode, Variant};
 use crate::widgets::composer::{Attachment, MAX_ATTACHMENT_BYTES};
 use crate::widgets::emoji_picker;
 use crate::widgets::modal::{self, Dialog};
+use crate::widgets::time::{local_zone, now_ms};
 use crate::widgets::toast::{Kind, Toast};
 
 /// The file name the recovery key is saved under; the user can change it in the save dialog.
@@ -1537,6 +1538,10 @@ impl App {
                 self.end_poll(message);
                 Task::none()
             }
+            Intent::EditPoll(message) => {
+                self.edit_poll(message);
+                Task::none()
+            }
             Intent::JumpNotice(notice) => {
                 self.jump_notice(notice);
                 Task::none()
@@ -1564,6 +1569,28 @@ impl App {
             self.message_dialogs.open_end_poll(message);
             self.overlay = Some(Overlay::MessageDialog);
         }
+    }
+
+    /// Opens the create poll dialog in edit mode, for a poll the user sent that nobody has voted
+    /// on yet. The poll is read from the open room, or from the open thread for a thread reply.
+    /// Ignored while another overlay is open, and when the poll is not editable any more.
+    fn edit_poll(&mut self, message: screens::message_dialogs::MessageRef) {
+        if self.overlay.is_some() {
+            return;
+        }
+        let key = EventKey::Remote(message.event.clone());
+        let event = match &message.thread {
+            Some(_) => self.thread.event(&key),
+            None => self.room.event(&key),
+        };
+        let Some(TimelineContent::Poll(poll)) = event.map(|event| &event.content) else {
+            return;
+        };
+        if poll.ended || poll.total_votes > 0 {
+            return;
+        }
+        self.message_dialogs.open_edit_poll(&message, poll);
+        self.overlay = Some(Overlay::MessageDialog);
     }
 
     /// Opens the dialog that creates a poll: in the open room (`thread` is `None`), or in the
@@ -1673,6 +1700,10 @@ impl App {
                 Some(room) => self.room.jump_to(room, event).map(Message::Room),
                 None => Task::none(),
             },
+            Intent::JumpByChoice(choice) => self
+                .room
+                .jump_by_choice(choice, now_ms(), &local_zone())
+                .map(Message::Room),
             Intent::Forward(message) => {
                 self.forward_message(message);
                 Task::none()
@@ -1687,6 +1718,10 @@ impl App {
             }
             Intent::EndPoll(message) => {
                 self.end_poll(message);
+                Task::none()
+            }
+            Intent::EditPoll(message) => {
+                self.edit_poll(message);
                 Task::none()
             }
         }
@@ -5450,6 +5485,73 @@ mod tests {
             asked.lock().unwrap().as_slice(),
             [(t!("w6-app-save-media-title"), "notes.pdf".to_owned())]
         );
+    }
+
+    #[test]
+    fn thread_jump_choice_runs_the_room_jump() {
+        let (mut app, mut endpoint) = app_in_thread();
+        let _ = sent(&mut endpoint);
+        let _ = app.thread_intent(screens::thread::Intent::JumpByChoice(
+            screens::room::jump::Choice::Beginning,
+        ));
+        let _ = app.flush();
+        let room = RoomId::from("!design:lattice.test");
+        let jumps = sent(&mut endpoint)
+            .into_iter()
+            .filter(|command| {
+                matches!(
+                    command,
+                    Command::Timeline(TimelineCmd::FindEventAt { room: target, timestamp_ms: 0, .. })
+                        if *target == room
+                )
+            })
+            .count();
+        assert_eq!(jumps, 1);
+    }
+
+    /// A reply of the open thread: an own open poll with no vote, with two answers.
+    fn own_poll_item(id: &str) -> TimelineItem {
+        use lattice_core::api::timeline::{Poll, PollAnswer, PollKind, TimelineItemKind};
+        let answer = |text: &str| PollAnswer {
+            id: text.to_owned(),
+            text: text.to_owned(),
+            votes: 0,
+        };
+        let mut item = message_item(id);
+        if let TimelineItemKind::Event(event) = &mut item.kind {
+            event.is_own = true;
+            event.content = TimelineContent::Poll(Poll {
+                question: "Lunch?".to_owned(),
+                kind: PollKind::Disclosed,
+                max_selections: 1,
+                answers: vec![answer("pizza"), answer("sushi")],
+                total_votes: 0,
+                own_votes: Vec::new(),
+                ended: false,
+                edited: false,
+            });
+        }
+        item
+    }
+
+    #[test]
+    fn edit_poll_intent_opens_the_edit_dialog_prefilled() {
+        let (mut app, mut endpoint) = app_in_thread();
+        let _ = sent(&mut endpoint);
+        let _ = app
+            .thread
+            .on_diff(lattice_core::api::ListDiff::Reset(vec![own_poll_item(
+                "$poll",
+            )]));
+        let _ = app.thread_intent(screens::thread::Intent::EditPoll(
+            screens::message_dialogs::MessageRef {
+                room: RoomId::from("!design:lattice.test"),
+                event: EventId::from("$poll"),
+                thread: Some(EventId::from("$root")),
+            },
+        ));
+        assert_eq!(app.overlay, Some(Overlay::MessageDialog));
+        assert_eq!(app.message_dialogs.title(), t!("w11-poll-edit-title"));
     }
 
     #[test]

@@ -7,6 +7,7 @@ pub mod composer;
 pub mod message_dialogs;
 pub mod quick_switcher;
 pub mod right_panel;
+pub mod right_panel_polls;
 pub mod room;
 pub mod room_actions;
 pub mod room_decorations;
