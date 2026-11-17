@@ -10,7 +10,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use futures_util::stream::{self, Stream, StreamExt};
 use iced::keyboard::{self, Key};
-use iced::{Element, Point, Size, Subscription, Task, window};
+use iced::{Element, Point, Rectangle, Size, Subscription, Task, window};
 use lattice_core::api::media::{MediaCmd, MediaEvt, MediaRef};
 use lattice_core::api::rooms::{
     Member, Membership, NotificationItem, RoomSummary, SpaceChild, SpaceSummary,
@@ -44,6 +44,7 @@ use crate::screens::dialogs::explore_rooms::Outcome as ExploreRoomsOutcome;
 use crate::screens::dialogs::quick_switcher::Outcome as SwitcherOutcome;
 use crate::screens::dialogs::room_preview::Outcome as RoomPreviewOutcome;
 use crate::screens::dialogs::start_dm::Outcome as StartDmOutcome;
+use crate::screens::extras::autocorrect::ComposerSlot;
 use crate::screens::user_settings::appearance::{
     FONT_SCALE_KEY, HIGH_CONTRAST_KEY, Prefs, THEME_KEY,
 };
@@ -312,6 +313,8 @@ pub struct App {
     pub composer: screens::composer::State,
     /// State of the composer of the open thread (its room and root are the thread's).
     pub thread_composer: screens::composer::State,
+    /// The text revision of each composer (room, thread) last given to the Autocorrect check.
+    autocorrect_revisions: [Option<u64>; 2],
     /// The media saves asked of the core and not answered yet.
     saves: HashSet<RequestId>,
     /// The picture of the lightbox, while it is open (`Overlay::Lightbox`).
@@ -436,6 +439,7 @@ impl App {
             room: Default::default(),
             composer: Default::default(),
             thread_composer: screens::composer::State::for_thread(),
+            autocorrect_revisions: [None, None],
             saves: HashSet::new(),
             lightbox: None,
             own_user: None,
@@ -1245,54 +1249,7 @@ impl App {
             self.open_intent(intent);
         }
         for intent in self.extras.take_intents() {
-            tasks.push(match intent {
-                screens::extras::Intent::OpenRoom(room) => self.open_room(&room),
-                screens::extras::Intent::OpenOverlay => {
-                    match self.overlay {
-                        None => self.overlay = Some(Overlay::Extras),
-                        // The settings "Open" button of a subscription: its matches replace the
-                        // settings dialog.
-                        Some(Overlay::UserSettings) => {
-                            self.user_settings.close();
-                            self.overlay = Some(Overlay::Extras);
-                        }
-                        Some(_) => {}
-                    }
-                    Task::none()
-                }
-                // The "+N" button: the Subscriptions settings page, in the user settings. Another
-                // dialog stays and the intent is dropped (open_intent does nothing then).
-                screens::extras::Intent::OpenSubscriptionSettings => {
-                    if self.overlay == Some(Overlay::Extras) {
-                        self.extras.overlay_closed();
-                        self.overlay = None;
-                    }
-                    self.open_intent(screens::shell::Intent::OpenUserSettingsAt(
-                        screens::user_settings::Section::Extensions,
-                    ));
-                    Task::none()
-                }
-                screens::extras::Intent::AttachGif { target, attachment } => {
-                    // The GIF picker closes once its GIF is attached.
-                    if self.overlay == Some(Overlay::Extras) {
-                        self.extras.overlay_closed();
-                        self.overlay = None;
-                    }
-                    self.attach_gif(target, attachment)
-                }
-                screens::extras::Intent::JumpToEvent { room, event } => {
-                    // Jump closes the saved messages dialog first.
-                    if self.overlay == Some(Overlay::Extras) {
-                        self.extras.overlay_closed();
-                        self.overlay = None;
-                    }
-                    self.open_event(room, event)
-                }
-                screens::extras::Intent::ApplyPresence(forced) => {
-                    self.apply_forced_presence(forced);
-                    Task::none()
-                }
-            });
+            tasks.push(self.extras_intent(intent));
         }
         tasks.push(self.extras.take_tasks().map(Message::Extras));
         for intent in self.composer.take_intents() {
@@ -1351,6 +1308,13 @@ impl App {
                     .reply_to(event)
                     .map(Message::ThreadComposer),
             );
+        }
+
+        // After the composers' intents and the room switch, so the text checked is the one the
+        // composers hold now. Its decorations are set in this same flush.
+        tasks.extend(self.sync_autocorrect());
+        for intent in self.extras.take_intents() {
+            tasks.push(self.extras_intent(intent));
         }
 
         for cmd in self.server_info.take_outbox() {
@@ -1888,6 +1852,11 @@ impl App {
                 );
                 Task::none()
             }
+            Intent::DecorationClicked { source, id, anchor } => {
+                self.decoration_clicked(ComposerSlot::Thread, source, id, anchor);
+                Task::none()
+            }
+            Intent::External(message) => self.extras.update(message).map(Message::Extras),
             // Edit of the last message is for the main timeline only.
             Intent::EditLast => {
                 tracing::debug!(?intent, "not available in a thread");
@@ -1923,10 +1892,137 @@ impl App {
         }
     }
 
+    /// Handles an intent of the extras screen and its mods.
+    fn extras_intent(&mut self, intent: screens::extras::Intent) -> Task<Message> {
+        match intent {
+            screens::extras::Intent::Decorations { slot, text, items } => {
+                self.autocorrect_composer(slot).set_external_decorations(
+                    screens::extras::autocorrect::SOURCE,
+                    &text.0,
+                    items,
+                );
+                Task::none()
+            }
+            screens::extras::Intent::OpenRoom(room) => self.open_room(&room),
+            screens::extras::Intent::OpenOverlay => {
+                match self.overlay {
+                    None => self.overlay = Some(Overlay::Extras),
+                    // The settings "Open" button of a subscription: its matches replace the
+                    // settings dialog.
+                    Some(Overlay::UserSettings) => {
+                        self.user_settings.close();
+                        self.overlay = Some(Overlay::Extras);
+                    }
+                    Some(_) => {}
+                }
+                Task::none()
+            }
+            // The "+N" button: the Subscriptions settings page, in the user settings. Another
+            // dialog stays and the intent is dropped (open_intent does nothing then).
+            screens::extras::Intent::OpenSubscriptionSettings => {
+                if self.overlay == Some(Overlay::Extras) {
+                    self.extras.overlay_closed();
+                    self.overlay = None;
+                }
+                self.open_intent(screens::shell::Intent::OpenUserSettingsAt(
+                    screens::user_settings::Section::Extensions,
+                ));
+                Task::none()
+            }
+            screens::extras::Intent::AttachGif { target, attachment } => {
+                // The GIF picker closes once its GIF is attached.
+                if self.overlay == Some(Overlay::Extras) {
+                    self.extras.overlay_closed();
+                    self.overlay = None;
+                }
+                self.attach_gif(target, attachment)
+            }
+            screens::extras::Intent::JumpToEvent { room, event } => {
+                // Jump closes the saved messages dialog first.
+                if self.overlay == Some(Overlay::Extras) {
+                    self.extras.overlay_closed();
+                    self.overlay = None;
+                }
+                self.open_event(room, event)
+            }
+            screens::extras::Intent::ApplyPresence(forced) => {
+                self.apply_forced_presence(forced);
+                Task::none()
+            }
+        }
+    }
+
+    /// The composer of an Autocorrect slot.
+    fn autocorrect_composer(&mut self, slot: ComposerSlot) -> &mut screens::composer::State {
+        match slot {
+            ComposerSlot::Room => &mut self.composer,
+            ComposerSlot::Thread => &mut self.thread_composer,
+        }
+    }
+
+    /// Gives the composers' texts to the Autocorrect check, and the native spellcheck setting to
+    /// both composers. Nothing is sent while the feature is off.
+    fn sync_autocorrect(&mut self) -> Vec<Task<Message>> {
+        let native_off = self.extras.native_spellcheck_off();
+        self.composer.set_native_spelling(!native_off);
+        self.thread_composer.set_native_spelling(!native_off);
+        if !self.extras.autocorrect_on() {
+            // Turned on again later: both texts are given again then.
+            self.autocorrect_revisions = [None, None];
+            return Vec::new();
+        }
+        let mut tasks = Vec::new();
+        for slot in [ComposerSlot::Room, ComposerSlot::Thread] {
+            let revision = self.autocorrect_composer(slot).text_revision();
+            let seen = *self.autocorrect_revision(slot);
+            // The text is cloned only when it changed, or when the settings were read since.
+            if seen == Some(revision) && !self.extras.wants_text(slot) {
+                continue;
+            }
+            *self.autocorrect_revision(slot) = Some(revision);
+            let text = self.autocorrect_composer(slot).text();
+            tasks.push(self.extras.composer_text(slot, text).map(Message::Extras));
+        }
+        tasks
+    }
+
+    /// The revision of a composer's text last given to the Autocorrect check.
+    fn autocorrect_revision(&mut self, slot: ComposerSlot) -> &mut Option<u64> {
+        match slot {
+            ComposerSlot::Room => &mut self.autocorrect_revisions[0],
+            ComposerSlot::Thread => &mut self.autocorrect_revisions[1],
+        }
+    }
+
+    /// A click on a decoration of a composer. The Autocorrect mod's matches open their popover,
+    /// for the text the composer holds; other sources are only logged (their text is not).
+    fn decoration_clicked(
+        &mut self,
+        slot: ComposerSlot,
+        source: &'static str,
+        id: u64,
+        anchor: Rectangle,
+    ) {
+        if source != screens::extras::autocorrect::SOURCE {
+            tracing::debug!(source, id, "decoration clicked");
+            return;
+        }
+        let text = self.autocorrect_composer(slot).text();
+        if let Some(items) = self.extras.autocorrect_popover(slot, id, &text) {
+            self.autocorrect_composer(slot)
+                .open_external_popover(anchor, items);
+        }
+    }
+
     /// Handles what the composer asks for. Clipboard files and uploads are 6.5b.
     fn composer_intent(&mut self, intent: screens::composer::Intent) -> Task<Message> {
         use screens::composer::Intent;
         match intent {
+            Intent::DecorationClicked { source, id, anchor } => {
+                self.decoration_clicked(ComposerSlot::Room, source, id, anchor);
+                Task::none()
+            }
+            Intent::External(message) => self.extras.update(message).map(Message::Extras),
             Intent::EditLast => match self.room.last_editable() {
                 Some(event) => self.composer.edit(event).map(Message::Composer),
                 None => Task::none(),
@@ -3713,7 +3809,10 @@ mod tests {
     use lattice_core::api::crypto::{
         BackupStatus, CrossSigningStatus, CryptoStatus, DeviceVerification, RecoveryStatus,
     };
-    use lattice_core::api::extras::{Gif, GifBytes, GifImage, GifProvider, StatusMode};
+    use lattice_core::api::extras::{
+        AutocorrectKind, AutocorrectMatch, AutocorrectSettings, ComposerText, Gif, GifBytes,
+        GifImage, GifProvider, ServerUrl, StatusMode, Username,
+    };
     use lattice_core::api::rooms::{Membership, RoomPreviewInfo, RoomsCmd, RoomsEvt, UserHit};
     use lattice_core::api::session::{Account, PresenceState};
     use lattice_core::api::timeline::TimelineCmd;
@@ -3930,6 +4029,181 @@ mod tests {
         }));
         let _ = app.extras.take_intents();
         app
+    }
+
+    /// An app with the Autocorrect feature on and its settings read, and the core's endpoint.
+    fn app_with_autocorrect() -> (App, lattice_core::api::CoreEndpoint) {
+        let (handle, mut endpoint) = CoreHandle::channel();
+        let mut app = App::new(Some(handle));
+        app.extras.on_event(&Event::Extras(ExtrasEvt::Features {
+            request: None,
+            enabled: vec![FeatureId::Autocorrect],
+        }));
+        let _ = app.flush();
+        let request = sent(&mut endpoint)
+            .into_iter()
+            .find_map(|command| match command {
+                Command::Extras(ExtrasCmd::GetAutocorrectSettings { request }) => Some(request),
+                _ => None,
+            })
+            .expect("the settings are read when the feature turns on");
+        app.extras
+            .on_event(&Event::Extras(ExtrasEvt::AutocorrectSettings {
+                request,
+                settings: AutocorrectSettings {
+                    server_url: ServerUrl("http://127.0.0.1:8091".to_owned()),
+                    language: "auto".to_owned(),
+                    username: Username(String::new()),
+                    native_spellcheck_off: false,
+                    has_api_key: false,
+                    ignored: Vec::new(),
+                    disabled_rules: Vec::new(),
+                },
+            }));
+        (app, endpoint)
+    }
+
+    /// Replaces the room composer's text, as an edit does.
+    fn type_into_room(app: &mut App, text: &str) {
+        app.composer.enable_for_test();
+        let _ = app.update(Message::Composer(
+            screens::composer::Message::ReplaceRange {
+                range: 0..0,
+                with: ComposerText(text.to_owned()),
+            },
+        ));
+    }
+
+    /// The pause of the room composer's check ran out: the first pause since the settings were
+    /// read has generation 1.
+    fn pause_ran_out(app: &mut App) {
+        let _ = app.update(Message::Extras(screens::extras::Message::Autocorrect(
+            screens::extras::autocorrect::Message::Due {
+                slot: ComposerSlot::Room,
+                generation: 1,
+            },
+        )));
+    }
+
+    /// The checks sent to the core, with the text each one checks.
+    fn checks_sent(endpoint: &mut lattice_core::api::CoreEndpoint) -> Vec<(RequestId, String)> {
+        sent(endpoint)
+            .into_iter()
+            .filter_map(|command| match command {
+                Command::Extras(ExtrasCmd::CheckText { request, text }) => Some((request, text.0)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// An app whose room composer holds `hello world`, checked, with one spelling match painted
+    /// on it.
+    fn app_with_a_match() -> (App, lattice_core::api::CoreEndpoint) {
+        let (mut app, mut endpoint) = app_with_autocorrect();
+        type_into_room(&mut app, "hello world");
+        pause_ran_out(&mut app);
+        let (request, _) = checks_sent(&mut endpoint)
+            .into_iter()
+            .next()
+            .expect("the pause sends the check");
+        app.extras
+            .on_event(&Event::Extras(ExtrasEvt::AutocorrectMatches {
+                request,
+                matches: vec![AutocorrectMatch {
+                    start: 0,
+                    end: 5,
+                    kind: AutocorrectKind::Spelling,
+                    rule: "MORFOLOGIK_RULE_EN_US".to_owned(),
+                    message: "Possible spelling mistake".to_owned(),
+                    replacements: vec!["hello".to_owned()],
+                }],
+            }));
+        let _ = app.flush();
+        (app, endpoint)
+    }
+
+    #[test]
+    fn a_typed_text_is_checked_once_its_pause_runs() {
+        let (mut app, mut endpoint) = app_with_autocorrect();
+        type_into_room(&mut app, "hello world");
+        assert!(
+            checks_sent(&mut endpoint).is_empty(),
+            "the pause is running"
+        );
+        pause_ran_out(&mut app);
+        let checks = checks_sent(&mut endpoint);
+        assert_eq!(checks.len(), 1, "{checks:?}");
+        assert_eq!(checks[0].1, "hello world");
+    }
+
+    #[test]
+    fn the_matches_are_painted_on_the_composer_that_was_checked() {
+        let (app, _endpoint) = app_with_a_match();
+        assert_eq!(
+            app.composer
+                .decorations(screens::extras::autocorrect::SOURCE)
+                .len(),
+            1
+        );
+        assert!(
+            app.thread_composer
+                .decorations(screens::extras::autocorrect::SOURCE)
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn a_click_on_a_match_opens_its_popover_on_that_composer() {
+        let (mut app, _endpoint) = app_with_a_match();
+        app.decoration_clicked(
+            ComposerSlot::Room,
+            screens::extras::autocorrect::SOURCE,
+            0,
+            Rectangle {
+                x: 0.0,
+                y: 0.0,
+                width: 10.0,
+                height: 10.0,
+            },
+        );
+        assert!(app.composer.external_popover_open());
+        assert!(!app.thread_composer.external_popover_open());
+    }
+
+    #[test]
+    fn an_external_message_of_the_composer_reaches_the_mod() {
+        let (mut app, mut endpoint) = app_with_autocorrect();
+        type_into_room(&mut app, "hello world");
+        assert!(
+            checks_sent(&mut endpoint).is_empty(),
+            "the pause is running"
+        );
+        let _ = app.composer_intent(screens::composer::Intent::External(
+            screens::extras::Message::Autocorrect(screens::extras::autocorrect::Message::Due {
+                slot: ComposerSlot::Room,
+                generation: 1,
+            }),
+        ));
+        let _ = app.flush();
+        assert_eq!(checks_sent(&mut endpoint).len(), 1);
+    }
+
+    #[test]
+    fn with_the_feature_off_nothing_is_sent_to_the_autocorrect_core() {
+        let (handle, mut endpoint) = CoreHandle::channel();
+        let mut app = App::new(Some(handle));
+        type_into_room(&mut app, "hello world");
+        let _ = app.flush();
+        let commands = sent(&mut endpoint);
+        assert!(
+            !commands.iter().any(|command| matches!(
+                command,
+                Command::Extras(
+                    ExtrasCmd::CheckText { .. } | ExtrasCmd::SetAutocorrectSettings { .. }
+                )
+            )),
+            "{commands:?}"
+        );
     }
 
     #[test]

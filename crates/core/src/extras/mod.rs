@@ -1,5 +1,6 @@
 //! Extras area (W10). The handler only dispatches; features live in sibling files.
 
+mod autocorrect;
 mod error;
 mod features;
 mod gif;
@@ -142,6 +143,49 @@ impl AreaHandler for ExtrasHandler {
             }
             ExtrasCmd::GetSubscriptionMatches { request, id } => {
                 subscriptions::matches(&self.state, request, id, ctx).await
+            }
+            ExtrasCmd::GetAutocorrectSettings { request } => {
+                autocorrect::get(&self.state, request, ctx).await
+            }
+            ExtrasCmd::SetAutocorrectSettings {
+                request,
+                server_url,
+                language,
+                username,
+                native_spellcheck_off,
+            } => {
+                autocorrect::set(
+                    &self.state,
+                    request,
+                    autocorrect::SettingsInput {
+                        server_url,
+                        language,
+                        username,
+                        native_spellcheck_off,
+                    },
+                    ctx,
+                )
+                .await
+            }
+            ExtrasCmd::SetAutocorrectApiKey { request, key } => {
+                autocorrect::set_key(&self.state, request, key, ctx).await
+            }
+            ExtrasCmd::CheckText { request, text } => {
+                autocorrect::check(&self.state, request, text, ctx).await
+            }
+            ExtrasCmd::IgnoreAutocorrectMatch {
+                request,
+                rule,
+                text,
+            } => autocorrect::ignore(&self.state, request, rule, text, ctx).await,
+            ExtrasCmd::EnableAutocorrectRule { request, rule } => {
+                autocorrect::set_disabled(&self.state, request, rule, false, ctx).await
+            }
+            ExtrasCmd::DisableAutocorrectRule { request, rule } => {
+                autocorrect::set_disabled(&self.state, request, rule, true, ctx).await
+            }
+            ExtrasCmd::ClearAutocorrectIgnored { request } => {
+                autocorrect::clear_ignored(&self.state, request, ctx).await
             }
         }
     }

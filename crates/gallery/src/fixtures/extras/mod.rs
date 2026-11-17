@@ -3,8 +3,10 @@
 use std::collections::BTreeSet;
 
 use lattice_core::api::extras::{
-    DeletedMessage, Gif, GifImage, GifProvider, HiddenRoom, PinnedRoom, RoomListSection,
-    SavedMessage, Subscription, SubscriptionMatch, SubscriptionWord,
+    AUTOCORRECT_DEFAULT_LANGUAGE, AUTOCORRECT_DEFAULT_SERVER, AutocorrectIgnored,
+    AutocorrectSettings, ComposerText, DeletedMessage, Gif, GifImage, GifProvider, HiddenRoom,
+    PinnedRoom, RoomListSection, SavedMessage, ServerUrl, Subscription, SubscriptionMatch,
+    SubscriptionWord, Username,
 };
 use lattice_core::api::{EventId, FeatureId, RoomId, UserId};
 
@@ -363,6 +365,85 @@ pub fn gif_search_hits() -> Vec<Gif> {
     .into_iter()
     .map(|(id, title)| giphy_gif(id, title))
     .collect()
+}
+
+/// The features on for the Autocorrect settings page: the Autocorrect feature.
+pub fn autocorrect_on() -> BTreeSet<FeatureId> {
+    [FeatureId::Autocorrect].into_iter().collect()
+}
+
+/// The settings of a fresh account: the default server and language, no user name, no key, no
+/// rule disabled and no match ignored.
+pub fn autocorrect_defaults() -> AutocorrectSettings {
+    AutocorrectSettings {
+        server_url: ServerUrl(AUTOCORRECT_DEFAULT_SERVER.to_owned()),
+        language: AUTOCORRECT_DEFAULT_LANGUAGE.to_owned(),
+        username: Username(String::new()),
+        native_spellcheck_off: false,
+        has_api_key: false,
+        ignored: Vec::new(),
+        disabled_rules: Vec::new(),
+    }
+}
+
+/// The defaults, with a user name and an API key stored in the keyring.
+pub fn autocorrect_with_key() -> AutocorrectSettings {
+    AutocorrectSettings {
+        username: Username("marc".to_owned()),
+        has_api_key: true,
+        ..autocorrect_defaults()
+    }
+}
+
+/// A hosted server, French, the native spellcheck off, two rules disabled and two matches
+/// ignored. The lists are sorted, as the core gives them.
+pub fn autocorrect_disabled_rules() -> AutocorrectSettings {
+    AutocorrectSettings {
+        server_url: ServerUrl("https://languagetool.example.org".to_owned()),
+        language: "fr".to_owned(),
+        native_spellcheck_off: true,
+        disabled_rules: vec![
+            "COMMA_PARENTHESIS_WHITESPACE".to_owned(),
+            "WHITESPACE_RULE".to_owned(),
+        ],
+        ignored: vec![
+            autocorrect_ignored("MORFOLOGIK_RULE_FR_FR", "gaz"),
+            autocorrect_ignored("UPPERCASE_SENTENCE_START", "bonjour"),
+        ],
+        ..autocorrect_with_key()
+    }
+}
+
+/// Long values: a long server address and user name, and twelve ignored matches and disabled
+/// rules.
+pub fn autocorrect_long() -> AutocorrectSettings {
+    AutocorrectSettings {
+        server_url: ServerUrl(
+            "https://languagetool.internal.example.org/a/very/long/address/of/a/server/that/keeps/\
+             going/past/the/width/of/the/settings/form"
+                .to_owned(),
+        ),
+        username: Username("marc.guerin.from.the.platform.team@example.org".to_owned()),
+        ignored: (1..=12)
+            .map(|index| {
+                autocorrect_ignored(
+                    &format!("RULE_NUMBER_{index:02}"),
+                    &format!("ignored word {index:02}"),
+                )
+            })
+            .collect(),
+        disabled_rules: (1..=12)
+            .map(|index| format!("DISABLED_RULE_{index:02}"))
+            .collect(),
+        ..autocorrect_with_key()
+    }
+}
+
+fn autocorrect_ignored(rule: &str, text: &str) -> AutocorrectIgnored {
+    AutocorrectIgnored {
+        rule: rule.to_owned(),
+        text: ComposerText(text.to_owned()),
+    }
 }
 
 /// A Giphy GIF with a preview and a full image on `media.giphy.com`. An empty title is kept as

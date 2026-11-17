@@ -2,9 +2,12 @@
 //! kept in the keyring. Features, hidden rooms, pinned rooms, hidden room list sections, saved
 //! messages, the GIF provider and the favourite GIFs are rows of the `features`, `hidden_rooms`,
 //! `pinned_rooms`, `hidden_sections`, `saved_messages`, `gif_settings` and `gif_favourites` tables.
-//! The forced presence mode and the message logger limits are rows of the generic `settings`
-//! table (key/value). The message logger keeps its messages in the `logged_messages` table.
-//! GIF API keys are not in the store: they are in the keyring (see `gif.rs`).
+//! The forced presence mode, the message logger limits and the Autocorrect settings are rows of the
+//! generic `settings` table (key/value). The message logger keeps its messages in the
+//! `logged_messages` table. The Autocorrect ignored matches and disabled rules are in the
+//! `autocorrect_ignored` and `autocorrect_disabled_rules` tables.
+//! GIF and LanguageTool API keys are not in the store: they are in the keyring (see `gif.rs` and
+//! `autocorrect.rs`).
 
 use std::collections::HashSet;
 use std::fmt::Write as _;
@@ -43,6 +46,7 @@ const MIGRATIONS: &[&str] = &[
     "CREATE TABLE settings (key TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL)",
     "CREATE TABLE logged_messages (event_id TEXT PRIMARY KEY NOT NULL, room TEXT NOT NULL, sender TEXT NOT NULL, body TEXT NOT NULL, formatted_body TEXT, ts INTEGER NOT NULL, seq INTEGER NOT NULL, deleted INTEGER NOT NULL DEFAULT 0, dismissed INTEGER NOT NULL DEFAULT 0); CREATE INDEX logged_messages_seq ON logged_messages (seq)",
     "CREATE TABLE subscriptions (id INTEGER PRIMARY KEY AUTOINCREMENT, room_id TEXT NOT NULL, word TEXT NOT NULL, word_key TEXT NOT NULL, days INTEGER NOT NULL, seen_ms INTEGER NOT NULL DEFAULT 0, created_ms INTEGER NOT NULL, UNIQUE (room_id, word_key)); CREATE TABLE subscription_matches (subscription_id INTEGER NOT NULL, event_id TEXT NOT NULL, sender TEXT NOT NULL, body TEXT NOT NULL, ts INTEGER NOT NULL, arrived_ms INTEGER NOT NULL, edit_id TEXT NULL, PRIMARY KEY (subscription_id, event_id));CREATE INDEX subscription_matches_ts ON subscription_matches (subscription_id, ts)",
+    "CREATE TABLE autocorrect_ignored (rule TEXT NOT NULL, text TEXT NOT NULL, PRIMARY KEY (rule, text)); CREATE TABLE autocorrect_disabled_rules (rule TEXT PRIMARY KEY NOT NULL)",
 ];
 
 /// Settings keys of the message logger limits.
@@ -471,6 +475,90 @@ impl ExtrasStore {
     pub(super) fn set_logger_limits(&self, limits: Limits) -> Result<(), ExtrasError> {
         self.set_setting(LOGGER_MAX_ENTRIES, &limits.max_entries.to_string())?;
         self.set_setting(LOGGER_MAX_BODY, &limits.max_body.to_string())
+    }
+
+    /// The value of a setting of the Autocorrect feature, `None` when it is not set.
+    pub(super) fn autocorrect_setting(&self, key: &str) -> Result<Option<String>, ExtrasError> {
+        self.with_conn(|conn| setting_on(conn, key))
+    }
+
+    /// Stores the values of the settings of the Autocorrect feature in one transaction: all of them
+    /// are stored, or none is.
+    pub(super) fn set_autocorrect_settings(
+        &self,
+        values: &[(&str, &str)],
+    ) -> Result<(), ExtrasError> {
+        self.with_transaction(|tx| {
+            for &(key, value) in values {
+                tx.execute(
+                    "INSERT INTO settings (key, value) VALUES (?1, ?2) \
+                     ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                    params![key, value],
+                )?;
+            }
+            Ok(())
+        })
+    }
+
+    /// The ignored matches as (rule, text), sorted by rule then text.
+    pub(super) fn autocorrect_ignored(&self) -> Result<Vec<(String, String)>, ExtrasError> {
+        self.with_conn(|conn| {
+            let mut stmt =
+                conn.prepare("SELECT rule, text FROM autocorrect_ignored ORDER BY rule, text")?;
+            let rows = stmt.query_map([], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })?;
+            rows.collect::<rusqlite::Result<Vec<_>>>()
+        })
+    }
+
+    /// Stores an ignored match. Ignoring the same match twice changes nothing.
+    pub(super) fn ignore_autocorrect(&self, rule: &str, text: &str) -> Result<(), ExtrasError> {
+        self.with_conn(|conn| {
+            conn.execute(
+                "INSERT OR IGNORE INTO autocorrect_ignored (rule, text) VALUES (?1, ?2)",
+                params![rule, text],
+            )
+        })?;
+        Ok(())
+    }
+
+    /// Removes every ignored match.
+    pub(super) fn clear_autocorrect_ignored(&self) -> Result<(), ExtrasError> {
+        self.with_conn(|conn| conn.execute("DELETE FROM autocorrect_ignored", []))?;
+        Ok(())
+    }
+
+    /// The disabled rule IDs, sorted.
+    pub(super) fn autocorrect_disabled_rules(&self) -> Result<Vec<String>, ExtrasError> {
+        self.with_conn(|conn| {
+            let mut stmt =
+                conn.prepare("SELECT rule FROM autocorrect_disabled_rules ORDER BY rule")?;
+            let rows = stmt.query_map([], |row| row.get::<_, String>(0))?;
+            rows.collect::<rusqlite::Result<Vec<_>>>()
+        })
+    }
+
+    /// Disables a rule, or enables it again when `disabled` is false.
+    pub(super) fn set_autocorrect_rule_disabled(
+        &self,
+        rule: &str,
+        disabled: bool,
+    ) -> Result<(), ExtrasError> {
+        self.with_conn(|conn| {
+            if disabled {
+                conn.execute(
+                    "INSERT OR IGNORE INTO autocorrect_disabled_rules (rule) VALUES (?1)",
+                    params![rule],
+                )
+            } else {
+                conn.execute(
+                    "DELETE FROM autocorrect_disabled_rules WHERE rule = ?1",
+                    params![rule],
+                )
+            }
+        })?;
+        Ok(())
     }
 
     /// Stores the value of a setting of the account (inserts the row or updates it).
@@ -905,7 +993,7 @@ mod tests {
 
         let store = ExtrasStore::open(&path, KEY).unwrap();
 
-        assert_eq!(schema_version(&store), 10);
+        assert_eq!(schema_version(&store), 11);
         assert_eq!(store.enabled_features().unwrap(), vec![FeatureId::PinRooms]);
         let room = RoomId::from("!general:example.org");
         store.hide_room(&room, "General").unwrap();
@@ -932,7 +1020,7 @@ mod tests {
 
         let store = ExtrasStore::open(&path, KEY).unwrap();
 
-        assert_eq!(schema_version(&store), 10);
+        assert_eq!(schema_version(&store), 11);
         assert_eq!(
             store.hidden_rooms().unwrap(),
             vec![HiddenRoom {
@@ -966,7 +1054,7 @@ mod tests {
 
         let store = ExtrasStore::open(&path, KEY).unwrap();
 
-        assert_eq!(schema_version(&store), 10);
+        assert_eq!(schema_version(&store), 11);
         assert_eq!(
             store.pinned_rooms().unwrap(),
             vec![RoomId::from("!a:example.org")]
@@ -1002,7 +1090,7 @@ mod tests {
 
         let store = ExtrasStore::open(&path, KEY).unwrap();
 
-        assert_eq!(schema_version(&store), 10);
+        assert_eq!(schema_version(&store), 11);
         assert_eq!(
             store.hidden_sections().unwrap(),
             vec![RoomListSection::Unreads]
@@ -1259,7 +1347,7 @@ mod tests {
 
         let store = ExtrasStore::open(&path, KEY).unwrap();
 
-        assert_eq!(schema_version(&store), 10);
+        assert_eq!(schema_version(&store), 11);
         assert_eq!(store.status_mode().unwrap(), StatusMode::Away);
         assert_eq!(
             store.enabled_features().unwrap(),
@@ -1290,7 +1378,7 @@ mod tests {
 
         let store = ExtrasStore::open(&path, KEY).unwrap();
 
-        assert_eq!(schema_version(&store), 10);
+        assert_eq!(schema_version(&store), 11);
         let logged: i64 = store
             .with_conn(|conn| {
                 conn.query_row("SELECT COUNT(*) FROM logged_messages", [], |row| row.get(0))
@@ -1303,6 +1391,115 @@ mod tests {
             })
             .unwrap();
         assert_eq!(subscriptions, 0);
+    }
+
+    #[test]
+    fn migration_v10_to_v11_keeps_subscriptions() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("extras.sqlite");
+        {
+            // A store written by the tenth version: the subscriptions are there, no Autocorrect tables.
+            let conn = Connection::open(&path).unwrap();
+            conn.pragma_update(None, "key", KEY).unwrap();
+            for sql in &MIGRATIONS[..10] {
+                conn.execute_batch(sql).unwrap();
+            }
+            conn.pragma_update(None, "user_version", 10).unwrap();
+            conn.execute(
+                "INSERT INTO subscriptions (room_id, word, word_key, days, created_ms) \
+                 VALUES ('!room:example.org', 'Rust', 'rust', 7, 1)",
+                [],
+            )
+            .unwrap();
+        }
+
+        let store = ExtrasStore::open(&path, KEY).unwrap();
+
+        assert_eq!(schema_version(&store), 11);
+        let subscriptions: i64 = store
+            .with_conn(|conn| {
+                conn.query_row("SELECT COUNT(*) FROM subscriptions", [], |row| row.get(0))
+            })
+            .unwrap();
+        assert_eq!(subscriptions, 1);
+        assert!(store.autocorrect_ignored().unwrap().is_empty());
+        assert!(store.autocorrect_disabled_rules().unwrap().is_empty());
+    }
+
+    #[test]
+    fn autocorrect_ignores_and_disabled_rules_round_trip() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = ExtrasStore::open(&dir.path().join("extras.sqlite"), KEY).unwrap();
+
+        store.ignore_autocorrect("R1", "foo").unwrap();
+        store.ignore_autocorrect("R1", "foo").unwrap();
+        store.ignore_autocorrect("R0", "bar").unwrap();
+        assert_eq!(
+            store.autocorrect_ignored().unwrap(),
+            vec![
+                ("R0".to_owned(), "bar".to_owned()),
+                ("R1".to_owned(), "foo".to_owned()),
+            ]
+        );
+
+        store
+            .set_autocorrect_rule_disabled("WHITESPACE", true)
+            .unwrap();
+        store
+            .set_autocorrect_rule_disabled("WHITESPACE", true)
+            .unwrap();
+        store.set_autocorrect_rule_disabled("UPPER", true).unwrap();
+        store.set_autocorrect_rule_disabled("UPPER", false).unwrap();
+        assert_eq!(
+            store.autocorrect_disabled_rules().unwrap(),
+            vec!["WHITESPACE".to_owned()]
+        );
+
+        store.clear_autocorrect_ignored().unwrap();
+        assert!(store.autocorrect_ignored().unwrap().is_empty());
+    }
+
+    #[test]
+    fn autocorrect_setting_round_trips_and_is_none_when_unset() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = ExtrasStore::open(&dir.path().join("extras.sqlite"), KEY).unwrap();
+
+        assert_eq!(
+            store.autocorrect_setting("autocorrect.language").unwrap(),
+            None
+        );
+        store
+            .set_autocorrect_settings(&[("autocorrect.language", "fr")])
+            .unwrap();
+        store
+            .set_autocorrect_settings(&[("autocorrect.language", "de")])
+            .unwrap();
+        assert_eq!(
+            store.autocorrect_setting("autocorrect.language").unwrap(),
+            Some("de".to_owned())
+        );
+    }
+
+    #[test]
+    fn autocorrect_settings_are_written_together_or_not_at_all() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = ExtrasStore::open(&dir.path().join("extras.sqlite"), KEY).unwrap();
+
+        store
+            .set_autocorrect_settings(&[
+                ("autocorrect.language", "fr"),
+                ("autocorrect.username", "alice"),
+            ])
+            .unwrap();
+
+        assert_eq!(
+            store.autocorrect_setting("autocorrect.language").unwrap(),
+            Some("fr".to_owned())
+        );
+        assert_eq!(
+            store.autocorrect_setting("autocorrect.username").unwrap(),
+            Some("alice".to_owned())
+        );
     }
 
     /// Logs a text message `event` sent in `room`, on the store connection.
@@ -1563,7 +1760,7 @@ mod tests {
 
         let store = ExtrasStore::open(&path, KEY).unwrap();
 
-        assert_eq!(schema_version(&store), 10);
+        assert_eq!(schema_version(&store), 11);
         assert_eq!(store.saved_messages().unwrap().len(), 1);
         assert_eq!(store.gif_provider().unwrap(), GifProvider::Giphy);
         store
@@ -1593,7 +1790,7 @@ mod tests {
 
         let store = ExtrasStore::open(&path, KEY).unwrap();
 
-        assert_eq!(schema_version(&store), 10);
+        assert_eq!(schema_version(&store), 11);
         assert_eq!(store.gif_provider().unwrap(), GifProvider::Klipy);
         assert_eq!(store.status_mode().unwrap(), StatusMode::Automatic);
         store.set_status_mode(StatusMode::Away).unwrap();

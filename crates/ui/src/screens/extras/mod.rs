@@ -4,6 +4,7 @@
 //! sends what [`State::take_outbox`] returns, and the core's answers come back to
 //! [`State::on_event`].
 
+pub mod autocorrect;
 pub mod gif_picker;
 pub mod hidden_rooms;
 pub mod message_logger;
@@ -20,10 +21,10 @@ use std::time::Instant;
 
 use iced::{Element, Task};
 use lattice_core::api::extras::{
-    DeletedMessage, GifProvider, HiddenRoom, LOGGER_DEFAULT_BODY, LOGGER_DEFAULT_ENTRIES,
-    LOGGER_LIMIT_MAX, LOGGER_LIMIT_MIN, PinnedRoom, RoomListSection, SUBSCRIPTION_DEFAULT_DAYS,
-    SUBSCRIPTION_WORD_MAX_CHARS, SavedMessage, Secret, StatusMode, Subscription, SubscriptionMatch,
-    SubscriptionWord,
+    ComposerText, DeletedMessage, GifProvider, HiddenRoom, LOGGER_DEFAULT_BODY,
+    LOGGER_DEFAULT_ENTRIES, LOGGER_LIMIT_MAX, LOGGER_LIMIT_MIN, PinnedRoom, RoomListSection,
+    SUBSCRIPTION_DEFAULT_DAYS, SUBSCRIPTION_WORD_MAX_CHARS, SavedMessage, Secret, StatusMode,
+    Subscription, SubscriptionMatch, SubscriptionWord,
 };
 use lattice_core::api::rooms::RoomListFilter;
 use lattice_core::api::session::PresenceState;
@@ -32,8 +33,9 @@ use lattice_core::api::{
 };
 
 use crate::t;
-use crate::widgets::composer::Attachment;
+use crate::widgets::composer::{Attachment, Decoration};
 use crate::widgets::media::image;
+use crate::widgets::menu;
 
 /// Screen state.
 #[derive(Debug, Default)]
@@ -181,6 +183,8 @@ pub struct State {
     outbox: Vec<Command>,
     /// Requests of the app waiting for it to act on them.
     intents: Vec<Intent>,
+    /// The Autocorrect mod: the checks of the composers, and its settings.
+    autocorrect: autocorrect::State,
 }
 
 /// The pages of the user settings' Extensions tab. Later mods add pages, shown only when
@@ -199,6 +203,9 @@ pub enum SettingsPage {
     /// The message subscriptions, each with Remove. Shown when the MessageSubscriptions feature
     /// is on.
     Subscriptions,
+    /// The Autocorrect settings: the server, the language, the key, the rules. Shown when the
+    /// Autocorrect feature is on.
+    Autocorrect,
 }
 
 /// An add awaiting its answer: the room and the word it was sent for.
@@ -411,6 +418,8 @@ pub enum Message {
     LoggerBodyInput(String),
     /// The user applied the limits of the message log (Enter or Apply).
     ApplyLoggerLimits,
+    /// A message of the Autocorrect mod (its settings page).
+    Autocorrect(autocorrect::Message),
 }
 
 /// What the mods ask the app to do (drained by the app after each update).
@@ -441,6 +450,16 @@ pub enum Intent {
         /// The GIF's image, named after the GIF.
         attachment: Attachment,
     },
+    /// Sets the Autocorrect decorations of a composer, for the text they were found in. The app
+    /// applies them only while the composer still holds that text. No items clears them.
+    Decorations {
+        /// The composer to decorate.
+        slot: autocorrect::ComposerSlot,
+        /// The text the matches were found in.
+        text: ComposerText,
+        /// The decorations, one per match.
+        items: Vec<Decoration>,
+    },
 }
 
 impl State {
@@ -448,6 +467,7 @@ impl State {
     pub fn init(&mut self) {
         // A new session: nothing of the previous account's state is kept.
         self.features = None;
+        self.autocorrect.reset();
         self.pending = None;
         self.reverting = false;
         self.error = false;
@@ -622,7 +642,56 @@ impl State {
         if self.is_enabled(FeatureId::MessageSubscriptions) {
             pages.push(SettingsPage::Subscriptions);
         }
+        if self.is_enabled(FeatureId::Autocorrect) {
+            pages.push(SettingsPage::Autocorrect);
+        }
         pages
+    }
+
+    /// Whether the Autocorrect feature is on.
+    pub fn autocorrect_on(&self) -> bool {
+        self.is_enabled(FeatureId::Autocorrect)
+    }
+
+    /// Whether the native spellcheck of the composers is turned off: only while Autocorrect is on,
+    /// since it is then the checker of the composers.
+    pub fn native_spellcheck_off(&self) -> bool {
+        self.autocorrect_on() && self.autocorrect.native_spellcheck_off()
+    }
+
+    /// Gives the text of a composer to the Autocorrect check, after a change or a load. Nothing is
+    /// sent while the feature is off.
+    pub fn composer_text(
+        &mut self,
+        slot: autocorrect::ComposerSlot,
+        text: String,
+    ) -> Task<Message> {
+        if !self.autocorrect_on() {
+            return Task::none();
+        }
+        self.autocorrect
+            .composer_text(slot, text)
+            .map(Message::Autocorrect)
+    }
+
+    /// Whether the composer `slot` must give its text to the Autocorrect check now: the settings
+    /// were read since, and the text was not given yet. Always false while the feature is off.
+    pub fn wants_text(&self, slot: autocorrect::ComposerSlot) -> bool {
+        self.autocorrect_on() && self.autocorrect.wants_text(slot)
+    }
+
+    /// The popover of the match `id` of a composer's Autocorrect decorations, for the text the
+    /// composer holds. `None` while the feature is off, or when the text is not the one checked.
+    pub fn autocorrect_popover(
+        &self,
+        slot: autocorrect::ComposerSlot,
+        id: u64,
+        text: &str,
+    ) -> Option<Vec<menu::Item<crate::screens::composer::Message>>> {
+        if !self.autocorrect_on() {
+            return None;
+        }
+        self.autocorrect.popover(slot, id, text)
     }
 
     /// Reads every core event; the mods keep what they need (features, room names, …).
@@ -753,9 +822,13 @@ impl State {
                     self.reverting = false;
                 }
                 let status_on = self.is_enabled(FeatureId::StatusControl);
+                let autocorrect_on = self.autocorrect_on();
                 self.features = Some(enabled.iter().copied().collect());
                 self.leave_unavailable_page();
                 self.status_feature_changed(status_on);
+                if self.autocorrect_on() != autocorrect_on {
+                    self.autocorrect.feature_changed(self.autocorrect_on());
+                }
             }
             // Only the latest request's answer applies (the read of the session, then each
             // change), as for the sections. A push only applies while no change is in flight. The
@@ -788,6 +861,7 @@ impl State {
                 self.gif.clear_download();
                 self.reset_subscriptions();
                 self.reset_logger();
+                self.autocorrect.reset();
             }
             // An answer to an older change would undo a later one, even after the later one
             // was answered: only the latest change's answer (or, before any change, the first
@@ -1012,6 +1086,18 @@ impl State {
             Event::Extras(ExtrasEvt::GifPreview { request, bytes, .. }) => {
                 self.gif_preview(*request, bytes)
             }
+            Event::Extras(ExtrasEvt::AutocorrectSettings { request, settings }) => {
+                self.autocorrect.on_settings(*request, settings);
+            }
+            Event::Extras(ExtrasEvt::AutocorrectMatches { request, matches }) => {
+                self.autocorrect.on_matches(*request, matches.clone());
+            }
+            Event::Error {
+                area: Area::Extras,
+                request: Some(request),
+                kind,
+                ..
+            } if self.autocorrect.awaits(*request) => self.autocorrect.on_error(*request, kind),
             Event::Extras(ExtrasEvt::GifFile {
                 request,
                 name,
@@ -1036,12 +1122,22 @@ impl State {
 
     /// Takes the commands to send to the core.
     pub fn take_outbox(&mut self) -> Vec<Command> {
-        std::mem::take(&mut self.outbox)
+        let mut outbox = std::mem::take(&mut self.outbox);
+        outbox.append(&mut self.autocorrect.take_outbox());
+        outbox
     }
 
     /// Takes what the mods ask the app to do.
     pub fn take_intents(&mut self) -> Vec<Intent> {
-        std::mem::take(&mut self.intents)
+        let mut intents = std::mem::take(&mut self.intents);
+        intents.extend(self.autocorrect.take_paints().into_iter().map(|paint| {
+            Intent::Decorations {
+                slot: paint.slot,
+                text: paint.text,
+                items: paint.items,
+            }
+        }));
+        intents
     }
 
     /// Handles a message.
@@ -1102,6 +1198,9 @@ impl State {
             Message::LoggerEntriesInput(input) => self.entries_input = input,
             Message::LoggerBodyInput(input) => self.body_input = input,
             Message::ApplyLoggerLimits => self.apply_logger_limits(),
+            Message::Autocorrect(message) => {
+                return self.autocorrect.update(message).map(Message::Autocorrect);
+            }
         }
         Task::none()
     }

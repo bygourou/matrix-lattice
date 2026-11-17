@@ -45,6 +45,9 @@ pub(super) struct StoreState {
     pub(super) subscription_order: tokio::sync::Mutex<()>,
     /// The backfill of the subscriptions: one per account, with at most one more asked while it runs.
     pub(super) subscriptions: subscriptions::Runner,
+    /// Held across an Autocorrect settings or rule change and its answer, so the answers leave in
+    /// the order the store changed.
+    pub(super) autocorrect_order: tokio::sync::Mutex<()>,
 }
 
 /// Handles `ExtrasCmd::GetFeatures`: answers with the enabled features.

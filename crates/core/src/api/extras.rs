@@ -362,6 +362,77 @@ pub enum ExtrasCmd {
         /// The subscription.
         id: u64,
     },
+    /// Reads the settings of the Autocorrect feature: answered with
+    /// [`ExtrasEvt::AutocorrectSettings`]. When the keyring cannot be read, `has_api_key` is false.
+    GetAutocorrectSettings {
+        /// Correlates the answer.
+        request: RequestId,
+    },
+    /// Stores the settings of the Autocorrect feature. The values are checked first (see the
+    /// fields); the API key is set by [`ExtrasCmd::SetAutocorrectApiKey`]. Answered with
+    /// [`ExtrasEvt::AutocorrectSettings`].
+    SetAutocorrectSettings {
+        /// Correlates the answer.
+        request: RequestId,
+        /// The LanguageTool server, `http://` only for a loopback host, `https://` otherwise.
+        server_url: ServerUrl,
+        /// A language code (`en-US`, `fr`) or `auto`; empty means `auto`.
+        language: String,
+        /// The user name sent with the checks; empty sends none.
+        username: Username,
+        /// Whether the native spellcheck of the composer is turned off while Autocorrect is on.
+        native_spellcheck_off: bool,
+    },
+    /// Stores the LanguageTool API key in the keyring, or deletes it when the key is missing or
+    /// blank. Answered with [`ExtrasEvt::AutocorrectSettings`] (which only says whether a key is
+    /// stored).
+    SetAutocorrectApiKey {
+        /// Correlates the answer.
+        request: RequestId,
+        /// The key, or `None` to delete the stored one.
+        key: Option<Secret>,
+    },
+    /// Checks composer text with the LanguageTool server: answered with
+    /// [`ExtrasEvt::AutocorrectMatches`]. Refused with a `FeatureOff` error while Autocorrect is off
+    /// for the account; a text too short or too long is answered with no match and not sent. If
+    /// the account changes while the check runs, the answer is an `Other` error saying
+    /// "account changed", and no match is given.
+    CheckText {
+        /// Correlates the answer.
+        request: RequestId,
+        /// The text to check.
+        text: ComposerText,
+    },
+    /// Ignores a match for a rule: the same rule on the same text is not reported again.
+    /// Answered with [`ExtrasEvt::AutocorrectSettings`].
+    IgnoreAutocorrectMatch {
+        /// Correlates the answer.
+        request: RequestId,
+        /// The rule ID of the match.
+        rule: String,
+        /// The matched text, as it is in the composer.
+        text: ComposerText,
+    },
+    /// Turns a disabled rule back on. Answered with [`ExtrasEvt::AutocorrectSettings`].
+    EnableAutocorrectRule {
+        /// Correlates the answer.
+        request: RequestId,
+        /// The rule ID.
+        rule: String,
+    },
+    /// Turns a rule off: its matches are never reported. Answered with
+    /// [`ExtrasEvt::AutocorrectSettings`].
+    DisableAutocorrectRule {
+        /// Correlates the answer.
+        request: RequestId,
+        /// The rule ID.
+        rule: String,
+    },
+    /// Removes every ignored match. Answered with [`ExtrasEvt::AutocorrectSettings`].
+    ClearAutocorrectIgnored {
+        /// Correlates the answer.
+        request: RequestId,
+    },
 }
 
 /// Events from the extras area.
@@ -512,6 +583,20 @@ pub enum ExtrasEvt {
         /// The matches, newest first.
         matches: Vec<SubscriptionMatch>,
     },
+    /// The settings of the Autocorrect feature, after a read or a change.
+    AutocorrectSettings {
+        /// The request being answered.
+        request: RequestId,
+        /// The settings.
+        settings: AutocorrectSettings,
+    },
+    /// The problems found in a checked text: answer to [`ExtrasCmd::CheckText`].
+    AutocorrectMatches {
+        /// The request being answered.
+        request: RequestId,
+        /// The matches, in the order the server gave them.
+        matches: Vec<AutocorrectMatch>,
+    },
 }
 
 /// The look-back of a new subscription when the UI does not choose one, in days.
@@ -579,6 +664,129 @@ impl std::fmt::Debug for SubscriptionMatch {
             .field("has_sender_name", &self.sender_name.is_some())
             .field("body_len", &self.body.chars().count())
             .field("timestamp_ms", &self.timestamp_ms)
+            .finish()
+    }
+}
+
+/// The server of the Autocorrect feature when none was set.
+pub const AUTOCORRECT_DEFAULT_SERVER: &str = "http://127.0.0.1:8091";
+/// The language of the Autocorrect checks when none was set: `auto` lets the server detect it.
+pub const AUTOCORRECT_DEFAULT_LANGUAGE: &str = "auto";
+/// The shortest text checked, in characters once trimmed. A shorter text is not sent.
+pub const AUTOCORRECT_MIN_CHARS: usize = 3;
+/// The longest text checked, in characters. A longer text is not sent.
+pub const AUTOCORRECT_MAX_CHARS: usize = 20_000;
+
+/// Composer text: the text sent to be checked, or the matched text of an ignored match. Its `Debug`
+/// prints `<redacted>`, so a logged command never shows what the user wrote.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct ComposerText(pub String);
+
+impl std::fmt::Debug for ComposerText {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("<redacted>")
+    }
+}
+
+/// The URL of the LanguageTool server. Its `Debug` prints the scheme and the host only: no user
+/// name, password, path or query.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct ServerUrl(pub String);
+
+impl std::fmt::Debug for ServerUrl {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self.0.split_once("://") {
+            Some((scheme, rest)) => {
+                let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+                let host = authority
+                    .rsplit_once('@')
+                    .map_or(authority, |(_, host)| host);
+                write!(f, "ServerUrl({scheme}://{host})")
+            }
+            None => f.write_str("ServerUrl(<not a URL>)"),
+        }
+    }
+}
+
+/// The user name sent with the LanguageTool checks. Its `Debug` prints the length only.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct Username(pub String);
+
+impl std::fmt::Debug for Username {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Username(<{} chars>)", self.0.chars().count())
+    }
+}
+
+/// What a match is about: a spelling mistake (shown in red) or anything else (shown in blue).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum AutocorrectKind {
+    /// A word the server does not know (its issue type is `misspelling`, or its category is
+    /// `TYPOS`).
+    Spelling,
+    /// A grammar, style or punctuation problem.
+    Grammar,
+}
+
+/// A match the account chose to ignore for a rule. Its `Debug` never shows the text.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AutocorrectIgnored {
+    /// The rule ID of the match.
+    pub rule: String,
+    /// The matched text the rule is ignored on.
+    pub text: ComposerText,
+}
+
+/// The settings of the Autocorrect feature, as the UI sees them. The API key is not in them: only
+/// whether one is stored.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AutocorrectSettings {
+    /// The LanguageTool server, without the `/v2` path.
+    pub server_url: ServerUrl,
+    /// The language code, or `auto`.
+    pub language: String,
+    /// The user name sent with the checks, empty when none.
+    pub username: Username,
+    /// Whether the native spellcheck of the composer is turned off while Autocorrect is on.
+    pub native_spellcheck_off: bool,
+    /// Whether an API key is stored in the keyring for the account.
+    pub has_api_key: bool,
+    /// The ignored matches, sorted by rule then text.
+    pub ignored: Vec<AutocorrectIgnored>,
+    /// The disabled rule IDs, sorted.
+    pub disabled_rules: Vec<String>,
+}
+
+/// A problem found in a checked text. `start` and `end` are UTF-8 byte offsets into the checked
+/// text (`end` is excluded), on character boundaries. Its `Debug` prints the offsets, the kind, the
+/// rule ID and the number of replacements, never the message or the replacements.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AutocorrectMatch {
+    /// The byte offset where the problem starts.
+    pub start: usize,
+    /// The byte offset where the problem ends, excluded.
+    pub end: usize,
+    /// Whether the problem is a spelling mistake or something else.
+    pub kind: AutocorrectKind,
+    /// The rule ID, for ignoring or disabling the rule.
+    pub rule: String,
+    /// The explanation given by the server.
+    pub message: String,
+    /// The suggested replacements, at most five, best first.
+    pub replacements: Vec<String>,
+}
+
+impl std::fmt::Debug for AutocorrectMatch {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AutocorrectMatch")
+            .field("start", &self.start)
+            .field("end", &self.end)
+            .field("kind", &self.kind)
+            .field("rule", &self.rule)
+            .field("replacements", &self.replacements.len())
             .finish()
     }
 }
@@ -917,6 +1125,62 @@ mod tests {
         assert!(!line.contains("secret"), "{line}");
         assert!(line.contains("body_len: 12"), "{line}");
         assert!(line.contains("has_sender_name: true"), "{line}");
+    }
+
+    #[test]
+    fn a_check_text_command_does_not_show_the_text() {
+        let command = ExtrasCmd::CheckText {
+            request: RequestId::next(),
+            text: ComposerText("my secret draft".to_owned()),
+        };
+        let line = format!("{command:?}");
+        assert!(!line.contains("secret"), "{line}");
+        assert!(line.contains("<redacted>"), "{line}");
+    }
+
+    #[test]
+    fn an_ignored_match_debug_does_not_show_the_text() {
+        let ignored = AutocorrectIgnored {
+            rule: "MORFOLOGIK_RULE_EN_US".to_owned(),
+            text: ComposerText("secretword".to_owned()),
+        };
+        let line = format!("{ignored:?}");
+        assert!(!line.contains("secretword"), "{line}");
+        assert!(line.contains("MORFOLOGIK_RULE_EN_US"), "{line}");
+    }
+
+    #[test]
+    fn a_server_url_debug_shows_only_scheme_and_host() {
+        let url = ServerUrl(
+            "https://alice:secretpw@lt.example.org:8443/v2/secretpath?k=secretkey".to_owned(),
+        );
+        let line = format!("{url:?}");
+        assert_eq!(line, "ServerUrl(https://lt.example.org:8443)");
+        assert!(!line.contains("alice"), "{line}");
+        assert!(!line.contains("secret"), "{line}");
+    }
+
+    #[test]
+    fn a_username_debug_shows_only_its_length() {
+        let name = Username("alice secret".to_owned());
+        let line = format!("{name:?}");
+        assert_eq!(line, "Username(<12 chars>)");
+        assert!(!line.contains("alice"), "{line}");
+    }
+
+    #[test]
+    fn an_autocorrect_match_debug_shows_no_message_or_replacement() {
+        let found = AutocorrectMatch {
+            start: 4,
+            end: 7,
+            kind: AutocorrectKind::Spelling,
+            rule: "MORFOLOGIK_RULE_EN_US".to_owned(),
+            message: "secret explanation".to_owned(),
+            replacements: vec!["secretfix".to_owned()],
+        };
+        let line = format!("{found:?}");
+        assert!(!line.contains("secret"), "{line}");
+        assert!(line.contains("replacements: 1"), "{line}");
     }
 
     #[test]

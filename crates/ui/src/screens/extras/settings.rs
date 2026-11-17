@@ -40,6 +40,7 @@ pub fn view(state: &State) -> Element<'_, Message> {
         SettingsPage::RoomListSections => sections::view(state, &tokens),
         SettingsPage::MessageLogger => message_logger::view(state, &tokens),
         SettingsPage::Subscriptions => subscriptions::view(state, &tokens),
+        SettingsPage::Autocorrect => state.autocorrect.view(&tokens).map(Message::Autocorrect),
     };
     column![bar, body]
         .spacing(tokens.space.x4)
@@ -55,6 +56,7 @@ fn page_label(page: SettingsPage) -> String {
         SettingsPage::RoomListSections => t!("w10-settings-room-list"),
         SettingsPage::MessageLogger => t!("w10-settings-message-logger"),
         SettingsPage::Subscriptions => t!("w10-settings-subscriptions"),
+        SettingsPage::Autocorrect => t!("w10-settings-autocorrect"),
     }
 }
 

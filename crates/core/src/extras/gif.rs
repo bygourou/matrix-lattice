@@ -55,13 +55,13 @@ static FULL_CLIENT: ClientSlot = ClientSlot::new(full_client);
 
 /// An HTTP client, built on first use by `build`. A build error is kept, so that every request
 /// fails the same way.
-struct ClientSlot {
+pub(super) struct ClientSlot {
     cell: OnceLock<Result<reqwest::Client, String>>,
     build: fn() -> Result<reqwest::Client, String>,
 }
 
 impl ClientSlot {
-    const fn new(build: fn() -> Result<reqwest::Client, String>) -> Self {
+    pub(super) const fn new(build: fn() -> Result<reqwest::Client, String>) -> Self {
         Self {
             cell: OnceLock::new(),
             build,
@@ -69,7 +69,7 @@ impl ClientSlot {
     }
 
     /// The client, or the error that building it gave.
-    fn get(&'static self) -> Result<&'static reqwest::Client, ExtrasError> {
+    pub(super) fn get(&'static self) -> Result<&'static reqwest::Client, ExtrasError> {
         self.cell
             .get_or_init(self.build)
             .as_ref()
@@ -619,7 +619,7 @@ fn full_client() -> Result<reqwest::Client, String> {
 }
 
 /// Builds a client with the total `timeout`, an optional read timeout, and the `redirect` rule.
-fn build_client(
+pub(super) fn build_client(
     redirect: reqwest::redirect::Policy,
     timeout: Duration,
     read_timeout: Option<Duration>,
@@ -660,12 +660,12 @@ fn preview_url(raw: &str) -> Result<Url, ExtrasError> {
 }
 
 /// A transport failure, without the URL (a search URL carries the key).
-fn network(err: reqwest::Error) -> ExtrasError {
+pub(super) fn network(err: reqwest::Error) -> ExtrasError {
     ExtrasError::Network(err.without_url().to_string())
 }
 
 /// `Http` for an error status.
-fn check_status(status: StatusCode) -> Result<(), ExtrasError> {
+pub(super) fn check_status(status: StatusCode) -> Result<(), ExtrasError> {
     if status.is_success() {
         Ok(())
     } else {
@@ -675,7 +675,10 @@ fn check_status(status: StatusCode) -> Result<(), ExtrasError> {
 
 /// The body of `response`, at most `cap` bytes. Fails with `TooLarge` when it is bigger: judged by
 /// the announced length first, then by the bytes received.
-async fn read_capped(response: reqwest::Response, cap: usize) -> Result<Vec<u8>, ExtrasError> {
+pub(super) async fn read_capped(
+    response: reqwest::Response,
+    cap: usize,
+) -> Result<Vec<u8>, ExtrasError> {
     if response
         .content_length()
         .is_some_and(|len| len > cap as u64)

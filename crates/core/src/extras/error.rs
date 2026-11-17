@@ -8,6 +8,9 @@ pub enum ExtrasError {
     /// No account is logged in, so there is no store to open.
     #[error("not logged in")]
     NoAccount,
+    /// The logged-in account changed while the work was running: its answer is dropped.
+    #[error("account changed")]
+    AccountChanged,
     /// The keyring failed while reading or creating the store passphrase.
     #[error("keyring: {0}")]
     Keyring(String),
@@ -78,6 +81,14 @@ pub enum ExtrasError {
     /// The subscription is unknown to the account (removed, or never created).
     #[error("subscription not found")]
     SubscriptionNotFound,
+    /// An Autocorrect setting or rule is not allowed. The reason is a fixed text: it never contains
+    /// the value.
+    #[error("invalid autocorrect setting: {0}")]
+    InvalidAutocorrect(&'static str),
+    /// The LanguageTool server answered with data this build does not understand. The reason is a
+    /// fixed text: it never contains the answer.
+    #[error("unexpected answer from the spelling server: {0}")]
+    CheckerAnswer(&'static str),
 }
 
 impl ExtrasError {
@@ -210,6 +221,24 @@ mod tests {
         assert_eq!(
             err.kind(),
             ErrorKind::Other("invalid subscription: the word is empty".into())
+        );
+    }
+
+    #[test]
+    fn invalid_autocorrect_setting_maps_to_other_with_a_fixed_reason() {
+        let err = ExtrasError::InvalidAutocorrect("the server URL is empty");
+        assert_eq!(
+            err.kind(),
+            ErrorKind::Other("invalid autocorrect setting: the server URL is empty".into())
+        );
+    }
+
+    #[test]
+    fn malformed_checker_answer_maps_to_other() {
+        let kind = ExtrasError::CheckerAnswer("no matches list").kind();
+        assert_eq!(
+            kind,
+            ErrorKind::Other("unexpected answer from the spelling server: no matches list".into())
         );
     }
 }
