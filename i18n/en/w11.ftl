@@ -359,6 +359,7 @@ w11-spaces-move-down = Move down
 w11-action-forward = Forward
 w11-action-view-source = View source
 w11-action-report = Report
+w11-action-edit-history = View edit history
 w11-forward-title = Forward message
 w11-forward-filter-placeholder = Search for rooms
 w11-forward-send = Send
@@ -371,6 +372,11 @@ w11-source-room-id = Room ID: { $id }
 w11-source-event-id = Event ID: { $id }
 w11-source-loading = Loading source
 w11-source-unavailable = Source unavailable
+w11-edit-history-title = Message edits
+w11-edit-history-loading = Loading edits
+w11-edit-history-error = Failed to load the edit history
+w11-edit-history-retry = Retry
+w11-edit-history-original = Original
 w11-report-title = Report
 w11-report-description = Reporting this message will send its unique 'event ID' to your account provider. If messages in this chat are encrypted, your account provider will not be able to read the message text or view any files or images.
 w11-report-reason = Reason
@@ -686,6 +692,26 @@ w11-start-dm-cancel = Cancel
 w11-start-dm-go = Go
 w11-start-dm-failed = Could not start the chat. Try again.
 w11-start-dm-search-failed = Could not search. Try again.
+
+# Invite dialog (F50): the start-chat dialog in invite mode, from element-web's InviteDialog.
+# The invite line and the toast have no element-web string: new keys.
+w11-invite-title = Invite to { $room }
+w11-invite-go = Invite
+w11-invite-inviting = Inviting…
+w11-invite-in-room = In the room
+w11-invite-invited = Invited
+w11-invite-unpick = Remove { $name }
+w11-invite-failed = Could not invite { $users }. Try again.
+w11-invite-done = { $count ->
+    [one] Invited 1 person.
+   *[other] Invited { $count } people.
+}
+
+# Verify a user (F50): from the right panel, the verification of one user (element-web's
+# user verification). The waiting and done lines name the user.
+w11-verify-user-title = Verify { $user }
+w11-verify-user-waiting = Waiting for { $user } to accept…
+w11-verify-user-done = You have verified { $user }.
 
 # Explore rooms dialog (F44c), from element-web's public room directory (SpotlightDialog). Element
 # has the title ("Explore rooms"), "Join", "View", "Joining…", "No results" and "Load more"; the

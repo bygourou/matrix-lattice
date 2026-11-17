@@ -243,6 +243,8 @@ pub enum Intent {
     Forward(MessageRef),
     /// Show the original JSON of the event (the source dialog).
     ViewSource(MessageRef),
+    /// Show the earlier versions of the edited event (the edit history dialog).
+    EditHistory(MessageRef),
     /// Report the event, sent by `sender` (the report dialog).
     Report {
         /// The event reported.
@@ -885,6 +887,7 @@ impl State {
                     actions::Intent::Edit(key) => Intent::Edit(key),
                     actions::Intent::Forward(message) => Intent::Forward(message),
                     actions::Intent::ViewSource(message) => Intent::ViewSource(message),
+                    actions::Intent::EditHistory(message) => Intent::EditHistory(message),
                     actions::Intent::Report { message, sender } => {
                         Intent::Report { message, sender }
                     }
@@ -918,6 +921,18 @@ impl State {
                 root,
             ))) => {
                 self.intents.push(Intent::OpenThread(root));
+                Task::none()
+            }
+            Message::Tile(tiles::Message::Decoration(
+                tiles::decorations::Message::EditHistory(event),
+            )) => {
+                if let Some(room) = self.current().cloned() {
+                    self.intents.push(Intent::EditHistory(MessageRef {
+                        room,
+                        event,
+                        thread: None,
+                    }));
+                }
                 Task::none()
             }
             Message::Tile(tiles::Message::Decoration(tiles::decorations::Message::JumpTo(
@@ -2068,6 +2083,40 @@ mod tests {
         assert_eq!(
             state.take_intents(),
             vec![Intent::OpenThread(EventId::from("$root"))]
+        );
+    }
+
+    #[test]
+    fn edited_marker_click_queues_edit_history() {
+        let mut state = State::default();
+        state.open(joined("!design:lattice.test"));
+        let _ = state.update(Message::Tile(tiles::Message::Decoration(
+            tiles::decorations::Message::EditHistory(EventId::from("$edited")),
+        )));
+        assert_eq!(
+            state.take_intents(),
+            vec![Intent::EditHistory(MessageRef {
+                room: RoomId::from("!design:lattice.test"),
+                event: EventId::from("$edited"),
+                thread: None,
+            })]
+        );
+    }
+
+    #[test]
+    fn view_edit_history_action_forwards_intent() {
+        let mut state = State::default();
+        state.open(joined("!design:lattice.test"));
+        let _ = state.update(Message::Action(actions::Message::ViewEditHistory(target(
+            "$edited",
+        ))));
+        assert_eq!(
+            state.take_intents(),
+            vec![Intent::EditHistory(MessageRef {
+                room: RoomId::from("!design:lattice.test"),
+                event: EventId::from("$edited"),
+                thread: None,
+            })]
         );
     }
 

@@ -2,6 +2,11 @@
 //! for people by name or Matrix ID, the results, and Go, which opens a direct message with the
 //! person picked (the existing one when there is one).
 //!
+//! The same dialog serves the right panel's Invite (W11 F50): [`State::open_invite`] switches it
+//! to invite mode, where the people picked (several) are invited to the room, one command each.
+//! The people already in the room, or invited, are shown with that status and cannot be picked.
+//! The dialog stays open while an invite is refused, and lists the refused people.
+//!
 //! The dialog never talks to the core. `update` queues a [`Command`], the app sends what
 //! [`State::take_outbox`] returns, and the core's answer comes back to [`State::on_event`].
 //! Only the answers to our own requests count. The search is sent once the typing paused for
@@ -15,12 +20,13 @@ use iced::widget::button::{self, Status};
 use iced::widget::text::Wrapping;
 use iced::widget::{Column, Row, button as button_widget, column, container, operation, row, text};
 use iced::{Element, Length, Subscription, Task, widget};
-use lattice_core::api::rooms::{RoomsCmd, RoomsEvt, UserHit};
+use lattice_core::api::rooms::{Member, MemberState, RoomsCmd, RoomsEvt, UserHit};
 use lattice_core::api::{Command, Event, RequestId, RoomId, UserId};
 
 use crate::t;
 use crate::theme;
 use crate::widgets::avatar::{self, Avatar};
+use crate::widgets::icon::{Icon, icon_button_labelled};
 use crate::widgets::modal::Dialog;
 use crate::widgets::spinner;
 use crate::widgets::text_field::{TextField, text_field};
@@ -30,6 +36,9 @@ const DIALOG_WIDTH: f32 = 480.0;
 
 /// Side of the spinner shown while the direct message opens, in logical pixels.
 const SPINNER_SIZE: f32 = 16.0;
+
+/// Side of the × of a chip, in logical pixels.
+const CHIP_ICON_SIZE: f32 = 12.0;
 
 /// Shortest term (in characters) that is sent to the core.
 const MIN_SEARCH_CHARS: usize = 2;
@@ -62,8 +71,13 @@ pub struct State {
     /// The last search failed; the dialog shows an error line instead of the results. Cleared
     /// by the next search.
     search_failed: bool,
-    /// The person picked: Go opens a direct message with them.
+    /// The person picked: Go opens a direct message with them (direct mode).
     picked: Option<UserId>,
+    /// The people picked to invite (invite mode), with the name their chip shows: Go invites all
+    /// of them. A pick stays here whatever the results show.
+    picks: Vec<Entry>,
+    /// Direct message or invite.
+    mode: Mode,
     /// The direct message being opened, while the core answers.
     opening: Option<Opening>,
     /// The last opening failed; the dialog shows an error line.
@@ -72,6 +86,82 @@ pub struct State {
     outbox: Vec<Command>,
     /// How the dialog ended, until the app takes it.
     outcome: Option<Outcome>,
+}
+
+/// What Go does.
+#[derive(Debug, Default, Clone)]
+enum Mode {
+    /// Opens a direct message with the person picked.
+    #[default]
+    Direct,
+    /// Invites the people picked to the room.
+    Invite(Invite),
+}
+
+/// The room of an invite, and where its requests stand.
+#[derive(Debug, Clone)]
+struct Invite {
+    /// The room the people are invited to.
+    room: RoomId,
+    /// The name shown in the title.
+    room_name: String,
+    /// The people already in the room or invited: their rows show it, and cannot be picked.
+    present: Vec<(UserId, Presence)>,
+    /// The invites asked, not answered yet, with the person each one is for.
+    waiting: Vec<(RequestId, UserId)>,
+    /// The invites the core accepted, over the dialog's life.
+    sent: usize,
+    /// The people whose invite was refused by the latest batch.
+    refused: Vec<UserId>,
+}
+
+impl Invite {
+    /// The invite of `room`, with the members already there.
+    fn new(room: RoomId, room_name: String, members: &[Member]) -> Self {
+        let present = members
+            .iter()
+            .filter_map(|member| match member.state {
+                MemberState::Joined => Some((member.id.clone(), Presence::InRoom)),
+                MemberState::Invited => Some((member.id.clone(), Presence::Invited)),
+                _ => None,
+            })
+            .collect();
+        Self {
+            room,
+            room_name,
+            present,
+            waiting: Vec::new(),
+            sent: 0,
+            refused: Vec::new(),
+        }
+    }
+
+    /// The status of `user` in the room, if they are there or invited.
+    fn presence(&self, user: &UserId) -> Option<Presence> {
+        self.present
+            .iter()
+            .find(|(id, _)| id == user)
+            .map(|(_, presence)| *presence)
+    }
+}
+
+/// Why a person's row shows a status instead of a pick.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Presence {
+    /// Already in the room.
+    InRoom,
+    /// Already invited.
+    Invited,
+}
+
+impl Presence {
+    /// The status line of the row.
+    fn label(self) -> String {
+        match self {
+            Self::InRoom => t!("w11-invite-in-room"),
+            Self::Invited => t!("w11-invite-invited"),
+        }
+    }
 }
 
 /// Where the people search stands: which request is the latest, and whether its answer came.
@@ -128,6 +218,8 @@ pub enum Message {
     QueryChanged(String),
     /// A row was clicked: its person is picked.
     Pick(UserId),
+    /// The × of a chip: its person is no longer picked (invite mode).
+    Unpick(UserId),
     /// Go (the button, or Enter in the search field).
     Go,
     /// Cancel (the button).
@@ -144,16 +236,25 @@ pub enum Message {
 pub enum Outcome {
     /// The direct message is there: open it.
     OpenRoom(RoomId),
+    /// The invites were sent (the count of people invited): say so.
+    Invited(usize),
     /// Closed without a room (Cancel).
     Closed,
 }
 
 impl State {
-    /// Opens the dialog with an empty search.
+    /// Opens the dialog with an empty search, in direct-message mode.
     pub fn open(&mut self) {
         self.reset();
         self.open = true;
         self.outcome = None;
+    }
+
+    /// Opens the dialog in invite mode for `room`; `members` are the members of the room
+    /// (joined and invited ones are shown as such).
+    pub fn open_invite(&mut self, room: RoomId, room_name: String, members: &[Member]) {
+        self.open();
+        self.mode = Mode::Invite(Invite::new(room, room_name, members));
     }
 
     /// Closes the dialog without an outcome (the app's session ended).
@@ -162,14 +263,18 @@ impl State {
         self.outcome = None;
     }
 
-    /// Cancels the dialog, unless a direct message is being opened: the request cannot be
-    /// stopped. The app closes the dialog on the [`Outcome::Closed`] it takes.
+    /// Cancels the dialog, unless a direct message is being opened or invites are sent: the
+    /// requests cannot be stopped. The outcome says whether invites were sent before.
     pub fn cancel(&mut self) {
         if !self.open || self.busy() {
             return;
         }
+        let outcome = match &self.mode {
+            Mode::Invite(invite) if invite.sent > 0 => Outcome::Invited(invite.sent),
+            _ => Outcome::Closed,
+        };
         self.reset();
-        self.outcome = Some(Outcome::Closed);
+        self.outcome = Some(outcome);
     }
 
     /// Whether the dialog is open.
@@ -177,17 +282,26 @@ impl State {
         self.open
     }
 
-    /// Whether a direct message is being opened. The close button is off meanwhile.
+    /// Whether a direct message is being opened, or invites are waiting for the core. The close
+    /// button is off meanwhile.
     pub fn busy(&self) -> bool {
-        self.opening.is_some()
+        self.opening.is_some() || self.inviting()
+    }
+
+    /// Whether invites are asked and not answered yet.
+    fn inviting(&self) -> bool {
+        matches!(&self.mode, Mode::Invite(invite) if !invite.waiting.is_empty())
     }
 
     /// The core is not connected, so the request was not sent. A direct message being opened
-    /// stops waiting and shows its failure; else the search being awaited is answered as failed.
-    /// No search runs while a direct message opens, so the two cannot be mixed up.
+    /// stops waiting and shows its failure; the invites waiting are refused; else the search
+    /// being awaited is answered as failed. No search runs while a direct message opens or
+    /// invites are sent, so the three cannot be mixed up.
     pub fn send_failed(&mut self) {
         if self.opening.take().is_some() {
             self.failed = true;
+        } else if self.inviting() {
+            self.refuse_waiting();
         } else if let Search::Waiting(request) = self.search {
             self.search = Search::Answered(request);
             self.fail_search();
@@ -218,7 +332,7 @@ impl State {
 
     /// The spinner frames, while a direct message opens. Nothing otherwise.
     pub fn subscription(&self) -> Subscription<Message> {
-        if self.busy() {
+        if self.opening.is_some() {
             spinner::ticks().map(Message::Tick)
         } else {
             Subscription::none()
@@ -238,7 +352,11 @@ impl State {
             _ if !self.open || self.busy() => Task::none(),
             Message::QueryChanged(query) => self.set_query(query),
             Message::Pick(user) => {
-                self.picked = Some(user);
+                self.pick(user);
+                Task::none()
+            }
+            Message::Unpick(user) => {
+                self.unpick(&user);
                 Task::none()
             }
             Message::Go => {
@@ -289,6 +407,15 @@ impl State {
                 self.opening = None;
                 self.failed = true;
             }
+            Event::Rooms(RoomsEvt::ActionDone { request }) if self.awaits_invite(*request) => {
+                self.answer_invite(*request, true);
+            }
+            Event::Error {
+                request: Some(request),
+                ..
+            } if self.awaits_invite(*request) => {
+                self.answer_invite(*request, false);
+            }
             _ => {}
         }
     }
@@ -299,17 +426,26 @@ impl State {
         &'a self,
         wrap: impl Fn(Message) -> M + Copy + 'a,
     ) -> Dialog<'a, M> {
-        Dialog::new(t!("w11-start-dm-title"), self.body().map(wrap))
+        let go = match self.mode {
+            Mode::Direct => t!("w11-start-dm-go"),
+            Mode::Invite(_) => t!("w11-invite-go"),
+        };
+        Dialog::new(self.title(), self.body().map(wrap))
             .secondary(
                 t!("w11-start-dm-cancel"),
                 (!self.busy()).then(|| wrap(Message::Cancel)),
             )
-            .primary(
-                t!("w11-start-dm-go"),
-                self.can_go().then(|| wrap(Message::Go)),
-            )
+            .primary(go, self.can_go().then(|| wrap(Message::Go)))
             .close_button(true)
             .width(DIALOG_WIDTH)
+    }
+
+    /// The title: the direct message, or the invite to the room.
+    fn title(&self) -> String {
+        match &self.mode {
+            Mode::Direct => t!("w11-start-dm-title"),
+            Mode::Invite(invite) => t!("w11-invite-title", room = invite.room_name.as_str()),
+        }
     }
 
     /// A failed search: no people, and the error line instead of the results.
@@ -319,9 +455,14 @@ impl State {
         self.refresh();
     }
 
-    /// Whether Go is allowed: a person is picked, and no direct message is being opened.
+    /// Whether Go is allowed: a person is picked (or, invite mode, one or more), and nothing is
+    /// being opened or sent.
     fn can_go(&self) -> bool {
-        self.open && !self.busy() && self.picked.is_some()
+        let picked = match self.mode {
+            Mode::Direct => self.picked.is_some(),
+            Mode::Invite(_) => !self.picks.is_empty(),
+        };
+        self.open && !self.busy() && picked
     }
 
     /// Whether `request` is the one the direct message is opened with.
@@ -331,14 +472,138 @@ impl State {
             .is_some_and(|opening| opening.request == request)
     }
 
+    /// Whether `request` is an invite the dialog waits for.
+    fn awaits_invite(&self, request: RequestId) -> bool {
+        matches!(&self.mode, Mode::Invite(invite)
+            if invite.waiting.iter().any(|(pending, _)| *pending == request))
+    }
+
+    /// Picks a person: direct mode picks the one person; invite mode toggles the person in the
+    /// list of people to invite. The people already in the room cannot be picked.
+    fn pick(&mut self, user: UserId) {
+        match &self.mode {
+            Mode::Direct => self.picked = Some(user),
+            Mode::Invite(invite) => {
+                if invite.presence(&user).is_some() {
+                    return;
+                }
+                match self.picks.iter().position(|pick| pick.id == user) {
+                    Some(index) => {
+                        self.picks.remove(index);
+                    }
+                    None => {
+                        let Some(entry) = self.rows.iter().find(|entry| entry.id == user) else {
+                            return;
+                        };
+                        self.picks.push(entry.clone());
+                    }
+                }
+            }
+        }
+    }
+
+    /// Removes the pick of `user` (the × of its chip). Only in invite mode, and not while the
+    /// invites are sent.
+    fn unpick(&mut self, user: &UserId) {
+        if self.busy() || !matches!(self.mode, Mode::Invite(_)) {
+            return;
+        }
+        self.picks.retain(|pick| pick.id != *user);
+    }
+
+    /// Whether the row of `user` shows it as picked.
+    fn is_picked(&self, user: &UserId) -> bool {
+        match self.mode {
+            Mode::Direct => self.picked.as_ref() == Some(user),
+            Mode::Invite(_) => self.picks.iter().any(|pick| pick.id == *user),
+        }
+    }
+
+    /// The status of `user` in the room, in invite mode.
+    fn presence(&self, user: &UserId) -> Option<Presence> {
+        match &self.mode {
+            Mode::Direct => None,
+            Mode::Invite(invite) => invite.presence(user),
+        }
+    }
+
+    /// Queues one invite per person picked. The picks stay until their invite is answered.
+    fn send_invites(&mut self) {
+        let Mode::Invite(invite) = &mut self.mode else {
+            return;
+        };
+        invite.refused.clear();
+        for pick in &self.picks {
+            let request = RequestId::next();
+            self.outbox.push(Command::Rooms(RoomsCmd::InviteUser {
+                request,
+                room: invite.room.clone(),
+                user: pick.id.clone(),
+                reason: None,
+            }));
+            invite.waiting.push((request, pick.id.clone()));
+        }
+    }
+
+    /// Records the answer to an invite: an accepted one leaves the picks, a refused one is
+    /// listed. When the last answer of the batch is in, the dialog ends or stays open.
+    fn answer_invite(&mut self, request: RequestId, accepted: bool) {
+        let Mode::Invite(invite) = &mut self.mode else {
+            return;
+        };
+        let Some(index) = invite
+            .waiting
+            .iter()
+            .position(|(pending, _)| *pending == request)
+        else {
+            return;
+        };
+        let (_, user) = invite.waiting.remove(index);
+        if accepted {
+            invite.sent += 1;
+            self.picks.retain(|pick| pick.id != user);
+        } else {
+            invite.refused.push(user);
+        }
+        if invite.waiting.is_empty() {
+            self.end_invites();
+        }
+    }
+
+    /// Every invite of the batch is answered. Without refusals the dialog ends with the count;
+    /// with some, it stays open, the picks left are the refused people.
+    fn end_invites(&mut self) {
+        let Mode::Invite(invite) = &self.mode else {
+            return;
+        };
+        if invite.refused.is_empty() {
+            let sent = invite.sent;
+            self.reset();
+            self.outcome = Some(Outcome::Invited(sent));
+        } else {
+            self.picks.retain(|pick| invite.refused.contains(&pick.id));
+        }
+    }
+
+    /// The invites that were not sent (no core connected): they count as refused.
+    fn refuse_waiting(&mut self) {
+        if let Mode::Invite(invite) = &mut self.mode {
+            let pending = std::mem::take(&mut invite.waiting);
+            invite
+                .refused
+                .extend(pending.into_iter().map(|(_, user)| user));
+        }
+        self.end_invites();
+    }
+
     /// The query, without the spaces around it.
     fn term(&self) -> &str {
         self.query.trim()
     }
 
     /// Stores the new query and starts its pause. The results of the previous query go, the
-    /// pick is dropped, and the answers to it are stale. A term too short to search starts no
-    /// pause.
+    /// direct-message pick is dropped, and the answers to it are stale. The people picked to
+    /// invite stay picked. A term too short to search starts no pause.
     fn set_query(&mut self, query: String) -> Task<Message> {
         self.query = query;
         self.generation = self.generation.wrapping_add(1);
@@ -377,14 +642,18 @@ impl State {
         self.search_failed = false;
     }
 
-    /// Queues the direct message with the person picked, when Go is allowed.
+    /// Go: queues the direct message with the person picked, or the invites, when allowed.
     fn go(&mut self) {
-        let Some(user) = self.picked.clone() else {
-            return;
-        };
         if !self.can_go() {
             return;
         }
+        if matches!(self.mode, Mode::Invite(_)) {
+            self.send_invites();
+            return;
+        }
+        let Some(user) = self.picked.clone() else {
+            return;
+        };
         let request = RequestId::next();
         let now = Instant::now();
         self.opening = Some(Opening {
@@ -415,7 +684,7 @@ impl State {
     }
 
     /// Clears the fields and closes the dialog. The outcome is left alone. The generation moves
-    /// on, so that the pause of a query typed before is stale.
+    /// on, so that the pause of a query typed before is stale. Back to direct-message mode.
     fn reset(&mut self) {
         self.open = false;
         self.query.clear();
@@ -425,6 +694,8 @@ impl State {
         self.rows.clear();
         self.users.clear();
         self.picked = None;
+        self.picks.clear();
+        self.mode = Mode::Direct;
         self.opening = None;
         self.failed = false;
     }
@@ -445,25 +716,42 @@ impl State {
         let search_label = t!("w11-start-dm-search");
         let placeholder = t!("w11-start-dm-placeholder");
 
+        // In invite mode the label, the chips and the field form one group, so the label is
+        // drawn here, above the chips, rather than by the field.
+        let invite = matches!(self.mode, Mode::Invite(_));
         let field = text_field(
-            Some(search_label.as_str()),
+            (!invite).then_some(search_label.as_str()),
             &self.query,
             placeholder.as_str(),
             Message::QueryChanged,
         )
         .id(field_id())
         .on_submit(Message::Go);
+        let search: Element<'_, Message> = if invite {
+            let mut group = Column::new().spacing(tokens.space.x1).push(
+                text(search_label.clone())
+                    .size(tokens.font.size_root)
+                    .color(tokens.colors.text_primary),
+            );
+            if !self.picks.is_empty() {
+                group = group.push(self.chips_view(busy));
+            }
+            group.push(field_view(field, busy)).into()
+        } else {
+            field_view(field, busy)
+        };
 
         let mut list = Column::new().spacing(tokens.space.x1);
         for entry in &self.rows {
-            let selected = self.picked.as_ref() == Some(&entry.id);
-            let on_press = (!busy).then(|| Message::Pick(entry.id.clone()));
-            list = list.push(row_view(entry, selected, on_press));
+            let selected = self.is_picked(&entry.id);
+            let presence = self.presence(&entry.id);
+            let on_press = (!busy && presence.is_none()).then(|| Message::Pick(entry.id.clone()));
+            list = list.push(row_view(entry, selected, presence, on_press));
         }
 
         let mut column = Column::new()
             .spacing(tokens.space.x3)
-            .push(field_view(field, busy))
+            .push(search)
             .push(list);
 
         if self.search_failed {
@@ -496,8 +784,72 @@ impl State {
                     .color(tokens.colors.text_critical_primary),
             );
         }
+        if let Mode::Invite(invite) = &self.mode {
+            if self.inviting() {
+                column = column.push(
+                    text(t!("w11-invite-inviting"))
+                        .size(tokens.font.size_body_sm)
+                        .color(tokens.colors.text_secondary),
+                );
+            }
+            if !invite.refused.is_empty() && !busy {
+                let users: Vec<&str> = invite.refused.iter().map(UserId::as_str).collect();
+                column = column.push(
+                    text(t!("w11-invite-failed", users = users.join(", ")))
+                        .size(tokens.font.size_body_sm)
+                        .color(tokens.colors.text_critical_primary),
+                );
+            }
+        }
         column.into()
     }
+}
+
+impl State {
+    /// The chips of the picks (invite mode), wrapping over the lines of the dialog. Their × is
+    /// off while the invites are sent.
+    fn chips_view(&self, busy: bool) -> Element<'_, Message> {
+        let tokens = theme::active();
+        let mut chips = Row::new().spacing(tokens.space.x2);
+        for pick in &self.picks {
+            let on_remove = (!busy).then(|| Message::Unpick(pick.id.clone()));
+            chips = chips.push(chip_view(pick, on_remove));
+        }
+        chips.wrap().vertical_spacing(tokens.space.x2).into()
+    }
+}
+
+/// A pick of the invite: a chip with a small avatar, the name (the user ID when there is none)
+/// and a × sending `on_remove` (none while the invites are sent).
+fn chip_view<'a>(entry: &Entry, on_remove: Option<Message>) -> Element<'a, Message> {
+    let tokens = theme::active();
+    let colors = &tokens.colors;
+    let radius = tokens.radius.md;
+    let background = colors.bg_subtle_secondary;
+
+    let avatar: Element<'a, Message> = Avatar::new(entry.id.as_str(), Some(entry.name.as_str()))
+        .size(avatar::XS)
+        .view();
+    let name = text(entry.name.clone())
+        .size(tokens.font.size_body_sm)
+        .color(colors.text_primary)
+        .wrapping(Wrapping::None);
+    let label = t!("w11-invite-unpick", name = entry.name.clone());
+    let remove = icon_button_labelled(Icon::Close, CHIP_ICON_SIZE, on_remove, label.as_str());
+    let content = row![avatar, name, remove]
+        .spacing(tokens.space.x2)
+        .align_y(Vertical::Center);
+    container(content)
+        .padding([tokens.space.x1, tokens.space.x2])
+        .style(move |_| iced::widget::container::Style {
+            background: Some(iced::Background::Color(background)),
+            border: iced::Border {
+                radius: radius.into(),
+                ..iced::Border::default()
+            },
+            ..iced::widget::container::Style::default()
+        })
+        .into()
 }
 
 /// The search field, locked while the direct message opens.
@@ -533,9 +885,15 @@ fn user_entry(user: &UserHit) -> Entry {
     }
 }
 
-/// One result row: avatar, name and user ID. It is a button sending `on_press` (none while a
-/// direct message opens), highlighted when it is the person picked.
-fn row_view<'a>(entry: &Entry, selected: bool, on_press: Option<Message>) -> Element<'a, Message> {
+/// One result row: avatar, name and user ID, and the status of a person already in the room
+/// or invited. It is a button sending `on_press` (none while a direct message opens, or for a
+/// person already there), highlighted when it is picked.
+fn row_view<'a>(
+    entry: &Entry,
+    selected: bool,
+    presence: Option<Presence>,
+    on_press: Option<Message>,
+) -> Element<'a, Message> {
     let tokens = theme::active();
     let colors = &tokens.colors;
 
@@ -555,9 +913,17 @@ fn row_view<'a>(entry: &Entry, selected: bool, on_press: Option<Message>) -> Ele
     let body = column![name, detail]
         .spacing(tokens.space.x1)
         .width(Length::Fill);
-    let content = row![avatar, body]
+    let mut content = row![avatar, body]
         .spacing(tokens.space.x3)
         .align_y(Vertical::Center);
+    if let Some(presence) = presence {
+        content = content.push(
+            text(presence.label())
+                .size(tokens.font.size_body_sm)
+                .color(colors.text_secondary)
+                .wrapping(Wrapping::None),
+        );
+    }
 
     let selected_background = selected.then_some(colors.bg_subtle_secondary);
     let hovered_background = colors.bg_action_tertiary_hovered;
@@ -858,5 +1224,275 @@ mod tests {
         assert!(!state.search_failed);
         assert!(!state.busy());
         assert!(state.query.is_empty());
+    }
+
+    /// A member of the room, with its membership.
+    fn member(id: &str, state: MemberState) -> Member {
+        Member {
+            id: UserId::from(id),
+            display_name: None,
+            avatar: None,
+            power_level: 0,
+            state,
+        }
+    }
+
+    /// An invite dialog for `!design:lattice.test`, with `members` in the room, where `query`
+    /// was typed and its search answered with `users`.
+    fn invite_answered(members: &[Member], query: &str, users: Vec<UserHit>) -> State {
+        let mut state = State::default();
+        state.open_invite(
+            RoomId::from("!design:lattice.test"),
+            "Design review".to_owned(),
+            members,
+        );
+        let _ = state.update(Message::QueryChanged(query.to_owned()));
+        let generation = state.generation();
+        let _ = state.update(Message::SearchDue(generation));
+        let (request, _) = searches(&mut state).remove(0);
+        state.on_event(&Event::Rooms(RoomsEvt::UserSearchResults {
+            request,
+            users,
+        }));
+        state
+    }
+
+    /// The invites queued since the last call: their requests, rooms and people.
+    fn invites(state: &mut State) -> Vec<(RequestId, RoomId, UserId)> {
+        state
+            .take_outbox()
+            .into_iter()
+            .filter_map(|command| match command {
+                Command::Rooms(RoomsCmd::InviteUser {
+                    request,
+                    room,
+                    user,
+                    reason: None,
+                }) => Some((request, room, user)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The people picked to invite, in pick order.
+    fn picked_users(state: &State) -> Vec<UserId> {
+        state.picks.iter().map(|pick| pick.id.clone()).collect()
+    }
+
+    /// The people whose invite the latest batch refused, in invite mode.
+    fn refused_of(state: &State) -> Vec<UserId> {
+        match &state.mode {
+            Mode::Invite(invite) => invite.refused.clone(),
+            Mode::Direct => Vec::new(),
+        }
+    }
+
+    fn ann_and_bob() -> Vec<UserHit> {
+        vec![
+            hit("@ann:lattice.test", Some("Ann")),
+            hit("@bob:lattice.test", Some("Bob")),
+        ]
+    }
+
+    #[test]
+    fn invite_go_is_disabled_until_a_pick() {
+        let mut state = invite_answered(&[], "ann", ann_and_bob());
+        assert!(!state.can_go());
+        let _ = state.update(Message::Go);
+        assert!(invites(&mut state).is_empty());
+        let _ = state.update(Message::Pick(UserId::from("@ann:lattice.test")));
+        assert!(state.can_go());
+    }
+
+    #[test]
+    fn invite_picks_toggle_and_survive_a_new_query() {
+        let mut state = invite_answered(&[], "ann", ann_and_bob());
+        let _ = state.update(Message::Pick(UserId::from("@ann:lattice.test")));
+        let _ = state.update(Message::Pick(UserId::from("@bob:lattice.test")));
+        let _ = state.update(Message::Pick(UserId::from("@ann:lattice.test")));
+        assert_eq!(
+            picked_users(&state),
+            vec![UserId::from("@bob:lattice.test")]
+        );
+        let _ = state.update(Message::QueryChanged("bob".to_owned()));
+        assert_eq!(
+            picked_users(&state),
+            vec![UserId::from("@bob:lattice.test")]
+        );
+    }
+
+    #[test]
+    fn a_pick_stays_a_chip_with_its_name_after_a_new_query() {
+        let mut state = invite_answered(&[], "ann", ann_and_bob());
+        let _ = state.update(Message::Pick(UserId::from("@ann:lattice.test")));
+        let _ = state.update(Message::QueryChanged("zoe".to_owned()));
+        let generation = state.generation();
+        let _ = state.update(Message::SearchDue(generation));
+        let (request, _) = searches(&mut state).remove(0);
+        state.on_event(&Event::Rooms(RoomsEvt::UserSearchResults {
+            request,
+            users: vec![hit("@zoe:lattice.test", Some("Zoe"))],
+        }));
+        assert!(
+            !state
+                .rows
+                .iter()
+                .any(|row| row.id.as_str() == "@ann:lattice.test")
+        );
+        assert_eq!(state.picks.len(), 1);
+        assert_eq!(state.picks[0].id, UserId::from("@ann:lattice.test"));
+        assert_eq!(state.picks[0].name, "Ann");
+    }
+
+    #[test]
+    fn the_chip_cross_removes_the_pick_only_in_invite_mode() {
+        let mut state = invite_answered(&[], "ann", ann_and_bob());
+        let _ = state.update(Message::Pick(UserId::from("@ann:lattice.test")));
+        let _ = state.update(Message::Pick(UserId::from("@bob:lattice.test")));
+        let _ = state.update(Message::Unpick(UserId::from("@ann:lattice.test")));
+        assert_eq!(
+            picked_users(&state),
+            vec![UserId::from("@bob:lattice.test")]
+        );
+        assert!(state.can_go());
+        let _ = state.update(Message::Unpick(UserId::from("@bob:lattice.test")));
+        assert!(state.picks.is_empty());
+        assert!(!state.can_go());
+
+        let mut direct = State::default();
+        direct.open();
+        let _ = direct.update(Message::Pick(UserId::from("@ann:lattice.test")));
+        let _ = direct.update(Message::Unpick(UserId::from("@ann:lattice.test")));
+        assert!(direct.can_go());
+    }
+
+    #[test]
+    fn go_invites_each_person_picked_once() {
+        let mut state = invite_answered(&[], "ann", ann_and_bob());
+        let _ = state.update(Message::Pick(UserId::from("@ann:lattice.test")));
+        let _ = state.update(Message::Pick(UserId::from("@bob:lattice.test")));
+        let _ = state.update(Message::Go);
+        let sent = invites(&mut state);
+        assert_eq!(sent.len(), 2);
+        assert_eq!(sent[0].1, RoomId::from("!design:lattice.test"));
+        assert_eq!(sent[0].2, UserId::from("@ann:lattice.test"));
+        assert_eq!(sent[1].2, UserId::from("@bob:lattice.test"));
+        assert!(state.busy());
+        assert!(!state.can_go());
+    }
+
+    #[test]
+    fn accepted_invites_close_the_dialog_with_the_count() {
+        let mut state = invite_answered(&[], "ann", ann_and_bob());
+        let _ = state.update(Message::Pick(UserId::from("@ann:lattice.test")));
+        let _ = state.update(Message::Pick(UserId::from("@bob:lattice.test")));
+        let _ = state.update(Message::Go);
+        for (request, _, _) in invites(&mut state) {
+            state.on_event(&Event::Rooms(RoomsEvt::ActionDone { request }));
+        }
+        assert!(!state.is_open());
+        assert!(!state.busy());
+        assert_eq!(state.take_outcome(), Some(Outcome::Invited(2)));
+    }
+
+    #[test]
+    fn a_refused_invite_keeps_the_dialog_open_with_that_person_picked() {
+        let mut state = invite_answered(&[], "ann", ann_and_bob());
+        let _ = state.update(Message::Pick(UserId::from("@ann:lattice.test")));
+        let _ = state.update(Message::Pick(UserId::from("@bob:lattice.test")));
+        let _ = state.update(Message::Go);
+        let sent = invites(&mut state);
+        state.on_event(&Event::Rooms(RoomsEvt::ActionDone { request: sent[0].0 }));
+        state.on_event(&Event::Error {
+            area: Area::Rooms,
+            request: Some(sent[1].0),
+            kind: ErrorKind::Forbidden,
+        });
+        assert!(state.is_open());
+        assert!(!state.busy());
+        assert_eq!(state.take_outcome(), None);
+        assert_eq!(
+            picked_users(&state),
+            vec![UserId::from("@bob:lattice.test")]
+        );
+        assert_eq!(refused_of(&state), vec![UserId::from("@bob:lattice.test")]);
+    }
+
+    #[test]
+    fn cancel_after_some_invites_reports_the_count() {
+        let mut state = invite_answered(&[], "ann", ann_and_bob());
+        let _ = state.update(Message::Pick(UserId::from("@ann:lattice.test")));
+        let _ = state.update(Message::Pick(UserId::from("@bob:lattice.test")));
+        let _ = state.update(Message::Go);
+        let sent = invites(&mut state);
+        state.on_event(&Event::Rooms(RoomsEvt::ActionDone { request: sent[0].0 }));
+        state.on_event(&Event::Error {
+            area: Area::Rooms,
+            request: Some(sent[1].0),
+            kind: ErrorKind::Forbidden,
+        });
+        let _ = state.update(Message::Cancel);
+        assert!(!state.is_open());
+        assert_eq!(state.take_outcome(), Some(Outcome::Invited(1)));
+    }
+
+    #[test]
+    fn a_send_that_fails_refuses_the_invites_and_keeps_the_dialog_open() {
+        let mut state = invite_answered(&[], "ann", ann_and_bob());
+        let _ = state.update(Message::Pick(UserId::from("@ann:lattice.test")));
+        let _ = state.update(Message::Go);
+        let _ = invites(&mut state);
+        state.send_failed();
+        assert!(state.is_open());
+        assert!(!state.busy());
+        assert_eq!(refused_of(&state), vec![UserId::from("@ann:lattice.test")]);
+        assert_eq!(state.take_outcome(), None);
+    }
+
+    #[test]
+    fn people_already_in_the_room_cannot_be_picked() {
+        let members = [
+            member("@bob:lattice.test", MemberState::Joined),
+            member("@ann:lattice.test", MemberState::Invited),
+            member("@carol:lattice.test", MemberState::Left),
+        ];
+        let mut state = invite_answered(
+            &members,
+            "ann",
+            vec![
+                hit("@ann:lattice.test", Some("Ann")),
+                hit("@bob:lattice.test", Some("Bob")),
+                hit("@carol:lattice.test", Some("Carol")),
+            ],
+        );
+        let _ = state.update(Message::Pick(UserId::from("@bob:lattice.test")));
+        let _ = state.update(Message::Pick(UserId::from("@ann:lattice.test")));
+        assert!(state.picks.is_empty());
+        assert_eq!(
+            state.presence(&UserId::from("@bob:lattice.test")),
+            Some(Presence::InRoom)
+        );
+        assert_eq!(
+            state.presence(&UserId::from("@ann:lattice.test")),
+            Some(Presence::Invited)
+        );
+        assert_eq!(state.presence(&UserId::from("@carol:lattice.test")), None);
+        let _ = state.update(Message::Pick(UserId::from("@carol:lattice.test")));
+        assert_eq!(
+            picked_users(&state),
+            vec![UserId::from("@carol:lattice.test")]
+        );
+    }
+
+    #[test]
+    fn opening_the_dialog_again_is_direct_mode() {
+        let mut state = invite_answered(&[], "ann", ann_and_bob());
+        let _ = state.update(Message::Pick(UserId::from("@ann:lattice.test")));
+        state.cancel();
+        assert!(!state.is_open());
+        state.open();
+        assert!(matches!(state.mode, Mode::Direct));
+        assert!(state.picks.is_empty());
+        assert_eq!(state.title(), t!("w11-start-dm-title"));
     }
 }

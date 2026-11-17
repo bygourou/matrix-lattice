@@ -104,6 +104,9 @@ pub enum Intent {
     /// Show the original JSON of the reply (the source dialog). The message carries the thread
     /// root.
     ViewSource(MessageRef),
+    /// Show the earlier versions of the edited reply (the edit history dialog). The message
+    /// carries the thread root.
+    EditHistory(MessageRef),
     /// Report the reply, sent by `sender` (the report dialog). The message carries the thread
     /// root.
     Report {
@@ -225,6 +228,9 @@ impl State {
                 .filter_map(|intent| match intent {
                     room::actions::Intent::Forward(message) => Some(Intent::Forward(message)),
                     room::actions::Intent::ViewSource(message) => Some(Intent::ViewSource(message)),
+                    room::actions::Intent::EditHistory(message) => {
+                        Some(Intent::EditHistory(message))
+                    }
                     room::actions::Intent::Report { message, sender } => {
                         Some(Intent::Report { message, sender })
                     }
@@ -253,6 +259,18 @@ impl State {
             Message::Tile(tiles::Message::Decoration(tiles::decorations::Message::OpenThread(
                 _,
             ))) => Task::none(),
+            Message::Tile(tiles::Message::Decoration(
+                tiles::decorations::Message::EditHistory(event),
+            )) => {
+                if let Some((room, root)) = self.key().map(|(r, t)| (r.clone(), t.clone())) {
+                    self.intents.push(Intent::EditHistory(MessageRef {
+                        room,
+                        event,
+                        thread: Some(root),
+                    }));
+                }
+                Task::none()
+            }
             Message::Tile(tiles::Message::Decoration(tiles::decorations::Message::JumpTo(
                 event,
             ))) => {
@@ -786,6 +804,24 @@ mod tests {
                     sender: UserId::from("@alice:lattice.test"),
                 },
             ]
+        );
+    }
+
+    #[test]
+    fn edited_marker_in_thread_queues_edit_history_with_the_root() {
+        let mut state = State::default();
+        state.open(thread_room(), root("$root"));
+        state.take_outbox();
+        let _ = state.update(Message::Tile(tiles::Message::Decoration(
+            tiles::decorations::Message::EditHistory(EventId::from("$r1")),
+        )));
+        assert_eq!(
+            state.take_intents(),
+            vec![Intent::EditHistory(MessageRef {
+                room: thread_room(),
+                event: EventId::from("$r1"),
+                thread: Some(root("$root")),
+            })]
         );
     }
 

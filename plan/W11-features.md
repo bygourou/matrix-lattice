@@ -499,10 +499,16 @@ redaction signal; gaps are written under 3.11, 3.13b, 3.19, 5.10b, 5.12, 6.5b, 6
 7.15. Out of scope (W9): voice/audio, rageshake, auto-update, Flatpak, multi-account, QR login,
 dehydrated devices.
 
-- [ ] **F50 Right-panel Invite and Verify** (6.7, 6.10a): the people list's Invite opens an invite
+- [x] **F50 Right-panel Invite and Verify** (6.7, 6.10a): the people list's Invite opens an invite
   dialog (user search, like start DM) and member Verify starts user verification, instead of the
   "not available yet" toast.
-- [ ] **F51 Edit history dialog** (6.10b): "View edit history" on edited messages.
+  Done: start-DM dialog in an invite mode (several picks as removable chips, members marked "In the
+  room"/"Invited", one `InviteUser` each, failed ones listed); `Entry::VerifyUser` runs the SAS
+  flow for another user. Gap: member marks only when the panel shows that room's members.
+- [x] **F51 Edit history dialog** (6.10b): "View edit history" on edited messages.
+  Done: menu entry and a clickable "(edited)" marker open "Message edits" (newest first, day
+  headers, "Original", rich bodies, account clock format). Gaps: no diff view; links in a version
+  are not followed; rich bodies are parsed on the UI thread.
 - [ ] **F52 Image lightbox** (5.10b): full-window image view with zoom and pan.
 - [ ] **F53 Static location** (3.11): a location tile (map link, coordinates) and sending the
   current/typed location from the attach menu (no live sharing).

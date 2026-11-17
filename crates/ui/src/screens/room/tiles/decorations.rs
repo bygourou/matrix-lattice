@@ -49,6 +49,9 @@ pub enum Message {
     /// Opens the thread of this root event (the thread summary link was clicked). The room
     /// view takes it as an intent: it is not a core command.
     OpenThread(EventId),
+    /// Opens the edit history of this edited event (its "(edited)" marker was clicked). The
+    /// room view takes it as an intent: it is not a core command.
+    EditHistory(EventId),
 }
 
 /// The core command for `message` in `room`. `None` for the messages the room view handles
@@ -65,7 +68,7 @@ pub fn command(message: Message, room: &RoomId) -> Option<Command> {
         },
         Message::RetrySend(key) => TimelineCmd::RetrySend { request, room, key },
         Message::CancelSend(key) => TimelineCmd::CancelSend { request, room, key },
-        Message::JumpTo(_) | Message::OpenThread(_) => return None,
+        Message::JumpTo(_) | Message::OpenThread(_) | Message::EditHistory(_) => return None,
     };
     Some(Command::Timeline(timeline))
 }
@@ -124,16 +127,20 @@ fn quote<'a>(preview: &ReplyPreview, tokens: &Tokens) -> Element<'a, app::Messag
         .into()
 }
 
-/// The edited marker and the shield, drawn on the line of the body.
+/// The edited marker and the shield, drawn on the line of the body. A click on a remote event's
+/// marker opens its edit history; the marker keeps the look of plain text.
 pub fn inline<'a>(event: &EventItem, tokens: &Tokens) -> Option<Element<'a, app::Message>> {
     let mut parts: Vec<Element<'a, app::Message>> = Vec::new();
     if event.edited {
-        parts.push(
-            text(t!("w6-deco-edited"))
-                .size(tokens.font.size_body_xs)
-                .color(tokens.colors.text_secondary)
-                .into(),
-        );
+        let marker = text(t!("w6-deco-edited"))
+            .size(tokens.font.size_body_xs)
+            .color(tokens.colors.text_secondary);
+        parts.push(match &event.key {
+            EventKey::Remote(id) => {
+                button::content(marker, Some(wrap(Message::EditHistory(id.clone())))).into()
+            }
+            EventKey::Local(_) => marker.into(),
+        });
     }
     if let Some((colour, reason)) = shield_look(event.shield, tokens) {
         parts.push(tooltip::tooltip(

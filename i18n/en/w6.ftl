@@ -125,7 +125,6 @@ w6-app-recovery-key-save-title = Save recovery key
 w6-app-recovery-key-saved = The recovery key was saved to a file. Keep that file somewhere safe.
 w6-app-recovery-key-failed = The recovery key could not be saved.
 w6-app-files-unreadable = These files could not be attached (unreadable or larger than 100 MB): { $names }
-w6-app-not-available = This is not available yet.
 w6-app-verify-request = Verification request from { $from }
 
 ## state, UTD and redacted tiles (6.4b2)

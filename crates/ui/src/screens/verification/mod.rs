@@ -26,7 +26,7 @@ use crate::theme::{self, Tokens};
 use crate::widgets::button;
 
 /// Where a flow starts when the app opens the dialog.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Entry {
     /// Verify this device (shell banner "Verify this session").
     VerifyDevice,
@@ -38,6 +38,8 @@ pub enum Entry {
     ChangeRecovery,
     /// Reset the cryptographic identity (user settings, Encryption; "forgot recovery key").
     ResetIdentity,
+    /// Verify another user (right panel, F50): a request to the user, then the SAS.
+    VerifyUser(UserId),
 }
 
 /// What the screen asks the app to do.
@@ -209,9 +211,10 @@ impl State {
     /// Starts a flow at `entry` (the app then shows the dialog). What was running is ended.
     pub fn start(&mut self, entry: Entry) {
         self.abandon();
-        self.entry = Some(entry);
+        self.entry = Some(entry.clone());
         match entry {
             Entry::VerifyDevice => self.step = Step::Choose,
+            Entry::VerifyUser(user) => self.request_verification(Some(user)),
             Entry::SetUpRecovery => self.request(
                 |request| CryptoCmd::EnableRecovery {
                     request,
@@ -241,7 +244,7 @@ impl State {
             Step::Sas { .. } => t!("w6-verify-emoji-title"),
             Step::ShowKey => t!("w6-recovery-key-title"),
             Step::Done(Finished::Recovered) => t!("w6-recovery-enter-title"),
-            _ => entry_title(self.entry),
+            _ => entry_title(self.entry.as_ref()),
         }
     }
 
@@ -277,7 +280,10 @@ impl State {
         match message {
             Message::AcceptIncoming(flow) => self.accept_incoming(&flow),
             Message::DeclineIncoming(flow) => self.decline_incoming(&flow),
-            Message::VerifyWithDevice => self.request_verification(),
+            Message::VerifyWithDevice => {
+                self.abandon();
+                self.request_verification(None);
+            }
             Message::UseRecoveryKey => self.step = Step::EnterKey { problem: None },
             Message::CantConfirm => self.start(Entry::ResetIdentity),
             Message::RecoveryKeyChanged(key) => self.key_input = key.expose().to_owned(),
@@ -519,15 +525,12 @@ impl State {
         }
     }
 
-    /// Asks to verify this device against our other devices.
-    fn request_verification(&mut self) {
-        self.abandon();
+    /// Asks to verify with `user`, or with our other devices when `user` is `None`. The caller
+    /// ends what was running first: the entry it sets must survive this request.
+    fn request_verification(&mut self, user: Option<UserId>) {
         self.we_started = true;
         self.request(
-            |request| CryptoCmd::RequestVerification {
-                request,
-                user: None,
-            },
+            |request| CryptoCmd::RequestVerification { request, user },
             Step::Waiting,
         );
     }
@@ -597,7 +600,10 @@ impl State {
 
     /// Whether the dialog was opened for recovery or the identity reset (not verification).
     fn recovery_entry(&self) -> bool {
-        !matches!(self.entry, None | Some(Entry::VerifyDevice))
+        !matches!(
+            self.entry,
+            None | Some(Entry::VerifyDevice | Entry::VerifyUser(_))
+        )
     }
 
     /// Copies the recovery key to the clipboard.
@@ -657,12 +663,13 @@ impl State {
 }
 
 /// The title of the dialog an entry opened.
-fn entry_title(entry: Option<Entry>) -> String {
+fn entry_title(entry: Option<&Entry>) -> String {
     match entry {
         Some(Entry::SetUpRecovery) => t!("w6-recovery-set-up-title"),
         Some(Entry::ChangeRecovery) => t!("w6-recovery-change-title"),
         Some(Entry::EnterRecoveryKey) => t!("w6-recovery-enter-title"),
         Some(Entry::ResetIdentity) => t!("w6-recovery-reset-title"),
+        Some(Entry::VerifyUser(user)) => t!("w11-verify-user-title", user = user.as_str()),
         Some(Entry::VerifyDevice) | None => t!("w6-verify-title"),
     }
 }
@@ -854,6 +861,68 @@ mod tests {
             "{outbox:?}"
         );
         assert!(matches!(state.step, Step::Waiting));
+    }
+
+    #[test]
+    fn verify_user_requests_verification_with_the_user() {
+        let mut state = State::default();
+        state.start(Entry::VerifyUser(UserId::from("@bob:example.org")));
+        let outbox = state.take_outbox();
+        assert!(
+            matches!(
+                outbox.as_slice(),
+                [Command::Crypto(CryptoCmd::RequestVerification {
+                    user: Some(user),
+                    ..
+                })] if *user == UserId::from("@bob:example.org")
+            ),
+            "{outbox:?}"
+        );
+        assert!(matches!(state.step, Step::Waiting));
+        assert_eq!(
+            state.title(),
+            t!("w11-verify-user-title", user = "@bob:example.org")
+        );
+        assert!(!state.recovery_entry(), "a user check is not a recovery");
+    }
+
+    #[test]
+    fn verify_user_starts_the_sas_once_ready() {
+        let mut state = State::default();
+        state.start(Entry::VerifyUser(UserId::from("@bob:example.org")));
+        let request = queued_request(&mut state);
+        state.on_event(&Event::Crypto(CryptoEvt::VerificationStarted {
+            request,
+            flow: flow(),
+        }));
+        state.on_event(&Event::Crypto(CryptoEvt::VerificationState {
+            flow: flow(),
+            phase: VerificationPhase::Ready,
+        }));
+        assert!(matches!(
+            state.take_outbox().as_slice(),
+            [Command::Crypto(CryptoCmd::StartSas { flow: sent })] if *sent == flow()
+        ));
+    }
+
+    #[test]
+    fn waiting_and_done_lines_name_the_user() {
+        let mut state = State::default();
+        state.start(Entry::VerifyUser(UserId::from("@bob:example.org")));
+        assert_eq!(
+            device::waiting_text(&state),
+            t!("w11-verify-user-waiting", user = "@bob:example.org")
+        );
+        state.step = Step::Done(Finished::Verified);
+        assert_eq!(
+            device::done_text(&state),
+            t!("w11-verify-user-done", user = "@bob:example.org")
+        );
+
+        let mut device_state = State::default();
+        device_state.start(Entry::VerifyDevice);
+        assert_eq!(device::waiting_text(&device_state), t!("w6-verify-waiting"));
+        assert_eq!(device::done_text(&device_state), t!("w6-verify-done"));
     }
 
     #[test]

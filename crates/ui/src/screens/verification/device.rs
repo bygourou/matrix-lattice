@@ -5,7 +5,7 @@ use iced::widget::{column, row, text};
 use iced::{Element, Length};
 use lattice_core::api::crypto::SasEmoji;
 
-use super::{Finished, Message, State, Step, actions, cancel, close, hint, line, warning};
+use super::{Entry, Finished, Message, State, Step, actions, cancel, close, hint, line, warning};
 use crate::t;
 use crate::theme;
 use crate::widgets::button;
@@ -32,7 +32,7 @@ pub fn view(state: &State) -> Element<'_, Message> {
         ],
         Step::Waiting | Step::Working => {
             let status = match state.step {
-                Step::Waiting => t!("w6-verify-waiting"),
+                Step::Waiting => waiting_text(state),
                 _ => t!("w6-verify-working"),
             };
             vec![hint(status), actions(vec![cancel()])]
@@ -67,7 +67,7 @@ pub fn view(state: &State) -> Element<'_, Message> {
             body
         }
         Step::Done(Finished::Verified) => {
-            vec![line(t!("w6-verify-done")), actions(vec![close(true)])]
+            vec![line(done_text(state)), actions(vec![close(true)])]
         }
         Step::Mismatched => vec![
             warning(t!("w6-verify-mismatched")),
@@ -96,6 +96,22 @@ pub fn view(state: &State) -> Element<'_, Message> {
         .spacing(tokens.space.x2)
         .width(Length::Fill)
         .into()
+}
+
+/// The line of the waiting step: the other device, or the user the flow is with.
+pub(super) fn waiting_text(state: &State) -> String {
+    match &state.entry {
+        Some(Entry::VerifyUser(user)) => t!("w11-verify-user-waiting", user = user.as_str()),
+        _ => t!("w6-verify-waiting"),
+    }
+}
+
+/// The line of a verified step: this session, or the user the flow was with.
+pub(super) fn done_text(state: &State) -> String {
+    match &state.entry {
+        Some(Entry::VerifyUser(user)) => t!("w11-verify-user-done", user = user.as_str()),
+        _ => t!("w6-verify-done"),
+    }
 }
 
 /// The seven emoji of the SAS, each with its English name (untranslated for now).
