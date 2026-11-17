@@ -115,7 +115,7 @@ those are merged. Storage uses `rusqlite` + SQLCipher (D18).
   delete; say in the UI that non-token CSS is ignored.
   Needs: 10.13a, 6.12a.
   Stack stored per account (store v12; bundled rows hold only order and state); import from file, https URL (core fetch, 1 MiB) or paste (single line: no multi-line widget in ui::widgets), with the count of unknown tokens; Edit is a token list editor, not raw JSON; bundled themes cannot be edited, renamed or deleted. `extras.themed()` caches the stacked tokens (identity while off); glass = 0.85 alpha on canvas/subtle backgrounds, and the gradient shows through those only (the shell panes are W6's). File backgrounds are not drawn yet (the ui has no data dir; 10.14).
-- [ ] **10.14 Theme from image** (M3) — port `theme/image-theme.js`: downscale to 160 px,
+- [x] **10.14 Theme from image** (M3) — port `theme/image-theme.js`: downscale to 160 px,
   skip alpha < 128, median-cut up to 12 boxes, light if mean luma > 125, 14 grey steps
   (reversed for light), accent = most vivid colour; generate the same token set
   (grays, theme bg, accent bg, green remapped to accent, blue 900/1100, action primary,
@@ -123,6 +123,7 @@ those are merged. Storage uses `rusqlite` + SQLCipher (D18).
   next to the theme (not inline), pre-blurred on CPU for "blurred background" since iced
   has no backdrop blur. Unit tests on fixed images.
   Needs: 10.13a.
+  Palette in ui/theme/custom/image.rs (port of image-theme.js, 40 tokens incl. yellow-200 for the mention highlight; alpha premultiplied, so transparent edges add no dark colours); decoding capped at 16384 px and 256 MiB. The background (1600 px JPEG, blur baked in when chosen, composited on the theme background) is stored by the core under <data>/extras/<user>/themes/ (0700 dir, 0600 file, atomic write, symlinks refused) and drawn behind the shell; image themes are glass so it shows through. One image at a time.
 
 Not ported (design choices, nothing to build):
 - **No quick settings**: W6 never builds a quick-settings menu; the gear opens Settings.

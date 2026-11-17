@@ -18,8 +18,9 @@ use super::hidden;
 use super::logger;
 use super::pinned;
 use super::status;
-use super::store::{ExtrasStore, passphrase, store_path};
+use super::store::{ExtrasStore, passphrase, store_path, themes_dir};
 use super::subscriptions;
+use super::themes;
 
 /// Key of the watcher task that opens the store at login.
 const WATCH_TASK: &str = "extras-store";
@@ -271,6 +272,7 @@ async fn push_at_login(state: &Arc<StoreState>, user_id: String, ctx: &CoreCtx) 
         Ok(store) => {
             let (state, ctx) = (Arc::clone(state), ctx.clone());
             let themes_store = Arc::clone(&store);
+            let themes_dir = themes_dir(&ctx.config().data_dir, &owner);
             let pushed = blocking(move || {
                 let enabled = store.enabled_features()?;
                 let rooms = store.hidden_rooms()?;
@@ -302,7 +304,7 @@ async fn push_at_login(state: &Arc<StoreState>, user_id: String, ctx: &CoreCtx) 
             match pushed {
                 // The themes are read in their own step: a failure skips only their push.
                 Ok(Some(pushed)) => {
-                    let themes = blocking(move || themes_store.themes()).await;
+                    let themes = blocking(move || themes::listed(&themes_store, &themes_dir)).await;
                     Ok(Some((pushed, themes)))
                 }
                 Ok(None) => Ok(None),

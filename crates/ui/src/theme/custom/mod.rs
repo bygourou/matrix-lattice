@@ -8,6 +8,7 @@
 //! elements-modding mod are bundled ([`bundled`]).
 
 pub mod css;
+pub mod image;
 
 use std::fs;
 use std::path::{Component, Path, PathBuf};
@@ -39,7 +40,8 @@ pub struct CustomTheme {
     /// Panels are translucent over the background.
     #[serde(default)]
     pub glass: bool,
-    /// The background is already blurred (the blur itself is done when it is shown).
+    /// Informational: the background of a theme from an image is already blurred in its pixels
+    /// (done once, when the image is imported), and nothing blurs it again when it is shown.
     #[serde(default)]
     pub blurred_background: bool,
 }

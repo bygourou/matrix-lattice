@@ -13,6 +13,7 @@ use serde_json::Value;
 use url::Url;
 
 use crate::api::extras::{FeatureId, Gif, GifBytes, GifImage, GifProvider, Secret};
+use crate::api::settings::{ProxyError, check_proxy_url};
 use crate::api::{Area, Event, ExtrasEvt, RequestId};
 use crate::ctx::CoreCtx;
 use crate::ports::SecretStore;
@@ -53,25 +54,29 @@ static PREVIEW_CLIENT: ClientSlot = ClientSlot::new(preview_client);
 /// The HTTP client of the full GIF downloads: a longer total timeout and a read timeout.
 static FULL_CLIENT: ClientSlot = ClientSlot::new(full_client);
 
-/// An HTTP client, built on first use by `build`. A build error is kept, so that every request
-/// fails the same way.
+/// An HTTP client, built on first use by `build`, with the device proxy of that first call. The
+/// proxy is fixed for the process (`CoreConfig::proxy`, a change needs a restart), so every later
+/// call gets the same one. A build error is kept, so that every request fails the same way.
 pub(super) struct ClientSlot {
     cell: OnceLock<Result<reqwest::Client, String>>,
-    build: fn() -> Result<reqwest::Client, String>,
+    build: fn(Option<&str>) -> Result<reqwest::Client, String>,
 }
 
 impl ClientSlot {
-    pub(super) const fn new(build: fn() -> Result<reqwest::Client, String>) -> Self {
+    pub(super) const fn new(build: fn(Option<&str>) -> Result<reqwest::Client, String>) -> Self {
         Self {
             cell: OnceLock::new(),
             build,
         }
     }
 
-    /// The client, or the error that building it gave.
-    pub(super) fn get(&'static self) -> Result<&'static reqwest::Client, ExtrasError> {
+    /// The client, built with `proxy` if it is the first call, or the error that building it gave.
+    pub(super) fn get(
+        &'static self,
+        proxy: Option<&str>,
+    ) -> Result<&'static reqwest::Client, ExtrasError> {
         self.cell
-            .get_or_init(self.build)
+            .get_or_init(|| (self.build)(proxy))
             .as_ref()
             .map_err(|err| ExtrasError::Network(err.clone()))
     }
@@ -399,7 +404,7 @@ async fn search_gifs(
     let key = features::blocking(move || stored_key(secrets.as_ref(), &user_id, provider))
         .await?
         .ok_or(ExtrasError::GifKeyMissing)?;
-    let body = get_json(search_url(provider, &key, query)?).await?;
+    let body = get_json(search_url(provider, &key, query)?, ctx).await?;
     let gifs = match provider {
         GifProvider::Giphy => parse_giphy(&body)?,
         GifProvider::Klipy => parse_klipy(&body)?,
@@ -603,26 +608,33 @@ fn number(value: Option<&Value>) -> u32 {
 }
 
 /// The client of the provider answers: no redirect, the request timeout.
-fn api_client() -> Result<reqwest::Client, String> {
-    build_client(reqwest::redirect::Policy::none(), REQUEST_TIMEOUT, None)
+fn api_client(proxy: Option<&str>) -> Result<reqwest::Client, String> {
+    build_client(
+        reqwest::redirect::Policy::none(),
+        REQUEST_TIMEOUT,
+        None,
+        proxy,
+    )
 }
 
 /// The client of the previews: the request timeout, and the redirects of [`preview_redirect`].
-fn preview_client() -> Result<reqwest::Client, String> {
-    build_client(preview_redirect(), REQUEST_TIMEOUT, None)
+fn preview_client(proxy: Option<&str>) -> Result<reqwest::Client, String> {
+    build_client(preview_redirect(), REQUEST_TIMEOUT, None, proxy)
 }
 
 /// The client of the full GIFs: the longer [`FULL_TIMEOUT`], a [`READ_TIMEOUT`] between reads, and
 /// the redirects of [`preview_redirect`].
-fn full_client() -> Result<reqwest::Client, String> {
-    build_client(preview_redirect(), FULL_TIMEOUT, Some(READ_TIMEOUT))
+fn full_client(proxy: Option<&str>) -> Result<reqwest::Client, String> {
+    build_client(preview_redirect(), FULL_TIMEOUT, Some(READ_TIMEOUT), proxy)
 }
 
-/// Builds a client with the total `timeout`, an optional read timeout, and the `redirect` rule.
+/// Builds a client with the total `timeout`, an optional read timeout, the `redirect` rule, and
+/// the device `proxy` (see [`with_proxy`]).
 pub(super) fn build_client(
     redirect: reqwest::redirect::Policy,
     timeout: Duration,
     read_timeout: Option<Duration>,
+    proxy: Option<&str>,
 ) -> Result<reqwest::Client, String> {
     let user_agent = format!("{} ({})", brand::APP_NAME, brand::APP_URL);
     let mut builder = reqwest::Client::builder()
@@ -632,7 +644,36 @@ pub(super) fn build_client(
     if let Some(read_timeout) = read_timeout {
         builder = builder.read_timeout(read_timeout);
     }
-    builder.build().map_err(|err| err.without_url().to_string())
+    with_proxy(builder, proxy)
+        .build()
+        .map_err(|err| err.without_url().to_string())
+}
+
+/// Gives `builder` the device proxy, the same rule as the session clients. `None` or a blank value
+/// keeps reqwest's defaults (`HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY` from the environment). A value
+/// that is not an `http` or `https` URL, or that reqwest does not parse, is logged and ignored.
+/// The warning never shows the URL: it may hold a password.
+pub(super) fn with_proxy(
+    builder: reqwest::ClientBuilder,
+    proxy: Option<&str>,
+) -> reqwest::ClientBuilder {
+    match proxy.map(str::trim).filter(|url| !url.is_empty()) {
+        None => builder,
+        Some(url) => match check_proxy(url) {
+            Ok(proxy) => builder.proxy(proxy),
+            Err(err) => {
+                tracing::warn!(error = %err, "proxy setting ignored, connecting directly");
+                builder
+            }
+        },
+    }
+}
+
+/// Parses a proxy setting: the pure rule of [`check_proxy_url`], then the parser reqwest uses for
+/// the proxy itself. The errors never carry the URL.
+fn check_proxy(url: &str) -> Result<reqwest::Proxy, ProxyError> {
+    check_proxy_url(url)?;
+    reqwest::Proxy::all(url).map_err(|_| ProxyError::Invalid)
 }
 
 /// The redirects of a preview: followed only to an allowed host, at most [`MAX_REDIRECTS`].
@@ -698,8 +739,8 @@ pub(super) async fn read_capped(
 }
 
 /// Fetches a JSON answer of a provider, at most [`MAX_JSON_BYTES`].
-async fn get_json(url: Url) -> Result<Value, ExtrasError> {
-    let client = API_CLIENT.get()?;
+async fn get_json(url: Url, ctx: &CoreCtx) -> Result<Value, ExtrasError> {
+    let client = API_CLIENT.get(ctx.config().proxy.as_deref())?;
     let response = client.get(url).send().await.map_err(network)?;
     check_status(response.status())?;
     let body = read_capped(response, MAX_JSON_BYTES).await?;
@@ -717,7 +758,7 @@ async fn fetch_image(
 ) -> Result<Vec<u8>, ExtrasError> {
     let url = preview_url(raw)?;
     let owner = picker_owner(state, ctx).await?;
-    let client = client.get()?;
+    let client = client.get(ctx.config().proxy.as_deref())?;
     let response = client.get(url).send().await.map_err(network)?;
     check_status(response.status())?;
     let bytes = read_capped(response, cap).await?;
@@ -1538,6 +1579,74 @@ mod tests {
             read_capped(response, MAX_GIF_BYTES).await,
             Err(ExtrasError::TooLarge)
         ));
+    }
+
+    #[tokio::test]
+    async fn build_client_sends_requests_through_a_valid_proxy() {
+        // The host does not resolve, so the GIF can only come through the proxy, a mock server
+        // that receives the absolute URL.
+        let proxy = wiremock::MockServer::start().await;
+        wiremock::Mock::given(wiremock::matchers::path("/preview.gif"))
+            .respond_with(wiremock::ResponseTemplate::new(200).set_body_bytes(b"GIF89a".to_vec()))
+            .expect(1)
+            .mount(&proxy)
+            .await;
+        let client = build_client(
+            reqwest::redirect::Policy::none(),
+            REQUEST_TIMEOUT,
+            None,
+            Some(&proxy.uri()),
+        )
+        .unwrap();
+
+        let body = client
+            .get("http://previews.invalid/preview.gif")
+            .send()
+            .await
+            .unwrap()
+            .bytes()
+            .await
+            .unwrap();
+
+        assert_eq!(body.as_ref(), b"GIF89a");
+    }
+
+    #[tokio::test]
+    async fn build_client_connects_directly_without_a_usable_proxy() {
+        // No proxy, a blank one, and values refused by the check: all keep reqwest's defaults,
+        // so the mock server answers directly.
+        let server = wiremock::MockServer::start().await;
+        wiremock::Mock::given(wiremock::matchers::any())
+            .respond_with(wiremock::ResponseTemplate::new(200))
+            .mount(&server)
+            .await;
+
+        for proxy in [
+            None,
+            Some("   "),
+            Some("socks5://127.0.0.1:1"),
+            Some("not a url"),
+        ] {
+            let client = build_client(
+                reqwest::redirect::Policy::none(),
+                REQUEST_TIMEOUT,
+                None,
+                proxy,
+            )
+            .unwrap();
+
+            let status = client.get(server.uri()).send().await.unwrap().status();
+            assert_eq!(status, 200, "{proxy:?}");
+        }
+    }
+
+    #[test]
+    fn check_proxy_errors_do_not_show_the_url() {
+        // The scheme is shown, the credentials of the URL never are.
+        let err = check_proxy("socks5://user:secret@127.0.0.1:1").unwrap_err();
+
+        assert_eq!(err, ProxyError::Scheme("socks5".to_owned()));
+        assert!(!err.to_string().contains("secret"));
     }
 
     #[test]

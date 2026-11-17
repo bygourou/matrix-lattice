@@ -473,6 +473,13 @@ pub enum Intent {
     ThemeChanged,
     /// The Themes mod asks for a theme file: the app opens the file dialog and reads the file.
     PickThemeFile,
+    /// The Themes mod asks for an image: the app opens the file dialog, prepares the image on the
+    /// blocking pool and gives the result back to the Themes mod. `blurred` is the state of the
+    /// blur switch when the dialog was asked for.
+    PickThemeImage {
+        /// Whether the background is blurred.
+        blurred: bool,
+    },
 }
 
 impl State {

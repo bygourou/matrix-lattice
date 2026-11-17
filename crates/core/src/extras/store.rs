@@ -33,6 +33,8 @@ use crate::ports::{PortError, SecretStore};
 const EXTRAS_DIR: &str = "extras";
 /// File name of the store inside the account directory.
 const FILE_NAME: &str = "extras.sqlite";
+/// Directory of the theme background images inside the account directory.
+const THEMES_DIR: &str = "themes";
 
 /// Schema migrations, applied in order. Migration `n` (1-based) brings `PRAGMA user_version`
 /// from `n - 1` to `n`. Only append to this list: a store already written carries its version.
@@ -577,13 +579,24 @@ impl ExtrasStore {
                     name: row.get(1)?,
                     enabled: row.get(2)?,
                     json: ThemeText(row.get(3)?),
+                    background: None,
                 })
             })?;
             rows.collect::<rusqlite::Result<Vec<_>>>()
         })
     }
 
-    /// Adds a theme after the others, disabled.
+    /// Whether a theme with `id` is in the store.
+    pub(super) fn has_theme(&self, id: &str) -> Result<bool, ExtrasError> {
+        self.with_conn(|conn| {
+            conn.query_row(
+                "SELECT EXISTS (SELECT 1 FROM themes WHERE id = ?1)",
+                params![id],
+                |row| row.get(0),
+            )
+        })
+    }
+
     /// Adds a theme after the others, disabled. Fails with a database error when the ID is taken.
     pub(super) fn add_theme(&self, id: &str, name: &str, json: &str) -> Result<(), ExtrasError> {
         self.with_conn(|conn| {
@@ -896,7 +909,18 @@ fn migrate(conn: &mut Connection) -> Result<(), ExtrasError> {
 /// Where the store of `user_id` lives: `<data_dir>/extras/<hex of user id>/extras.sqlite`.
 /// The hex encoding keeps any user id to one safe path component.
 pub(crate) fn store_path(data_dir: &Path, user_id: &str) -> PathBuf {
-    data_dir.join(EXTRAS_DIR).join(hex(user_id)).join(FILE_NAME)
+    account_dir(data_dir, user_id).join(FILE_NAME)
+}
+
+/// Where the background images of the themes of `user_id` live:
+/// `<data_dir>/extras/<hex of user id>/themes`.
+pub(super) fn themes_dir(data_dir: &Path, user_id: &str) -> PathBuf {
+    account_dir(data_dir, user_id).join(THEMES_DIR)
+}
+
+/// The directory of the account files of `user_id`: `<data_dir>/extras/<hex of user id>`.
+fn account_dir(data_dir: &Path, user_id: &str) -> PathBuf {
+    data_dir.join(EXTRAS_DIR).join(hex(user_id))
 }
 
 /// A row of `logged_messages` (room, event, sender, body, formatted body, ts) as a deleted message.
@@ -2145,6 +2169,18 @@ mod tests {
             store.delete_theme("nope"),
             Err(ExtrasError::ThemeNotFound)
         ));
+    }
+
+    #[test]
+    fn has_theme_is_true_only_for_stored_themes() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = ExtrasStore::open(&dir.path().join("extras.sqlite"), KEY).unwrap();
+        store.themes().unwrap();
+        store.add_theme("aaaa", "A", "a").unwrap();
+
+        assert!(store.has_theme("aaaa").unwrap());
+        assert!(store.has_theme("bundled:oled").unwrap());
+        assert!(!store.has_theme("nope").unwrap());
     }
 
     #[test]

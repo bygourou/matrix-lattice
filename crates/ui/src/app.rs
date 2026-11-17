@@ -2009,6 +2009,11 @@ impl App {
                 let pick = (self.host.pick_files)(t!("w10-themes-pick-title"));
                 Task::perform(pick, |paths| paths).then(read_theme_file)
             }
+            screens::extras::Intent::PickThemeImage { blurred } => {
+                let pick = (self.host.pick_files)(t!("w10-themes-image-pick-title"));
+                Task::perform(pick, |paths| paths)
+                    .then(move |paths| prepare_theme_image(paths, blurred))
+            }
         }
     }
 
@@ -3524,6 +3529,38 @@ fn read_theme_file(paths: Vec<PathBuf>) -> Task<Message> {
         Message::Extras(screens::extras::Message::Themes(
             screens::extras::themes::Message::File(text.map(ThemeText)),
         ))
+    })
+}
+
+/// Prepares the first picked image on the blocking pool: its palette theme and its background
+/// (see `theme::custom::image`). The Themes mod is told first that the preparing starts
+/// (`ImageStarted`), or that the dialog returned nothing (`ImageCancelled`). The result comes back
+/// as the Themes message `ImagePrepared`. A failed job is a read failure.
+fn prepare_theme_image(paths: Vec<PathBuf>, blurred: bool) -> Task<Message> {
+    let Some(path) = paths.into_iter().next() else {
+        return Task::done(Message::Extras(screens::extras::Message::Themes(
+            screens::extras::themes::Message::ImageCancelled,
+        )));
+    };
+    Task::done(Message::Extras(screens::extras::Message::Themes(
+        screens::extras::themes::Message::ImageStarted,
+    )))
+    .then(move |_| {
+        let path = path.clone();
+        let job = tokio::task::spawn_blocking(move || {
+            crate::theme::custom::image::prepare_file(&path, blurred)
+        });
+        Task::perform(
+            async move {
+                job.await
+                    .unwrap_or(Err(crate::theme::custom::image::PrepareError::Read))
+            },
+            |result| {
+                Message::Extras(screens::extras::Message::Themes(
+                    screens::extras::themes::Message::ImagePrepared(result),
+                ))
+            },
+        )
     })
 }
 
@@ -5115,6 +5152,7 @@ mod tests {
                     r##"{"id":"user-a","name":"Mine","overrides":[{"token":"cpd-color-bg-canvas-default","value":"#111"}]}"##
                         .to_owned(),
                 ),
+                background: None,
             }],
         }));
         app.apply_theme();
