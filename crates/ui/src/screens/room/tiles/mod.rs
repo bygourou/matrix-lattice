@@ -50,6 +50,7 @@ use crate::widgets::media::file_tile::{FileInfo, file_tile};
 use crate::widgets::media::image;
 use crate::widgets::media::lightbox::Picture;
 use crate::widgets::media::video_tile::video_tile;
+use crate::widgets::media::voice_tile::{VoiceProgress, voice_tile};
 use crate::widgets::menu::{Item, Menu, menu_button};
 use crate::widgets::rich_text::Doc;
 use crate::widgets::separator;
@@ -87,6 +88,9 @@ pub struct State {
     /// The votes of the user sent and not yet shown by their polls, by poll. Kept until the
     /// poll shows the choice sent, or until the core answers with an error. Reset by `clear`.
     votes: HashMap<EventKey, poll::Pending>,
+    /// The voice message that plays and its progress, set by the app (see [`State::set_voice`]).
+    /// Reset by `clear`.
+    voice: Option<(EventKey, VoiceProgress)>,
     /// The day separator whose jump menu is open, by its timestamp. Reset by `clear`.
     day_menu: Option<u64>,
     /// The room of the timeline, set by `sync`.
@@ -182,6 +186,9 @@ pub enum Message {
     /// A click on a picture or a sticker: the room view (or the thread) opens the lightbox of
     /// this event.
     OpenImage(EventKey),
+    /// A click on the play button or on the waveform of a voice message: the room view sends
+    /// it to the app.
+    Voice(EventKey, VoiceAction),
     /// A formatted body was parsed. Kept only if the message still has this body.
     Parsed {
         id: TimelineItemId,
@@ -218,6 +225,15 @@ pub enum Message {
     Unhover(TimelineItemId),
 }
 
+/// What the user asked on a voice message.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum VoiceAction {
+    /// The play button: play when paused, pause when playing.
+    Toggle,
+    /// A click on the waveform: the position, as a fraction of the recording from 0 to 1.
+    Seek(f32),
+}
+
 impl State {
     /// Handles a message. The task is the decode of a picture read from the cache.
     pub fn update(&mut self, message: Message) -> Task<Message> {
@@ -233,6 +249,8 @@ impl State {
             Message::Download(_) => {}
             // The room view (or the thread) takes the click before it reaches the tiles.
             Message::OpenImage(_) => {}
+            // The room view (or the thread) takes the click before it reaches the tiles.
+            Message::Voice(..) => {}
             Message::ToggleGroup(first) => {
                 let Some(run) = self
                     .groups
@@ -487,6 +505,21 @@ impl State {
             .map(|&(sent, total)| percent(sent, total))
     }
 
+    /// Tells the tiles which voice message plays and its progress (`None` when nothing plays).
+    /// Only the tile of that message shows the progress. The app sends it as the playback moves,
+    /// and it is reset by `clear`.
+    pub fn set_voice(&mut self, voice: Option<(EventKey, VoiceProgress)>) {
+        self.voice = voice;
+    }
+
+    /// The progress of the voice message `key`, when it is the one that plays.
+    fn voice_progress(&self, key: &EventKey) -> Option<VoiceProgress> {
+        self.voice
+            .as_ref()
+            .filter(|(playing, _)| playing == key)
+            .map(|(_, progress)| *progress)
+    }
+
     /// Whether the row is hidden: by the display settings, or a row of a collapsed group other
     /// than its first row.
     fn is_hidden(&self, item: &TimelineItem) -> bool {
@@ -621,12 +654,18 @@ impl State {
             MessageKind::File(info) | MessageKind::Audio(info) => {
                 file_row(info, &message.body, downloadable.then_some(&event.key))
             }
-            // Shown as an audio file until the voice tile (M1d).
-            MessageKind::Voice(info) => file_row(
-                &info.file,
-                &message.body,
-                downloadable.then_some(&event.key),
-            ),
+            MessageKind::Voice(info) => {
+                let key = event.key.clone();
+                let on_toggle =
+                    downloadable.then(|| Message::Voice(event.key.clone(), VoiceAction::Toggle));
+                voice_tile(
+                    &info.waveform,
+                    info.duration_ms,
+                    self.voice_progress(&event.key),
+                    on_toggle,
+                    move |fraction| Message::Voice(key.clone(), VoiceAction::Seek(fraction)),
+                )
+            }
             MessageKind::Location {
                 geo_uri,
                 description,
@@ -730,6 +769,18 @@ pub fn download_of(event: &EventItem) -> Option<(MediaRef, String)> {
         .clone()
         .unwrap_or_else(|| message.body.clone());
     Some((file.source.clone(), name))
+}
+
+/// The recording of a voice message. `None` for the other events. The room view sends it with
+/// a [`VoiceAction`] to the app.
+pub fn voice_of(event: &EventItem) -> Option<MediaRef> {
+    let TimelineContent::Message(message) = &event.content else {
+        return None;
+    };
+    match &message.kind {
+        MessageKind::Voice(info) => Some(info.file.source.clone()),
+        _ => None,
+    }
 }
 
 /// The text of a message as one plain line: its body, or the label of its media.
@@ -1786,6 +1837,22 @@ mod tests {
         let _ = state.update(vote(&local, &["a"]));
         assert!(votes_of(&mut state).is_empty());
         assert!(state.votes.is_empty());
+    }
+
+    #[test]
+    fn set_voice_shows_progress_only_for_its_key() {
+        let playing = VoiceProgress {
+            playing: true,
+            position_ms: 15_000,
+        };
+        let mut state = State::default();
+        let voice = EventKey::Remote(EventId::from("$voice"));
+        let other = EventKey::Remote(EventId::from("$other"));
+        state.set_voice(Some((voice.clone(), playing)));
+        assert_eq!(state.voice_progress(&voice), Some(playing));
+        assert_eq!(state.voice_progress(&other), None);
+        state.set_voice(None);
+        assert_eq!(state.voice_progress(&voice), None);
     }
 
     #[test]

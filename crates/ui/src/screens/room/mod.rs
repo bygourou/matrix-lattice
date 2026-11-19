@@ -35,6 +35,7 @@ use crate::t;
 use crate::theme;
 use crate::widgets::button;
 use crate::widgets::media::lightbox::Picture;
+use crate::widgets::media::voice_tile::VoiceProgress;
 use crate::widgets::modal::modal;
 use crate::widgets::time::{format_day, local_zone, now_ms};
 use crate::widgets::virtual_list::{self, Anchor, Edge};
@@ -238,6 +239,17 @@ pub enum Intent {
     },
     /// Open a picture or a sticker of the timeline in the lightbox (the app fetches the file).
     OpenImage(Picture),
+    /// Play, pause or seek the voice message `key` (the play button or the waveform of its
+    /// tile). The app plays `source`, and tells the timeline the progress with
+    /// [`State::set_voice`]: only the tile of the message that plays shows it.
+    Voice {
+        /// The voice message.
+        key: EventKey,
+        /// Its recording.
+        source: MediaRef,
+        /// What the user asked.
+        action: tiles::VoiceAction,
+    },
     /// Open the thread rooted on this event.
     OpenThread(EventId),
     /// A permalink was clicked (a pill or a link to an event): the app routes it.
@@ -535,6 +547,12 @@ impl State {
         self.prefs = prefs;
         self.tiles.set_prefs(prefs, self.list.items());
         self.refresh_derived();
+    }
+
+    /// Tells the timeline which voice message plays and its progress (`None` when nothing
+    /// plays). The app calls it as the playback moves, after an [`Intent::Voice`].
+    pub fn set_voice(&mut self, voice: Option<(EventKey, VoiceProgress)>) {
+        self.tiles.set_voice(voice);
     }
 
     /// Applies one diff of the open room's timeline stream. Diffs are ignored while no joined
@@ -919,6 +937,16 @@ impl State {
             Message::Tile(tiles::Message::OpenImage(key)) => {
                 if let Some(picture) = self.event(&key).and_then(tiles::lightbox_of) {
                     self.intents.push(Intent::OpenImage(picture));
+                }
+                Task::none()
+            }
+            Message::Tile(tiles::Message::Voice(key, action)) => {
+                if let Some(source) = self.event(&key).and_then(tiles::voice_of) {
+                    self.intents.push(Intent::Voice {
+                        key,
+                        source,
+                        action,
+                    });
                 }
                 Task::none()
             }
@@ -2032,6 +2060,64 @@ mod tests {
                 .upload(&EventKey::Local("txn-1".to_owned()))
                 .is_none()
         );
+    }
+
+    #[test]
+    fn voice_toggle_becomes_intent_with_source() {
+        use lattice_core::api::MxcUri;
+        use lattice_core::api::timeline::{
+            FileInfo, MessageContent, MessageKind, TimelineContent, VoiceInfo,
+        };
+        let mut state = State::default();
+        state.open(joined("!design:lattice.test"));
+        let source = MediaRef {
+            uri: MxcUri::from("mxc://lattice.test/voice"),
+            source_json: "{}".to_owned(),
+        };
+        let mut voice = message_item("$voice");
+        if let TimelineItemKind::Event(event) = &mut voice.kind {
+            event.content = TimelineContent::Message(MessageContent {
+                body: "voice".to_owned(),
+                formatted_html: None,
+                kind: MessageKind::Voice(VoiceInfo {
+                    file: FileInfo {
+                        source: source.clone(),
+                        filename: None,
+                        size: None,
+                        mimetype: None,
+                    },
+                    duration_ms: Some(42_000),
+                    waveform: vec![0.5; 10],
+                }),
+            });
+        }
+        let _ = state.on_diff(ListDiff::Reset(vec![voice]));
+        let _ = state.take_outbox();
+        let key = EventKey::Remote(EventId::from("$voice"));
+        let _ = state.update(Message::Tile(tiles::Message::Voice(
+            key.clone(),
+            tiles::VoiceAction::Toggle,
+        )));
+        let _ = state.update(Message::Tile(tiles::Message::Voice(
+            key.clone(),
+            tiles::VoiceAction::Seek(0.25),
+        )));
+        assert_eq!(
+            state.take_intents(),
+            vec![
+                Intent::Voice {
+                    key: key.clone(),
+                    source: source.clone(),
+                    action: tiles::VoiceAction::Toggle,
+                },
+                Intent::Voice {
+                    key,
+                    source,
+                    action: tiles::VoiceAction::Seek(0.25),
+                },
+            ]
+        );
+        assert!(state.take_outbox().is_empty());
     }
 
     #[test]

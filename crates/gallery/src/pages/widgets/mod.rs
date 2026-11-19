@@ -17,6 +17,7 @@ pub mod overlays_menu;
 pub mod rich_text;
 pub mod time;
 pub mod virtual_list;
+pub mod voice_tile;
 
 /// Every widgets page, in display order.
 pub fn all() -> Vec<Page> {
@@ -28,6 +29,7 @@ pub fn all() -> Vec<Page> {
         display_basics::page(),
         inputs::page(),
         media::page(),
+        voice_tile::page(),
         lightbox::page(),
         overlays_dialogs::page(),
         overlays_menu::page(),

@@ -298,6 +298,8 @@ impl State {
                 self.intents.push(Intent::JumpByChoice(choice));
                 Task::none()
             }
+            // Playback of voice messages in a thread comes later: the click does nothing here.
+            Message::Tile(tiles::Message::Voice(..)) => Task::none(),
             Message::Tile(m) => self.tiles.update(m).map(Message::Tile),
             Message::Action(m) => {
                 self.actions.update(m);
