@@ -1624,7 +1624,7 @@ mod tests {
         for proxy in [
             None,
             Some("   "),
-            Some("socks5://127.0.0.1:1"),
+            Some("ftp://127.0.0.1:1"),
             Some("not a url"),
         ] {
             let client = build_client(
@@ -1643,10 +1643,20 @@ mod tests {
     #[test]
     fn check_proxy_errors_do_not_show_the_url() {
         // The scheme is shown, the credentials of the URL never are.
-        let err = check_proxy("socks5://user:secret@127.0.0.1:1").unwrap_err();
+        let err = check_proxy("ftp://user:secret@127.0.0.1:1").unwrap_err();
 
-        assert_eq!(err, ProxyError::Scheme("socks5".to_owned()));
+        assert_eq!(err, ProxyError::Scheme("ftp".to_owned()));
         assert!(!err.to_string().contains("secret"));
+    }
+
+    #[test]
+    fn check_proxy_accepts_socks5_and_socks5h() {
+        for url in [
+            "socks5://127.0.0.1:1080",
+            "socks5h://user:pw@proxy.test:1080",
+        ] {
+            assert!(check_proxy(url).is_ok(), "{url}");
+        }
     }
 
     #[test]
