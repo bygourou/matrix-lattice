@@ -1298,12 +1298,12 @@ mod tests {
     fn proxy_save_refuses_a_text_that_is_not_a_usable_proxy() {
         let mut state = with_proxy(None);
 
-        let outbox = save_typed(&mut state, "socks5://127.0.0.1:1080");
+        let outbox = save_typed(&mut state, "ftp://127.0.0.1:1080");
 
         assert!(outbox.is_empty(), "{outbox:?}");
         assert_eq!(
             state.proxy.invalid,
-            Some(ProxyError::Scheme("socks5".to_owned()))
+            Some(ProxyError::Scheme("ftp".to_owned()))
         );
         let outbox = save_typed(&mut state, "not a url");
         assert!(outbox.is_empty(), "{outbox:?}");
