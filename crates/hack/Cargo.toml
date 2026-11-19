@@ -24,6 +24,7 @@ futures-util = { version = "=0.3.34", default-features = false, features = ["all
 half = { version = "=2.7.1", default-features = false, features = ["alloc", "default", "num-traits", "std"] }
 hyper = { version = "=1.12.0", default-features = false, features = ["client", "default", "full", "http1", "http2", "server"] }
 image = { version = "=0.25.10", default-features = false, features = ["avif", "bmp", "dds", "default", "default-formats", "exr", "ff", "gif", "hdr", "ico", "jpeg", "png", "pnm", "qoi", "rayon", "tga", "tiff", "webp"] }
+itertools = { version = "=0.15.0", default-features = false, features = ["default", "use_alloc", "use_std"] }
 libc = { version = "=0.2.191", default-features = false, features = ["default", "extra_traits", "std"] }
 linux-raw-sys = { version = "=0.12.1", default-features = false, features = ["auxvec", "elf", "errno", "general", "if_ether", "ioctl", "net", "netlink", "no_std", "prctl", "system", "xdp"] }
 log = { version = "=0.4.35", default-features = false, features = ["alloc", "std"] }
@@ -46,7 +47,7 @@ ruma-client-api = { version = "=0.25.2", default-features = false, features = ["
 ruma-events = { version = "=0.35.2", default-features = false, features = ["compat-encrypted-stickers", "compat-lax-room-create-deser", "compat-lax-room-topic-deser", "compat-tag-info", "html", "unstable-msc1763", "unstable-msc1767", "unstable-msc2448", "unstable-msc2867", "unstable-msc3230", "unstable-msc3245-v1-compat", "unstable-msc3381", "unstable-msc3401", "unstable-msc3417", "unstable-msc3488", "unstable-msc3489", "unstable-msc4075", "unstable-msc4171", "unstable-msc4274", "unstable-msc4278", "unstable-msc4310"] }
 rustix = { version = "=1.1.6", default-features = false, features = ["alloc", "default", "event", "fs", "mm", "net", "pipe", "process", "shm", "std", "system", "time"] }
 serde = { version = "=1.0.229", default-features = false, features = ["alloc", "default", "derive", "rc", "serde_derive", "std"] }
-smallvec = { version = "=1.16.4", default-features = false, features = ["const_generics", "const_new", "union"] }
+smallvec = { version = "=1.16.4", default-features = false, features = ["const_generics", "const_new", "union", "write"] }
 tempfile = { version = "=3.27.0", default-features = false, features = ["default", "getrandom"] }
 time = { version = "=0.3.55", default-features = false, features = ["alloc", "default", "formatting", "parsing", "std"] }
 tinystr = { version = "=0.8.5", default-features = false, features = ["alloc", "default", "zerovec"] }
@@ -65,4 +66,6 @@ iced_graphics = { version = "=0.14.0", default-features = false, optional = true
 iced_renderer = { version = "=0.14.0", default-features = false, optional = true, features = ["fira-sans", "geometry", "iced_tiny_skia", "iced_wgpu", "image", "svg", "tiny-skia", "wayland", "web-colors", "wgpu", "wgpu-bare", "x11"] }
 
 [target.'cfg(target_os = "linux")'.build-dependencies]
+serde_spanned = { version = "=1.1.2", default-features = false, features = ["alloc", "serde", "std"] }
 syn = { version = "=2.0.119", default-features = false, features = ["clone-impls", "default", "derive", "extra-traits", "fold", "full", "parsing", "printing", "proc-macro", "visit", "visit-mut"] }
+toml = { version = "=1.2.0+spec-1.1.0", default-features = false, features = ["parse", "serde", "std"] }

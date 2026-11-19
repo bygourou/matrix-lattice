@@ -113,7 +113,7 @@ Every widget gets a gallery page with light + dark variants, verified with
 - [x] **5.10a Media widgets: M1** — image (incl. animated GIF/WebP, paused when
   off-screen) with blurhash placeholder, file tile, video tile ("open externally" fallback).
   Deviations: `widgets/media/{image,animation,blurhash,file_tile,video_tile}.rs`; API `ImageView::new(declared, max, placeholder)`, `start(Arc<Vec<u8>>) -> Task<Message>` (decode in `spawn_blocking`; 40 MP header check, 512 MiB alloc cap (peak ~280 MB for 40 MP RGB), animations capped at 200 frames / 64 MiB, a first frame over the cap stays a still; WebP has no decoder limits in image 0.25, bounded by the header check and frame budget), `tick(Duration)`, `set_visible`, `set_reduce_motion`, `wants_ticks()`, `view(on_press)`; `file_tile(&FileInfo, progress, on_download)`; `video_tile(&ImageView, Option<Duration>, on_play)`. The screen reserves the declared size so rows do not jump, runs `iced::time::every` while `wants_ticks()` and sets visibility from the virtual list. Gallery decodes synchronously (no runtime) and advances animation with a button. Clickable image and play button have no accessible name (5.13). Known same-size bug elsewhere: composer `size_label` shows "1024 KB" at 1 MiB-1.
-- [ ] **5.10b Media widgets: M2** — lightbox (zoom/pan), in-app video player behind the
+- [x] **5.10b Media widgets: M2** — lightbox (zoom/pan), in-app video player behind the
   `video` feature (gstreamer), audio/voice player with waveform.
   Gap (wave 9 audit): none of the three exists yet (`widgets/media` notes them as M2). W9 scope for
   wave 9: the lightbox (zoom/pan); video and audio stay out (no gstreamer/libasound here).

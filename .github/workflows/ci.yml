@@ -49,8 +49,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: mozilla-actions/sccache-action@v0.0.9
-      - name: Linux build dependencies (CONTRIBUTING.md)
-        if: runner.os == 'Linux'
+      # Every OS: the app's default features (audio, video, D28) need system libraries.
+      # Windows/macOS branches of the script are untested until CI runs there.
+      - name: Build dependencies (CONTRIBUTING.md)
+        shell: bash
         run: tools/install-deps
       - run: rustup show active-toolchain
       - name: Clippy
