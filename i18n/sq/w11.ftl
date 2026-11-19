@@ -364,3 +364,5 @@ w11-keyboard-action-backspace = Tasti Backspace
 w11-keyboard-action-delete = Fshije
 w11-keyboard-action-home = Kreu
 w11-keyboard-action-save = Ruaje
+w11-actions-react = Reagoni
+w11-reaction-picker-title = Shtoni reagim

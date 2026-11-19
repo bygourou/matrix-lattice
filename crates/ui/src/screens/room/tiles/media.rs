@@ -215,6 +215,16 @@ const EMOJI_THUMBNAIL: ThumbnailSize = ThumbnailSize {
     crop: true,
 };
 
+/// The messages of the [`Emoji`] cache: the owner maps them into its own message type and feeds
+/// them back to [`Emoji::update`].
+#[derive(Debug, Clone)]
+pub enum EmojiMsg {
+    /// The cache file of an emoji was read (empty when it could not be read), by URI.
+    File(String, Bytes),
+    /// The first frame of an emoji was decoded (`None` when it did not decode), by URI.
+    Decoded(String, Option<Handle>),
+}
+
 /// The custom emoji of the screen, by `mxc://` URI: the image each one is drawn with, once its
 /// thumbnail is decoded. Each URI is asked from the core once while it is kept. The cache is
 /// bounded by [`MAX_EMOJI`].
@@ -283,8 +293,9 @@ impl Emoji {
     }
 
     /// Applies a media event: the bytes of an emoji fetch are read, then decoded. The answer of
-    /// an unknown request is ignored.
-    pub fn on_evt(&mut self, event: &MediaEvt) -> Task<Message> {
+    /// an unknown request is ignored. The owner feeds the returned task's messages to
+    /// [`Emoji::update`].
+    pub fn on_evt(&mut self, event: &MediaEvt) -> Task<EmojiMsg> {
         match event {
             MediaEvt::FetchedBytes { request, bytes } => match self.requests.remove(request) {
                 Some(uri) => self.decode(uri, bytes.clone()),
@@ -295,12 +306,23 @@ impl Emoji {
                     let path = path.clone();
                     Task::perform(
                         async move { tokio::fs::read(path).await.unwrap_or_default() },
-                        move |bytes| Message::EmojiFile(uri, Bytes(bytes)),
+                        move |bytes| EmojiMsg::File(uri, Bytes(bytes)),
                     )
                 }
                 None => Task::none(),
             },
             _ => Task::none(),
+        }
+    }
+
+    /// Applies one of the messages of the tasks of [`Emoji::on_evt`].
+    pub fn update(&mut self, msg: EmojiMsg) -> Task<EmojiMsg> {
+        match msg {
+            EmojiMsg::File(uri, bytes) => self.decode(uri, bytes.0),
+            EmojiMsg::Decoded(uri, handle) => {
+                self.loaded(&uri, handle);
+                Task::none()
+            }
         }
     }
 
@@ -314,17 +336,17 @@ impl Emoji {
     }
 
     /// Starts the decode of `bytes` for the emoji `uri`, unless it was dropped from the cache.
-    pub fn decode(&mut self, uri: String, bytes: Vec<u8>) -> Task<Message> {
+    fn decode(&mut self, uri: String, bytes: Vec<u8>) -> Task<EmojiMsg> {
         if !matches!(self.slots.get(&uri), Some(Slot::Loading)) {
             return Task::none();
         }
         Task::perform(decode_in_background(bytes), move |handle| {
-            Message::Emoji(uri, handle)
+            EmojiMsg::Decoded(uri, handle)
         })
     }
 
     /// Stores the decoded emoji `uri`: a `None` is a failed decode.
-    pub fn loaded(&mut self, uri: &str, handle: Option<Handle>) {
+    fn loaded(&mut self, uri: &str, handle: Option<Handle>) {
         if let Some(slot) = self.slots.get_mut(uri)
             && matches!(slot, Slot::Loading)
         {
@@ -417,6 +439,14 @@ mod tests {
         emoji.on_error(request);
         assert!(emoji.image("mxc://h/a").is_none());
         assert!(emoji.want(uris(&["a"])).is_empty());
+    }
+
+    #[test]
+    fn the_owner_feeds_back_the_decoded_answer_through_update() {
+        let mut emoji = Emoji::default();
+        emoji.want(uris(&["a"]));
+        let _ = emoji.update(EmojiMsg::Decoded("mxc://h/a".to_owned(), Some(pixel())));
+        assert!(emoji.image("mxc://h/a").is_some());
     }
 
     #[test]

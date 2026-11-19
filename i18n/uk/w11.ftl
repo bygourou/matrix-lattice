@@ -394,3 +394,5 @@ w11-keyboard-action-delete = Видалити
 w11-keyboard-action-home = Домівка
 w11-keyboard-action-end = End
 w11-keyboard-action-save = Зберегти
+w11-actions-react = Відреагувати
+w11-reaction-picker-title = Додати реакцію

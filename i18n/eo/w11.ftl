@@ -311,3 +311,5 @@ w11-keyboard-action-delete = Forigi
 w11-keyboard-action-home = Hejmo
 w11-keyboard-action-end = Finen-klavo
 w11-keyboard-action-save = Konservi
+w11-actions-react = Reagi
+w11-reaction-picker-title = Aldoni reagon

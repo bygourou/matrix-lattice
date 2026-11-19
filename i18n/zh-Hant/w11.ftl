@@ -383,3 +383,5 @@ w11-keyboard-action-backspace = 後端空間
 w11-keyboard-action-delete = 刪除
 w11-keyboard-action-home = 首頁
 w11-keyboard-action-save = 儲存
+w11-actions-react = 反應
+w11-reaction-picker-title = 新增反應

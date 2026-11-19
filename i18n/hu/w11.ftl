@@ -389,3 +389,5 @@ w11-keyboard-action-delete = Törlés
 w11-keyboard-action-home = Kezdőlap
 w11-keyboard-action-end = End
 w11-keyboard-action-save = Mentés
+w11-actions-react = Reakció
+w11-reaction-picker-title = Reakció hozzáadása

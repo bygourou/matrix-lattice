@@ -404,3 +404,5 @@ w11-keyboard-action-delete = Radera
 w11-keyboard-action-home = Hem
 w11-keyboard-action-end = End
 w11-keyboard-action-save = Spara
+w11-actions-react = Reagera
+w11-reaction-picker-title = Lägg till reaktion

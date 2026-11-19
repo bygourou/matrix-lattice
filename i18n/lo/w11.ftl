@@ -338,3 +338,5 @@ w11-keyboard-action-delete = ລຶບ
 w11-keyboard-action-home = ໜ້າຫຼັກ
 w11-keyboard-action-end = ສິ້ນສຸດ
 w11-keyboard-action-save = ບັນທຶກ
+w11-actions-react = ປະຕິກິລິຍາ
+w11-reaction-picker-title = ເພີ່ມການຕອບໂຕ້

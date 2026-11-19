@@ -814,3 +814,5 @@ w11-keyboard-action-cancel-autocomplete = Fermer la saisie semi-automatique
 w11-keyboard-action-next-suggestion = Suggestion suivante
 w11-keyboard-action-previous-suggestion = Suggestion précédente
 w11-custom-emoji = Émoji personnalisé
+w11-actions-react = Réagir
+w11-reaction-picker-title = Ajouter une réaction

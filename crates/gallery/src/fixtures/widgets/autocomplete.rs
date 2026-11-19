@@ -2,6 +2,8 @@
 //! completions the page answers with (users, rooms, commands). Plain data, no network. Emoji
 //! come from the built-in provider and need no fixture.
 
+use lattice_core::api::MxcUri;
+use lattice_core::api::timeline::Emoticon;
 use ui::widgets::autocomplete::{Item, Leading};
 
 /// What the page starts with.
@@ -15,17 +17,21 @@ pub struct Start {
     pub rooms: Vec<Item>,
     /// The commands the page answers a `/` query with.
     pub commands: Vec<Item>,
+    /// The custom emoji of the room's image packs, offered after the standard emoji of a `:`
+    /// query.
+    pub custom: Vec<Emoticon>,
 }
 
 /// The starting state of the named fixture: `users` (a `@` query with several matches), `rooms`
 /// (a `#` query), `emoji` (a `:` query, answered by the built-in provider), `commands` (a `/`
 /// query), `commands_long` (a `/` alone, answered with more commands than the popup shows),
-/// `empty` (a query with no match: "No results") and `long` (a query whose answer has more rows
-/// than the popup shows).
+/// `empty` (a query with no match: "No results"), `long` (a query whose answer has more rows than
+/// the popup shows) and `custom` (a `:` query, with custom emoji of the room's packs).
 pub fn start(fixture: &str) -> Start {
     let text = match fixture {
         "rooms" => "see #ge",
         "emoji" => "ok :wa",
+        "custom" => "ok :hedgehog",
         "commands" => "/sh",
         "commands_long" => "/",
         "empty" => "hello @zz",
@@ -37,11 +43,25 @@ pub fn start(fixture: &str) -> Start {
     } else {
         commands()
     };
+    let custom = if fixture == "custom" {
+        vec![emoticon("hedgehogwave"), emoticon("hedgehogparty")]
+    } else {
+        Vec::new()
+    };
     Start {
         text: text.to_owned(),
         users: users(),
         rooms: rooms(),
         commands,
+        custom,
+    }
+}
+
+fn emoticon(shortcode: &str) -> Emoticon {
+    Emoticon {
+        shortcode: shortcode.to_owned(),
+        mxc: MxcUri::from(format!("mxc://example.org/{shortcode}")),
+        body: None,
     }
 }
 

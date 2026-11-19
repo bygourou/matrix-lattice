@@ -371,3 +371,5 @@ w11-keyboard-action-delete = Izdzēst
 w11-keyboard-action-home = Mājup
 w11-keyboard-action-end = End
 w11-keyboard-action-save = Saglabāt
+w11-actions-react = Reaģēt
+w11-reaction-picker-title = Pievienot reakciju

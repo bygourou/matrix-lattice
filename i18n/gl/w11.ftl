@@ -348,3 +348,5 @@ w11-keyboard-action-delete = Eliminar
 w11-keyboard-action-home = Inicio
 w11-keyboard-action-end = Fin
 w11-keyboard-action-save = Gardar
+w11-actions-react = Reacciona
+w11-reaction-picker-title = Engadir reacción

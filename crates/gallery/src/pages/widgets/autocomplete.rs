@@ -17,9 +17,9 @@ use ui::widgets::composer::{self, Message as ComposerMessage};
 use crate::fixtures::widgets::autocomplete::{Start, start};
 use crate::registry::{Page, PageMsg, PageView};
 
-/// The page, with fixtures `users` (default), `rooms`, `emoji`, `commands`, `commands_long` (a
-/// `/` alone: more commands than the popup shows), `empty` (no match) and `long` (more matches
-/// than the popup shows).
+/// The page, with fixtures `users` (default), `rooms`, `emoji`, `custom` (a `:` query with
+/// custom emoji after the standard ones), `commands`, `commands_long` (a `/` alone: more commands
+/// than the popup shows), `empty` (no match) and `long` (more matches than the popup shows).
 pub fn page() -> Page {
     Page {
         name: "autocomplete",
@@ -27,6 +27,7 @@ pub fn page() -> Page {
             "users",
             "rooms",
             "emoji",
+            "custom",
             "commands",
             "commands_long",
             "empty",
@@ -54,9 +55,11 @@ impl AutocompletePage {
         let data = start(fixture);
         let mut composer = composer::State::new();
         composer.set_text(&data.text);
+        let mut popup = autocomplete::State::default();
+        popup.set_custom_emoji(data.custom.clone());
         let mut page = Self {
             composer,
-            popup: autocomplete::State::default(),
+            popup,
             data,
             log: Vec::new(),
         };
@@ -169,10 +172,11 @@ mod tests {
 
     use super::*;
 
-    const FIXTURES: [&str; 7] = [
+    const FIXTURES: [&str; 8] = [
         "users",
         "rooms",
         "emoji",
+        "custom",
         "commands",
         "commands_long",
         "empty",
@@ -317,6 +321,49 @@ mod tests {
         assert!(text.starts_with("ok "), "{text:?}");
         assert!(text.ends_with(' '), "{text:?}");
         assert!(!text.contains(":wa"), "{text:?}");
+    }
+
+    #[test]
+    fn custom_rows_follow_the_standard_ones() {
+        let page = AutocompletePage::new("custom");
+        let items = page.popup.items();
+        let first_custom = items
+            .iter()
+            .position(|item| item.emoticon.is_some())
+            .expect("a custom row");
+        assert!(first_custom > 0, "the standard emoji come first");
+        assert!(
+            items[..first_custom]
+                .iter()
+                .all(|item| item.emoticon.is_none())
+        );
+        assert!(
+            items[first_custom..]
+                .iter()
+                .all(|item| item.emoticon.is_some())
+        );
+        assert!(dump("custom").contains("hedgehogwave"));
+    }
+
+    #[test]
+    fn accepting_a_custom_row_inserts_its_shortcode() {
+        let mut page = AutocompletePage::new("custom");
+        let first_custom = page
+            .popup
+            .items()
+            .iter()
+            .position(|item| item.emoticon.is_some())
+            .expect("a custom row");
+        for _ in 0..first_custom {
+            composer_key(&mut page, Key::Down);
+        }
+        composer_key(&mut page, Key::Accept);
+        assert!(
+            page.composer.text().starts_with("ok :hedgehogwave:"),
+            "{:?}",
+            page.composer.text()
+        );
+        assert!(page.log.contains(&"Accepted: :hedgehogwave:".to_owned()));
     }
 
     #[test]

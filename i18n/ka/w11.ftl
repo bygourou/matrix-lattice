@@ -314,3 +314,5 @@ w11-keyboard-action-delete = წაშლა
 w11-keyboard-action-home = მთავარი
 w11-keyboard-action-end = დასასრული
 w11-keyboard-action-save = შენახვა
+w11-actions-react = რეაგირება
+w11-reaction-picker-title = დაამატეთ რეაქცია

@@ -404,3 +404,5 @@ w11-keyboard-action-delete = Smazat
 w11-keyboard-action-home = Domov
 w11-keyboard-action-end = End
 w11-keyboard-action-save = Uložit
+w11-actions-react = Reagovat
+w11-reaction-picker-title = Přidat reakci

@@ -267,3 +267,5 @@ w11-keyboard-action-space = فضای کاری
 w11-keyboard-action-delete = پاک‌کردن
 w11-keyboard-action-home = خانه
 w11-keyboard-action-save = ذخیره
+w11-actions-react = واکنش
+w11-reaction-picker-title = افزودن واکنش

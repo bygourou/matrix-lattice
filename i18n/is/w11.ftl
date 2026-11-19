@@ -344,3 +344,5 @@ w11-keyboard-action-backspace = Baklykill (backspace)
 w11-keyboard-action-delete = Eyða
 w11-keyboard-action-home = Forsíða
 w11-keyboard-action-save = Vista
+w11-actions-react = Bregðast við
+w11-reaction-picker-title = Bæta við viðbrögðum

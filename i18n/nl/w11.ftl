@@ -345,3 +345,5 @@ w11-keyboard-action-space = Space
 w11-keyboard-action-delete = Verwijderen
 w11-keyboard-action-home = Thuis
 w11-keyboard-action-save = Opslaan
+w11-actions-react = Reageren
+w11-reaction-picker-title = Reactie toevoegen

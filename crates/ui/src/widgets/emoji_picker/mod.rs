@@ -16,15 +16,20 @@
 //!   frame. The catalogue is parsed on first use: call [`prewarm`] off the UI thread at startup,
 //!   otherwise the first [`State::new`] parses it.
 //! - Data and the recent list: see [`data`] and [`recent`].
+//! - The image packs of the room (custom emoji) get one tab each, after "Frequently used". The
+//!   owner gives the packs with [`State::set_packs`] and the images with the `images` argument
+//!   of [`view`]; a custom emoji without its image yet is drawn as its `:shortcode:` text.
 
 pub mod data;
 pub mod recent;
 mod view;
 
 use iced::widget;
+use iced::widget::image::Handle;
 use iced::widget::operation;
 use iced::{Element, Subscription, Task, event, keyboard};
 use lattice_core::api::ListDiff;
+use lattice_core::api::timeline::{Emoticon, ImagePack};
 
 pub use data::{Emoji, Group, prewarm};
 pub use view::{HEIGHT, WIDTH};
@@ -50,6 +55,8 @@ pub enum Category {
     Recent,
     /// One group of the catalogue.
     Group(Group),
+    /// One image pack of the room: its index in the packs given to [`State::set_packs`].
+    Pack(usize),
 }
 
 /// One cell of the grid: the emoji, and the glyph it is drawn with (its skin tone, or the
@@ -70,8 +77,15 @@ impl Cell {
     }
 }
 
-/// One row of the grid: up to [`COLUMNS`] cells.
-pub type Line = Vec<Cell>;
+/// One entry of the grid: a standard emoji, or a custom emoji of an image pack.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Entry {
+    Standard(Cell),
+    Custom(Emoticon),
+}
+
+/// One row of the grid: up to [`COLUMNS`] entries.
+pub type Line = Vec<Entry>;
 
 /// Messages of the picker. The view sends them; [`State::update`] applies them.
 #[derive(Debug, Clone)]
@@ -82,10 +96,14 @@ pub enum Message {
     Submit,
     /// A tab was chosen. Clears the query.
     Select(Category),
-    /// A cell was clicked.
+    /// A standard cell was clicked.
     Pick(Cell),
-    /// The pointer entered (`Some`) or left (`None`) a cell.
+    /// A custom cell was clicked.
+    PickCustom(Emoticon),
+    /// The pointer entered (`Some`) or left (`None`) a standard cell.
     Hover(Option<&'static Emoji>),
+    /// The pointer entered a custom cell: its shortcode, for the footer.
+    HoverCustom(String),
     /// A skin tone was chosen: 0 for the default, 1 to 5 for the tones.
     Tone(u8),
     /// A message of the grid.
@@ -99,6 +117,8 @@ pub enum Message {
 pub enum Out {
     /// The user chose this glyph (in the skin tone shown).
     Picked(String),
+    /// The user chose this custom emoji.
+    PickedCustom(Emoticon),
     /// The user closed the picker without a choice.
     Closed,
 }
@@ -162,7 +182,11 @@ pub struct State {
     category: Category,
     tone: u8,
     recent: Vec<String>,
+    /// The image packs of the room, one tab each.
+    packs: Vec<ImagePack>,
     hovered: Option<&'static Emoji>,
+    /// The shortcode of the custom emoji under the pointer.
+    hovered_custom: Option<String>,
     labels: Labels,
     footer: Footer,
     list: virtual_list::State<Line>,
@@ -186,7 +210,9 @@ impl State {
             category: Category::Recent,
             tone: 0,
             recent: recent::load(recent),
+            packs: Vec::new(),
             hovered: None,
+            hovered_custom: None,
             labels: Labels::new(),
             footer: Footer::default(),
             list: virtual_list::State::new(Vec::new()),
@@ -221,6 +247,23 @@ impl State {
     /// The emoji under the pointer, if any.
     pub fn hovered(&self) -> Option<&'static Emoji> {
         self.hovered
+    }
+
+    /// The image packs shown, one tab each, in the order given.
+    pub fn packs(&self) -> &[ImagePack] {
+        &self.packs
+    }
+
+    /// Replaces the image packs of the room. A pack tab that no longer exists falls back to
+    /// "Frequently used". The list keeps its scroll position.
+    pub fn set_packs(&mut self, packs: Vec<ImagePack>) {
+        self.packs = packs;
+        if let Category::Pack(index) = self.category
+            && index >= self.packs.len()
+        {
+            self.category = Category::Recent;
+        }
+        self.rebuild();
     }
 
     /// The grid: its rows, and the list state that scrolls them.
@@ -264,8 +307,10 @@ impl State {
                     return Task::none();
                 }
                 let first = self.list.items().first().and_then(|line| line.first());
-                if let Some(cell) = first.copied() {
-                    self.pick(cell);
+                match first.cloned() {
+                    Some(Entry::Standard(cell)) => self.pick(cell),
+                    Some(Entry::Custom(emoticon)) => self.pick_custom(emoticon),
+                    None => {}
                 }
                 Task::none()
             }
@@ -279,8 +324,19 @@ impl State {
                 self.pick(cell);
                 Task::none()
             }
+            Message::PickCustom(emoticon) => {
+                self.pick_custom(emoticon);
+                Task::none()
+            }
             Message::Hover(hovered) => {
                 self.hovered = hovered;
+                self.hovered_custom = None;
+                self.refresh_footer();
+                Task::none()
+            }
+            Message::HoverCustom(shortcode) => {
+                self.hovered = None;
+                self.hovered_custom = Some(shortcode);
                 self.refresh_footer();
                 Task::none()
             }
@@ -313,21 +369,32 @@ impl State {
         self.rebuild();
     }
 
+    /// Records a pick of a custom emoji: it is reported, not kept in the recent list.
+    fn pick_custom(&mut self, emoticon: Emoticon) {
+        self.outbox.push(Out::PickedCustom(emoticon));
+        self.grid_moved();
+    }
+
     /// The grid moved under the pointer (a pick, a scroll): the emoji under it is no longer
     /// known, so the footer shows the hint until the pointer enters a cell again.
     fn grid_moved(&mut self) {
         self.hovered = None;
+        self.hovered_custom = None;
         self.refresh_footer();
     }
 
-    /// Sets the footer from the hovered emoji and the tone.
+    /// Sets the footer from the hovered emoji (or custom shortcode) and the tone.
     fn refresh_footer(&mut self) {
-        self.footer = match self.hovered {
-            Some(emoji) => Footer {
+        self.footer = match (self.hovered, &self.hovered_custom) {
+            (Some(emoji), _) => Footer {
                 glyph: emoji.glyph_for(self.tone),
                 label: t!("w5-emoji-shortcode", name = emoji.shortcode.as_str()),
             },
-            None => Footer {
+            (None, Some(shortcode)) => Footer {
+                glyph: "",
+                label: t!("w5-emoji-shortcode", name = shortcode.as_str()),
+            },
+            (None, None) => Footer {
                 glyph: "",
                 label: self.labels.select_hint.clone(),
             },
@@ -343,25 +410,42 @@ impl State {
 
     /// The rows of the grid: the search hits when there is a query, else the tab's emoji.
     fn rows(&self) -> Vec<Line> {
-        let cells: Vec<Cell> = if data::is_blank(&self.query) {
+        let entries: Vec<Entry> = if data::is_blank(&self.query) {
             match self.category {
                 Category::Recent => self
                     .recent
                     .iter()
                     .filter_map(|glyph| data::lookup(glyph))
-                    .map(|(emoji, glyph)| Cell { emoji, glyph })
+                    .map(|(emoji, glyph)| Entry::Standard(Cell { emoji, glyph }))
                     .collect(),
                 Category::Group(group) => data::group(group)
-                    .map(|emoji| Cell::of(emoji, self.tone))
+                    .map(|emoji| Entry::Standard(Cell::of(emoji, self.tone)))
                     .collect(),
+                Category::Pack(index) => self
+                    .packs
+                    .get(index)
+                    .map(|pack| pack.emoticons.iter().cloned().map(Entry::Custom).collect())
+                    .unwrap_or_default(),
             }
         } else {
-            data::search(&self.query)
+            let mut hits: Vec<Entry> = data::search(&self.query)
                 .into_iter()
-                .map(|emoji| Cell::of(emoji, self.tone))
-                .collect()
+                .map(|emoji| Entry::Standard(Cell::of(emoji, self.tone)))
+                .collect();
+            hits.extend(self.custom_hits().map(Entry::Custom));
+            hits
         };
-        cells.chunks(COLUMNS).map(<[Cell]>::to_vec).collect()
+        entries.chunks(COLUMNS).map(<[Entry]>::to_vec).collect()
+    }
+
+    /// The custom emoji of every pack whose shortcode contains the query, ignoring case.
+    fn custom_hits(&self) -> impl Iterator<Item = Emoticon> + '_ {
+        let needle = self.query.trim().to_lowercase();
+        self.packs
+            .iter()
+            .flat_map(|pack| pack.emoticons.iter())
+            .filter(move |emoticon| emoticon.shortcode.to_lowercase().contains(&needle))
+            .cloned()
     }
 }
 
@@ -383,9 +467,10 @@ pub(crate) fn field_id() -> widget::Id {
 }
 
 /// The panel. Its Escape is captured here, so the dialog under the picker stays open when
-/// the picker closes on Escape (its subscription, see [`State::subscription`]).
-pub fn view(state: &State) -> Element<'_, Message> {
-    dropdown::capture_escape(view::view(state), true)
+/// the picker closes on Escape (its subscription, see [`State::subscription`]). `images` gives
+/// the loaded image of a custom emoji or pack avatar by `mxc://` URI (`None` draws the text).
+pub fn view<'a>(state: &'a State, images: &dyn Fn(&str) -> Option<Handle>) -> Element<'a, Message> {
+    dropdown::capture_escape(view::view(state, images), true)
 }
 
 /// The keyboard of the picker: Escape closes it.
@@ -407,11 +492,55 @@ fn key_message(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use lattice_core::api::MxcUri;
 
     const WAVING_HAND: &str = "\u{1F44B}";
 
+    /// A lookup that has no image: the custom emoji are drawn as their text.
+    fn no_images(_: &str) -> Option<iced::widget::image::Handle> {
+        None
+    }
+
     fn cells(state: &State) -> Vec<Cell> {
-        state.list().items().iter().flatten().copied().collect()
+        state
+            .list()
+            .items()
+            .iter()
+            .flatten()
+            .filter_map(|entry| match entry {
+                Entry::Standard(cell) => Some(*cell),
+                Entry::Custom(_) => None,
+            })
+            .collect()
+    }
+
+    fn customs(state: &State) -> Vec<Emoticon> {
+        state
+            .list()
+            .items()
+            .iter()
+            .flatten()
+            .filter_map(|entry| match entry {
+                Entry::Standard(_) => None,
+                Entry::Custom(emoticon) => Some(emoticon.clone()),
+            })
+            .collect()
+    }
+
+    fn pack(name: &str, shortcodes: &[&str]) -> ImagePack {
+        ImagePack {
+            id: format!("room/{name}"),
+            name: name.to_owned(),
+            avatar: None,
+            emoticons: shortcodes
+                .iter()
+                .map(|code| Emoticon {
+                    shortcode: (*code).to_owned(),
+                    mxc: MxcUri::from(format!("mxc://h/{code}")),
+                    body: None,
+                })
+                .collect(),
+        }
     }
 
     fn picked(state: &mut State) -> Vec<Out> {
@@ -543,7 +672,7 @@ mod tests {
     #[test]
     fn escape_on_the_panel_is_captured_so_the_dialog_stays_open() {
         let state = State::new(&[]);
-        let (element, seen) = dropdown::EscapeSpy::wrap(view(&state));
+        let (element, seen) = dropdown::EscapeSpy::wrap(view(&state, &no_images));
         let mut sim = iced_test::simulator(element);
         let _ = sim.tap_key(keyboard::Key::Named(keyboard::key::Named::Escape));
         assert_eq!(*seen.borrow(), vec![true]);
@@ -601,6 +730,75 @@ mod tests {
             assert!(!swatch.label.is_empty(), "tone {}", swatch.tone);
             assert!(!swatch.glyph.is_empty(), "tone {}", swatch.tone);
         }
+    }
+
+    #[test]
+    fn picker_pack_tab_lists_images() {
+        let mut state = State::new(&[]);
+        state.set_packs(vec![pack("Cats", &["zorbcat", "zorbdog"])]);
+        let _ = state.update(Message::Select(Category::Pack(0)));
+        assert_eq!(
+            customs(&state),
+            vec![
+                Emoticon {
+                    shortcode: "zorbcat".to_owned(),
+                    mxc: MxcUri::from("mxc://h/zorbcat"),
+                    body: None,
+                },
+                Emoticon {
+                    shortcode: "zorbdog".to_owned(),
+                    mxc: MxcUri::from("mxc://h/zorbdog"),
+                    body: None,
+                },
+            ]
+        );
+        assert!(cells(&state).is_empty());
+    }
+
+    #[test]
+    fn a_pack_tab_that_disappears_falls_back_to_recent() {
+        let mut state = State::new(&[]);
+        state.set_packs(vec![pack("A", &["a"]), pack("B", &["b"])]);
+        let _ = state.update(Message::Select(Category::Pack(1)));
+        state.set_packs(vec![pack("A", &["a"])]);
+        assert_eq!(state.category(), Category::Recent);
+    }
+
+    #[test]
+    fn picker_pick_custom_emits_out() {
+        let mut state = State::new(&[]);
+        state.set_packs(vec![pack("Cats", &["zorbcat"])]);
+        let _ = state.update(Message::Select(Category::Pack(0)));
+        let emoticon = customs(&state).remove(0);
+        let _ = state.update(Message::PickCustom(emoticon.clone()));
+        assert_eq!(picked(&mut state), vec![Out::PickedCustom(emoticon)]);
+        assert!(state.recent().is_empty(), "a custom pick is not a glyph");
+    }
+
+    #[test]
+    fn picker_search_finds_custom_shortcode() {
+        let mut state = State::new(&[]);
+        state.set_packs(vec![pack("Cats", &["zorbcat"])]);
+        let _ = state.update(Message::Search("ORBC".to_owned()));
+        assert_eq!(customs(&state).len(), 1);
+        assert_eq!(customs(&state)[0].shortcode, "zorbcat");
+        let _ = state.update(Message::Submit);
+        assert_eq!(
+            picked(&mut state),
+            vec![Out::PickedCustom(customs(&state)[0].clone())]
+        );
+    }
+
+    #[test]
+    fn hover_names_a_custom_emoji_and_a_standard_one_clears_it() {
+        let mut state = State::new(&[]);
+        let _ = state.update(Message::HoverCustom("zorbcat".to_owned()));
+        assert!(state.footer.label.contains("zorbcat"));
+        assert!(state.footer.glyph.is_empty());
+        let emoji = data::search("smile")[0];
+        let _ = state.update(Message::Hover(Some(emoji)));
+        assert_eq!(state.hovered(), Some(emoji));
+        assert!(!state.footer.label.contains("zorbcat"));
     }
 
     #[test]

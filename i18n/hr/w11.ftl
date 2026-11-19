@@ -407,3 +407,5 @@ w11-keyboard-action-delete = Izbriši
 w11-keyboard-action-home = Početna stranica
 w11-keyboard-action-end = End
 w11-keyboard-action-save = Spremi
+w11-actions-react = Reagiraj
+w11-reaction-picker-title = Dodaj reakciju

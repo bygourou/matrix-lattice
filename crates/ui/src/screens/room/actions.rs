@@ -87,6 +87,9 @@ pub enum Message {
         /// The emoji.
         reaction: String,
     },
+    /// The React button: opens the reaction picker of the event. The room view opens it (it owns
+    /// the overlays), so this only closes the menus here.
+    ReactMore(Target),
     /// Reply to the event.
     Reply(Target),
     /// Reply to the event in a thread rooted on it.
@@ -176,6 +179,8 @@ enum BarAction {
         emoji: &'static str,
         label: &'static str,
     },
+    /// Opens the reaction picker, after the quick reactions.
+    ReactMore,
     Reply,
     /// Reply in a thread rooted on the event.
     ThreadReply,
@@ -236,6 +241,7 @@ impl State {
                         reaction,
                     }));
             }
+            Message::ReactMore(_) => self.close_menus(),
             Message::Reply(target) => {
                 self.intents.push(Intent::Reply(target.key));
                 self.close_menus();
@@ -515,8 +521,8 @@ fn action_kind(content: &TimelineContent) -> Option<bool> {
 }
 
 /// The actions of an event on the main timeline. Only messages, stickers and polls have
-/// actions. A remote one has the quick reactions, reply and edit when allowed, and the options
-/// button; a local echo has retry and cancel when its send failed, and no bar while it is sent.
+/// actions. A remote one has the quick reactions, the React button, reply and edit when allowed,
+/// and the options button; a local echo has retry and cancel when its send failed, and no bar while it is sent.
 /// Reply in thread is offered on the remote events that are not thread replies themselves. Copy
 /// text is offered for messages, copy link for remote events, forward for remote messages,
 /// stickers and polls, view source for remote events, view edit history for the edited ones,
@@ -536,6 +542,7 @@ fn actions_for(event: &EventItem) -> Actions {
         }
         EventKey::Remote(_) => {
             actions.bar = quick_reactions();
+            actions.bar.push(BarAction::ReactMore);
             if event.can_reply {
                 actions.bar.push(BarAction::Reply);
                 actions.menu.push(MenuEntry::Reply);
@@ -705,6 +712,13 @@ fn bar_button<'a>(
                 Position::Top,
             )
         }
+        BarAction::ReactMore => icon::icon_button_labelled_at(
+            Icon::Reaction,
+            ICON_SIZE,
+            Some(wrap(Message::ReactMore(target.clone()))),
+            &t!("w11-actions-react"),
+            Position::Top,
+        ),
         BarAction::Reply => icon::icon_button_labelled_at(
             Icon::Reply,
             ICON_SIZE,
@@ -1085,6 +1099,29 @@ mod tests {
         let actions = actions_for(&own_message());
         assert!(actions.bar.contains(&BarAction::Edit));
         assert!(actions.menu.contains(&MenuEntry::Edit));
+    }
+
+    #[test]
+    fn bar_has_react_more_after_quick_reactions() {
+        let actions = actions_for(&own_message());
+        assert_eq!(actions.bar.len(), 3 + 1 + 4);
+        assert!(matches!(actions.bar[0], BarAction::React { .. }));
+        assert!(matches!(actions.bar[1], BarAction::React { .. }));
+        assert!(matches!(actions.bar[2], BarAction::React { .. }));
+        assert_eq!(actions.bar[3], BarAction::ReactMore);
+        assert_eq!(actions.bar[4], BarAction::Reply);
+
+        // The thread's replies have no quick reactions, so no React button either.
+        let reply = EventItem {
+            thread_root: Some(EventId::from("$root")),
+            ..own_message()
+        };
+        let thread = thread_actions(&reply);
+        assert!(!thread.bar.contains(&BarAction::ReactMore));
+
+        // Local echoes have no reactions at all.
+        let local = local_failed();
+        assert!(!actions_for(&local).bar.contains(&BarAction::ReactMore));
     }
 
     #[test]

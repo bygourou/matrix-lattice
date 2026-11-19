@@ -401,3 +401,5 @@ w11-keyboard-action-delete = Hapus
 w11-keyboard-action-home = Beranda
 w11-keyboard-action-end = End
 w11-keyboard-action-save = Simpan
+w11-actions-react = Bereaksi
+w11-reaction-picker-title = Tambahkan reaksi

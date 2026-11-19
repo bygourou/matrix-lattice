@@ -374,3 +374,5 @@ w11-keyboard-action-delete = Xoá
 w11-keyboard-action-home = Nhà
 w11-keyboard-action-end = Kết thúc
 w11-keyboard-action-save = Lưu
+w11-actions-react = Phản ứng
+w11-reaction-picker-title = Thêm phản ứng

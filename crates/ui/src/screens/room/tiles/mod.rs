@@ -20,6 +20,8 @@ mod rich;
 mod state;
 mod summary;
 
+/// The custom emoji cache, reusable by the composer (its own messages, see `media::EmojiMsg`).
+pub use media::{Emoji, EmojiMsg};
 /// The HTML a row's rich text is parsed from (see `rich`): the gallery parses the same source.
 pub use rich::source as rich_source;
 
@@ -27,7 +29,6 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
 
-use iced::widget::image::Handle;
 use iced::widget::{Column, column, container, mouse_area, row, text};
 use iced::{Element, Length, Task};
 use lattice_core::api::media::MediaRef;
@@ -205,10 +206,8 @@ pub enum Message {
     Image(TimelineItemId, image::Message),
     /// The cache file of a picture was read (empty when it could not be read).
     FileRead(TimelineItemId, media::Bytes),
-    /// The cache file of a custom emoji was read (empty when it could not be read), by URI.
-    EmojiFile(String, media::Bytes),
-    /// The first frame of a custom emoji was decoded (`None` when it did not decode), by URI.
-    Emoji(String, Option<Handle>),
+    /// A message of the custom emoji cache (its file was read, or its first frame was decoded).
+    Emoji(media::EmojiMsg),
     /// A message of the link previews (close, show the others, picture decodes).
     Preview(link_preview::Message),
     /// A click on a poll answer: the vote is sent to the core.
@@ -285,8 +284,7 @@ impl State {
             Message::OpenPermalink(_) => {}
             Message::Image(id, message) => self.media.update(&id, message),
             Message::FileRead(id, bytes) => return self.media.decode(id, bytes.0),
-            Message::EmojiFile(uri, bytes) => return self.emoji.decode(uri, bytes.0),
-            Message::Emoji(uri, handle) => self.emoji.loaded(&uri, handle),
+            Message::Emoji(message) => return self.emoji.update(message).map(Message::Emoji),
             Message::Preview(message) => {
                 return self.previews.update(message).map(Message::Preview);
             }
@@ -343,7 +341,7 @@ impl State {
         match event {
             Event::Media(evt) => Task::batch([
                 self.media.on_evt(evt),
-                self.emoji.on_evt(evt),
+                self.emoji.on_evt(evt).map(Message::Emoji),
                 self.previews.on_evt(evt).map(Message::Preview),
             ]),
             Event::Error {

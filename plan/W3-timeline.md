@@ -79,7 +79,7 @@ passed sanitised (ammonia allow-list from element-web `HtmlUtils`), rendering is
 - [x] **3.19 Stickers & custom emoji (read-only)** (M3) — render received stickers and
   MSC2545 image packs; sending stickers out of scope (widget).
   Done: stickers (media tiles); custom emoji inline and in reactions (W11 F56). Gap: the image
-  pack events themselves are not read (no picker or sending).
+  pack events themselves are not read (no picker or sending). Sending, picker and reactions: W11 F61.
 - [x] **3.20 Internal event taps** (M2) — fill `ctx.taps()` (W0.3): every decrypted
   `m.room.message` (with edits applied) and `m.room.redaction` seen by sync, via
   `Client::add_event_handler`, for W10.8/10.10a. Done: tests with mock sync.

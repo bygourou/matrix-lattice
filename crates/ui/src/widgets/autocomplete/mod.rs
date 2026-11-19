@@ -17,7 +17,9 @@
 //!
 //! Escape closes the popup until the trigger changes: typing more in the same token (the same
 //! start and kind) keeps it closed. A choice made by a click is [`Message::Pick`]. The answers of
-//! users, rooms and emoji are cut to [`MAX_ROWS`] rows. A command answer keeps every row: the popup
+//! users and rooms are cut to [`MAX_ROWS`] rows. A `:` query takes at most [`MAX_ROWS`] standard
+//! emoji, then at most [`MAX_CUSTOM_ROWS`] custom ones, and a bare `:` takes none. A command answer
+//! keeps every row: the popup
 //! shows [`MAX_ROWS`] of them at a time, and the other rows are reached by Up and Down (the window
 //! follows the chosen row) or by the mouse wheel ([`Message::ScrollBy`] and
 //! [`Message::ScrollPixels`]), which moves the window and keeps the chosen row in it.
@@ -30,6 +32,8 @@ mod view;
 
 use std::ops::Range;
 
+use lattice_core::api::timeline::Emoticon;
+
 use crate::widgets::composer;
 use crate::widgets::emoji_picker::data::search;
 
@@ -38,6 +42,9 @@ pub use view::view;
 
 /// The most rows the popup shows at a time, and the most a user, room or emoji answer keeps.
 pub const MAX_ROWS: usize = 8;
+
+/// The most custom emoji (of the image packs) the `:` suggestions add after the standard ones.
+pub const MAX_CUSTOM_ROWS: usize = 10;
 
 /// The height of a row in px, nominal: a pixel wheel delta moves the window by one row per
 /// `ROW_HEIGHT` px.
@@ -68,6 +75,8 @@ pub struct Item {
     pub leading: Leading,
     /// The user ID behind a user row, so that the app can link the inserted text to the user.
     pub mention: Option<String>,
+    /// The custom emoji behind a custom emoji row, so that the app can record it as used.
+    pub emoticon: Option<Emoticon>,
 }
 
 impl Item {
@@ -79,7 +88,14 @@ impl Item {
             detail: String::new(),
             leading: Leading::None,
             mention: None,
+            emoticon: None,
         }
+    }
+
+    /// The same item, the custom emoji `emoticon`.
+    pub fn with_emoticon(mut self, emoticon: Emoticon) -> Self {
+        self.emoticon = Some(emoticon);
+        self
     }
 
     /// The same item with `detail` as its second line.
@@ -111,7 +127,9 @@ pub struct Suggestions {
 
 /// The built-in provider of emoji. It needs no answer from the app.
 pub mod provider {
-    use super::{Item, Leading, MAX_ROWS, search};
+    use lattice_core::api::timeline::Emoticon;
+
+    use super::{Item, Leading, MAX_CUSTOM_ROWS, MAX_ROWS, search};
 
     /// The emoji matching `query` (a shortcode, possibly partial), best matches first, at most
     /// [`MAX_ROWS`]. Each row inserts the glyph and shows the shortcode.
@@ -123,6 +141,29 @@ pub mod provider {
                 Item::new(emoji.glyph.as_str(), emoji.label.as_str())
                     .with_detail(format!(":{}:", emoji.shortcode))
                     .with_leading(Leading::Glyph(emoji.glyph.clone()))
+            })
+            .collect()
+    }
+
+    /// The custom emoji of `emoticons` whose shortcode contains `query`, ignoring case, in the
+    /// order given, at most [`MAX_CUSTOM_ROWS`]. Each row inserts `:shortcode:` and keeps its
+    /// emoticon, so that the app can record it.
+    pub fn custom(emoticons: &[Emoticon], query: &str) -> Vec<Item> {
+        // A bare `:` offers no custom row, as the standard provider offers no emoji for it.
+        if query.is_empty() {
+            return Vec::new();
+        }
+        let needle = query.to_lowercase();
+        emoticons
+            .iter()
+            .filter(|emoticon| emoticon.shortcode.to_lowercase().contains(&needle))
+            .take(MAX_CUSTOM_ROWS)
+            .map(|emoticon| {
+                Item::new(
+                    format!(":{}:", emoticon.shortcode),
+                    emoticon.shortcode.as_str(),
+                )
+                .with_emoticon(emoticon.clone())
             })
             .collect()
     }
@@ -162,7 +203,8 @@ pub enum Out {
     /// The completions of `query` are wanted for `kind`: answer with [`State::set_suggestions`].
     Query { kind: Kind, query: String },
     /// The user chose `item` for `trigger`: apply it with [`apply`].
-    Accepted { trigger: Trigger, item: Item },
+    /// (Boxed: an [`Item`] with its emoticon is large next to the other variant.)
+    Accepted { trigger: Trigger, item: Box<Item> },
 }
 
 /// Which keys the composer sends to the popup. See [`State::routing`].
@@ -208,6 +250,9 @@ pub struct State {
     /// trigger then opens no popup. `false` by default, so suggestions are on until the prefs
     /// turn them off.
     emoji_off: bool,
+    /// The custom emoji the `:` suggestions offer after the standard ones (see
+    /// [`State::set_custom_emoji`]).
+    custom: Vec<Emoticon>,
     outbox: Vec<Out>,
 }
 
@@ -294,7 +339,7 @@ impl State {
         match next {
             None => {}
             Some(trigger) if trigger.kind == Kind::Emoji => {
-                self.items = provider::emoji(&trigger.query);
+                self.items = self.emoji_items(&trigger.query);
                 self.answered = true;
                 self.trigger = Some(trigger);
             }
@@ -306,6 +351,28 @@ impl State {
                 self.trigger = Some(trigger);
             }
         }
+    }
+
+    /// Gives the custom emoji of the room's image packs. The `:` suggestions offer the ones whose
+    /// shortcode matches, after the standard emoji. An open `:` popup is refreshed at once.
+    pub fn set_custom_emoji(&mut self, emoticons: Vec<Emoticon>) {
+        self.custom = emoticons;
+        if let Some(trigger) = &self.trigger
+            && trigger.kind == Kind::Emoji
+        {
+            self.items = self.emoji_items(&trigger.query);
+            // The chosen row and the window stay where they are when the rows still reach them.
+            self.selected = self.selected.min(self.items.len().saturating_sub(1));
+            self.first = self.first.min(self.items.len().saturating_sub(MAX_ROWS));
+            self.follow_selection();
+        }
+    }
+
+    /// The rows of a `:` trigger for `query`: the standard emoji, then the custom ones.
+    fn emoji_items(&self, query: &str) -> Vec<Item> {
+        let mut items = provider::emoji(query);
+        items.extend(provider::custom(&self.custom, query));
+        items
     }
 
     /// The answer to an [`Out::Query`]. Kept only when it is for the trigger's current kind and
@@ -403,7 +470,10 @@ impl State {
             return;
         };
         self.close();
-        self.outbox.push(Out::Accepted { trigger, item });
+        self.outbox.push(Out::Accepted {
+            trigger,
+            item: Box::new(item),
+        });
     }
 
     /// Forgets the rows and the choice, and leaves the trigger as it is.
@@ -453,6 +523,7 @@ mod tests {
     use super::*;
     use crate::widgets::composer::{Decoration, Severity, Stroke};
     use iced::widget::text_editor::{Action, Motion};
+    use lattice_core::api::MxcUri;
 
     fn users(names: &[&str]) -> Vec<Item> {
         names
@@ -700,6 +771,99 @@ mod tests {
     fn the_emoji_provider_is_capped() {
         assert!(provider::emoji("a").len() <= MAX_ROWS);
         assert!(provider::emoji("").is_empty());
+    }
+
+    fn emoticon(shortcode: &str) -> Emoticon {
+        Emoticon {
+            shortcode: shortcode.to_owned(),
+            mxc: MxcUri::from(format!("mxc://h/{shortcode}")),
+            body: None,
+        }
+    }
+
+    #[test]
+    fn autocomplete_offers_custom_after_standard() {
+        let mut state = State::default();
+        state.set_custom_emoji(vec![emoticon("waveparrot")]);
+        type_at_end(&mut state, "ok :wave");
+        let items = state.items();
+        let custom_at = items
+            .iter()
+            .position(|item| item.emoticon.is_some())
+            .expect("a custom row");
+        assert!(custom_at > 0, "the standard emoji come first");
+        assert!(
+            items[..custom_at]
+                .iter()
+                .all(|item| item.emoticon.is_none())
+        );
+        assert_eq!(items[custom_at].text, ":waveparrot:");
+    }
+
+    #[test]
+    fn custom_rows_are_capped_and_refresh_an_open_popup() {
+        let mut state = State::default();
+        type_at_end(&mut state, "ok :zorb");
+        assert!(state.items().is_empty());
+        let many: Vec<Emoticon> = (0..15).map(|n| emoticon(&format!("zorb{n}"))).collect();
+        state.set_custom_emoji(many);
+        let custom = state
+            .items()
+            .iter()
+            .filter(|i| i.emoticon.is_some())
+            .count();
+        assert_eq!(custom, MAX_CUSTOM_ROWS);
+    }
+
+    #[test]
+    fn a_bare_colon_offers_no_custom_row() {
+        let mut state = State::default();
+        state.set_custom_emoji(vec![emoticon("zorbcat")]);
+        type_at_end(&mut state, "ok :");
+        assert!(state.items().iter().all(|item| item.emoticon.is_none()));
+    }
+
+    #[test]
+    fn refreshing_custom_rows_keeps_the_chosen_row_in_range() {
+        let mut state = State::default();
+        let many: Vec<Emoticon> = (0..15).map(|n| emoticon(&format!("zorb{n}"))).collect();
+        state.set_custom_emoji(many);
+        type_at_end(&mut state, "ok :zorb");
+        for _ in 0..3 {
+            state.update(Message::Key(Key::Down));
+        }
+        assert_eq!(state.selected(), 3);
+        state.set_custom_emoji(vec![emoticon("zorb0"), emoticon("zorb1")]);
+        assert_eq!(state.items().len(), 2);
+        assert_eq!(state.selected(), 1, "the chosen row is the last one left");
+        assert!(state.visible().contains(&state.selected()));
+    }
+
+    #[test]
+    fn autocomplete_accept_custom_records_emoticon() {
+        let mut state = State::default();
+        state.set_custom_emoji(vec![emoticon("zorbcat")]);
+        let mut composer = composer::State::new();
+        composer.set_text("hi :zorb");
+        let caret = composer.text().len();
+        state.on_text(&composer.text(), caret);
+        let index = state
+            .items()
+            .iter()
+            .position(|item| item.emoticon.is_some())
+            .expect("a custom row");
+        state.update(Message::Pick(index));
+        let outbox = state.take_outbox();
+        let [Out::Accepted { trigger, item }] = outbox.as_slice() else {
+            panic!("one acceptance expected, got {outbox:?}");
+        };
+        assert_eq!(item.emoticon, Some(emoticon("zorbcat")));
+        assert!(apply(&mut composer, trigger, item));
+        assert!(
+            composer.text().starts_with("hi :zorbcat:"),
+            "{}",
+            composer.text()
+        );
     }
 
     #[test]
