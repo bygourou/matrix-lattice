@@ -24,7 +24,10 @@
   themes (W10.13) override tokens, so a literal breaks theming.
 - Every user-visible string through `t!("key")`, keys added to your workstream's
   `i18n/en/<ws>.ftl`; reuse element-web key names
-  (`apps/web/src/i18n/strings/en_EN.json`) when the string exists there.
+  (`apps/web/src/i18n/strings/en_EN.json`) when the string exists there. After adding or
+  changing English keys: add the French line to `i18n/_manual/fr/<ws>.ftl` (unless Element
+  already translates it), then run `python3 tools/import_element_i18n.py` to regenerate
+  `i18n/<lang>/`; CI fails when they are stale (`--check`).
 - Every interactive widget is reachable by keyboard and has an accessible label.
 
 ## Gallery (mandatory)

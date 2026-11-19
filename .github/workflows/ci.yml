@@ -24,6 +24,8 @@ jobs:
       - uses: actions/checkout@v4
       - run: rustup show active-toolchain
       - run: cargo fmt --all --check
+      - name: Translations are up to date (docs/rules/ui.md)
+        run: python3 tools/import_element_i18n.py --check
 
   ownership:
     if: github.event_name == 'pull_request' && startsWith(github.head_ref, 'ws/')
