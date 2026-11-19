@@ -224,4 +224,7 @@ w10-rageshake-issue = Lien vers le ticket (facultatif)
 w10-rageshake-error-empty = Dites-nous ce qui s’est mal passé, ou indiquez le lien d’un ticket qui décrit le problème.
 w10-rageshake-uploading = Envoi des journaux…
 w10-rageshake-thank-you = Journaux envoyés. Merci !
+# Message vocal (M1d) : lecture et pause du bouton de la bulle. Élément n’a pas ces libellés.
+w10-voice-play = Lire le message vocal
+w10-voice-pause = Mettre en pause le message vocal
 w10-rageshake-failed = Impossible d’envoyer les journaux : { $error }

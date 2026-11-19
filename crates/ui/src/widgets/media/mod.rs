@@ -1,5 +1,5 @@
 //! Media widgets (W5.10, M1): the image of a message, the animated GIF and WebP, the blurhash
-//! placeholder, the file tile and the video thumbnail tile.
+//! placeholder, the file tile, the video thumbnail tile and the voice message tile.
 //!
 //! The widgets never fetch. The screen hands them the bytes (decoded off the UI thread) or the
 //! metadata. The lightbox, the in-app video player and the audio player are M2, not here.
@@ -13,3 +13,4 @@ pub mod file_tile;
 pub mod image;
 pub mod lightbox;
 pub mod video_tile;
+pub mod voice_tile;

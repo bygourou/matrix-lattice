@@ -264,3 +264,7 @@ w10-rageshake-failed = Failed to send logs: { $error }
 w10-rageshake-send = Send logs
 w10-rageshake-cancel = Cancel
 w10-rageshake-section = Bug reporting
+
+## Voice message tile (M1d)
+w10-voice-play = Play voice message
+w10-voice-pause = Pause voice message

@@ -1598,6 +1598,8 @@ impl App {
             },
             Intent::SaveMedia { source, name } => self.save_media(source, name),
             Intent::OpenImage(picture) => self.open_lightbox(picture),
+            // Voice playback is wired with the host's player (M1e); until then the tile does nothing.
+            Intent::Voice { .. } => Task::none(),
             Intent::OpenThread(root) => self.open_thread(root),
             Intent::Forward(message) => {
                 self.forward_message(message);
