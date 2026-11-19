@@ -28,7 +28,8 @@ services:
     volumes:
       - ./data/mas:/config
     ports:
-      - "8080:8080"
+      # Host port 18080: 8080 is often taken by other local tools.
+      - "18080:8080"
     depends_on:
       postgres:
         condition: service_healthy

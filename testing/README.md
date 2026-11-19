@@ -11,7 +11,7 @@ cd testing && ./setup.sh && docker compose up -d && ./seed.sh
 | What | Where |
 |---|---|
 | Homeserver URL (give this to the client) | `http://localhost:8008` (server name `localhost`) |
-| MAS (OIDC issuer, login pages) | `http://localhost:8080` |
+| MAS (OIDC issuer, login pages) | `http://localhost:18080` |
 | Users | `@alice:localhost` / `alice-password`, `@bob:localhost` / `bob-password` |
 | Rooms | `#general:localhost` (public, both joined, 2 messages), "Random" (bob invited), encrypted DM alice ↔ bob |
 

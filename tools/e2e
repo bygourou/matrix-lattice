@@ -15,7 +15,8 @@ hs=http://localhost:8008
 [ -n "${HTTP_PROXY:-}" ] && export NO_PROXY= no_proxy=
 
 cd testing
-[ -d data/mas ] || ./setup.sh >>"$root/$log" 2>&1 || { echo "FAIL e2e: testing/setup.sh (see $log)"; exit 1; }
+# Always: setup.sh keeps existing keys and rebuilds data/mas/config.yaml from the overrides.
+./setup.sh >>"$root/$log" 2>&1 || { echo "FAIL e2e: testing/setup.sh (see $log)"; exit 1; }
 if ! curl -fsS "$hs/_matrix/client/versions" >/dev/null 2>&1; then
   docker compose up -d >>"$root/$log" 2>&1 || { echo "FAIL e2e: docker compose up (see $log)"; exit 1; }
   for _ in $(seq 1 90); do curl -fsS "$hs/_matrix/client/versions" >/dev/null 2>&1 && break; sleep 1; done

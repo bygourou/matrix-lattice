@@ -2,8 +2,8 @@
 # secrets stay in data/mas/generated.yaml). Dicts are merged, lists replaced.
 # Dev-only values: never reuse this shared secret outside testing/.
 http:
-  public_base: http://localhost:8080/
-  issuer: http://localhost:8080/
+  public_base: http://localhost:18080/
+  issuer: http://localhost:18080/
   listeners:
     - name: web
       resources:
