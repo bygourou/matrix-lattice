@@ -47,6 +47,7 @@ use crate::screens::room::jump;
 use crate::t;
 use crate::theme::{self, Tokens};
 use crate::widgets::button;
+use crate::widgets::media::audio_tile::audio_tile;
 use crate::widgets::media::file_tile::{FileInfo, file_tile};
 use crate::widgets::media::image;
 use crate::widgets::media::lightbox::Picture;
@@ -187,8 +188,8 @@ pub enum Message {
     /// A click on a picture or a sticker: the room view (or the thread) opens the lightbox of
     /// this event.
     OpenImage(EventKey),
-    /// A click on the play button or on the waveform of a voice message: the room view sends
-    /// it to the app.
+    /// A click on the play button or on the waveform of a voice message, or on the play button or
+    /// the seek bar of an audio file: the room view sends it to the app.
     Voice(EventKey, VoiceAction),
     /// A formatted body was parsed. Kept only if the message still has this body.
     Parsed {
@@ -649,8 +650,26 @@ impl State {
                     downloadable.then_some(&event.key),
                 ),
             },
-            MessageKind::File(info) | MessageKind::Audio(info) => {
+            MessageKind::File(info) => {
                 file_row(info, &message.body, downloadable.then_some(&event.key))
+            }
+            MessageKind::Audio(info) => {
+                let key = event.key.clone();
+                let on_toggle =
+                    downloadable.then(|| Message::Voice(event.key.clone(), VoiceAction::Toggle));
+                let download = downloadable.then(|| Message::Download(event.key.clone()));
+                let name = info
+                    .filename
+                    .clone()
+                    .unwrap_or_else(|| message.body.clone());
+                audio_tile(
+                    &name,
+                    info.size,
+                    self.voice_progress(&event.key),
+                    on_toggle,
+                    move |fraction| Message::Voice(key.clone(), VoiceAction::Seek(fraction)),
+                    download,
+                )
             }
             MessageKind::Voice(info) => {
                 let key = event.key.clone();
@@ -769,14 +788,15 @@ pub fn download_of(event: &EventItem) -> Option<(MediaRef, String)> {
     Some((file.source.clone(), name))
 }
 
-/// The recording of a voice message. `None` for the other events. The room view sends it with
-/// a [`VoiceAction`] to the app.
+/// The recording of a voice message or the file of an audio message, which the app plays. `None`
+/// for the other events. The room view sends it with a [`VoiceAction`] to the app.
 pub fn voice_of(event: &EventItem) -> Option<MediaRef> {
     let TimelineContent::Message(message) = &event.content else {
         return None;
     };
     match &message.kind {
         MessageKind::Voice(info) => Some(info.file.source.clone()),
+        MessageKind::Audio(info) => Some(info.source.clone()),
         _ => None,
     }
 }
@@ -1573,6 +1593,38 @@ mod tests {
         )
     }
 
+    /// An audio file message of alice, named `filename` when given.
+    fn audio(id: &str, filename: Option<&str>) -> TimelineItem {
+        item_with_id(
+            id,
+            "@alice:x",
+            Some("Alice"),
+            TimelineContent::Message(MessageContent {
+                body: "interview".to_owned(),
+                formatted_html: None,
+                kind: MessageKind::Audio(FileInfo {
+                    source: notes_source(),
+                    filename: filename.map(str::to_owned),
+                    size: Some(4_404_019),
+                    mimetype: Some("audio/mpeg".to_owned()),
+                }),
+            }),
+        )
+    }
+
+    #[test]
+    fn audio_toggle_becomes_voice_message() {
+        // The app plays an audio file from its source, as a voice message: the same source, and
+        // the same download name as a file.
+        let track = audio("a1", Some("interview.mp3"));
+        assert_eq!(voice_of(event_of(&track)), Some(notes_source()));
+        assert_eq!(
+            download_of(event_of(&track)),
+            Some((notes_source(), "interview.mp3".to_owned()))
+        );
+        assert!(voice_of(event_of(&file("f1", None))).is_none());
+    }
+
     #[test]
     fn download_of_a_file_is_its_source_and_name() {
         let named = file("f1", Some("report.pdf"));
@@ -1842,6 +1894,7 @@ mod tests {
         let playing = VoiceProgress {
             playing: true,
             position_ms: 15_000,
+            duration_ms: None,
         };
         let mut state = State::default();
         let voice = EventKey::Remote(EventId::from("$voice"));

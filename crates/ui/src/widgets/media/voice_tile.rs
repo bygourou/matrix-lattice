@@ -36,14 +36,17 @@ const BAR_RANGE: f32 = 24.0;
 /// The height of the waveform: the tallest bar (logical px).
 const WAVE_HEIGHT: f32 = BAR_MIN + BAR_RANGE;
 
-/// Where the playback of a voice message is: whether it plays, and the position in
-/// milliseconds.
+/// Where the playback of a voice message or an audio file is: whether it plays, the position
+/// in milliseconds, and the length the player found (`None` while it is not known).
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct VoiceProgress {
     /// Whether the message plays (`false` when it is paused or stopped).
     pub playing: bool,
     /// The position in the recording, in milliseconds.
     pub position_ms: u64,
+    /// The length of the recording as the player reads it, in milliseconds. A voice tile uses
+    /// the length of its event first and this one only when the event has none.
+    pub duration_ms: Option<u64>,
 }
 
 /// The voice message tile. `waveform` holds the values in 0 to 1 (see [`bars`]); `duration_ms`
@@ -69,6 +72,7 @@ pub fn voice_tile<'a, M: Clone + 'a>(
     let time_colour = colors.text_secondary;
 
     let playing = progress.is_some_and(|p| p.playing);
+    let duration_ms = duration_ms.or(progress.and_then(|p| p.duration_ms));
     let fraction = match (progress, duration_ms) {
         (Some(p), Some(total)) if total > 0 => {
             (p.position_ms as f32 / total as f32).clamp(0.0, 1.0)
@@ -226,6 +230,7 @@ mod tests {
         let playing = VoiceProgress {
             playing: true,
             position_ms: 15_000,
+            duration_ms: None,
         };
         let _ = voice_tile::<()>(&[0.5; 100], Some(42_000), Some(playing), Some(()), |_| ());
         let _ = voice_tile::<()>(&[0.5; 100], Some(42_000), None, None, |_| ());
