@@ -131,3 +131,26 @@ Not ported (design choices, nothing to build):
 - **Hidden features**: Element labs flags don't exist here. What they unlocked is either
   built normally (QR login 1.12, developer mode / view source 3.15, hidden events) or
   10.7. Developer toggles go in the Labs tab of 6.12.
+
+## Wave 3: media and platform
+
+W10 took over the media and platform parity items (W9, 2026-11-19). W9 ticks the original
+W3/W5/W6/W7 items when it merges. System packages: `tools/install-deps` (D28).
+
+- [ ] **M1 Voice messages** (7.9 audio I/O, 3.12, 6.5b Voice) — record with cpal → opus/ogg +
+  waveform, send as `org.matrix.msc3245.voice`, voice tile with waveform playback, attach-menu Voice.
+  Needs: libasound2-dev, libopus-dev (`audio` feature).
+- [ ] **M2 In-app video and audio player** (5.10b, `video` feature, GStreamer) — inline video tiles,
+  lightbox playback, audio file tiles (M1 audio path where sensible).
+  Needs: GStreamer dev packages.
+- [ ] **M3 Rageshake** (7.12, 6.15 rageshake dialog) — collect logs + metadata, upload to the
+  configured `bug_report_endpoint_url` (no default endpoint), dialog from Help & About.
+- [x] **M4 Proxy** (7.15 gaps) — SOCKS and the OS proxy on macOS/Windows (reqwest `socks`,
+  `system-proxy`); extras HTTP clients already honour the custom proxy.
+  Done: `check_proxy_url` accepts socks5/socks5h (Matrix, extras and rageshake clients share it); with no custom proxy reqwest reads the macOS/Windows system settings, env vars elsewhere. Gaps: system proxy not tested here (Linux only reads env vars); PAC files are not supported by reqwest.
+- [ ] **M5 Location rest** (3.11) — device geolocation per OS (GeoClue over zbus on Linux), map
+  image with attribution and a configurable tile URL, live location (beacons) if the SDK has it.
+- [ ] **M6 Auto-update** (7.13, `updater` feature) — signed manifest check/download/install, off
+  until a manifest URL is configured; never for distro packages or Flatpak.
+- [ ] **M7 Packaging** (7.14 Flatpak, D28) — Flatpak manifest with portals, bundling notes for the
+  Windows and macOS installers (GStreamer), so end users install nothing.

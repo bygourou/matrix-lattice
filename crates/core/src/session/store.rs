@@ -636,11 +636,11 @@ pub(in crate::session) mod tests {
 
     #[tokio::test]
     async fn client_builder_ignores_an_unsupported_proxy() {
-        // A socks5 setting is logged and dropped: the client connects to the server directly.
+        // An ftp setting is logged and dropped: the client connects to the server directly.
         let server = matrix_sdk::test_utils::mocks::MatrixMockServer::new().await;
         server.mock_versions().ok().mount().await;
 
-        for proxy in ["socks5://127.0.0.1:1", "   "] {
+        for proxy in ["ftp://127.0.0.1:1", "   "] {
             let client = client_builder(false, Some(proxy))
                 .homeserver_url(server.uri())
                 .build()
@@ -652,22 +652,20 @@ pub(in crate::session) mod tests {
     }
 
     #[test]
-    fn check_proxy_accepts_http_and_https() {
+    fn check_proxy_accepts_http_https_and_socks() {
         for url in [
             "http://proxy.example.org:8080",
             "https://proxy.example.org",
             "http://user:secret@127.0.0.1:3128",
+            "socks5://127.0.0.1:1080",
+            "socks5h://user:secret@proxy.example.org:1080",
         ] {
             assert_eq!(check_proxy(url), Ok(()), "{url}");
         }
     }
 
     #[test]
-    fn check_proxy_refuses_socks_and_other_schemes() {
-        assert_eq!(
-            check_proxy("socks5://127.0.0.1:1080"),
-            Err(ProxyError::Scheme("socks5".to_owned()))
-        );
+    fn check_proxy_refuses_other_schemes() {
         assert_eq!(
             check_proxy("ftp://proxy.example.org"),
             Err(ProxyError::Scheme("ftp".to_owned()))
