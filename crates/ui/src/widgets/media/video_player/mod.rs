@@ -13,6 +13,9 @@
 
 #[cfg(feature = "video")]
 mod engine;
+pub mod view;
+
+pub use view::{SharedPlayer, VideoClip, VideoView, VideoViewMessage};
 
 use std::fmt;
 use std::path::PathBuf;

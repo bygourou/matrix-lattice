@@ -51,6 +51,7 @@ use crate::widgets::media::audio_tile::audio_tile;
 use crate::widgets::media::file_tile::{FileInfo, file_tile};
 use crate::widgets::media::image;
 use crate::widgets::media::lightbox::Picture;
+use crate::widgets::media::video_player::VideoClip;
 use crate::widgets::media::video_tile::video_tile;
 use crate::widgets::media::voice_tile::{VoiceProgress, voice_tile};
 use crate::widgets::menu::{Item, Menu, menu_button};
@@ -188,6 +189,9 @@ pub enum Message {
     /// A click on a picture or a sticker: the room view (or the thread) opens the lightbox of
     /// this event.
     OpenImage(EventKey),
+    /// A click on the poster of a video: the room view (or the thread) opens the video view of
+    /// this event.
+    OpenVideo(EventKey),
     /// A click on the play button or on the waveform of a voice message, or on the play button or
     /// the seek bar of an audio file: the room view sends it to the app.
     Voice(EventKey, VoiceAction),
@@ -249,6 +253,8 @@ impl State {
             Message::Download(_) => {}
             // The room view (or the thread) takes the click before it reaches the tiles.
             Message::OpenImage(_) => {}
+            // The room view (or the thread) takes the click before it reaches the tiles.
+            Message::OpenVideo(_) => {}
             // The room view (or the thread) takes the click before it reaches the tiles.
             Message::Voice(..) => {}
             Message::ToggleGroup(first) => {
@@ -642,7 +648,8 @@ impl State {
             // A video without a poster has no picture: it is drawn as a file.
             MessageKind::Video(info) => match self.media.view(&item.id) {
                 Some(poster) => {
-                    video_tile(poster, info.duration_ms.map(Duration::from_millis), None)
+                    let on_play = downloadable.then(|| Message::OpenVideo(event.key.clone()));
+                    video_tile(poster, info.duration_ms.map(Duration::from_millis), on_play)
                 }
                 None => file_row(
                     &info.file,
@@ -741,6 +748,30 @@ pub fn lightbox_of(event: &EventItem) -> Option<Picture> {
         timestamp_ms: event.timestamp_ms,
         declared,
         blurhash,
+    })
+}
+
+/// The video of a video event, as the video view plays it: the full file, and the name, sender
+/// and date of the event. `None` for the other events.
+pub fn video_of(event: &EventItem) -> Option<VideoClip> {
+    let TimelineContent::Message(message) = &event.content else {
+        return None;
+    };
+    let MessageKind::Video(info) = &message.kind else {
+        return None;
+    };
+    Some(VideoClip {
+        source: info.file.source.clone(),
+        name: info
+            .file
+            .filename
+            .clone()
+            .unwrap_or_else(|| message.body.clone()),
+        sender: event
+            .sender_name
+            .clone()
+            .unwrap_or_else(|| event.sender.as_str().to_owned()),
+        timestamp_ms: event.timestamp_ms,
     })
 }
 

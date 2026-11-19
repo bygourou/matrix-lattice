@@ -280,6 +280,8 @@ w10-video-pause = Pause video
 w10-video-mute = Mute
 w10-video-unmute = Unmute
 w10-video-time = { $position } / { $duration }
+w10-video-loading = Loading video…
+w10-video-failed = This video could not be played.
 
 ## Voice recording composer (M1d-b)
 w10-voice-recording = Recording…

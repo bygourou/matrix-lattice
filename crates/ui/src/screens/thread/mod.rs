@@ -21,6 +21,7 @@ use crate::t;
 use crate::theme::{self, fonts};
 use crate::widgets::icon::{self, Icon};
 use crate::widgets::media::lightbox::Picture;
+use crate::widgets::media::video_player::VideoClip;
 use crate::widgets::virtual_list::{self, Anchor, Edge};
 
 /// Events requested per backwards pagination of the thread.
@@ -106,6 +107,8 @@ pub enum Intent {
     },
     /// Open a picture or a sticker of the thread in the lightbox (the app fetches the file).
     OpenImage(Picture),
+    /// Open a video of the thread in the video view (the app fetches the file).
+    OpenVideo(VideoClip),
     /// Jump the open room's timeline to this event (the reply quote was clicked).
     JumpTo(EventId),
     /// Forward the reply (the forward dialog). The message carries the thread root.
@@ -268,6 +271,12 @@ impl State {
             Message::Tile(tiles::Message::OpenImage(key)) => {
                 if let Some(picture) = self.event(&key).and_then(tiles::lightbox_of) {
                     self.intents.push(Intent::OpenImage(picture));
+                }
+                Task::none()
+            }
+            Message::Tile(tiles::Message::OpenVideo(key)) => {
+                if let Some(clip) = self.event(&key).and_then(tiles::video_of) {
+                    self.intents.push(Intent::OpenVideo(clip));
                 }
                 Task::none()
             }

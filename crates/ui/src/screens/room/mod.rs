@@ -36,6 +36,7 @@ use crate::theme;
 use crate::widgets::button;
 use crate::widgets::emoji_picker;
 use crate::widgets::media::lightbox::Picture;
+use crate::widgets::media::video_player::VideoClip;
 use crate::widgets::media::voice_tile::VoiceProgress;
 use crate::widgets::modal::{Dialog, modal};
 use crate::widgets::time::{format_day, local_zone, now_ms};
@@ -263,6 +264,8 @@ pub enum Intent {
     },
     /// Open a picture or a sticker of the timeline in the lightbox (the app fetches the file).
     OpenImage(Picture),
+    /// Open a video of the timeline in the video view (the app fetches the file).
+    OpenVideo(VideoClip),
     /// Play, pause or seek the voice message `key` (the play button or the waveform of its
     /// tile). The app plays `source`, and tells the timeline the progress with
     /// [`State::set_voice`]: only the tile of the message that plays shows it.
@@ -1075,6 +1078,12 @@ impl State {
             Message::Tile(tiles::Message::OpenImage(key)) => {
                 if let Some(picture) = self.event(&key).and_then(tiles::lightbox_of) {
                     self.intents.push(Intent::OpenImage(picture));
+                }
+                Task::none()
+            }
+            Message::Tile(tiles::Message::OpenVideo(key)) => {
+                if let Some(clip) = self.event(&key).and_then(tiles::video_of) {
+                    self.intents.push(Intent::OpenVideo(clip));
                 }
                 Task::none()
             }
@@ -2384,6 +2393,54 @@ mod tests {
             EventId::from("$gone"),
         ))));
         assert!(state.take_intents().is_empty());
+    }
+
+    #[test]
+    fn video_tile_click_becomes_open_video_intent() {
+        use lattice_core::api::MxcUri;
+        use lattice_core::api::timeline::{
+            FileInfo, MessageContent, MessageKind, TimelineContent, VideoInfo,
+        };
+        let mut state = State::default();
+        state.open(joined("!design:lattice.test"));
+        let source = MediaRef {
+            uri: MxcUri::from("mxc://lattice.test/clip"),
+            source_json: "{}".to_owned(),
+        };
+        let mut clip = message_item("$clip");
+        if let TimelineItemKind::Event(event) = &mut clip.kind {
+            event.content = TimelineContent::Message(MessageContent {
+                body: "clip.webm".to_owned(),
+                formatted_html: None,
+                kind: MessageKind::Video(VideoInfo {
+                    file: FileInfo {
+                        source: source.clone(),
+                        filename: None,
+                        size: None,
+                        mimetype: None,
+                    },
+                    thumbnail: None,
+                    width: None,
+                    height: None,
+                    blurhash: None,
+                    duration_ms: Some(2_000),
+                }),
+            });
+        }
+        let _ = state.on_diff(ListDiff::Reset(vec![clip]));
+        let _ = state.take_outbox();
+        let _ = state.update(Message::Tile(tiles::Message::OpenVideo(EventKey::Remote(
+            EventId::from("$clip"),
+        ))));
+        let intents = state.take_intents();
+        assert_eq!(intents.len(), 1);
+        let Intent::OpenVideo(opened) = &intents[0] else {
+            panic!("an open-video intent, got {intents:?}");
+        };
+        assert_eq!(opened.source, source);
+        assert_eq!(opened.name, "clip.webm");
+        assert_eq!(opened.sender, "Alice");
+        assert!(state.take_outbox().is_empty());
     }
 
     #[test]
