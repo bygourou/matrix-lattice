@@ -13,7 +13,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use commands::Slash;
-use iced::widget::{Column, Id, Row, container, operation, text};
+use iced::widget::{Column, Id, Row, Space, container, operation, text};
 use iced::{Alignment, Background, Border, Element, Length, Point, Rectangle, Subscription, Task};
 use lattice_core::api::extras::ComposerText;
 use lattice_core::api::rooms::{Member, RoomSummary};
@@ -31,6 +31,7 @@ use crate::host::{SpellChecker, SpellSuggester};
 use crate::screens::extras;
 use crate::t;
 use crate::theme::{self, Tokens};
+use crate::widgets::accessible;
 use crate::widgets::autocomplete;
 use crate::widgets::button;
 use crate::widgets::composer::{
@@ -38,6 +39,7 @@ use crate::widgets::composer::{
 };
 use crate::widgets::emoji_picker;
 use crate::widgets::icon::{self, Icon};
+use crate::widgets::media::voice_tile::clock;
 use crate::widgets::menu::{self, ContextMenuState, MENU_WIDTH};
 use crate::widgets::tooltip::Position;
 
@@ -49,6 +51,16 @@ const EMOTE_PREFIX: &str = "/me ";
 
 /// The size of the composer icons (send, emoji).
 const ICON_SIZE: f32 = 20.0;
+
+/// The diameter of the red dot of the recording bar (logical px).
+const RECORDING_DOT: f32 = 8.0;
+
+/// The width of the level meter of the recording bar (logical px). Its bar is as wide as the
+/// level times this.
+const METER_WIDTH: f32 = 60.0;
+
+/// The height of the level meter of the recording bar (logical px).
+const METER_HEIGHT: f32 = 4.0;
 
 /// Id of the editor of the thread composer (the room composer has `composer.input`).
 const THREAD_EDITOR_ID: &str = "thread.composer.input";
@@ -78,6 +90,16 @@ const DRAFT_DEBOUNCE: Duration = Duration::from_millis(1000);
 /// The files of a draft, in bytes in all. A draft over it is saved with its text only (the core
 /// caps the same size, see `DraftFile`).
 const DRAFT_FILES_MAX_BYTES: usize = 20 * 1024 * 1024;
+
+/// What the recording bar shows while a voice message is recorded. The app pushes it with
+/// [`State::set_recording`] at the start and on each status tick.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct RecordingView {
+    /// The time recorded so far, in milliseconds.
+    pub duration_ms: u64,
+    /// The input level, from 0 (silence) to 1 (the loudest level), for the meter.
+    pub level: f32,
+}
 
 /// Screen state.
 pub struct State {
@@ -155,6 +177,9 @@ pub struct State {
     /// Whether the notice that the files of a draft are not kept was shown. Once per composer:
     /// the notice is not repeated on each save.
     draft_files_notified: bool,
+    /// The recording bar, while a voice message is recorded (see [`State::set_recording`]). The
+    /// text field is not drawn meanwhile.
+    recording: Option<RecordingView>,
 }
 
 /// The popover of a click on a misspelled word: the word and its range in the text, and the
@@ -264,6 +289,7 @@ impl State {
             text_revision: 0,
             native_spelling: true,
             attachment_requests: HashMap::new(),
+            recording: None,
         }
     }
 }
@@ -303,6 +329,12 @@ pub enum Message {
     /// "Location" in the attach menu: closes the menu and asks the app to open the share location
     /// dialog.
     ShareLocation,
+    /// "Voice" in the attach menu: closes the menu and asks the app to start a voice recording.
+    RecordVoice,
+    /// The cancel button of the recording bar: asks the app to stop the recording and drop it.
+    CancelRecording,
+    /// The send button of the recording bar: asks the app to stop the recording and send it.
+    SendRecording,
     /// The formatting button: shows the format bar, or hides it when it is shown.
     ToggleFormatting,
     /// A button of the format bar: applies the format to the selection.
@@ -340,6 +372,17 @@ pub enum Intent {
     CreatePoll,
     /// "Location" was picked in the attach menu: the app opens the share location dialog.
     ShareLocation,
+    /// "Voice" was picked in the attach menu: the app starts the host recorder. Ignored while a
+    /// recording is shown. The app then pushes the status with [`State::set_recording`].
+    StartRecording,
+    /// The cancel button of the recording bar: the app stops the host recorder and drops what it
+    /// recorded. The app then clears the bar with `set_recording(None)`.
+    CancelRecording,
+    /// The send button of the recording bar: the app stops the host recorder and sends what it
+    /// recorded as a voice message (`TimelineCmd::SendVoice`) to the composer's room, as a reply
+    /// to the composer's reply target when there is one. The app does this, not the composer.
+    /// The app then clears the bar with `set_recording(None)`.
+    SendRecording,
     /// `/help` was sent: the app opens the command help dialog.
     ShowHelp,
     /// `/roomavatar` was sent: the app asks for a picture and sets it as the avatar of the room.
@@ -634,6 +677,17 @@ impl State {
         matches!(self.mode, Mode::Reply { .. })
     }
 
+    /// Shows the recording bar with `recording` (the app pushes it at the start and on each status
+    /// tick), or the text field again with `None` (stopped, cancelled or failed).
+    pub fn set_recording(&mut self, recording: Option<RecordingView>) {
+        self.recording = recording;
+    }
+
+    /// Whether a voice message is being recorded: the recording bar shows in place of the field.
+    pub fn is_recording(&self) -> bool {
+        self.recording.is_some()
+    }
+
     /// Starts a reply to `event`: shows the banner and focuses the editor. Nothing happens for
     /// an event that cannot be replied to, an unsent one, or while no room is open.
     pub fn reply_to(&mut self, event: &EventItem) -> Task<Message> {
@@ -708,6 +762,15 @@ impl State {
 
     /// Handles a message.
     pub fn update(&mut self, message: Message) -> Task<Message> {
+        // While recording, the text field is not drawn: its keys and its sends do not reach it.
+        if self.is_recording()
+            && matches!(
+                message,
+                Message::Editor(_) | Message::Send | Message::SendAsMessage | Message::Format(_)
+            )
+        {
+            return Task::none();
+        }
         let mut task = match message {
             Message::Editor(message) => self.editor.update(message).map(Message::Editor),
             Message::Send => {
@@ -756,6 +819,25 @@ impl State {
             Message::ShareLocation => {
                 self.attach_open = false;
                 self.intents.push(Intent::ShareLocation);
+                Task::none()
+            }
+            Message::RecordVoice => {
+                self.attach_open = false;
+                if !self.is_recording() {
+                    self.intents.push(Intent::StartRecording);
+                }
+                Task::none()
+            }
+            Message::CancelRecording => {
+                if self.is_recording() {
+                    self.intents.push(Intent::CancelRecording);
+                }
+                Task::none()
+            }
+            Message::SendRecording => {
+                if self.is_recording() {
+                    self.intents.push(Intent::SendRecording);
+                }
                 Task::none()
             }
             Message::ToggleFormatting => {
@@ -926,7 +1008,10 @@ impl State {
         let tokens = theme::active();
         let spacing = tokens.space.x2;
 
-        let attach = self.can_attach().then(|| {
+        // While recording, the field and what writes to it (the attach menu, the emoji picker,
+        // the format bar and the text send) are not offered.
+        let recording = self.recording.as_ref();
+        let attach = (self.can_attach() && recording.is_none()).then(|| {
             editor::toolbar_button(
                 Icon::Attachment,
                 Some(app::Message::Composer(Message::ToggleAttachMenu)),
@@ -936,7 +1021,9 @@ impl State {
         });
         let emoji = editor::toolbar_button(
             Icon::Emoji,
-            Some(app::Message::Composer(Message::TogglePicker)),
+            recording
+                .is_none()
+                .then(|| app::Message::Composer(Message::TogglePicker)),
             &t!("w6-composer-emoji"),
             Position::Top,
         );
@@ -947,19 +1034,24 @@ impl State {
         };
         let formatting = editor::toolbar_button(
             Icon::TextFormatting,
-            self.editor
-                .is_enabled()
+            (self.editor.is_enabled() && recording.is_none())
                 .then_some(app::Message::Composer(Message::ToggleFormatting)),
             &formatting_label,
             Position::Bottom,
         );
-        let input: Element<'_, Message> =
-            container(editor::view(&self.editor, Arc::clone(&tokens)).map(Message::Editor))
-                .width(Length::Fill)
-                .into();
-        let input = self.external_popover(self.spelling_popover(input));
-        let input = input.map(app::Message::Composer);
-        let can_send = !self.editor.is_empty() || !self.editor.attachments().is_empty();
+        let input: Element<'_, app::Message> = match recording {
+            Some(recording) => self.recording_bar(recording),
+            None => {
+                let input: Element<'_, Message> =
+                    container(editor::view(&self.editor, Arc::clone(&tokens)).map(Message::Editor))
+                        .width(Length::Fill)
+                        .into();
+                let input = self.external_popover(self.spelling_popover(input));
+                input.map(app::Message::Composer)
+            }
+        };
+        let can_send = recording.is_none()
+            && (!self.editor.is_empty() || !self.editor.attachments().is_empty());
         let send = editor::send_button(
             can_send.then_some(app::Message::Composer(Message::Send)),
             &t!("w6-panel-send-message"),
@@ -996,13 +1088,13 @@ impl State {
         if let Some(error) = self.command_error_view() {
             stack = stack.push(error);
         }
-        if self.autocomplete.is_open() {
+        if self.autocomplete.is_open() && recording.is_none() {
             let popup = autocomplete::view(&self.autocomplete, Arc::clone(&tokens))
                 .map(Message::Autocomplete)
                 .map(app::Message::Composer);
             stack = stack.push(popup);
         }
-        if let Some(picker) = &self.picker {
+        if let Some(picker) = self.picker.as_ref().filter(|_| recording.is_none()) {
             let panel = emoji_picker::view(picker)
                 .map(Message::Picker)
                 .map(app::Message::Composer);
@@ -1015,6 +1107,83 @@ impl State {
             stack = stack.push(format_bar(self.editor.is_enabled()));
         }
         stack.push(bar).into()
+    }
+
+    /// The recording bar, in place of the text field while a voice message is recorded (Element's
+    /// recording tile): a red dot with the accessible name "Recording", the elapsed time, a level
+    /// meter, then Cancel and Send.
+    fn recording_bar(&self, recording: &RecordingView) -> Element<'_, app::Message> {
+        let tokens = theme::active();
+        let colors = &tokens.colors;
+        let space = tokens.space.x2;
+        let dot_colour = colors.icon_critical_primary;
+        let dot = accessible::labelled(
+            container(Space::new())
+                .width(Length::Fixed(RECORDING_DOT))
+                .height(Length::Fixed(RECORDING_DOT))
+                .style(move |_| container::Style {
+                    background: Some(Background::Color(dot_colour)),
+                    border: Border {
+                        radius: (RECORDING_DOT / 2.0).into(),
+                        ..Border::default()
+                    },
+                    ..container::Style::default()
+                }),
+            &t!("w10-voice-recording"),
+        );
+        let time = text(clock(recording.duration_ms))
+            .size(tokens.font.size_body_sm)
+            .color(colors.text_secondary);
+
+        // The level is clamped: a meter outside 0 to 1 (or not a number) would draw past its track.
+        let level = if recording.level.is_finite() {
+            recording.level.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let fill_colour = colors.bg_accent_rest;
+        let track_colour = colors.bg_subtle_secondary;
+        let fill = container(Space::new())
+            .width(Length::Fixed(METER_WIDTH * level))
+            .height(Length::Fixed(METER_HEIGHT))
+            .style(move |_| container::Style {
+                background: Some(Background::Color(fill_colour)),
+                border: Border {
+                    radius: (METER_HEIGHT / 2.0).into(),
+                    ..Border::default()
+                },
+                ..container::Style::default()
+            });
+        let meter = container(fill)
+            .width(Length::Fixed(METER_WIDTH))
+            .height(Length::Fixed(METER_HEIGHT))
+            .style(move |_| container::Style {
+                background: Some(Background::Color(track_colour)),
+                border: Border {
+                    radius: (METER_HEIGHT / 2.0).into(),
+                    ..Border::default()
+                },
+                ..container::Style::default()
+            });
+
+        let cancel = button::tertiary(
+            &t!("w10-voice-cancel"),
+            Some(app::Message::Composer(Message::CancelRecording)),
+        );
+        let send = button::primary(
+            &t!("w10-voice-send"),
+            Some(app::Message::Composer(Message::SendRecording)),
+        );
+        let row = Row::new()
+            .spacing(space)
+            .align_y(Alignment::Center)
+            .push(dot)
+            .push(time)
+            .push(meter)
+            .push(Space::new().width(Length::Fill))
+            .push(cancel)
+            .push(send);
+        container(row).width(Length::Fill).into()
     }
 
     /// The line that says why the last send was refused, above the editor. An unknown command
@@ -1051,8 +1220,8 @@ impl State {
         )
     }
 
-    /// The attach menu: "File" (enabled in the main timeline only, as files cannot be sent in a
-    /// thread), "Poll" (enabled) and the kinds not offered yet, shown disabled.
+    /// The attach menu: "File" and "Voice" (enabled in the main timeline only, as files and voice
+    /// messages cannot be sent in a thread), "Poll" and "Location" (enabled).
     fn attach_panel(&self) -> Element<'_, app::Message> {
         let tokens = theme::active();
         let file = button::tertiary(
@@ -1075,9 +1244,14 @@ impl State {
             )
             .width(Length::Fill)
             .into(),
-            button::tertiary::<app::Message>(&t!("w6-composer-attach-voice"), None)
-                .width(Length::Fill)
-                .into(),
+            button::tertiary(
+                &t!("w6-composer-attach-voice"),
+                self.thread
+                    .is_none()
+                    .then(|| app::Message::Composer(Message::RecordVoice)),
+            )
+            .width(Length::Fill)
+            .into(),
         ];
         let panel = tokens.clone();
         container(Column::with_children(entries).spacing(tokens.space.x1))
@@ -2556,6 +2730,82 @@ mod tests {
             matches!(state.take_intents().as_slice(), [Intent::ShareLocation]),
             "the location is offered in a thread"
         );
+    }
+
+    #[test]
+    fn record_voice_asks_to_start_and_closes_menu() {
+        let mut state = open();
+        let _ = state.update(Message::ToggleAttachMenu);
+        let _ = state.update(Message::RecordVoice);
+        assert!(!state.attach_open, "a pick closes the menu");
+        assert!(matches!(
+            state.take_intents().as_slice(),
+            [Intent::StartRecording]
+        ));
+    }
+
+    #[test]
+    fn record_voice_ignored_while_recording() {
+        let mut state = open();
+        state.set_recording(Some(RecordingView {
+            duration_ms: 1_000,
+            level: 0.2,
+        }));
+        let _ = state.update(Message::RecordVoice);
+        assert!(
+            state.take_intents().is_empty(),
+            "a recording is not started twice"
+        );
+    }
+
+    #[test]
+    fn cancel_and_send_only_while_recording() {
+        let mut state = open();
+        let _ = state.update(Message::CancelRecording);
+        let _ = state.update(Message::SendRecording);
+        assert!(state.take_intents().is_empty(), "nothing to cancel or send");
+
+        state.set_recording(Some(RecordingView {
+            duration_ms: 3_000,
+            level: 0.5,
+        }));
+        let _ = state.update(Message::CancelRecording);
+        let _ = state.update(Message::SendRecording);
+        assert!(matches!(
+            state.take_intents().as_slice(),
+            [Intent::CancelRecording, Intent::SendRecording]
+        ));
+        assert!(
+            state.is_recording(),
+            "the app clears the bar, not the composer"
+        );
+    }
+
+    #[test]
+    fn recording_keys_do_not_reach_the_field() {
+        let mut state = open();
+        state.set_recording(Some(RecordingView::default()));
+        type_text(&mut state, "hi");
+        send(&mut state);
+        assert_eq!(state.editor.text(), "");
+        assert!(messages(&mut state).is_empty(), "nothing is sent meanwhile");
+
+        state.set_recording(None);
+        type_text(&mut state, "hi");
+        assert_eq!(state.editor.text(), "hi");
+    }
+
+    #[test]
+    fn set_recording_toggles_is_recording() {
+        let mut state = open();
+        assert!(!state.is_recording());
+        state.set_recording(Some(RecordingView {
+            duration_ms: 0,
+            level: 0.0,
+        }));
+        assert!(state.is_recording());
+        state.set_recording(None);
+        assert!(!state.is_recording());
     }
 
     #[test]

@@ -30,3 +30,5 @@ w10-rageshake-notes = Minnispunktar
 w10-rageshake-send = Senda atvikaskrá
 w10-rageshake-cancel = Hætta við
 w10-rageshake-section = Tilkynningar um villur
+w10-voice-cancel = Hætta við
+w10-voice-send = Senda

@@ -33,3 +33,5 @@ w10-rageshake-additional-context = Jika ada konteks yang mungkin akan membantu s
 w10-rageshake-send = Kirim catatan
 w10-rageshake-cancel = Batalkan
 w10-rageshake-section = Pelaporan bug
+w10-voice-cancel = Batalkan
+w10-voice-send = Kirim

@@ -6,10 +6,19 @@ use lattice_core::api::timeline::{
     EventItem, EventKey, MessageContent, MessageKind, TimelineContent,
 };
 use lattice_core::api::{EventId, RoomId, UserId};
+use ui::screens::composer::RecordingView;
 
 /// The room the composer writes to.
 pub fn room() -> RoomId {
     RoomId::from("!room:example.org")
+}
+
+/// A voice recording under way: 12 seconds in, the meter at 60 %.
+pub fn recording() -> RecordingView {
+    RecordingView {
+        duration_ms: 12_000,
+        level: 0.6,
+    }
 }
 
 /// A message of the other user: the target of a reply.

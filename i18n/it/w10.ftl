@@ -33,3 +33,5 @@ w10-rageshake-additional-context = Se ci sono ulteriori dettagli che possono aiu
 w10-rageshake-send = Invia i log
 w10-rageshake-cancel = Annulla
 w10-rageshake-section = Segnalazione errori
+w10-voice-cancel = Annulla
+w10-voice-send = Invia

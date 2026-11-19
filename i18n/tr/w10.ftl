@@ -33,3 +33,5 @@ w10-rageshake-additional-context = O sırada ne yaptığınız, oda kimlikleri, 
 w10-rageshake-send = Günlükleri gönder
 w10-rageshake-cancel = İptal
 w10-rageshake-section = Hata raporlama
+w10-voice-cancel = İptal
+w10-voice-send = Gönder
