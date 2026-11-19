@@ -81,10 +81,10 @@ pub fn pinned_events() -> Vec<PinnedEvent> {
     ]
 }
 
-/// The threads of the room, newest first: one with replies, one with a reply count of one, and
-/// one whose root text is not available.
+/// The threads of the room, newest first: one with replies and unread ones (its row has the
+/// unread dot), one with a reply count of one, and one whose root text is not available.
 pub fn threads() -> Vec<ThreadRoot> {
-    vec![
+    let mut threads = vec![
         thread_root(
             "$thread-1",
             ALICE,
@@ -96,6 +96,24 @@ pub fn threads() -> Vec<ThreadRoot> {
             "$thread-3",
             BOB,
             Some("Draft of the new tiles, feedback welcome"),
+            Some(1),
+        ),
+    ];
+    if let Some(first) = threads.first_mut() {
+        first.unread = true;
+        first.latest_event = Some(EventId::from("$thread-1-reply"));
+    }
+    threads
+}
+
+/// The threads the user took part in, for the `threads_mine` fixture: two of them.
+pub fn threads_mine() -> Vec<ThreadRoot> {
+    vec![
+        thread_root("$mine-1", BOB, Some("Ship the tiles on Friday?"), Some(2)),
+        thread_root(
+            "$mine-2",
+            ALICE,
+            Some("Notes from the design review"),
             Some(1),
         ),
     ]
@@ -276,6 +294,9 @@ fn thread_root(event: &str, sender: &str, body: Option<&str>, replies: Option<u3
         replies,
         latest_sender: replies.map(|_| UserId::from(BOB)),
         latest_body: replies.map(|_| "Latest reply".to_owned()),
+        latest_event: None,
+        latest_timestamp_ms: None,
+        unread: false,
     }
 }
 

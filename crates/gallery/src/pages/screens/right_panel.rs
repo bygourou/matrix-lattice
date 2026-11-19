@@ -5,7 +5,7 @@
 
 use iced::Element;
 use lattice_core::api::rooms::RoomsEvt;
-use lattice_core::api::timeline::TimelineEvt;
+use lattice_core::api::timeline::{ThreadFilter, TimelineEvt};
 use lattice_core::api::{
     Area, Command, ErrorKind, Event, ListDiff, RequestId, RoomsCmd, TimelineCmd,
 };
@@ -27,7 +27,8 @@ use crate::registry::{Page, PageMsg, PageView};
 /// the room, the first page), `threads_loading` (the first page not answered yet), `threads_empty`
 /// (no thread), `threads_failed` (the core could not list them), `threads_long` (more threads than
 /// fit, with the "Load more" button), `threads_next_failed` (the first page with rows, then the
-/// next page failed: the retry), `files` (the files of the room), `files_loading` (the first page
+/// next page failed: the retry), `threads_mine` (the "My threads" tab selected, with its threads),
+/// `files` (the files of the room), `files_loading` (the first page
 /// not answered yet), `files_empty` (no file), `files_long` (more files than fit, with the "Load
 /// more" button), `files_failed` (the core could not list them), `member_ignored` (Carol, whom we ignore: the
 /// button stops ignoring), `member_not_ignored` (Carol, not ignored: the button ignores her),
@@ -67,6 +68,7 @@ pub fn page() -> Page {
             "threads_failed",
             "threads_long",
             "threads_next_failed",
+            "threads_mine",
             "files",
             "files_loading",
             "files_empty",
@@ -209,6 +211,23 @@ fn build(fixture: &str) -> Box<dyn PageView> {
                         kind: ErrorKind::Network,
                     });
                 }
+            }
+        }
+        "threads_mine" => {
+            let _ = state.update(PanelMessage::OpenThreads);
+            let _ = state.take_outbox();
+            let _ = state.update(PanelMessage::ThreadFilter(ThreadFilter::Mine));
+            let request = find_request(&mut state, |command| match command {
+                Command::Timeline(TimelineCmd::ListThreads { request, .. }) => Some(*request),
+                _ => None,
+            });
+            if let Some(request) = request {
+                state.on_event(&Event::Timeline(TimelineEvt::Threads {
+                    request,
+                    room: fixtures::room_id(),
+                    threads: fixtures::threads_mine(),
+                    next: None,
+                }));
             }
         }
         "threads" | "threads_loading" | "threads_empty" | "threads_failed" | "threads_long" => {
@@ -708,6 +727,15 @@ mod tests {
         assert!(out.contains("Should we move the sprint review?"), "{out}");
         assert!(out.contains("Failed to load threads"), "{out}");
         assert!(out.contains("Retry"), "{out}");
+    }
+
+    #[test]
+    fn threads_mine_shows_the_tabs_and_the_mine_threads() {
+        let out = dump("threads_mine");
+        assert!(out.contains("All threads"), "{out}");
+        assert!(out.contains("My threads"), "{out}");
+        assert!(out.contains("Ship the tiles on Friday?"), "{out}");
+        assert!(!out.contains("Should we move the sprint review?"), "{out}");
     }
 
     #[test]

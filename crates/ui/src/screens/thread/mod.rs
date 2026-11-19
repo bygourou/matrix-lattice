@@ -21,7 +21,7 @@ use crate::t;
 use crate::theme::{self, fonts};
 use crate::widgets::icon::{self, Icon};
 use crate::widgets::media::lightbox::Picture;
-use crate::widgets::virtual_list::{self, Edge};
+use crate::widgets::virtual_list::{self, Anchor, Edge};
 
 /// Events requested per backwards pagination of the thread.
 const PAGE_SIZE: u16 = 50;
@@ -48,6 +48,10 @@ pub struct State {
     failed: bool,
     /// The first pagination of the thread answered: an empty thread is then empty, not loading.
     loaded: bool,
+    /// The account's read receipts setting: off, the read mark of the thread is private.
+    send_read_receipts: bool,
+    /// The newest remote reply the thread was marked read up to, so it is sent once.
+    marked: Option<EventId>,
     /// Commands to send to the core, taken by the app after each update.
     outbox: Vec<Command>,
     /// Requests to the app, taken by the app after each update.
@@ -67,6 +71,8 @@ impl Default for State {
             paginate: None,
             failed: false,
             loaded: false,
+            send_read_receipts: DisplayPrefs::default().send_read_receipts,
+            marked: None,
             outbox: Vec::new(),
             intents: Vec::new(),
         }
@@ -179,6 +185,7 @@ impl State {
     /// Sets the account display settings of the thread's rows: the hidden events, the
     /// timestamps and the read receipts.
     pub fn set_prefs(&mut self, prefs: DisplayPrefs) {
+        self.send_read_receipts = prefs.send_read_receipts;
         self.tiles.set_prefs(prefs, self.list.items());
     }
 
@@ -352,6 +359,7 @@ impl State {
         self.paginate = None;
         self.failed = false;
         self.loaded = false;
+        self.marked = None;
     }
 
     /// The notice drawn in place of the timeline while the thread has no rows: the failure, the
@@ -377,12 +385,52 @@ impl State {
         })
     }
 
-    /// Runs what a list change asks for: the edge requests. Returns `task` as it is.
+    /// Runs what a list change asks for: the edge requests, and the read mark. Returns `task` as
+    /// it is.
     fn after_list_change(&mut self, task: Task<Message>) -> Task<Message> {
         while let Some(edge) = self.list.take_edge_request() {
             self.request_edge(edge);
         }
+        self.mark_read();
         task
+    }
+
+    /// Marks the thread read up to its newest remote reply, once per reply. A local echo has no
+    /// event yet, so it is skipped; nothing is marked while the list is not at its bottom.
+    fn mark_read(&mut self) {
+        let (Some(room), Some(root)) = (self.room.clone(), self.root.clone()) else {
+            return;
+        };
+        if self.list.anchor() != Anchor::Bottom {
+            return;
+        }
+        let newest = self
+            .list
+            .items()
+            .iter()
+            .rev()
+            .find_map(|item| match &item.kind {
+                TimelineItemKind::Event(event) => match &event.key {
+                    // The root is in the list too: it is not a reply to mark.
+                    EventKey::Remote(id) if *id != root => Some(id.clone()),
+                    EventKey::Remote(_) | EventKey::Local(_) => None,
+                },
+                TimelineItemKind::Virtual(_) => None,
+            });
+        let Some(newest) = newest else {
+            return;
+        };
+        if self.marked.as_ref() == Some(&newest) {
+            return;
+        }
+        self.marked = Some(newest.clone());
+        self.outbox
+            .push(Command::Timeline(TimelineCmd::MarkThreadRead {
+                room,
+                root,
+                event: newest,
+                private: !self.send_read_receipts,
+            }));
     }
 
     /// Answers a load-more request: backwards pagination at the start, nothing at the end.
@@ -918,6 +966,115 @@ mod tests {
             state
                 .event(&EventKey::Remote(EventId::from("$missing")))
                 .is_none()
+        );
+    }
+
+    /// Display preferences with only the read receipts switch set.
+    fn receipts(send_read_receipts: bool) -> DisplayPrefs {
+        DisplayPrefs {
+            send_read_receipts,
+            ..DisplayPrefs::default()
+        }
+    }
+
+    /// The read marks in the outbox, as (root, event, private). Takes nothing from the outbox.
+    fn read_marks(outbox: &[Command]) -> Vec<(EventId, EventId, bool)> {
+        outbox
+            .iter()
+            .filter_map(|command| match command {
+                Command::Timeline(TimelineCmd::MarkThreadRead {
+                    root,
+                    event,
+                    private,
+                    ..
+                }) => Some((root.clone(), event.clone(), *private)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn thread_marks_newest_remote_reply_read() {
+        let mut state = State::default();
+        state.set_prefs(receipts(true));
+        state.open(thread_room(), root("$root"));
+        state.take_outbox();
+
+        let _ = state.on_diff(ListDiff::Reset(vec![reply("$r1"), reply("$r2")]));
+
+        assert_eq!(
+            read_marks(&state.take_outbox()),
+            vec![(root("$root"), root("$r2"), false)]
+        );
+    }
+
+    #[test]
+    fn thread_mark_read_private_when_receipts_off() {
+        let mut state = State::default();
+        state.set_prefs(receipts(false));
+        state.open(thread_room(), root("$root"));
+        state.take_outbox();
+
+        let _ = state.on_diff(ListDiff::Reset(vec![reply("$r1")]));
+
+        assert_eq!(
+            read_marks(&state.take_outbox()),
+            vec![(root("$root"), root("$r1"), true)]
+        );
+    }
+
+    #[test]
+    fn thread_mark_read_skips_local_echo() {
+        let mut state = State::default();
+        state.set_prefs(receipts(true));
+        state.open(thread_room(), root("$root"));
+        state.take_outbox();
+        let mut echo = reply("$local");
+        if let TimelineItemKind::Event(event) = &mut echo.kind {
+            event.key = EventKey::Local("txn-1".to_owned());
+        }
+
+        let _ = state.on_diff(ListDiff::Reset(vec![reply("$r1"), echo]));
+
+        assert_eq!(
+            read_marks(&state.take_outbox()),
+            vec![(root("$root"), root("$r1"), false)]
+        );
+    }
+
+    #[test]
+    fn thread_mark_read_skips_root() {
+        let mut state = State::default();
+        state.set_prefs(receipts(true));
+        state.open(thread_room(), root("$root"));
+        state.take_outbox();
+
+        let _ = state.on_diff(ListDiff::Reset(vec![reply("$root")]));
+        assert!(read_marks(&state.take_outbox()).is_empty());
+
+        let _ = state.on_diff(ListDiff::Append(vec![reply("$r1")]));
+        assert_eq!(
+            read_marks(&state.take_outbox()),
+            vec![(root("$root"), root("$r1"), false)]
+        );
+    }
+
+    #[test]
+    fn thread_mark_read_not_repeated_for_same_event() {
+        let mut state = State::default();
+        state.set_prefs(receipts(true));
+        state.open(thread_room(), root("$root"));
+        state.take_outbox();
+        let _ = state.on_diff(ListDiff::Reset(vec![reply("$r1")]));
+        state.take_outbox();
+
+        let _ = state.on_diff(ListDiff::Append(Vec::new()));
+        assert!(read_marks(&state.take_outbox()).is_empty());
+
+        let _ = state.on_diff(ListDiff::Append(vec![reply("$r2")]));
+        assert_eq!(
+            read_marks(&state.take_outbox()),
+            vec![(root("$root"), root("$r2"), false)]
         );
     }
 

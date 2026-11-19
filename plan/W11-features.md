@@ -554,8 +554,16 @@ dehydrated devices.
 One vertical slice per commit, closing with Done/Gaps lines. W10 runs in parallel (media,
 platform): small commits, expect main merged back often.
 
-- [ ] **F58 Threads** (3.8 rest): room thread list panel (all / mine), thread read receipts and
+- [x] **F58 Threads** (3.8 rest): room thread list panel (all / mine), thread read receipts and
   unread dots.
+  Done: `ThreadFilter` on `ListThreads` (Mine = `include=participated`), "All threads"/"My threads"
+  tabs (reset on room change); `ThreadRoot.unread` from the own thread receipt (Read or ReadPrivate,
+  newest), else the unthreaded one, against the latest reply (id, else timestamps); unread dot on the
+  row, cleared on open; `TimelineCmd::MarkThreadRead` (receipt scoped to the thread) sent by the open
+  thread for its newest remote reply at the bottom, private when receipts are off. Gaps: no unread
+  dot on the room header Threads button or on thread summaries in the timeline (the SDK has no
+  per-room thread count; `ThreadEventCache` counts not wired); unread is a timestamp heuristic when
+  the receipt is on an older event; receipt lookups run one root after another.
 - [ ] **F59 Moderation extras** (2.18): report room and report user, server ACL view in room
   settings, bridges info.
 - [ ] **F60 Translations** (5.11b): `tools/import_element_i18n.py` imports element-web strings
