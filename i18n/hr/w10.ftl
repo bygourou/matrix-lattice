@@ -36,3 +36,5 @@ w10-rageshake-additional-context = Ako postoji dodatni kontekst koji bi pomogao 
 w10-rageshake-send = Slanje zapisnika
 w10-rageshake-cancel = Otkazati
 w10-rageshake-section = Prijavljivanje pogrešaka
+w10-voice-cancel = Otkazati
+w10-voice-send = Pošalji

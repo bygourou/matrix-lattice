@@ -34,3 +34,5 @@ w10-rageshake-additional-context = Kui sul leidub lisateavet, mis võis selle ve
 w10-rageshake-send = Saada logikirjed
 w10-rageshake-cancel = Loobu
 w10-rageshake-section = Vigadest teatamine
+w10-voice-cancel = Loobu
+w10-voice-send = Saada

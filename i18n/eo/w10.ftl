@@ -28,3 +28,5 @@ w10-rageshake-additional-context = Se plia kunteksto povus helpi bone analizi la
 w10-rageshake-send = Sendi protokolojn
 w10-rageshake-cancel = Nuligi
 w10-rageshake-section = Cim-raportado
+w10-voice-cancel = Nuligi
+w10-voice-send = Sendi

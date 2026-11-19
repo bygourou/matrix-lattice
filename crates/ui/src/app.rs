@@ -1977,6 +1977,10 @@ impl App {
                 self.share_location(root);
                 Task::none()
             }
+            // Recording is wired with the host's recorder (M1e).
+            Intent::StartRecording | Intent::CancelRecording | Intent::SendRecording => {
+                Task::none()
+            }
             Intent::ShowHelp => {
                 self.show_help();
                 Task::none()
@@ -2164,6 +2168,10 @@ impl App {
             }
             Intent::ShareLocation => {
                 self.share_location(None);
+                Task::none()
+            }
+            // Recording is wired with the host's recorder (M1e).
+            Intent::StartRecording | Intent::CancelRecording | Intent::SendRecording => {
                 Task::none()
             }
             Intent::ShowHelp => {

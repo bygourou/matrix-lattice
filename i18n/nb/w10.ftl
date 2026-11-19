@@ -33,3 +33,5 @@ w10-rageshake-additional-context = Hvis det er ekstra kontekst som kan hjelpe ti
 w10-rageshake-send = Send loggbøker
 w10-rageshake-cancel = Avbryt
 w10-rageshake-section = Feilrapportering
+w10-voice-cancel = Avbryt
+w10-voice-send = Send
