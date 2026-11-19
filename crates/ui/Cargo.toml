@@ -12,7 +12,7 @@ default = []
 # Extra widgets, only if W5 needs them.
 aw = ["dep:iced_aw"]
 # In-app video player (W5.10), D12: off by default (needs GStreamer system libs).
-video = ["dep:gstreamer"]
+video = ["dep:gstreamer", "dep:gstreamer-app", "dep:gstreamer-video"]
 
 [dependencies]
 brand.workspace = true
@@ -34,6 +34,8 @@ serde.workspace = true
 serde_json.workspace = true
 url.workspace = true
 gstreamer = { workspace = true, optional = true }
+gstreamer-app = { workspace = true, optional = true }
+gstreamer-video = { workspace = true, optional = true }
 
 # Rich text (5.5a, w5-2): parses the ammonia-sanitised HTML bodies from core::api.
 html5ever.workspace = true

@@ -66,6 +66,9 @@ cpal = "0.18.2"
 opus = "0.4.0"
 symphonia = { version = "0.6.1", features = ["all-codecs", "all-formats"] }
 gstreamer = "0.25.4"
+# Video player frames (appsink) and in-memory playback of decrypted media (appsrc, D22).
+gstreamer-app = "0.25.2"
+gstreamer-video = "0.25.4"
 
 # UI (D1)
 iced = { version = "0.14.0", features = ["tokio", "image", "svg", "canvas", "advanced", "highlighter", "qr_code", "lazy"] }
