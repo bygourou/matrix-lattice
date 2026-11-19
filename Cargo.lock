@@ -4284,6 +4284,7 @@ dependencies = [
  "matrix-sdk-crypto",
  "matrix-sdk-sqlite",
  "num-complex",
+ "num-integer",
  "num-rational",
  "num-traits",
  "pbkdf2",

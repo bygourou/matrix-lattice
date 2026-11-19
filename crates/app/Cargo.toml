@@ -13,7 +13,8 @@ path = "src/main.rs"
 
 [features]
 # The tray is part of the desktop app (9.1); builds without it quit on window close.
-default = ["tray"]
+# Voice messages ship on (D28): `tools/install-deps` installs their system libraries.
+default = ["tray", "audio"]
 tray = ["platform/tray"]
 audio = ["platform/audio"]
 camera = ["platform/camera"]

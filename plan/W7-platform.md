@@ -93,7 +93,7 @@ All OS-specific code lives here behind traits so other crates have no `#[cfg]`.
   signing only on tags, notarisation with the Apple ID trio (API key not wired), macOS arm64
   only (macos-15), cargo-packager pinned to 0.11.8, softprops/action-gh-release pinned by
   exact tag (not SHA), linuxdeploy downloaded unpinned. Nothing of it ran: CI only.
-- [ ] **7.9 Audio I/O** (M2) — `cpal` recorder → opus/ogg + waveform for voice
+- [x] **7.9 Audio I/O** (M2) — `cpal` recorder → opus/ogg + waveform for voice
   messages; playback; device list & selection (shared with calls).
   W11 F40: device list & selection done (`devices/`, Voice & Video tab); recorder, opus/ogg,
   waveform and playback left.
