@@ -44,6 +44,9 @@ pub struct State {
     outbox: Vec<Command>,
     /// Requests to the app, taken by the app after each update.
     intents: Vec<Intent>,
+    /// Whether a bug report server is configured (the Help tab offers Submit debug logs). Set by
+    /// the app at start-up, kept across the dialog's openings.
+    rageshake: bool,
 }
 
 /// What is open: the user, the tab shown, and the state of each tab.
@@ -200,9 +203,17 @@ pub enum Intent {
     /// Ask the host for the microphones, speakers and cameras; answer with
     /// [`voice::Message::Listed`] carrying the same generation.
     ListMediaDevices(u64),
+    /// Open the submit debug logs dialog in place of these settings; the app closes the settings.
+    OpenRageshake,
 }
 
 impl State {
+    /// Sets whether a bug report server is configured, so that the Help tab offers Submit debug
+    /// logs. Kept when the dialog reopens.
+    pub fn set_rageshake(&mut self, enabled: bool) {
+        self.rageshake = enabled;
+    }
+
     /// Opens the dialog as `own_user` (`None` while it is not known), on the Account tab, and
     /// queues the loads of the tabs.
     pub fn open(&mut self, own_user: Option<UserId>) {
@@ -485,7 +496,7 @@ impl State {
                 .view()
                 .map(Message::Labs)
                 .map(app::Message::UserSettings),
-            Section::Help => help::view()
+            Section::Help => help::view(self.rageshake)
                 .map(Message::Help)
                 .map(app::Message::UserSettings),
             Section::Extensions => column(extension_views)

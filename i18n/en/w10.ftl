@@ -248,3 +248,19 @@ w10-themes-image-invalid = This image cannot be used as a theme.
 w10-themes-image-too-large = The image is too large.
 w10-themes-image-preparing = Preparing the image…
 w10-themes-image-background-failed = The image could not be saved; the theme was added without it.
+
+## Rageshake (M3)
+# Submit debug logs dialog. Element: bug_reporting keys (en_EN.json), except the cancel label.
+w10-rageshake-title = Submit debug logs
+w10-rageshake-description = Debug logs contain application usage data including your username, the IDs or aliases of the rooms you have visited, which UI elements you last interacted with, and the usernames of other users. They do not contain messages. The report also includes your user ID, your device ID and the app version.
+w10-rageshake-introduction = If you've submitted a bug as an issue, debug logs can help us track down the problem.
+w10-rageshake-issue = Issue link (optional)
+w10-rageshake-notes = Notes
+w10-rageshake-additional-context = If there is additional context that would help in analysing the issue, such as what you were doing at the time, room IDs, user IDs, etc., please include those things here.
+w10-rageshake-error-empty = Please tell us what went wrong, or link an issue that describes the problem.
+w10-rageshake-uploading = Uploading logs…
+w10-rageshake-thank-you = Logs sent. Thank you!
+w10-rageshake-failed = Failed to send logs: { $error }
+w10-rageshake-send = Send logs
+w10-rageshake-cancel = Cancel
+w10-rageshake-section = Bug reporting

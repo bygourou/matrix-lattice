@@ -15,6 +15,8 @@ use crate::widgets::button;
 pub enum Message {
     /// Copies the version line to the clipboard.
     CopyVersion,
+    /// Opens the Submit debug logs dialog.
+    SubmitDebugLogs,
 }
 
 /// The version line: the app name and the version of this build.
@@ -30,13 +32,15 @@ pub fn version_line() -> String {
 pub fn update(message: Message) -> Option<Intent> {
     match message {
         Message::CopyVersion => Some(Intent::Copy(version_line())),
+        Message::SubmitDebugLogs => Some(Intent::OpenRageshake),
     }
 }
 
-/// Renders the tab: the versions, then the attributions.
-pub fn view<'a>() -> Element<'a, Message> {
+/// Renders the tab: the versions, then the bug reporting section when `rageshake` is set (a bug
+/// report server is configured), then the attributions.
+pub fn view<'a>(rageshake: bool) -> Element<'a, Message> {
     let tokens = theme::active();
-    column![
+    let mut items: Vec<Element<'a, Message>> = vec![
         heading(&tokens, t!("w11-help-title")),
         heading(&tokens, t!("w11-help-versions")),
         row![
@@ -46,15 +50,41 @@ pub fn view<'a>() -> Element<'a, Message> {
                 .width(Length::Fill),
             button::secondary(&t!("w6-user-settings-copy"), Some(Message::CopyVersion)),
         ]
-        .spacing(tokens.space.x2),
-        heading(&tokens, t!("w11-help-legal")),
-        line(
+        .spacing(tokens.space.x2)
+        .into(),
+    ];
+    if rageshake {
+        items.push(heading(&tokens, t!("w10-rageshake-section")));
+        items.push(line(
             &tokens,
             tokens.colors.text_secondary,
-            t!("w5-emoji-attribution"),
-        ),
-    ]
-    .spacing(tokens.space.x4)
-    .width(Length::Fill)
-    .into()
+            t!("w10-rageshake-introduction"),
+        ));
+        items.push(
+            button::secondary(&t!("w10-rageshake-title"), Some(Message::SubmitDebugLogs)).into(),
+        );
+    }
+    items.push(heading(&tokens, t!("w11-help-legal")));
+    items.push(line(
+        &tokens,
+        tokens.colors.text_secondary,
+        t!("w5-emoji-attribution"),
+    ));
+    column(items)
+        .spacing(tokens.space.x4)
+        .width(Length::Fill)
+        .into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn submit_debug_logs_asks_for_the_dialog() {
+        assert_eq!(
+            update(Message::SubmitDebugLogs),
+            Some(Intent::OpenRageshake)
+        );
+    }
 }
