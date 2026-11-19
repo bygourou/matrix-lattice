@@ -20,4 +20,6 @@ pub mod rageshake;
 pub mod secrets;
 pub mod spellcheck;
 pub mod tray;
+#[cfg(feature = "updater")]
+pub mod updater;
 pub mod window;
