@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use lattice_core::Core;
 use lattice_core::api::settings::{
-    HARDWARE_ACCELERATION, PROXY_URL, SPELL_CHECK, SPELL_CHECK_LANGUAGES,
+    HARDWARE_ACCELERATION, LANGUAGE, PROXY_URL, SPELL_CHECK, SPELL_CHECK_LANGUAGES,
 };
 use lattice_core::ports::CoreConfig;
 use platform::cli::CliArgs;
@@ -89,6 +89,13 @@ fn main() -> anyhow::Result<()> {
     let spell_languages = desktop::stored_languages(
         lattice_core::settings::read_device_value(&paths.data_dir, SPELL_CHECK_LANGUAGES).as_ref(),
     );
+    // The UI language: the saved choice, else the system's (English when neither is usable).
+    let saved_language = lattice_core::settings::read_device_value(&paths.data_dir, LANGUAGE)
+        .and_then(|value| value.as_str().map(str::to_owned));
+    let start_language = ui::i18n::initial_language(saved_language.as_deref());
+    if let Err(err) = ui::i18n::set_language(&start_language) {
+        tracing::warn!(%err, "cannot start in the chosen language");
+    }
     // A proxy is applied when the Matrix clients are built: a change needs a restart. Core ignores
     // a value it cannot use.
     let proxy = lattice_core::settings::read_device_value(&paths.data_dir, PROXY_URL)
