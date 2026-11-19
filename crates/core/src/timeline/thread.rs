@@ -5,7 +5,7 @@ use matrix_sdk::ruma::OwnedEventId;
 use matrix_sdk::ruma::events::AnyMessageLikeEventContent;
 use matrix_sdk_ui::timeline::Timeline;
 
-use crate::api::timeline::{TextFormat, TextKind, TimelineEvt};
+use crate::api::timeline::{Emoticon, TextFormat, TextKind, TimelineEvt};
 use crate::api::{Area, Event, EventId, RequestId, RoomId};
 use crate::ctx::CoreCtx;
 
@@ -21,6 +21,7 @@ pub(super) struct ThreadText {
     pub format: TextFormat,
     pub kind: TextKind,
     pub in_reply_to: Option<EventId>,
+    pub emoticons: Vec<Emoticon>,
 }
 
 /// Handles `TimelineCmd::SendThreadText`: answers `Queued`, or an error when nothing was
@@ -34,6 +35,7 @@ pub(super) async fn send(reg: &Registry, args: ThreadText, ctx: &CoreCtx) {
         format,
         kind,
         in_reply_to,
+        emoticons,
     } = args;
     if body.trim().is_empty() {
         ctx.error(
@@ -51,7 +53,7 @@ pub(super) async fn send(reg: &Registry, args: ThreadText, ctx: &CoreCtx) {
         }
     };
     let result = match registry::thread(reg, ctx, &room, &root).await {
-        Ok(timeline) => queue(&timeline, &body, format, kind, in_reply_to)
+        Ok(timeline) => queue(&timeline, &body, format, kind, in_reply_to, &emoticons)
             .await
             .map_err(Failure::from),
         Err(failure) => Err(failure),
@@ -74,8 +76,9 @@ async fn queue(
     format: TextFormat,
     kind: TextKind,
     in_reply_to: Option<OwnedEventId>,
+    emoticons: &[Emoticon],
 ) -> Result<(), TimelineError> {
-    let content = compose::build(body, format, kind);
+    let content = compose::build(body, format, kind, emoticons);
     match in_reply_to {
         Some(to) => timeline
             .send_reply(content, to)
@@ -164,6 +167,7 @@ mod tests {
                 format: TextFormat::Plain,
                 kind: TextKind::Text,
                 in_reply_to: None,
+                emoticons: Vec::new(),
             },
             &ctx,
         )
@@ -208,6 +212,7 @@ mod tests {
                 format: TextFormat::Markdown,
                 kind: TextKind::Text,
                 in_reply_to: None,
+                emoticons: Vec::new(),
             },
             &ctx,
         )

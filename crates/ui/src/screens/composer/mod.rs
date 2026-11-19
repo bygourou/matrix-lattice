@@ -1987,6 +1987,7 @@ impl State {
                 format,
                 kind,
                 in_reply_to: Some(event.clone()),
+                emoticons: Vec::new(),
             },
             (Mode::Reply { event, .. }, None) => TimelineCmd::Reply {
                 request,
@@ -2004,6 +2005,7 @@ impl State {
                 format,
                 kind,
                 in_reply_to: None,
+                emoticons: Vec::new(),
             },
             (Mode::Normal, None) => TimelineCmd::SendText {
                 request,
@@ -2011,6 +2013,7 @@ impl State {
                 body,
                 format,
                 kind,
+                emoticons: Vec::new(),
             },
         }
     }

@@ -1970,11 +1970,14 @@ mod tests {
 
         crate::timeline::send::handle(
             &reg,
-            request,
-            room.clone(),
-            "hello".to_owned(),
-            TextFormat::Plain,
-            TextKind::Text,
+            crate::timeline::send::NewText {
+                request,
+                room: room.clone(),
+                body: "hello".to_owned(),
+                format: TextFormat::Plain,
+                kind: TextKind::Text,
+                emoticons: Vec::new(),
+            },
             &ctx,
         )
         .await;
@@ -2248,6 +2251,7 @@ mod tests {
                 body: text(),
                 format: TextFormat::Plain,
                 kind: TextKind::Text,
+                emoticons: Vec::new(),
             },
         ));
         let (request, room2) = cmd(RequestId::next());
@@ -2341,6 +2345,7 @@ mod tests {
                 format: TextFormat::Plain,
                 kind: TextKind::Text,
                 in_reply_to: None,
+                emoticons: Vec::new(),
             },
         ));
         out

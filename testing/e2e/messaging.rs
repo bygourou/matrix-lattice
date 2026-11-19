@@ -101,6 +101,7 @@ async fn encrypted_message_reaches_the_other_user() {
         body: BODY.to_owned(),
         format: TextFormat::Plain,
         kind: TextKind::Text,
+        emoticons: Vec::new(),
     }));
     alice
         .wait("the queued message", |event| {

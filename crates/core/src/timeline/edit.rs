@@ -53,7 +53,7 @@ pub(super) async fn reply(reg: &Registry, args: Reply, ctx: &CoreCtx) {
                 }));
             }
             timeline
-                .send_reply(compose::build(&body, format, kind), to)
+                .send_reply(compose::build(&body, format, kind, &[]), to)
                 .await
                 .map(|_handle| ())
                 .map_err(TimelineError::from)
@@ -156,7 +156,7 @@ async fn edit_item(
     format: TextFormat,
 ) -> Result<(), TimelineError> {
     let kind = original_kind(timeline, target).await;
-    let content = EditedContent::RoomMessage(compose::build(body, format, kind));
+    let content = EditedContent::RoomMessage(compose::build(body, format, kind, &[]));
     timeline.edit(target, content).await?;
     Ok(())
 }
