@@ -33,5 +33,7 @@ w10-rageshake-additional-context = Nëse ka kontekst shtesë që mund të ndihmo
 w10-rageshake-send = Dërgo regjistra
 w10-rageshake-cancel = Anuloje
 w10-rageshake-section = Njoftim të metash
+w10-video-mute = Pa Zë
+w10-video-unmute = Ktheji zërin
 w10-voice-cancel = Anuloje
 w10-voice-send = Dërgoje

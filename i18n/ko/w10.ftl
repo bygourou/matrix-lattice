@@ -34,5 +34,7 @@ w10-rageshake-additional-context = 언제, 방 ID, 사용자 ID 등, 문제 분�
 w10-rageshake-send = 로그 보내기
 w10-rageshake-cancel = 취소
 w10-rageshake-section = 버그 신고하기
+w10-video-mute = 음소거
+w10-video-unmute = 음소거 끄기
 w10-voice-cancel = 취소
 w10-voice-send = 보내기

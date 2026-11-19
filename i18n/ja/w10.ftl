@@ -33,5 +33,7 @@ w10-rageshake-additional-context = 実行していたこと、ルームID、ユ�
 w10-rageshake-send = ログを送信
 w10-rageshake-cancel = キャンセル
 w10-rageshake-section = 不具合の報告
+w10-video-mute = ミュート
+w10-video-unmute = ミュート解除
 w10-voice-cancel = キャンセル
 w10-voice-send = 送信

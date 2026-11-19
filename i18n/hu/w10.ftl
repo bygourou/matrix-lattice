@@ -36,5 +36,7 @@ w10-rageshake-additional-context = Ha a hiba felderítésében további adatok i
 w10-rageshake-send = Naplók elküldése
 w10-rageshake-cancel = Mégse
 w10-rageshake-section = Hibajelentés
+w10-video-mute = Némítás
+w10-video-unmute = Némítás visszavonása
 w10-voice-cancel = Mégse
 w10-voice-send = Elküldés

@@ -33,5 +33,7 @@ w10-rageshake-additional-context = 如果有其他有助於釐清問題的情境
 w10-rageshake-send = 傳送紀錄檔
 w10-rageshake-cancel = 取消
 w10-rageshake-section = 錯誤回報
+w10-video-mute = 靜音
+w10-video-unmute = 解除靜音
 w10-voice-cancel = 取消
 w10-voice-send = 傳送

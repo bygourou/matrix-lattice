@@ -32,5 +32,7 @@ w10-rageshake-additional-context = Alle verdere informatie die zou kunnen helpen
 w10-rageshake-send = Logs versturen
 w10-rageshake-cancel = Annuleer
 w10-rageshake-section = Bug meldingen
+w10-video-mute = Dempen
+w10-video-unmute = Niet dempen
 w10-voice-cancel = Annuleer
 w10-voice-send = Versturen

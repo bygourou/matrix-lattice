@@ -29,5 +29,7 @@ w10-rageshake-additional-context = اگر زمینه دیگری وجود دار�
 w10-rageshake-send = ارسال گزارش‌ها
 w10-rageshake-cancel = لغو
 w10-rageshake-section = گزارش مشکل
+w10-video-mute = سکوت
+w10-video-unmute = صدادار
 w10-voice-cancel = لغو
 w10-voice-send = ارسال

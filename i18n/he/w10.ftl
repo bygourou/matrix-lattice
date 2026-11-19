@@ -29,5 +29,7 @@ w10-rageshake-additional-context = אם ישנו הקשר נוסף שיעזור 
 w10-rageshake-send = שלח יומנים
 w10-rageshake-cancel = ביטול
 w10-rageshake-section = דיווח על תקלות ובאגים
+w10-video-mute = השתק
+w10-video-unmute = בטל השתקה
 w10-voice-cancel = ביטול
 w10-voice-send = שלח

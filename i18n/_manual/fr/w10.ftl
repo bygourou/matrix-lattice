@@ -231,6 +231,12 @@ w10-voice-pause = Mettre en pause le message vocal
 w10-audio-play = Lire l’audio
 w10-audio-pause = Mettre en pause l’audio
 w10-audio-time = { $position } / { $duration }
+# Lecteur vidéo (M2a) : commandes de lecture, son, et position / durée de la vidéo.
+w10-video-play = Lire la vidéo
+w10-video-pause = Mettre la vidéo en pause
+w10-video-mute = Couper le son
+w10-video-unmute = Rétablir le son
+w10-video-time = { $position } / { $duration }
 # Enregistrement vocal (M1d-b) : barre du compositeur pendant l’enregistrement.
 w10-voice-recording = Enregistrement…
 w10-voice-cancel = Annuler

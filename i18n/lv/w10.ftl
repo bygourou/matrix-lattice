@@ -33,5 +33,7 @@ w10-rageshake-additional-context = Ja ir papildu konteksts, kas varētu palīdz�
 w10-rageshake-send = Nosūtīt logfailus
 w10-rageshake-cancel = Atcelt
 w10-rageshake-section = Ziņošana par kļūdām
+w10-video-mute = Apklusināt
+w10-video-unmute = Pārtraukt apklusināšanu
 w10-voice-cancel = Atcelt
 w10-voice-send = Sūtīt
