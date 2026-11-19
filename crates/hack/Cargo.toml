@@ -18,7 +18,7 @@ cbc = { version = "=0.2.1", default-features = false, features = ["alloc", "bloc
 crossbeam-utils = { version = "=0.8.23", default-features = false, features = ["default", "std"] }
 futures = { version = "=0.3.34", default-features = false, features = ["alloc", "async-await", "default", "executor", "futures-executor", "std", "thread-pool"] }
 futures-channel = { version = "=0.3.34", default-features = false, features = ["alloc", "default", "futures-sink", "sink", "std"] }
-futures-executor = { version = "=0.3.34", default-features = false, features = ["std", "thread-pool"] }
+futures-executor = { version = "=0.3.34", default-features = false, features = ["default", "std", "thread-pool"] }
 futures-io = { version = "=0.3.34", default-features = false, features = ["default", "std"] }
 futures-util = { version = "=0.3.34", default-features = false, features = ["alloc", "async-await", "async-await-macro", "channel", "default", "futures-channel", "futures-io", "futures-macro", "futures-sink", "io", "memchr", "sink", "slab", "std"] }
 half = { version = "=2.7.1", default-features = false, features = ["alloc", "default", "num-traits", "std"] }
