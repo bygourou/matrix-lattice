@@ -1,19 +1,27 @@
-//! Voice messages, codec side: no device I/O here. A recording (PCM) becomes an Ogg Opus
-//! file with its duration and waveform; any common audio file becomes mono PCM for playback.
+//! Voice messages. The codec (no device I/O): a recording (PCM) becomes an Ogg Opus file with
+//! its duration and waveform; any common audio file becomes mono PCM for playback. The device
+//! side: `stream` holds the recorder and player traits, `cpal_io` their cpal implementation.
 //!
-//! Compiled only with the `audio` feature (libopus, symphonia).
+//! Compiled only with the `audio` feature (libopus, symphonia, cpal).
 
 use std::fmt;
 use std::time::Duration;
 
+pub mod cpal_io;
 pub mod decode;
 pub mod encode;
 pub mod ogg;
+pub mod stream;
 pub mod waveform;
 
+pub use cpal_io::{CpalPlayer, CpalRecorder};
 pub use decode::decode;
 pub use encode::VoiceEncoder;
 pub use ogg::{OggOpusWriter, crc32};
+pub use stream::{
+    MemoryPlayer, MemoryRecorder, Playback, PlaybackStatus, Player, Recorder, Recording,
+    RecordingStatus,
+};
 pub use waveform::waveform;
 
 /// Sample rate of the Opus stream, in Hz. Opus always decodes at 48 kHz.
@@ -41,6 +49,10 @@ pub enum AudioError {
     /// No audio was recorded or decoded.
     #[error("no audio")]
     Empty,
+    /// No microphone or speaker could be used: none is installed, or the stream would not
+    /// start (busy, permission, unsupported format). Never names the device.
+    #[error("audio device: {0}")]
+    Device(String),
 }
 
 /// A finished voice recording, ready to upload.
