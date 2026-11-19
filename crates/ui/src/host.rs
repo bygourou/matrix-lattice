@@ -160,6 +160,80 @@ impl std::fmt::Debug for RageshakeReport {
     }
 }
 
+/// Status of a recording in progress.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct RecordingProgress {
+    /// Length recorded so far, in milliseconds.
+    pub duration_ms: u64,
+    /// Loudness of the latest frame, in `0..=1`, for the live meter.
+    pub level: f32,
+    /// The recording reached its maximum length: the UI stops it now.
+    pub full: bool,
+}
+
+/// A finished voice recording, ready to upload.
+#[derive(Clone, PartialEq)]
+pub struct RecordedVoice {
+    /// The Ogg Opus file. Never printed by `Debug`.
+    pub ogg: Vec<u8>,
+    /// Length of the recorded audio, in milliseconds.
+    pub duration_ms: u64,
+    /// The bars of the waveform, each in `0..=1`.
+    pub waveform: Vec<f32>,
+}
+
+impl std::fmt::Debug for RecordedVoice {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RecordedVoice")
+            .field("ogg", &format_args!("{} bytes", self.ogg.len()))
+            .field("duration_ms", &self.duration_ms)
+            .field("waveform_len", &self.waveform.len())
+            .finish()
+    }
+}
+
+/// Status of a playback.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct PlaybackProgress {
+    /// Position of the playback head, in milliseconds.
+    pub position_ms: u64,
+    /// Length of the audio, in milliseconds.
+    pub duration_ms: u64,
+    /// Not paused and not finished.
+    pub playing: bool,
+    /// The audio ran out. A seek brings the playback back.
+    pub finished: bool,
+}
+
+/// A recording in progress, held by the UI until it stops or cancels it. Polled from the UI
+/// thread: `progress` is cheap.
+pub trait HostRecording: Send {
+    /// Current state.
+    fn progress(&self) -> RecordingProgress;
+    /// Ends the recording and returns the voice message. `Err` carries the message to show.
+    fn stop(self: Box<Self>) -> Result<RecordedVoice, String>;
+    /// Ends the recording and discards the audio.
+    fn cancel(self: Box<Self>);
+}
+
+/// A playback in progress, held by the UI until it stops it. Polled from the UI thread:
+/// `progress` is cheap.
+pub trait HostPlayback: Send {
+    /// Current state.
+    fn progress(&self) -> PlaybackProgress;
+    /// Silences the output, keeping the position.
+    fn pause(&self);
+    /// Resumes after `pause`.
+    fn resume(&self);
+    /// Moves the playback head to `position_ms`, clamped to the length. Also clears `finished`.
+    fn seek(&self, position_ms: u64);
+    /// Stops the sound and releases the speaker.
+    fn stop(self: Box<Self>);
+}
+
+/// The message of the voice calls of a build without audio support.
+const UNSUPPORTED_AUDIO: &str = "voice messages are not supported in this build";
+
 /// The OS services the UI uses, given to [`crate::run`]. Headless when built with
 /// [`Default`]: no events, no-op callbacks, no clipboard image.
 pub struct Host {
@@ -218,7 +292,21 @@ pub struct Host {
     /// Uploads the report with the recent logs. `Err` carries the message to show. Does not block.
     pub submit_rageshake:
         Arc<dyn Fn(RageshakeReport) -> DialogFuture<Result<(), String>> + Send + Sync>,
+    /// Whether voice recording and playback work in this build; false without the `audio` feature.
+    pub audio_supported: bool,
+    /// Opens the microphone chosen in settings (the default one when none is chosen) and starts a
+    /// recording. Blocking: the UI calls it on `spawn_blocking`.
+    pub start_recording: Arc<StartRecordingFn>,
+    /// Decodes the bytes (Ogg Opus, mp3, m4a...) and starts playing them on the speaker chosen in
+    /// settings. Blocking: the UI calls it on `spawn_blocking`.
+    pub play_audio: Arc<PlayAudioFn>,
 }
+
+/// Opens a microphone and starts a recording: see [`Host::start_recording`].
+pub type StartRecordingFn = dyn Fn() -> Result<Box<dyn HostRecording>, String> + Send + Sync;
+
+/// Decodes and plays audio bytes: see [`Host::play_audio`].
+pub type PlayAudioFn = dyn Fn(Vec<u8>) -> Result<Box<dyn HostPlayback>, String> + Send + Sync;
 
 /// Writes a file readable by the current user only: see [`Host::write_private_file`].
 pub type PrivateFileWriter = dyn Fn(&Path, &[u8]) -> std::io::Result<()> + Send + Sync;
@@ -264,6 +352,41 @@ impl Default for Host {
                     Box::pin(async { Err("no bug report server".to_owned()) });
                 failed
             }),
+            audio_supported: false,
+            start_recording: Arc::new(|| -> Result<Box<dyn HostRecording>, String> {
+                Err(UNSUPPORTED_AUDIO.to_owned())
+            }),
+            play_audio: Arc::new(|_: Vec<u8>| -> Result<Box<dyn HostPlayback>, String> {
+                Err(UNSUPPORTED_AUDIO.to_owned())
+            }),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn recorded_voice_debug_hides_bytes() {
+        let voice = RecordedVoice {
+            ogg: vec![0x4f, 0x67, 0x67, 0x53],
+            duration_ms: 1500,
+            waveform: vec![0.5; 3],
+        };
+        let text = format!("{voice:?}");
+        assert!(text.contains("4 bytes"));
+        assert!(text.contains("duration_ms: 1500"));
+        assert!(!text.contains("[79"));
+    }
+
+    #[test]
+    fn default_host_has_no_audio() {
+        let host = Host::default();
+        assert!(!host.audio_supported);
+        let recording = (host.start_recording)();
+        assert!(recording.is_err());
+        let playback = (host.play_audio)(Vec::new());
+        assert!(playback.is_err());
     }
 }
