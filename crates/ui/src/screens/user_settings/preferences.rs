@@ -6,15 +6,19 @@
 //! A change is optimistic: the switch shows the new value at once and the write is kept in
 //! `pending` until the core answers it. A refused write shows the stored value again and the error
 //! line. One write per key is in flight: the switch of that key is disabled meanwhile.
+//!
+//! The first row of the Preferences tab is the UI language: a dropdown that switches the app at
+//! once and saves the choice as a device setting ([`LANGUAGE`]).
 
 use std::collections::BTreeMap;
+use std::fmt;
 
 use iced::Element;
 use iced::widget::column;
 use lattice_core::api::settings::{
     ALL_ROOMS_IN_HOME, ALWAYS_SHOW_TIMESTAMPS, AUTO_REPLACE_EMOJI, AUTOPLAY_GIFS, AUTOPLAY_VIDEO,
     BIG_EMOJI, BoolSetting, CTRL_ENTER_TO_SEND, CTRL_F_FOR_SEARCH, EXPAND_CODE_BY_DEFAULT,
-    INSERT_TRAILING_COLON, PROMPT_BEFORE_INVITE_UNKNOWN, SCROLL_TO_BOTTOM_ON_SEND,
+    INSERT_TRAILING_COLON, LANGUAGE, PROMPT_BEFORE_INVITE_UNKNOWN, SCROLL_TO_BOTTOM_ON_SEND,
     SEND_READ_RECEIPTS, SEND_TYPING_NOTIFICATIONS, SHOW_AVATAR_CHANGES, SHOW_CHAT_EFFECTS,
     SHOW_CODE_LINE_NUMBERS, SHOW_DISPLAYNAME_CHANGES, SHOW_JOIN_LEAVES, SHOW_NSFW_PUBLIC_ROOMS,
     SHOW_PILL_AVATAR, SHOW_READ_RECEIPTS, SHOW_REDACTIONS, SHOW_STICKERS_BUTTON,
@@ -27,10 +31,10 @@ use lattice_core::api::{Command, Event, RequestId};
 use serde_json::{Value, json};
 
 use super::{heading, line};
-use crate::i18n::tr;
+use crate::i18n::{self, tr};
 use crate::t;
 use crate::theme::{self, Tokens};
-use crate::widgets::{button, toggle};
+use crate::widgets::{button, dropdown, toggle};
 
 /// A section of the Preferences tab: the heading (an ftl key), an optional explanation under it
 /// (an ftl key), and the switches with their label (an ftl key).
@@ -192,7 +196,7 @@ enum Status {
 struct Pending {
     request: RequestId,
     key: &'static str,
-    value: bool,
+    value: Value,
 }
 
 /// Tab messages.
@@ -202,6 +206,40 @@ pub enum Message {
     Retry,
     /// Turns a switch on or off.
     Toggle(BoolSetting, bool),
+    /// Chooses the UI language, by its tag.
+    SetLanguage(String),
+}
+
+/// A language of the Language dropdown: its tag, and its endonym as the label.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct LanguageChoice {
+    tag: &'static str,
+    name: &'static str,
+}
+
+impl fmt::Display for LanguageChoice {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.name)
+    }
+}
+
+/// The languages the dropdown offers, in the order of [`i18n::languages`].
+fn language_options() -> Vec<LanguageChoice> {
+    i18n::languages()
+        .iter()
+        .map(|language| LanguageChoice {
+            tag: language.tag,
+            name: language.name,
+        })
+        .collect()
+}
+
+/// The option of the current UI language: the one the dropdown shows.
+fn current_choice(options: &[LanguageChoice]) -> Option<LanguageChoice> {
+    options
+        .iter()
+        .find(|choice| choice.tag == i18n::current_language())
+        .cloned()
 }
 
 impl State {
@@ -229,7 +267,7 @@ impl State {
     /// The shown value of a switch: the value of a write in flight, else the stored value.
     pub fn value(&self, setting: BoolSetting) -> bool {
         match self.pending.iter().find(|write| write.key == setting.key) {
-            Some(write) => write.value,
+            Some(write) => setting.read(Some(&write.value)),
             None => {
                 let stored = match level_of(setting) {
                     SettingLevel::Device => &self.device_values,
@@ -340,7 +378,36 @@ impl State {
         match message {
             Message::Retry => self.load(outbox),
             Message::Toggle(setting, on) => self.toggle(setting, on, outbox),
+            Message::SetLanguage(tag) => self.set_language(&tag, outbox),
         }
+    }
+
+    /// Switches the UI language at once and queues the write of the choice as a device setting.
+    /// The current language, or an unknown tag, queues nothing. A refused write shows the error
+    /// line; the switch stays.
+    fn set_language(&mut self, tag: &str, outbox: &mut Vec<Command>) {
+        if tag.eq_ignore_ascii_case(i18n::current_language()) {
+            return;
+        }
+        if let Err(err) = i18n::set_language(tag) {
+            tracing::warn!(%err, "cannot switch the language");
+            return;
+        }
+        // The table's spelling of the tag, whatever the case of `tag`.
+        let tag = i18n::current_language();
+        self.save_failed = false;
+        let request = RequestId::next();
+        self.pending.push(Pending {
+            request,
+            key: LANGUAGE,
+            value: json!(tag),
+        });
+        outbox.push(Command::Settings(SettingsCmd::Set {
+            request,
+            key: LANGUAGE.to_owned(),
+            level: SettingLevel::Device,
+            value: json!(tag),
+        }));
     }
 
     /// Shows a switch at once and queues its write. A switch with a write in flight, or one that
@@ -357,7 +424,7 @@ impl State {
         self.pending.push(Pending {
             request,
             key: setting.key,
-            value: on,
+            value: json!(on),
         });
         outbox.push(Command::Settings(SettingsCmd::Set {
             request,
@@ -423,11 +490,11 @@ impl State {
     }
 }
 
-/// The items of the Preferences tab: one block per section of [`SECTIONS`].
+/// The items of the Preferences tab: the Language row, then one block per section of [`SECTIONS`].
 fn preferences_items<'a>(state: &'a State, tokens: &Tokens) -> Vec<Element<'a, Message>> {
-    SECTIONS
-        .iter()
-        .map(|(title, explanation, switches)| {
+    let language: Element<'a, Message> = language_row(tokens);
+    std::iter::once(language)
+        .chain(SECTIONS.iter().map(|(title, explanation, switches)| {
             let mut block: Vec<Element<'a, Message>> = vec![heading(tokens, tr(title))];
             if let Some(explanation) = explanation {
                 block.push(line(tokens, tokens.colors.text_secondary, tr(explanation)));
@@ -439,8 +506,25 @@ fn preferences_items<'a>(state: &'a State, tokens: &Tokens) -> Vec<Element<'a, M
                     .map(|(setting, label)| state.switch(*setting, label)),
             );
             column(block).spacing(tokens.space.x2).into()
-        })
+        }))
         .collect()
+}
+
+/// The Language row: its label, and the dropdown of the shipped languages, showing the current one.
+fn language_row<'a>(tokens: &Tokens) -> Element<'a, Message> {
+    let options = language_options();
+    let selected = current_choice(&options);
+    column(vec![
+        heading(tokens, t!("w11-preferences-language")),
+        dropdown::dropdown(
+            options,
+            selected,
+            &t!("w11-preferences-language"),
+            |choice: LanguageChoice| Message::SetLanguage(choice.tag.to_owned()),
+        ),
+    ])
+    .spacing(tokens.space.x2)
+    .into()
 }
 
 /// The items of the Sidebar tab: the spaces to show, and the switch of Home.
@@ -772,6 +856,7 @@ mod tests {
             keys.extend(explanation.iter());
             keys.extend(switches.iter().map(|(_, label)| *label));
         }
+        keys.push("w11-preferences-language");
         keys.extend([
             "w11-sidebar-title",
             "w11-sidebar-explain",
@@ -854,5 +939,100 @@ mod tests {
         assert_eq!(key, ALL_ROOMS_IN_HOME.key);
         assert_eq!(level, SettingLevel::Account);
         assert_eq!(value, json!(true));
+    }
+
+    #[test]
+    fn language_dropdown_lists_shipped_languages() {
+        let _isolation = i18n::isolate_for_tests();
+        let options = language_options();
+        let tags: Vec<&str> = options.iter().map(|choice| choice.tag).collect();
+        let shipped: Vec<&str> = i18n::languages()
+            .iter()
+            .map(|language| language.tag)
+            .collect();
+        assert_eq!(tags, shipped);
+        assert!(!tags.contains(&"en-XA"), "the pseudo-locale is for QA");
+        assert_eq!(
+            options.first(),
+            Some(&LanguageChoice {
+                tag: "en",
+                name: "English"
+            })
+        );
+        let french = options.iter().find(|choice| choice.tag == "fr");
+        assert_eq!(french.map(ToString::to_string).as_deref(), Some("Français"));
+        assert!(
+            options
+                .iter()
+                .all(|choice| i18n::language_name(choice.tag) == Some(choice.name))
+        );
+        let selected = current_choice(&options);
+        assert_eq!(selected.map(|choice| choice.name), Some("English"));
+        i18n::set_language("fr").ok();
+        let selected = current_choice(&options);
+        assert_eq!(selected.map(|choice| choice.name), Some("Français"));
+    }
+
+    #[test]
+    fn set_language_switches_and_saves_device_setting() {
+        let _isolation = i18n::isolate_for_tests();
+        let mut state = loaded(&[]);
+        let mut outbox = Vec::new();
+
+        state.update(Message::SetLanguage("fr".to_owned()), &mut outbox);
+
+        assert_eq!(i18n::current_language(), "fr");
+        let (_, key, level, value) = only_set(&outbox);
+        assert_eq!(key, LANGUAGE);
+        assert_eq!(level, SettingLevel::Device);
+        assert_eq!(value, json!("fr"));
+    }
+
+    #[test]
+    fn set_language_same_does_nothing() {
+        let _isolation = i18n::isolate_for_tests();
+        let mut state = loaded(&[]);
+        let mut outbox = Vec::new();
+        let before = i18n::revision();
+
+        state.update(Message::SetLanguage("en".to_owned()), &mut outbox);
+
+        assert!(outbox.is_empty(), "{outbox:?}");
+        assert!(state.pending.is_empty());
+        assert_eq!(i18n::revision(), before);
+        assert_eq!(i18n::current_language(), "en");
+    }
+
+    #[test]
+    fn set_language_unknown_tag_keeps_current_and_saves_nothing() {
+        let _isolation = i18n::isolate_for_tests();
+        let mut state = loaded(&[]);
+        let mut outbox = Vec::new();
+        let before = i18n::revision();
+
+        state.update(Message::SetLanguage("xx-YY".to_owned()), &mut outbox);
+
+        assert_eq!(i18n::current_language(), "en");
+        assert_eq!(i18n::revision(), before);
+        assert!(outbox.is_empty(), "{outbox:?}");
+        assert!(state.pending.is_empty());
+    }
+
+    #[test]
+    fn failed_language_write_shows_save_failed() {
+        let _isolation = i18n::isolate_for_tests();
+        let mut state = loaded(&[]);
+        let mut outbox = Vec::new();
+        state.update(Message::SetLanguage("fr".to_owned()), &mut outbox);
+        let (request, _, _, _) = only_set(&outbox);
+
+        state.on_event(&Event::Error {
+            area: Area::Settings,
+            request: Some(request),
+            kind: ErrorKind::Forbidden,
+        });
+
+        assert!(state.save_failed);
+        assert!(state.pending.is_empty());
     }
 }

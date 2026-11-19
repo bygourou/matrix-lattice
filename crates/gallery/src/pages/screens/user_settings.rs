@@ -1983,6 +1983,8 @@ mod tests {
     #[test]
     fn preferences_shows_the_sections() {
         let out = dump("preferences");
+        // The dropdown's selected text is drawn by the renderer, so the dump shows only the label.
+        assert!(out.contains("Language"), "{out}");
         assert!(out.contains("Spaces"), "{out}");
         assert!(out.contains("Presence"), "{out}");
         assert!(

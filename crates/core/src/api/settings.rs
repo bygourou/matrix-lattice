@@ -143,6 +143,10 @@ pub const VIDEO_INPUT_DEVICE: &str = "webrtc_videoinput";
 /// change.
 pub const PROXY_URL: &str = "Lattice.proxyUrl";
 
+/// Device-level string, element-web's key: the UI language (a BCP-47 tag such as "fr", "pt-BR").
+/// Absent means the system language.
+pub const LANGUAGE: &str = "language";
+
 /// A proxy setting that cannot be used. The messages never show the URL: it may hold a password.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum ProxyError {

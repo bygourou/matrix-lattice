@@ -575,9 +575,20 @@ platform): small commits, expect main merged back often.
   Gaps: bridge avatars not drawn, channel URL not a link; closing the report dialog by its backdrop
   while sending drops the leave/ignore (Cancel is disabled meanwhile); no loading/failed gallery
   fixtures for bridges; a report click while another dialog is open does nothing.
-- [ ] **F60 Translations** (5.11b): `tools/import_element_i18n.py` imports element-web strings
+- [x] **F60 Translations** (5.11b): `tools/import_element_i18n.py` imports element-web strings
   (D14 pin) for the keys we use into Fluent `i18n/<lang>/`; language setting in Settings → General.
   French complete at least; every language Element ships if the import is generic.
+  Done: the importer matches our English messages to element-web keys by English text (variables
+  by position, `$count` selects against Element plurals), writes `i18n/<tag>/<ws>.ftl` for the 40
+  languages Element ships (fr 663, de 661, es 611 of 1583 imported) and regenerates
+  `ui/src/i18n/langs.rs` (endonyms, he/fa RTL); hand translations live in `i18n/_manual/<tag>/`
+  and win over imports (`--check` for CI). French is complete (920 by hand). Language dropdown at
+  the top of Settings → Preferences (Element's "Language and region" place; we have no General tab):
+  switches at once, saved as the device setting `language`; the app starts in it, else the system
+  language. Gaps: other languages fall back to English for unmatched strings; selects keyed on
+  numbers (`w6-tile-summary-*`) are never imported; RTL layout is still a flag (Fluent isolation
+  off, iced does not mirror); nothing gates French completeness when new English keys land (rerun
+  the importer and add them to `i18n/_manual/fr/`).
 - [ ] **F61 Custom emoji, sending** (3.19 rest): MSC2545 image packs (user, room,
   `im.ponies.emote_rooms`), picker tab, `:shortcode:` autocomplete, send as `data-mx-emoticon` and
   as reactions.

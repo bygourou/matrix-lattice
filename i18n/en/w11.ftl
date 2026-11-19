@@ -284,6 +284,7 @@ w11-voice-refresh = Refresh devices
 w11-preferences-loading = Loading preferences…
 w11-preferences-load-failed = The preferences could not be loaded.
 w11-preferences-retry = Try again
+w11-preferences-language = Language
 w11-preferences-error = Could not save the change. Try again.
 w11-preferences-section-spaces = Spaces
 w11-preferences-all-rooms-in-home = Show all rooms in Home
