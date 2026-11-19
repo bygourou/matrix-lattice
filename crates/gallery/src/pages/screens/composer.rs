@@ -24,7 +24,8 @@ use crate::registry::{Page, PageMsg, PageView};
 /// composer of a thread: the attach menu offers only a poll), `formatting` (the format bar shown, with "hello"
 /// selected in "say hello"), `no_room` (no joined room open: nothing shown), `spelling` (the
 /// spelling popover open on the misspelled "Teh", with its replacements) and `spelling_none` (the
-/// same, for a word with no replacement).
+/// same, for a word with no replacement), `recording` (a voice message recorded: the recording bar
+/// shows in place of the field).
 pub fn page() -> Page {
     Page {
         name: "composer_area",
@@ -39,6 +40,7 @@ pub fn page() -> Page {
             "no_room",
             "spelling",
             "spelling_none",
+            "recording",
         ],
         build,
     }
@@ -52,6 +54,7 @@ fn build(fixture: &str) -> Box<dyn PageView> {
     match fixture {
         "spelling" => spelling(&mut state, true),
         "spelling_none" => spelling(&mut state, false),
+        "recording" => state.set_recording(Some(fixtures::recording())),
         "with_text" => type_text(&mut state, "Draft, not sent yet"),
         "replying" => {
             let _ = state.reply_to(&fixtures::alice_message());
@@ -208,6 +211,14 @@ mod tests {
             log.iter().any(|line| line.contains("Draft, not sent yet")),
             "{log:?}"
         );
+    }
+
+    #[test]
+    fn recording_shows_the_bar_with_the_time() {
+        let out = dump("recording");
+        assert!(out.contains("0:12"), "{out}");
+        assert!(out.contains("Cancel"), "{out}");
+        assert!(out.contains("Send"), "{out}");
     }
 
     #[test]

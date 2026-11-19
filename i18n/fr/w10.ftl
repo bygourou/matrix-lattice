@@ -242,3 +242,6 @@ w10-rageshake-cancel = Annuler
 w10-rageshake-section = Signalement d’anomalies
 w10-voice-play = Lire le message vocal
 w10-voice-pause = Mettre en pause le message vocal
+w10-voice-recording = Enregistrement…
+w10-voice-cancel = Annuler
+w10-voice-send = Envoyer

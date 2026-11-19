@@ -36,3 +36,5 @@ w10-rageshake-additional-context = Если есть дополнительны�
 w10-rageshake-send = Отправить журналы
 w10-rageshake-cancel = Отмена
 w10-rageshake-section = Сообщить об ошибке
+w10-voice-cancel = Отмена
+w10-voice-send = Отправить

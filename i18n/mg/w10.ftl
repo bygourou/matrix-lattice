@@ -32,3 +32,5 @@ w10-rageshake-additional-context = Raha misy teny manodidina fanampiny hanampy a
 w10-rageshake-send = Andefa ireo gazety
 w10-rageshake-cancel = Hanafoana
 w10-rageshake-section = Tatitra momba ny bibikely
+w10-voice-cancel = Hanafoana
+w10-voice-send = Alefaso

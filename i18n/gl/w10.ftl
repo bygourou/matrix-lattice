@@ -30,3 +30,5 @@ w10-rageshake-additional-context = Se hai contexto que cres que axudaría a anal
 w10-rageshake-send = Enviar informes
 w10-rageshake-cancel = Cancelar
 w10-rageshake-section = Informar de fallos
+w10-voice-cancel = Cancelar
+w10-voice-send = Enviar

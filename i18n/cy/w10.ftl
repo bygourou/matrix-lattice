@@ -33,3 +33,5 @@ w10-rageshake-additional-context = Os oes cyd-destun ychwanegol a fyddai'n helpu
 w10-rageshake-send = Anfon logiau
 w10-rageshake-cancel = Canslo
 w10-rageshake-section = Adrodd gwallau
+w10-voice-cancel = Canslo
+w10-voice-send = Anfon

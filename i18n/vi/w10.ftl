@@ -33,3 +33,5 @@ w10-rageshake-additional-context = Nếu có ngữ cảnh bổ sung có thể gi
 w10-rageshake-send = Gửi nhật ký
 w10-rageshake-cancel = Huỷ bỏ
 w10-rageshake-section = Báo cáo lỗi
+w10-voice-cancel = Huỷ bỏ
+w10-voice-send = Gửi

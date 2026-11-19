@@ -30,3 +30,5 @@ w10-rageshake-additional-context = Jei yra papildomo konteksto, kuris padėtų a
 w10-rageshake-send = Siųsti žurnalus
 w10-rageshake-cancel = Atšaukti
 w10-rageshake-section = Pranešti apie klaidą
+w10-voice-cancel = Atšaukti
+w10-voice-send = Siųsti

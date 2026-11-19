@@ -36,3 +36,5 @@ w10-rageshake-additional-context = Wenn es mehr Informationen für die Auswertun
 w10-rageshake-send = Protokolldateien übermitteln
 w10-rageshake-cancel = Abbrechen
 w10-rageshake-section = Fehler melden
+w10-voice-cancel = Abbrechen
+w10-voice-send = Senden

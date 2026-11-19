@@ -268,3 +268,8 @@ w10-rageshake-section = Bug reporting
 ## Voice message tile (M1d)
 w10-voice-play = Play voice message
 w10-voice-pause = Pause voice message
+
+## Voice recording composer (M1d-b)
+w10-voice-recording = Recording…
+w10-voice-cancel = Cancel
+w10-voice-send = Send
