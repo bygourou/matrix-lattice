@@ -32,11 +32,11 @@ while :; do
       export MOLD_JOBS=${MOLD_JOBS:-1} RUST_TEST_THREADS=${RUST_TEST_THREADS:-4}
       cmd=(nice -n 19 ionice -c 3 cargo "$@")
       if command -v systemd-run >/dev/null && systemd-run --user --scope -q true 2>/dev/null; then
-        cmd=(systemd-run --user --scope -q -p "MemoryMax=${LATTICE_BUILD_MEM:-5G}" \
-             -p MemorySwapMax=1G -p "CPUQuota=${LATTICE_BUILD_CPU:-200%}" "${cmd[@]}")
+        cmd=(systemd-run --user --scope -q -p "MemoryMax=${LATTICE_BUILD_MEM:-4G}" \
+             -p MemorySwapMax=512M -p "CPUQuota=${LATTICE_BUILD_CPU:-200%}" "${cmd[@]}")
       fi
       "${cmd[@]}"; status=$?
-      [ $status -eq 137 ] && echo "tools/cargo: build killed at the ${LATTICE_BUILD_MEM:-9G} memory cap (lower LATTICE_BUILD_JOBS or build one crate)" >&2
+      [ $status -eq 137 ] && echo "tools/cargo: build killed at the ${LATTICE_BUILD_MEM:-4G} memory cap (lower LATTICE_BUILD_JOBS or build one crate)" >&2
       exit $status
     fi
     exec {fd}>&-
