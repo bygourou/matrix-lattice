@@ -275,11 +275,14 @@ mod tests {
         let room = RoomId::from(ROOM);
         send::handle(
             &reg,
-            RequestId::next(),
-            room.clone(),
-            "hello".to_owned(),
-            TextFormat::Plain,
-            TextKind::Text,
+            send::NewText {
+                request: RequestId::next(),
+                room: room.clone(),
+                body: "hello".to_owned(),
+                format: TextFormat::Plain,
+                kind: TextKind::Text,
+                emoticons: Vec::new(),
+            },
             &ctx,
         )
         .await;
@@ -344,11 +347,14 @@ mod tests {
         let room = RoomId::from(ROOM);
         send::handle(
             &reg,
-            RequestId::next(),
-            room.clone(),
-            "hello".to_owned(),
-            TextFormat::Plain,
-            TextKind::Text,
+            send::NewText {
+                request: RequestId::next(),
+                room: room.clone(),
+                body: "hello".to_owned(),
+                format: TextFormat::Plain,
+                kind: TextKind::Text,
+                emoticons: Vec::new(),
+            },
             &ctx,
         )
         .await;
@@ -456,11 +462,14 @@ mod tests {
 
         send::handle(
             &Registry::default(),
-            RequestId::next(),
-            RoomId::from(ROOM),
-            "hello".to_owned(),
-            TextFormat::Plain,
-            TextKind::Text,
+            send::NewText {
+                request: RequestId::next(),
+                room: RoomId::from(ROOM),
+                body: "hello".to_owned(),
+                format: TextFormat::Plain,
+                kind: TextKind::Text,
+                emoticons: Vec::new(),
+            },
             &ctx,
         )
         .await;
@@ -508,11 +517,14 @@ mod tests {
 
         send::handle(
             &Registry::default(),
-            RequestId::next(),
-            RoomId::from(ROOM),
-            "hello".to_owned(),
-            TextFormat::Plain,
-            TextKind::Text,
+            send::NewText {
+                request: RequestId::next(),
+                room: RoomId::from(ROOM),
+                body: "hello".to_owned(),
+                format: TextFormat::Plain,
+                kind: TextKind::Text,
+                emoticons: Vec::new(),
+            },
             &ctx,
         )
         .await;

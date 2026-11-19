@@ -6,6 +6,7 @@ mod compose;
 mod draft;
 mod edit;
 mod error;
+mod image_packs;
 mod item;
 mod jump;
 mod key;
@@ -16,6 +17,7 @@ mod reactions;
 mod receipts;
 mod registry;
 mod room_lists;
+mod sanitize;
 mod send;
 mod state;
 pub(crate) mod taps;
@@ -67,7 +69,18 @@ impl AreaHandler for TimelineHandler {
                 body,
                 format,
                 kind,
-            } => send::handle(&self.registry, request, room, body, format, kind, ctx).await,
+                emoticons,
+            } => {
+                let text = send::NewText {
+                    request,
+                    room,
+                    body,
+                    format,
+                    kind,
+                    emoticons,
+                };
+                send::handle(&self.registry, text, ctx).await
+            }
             TimelineCmd::RetrySend { request, room, key } => {
                 queue::retry(&self.registry, request, room, key, ctx).await
             }
@@ -260,6 +273,7 @@ impl AreaHandler for TimelineHandler {
                 format,
                 kind,
                 in_reply_to,
+                emoticons,
             } => {
                 let text = thread::ThreadText {
                     request,
@@ -269,6 +283,7 @@ impl AreaHandler for TimelineHandler {
                     format,
                     kind,
                     in_reply_to,
+                    emoticons,
                 };
                 thread::send(&self.registry, text, ctx).await
             }
@@ -318,6 +333,9 @@ impl AreaHandler for TimelineHandler {
                 room,
                 thread,
             } => draft::load(request, room, thread, ctx).await,
+            TimelineCmd::GetImagePacks { request, room } => {
+                image_packs::get(request, room, ctx).await
+            }
         }
     }
 

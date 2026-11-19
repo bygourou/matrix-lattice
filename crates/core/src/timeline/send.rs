@@ -3,11 +3,21 @@
 use matrix_sdk::ruma::events::AnyMessageLikeEventContent;
 use matrix_sdk_ui::timeline::Timeline;
 
-use crate::api::timeline::{TextFormat, TextKind, TimelineEvt};
+use crate::api::timeline::{Emoticon, TextFormat, TextKind, TimelineEvt};
 use crate::api::{Area, ErrorKind, Event, RequestId, RoomId};
 use crate::ctx::CoreCtx;
 
 use super::{TimelineError, compose, registry};
+
+/// The fields of `TimelineCmd::SendText`.
+pub(super) struct NewText {
+    pub request: RequestId,
+    pub room: RoomId,
+    pub body: String,
+    pub format: TextFormat,
+    pub kind: TextKind,
+    pub emoticons: Vec<Emoticon>,
+}
 
 /// Queues a text, emote or notice in `timeline`: the local echo appears at once, the
 /// send goes on in the background.
@@ -16,8 +26,9 @@ async fn send_text(
     body: &str,
     format: TextFormat,
     kind: TextKind,
+    emoticons: &[Emoticon],
 ) -> Result<(), TimelineError> {
-    let content = compose::build(body, format, kind).with_relation(None);
+    let content = compose::build(body, format, kind, emoticons).with_relation(None);
     timeline
         .send(AnyMessageLikeEventContent::RoomMessage(content))
         .await?;
@@ -25,15 +36,15 @@ async fn send_text(
 }
 
 /// Handles `TimelineCmd::SendText`: answers `Queued`, or an error when nothing was queued.
-pub(super) async fn handle(
-    reg: &registry::Registry,
-    request: RequestId,
-    room: RoomId,
-    body: String,
-    format: TextFormat,
-    kind: TextKind,
-    ctx: &CoreCtx,
-) {
+pub(super) async fn handle(reg: &registry::Registry, text: NewText, ctx: &CoreCtx) {
+    let NewText {
+        request,
+        room,
+        body,
+        format,
+        kind,
+        emoticons,
+    } = text;
     if body.trim().is_empty() {
         ctx.error(
             Area::Timeline,
@@ -51,7 +62,7 @@ pub(super) async fn handle(
                     room: room.clone(),
                 }));
             }
-            send_text(&timeline, &body, format, kind).await
+            send_text(&timeline, &body, format, kind, &emoticons).await
         }
         Err(err) => Err(err),
     };
@@ -106,7 +117,7 @@ mod tests {
         let (_, diffs) = timeline.subscribe().await;
         let mut diffs = pin!(diffs);
 
-        send_text(&timeline, "hello", TextFormat::Plain, TextKind::Text)
+        send_text(&timeline, "hello", TextFormat::Plain, TextKind::Text, &[])
             .await
             .unwrap();
 
@@ -135,16 +146,15 @@ mod tests {
         let ctx = CoreCtx::new(test_util::test_config(dir.path()), events);
         let request = RequestId::next();
 
-        handle(
-            &registry::Registry::default(),
+        let text = NewText {
             request,
-            RoomId::from("!room:example.org"),
-            "  \n\t".to_owned(),
-            TextFormat::Markdown,
-            TextKind::Text,
-            &ctx,
-        )
-        .await;
+            room: RoomId::from("!room:example.org"),
+            body: "  \n\t".to_owned(),
+            format: TextFormat::Markdown,
+            kind: TextKind::Text,
+            emoticons: Vec::new(),
+        };
+        handle(&registry::Registry::default(), text, &ctx).await;
 
         let got = await_event(&mut rx, Duration::from_secs(5), |evt| {
             matches!(

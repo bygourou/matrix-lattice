@@ -27,6 +27,7 @@ use crate::api::{EventId, MxcUri, UserId};
 use crate::crypto::classify_utd;
 
 use super::poll;
+use super::sanitize;
 use super::state;
 
 /// Converts one SDK item with the default shield (`strict` false), for the tests that
@@ -370,7 +371,7 @@ pub(super) fn message_parts(
 
 /// Sanitised HTML of a formatted body; other formats are not kept.
 fn formatted_html(formatted: &FormattedBody) -> Option<String> {
-    matches!(formatted.format, MessageFormat::Html).then(|| ammonia::clean(&formatted.body))
+    matches!(formatted.format, MessageFormat::Html).then(|| sanitize::sanitize(&formatted.body))
 }
 
 fn image_info(source: MediaRef, info: Option<&SdkImageInfo>) -> ImageInfo {
@@ -1400,5 +1401,27 @@ mod tests {
         )
         .await;
         assert_eq!(sent.ok(), Some(true));
+    }
+
+    #[test]
+    fn formatted_html_keeps_emoticon_img() {
+        let emoticon = formatted_html(&FormattedBody::html(
+            r#"<img data-mx-emoticon src="mxc://x/y" alt=":a:">"#,
+        ))
+        .expect("html kept");
+        assert!(emoticon.contains("data-mx-emoticon"), "{emoticon}");
+        assert!(emoticon.contains(r#"src="mxc://x/y""#), "{emoticon}");
+        assert!(emoticon.contains(r#"alt=":a:""#), "{emoticon}");
+
+        let script =
+            formatted_html(&FormattedBody::html("<script>alert(1)</script>hi")).expect("html kept");
+        assert!(!script.contains("<script"), "{script}");
+        assert!(!script.contains("alert"), "{script}");
+
+        let https = formatted_html(&FormattedBody::html(
+            r#"<img src="https://example.org/a.png" alt="a">"#,
+        ))
+        .expect("html kept");
+        assert_eq!(https, r#"<img src="https://example.org/a.png" alt="a">"#);
     }
 }

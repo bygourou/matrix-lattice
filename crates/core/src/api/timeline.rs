@@ -478,6 +478,31 @@ pub enum TextKind {
     Notice,
 }
 
+/// A custom emoji (MSC2545) of an image pack.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Emoticon {
+    /// The shortcode, without colons: the text writes it as `:shortcode:`.
+    pub shortcode: String,
+    /// The `mxc://` URI of the image.
+    pub mxc: MxcUri,
+    /// The image's `body` (its text alternative), when the pack gives one.
+    pub body: Option<String>,
+}
+
+/// An image pack: the custom emoji a user, a room or the account offers.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ImagePack {
+    /// `user` (`im.ponies.user_emotes`), `user/m.image_pack` (the account's `m.image_pack`),
+    /// or `<room id>/<state key>` for a room pack.
+    pub id: String,
+    /// The pack's `display_name`, else the room's name for a room pack, else `id`.
+    pub name: String,
+    /// The pack's `avatar_url`, when it has one.
+    pub avatar: Option<MxcUri>,
+    /// The emoticons of the pack, sorted by shortcode.
+    pub emoticons: Vec<Emoticon>,
+}
+
 /// Commands for the timeline area.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum TimelineCmd {
@@ -535,6 +560,9 @@ pub enum TimelineCmd {
         format: TextFormat,
         /// The `msgtype`.
         kind: TextKind,
+        /// The custom emoji the text uses: each `:shortcode:` is sent as an image in the HTML
+        /// body. Empty for a text without custom emoji.
+        emoticons: Vec<Emoticon>,
     },
     /// Retries a failed send (also re-enables the send queue); answers [`TimelineEvt::Done`].
     RetrySend {
@@ -714,6 +742,8 @@ pub enum TimelineCmd {
         /// Reply to a specific event inside the thread; `None` = the fallback reply
         /// (the last event of the thread).
         in_reply_to: Option<EventId>,
+        /// The custom emoji the text uses, as in [`TimelineCmd::SendText`].
+        emoticons: Vec<Emoticon>,
     },
     /// Lists a room's threads from the server, newest activity first, one page per call;
     /// answers [`TimelineEvt::Threads`].
@@ -925,6 +955,15 @@ pub enum TimelineCmd {
         /// The room.
         room: RoomId,
     },
+    /// Lists the custom emoji packs (MSC2545) the user can use: the account's packs, then the
+    /// packs of `room` when given, then the packs of the rooms listed in the account data. Answers
+    /// [`TimelineEvt::ImagePacks`].
+    GetImagePacks {
+        /// Echoed back in the answer.
+        request: RequestId,
+        /// The room whose own packs are listed too; `None` for the account's packs only.
+        room: Option<RoomId>,
+    },
 }
 
 /// Events from the timeline area.
@@ -1103,6 +1142,16 @@ pub enum TimelineEvt {
         room: RoomId,
         /// The event the read marker is at.
         event: Option<EventId>,
+    },
+    /// Answer to [`TimelineCmd::GetImagePacks`]: the packs, in the order of the command's doc
+    /// (may be empty). A source that cannot be read is logged and left out.
+    ImagePacks {
+        /// The request being answered.
+        request: RequestId,
+        /// The room whose own packs were asked for, as in the command.
+        room: Option<RoomId>,
+        /// The packs with at least one emoticon, each once.
+        packs: Vec<ImagePack>,
     },
 }
 

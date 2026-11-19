@@ -5,7 +5,9 @@ use matrix_sdk::ruma::events::Mentions;
 use matrix_sdk::ruma::events::room::message::RoomMessageEventContentWithoutRelation;
 use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
 
-use crate::api::timeline::{TextFormat, TextKind};
+use crate::api::timeline::{Emoticon, TextFormat, TextKind};
+
+use super::sanitize;
 
 /// The Markdown dialect: GFM-style extras on top of CommonMark.
 const MARKDOWN: Options = Options::ENABLE_STRIKETHROUGH
@@ -20,21 +22,28 @@ const MARKDOWN: Options = Options::ENABLE_STRIKETHROUGH
 /// typed with [`TextFormat::Html`] is sanitised and its tags removed from the body.
 /// User pills (links to `matrix.to/#/@user`) of Markdown and HTML text are listed in
 /// `m.mentions`, and a Markdown pill is written as its plain label in the body.
+///
+/// `emoticons` are the custom emoji the text uses: a message with any gets an HTML body, where
+/// each `:shortcode:` is an image (see [`insert_emoticons`]). The body keeps the shortcodes.
 pub(super) fn build(
     text: &str,
     format: TextFormat,
     kind: TextKind,
+    emoticons: &[Emoticon],
 ) -> RoomMessageEventContentWithoutRelation {
     let text = text.trim_end();
+    let has_emoticons = !emoticons.is_empty();
     let (body, html) = match format {
+        TextFormat::Plain if has_emoticons => (text.to_owned(), Some(plain_html(text))),
         TextFormat::Plain => (text.to_owned(), None),
-        TextFormat::Markdown => (pill_labels(text), markdown_to_html(text)),
+        TextFormat::Markdown => (pill_labels(text), markdown_to_html(text, has_emoticons)),
         TextFormat::Html => (
             html_text(text).trim_end().to_owned(),
             Some(clean_html(text)),
         ),
         TextFormat::Rainbow => (text.to_owned(), Some(rainbow_html(text))),
     };
+    let html = html.map(|html| insert_emoticons(&html, emoticons));
     let mentions = match format {
         TextFormat::Markdown | TextFormat::Html => {
             html.as_deref().map(mentioned_users).unwrap_or_default()
@@ -183,7 +192,7 @@ fn unescape_label(label: &str) -> String {
 
 /// User HTML sanitised, keeping the Matrix spoiler and colour attributes.
 fn clean_html(html: &str) -> String {
-    ammonia::Builder::default()
+    sanitize::builder()
         .add_tag_attributes(
             "span",
             ["data-mx-spoiler", "data-mx-color", "data-mx-bg-color"],
@@ -294,8 +303,8 @@ fn adjust_rgb(v: f64) -> u8 {
 }
 
 /// Renders Markdown to sanitised HTML, or `None` when the text has no markup beyond
-/// one plain paragraph (the body alone is enough then).
-fn markdown_to_html(text: &str) -> Option<String> {
+/// one plain paragraph (the body alone is enough then). `always_html` renders plain text too.
+fn markdown_to_html(text: &str, always_html: bool) -> Option<String> {
     // Raw HTML is shown as text, and a soft line break is a visible line break.
     let events: Vec<Event<'_>> = Parser::new_ext(text, MARKDOWN)
         .map(|event| match event {
@@ -304,12 +313,140 @@ fn markdown_to_html(text: &str) -> Option<String> {
             other => other,
         })
         .collect();
-    if is_plain(&events) {
+    if !always_html && is_plain(&events) {
         return None;
     }
     let mut html = String::new();
     pulldown_cmark::html::push_html(&mut html, events.into_iter());
-    Some(ammonia::clean(html.trim_end()))
+    Some(sanitize::sanitize(html.trim_end()))
+}
+
+/// `text` as HTML: escaped, its line breaks kept as `<br>`.
+fn plain_html(text: &str) -> String {
+    let mut html = String::with_capacity(text.len());
+    for c in text.chars() {
+        if c == '\n' {
+            html.push_str("<br>");
+        } else {
+            push_escaped(&mut html, c);
+        }
+    }
+    html
+}
+
+/// `html` with each `:shortcode:` of `emoticons` written as text replaced by the emoji's image.
+/// Only text is changed: tags with their attributes, and the text of `code` and `pre` elements,
+/// are kept as they are.
+pub(super) fn insert_emoticons(html: &str, emoticons: &[Emoticon]) -> String {
+    let mut out = String::with_capacity(html.len());
+    let mut code_depth: usize = 0;
+    let mut rest = html;
+    while !rest.is_empty() {
+        if rest.starts_with('<') {
+            let end = tag_end(rest);
+            let tag = &rest[..end];
+            if let Some((closing, name)) = tag_name(tag)
+                && (name == "code" || name == "pre")
+            {
+                code_depth = if closing {
+                    code_depth.saturating_sub(1)
+                } else {
+                    code_depth + 1
+                };
+            }
+            out.push_str(tag);
+            rest = &rest[end..];
+        } else {
+            let end = rest.find('<').unwrap_or(rest.len());
+            let text = &rest[..end];
+            if code_depth == 0 {
+                out.push_str(&replace_shortcodes(text, emoticons));
+            } else {
+                out.push_str(text);
+            }
+            rest = &rest[end..];
+        }
+    }
+    out
+}
+
+/// The length of the tag at the start of `html` (which starts with `<`), up to and including its
+/// `>`. A `>` inside a quoted attribute value does not end it. An unclosed tag runs to the end.
+fn tag_end(html: &str) -> usize {
+    let mut quote: Option<char> = None;
+    for (index, c) in html.char_indices() {
+        match quote {
+            Some(open) if c == open => quote = None,
+            Some(_) => {}
+            None if c == '"' || c == '\'' => quote = Some(c),
+            None if c == '>' => return index + 1,
+            None => {}
+        }
+    }
+    html.len()
+}
+
+/// Whether a tag is closing, and its lowercased name; `None` for a tag without a name
+/// (a comment, a doctype).
+fn tag_name(tag: &str) -> Option<(bool, String)> {
+    let inner = tag.strip_prefix('<')?;
+    let (closing, name) = match inner.strip_prefix('/') {
+        Some(name) => (true, name),
+        None => (false, inner),
+    };
+    let name: String = name
+        .chars()
+        .take_while(char::is_ascii_alphanumeric)
+        .map(|c| c.to_ascii_lowercase())
+        .collect();
+    (!name.is_empty()).then_some((closing, name))
+}
+
+/// `text` (HTML text, not a tag) with each `:shortcode:` of `emoticons` replaced by its image.
+fn replace_shortcodes(text: &str, emoticons: &[Emoticon]) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(start) = rest.find(':') {
+        out.push_str(&rest[..start]);
+        let after = &rest[start + 1..];
+        let found = after.find(':').and_then(|end| {
+            let name = &after[..end];
+            emoticons
+                .iter()
+                .find(|emoticon| escaped(&emoticon.shortcode) == name)
+                .map(|emoticon| (emoticon, end))
+        });
+        match found {
+            Some((emoticon, end)) => {
+                out.push_str(&image_tag(emoticon));
+                rest = &after[end + 1..];
+            }
+            None => {
+                out.push(':');
+                rest = after;
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+/// The image of a custom emoji in a formatted body (MSC2545), its text alternative the shortcode.
+fn image_tag(emoticon: &Emoticon) -> String {
+    let name = escaped(&format!(":{}:", emoticon.shortcode));
+    format!(
+        "<img data-mx-emoticon src=\"{}\" alt=\"{name}\" title=\"{name}\" height=\"32\" />",
+        escaped(emoticon.mxc.as_str()),
+    )
+}
+
+/// `text` with its HTML special characters escaped.
+fn escaped(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        push_escaped(&mut out, c);
+    }
+    out
 }
 
 /// True for text made of at most one paragraph of plain text, without any inline markup.
@@ -334,6 +471,25 @@ mod tests {
     use matrix_sdk::ruma::events::room::message::MessageType;
 
     use super::*;
+    use crate::api::MxcUri;
+
+    /// `super::build` without custom emoji.
+    fn build(
+        text: &str,
+        format: TextFormat,
+        kind: TextKind,
+    ) -> RoomMessageEventContentWithoutRelation {
+        super::build(text, format, kind, &[])
+    }
+
+    /// A custom emoji `a` at `mxc://x/y`.
+    fn emoticon_a() -> Emoticon {
+        Emoticon {
+            shortcode: "a".to_owned(),
+            mxc: MxcUri::from("mxc://x/y"),
+            body: None,
+        }
+    }
 
     /// The body and formatted body (HTML) of a text-like content.
     fn parts(content: &RoomMessageEventContentWithoutRelation) -> (&str, Option<&str>) {
@@ -552,5 +708,81 @@ mod tests {
         let (body, _) = parts(&content);
         assert_eq!(body, "see the room");
         assert!(content.mentions.is_none());
+    }
+
+    #[test]
+    fn send_text_with_emoticon_has_formatted_img() {
+        let content = super::build(
+            "hi :a: there",
+            TextFormat::Plain,
+            TextKind::Text,
+            &[emoticon_a()],
+        );
+
+        let (body, formatted) = parts(&content);
+        assert_eq!(body, "hi :a: there");
+        let html = formatted.expect("formatted body");
+        assert_eq!(
+            html,
+            "hi <img data-mx-emoticon src=\"mxc://x/y\" alt=\":a:\" title=\":a:\" height=\"32\" /> there"
+        );
+    }
+
+    #[test]
+    fn markdown_with_emoticon_keeps_img() {
+        let content = super::build(
+            "**hi** :a:",
+            TextFormat::Markdown,
+            TextKind::Text,
+            &[emoticon_a()],
+        );
+
+        let (body, formatted) = parts(&content);
+        assert_eq!(body, "**hi** :a:");
+        let html = formatted.expect("formatted body");
+        assert!(html.contains("<strong>hi</strong>"), "{html}");
+        assert!(
+            html.contains("<img data-mx-emoticon src=\"mxc://x/y\""),
+            "{html}"
+        );
+
+        // Plain Markdown with a custom emoji still gets its HTML body.
+        let content = super::build(
+            "hi :a:",
+            TextFormat::Markdown,
+            TextKind::Text,
+            &[emoticon_a()],
+        );
+        let (_, formatted) = parts(&content);
+        let html = formatted.expect("formatted body");
+        assert!(html.starts_with("<p>hi <img data-mx-emoticon"), "{html}");
+    }
+
+    #[test]
+    fn insert_emoticons_replaces_text_only() {
+        let html = insert_emoticons(
+            "<p title=\":a:\">:a: and <a href=\"x\">:a:</a> :b:</p>",
+            &[emoticon_a()],
+        );
+
+        assert!(html.starts_with("<p title=\":a:\">"), "{html}");
+        assert_eq!(html.matches("<img data-mx-emoticon").count(), 2, "{html}");
+        assert!(html.contains("</a> :b:</p>"), "{html}");
+    }
+
+    #[test]
+    fn insert_emoticons_skips_code_and_attributes() {
+        let html = insert_emoticons(
+            "<code>:a:</code> <pre>x :a:</pre> <span title=\"a>:a:\">:a:</span>",
+            &[emoticon_a()],
+        );
+
+        assert!(
+            html.starts_with("<code>:a:</code> <pre>x :a:</pre> "),
+            "{html}"
+        );
+        assert_eq!(html.matches("<img data-mx-emoticon").count(), 1, "{html}");
+        assert!(html.contains("title=\"a>:a:\""), "{html}");
+        assert!(html.ends_with("</span>"), "{html}");
     }
 }
