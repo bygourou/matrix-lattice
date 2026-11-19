@@ -621,6 +621,12 @@ impl State {
             MessageKind::File(info) | MessageKind::Audio(info) => {
                 file_row(info, &message.body, downloadable.then_some(&event.key))
             }
+            // Shown as an audio file until the voice tile (M1d).
+            MessageKind::Voice(info) => file_row(
+                &info.file,
+                &message.body,
+                downloadable.then_some(&event.key),
+            ),
             MessageKind::Location {
                 geo_uri,
                 description,
@@ -716,6 +722,7 @@ pub fn download_of(event: &EventItem) -> Option<(MediaRef, String)> {
     let file = match &message.kind {
         MessageKind::File(info) | MessageKind::Audio(info) => info,
         MessageKind::Video(info) => &info.file,
+        MessageKind::Voice(info) => &info.file,
         _ => return None,
     };
     let name = file

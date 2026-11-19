@@ -224,7 +224,23 @@ impl AreaHandler for TimelineHandler {
                     bytes,
                     caption,
                     in_reply_to,
+                    voice: None,
                 };
+                attachment::send(&self.registry, upload, ctx).await
+            }
+            TimelineCmd::SendVoice {
+                request,
+                room,
+                ogg,
+                duration_ms,
+                waveform,
+                in_reply_to,
+            } => {
+                let voice = attachment::VoiceMeta {
+                    duration_ms,
+                    waveform,
+                };
+                let upload = attachment::Upload::voice(request, room, ogg, voice, in_reply_to);
                 attachment::send(&self.registry, upload, ctx).await
             }
             TimelineCmd::PaginateThread {

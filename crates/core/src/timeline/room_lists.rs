@@ -334,6 +334,7 @@ fn file(raw: &Raw<AnySyncTimelineEvent>) -> Option<RoomFile> {
         MessageKind::Image(_)
             | MessageKind::File(_)
             | MessageKind::Audio(_)
+            | MessageKind::Voice(_)
             | MessageKind::Video(_)
     ) {
         return None;

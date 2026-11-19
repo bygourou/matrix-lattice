@@ -142,6 +142,7 @@ W3/W5/W6/W7 items when it merges. System packages: `tools/install-deps` (D28).
   Needs: libasound2-dev, libopus-dev (`audio` feature).
   M1a codec done: `platform::audio` (own Ogg Opus writer/reader, libopus encode/decode, symphonia for other formats, 100-value waveform, 30 min cap). Checked with `tools/check -p platform --features audio`.
   M1b recorder/player done: `audio::stream` traits (Recorder/Recording, Player/Playback, Memory impls) and `audio::cpal_io` (one thread per stream, selected device by id else default, f32/i16/u16). cpal paths compiled but never run here (no audio device in the sandbox).
+  M1c core done: `MessageKind::Voice(VoiceInfo{file, duration_ms, waveform})` for m.audio with msc3245; `TimelineCmd::SendVoice` sends "Voice message.ogg" with `AttachmentInfo::Voice` (msc3245 + msc1767 audio). UI shows Voice as an audio file row until M1d. Next: M1d voice tile + composer recording, M1e Host/app wiring (see w10-wave3-handover.md).
 - [ ] **M2 In-app video and audio player** (5.10b, `video` feature, GStreamer) — inline video tiles,
   lightbox playback, audio file tiles (M1 audio path where sensible).
   Needs: GStreamer dev packages.

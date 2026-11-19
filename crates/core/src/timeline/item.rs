@@ -4,7 +4,7 @@
 use matrix_sdk::ruma::events::room::ImageInfo as SdkImageInfo;
 use matrix_sdk::ruma::events::room::MediaSource;
 use matrix_sdk::ruma::events::room::message::{
-    FormattedBody, MessageFormat, MessageType, VideoMessageEventContent,
+    AudioMessageEventContent, FormattedBody, MessageFormat, MessageType, VideoMessageEventContent,
 };
 use matrix_sdk::ruma::events::sticker::StickerMediaSource;
 use matrix_sdk::ruma::{UInt, UserId as SdkUserId};
@@ -21,7 +21,7 @@ use crate::api::media::MediaRef;
 use crate::api::timeline::{
     EventItem, EventKey, FileInfo, ImageInfo, MessageContent, MessageKind, ReactionGroup,
     ReplyDetails, ReplyPreview, SendState, ThreadSummary, TimelineContent, TimelineItem,
-    TimelineItemId, TimelineItemKind, VideoInfo, VirtualItem,
+    TimelineItemId, TimelineItemKind, VideoInfo, VirtualItem, VoiceInfo,
 };
 use crate::api::{EventId, MxcUri, UserId};
 use crate::crypto::classify_utd;
@@ -328,15 +328,19 @@ pub(super) fn message_parts(
                 c.info.as_deref().map(|i| (i.mimetype.as_ref(), i.size)),
             )),
         ),
-        MessageType::Audio(c) => (
-            c.body.clone(),
-            c.formatted.as_ref(),
-            MessageKind::Audio(file_info(
+        MessageType::Audio(c) => {
+            let file = file_info(
                 media_ref(&c.source)?,
                 c.filename.as_ref(),
                 c.info.as_deref().map(|i| (i.mimetype.as_ref(), i.size)),
-            )),
-        ),
+            );
+            let kind = if c.voice.is_some() {
+                MessageKind::Voice(voice_info(c, file))
+            } else {
+                MessageKind::Audio(file)
+            };
+            (c.body.clone(), c.formatted.as_ref(), kind)
+        }
         MessageType::Video(c) => (
             c.body.clone(),
             c.formatted.as_ref(),
@@ -398,6 +402,46 @@ fn file_info(
         filename: filename.cloned(),
         size: size.map(u64::from),
         mimetype: mimetype.cloned(),
+    }
+}
+
+/// The most waveform values kept on a voice message, received or sent.
+pub(super) const MAX_WAVEFORM: usize = 1000;
+
+/// A waveform value in 0..=1; NaN counts as 0.
+pub(super) fn waveform_value(value: f32) -> f32 {
+    if value.is_nan() {
+        0.0
+    } else {
+        value.clamp(0.0, 1.0)
+    }
+}
+
+/// A voice message: the duration is the MSC1767 one, else the one of `info`. The waveform is
+/// the MSC1767 amplitudes (0..=1024) scaled to 0..=1, empty when there are none.
+fn voice_info(audio: &AudioMessageEventContent, file: FileInfo) -> VoiceInfo {
+    let details = audio.audio.as_ref();
+    let duration = details
+        .map(|details| details.duration)
+        .or_else(|| audio.info.as_deref().and_then(|i| i.duration));
+    let waveform = details
+        .map(|details| {
+            details
+                .waveform
+                .iter()
+                .take(MAX_WAVEFORM)
+                .map(|amplitude| {
+                    // MSC1767 amplitudes run 0..=1024.
+                    let value = u64::from(amplitude.get()).min(1024);
+                    waveform_value(value as f32 / 1024.0)
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    VoiceInfo {
+        file,
+        duration_ms: duration.and_then(|d| u64::try_from(d.as_millis()).ok()),
+        waveform,
     }
 }
 
@@ -630,6 +674,98 @@ mod tests {
                 description: None,
             }
         );
+    }
+
+    #[tokio::test]
+    async fn voice_event_maps_to_voice_kind() {
+        let (_server, client, timeline) = timeline_with(vec![message(
+            "$voice:localhost",
+            "@alice:localhost",
+            json!({
+                "msgtype": "m.audio",
+                "body": "Voice message",
+                "url": "mxc://localhost/voice",
+                "info": { "mimetype": "audio/ogg", "size": 1234, "duration": 9000 },
+                "org.matrix.msc1767.audio": {
+                    "duration": 4200,
+                    "waveform": [0, 512, 1024, 2048]
+                },
+                "org.matrix.msc3245.voice": {}
+            }),
+        )])
+        .await;
+        let own = client.user_id().expect("logged in").to_owned();
+
+        let events = event_items(&timeline, &own).await;
+
+        let TimelineContent::Message(message) = &events[0].content else {
+            panic!("expected a message, got {:?}", events[0].content);
+        };
+        let MessageKind::Voice(voice) = &message.kind else {
+            panic!("expected a voice message, got {:?}", message.kind);
+        };
+        assert_eq!(voice.file.source.uri, MxcUri::from("mxc://localhost/voice"));
+        assert_eq!(voice.file.size, Some(1234));
+        assert_eq!(voice.file.mimetype.as_deref(), Some("audio/ogg"));
+        // The MSC1767 duration wins over `info.duration`.
+        assert_eq!(voice.duration_ms, Some(4200));
+        // Scaled from 0..=1024 to 0..=1; the amplitude above 1024 is clamped.
+        assert_eq!(voice.waveform, vec![0.0, 0.5, 1.0, 1.0]);
+    }
+
+    #[tokio::test]
+    async fn voice_duration_falls_back_to_info() {
+        let (_server, client, timeline) = timeline_with(vec![message(
+            "$voice:localhost",
+            "@alice:localhost",
+            json!({
+                "msgtype": "m.audio",
+                "body": "Voice message",
+                "url": "mxc://localhost/voice",
+                "info": { "duration": 9000 },
+                "org.matrix.msc3245.voice": {}
+            }),
+        )])
+        .await;
+        let own = client.user_id().expect("logged in").to_owned();
+
+        let events = event_items(&timeline, &own).await;
+
+        let TimelineContent::Message(message) = &events[0].content else {
+            panic!("expected a message, got {:?}", events[0].content);
+        };
+        let MessageKind::Voice(voice) = &message.kind else {
+            panic!("expected a voice message, got {:?}", message.kind);
+        };
+        assert_eq!(voice.duration_ms, Some(9000));
+        assert!(voice.waveform.is_empty());
+    }
+
+    #[tokio::test]
+    async fn audio_without_voice_stays_audio() {
+        let (_server, client, timeline) = timeline_with(vec![message(
+            "$song:localhost",
+            "@alice:localhost",
+            json!({
+                "msgtype": "m.audio",
+                "body": "song.mp3",
+                "url": "mxc://localhost/song",
+                "info": { "mimetype": "audio/mpeg", "duration": 9000 },
+                "org.matrix.msc1767.audio": { "duration": 9000, "waveform": [512] }
+            }),
+        )])
+        .await;
+        let own = client.user_id().expect("logged in").to_owned();
+
+        let events = event_items(&timeline, &own).await;
+
+        let TimelineContent::Message(message) = &events[0].content else {
+            panic!("expected a message, got {:?}", events[0].content);
+        };
+        let MessageKind::Audio(file) = &message.kind else {
+            panic!("expected audio, got {:?}", message.kind);
+        };
+        assert_eq!(file.mimetype.as_deref(), Some("audio/mpeg"));
     }
 
     #[tokio::test]
