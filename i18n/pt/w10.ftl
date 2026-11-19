@@ -33,5 +33,7 @@ w10-rageshake-additional-context = Se houver algum contexto adicional que possa 
 w10-rageshake-send = Enviar relatórios de erro
 w10-rageshake-cancel = Cancelar
 w10-rageshake-section = Relatório de erros
+w10-video-mute = Silenciar
+w10-video-unmute = Tirar do mudo
 w10-voice-cancel = Cancelar
 w10-voice-send = Enviar

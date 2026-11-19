@@ -33,5 +33,7 @@ w10-rageshake-additional-context = Եթե լրացուցիչ համատեքստ 
 w10-rageshake-send = Ուղարկել տեղեկամատյաններ(logs)
 w10-rageshake-cancel = Չեղարկել
 w10-rageshake-section = Սխալների մասին հաղորդում
+w10-video-mute = Անջատել ձայնը
+w10-video-unmute = Միացնել ձայնը
 w10-voice-cancel = Չեղարկել
 w10-voice-send = Ուղարկել

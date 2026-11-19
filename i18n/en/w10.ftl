@@ -274,6 +274,13 @@ w10-audio-play = Play audio
 w10-audio-pause = Pause audio
 w10-audio-time = { $position } / { $duration }
 
+## Video player controls (M2a): play and pause, mute, position and length of the video
+w10-video-play = Play video
+w10-video-pause = Pause video
+w10-video-mute = Mute
+w10-video-unmute = Unmute
+w10-video-time = { $position } / { $duration }
+
 ## Voice recording composer (M1d-b)
 w10-voice-recording = Recording…
 w10-voice-cancel = Cancel

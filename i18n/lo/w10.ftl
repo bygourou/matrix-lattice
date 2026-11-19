@@ -30,5 +30,7 @@ w10-rageshake-additional-context = ຖ້າມີເນື້ອຫາເພີ
 w10-rageshake-send = ສົ່ງບັນທຶກ
 w10-rageshake-cancel = ຍົກເລີກ
 w10-rageshake-section = ລາຍງານຂໍ້ຜິດພາດ
+w10-video-mute = ປິດສຽງ
+w10-video-unmute = ຍົກເລີກປິດສຽງ
 w10-voice-cancel = ຍົກເລີກ
 w10-voice-send = ສົ່ງ

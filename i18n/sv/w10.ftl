@@ -36,5 +36,7 @@ w10-rageshake-additional-context = Om det finns ytterligare sammanhang som kan h
 w10-rageshake-send = Skicka loggar
 w10-rageshake-cancel = Avbryt
 w10-rageshake-section = Buggrapportering
+w10-video-mute = Tysta
+w10-video-unmute = Avtysta
 w10-voice-cancel = Avbryt
 w10-voice-send = Skicka

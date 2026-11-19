@@ -33,5 +33,7 @@ w10-rageshake-additional-context = Sisällytä tähän lisätiedot, joista voi o
 w10-rageshake-send = Lähetä lokit
 w10-rageshake-cancel = Peruuta
 w10-rageshake-section = Virheiden raportointi
+w10-video-mute = Mykistä
+w10-video-unmute = Poista mykistys
 w10-voice-cancel = Peruuta
 w10-voice-send = Lähetä

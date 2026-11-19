@@ -33,5 +33,7 @@ w10-rageshake-additional-context = Ak existujú ďalšie súvislosti, ktoré by 
 w10-rageshake-send = Odoslať záznamy
 w10-rageshake-cancel = Zrušiť
 w10-rageshake-section = Hlásenie chýb
+w10-video-mute = Umlčať
+w10-video-unmute = Zrušiť stlmenie
 w10-voice-cancel = Zrušiť
 w10-voice-send = Odoslať

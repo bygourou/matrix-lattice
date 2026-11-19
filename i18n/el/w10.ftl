@@ -33,5 +33,7 @@ w10-rageshake-additional-context = Εάν υπάρχουν πρόσθετες π
 w10-rageshake-send = Αποστολή πληροφοριών
 w10-rageshake-cancel = Ακύρωση
 w10-rageshake-section = Αναφορά σφαλμάτων
+w10-video-mute = Σίγαση
+w10-video-unmute = Άρση σίγασης
 w10-voice-cancel = Ακύρωση
 w10-voice-send = Αποστολή

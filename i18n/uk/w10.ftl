@@ -36,5 +36,7 @@ w10-rageshake-additional-context = Наведіть додатковий кон�
 w10-rageshake-send = Надіслати журнали
 w10-rageshake-cancel = Скасувати
 w10-rageshake-section = Звітування про вади
+w10-video-mute = Стишити
+w10-video-unmute = Розтишити
 w10-voice-cancel = Скасувати
 w10-voice-send = Надіслати

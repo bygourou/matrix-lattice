@@ -31,4 +31,6 @@ w10-rageshake-additional-context = თუ არსებობს დამა�
 w10-rageshake-send = მორების გაგზავნა
 w10-rageshake-cancel = გაუქმება
 w10-rageshake-section = შეცდომის შესახებ შეტყობინება
+w10-video-mute = დადუმება
+w10-video-unmute = დადუმების გაუქმება
 w10-voice-cancel = გაუქმება

@@ -36,5 +36,7 @@ w10-rageshake-additional-context = 如果有其他有助于分析问题的上下
 w10-rageshake-send = 发送日志
 w10-rageshake-cancel = 取消
 w10-rageshake-section = Bug 报告
+w10-video-mute = 静默
+w10-video-unmute = 取消静默
 w10-voice-cancel = 取消
 w10-voice-send = 发送
