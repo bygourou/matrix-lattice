@@ -610,6 +610,34 @@ pub enum RoomsCmd {
         /// Whether the room is a direct message.
         is_direct: bool,
     },
+    /// Reports the room to the server admins, answered by [`RoomsEvt::ActionDone`] or
+    /// `Event::Error`. Joining is not required.
+    ReportRoom {
+        /// Request answered by [`RoomsEvt::ActionDone`].
+        request: RequestId,
+        /// The room to report.
+        room: RoomId,
+        /// Why the room is reported.
+        reason: String,
+    },
+    /// Reports a user to the server admins, answered by [`RoomsEvt::ActionDone`] or
+    /// `Event::Error`. A server without the endpoint answers `NotFound`.
+    ReportUser {
+        /// Request answered by [`RoomsEvt::ActionDone`].
+        request: RequestId,
+        /// The user to report.
+        user: UserId,
+        /// Why the user is reported.
+        reason: String,
+    },
+    /// Reads the room's server ACL and bridges from the local state, answered by
+    /// [`RoomsEvt::Moderation`]. No server call.
+    GetModeration {
+        /// Request echoed in the answer.
+        request: RequestId,
+        /// The room.
+        room: RoomId,
+    },
 }
 
 /// Events from the rooms area.
@@ -819,6 +847,13 @@ pub enum RoomsEvt {
         banned: Vec<BannedMember>,
         /// Whether our own level lets us unban (ban level or above).
         can_unban: bool,
+    },
+    /// Answer to [`RoomsCmd::GetModeration`].
+    Moderation {
+        /// The request being answered.
+        request: RequestId,
+        /// The room's server ACL and bridges.
+        info: RoomModeration,
     },
 }
 
@@ -1433,4 +1468,56 @@ pub struct BannedMember {
     pub reason: Option<String>,
     /// Who banned them (the sender of the ban event).
     pub banned_by: UserId,
+}
+
+/// The server ACL and the bridges of a room, from its local state.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct RoomModeration {
+    /// The room.
+    pub room: RoomId,
+    /// The server ACL; `None` when the room has no `m.room.server_acl` event.
+    pub server_acl: Option<ServerAcl>,
+    /// The bridges to other networks, sorted by state key.
+    pub bridges: Vec<BridgeInfo>,
+}
+
+/// The server ACL of a room: which servers may or may not take part in it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ServerAcl {
+    /// Glob patterns of the servers allowed (an empty list allows none).
+    pub allow: Vec<String>,
+    /// Glob patterns of the servers denied.
+    pub deny: Vec<String>,
+    /// Whether servers given as IP literals are allowed.
+    pub allow_ip_literals: bool,
+}
+
+/// A bridge to another network (`m.bridge` or `uk.half-shot.bridge` state event).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BridgeInfo {
+    /// The state key of the bridge event.
+    pub state_key: String,
+    /// The bridge bot user, if the event names one.
+    pub bridgebot: Option<UserId>,
+    /// The user who created the bridge, if the event names one.
+    pub creator: Option<UserId>,
+    /// The protocol the bridge speaks.
+    pub protocol: BridgeEntity,
+    /// The network the protocol belongs to, if given.
+    pub network: Option<BridgeEntity>,
+    /// The bridged channel.
+    pub channel: BridgeEntity,
+}
+
+/// A protocol, network or channel named by a bridge event.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BridgeEntity {
+    /// The identifier of the entity, as the bridge names it.
+    pub id: String,
+    /// The display name, if given.
+    pub name: Option<String>,
+    /// The avatar, as an `mxc://` URI, if given.
+    pub avatar: Option<String>,
+    /// The external link, if given.
+    pub url: Option<String>,
 }

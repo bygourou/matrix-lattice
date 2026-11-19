@@ -121,8 +121,22 @@ impl State {
 
     /// Opens the report dialog for `message`, sent by `sender`.
     pub fn open_report(&mut self, message: MessageRef, sender: UserId) {
+        self.open_report_target(report::Target::Message { message, sender });
+    }
+
+    /// Opens the report dialog for the room `room`: the user can also leave it.
+    pub fn open_report_room(&mut self, room: RoomId) {
+        self.open_report_target(report::Target::Room(room));
+    }
+
+    /// Opens the report dialog for the user `user`: the user can also be ignored.
+    pub fn open_report_user(&mut self, user: UserId) {
+        self.open_report_target(report::Target::User(user));
+    }
+
+    fn open_report_target(&mut self, target: report::Target) {
         self.close();
-        self.report.open(message, sender);
+        self.report.open(target);
         self.shown = Some(Shown::Report);
     }
 
@@ -250,7 +264,7 @@ impl State {
             Some(Shown::Forward) => t!("w11-forward-title"),
             Some(Shown::Source) => t!("w11-source-title"),
             Some(Shown::EditHistory) => t!("w11-edit-history-title"),
-            Some(Shown::Report) => t!("w11-report-title"),
+            Some(Shown::Report) => self.report.title(),
             Some(Shown::CreatePoll) => t!("w11-poll-create-title"),
             Some(Shown::EditPoll) => t!("w11-poll-edit-title"),
             Some(Shown::EndPoll) => t!("w11-poll-end-title"),
@@ -280,7 +294,7 @@ impl State {
 
 #[cfg(test)]
 mod tests {
-    use lattice_core::api::rooms::RoomsEvt;
+    use lattice_core::api::rooms::{RoomsCmd, RoomsEvt};
     use lattice_core::api::timeline::{PollAnswer, PollKind, TimelineCmd, TimelineEvt};
     use lattice_core::api::{Area, ErrorKind, RequestId};
 
@@ -467,6 +481,44 @@ mod tests {
             request: RequestId::next(),
             room: RoomId::from("!x:example.org"),
         }));
+        assert!(state.is_open());
+    }
+
+    #[test]
+    fn report_room_dialog_has_its_title_and_closes_when_done() {
+        let mut state = State::default();
+        state.open_report_room(RoomId::from("!spam:example.org"));
+        assert_eq!(state.title(), t!("w11-report-room-title"));
+        state.update(Message::Report(report::Message::ReasonChanged(
+            "spam".to_owned(),
+        )));
+        send_report(&mut state);
+        let request = match state.take_outbox().as_slice() {
+            [Command::Rooms(RoomsCmd::ReportRoom { request, .. })] => *request,
+            other => panic!("unexpected commands {other:?}"),
+        };
+        state.on_event(&Event::Rooms(RoomsEvt::ActionDone { request }));
+        assert!(!state.is_open());
+    }
+
+    #[test]
+    fn report_user_dialog_has_its_title_and_stays_open_on_failure() {
+        let mut state = State::default();
+        state.open_report_user(UserId::from("@bob:example.org"));
+        assert_eq!(state.title(), t!("w11-report-user-title"));
+        state.update(Message::Report(report::Message::ReasonChanged(
+            "spam".to_owned(),
+        )));
+        send_report(&mut state);
+        let request = match state.take_outbox().as_slice() {
+            [Command::Rooms(RoomsCmd::ReportUser { request, .. })] => *request,
+            other => panic!("unexpected commands {other:?}"),
+        };
+        state.on_event(&Event::Error {
+            area: Area::Rooms,
+            request: Some(request),
+            kind: ErrorKind::NotFound,
+        });
         assert!(state.is_open());
     }
 }

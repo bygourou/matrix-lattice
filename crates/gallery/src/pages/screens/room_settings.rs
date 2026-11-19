@@ -4,7 +4,9 @@
 //! queues are logged. Fixtures are plain `lattice_core::api` data; no network.
 
 use iced::Element;
-use lattice_core::api::rooms::{BannedMember, RoomAdvanced, RoomsCmd, RoomsEvt, SecuritySettings};
+use lattice_core::api::rooms::{
+    BannedMember, RoomAdvanced, RoomModeration, RoomsCmd, RoomsEvt, SecuritySettings,
+};
 use lattice_core::api::{Area, Command, ErrorKind, Event, RequestId};
 use ui::app;
 use ui::extensions::{ExtCtx, Extensions};
@@ -21,8 +23,9 @@ use crate::registry::{Page, PageMsg, PageView};
 /// not be loaded), `general_long` (a long name and topic, eight addresses), `security` (the
 /// Security & Privacy tab), `roles` (the Roles & Permissions tab), `roles_banned` (the same, with
 /// two banned users, Alice may unban them), `roles_banned_no_unban` (the same, the banned users
-/// listed without the Unban button), `notifications` (the Notifications tab), `bridges` (the
-/// Bridges placeholder), `advanced` (the room ID, a room on the recommended version),
+/// listed without the Unban button), `notifications` (the Notifications tab), `bridges` (the two
+/// bridges of the room), `bridges_empty` (no bridge), `advanced` (the room ID, a room on the
+/// recommended version), `advanced_acl` (the same, with a server ACL),
 /// `advanced_upgradable` (a room on version 10, upgradable to 11), `advanced_upgrade_confirm`
 /// (the same, with the upgrade warning open), `advanced_replaced` (a room that replaces an earlier
 /// one, with the link to it), `closed` (no dialog open), and the settings of a space:
@@ -45,7 +48,9 @@ pub fn page() -> Page {
             "roles_banned_no_unban",
             "notifications",
             "bridges",
+            "bridges_empty",
             "advanced",
+            "advanced_acl",
             "advanced_upgradable",
             "advanced_upgrade_confirm",
             "advanced_replaced",
@@ -83,6 +88,11 @@ fn build(fixture: &str) -> Box<dyn PageView> {
         },
         banned: fixtures::banned(),
         can_unban: fixture != "roles_banned_no_unban",
+        moderation: match fixture {
+            "bridges" => fixtures::moderation_bridges(),
+            "advanced_acl" => fixtures::moderation_acl(),
+            _ => fixtures::moderation_empty(),
+        },
     };
     if fixture != "closed" {
         state.open(fixtures::room_id(), Some(fixtures::user(own)), is_space);
@@ -103,10 +113,10 @@ fn build(fixture: &str) -> Box<dyn PageView> {
         "notifications" => {
             let _ = state.update(Message::Select(Section::Notifications));
         }
-        "bridges" => {
+        "bridges" | "bridges_empty" => {
             let _ = state.update(Message::Select(Section::Bridges));
         }
-        "advanced" | "advanced_upgradable" | "advanced_replaced" => {
+        "advanced" | "advanced_acl" | "advanced_upgradable" | "advanced_replaced" => {
             let _ = state.update(Message::Select(Section::Advanced));
         }
         "advanced_upgrade_confirm" => {
@@ -164,6 +174,8 @@ struct Data {
     banned: Vec<BannedMember>,
     /// Whether our level allows to unban them.
     can_unban: bool,
+    /// The bridges and the server ACL of the room.
+    moderation: RoomModeration,
 }
 
 /// Answers every load the dialog queued with the fixture's data (or with a failure, for
@@ -215,6 +227,12 @@ fn answer_loads(state: &mut State, own_level: i64, answers: Answers, data: &Data
                     room,
                     banned: data.banned.clone(),
                     can_unban: data.can_unban,
+                })
+            }
+            Command::Rooms(RoomsCmd::GetModeration { request, .. }) => {
+                Event::Rooms(RoomsEvt::Moderation {
+                    request,
+                    info: data.moderation.clone(),
                 })
             }
             Command::Rooms(RoomsCmd::GetPermissions { request, .. }) => {
@@ -396,6 +414,50 @@ mod tests {
             !out.contains("Allow people to preview your space before they join."),
             "{out}"
         );
+    }
+
+    #[test]
+    fn bridges_lists_each_bridge_with_its_details() {
+        let out = dump("bridges");
+        assert!(out.contains("This room is bridging messages"), "{out}");
+        assert!(out.contains("Telegram"), "{out}");
+        assert!(out.contains("Channel: #design"), "{out}");
+        assert!(out.contains("Workspace: Lattice team"), "{out}");
+        assert!(out.contains("Bridged by @telegrambot:matrix.test"), "{out}");
+        assert!(out.contains("Set up by @bob:lattice.test"), "{out}");
+        assert!(out.contains("irc"), "{out}");
+        assert!(
+            out.contains("Channel: #lattice-design:irc.example"),
+            "{out}"
+        );
+    }
+
+    #[test]
+    fn bridges_empty_says_no_bridge() {
+        let out = dump("bridges_empty");
+        assert!(
+            out.contains("No bridges are connected to this room."),
+            "{out}"
+        );
+        assert!(!out.contains("Channel:"), "{out}");
+    }
+
+    #[test]
+    fn advanced_acl_shows_the_server_acl() {
+        let out = dump("advanced_acl");
+        assert!(out.contains("Server ACL"), "{out}");
+        assert!(out.contains("evil.example"), "{out}");
+        assert!(out.contains("*.spam.example"), "{out}");
+        assert!(
+            out.contains("Servers given by IP address are blocked."),
+            "{out}"
+        );
+    }
+
+    #[test]
+    fn advanced_without_acl_hides_the_section() {
+        let out = dump("advanced");
+        assert!(!out.contains("Server ACL"), "{out}");
     }
 
     #[test]

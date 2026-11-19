@@ -374,6 +374,8 @@ pub enum Message {
     ShareRoom,
     /// Copies the link of the open room to the clipboard (F54).
     CopyLink,
+    /// Opens the report dialog of the open room (F59b).
+    ReportRoom,
     /// Opens a DM with a member.
     StartDm(UserId),
     /// Starts verifying a member.
@@ -428,6 +430,8 @@ pub enum Message {
     Ignore(UserId),
     /// Stops ignoring a user.
     Unignore(UserId),
+    /// Opens the report dialog of a member (F59b).
+    ReportUser(UserId),
 }
 
 /// What the panel asks the app to do.
@@ -439,6 +443,10 @@ pub enum Intent {
     ShareRoom(RoomId),
     /// Copy the link of the room to the clipboard (F54).
     CopyRoomLink(RoomId),
+    /// Open the report dialog of the room; the dialog can also leave the room (F59b).
+    ReportRoom(RoomId),
+    /// Open the report dialog of a user; the dialog can also ignore them (F59b).
+    ReportUser(UserId),
     /// Start verifying the user (6.6).
     Verify(UserId),
     /// Open the settings of the room.
@@ -730,6 +738,12 @@ impl State {
                     self.intents.push(Intent::CopyRoomLink(room));
                 }
             }
+            Message::ReportRoom => {
+                if let Some(room) = self.room_id.clone() {
+                    self.intents.push(Intent::ReportRoom(room));
+                }
+            }
+            Message::ReportUser(user) => self.intents.push(Intent::ReportUser(user)),
             Message::StartDm(user) => {
                 let request = self.track();
                 self.outbox
@@ -2393,6 +2407,31 @@ mod tests {
         match state.take_intents().as_slice() {
             [Intent::ShareRoom(room)] => assert_eq!(room, &RoomId::from("!a:lattice.test")),
             other => panic!("expected one ShareRoom, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn report_room_row_emits_report_room() {
+        let mut state = panel(sample());
+
+        let _ = state.update(Message::ReportRoom);
+
+        match state.take_intents().as_slice() {
+            [Intent::ReportRoom(room)] => assert_eq!(room, &RoomId::from("!a:lattice.test")),
+            other => panic!("expected one ReportRoom, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn report_user_emits_report_user() {
+        let mut state = panel(sample());
+        let carol = UserId::from("@carol:lattice.test");
+
+        let _ = state.update(Message::ReportUser(carol.clone()));
+
+        match state.take_intents().as_slice() {
+            [Intent::ReportUser(user)] => assert_eq!(user, &carol),
+            other => panic!("expected one ReportUser, got {other:?}"),
         }
     }
 

@@ -63,7 +63,7 @@ Reference (in `reference/element-web/`, see `docs/reference-map.md`): `apps/web/
 - [x] **2.17 Account notification rules** (M2) — push rules: global modes, keywords,
   mentions, per-type (DM/group/encrypted/calls/invites), email notifications toggle.
   Deviation: `Mute` is not a valid default mode (the SDK writes the same actions as mentions-only); email = pusher kind email, app_id `m.email`; `set_default_mode` writes unencrypted then encrypted rules with no rollback (UI re-reads after an error). Reads only the unencrypted default.
-- [ ] **2.18 Moderation extras** (M3) — report room/user, server ACL view, bridges info
+- [x] **2.18 Moderation extras** (M3) — report room/user, server ACL view, bridges info
   (`m.bridge` state).
 - [x] **2.19 Sort A–Z** (M2) — `RoomSort::Name` for the room list: a custom pipeline over
   `client.rooms_stream()` (the SDK's dynamic adapters hard-code the activity sort).

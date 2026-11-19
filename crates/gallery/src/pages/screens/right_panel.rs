@@ -446,6 +446,12 @@ impl PanelPage {
                 PanelIntent::CopyRoomLink(room) => {
                     format!("intent: copy room link {}", room.as_str())
                 }
+                PanelIntent::ReportRoom(room) => {
+                    format!("intent: report room {}", room.as_str())
+                }
+                PanelIntent::ReportUser(user) => {
+                    format!("intent: report user {}", user.as_str())
+                }
                 PanelIntent::Close => "intent: close the panel".to_owned(),
             };
             self.log.push(line);
@@ -581,6 +587,30 @@ mod tests {
         assert!(out.contains("Bob"), "{out}");
         assert!(!out.contains("Send message"), "{out}");
         assert!(!out.contains("Verify"), "{out}");
+    }
+
+    #[test]
+    fn summary_offers_report_room() {
+        let out = dump("summary");
+        assert!(out.contains("Report room"), "{out}");
+    }
+
+    #[test]
+    fn report_room_is_hidden_without_a_summary() {
+        let out = dump("no_summary");
+        assert!(!out.contains("Report room"), "{out}");
+    }
+
+    #[test]
+    fn member_offers_report_user() {
+        let out = dump("member");
+        assert!(out.contains("Report"), "{out}");
+    }
+
+    #[test]
+    fn self_hides_report_user() {
+        let out = dump("self");
+        assert!(!out.contains("Report"), "{out}");
     }
 
     #[test]

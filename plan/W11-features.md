@@ -564,8 +564,17 @@ platform): small commits, expect main merged back often.
   dot on the room header Threads button or on thread summaries in the timeline (the SDK has no
   per-room thread count; `ThreadEventCache` counts not wired); unread is a timestamp heuristic when
   the receipt is on an older event; receipt lookups run one root after another.
-- [ ] **F59 Moderation extras** (2.18): report room and report user, server ACL view in room
+- [x] **F59 Moderation extras** (2.18): report room and report user, server ACL view in room
   settings, bridges info.
+  Done: `RoomsCmd::ReportRoom`, `ReportUser` (MSC4260 / v1.14; M_UNRECOGNIZED → NotFound, shown as
+  "Your server does not support reporting users."), `GetModeration` (server ACL, `m.bridge` and
+  `uk.half-shot.bridge`, stable type wins per state key). The report dialog takes a target
+  (message, room, user): a room report can leave after success, a user report can ignore. Entry
+  points: room list menu, room info (joined rooms), member panel (not self). Room settings Bridges
+  tab (protocol, channel, workspace, bot, creator) and a read-only Server ACL section in Advanced.
+  Gaps: bridge avatars not drawn, channel URL not a link; closing the report dialog by its backdrop
+  while sending drops the leave/ignore (Cancel is disabled meanwhile); no loading/failed gallery
+  fixtures for bridges; a report click while another dialog is open does nothing.
 - [ ] **F60 Translations** (5.11b): `tools/import_element_i18n.py` imports element-web strings
   (D14 pin) for the keys we use into Fluent `i18n/<lang>/`; language setting in Settings → General.
   French complete at least; every language Element ships if the import is generic.
