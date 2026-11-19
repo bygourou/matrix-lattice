@@ -195,7 +195,10 @@ pub fn body(event: &EventItem) -> String {
                 format!("* {} {}", state::name(event, &event.sender), message.body)
             }
             MessageKind::Image(_) => t!("w6-tile-image"),
-            MessageKind::File(_) | MessageKind::Audio(_) | MessageKind::Video(_) => {
+            MessageKind::File(_)
+            | MessageKind::Audio(_)
+            | MessageKind::Voice(_)
+            | MessageKind::Video(_) => {
                 t!("w6-tile-file")
             }
             _ => message.body.clone(),

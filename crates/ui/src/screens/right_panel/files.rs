@@ -90,6 +90,7 @@ fn source_of(kind: &MessageKind) -> Option<&MediaRef> {
         MessageKind::Image(info) => Some(&info.source),
         MessageKind::File(info) | MessageKind::Audio(info) => Some(&info.source),
         MessageKind::Video(info) => Some(&info.file.source),
+        MessageKind::Voice(info) => Some(&info.file.source),
         _ => None,
     }
 }
@@ -99,6 +100,7 @@ fn size_of(kind: &MessageKind) -> Option<u64> {
     match kind {
         MessageKind::File(info) | MessageKind::Audio(info) => info.size,
         MessageKind::Video(info) => info.file.size,
+        MessageKind::Voice(info) => info.file.size,
         _ => None,
     }
 }
@@ -108,6 +110,7 @@ fn name_of(file: &RoomFile) -> String {
     let filename = match &file.kind {
         MessageKind::File(info) | MessageKind::Audio(info) => info.filename.as_deref(),
         MessageKind::Video(info) => info.file.filename.as_deref(),
+        MessageKind::Voice(info) => info.file.filename.as_deref(),
         _ => None,
     };
     filename

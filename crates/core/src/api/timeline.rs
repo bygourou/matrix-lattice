@@ -167,6 +167,8 @@ pub enum MessageKind {
     File(FileInfo),
     /// `m.audio`.
     Audio(FileInfo),
+    /// `m.audio` marked as a voice message (MSC3245).
+    Voice(VoiceInfo),
     /// `m.video`.
     Video(VideoInfo),
     /// `m.location`.
@@ -211,6 +213,18 @@ pub struct FileInfo {
     pub size: Option<u64>,
     /// MIME type, if known.
     pub mimetype: Option<String>,
+}
+
+/// A voice message: an `m.audio` marked with MSC3245.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct VoiceInfo {
+    /// The recording.
+    pub file: FileInfo,
+    /// Duration in milliseconds, from the MSC1767 audio details, else from `info`; `None` when
+    /// neither gives one.
+    pub duration_ms: Option<u64>,
+    /// Waveform values in 0..=1, at most 1000; empty when the event has none.
+    pub waveform: Vec<f32>,
 }
 
 /// A video message.
@@ -647,6 +661,26 @@ pub enum TimelineCmd {
         bytes: Vec<u8>,
         /// Optional caption; a blank one sends the file alone.
         caption: Option<String>,
+        /// The event replied to, when the composer is in reply mode.
+        in_reply_to: Option<EventId>,
+    },
+    /// Sends a recorded voice message: an `m.audio` with `org.matrix.msc3245.voice` and
+    /// `org.matrix.msc1767.audio` (duration and waveform), through the send queue like
+    /// [`TimelineCmd::SendAttachment`], with the same answers and errors. Refused with an error
+    /// when `ogg` is empty.
+    ///
+    /// `ogg` is the whole recording and `Debug` prints it: never log this command as is.
+    SendVoice {
+        /// Echoed back in the answer.
+        request: RequestId,
+        /// The room.
+        room: RoomId,
+        /// The Ogg Opus recording.
+        ogg: Vec<u8>,
+        /// Duration of the recording in milliseconds.
+        duration_ms: u64,
+        /// Waveform values in 0..=1; at most 1000 are kept.
+        waveform: Vec<f32>,
         /// The event replied to, when the composer is in reply mode.
         in_reply_to: Option<EventId>,
     },

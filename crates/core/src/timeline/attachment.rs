@@ -25,9 +25,11 @@ use crate::api::{Area, ErrorKind, Event, EventId, RequestId, RoomId};
 use crate::ctx::CoreCtx;
 
 use super::TimelineError;
+use super::item::{MAX_WAVEFORM, waveform_value};
 use super::registry::{self, Registry};
 
-/// The fields of `TimelineCmd::SendAttachment`.
+/// The fields of `TimelineCmd::SendAttachment`, and of `TimelineCmd::SendVoice` through
+/// [`Upload::voice`].
 pub(super) struct Upload {
     pub request: RequestId,
     pub room: RoomId,
@@ -36,6 +38,42 @@ pub(super) struct Upload {
     pub bytes: Vec<u8>,
     pub caption: Option<String>,
     pub in_reply_to: Option<EventId>,
+    /// Set for a voice message: its metadata replaces the file's.
+    pub voice: Option<VoiceMeta>,
+}
+
+/// The name a voice message is sent under.
+const VOICE_NAME: &str = "Voice message.ogg";
+/// The MIME type a voice message is sent under.
+const VOICE_MIME: &str = "audio/ogg";
+
+/// The metadata of a voice message: its duration and its waveform.
+pub(super) struct VoiceMeta {
+    pub duration_ms: u64,
+    pub waveform: Vec<f32>,
+}
+
+impl Upload {
+    /// The upload of a voice message: the Ogg Opus recording `ogg`, under the name and MIME type
+    /// every voice message has.
+    pub(super) fn voice(
+        request: RequestId,
+        room: RoomId,
+        ogg: Vec<u8>,
+        voice: VoiceMeta,
+        in_reply_to: Option<EventId>,
+    ) -> Self {
+        Self {
+            request,
+            room,
+            name: VOICE_NAME.to_owned(),
+            mime: VOICE_MIME.to_owned(),
+            bytes: ogg,
+            caption: None,
+            in_reply_to,
+            voice: Some(voice),
+        }
+    }
 }
 
 /// Handles `TimelineCmd::SendAttachment`: answers `Queued`, or an error when nothing was queued.
@@ -59,6 +97,7 @@ async fn queue(reg: &Registry, upload: Upload, ctx: &CoreCtx) -> Result<(), Erro
         bytes,
         caption,
         in_reply_to,
+        voice,
         ..
     } = upload;
     // Everything is checked before anything is queued.
@@ -80,7 +119,10 @@ async fn queue(reg: &Registry, upload: Upload, ctx: &CoreCtx) -> Result<(), Erro
     check_upload_size(ctx, bytes.len()).await?;
     let size = u64::try_from(bytes.len()).ok().and_then(UInt::new);
     let meta = image_meta_for(&mime, &bytes).await;
-    let info = info_for(&mime, size, meta.as_ref());
+    let info = match voice {
+        Some(voice) => voice_info(voice, size),
+        None => info_for(&mime, size, meta.as_ref()),
+    };
     let thumbnail = meta.and_then(|meta| meta.thumbnail).and_then(sdk_thumbnail);
     let caption = caption
         .filter(|text| !text.trim().is_empty())
@@ -194,6 +236,23 @@ fn info_for(mime: &str, size: Option<UInt>, meta: Option<&ImageMeta>) -> Attachm
         }),
         _ => AttachmentInfo::File(BaseFileInfo { size }),
     }
+}
+
+/// The metadata of a voice message: its size, its duration and its waveform, clamped to 0..=1
+/// and cut to `MAX_WAVEFORM` values. The SDK adds the MSC1767 and MSC3245 blocks from them.
+fn voice_info(voice: VoiceMeta, size: Option<UInt>) -> AttachmentInfo {
+    AttachmentInfo::Voice(BaseAudioInfo {
+        duration: Some(Duration::from_millis(voice.duration_ms)),
+        size,
+        waveform: Some(
+            voice
+                .waveform
+                .iter()
+                .take(MAX_WAVEFORM)
+                .map(|value| waveform_value(*value))
+                .collect(),
+        ),
+    })
 }
 
 /// Files over this size are not decoded for their metadata.
@@ -502,7 +561,10 @@ mod tests {
     use matrix_sdk::send_queue::AbstractProgress;
     use matrix_sdk::test_utils::mocks::MatrixMockServer;
     use matrix_sdk_ui::timeline::{EventSendState, TimelineItem};
+    use serde_json::json;
     use tokio::sync::broadcast;
+    use wiremock::matchers::{body_string_contains, method, path_regex};
+    use wiremock::{Mock, ResponseTemplate};
 
     use super::*;
     use crate::test_util::{self, await_event};
@@ -540,6 +602,7 @@ mod tests {
             bytes: vec![1, 2, 3, 4],
             caption: None,
             in_reply_to: None,
+            voice: None,
         }
     }
 
@@ -790,6 +853,141 @@ mod tests {
                 kind: ErrorKind::Other("invalid mime type".to_owned()),
             })
         );
+    }
+
+    #[tokio::test]
+    async fn send_voice_uploads_and_sends_voice_event() {
+        let (server, client) = logged_in_room().await;
+        let (_dir, ctx, _rx) = context(&client);
+        server.mock_room_state_encryption().plain().mount().await;
+        server
+            .mock_media_config()
+            .ok(uint!(1_000_000))
+            .mount()
+            .await;
+        server
+            .mock_authenticated_media_config()
+            .ok(uint!(1_000_000))
+            .mount()
+            .await;
+        server
+            .mock_upload()
+            .ok(mxc_uri!("mxc://localhost/voice"))
+            .mount()
+            .await;
+        // The sent event must carry both MSC blocks and the duration: anything else is refused.
+        Mock::given(method("PUT"))
+            .and(path_regex(
+                r"/rooms/(!|%21)room(:|%3A)localhost/send/m\.room\.message/",
+            ))
+            .and(body_string_contains("org.matrix.msc3245.voice"))
+            .and(body_string_contains("org.matrix.msc1767.audio"))
+            .and(body_string_contains("\"duration\":4200"))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(json!({ "event_id": "$voice:localhost" })),
+            )
+            .expect(1)
+            .mount(server.server())
+            .await;
+        let reg = Registry::default();
+        let room = RoomId::from(ROOM);
+        let request = RequestId::next();
+        let timeline = registry::current(&reg, &ctx, &room).await.unwrap();
+        let (mut items, diffs) = timeline.subscribe().await;
+        let mut diffs = pin!(diffs);
+        let voice = VoiceMeta {
+            duration_ms: 4200,
+            waveform: vec![0.0, 0.5, 1.5, -1.0],
+        };
+
+        send(
+            &reg,
+            Upload::voice(request, room, vec![1, 2, 3, 4], voice, None),
+            &ctx,
+        )
+        .await;
+
+        let mut sequence: Vec<&'static str> = Vec::new();
+        let sent = tokio::time::timeout(TIMEOUT, async {
+            while let Some(batch) = diffs.next().await {
+                for diff in batch {
+                    diff.apply(&mut items);
+                    if let Some(label) =
+                        send_label(&items).filter(|label| sequence.last() != Some(label))
+                    {
+                        sequence.push(label);
+                    }
+                }
+                if sequence.contains(&"sent") {
+                    return true;
+                }
+            }
+            false
+        })
+        .await;
+        assert_eq!(
+            sent.ok(),
+            Some(true),
+            "the voice message was not sent: {sequence:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn send_voice_rejects_empty() {
+        let dir = tempfile::tempdir().unwrap();
+        let (events, mut rx) = broadcast::channel(16);
+        let ctx = CoreCtx::new(test_util::test_config(dir.path()), events);
+        let request = RequestId::next();
+        let voice = VoiceMeta {
+            duration_ms: 1000,
+            waveform: vec![0.5],
+        };
+
+        send(
+            &Registry::default(),
+            Upload::voice(request, RoomId::from(ROOM), Vec::new(), voice, None),
+            &ctx,
+        )
+        .await;
+
+        let got = await_event(&mut rx, TIMEOUT, |evt| {
+            matches!(
+                evt,
+                Event::Error {
+                    area: Area::Timeline,
+                    ..
+                }
+            )
+        })
+        .await;
+        assert_eq!(
+            got,
+            Some(Event::Error {
+                area: Area::Timeline,
+                request: Some(request),
+                kind: ErrorKind::Other("empty file".to_owned()),
+            })
+        );
+    }
+
+    #[test]
+    fn voice_info_clamps_and_caps_the_waveform() {
+        let waveform = vec![0.25; MAX_WAVEFORM + 5];
+        let info = voice_info(
+            VoiceMeta {
+                duration_ms: 1500,
+                waveform,
+            },
+            UInt::new(4),
+        );
+
+        assert!(matches!(
+            info,
+            AttachmentInfo::Voice(info)
+                if info.duration == Some(Duration::from_millis(1500))
+                    && info.size == UInt::new(4)
+                    && info.waveform.as_ref().map(Vec::len) == Some(MAX_WAVEFORM)
+        ));
     }
 
     #[test]
