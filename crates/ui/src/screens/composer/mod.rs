@@ -677,6 +677,16 @@ impl State {
         matches!(self.mode, Mode::Reply { .. })
     }
 
+    /// The event the reply in progress answers, `None` when no reply is in progress. Unlike
+    /// [`State::pending_reply`], it is set while the banner shows, so a voice message sent then
+    /// is sent as that reply.
+    pub fn reply_target(&self) -> Option<EventId> {
+        match &self.mode {
+            Mode::Reply { event, .. } => Some(event.clone()),
+            _ => None,
+        }
+    }
+
     /// Shows the recording bar with `recording` (the app pushes it at the start and on each status
     /// tick), or the text field again with `None` (stopped, cancelled or failed).
     pub fn set_recording(&mut self, recording: Option<RecordingView>) {
@@ -2809,6 +2819,16 @@ mod tests {
         assert!(state.is_recording());
         state.set_recording(None);
         assert!(!state.is_recording());
+    }
+
+    #[test]
+    fn reply_target_follows_the_reply_banner() {
+        let mut state = open();
+        assert_eq!(state.reply_target(), None);
+        let _ = state.reply_to(&event("$alice", "@alice:example.org", "Hi", false));
+        assert_eq!(state.reply_target(), Some(EventId::from("$alice")));
+        state.cancel_mode();
+        assert_eq!(state.reply_target(), None);
     }
 
     #[test]
