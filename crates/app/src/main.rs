@@ -1,6 +1,7 @@
 //! The Lattice binary: OS paths and logs, the single-instance check, then the core with real
 //! ports, then the UI with the OS services of the host.
 
+mod audio;
 mod glue;
 
 use std::path::PathBuf;
@@ -126,6 +127,9 @@ fn main() -> anyhow::Result<()> {
     let last_state = state_rx.clone();
     tokio::spawn(glue::save_window_state(state_file.clone(), state_rx));
 
+    // The voice message recorder and player read the microphone and speaker of the settings at
+    // each use: read before the data dir moves into the core.
+    let (audio_supported, start_recording, play_audio) = audio::audio(paths.data_dir.clone());
     let config = CoreConfig {
         data_dir: paths.data_dir,
         cache_dir: paths.cache_dir,
@@ -187,6 +191,9 @@ fn main() -> anyhow::Result<()> {
         list_media_devices: glue::media_devices(),
         rageshake_enabled,
         submit_rageshake,
+        audio_supported,
+        start_recording,
+        play_audio,
     };
     let result = ui::run(core, host);
 
