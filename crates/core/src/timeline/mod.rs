@@ -260,7 +260,14 @@ impl AreaHandler for TimelineHandler {
                 request,
                 room,
                 from,
-            } => room_lists::threads(request, room, from, ctx).await,
+                filter,
+            } => room_lists::threads(request, room, from, filter, ctx).await,
+            TimelineCmd::MarkThreadRead {
+                room,
+                root,
+                event,
+                private,
+            } => receipts::mark_thread_read(room, root, event, private, ctx).await,
             TimelineCmd::ListFiles {
                 request,
                 room,

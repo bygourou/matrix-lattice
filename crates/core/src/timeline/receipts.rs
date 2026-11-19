@@ -3,6 +3,7 @@
 use matrix_sdk::room::Receipts;
 use matrix_sdk::ruma::OwnedEventId;
 use matrix_sdk::ruma::api::client::receipt::create_receipt::v3::ReceiptType;
+use matrix_sdk::ruma::events::receipt::ReceiptThread;
 use tokio::sync::broadcast;
 
 use crate::api::{Area, ErrorKind, Event, EventId, RoomId, TimelineEvt, UserId};
@@ -74,6 +75,45 @@ async fn send_read(
     };
     timeline.send_multiple_receipts(receipts).await?;
     Ok(())
+}
+
+/// Handles `TimelineCmd::MarkThreadRead`. Sends a read receipt (public, or private when
+/// `private`) on `event`, scoped to the thread `root`. No answer; failures go to `Event::Error`
+/// without a request.
+pub(super) async fn mark_thread_read(
+    room: RoomId,
+    root: EventId,
+    event: EventId,
+    private: bool,
+    ctx: &CoreCtx,
+) {
+    let (Ok(root), Ok(event)) = (
+        OwnedEventId::try_from(root.as_str()),
+        OwnedEventId::try_from(event.as_str()),
+    ) else {
+        ctx.error(
+            Area::Timeline,
+            None,
+            ErrorKind::Other("invalid event id".to_owned()),
+        );
+        return;
+    };
+    let receipt = if private {
+        ReceiptType::ReadPrivate
+    } else {
+        ReceiptType::Read
+    };
+    let result = async {
+        let room = room_of(ctx, &room)?;
+        room.send_single_receipt(receipt, ReceiptThread::Thread(root), event)
+            .await
+            .map_err(TimelineError::from)
+    }
+    .await;
+    if let Err(err) = result {
+        tracing::warn!(error = ?err, "thread read receipt failed");
+        ctx.error(Area::Timeline, None, err.kind());
+    }
 }
 
 /// Handles `TimelineCmd::SetTyping`. No answer; failures go to `Event::Error` without a request.
@@ -154,7 +194,7 @@ mod tests {
     use matrix_sdk::ruma::serde::Raw;
     use matrix_sdk::test_utils::mocks::{MatrixMockServer, RoomContextResponseTemplate};
     use serde_json::{Value, json};
-    use wiremock::matchers::{method, path_regex};
+    use wiremock::matchers::{body_partial_json, method, path_regex};
     use wiremock::{Mock, ResponseTemplate};
 
     use super::*;
@@ -419,6 +459,54 @@ mod tests {
             &reg,
             RoomId::from(ROOM),
             Some(EventId::from("not an event id")),
+            false,
+            &ctx,
+        )
+        .await;
+
+        let kind = error_without_request(&mut rx).await;
+        assert!(
+            matches!(&kind, ErrorKind::Other(msg) if msg == "invalid event id"),
+            "{kind:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn mark_thread_read_posts_threaded_receipt() {
+        let (server, client) = logged_in_room().await;
+        let (_dir, ctx, mut rx) = context(&client);
+        Mock::given(method("POST"))
+            .and(path_regex(
+                r"^/_matrix/client/v3/rooms/.*/receipt/m\.read/.*$",
+            ))
+            .and(body_partial_json(json!({ "thread_id": "$root:localhost" })))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
+            .expect(1)
+            .mount(server.server())
+            .await;
+
+        mark_thread_read(
+            RoomId::from(ROOM),
+            EventId::from("$root:localhost"),
+            EventId::from("$reply:localhost"),
+            false,
+            &ctx,
+        )
+        .await;
+
+        server.server().verify().await;
+        assert!(rx.try_recv().is_err(), "mark_thread_read reported an error");
+    }
+
+    #[tokio::test]
+    async fn mark_thread_read_invalid_id_reports_error() {
+        let (_server, client) = logged_in_room().await;
+        let (_dir, ctx, mut rx) = context(&client);
+
+        mark_thread_read(
+            RoomId::from(ROOM),
+            EventId::from("not an event id"),
+            EventId::from("$reply:localhost"),
             false,
             &ctx,
         )

@@ -5,15 +5,16 @@ use matrix_sdk::Room;
 use matrix_sdk::room::{ListThreadsOptions, MessagesOptions};
 use matrix_sdk::ruma::api::client::filter::{RoomEventFilter, UrlFilter};
 use matrix_sdk::ruma::api::client::threads::get_threads::v1::IncludeThreads;
+use matrix_sdk::ruma::events::receipt::{Receipt, ReceiptThread, ReceiptType};
 use matrix_sdk::ruma::events::room::message::MessageType;
 use matrix_sdk::ruma::events::{
     AnySyncMessageLikeEvent, AnySyncTimelineEvent, SyncMessageLikeEvent,
 };
 use matrix_sdk::ruma::serde::Raw;
-use matrix_sdk::ruma::{OwnedRoomId, uint};
+use matrix_sdk::ruma::{OwnedEventId, OwnedRoomId, uint};
 use serde_json::Value;
 
-use crate::api::timeline::{MessageKind, RoomFile, ThreadRoot, TimelineEvt};
+use crate::api::timeline::{MessageKind, RoomFile, ThreadFilter, ThreadRoot, TimelineEvt};
 use crate::api::{Area, Event, EventId, RequestId, RoomId, UserId};
 use crate::ctx::CoreCtx;
 
@@ -27,8 +28,14 @@ const MAX_PAGES: usize = 5;
 const MIN_FILES: usize = 10;
 
 /// Answers `TimelineEvt::Threads`: one page of the room's thread roots, newest activity first.
-pub(super) async fn threads(request: RequestId, room: RoomId, from: Option<String>, ctx: &CoreCtx) {
-    match read_threads(&room, from, ctx).await {
+pub(super) async fn threads(
+    request: RequestId,
+    room: RoomId,
+    from: Option<String>,
+    filter: ThreadFilter,
+    ctx: &CoreCtx,
+) {
+    match read_threads(&room, from, filter, ctx).await {
         Ok((threads, next)) => ctx.emit(Event::Timeline(TimelineEvt::Threads {
             request,
             room,
@@ -75,21 +82,124 @@ pub(super) fn find_room(room: &RoomId, ctx: &CoreCtx) -> Result<Room, TimelineEr
 async fn read_threads(
     room: &RoomId,
     from: Option<String>,
+    filter: ThreadFilter,
     ctx: &CoreCtx,
 ) -> Result<(Vec<ThreadRoot>, Option<String>), TimelineError> {
     let room = find_room(room, ctx)?;
+    let include_threads = match filter {
+        ThreadFilter::All => IncludeThreads::All,
+        ThreadFilter::Mine => IncludeThreads::Participated,
+    };
     let options = ListThreadsOptions {
-        include_threads: IncludeThreads::All,
+        include_threads,
         from: from.clone(),
         limit: Some(uint!(20)),
     };
     let page = room.list_threads(options).await?;
-    let threads = page
-        .chunk
-        .iter()
-        .filter_map(|event| thread_root(event.raw()))
-        .collect();
+    let mut threads = Vec::new();
+    for event in &page.chunk {
+        if let Some(mut root) = thread_root(event.raw()) {
+            root.unread = thread_unread(&room, &root).await;
+            threads.push(root);
+        }
+    }
     Ok((threads, next_token(page.prev_batch_token, from.as_deref())))
+}
+
+/// Whether the user has unread replies in `root`, see `unread_from`. A root that is not a
+/// thread, and a failed receipt lookup, count as read.
+async fn thread_unread(room: &Room, root: &ThreadRoot) -> bool {
+    let (Some(latest), Some(replies)) = (root.latest_event.as_ref(), root.replies) else {
+        return false;
+    };
+    let own = room.own_user_id();
+    let latest_sender_is_own = root
+        .latest_sender
+        .as_ref()
+        .is_some_and(|sender| sender.as_str() == own.as_str());
+    if replies == 0 || latest_sender_is_own {
+        return false;
+    }
+    let Ok(thread) = OwnedEventId::try_from(root.event.as_str()) else {
+        return false;
+    };
+    let receipt = match thread_receipt(room, &thread).await {
+        Ok(receipt) => receipt,
+        Err(err) => {
+            tracing::warn!(error = ?err, "thread receipt lookup failed");
+            return false;
+        }
+    };
+    let receipt = receipt.as_ref().map(|(event, ts)| (event.as_str(), *ts));
+    unread_from(
+        Some(latest.as_str()),
+        root.latest_timestamp_ms,
+        latest_sender_is_own,
+        Some(replies),
+        receipt,
+    )
+}
+
+/// The own receipt of the thread `thread`: its own one, else the unthreaded one.
+async fn thread_receipt(
+    room: &Room,
+    thread: &OwnedEventId,
+) -> matrix_sdk::Result<Option<(OwnedEventId, Option<u64>)>> {
+    match own_receipt(room, &ReceiptThread::Thread(thread.clone())).await? {
+        Some(receipt) => Ok(Some(receipt)),
+        None => own_receipt(room, &ReceiptThread::Unthreaded).await,
+    }
+}
+
+/// The newer of the own public and private read receipts in `thread`, with its timestamp.
+async fn own_receipt(
+    room: &Room,
+    thread: &ReceiptThread,
+) -> matrix_sdk::Result<Option<(OwnedEventId, Option<u64>)>> {
+    let own = room.own_user_id().to_owned();
+    let mut newest: Option<(OwnedEventId, Option<u64>)> = None;
+    for kind in [ReceiptType::Read, ReceiptType::ReadPrivate] {
+        let Some((event, receipt)) = room.load_user_receipt(kind, thread, &own).await? else {
+            continue;
+        };
+        let ts = receipt_ts(&receipt);
+        if newest.as_ref().is_none_or(|(_, old)| ts > *old) {
+            newest = Some((event, ts));
+        }
+    }
+    Ok(newest)
+}
+
+/// The timestamp of `receipt` in milliseconds, when it has one.
+fn receipt_ts(receipt: &Receipt) -> Option<u64> {
+    receipt.ts.map(|ts| u64::from(ts.0))
+}
+
+/// The unread decision for a thread root. Read when the root has no replies, the latest reply
+/// is the user's own, or the server sent no latest reply. Otherwise unread, unless the receipt
+/// is on the latest reply, or is at or after its timestamp. Without a receipt, unread. When
+/// either timestamp is missing and the IDs differ, unread.
+fn unread_from(
+    latest_event: Option<&str>,
+    latest_ts: Option<u64>,
+    latest_sender_is_own: bool,
+    replies: Option<u32>,
+    receipt: Option<(&str, Option<u64>)>,
+) -> bool {
+    let Some(latest) = latest_event else {
+        return false;
+    };
+    if latest_sender_is_own || replies.unwrap_or(0) == 0 {
+        return false;
+    }
+    match receipt {
+        None => true,
+        Some((event, _)) if event == latest => false,
+        Some((_, ts)) => match (ts, latest_ts) {
+            (Some(ts), Some(latest_ts)) => ts < latest_ts,
+            _ => true,
+        },
+    }
 }
 
 /// Files of one command, and the token of the next page. Unencrypted rooms are read in one server
@@ -197,6 +307,15 @@ fn thread_root(raw: &Raw<AnySyncTimelineEvent>) -> Option<ThreadRoot> {
             .and_then(|latest| latest.pointer("/content/body"))
             .and_then(Value::as_str)
             .map(str::to_owned),
+        latest_event: latest
+            .and_then(|latest| latest.get("event_id"))
+            .and_then(Value::as_str)
+            .map(EventId::from),
+        latest_timestamp_ms: latest
+            .and_then(|latest| latest.get("origin_server_ts"))
+            .and_then(Value::as_u64),
+        // Decided by `thread_unread`, which needs the room.
+        unread: false,
     })
 }
 
@@ -449,7 +568,7 @@ mod tests {
         .await;
         let request = RequestId::next();
 
-        threads(request, RoomId::from(ROOM), None, &h.ctx).await;
+        threads(request, RoomId::from(ROOM), None, ThreadFilter::All, &h.ctx).await;
 
         let got = await_event(&mut h.rx, TIMEOUT, |evt| {
             matches!(evt, Event::Timeline(TimelineEvt::Threads { request: got, .. }) if *got == request)
@@ -469,6 +588,9 @@ mod tests {
                         replies: Some(3),
                         latest_sender: Some(UserId::from("@carol:localhost")),
                         latest_body: Some("latest reply".to_owned()),
+                        latest_event: Some(EventId::from("$reply:localhost")),
+                        latest_timestamp_ms: Some(2000),
+                        unread: true,
                     },
                     ThreadRoot {
                         event: EventId::from("$root2:localhost"),
@@ -478,6 +600,9 @@ mod tests {
                         replies: None,
                         latest_sender: None,
                         latest_body: None,
+                        latest_event: None,
+                        latest_timestamp_ms: None,
+                        unread: false,
                     },
                 ],
                 next: Some("tok2".to_owned()),
@@ -500,7 +625,14 @@ mod tests {
             .await;
         let request = RequestId::next();
 
-        threads(request, RoomId::from(ROOM), Some("tok1".to_owned()), &h.ctx).await;
+        threads(
+            request,
+            RoomId::from(ROOM),
+            Some("tok1".to_owned()),
+            ThreadFilter::All,
+            &h.ctx,
+        )
+        .await;
 
         let got = await_event(&mut h.rx, TIMEOUT, |evt| {
             matches!(evt, Event::Timeline(TimelineEvt::Threads { request: got, .. }) if *got == request)
@@ -523,7 +655,14 @@ mod tests {
         let mut h = harness().await;
         let request = RequestId::next();
 
-        threads(request, RoomId::from("!missing:localhost"), None, &h.ctx).await;
+        threads(
+            request,
+            RoomId::from("!missing:localhost"),
+            None,
+            ThreadFilter::All,
+            &h.ctx,
+        )
+        .await;
 
         let got = await_event(&mut h.rx, TIMEOUT, |evt| {
             matches!(evt, Event::Error { area: Area::Timeline, request: Some(got), .. } if *got == request)
@@ -537,6 +676,83 @@ mod tests {
                 kind: ErrorKind::NotFound,
             })
         );
+    }
+
+    #[tokio::test]
+    async fn list_threads_mine_sends_participated() {
+        let mut h = harness().await;
+        Mock::given(method("GET"))
+            .and(path_regex(r"/rooms/(!|%21)room(:|%3A)localhost/threads$"))
+            .and(query_param("include", "participated"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "chunk": [] })))
+            .expect(1)
+            .mount(h.server.server())
+            .await;
+        let request = RequestId::next();
+
+        threads(
+            request,
+            RoomId::from(ROOM),
+            None,
+            ThreadFilter::Mine,
+            &h.ctx,
+        )
+        .await;
+
+        let got = await_event(&mut h.rx, TIMEOUT, |evt| {
+            matches!(evt, Event::Timeline(TimelineEvt::Threads { request: got, .. }) if *got == request)
+        })
+        .await;
+        assert!(
+            matches!(got, Some(Event::Timeline(TimelineEvt::Threads { .. }))),
+            "unexpected answer: {got:?}"
+        );
+        h.server.server().verify().await;
+    }
+
+    #[tokio::test]
+    async fn list_threads_reads_latest_event_id_and_ts() {
+        let mut h = harness().await;
+        mount_threads(
+            &h.server,
+            json!({
+                "chunk": [root(
+                    "$root:localhost",
+                    "@bob:localhost",
+                    "hi",
+                    1000,
+                    Some(json!({
+                        "count": 1,
+                        "latest_event": {
+                            "event_id": "$last:localhost",
+                            "type": "m.room.message",
+                            "sender": "@carol:localhost",
+                            "origin_server_ts": 2500,
+                            "content": { "msgtype": "m.text", "body": "last" },
+                        },
+                    })),
+                )],
+            }),
+        )
+        .await;
+        let request = RequestId::next();
+
+        threads(request, RoomId::from(ROOM), None, ThreadFilter::All, &h.ctx).await;
+
+        let got = await_event(&mut h.rx, TIMEOUT, |evt| {
+            matches!(evt, Event::Timeline(TimelineEvt::Threads { request: got, .. }) if *got == request)
+        })
+        .await;
+        let Some(Event::Timeline(TimelineEvt::Threads { threads, .. })) = got else {
+            panic!("unexpected answer: {got:?}");
+        };
+        assert_eq!(threads.len(), 1);
+        assert_eq!(
+            threads[0].latest_event,
+            Some(EventId::from("$last:localhost"))
+        );
+        assert_eq!(threads[0].latest_timestamp_ms, Some(2500));
+        assert!(threads[0].unread, "no receipt: the thread is unread");
     }
 
     #[tokio::test]
@@ -873,7 +1089,7 @@ mod tests {
             .await;
         let request = RequestId::next();
 
-        threads(request, RoomId::from(ROOM), None, &h.ctx).await;
+        threads(request, RoomId::from(ROOM), None, ThreadFilter::All, &h.ctx).await;
 
         // The command has returned, so every answer it sends is already in the channel.
         let mut answers = Vec::new();
@@ -934,6 +1150,57 @@ mod tests {
             ),
             "unexpected answer: {answers:?}"
         );
+    }
+
+    #[test]
+    fn unread_from_without_receipt_is_true() {
+        assert!(unread_from(Some("$r"), Some(2000), false, Some(2), None));
+    }
+
+    #[test]
+    fn unread_from_own_latest_is_false() {
+        assert!(!unread_from(Some("$r"), Some(2000), true, Some(2), None));
+    }
+
+    #[test]
+    fn unread_from_no_replies_or_no_latest_is_false() {
+        assert!(!unread_from(Some("$r"), Some(2000), false, Some(0), None));
+        assert!(!unread_from(Some("$r"), Some(2000), false, None, None));
+        assert!(!unread_from(None, Some(2000), false, Some(2), None));
+    }
+
+    #[test]
+    fn unread_from_receipt_on_latest_is_false() {
+        let receipt = Some(("$r", None));
+        assert!(!unread_from(
+            Some("$r"),
+            Some(2000),
+            false,
+            Some(2),
+            receipt
+        ));
+    }
+
+    #[test]
+    fn unread_from_receipt_at_or_after_latest_ts_is_false() {
+        let at = Some(("$other", Some(2000)));
+        assert!(!unread_from(Some("$r"), Some(2000), false, Some(2), at));
+        let after = Some(("$other", Some(2500)));
+        assert!(!unread_from(Some("$r"), Some(2000), false, Some(2), after));
+    }
+
+    #[test]
+    fn unread_from_receipt_before_latest_ts_is_true() {
+        let before = Some(("$other", Some(1500)));
+        assert!(unread_from(Some("$r"), Some(2000), false, Some(2), before));
+    }
+
+    #[test]
+    fn unread_from_missing_ts_and_other_event_is_true() {
+        let no_ts = Some(("$other", None));
+        assert!(unread_from(Some("$r"), Some(2000), false, Some(2), no_ts));
+        let no_latest_ts = Some(("$other", Some(1500)));
+        assert!(unread_from(Some("$r"), None, false, Some(2), no_latest_ts));
     }
 
     #[test]

@@ -25,7 +25,7 @@ use lattice_core::api::media::MediaRef;
 use lattice_core::api::rooms::{
     Member, MemberState, NotificationEntry, RoomSummary, RoomsCmd, RoomsEvt,
 };
-use lattice_core::api::timeline::{RoomFile, ThreadRoot};
+use lattice_core::api::timeline::{RoomFile, ThreadFilter, ThreadRoot};
 use lattice_core::api::{
     Command, Event, EventId, ListDiff, RequestId, RoomId, TimelineCmd, TimelineEvt, UserId,
 };
@@ -80,6 +80,8 @@ pub struct State {
     pinned: pinned::Pinned,
     /// The threads of the open room, one page at a time.
     threads: Paged<ThreadRoot>,
+    /// Which threads the threads list shows: all of them, or the ones the user took part in.
+    thread_filter: ThreadFilter,
     /// The files of the open room, one page at a time.
     files: Paged<RoomFile>,
     /// The polls of the open room sent in the past 30 days, one page at a time.
@@ -241,6 +243,21 @@ impl<T> Paged<T> {
         true
     }
 
+    /// Replaces the rows `edit` changes: it returns the new row, or `None` to keep the row. Each
+    /// change is a `Set` on the list, so the other rows stay as they are.
+    pub fn update_rows(&mut self, mut edit: impl FnMut(&T) -> Option<T>) {
+        let changes: Vec<(usize, T)> = self
+            .list
+            .items()
+            .iter()
+            .enumerate()
+            .filter_map(|(index, row)| edit(row).map(|value| (index, value)))
+            .collect();
+        for (index, value) in changes {
+            self.list.apply_diff(ListDiff::Set { index, value });
+        }
+    }
+
     /// Clears the page in flight when it is `request`.
     fn take_pending(&mut self, request: RequestId) -> Option<Pending> {
         match self.pending {
@@ -379,6 +396,8 @@ pub enum Message {
     OpenThreads,
     /// Loads the next page of threads (or retries the failed one).
     LoadMoreThreads,
+    /// Shows the threads of this filter: the first page is asked again when it changed.
+    ThreadFilter(ThreadFilter),
     /// Opens the files of the room, first page.
     OpenFiles,
     /// Loads the next page of files (or retries the failed one).
@@ -450,6 +469,7 @@ impl State {
             self.failed = false;
             self.pinned.clear();
             self.threads.clear();
+            self.thread_filter = ThreadFilter::default();
             self.files.clear();
             self.polls.clear();
             self.ignored.clear();
@@ -635,6 +655,7 @@ impl State {
             Message::OpenPinned => self.open_pinned(),
             Message::OpenThreads => self.open_threads(),
             Message::LoadMoreThreads => self.load_more_threads(),
+            Message::ThreadFilter(filter) => self.set_thread_filter(filter),
             Message::OpenFiles => self.open_files(),
             Message::LoadMoreFiles => self.load_more_files(),
             Message::OpenPolls => self.open_polls(),
@@ -646,7 +667,10 @@ impl State {
             Message::LoadMoreNotifications => self.load_more_notifications(),
             Message::NotificationsFilter(mentions) => self.set_notifications_filter(mentions),
             Message::OpenNotification(index) => self.open_notification(index),
-            Message::OpenThreadRoot(root) => self.intents.push(Intent::OpenThread(root)),
+            Message::OpenThreadRoot(root) => {
+                self.clear_thread_unread(&root);
+                self.intents.push(Intent::OpenThread(root));
+            }
             Message::SaveFile(event) => {
                 if let Some((source, name)) = files::save_target(self.files.rows(), &event) {
                     self.intents.push(Intent::SaveFile { source, name });
@@ -786,7 +810,7 @@ impl State {
             }
             Page::People => people::view(&self.people, self.filter.as_str()),
             Page::Pinned => pinned::view(&self.pinned, &self.members, self.failed),
-            Page::Threads => threads::view(&self.threads, &self.members),
+            Page::Threads => threads::view(&self.threads, &self.members, self.thread_filter),
             Page::Files => files::view(&self.files, &self.members),
             Page::Polls => polls::view(&self.polls),
             Page::Notifications => {
@@ -868,6 +892,7 @@ impl State {
                 request,
                 room,
                 from: None,
+                filter: self.thread_filter,
             }));
     }
 
@@ -884,8 +909,29 @@ impl State {
                     request,
                     room,
                     from: Some(from),
+                    filter: self.thread_filter,
                 }));
         }
+    }
+
+    /// Shows the threads of `filter`. A change starts the first page again with that filter; the
+    /// same filter does nothing.
+    fn set_thread_filter(&mut self, filter: ThreadFilter) {
+        if self.thread_filter == filter {
+            return;
+        }
+        self.thread_filter = filter;
+        self.open_threads();
+    }
+
+    /// Clears the unread mark of the thread rooted on `root` in the list: it is opened.
+    fn clear_thread_unread(&mut self, root: &EventId) {
+        self.threads.update_rows(|thread| {
+            (thread.event == *root && thread.unread).then(|| ThreadRoot {
+                unread: false,
+                ..thread.clone()
+            })
+        });
     }
 
     /// Opens the files of the room, first page. A new open replaces the request of the previous
@@ -2407,6 +2453,9 @@ mod tests {
             replies: None,
             latest_sender: None,
             latest_body: None,
+            latest_event: None,
+            latest_timestamp_ms: None,
+            unread: false,
         }
     }
 
@@ -3000,6 +3049,127 @@ mod tests {
             users: vec![carol.clone()],
         }));
         assert!(state.is_ignored(&carol));
+    }
+
+    /// The filter and the token of the `ListThreads` in the outbox.
+    fn threads_command_filter(state: &mut State) -> (ThreadFilter, Option<String>) {
+        match state.take_outbox().as_slice() {
+            [Command::Timeline(TimelineCmd::ListThreads { filter, from, .. })] => {
+                (*filter, from.clone())
+            }
+            other => panic!("expected one ListThreads, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn thread_filter_mine_asks_the_first_page_with_mine() {
+        let mut state = panel(sample());
+        let _ = state.update(Message::OpenThreads);
+        let (request, _) = threads_command(&mut state);
+        answer_threads(
+            &mut state,
+            request,
+            vec![thread_root("$t1", "@alice:lattice.test", "First")],
+            Some("page-2"),
+        );
+
+        let _ = state.update(Message::ThreadFilter(ThreadFilter::Mine));
+
+        assert_eq!(state.thread_filter, ThreadFilter::Mine);
+        assert!(
+            state.threads().rows().is_empty(),
+            "rows kept on a filter change"
+        );
+        assert!(state.threads().loading());
+        let (filter, from) = threads_command_filter(&mut state);
+        assert_eq!(filter, ThreadFilter::Mine);
+        assert_eq!(from, None);
+    }
+
+    #[test]
+    fn thread_filter_same_does_nothing() {
+        let mut state = panel(sample());
+        let _ = state.update(Message::OpenThreads);
+        let (request, _) = threads_command(&mut state);
+        answer_threads(
+            &mut state,
+            request,
+            vec![thread_root("$t1", "@alice:lattice.test", "First")],
+            None,
+        );
+
+        let _ = state.update(Message::ThreadFilter(ThreadFilter::All));
+
+        assert!(state.take_outbox().is_empty());
+        assert_eq!(state.threads().rows().len(), 1);
+        assert!(state.threads().loaded());
+    }
+
+    #[test]
+    fn thread_filter_kept_by_load_more() {
+        let mut state = panel(sample());
+        let _ = state.update(Message::OpenThreads);
+        let (request, _) = threads_command(&mut state);
+        answer_threads(
+            &mut state,
+            request,
+            vec![thread_root("$t1", "@alice:lattice.test", "First")],
+            Some("page-2"),
+        );
+        let _ = state.update(Message::ThreadFilter(ThreadFilter::Mine));
+        let (request, _) = threads_command(&mut state);
+        answer_threads(
+            &mut state,
+            request,
+            vec![thread_root("$t2", "@bob:lattice.test", "Second")],
+            Some("page-3"),
+        );
+
+        let _ = state.update(Message::LoadMoreThreads);
+
+        let (filter, from) = threads_command_filter(&mut state);
+        assert_eq!(filter, ThreadFilter::Mine);
+        assert_eq!(from.as_deref(), Some("page-3"));
+    }
+
+    #[test]
+    fn open_thread_root_clears_unread() {
+        let mut state = panel(sample());
+        let _ = state.update(Message::OpenThreads);
+        let (request, _) = threads_command(&mut state);
+        answer_threads(
+            &mut state,
+            request,
+            vec![
+                ThreadRoot {
+                    unread: true,
+                    ..thread_root("$t1", "@alice:lattice.test", "First")
+                },
+                ThreadRoot {
+                    unread: true,
+                    ..thread_root("$t2", "@bob:lattice.test", "Second")
+                },
+            ],
+            None,
+        );
+
+        let _ = state.update(Message::OpenThreadRoot(EventId::from("$t1")));
+
+        let rows = state.threads().rows();
+        assert!(!rows[0].unread);
+        assert!(rows[1].unread, "another thread's mark cleared");
+        assert_eq!(state.take_intents().len(), 1);
+    }
+
+    #[test]
+    fn room_change_resets_thread_filter() {
+        let mut state = panel(sample());
+        let _ = state.update(Message::ThreadFilter(ThreadFilter::Mine));
+        assert_eq!(state.thread_filter, ThreadFilter::Mine);
+
+        state.set_room(Some(RoomId::from("!b:lattice.test")), None);
+
+        assert_eq!(state.thread_filter, ThreadFilter::All);
     }
 
     #[test]

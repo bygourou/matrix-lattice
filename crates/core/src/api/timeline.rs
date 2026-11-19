@@ -690,6 +690,21 @@ pub enum TimelineCmd {
         room: RoomId,
         /// `None` for the first page, else the `next` token of the previous page.
         from: Option<String>,
+        /// Which threads are listed: all of them, or only those the user took part in.
+        filter: ThreadFilter,
+    },
+    /// Sends a read receipt (public, or private when `private`) on `event`, scoped to the
+    /// thread `root`, so that the thread's unread state clears. No answer; failures go to
+    /// `Event::Error` with no request.
+    MarkThreadRead {
+        /// The room.
+        room: RoomId,
+        /// The thread root.
+        root: EventId,
+        /// The event of the thread the user has read up to (normally its latest reply).
+        event: EventId,
+        /// Send a private receipt instead of a public one.
+        private: bool,
     },
     /// Lists a room's files (`m.file`, `m.image`, `m.video`, `m.audio` messages) from the
     /// server, newest first, one call per answer; answers [`TimelineEvt::Files`]. In an encrypted
@@ -1057,6 +1072,16 @@ pub enum TimelineEvt {
     },
 }
 
+/// Which threads a threads list shows.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ThreadFilter {
+    /// Every thread of the room.
+    #[default]
+    All,
+    /// Only the threads the user took part in.
+    Mine,
+}
+
 /// The root of a thread, for the room's threads list.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ThreadRoot {
@@ -1074,6 +1099,12 @@ pub struct ThreadRoot {
     pub latest_sender: Option<UserId>,
     /// Plain-text preview of the latest reply, when known.
     pub latest_body: Option<String>,
+    /// ID of the latest reply, when the server sent it.
+    pub latest_event: Option<EventId>,
+    /// `origin_server_ts` of the latest reply, milliseconds since the Unix epoch.
+    pub latest_timestamp_ms: Option<u64>,
+    /// Whether the user has replies in the thread they have not read yet.
+    pub unread: bool,
 }
 
 /// A file shared in a room, for the room's files list.

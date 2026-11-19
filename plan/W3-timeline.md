@@ -41,12 +41,13 @@ passed sanitised (ammonia allow-list from element-web `HtmlUtils`), rendering is
   blurhash and thumbnail (Exif orientation applied), size limit checked before queueing, the
   refusal shown in the composer. Video goes without a first frame (no ffmpeg), as allowed above.
   `mime` is not a core dependency: the type is only inferred through `send_attachment`.
-- [ ] **3.8 Threads** (M2) — thread list per room (all/mine), thread timeline, thread
+- [x] **3.8 Threads** (M2) — thread list per room (all/mine), thread timeline, thread
   summaries on root events, thread read receipts.
   Partly done (w6-6): `ListKey::Thread` list (own timeline with `TimelineFocus::Thread`, cache of 3,
   cleared on logout), `PaginateThread`, `SendThreadText`. The list stays empty until
   `PaginateThread` runs. Not done: room thread-roots list, thread read receipts. Risk: the
   client builder does not enable `ThreadingSupport` (SDK default `Disabled`).
+  Rest done in W11 F58 (thread list all/mine, thread receipts, unread dots on the list rows).
 - [x] **3.9 State events rendering data** (M1) — membership/name/topic/avatar/power/
   encryption/ACL changes as content variants; grouping hints for "N joined/left".
 - [x] **3.10 Polls** (M2) — start (disclosed/undisclosed), vote, end, results.

@@ -548,3 +548,37 @@ dehydrated devices.
   and env proxies (HTTP(S)_PROXY, NO_PROXY) are honoured; a custom proxy replaces them. Gaps:
   SOCKS (needs reqwest `socks`, W9 declined); OS proxy settings on macOS/Windows (reqwest
   `system-proxy` is off); GIF search and autocorrect clients ignore the custom proxy.
+
+## Wave 10 (parity rest, W9 2026-11-19; calls, multi-account 1.13 and D27 out of scope)
+
+One vertical slice per commit, closing with Done/Gaps lines. W10 runs in parallel (media,
+platform): small commits, expect main merged back often.
+
+- [x] **F58 Threads** (3.8 rest): room thread list panel (all / mine), thread read receipts and
+  unread dots.
+  Done: `ThreadFilter` on `ListThreads` (Mine = `include=participated`), "All threads"/"My threads"
+  tabs (reset on room change); `ThreadRoot.unread` from the own thread receipt (Read or ReadPrivate,
+  newest), else the unthreaded one, against the latest reply (id, else timestamps); unread dot on the
+  row, cleared on open; `TimelineCmd::MarkThreadRead` (receipt scoped to the thread) sent by the open
+  thread for its newest remote reply at the bottom, private when receipts are off. Gaps: no unread
+  dot on the room header Threads button or on thread summaries in the timeline (the SDK has no
+  per-room thread count; `ThreadEventCache` counts not wired); unread is a timestamp heuristic when
+  the receipt is on an older event; receipt lookups run one root after another.
+- [ ] **F59 Moderation extras** (2.18): report room and report user, server ACL view in room
+  settings, bridges info.
+- [ ] **F60 Translations** (5.11b): `tools/import_element_i18n.py` imports element-web strings
+  (D14 pin) for the keys we use into Fluent `i18n/<lang>/`; language setting in Settings → General.
+  French complete at least; every language Element ships if the import is generic.
+- [ ] **F61 Custom emoji, sending** (3.19 rest): MSC2545 image packs (user, room,
+  `im.ponies.emote_rooms`), picker tab, `:shortcode:` autocomplete, send as `data-mx-emoticon` and
+  as reactions.
+- [ ] **F62 /devtools** (3.13b rest): room state explorer, send custom event, account data, view source.
+- [ ] **F63 High-contrast theme** (5.14); Element custom theme JSON import only if W10's theme
+  model (10.14) does not already cover it (reuse it, don't fork it).
+- [ ] **F64 Misc screens** (6.15 minus rageshake): welcome/home page, About (version, licence,
+  links), feedback link; then the open gaps of 6.7 right panel and 6.10c media dialogs.
+- [ ] **F65 Small gaps**: edit-history diff view; poll end accepted only from the poll creator or a
+  moderator; QR code in Share room.
+- [ ] **F66 Rich text composer** (5.7) on the `wysiwyg` crate; Markdown mode stays the default.
+- [ ] **F67 QR login and dehydrated devices** (1.12 per MSC4108 as the SDK supports it; 4.13
+  behind a setting).
