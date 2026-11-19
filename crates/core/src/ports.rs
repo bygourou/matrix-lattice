@@ -50,10 +50,10 @@ pub struct CoreConfig {
     pub secrets: Arc<dyn SecretStore>,
     /// System browser implementation.
     pub url_opener: Arc<dyn UrlOpener>,
-    /// Proxy for every Matrix client the core builds, as `http://` or `https://` URL. Applied when
-    /// the client is built, so a change needs a restart. `None` keeps reqwest's defaults, which
-    /// read `HTTP_PROXY`, `HTTPS_PROXY` and `NO_PROXY` from the environment. An invalid value is
-    /// logged and ignored (`socks5` is not supported by this build).
+    /// Proxy for every Matrix client the core builds, as `http://`, `https://`, `socks5://` or
+    /// `socks5h://` URL. Applied when the client is built, so a change needs a restart. `None`
+    /// keeps reqwest's defaults: `HTTP_PROXY`, `HTTPS_PROXY` and `NO_PROXY` from the environment,
+    /// then the OS proxy settings. An invalid value is logged and ignored.
     pub proxy: Option<String>,
 }
 
