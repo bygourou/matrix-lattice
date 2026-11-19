@@ -33,8 +33,8 @@ use tokio::sync::mpsc;
 use crate::display_prefs::DisplayPrefs;
 use crate::extensions::{ExtCtx, Extensions, SpaceBarTarget, UserMenuTarget};
 use crate::host::{
-    ClipboardImage, Host, HostEvent, HostNotification, MediaKind, MediaList, RageshakeReport,
-    WindowGeometry, WindowInit,
+    ClipboardImage, Host, HostEvent, HostNotification, HostPlayback, HostRecording, MediaKind,
+    MediaList, RageshakeReport, RecordedVoice, WindowGeometry, WindowInit,
 };
 use crate::keymap::{self, Action};
 use crate::permalink;
@@ -50,6 +50,7 @@ use crate::screens::dialogs::room_preview::Outcome as RoomPreviewOutcome;
 use crate::screens::dialogs::share_room::Outcome as ShareRoomOutcome;
 use crate::screens::dialogs::start_dm::Outcome as StartDmOutcome;
 use crate::screens::extras::autocorrect::ComposerSlot;
+use crate::screens::room::tiles::VoiceAction;
 use crate::screens::user_settings::appearance::{
     FONT_SCALE_KEY, HIGH_CONTRAST_KEY, Prefs, THEME_KEY,
 };
@@ -60,6 +61,7 @@ use crate::theme::{self, Mode, Variant};
 use crate::widgets::composer::{Attachment, MAX_ATTACHMENT_BYTES};
 use crate::widgets::emoji_picker;
 use crate::widgets::media::lightbox::{self, Lightbox, Picture};
+use crate::widgets::media::voice_tile::VoiceProgress;
 use crate::widgets::modal::{self, Dialog};
 use crate::widgets::time::{local_zone, now_ms};
 use crate::widgets::toast::{Kind, Toast};
@@ -73,6 +75,9 @@ const SETTINGS_WIDTH: f32 = 980.0;
 
 /// How often the presence is checked, and the period the resume detection measures against.
 const PRESENCE_TICK: Duration = Duration::from_secs(30);
+
+/// How often the recording bar and the playing voice message follow the host.
+const VOICE_TICK: Duration = Duration::from_millis(100);
 
 /// A core event receiver subscribed when the app is built, before its first command, so that
 /// the events answering the first commands are not lost. Taken once by the event stream.
@@ -223,6 +228,22 @@ pub enum Message {
     Escape { captured: bool },
     /// A message for the image lightbox (open while `Overlay::Lightbox` is).
     Lightbox(lightbox::Message),
+    /// The recording or the playback of a voice message runs: its bar and progress follow it.
+    AudioTick,
+    /// The host recorder opened for `room`; `Err` carries the message to show.
+    RecordingStarted(RoomId, Result<Shared<dyn HostRecording>, String>),
+    /// The recording stopped to be sent to `room`, as a reply to `in_reply_to` when there is
+    /// one; `Err` carries the message to show.
+    VoiceRecorded {
+        room: RoomId,
+        in_reply_to: Option<EventId>,
+        /// The recording generation when the recording was stopped.
+        generation: u64,
+        result: Result<RecordedVoice, String>,
+    },
+    /// The player of the voice message `EventKey` opened, for the voice generation `u64` it was
+    /// asked in; `Err` carries the message to show.
+    VoicePlaying(EventKey, u64, Result<Shared<dyn HostPlayback>, String>),
     /// A message for the server info screen.
     ServerInfo(screens::server_info::Message),
     /// A message for the auth screen.
@@ -334,6 +355,22 @@ pub struct App {
     saves: HashSet<RequestId>,
     /// The picture of the lightbox, while it is open (`Overlay::Lightbox`).
     lightbox: Option<Lightbox>,
+    /// The voice recording in progress, from the attach menu to its send or cancel.
+    recording: Option<ActiveRecording>,
+    /// The voice message playing: one at a time.
+    playback: Option<ActivePlayback>,
+    /// The download of a voice message to play, asked of the core and not answered yet.
+    voice_fetch: Option<(RequestId, EventKey)>,
+    /// Counts the voice targets (a new message to play, a stop, a room change): an answer from an
+    /// older generation is stale and its player is stopped.
+    voice_generation: u64,
+    /// Counts the recording stops (logout, room change): a clip stopped before it counts as
+    /// stale and is dropped.
+    recording_generation: u64,
+    /// A recorder is being opened: no second one starts until it answers.
+    recording_pending: bool,
+    /// The room the voice state belongs to, as the last flush saw it.
+    voice_room: Option<RoomId>,
     /// The signed-in user, once the session is known (room settings need its server).
     own_user: Option<UserId>,
     /// The device of the signed-in session, once known (sent with a bug report).
@@ -401,6 +438,78 @@ impl std::fmt::Debug for App {
     }
 }
 
+/// A host recorder or player, shared between the update loop and the background job that stops
+/// it. The job takes it out with [`Shared::take`]; an empty slot means it was already stopped.
+pub struct Shared<T: ?Sized>(Arc<Mutex<Option<Box<T>>>>);
+
+impl<T: ?Sized> Shared<T> {
+    fn new(object: Box<T>) -> Self {
+        Self(Arc::new(Mutex::new(Some(object))))
+    }
+
+    /// Runs `read` on the object, `None` once it was taken.
+    fn with<R>(&self, read: impl FnOnce(&T) -> R) -> Option<R> {
+        let slot = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        slot.as_deref().map(read)
+    }
+
+    fn take(&self) -> Option<Box<T>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner).take()
+    }
+}
+
+impl<T: ?Sized> Clone for Shared<T> {
+    fn clone(&self) -> Self {
+        Self(Arc::clone(&self.0))
+    }
+}
+
+impl<T: ?Sized> std::fmt::Debug for Shared<T> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Shared").finish_non_exhaustive()
+    }
+}
+
+/// The voice recording in progress: its recorder and the room the message goes to.
+struct ActiveRecording {
+    recorder: Shared<dyn HostRecording>,
+    room: RoomId,
+}
+
+/// The voice message playing, and its player.
+struct ActivePlayback {
+    key: EventKey,
+    player: Shared<dyn HostPlayback>,
+}
+
+/// Stops a recorder that is no longer wanted. Closing the microphone may block, so it runs off
+/// the update loop, detached.
+fn cancel_host_recorder(recorder: &Shared<dyn HostRecording>) {
+    if let Some(recorder) = recorder.take() {
+        tokio::task::spawn_blocking(move || recorder.cancel());
+    }
+}
+
+/// Stops a player that is no longer wanted, off the update loop, detached.
+fn stop_host_player(player: &Shared<dyn HostPlayback>) {
+    if let Some(player) = player.take() {
+        tokio::task::spawn_blocking(move || player.stop());
+    }
+}
+
+/// Waits for a player opened off the update loop, then makes it the voice message of `key`, if
+/// the voice generation `generation` is still the current one.
+fn playback_task(
+    job: tokio::task::JoinHandle<Result<Shared<dyn HostPlayback>, String>>,
+    key: EventKey,
+    generation: u64,
+) -> Task<Message> {
+    Task::perform(
+        async move { job.await.unwrap_or_else(|err| Err(err.to_string())) },
+        move |result| Message::VoicePlaying(key, generation, result),
+    )
+}
+
 impl App {
     /// A new app on the auth screen, connected to `core` when there is one, with no OS services.
     pub fn new(core: Option<CoreHandle>) -> Self {
@@ -460,6 +569,13 @@ impl App {
             autocorrect_revisions: [None, None],
             saves: HashSet::new(),
             lightbox: None,
+            recording: None,
+            playback: None,
+            voice_fetch: None,
+            voice_generation: 0,
+            recording_generation: 0,
+            recording_pending: false,
+            voice_room: None,
             own_user: None,
             own_device: None,
             own_name: None,
@@ -864,7 +980,10 @@ impl App {
     fn route(&mut self, message: Message) -> Task<Message> {
         match message {
             Message::Core(event) => {
-                tracing::trace!(?event, "core event");
+                // The debug form of a decrypted voice message would print its audio bytes.
+                if !matches!(event, Event::Media(MediaEvt::FetchedBytes { .. })) {
+                    tracing::trace!(?event, "core event");
+                }
                 // The mods read every event (features, room names, badges), not only Extras.
                 self.extras.on_event(&event);
                 if let Event::Rooms(RoomsEvt::Notification(item)) = &event {
@@ -875,6 +994,7 @@ impl App {
                 let alias = self.alias_answer(&event);
                 let link = self.link_answer(&event);
                 let lightbox = self.lightbox_answer(&event);
+                let voice = self.voice_answer(&event);
                 self.apply_appearance(&event);
                 self.apply_indexing(&event);
                 self.apply_display_prefs(&event);
@@ -891,6 +1011,8 @@ impl App {
                     self.push_display_prefs();
                     // The results of the last account are not kept.
                     self.search = screens::search::State::default();
+                    // Recordings and playbacks of the last account stop with it.
+                    self.stop_voice();
                 }
                 // The people list needs the own user's power level for kick and ban.
                 if let Event::Session(
@@ -940,6 +1062,7 @@ impl App {
                     alias,
                     link,
                     lightbox,
+                    voice,
                 ])
             }
             Message::ToastAction(id, message) => {
@@ -1009,6 +1132,17 @@ impl App {
             Message::FilesPicked(paths) if paths.is_empty() => Task::none(),
             Message::FilesPicked(paths) => read_files(paths),
             Message::Lightbox(message) => self.lightbox_message(message),
+            Message::AudioTick => self.voice_tick(),
+            Message::RecordingStarted(room, result) => self.recording_started(room, result),
+            Message::VoiceRecorded {
+                room,
+                in_reply_to,
+                generation,
+                result,
+            } => self.voice_recorded(room, in_reply_to, generation, result),
+            Message::VoicePlaying(key, generation, result) => {
+                self.voice_playing(key, generation, result)
+            }
             Message::SaveMediaTo(source, Some(destination)) => {
                 let request = RequestId::next();
                 self.saves.insert(request);
@@ -1293,6 +1427,7 @@ impl App {
     fn flush(&mut self) -> Task<Message> {
         let mut tasks = Vec::new();
         self.open_selected_room();
+        self.voice_room_changed();
         // Before the composer intents: its suggestions read the panel's member list.
         self.sync_right_panel();
         for intent in self.room.take_intents() {
@@ -1598,8 +1733,11 @@ impl App {
             },
             Intent::SaveMedia { source, name } => self.save_media(source, name),
             Intent::OpenImage(picture) => self.open_lightbox(picture),
-            // Voice playback is wired with the host's player (M1e); until then the tile does nothing.
-            Intent::Voice { .. } => Task::none(),
+            Intent::Voice {
+                key,
+                source,
+                action,
+            } => self.voice_action(key, source, action),
             Intent::OpenThread(root) => self.open_thread(root),
             Intent::Forward(message) => {
                 self.forward_message(message);
@@ -1795,6 +1933,319 @@ impl App {
         // Drop the keyboard focus of the widgets: a focused text input would take `+`, `-` and
         // Escape. The lightbox replaces the base view, so the composer is not in the tree it walks.
         iced::advanced::widget::operate(iced::advanced::widget::operation::focusable::unfocus())
+    }
+
+    /// Opens the microphone for a voice message to the open room. The recorder opens off the
+    /// update loop; the bar shows once it answers.
+    fn start_recording(&mut self) -> Task<Message> {
+        if self.recording.is_some() || self.recording_pending {
+            return Task::none();
+        }
+        let Some(room) = self.room.timeline_room().cloned() else {
+            return Task::none();
+        };
+        self.recording_pending = true;
+        let start = self.host.start_recording.clone();
+        let job = tokio::task::spawn_blocking(move || start().map(Shared::new));
+        Task::perform(
+            async move { job.await.unwrap_or_else(|err| Err(err.to_string())) },
+            move |result| Message::RecordingStarted(room, result),
+        )
+    }
+
+    /// Shows the bar once the recorder is open, when its room is still open and nothing else
+    /// records. A recorder that comes too late is cancelled.
+    fn recording_started(
+        &mut self,
+        room: RoomId,
+        result: Result<Shared<dyn HostRecording>, String>,
+    ) -> Task<Message> {
+        self.recording_pending = false;
+        match result {
+            Ok(recorder)
+                if self.recording.is_none() && self.room.timeline_room() == Some(&room) =>
+            {
+                self.composer
+                    .set_recording(Some(screens::composer::RecordingView::default()));
+                self.recording = Some(ActiveRecording { recorder, room });
+            }
+            Ok(recorder) => cancel_host_recorder(&recorder),
+            Err(text) => self.error_toast(text),
+        }
+        Task::none()
+    }
+
+    /// Stops the recording and sends it as a voice message, as a reply when the composer is
+    /// replying. The reply banner stays as it was.
+    fn send_recording(&mut self) -> Task<Message> {
+        let Some((room, in_reply_to, recorder)) = self.take_recording() else {
+            return Task::none();
+        };
+        let generation = self.recording_generation;
+        let job = tokio::task::spawn_blocking(move || recorder.stop());
+        Task::perform(
+            async move { job.await.unwrap_or_else(|err| Err(err.to_string())) },
+            move |result| Message::VoiceRecorded {
+                room,
+                in_reply_to,
+                generation,
+                result,
+            },
+        )
+    }
+
+    /// Ends the recording for a send: the bar hides, and the room, the reply in progress and the
+    /// recorder to stop come out. `None` when nothing records.
+    fn take_recording(&mut self) -> Option<(RoomId, Option<EventId>, Box<dyn HostRecording>)> {
+        let active = self.recording.take()?;
+        self.composer.set_recording(None);
+        let in_reply_to = self.composer.reply_target();
+        let recorder = active.recorder.take()?;
+        Some((active.room, in_reply_to, recorder))
+    }
+
+    /// Sends the recording the host stopped: the timeline sends it to the room it was started in.
+    /// A clip stopped before a logout or a room change is dropped.
+    fn voice_recorded(
+        &mut self,
+        room: RoomId,
+        in_reply_to: Option<EventId>,
+        generation: u64,
+        result: Result<RecordedVoice, String>,
+    ) -> Task<Message> {
+        if generation != self.recording_generation {
+            return Task::none();
+        }
+        match result {
+            Ok(voice) => {
+                self.room.on_own_send();
+                self.send(Command::Timeline(TimelineCmd::SendVoice {
+                    request: RequestId::next(),
+                    room,
+                    ogg: voice.ogg,
+                    duration_ms: voice.duration_ms,
+                    waveform: voice.waveform,
+                    in_reply_to,
+                }));
+            }
+            Err(text) => self.error_toast(text),
+        }
+        Task::none()
+    }
+
+    /// Discards the recording in progress and hides the bar.
+    fn cancel_recording(&mut self) {
+        self.composer.set_recording(None);
+        if let Some(active) = self.recording.take() {
+            cancel_host_recorder(&active.recorder);
+        }
+    }
+
+    /// When the open room changes, the voice state of the old room ends: the recording and the
+    /// playback stop, a recorder being opened is not waited for, and the clip being stopped is
+    /// dropped when it answers.
+    fn voice_room_changed(&mut self) {
+        let room = self.room.timeline_room().cloned();
+        if room == self.voice_room {
+            return;
+        }
+        self.voice_room = room;
+        self.recording_pending = false;
+        // A clip already being sent keeps going: it was addressed to the room it was recorded in.
+        // Only a logout drops it (`stop_voice`).
+        self.cancel_recording();
+        self.voice_generation += 1;
+        self.stop_playback();
+    }
+
+    /// Moves the bar and the playing tile: the recorder's length and level, the player's
+    /// position. A recording that reached its limit is sent; a playback that ended stops.
+    fn voice_tick(&mut self) -> Task<Message> {
+        let recording = self
+            .recording
+            .as_ref()
+            .and_then(|active| active.recorder.with(|recorder| recorder.progress()));
+        if let Some(progress) = recording {
+            self.composer
+                .set_recording(Some(screens::composer::RecordingView {
+                    duration_ms: progress.duration_ms,
+                    level: progress.level,
+                }));
+            if progress.full {
+                return self.send_recording();
+            }
+        }
+        if self.playback.is_some() {
+            let progress = self.playback.as_ref().and_then(|active| {
+                active
+                    .player
+                    .with(|playback| playback.progress())
+                    .map(|progress| (active.key.clone(), progress))
+            });
+            match progress {
+                Some((key, progress)) if !progress.finished => self.room.set_voice(Some((
+                    key,
+                    VoiceProgress {
+                        playing: progress.playing,
+                        position_ms: progress.position_ms,
+                    },
+                ))),
+                _ => self.stop_playback(),
+            }
+        }
+        Task::none()
+    }
+
+    /// The play button and the waveform of a voice tile. The message plays when it is the one
+    /// playing; any other starts its download, and plays when the download answers.
+    fn voice_action(
+        &mut self,
+        key: EventKey,
+        source: MediaRef,
+        action: VoiceAction,
+    ) -> Task<Message> {
+        let playing = self
+            .playback
+            .as_ref()
+            .filter(|active| active.key == key)
+            .map(|active| active.player.clone());
+        match (playing, action) {
+            (Some(player), VoiceAction::Toggle) => {
+                player.with(|playback| {
+                    let progress = playback.progress();
+                    if progress.finished {
+                        playback.seek(0);
+                        playback.resume();
+                    } else if progress.playing {
+                        playback.pause();
+                    } else {
+                        playback.resume();
+                    }
+                });
+            }
+            (Some(player), VoiceAction::Seek(fraction)) => {
+                player.with(|playback| {
+                    let duration = playback.progress().duration_ms as f64;
+                    playback.seek((f64::from(fraction.clamp(0.0, 1.0)) * duration) as u64);
+                });
+            }
+            (None, VoiceAction::Toggle) => {
+                self.stop_playback();
+                return self.fetch_voice(key, source);
+            }
+            // Seeking needs the message playing: a click on a tile that is not playing does nothing.
+            (None, VoiceAction::Seek(_)) => {}
+        }
+        Task::none()
+    }
+
+    /// Asks the core for the audio of a voice message; its answer starts the playback.
+    fn fetch_voice(&mut self, key: EventKey, source: MediaRef) -> Task<Message> {
+        let request = RequestId::next();
+        // A new voice target: the answers to the previous ones are stale.
+        self.voice_generation += 1;
+        self.voice_fetch = Some((request, key));
+        self.send(Command::Media(MediaCmd::Fetch {
+            request,
+            source,
+            thumbnail: None,
+        }));
+        Task::none()
+    }
+
+    /// Plays the audio the core answered for the download in progress. Encrypted media answers
+    /// with bytes, plain media with a cache file. A failed download is logged, not shown.
+    fn voice_answer(&mut self, event: &Event) -> Task<Message> {
+        let Some((request, key)) = self.voice_fetch.clone() else {
+            return Task::none();
+        };
+        let generation = self.voice_generation;
+        match event {
+            Event::Media(MediaEvt::FetchedBytes {
+                request: answer,
+                bytes,
+            }) if *answer == request => {
+                self.voice_fetch = None;
+                let play = self.host.play_audio.clone();
+                let bytes = bytes.clone();
+                let job = tokio::task::spawn_blocking(move || play(bytes).map(Shared::new));
+                playback_task(job, key, generation)
+            }
+            Event::Media(MediaEvt::Fetched {
+                request: answer,
+                path,
+            }) if *answer == request => {
+                self.voice_fetch = None;
+                let play = self.host.play_audio.clone();
+                let path = path.clone();
+                let job = tokio::task::spawn_blocking(move || {
+                    let bytes = std::fs::read(path).map_err(|err| err.to_string())?;
+                    play(bytes).map(Shared::new)
+                });
+                playback_task(job, key, generation)
+            }
+            Event::Error {
+                request: Some(answer),
+                kind,
+                ..
+            } if *answer == request => {
+                self.voice_fetch = None;
+                tracing::warn!(?kind, "a voice message could not be downloaded");
+                Task::none()
+            }
+            _ => Task::none(),
+        }
+    }
+
+    /// Makes the player the voice message playing, from the start. The one before stops. An
+    /// answer from an older voice generation is stale: its player is stopped and it is ignored.
+    fn voice_playing(
+        &mut self,
+        key: EventKey,
+        generation: u64,
+        result: Result<Shared<dyn HostPlayback>, String>,
+    ) -> Task<Message> {
+        if generation != self.voice_generation {
+            if let Ok(player) = result {
+                stop_host_player(&player);
+            }
+            return Task::none();
+        }
+        match result {
+            Ok(player) => {
+                self.stop_playback();
+                self.room.set_voice(Some((
+                    key.clone(),
+                    VoiceProgress {
+                        playing: true,
+                        position_ms: 0,
+                    },
+                )));
+                self.playback = Some(ActivePlayback { key, player });
+            }
+            Err(text) => self.error_toast(text),
+        }
+        Task::none()
+    }
+
+    /// Stops the playback in progress and clears its tile. The player is stopped off the update
+    /// loop.
+    fn stop_playback(&mut self) {
+        self.room.set_voice(None);
+        if let Some(active) = self.playback.take() {
+            stop_host_player(&active.player);
+        }
+    }
+
+    /// Stops the recording and the playback, and drops the download: the account is gone. The
+    /// generations move on, so a stop or an answer still in flight is dropped.
+    fn stop_voice(&mut self) {
+        self.recording_generation += 1;
+        self.voice_generation += 1;
+        self.recording_pending = false;
+        self.cancel_recording();
+        self.stop_playback();
+        self.voice_fetch = None;
     }
 
     /// Applies the answers to the full file of the open lightbox. The bytes or the cache file are
@@ -2170,10 +2621,12 @@ impl App {
                 self.share_location(None);
                 Task::none()
             }
-            // Recording is wired with the host's recorder (M1e).
-            Intent::StartRecording | Intent::CancelRecording | Intent::SendRecording => {
+            Intent::StartRecording => self.start_recording(),
+            Intent::CancelRecording => {
+                self.cancel_recording();
                 Task::none()
             }
+            Intent::SendRecording => self.send_recording(),
             Intent::ShowHelp => {
                 self.show_help();
                 Task::none()
@@ -3370,6 +3823,10 @@ impl App {
             }
             subs.push(iced::event::listen_with(user_activity));
             subs.push(iced::time::every(PRESENCE_TICK).map(|_| Message::PresenceTick));
+            // The bar and the playing tile move only while a recording or a playback runs.
+            if self.recording.is_some() || self.playback.is_some() {
+                subs.push(iced::time::every(VOICE_TICK).map(|_| Message::AudioTick));
+            }
             // The quick switcher takes Escape from its own subscription: while it is open, the
             // press must not reach the app too, or it would also close the search underneath.
             if self.overlay != Some(Overlay::QuickSwitcher) {
@@ -4116,6 +4573,7 @@ fn take_host(slot: &Mutex<Option<Host>>) -> Host {
 mod tests {
     use std::time::Duration;
 
+    use crate::host::{PlaybackProgress, RecordingProgress};
     use futures_util::StreamExt;
     use lattice_core::api::crypto::{
         BackupStatus, CrossSigningStatus, CryptoStatus, DeviceVerification, RecoveryStatus,
@@ -5628,6 +6086,417 @@ mod tests {
         })));
         assert_eq!(app.screen, Screen::Auth);
         assert_eq!(app.overlay, None);
+    }
+
+    /// The calls a fake host object received, in order, by name.
+    type Calls = Arc<Mutex<Vec<&'static str>>>;
+
+    fn calls_of(calls: &Calls) -> Vec<&'static str> {
+        calls.lock().unwrap_or_else(PoisonError::into_inner).clone()
+    }
+
+    /// Waits for the fake to record `call`: a player or a recorder is stopped off the update
+    /// loop, on a blocking thread, so the test polls for it.
+    fn wait_for_call(calls: &Calls, call: &str) -> bool {
+        for _ in 0..200 {
+            if calls_of(calls).contains(&call) {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        false
+    }
+
+    /// A recorder that reports `progress` and stops with a short clip; it logs its stop and
+    /// its cancel.
+    struct FakeRecorder(RecordingProgress, Calls);
+
+    impl HostRecording for FakeRecorder {
+        fn progress(&self) -> RecordingProgress {
+            self.0
+        }
+
+        fn stop(self: Box<Self>) -> Result<RecordedVoice, String> {
+            self.1
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push("stop");
+            Ok(RecordedVoice {
+                ogg: vec![1, 2, 3],
+                duration_ms: self.0.duration_ms,
+                waveform: vec![0.5],
+            })
+        }
+
+        fn cancel(self: Box<Self>) {
+            self.1
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push("cancel");
+        }
+    }
+
+    /// A player that reports `progress`; its controls log their call.
+    struct FakePlayer(PlaybackProgress, Calls);
+
+    impl FakePlayer {
+        fn log(&self, call: &'static str) {
+            self.1
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push(call);
+        }
+    }
+
+    impl HostPlayback for FakePlayer {
+        fn progress(&self) -> PlaybackProgress {
+            self.0
+        }
+
+        fn pause(&self) {
+            self.log("pause");
+        }
+
+        fn resume(&self) {
+            self.log("resume");
+        }
+
+        fn seek(&self, _position_ms: u64) {
+            self.log("seek");
+        }
+
+        fn stop(self: Box<Self>) {
+            self.log("stop");
+        }
+    }
+
+    /// A recorder, and the calls it receives.
+    fn recorder_logged(duration_ms: u64, full: bool) -> (Shared<dyn HostRecording>, Calls) {
+        let calls = Calls::default();
+        let object: Box<dyn HostRecording> = Box::new(FakeRecorder(
+            RecordingProgress {
+                duration_ms,
+                level: 0.4,
+                full,
+            },
+            Arc::clone(&calls),
+        ));
+        (Shared::new(object), calls)
+    }
+
+    fn recorder(duration_ms: u64, full: bool) -> Shared<dyn HostRecording> {
+        recorder_logged(duration_ms, full).0
+    }
+
+    /// A player, and the calls it receives.
+    fn player(progress: PlaybackProgress) -> (Shared<dyn HostPlayback>, Calls) {
+        let calls = Calls::default();
+        let object: Box<dyn HostPlayback> = Box::new(FakePlayer(progress, Arc::clone(&calls)));
+        (Shared::new(object), calls)
+    }
+
+    /// The app in the shell with `room` open, and the endpoint of the core it sends to.
+    fn voice_app(room: &str) -> (App, lattice_core::api::CoreEndpoint) {
+        let (handle, endpoint) = CoreHandle::channel();
+        let mut app = App::with_host(Some(handle), Host::default());
+        app.screen = Screen::Shell;
+        app.room.open(room_summary(room, Membership::Joined));
+        // The first flush records the room the voice state belongs to.
+        let _ = app.flush();
+        (app, endpoint)
+    }
+
+    #[test]
+    fn recording_start_shows_the_bar() {
+        let (mut app, _endpoint) = voice_app("!design:lattice.test");
+        let _ = app.update(Message::RecordingStarted(
+            RoomId::from("!design:lattice.test"),
+            Ok(recorder(0, false)),
+        ));
+        assert!(app.composer.is_recording());
+        assert!(app.recording.is_some());
+    }
+
+    #[tokio::test]
+    async fn recording_cancel_clears_the_bar() {
+        let (mut app, _endpoint) = voice_app("!design:lattice.test");
+        let _ = app.update(Message::RecordingStarted(
+            RoomId::from("!design:lattice.test"),
+            Ok(recorder(900, false)),
+        ));
+        let _ = app.composer_intent(screens::composer::Intent::CancelRecording);
+        assert!(!app.composer.is_recording());
+        assert!(app.recording.is_none());
+    }
+
+    #[test]
+    fn recording_send_sends_the_voice_as_the_reply() {
+        use lattice_core::api::timeline::TimelineItemKind;
+        let (mut app, mut endpoint) = voice_app("!design:lattice.test");
+        let _ = app.flush();
+        let TimelineItemKind::Event(event) = message_item("$alice").kind else {
+            panic!("an event expected");
+        };
+        let _ = app.composer.reply_to(&event);
+        let _ = app.update(Message::RecordingStarted(
+            RoomId::from("!design:lattice.test"),
+            Ok(recorder(1500, false)),
+        ));
+        let Some((room, in_reply_to, _recorder)) = app.take_recording() else {
+            panic!("a recording expected");
+        };
+        assert!(!app.composer.is_recording());
+        assert_eq!(in_reply_to, Some(EventId::from("$alice")));
+        // The reply banner stays: only the voice message is sent.
+        assert!(app.composer.is_replying());
+
+        let generation = app.recording_generation;
+        let _ = app.update(Message::VoiceRecorded {
+            room,
+            in_reply_to,
+            generation,
+            result: Ok(RecordedVoice {
+                ogg: vec![1, 2, 3],
+                duration_ms: 1500,
+                waveform: vec![0.5],
+            }),
+        });
+        let expected = EventId::from("$alice");
+        assert!(
+            sent(&mut endpoint).iter().any(|command| matches!(
+                command,
+                Command::Timeline(TimelineCmd::SendVoice {
+                    in_reply_to: Some(id),
+                    duration_ms: 1500,
+                    ..
+                }) if *id == expected
+            )),
+            "a voice message replying to $alice"
+        );
+    }
+
+    #[tokio::test]
+    async fn recording_at_its_limit_is_sent() {
+        let (mut app, _endpoint) = voice_app("!design:lattice.test");
+        let _ = app.update(Message::RecordingStarted(
+            RoomId::from("!design:lattice.test"),
+            Ok(recorder(300_000, true)),
+        ));
+        let _ = app.update(Message::AudioTick);
+        assert!(app.recording.is_none(), "the full recording is sent");
+        assert!(!app.composer.is_recording());
+    }
+
+    #[tokio::test]
+    async fn recording_stops_when_the_room_changes() {
+        let (mut app, _endpoint) = voice_app("!design:lattice.test");
+        let _ = app.update(Message::RecordingStarted(
+            RoomId::from("!design:lattice.test"),
+            Ok(recorder(0, false)),
+        ));
+        app.room
+            .open(room_summary("!other:lattice.test", Membership::Joined));
+        let _ = app.flush();
+        assert!(app.recording.is_none());
+        assert!(!app.composer.is_recording());
+    }
+
+    #[tokio::test]
+    async fn voice_toggle_fetches_then_plays() {
+        use lattice_core::api::MxcUri;
+        let (mut app, mut endpoint) = voice_app("!design:lattice.test");
+        let key = EventKey::Remote(EventId::from("$voice"));
+        let source = MediaRef::plain(MxcUri::from("mxc://lattice.test/voice"));
+        let _ = app.room_intent(screens::room::Intent::Voice {
+            key: key.clone(),
+            source,
+            action: VoiceAction::Toggle,
+        });
+        let request = sent(&mut endpoint)
+            .iter()
+            .find_map(|command| match command {
+                Command::Media(MediaCmd::Fetch { request, .. }) => Some(*request),
+                _ => None,
+            });
+        let Some(request) = request else {
+            panic!("a download expected");
+        };
+        assert!(app.voice_fetch.is_some());
+
+        // The audio answers the download; the playback starts once the player is open.
+        let _ = app.update(Message::Core(Event::Media(MediaEvt::FetchedBytes {
+            request,
+            bytes: vec![1, 2, 3],
+        })));
+        assert!(app.voice_fetch.is_none());
+        let generation = app.voice_generation;
+        let (playing, calls) = player(PlaybackProgress {
+            position_ms: 0,
+            duration_ms: 4000,
+            playing: true,
+            finished: false,
+        });
+        let _ = app.update(Message::VoicePlaying(key, generation, Ok(playing)));
+        assert!(app.playback.is_some());
+
+        // A second toggle pauses the playing message, without a new download.
+        let _ = app.room_intent(screens::room::Intent::Voice {
+            key: EventKey::Remote(EventId::from("$voice")),
+            source: MediaRef::plain(MxcUri::from("mxc://lattice.test/voice")),
+            action: VoiceAction::Toggle,
+        });
+        assert!(app.playback.is_some());
+        assert_eq!(calls_of(&calls), vec!["pause"]);
+        assert!(
+            !sent(&mut endpoint)
+                .iter()
+                .any(|command| matches!(command, Command::Media(MediaCmd::Fetch { .. }))),
+            "no second download"
+        );
+    }
+
+    #[tokio::test]
+    async fn voice_playback_finished_clears_progress() {
+        let (mut app, _endpoint) = voice_app("!design:lattice.test");
+        let key = EventKey::Remote(EventId::from("$voice"));
+        let generation = app.voice_generation;
+        let (playing, _calls) = player(PlaybackProgress {
+            position_ms: 4000,
+            duration_ms: 4000,
+            playing: false,
+            finished: true,
+        });
+        let _ = app.update(Message::VoicePlaying(key, generation, Ok(playing)));
+        assert!(app.playback.is_some());
+        let _ = app.update(Message::AudioTick);
+        assert!(app.playback.is_none());
+    }
+
+    #[tokio::test]
+    async fn stale_voice_playing_is_stopped() {
+        let (mut app, _endpoint) = voice_app("!design:lattice.test");
+        let key = EventKey::Remote(EventId::from("$voice"));
+        let stale = app.voice_generation;
+        // A stop moves the voice generation on: the player asked before it is stale.
+        app.stop_voice();
+        let (playing, calls) = player(PlaybackProgress {
+            position_ms: 0,
+            duration_ms: 4000,
+            playing: true,
+            finished: false,
+        });
+        let _ = app.update(Message::VoicePlaying(key, stale, Ok(playing)));
+        assert!(wait_for_call(&calls, "stop"), "the stale player is stopped");
+        assert!(app.playback.is_none());
+    }
+
+    #[tokio::test]
+    async fn recording_started_after_room_change_cancels() {
+        let (mut app, _endpoint) = voice_app("!design:lattice.test");
+        let _ = app.flush();
+        let _ = app.start_recording();
+        assert!(app.recording_pending);
+        app.room
+            .open(room_summary("!other:lattice.test", Membership::Joined));
+        let _ = app.flush();
+        assert!(
+            !app.recording_pending,
+            "the room change ends the pending start"
+        );
+
+        let (late, calls) = recorder_logged(0, false);
+        let _ = app.update(Message::RecordingStarted(
+            RoomId::from("!design:lattice.test"),
+            Ok(late),
+        ));
+        assert!(
+            wait_for_call(&calls, "cancel"),
+            "the late recorder is cancelled"
+        );
+        assert!(app.recording.is_none());
+        assert!(!app.composer.is_recording());
+    }
+
+    #[tokio::test]
+    async fn fetch_error_clears_voice_fetch() {
+        use lattice_core::api::{Area, ErrorKind, MxcUri};
+        let (mut app, mut endpoint) = voice_app("!design:lattice.test");
+        let _ = app.room_intent(screens::room::Intent::Voice {
+            key: EventKey::Remote(EventId::from("$voice")),
+            source: MediaRef::plain(MxcUri::from("mxc://lattice.test/voice")),
+            action: VoiceAction::Toggle,
+        });
+        let request = sent(&mut endpoint)
+            .iter()
+            .find_map(|command| match command {
+                Command::Media(MediaCmd::Fetch { request, .. }) => Some(*request),
+                _ => None,
+            });
+        let Some(request) = request else {
+            panic!("a download expected");
+        };
+        assert!(app.voice_fetch.is_some());
+
+        let _ = app.update(Message::Core(Event::Error {
+            area: Area::Media,
+            request: Some(request),
+            kind: ErrorKind::NotFound,
+        }));
+        assert!(app.voice_fetch.is_none());
+        assert!(app.playback.is_none());
+    }
+
+    #[tokio::test]
+    async fn logout_stops_voice() {
+        let (mut app, _endpoint) = voice_app("!design:lattice.test");
+        let (recording, recorder_calls) = recorder_logged(900, false);
+        let _ = app.update(Message::RecordingStarted(
+            RoomId::from("!design:lattice.test"),
+            Ok(recording),
+        ));
+        let key = EventKey::Remote(EventId::from("$voice"));
+        let generation = app.voice_generation;
+        let (playing, player_calls) = player(PlaybackProgress {
+            position_ms: 0,
+            duration_ms: 4000,
+            playing: true,
+            finished: false,
+        });
+        let _ = app.update(Message::VoicePlaying(key, generation, Ok(playing)));
+        assert!(app.recording.is_some() && app.playback.is_some());
+
+        let _ = app.update(Message::Core(Event::Session(SessionEvt::LoggedOut {
+            request: None,
+        })));
+        assert!(app.recording.is_none());
+        assert!(app.playback.is_none());
+        assert!(wait_for_call(&recorder_calls, "cancel"));
+        assert!(wait_for_call(&player_calls, "stop"));
+    }
+
+    #[tokio::test]
+    async fn room_change_stops_playback() {
+        let (mut app, _endpoint) = voice_app("!design:lattice.test");
+        let _ = app.flush();
+        let key = EventKey::Remote(EventId::from("$voice"));
+        let generation = app.voice_generation;
+        let (playing, calls) = player(PlaybackProgress {
+            position_ms: 0,
+            duration_ms: 4000,
+            playing: true,
+            finished: false,
+        });
+        let _ = app.update(Message::VoicePlaying(key, generation, Ok(playing)));
+        assert!(app.playback.is_some());
+
+        app.room
+            .open(room_summary("!other:lattice.test", Membership::Joined));
+        let _ = app.flush();
+        assert!(app.playback.is_none());
+        assert!(
+            wait_for_call(&calls, "stop"),
+            "the playback stops with the room"
+        );
     }
 
     fn room_summary(id: &str, membership: Membership) -> RoomSummary {

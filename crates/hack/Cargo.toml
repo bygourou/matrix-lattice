@@ -32,6 +32,7 @@ matrix-sdk-base = { version = "=0.19.1", default-features = false, features = ["
 matrix-sdk-crypto = { version = "=0.19.1", default-features = false, features = ["automatic-room-key-forwarding", "default", "matrix-sdk-test", "qrcode", "testing"] }
 matrix-sdk-sqlite = { version = "=0.19.1", default-features = false, features = ["crypto-store", "event-cache-store", "media-store", "state-store", "testing"] }
 num-complex = { version = "=0.4.6", default-features = false, features = ["bytemuck", "default", "std"] }
+num-integer = { version = "=0.1.47", default-features = false, features = ["default", "i128", "std"] }
 num-rational = { version = "=0.4.2", default-features = false, features = ["default", "num-bigint", "num-bigint-std", "std"] }
 num-traits = { version = "=0.2.19", default-features = false, features = ["default", "i128", "libm", "std"] }
 pbkdf2 = { version = "=0.13.0", default-features = false, features = ["default", "hmac"] }

@@ -52,7 +52,8 @@ Needs from W5: every screen 5.1–5.3c; room list 5.4a; 6.4a 5.4b; 6.4b1 5.5a/5.
   Deviation: emoji button disabled (no picker); send/cancel are text buttons (no send/close icon); attachments and clipboard files are intents the app logs until 6.5b (no clipboard file access in ui); no per-room drafts.
 - [ ] **6.5b Composer extras** (M2) — attach menu (file, poll, location, voice),
   formatting toggle, autocomplete, upload confirm dialog with progress.
-  Gap (wave 9 audit): attach menu Location and Voice stay disabled (voice is out of scope); files
+  Location (W11 F53) and Voice (W10 M1, recording bar) now work from the attach menu.
+  Gap (wave 9 audit): files
   go to the composer tray with progress on the local echo instead of Element's confirm dialog.
   Wave 4 (partial): autocomplete (@ members, # joined rooms, : emoji, / only `/me`), emoji picker
   (recents + tone in device settings `composer.emoji_recent`/`composer.emoji_tone`), icon buttons

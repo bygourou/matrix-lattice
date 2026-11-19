@@ -56,7 +56,7 @@ passed sanitised (ammonia allow-list from element-web `HtmlUtils`), rendering is
   share (beacon) start/stop/updates (M3).
   Static part done in W11 F53 (tile with map link, send from the attach menu). Gap: live location
   (beacon) and a map image; device geolocation.
-- [ ] **3.12 Voice messages** (M2) — content for `org.matrix.msc3245.voice` with waveform;
+- [x] **3.12 Voice messages** (M2) — content for `org.matrix.msc3245.voice` with waveform;
   `TimelineCmd::SendVoice { bytes, duration, waveform }`: core never calls platform, the
   app wiring (W9.1) passes the recording made by W7.9.
 - [x] **3.13a Slash commands: parser + message commands** (M2) — parser, help data,
