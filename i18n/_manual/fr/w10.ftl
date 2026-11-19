@@ -237,6 +237,8 @@ w10-video-pause = Mettre la vidéo en pause
 w10-video-mute = Couper le son
 w10-video-unmute = Rétablir le son
 w10-video-time = { $position } / { $duration }
+w10-video-loading = Chargement de la vidéo…
+w10-video-failed = Cette vidéo n’a pas pu être lue.
 # Enregistrement vocal (M1d-b) : barre du compositeur pendant l’enregistrement.
 w10-voice-recording = Enregistrement…
 w10-voice-cancel = Annuler

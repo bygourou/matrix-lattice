@@ -18,6 +18,7 @@ pub mod overlays_menu;
 pub mod rich_text;
 pub mod time;
 pub mod video_controls;
+pub mod video_view;
 pub mod virtual_list;
 pub mod voice_tile;
 
@@ -35,6 +36,7 @@ pub fn all() -> Vec<Page> {
         audio_tile::page(),
         video_controls::page(),
         lightbox::page(),
+        video_view::page(),
         overlays_dialogs::page(),
         overlays_menu::page(),
         rich_text::page(),

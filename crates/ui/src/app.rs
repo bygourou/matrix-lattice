@@ -61,6 +61,9 @@ use crate::theme::{self, Mode, Variant};
 use crate::widgets::composer::{Attachment, MAX_ATTACHMENT_BYTES};
 use crate::widgets::emoji_picker;
 use crate::widgets::media::lightbox::{self, Lightbox, Picture};
+use crate::widgets::media::video_player::{
+    SharedPlayer, VideoClip, VideoPlayer, VideoSource, VideoView, VideoViewMessage,
+};
 use crate::widgets::media::voice_tile::VoiceProgress;
 use crate::widgets::modal::{self, Dialog};
 use crate::widgets::time::{local_zone, now_ms};
@@ -78,6 +81,9 @@ const PRESENCE_TICK: Duration = Duration::from_secs(30);
 
 /// How often the recording bar and the playing voice message follow the host.
 const VOICE_TICK: Duration = Duration::from_millis(100);
+
+/// The tick of a playing video: about 30 frames a second.
+const VIDEO_TICK: Duration = Duration::from_millis(33);
 
 /// A core event receiver subscribed when the app is built, before its first command, so that
 /// the events answering the first commands are not lost. Taken once by the event stream.
@@ -160,6 +166,8 @@ pub enum Overlay {
     Extras,
     /// The image lightbox: a picture of the timeline, full-window (`widgets::media::lightbox`).
     Lightbox,
+    /// The video view: a video of the timeline, full-window (`widgets::media::video_player`).
+    Video,
 }
 
 /// A message for the app: a core event, the core stopping, or a message for one screen.
@@ -228,6 +236,13 @@ pub enum Message {
     Escape { captured: bool },
     /// A message for the image lightbox (open while `Overlay::Lightbox` is).
     Lightbox(lightbox::Message),
+    /// A message for the video view (open while `Overlay::Video` is).
+    Video(VideoViewMessage),
+    /// The video of the video view plays: its controls and its frame follow it.
+    VideoTick,
+    /// The player of the video view is opened, off the UI thread, for the request its file was
+    /// fetched under.
+    VideoOpened(RequestId, Result<SharedPlayer, String>),
     /// The recording or the playback of a voice message runs: its bar and progress follow it.
     AudioTick,
     /// The host recorder opened for `room`; `Err` carries the message to show.
@@ -355,6 +370,8 @@ pub struct App {
     saves: HashSet<RequestId>,
     /// The picture of the lightbox, while it is open (`Overlay::Lightbox`).
     lightbox: Option<Lightbox>,
+    /// The video of the video view, while it is open (`Overlay::Video`).
+    video: Option<VideoView>,
     /// The voice recording in progress, from the attach menu to its send or cancel.
     recording: Option<ActiveRecording>,
     /// The voice message playing: one at a time.
@@ -482,6 +499,21 @@ struct ActivePlayback {
     player: Shared<dyn HostPlayback>,
 }
 
+/// Opens the player of a fetched video on a blocking thread: GStreamer starts and scans its plugins
+/// on the first open, which takes seconds. The result comes back as `Message::VideoOpened`.
+fn open_video_player(request: RequestId, source: VideoSource) -> Task<Message> {
+    Task::perform(
+        async move {
+            match tokio::task::spawn_blocking(move || VideoPlayer::open(source)).await {
+                Ok(Ok(player)) => Ok(SharedPlayer::new(player)),
+                Ok(Err(error)) => Err(error),
+                Err(error) => Err(error.to_string()),
+            }
+        },
+        move |result| Message::VideoOpened(request, result),
+    )
+}
+
 /// Stops a recorder that is no longer wanted. Closing the microphone may block, so it runs off
 /// the update loop, detached.
 fn cancel_host_recorder(recorder: &Shared<dyn HostRecording>) {
@@ -569,6 +601,7 @@ impl App {
             autocorrect_revisions: [None, None],
             saves: HashSet::new(),
             lightbox: None,
+            video: None,
             recording: None,
             playback: None,
             voice_fetch: None,
@@ -994,6 +1027,7 @@ impl App {
                 let alias = self.alias_answer(&event);
                 let link = self.link_answer(&event);
                 let lightbox = self.lightbox_answer(&event);
+                let video = self.video_answer(&event);
                 let voice = self.voice_answer(&event);
                 self.apply_appearance(&event);
                 self.apply_indexing(&event);
@@ -1013,6 +1047,8 @@ impl App {
                     self.search = screens::search::State::default();
                     // Recordings and playbacks of the last account stop with it.
                     self.stop_voice();
+                    // The video of the last account is not played on.
+                    self.close_video();
                 }
                 // The people list needs the own user's power level for kick and ban.
                 if let Event::Session(
@@ -1062,6 +1098,7 @@ impl App {
                     alias,
                     link,
                     lightbox,
+                    video,
                     voice,
                 ])
             }
@@ -1132,6 +1169,14 @@ impl App {
             Message::FilesPicked(paths) if paths.is_empty() => Task::none(),
             Message::FilesPicked(paths) => read_files(paths),
             Message::Lightbox(message) => self.lightbox_message(message),
+            Message::Video(message) => self.video_message(message),
+            Message::VideoOpened(request, result) => self.video_opened(request, result),
+            Message::VideoTick => {
+                if let Some(video) = &mut self.video {
+                    video.tick();
+                }
+                Task::none()
+            }
             Message::AudioTick => self.voice_tick(),
             Message::RecordingStarted(room, result) => self.recording_started(room, result),
             Message::VoiceRecorded {
@@ -1364,6 +1409,7 @@ impl App {
                         self.lightbox = None;
                         self.overlay = None;
                     }
+                    Some(Overlay::Video) => self.close_video(),
                     Some(Overlay::Extras) => {
                         self.extras.overlay_closed();
                         self.overlay = None;
@@ -1733,6 +1779,7 @@ impl App {
             },
             Intent::SaveMedia { source, name } => self.save_media(source, name),
             Intent::OpenImage(picture) => self.open_lightbox(picture),
+            Intent::OpenVideo(clip) => self.open_video(clip),
             Intent::Voice {
                 key,
                 source,
@@ -2303,6 +2350,120 @@ impl App {
         }
     }
 
+    /// Opens the video view of a video. The full file is fetched (no poster): the view shows a
+    /// spinner until the file is ready. Does nothing while another overlay is open.
+    fn open_video(&mut self, clip: VideoClip) -> Task<Message> {
+        if self.overlay.is_some() {
+            return Task::none();
+        }
+        let request = RequestId::next();
+        let source = clip.source.clone();
+        let twelve_hour = self.display_prefs.twelve_hour_timestamps;
+        self.video = Some(VideoView::new(clip, request).with_twelve_hour(twelve_hour));
+        self.overlay = Some(Overlay::Video);
+        self.send(Command::Media(MediaCmd::Fetch {
+            request,
+            source,
+            thumbnail: None,
+        }));
+        // Drop the keyboard focus of the widgets: a focused text input would take the keys of
+        // the video. The view replaces the base view, so the composer is not in the tree it walks.
+        iced::advanced::widget::operate(iced::advanced::widget::operation::focusable::unfocus())
+    }
+
+    /// Closes the video view, if it is the open overlay, and drops its player (which stops it).
+    fn close_video(&mut self) {
+        // Dropping a playing view stops its pipeline, which may wait on GStreamer: off the UI
+        // thread. A plain thread, so no runtime is needed.
+        if let Some(video) = self.video.take() {
+            std::thread::spawn(move || drop(video));
+        }
+        if self.overlay == Some(Overlay::Video) {
+            self.overlay = None;
+        }
+    }
+
+    /// Applies the answers to the full file of the open video. A cache file opens from its path,
+    /// bytes from memory, off the UI thread; a failed fetch shows the failure.
+    fn video_answer(&mut self, event: &Event) -> Task<Message> {
+        let Some(video) = self.video.as_mut() else {
+            return Task::none();
+        };
+        let request = video.request();
+        match event {
+            Event::Media(MediaEvt::Fetched {
+                request: answer,
+                path,
+            }) if *answer == request => open_video_player(request, VideoSource::File(path.clone())),
+            Event::Media(MediaEvt::FetchedBytes {
+                request: answer,
+                bytes,
+            }) if *answer == request => {
+                open_video_player(request, VideoSource::Bytes(Arc::from(bytes.clone())))
+            }
+            Event::Error {
+                request: Some(answer),
+                ..
+            } if *answer == request => {
+                video.failed();
+                Task::none()
+            }
+            _ => Task::none(),
+        }
+    }
+
+    /// Applies the opened player to the open video, when it is still the one it was opened for.
+    /// A player that arrives after the view moved on is dropped off the UI thread (its drop stops
+    /// the pipeline, which may block).
+    fn video_opened(
+        &mut self,
+        request: RequestId,
+        result: Result<SharedPlayer, String>,
+    ) -> Task<Message> {
+        let player = result.map(|shared| shared.take());
+        match self
+            .video
+            .as_mut()
+            .filter(|video| video.request() == request)
+        {
+            Some(video) => match player {
+                Ok(Some(player)) => video.opened(Ok(player)),
+                Ok(None) => video.opened(Err("the player was already taken".to_owned())),
+                Err(error) => video.opened(Err(error)),
+            },
+            None => {
+                if let Ok(Some(player)) = player {
+                    // The closure ends with the player, so its drop runs off the UI thread.
+                    tokio::task::spawn_blocking(move || {
+                        let _player = player;
+                    });
+                }
+            }
+        }
+        Task::none()
+    }
+
+    /// Routes a message of the video view: Close closes the overlay, Save runs the save path, the
+    /// rest goes to the player.
+    fn video_message(&mut self, message: VideoViewMessage) -> Task<Message> {
+        match message {
+            VideoViewMessage::Close => self.route(Message::CloseOverlay),
+            VideoViewMessage::Save => match &self.video {
+                Some(video) => {
+                    let clip = video.clip();
+                    self.save_media(clip.source.clone(), clip.name.clone())
+                }
+                None => Task::none(),
+            },
+            message => {
+                if let Some(video) = &mut self.video {
+                    video.update(message);
+                }
+                Task::none()
+            }
+        }
+    }
+
     /// Opens the thread rooted on `root` in the open room, and shows the right panel if it is
     /// hidden: the thread takes the panel's place. Does nothing without an open room.
     fn open_thread(&mut self, root: EventId) -> Task<Message> {
@@ -2351,6 +2512,7 @@ impl App {
             }
             Intent::SaveMedia { source, name } => self.save_media(source, name),
             Intent::OpenImage(picture) => self.open_lightbox(picture),
+            Intent::OpenVideo(clip) => self.open_video(clip),
             Intent::JumpTo(event) => match self.room.current().cloned() {
                 Some(room) => self.room.jump_to(room, event).map(Message::Room),
                 None => Task::none(),
@@ -3604,6 +3766,11 @@ impl App {
                 Some(lightbox) => lightbox.view().map(Message::Lightbox),
                 None => base,
             },
+            // Full-window too: the video view draws its own scrim.
+            Some(Overlay::Video) => match &self.video {
+                Some(video) => video.view().map(Message::Video),
+                None => base,
+            },
             // The close X is off while the dialog works: its own button is then the way out.
             Some(Overlay::CreateRoom) => {
                 let busy = self.dialogs.create_room.busy();
@@ -3687,6 +3854,7 @@ impl App {
                     ),
                     // Full-window, drawn by its own arm above: it is never framed here.
                     Overlay::Lightbox => (String::new(), iced::widget::Space::new().into()),
+                    Overlay::Video => (String::new(), iced::widget::Space::new().into()),
                     Overlay::RoomSettings => {
                         let is_space = self.room_settings.is_space();
                         let title = self
@@ -3846,6 +4014,12 @@ impl App {
                         window::frames().map(|now| Message::Lightbox(lightbox::Message::Tick(now))),
                     );
                 }
+            }
+            // The video ticks while it plays, and for a moment after it is ready or sought.
+            if self.overlay == Some(Overlay::Video)
+                && self.video.as_ref().is_some_and(VideoView::needs_tick)
+            {
+                subs.push(iced::time::every(VIDEO_TICK).map(|_| Message::VideoTick));
             }
             subs.push(
                 self.dialogs
@@ -7119,6 +7293,129 @@ mod tests {
             )
         });
         assert!(fetched, "the thread's picture asks for its full file");
+    }
+
+    /// A video of the timeline, as the video view gets it.
+    fn clip(name: &str) -> VideoClip {
+        VideoClip {
+            source: MediaRef {
+                uri: lattice_core::api::MxcUri::from("mxc://example.org/clip"),
+                source_json: "{}".to_owned(),
+            },
+            name: name.to_owned(),
+            sender: "Ada".to_owned(),
+            timestamp_ms: 1_700_000_000_000,
+        }
+    }
+
+    #[test]
+    fn opening_a_video_fetches_the_full_file() {
+        let (handle, mut endpoint) = CoreHandle::channel();
+        let mut app = App::new(Some(handle));
+        let _ = sent(&mut endpoint);
+        let _ = app.room_intent(screens::room::Intent::OpenVideo(clip("clip.webm")));
+        assert_eq!(app.overlay, Some(Overlay::Video));
+        let request = app.video.as_ref().expect("open").request();
+        let fetched = sent(&mut endpoint).iter().any(|command| {
+            matches!(
+                command,
+                Command::Media(MediaCmd::Fetch {
+                    request: asked,
+                    thumbnail: None,
+                    ..
+                }) if *asked == request
+            )
+        });
+        assert!(fetched, "the video asks for its full file");
+    }
+
+    #[test]
+    fn a_fetch_answer_for_another_request_is_ignored() {
+        let (handle, mut endpoint) = CoreHandle::channel();
+        let mut app = App::new(Some(handle));
+        let _ = sent(&mut endpoint);
+        let _ = app.room_intent(screens::room::Intent::OpenVideo(clip("clip.webm")));
+        let _ = app.update(Message::Core(Event::Media(MediaEvt::Fetched {
+            request: RequestId::next(),
+            path: PathBuf::from("/clip.webm"),
+        })));
+        let _ = app.update(Message::Core(Event::Error {
+            area: lattice_core::api::Area::Media,
+            request: Some(RequestId::next()),
+            kind: lattice_core::api::ErrorKind::NotFound,
+        }));
+        let video = app.video.as_ref().expect("still open");
+        assert!(!video.is_failed());
+        assert_eq!(video.status(), None);
+    }
+
+    #[test]
+    fn fetch_error_shows_failed() {
+        let (handle, mut endpoint) = CoreHandle::channel();
+        let mut app = App::new(Some(handle));
+        let _ = sent(&mut endpoint);
+        let _ = app.room_intent(screens::room::Intent::OpenVideo(clip("clip.webm")));
+        let request = app.video.as_ref().expect("open").request();
+        let _ = app.update(Message::Core(Event::Error {
+            area: lattice_core::api::Area::Media,
+            request: Some(request),
+            kind: lattice_core::api::ErrorKind::NotFound,
+        }));
+        assert!(app.video.as_ref().is_some_and(VideoView::is_failed));
+        assert_eq!(app.overlay, Some(Overlay::Video));
+    }
+
+    #[test]
+    fn close_drops_the_video() {
+        let (handle, mut endpoint) = CoreHandle::channel();
+        let mut app = App::new(Some(handle));
+        let _ = sent(&mut endpoint);
+        let _ = app.room_intent(screens::room::Intent::OpenVideo(clip("clip.webm")));
+        let _ = app.update(Message::Video(VideoViewMessage::Close));
+        assert!(app.video.is_none());
+        assert_eq!(app.overlay, None);
+
+        let _ = app.room_intent(screens::room::Intent::OpenVideo(clip("clip.webm")));
+        let _ = app.update(Message::Escape { captured: false });
+        assert!(app.video.is_none());
+        assert_eq!(app.overlay, None);
+    }
+
+    #[test]
+    fn an_opened_player_error_shows_the_failure() {
+        let (handle, mut endpoint) = CoreHandle::channel();
+        let mut app = App::new(Some(handle));
+        let _ = sent(&mut endpoint);
+        let _ = app.room_intent(screens::room::Intent::OpenVideo(clip("clip.webm")));
+        let request = app.video.as_ref().expect("open").request();
+        let _ = app.update(Message::Core(Event::Media(MediaEvt::Fetched {
+            request,
+            path: PathBuf::from("/clip.webm"),
+        })));
+        let video = app.video.as_ref().expect("still open");
+        assert!(!video.is_failed(), "the view waits for the player to open");
+        let _ = app.update(Message::VideoOpened(
+            request,
+            Err("video playback is not available in this build".to_owned()),
+        ));
+        assert!(app.video.as_ref().is_some_and(VideoView::is_failed));
+        assert_eq!(app.overlay, Some(Overlay::Video));
+    }
+
+    #[test]
+    fn an_opened_player_for_a_closed_video_is_dropped() {
+        let (handle, mut endpoint) = CoreHandle::channel();
+        let mut app = App::new(Some(handle));
+        let _ = sent(&mut endpoint);
+        let _ = app.room_intent(screens::room::Intent::OpenVideo(clip("clip.webm")));
+        let request = app.video.as_ref().expect("open").request();
+        let _ = app.update(Message::Video(VideoViewMessage::Close));
+        let _ = app.update(Message::VideoOpened(
+            request,
+            Err("video playback is not available in this build".to_owned()),
+        ));
+        assert!(app.video.is_none());
+        assert_eq!(app.overlay, None);
     }
 
     #[test]
