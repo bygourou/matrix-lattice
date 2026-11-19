@@ -5,6 +5,7 @@
 pub mod create_room;
 pub mod explore_rooms;
 pub mod quick_switcher;
+pub mod rageshake;
 pub mod room_preview;
 pub mod share_room;
 pub mod start_dm;
@@ -40,6 +41,8 @@ pub enum Finished {
     RoomPreview(room_preview::Outcome),
     /// The share-room dialog ended.
     ShareRoom(share_room::Outcome),
+    /// The debug logs dialog ended.
+    Rageshake(rageshake::Outcome),
 }
 
 /// Screen state: one field per dialog.
@@ -57,6 +60,8 @@ pub struct State {
     pub room_preview: room_preview::State,
     /// The share-room dialog (F54).
     pub share_room: share_room::State,
+    /// The debug logs dialog (M3).
+    pub rageshake: rageshake::State,
 }
 
 /// Screen messages: one variant per dialog.
@@ -74,6 +79,8 @@ pub enum Message {
     RoomPreview(room_preview::Message),
     /// A message of the share-room dialog.
     ShareRoom(share_room::Message),
+    /// A message of the debug logs dialog.
+    Rageshake(rageshake::Message),
 }
 
 impl State {
@@ -93,6 +100,10 @@ impl State {
             }
             Message::ShareRoom(m) => {
                 self.share_room.update(m);
+                Task::none()
+            }
+            Message::Rageshake(m) => {
+                self.rageshake.update(m);
                 Task::none()
             }
         }
@@ -173,6 +184,9 @@ impl State {
         }
         if let Some(outcome) = self.room_preview.take_outcome() {
             return Some(Finished::RoomPreview(outcome));
+        }
+        if let Some(outcome) = self.rageshake.take_outcome() {
+            return Some(Finished::Rageshake(outcome));
         }
         self.share_room.take_outcome().map(Finished::ShareRoom)
     }

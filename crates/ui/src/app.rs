@@ -23,8 +23,8 @@ use lattice_core::api::settings::{
 };
 use lattice_core::api::timeline::{EventKey, TimelineCmd, TimelineContent, TimelineItem};
 use lattice_core::api::{
-    Command, CoreHandle, CryptoEvt, Event, EventId, ListDiff, ListKey, RequestId, RoomId, RoomsCmd,
-    RoomsEvt, SessionCmd, SessionEvt, SettingLevel, SettingsCmd, SettingsEvt, UserId,
+    Command, CoreHandle, CryptoEvt, DeviceId, Event, EventId, ListDiff, ListKey, RequestId, RoomId,
+    RoomsCmd, RoomsEvt, SessionCmd, SessionEvt, SettingLevel, SettingsCmd, SettingsEvt, UserId,
 };
 use tokio::sync::broadcast;
 use tokio::sync::broadcast::error::RecvError;
@@ -33,8 +33,8 @@ use tokio::sync::mpsc;
 use crate::display_prefs::DisplayPrefs;
 use crate::extensions::{ExtCtx, Extensions, SpaceBarTarget, UserMenuTarget};
 use crate::host::{
-    ClipboardImage, Host, HostEvent, HostNotification, MediaKind, MediaList, WindowGeometry,
-    WindowInit,
+    ClipboardImage, Host, HostEvent, HostNotification, MediaKind, MediaList, RageshakeReport,
+    WindowGeometry, WindowInit,
 };
 use crate::keymap::{self, Action};
 use crate::permalink;
@@ -45,6 +45,7 @@ use crate::screens::dialogs::Finished;
 use crate::screens::dialogs::create_room::Outcome as CreateRoomOutcome;
 use crate::screens::dialogs::explore_rooms::Outcome as ExploreRoomsOutcome;
 use crate::screens::dialogs::quick_switcher::Outcome as SwitcherOutcome;
+use crate::screens::dialogs::rageshake::Outcome as RageshakeOutcome;
 use crate::screens::dialogs::room_preview::Outcome as RoomPreviewOutcome;
 use crate::screens::dialogs::share_room::Outcome as ShareRoomOutcome;
 use crate::screens::dialogs::start_dm::Outcome as StartDmOutcome;
@@ -142,6 +143,9 @@ pub enum Overlay {
     RoomPreview,
     /// The share-room dialog: the link of a room, to copy (`screens::dialogs::share_room`).
     ShareRoom,
+    /// The debug logs dialog: notes and the recent logs sent to the bug report server
+    /// (`screens::dialogs::rageshake`).
+    Rageshake,
     /// The settings of one room or space (`screens::room_settings`).
     RoomSettings,
     /// A message dialog: forward, view source, report, or create or end a poll
@@ -243,6 +247,8 @@ pub enum Message {
     Spaces(screens::spaces::Message),
     /// A message for the dialogs screen.
     Dialogs(screens::dialogs::Message),
+    /// The host's answer to the debug logs upload: `Err` carries the message to show.
+    RageshakeSent(u64, Result<(), String>),
     /// A message for the message dialogs (forward, view source, report).
     MessageDialogs(screens::message_dialogs::Message),
     /// A message for the room settings screen.
@@ -330,6 +336,8 @@ pub struct App {
     lightbox: Option<Lightbox>,
     /// The signed-in user, once the session is known (room settings need its server).
     own_user: Option<UserId>,
+    /// The device of the signed-in session, once known (sent with a bug report).
+    own_device: Option<DeviceId>,
     /// Our display name, read after login and kept up to date by the profile events. Shown in
     /// the user menu.
     own_name: Option<String>,
@@ -453,6 +461,7 @@ impl App {
             saves: HashSet::new(),
             lightbox: None,
             own_user: None,
+            own_device: None,
             own_name: None,
             indexing_read: None,
             indexing_sent: None,
@@ -479,6 +488,7 @@ impl App {
             presence: PresenceController::new(Instant::now()),
             resume: ResumeDetector::new(SystemTime::now()),
         };
+        app.user_settings.set_rageshake(app.host.rageshake_enabled);
         app.composer
             .set_spell_checker(Some(app.host.spell_check.clone()));
         app.thread_composer
@@ -872,6 +882,8 @@ impl App {
                 if matches!(event, Event::Session(SessionEvt::LoggedOut { .. })) {
                     self.indexing_sent = None;
                     self.own_name = None;
+                    // A bug report sent after the logout must not name the last account.
+                    self.own_device = None;
                     self.display_prefs = DisplayPrefs::default();
                     self.display_read = None;
                     self.display_device_read = None;
@@ -888,6 +900,7 @@ impl App {
                     self.right_panel.set_own_user(Some(account.user_id.clone()));
                     self.spaces.set_own_user(Some(&account.user_id));
                     self.own_user = Some(account.user_id.clone());
+                    self.own_device = Some(account.device_id.clone());
                     self.read_indexing();
                     self.read_display_prefs();
                     self.read_own_profile();
@@ -1192,6 +1205,12 @@ impl App {
                             self.overlay = None;
                         }
                     }
+                    Some(Overlay::Rageshake) => {
+                        self.dialogs.rageshake.cancel();
+                        if !self.dialogs.rageshake.is_open() {
+                            self.overlay = None;
+                        }
+                    }
                     // The dialog decides: it cancels the flow, and its close intent (flushed
                     // after this message) hides it. While a recovery key is shown, it stays.
                     Some(Overlay::Verification) => self.verification.dismiss(),
@@ -1241,10 +1260,18 @@ impl App {
             Message::Spaces(m) => self.spaces.update(m).map(Message::Spaces),
             Message::Dialogs(m) => {
                 let task = self.dialogs.update(m).map(Message::Dialogs);
-                match self.dialogs.take_clipboard() {
+                let task = match self.dialogs.take_clipboard() {
                     Some(text) => Task::batch([task, iced::clipboard::write(text)]),
                     None => task,
+                };
+                match self.dialogs.rageshake.take_request() {
+                    Some(request) => Task::batch([task, self.submit_rageshake(&request)]),
+                    None => task,
                 }
+            }
+            Message::RageshakeSent(ticket, result) => {
+                self.dialogs.rageshake.on_result(ticket, result);
+                Task::none()
             }
             Message::MessageDialogs(m) => {
                 self.message_dialogs.update(m);
@@ -2383,6 +2410,15 @@ impl App {
                     .then(|paths| read_picture(paths, Message::OwnAvatarRead))
             }
             screens::user_settings::Intent::Copy(text) => iced::clipboard::write(text),
+            // The dialog replaces the settings: only one overlay is open at a time.
+            screens::user_settings::Intent::OpenRageshake => {
+                self.user_settings.close();
+                self.overlay = None;
+                self.open_dialog(Overlay::Rageshake, |dialogs| {
+                    dialogs.rageshake.open();
+                    Task::none()
+                })
+            }
             screens::user_settings::Intent::PickKeysFile => {
                 let pick = (self.host.pick_files)(t!("w11-encryption-import-pick-title"));
                 Task::perform(pick, Message::KeysImportPicked)
@@ -2926,6 +2962,26 @@ impl App {
         open(&mut self.dialogs).map(Message::Dialogs)
     }
 
+    /// Uploads the debug logs the dialog asked for, with the ids of the session. The host is
+    /// called here; its answer comes back as [`Message::RageshakeSent`].
+    fn submit_rageshake(&self, request: &screens::dialogs::rageshake::Request) -> Task<Message> {
+        // `own_user` outlives a logout; `own_device` does not, so it says whether a session runs.
+        let report = RageshakeReport {
+            text: request.text(),
+            user_id: self
+                .own_device
+                .as_ref()
+                .and(self.own_user.as_ref())
+                .map(ToString::to_string),
+            device_id: self.own_device.as_ref().map(ToString::to_string),
+        };
+        let ticket = request.ticket;
+        let upload = (self.host.submit_rageshake)(report);
+        Task::perform(async move { (ticket, upload.await) }, |(ticket, result)| {
+            Message::RageshakeSent(ticket, result)
+        })
+    }
+
     /// Opens the create-a-room dialog and focuses its name field.
     fn open_create_room(&mut self) -> Task<Message> {
         self.open_dialog(Overlay::CreateRoom, |dialogs| {
@@ -2982,6 +3038,7 @@ impl App {
             }
             Finished::RoomPreview(RoomPreviewOutcome::Closed) => (Overlay::RoomPreview, None),
             Finished::ShareRoom(ShareRoomOutcome::Closed) => (Overlay::ShareRoom, None),
+            Finished::Rageshake(RageshakeOutcome::Closed) => (Overlay::Rageshake, None),
         };
         if self.overlay == Some(overlay) {
             self.overlay = None;
@@ -3091,6 +3148,13 @@ impl App {
                     .dialog(|m| Message::Dialogs(screens::dialogs::Message::ShareRoom(m)));
                 modal::modal(base, dialog, Some(Message::CloseOverlay))
             }
+            Some(Overlay::Rageshake) => {
+                let dialog = self
+                    .dialogs
+                    .rageshake
+                    .dialog(|m| Message::Dialogs(screens::dialogs::Message::Rageshake(m)));
+                modal::modal(base, dialog, Some(Message::CloseOverlay))
+            }
             Some(overlay) => {
                 let (title, body): (String, Element<'_, Message>) = match overlay {
                     Overlay::UserSettings => (
@@ -3115,7 +3179,8 @@ impl App {
                     | Overlay::StartDm
                     | Overlay::ExploreRooms
                     | Overlay::RoomPreview
-                    | Overlay::ShareRoom => (String::new(), iced::widget::Space::new().into()),
+                    | Overlay::ShareRoom
+                    | Overlay::Rageshake => (String::new(), iced::widget::Space::new().into()),
                     Overlay::MessageDialog => (
                         self.message_dialogs.title(),
                         self.message_dialogs.view().map(Message::MessageDialogs),
@@ -7808,6 +7873,80 @@ mod tests {
         let _ = app.flush();
         assert_eq!(app.overlay, None);
         assert!(!app.dialogs.share_room.is_open());
+    }
+
+    #[test]
+    fn submit_debug_logs_replaces_settings_with_the_dialog() {
+        let mut app = App::with_host(
+            None,
+            Host {
+                rageshake_enabled: true,
+                ..Host::default()
+            },
+        );
+        app.open_intent(screens::shell::Intent::OpenUserSettings);
+
+        let _ = app.update(Message::UserSettings(
+            screens::user_settings::Message::Help(
+                screens::user_settings::help::Message::SubmitDebugLogs,
+            ),
+        ));
+
+        assert_eq!(app.overlay, Some(Overlay::Rageshake));
+        assert!(app.dialogs.rageshake.is_open());
+        assert!(!app.user_settings.is_open());
+    }
+
+    #[test]
+    fn rageshake_send_uploads_with_ids() {
+        let sent = Arc::new(Mutex::new(Vec::new()));
+        let sink = sent.clone();
+        let host = Host {
+            submit_rageshake: Arc::new(move |report| {
+                sink.lock().unwrap().push(report);
+                let ok: crate::host::DialogFuture<Result<(), String>> = Box::pin(async { Ok(()) });
+                ok
+            }),
+            ..Host::default()
+        };
+        let mut app = App::with_host(None, host);
+        app.own_user = Some(UserId::from("@alice:lattice.test"));
+        app.own_device = Some(DeviceId::from("ALICEDEVICE"));
+        let _ = app.open_dialog(Overlay::Rageshake, |dialogs| {
+            dialogs.rageshake.open();
+            Task::none()
+        });
+
+        let _ = app.update(Message::Dialogs(screens::dialogs::Message::Rageshake(
+            screens::dialogs::rageshake::Message::NotesChanged("the sync stopped".to_owned()),
+        )));
+        let _ = app.update(Message::Dialogs(screens::dialogs::Message::Rageshake(
+            screens::dialogs::rageshake::Message::Send,
+        )));
+
+        {
+            let reports = sent.lock().unwrap();
+            assert_eq!(reports.len(), 1, "one upload");
+            assert_eq!(reports[0].text, "the sync stopped");
+            assert_eq!(reports[0].user_id.as_deref(), Some("@alice:lattice.test"));
+            assert_eq!(reports[0].device_id.as_deref(), Some("ALICEDEVICE"));
+        }
+        assert!(
+            app.dialogs.rageshake.take_request().is_none(),
+            "the request is taken once"
+        );
+        assert_eq!(
+            app.dialogs.rageshake.phase(),
+            &screens::dialogs::rageshake::Phase::Sending
+        );
+
+        let ticket = app.dialogs.rageshake.ticket();
+        let _ = app.update(Message::RageshakeSent(ticket, Ok(())));
+
+        assert_eq!(
+            app.dialogs.rageshake.phase(),
+            &screens::dialogs::rageshake::Phase::Sent
+        );
     }
 
     #[test]

@@ -139,6 +139,27 @@ pub struct HostNotification {
 /// The answer of a native file dialog, awaited off the UI thread (`Task::perform`).
 pub type DialogFuture<T> = Pin<Box<dyn Future<Output = T> + Send + 'static>>;
 
+/// A bug report the Submit debug logs dialog asks the host to upload with the recent logs.
+#[derive(Clone)]
+pub struct RageshakeReport {
+    /// What the user wrote about the problem. Never printed by `Debug`.
+    pub text: String,
+    /// The Matrix user id, when signed in.
+    pub user_id: Option<String>,
+    /// The Matrix device id, when signed in.
+    pub device_id: Option<String>,
+}
+
+impl std::fmt::Debug for RageshakeReport {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RageshakeReport")
+            .field("text", &format_args!("{} bytes", self.text.len()))
+            .field("user_id", &self.user_id)
+            .field("device_id", &self.device_id)
+            .finish()
+    }
+}
+
 /// The OS services the UI uses, given to [`crate::run`]. Headless when built with
 /// [`Default`]: no events, no-op callbacks, no clipboard image.
 pub struct Host {
@@ -192,6 +213,11 @@ pub struct Host {
     /// Lists the microphones, speakers or cameras of one kind. Blocking: it asks the OS, the UI
     /// calls it on `spawn_blocking`. Answered by the Voice & Video tab.
     pub list_media_devices: Arc<dyn Fn(MediaKind) -> MediaList + Send + Sync>,
+    /// Whether a bug report server is configured: the Help tab offers Submit debug logs only then.
+    pub rageshake_enabled: bool,
+    /// Uploads the report with the recent logs. `Err` carries the message to show. Does not block.
+    pub submit_rageshake:
+        Arc<dyn Fn(RageshakeReport) -> DialogFuture<Result<(), String>> + Send + Sync>,
 }
 
 /// Writes a file readable by the current user only: see [`Host::write_private_file`].
@@ -232,6 +258,12 @@ impl Default for Host {
             spell_suggest: Arc::new(|_, _| Vec::new()),
             spell_check_init: (true, None),
             list_media_devices: Arc::new(|_| MediaList::Unsupported),
+            rageshake_enabled: false,
+            submit_rageshake: Arc::new(|_| {
+                let failed: DialogFuture<Result<(), String>> =
+                    Box::pin(async { Err("no bug report server".to_owned()) });
+                failed
+            }),
         }
     }
 }

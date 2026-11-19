@@ -24,8 +24,9 @@ use platform::window::WindowState;
 use tokio::runtime::Handle;
 use tokio::sync::{mpsc, watch};
 use ui::host::{
-    AutostartState, ClipboardImage, HostEvent, HostNotification, MediaDevice, MediaKind, MediaList,
-    SpellChecker, SpellLanguages, SpellSuggester, WindowGeometry, WindowInit,
+    AutostartState, ClipboardImage, DialogFuture, HostEvent, HostNotification, MediaDevice,
+    MediaKind, MediaList, RageshakeReport, SpellChecker, SpellLanguages, SpellSuggester,
+    WindowGeometry, WindowInit,
 };
 
 /// The Host's read of the login entry: its state, or the OS message when it cannot be read.
@@ -368,6 +369,50 @@ pub fn media_devices() -> Arc<dyn Fn(MediaKind) -> MediaList + Send + Sync> {
             Err(DevicesError::Os(message)) => MediaList::Failed(message),
         }
     })
+}
+
+/// The Host's bug report upload: the recent logs of `log_dir` with the text and the ids of the
+/// report, sent to `endpoint` (the validated bug report URL, `None` when none is configured)
+/// through the device proxy. The logs are read on a blocking thread. The errors carry no URL, no
+/// text and no logs.
+pub fn rageshake(
+    endpoint: Option<String>,
+    log_dir: PathBuf,
+    proxy: Option<String>,
+) -> Arc<dyn Fn(RageshakeReport) -> DialogFuture<Result<(), String>> + Send + Sync> {
+    Arc::new(
+        move |report: RageshakeReport| -> DialogFuture<Result<(), String>> {
+            let endpoint = endpoint.clone();
+            let log_dir = log_dir.clone();
+            let proxy = proxy.clone();
+            Box::pin(async move {
+                let Some(endpoint) = endpoint else {
+                    return Err("no bug report server".to_owned());
+                };
+                let endpoint = platform::rageshake::check_endpoint(&endpoint)
+                    .map_err(|err| err.to_string())?;
+                let logs = tokio::task::spawn_blocking(move || {
+                    platform::rageshake::collect_logs(&log_dir, platform::rageshake::MAX_LOG_BYTES)
+                })
+                .await
+                .map_err(|err| err.to_string())?
+                .map_err(|err| err.to_string())?;
+                let client =
+                    platform::rageshake::client(proxy.as_deref()).map_err(|err| err.to_string())?;
+                let report = platform::rageshake::Report {
+                    description: report.text,
+                    user_id: report.user_id,
+                    device_id: report.device_id,
+                    labels: Vec::new(),
+                    send_logs: true,
+                };
+                platform::rageshake::submit(&client, &endpoint, &report, logs)
+                    .await
+                    .map(|_| ())
+                    .map_err(|err| err.to_string())
+            })
+        },
+    )
 }
 
 /// Converts a platform clipboard image to the UI one. `None` when a size does not fit `u32`.

@@ -50,7 +50,7 @@ use crate::registry::{Page, PageMsg, PageView};
 /// notifications; `notifications_long`: twelve keywords and twelve addresses;
 /// `notifications_change_failed`: a default is refused, shown back as it was stored, with the
 /// error line), the Labs tab (`labs`: the developer switches as stored; `labs_failed`: the reads
-/// fail), the Help & About tab (`help`: the version and the copy button), the Security & Privacy tab (`security`: three ignored users;
+/// fail), the Help & About tab (`help`: the version and the copy button; `help_rageshake`: the same with the Bug reporting section), the Security & Privacy tab (`security`: three ignored users;
 /// `security_loading`: no answer yet; `security_empty`: no ignored user; `security_failed`: the
 /// load fails; `security_long`: twelve ignored users; `security_unignoring`: the first user's
 /// unignore is in flight; `security_unignore_failed`: that unignore was refused;
@@ -111,6 +111,7 @@ pub fn page() -> Page {
             "labs",
             "labs_failed",
             "help",
+            "help_rageshake",
             "preferences",
             "preferences_loading",
             "preferences_failed",
@@ -181,6 +182,8 @@ fn build(fixture: &str) -> Box<dyn PageView> {
         _ => state.open(Some(fixtures::own_user())),
     }
     state.set_crypto_status(crypto_status(fixture));
+    // The bug reporting section shows only when a bug report server is configured.
+    state.set_rageshake(fixture == "help_rageshake");
     if matches!(fixture, "security_invites" | "security_invites_busy") {
         state.set_invites(fixtures::invites());
     }
@@ -194,7 +197,7 @@ fn build(fixture: &str) -> Box<dyn PageView> {
         "labs" | "labs_failed" => Some(Section::Labs),
         "desktop" | "desktop_minimal" | "desktop_failed" => Some(Section::Desktop),
         "voice" | "voice_unsupported" | "voice_failed" => Some(Section::Voice),
-        "help" => Some(Section::Help),
+        "help" | "help_rageshake" => Some(Section::Help),
         "preferences"
         | "preferences_loading"
         | "preferences_failed"
@@ -933,6 +936,7 @@ impl SettingsPage {
                     self.listing = Some(generation);
                     "intent: list media devices".to_owned()
                 }
+                Intent::OpenRageshake => "intent: open rageshake".to_owned(),
             };
             self.log.push(line);
         }

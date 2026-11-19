@@ -143,8 +143,9 @@ W3/W5/W6/W7 items when it merges. System packages: `tools/install-deps` (D28).
 - [ ] **M2 In-app video and audio player** (5.10b, `video` feature, GStreamer) — inline video tiles,
   lightbox playback, audio file tiles (M1 audio path where sensible).
   Needs: GStreamer dev packages.
-- [ ] **M3 Rageshake** (7.12, 6.15 rageshake dialog) — collect logs + metadata, upload to the
+- [x] **M3 Rageshake** (7.12, 6.15 rageshake dialog) — collect logs + metadata, upload to the
   configured `bug_report_endpoint_url` (no default endpoint), dialog from Help & About.
+  Done: `platform::rageshake` (newest logs ≤ 20 MiB, tail-trimmed, sent as `logs-NNNN.log`; Element multipart fields text/app/version/user_agent/os/arch/user_id/device_id; https or loopback http only, no redirects, user proxy); `config.json` is now read from the config dir (only `bug_report_endpoint_url` used); Help & About "Bug reporting" section only when an endpoint is set; dialog `ui::screens::dialogs::rageshake` (issue link + notes, Sending/Sent/Failed, stale answers dropped by ticket). Gaps: the dialog replaces Settings (one overlay at a time; Element stacks it); notes are single-line (no multi-line field); no "Download logs"; the server's rejection codes (disallowed app, recovery key…) show as the HTTP status only; 120 s timeout for the whole upload; logs are plain, not gzipped.
 - [x] **M4 Proxy** (7.15 gaps) — SOCKS and the OS proxy on macOS/Windows (reqwest `socks`,
   `system-proxy`); extras HTTP clients already honour the custom proxy.
   Done: `check_proxy_url` accepts socks5/socks5h (Matrix, extras and rageshake clients share it); with no custom proxy reqwest reads the macOS/Windows system settings, env vars elsewhere. Gaps: system proxy not tested here (Linux only reads env vars); PAC files are not supported by reqwest.

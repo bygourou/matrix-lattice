@@ -93,6 +93,25 @@ fn main() -> anyhow::Result<()> {
     // a value it cannot use.
     let proxy = lattice_core::settings::read_device_value(&paths.data_dir, PROXY_URL)
         .and_then(|value| value.as_str().map(str::to_owned));
+    // The bug report server of config.json. A missing or invalid endpoint turns the Help tab's
+    // Submit debug logs off; the reason is logged without the URL.
+    let bug_report_endpoint = match platform::config::load(&config_dir.join("config.json")) {
+        Ok(config) => config.bug_report_endpoint_url,
+        Err(err) => {
+            tracing::warn!(%err, "cannot read config.json: bug reports are off");
+            None
+        }
+    }
+    .and_then(|url| match platform::rageshake::check_endpoint(&url) {
+        Ok(valid) => Some(valid.to_string()),
+        Err(err) => {
+            tracing::warn!(%err, "bug reports are off");
+            None
+        }
+    });
+    let rageshake_enabled = bug_report_endpoint.is_some();
+    let submit_rageshake =
+        glue::rageshake(bug_report_endpoint, paths.log_dir.clone(), proxy.clone());
     let state_file = platform::window::state_path(&config_dir);
     let start_hidden = platform::window::start_hidden(cli.start_hidden, start_minimised);
     let initial = platform::window::sanitise(platform::window::load(&state_file), &[]);
@@ -159,6 +178,8 @@ fn main() -> anyhow::Result<()> {
         spell_suggest: glue::spell_suggester(spell),
         spell_check_init: (spell_enabled, spell_languages),
         list_media_devices: glue::media_devices(),
+        rageshake_enabled,
+        submit_rageshake,
     };
     let result = ui::run(core, host);
 
