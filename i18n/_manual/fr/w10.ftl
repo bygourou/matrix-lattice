@@ -227,6 +227,10 @@ w10-rageshake-thank-you = Journaux envoyés. Merci !
 # Message vocal (M1d) : lecture et pause du bouton de la bulle. Élément n’a pas ces libellés.
 w10-voice-play = Lire le message vocal
 w10-voice-pause = Mettre en pause le message vocal
+# Fichier audio (M2c) : bouton de la bulle, et position / durée du fichier.
+w10-audio-play = Lire l’audio
+w10-audio-pause = Mettre en pause l’audio
+w10-audio-time = { $position } / { $duration }
 # Enregistrement vocal (M1d-b) : barre du compositeur pendant l’enregistrement.
 w10-voice-recording = Enregistrement…
 w10-voice-cancel = Annuler

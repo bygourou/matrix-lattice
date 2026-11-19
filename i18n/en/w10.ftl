@@ -269,6 +269,11 @@ w10-rageshake-section = Bug reporting
 w10-voice-play = Play voice message
 w10-voice-pause = Pause voice message
 
+## Audio file tile (M2c): position and length of the file, e.g. 1:15 / 5:00
+w10-audio-play = Play audio
+w10-audio-pause = Pause audio
+w10-audio-time = { $position } / { $duration }
+
 ## Voice recording composer (M1d-b)
 w10-voice-recording = Recording…
 w10-voice-cancel = Cancel

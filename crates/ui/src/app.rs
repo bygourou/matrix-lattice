@@ -2088,6 +2088,8 @@ impl App {
                     VoiceProgress {
                         playing: progress.playing,
                         position_ms: progress.position_ms,
+                        // A length of 0 is a file the player has not read yet.
+                        duration_ms: (progress.duration_ms > 0).then_some(progress.duration_ms),
                     },
                 ))),
                 _ => self.stop_playback(),
@@ -2219,6 +2221,7 @@ impl App {
                     VoiceProgress {
                         playing: true,
                         position_ms: 0,
+                        duration_ms: None,
                     },
                 )));
                 self.playback = Some(ActivePlayback { key, player });

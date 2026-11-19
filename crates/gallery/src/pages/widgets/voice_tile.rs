@@ -46,6 +46,7 @@ fn scene(name: &str) -> Scene {
             progress: Some(VoiceProgress {
                 playing: true,
                 position_ms: 15_000,
+                duration_ms: None,
             }),
         },
         "no_waveform" => Scene {

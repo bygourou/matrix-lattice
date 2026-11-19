@@ -2,6 +2,7 @@
 
 use crate::registry::Page;
 
+pub mod audio_tile;
 pub mod autocomplete;
 pub mod avatar_buttons;
 pub mod composer;
@@ -30,6 +31,7 @@ pub fn all() -> Vec<Page> {
         inputs::page(),
         media::page(),
         voice_tile::page(),
+        audio_tile::page(),
         lightbox::page(),
         overlays_dialogs::page(),
         overlays_menu::page(),
