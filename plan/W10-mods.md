@@ -137,12 +137,12 @@ Not ported (design choices, nothing to build):
 W10 took over the media and platform parity items (W9, 2026-11-19). W9 ticks the original
 W3/W5/W6/W7 items when it merges. System packages: `tools/install-deps` (D28).
 
-- [ ] **M1 Voice messages** (7.9 audio I/O, 3.12, 6.5b Voice) — record with cpal → opus/ogg +
+- [x] **M1 Voice messages** (7.9 audio I/O, 3.12, 6.5b Voice) — record with cpal → opus/ogg +
   waveform, send as `org.matrix.msc3245.voice`, voice tile with waveform playback, attach-menu Voice.
   Needs: libasound2-dev, libopus-dev (`audio` feature).
   M1a codec done: `platform::audio` (own Ogg Opus writer/reader, libopus encode/decode, symphonia for other formats, 100-value waveform, 30 min cap). Checked with `tools/check -p platform --features audio`.
   M1b recorder/player done: `audio::stream` traits (Recorder/Recording, Player/Playback, Memory impls) and `audio::cpal_io` (one thread per stream, selected device by id else default, f32/i16/u16). cpal paths compiled but never run here (no audio device in the sandbox).
-  M1c core done: `MessageKind::Voice(VoiceInfo{file, duration_ms, waveform})` for m.audio with msc3245; `TimelineCmd::SendVoice` sends "Voice message.ogg" with `AttachmentInfo::Voice` (msc3245 + msc1767 audio). UI shows Voice as an audio file row until M1d. Next: M1d voice tile + composer recording, M1e Host/app wiring (see w10-wave3-handover.md).
+  M1c core done: `MessageKind::Voice(VoiceInfo{file, duration_ms, waveform})` for m.audio with msc3245; `TimelineCmd::SendVoice` sends "Voice message.ogg" with `AttachmentInfo::Voice` (msc3245 + msc1767 audio). M1d: voice tile (`widgets/media/voice_tile.rs`, 40 bars, play/pause, click-to-seek) and the composer recording bar (attach-menu Voice, timer, level, Cancel/Send). M1e: Host `start_recording`/`play_audio` (app `audio.rs`, devices from settings per call) and app.rs wiring (100 ms tick, SendVoice with the reply target, fetch then play, stale answers dropped by generation; room change cancels the recording and stops playback, logout drops everything). Gaps: nothing ran on a real microphone/speaker (no device here); no voice in threads (thread tiles don't play, thread composer can't record); the reply banner stays after a voice reply; a failed voice download is only logged; no mic button in the composer (attach menu only); no global playback bar; `audio` default in app is W9's (D28).
 - [ ] **M2 In-app video and audio player** (5.10b, `video` feature, GStreamer) — inline video tiles,
   lightbox playback, audio file tiles (M1 audio path where sensible).
   Needs: GStreamer dev packages.
