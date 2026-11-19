@@ -53,6 +53,11 @@ decision in `plan/contract-requests/` (or ask Em).
   pins the union of shared dependency features, so `-p core`, `-p ui`, `-p app` checks
   reuse one build instead of one per crate. W9 runs `tools/gen-hack` after every
   dependency or feature change in a `Cargo.toml`. Release builds don't include it.
+- **D28** Voice messages (`audio`) and the in-app video/audio player (`video`) ship on,
+  unlike the rest of D12: once 3.12 and 5.10b work, `app` enables both by default.
+  `tools/install-deps` installs their system libraries (developers and CI, one script), and
+  packaging bundles the runtimes (Flatpak runtime GStreamer, GStreamer in the Windows and
+  macOS installers), so users install nothing. Calls stay off (W9, 2026-11-19).
 - **D13** Builds: `sccache` shared across worktrees, `mold` linker on Linux (W0.1
   `.cargo/config.toml`). A shared `CARGO_TARGET_DIR` is forbidden: it serialises agents.
 - **D14** References pinned: element-web commit `2bde9ff` (develop, 2026-11-04),

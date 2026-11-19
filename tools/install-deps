@@ -1,0 +1,56 @@
+#!/usr/bin/env bash
+# Installs the system libraries Lattice needs to build with its default features plus
+# voice (`audio`) and the in-app video player (`video`). One source of truth: CI and
+# CONTRIBUTING.md call this script. Safe to rerun.
+#   tools/install-deps          install (asks sudo for the package manager)
+#   tools/install-deps --print  only print the command for this machine
+set -euo pipefail
+
+print_only=false
+[ "${1:-}" = "--print" ] && print_only=true
+
+run() {
+  if $print_only; then echo "$*"; else echo "+ $*"; "$@"; fi
+}
+
+case "$(uname -s)" in
+  Linux)
+    . /etc/os-release
+    like=" ${ID:-} ${ID_LIKE:-} "
+    if [[ $like == *" debian "* || $like == *" ubuntu "* ]]; then
+      pkgs=(pkg-config cmake mold libxkbcommon-dev libdbus-1-dev libsecret-1-dev
+        libgtk-3-dev libayatana-appindicator3-dev libxdo-dev
+        libasound2-dev libopus-dev
+        libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev
+        gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-libav)
+      $print_only || run sudo apt-get update
+      run sudo apt-get install -y "${pkgs[@]}"
+    elif [[ $like == *" fedora "* || $like == *" rhel "* ]]; then
+      run sudo dnf install -y pkgconf-pkg-config cmake mold libxkbcommon-devel dbus-devel \
+        libsecret-devel gtk3-devel libayatana-appindicator-gtk3-devel libxdo-devel \
+        alsa-lib-devel opus-devel gstreamer1-devel gstreamer1-plugins-base-devel \
+        gstreamer1-plugins-good gstreamer1-plugins-bad-free gstreamer1-libav
+    elif [[ $like == *" arch "* ]]; then
+      run sudo pacman -S --needed --noconfirm pkgconf cmake mold libxkbcommon dbus libsecret \
+        gtk3 libayatana-appindicator xdotool alsa-lib opus gstreamer gst-plugins-base \
+        gst-plugins-good gst-plugins-bad gst-libav
+    else
+      echo "Unknown distribution '${ID:-?}': install the equivalents of the Debian list in CONTRIBUTING.md." >&2
+      exit 1
+    fi
+    ;;
+  Darwin)
+    # Audio uses CoreAudio (no package); GStreamer for the video player.
+    run brew install cmake pkg-config opus gstreamer
+    ;;
+  MINGW* | MSYS* | CYGWIN*)
+    # Audio uses WASAPI (no package). GStreamer: MSVC runtime + development installers.
+    run winget install --accept-package-agreements -e Kitware.CMake
+    run winget install --accept-package-agreements -e gstreamerproject.gstreamer
+    echo "Then set GSTREAMER_1_0_ROOT_MSVC_X86_64 and add its bin/ to PATH (see CONTRIBUTING.md)."
+    ;;
+  *)
+    echo "Unsupported OS $(uname -s): see CONTRIBUTING.md." >&2
+    exit 1
+    ;;
+esac

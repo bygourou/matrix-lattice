@@ -36,15 +36,19 @@ builds the test variant of matrix-sdk once more (dev-only `testing` feature).
 
 ## System libraries
 
+Run `tools/install-deps` once: it installs everything below for your OS (apt, dnf,
+pacman, Homebrew or winget; `--print` shows the command without running it). CI uses
+the same script.
+
 The default build needs only `libxkbcommon` (Linux). Optional features need more:
 
 | Feature (`app` / `platform`) | Debian/Ubuntu packages |
 |---|---|
 | `tray` | `libgtk-3-dev libayatana-appindicator3-dev libxdo-dev` |
-| `audio` | `libasound2-dev cmake` |
+| `audio` | `libasound2-dev libopus-dev cmake` |
 | `camera` | `libv4l-dev libclang-dev` |
 | `screen-capture` | `libpipewire-0.3-dev libxcb1-dev libclang-dev` |
-| `video` (`ui`) | `libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev` |
+| `video` (`ui`) | `libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev` + playback plugins `gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-libav` |
 | `calls` (`core`) | downloads a prebuilt libwebrtc at build time |
 
 Keyring (Secret Service) and notifications go through `zbus` (pure Rust) and need no
