@@ -162,10 +162,10 @@ fn answer_previews(state: &mut tiles::State) {
 /// the parses, and are not sent anywhere.
 fn answer_emoji(state: &mut tiles::State) {
     for uri in fixtures::loaded_emoji() {
-        let _ = state.update(tiles::Message::Emoji(
+        let _ = state.update(tiles::Message::Emoji(tiles::EmojiMsg::Decoded(
             (*uri).to_owned(),
             Some(emoji_picture()),
-        ));
+        )));
     }
 }
 

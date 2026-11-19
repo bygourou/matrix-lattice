@@ -19,8 +19,8 @@ use lattice_core::api::extras::ComposerText;
 use lattice_core::api::rooms::{Member, RoomSummary};
 use lattice_core::api::settings::{SettingLevel, SettingsCmd, SettingsEvt};
 use lattice_core::api::timeline::{
-    Draft, DraftFile, DraftKind, EventItem, EventKey, MessageKind, TextFormat, TextKind,
-    TimelineCmd, TimelineContent, TimelineEvt,
+    Draft, DraftFile, DraftKind, Emoticon, EventItem, EventKey, ImagePack, MessageKind, TextFormat,
+    TextKind, TimelineCmd, TimelineContent, TimelineEvt,
 };
 use lattice_core::api::{Command, ErrorKind, Event, EventId, MxcUri, RequestId, RoomId, UserId};
 
@@ -29,6 +29,7 @@ use crate::display_prefs::DisplayPrefs;
 use crate::extensions::{ComposerTarget, ExtCtx, Extensions};
 use crate::host::{SpellChecker, SpellSuggester};
 use crate::screens::extras;
+use crate::screens::room::tiles::{Emoji, EmojiMsg};
 use crate::t;
 use crate::theme::{self, Tokens};
 use crate::widgets::accessible;
@@ -127,6 +128,15 @@ pub struct State {
     recent: Vec<String>,
     /// The saved emoji skin tone (0 for the default).
     tone: u8,
+    /// The custom emoji of the room's packs: the picker and the `:` suggestions draw them.
+    emoji: Emoji,
+    /// The image packs the core last listed for the open room.
+    packs: Vec<ImagePack>,
+    /// The request of the pack listing still awaited: only its answer is kept.
+    packs_request: Option<RequestId>,
+    /// The custom emoji the text uses, by shortcode, in the order they were used. Sent with the
+    /// message while its `:shortcode:` is in the text.
+    emoticons: Vec<Emoticon>,
     /// Commands to send to the core, taken by the app after each update.
     outbox: Vec<Command>,
     /// Requests to the app, taken by the app after each update.
@@ -269,6 +279,10 @@ impl State {
             thread: None,
             recent: Vec::new(),
             tone: 0,
+            emoji: Emoji::default(),
+            packs: Vec::new(),
+            packs_request: None,
+            emoticons: Vec::new(),
             outbox: Vec::new(),
             intents: Vec::new(),
             prefs: DisplayPrefs::default(),
@@ -318,6 +332,8 @@ pub enum Message {
     Autocomplete(autocomplete::Message),
     /// A message of the emoji picker.
     Picker(emoji_picker::Message),
+    /// A message of the custom emoji cache (see [`Emoji::update`]).
+    Emoji(EmojiMsg),
     /// The emoji button: opens the picker, or closes it when it is open.
     TogglePicker,
     /// The attach button: opens the attach menu, or closes it when it is open.
@@ -442,11 +458,119 @@ impl State {
         self.editor.set_autocomplete(autocomplete::Routing::Closed);
         self.picker = None;
         self.attach_open = false;
+        // The custom emoji and the packs belong to the room: they are listed again.
+        self.packs = Vec::new();
+        self.packs_request = None;
+        self.emoticons.clear();
         self.room = room;
         self.thread = thread;
+        if self.room.is_some() {
+            self.request_packs();
+        }
         self.editor.set_enabled(self.room.is_some());
         self.settle_format();
         self.load_draft();
+    }
+
+    /// Asks the core for the image packs of the open room (the account's and the room's), and
+    /// keeps the request: only its answer is applied.
+    fn request_packs(&mut self) {
+        let request = RequestId::next();
+        self.packs_request = Some(request);
+        self.outbox
+            .push(Command::Timeline(TimelineCmd::GetImagePacks {
+                request,
+                room: self.room.clone(),
+            }));
+    }
+
+    /// Applies the packs the core listed for the open room: the picker and the `:` suggestions
+    /// get their custom emoji, and the avatars of the packs are asked to the emoji cache. The
+    /// emoticons are asked later, when a view shows them (see [`Self::settle_emoji`]): a pack can
+    /// hold more than the cache keeps.
+    fn packs_arrived(&mut self, packs: &[ImagePack]) {
+        self.packs_request = None;
+        self.packs = packs.to_vec();
+        let avatars = packs
+            .iter()
+            .filter_map(|pack| pack.avatar.as_ref())
+            .map(|mxc| mxc.as_str().to_owned());
+        let commands = self.emoji.want(avatars);
+        self.outbox.extend(commands);
+        let emoticons: Vec<Emoticon> = packs
+            .iter()
+            .flat_map(|pack| pack.emoticons.iter().cloned())
+            .collect();
+        self.emoticons_from_text();
+        if let Some(picker) = self.picker.as_mut() {
+            picker.set_packs(self.packs.clone());
+        }
+        self.autocomplete.set_custom_emoji(emoticons);
+    }
+
+    /// Sets the custom emoji the text uses, from the packs listed: a restored draft, or a listing
+    /// that arrives after the text, finds the emoji already written in it.
+    fn emoticons_from_text(&mut self) {
+        let text = self.editor.text();
+        let used: Vec<Emoticon> = self
+            .packs
+            .iter()
+            .flat_map(|pack| pack.emoticons.iter())
+            .filter(|emoticon| text.contains(&format!(":{}:", emoticon.shortcode)))
+            .cloned()
+            .collect();
+        self.emoticons.clear();
+        for emoticon in used {
+            self.record_emoticon(emoticon);
+        }
+    }
+
+    /// Brings the custom emoji up to date after a change. The used emoji go with an empty editor,
+    /// and the images the open views draw are asked to the emoji cache: the custom rows of the
+    /// `:` popup, and the custom entries of the picker (its pack tab or its search).
+    fn settle_emoji(&mut self) {
+        if self.editor.is_empty() {
+            self.emoticons.clear();
+        }
+        let mut uris: Vec<String> = self
+            .picker
+            .iter()
+            .flat_map(|picker| picker.list().items().iter().flatten())
+            .filter_map(|entry| match entry {
+                emoji_picker::Entry::Custom(emoticon) => Some(emoticon.mxc.as_str().to_owned()),
+                emoji_picker::Entry::Standard(_) => None,
+            })
+            .collect();
+        uris.extend(
+            self.autocomplete
+                .items()
+                .iter()
+                .filter_map(|item| item.emoticon.as_ref())
+                .map(|emoticon| emoticon.mxc.as_str().to_owned()),
+        );
+        let commands = self.emoji.want(uris);
+        self.outbox.extend(commands);
+    }
+
+    /// Records the custom emoji `emoticon` as used by the text: it is sent with the message.
+    /// One per shortcode.
+    fn record_emoticon(&mut self, emoticon: Emoticon) {
+        if self
+            .emoticons
+            .iter()
+            .all(|known| known.shortcode != emoticon.shortcode)
+        {
+            self.emoticons.push(emoticon);
+        }
+    }
+
+    /// The recorded custom emoji whose `:shortcode:` is still in `body`, in the order recorded.
+    fn emoticons_in(&self, body: &str) -> Vec<Emoticon> {
+        self.emoticons
+            .iter()
+            .filter(|emoticon| body.contains(&format!(":{}:", emoticon.shortcode)))
+            .cloned()
+            .collect()
     }
 
     /// Queues the save of the draft of the open (room, thread) pair: its text and its files, as a
@@ -586,6 +710,7 @@ impl State {
         }
         self.clear_pills();
         self.editor.set_text(&draft.text);
+        self.emoticons_from_text();
         self.text_replaced();
         self.recheck_spelling();
         self.answer_autocomplete();
@@ -804,6 +929,7 @@ impl State {
                 Task::none()
             }
             Message::Picker(message) => self.picker_update(message),
+            Message::Emoji(message) => self.emoji.update(message).map(Message::Emoji),
             Message::TogglePicker => self.toggle_picker(),
             Message::ToggleAttachMenu => self.toggle_attach_menu(),
             Message::PickFiles => {
@@ -881,6 +1007,7 @@ impl State {
             }
         };
         self.drain();
+        self.settle_emoji();
         self.settle_format();
         if std::mem::take(&mut self.text_edited) {
             task = Task::batch([task, self.schedule_draft()]);
@@ -937,15 +1064,23 @@ impl State {
                 self.draft_request = None;
                 Task::none()
             }
+            Event::Timeline(TimelineEvt::ImagePacks { request, packs, .. })
+                if self.packs_request.as_ref() == Some(request) =>
+            {
+                self.packs_arrived(packs);
+                Task::none()
+            }
             Event::Timeline(TimelineEvt::Queued { request, .. }) => {
                 self.attachment_requests.remove(request);
                 Task::none()
             }
+            Event::Media(evt) => self.emoji.on_evt(evt).map(Message::Emoji),
             Event::Error {
                 request: Some(request),
                 kind,
                 ..
             } => {
+                self.emoji.on_error(request);
                 if let Some(name) = self.attachment_requests.remove(request) {
                     let reason = match kind {
                         ErrorKind::Other(text) => text.clone(),
@@ -977,6 +1112,7 @@ impl State {
         {
             self.restore_setting(key, value);
         }
+        self.settle_emoji();
         task
     }
 
@@ -1095,7 +1231,8 @@ impl State {
             stack = stack.push(popup);
         }
         if let Some(picker) = self.picker.as_ref().filter(|_| recording.is_none()) {
-            let panel = emoji_picker::view(picker)
+            let images = |mxc: &str| self.emoji.image(mxc);
+            let panel = emoji_picker::view(picker, &images)
                 .map(Message::Picker)
                 .map(app::Message::Composer);
             stack = stack.push(panel);
@@ -1328,6 +1465,9 @@ impl State {
                 );
                 if let (true, Some(user)) = (applied, item.mention.as_deref()) {
                     self.add_pill(start..start + item.text.len(), user, &item.text);
+                }
+                if let (true, Some(emoticon)) = (applied, &item.emoticon) {
+                    self.record_emoticon(emoticon.clone());
                 }
             }
         }
@@ -1637,6 +1777,8 @@ impl State {
         let mut picker =
             emoji_picker::State::with_field_id(&self.recent, self.picker_field.clone());
         let _ = picker.update(emoji_picker::Message::Tone(self.tone));
+        picker.set_packs(self.packs.clone());
+        self.request_packs();
         let focus = picker.focus().map(Message::Picker);
         self.picker = Some(picker);
         focus
@@ -1675,6 +1817,13 @@ impl State {
                     emoji_picker::recent::push(&mut self.recent, &glyph);
                     let value = serde_json::json!(self.recent);
                     self.save(RECENT_KEY, value);
+                    closed = true;
+                }
+                // A custom emoji goes in as its `:shortcode:`, and is recorded for the send. It is
+                // not added to the recents, which keep glyphs.
+                emoji_picker::Out::PickedCustom(emoticon) => {
+                    self.insert_at_caret(&format!(":{}:", emoticon.shortcode));
+                    self.record_emoticon(emoticon);
                     closed = true;
                 }
                 emoji_picker::Out::Closed => closed = true,
@@ -1829,7 +1978,8 @@ impl State {
             _ => None,
         };
         if !body.is_empty() {
-            let command = self.message(room.clone(), body, format, kind);
+            let emoticons = self.emoticons_in(&body);
+            let command = self.message(room.clone(), body, format, kind, emoticons);
             self.outbox.push(Command::Timeline(command));
         }
         if !attachments.is_empty() {
@@ -1854,6 +2004,7 @@ impl State {
         self.text_replaced();
         self.clear_pills();
         self.recheck_spelling();
+        self.emoticons.clear();
         self.mode = Mode::Normal;
         self.attach_open = false;
         self.command_error = None;
@@ -1969,6 +2120,7 @@ impl State {
         body: String,
         format: TextFormat,
         kind: TextKind,
+        emoticons: Vec<Emoticon>,
     ) -> TimelineCmd {
         let request = RequestId::next();
         match (&self.mode, &self.thread) {
@@ -1987,7 +2139,7 @@ impl State {
                 format,
                 kind,
                 in_reply_to: Some(event.clone()),
-                emoticons: Vec::new(),
+                emoticons,
             },
             (Mode::Reply { event, .. }, None) => TimelineCmd::Reply {
                 request,
@@ -2005,7 +2157,7 @@ impl State {
                 format,
                 kind,
                 in_reply_to: None,
-                emoticons: Vec::new(),
+                emoticons,
             },
             (Mode::Normal, None) => TimelineCmd::SendText {
                 request,
@@ -2013,7 +2165,7 @@ impl State {
                 body,
                 format,
                 kind,
-                emoticons: Vec::new(),
+                emoticons,
             },
         }
     }
@@ -2191,9 +2343,9 @@ fn excerpt(body: &str) -> String {
 mod tests {
     use iced::widget::text_editor::{Action, Edit, Motion};
     use lattice_core::api::Area;
-    use lattice_core::api::UserId;
     use lattice_core::api::rooms::{MemberState, RoomsCmd};
     use lattice_core::api::timeline::MessageContent;
+    use lattice_core::api::{MediaCmd, UserId};
 
     use super::*;
 
@@ -2272,7 +2424,8 @@ mod tests {
             .collect()
     }
 
-    /// The timeline commands in the outbox, without the typing notices and the drafts.
+    /// The timeline commands in the outbox, without the typing notices, the drafts and the
+    /// listings of the image packs.
     fn messages(state: &mut State) -> Vec<TimelineCmd> {
         timeline(state)
             .into_iter()
@@ -2282,6 +2435,7 @@ mod tests {
                     TimelineCmd::SetTyping { .. }
                         | TimelineCmd::SaveDraft { .. }
                         | TimelineCmd::LoadDraft { .. }
+                        | TimelineCmd::GetImagePacks { .. }
                 )
             })
             .collect()
@@ -2821,6 +2975,265 @@ mod tests {
         let _ = state.update(Message::ToggleAttachMenu);
         assert!(state.picker.is_none(), "the menu closes the picker");
         assert!(state.attach_open);
+    }
+
+    fn zorb() -> Emoticon {
+        Emoticon {
+            shortcode: "zorb".to_owned(),
+            mxc: MxcUri::from("mxc://h/zorb"),
+            body: None,
+        }
+    }
+
+    fn zorb_pack() -> ImagePack {
+        ImagePack {
+            id: "user".to_owned(),
+            name: "Zorbs".to_owned(),
+            avatar: Some(MxcUri::from("mxc://h/avatar")),
+            emoticons: vec![zorb()],
+        }
+    }
+
+    /// The request of the image packs listing in the outbox.
+    fn packs_request(state: &mut State) -> RequestId {
+        timeline(state)
+            .into_iter()
+            .find_map(|cmd| match cmd {
+                TimelineCmd::GetImagePacks { request, .. } => Some(request),
+                _ => None,
+            })
+            .expect("a pack listing")
+    }
+
+    /// Answers the listing `request` of the open room with `packs`.
+    fn answer_packs(state: &mut State, request: RequestId, packs: Vec<ImagePack>) {
+        let _ = state.on_event(&Event::Timeline(TimelineEvt::ImagePacks {
+            request,
+            room: Some(room()),
+            packs,
+        }));
+    }
+
+    /// A composer open on the room, whose packs are answered with `zorb_pack`.
+    fn open_with_packs() -> State {
+        let mut state = State::default();
+        state.set_room(Some(room()));
+        let request = packs_request(&mut state);
+        answer_packs(&mut state, request, vec![zorb_pack()]);
+        state
+    }
+
+    /// The custom emoji of the text sent last.
+    fn sent_emoticons(state: &mut State) -> Vec<Emoticon> {
+        messages(state)
+            .into_iter()
+            .find_map(|cmd| match cmd {
+                TimelineCmd::SendText { emoticons, .. }
+                | TimelineCmd::SendThreadText { emoticons, .. } => Some(emoticons),
+                _ => None,
+            })
+            .expect("a sent text")
+    }
+
+    /// Picks `zorb` in the emoji picker, as the user does.
+    fn pick_zorb(state: &mut State) {
+        let _ = state.update(Message::TogglePicker);
+        let _ = state.update(Message::Picker(emoji_picker::Message::PickCustom(zorb())));
+    }
+
+    #[test]
+    fn composer_requests_packs_on_room_switch() {
+        let mut state = State::default();
+        state.set_room(Some(room()));
+        assert!(timeline(&mut state).iter().any(|cmd| matches!(
+            cmd,
+            TimelineCmd::GetImagePacks { room: Some(r), .. } if *r == room()
+        )));
+    }
+
+    #[test]
+    fn composer_ignores_other_pack_answers() {
+        let mut state = State::default();
+        state.set_room(Some(room()));
+        let request = packs_request(&mut state);
+        answer_packs(&mut state, RequestId::next(), vec![zorb_pack()]);
+        assert!(state.packs.is_empty(), "an answer to another request");
+        answer_packs(&mut state, request, vec![zorb_pack()]);
+        assert_eq!(state.packs, vec![zorb_pack()]);
+    }
+
+    /// The media fetches in the outbox. Drains the outbox.
+    fn fetch_count(state: &mut State) -> usize {
+        state
+            .take_outbox()
+            .into_iter()
+            .filter(|cmd| matches!(cmd, Command::Media(MediaCmd::Fetch { .. })))
+            .count()
+    }
+
+    /// Opens the room on a composer, and returns it with the requests of its pack listing and
+    /// of its draft load, both queued by the opening.
+    fn opened_room() -> (State, RequestId, RequestId) {
+        let mut state = State::default();
+        state.set_room(Some(room()));
+        let commands = state.take_outbox();
+        let packs = commands
+            .iter()
+            .find_map(|cmd| match cmd {
+                Command::Timeline(TimelineCmd::GetImagePacks { request, .. }) => Some(*request),
+                _ => None,
+            })
+            .expect("a pack listing");
+        let load = commands
+            .iter()
+            .find_map(|cmd| match cmd {
+                Command::Timeline(TimelineCmd::LoadDraft { request, .. }) => Some(*request),
+                _ => None,
+            })
+            .expect("a draft load");
+        (state, packs, load)
+    }
+
+    #[test]
+    fn packs_arrival_asks_only_the_avatars() {
+        let mut state = State::default();
+        state.set_room(Some(room()));
+        let request = packs_request(&mut state);
+        answer_packs(&mut state, request, vec![zorb_pack()]);
+        assert_eq!(fetch_count(&mut state), 1, "the avatar, not the emoticon");
+    }
+
+    #[test]
+    fn a_pack_of_300_emoticons_asks_only_the_avatars_on_arrival() {
+        let mut state = State::default();
+        state.set_room(Some(room()));
+        let request = packs_request(&mut state);
+        let big = ImagePack {
+            id: "big".to_owned(),
+            name: "Big".to_owned(),
+            avatar: Some(MxcUri::from("mxc://h/big-avatar")),
+            emoticons: (0..300)
+                .map(|n| Emoticon {
+                    shortcode: format!("e{n}"),
+                    mxc: MxcUri::from(format!("mxc://h/e{n}")),
+                    body: None,
+                })
+                .collect(),
+        };
+        answer_packs(&mut state, request, vec![big]);
+        assert_eq!(fetch_count(&mut state), 1, "only the avatar is asked");
+    }
+
+    #[test]
+    fn opening_a_pack_tab_asks_its_emoticons() {
+        let mut state = open_with_packs();
+        let _ = state.take_outbox();
+        let _ = state.update(Message::TogglePicker);
+        let _ = state.take_outbox();
+        let _ = state.update(Message::Picker(emoji_picker::Message::Select(
+            emoji_picker::Category::Pack(0),
+        )));
+        assert_eq!(fetch_count(&mut state), 1, "the tab shows the emoticon");
+    }
+
+    #[test]
+    fn the_popup_asks_the_emoticons_it_lists() {
+        let mut state = open_with_packs();
+        let _ = state.take_outbox();
+        type_text(&mut state, ":zo");
+        assert_eq!(fetch_count(&mut state), 1, "the popup lists the emoticon");
+    }
+
+    #[test]
+    fn a_stale_pack_answer_is_ignored_after_switching_back() {
+        let mut state = State::default();
+        state.set_room(Some(room()));
+        let first = packs_request(&mut state);
+        state.set_room(Some(RoomId::from("!other:example.org")));
+        let second = packs_request(&mut state);
+        state.set_room(Some(room()));
+        let third = packs_request(&mut state);
+        answer_packs(&mut state, first, vec![zorb_pack()]);
+        answer_packs(&mut state, second, vec![zorb_pack()]);
+        assert!(state.packs.is_empty(), "the answers of the other visits");
+        answer_packs(&mut state, third, vec![zorb_pack()]);
+        assert_eq!(state.packs, vec![zorb_pack()]);
+    }
+
+    #[test]
+    fn switching_room_forgets_the_used_emoticons() {
+        let mut state = open_with_packs();
+        pick_zorb(&mut state);
+        assert_eq!(state.emoticons, vec![zorb()]);
+        state.set_room(Some(RoomId::from("!other:example.org")));
+        assert!(state.emoticons.is_empty());
+    }
+
+    #[test]
+    fn an_emptied_editor_forgets_the_used_emoticons() {
+        let mut state = open_with_packs();
+        pick_zorb(&mut state);
+        state.set_text_unchecked("");
+        state.settle_emoji();
+        assert!(state.emoticons.is_empty());
+    }
+
+    #[test]
+    fn a_restored_draft_records_the_emoticons_it_uses() {
+        let (mut state, packs, load) = opened_room();
+        answer_packs(&mut state, packs, vec![zorb_pack()]);
+        let _ = state.on_event(&draft_answer(
+            load,
+            &room(),
+            None,
+            Some(new_message(":zorb: hi")),
+        ));
+        assert_eq!(state.emoticons, vec![zorb()]);
+        send(&mut state);
+        assert_eq!(sent_emoticons(&mut state), vec![zorb()]);
+    }
+
+    #[test]
+    fn packs_arriving_after_a_draft_record_its_emoticons() {
+        let (mut state, packs, load) = opened_room();
+        let _ = state.on_event(&draft_answer(
+            load,
+            &room(),
+            None,
+            Some(new_message(":zorb: hi")),
+        ));
+        assert!(state.emoticons.is_empty(), "no pack is listed yet");
+        answer_packs(&mut state, packs, vec![zorb_pack()]);
+        assert_eq!(state.emoticons, vec![zorb()]);
+    }
+
+    #[test]
+    fn composer_sends_used_emoticons() {
+        let mut state = open_with_packs();
+        pick_zorb(&mut state);
+        assert_eq!(state.text(), ":zorb:");
+        send(&mut state);
+        assert_eq!(sent_emoticons(&mut state), vec![zorb()]);
+    }
+
+    #[test]
+    fn composer_drops_emoticon_removed_from_body() {
+        let mut state = open_with_packs();
+        pick_zorb(&mut state);
+        state.set_text_unchecked("no emoji now");
+        send(&mut state);
+        assert!(sent_emoticons(&mut state).is_empty());
+    }
+
+    #[test]
+    fn composer_thread_send_carries_emoticons() {
+        let mut state = State::default();
+        state.set_thread(Some(room()), Some(EventId::from("$root")));
+        let request = packs_request(&mut state);
+        answer_packs(&mut state, request, vec![zorb_pack()]);
+        pick_zorb(&mut state);
+        send(&mut state);
+        assert_eq!(sent_emoticons(&mut state), vec![zorb()]);
     }
 
     #[test]

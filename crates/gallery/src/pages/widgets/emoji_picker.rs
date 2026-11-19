@@ -7,13 +7,14 @@
 //! not app UI, so they are literals and not `t!` strings.
 
 use iced::Element;
+use iced::widget::image::Handle;
 use ui::widgets::emoji_picker::{self, Message, Out, State};
 
 use crate::fixtures::widgets::emoji_picker::start;
 use crate::registry::{Page, PageMsg, PageView};
 
 /// The page, with fixtures `default`, `recent`, `empty_recent`, `search_smile`, `no_results`,
-/// `tone_3` and `people_category`.
+/// `tone_3`, `people_category` and `packs` (two image packs, their images not loaded).
 pub fn page() -> Page {
     Page {
         name: "emoji_picker",
@@ -25,9 +26,15 @@ pub fn page() -> Page {
             "no_results",
             "tone_3",
             "people_category",
+            "packs",
         ],
         build,
     }
+}
+
+/// The gallery loads no images: the custom emoji are drawn as their `:shortcode:` text.
+fn no_images(_: &str) -> Option<Handle> {
+    None
 }
 
 fn build(fixture: &str) -> Box<dyn PageView> {
@@ -44,6 +51,7 @@ impl EmojiPickerPage {
     fn new(fixture: &str) -> Self {
         let start = start(fixture);
         let mut state = State::new(&start.recent);
+        state.set_packs(start.packs);
         // The tasks of the scroll moves are dropped: the gallery has no runtime to run them.
         let _ = state.update(Message::Select(start.category));
         if !start.query.is_empty() {
@@ -65,6 +73,10 @@ impl EmojiPickerPage {
                     self.log
                         .push(format!("Recent: {}", self.state.recent().join(" ")));
                 }
+                // A custom emoji is not a glyph: it is not in the recent list.
+                Out::PickedCustom(emoticon) => {
+                    self.log.push(format!("Picked: :{}:", emoticon.shortcode));
+                }
                 Out::Closed => self.log.push("Closed".to_owned()),
             }
         }
@@ -73,7 +85,7 @@ impl EmojiPickerPage {
 
 impl PageView for EmojiPickerPage {
     fn view(&self) -> Element<'_, PageMsg> {
-        emoji_picker::view(&self.state).map(PageMsg::new)
+        emoji_picker::view(&self.state, &no_images).map(PageMsg::new)
     }
 
     /// Applies a picker message, then the events it caused.
@@ -95,7 +107,9 @@ impl PageView for EmojiPickerPage {
 mod tests {
     use super::*;
 
-    const FIXTURES: [&str; 7] = [
+    use ui::widgets::emoji_picker::Entry;
+
+    const FIXTURES: [&str; 8] = [
         "default",
         "recent",
         "empty_recent",
@@ -103,6 +117,7 @@ mod tests {
         "no_results",
         "tone_3",
         "people_category",
+        "packs",
     ];
 
     fn dump(fixture: &str) -> String {
@@ -126,12 +141,29 @@ mod tests {
     #[test]
     fn a_pick_is_logged_and_moves_to_the_recent_list() {
         let mut page = EmojiPickerPage::new("people_category");
-        let cell = page.state.list().items()[0][0];
+        let Entry::Standard(cell) = page.state.list().items()[0][0].clone() else {
+            panic!("the people tab starts with a standard emoji");
+        };
         page.update(&PageMsg::new(Message::Pick(cell)));
         let log = page.take_log();
         assert_eq!(log[0], format!("Picked: {}", cell.glyph));
         assert!(log[1].starts_with("Recent: "));
         assert_eq!(page.state.recent()[0], cell.glyph);
+    }
+
+    #[test]
+    fn a_custom_pick_is_logged_and_leaves_the_recent_list_alone() {
+        let mut page = EmojiPickerPage::new("packs");
+        let before = page.state.recent().to_vec();
+        let Entry::Custom(emoticon) = page.state.list().items()[0][0].clone() else {
+            panic!("the first pack tab starts with a custom emoji");
+        };
+        page.update(&PageMsg::new(Message::PickCustom(emoticon.clone())));
+        assert_eq!(
+            page.take_log(),
+            vec![format!("Picked: :{}:", emoticon.shortcode)]
+        );
+        assert_eq!(page.state.recent(), before.as_slice());
     }
 
     #[test]
