@@ -8,6 +8,7 @@
 //! here (see [`State::update`]); the views disable the other controls with the same rule.
 
 pub mod advanced;
+mod bridges;
 pub mod general;
 mod notifications;
 pub mod roles;
@@ -59,6 +60,8 @@ struct Session {
     notifications: notifications::State,
     /// The Advanced tab.
     advanced: advanced::State,
+    /// The Bridges tab. Its answer also carries the server ACL the Advanced tab shows.
+    bridges: bridges::State,
 }
 
 /// The tabs of the dialog.
@@ -74,7 +77,7 @@ pub enum Section {
     Roles,
     /// Our notification mode for the room.
     Notifications,
-    /// Bridges (placeholder).
+    /// The bridges to other networks.
     Bridges,
     /// The room ID.
     Advanced,
@@ -197,6 +200,7 @@ impl State {
             roles: roles::State::new(room.clone()),
             notifications: notifications::State::new(room.clone()),
             advanced: advanced::State::new(room.clone()),
+            bridges: bridges::State::new(room.clone()),
             room,
             is_space,
             section: Section::General,
@@ -204,6 +208,7 @@ impl State {
         session.general.load(&mut self.outbox);
         session.security.load(&mut self.outbox);
         session.roles.load(&mut self.outbox);
+        session.bridges.load(&mut self.outbox);
         if !is_space {
             session.notifications.load(&mut self.outbox);
             session.advanced.load(&mut self.outbox);
@@ -235,6 +240,7 @@ impl State {
             session.security.on_event(event);
             session.roles.on_event(event);
             session.notifications.on_event(event);
+            session.bridges.on_event(event);
             session.advanced.on_event(event, &mut self.intents);
         }
     }
@@ -349,10 +355,10 @@ impl State {
                 .view()
                 .map(Message::Notifications)
                 .map(app::Message::RoomSettings),
-            Section::Bridges => placeholder(t!("w6-room-settings-bridges-empty")),
+            Section::Bridges => session.bridges.view(),
             Section::Advanced => session
                 .advanced
-                .view()
+                .view(session.bridges.server_acl())
                 .map(Message::Advanced)
                 .map(app::Message::RoomSettings),
             Section::Extensions => column(extension_views)
@@ -475,12 +481,6 @@ fn line<'a, M: 'a>(tokens: &Tokens, color: Color, content: String) -> Element<'a
         .into()
 }
 
-/// A line of text in the secondary colour, for a tab with nothing else to show.
-fn placeholder<'a, M: 'a>(content: String) -> Element<'a, M> {
-    let tokens = theme::active();
-    line(&tokens, tokens.colors.text_secondary, content)
-}
-
 /// A section heading: semibold, in the primary text colour.
 fn heading<'a, M: 'a>(tokens: &Tokens, content: String) -> Element<'a, M> {
     text(content)
@@ -508,7 +508,7 @@ fn labelled<'a, M: 'a>(tokens: &Tokens, label: String, control: Element<'a, M>) 
 mod tests {
     use lattice_core::api::rooms::{
         HistoryVisibilitySetting, JoinRuleSetting, NotifyMode, PowerDefaults, RoomAdvanced,
-        RoomAliases, RoomSettings, RoomsCmd, RoomsEvt, SecuritySettings,
+        RoomAliases, RoomModeration, RoomSettings, RoomsCmd, RoomsEvt, SecuritySettings,
     };
     use lattice_core::api::{Area, ErrorKind};
 
@@ -607,6 +607,14 @@ mod tests {
                     banned: Vec::new(),
                     can_unban: false,
                 },
+                Command::Rooms(RoomsCmd::GetModeration { request, room }) => RoomsEvt::Moderation {
+                    request,
+                    info: RoomModeration {
+                        room,
+                        server_acl: None,
+                        bridges: Vec::new(),
+                    },
+                },
                 other => panic!("unexpected {other:?}"),
             };
             state.on_event(&Event::Rooms(event));
@@ -621,7 +629,7 @@ mod tests {
         state.open(room(), Some(alice()), false);
 
         let commands = state.take_outbox();
-        assert_eq!(commands.len(), 7, "{commands:?}");
+        assert_eq!(commands.len(), 8, "{commands:?}");
         assert!(commands.iter().all(|command| matches!(
             command,
             Command::Rooms(
@@ -632,8 +640,29 @@ mod tests {
                     | RoomsCmd::GetRoomNotificationMode { .. }
                     | RoomsCmd::GetAdvanced { .. }
                     | RoomsCmd::GetBanned { .. }
+                    | RoomsCmd::GetModeration { .. }
             )
         )));
+    }
+
+    #[test]
+    fn open_loads_bridges() {
+        let mut state = State::default();
+
+        state.open(room(), Some(alice()), false);
+
+        let commands = state.take_outbox();
+        assert_eq!(
+            commands
+                .iter()
+                .filter(|command| matches!(
+                    command,
+                    Command::Rooms(RoomsCmd::GetModeration { room: target, .. }) if *target == room()
+                ))
+                .count(),
+            1,
+            "{commands:?}"
+        );
     }
 
     #[test]
@@ -820,11 +849,16 @@ mod tests {
         assert!(state.is_space());
 
         let commands = state.take_outbox();
-        assert_eq!(commands.len(), 5, "{commands:?}");
+        assert_eq!(commands.len(), 6, "{commands:?}");
         assert!(!commands.iter().any(|command| matches!(
             command,
             Command::Rooms(RoomsCmd::GetRoomNotificationMode { .. } | RoomsCmd::GetAdvanced { .. })
         )));
+        assert!(
+            commands
+                .iter()
+                .any(|command| matches!(command, Command::Rooms(RoomsCmd::GetModeration { .. })))
+        );
 
         state.open(room(), Some(alice()), false);
         assert!(!state.is_space());

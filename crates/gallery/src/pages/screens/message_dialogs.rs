@@ -5,6 +5,7 @@
 //! gallery's `--dark` flag.
 
 use iced::Element;
+use lattice_core::api::rooms::{RoomsCmd, RoomsEvt};
 use lattice_core::api::timeline::{TimelineCmd, TimelineEvt};
 use lattice_core::api::{Area, Command, ErrorKind, Event, RoomId};
 use ui::screens::message_dialogs::create_poll::Message as CreatePollMessage;
@@ -20,7 +21,10 @@ use crate::registry::{Page, PageMsg, PageView};
 /// sent, one refused), `source` (the JSON of the message), `source_decrypted` (an encrypted
 /// message: its stored JSON and the decrypted one), `source_loading` (no answer yet),
 /// `source_unavailable` (the core has no JSON for the event), `report` (the empty form),
-/// `report_error` (a reason typed, and the core refuses the report), `create_poll` (the empty
+/// `report_error` (a reason typed, and the core refuses the report), `report_room` (the room
+/// report form, with its leave checkbox), `report_user` (the user report form, with its ignore
+/// checkbox), `report_user_unsupported` (a user report the core refuses because the server does
+/// not support it), `create_poll` (the empty
 /// form), `create_poll_filled` (a question and three answers typed), `create_poll_error` (the
 /// same form, and the core refuses the poll), `create_poll_invalid` (the empty form, sent with
 /// nothing typed), `end_poll` (the confirmation to end a poll) and `end_poll_error` (the same
@@ -38,6 +42,9 @@ pub fn page() -> Page {
             "source_unavailable",
             "report",
             "report_error",
+            "report_room",
+            "report_user",
+            "report_user_unsupported",
             "create_poll",
             "create_poll_filled",
             "create_poll_error",
@@ -83,6 +90,16 @@ fn build(fixture: &str) -> Box<dyn PageView> {
             )));
             state.update(Message::Report(ReportMessage::Send));
             log = settle(&mut state, answer_refused);
+        }
+        "report_room" => state.open_report_room(RoomId::from(fixtures::MESSAGE_ROOM)),
+        "report_user" => state.open_report_user(fixtures::sender()),
+        "report_user_unsupported" => {
+            state.open_report_user(fixtures::sender());
+            state.update(Message::Report(ReportMessage::ReasonChanged(
+                "Spam about crypto".to_owned(),
+            )));
+            state.update(Message::Report(ReportMessage::Send));
+            log = settle(&mut state, answer_unsupported);
         }
         "create_poll" => state.open_create_poll(RoomId::from(fixtures::MESSAGE_ROOM), None),
         "create_poll_filled" => {
@@ -174,7 +191,23 @@ pub(super) fn answer_ok(command: &Command) -> Option<Event> {
         Command::Timeline(TimelineCmd::EndPoll { request, .. }) => {
             Some(Event::Timeline(TimelineEvt::Done { request: *request }))
         }
+        Command::Rooms(
+            RoomsCmd::ReportRoom { request, .. } | RoomsCmd::ReportUser { request, .. },
+        ) => Some(Event::Rooms(RoomsEvt::ActionDone { request: *request })),
         _ => None,
+    }
+}
+
+/// The core's answers when the server does not support reporting users: the report of a user
+/// is refused as not found, the other commands are answered as when everything works.
+fn answer_unsupported(command: &Command) -> Option<Event> {
+    match command {
+        Command::Rooms(RoomsCmd::ReportUser { request, .. }) => Some(Event::Error {
+            area: Area::Rooms,
+            request: Some(*request),
+            kind: ErrorKind::NotFound,
+        }),
+        _ => answer_ok(command),
     }
 }
 
@@ -216,6 +249,9 @@ pub(super) fn answer_refused(command: &Command) -> Option<Event> {
             | TimelineCmd::SendPoll { request, .. }
             | TimelineCmd::SendLocation { request, .. }
             | TimelineCmd::EndPoll { request, .. },
+        ) => *request,
+        Command::Rooms(
+            RoomsCmd::ReportRoom { request, .. } | RoomsCmd::ReportUser { request, .. },
         ) => *request,
         _ => return None,
     };
@@ -406,6 +442,41 @@ mod tests {
         for wanted in ["/myroomnick", "/roomavatar", "/help"] {
             assert!(out.contains(wanted), "{wanted} missing from:\n{out}");
         }
+    }
+
+    #[test]
+    fn report_room_fixture_offers_to_leave() {
+        // The title "Report room" is drawn by the app's modal, not by the body.
+        let out = dump("report_room");
+        for wanted in [
+            "Report this chat to your account provider",
+            "Describe the reason",
+            "Leave room",
+        ] {
+            assert!(out.contains(wanted), "{wanted} missing from:\n{out}");
+        }
+        assert!(!out.contains("Ignore user"), "{out}");
+    }
+
+    #[test]
+    fn report_user_fixture_offers_to_ignore() {
+        // The title "Report user" is drawn by the app's modal, not by the body.
+        let out = dump("report_user");
+        for wanted in ["Report this user to your account provider.", "Ignore user"] {
+            assert!(out.contains(wanted), "{wanted} missing from:\n{out}");
+        }
+        assert!(!out.contains("Leave room"), "{out}");
+        assert!(!out.contains("does not support"), "{out}");
+    }
+
+    #[test]
+    fn report_user_unsupported_fixture_says_the_server_lacks_it() {
+        let out = dump("report_user_unsupported");
+        assert!(
+            out.contains("Your server does not support reporting users."),
+            "{out}"
+        );
+        assert!(!out.contains("Failed to send the report"), "{out}");
     }
 
     #[test]

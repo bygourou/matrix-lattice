@@ -1559,6 +1559,10 @@ impl App {
                 Task::none()
             }
             Intent::CopyLink(room) => self.copy_room_link(room),
+            Intent::ReportRoom(room) => {
+                self.report_room(room);
+                Task::none()
+            }
             Intent::OpenNotifications => self.open_notifications(),
             Intent::NewRoom => self.open_create_room(),
             Intent::StartChat => self.open_start_dm(),
@@ -1739,6 +1743,24 @@ impl App {
     ) {
         if self.overlay.is_none() {
             self.message_dialogs.open_report(message, sender);
+            self.overlay = Some(Overlay::MessageDialog);
+        }
+    }
+
+    /// Opens the report dialog of a room, which can also leave it. Ignored while another overlay
+    /// is open.
+    fn report_room(&mut self, room: RoomId) {
+        if self.overlay.is_none() {
+            self.message_dialogs.open_report_room(room);
+            self.overlay = Some(Overlay::MessageDialog);
+        }
+    }
+
+    /// Opens the report dialog of a user, which can also ignore them. Ignored while another
+    /// overlay is open.
+    fn report_user(&mut self, user: UserId) {
+        if self.overlay.is_none() {
+            self.message_dialogs.open_report_user(user);
             self.overlay = Some(Overlay::MessageDialog);
         }
     }
@@ -2187,6 +2209,14 @@ impl App {
             screens::right_panel::Intent::Invite(room) => self.open_invite(room),
             screens::right_panel::Intent::ShareRoom(room) => self.open_share_room(room),
             screens::right_panel::Intent::CopyRoomLink(room) => self.copy_room_link(room),
+            screens::right_panel::Intent::ReportRoom(room) => {
+                self.report_room(room);
+                Task::none()
+            }
+            screens::right_panel::Intent::ReportUser(user) => {
+                self.report_user(user);
+                Task::none()
+            }
             screens::right_panel::Intent::Verify(user) => {
                 self.open_user_verification(user);
                 Task::none()
@@ -7873,6 +7903,50 @@ mod tests {
         let _ = app.flush();
         assert_eq!(app.overlay, None);
         assert!(!app.dialogs.share_room.is_open());
+    }
+
+    #[test]
+    fn report_room_from_the_right_panel_opens_the_room_dialog() {
+        let (mut app, _endpoint) = shell_with_core();
+        let _ = app.right_panel_intent(screens::right_panel::Intent::ReportRoom(RoomId::from(
+            "!design:lattice.test",
+        )));
+        assert_eq!(app.overlay, Some(Overlay::MessageDialog));
+        assert!(app.message_dialogs.is_open());
+        assert_eq!(app.message_dialogs.title(), t!("w11-report-room-title"));
+    }
+
+    #[test]
+    fn report_room_from_the_room_list_opens_the_room_dialog() {
+        let (mut app, _endpoint) = shell_with_core();
+        let _ = app.room_list_intent(screens::room_list::Intent::ReportRoom(RoomId::from(
+            "!design:lattice.test",
+        )));
+        assert_eq!(app.overlay, Some(Overlay::MessageDialog));
+        assert_eq!(app.message_dialogs.title(), t!("w11-report-room-title"));
+    }
+
+    #[test]
+    fn report_user_from_the_member_panel_opens_the_user_dialog() {
+        let (mut app, _endpoint) = shell_with_core();
+        let _ = app.right_panel_intent(screens::right_panel::Intent::ReportUser(UserId::from(
+            "@alina:lattice.test",
+        )));
+        assert_eq!(app.overlay, Some(Overlay::MessageDialog));
+        assert_eq!(app.message_dialogs.title(), t!("w11-report-user-title"));
+    }
+
+    #[test]
+    fn report_intent_is_ignored_while_another_overlay_is_open() {
+        let (mut app, _endpoint) = shell_with_core();
+        let _ = app.right_panel_intent(screens::right_panel::Intent::ShareRoom(RoomId::from(
+            "!design:lattice.test",
+        )));
+        let _ = app.right_panel_intent(screens::right_panel::Intent::ReportUser(UserId::from(
+            "@alina:lattice.test",
+        )));
+        assert_eq!(app.overlay, Some(Overlay::ShareRoom));
+        assert!(!app.message_dialogs.is_open());
     }
 
     #[test]

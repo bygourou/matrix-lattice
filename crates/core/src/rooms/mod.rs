@@ -13,6 +13,7 @@ mod ignore;
 mod invites;
 mod join;
 mod members;
+mod moderation;
 mod notif_list;
 mod notifications;
 mod notify;
@@ -387,6 +388,19 @@ impl AreaHandler for RoomsHandler {
                 room,
                 is_direct,
             } => members::set_direct(request, room, is_direct, ctx).await,
+            RoomsCmd::ReportRoom {
+                request,
+                room,
+                reason,
+            } => moderation::report_room(request, room, reason, ctx).await,
+            RoomsCmd::ReportUser {
+                request,
+                user,
+                reason,
+            } => moderation::report_user(request, user, reason, ctx).await,
+            RoomsCmd::GetModeration { request, room } => {
+                moderation::moderation(request, room, ctx).await;
+            }
             RoomsCmd::SetSpaceScope { scope } => spaces::set_scope(scope, &self.state),
             RoomsCmd::LoadMoreSpaceChildren { space } => {
                 space_hierarchy::load_more(space, ctx).await;

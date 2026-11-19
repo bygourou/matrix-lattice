@@ -2,8 +2,9 @@
 //! network.
 
 use lattice_core::api::rooms::{
-    BannedMember, HistoryVisibilitySetting, JoinRuleSetting, Permissions, PowerDefaults,
-    RoomAdvanced, RoomAliases, RoomSettings, SecuritySettings, UserPowerLevel,
+    BannedMember, BridgeEntity, BridgeInfo, HistoryVisibilitySetting, JoinRuleSetting, Permissions,
+    PowerDefaults, RoomAdvanced, RoomAliases, RoomModeration, RoomSettings, SecuritySettings,
+    ServerAcl, UserPowerLevel,
 };
 use lattice_core::api::{MxcUri, RoomId, UserId};
 
@@ -176,6 +177,86 @@ pub fn banned() -> Vec<BannedMember> {
             banned_by: user(BOB),
         },
     ]
+}
+
+/// The bridges of the room: one to a chat network with a workspace, a bridge bot and its creator,
+/// and a minimal one with no names, no workspace, no bot and no creator.
+pub fn bridges() -> Vec<BridgeInfo> {
+    vec![
+        BridgeInfo {
+            state_key: "org.example.bridge://telegram/design".to_owned(),
+            bridgebot: Some(user("@telegrambot:matrix.test")),
+            creator: Some(user(BOB)),
+            protocol: BridgeEntity {
+                id: "telegram".to_owned(),
+                name: Some("Telegram".to_owned()),
+                avatar: None,
+                url: None,
+            },
+            network: Some(BridgeEntity {
+                id: "lattice-team".to_owned(),
+                name: Some("Lattice team".to_owned()),
+                avatar: None,
+                url: None,
+            }),
+            channel: BridgeEntity {
+                id: "-1001234".to_owned(),
+                name: Some("#design".to_owned()),
+                avatar: None,
+                url: Some("https://t.me/design".to_owned()),
+            },
+        },
+        BridgeInfo {
+            state_key: "org.example.bridge://irc/beta".to_owned(),
+            bridgebot: None,
+            creator: None,
+            protocol: BridgeEntity {
+                id: "irc".to_owned(),
+                name: None,
+                avatar: None,
+                url: None,
+            },
+            network: None,
+            channel: BridgeEntity {
+                id: "#lattice-design:irc.example".to_owned(),
+                name: None,
+                avatar: None,
+                url: None,
+            },
+        },
+    ]
+}
+
+/// The moderation data of a room with the two bridges of [`bridges`] and no server ACL.
+pub fn moderation_bridges() -> RoomModeration {
+    RoomModeration {
+        room: room_id(),
+        server_acl: None,
+        bridges: bridges(),
+    }
+}
+
+/// The moderation data of a room with no bridge and no server ACL.
+pub fn moderation_empty() -> RoomModeration {
+    RoomModeration {
+        room: room_id(),
+        server_acl: None,
+        bridges: Vec::new(),
+    }
+}
+
+/// The moderation data of a room with a server ACL and no bridge: every server allowed, two
+/// patterns denied, servers given by IP address refused.
+pub fn moderation_acl() -> RoomModeration {
+    RoomModeration {
+        room: room_id(),
+        server_acl: Some(ServerAcl {
+            allow: vec!["*".to_owned()],
+            deny: vec!["evil.example".to_owned(), "*.spam.example".to_owned()],
+            allow_ip_literals: false,
+        }),
+        bridges: Vec::new(),
+    }
 }
 
 /// The power levels: Alice admin (100), Bob moderator (50), the defaults of a room. Our own

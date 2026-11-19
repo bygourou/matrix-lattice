@@ -26,6 +26,8 @@ pub enum Action {
     CopyLink,
     /// Opens the room settings dialog.
     Settings,
+    /// Opens the report dialog of the room (it can also leave the room).
+    Report,
     /// Leaves the room, after a confirmation.
     Leave,
 }
@@ -82,6 +84,7 @@ pub(super) fn items(room: &RoomSummary) -> Option<Menu<Message>> {
         entry(low_label, low_action, false),
         entry(t!("w11-room-list-menu-copy-link"), Action::CopyLink, false),
         entry(t!("w11-room-list-menu-settings"), Action::Settings, false),
+        entry(t!("w11-room-list-menu-report"), Action::Report, true),
         Item::Separator,
         entry(t!("w6-room-list-menu-leave"), Action::Leave, true),
     ]))

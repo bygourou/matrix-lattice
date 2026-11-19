@@ -134,6 +134,8 @@ pub enum Intent {
     OpenSettings(RoomId),
     /// The room's "Copy room link" entry: the app copies the link of the room (F54).
     CopyLink(RoomId),
+    /// The room's "Report room" entry: the app opens the report dialog of the room (F59b).
+    ReportRoom(RoomId),
     /// The header's bell: the app opens the notifications page of the right panel.
     OpenNotifications,
 }
@@ -291,6 +293,7 @@ impl State {
             }
             RoomAction::CopyLink => self.intents.push(Intent::CopyLink(room)),
             RoomAction::Settings => self.intents.push(Intent::OpenSettings(room)),
+            RoomAction::Report => self.intents.push(Intent::ReportRoom(room)),
             RoomAction::Leave => {
                 let name = self
                     .list
@@ -933,9 +936,35 @@ mod tests {
             .iter()
             .position(|label| label == "Settings")
             .expect("a Settings entry");
-        // Element's order: Settings is the last entry before Leave.
+        // Settings, then Report room, then (after a separator) Leave.
         assert_eq!(labels.last().map(String::as_str), Some("Leave"));
-        assert_eq!(labels.get(settings + 1).map(String::as_str), Some("Leave"));
+        assert_eq!(
+            labels.get(settings + 1).map(String::as_str),
+            Some("Report room")
+        );
+        assert_eq!(labels.get(settings + 2).map(String::as_str), Some("Leave"));
+    }
+
+    #[test]
+    fn report_action_emits_report_room() {
+        let mut state = with_rooms(&["!a:x"]);
+        let _task = state.update(Message::OpenMenu(
+            RoomId::from("!a:x"),
+            Point::new(10.0, 20.0),
+        ));
+        let _task = state.update(Message::MenuAction(
+            RoomId::from("!a:x"),
+            RoomAction::Report,
+        ));
+        assert!(
+            !state.context_menu.is_open(),
+            "choosing an entry closes the menu"
+        );
+        assert!(state.take_outbox().is_empty());
+        assert_eq!(
+            state.take_intents(),
+            vec![Intent::ReportRoom(RoomId::from("!a:x"))]
+        );
     }
 
     #[test]

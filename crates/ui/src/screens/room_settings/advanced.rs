@@ -8,7 +8,7 @@
 
 use iced::widget::{column, container, row, text};
 use iced::{Color, Element, Length};
-use lattice_core::api::rooms::{RoomAdvanced, RoomsCmd, RoomsEvt};
+use lattice_core::api::rooms::{RoomAdvanced, RoomsCmd, RoomsEvt, ServerAcl};
 use lattice_core::api::{Area, Command, Event, RequestId, RoomId};
 
 use super::{Intent, Load, heading, labelled, line};
@@ -157,8 +157,9 @@ impl State {
         }));
     }
 
-    /// Renders the tab.
-    pub fn view(&self) -> Element<'_, Message> {
+    /// Renders the tab. `acl` is the room's server ACL, from the Bridges tab's answer; the Server
+    /// ACL section is shown only when there is one.
+    pub fn view<'a>(&'a self, acl: Option<&'a ServerAcl>) -> Element<'a, Message> {
         let tokens = theme::active();
         let mut items: Vec<Element<'_, Message>> = vec![
             heading(&tokens, t!("w6-room-settings-advanced-title")),
@@ -199,6 +200,14 @@ impl State {
             Load::Loaded(info) => {
                 items.extend(self.loaded_view(&tokens, info));
             }
+        }
+
+        let mut acl_lines = acl_text(acl).into_iter();
+        if let Some(title) = acl_lines.next() {
+            items.push(heading(&tokens, title));
+            items.extend(
+                acl_lines.map(|content| line(&tokens, tokens.colors.text_primary, content)),
+            );
         }
 
         column(items).spacing(tokens.space.x3).into()
@@ -336,6 +345,33 @@ fn upgrade_target(info: &RoomAdvanced) -> Option<&str> {
         return None;
     }
     info.recommended_version.as_deref()
+}
+
+/// The lines of the Server ACL section, heading first: the allowed servers, the blocked ones, and
+/// whether servers given as IP literals are allowed. Empty when the room has no server ACL.
+fn acl_text(acl: Option<&ServerAcl>) -> Vec<String> {
+    let Some(acl) = acl else {
+        return Vec::new();
+    };
+    let mut lines = vec![t!("w11-room-acl-title"), t!("w11-room-acl-allow")];
+    lines.extend(server_lines(&acl.allow));
+    lines.push(t!("w11-room-acl-deny"));
+    lines.extend(server_lines(&acl.deny));
+    lines.push(if acl.allow_ip_literals {
+        t!("w11-room-acl-ip-yes")
+    } else {
+        t!("w11-room-acl-ip-no")
+    });
+    lines
+}
+
+/// One line per server of a list, or the line "None" for an empty list.
+fn server_lines(servers: &[String]) -> Vec<String> {
+    if servers.is_empty() {
+        vec![t!("w11-room-acl-none")]
+    } else {
+        servers.to_vec()
+    }
 }
 
 #[cfg(test)]
@@ -645,6 +681,44 @@ mod tests {
 
         assert!(state.confirming);
         assert!(state.upgrading.is_some());
+    }
+
+    #[test]
+    fn advanced_shows_acl_when_present() {
+        let acl = ServerAcl {
+            allow: vec!["*".to_owned()],
+            deny: vec!["evil.example".to_owned(), "*.spam.example".to_owned()],
+            allow_ip_literals: false,
+        };
+
+        assert!(acl_text(None).is_empty());
+        let lines = acl_text(Some(&acl));
+        assert_eq!(lines.first().map(String::as_str), Some("Server ACL"));
+        assert!(lines.contains(&"*".to_owned()), "{lines:?}");
+        assert!(lines.contains(&"evil.example".to_owned()), "{lines:?}");
+        assert!(lines.contains(&"*.spam.example".to_owned()), "{lines:?}");
+        assert!(
+            lines.contains(&"Servers given by IP address are blocked.".to_owned()),
+            "{lines:?}"
+        );
+    }
+
+    #[test]
+    fn empty_acl_lists_say_none() {
+        let acl = ServerAcl {
+            allow: Vec::new(),
+            deny: Vec::new(),
+            allow_ip_literals: true,
+        };
+
+        let lines = acl_text(Some(&acl));
+
+        assert_eq!(
+            lines.iter().filter(|line| *line == "None").count(),
+            2,
+            "{lines:?}"
+        );
+        assert!(lines.contains(&"Servers given by IP address are allowed.".to_owned()));
     }
 
     #[test]

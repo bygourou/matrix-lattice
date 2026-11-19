@@ -124,6 +124,11 @@ pub fn view<'a>(
                 t!("w6-panel-settings"),
                 Message::OpenSettings,
             ))
+            .push(destructive_row_button(
+                Icon::Warning,
+                t!("w11-panel-report-room"),
+                Message::ReportRoom,
+            ))
             .push(button::secondary(
                 &t!("w6-panel-invite"),
                 Some(Message::Invite),
@@ -139,14 +144,38 @@ pub fn view<'a>(
 /// A row of the summary: an icon and a label, pressed to send `message`. Full width, the menu
 /// row look.
 fn row_button<'a>(icon_name: Icon, label: String, message: Message) -> Element<'a, Message> {
+    row_button_styled(icon_name, label, message, false)
+}
+
+/// A row of the summary that acts on the room destructively (a report): its label is drawn in
+/// the critical colour.
+fn destructive_row_button<'a>(
+    icon_name: Icon,
+    label: String,
+    message: Message,
+) -> Element<'a, Message> {
+    row_button_styled(icon_name, label, message, true)
+}
+
+fn row_button_styled<'a>(
+    icon_name: Icon,
+    label: String,
+    message: Message,
+    destructive: bool,
+) -> Element<'a, Message> {
     let tokens = theme::active();
     let colors = &tokens.colors;
+    let ink = if destructive {
+        colors.text_critical_primary
+    } else {
+        colors.text_primary
+    };
     let row_content = row![
         icon::icon::<Message>(icon_name, ROW_ICON_SIZE, colors.icon_secondary),
         text(label)
             .size(tokens.font.size_body_md)
             .font(fonts::weight(tokens.font.weight_medium))
-            .color(colors.text_primary),
+            .color(ink),
     ]
     .spacing(tokens.space.x3)
     .align_y(Vertical::Center);
@@ -156,6 +185,6 @@ fn row_button<'a>(icon_name: Icon, label: String, message: Message) -> Element<'
         .height(Length::Fixed(ROW_HEIGHT))
         .padding([0.0, tokens.space.x4])
         .on_press(message)
-        .style(move |_, status| menu::row_style(&style_tokens, status, false))
+        .style(move |_, status| menu::row_style(&style_tokens, status, destructive))
         .into()
 }

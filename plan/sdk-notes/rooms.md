@@ -140,6 +140,8 @@ pub async fn pin_event(&self, event_id: &EventId) -> Result<bool>               
 pub async fn unpin_event(&self, event_id: &EventId) -> Result<bool>                       // 2.16 - matrix-sdk room/mod.rs:4710
 pub async fn report_content(&self, event_id: OwnedEventId, reason: Option<String>) -> Result<report_content::v3::Response>  // 2.18 - matrix-sdk room/mod.rs:3905 - must be joined (doc :3903)
 pub async fn report_room(&self, reason: String) -> Result<report_room::v3::Response>      // 2.18 - matrix-sdk room/mod.rs:3936 - joining not required (doc :3927)
+ReportUserRequest::new(user_id: OwnedUserId, reason: String); client.send(request).await   // 2.18 - ruma-client-api-0.25.2 reporting/report_user.rs:44 (MSC4260, v1.14: POST /users/{user_id}/report) - M_UNRECOGNIZED on old servers, map to NotFound
+pub async fn get_state_event_static<C>(&self) -> Result<Option<RawSyncOrStrippedState<C>>>  // 2.18 - matrix-sdk room/mod.rs:1425 - local state; C = RoomServerAclEventContent; deserialize, then SyncOrStrippedState::Sync(ev).as_original() (see space_manage.rs)
 ```
 
 ## Notification modes, two calls only (2.13; full coverage in `notifications.md`)

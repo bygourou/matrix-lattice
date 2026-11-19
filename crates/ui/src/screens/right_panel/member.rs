@@ -155,6 +155,10 @@ pub fn view<'a>(member: &'a Member, actions: Actions<'a>) -> Element<'a, Message
         };
         let on_press = (!actions.ignore_busy).then_some(message);
         content = content.push(button::secondary(&label, on_press));
+        content = content.push(button::destructive_secondary(
+            &t!("w11-panel-report-user"),
+            Some(Message::ReportUser(member.id.clone())),
+        ));
     }
     if actions.failed {
         content = content.push(
