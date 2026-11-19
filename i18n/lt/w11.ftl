@@ -298,3 +298,5 @@ w11-keyboard-action-delete = Ištrinti
 w11-keyboard-action-home = Pradžia
 w11-keyboard-action-end = Pab
 w11-keyboard-action-save = Išsaugoti
+w11-actions-react = Reaguoti
+w11-reaction-picker-title = Pridėti reakciją

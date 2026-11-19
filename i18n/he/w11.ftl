@@ -304,3 +304,4 @@ w11-keyboard-action-delete = מחק
 w11-keyboard-action-home = הבית
 w11-keyboard-action-end = מקש סוף
 w11-keyboard-action-save = שמירה
+w11-actions-react = הגב

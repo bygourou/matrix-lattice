@@ -404,3 +404,5 @@ w11-keyboard-action-delete = Kustuta
 w11-keyboard-action-home = Avaleht
 w11-keyboard-action-end = End
 w11-keyboard-action-save = Salvesta
+w11-actions-react = Reageeri
+w11-reaction-picker-title = Lisa reaktsioon

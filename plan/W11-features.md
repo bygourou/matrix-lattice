@@ -589,9 +589,23 @@ platform): small commits, expect main merged back often.
   numbers (`w6-tile-summary-*`) are never imported; RTL layout is still a flag (Fluent isolation
   off, iced does not mirror); nothing gates French completeness when new English keys land (rerun
   the importer and add them to `i18n/_manual/fr/`).
-- [ ] **F61 Custom emoji, sending** (3.19 rest): MSC2545 image packs (user, room,
+- [x] **F61 Custom emoji, sending** (3.19 rest): MSC2545 image packs (user, room,
   `im.ponies.emote_rooms`), picker tab, `:shortcode:` autocomplete, send as `data-mx-emoticon` and
   as reactions.
+  Done: F61a core: one shared sanitiser keeps `img[data-mx-emoticon]` and `mxc` sources (received
+  custom emoji were stripped before: F56 only worked in the gallery); `GetImagePacks` → `ImagePacks`
+  (`im.ponies.user_emotes`, `m.image_pack`, the room's `im.ponies.room_emotes`/`m.room.image_pack`,
+  rooms listed in `im.ponies.emote_rooms`; `images` else legacy `emoticons`; usage filter);
+  `emoticons` on SendText/SendThreadText, `:code:` in HTML text (not code/pre) becomes the img.
+  F61b ui: picker tab per pack (avatar, image cells, search), `:` autocomplete custom rows after the
+  standard ones, used emoticons tracked (draft restore re-derives them), images fetched lazily
+  (avatars, then the shown tab/rows). F61c: "React" button on the hover bar opens the picker in a
+  dialog; custom reactions use the mxc key. e2e 6/6. Gaps: `m.image_pack.rooms` not read; edits and
+  replies send `:code:` as text (no contract field); custom picks not in recents; reaction recents
+  are per session, not shared with the composer's; no React button in threads; no image in the
+  autocomplete popup; the picker view allocates per frame; the composer, room picker and tiles each
+  keep their own emoji cache (same images fetched more than once); a tab of more than 256 emoji churns
+  the cache.
 - [ ] **F62 /devtools** (3.13b rest): room state explorer, send custom event, account data, view source.
 - [ ] **F63 High-contrast theme** (5.14); Element custom theme JSON import only if W10's theme
   model (10.14) does not already cover it (reuse it, don't fork it).

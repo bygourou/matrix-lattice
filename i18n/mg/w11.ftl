@@ -383,3 +383,5 @@ w11-keyboard-action-delete = Esorina
 w11-keyboard-action-home = Trano
 w11-keyboard-action-end = Tapitra
 w11-keyboard-action-save = Hitahiry
+w11-actions-react = Mamaly
+w11-reaction-picker-title = Manampy fanehoan-kevitra

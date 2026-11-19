@@ -401,3 +401,5 @@ w11-keyboard-action-delete = 삭제
 w11-keyboard-action-home = 홈
 w11-keyboard-action-end = End
 w11-keyboard-action-save = 저장
+w11-actions-react = 리액션
+w11-reaction-picker-title = 반응 추가

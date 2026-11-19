@@ -375,3 +375,5 @@ w11-keyboard-action-delete = Διαγραφή
 w11-keyboard-action-home = Αρχική
 w11-keyboard-action-end = Τέλος
 w11-keyboard-action-save = Αποθήκευση
+w11-actions-react = Αντίδραση
+w11-reaction-picker-title = Προσθέστε αντίδραση

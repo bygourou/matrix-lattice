@@ -401,3 +401,5 @@ w11-keyboard-action-delete = Slett
 w11-keyboard-action-home = Hjem
 w11-keyboard-action-end = Slutt
 w11-keyboard-action-save = Lagre
+w11-actions-react = Reager
+w11-reaction-picker-title = Legg til reaksjon

@@ -393,3 +393,5 @@ w11-keyboard-action-delete = Удалить
 w11-keyboard-action-home = Главная
 w11-keyboard-action-end = End
 w11-keyboard-action-save = Сохранить
+w11-actions-react = Отреагировать
+w11-reaction-picker-title = Отреагировать

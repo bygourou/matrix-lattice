@@ -392,3 +392,5 @@ w11-keyboard-action-space = 空间
 w11-keyboard-action-delete = 删除
 w11-keyboard-action-home = 主页
 w11-keyboard-action-save = 保存
+w11-actions-react = 回应
+w11-reaction-picker-title = 添加反应

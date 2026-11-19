@@ -386,3 +386,5 @@ w11-keyboard-action-delete = Slet
 w11-keyboard-action-home = Hjem
 w11-keyboard-action-end = Slut
 w11-keyboard-action-save = Gem
+w11-actions-react = Reager
+w11-reaction-picker-title = Tilføj en reaktion

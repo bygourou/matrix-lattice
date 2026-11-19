@@ -387,3 +387,5 @@ w11-keyboard-action-backspace = Askelpalautin
 w11-keyboard-action-delete = Poista
 w11-keyboard-action-home = Etusivu
 w11-keyboard-action-save = Tallenna
+w11-actions-react = Reagoi
+w11-reaction-picker-title = Lisää reaktio

@@ -398,3 +398,5 @@ w11-keyboard-action-delete = Ջնջել
 w11-keyboard-action-home = Գլխավոր էջ
 w11-keyboard-action-end = End
 w11-keyboard-action-save = Պահպանել
+w11-actions-react = Արձագանքել
+w11-reaction-picker-title = Ավելացնել արձագանք

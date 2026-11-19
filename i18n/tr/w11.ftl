@@ -393,3 +393,5 @@ w11-keyboard-action-delete = Sil
 w11-keyboard-action-home = Ev
 w11-keyboard-action-end = End
 w11-keyboard-action-save = Kaydet
+w11-actions-react = Tepki ver
+w11-reaction-picker-title = Tepki Ekle

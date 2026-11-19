@@ -363,3 +363,5 @@ w11-keyboard-action-backspace = バックスペース
 w11-keyboard-action-delete = 削除
 w11-keyboard-action-home = ホーム
 w11-keyboard-action-save = 保存
+w11-actions-react = リアクション
+w11-reaction-picker-title = リアクションを追加

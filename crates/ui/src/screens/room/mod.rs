@@ -15,13 +15,13 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use chrono::TimeZone;
-use iced::widget::{Column, container, row, stack, text};
+use iced::widget::{self, Column, container, row, stack, text};
 use iced::{Element, Length, Subscription, Task, event, window};
 use lattice_core::api::media::MediaRef;
 use lattice_core::api::rooms::{Membership, RoomSummary};
 use lattice_core::api::timeline::{
-    EventItem, EventKey, SendState, StateChange, TimelineCmd, TimelineContent, TimelineEvt,
-    TimelineItem, TimelineItemKind, VirtualItem,
+    EventItem, EventKey, ImagePack, SendState, StateChange, TimelineCmd, TimelineContent,
+    TimelineEvt, TimelineItem, TimelineItemKind, VirtualItem,
 };
 use lattice_core::api::{
     Command, ErrorKind, Event, EventId, ListDiff, RequestId, RoomId, RoomsCmd, RoomsEvt, UserId,
@@ -34,9 +34,10 @@ use crate::screens::message_dialogs::MessageRef;
 use crate::t;
 use crate::theme;
 use crate::widgets::button;
+use crate::widgets::emoji_picker;
 use crate::widgets::media::lightbox::Picture;
 use crate::widgets::media::voice_tile::VoiceProgress;
-use crate::widgets::modal::modal;
+use crate::widgets::modal::{Dialog, modal};
 use crate::widgets::time::{format_day, local_zone, now_ms};
 use crate::widgets::virtual_list::{self, Anchor, Edge};
 
@@ -45,6 +46,9 @@ const PAGE_SIZE: u16 = 50;
 
 /// How long a jump's highlight stays on its event before it clears by itself.
 const HIGHLIGHT_FOR: Duration = Duration::from_secs(5);
+
+/// The search field of the reaction picker: its own id, apart from the composer's picker.
+const REACTION_PICKER_FIELD: &str = "w11-reaction-picker-search";
 
 /// A jump to an event, pending until the timeline shows it.
 #[derive(Debug)]
@@ -135,6 +139,16 @@ pub struct State {
     focus: Focus,
     /// The request for the event of the read marker, sent when the marker is not loaded.
     fully_read: Option<RequestId>,
+    /// The reaction picker of a message, while it is open: the message reacted to, and the
+    /// picker (see [`State::open_reaction_picker`]).
+    reaction_picker: Option<(actions::Target, emoji_picker::State)>,
+    /// The image packs of the room asked for the reaction picker: only its answer is applied.
+    packs_request: Option<RequestId>,
+    /// The custom emoji of the reaction picker's packs, by `mxc://` URI. Its own cache: the
+    /// tiles keep theirs for the reactions they draw.
+    picker_emoji: tiles::Emoji,
+    /// The reactions picked from the reaction picker, most recent first. Kept for the session.
+    reaction_recent: Vec<String>,
 }
 
 impl Default for State {
@@ -164,6 +178,10 @@ impl Default for State {
             focused: false,
             focus: Focus::default(),
             fully_read: None,
+            reaction_picker: None,
+            packs_request: None,
+            picker_emoji: tiles::Emoji::default(),
+            reaction_recent: Vec::new(),
         }
     }
 }
@@ -207,6 +225,12 @@ pub enum Message {
     OpenSuccessor,
     /// A message of the "Jump to date…" dialog.
     Date(jump::Message),
+    /// A message of the reaction picker (opened by the React button of a message).
+    ReactionPicker(emoji_picker::Message),
+    /// A message of the reaction picker's custom emoji cache.
+    PickerEmoji(tiles::EmojiMsg),
+    /// The reaction picker closes without a choice (the dialog's close button or its backdrop).
+    CloseReactionPicker,
 }
 
 /// What the room view asks the app to do.
@@ -732,7 +756,23 @@ impl State {
     pub fn on_event(&mut self, event: &Event) -> Task<Message> {
         let tiles = self.tiles.on_event(event).map(Message::Tile);
         let own = self.on_own_event(event);
-        Task::batch([tiles, own])
+        let picker = self.on_picker_emoji(event);
+        Task::batch([tiles, own, picker])
+    }
+
+    /// The answers of the reaction picker's custom emoji fetches.
+    fn on_picker_emoji(&mut self, event: &Event) -> Task<Message> {
+        match event {
+            Event::Media(evt) => self.picker_emoji.on_evt(evt).map(Message::PickerEmoji),
+            Event::Error {
+                request: Some(request),
+                ..
+            } => {
+                self.picker_emoji.on_error(request);
+                Task::none()
+            }
+            _ => Task::none(),
+        }
     }
 
     /// The core events the room view itself handles. Returns the task of the timeline scroll
@@ -740,6 +780,19 @@ impl State {
     fn on_own_event(&mut self, event: &Event) -> Task<Message> {
         self.invite.on_event(event);
         match event {
+            Event::Timeline(TimelineEvt::ImagePacks { request, packs, .. })
+                if Some(*request) == self.packs_request =>
+            {
+                self.packs_arrived(packs);
+                Task::none()
+            }
+            Event::Error {
+                request: Some(request),
+                ..
+            } if Some(*request) == self.packs_request => {
+                self.packs_request = None;
+                Task::none()
+            }
             Event::Timeline(TimelineEvt::Paginated {
                 request, hit_start, ..
             }) if Some(*request) == self.paginate_request => {
@@ -887,6 +940,75 @@ impl State {
         })
     }
 
+    /// Opens the reaction picker for `target`, and asks the room's image packs for its custom
+    /// emoji. Returns the task that focuses its search field.
+    fn open_reaction_picker(&mut self, target: actions::Target) -> Task<Message> {
+        let request = RequestId::next();
+        self.packs_request = Some(request);
+        self.outbox
+            .push(Command::Timeline(TimelineCmd::GetImagePacks {
+                request,
+                room: Some(target.room.clone()),
+            }));
+        let field = widget::Id::new(REACTION_PICKER_FIELD);
+        let picker = emoji_picker::State::with_field_id(&self.reaction_recent, field);
+        let focus = picker.focus().map(Message::ReactionPicker);
+        self.reaction_picker = Some((target, picker));
+        focus
+    }
+
+    /// Applies the packs the room lists to the open reaction picker, and asks the images of
+    /// its custom emoji.
+    fn packs_arrived(&mut self, packs: &[ImagePack]) {
+        self.packs_request = None;
+        if let Some((_, picker)) = self.reaction_picker.as_mut() {
+            picker.set_packs(packs.to_vec());
+            let commands = picker_wants(&mut self.picker_emoji, picker);
+            self.outbox.extend(commands);
+        }
+    }
+
+    /// Applies a message of the reaction picker. A choice toggles its reaction on the message
+    /// and closes the picker; the glyph also goes to the recent reactions.
+    fn picker_update(&mut self, message: emoji_picker::Message) -> Task<Message> {
+        let Some((target, mut picker)) = self.reaction_picker.take() else {
+            return Task::none();
+        };
+        let task = picker.update(message).map(Message::ReactionPicker);
+        let mut closed = false;
+        for out in picker.take_outbox() {
+            match out {
+                emoji_picker::Out::Picked(glyph) => {
+                    emoji_picker::recent::push(&mut self.reaction_recent, &glyph);
+                    self.toggle_reaction(&target, glyph);
+                    closed = true;
+                }
+                emoji_picker::Out::PickedCustom(emoticon) => {
+                    self.toggle_reaction(&target, emoticon.mxc.as_str().to_owned());
+                    closed = true;
+                }
+                emoji_picker::Out::Closed => closed = true,
+            }
+        }
+        if !closed {
+            let commands = picker_wants(&mut self.picker_emoji, &picker);
+            self.outbox.extend(commands);
+            self.reaction_picker = Some((target, picker));
+        }
+        task
+    }
+
+    /// Queues the toggle of `reaction` on the message of `target`.
+    fn toggle_reaction(&mut self, target: &actions::Target, reaction: String) {
+        self.outbox
+            .push(Command::Timeline(TimelineCmd::ToggleReaction {
+                request: RequestId::next(),
+                room: target.room.clone(),
+                key: target.key.clone(),
+                reaction,
+            }));
+    }
+
     /// Takes the commands to send to the core. The app calls this after each update.
     pub fn take_outbox(&mut self) -> Vec<Command> {
         let mut commands = std::mem::take(&mut self.outbox);
@@ -922,12 +1044,28 @@ impl State {
     /// Window events of the room view (file drops). The app subscribes to them for the whole
     /// shell, and the room view ignores them while no joined room is open.
     pub fn subscription(&self) -> Subscription<Message> {
-        event::listen_with(file_dropped)
+        let picker = match self.reaction_picker.as_ref() {
+            Some((_, picker)) => picker.subscription().map(Message::ReactionPicker),
+            None => Subscription::none(),
+        };
+        Subscription::batch([event::listen_with(file_dropped), picker])
     }
 
     /// Handles a message.
     pub fn update(&mut self, message: Message) -> Task<Message> {
         match message {
+            Message::Action(actions::Message::ReactMore(target)) => {
+                self.actions.update(actions::Message::CloseMenu);
+                self.open_reaction_picker(target)
+            }
+            Message::ReactionPicker(message) => self.picker_update(message),
+            Message::PickerEmoji(message) => {
+                self.picker_emoji.update(message).map(Message::PickerEmoji)
+            }
+            Message::CloseReactionPicker => {
+                self.reaction_picker = None;
+                Task::none()
+            }
             Message::Tile(tiles::Message::Download(key)) => {
                 if let Some((source, name)) = self.event(&key).and_then(tiles::download_of) {
                     self.intents.push(Intent::SaveMedia { source, name });
@@ -1117,6 +1255,20 @@ impl State {
             Some(overlay) => stack(vec![content, overlay]).into(),
             None => content,
         };
+        let content = match self.reaction_picker.as_ref() {
+            Some((_, picker)) => {
+                let images = |mxc: &str| self.picker_emoji.image(mxc);
+                let body = emoji_picker::view(picker, &images)
+                    .map(|message| app::Message::Room(Message::ReactionPicker(message)));
+                let dialog = Dialog::new(t!("w11-reaction-picker-title"), body).close_button(true);
+                modal(
+                    content,
+                    dialog,
+                    Some(app::Message::Room(Message::CloseReactionPicker)),
+                )
+            }
+            None => content,
+        };
         match self.date_entry.as_ref() {
             Some(entry) => modal(
                 content,
@@ -1162,6 +1314,8 @@ impl State {
         self.focus = Focus::default();
         self.fully_read = None;
         self.paginate_request = None;
+        self.reaction_picker = None;
+        self.packs_request = None;
         self.successor = None;
         self.successor_request = None;
         self.marked = None;
@@ -1518,6 +1672,26 @@ fn replaced_banner<'a>() -> Element<'a, app::Message> {
     .into()
 }
 
+/// The images the reaction picker shows that are not asked yet: the avatars of its packs, and
+/// the custom emoji of its list (the tab shown, or the search hits).
+fn picker_wants(emoji: &mut tiles::Emoji, picker: &emoji_picker::State) -> Vec<Command> {
+    let avatars = picker
+        .packs()
+        .iter()
+        .filter_map(|pack| pack.avatar.as_ref())
+        .map(|mxc| mxc.as_str().to_owned());
+    let emoticons = picker
+        .list()
+        .items()
+        .iter()
+        .flatten()
+        .filter_map(|entry| match entry {
+            emoji_picker::Entry::Custom(emoticon) => Some(emoticon.mxc.as_str().to_owned()),
+            emoji_picker::Entry::Standard(_) => None,
+        });
+    emoji.want(avatars.chain(emoticons))
+}
+
 /// Maps the window events of the room view to messages: a file dropped on the window.
 fn file_dropped(
     event: iced::Event,
@@ -1535,7 +1709,8 @@ mod tests {
     use super::*;
     use chrono::Utc;
     use lattice_core::api::rooms::RoomSuccessor;
-    use lattice_core::api::{Area, ErrorKind, EventId, RoomsCmd};
+    use lattice_core::api::timeline::Emoticon;
+    use lattice_core::api::{Area, ErrorKind, EventId, MxcUri, RoomsCmd};
 
     /// Page size of the backwards pagination in the tests.
     const PAGE: u16 = PAGE_SIZE;
@@ -3415,5 +3590,137 @@ mod tests {
             Some(jump::DateError::Invalid)
         );
         assert!(search_requests(&state.take_outbox()).is_empty());
+    }
+
+    /// The room of the reaction picker tests.
+    const PICKER_ROOM: &str = "!design:lattice.test";
+
+    fn zorb() -> Emoticon {
+        Emoticon {
+            shortcode: "zorb".to_owned(),
+            mxc: MxcUri::from("mxc://h/zorb"),
+            body: None,
+        }
+    }
+
+    fn zorb_pack() -> ImagePack {
+        ImagePack {
+            id: "room/zorbs".to_owned(),
+            name: "Zorbs".to_owned(),
+            avatar: None,
+            emoticons: vec![zorb()],
+        }
+    }
+
+    /// The request of the image packs listing in `outbox`, if any.
+    fn packs_listing(outbox: &[Command]) -> Option<RequestId> {
+        outbox.iter().find_map(|command| match command {
+            Command::Timeline(TimelineCmd::GetImagePacks { request, .. }) => Some(*request),
+            _ => None,
+        })
+    }
+
+    /// A room open, with the reaction picker opened on the message `$message`. Returns the
+    /// request of its packs listing.
+    fn open_picker(state: &mut State) -> RequestId {
+        state.open(joined(PICKER_ROOM));
+        let _ = state.take_outbox();
+        let _ = state.update(Message::Action(actions::Message::ReactMore(target(
+            "$message",
+        ))));
+        packs_listing(&state.take_outbox()).expect("a packs listing")
+    }
+
+    /// The toggles of a reaction in `outbox`: the reaction keys, in order.
+    fn toggled(outbox: &[Command]) -> Vec<String> {
+        outbox
+            .iter()
+            .filter_map(|command| match command {
+                Command::Timeline(TimelineCmd::ToggleReaction {
+                    room,
+                    key,
+                    reaction,
+                    ..
+                }) if room.as_str() == PICKER_ROOM
+                    && key == &EventKey::Remote(EventId::from("$message")) =>
+                {
+                    Some(reaction.clone())
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn react_more_opens_picker_and_requests_packs() {
+        let mut state = State::default();
+        state.open(joined(PICKER_ROOM));
+        let _ = state.take_outbox();
+        let _ = state.update(Message::Action(actions::Message::ReactMore(target(
+            "$message",
+        ))));
+        assert!(state.reaction_picker.is_some());
+        let outbox = state.take_outbox();
+        assert!(packs_listing(&outbox).is_some(), "{outbox:?}");
+        assert!(toggled(&outbox).is_empty());
+    }
+
+    #[test]
+    fn picking_glyph_toggles_reaction_and_closes() {
+        let mut state = State::default();
+        let _ = open_picker(&mut state);
+        let (emoji, glyph) = emoji_picker::data::lookup("👍").expect("the thumbs up");
+        let cell = emoji_picker::Cell { emoji, glyph };
+        let _ = state.update(Message::ReactionPicker(emoji_picker::Message::Pick(cell)));
+        assert_eq!(toggled(&state.take_outbox()), [glyph.to_owned()]);
+        assert!(state.reaction_picker.is_none());
+    }
+
+    #[test]
+    fn picking_custom_toggles_mxc_reaction() {
+        let mut state = State::default();
+        let request = open_picker(&mut state);
+        let _ = state.on_event(&Event::Timeline(TimelineEvt::ImagePacks {
+            request,
+            room: Some(RoomId::from(PICKER_ROOM)),
+            packs: vec![zorb_pack()],
+        }));
+        let _ = state.take_outbox();
+        let _ = state.update(Message::ReactionPicker(emoji_picker::Message::PickCustom(
+            zorb(),
+        )));
+        assert_eq!(toggled(&state.take_outbox()), ["mxc://h/zorb".to_owned()]);
+        assert!(state.reaction_picker.is_none());
+    }
+
+    #[test]
+    fn picker_ignores_other_pack_answers() {
+        let mut state = State::default();
+        let request = open_picker(&mut state);
+        let other = RequestId::next();
+        assert_ne!(other, request);
+        let _ = state.on_event(&Event::Timeline(TimelineEvt::ImagePacks {
+            request: other,
+            room: Some(RoomId::from(PICKER_ROOM)),
+            packs: vec![zorb_pack()],
+        }));
+        let packs = state
+            .reaction_picker
+            .as_ref()
+            .map(|(_, picker)| picker.packs().len());
+        assert_eq!(packs, Some(0));
+        assert_eq!(state.packs_request, Some(request));
+    }
+
+    #[test]
+    fn escape_closes_picker_without_reaction() {
+        let mut state = State::default();
+        let _ = open_picker(&mut state);
+        let _ = state.update(Message::ReactionPicker(emoji_picker::Message::Escape));
+        assert!(state.take_outbox().iter().all(|command| !matches!(
+            command,
+            Command::Timeline(TimelineCmd::ToggleReaction { .. })
+        )));
+        assert!(state.reaction_picker.is_none());
     }
 }

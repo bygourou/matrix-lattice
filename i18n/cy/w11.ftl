@@ -386,3 +386,5 @@ w11-keyboard-action-delete = Dileu
 w11-keyboard-action-home = Cartref
 w11-keyboard-action-end = Diwedd
 w11-keyboard-action-save = Cadw
+w11-actions-react = Ymateb
+w11-reaction-picker-title = Ychwanegu ymateb
