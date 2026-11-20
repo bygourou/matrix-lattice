@@ -15,7 +15,7 @@ tray = ["dep:tray-icon", "dep:muda", "dep:gtk"]
 audio = ["dep:cpal", "dep:opus", "dep:symphonia"]
 camera = ["dep:nokhwa"]
 screen-capture = ["dep:xcap"]
-updater = ["dep:self_update", "dep:cargo-packager-updater"]
+updater = ["dep:cargo-packager-updater"]
 
 [dependencies]
 brand.workspace = true
@@ -51,7 +51,6 @@ opus = { workspace = true, optional = true }
 symphonia = { workspace = true, optional = true }
 nokhwa = { workspace = true, optional = true }
 xcap = { workspace = true, optional = true }
-self_update = { workspace = true, optional = true }
 cargo-packager-updater = { workspace = true, optional = true }
 
 # Tray needs its own GTK thread on Linux (w7-5); unread badge per OS (w7-4).
