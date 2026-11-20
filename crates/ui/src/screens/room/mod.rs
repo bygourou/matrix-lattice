@@ -4,7 +4,7 @@
 //! sends what it queues.
 
 mod header;
-mod home;
+pub mod home;
 mod invite;
 
 pub mod actions;
@@ -150,6 +150,9 @@ pub struct State {
     picker_emoji: tiles::Emoji,
     /// The reactions picked from the reaction picker, most recent first. Kept for the session.
     reaction_recent: Vec<String>,
+    /// The session the home page greets (F64a), set by the app from its own profile. `None`
+    /// while logged out.
+    me: Option<home::Me>,
 }
 
 impl Default for State {
@@ -183,6 +186,7 @@ impl Default for State {
             packs_request: None,
             picker_emoji: tiles::Emoji::default(),
             reaction_recent: Vec::new(),
+            me: None,
         }
     }
 }
@@ -763,6 +767,18 @@ impl State {
         Task::batch([tiles, own, picker])
     }
 
+    /// Sets the session the home page greets. The app calls it when its own user or display name
+    /// changes, and with `None` after the logout.
+    pub fn set_me(&mut self, me: Option<home::Me>) {
+        self.me = me;
+    }
+
+    /// The greeting of the home page, for the tests.
+    #[cfg(test)]
+    pub fn greeting(&self) -> String {
+        home::greeting(self.me.as_ref())
+    }
+
     /// The answers of the reaction picker's custom emoji fetches.
     fn on_picker_emoji(&mut self, event: &Event) -> Task<Message> {
         match event {
@@ -1234,8 +1250,13 @@ impl State {
         composer: Element<'a, app::Message>,
     ) -> Element<'a, app::Message> {
         let Some(room) = self.room.as_ref() else {
-            return home::view(Message::StartChat, Message::ExploreRooms, Message::NewRoom)
-                .map(app::Message::Room);
+            return home::view(
+                Message::StartChat,
+                Message::ExploreRooms,
+                Message::NewRoom,
+                self.me.as_ref(),
+            )
+            .map(app::Message::Room);
         };
         let header = header::view(
             room,

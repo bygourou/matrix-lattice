@@ -72,23 +72,14 @@ Needs from W5: every screen 5.1–5.3c; room list 5.4a; 6.4a 5.4b; 6.4b1 5.5a/5.
   recovery key), SAS emoji screen, incoming verification toast, set up / change / reset
   recovery, show recovery key with copy/save to file.
   Deviation: no QR; (wave 5: recovery key "Save" via `Host::save_file`, written 0600 through `Host::write_private_file`, w6-7); emoji names untranslated; static "Working…" text.
-- [ ] **6.7 Right panel: room info** (M2) — summary, people list (filter, invite),
+- [x] **6.7 Right panel: room info** (M2) — summary, people list (filter, invite),
   member info (verify, DM, ignore, kick/ban/power), files list, pinned messages,
   threads list, search results, extensions placeholder.
-  Gap (wave 9 audit): files, pinned, threads, notifications, polls, ignore and power are done
-  (W11); the panel's Invite and Verify intents still end in the "not available yet" toast
-  (`app.rs` right-panel intent fallback). Search results live in the room pane, not the panel.
-  Wave 4 (partial): summary, people list (filter, Joined then Invited), member info (DM, kick/ban
-  gated by power level, never self). Left: files list, pinned, threads list, search results,
-  extensions placeholder, ignore/power editing.
-  Deviation: Invite and Verify show a "not available yet" toast (dialogs 6.10a / user verification);
-  kick/ban have no confirm dialog or reason; the people list is a plain scrollable column (perf debt
-  for big rooms).
-  Wave 6: pinned messages page (GetPinnedEvents, optimistic Unpin kept in pin order), Extensions
-  placeholder page, Settings row (opens 6.11), kick/ban inline confirm with optional reason, power
-  level dropdown on a member (our level > theirs, never self, options ≤ ours). Left: ignore, files
-  list, threads list (contract request w6-9); search results go to 6.14; people list still not a
-  virtual list. No jump to a pinned message (no timeline jump command).
+  Done (W6 waves 4-6, W11 F50 and earlier): summary, people list (virtualised; filter, Joined then
+  Invited; Invite dialog), member info (DM, Verify, ignore, kick/ban with reason, power level),
+  files, pinned (Unpin), threads, notifications, polls, extensions placeholder, Settings row.
+  Search results live in the room pane, as in Element. Jump to a pinned message: W11 F64.
+  Gap: member marks in the invite dialog only when the panel shows that room's members.
 - [x] **6.8 Thread view** (M2) — thread panel with own timeline + composer.
   Wave 5: "N replies" link on roots and "Reply in thread" action open the thread in the right-panel
   slot (`ListKey::Thread` + one `PaginateThread`), second composer in thread mode (`SendThreadText`),
@@ -113,9 +104,11 @@ Needs from W5: every screen 5.1–5.3c; room list 5.4a; 6.4a 5.4b; 6.4b1 5.5a/5.
   search), room directory/explore, share room/link.
 - [x] **6.10b Dialogs: message** (M2) — (edit history dialog done in W11 F51) forward message, report, view source, edit
   history, leave room confirm.
-- [ ] **6.10c Dialogs: media & rich** (M2) — image lightbox, poll create, location picker
+- [x] **6.10c Dialogs: media & rich** (M2) — image lightbox, poll create, location picker
   (static map tiles from OSM-compatible server configured like element's
   `map_style_url`).
+  Done in W11: lightbox (F52), poll create, edit and end (F33, F37, F42), location share by typed
+  coordinates, geo URI or map link (F53). Map tiles and device geolocation: W10 M5.
 - [x] **6.11a Room settings: shell + General, Security & Privacy, Advanced** (M2) —
   dialog shell with tabs; Advanced = room ID, version, upgrade.
   Opens from the right panel summary and the space menu (`Overlay::RoomSettings`). Every change is

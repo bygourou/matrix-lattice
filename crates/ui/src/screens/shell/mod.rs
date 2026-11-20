@@ -103,6 +103,8 @@ pub enum Intent {
     OpenRecoveryEnter,
     /// The user settings, on the tab of the section.
     OpenUserSettingsAt(SettingsSection),
+    /// The feedback dialog (F64b).
+    OpenFeedback,
 }
 
 /// The panes the app fills in for the shell. Each pane is a screen rendered by the app.
@@ -132,6 +134,8 @@ pub enum Message {
     ToggleRightPanel,
     /// The settings button was pressed.
     OpenSettings,
+    /// The feedback entry of the user menu was chosen.
+    OpenFeedback,
     /// The user menu was opened or closed.
     UserMenu(bool),
     /// A settings entry of the user menu was chosen: the user settings open on its section.
@@ -209,6 +213,7 @@ impl State {
                 }));
             }
             Message::OpenSettings => self.intents.push(Intent::OpenUserSettings),
+            Message::OpenFeedback => self.intents.push(Intent::OpenFeedback),
             Message::UserMenu(open) => self.user_menu_open = open,
             Message::OpenSettingsAt(section) => {
                 self.intents.push(Intent::OpenUserSettingsAt(section));
@@ -835,6 +840,18 @@ mod tests {
         let mut state = State::default();
         let _ = state.update(message);
         assert_eq!(state.take_intents(), vec![Intent::OpenUserSettings]);
+    }
+
+    #[test]
+    fn user_menu_feedback_opens_dialog() {
+        let items = view::user_menu_items("@me:example.org", None, Vec::new());
+        let message = chosen(&items)
+            .into_iter()
+            .find(|m| matches!(m, Message::OpenFeedback))
+            .expect("the Feedback item of the user menu");
+        let mut state = State::default();
+        let _ = state.update(message);
+        assert_eq!(state.take_intents(), vec![Intent::OpenFeedback]);
     }
 
     #[test]

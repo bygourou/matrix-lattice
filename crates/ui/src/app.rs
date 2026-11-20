@@ -45,6 +45,7 @@ use crate::screens::dialogs::Finished;
 use crate::screens::dialogs::create_room::Outcome as CreateRoomOutcome;
 use crate::screens::dialogs::devtools::Outcome as DevtoolsOutcome;
 use crate::screens::dialogs::explore_rooms::Outcome as ExploreRoomsOutcome;
+use crate::screens::dialogs::feedback::Outcome as FeedbackOutcome;
 use crate::screens::dialogs::quick_switcher::Outcome as SwitcherOutcome;
 use crate::screens::dialogs::rageshake::Outcome as RageshakeOutcome;
 use crate::screens::dialogs::room_preview::Outcome as RoomPreviewOutcome;
@@ -165,6 +166,9 @@ pub enum Overlay {
     /// The developer tools dialog of a room: its state and account data, opened by `/devtools`
     /// (`screens::dialogs::devtools`).
     Devtools,
+    /// The feedback dialog: the issue tracker, and the debug logs when bug reports are configured
+    /// (`screens::dialogs::feedback`).
+    Feedback,
     /// The settings of one room or space (`screens::room_settings`).
     RoomSettings,
     /// A message dialog: forward, view source, report, or create or end a poll
@@ -1113,6 +1117,18 @@ impl App {
                 if let Event::Session(SessionEvt::OwnProfile { display_name, .. }) = &event {
                     self.own_name = display_name.clone();
                 }
+                // The home page greets the session: its user and display name, none after the logout.
+                if matches!(
+                    event,
+                    Event::Session(
+                        SessionEvt::Restored { .. }
+                            | SessionEvt::LoggedIn { .. }
+                            | SessionEvt::LoggedOut { .. }
+                            | SessionEvt::OwnProfile { .. }
+                    )
+                ) {
+                    self.room.set_me(self.session_me());
+                }
                 self.server_info.on_event(&event);
                 self.auth.on_event(&event);
                 self.shell.on_event(&event);
@@ -1447,6 +1463,12 @@ impl App {
                     Some(Overlay::Devtools) => {
                         self.dialogs.devtools.close();
                         self.overlay = None;
+                    }
+                    Some(Overlay::Feedback) => {
+                        self.dialogs.feedback.cancel();
+                        if !self.dialogs.feedback.is_open() {
+                            self.overlay = None;
+                        }
                     }
                     // The dialog decides: it cancels the flow, and its close intent (flushed
                     // after this message) hides it. While a recovery key is shown, it stays.
@@ -3525,6 +3547,12 @@ impl App {
                     .update(screens::user_settings::Message::Select(section));
                 self.overlay = Some(Overlay::UserSettings);
             }
+            // Another dialog stays: the feedback dialog is only opened over the shell.
+            Intent::OpenFeedback if self.overlay.is_some() => {}
+            Intent::OpenFeedback => {
+                self.dialogs.feedback.open(self.host.rageshake_enabled);
+                self.overlay = Some(Overlay::Feedback);
+            }
             Intent::OpenVerification => self.open_verification(Entry::VerifyDevice),
             Intent::OpenRecoverySetup => self.open_verification(Entry::SetUpRecovery),
             Intent::OpenRecoveryEnter => self.open_verification(Entry::EnterRecoveryKey),
@@ -3690,6 +3718,16 @@ impl App {
         }
         self.overlay = Some(overlay);
         open(&mut self.dialogs).map(Message::Dialogs)
+    }
+
+    /// The session the home page greets: the own user and display name, while a session runs.
+    /// `own_user` outlives a logout and `own_device` does not, so the device says whether one runs.
+    fn session_me(&self) -> Option<screens::room::home::Me> {
+        let user_id = self.own_device.as_ref().and(self.own_user.as_ref())?;
+        Some(screens::room::home::Me {
+            user_id: user_id.clone(),
+            name: self.own_name.clone(),
+        })
     }
 
     /// Uploads the debug logs the dialog asked for, with the ids of the session. The host is
@@ -3887,6 +3925,13 @@ impl App {
             Finished::ShareRoom(ShareRoomOutcome::Closed) => (Overlay::ShareRoom, None),
             Finished::Rageshake(RageshakeOutcome::Closed) => (Overlay::Rageshake, None),
             Finished::Devtools(DevtoolsOutcome::Closed) => (Overlay::Devtools, None),
+            // The debug logs are asked for from the feedback dialog: its place is taken by them.
+            Finished::Feedback(FeedbackOutcome::DebugLogs) => {
+                self.dialogs.rageshake.open();
+                self.overlay = Some(Overlay::Rageshake);
+                return Task::none();
+            }
+            Finished::Feedback(FeedbackOutcome::Closed) => (Overlay::Feedback, None),
         };
         if self.overlay == Some(overlay) {
             self.overlay = None;
@@ -4015,6 +4060,13 @@ impl App {
                     .dialog(|m| Message::Dialogs(screens::dialogs::Message::Devtools(m)));
                 modal::modal(base, dialog, Some(Message::CloseOverlay))
             }
+            Some(Overlay::Feedback) => {
+                let dialog = self
+                    .dialogs
+                    .feedback
+                    .dialog(|m| Message::Dialogs(screens::dialogs::Message::Feedback(m)));
+                modal::modal(base, dialog, Some(Message::CloseOverlay))
+            }
             Some(overlay) => {
                 let (title, body): (String, Element<'_, Message>) = match overlay {
                     Overlay::UserSettings => (
@@ -4041,7 +4093,8 @@ impl App {
                     | Overlay::RoomPreview
                     | Overlay::ShareRoom
                     | Overlay::Rageshake
-                    | Overlay::Devtools => (String::new(), iced::widget::Space::new().into()),
+                    | Overlay::Devtools
+                    | Overlay::Feedback => (String::new(), iced::widget::Space::new().into()),
                     Overlay::MessageDialog => (
                         self.message_dialogs.title(),
                         self.message_dialogs.view().map(Message::MessageDialogs),
@@ -9630,6 +9683,117 @@ mod tests {
         assert_eq!(app.overlay, Some(Overlay::Rageshake));
         assert!(app.dialogs.rageshake.is_open());
         assert!(!app.user_settings.is_open());
+    }
+
+    #[test]
+    fn feedback_opens_issue_tracker() {
+        let (mut app, mut endpoint) = shell_with_core();
+        app.open_intent(screens::shell::Intent::OpenFeedback);
+        assert_eq!(app.overlay, Some(Overlay::Feedback));
+
+        let _ = app.update(Message::Dialogs(screens::dialogs::Message::Feedback(
+            screens::dialogs::feedback::Message::OpenIssueTracker,
+        )));
+
+        let opened: Vec<String> = sent(&mut endpoint)
+            .into_iter()
+            .filter_map(|command| match command {
+                lattice_core::api::Command::Session(lattice_core::api::SessionCmd::OpenUrl {
+                    url,
+                }) => Some(url),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(opened, vec![format!("{}/issues", brand::APP_URL)]);
+        assert_eq!(
+            app.overlay,
+            Some(Overlay::Feedback),
+            "the dialog stays open"
+        );
+    }
+
+    #[test]
+    fn feedback_escape_closes() {
+        let mut app = App::with_host(None, Host::default());
+        app.open_intent(screens::shell::Intent::OpenFeedback);
+        assert_eq!(app.overlay, Some(Overlay::Feedback));
+
+        let _ = app.update(Message::Escape { captured: false });
+
+        assert_eq!(app.overlay, None);
+        assert!(!app.dialogs.feedback.is_open());
+    }
+
+    #[test]
+    fn feedback_ignored_while_other_overlay_open() {
+        let mut app = App::with_host(None, Host::default());
+        app.open_intent(screens::shell::Intent::OpenUserSettings);
+
+        app.open_intent(screens::shell::Intent::OpenFeedback);
+
+        assert_eq!(app.overlay, Some(Overlay::UserSettings));
+        assert!(!app.dialogs.feedback.is_open());
+    }
+
+    #[test]
+    fn home_greeting_follows_profile_and_logout() {
+        let mut app = App::with_host(None, Host::default());
+        assert_eq!(app.room.greeting(), "Welcome to Lattice");
+
+        let _ = app.update(Message::Core(Event::Session(SessionEvt::Restored {
+            request: RequestId::next(),
+            account: account(),
+        })));
+        assert_eq!(app.room.greeting(), "Welcome alice");
+
+        let _ = app.update(Message::Core(Event::Session(SessionEvt::OwnProfile {
+            request: RequestId::next(),
+            display_name: Some("Alice Martin".to_owned()),
+            avatar: None,
+        })));
+        assert_eq!(app.room.greeting(), "Welcome Alice Martin");
+
+        let _ = app.update(Message::Core(Event::Session(SessionEvt::OwnProfile {
+            request: RequestId::next(),
+            display_name: Some("Alicia".to_owned()),
+            avatar: None,
+        })));
+        assert_eq!(app.room.greeting(), "Welcome Alicia");
+
+        let _ = app.update(Message::Core(Event::Session(SessionEvt::LoggedOut {
+            request: None,
+        })));
+        assert_eq!(app.room.greeting(), "Welcome to Lattice");
+
+        let _ = app.update(Message::Core(Event::Session(SessionEvt::LoggedIn {
+            request: RequestId::next(),
+            account: account(),
+        })));
+        assert_eq!(
+            app.room.greeting(),
+            "Welcome alice",
+            "the name of the last account does not outlive its logout"
+        );
+    }
+
+    #[test]
+    fn feedback_debug_logs_opens_rageshake() {
+        let mut app = App::with_host(
+            None,
+            Host {
+                rageshake_enabled: true,
+                ..Host::default()
+            },
+        );
+        app.open_intent(screens::shell::Intent::OpenFeedback);
+
+        let _ = app.update(Message::Dialogs(screens::dialogs::Message::Feedback(
+            screens::dialogs::feedback::Message::SendDebugLogs,
+        )));
+
+        assert_eq!(app.overlay, Some(Overlay::Rageshake));
+        assert!(app.dialogs.rageshake.is_open());
+        assert!(!app.dialogs.feedback.is_open());
     }
 
     #[test]

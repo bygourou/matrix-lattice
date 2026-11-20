@@ -237,6 +237,11 @@ pub(super) fn user_menu_items(
         Icon::Shield,
         Message::OpenSettingsAt(SettingsSection::Security),
     ));
+    items.push(settings_item(
+        t!("w11-user-menu-feedback"),
+        Icon::Help,
+        Message::OpenFeedback,
+    ));
     if !extra_items.is_empty() {
         items.push(Item::Separator);
         items.extend(extra_items);

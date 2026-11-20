@@ -6,6 +6,7 @@ pub mod create_room;
 pub mod devtools;
 mod devtools_views;
 pub mod explore_rooms;
+pub mod feedback;
 pub mod quick_switcher;
 pub mod rageshake;
 pub mod room_preview;
@@ -30,6 +31,8 @@ pub enum Kind {
     ShareRoom,
     /// The developer tools dialog (F62b).
     Devtools,
+    /// The feedback dialog (F64b).
+    Feedback,
 }
 
 /// How a dialog ended, for the app to act on.
@@ -49,6 +52,8 @@ pub enum Finished {
     Rageshake(rageshake::Outcome),
     /// The developer tools dialog ended (F62c).
     Devtools(devtools::Outcome),
+    /// The feedback dialog ended (F64b).
+    Feedback(feedback::Outcome),
 }
 
 /// Screen state: one field per dialog.
@@ -70,6 +75,8 @@ pub struct State {
     pub rageshake: rageshake::State,
     /// The developer tools dialog (F62b).
     pub devtools: devtools::State,
+    /// The feedback dialog (F64b).
+    pub feedback: feedback::State,
 }
 
 /// Screen messages: one variant per dialog.
@@ -91,6 +98,8 @@ pub enum Message {
     Rageshake(rageshake::Message),
     /// A message of the developer tools dialog.
     Devtools(devtools::Message),
+    /// A message of the feedback dialog.
+    Feedback(feedback::Message),
 }
 
 impl State {
@@ -118,6 +127,10 @@ impl State {
             }
             Message::Devtools(m) => {
                 self.devtools.update(m);
+                Task::none()
+            }
+            Message::Feedback(m) => {
+                self.feedback.update(m);
                 Task::none()
             }
         }
@@ -169,6 +182,12 @@ impl State {
                 .into_iter()
                 .map(|command| (Kind::Devtools, command)),
         );
+        outbox.extend(
+            self.feedback
+                .take_outbox()
+                .into_iter()
+                .map(|command| (Kind::Feedback, command)),
+        );
         outbox
     }
 
@@ -192,6 +211,8 @@ impl State {
             Kind::RoomPreview => self.room_preview.send_failed(),
             Kind::ShareRoom => self.share_room.send_failed(),
             Kind::Devtools => self.devtools.send_failed(),
+            // The feedback link is only a browser open: nothing waits for it.
+            Kind::Feedback => {}
         }
     }
 
@@ -214,6 +235,9 @@ impl State {
         }
         if let Some(outcome) = self.devtools.take_outcome() {
             return Some(Finished::Devtools(outcome));
+        }
+        if let Some(outcome) = self.feedback.take_outcome() {
+            return Some(Finished::Feedback(outcome));
         }
         self.share_room.take_outcome().map(Finished::ShareRoom)
     }
