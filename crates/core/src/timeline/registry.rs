@@ -27,6 +27,7 @@ use crate::api::{
 use crate::crypto::UtdHook;
 use crate::ctx::CoreCtx;
 
+use super::poll_end::{CheckTasks, EndChecks, PollEnds};
 use super::{TimelineError, item};
 
 /// How many timelines stay open, most recent first. Rooms with a running list do not
@@ -86,6 +87,9 @@ struct State {
     /// The undecryptable-event hook shared by the timelines of the current client. Built
     /// on first use, dropped with the client.
     utd: Option<Arc<UtdHookManager>>,
+    /// The verdicts on the poll ends, shared by the lists of the current client. Cleared by
+    /// `drop_all`.
+    ends: PollEnds,
 }
 
 impl Default for State {
@@ -101,6 +105,7 @@ impl Default for State {
             watching: false,
             generation: 0,
             utd: None,
+            ends: PollEnds::default(),
         }
     }
 }
@@ -487,6 +492,17 @@ impl Registry {
         }
     }
 
+    /// Asks the running list `key`, if any, to open its timeline again: its snapshot is read
+    /// anew, with the poll ends checked since. Does not wait for the new `Reset`.
+    pub(super) fn restart(&self, key: &ListKey) {
+        request_resubscribe(&lock(&self.state), key);
+    }
+
+    /// The verdicts on the poll ends of the registry. Clones share the same verdicts.
+    pub(super) fn ends(&self) -> PollEnds {
+        lock(&self.state).ends.clone()
+    }
+
     /// Starts the task that drops every timeline on each client change, so a logout, a
     /// login, or a switch of account all start from nothing, and the task that rebuilds the
     /// open timelines when the "show hidden events" setting changes. Started once per
@@ -646,6 +662,7 @@ impl Registry {
             state.focus_locks.clear();
             state.focus_applied.clear();
             state.utd = None;
+            state.ends = PollEnds::default();
             state.producers.drain().map(|(key, _)| key).collect()
         };
         for key in keys {
@@ -989,9 +1006,12 @@ async fn produce(reg: Registry, ctx: CoreCtx, source: Source, mut sink: ListSink
     let mut run = reg.start(&key);
     let _running = Running {
         reg: reg.clone(),
-        key,
+        key: key.clone(),
         id: run.id,
     };
+    // The checks of the poll ends run as this producer's tasks: they outlive the re-subscribes
+    // and end with the list.
+    let tasks = CheckTasks::default();
     loop {
         // Read before the timeline is looked up: a focus change from here on is seen by
         // `relay`, which then restarts the loop.
@@ -1005,7 +1025,7 @@ async fn produce(reg: Registry, ctx: CoreCtx, source: Source, mut sink: ListSink
             Ok::<_, Failure>((timeline, own, items, diffs))
         }
         .await;
-        let (_timeline, own, items, diffs) = match opened {
+        let (timeline, own, items, diffs) = match opened {
             Ok(opened) => opened,
             Err(failure) => {
                 tracing::warn!(error = ?failure, "timeline list stopped");
@@ -1014,15 +1034,17 @@ async fn produce(reg: Registry, ctx: CoreCtx, source: Source, mut sink: ListSink
             }
         };
         // `_timeline` stays alive for the whole relay: the diff stream ends with it.
+        let checks = EndChecks::new(&reg, &key, timeline.room().clone(), &tasks);
+        checks.scan(items.iter().map(|item| item.as_ref()), false);
         let snapshot = items
             .iter()
-            .map(|item| item::to_vm_strict(item, &own, strict))
+            .map(|item| item::to_vm_strict(item, &own, strict, checks.ends()))
             .collect();
         if sink.reset(snapshot).await == SinkState::Closed {
             return;
         }
         run.applied.send_replace(generation);
-        if relay(&mut sink, diffs, &mut run.requested, &own, strict).await == Next::Stop {
+        if relay(&mut sink, diffs, &mut run.requested, &own, strict, &checks).await == Next::Stop {
             return;
         }
     }
@@ -1057,6 +1079,7 @@ async fn relay(
     focus: &mut watch::Receiver<u64>,
     own: &OwnedUserId,
     strict: bool,
+    checks: &EndChecks,
 ) -> Next {
     let mut diffs = pin!(diffs);
     loop {
@@ -1066,7 +1089,8 @@ async fn relay(
                     return Next::Stop;
                 };
                 for diff in batch {
-                    match sink.send(list_diff(diff, own, strict)) {
+                    checks.scan_diff(&diff);
+                    match sink.send(list_diff(diff, own, strict, checks.ends())) {
                         SinkState::Sent => {}
                         // The sink's snapshot could not be taken from `items()`: it would
                         // already hold the diffs still queued here. A fresh subscription
@@ -1089,8 +1113,9 @@ fn list_diff(
     diff: VectorDiff<Arc<SdkItem>>,
     own: &OwnedUserId,
     strict: bool,
+    ends: &PollEnds,
 ) -> ListDiff<TimelineItem> {
-    let convert = |item: &SdkItem| item::to_vm_strict(item, own, strict);
+    let convert = |item: &SdkItem| item::to_vm_strict(item, own, strict, ends);
     match diff {
         VectorDiff::Append { values } => {
             ListDiff::Append(values.iter().map(|item| convert(item)).collect())
@@ -1613,6 +1638,92 @@ mod tests {
             ctx.lists().is_active(&key),
             "the thread list is not running"
         );
+    }
+
+    /// Whether the first poll of `list` is ended, if it has one.
+    fn poll_ended(list: &[TimelineItem]) -> Option<bool> {
+        list.iter().find_map(|item| match &item.kind {
+            crate::api::timeline::TimelineItemKind::Event(event) => match &event.content {
+                crate::api::timeline::TimelineContent::Poll(poll) => Some(poll.ended),
+                _ => None,
+            },
+            crate::api::timeline::TimelineItemKind::Virtual(_) => None,
+        })
+    }
+
+    #[tokio::test]
+    async fn stranger_poll_end_reopens_the_poll_in_the_list() {
+        let (server, client) = logged_in_room().await;
+        let (_dir, ctx, _rx) = context(&client);
+        let reg = Registry::default();
+        let room = RoomId::from(ROOM);
+        let (sink, mut stream) = list_channel::<TimelineItem>(LIST_CAPACITY);
+
+        subscribe(
+            &reg,
+            ListSubscription::new(ListKey::Timeline(room.clone()), sink),
+            &ctx,
+        )
+        .await;
+        let snapshot = next_diff(&mut stream).await;
+        let ListDiff::Reset(mut list) = snapshot else {
+            panic!("expected a snapshot, got {snapshot:?}");
+        };
+
+        // The server holds the end, sent by a user who may not end the poll.
+        let stranger_end = json!({
+            "type": "org.matrix.msc3381.poll.end",
+            "event_id": "$end:localhost",
+            "sender": "@bob:localhost",
+            "origin_server_ts": 1_700_000_000_001u64,
+            "content": {
+                "org.matrix.msc1767.text": "Poll ended",
+                "org.matrix.msc3381.poll.end": {},
+                "m.relates_to": { "rel_type": "m.reference", "event_id": "$poll:localhost" }
+            }
+        });
+        Mock::given(method("GET"))
+            .and(path_regex(r"/_matrix/client/.*/rooms/[^/]+/relations/"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "chunk": [stranger_end.clone()],
+                "prev_batch": null,
+                "next_batch": null,
+            })))
+            .mount(server.server())
+            .await;
+        let poll_start = json!({
+            "type": "org.matrix.msc3381.poll.start",
+            "event_id": "$poll:localhost",
+            "sender": "@alice:localhost",
+            "origin_server_ts": 1_700_000_000_000u64,
+            "content": {
+                "org.matrix.msc3381.poll.start": {
+                    "question": { "org.matrix.msc1767.text": "Lunch?" },
+                    "kind": "org.matrix.msc3381.poll.disclosed",
+                    "max_selections": 1,
+                    "answers": [
+                        { "id": "0", "org.matrix.msc1767.text": "Pizza" },
+                        { "id": "1", "org.matrix.msc1767.text": "Soup" }
+                    ]
+                },
+                "org.matrix.msc1767.text": "Lunch?"
+            }
+        });
+        sync_events(&server, &client, json!([poll_start, stranger_end])).await;
+
+        // The list first shows the poll ended, as the SDK sees it, then restarts and shows it
+        // open again.
+        tokio::time::timeout(TIMEOUT, async {
+            loop {
+                let diff = next_diff(&mut stream).await;
+                diff.apply(&mut list).expect("diff applies to the snapshot");
+                if poll_ended(&list) == Some(false) {
+                    return;
+                }
+            }
+        })
+        .await
+        .expect("the list shows the poll open");
     }
 
     #[tokio::test]

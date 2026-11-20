@@ -27,6 +27,7 @@ use crate::api::{EventId, MxcUri, UserId};
 use crate::crypto::classify_utd;
 
 use super::poll;
+use super::poll_end::PollEnds;
 use super::sanitize;
 use super::state;
 
@@ -35,15 +36,20 @@ use super::state;
 /// `reacted_by_me` and the read receipts shown).
 #[cfg(test)]
 pub(super) fn to_vm(item: &SdkItem, own_user: &SdkUserId) -> TimelineItem {
-    to_vm_strict(item, own_user, false)
+    to_vm_strict(item, own_user, false, &PollEnds::default())
 }
 
 /// Converts one SDK item. `strict` is the "exclude insecure devices" setting: it decides
-/// the shield of encrypted events (see `event_to_vm`).
-pub(super) fn to_vm_strict(item: &SdkItem, own_user: &SdkUserId, strict: bool) -> TimelineItem {
+/// the shield of encrypted events (see `event_to_vm`). `ends` holds the verdicts on poll ends.
+pub(super) fn to_vm_strict(
+    item: &SdkItem,
+    own_user: &SdkUserId,
+    strict: bool,
+    ends: &PollEnds,
+) -> TimelineItem {
     let kind = match item.kind() {
         SdkItemKind::Event(event) => {
-            TimelineItemKind::Event(Box::new(event_to_vm(event, own_user, strict)))
+            TimelineItemKind::Event(Box::new(event_to_vm(event, own_user, strict, ends)))
         }
         SdkItemKind::Virtual(virtual_item) => {
             TimelineItemKind::Virtual(virtual_to_vm(virtual_item))
@@ -65,12 +71,22 @@ fn virtual_to_vm(item: &VirtualTimelineItem) -> VirtualItem {
     }
 }
 
-fn event_to_vm(event: &EventTimelineItem, own_user: &SdkUserId, strict: bool) -> EventItem {
+fn event_to_vm(
+    event: &EventTimelineItem,
+    own_user: &SdkUserId,
+    strict: bool,
+    ends: &PollEnds,
+) -> EventItem {
     let content = event.content();
     let reactions = content
         .reactions()
         .map_or_else(Vec::new, |r| reactions_to_vm(r, own_user));
     let encrypted = event.encryption_info().is_some();
+    // A poll whose end is not checked yet keeps the SDK's view.
+    let end_valid = event
+        .event_id()
+        .and_then(|id| ends.verdict(id))
+        .unwrap_or(true);
     EventItem {
         key: event_key(event.identifier()),
         sender: UserId::from(event.sender().to_string()),
@@ -78,7 +94,7 @@ fn event_to_vm(event: &EventTimelineItem, own_user: &SdkUserId, strict: bool) ->
         sender_avatar: profile_avatar(event.sender_profile()),
         timestamp_ms: u64::from(event.timestamp().0),
         is_own: event.is_own(),
-        content: content_to_vm_for(content, Some(own_user)),
+        content: content_to_vm_with(content, Some(own_user), end_valid),
         reactions,
         // Everyone who read it, except the logged-in user: the UI hides their own receipt.
         read_by: event
@@ -189,17 +205,26 @@ fn reply_to_vm(details: &InReplyToDetails) -> ReplyDetails {
 }
 
 /// Content of an event item. `own_user` (when known) marks the poll answers they picked.
-/// Every SDK variant is listed, so a new one breaks the build here.
 pub(super) fn content_to_vm_for(
     content: &TimelineItemContent,
     own_user: Option<&SdkUserId>,
+) -> TimelineContent {
+    content_to_vm_with(content, own_user, true)
+}
+
+/// Content of an event item, as `content_to_vm_for`. `end_valid` tells whether the end of a
+/// poll counts. Every SDK variant is listed, so a new one breaks the build here.
+fn content_to_vm_with(
+    content: &TimelineItemContent,
+    own_user: Option<&SdkUserId>,
+    end_valid: bool,
 ) -> TimelineContent {
     match content {
         TimelineItemContent::MsgLike(msg) => match &msg.kind {
             MsgLikeKind::Message(message) => message_to_vm(message),
             MsgLikeKind::Sticker(sticker) => sticker_to_vm(sticker),
             MsgLikeKind::Poll(poll_state) => {
-                TimelineContent::Poll(poll::to_vm(poll_state, own_user))
+                TimelineContent::Poll(poll::to_vm(poll_state, own_user, end_valid))
             }
             MsgLikeKind::Redacted => TimelineContent::Redacted,
             MsgLikeKind::UnableToDecrypt(encrypted) => {
@@ -1126,6 +1151,42 @@ mod tests {
             panic!("not a poll: {:?}", events[0].content);
         };
         assert!(poll.ended);
+    }
+
+    #[tokio::test]
+    async fn poll_end_refused_by_the_check_stays_open() {
+        let (_server, client, timeline) = timeline_with(vec![
+            poll_start(),
+            json!({
+                "type": "org.matrix.msc3381.poll.end",
+                "event_id": "$end:localhost",
+                "sender": "@bob:localhost",
+                "origin_server_ts": 1_700_000_000_002u64,
+                "content": {
+                    "org.matrix.msc1767.text": "The poll has ended.",
+                    "org.matrix.msc3381.poll.end": {},
+                    "m.relates_to": { "rel_type": "m.reference", "event_id": "$poll:localhost" }
+                }
+            }),
+        ])
+        .await;
+        let own = client.user_id().expect("logged in").to_owned();
+        let ends = PollEnds::default();
+        ends.store(event_id!("$poll:localhost"), false);
+
+        let items = timeline.items().await;
+        let events: Vec<EventItem> = items
+            .iter()
+            .filter_map(|item| match to_vm_strict(item, &own, false, &ends).kind {
+                TimelineItemKind::Event(event) => Some(*event),
+                TimelineItemKind::Virtual(_) => None,
+            })
+            .collect();
+
+        let TimelineContent::Poll(poll) = &events[0].content else {
+            panic!("not a poll: {:?}", events[0].content);
+        };
+        assert!(!poll.ended);
     }
 
     #[tokio::test]

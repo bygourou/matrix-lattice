@@ -646,6 +646,13 @@ platform): small commits, expect main merged back often.
   sign-out button is not red; sign-out strings are ours (Element has no matching keys).
 - [ ] **F65 Small gaps**: edit-history diff view; poll end accepted only from the poll creator or a
   moderator; QR code in Share room.
+  F65a done (core): a poll end counts only from the poll creator or a user who can redact others'
+  events: one check per ended poll on the producer's own tasks (server relations, all pages, capped
+  at 20; undecryptable ends refused), verdicts kept per list; a refused end restarts the list so the
+  poll shows open; votes/end commands and the poll history use the same rule; errors keep the SDK
+  view and retry. Gaps: the SDK drops votes dated after the first end even when that end is refused;
+  moderator = current power levels; the history walk ignores undecryptable ends. Left: QR in Share
+  room, edit-history diff.
 - [ ] **F66 Rich text composer** (5.7) on the `wysiwyg` crate; Markdown mode stays the default.
 - [ ] **F67 QR login and dehydrated devices** (1.12 per MSC4108 as the SDK supports it; 4.13
   behind a setting).
