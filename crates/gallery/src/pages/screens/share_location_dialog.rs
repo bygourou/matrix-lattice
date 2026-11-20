@@ -1,21 +1,31 @@
-//! Gallery page of the share location dialog (W11, F53): the empty form, the form with a place and
-//! a description typed, and the form after the core refuses the location. The page keeps the
-//! dialog state: its messages are applied to it, and the commands it queues are answered by a
-//! fake core, as the app would answer them. Fixtures are plain `lattice_core::api` data; no
-//! network. The dark look is the gallery's `--dark` flag.
+//! Gallery page of the share location dialog (W11, F53; W10, M5c): the empty form, the form with a
+//! place and a description typed, the form after the core refuses the location, and the own and
+//! live ways with the device position in each of its states. The page keeps the dialog state: its
+//! messages are applied to it, and the commands it queues are answered by a fake core, as the app
+//! would answer them. The device position is answered by the fixture, as the host would. Fixtures
+//! are plain `lattice_core::api` and `ui::host` data; no network. The dark look is the gallery's
+//! `--dark` flag.
 
 use iced::Element;
-use lattice_core::api::RoomId;
-use ui::screens::message_dialogs::share_location::Message as ShareLocationMessage;
+use lattice_core::api::timeline::{TimelineCmd, TimelineEvt};
+use lattice_core::api::{Command, Event, RoomId};
+use ui::host::{GeoPosition, PositionError};
+use ui::screens::message_dialogs::share_location::{Choice, Message as ShareLocationMessage};
 use ui::screens::message_dialogs::{Message, State};
 
 use crate::fixtures::screens::message_dialogs as fixtures;
 use crate::pages::screens::message_dialogs::{answer_ok, answer_refused, settle};
 use crate::registry::{Page, PageMsg, PageView};
 
+/// The answer the fake host gives to a device position asked. `None` leaves the request
+/// unanswered, as a host that has not answered yet.
+type PositionAnswer = Option<Result<GeoPosition, PositionError>>;
+
 /// The page, with fixtures `share_location` (the empty form), `share_location_filled` (a place
-/// and a description typed) and `share_location_error` (the same form, sent, and the core
-/// refuses the location).
+/// and a description typed), `share_location_error` (the same form, sent, and the core refuses
+/// the location), `own_locating` (the own way, the position not answered yet), `own_found` (the
+/// own way, the position found), `own_denied` (the own way, the position refused) and `live_found`
+/// (the live way, the position found, the durations offered).
 pub fn page() -> Page {
     Page {
         name: "share_location_dialog",
@@ -23,6 +33,10 @@ pub fn page() -> Page {
             "share_location",
             "share_location_filled",
             "share_location_error",
+            "own_locating",
+            "own_found",
+            "own_denied",
+            "live_found",
         ],
         build,
     }
@@ -31,6 +45,11 @@ pub fn page() -> Page {
 fn build(fixture: &str) -> Box<dyn PageView> {
     let mut state = State::default();
     let mut log = Vec::new();
+    let position = match fixture {
+        "own_found" | "live_found" => Some(Ok(here())),
+        "own_denied" => Some(Err(PositionError::Denied)),
+        _ => None,
+    };
     state.open_share_location(RoomId::from(fixtures::MESSAGE_ROOM), None);
     match fixture {
         "share_location_filled" => fill(&mut state),
@@ -39,9 +58,17 @@ fn build(fixture: &str) -> Box<dyn PageView> {
             state.update(Message::ShareLocation(ShareLocationMessage::Send));
             log = settle(&mut state, answer_refused);
         }
+        "own_locating" | "own_found" | "own_denied" => {
+            choose(&mut state, Choice::Own, position);
+        }
+        "live_found" => choose(&mut state, Choice::Live, position),
         _ => {}
     }
-    Box::new(SharePage { state, log })
+    Box::new(SharePage {
+        state,
+        log,
+        position,
+    })
 }
 
 /// Types the place and the description of the form, as the user does.
@@ -54,11 +81,52 @@ fn fill(state: &mut State) {
     ));
 }
 
-/// The page: the dialog, and the log of its commands.
+/// Picks a way, as the user does, then has the host answer the position asked, if it does.
+fn choose(state: &mut State, choice: Choice, position: PositionAnswer) {
+    state.update(Message::ShareLocation(
+        ShareLocationMessage::ChoiceSelected(choice),
+    ));
+    answer_position(state, position);
+}
+
+/// Answers the device position the dialog asked the host for, when the fixture has an answer.
+fn answer_position(state: &mut State, position: PositionAnswer) {
+    let wanted = state.take_position_request();
+    if let (Some(ask), Some(answer)) = (wanted, position) {
+        state.on_position(ask, answer);
+    }
+}
+
+/// The device position of the fixtures: a Paris street, with a 12 m accuracy.
+fn here() -> GeoPosition {
+    GeoPosition {
+        latitude: 48.8566,
+        longitude: 2.3522,
+        accuracy_m: Some(12.0),
+    }
+}
+
+/// The core's answers: as [`answer_ok`], and the live share starts.
+fn answer_live(command: &Command) -> Option<Event> {
+    match command {
+        Command::Timeline(TimelineCmd::StartLiveLocation { request, .. }) => {
+            Some(Event::Timeline(TimelineEvt::LiveLocationAnswer {
+                request: *request,
+                result: Ok(()),
+            }))
+        }
+        _ => answer_ok(command),
+    }
+}
+
+/// The page: the dialog, the device position the fake host answers, and the log of the dialog's
+/// commands.
 struct SharePage {
     state: State,
     /// Commands queued since the last [`PageView::take_log`].
     log: Vec<String>,
+    /// The answer the fake host gives to the position asks of the dialog.
+    position: PositionAnswer,
 }
 
 impl PageView for SharePage {
@@ -66,14 +134,15 @@ impl PageView for SharePage {
         self.state.view().map(PageMsg::new)
     }
 
-    /// Applies a dialog message, then answers the commands it queued (as the core would) and
-    /// logs them.
+    /// Applies a dialog message, answers the position it asked, then answers the commands it
+    /// queued (as the core would) and logs them.
     fn update(&mut self, msg: &PageMsg) {
         let Some(message) = msg.downcast::<Message>() else {
             return;
         };
         self.state.update(message.clone());
-        let log = settle(&mut self.state, answer_ok);
+        answer_position(&mut self.state, self.position);
+        let log = settle(&mut self.state, answer_live);
         self.log.extend(log);
     }
 
@@ -128,5 +197,42 @@ mod tests {
             1,
             "{log:?}"
         );
+    }
+
+    #[test]
+    fn locating_own_form_waits_for_the_position() {
+        let out = dump("own_locating");
+        assert!(out.contains("Finding your location"), "{out}");
+        assert!(!out.contains("Latitude"), "{out}");
+    }
+
+    #[test]
+    fn found_own_form_shows_the_position() {
+        let out = dump("own_found");
+        for wanted in [
+            "Latitude 48.85660",
+            "longitude 2.35220",
+            "Accuracy: about 12 m",
+        ] {
+            assert!(out.contains(wanted), "{wanted} missing from:\n{out}");
+        }
+    }
+
+    #[test]
+    fn denied_own_form_says_why_and_offers_a_retry() {
+        let out = dump("own_denied");
+        assert!(
+            out.contains("was denied permission to fetch your location"),
+            "{out}"
+        );
+        assert!(out.contains("Find my location"), "{out}");
+    }
+
+    #[test]
+    fn live_form_offers_the_durations() {
+        let out = dump("live_found");
+        for wanted in ["15 minutes", "1 hour", "8 hours", "Share for 15 minutes"] {
+            assert!(out.contains(wanted), "{wanted} missing from:\n{out}");
+        }
     }
 }

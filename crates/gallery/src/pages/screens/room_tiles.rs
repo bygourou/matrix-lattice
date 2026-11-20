@@ -45,7 +45,10 @@ use crate::registry::{Page, PageMsg, PageView};
 /// one, and a `geo:` URI that is not a place, which shows its fallback text, F53), and
 /// `locations_map` (the same rows with a tile server set: the two places have their map tile,
 /// with the attribution under it), `locations_map_loading` (the same, the tiles still loading) and
-/// `locations_map_failed` (the same, the tile server failed: the plain layout, without picture).
+/// `locations_map_failed` (the same, the tile server failed: the plain layout, without picture),
+/// `live_location_active` (a live share that runs, with its latest position and "Live until"),
+/// `live_location_ended` (the share is over: its last position and "Live location ended") and
+/// `live_location_loading` (a live share that runs, with no position yet).
 pub fn page() -> Page {
     Page {
         name: "room_tiles",
@@ -69,6 +72,9 @@ pub fn page() -> Page {
             "locations_map",
             "locations_map_loading",
             "locations_map_failed",
+            "live_location_active",
+            "live_location_ended",
+            "live_location_loading",
             "poll_disclosed",
             "poll_disclosed_voted",
             "poll_undisclosed",
@@ -512,6 +518,38 @@ mod tests {
             !out.contains("© Example"),
             "no picture, no attribution:\n{out}"
         );
+    }
+
+    #[test]
+    fn live_location_active_draws_the_end_and_the_place() {
+        let out = dump("live_location_active");
+        for expected in [
+            "Alice's live location",
+            "Live until",
+            "48.85660, 2.35220",
+            "Open in map",
+        ] {
+            assert!(out.contains(expected), "{expected} missing in:\n{out}");
+        }
+        assert!(!out.contains("Live location ended"), "{out}");
+    }
+
+    #[test]
+    fn live_location_ended_draws_the_end_and_the_last_place() {
+        let out = dump("live_location_ended");
+        for expected in ["Live location ended", "48.85660, 2.35220"] {
+            assert!(out.contains(expected), "{expected} missing in:\n{out}");
+        }
+        assert!(!out.contains("Loading live location"), "{out}");
+    }
+
+    #[test]
+    fn live_location_loading_draws_the_loading_line_without_a_place() {
+        let out = dump("live_location_loading");
+        for expected in ["Live until", "Loading live location"] {
+            assert!(out.contains(expected), "{expected} missing in:\n{out}");
+        }
+        assert!(!out.contains("Open in map"), "{out}");
     }
 
     #[test]

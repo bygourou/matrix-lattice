@@ -37,3 +37,4 @@ w10-voice-send = Siųsti
 w10-update-check = Tikrinti, ar yra atnaujinimų
 w10-update-up-to-date = Nėra galimų atnaujinimų.
 w10-update-failed = Susidurta su klaida ({ $errorDetail }).
+w10-live-stop = Sustabdyti

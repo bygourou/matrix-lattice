@@ -1,8 +1,10 @@
-//! Locations (F53): sharing a pinned location, in the room or in a thread.
+//! Locations (F53): sharing a pinned location, in the room or in a thread. Live locations
+//! (MSC3489): starting and stopping a share, and sending its position beacons.
 
+use matrix_sdk::BeaconError;
 use matrix_sdk::ruma::events::location::AssetType;
 
-use crate::api::timeline::TimelineEvt;
+use crate::api::timeline::{LiveLocationError, TimelineEvt};
 use crate::api::{Area, ErrorKind, Event, EventId, RequestId, RoomId};
 use crate::ctx::CoreCtx;
 
@@ -102,6 +104,156 @@ pub(super) async fn send(reg: &Registry, location: NewLocation, ctx: &CoreCtx) {
         Ok(()) => ctx.emit(Event::Timeline(TimelineEvt::Queued { request, room })),
         Err(kind) => ctx.error(Area::Timeline, Some(request), kind),
     }
+}
+
+/// The shortest live share, in milliseconds (1 minute).
+const MIN_SHARE_MS: u64 = 60_000;
+/// The longest live share, in milliseconds (8 hours).
+const MAX_SHARE_MS: u64 = 8 * 3_600_000;
+
+/// A share duration kept within 1 minute and 8 hours.
+fn clamp_duration(duration_ms: u64) -> u64 {
+    duration_ms.clamp(MIN_SHARE_MS, MAX_SHARE_MS)
+}
+
+/// The description trimmed, or `None` when it is blank.
+fn clean_description(description: Option<String>) -> Option<String> {
+    description
+        .map(|text| text.trim().to_owned())
+        .filter(|text| !text.is_empty())
+}
+
+/// Whether the latitude and longitude are in range. NaN and infinities are out of every range.
+fn position_is_valid(latitude: f64, longitude: f64) -> bool {
+    (-90.0..=90.0).contains(&latitude) && (-180.0..=180.0).contains(&longitude)
+}
+
+/// The `geo:` URI of a beacon: six decimals, and `;u=` with the accuracy in metres when it is
+/// known. An accuracy that is not finite or is negative is dropped. `InvalidPosition` when the
+/// latitude or longitude is out of range.
+fn beacon_geo_uri(
+    latitude: f64,
+    longitude: f64,
+    accuracy_m: Option<f64>,
+) -> Result<String, LiveLocationError> {
+    if !position_is_valid(latitude, longitude) {
+        return Err(LiveLocationError::InvalidPosition);
+    }
+    let accuracy = accuracy_m.filter(|metres| metres.is_finite() && *metres >= 0.0);
+    Ok(match accuracy {
+        Some(metres) => format!("geo:{latitude:.6},{longitude:.6};u={metres:.0}"),
+        None => format!("geo:{latitude:.6},{longitude:.6}"),
+    })
+}
+
+/// Whether the SDK refused because no share is running. `NotFound` is the same thing: there is
+/// no beacon information to update.
+fn is_not_live(err: &BeaconError) -> bool {
+    matches!(err, BeaconError::NotLive | BeaconError::NotFound)
+}
+
+/// The answer to a beacon send: `NotLive` when no share runs, otherwise the failure text.
+fn beacon_answer(result: Result<(), BeaconError>) -> Result<(), LiveLocationError> {
+    match result {
+        Ok(()) => Ok(()),
+        Err(err) if is_not_live(&err) => Err(LiveLocationError::NotLive),
+        Err(err) => Err(failed(err)),
+    }
+}
+
+/// The answer to a stop: stopping when nothing is shared is success.
+fn stop_answer(result: Result<(), BeaconError>) -> Result<(), LiveLocationError> {
+    match result {
+        Ok(()) => Ok(()),
+        Err(err) if is_not_live(&err) => Ok(()),
+        Err(err) => Err(failed(err)),
+    }
+}
+
+/// The failure of an SDK call, as the answer carries it: the error text only, never the request.
+fn failed(err: impl std::fmt::Display) -> LiveLocationError {
+    LiveLocationError::Failed(err.to_string())
+}
+
+/// The SDK room of `room`, or why it is not available.
+fn live_room(ctx: &CoreCtx, room: &RoomId) -> Result<matrix_sdk::Room, LiveLocationError> {
+    let client = ctx
+        .client()
+        .ok_or_else(|| LiveLocationError::Failed(TimelineError::NotLoggedIn.to_string()))?;
+    let id = matrix_sdk::ruma::RoomId::parse(room.as_str())
+        .map_err(|_| LiveLocationError::RoomNotFound)?;
+    client.get_room(&id).ok_or(LiveLocationError::RoomNotFound)
+}
+
+/// Starts the user's live share in `room`, for a clamped duration.
+async fn start_share(
+    ctx: &CoreCtx,
+    room: &RoomId,
+    duration_ms: u64,
+    description: Option<String>,
+) -> Result<(), LiveLocationError> {
+    let sdk_room = live_room(ctx, room)?;
+    sdk_room
+        .start_live_location_share(clamp_duration(duration_ms), clean_description(description))
+        .await
+        .map(|_| ())
+        .map_err(failed)
+}
+
+/// Sends one beacon of the user's live share in `room`, after checking the position.
+async fn beacon(
+    ctx: &CoreCtx,
+    room: &RoomId,
+    latitude: f64,
+    longitude: f64,
+    accuracy_m: Option<f64>,
+) -> Result<(), LiveLocationError> {
+    let geo_uri = beacon_geo_uri(latitude, longitude, accuracy_m)?;
+    let sdk_room = live_room(ctx, room)?;
+    beacon_answer(sdk_room.send_location_beacon(geo_uri).await.map(|_| ()))
+}
+
+/// Handles `TimelineCmd::StartLiveLocation`: answers `LiveLocationAnswer`.
+pub(super) async fn start_live(
+    request: RequestId,
+    room: RoomId,
+    duration_ms: u64,
+    description: Option<String>,
+    ctx: &CoreCtx,
+) {
+    let result = start_share(ctx, &room, duration_ms, description).await;
+    ctx.emit(Event::Timeline(TimelineEvt::LiveLocationAnswer {
+        request,
+        result,
+    }));
+}
+
+/// Handles `TimelineCmd::StopLiveLocation`: answers `LiveLocationAnswer`.
+pub(super) async fn stop_live(request: RequestId, room: RoomId, ctx: &CoreCtx) {
+    let result = match live_room(ctx, &room) {
+        Ok(sdk_room) => stop_answer(sdk_room.stop_live_location_share().await.map(|_| ())),
+        Err(err) => Err(err),
+    };
+    ctx.emit(Event::Timeline(TimelineEvt::LiveLocationAnswer {
+        request,
+        result,
+    }));
+}
+
+/// Handles `TimelineCmd::SendBeacon`: answers `LiveLocationAnswer`.
+pub(super) async fn send_beacon(
+    request: RequestId,
+    room: RoomId,
+    latitude: f64,
+    longitude: f64,
+    accuracy_m: Option<f64>,
+    ctx: &CoreCtx,
+) {
+    let result = beacon(ctx, &room, latitude, longitude, accuracy_m).await;
+    ctx.emit(Event::Timeline(TimelineEvt::LiveLocationAnswer {
+        request,
+        result,
+    }));
 }
 
 #[cfg(test)]
@@ -303,5 +455,126 @@ mod tests {
             let answer = answer_of(&mut rx, request).await;
             assert_eq!(refusal(&answer), reason);
         }
+    }
+
+    #[test]
+    fn clamp_duration_raises_a_short_share_to_one_minute() {
+        assert_eq!(clamp_duration(5_000), 60_000);
+        assert_eq!(clamp_duration(0), 60_000);
+    }
+
+    #[test]
+    fn clamp_duration_caps_a_long_share_at_eight_hours() {
+        assert_eq!(clamp_duration(9 * 3_600_000), 8 * 3_600_000);
+        assert_eq!(clamp_duration(u64::MAX), 8 * 3_600_000);
+    }
+
+    #[test]
+    fn clamp_duration_keeps_a_share_within_the_bounds() {
+        assert_eq!(clamp_duration(1_800_000), 1_800_000);
+        assert_eq!(clamp_duration(MIN_SHARE_MS), MIN_SHARE_MS);
+        assert_eq!(clamp_duration(MAX_SHARE_MS), MAX_SHARE_MS);
+    }
+
+    #[test]
+    fn clean_description_trims_and_drops_a_blank_one() {
+        assert_eq!(
+            clean_description(Some("  Walk home  ".to_owned())),
+            Some("Walk home".to_owned())
+        );
+        assert_eq!(clean_description(Some("   ".to_owned())), None);
+        assert_eq!(clean_description(None), None);
+    }
+
+    #[test]
+    fn beacon_geo_uri_formats_six_decimals_without_accuracy() {
+        assert_eq!(
+            beacon_geo_uri(48.8566, 2.3522, None),
+            Ok("geo:48.856600,2.352200".to_owned())
+        );
+    }
+
+    #[test]
+    fn beacon_geo_uri_adds_the_rounded_accuracy_when_known() {
+        assert_eq!(
+            beacon_geo_uri(48.8566, 2.3522, Some(12.7)),
+            Ok("geo:48.856600,2.352200;u=13".to_owned())
+        );
+    }
+
+    #[test]
+    fn beacon_geo_uri_drops_an_accuracy_that_is_not_a_valid_length() {
+        for accuracy in [-1.0, f64::NAN, f64::INFINITY] {
+            assert_eq!(
+                beacon_geo_uri(10.0, 20.0, Some(accuracy)),
+                Ok("geo:10.000000,20.000000".to_owned()),
+                "accuracy {accuracy}"
+            );
+        }
+    }
+
+    #[test]
+    fn beacon_geo_uri_accepts_the_range_edges() {
+        assert!(beacon_geo_uri(90.0, 180.0, None).is_ok());
+        assert!(beacon_geo_uri(-90.0, -180.0, None).is_ok());
+    }
+
+    #[test]
+    fn beacon_geo_uri_rejects_a_position_out_of_range() {
+        let cases = [
+            (90.5, 0.0),
+            (-90.1, 0.0),
+            (f64::NAN, 0.0),
+            (f64::INFINITY, 0.0),
+            (0.0, 180.5),
+            (0.0, -180.1),
+            (0.0, f64::NAN),
+            (0.0, f64::NEG_INFINITY),
+        ];
+        for (latitude, longitude) in cases {
+            assert_eq!(
+                beacon_geo_uri(latitude, longitude, Some(5.0)),
+                Err(LiveLocationError::InvalidPosition),
+                "position {latitude}, {longitude}"
+            );
+        }
+    }
+
+    #[test]
+    fn beacon_answer_reports_not_live_when_no_share_runs() {
+        assert_eq!(
+            beacon_answer(Err(BeaconError::NotLive)),
+            Err(LiveLocationError::NotLive)
+        );
+        assert_eq!(
+            beacon_answer(Err(BeaconError::NotFound)),
+            Err(LiveLocationError::NotLive)
+        );
+    }
+
+    #[test]
+    fn beacon_answer_reports_other_failures_as_failed() {
+        let answer = beacon_answer(Err(BeaconError::Stripped));
+        assert!(
+            matches!(answer, Err(LiveLocationError::Failed(_))),
+            "{answer:?}"
+        );
+        assert_eq!(beacon_answer(Ok(())), Ok(()));
+    }
+
+    #[test]
+    fn stop_answer_is_ok_when_nothing_is_shared() {
+        assert_eq!(stop_answer(Err(BeaconError::NotLive)), Ok(()));
+        assert_eq!(stop_answer(Err(BeaconError::NotFound)), Ok(()));
+        assert_eq!(stop_answer(Ok(())), Ok(()));
+    }
+
+    #[test]
+    fn stop_answer_reports_other_failures_as_failed() {
+        let answer = stop_answer(Err(BeaconError::Stripped));
+        assert!(
+            matches!(answer, Err(LiveLocationError::Failed(_))),
+            "{answer:?}"
+        );
     }
 }

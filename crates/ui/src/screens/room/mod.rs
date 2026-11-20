@@ -9,6 +9,7 @@ mod invite;
 
 pub mod actions;
 pub mod jump;
+pub mod live_share;
 pub mod tiles;
 
 use std::path::PathBuf;
@@ -153,6 +154,9 @@ pub struct State {
     /// The session the home page greets (F64a), set by the app from its own profile. `None`
     /// while logged out.
     me: Option<home::Me>,
+    /// The live share the user runs in the open room, set by the app: its bar shows above the
+    /// timeline, with a Stop button.
+    live_share: Option<live_share::Banner>,
 }
 
 impl Default for State {
@@ -187,6 +191,7 @@ impl Default for State {
             picker_emoji: tiles::Emoji::default(),
             reaction_recent: Vec::new(),
             me: None,
+            live_share: None,
         }
     }
 }
@@ -214,6 +219,8 @@ pub enum Message {
     JumpToPresent,
     /// The header's room info button.
     ToggleRightPanel,
+    /// The live share bar's Stop button.
+    StopLiveLocation,
     /// The header's search button.
     OpenSearch,
     /// The header's notifications bell.
@@ -304,6 +311,8 @@ pub enum Intent {
     EditPoll(MessageRef),
     /// A jump to a date did not happen: the app tells the user why (a toast).
     JumpNotice(jump::Notice),
+    /// Stop the live share the user runs in the room (the live share bar's Stop button).
+    StopLiveLocation(RoomId),
 }
 
 impl State {
@@ -589,6 +598,12 @@ impl State {
     /// The tile server of the map pictures of location messages, from config.json.
     pub fn set_map_tiles(&mut self, tiles: Option<crate::host::MapTiles>) {
         self.tiles.set_map_tiles(tiles);
+    }
+
+    /// Sets the live share bar of the open room, from the live shares the app runs (`None` when
+    /// the user shares nothing here). The app calls it after each update.
+    pub fn set_live_share(&mut self, banner: Option<live_share::Banner>) {
+        self.live_share = banner;
     }
 
     /// Applies one diff of the open room's timeline stream. Diffs are ignored while no joined
@@ -1242,6 +1257,12 @@ impl State {
                 }
                 Task::none()
             }
+            Message::StopLiveLocation => {
+                if let Some(room) = self.current().cloned() {
+                    self.intents.push(Intent::StopLiveLocation(room));
+                }
+                Task::none()
+            }
         }
     }
 
@@ -1278,6 +1299,9 @@ impl State {
         };
         let mut content = Column::new().width(Length::Fill).height(Length::Fill);
         content = content.push(header);
+        if let (true, Some(banner)) = (joined, self.live_share) {
+            content = content.push(live_share_bar(banner));
+        }
         if self.successor.is_some() {
             content = content.push(replaced_banner());
         }
@@ -1678,6 +1702,38 @@ fn carries_tombstone(diff: &ListDiff<TimelineItem>) -> bool {
         | ListDiff::Remove { .. }
         | ListDiff::Truncate { .. } => false,
     }
+}
+
+/// The bar of the live share the user runs in the open room: its line, and a button to stop it.
+fn live_share_bar<'a>(banner: live_share::Banner) -> Element<'a, app::Message> {
+    let tokens = theme::active();
+    let background = tokens.colors.bg_info_subtle;
+    let line = if banner.error {
+        t!("w10-live-error")
+    } else {
+        t!("w10-live-sharing")
+    };
+    container(
+        row![
+            text(line)
+                .size(tokens.font.size_body_sm)
+                .color(tokens.colors.text_primary)
+                .width(Length::Fill),
+            button::link(
+                &t!("w10-live-stop"),
+                Some(app::Message::Room(Message::StopLiveLocation)),
+            ),
+        ]
+        .spacing(tokens.space.x4)
+        .align_y(iced::alignment::Vertical::Center),
+    )
+    .width(Length::Fill)
+    .padding([tokens.space.x2, tokens.space.x4])
+    .style(move |_| container::Style {
+        background: Some(background.into()),
+        ..container::Style::default()
+    })
+    .into()
 }
 
 /// The banner of a room that an upgrade replaced: its text and the link to the new room.

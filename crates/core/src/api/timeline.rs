@@ -178,11 +178,43 @@ pub enum MessageKind {
         /// The label of the place, when the sender gave one.
         description: Option<String>,
     },
+    /// A live location share (MSC3489), shown with its latest position.
+    LiveLocation(LiveLocationInfo),
     /// Any other `msgtype`; the body is shown as text.
     Other {
         /// The `msgtype` string.
         msgtype: String,
     },
+}
+
+/// A live location share (`org.matrix.msc3672.beacon_info`) and its latest position.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct LiveLocationInfo {
+    /// Whether the share is still live: not stopped, and not past its timeout.
+    pub live: bool,
+    /// The label of the share, when the sharer gave one.
+    pub description: Option<String>,
+    /// When the share started, in milliseconds since the Unix epoch.
+    pub started_ms: u64,
+    /// How long the share lasts from its start, in milliseconds.
+    pub timeout_ms: u64,
+    /// The `geo:` URI of the latest position, if one was received.
+    pub latest_geo_uri: Option<String>,
+    /// When the latest position was sent, in milliseconds since the Unix epoch.
+    pub latest_ms: Option<u64>,
+}
+
+/// Why a live location command did not change anything.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum LiveLocationError {
+    /// The client does not know the room.
+    RoomNotFound,
+    /// No live location share is running for the user in the room.
+    NotLive,
+    /// The latitude, longitude or accuracy is not a valid position.
+    InvalidPosition,
+    /// Any other failure, with a short reason (never the coordinates or the description).
+    Failed(String),
 }
 
 /// An image message.
@@ -859,6 +891,42 @@ pub enum TimelineCmd {
         /// The label of the place, when there is one.
         description: Option<String>,
     },
+    /// Starts sharing the user's live location in `room` (MSC3489) for `duration_ms`; answers
+    /// [`TimelineEvt::LiveLocationAnswer`]. The duration is clamped to 1 minute..8 hours. A blank
+    /// `description` is sent as none.
+    StartLiveLocation {
+        /// Echoed back in the answer.
+        request: RequestId,
+        /// The room.
+        room: RoomId,
+        /// How long the share lasts, in milliseconds.
+        duration_ms: u64,
+        /// The label of the share, when there is one.
+        description: Option<String>,
+    },
+    /// Stops the user's live location share in `room`; answers
+    /// [`TimelineEvt::LiveLocationAnswer`]. Stopping when nothing is shared is `Ok`.
+    StopLiveLocation {
+        /// Echoed back in the answer.
+        request: RequestId,
+        /// The room.
+        room: RoomId,
+    },
+    /// Sends a position beacon for the user's live share in `room`; answers
+    /// [`TimelineEvt::LiveLocationAnswer`]. The coordinates are in degrees, the accuracy in
+    /// metres; an invalid accuracy is dropped. `NotLive` when no share is running.
+    SendBeacon {
+        /// Echoed back in the answer.
+        request: RequestId,
+        /// The room.
+        room: RoomId,
+        /// Latitude in degrees, north positive.
+        latitude: f64,
+        /// Longitude in degrees, east positive.
+        longitude: f64,
+        /// The accuracy of the position in metres, when known.
+        accuracy_m: Option<f64>,
+    },
     /// Creates a poll in `room` (local echo first); answers [`TimelineEvt::Queued`].
     /// Needs 2 to 20 non-empty answers, and between one selection and as many selections as
     /// answers. Answers are numbered from 0 in the order given: those ids are what votes use.
@@ -1012,6 +1080,15 @@ pub enum TimelineEvt {
     Done {
         /// The request being answered.
         request: RequestId,
+    },
+    /// Answer to [`TimelineCmd::StartLiveLocation`], `StopLiveLocation` and `SendBeacon`:
+    /// `Ok` when done, or why nothing changed. Used instead of an `Event::Error` so the UI can
+    /// tell `NotLive` (its timer stops) from a failure.
+    LiveLocationAnswer {
+        /// The request being answered.
+        request: RequestId,
+        /// `Ok` when the share started, stopped or the position was sent.
+        result: Result<(), LiveLocationError>,
     },
     /// Answer to [`TimelineCmd::FetchEditHistory`], oldest first.
     EditHistory {

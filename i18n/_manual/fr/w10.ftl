@@ -250,4 +250,13 @@ w10-update-restart = Redémarrer pour mettre à jour
 w10-update-install-failed = Impossible d’installer la mise à jour : { $error }
 w10-update-toast = La version { $version } de { $brand } est disponible.
 w10-update-none = Aucune mise à jour n’est disponible pour l’instant.
+# Partage de position (M5c) : les textes sans équivalent dans Element.
+w10-location-denied ={ $brand } n’a pas l’autorisation d’obtenir votre position. Autorisez l’accès à la position dans les réglages du système, puis réessayez.
+w10-location-locating = Recherche de votre position…
+w10-location-coordinates = Latitude { $latitude }, longitude { $longitude }
+w10-location-accuracy = Précision : environ { $metres } m
+w10-location-duration-15min = 15 minutes
+w10-location-duration-1h = 1 heure
+w10-location-duration-8h = 8 heures
+# Rapport de bogue (rageshake) : envoi des journaux.
 w10-rageshake-failed = Impossible d’envoyer les journaux : { $error }
