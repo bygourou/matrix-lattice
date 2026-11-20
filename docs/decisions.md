@@ -76,3 +76,9 @@ decision in `plan/contract-requests/` (or ask Em).
 - **D20** Orchestrators commit each task on their own `ws/` branch (approved by Em,
   2026-11-04). Never on `main` (except the W0 lead and W9 merges), never push, never
   open a PR/MR unless Em asks. Implementers and reviewers never commit.
+- **D29** Auto-update (`updater` feature) is off in default builds: it pulls a second reqwest
+  (0.12, blocking) via cargo-packager-updater, and no update channel exists yet. It ships dormant
+  (no check without `update_manifest_url` + `update_pubkey`; never under Flatpak/Snap/distro
+  packages). Release builds of the AppImage/Windows/macOS bundles enable `--features updater`
+  (M7). Before the first public channel: signed manifest + proxy-aware download need
+  `minisign-verify` as a direct dependency (W9, 2026-11-20).

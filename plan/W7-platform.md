@@ -107,7 +107,7 @@ All OS-specific code lives here behind traits so other crates have no `#[cfg]`.
   Gaps: no bundled dicts shipped for mac/Windows; suggestions exist in platform, no UI popover yet.
 - [ ] **7.12 Rageshake** (M2) — collect logs + metadata, upload to configured
   `bug_report_endpoint_url` (element-compatible format).
-- [ ] **7.13 Auto-update** (M3) — signed update manifest, check/download/install per OS;
+- [x] **7.13 Auto-update** (M3) — signed update manifest, check/download/install per OS;
   disabled for Linux distro packages and Flatpak.
 - [ ] **7.14 Flatpak** (M3) — manifest, portal usage (notifications, file chooser,
   OpenURI, secret).
