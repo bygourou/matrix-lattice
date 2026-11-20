@@ -91,6 +91,14 @@ pub enum MediaCmd {
         /// The link to preview; only http and https links reach the server.
         url: String,
     },
+    /// Fetches one raster map tile (an XYZ tile of the configured tile server) by its URL; answers
+    /// [`MediaEvt::MapTile`]. Recent tiles are kept in memory and answered without network.
+    MapTile {
+        /// Echoed back in the answer.
+        request: RequestId,
+        /// The full tile URL: `https://`, or `http://` on a loopback host only.
+        url: String,
+    },
 }
 
 /// Events from the media area.
@@ -145,6 +153,13 @@ pub enum MediaEvt {
         /// What the homeserver knows about the link, if anything.
         preview: Option<UrlPreview>,
     },
+    /// Answer to [`MediaCmd::MapTile`]: the PNG, JPEG or WebP bytes of the tile, or why it failed.
+    MapTile {
+        /// The request being answered.
+        request: RequestId,
+        /// The image bytes, or the reason no image was fetched.
+        result: Result<Vec<u8>, MapTileError>,
+    },
 }
 
 /// The link preview of a URL, as the homeserver extracted it (OpenGraph-like).
@@ -164,4 +179,19 @@ pub struct UrlPreview {
     pub image_width: Option<u32>,
     /// Height of the image in pixels, when the server knows it.
     pub image_height: Option<u32>,
+}
+
+/// Why a map tile could not be fetched. Never carries the tile URL, which reveals the place.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum MapTileError {
+    /// The URL is not https, is http on a non-loopback host, or has credentials.
+    InvalidUrl,
+    /// No answer from the server: transport error, timeout, refused redirect, or no HTTP client.
+    Network,
+    /// The server answered with this HTTP status, which is not a success.
+    Status(u16),
+    /// The body is bigger than the tile size limit.
+    TooLarge,
+    /// The answer is not a PNG, JPEG or WebP image.
+    NotAnImage,
 }

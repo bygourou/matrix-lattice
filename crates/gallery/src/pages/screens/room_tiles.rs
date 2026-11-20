@@ -6,15 +6,19 @@ use std::sync::Arc;
 
 use iced::Element;
 use iced::widget::column;
+use iced::widget::image::Handle;
+use lattice_core::api::media::MapTileError;
 use lattice_core::api::timeline::TimelineItem;
 use lattice_core::api::{Command, Event, MediaCmd, MediaEvt, RoomId};
 use ui::app;
 use ui::display_prefs::DisplayPrefs;
 use ui::extensions::{ExtCtx, Extensions};
+use ui::host::MapTiles;
 use ui::screens::call;
 use ui::screens::extras;
 use ui::screens::room;
 use ui::screens::room::tiles;
+use ui::screens::room::tiles::location::{MAP_TILE_ZOOM, parse_geo_uri, tile_of};
 use ui::widgets::rich_text::parse;
 
 use crate::fixtures::screens::room_tiles as fixtures;
@@ -38,7 +42,10 @@ use crate::registry::{Page, PageMsg, PageView};
 /// both picked by the user) and `poll_pending_move` (the user voted for the first answer and a
 /// vote for the second one is pending: the counts show it moved, F37b), `day_menu_open` (the day
 /// separator with its jump menu open, F34b), `locations` (a pin with a description, a pin without
-/// one, and a `geo:` URI that is not a place, which shows its fallback text, F53).
+/// one, and a `geo:` URI that is not a place, which shows its fallback text, F53), and
+/// `locations_map` (the same rows with a tile server set: the two places have their map tile,
+/// with the attribution under it), `locations_map_loading` (the same, the tiles still loading) and
+/// `locations_map_failed` (the same, the tile server failed: the plain layout, without picture).
 pub fn page() -> Page {
     Page {
         name: "room_tiles",
@@ -59,6 +66,9 @@ pub fn page() -> Page {
             "link_previews_disabled",
             "link_previews_image",
             "locations",
+            "locations_map",
+            "locations_map_loading",
+            "locations_map_failed",
             "poll_disclosed",
             "poll_disclosed_voted",
             "poll_undisclosed",
@@ -103,11 +113,17 @@ fn tiles_page(fixture: &str, ext: Extensions) -> TilesPage {
     let items = fixtures::items(fixture);
     let room = RoomId::from("!room:example.org");
     let mut state = tiles::State::default();
+    if fixture.starts_with("locations_map") {
+        state.set_map_tiles(Some(MapTiles {
+            url_template: "https://tiles.example.org/{z}/{x}/{y}.png".to_owned(),
+            attribution: "© Example".to_owned(),
+        }));
+    }
     // The room view starts the parses and the fetches on sync; here the parses are fed at
     // once, and the fetches are not sent anywhere.
     let _ = state.sync(&items, &room);
     state.set_prefs(prefs_of(fixture), &items);
-    answer_previews(&mut state);
+    answer_previews(&mut state, fixture == "locations_map_failed");
     if fixture == "poll_pending_move" {
         // The vote is sent and still pending: its command is not sent anywhere here.
         state.vote(fixtures::poll_key(), vec!["b".to_owned()]);
@@ -122,6 +138,9 @@ fn tiles_page(fixture: &str, ext: Extensions) -> TilesPage {
         let _ = state.update(tiles::Message::Parsed { id, html, doc });
     }
     answer_emoji(&mut state);
+    if fixture == "locations_map" {
+        answer_map_tiles(&mut state);
+    }
     if fixture == "memberships_expanded" {
         let _ = state.update(tiles::Message::ToggleGroup(fixtures::group_first()));
     }
@@ -143,16 +162,26 @@ fn tiles_page(fixture: &str, ext: Extensions) -> TilesPage {
 }
 
 /// Answers the link preview requests of the tile state with the fixture previews, as the core
-/// does. The other commands are not sent anywhere.
-fn answer_previews(state: &mut tiles::State) {
+/// does. The map tile requests are answered with an error when `fail_maps` is set (the tile
+/// server did not serve them). The other commands are not sent anywhere.
+fn answer_previews(state: &mut tiles::State, fail_maps: bool) {
     for command in state.take_outbox() {
-        if let Command::Media(MediaCmd::UrlPreview { request, url }) = command {
-            let preview = fixtures::preview_of(&url);
-            let _ = state.on_event(&Event::Media(MediaEvt::UrlPreview {
-                request,
-                url,
-                preview,
-            }));
+        match command {
+            Command::Media(MediaCmd::UrlPreview { request, url }) => {
+                let preview = fixtures::preview_of(&url);
+                let _ = state.on_event(&Event::Media(MediaEvt::UrlPreview {
+                    request,
+                    url,
+                    preview,
+                }));
+            }
+            Command::Media(MediaCmd::MapTile { request, .. }) if fail_maps => {
+                let _ = state.on_event(&Event::Media(MediaEvt::MapTile {
+                    request,
+                    result: Err(MapTileError::Status(404)),
+                }));
+            }
+            _ => {}
         }
     }
 }
@@ -167,6 +196,33 @@ fn answer_emoji(state: &mut tiles::State) {
             Some(emoji_picture()),
         )));
     }
+}
+
+/// Answers the map tiles of the two places of the `locations` rows with a picture, as the core
+/// does after a fetch. The tiles of `locations_map_loading` are not answered, so they stay loading.
+fn answer_map_tiles(state: &mut tiles::State) {
+    for uri in ["geo:48.85660,2.35220", "geo:-33.86880,151.20930"] {
+        let Some(place) = parse_geo_uri(uri) else {
+            continue;
+        };
+        let tile = tile_of(place, MAP_TILE_ZOOM);
+        let _ = state.update(tiles::Message::Map(tiles::MapMsg::Decoded(
+            (tile.x, tile.y),
+            Some(map_tile()),
+        )));
+    }
+}
+
+/// A 256 by 256 picture standing for a map tile: a plain gradient, with no network.
+fn map_tile() -> Handle {
+    const SIDE: u32 = 256;
+    let mut rgba = Vec::with_capacity((SIDE * SIDE * 4) as usize);
+    for y in 0..SIDE {
+        for x in 0..SIDE {
+            rgba.extend_from_slice(&[x as u8, y as u8, 128, 255]);
+        }
+    }
+    Handle::from_rgba(SIDE, SIDE, rgba)
 }
 
 /// The page: the rows of the fixture drawn by the tile state, and the messages it sends.
@@ -428,6 +484,43 @@ mod tests {
         ] {
             assert!(out.contains(expected), "{expected} missing in:\n{out}");
         }
+    }
+
+    #[test]
+    fn locations_map_draws_the_tiles_with_their_attribution() {
+        let out = dump("locations_map");
+        for expected in ["Lunch spot", "-33.86880, 151.20930", "© Example"] {
+            assert!(out.contains(expected), "{expected} missing in:\n{out}");
+        }
+    }
+
+    #[test]
+    fn locations_map_loading_draws_the_attribution_under_the_loading_tiles() {
+        let out = dump("locations_map_loading");
+        for expected in ["Lunch spot", "© Example"] {
+            assert!(out.contains(expected), "{expected} missing in:\n{out}");
+        }
+    }
+
+    #[test]
+    fn locations_map_failed_draws_the_plain_layout() {
+        let out = dump("locations_map_failed");
+        for expected in ["Lunch spot", "48.85660, 2.35220"] {
+            assert!(out.contains(expected), "{expected} missing in:\n{out}");
+        }
+        assert!(
+            !out.contains("© Example"),
+            "no picture, no attribution:\n{out}"
+        );
+    }
+
+    #[test]
+    fn locations_without_a_tile_server_draw_no_attribution() {
+        let out = dump("locations");
+        assert!(
+            !out.contains("© Example"),
+            "attribution shown without config:\n{out}"
+        );
     }
 
     #[test]

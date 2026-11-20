@@ -132,6 +132,8 @@ fn main() -> anyhow::Result<()> {
         app_config.update_pubkey,
         proxy.clone(),
     );
+    // The tile server of the map pictures of location messages. Off unless config.json names one.
+    let map_tiles = glue::map_tiles(app_config.map_tile_url, app_config.map_attribution);
     let state_file = platform::window::state_path(&config_dir);
     let start_hidden = platform::window::start_hidden(cli.start_hidden, start_minimised);
     let initial = platform::window::sanitise(platform::window::load(&state_file), &[]);
@@ -210,6 +212,7 @@ fn main() -> anyhow::Result<()> {
         check_update: updates.check,
         install_update: updates.install,
         current_position: glue::current_position(),
+        map_tiles,
     };
     let result = ui::run(core, host);
 
