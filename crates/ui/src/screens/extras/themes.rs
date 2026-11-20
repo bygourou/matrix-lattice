@@ -34,7 +34,7 @@ use super::Intent;
 use crate::t;
 use crate::theme::Tokens;
 use crate::theme::custom::image::{PrepareError, Prepared};
-use crate::theme::custom::{self, CustomTheme, ThemeError, TokenOverride, css};
+use crate::theme::custom::{self, CustomTheme, ThemeError, TokenOverride, css, element};
 use crate::widgets::button;
 use crate::widgets::checkbox::checkbox;
 use crate::widgets::text_field::text_field;
@@ -1522,12 +1522,24 @@ fn is_json(text: &str) -> bool {
 }
 
 /// Reads an imported text as a theme: JSON when it starts with `{`, else CSS. Returns the JSON
-/// text to store and the theme read. A CSS theme keeps only its colour tokens.
+/// text to store and the theme read. A CSS theme keeps only its colour tokens. An Element theme
+/// (`custom_themes` format) is converted to our JSON; our own JSON is read as it is.
 fn read_text(text: &str) -> Result<(String, CustomTheme), ImportNote> {
     if text.len() > THEME_MAX_BYTES {
         return Err(ImportNote::TooLarge);
     }
     if is_json(text) {
+        let value: serde_json::Value =
+            serde_json::from_str(text).map_err(|_| ImportNote::Invalid)?;
+        if element::is_element_theme(&value) {
+            let theme = element::from_element_value(&value, String::new())
+                .map_err(|_| ImportNote::Invalid)?;
+            let json = custom::to_json(&theme).map_err(|_| ImportNote::Invalid)?;
+            if json.len() > THEME_MAX_BYTES {
+                return Err(ImportNote::TooLarge);
+            }
+            return Ok((json, theme));
+        }
         let theme = custom::from_json(text).map_err(|_| ImportNote::Invalid)?;
         return Ok((text.to_owned(), theme));
     }
@@ -1826,6 +1838,20 @@ mod tests {
         let (json, theme) = read_text(css).expect("a CSS theme");
         assert!(!json.is_empty());
         assert_eq!(theme.name, "Warm");
+    }
+
+    #[test]
+    fn import_reads_element_json() {
+        let text = r##"{"name":"Element Dark","is_dark":true,"colors":{"accent-color":"#f00"},"compound":{"--cpd-color-bg-canvas-default":"#111","--cpd-color-nope":"#000"}}"##;
+        let (json, theme) = read_text(text).expect("an Element theme");
+        assert_eq!(theme.name, "Element Dark");
+        assert_eq!(custom::unknown_tokens(&theme), vec!["cpd-color-nope"]);
+        assert!(
+            theme.overrides.iter().any(|part| {
+                part.token == "cpd-color-bg-canvas-default" && part.value == "#111"
+            })
+        );
+        assert_eq!(custom::from_json(&json).expect("our format"), theme);
     }
 
     #[test]
