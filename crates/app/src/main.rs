@@ -209,6 +209,7 @@ fn main() -> anyhow::Result<()> {
         updates_enabled: updates.enabled,
         check_update: updates.check,
         install_update: updates.install,
+        current_position: glue::current_position(),
     };
     let result = ui::run(core, host);
 

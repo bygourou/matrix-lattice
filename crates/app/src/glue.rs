@@ -30,9 +30,9 @@ use tokio::sync::{mpsc, watch};
 #[cfg(feature = "updater")]
 use ui::host::UpdateOffer;
 use ui::host::{
-    AutostartState, CheckUpdateFn, ClipboardImage, DialogFuture, Host, HostEvent, HostNotification,
-    InstallUpdateFn, MediaDevice, MediaKind, MediaList, RageshakeReport, SpellChecker,
-    SpellLanguages, SpellSuggester, WindowGeometry, WindowInit,
+    AutostartState, CheckUpdateFn, ClipboardImage, DialogFuture, GeoPosition, Host, HostEvent,
+    HostNotification, InstallUpdateFn, MediaDevice, MediaKind, MediaList, PositionError,
+    RageshakeReport, SpellChecker, SpellLanguages, SpellSuggester, WindowGeometry, WindowInit,
 };
 
 /// The Host's read of the login entry: its state, or the OS message when it cannot be read.
@@ -375,6 +375,49 @@ pub fn media_devices() -> Arc<dyn Fn(MediaKind) -> MediaList + Send + Sync> {
             Err(DevicesError::Os(message)) => MediaList::Failed(message),
         }
     })
+}
+
+/// The Host's device position: the OS is asked once per call, on a blocking thread, and the answer
+/// may take up to [`platform::geolocation::TIMEOUT`]. Only the error kind is logged, never the
+/// coordinates.
+pub fn current_position()
+-> Arc<dyn Fn() -> DialogFuture<Result<GeoPosition, PositionError>> + Send + Sync> {
+    Arc::new(|| -> DialogFuture<Result<GeoPosition, PositionError>> {
+        Box::pin(async {
+            let answer = tokio::task::spawn_blocking(|| {
+                platform::geolocation::current_position(platform::geolocation::TIMEOUT)
+            })
+            .await;
+            match answer {
+                Ok(Ok(position)) => Ok(GeoPosition {
+                    latitude: position.latitude,
+                    longitude: position.longitude,
+                    accuracy_m: position.accuracy_m,
+                }),
+                Ok(Err(err)) => {
+                    let kind = position_error(err);
+                    tracing::info!(?kind, "no device position");
+                    Err(kind)
+                }
+                Err(_) => {
+                    tracing::info!("no device position: the lookup thread failed");
+                    Err(PositionError::Unavailable)
+                }
+            }
+        })
+    })
+}
+
+/// The UI's error kind of a platform position error. A position the OS reports as not a place on
+/// the Earth counts as unavailable.
+fn position_error(err: platform::geolocation::GeoError) -> PositionError {
+    use platform::geolocation::GeoError;
+    match err {
+        GeoError::Unsupported => PositionError::Unsupported,
+        GeoError::Denied => PositionError::Denied,
+        GeoError::Timeout => PositionError::Timeout,
+        GeoError::Unavailable(_) | GeoError::Invalid => PositionError::Unavailable,
+    }
 }
 
 /// The Host's bug report upload: the recent logs of `log_dir` with the text and the ids of the
