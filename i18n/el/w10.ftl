@@ -37,3 +37,6 @@ w10-video-mute = Σίγαση
 w10-video-unmute = Άρση σίγασης
 w10-voice-cancel = Ακύρωση
 w10-voice-send = Αποστολή
+w10-update-check = Έλεγχος για ενημέρωση
+w10-update-up-to-date = Δεν υπάρχει διαθέσιμη ενημέρωση.
+w10-update-failed = Παρουσιάστηκε σφάλμα ({ $errorDetail }).

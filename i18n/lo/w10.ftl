@@ -34,3 +34,6 @@ w10-video-mute = ປິດສຽງ
 w10-video-unmute = ຍົກເລີກປິດສຽງ
 w10-voice-cancel = ຍົກເລີກ
 w10-voice-send = ສົ່ງ
+w10-update-check = ກວດເບິ່ງເພຶ່ອອັບເດດ
+w10-update-up-to-date = ບໍ່ໄດ້ອັບເດດ.
+w10-update-failed = ພົບຂໍ້ຜິດພາດ ({ $errorDetail }).

@@ -36,3 +36,6 @@ w10-video-mute = Dempen
 w10-video-unmute = Niet dempen
 w10-voice-cancel = Annuleer
 w10-voice-send = Versturen
+w10-update-check = Controleren op updates
+w10-update-up-to-date = Geen update beschikbaar.
+w10-update-failed = Er is een fout opgetreden ({ $errorDetail }).

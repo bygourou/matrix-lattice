@@ -34,3 +34,6 @@ w10-video-mute = Acalar
 w10-video-unmute = Non acalar
 w10-voice-cancel = Cancelar
 w10-voice-send = Enviar
+w10-update-check = Comprobar actualización
+w10-update-up-to-date = Sen actualizacións.
+w10-update-failed = Houbo un erro ({ $errorDetail }).

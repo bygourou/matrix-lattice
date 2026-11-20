@@ -34,7 +34,7 @@ use crate::display_prefs::DisplayPrefs;
 use crate::extensions::{ExtCtx, Extensions, SpaceBarTarget, UserMenuTarget};
 use crate::host::{
     ClipboardImage, Host, HostEvent, HostNotification, HostPlayback, HostRecording, MediaKind,
-    MediaList, RageshakeReport, RecordedVoice, WindowGeometry, WindowInit,
+    MediaList, RageshakeReport, RecordedVoice, UpdateOffer, WindowGeometry, WindowInit,
 };
 use crate::keymap::{self, Action};
 use crate::permalink;
@@ -55,6 +55,7 @@ use crate::screens::user_settings::appearance::{
     FONT_SCALE_KEY, HIGH_CONTRAST_KEY, Prefs, THEME_KEY,
 };
 use crate::screens::user_settings::desktop::{self, DesktopHost};
+use crate::screens::user_settings::help::UpdateStatus;
 use crate::screens::user_settings::voice;
 use crate::t;
 use crate::theme::{self, Mode, Variant};
@@ -84,6 +85,9 @@ const VOICE_TICK: Duration = Duration::from_millis(100);
 
 /// The tick of a playing video: about 30 frames a second.
 const VIDEO_TICK: Duration = Duration::from_millis(33);
+
+/// How often the app looks for an update, once the first check at start is done.
+const UPDATE_INTERVAL: Duration = Duration::from_secs(60 * 60);
 
 /// A core event receiver subscribed when the app is built, before its first command, so that
 /// the events answering the first commands are not lost. Taken once by the event stream.
@@ -306,6 +310,18 @@ pub enum Message {
     /// The presence timer ticked: sends the automatic presence, and restarts the sync after the
     /// machine slept.
     PresenceTick,
+    /// The hourly update check timer ticked (see [`UPDATE_INTERVAL`]).
+    UpdateTick,
+    /// The update check answered. `manual` tells whether the user asked for it: only then does
+    /// the Help tab show the outcome of a success or a failure.
+    UpdateChecked {
+        manual: bool,
+        result: Result<Option<UpdateOffer>, String>,
+    },
+    /// The install answered: `Ok` quits the app, which the app relaunches.
+    UpdateInstalled(Result<(), String>),
+    /// Installs the offered version (its version string), from the toast or the Help tab.
+    InstallUpdate(String),
     /// A message for the misc screen.
     Misc(screens::misc::Message),
     /// A message for the call screen.
@@ -444,6 +460,18 @@ pub struct App {
     presence: PresenceController,
     /// Notices a resume after the machine slept, to restart the sync.
     resume: ResumeDetector,
+    /// The update status, `None` when the host has no updates. The Help tab shows it.
+    update: Option<UpdateStatus>,
+    /// Whether the first update check ran: it runs at the first entry into the shell.
+    update_started: bool,
+    /// The version the last update toast was raised for, so that each version gets one toast.
+    update_toasted: Option<String>,
+    /// The last offer the manifest made, kept apart from the status: an install checks it.
+    update_offer: Option<UpdateOffer>,
+    /// Whether a check is running: at most one runs at a time.
+    update_in_flight: bool,
+    /// Whether a manual check asked while an automatic one ran: its answer counts as manual.
+    update_manual_pending: bool,
 }
 
 impl std::fmt::Debug for App {
@@ -636,8 +664,16 @@ impl App {
             system_variant,
             presence: PresenceController::new(Instant::now()),
             resume: ResumeDetector::new(SystemTime::now()),
+            update: None,
+            update_started: false,
+            update_toasted: None,
+            update_offer: None,
+            update_in_flight: false,
+            update_manual_pending: false,
         };
         app.user_settings.set_rageshake(app.host.rageshake_enabled);
+        let update = app.host.updates_enabled.then_some(UpdateStatus::Idle);
+        app.set_update_status(update);
         app.composer
             .set_spell_checker(Some(app.host.spell_check.clone()));
         app.thread_composer
@@ -774,7 +810,14 @@ impl App {
             let _ = tokio::task::spawn_blocking(emoji_picker::data::prewarm).await;
         })
         .discard();
-        Task::batch([prewarm, self.flush()])
+        // The first update check runs once, at the first entry into the shell.
+        let update = if self.update_started {
+            Task::none()
+        } else {
+            self.update_started = true;
+            self.check_for_update(false)
+        };
+        Task::batch([prewarm, update, self.flush()])
     }
 
     /// Applies an appearance setting that a core event carries (answer or change) to the
@@ -1319,6 +1362,13 @@ impl App {
                 }
                 Task::none()
             }
+            Message::UpdateTick => self.check_for_update(false),
+            Message::UpdateChecked { manual, result } => {
+                self.update_checked(manual, result);
+                Task::none()
+            }
+            Message::UpdateInstalled(result) => self.update_installed(result),
+            Message::InstallUpdate(version) => self.install_update(version),
             Message::PresenceTick => {
                 if self.screen == Screen::Shell {
                     let state = self.presence.tick(Instant::now());
@@ -3077,6 +3127,8 @@ impl App {
                     Task::none()
                 })
             }
+            screens::user_settings::Intent::CheckForUpdate => self.check_for_update(true),
+            screens::user_settings::Intent::InstallUpdate(version) => self.install_update(version),
             screens::user_settings::Intent::PickKeysFile => {
                 let pick = (self.host.pick_files)(t!("w11-encryption-import-pick-title"));
                 Task::perform(pick, Message::KeysImportPicked)
@@ -3640,6 +3692,123 @@ impl App {
         })
     }
 
+    /// Sets the update status, here and in the Help tab. `None` when the host has no updates.
+    fn set_update_status(&mut self, status: Option<UpdateStatus>) {
+        self.user_settings.set_update(status.clone());
+        self.update = status;
+    }
+
+    /// Looks for an update. A manual check shows Checking in the Help tab, then its outcome. An
+    /// automatic one (at start, then hourly) leaves the status alone unless it finds an update.
+    /// At most one check runs: a manual ask during a running check waits for its answer, which
+    /// then counts as manual. Nothing runs while the host has no updates or an install runs.
+    fn check_for_update(&mut self, manual: bool) -> Task<Message> {
+        if matches!(self.update, None | Some(UpdateStatus::Installing)) {
+            return Task::none();
+        }
+        if self.update_in_flight {
+            if manual {
+                self.update_manual_pending = true;
+                self.set_update_status(Some(UpdateStatus::Checking));
+            }
+            return Task::none();
+        }
+        if manual {
+            self.set_update_status(Some(UpdateStatus::Checking));
+        }
+        self.update_in_flight = true;
+        let check = (self.host.check_update)();
+        Task::perform(check, move |result| Message::UpdateChecked {
+            manual,
+            result,
+        })
+    }
+
+    /// Applies the answer of a check. An offered version raises one sticky toast per version.
+    /// A failure shows in the Help tab only when the user asked for the check. An answer that
+    /// arrives while an install runs changes nothing but the check's own flags.
+    fn update_checked(&mut self, manual: bool, result: Result<Option<UpdateOffer>, String>) {
+        self.update_in_flight = false;
+        let manual = manual || std::mem::take(&mut self.update_manual_pending);
+        if self.update == Some(UpdateStatus::Installing) {
+            return;
+        }
+        match result {
+            Ok(Some(offer)) => {
+                if self.update_toasted.as_deref() != Some(offer.version.as_str()) {
+                    self.update_toasted = Some(offer.version.clone());
+                    self.push_update_toast(&offer.version);
+                }
+                self.update_offer = Some(offer.clone());
+                self.set_update_status(Some(UpdateStatus::Available(offer)));
+            }
+            Ok(None) => {
+                // The manifest withdrew the offer: the Restart button must not outlive it.
+                self.update_offer = None;
+                if manual {
+                    self.set_update_status(Some(UpdateStatus::UpToDate));
+                } else if matches!(self.update, Some(UpdateStatus::Available(_))) {
+                    self.set_update_status(Some(UpdateStatus::Idle));
+                }
+            }
+            Err(error) if manual => self.set_update_status(Some(UpdateStatus::Failed(error))),
+            Err(error) => tracing::warn!("update check failed: {error}"),
+        }
+    }
+
+    /// Raises the sticky update toast, with the Restart to update action for `version`.
+    fn push_update_toast(&mut self, version: &str) {
+        let id = self.next_toast_id;
+        self.next_toast_id = self.next_toast_id.wrapping_add(1);
+        let text = t!(
+            "w10-update-toast",
+            version = version,
+            brand = brand::APP_NAME
+        );
+        let restart =
+            Message::ToastAction(id, Box::new(Message::InstallUpdate(version.to_owned())));
+        self.shell.push_toast(
+            Toast::new(id, Kind::Info, text)
+                .action(t!("w10-update-restart"), restart)
+                .duration(None),
+        );
+    }
+
+    /// Installs `version`, when it is the version offered. The host installs it, then answers
+    /// with [`Message::UpdateInstalled`].
+    fn install_update(&mut self, version: String) -> Task<Message> {
+        if self.update == Some(UpdateStatus::Installing) {
+            return Task::none();
+        }
+        let offered = self
+            .update_offer
+            .as_ref()
+            .is_some_and(|offer| offer.version == version);
+        if !offered {
+            self.info_toast(t!("w10-update-none"));
+            return Task::none();
+        }
+        self.set_update_status(Some(UpdateStatus::Installing));
+        let install = (self.host.install_update)(version);
+        Task::perform(install, Message::UpdateInstalled)
+    }
+
+    /// Applies the answer of an install: a success quits the app, which relaunches it; a failure
+    /// shows the error in the Help tab and as a toast.
+    fn update_installed(&mut self, result: Result<(), String>) -> Task<Message> {
+        match result {
+            Ok(()) => {
+                self.flush_drafts();
+                iced::exit()
+            }
+            Err(error) => {
+                self.error_toast(t!("w10-update-install-failed", error = error.as_str()));
+                self.set_update_status(Some(UpdateStatus::Failed(error)));
+                Task::none()
+            }
+        }
+    }
+
     /// Opens the create-a-room dialog and focuses its name field.
     fn open_create_room(&mut self) -> Task<Message> {
         self.open_dialog(Overlay::CreateRoom, |dialogs| {
@@ -3994,6 +4163,9 @@ impl App {
             }
             subs.push(iced::event::listen_with(user_activity));
             subs.push(iced::time::every(PRESENCE_TICK).map(|_| Message::PresenceTick));
+            if self.update.is_some() {
+                subs.push(iced::time::every(UPDATE_INTERVAL).map(|_| Message::UpdateTick));
+            }
             // The bar and the playing tile move only while a recording or a playback runs.
             if self.recording.is_some() || self.playback.is_some() {
                 subs.push(iced::time::every(VOICE_TICK).map(|_| Message::AudioTick));
@@ -7769,6 +7941,219 @@ mod tests {
                 "close {close}: {commands:?}"
             );
         }
+    }
+
+    /// An app whose host has updates: the status starts Idle.
+    fn update_app() -> App {
+        let host = Host {
+            updates_enabled: true,
+            ..Host::default()
+        };
+        App::with_host(None, host)
+    }
+
+    fn offer(version: &str) -> UpdateOffer {
+        UpdateOffer {
+            version: version.to_owned(),
+            notes: None,
+        }
+    }
+
+    #[test]
+    fn update_found_raises_one_toast_per_version() {
+        let mut app = update_app();
+        let before = app.next_toast_id;
+        let found = |version: &str| Message::UpdateChecked {
+            manual: false,
+            result: Ok(Some(offer(version))),
+        };
+        let _ = app.update(found("2.0.0"));
+        assert_eq!(app.next_toast_id, before + 1);
+        let _ = app.update(found("2.0.0"));
+        assert_eq!(app.next_toast_id, before + 1);
+        let _ = app.update(found("2.0.1"));
+        assert_eq!(app.next_toast_id, before + 2);
+        assert_eq!(app.update, Some(UpdateStatus::Available(offer("2.0.1"))));
+    }
+
+    #[test]
+    fn automatic_check_failure_keeps_status() {
+        let mut app = update_app();
+        let _ = app.update(Message::UpdateChecked {
+            manual: false,
+            result: Err("offline".to_owned()),
+        });
+        assert_eq!(app.update, Some(UpdateStatus::Idle));
+    }
+
+    #[test]
+    fn manual_check_failure_shows_error() {
+        let mut app = update_app();
+        let _ = app.update(Message::UpdateChecked {
+            manual: true,
+            result: Err("offline".to_owned()),
+        });
+        assert_eq!(app.update, Some(UpdateStatus::Failed("offline".to_owned())));
+    }
+
+    #[test]
+    fn install_ignored_without_matching_offer() {
+        let mut app = update_app();
+        let _ = app.update(Message::UpdateChecked {
+            manual: false,
+            result: Ok(Some(offer("2.0.0"))),
+        });
+        let _ = app.update(Message::InstallUpdate("1.0.0".to_owned()));
+        assert_eq!(app.update, Some(UpdateStatus::Available(offer("2.0.0"))));
+    }
+
+    #[test]
+    fn installed_update_saves_drafts_before_quitting() {
+        let (mut app, mut endpoint) = app_in_thread();
+        app.composer.set_text_unchecked("room draft");
+        let _ = sent(&mut endpoint);
+        app.set_update_status(Some(UpdateStatus::Installing));
+        let _ = app.update(Message::UpdateInstalled(Ok(())));
+        let commands = sent(&mut endpoint);
+        assert!(saves_draft(&commands, "room draft", None), "{commands:?}");
+    }
+
+    #[test]
+    fn failed_install_shows_the_error() {
+        let mut app = update_app();
+        app.set_update_status(Some(UpdateStatus::Installing));
+        let toasts = app.next_toast_id;
+        let _ = app.update(Message::UpdateInstalled(Err("disk full".to_owned())));
+        assert_eq!(
+            app.update,
+            Some(UpdateStatus::Failed("disk full".to_owned()))
+        );
+        // The error toast is one more toast pushed (the shell keeps its queue private).
+        assert_eq!(app.next_toast_id, toasts + 1);
+    }
+
+    /// Starts an automatic check, which stays in flight: its answer is sent by the test.
+    fn start_automatic_check(app: &mut App) {
+        let _ = app.check_for_update(false);
+        assert!(app.update_in_flight);
+    }
+
+    #[test]
+    fn check_ignored_while_installing() {
+        let mut app = update_app();
+        app.set_update_status(Some(UpdateStatus::Installing));
+        let _ = app.update(Message::UpdateTick);
+        assert!(!app.update_in_flight);
+        assert_eq!(app.update, Some(UpdateStatus::Installing));
+    }
+
+    #[test]
+    fn manual_check_during_automatic_waits_for_it() {
+        let mut app = update_app();
+        start_automatic_check(&mut app);
+        let _ = app.check_for_update(true);
+        assert_eq!(app.update, Some(UpdateStatus::Checking));
+        assert!(app.update_manual_pending);
+        // Still one check in flight: the answer counts as manual.
+        let _ = app.update(Message::UpdateChecked {
+            manual: false,
+            result: Ok(None),
+        });
+        assert_eq!(app.update, Some(UpdateStatus::UpToDate));
+        assert!(!app.update_in_flight);
+        assert!(!app.update_manual_pending);
+    }
+
+    #[test]
+    fn stale_answer_ignored_while_installing() {
+        let mut app = update_app();
+        app.set_update_status(Some(UpdateStatus::Installing));
+        let _ = app.update(Message::UpdateChecked {
+            manual: false,
+            result: Ok(Some(offer("2.0.0"))),
+        });
+        assert_eq!(app.update, Some(UpdateStatus::Installing));
+    }
+
+    #[test]
+    fn second_install_ignored_while_installing() {
+        let mut app = update_app();
+        let _ = app.update(Message::UpdateChecked {
+            manual: false,
+            result: Ok(Some(offer("2.0.0"))),
+        });
+        let _ = app.update(Message::InstallUpdate("2.0.0".to_owned()));
+        assert_eq!(app.update, Some(UpdateStatus::Installing));
+        let toasts = app.next_toast_id;
+        let _ = app.update(Message::InstallUpdate("2.0.0".to_owned()));
+        assert_eq!(app.update, Some(UpdateStatus::Installing));
+        assert_eq!(app.next_toast_id, toasts, "no notice for a second install");
+    }
+
+    #[test]
+    fn automatic_no_update_withdraws_offer() {
+        let mut app = update_app();
+        let _ = app.update(Message::UpdateChecked {
+            manual: false,
+            result: Ok(Some(offer("2.0.0"))),
+        });
+        let _ = app.update(Message::UpdateChecked {
+            manual: false,
+            result: Ok(None),
+        });
+        assert_eq!(app.update, Some(UpdateStatus::Idle));
+        assert_eq!(app.update_offer, None);
+    }
+
+    #[test]
+    fn install_after_failed_check_uses_last_offer() {
+        let mut app = update_app();
+        let _ = app.update(Message::UpdateChecked {
+            manual: false,
+            result: Ok(Some(offer("2.0.0"))),
+        });
+        let _ = app.update(Message::UpdateChecked {
+            manual: true,
+            result: Err("offline".to_owned()),
+        });
+        assert_eq!(app.update, Some(UpdateStatus::Failed("offline".to_owned())));
+        let _ = app.update(Message::InstallUpdate("2.0.0".to_owned()));
+        assert_eq!(app.update, Some(UpdateStatus::Installing));
+    }
+
+    #[test]
+    fn install_without_offer_shows_notice() {
+        let mut app = update_app();
+        let toasts = app.next_toast_id;
+        let _ = app.update(Message::InstallUpdate("2.0.0".to_owned()));
+        assert_eq!(app.update, Some(UpdateStatus::Idle));
+        assert_eq!(app.next_toast_id, toasts + 1);
+    }
+
+    #[test]
+    fn first_check_runs_once_on_shell() {
+        let mut app = update_app();
+        let _ = app.enter_shell();
+        assert!(app.update_started);
+        assert!(app.update_in_flight);
+        // Leave the shell and come back: no second check is started by the entry.
+        app.update_in_flight = false;
+        app.screen = Screen::Auth;
+        let _ = app.enter_shell();
+        assert!(!app.update_in_flight);
+    }
+
+    #[test]
+    fn status_reaches_user_settings() {
+        let mut app = update_app();
+        let _ = app.update(Message::UpdateChecked {
+            manual: false,
+            result: Ok(Some(offer("2.0.0"))),
+        });
+        assert_eq!(
+            app.user_settings.update_status(),
+            Some(&UpdateStatus::Available(offer("2.0.0")))
+        );
     }
 
     #[test]

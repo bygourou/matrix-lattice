@@ -243,4 +243,11 @@ w10-video-failed = Cette vidéo n’a pas pu être lue.
 w10-voice-recording = Enregistrement…
 w10-voice-cancel = Annuler
 w10-voice-send = Envoyer
+# Mises à jour (M6b) : section de l’onglet Aide, et notification d’une nouvelle version.
+w10-update-section = Mises à jour
+w10-update-available = La version { $version } est disponible.
+w10-update-restart = Redémarrer pour mettre à jour
+w10-update-install-failed = Impossible d’installer la mise à jour : { $error }
+w10-update-toast = La version { $version } de { $brand } est disponible.
+w10-update-none = Aucune mise à jour n’est disponible pour l’instant.
 w10-rageshake-failed = Impossible d’envoyer les journaux : { $error }
