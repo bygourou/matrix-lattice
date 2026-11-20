@@ -619,8 +619,18 @@ platform): small commits, expect main merged back often.
   servers-in-room, notifications, widgets, settings or crypto tools; Escape typed in the content
   editor goes back and drops the form (iced's text_editor does not capture Escape); unreadable
   state events are omitted.
-- [ ] **F63 High-contrast theme** (5.14); Element custom theme JSON import only if W10's theme
+- [x] **F63 High-contrast theme** (5.14); Element custom theme JSON import only if W10's theme
   model (10.14) does not already cover it (reuse it, don't fork it).
+  Done: high contrast was already built by W5 (Compound `light_hc`/`dark_hc`, Appearance switch);
+  ticked in 5.14. Element custom theme JSON (`name`, `is_dark`, `colors`, `compound`) imports in
+  Settings → Themes beside our JSON and CSS (`theme/custom/element.rs`): `is_dark` true/false seeds
+  the 310 primitive colours of the dark/light base (aliases keep following), then legacy `colors`
+  mapped best-effort (accent, primary, warning, timeline and sidebar colours), then `compound`
+  `--cpd-*` tokens; unknown tokens counted like the CSS import; the converted JSON is capped.
+  Gaps: `fonts` and `username-colors`/`avatar-background-colors` ignored; compound keys apply in
+  key order (no order-preserving JSON map), only matters for duplicate keys; semantic aliases that
+  differ between light and dark (action gradient stops) follow the app's base, not `is_dark`;
+  `source_url` not kept, so no re-download.
 - [ ] **F64 Misc screens** (6.15 minus rageshake): welcome/home page, About (version, licence,
   links), feedback link; then the open gaps of 6.7 right panel and 6.10c media dialogs.
 - [ ] **F65 Small gaps**: edit-history diff view; poll end accepted only from the poll creator or a

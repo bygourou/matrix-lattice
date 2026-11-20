@@ -8,6 +8,7 @@
 //! elements-modding mod are bundled ([`bundled`]).
 
 pub mod css;
+pub mod element;
 pub mod image;
 
 use std::fs;

@@ -28,7 +28,8 @@ use crate::registry::{Page, PageMsg, PageView};
 /// `delete_confirm` (the question before a delete), `import_error` (a pasted text that is not a
 /// theme), `image_blur` (the blurred background switched on for the next image), `image_error`
 /// (a picked image that does not decode), `image_palette` (a theme made from a picture, added with
-/// its background), `error` (the core refuses a change) and `empty` (no theme at all).
+/// its background), `import_element` (a pasted theme in the Element format), `error` (the core
+/// refuses a change) and `empty` (no theme at all).
 pub fn page() -> Page {
     Page {
         name: "extras_themes",
@@ -43,6 +44,7 @@ pub fn page() -> Page {
             "rename",
             "delete_confirm",
             "import_error",
+            "import_element",
             "image_blur",
             "image_error",
             "image_palette",
@@ -55,9 +57,8 @@ pub fn page() -> Page {
 fn build(fixture: &str) -> Box<dyn PageView> {
     let themes = match fixture {
         "empty" => Vec::new(),
-        "defaults" | "off" | "loading" | "import_error" | "image_blur" | "image_error" => {
-            fixtures::themes_defaults()
-        }
+        "defaults" | "off" | "loading" | "import_error" | "import_element" | "image_blur"
+        | "image_error" => fixtures::themes_defaults(),
         "long" => fixtures::themes_long(),
         _ => fixtures::themes_enabled(),
     };
@@ -107,8 +108,21 @@ fn build(fixture: &str) -> Box<dyn PageView> {
         );
         screen(&mut page, Message::Themes(themes::Message::ImportPaste));
     }
+    if fixture == "import_element" {
+        screen(
+            &mut page,
+            Message::Themes(themes::Message::PasteInput(ThemeText(
+                ELEMENT_THEME.to_owned(),
+            ))),
+        );
+        screen(&mut page, Message::Themes(themes::Message::ImportPaste));
+    }
     Box::new(page)
 }
+
+/// A pasted theme in the Element format (`custom_themes`): legacy and compound colours, and one
+/// unknown compound token that the import reports.
+const ELEMENT_THEME: &str = r##"{"name":"Element Dusk","is_dark":true,"colors":{"accent-color":"#7af","timeline-background-color":"#1ab"},"compound":{"--cpd-color-text-primary":"#cce","--cpd-color-nope":"#000"},"fonts":{"inter":"Inter"}}"##;
 
 /// Applies a screen message, then answers the commands it queued.
 fn screen(page: &mut ThemesPage, message: Message) {
@@ -418,6 +432,19 @@ mod tests {
         assert!(add.is_some(), "{log:?}");
         assert!(background.is_some(), "{log:?}");
         assert!(add < background, "{log:?}");
+    }
+
+    #[test]
+    fn import_element_fixture_adds_the_element_theme() {
+        let mut page = build("import_element");
+        let log = page.take_log();
+        assert!(
+            log.iter()
+                .any(|line| line.contains("AddTheme") && line.contains("Element Dusk")),
+            "{log:?}"
+        );
+        let out = dump("import_element");
+        assert!(out.contains("Unknown tokens ignored: 1."), "{out}");
     }
 
     #[test]
