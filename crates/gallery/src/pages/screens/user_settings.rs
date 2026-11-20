@@ -50,7 +50,7 @@ use crate::registry::{Page, PageMsg, PageView};
 /// notifications; `notifications_long`: twelve keywords and twelve addresses;
 /// `notifications_change_failed`: a default is refused, shown back as it was stored, with the
 /// error line), the Labs tab (`labs`: the developer switches as stored; `labs_failed`: the reads
-/// fail), the Help & About tab (`help`: the version and the copy button; `help_rageshake`: the same with the Bug reporting section; `help_update_available`: the Updates section with a newer version and its restart button; `help_update_failed`: the Updates section after a failed check), the Security & Privacy tab (`security`: three ignored users;
+/// fail), the Help & About tab (`help`: the version and the copy button; `help_rageshake`: the same with the Bug reporting section; `help_update_available`: the Updates section with a newer version and its restart button; `help_update_failed`: the Updates section after a failed check; `help_long_homeserver`: the Advanced section with a homeserver URL too long for one line), the Security & Privacy tab (`security`: three ignored users;
 /// `security_loading`: no answer yet; `security_empty`: no ignored user; `security_failed`: the
 /// load fails; `security_long`: twelve ignored users; `security_unignoring`: the first user's
 /// unignore is in flight; `security_unignore_failed`: that unignore was refused;
@@ -116,6 +116,7 @@ pub fn page() -> Page {
             "help_update_failed",
             "help_update_checking",
             "help_update_installing",
+            "help_long_homeserver",
             "preferences",
             "preferences_loading",
             "preferences_failed",
@@ -189,6 +190,18 @@ fn build(fixture: &str) -> Box<dyn PageView> {
     // The bug reporting section shows only when a bug report server is configured.
     state.set_rageshake(fixture == "help_rageshake");
     state.set_update(update_status(fixture));
+    // The Advanced section of the Help tab shows the homeserver of the account.
+    if fixture.starts_with("help") {
+        let homeserver = if fixture == "help_long_homeserver" {
+            fixtures::LONG_HOMESERVER
+        } else {
+            fixtures::HOMESERVER
+        };
+        state.on_event(&Event::Session(SessionEvt::LoggedIn {
+            request: RequestId::next(),
+            account: fixtures::account(homeserver),
+        }));
+    }
     if matches!(fixture, "security_invites" | "security_invites_busy") {
         state.set_invites(fixtures::invites());
     }
@@ -207,7 +220,8 @@ fn build(fixture: &str) -> Box<dyn PageView> {
         | "help_update_available"
         | "help_update_failed"
         | "help_update_checking"
-        | "help_update_installing" => Some(Section::Help),
+        | "help_update_installing"
+        | "help_long_homeserver" => Some(Section::Help),
         "preferences"
         | "preferences_loading"
         | "preferences_failed"
@@ -1666,6 +1680,31 @@ mod tests {
         let out = dump("help_update_installing");
         assert!(out.contains("Downloading update…"), "{out}");
         assert!(!out.contains("Restart to update"), "{out}");
+    }
+
+    #[test]
+    fn help_shows_the_links_the_licence_and_the_homeserver() {
+        let out = dump("help");
+        assert!(out.contains("FAQ"), "{out}");
+        assert!(out.contains("Source code"), "{out}");
+        assert!(out.contains("Report an issue"), "{out}");
+        assert!(out.contains("Keyboard shortcuts"), "{out}");
+        assert!(
+            out.contains("GNU Affero General Public License v3.0"),
+            "{out}"
+        );
+        assert!(out.contains("Read the full licence"), "{out}");
+        assert!(
+            out.contains("Homeserver: https://matrix.example.org"),
+            "{out}"
+        );
+    }
+
+    #[test]
+    fn help_long_homeserver_shows_the_whole_url() {
+        let out = dump("help_long_homeserver");
+        assert!(out.contains(fixtures::LONG_HOMESERVER), "{out}");
+        assert!(out.contains("Advanced"), "{out}");
     }
 
     #[test]

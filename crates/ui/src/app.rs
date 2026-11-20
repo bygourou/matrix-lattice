@@ -11,6 +11,7 @@ use std::time::{Duration, Instant, SystemTime};
 use futures_util::stream::{self, Stream, StreamExt};
 use iced::keyboard::{self, Key};
 use iced::{Element, Point, Rectangle, Size, Subscription, Task, window};
+use lattice_core::api::crypto::BackupStatus;
 use lattice_core::api::extras::{THEME_MAX_BYTES, ThemeText};
 use lattice_core::api::media::{MediaCmd, MediaEvt, MediaRef};
 use lattice_core::api::rooms::{
@@ -45,10 +46,12 @@ use crate::screens::dialogs::Finished;
 use crate::screens::dialogs::create_room::Outcome as CreateRoomOutcome;
 use crate::screens::dialogs::devtools::Outcome as DevtoolsOutcome;
 use crate::screens::dialogs::explore_rooms::Outcome as ExploreRoomsOutcome;
+use crate::screens::dialogs::feedback::Outcome as FeedbackOutcome;
 use crate::screens::dialogs::quick_switcher::Outcome as SwitcherOutcome;
 use crate::screens::dialogs::rageshake::Outcome as RageshakeOutcome;
 use crate::screens::dialogs::room_preview::Outcome as RoomPreviewOutcome;
 use crate::screens::dialogs::share_room::Outcome as ShareRoomOutcome;
+use crate::screens::dialogs::sign_out::Outcome as SignOutOutcome;
 use crate::screens::dialogs::start_dm::Outcome as StartDmOutcome;
 use crate::screens::extras::autocorrect::ComposerSlot;
 use crate::screens::room::tiles::VoiceAction;
@@ -165,6 +168,12 @@ pub enum Overlay {
     /// The developer tools dialog of a room: its state and account data, opened by `/devtools`
     /// (`screens::dialogs::devtools`).
     Devtools,
+    /// The feedback dialog: the issue tracker, and the debug logs when bug reports are configured
+    /// (`screens::dialogs::feedback`).
+    Feedback,
+    /// The sign-out dialog: a confirmation, or a warning about the encrypted messages when key
+    /// backup is not active (`screens::dialogs::sign_out`).
+    SignOut,
     /// The settings of one room or space (`screens::room_settings`).
     RoomSettings,
     /// A message dialog: forward, view source, report, or create or end a poll
@@ -786,6 +795,7 @@ impl App {
                 self.dialogs.start_dm.close();
                 self.dialogs.explore_rooms.close();
                 self.dialogs.room_preview.close();
+                self.dialogs.sign_out.close();
                 self.room_settings.close();
                 self.user_settings.close();
                 self.spaces.reset();
@@ -1114,6 +1124,18 @@ impl App {
                 if let Event::Session(SessionEvt::OwnProfile { display_name, .. }) = &event {
                     self.own_name = display_name.clone();
                 }
+                // The home page greets the session: its user and display name, none after the logout.
+                if matches!(
+                    event,
+                    Event::Session(
+                        SessionEvt::Restored { .. }
+                            | SessionEvt::LoggedIn { .. }
+                            | SessionEvt::LoggedOut { .. }
+                            | SessionEvt::OwnProfile { .. }
+                    )
+                ) {
+                    self.room.set_me(self.session_me());
+                }
                 self.server_info.on_event(&event);
                 self.auth.on_event(&event);
                 self.shell.on_event(&event);
@@ -1159,6 +1181,8 @@ impl App {
             }
             Message::CoreStopped => {
                 self.core_stopped = true;
+                // A logout in flight will not be answered: the sign-out dialog stops waiting.
+                self.dialogs.sign_out.core_stopped();
                 tracing::error!("the core has stopped");
                 Task::none()
             }
@@ -1448,6 +1472,19 @@ impl App {
                     Some(Overlay::Devtools) => {
                         self.dialogs.devtools.close();
                         self.overlay = None;
+                    }
+                    Some(Overlay::Feedback) => {
+                        self.dialogs.feedback.cancel();
+                        if !self.dialogs.feedback.is_open() {
+                            self.overlay = None;
+                        }
+                    }
+                    // Refused while signing out: the dialog stays open.
+                    Some(Overlay::SignOut) => {
+                        self.dialogs.sign_out.cancel();
+                        if !self.dialogs.sign_out.is_open() {
+                            self.overlay = None;
+                        }
                     }
                     // The dialog decides: it cancels the flow, and its close intent (flushed
                     // after this message) hides it. While a recovery key is shown, it stays.
@@ -3526,6 +3563,22 @@ impl App {
                     .update(screens::user_settings::Message::Select(section));
                 self.overlay = Some(Overlay::UserSettings);
             }
+            // Another dialog stays: the feedback dialog is only opened over the shell.
+            Intent::OpenFeedback if self.overlay.is_some() => {}
+            Intent::OpenFeedback => {
+                self.dialogs.feedback.open(self.host.rageshake_enabled);
+                self.overlay = Some(Overlay::Feedback);
+            }
+            Intent::OpenSignOut if self.overlay.is_some() => {}
+            Intent::OpenSignOut => {
+                // Without a known backup state, the warning is shown: it is the safe side.
+                let backup_active = self
+                    .shell
+                    .crypto()
+                    .is_some_and(|crypto| matches!(crypto.backup, BackupStatus::Enabled));
+                self.dialogs.sign_out.open(backup_active);
+                self.overlay = Some(Overlay::SignOut);
+            }
             Intent::OpenVerification => self.open_verification(Entry::VerifyDevice),
             Intent::OpenRecoverySetup => self.open_verification(Entry::SetUpRecovery),
             Intent::OpenRecoveryEnter => self.open_verification(Entry::EnterRecoveryKey),
@@ -3691,6 +3744,16 @@ impl App {
         }
         self.overlay = Some(overlay);
         open(&mut self.dialogs).map(Message::Dialogs)
+    }
+
+    /// The session the home page greets: the own user and display name, while a session runs.
+    /// `own_user` outlives a logout and `own_device` does not, so the device says whether one runs.
+    fn session_me(&self) -> Option<screens::room::home::Me> {
+        let user_id = self.own_device.as_ref().and(self.own_user.as_ref())?;
+        Some(screens::room::home::Me {
+            user_id: user_id.clone(),
+            name: self.own_name.clone(),
+        })
     }
 
     /// Uploads the debug logs the dialog asked for, with the ids of the session. The host is
@@ -3888,6 +3951,22 @@ impl App {
             Finished::ShareRoom(ShareRoomOutcome::Closed) => (Overlay::ShareRoom, None),
             Finished::Rageshake(RageshakeOutcome::Closed) => (Overlay::Rageshake, None),
             Finished::Devtools(DevtoolsOutcome::Closed) => (Overlay::Devtools, None),
+            // The debug logs are asked for from the feedback dialog: its place is taken by them.
+            Finished::Feedback(FeedbackOutcome::DebugLogs) => {
+                self.dialogs.rageshake.open();
+                self.overlay = Some(Overlay::Rageshake);
+                return Task::none();
+            }
+            Finished::Feedback(FeedbackOutcome::Closed) => (Overlay::Feedback, None),
+            Finished::SignOut(SignOutOutcome::Closed) => (Overlay::SignOut, None),
+            // Set up key backup first: the sign-out dialog is replaced by the encryption settings.
+            Finished::SignOut(SignOutOutcome::SetUpBackup) => {
+                self.overlay = None;
+                self.open_intent(screens::shell::Intent::OpenUserSettingsAt(
+                    screens::user_settings::Section::Encryption,
+                ));
+                return Task::none();
+            }
         };
         if self.overlay == Some(overlay) {
             self.overlay = None;
@@ -4016,6 +4095,22 @@ impl App {
                     .dialog(|m| Message::Dialogs(screens::dialogs::Message::Devtools(m)));
                 modal::modal(base, dialog, Some(Message::CloseOverlay))
             }
+            Some(Overlay::Feedback) => {
+                let dialog = self
+                    .dialogs
+                    .feedback
+                    .dialog(|m| Message::Dialogs(screens::dialogs::Message::Feedback(m)));
+                modal::modal(base, dialog, Some(Message::CloseOverlay))
+            }
+            Some(Overlay::SignOut) => {
+                let busy = self.dialogs.sign_out.busy();
+                let dialog = self
+                    .dialogs
+                    .sign_out
+                    .dialog(|m| Message::Dialogs(screens::dialogs::Message::SignOut(m)));
+                // Refused while signing out: the scrim and the close button do nothing then.
+                modal::modal(base, dialog, (!busy).then_some(Message::CloseOverlay))
+            }
             Some(overlay) => {
                 let (title, body): (String, Element<'_, Message>) = match overlay {
                     Overlay::UserSettings => (
@@ -4042,7 +4137,9 @@ impl App {
                     | Overlay::RoomPreview
                     | Overlay::ShareRoom
                     | Overlay::Rageshake
-                    | Overlay::Devtools => (String::new(), iced::widget::Space::new().into()),
+                    | Overlay::Devtools
+                    | Overlay::Feedback
+                    | Overlay::SignOut => (String::new(), iced::widget::Space::new().into()),
                     Overlay::MessageDialog => (
                         self.message_dialogs.title(),
                         self.message_dialogs.view().map(Message::MessageDialogs),
@@ -9631,6 +9728,201 @@ mod tests {
         assert_eq!(app.overlay, Some(Overlay::Rageshake));
         assert!(app.dialogs.rageshake.is_open());
         assert!(!app.user_settings.is_open());
+    }
+
+    #[test]
+    fn feedback_opens_issue_tracker() {
+        let (mut app, mut endpoint) = shell_with_core();
+        app.open_intent(screens::shell::Intent::OpenFeedback);
+        assert_eq!(app.overlay, Some(Overlay::Feedback));
+
+        let _ = app.update(Message::Dialogs(screens::dialogs::Message::Feedback(
+            screens::dialogs::feedback::Message::OpenIssueTracker,
+        )));
+
+        let opened: Vec<String> = sent(&mut endpoint)
+            .into_iter()
+            .filter_map(|command| match command {
+                lattice_core::api::Command::Session(lattice_core::api::SessionCmd::OpenUrl {
+                    url,
+                }) => Some(url),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(opened, vec![format!("{}/issues", brand::APP_URL)]);
+        assert_eq!(
+            app.overlay,
+            Some(Overlay::Feedback),
+            "the dialog stays open"
+        );
+    }
+
+    #[test]
+    fn feedback_escape_closes() {
+        let mut app = App::with_host(None, Host::default());
+        app.open_intent(screens::shell::Intent::OpenFeedback);
+        assert_eq!(app.overlay, Some(Overlay::Feedback));
+
+        let _ = app.update(Message::Escape { captured: false });
+
+        assert_eq!(app.overlay, None);
+        assert!(!app.dialogs.feedback.is_open());
+    }
+
+    #[test]
+    fn feedback_ignored_while_other_overlay_open() {
+        let mut app = App::with_host(None, Host::default());
+        app.open_intent(screens::shell::Intent::OpenUserSettings);
+
+        app.open_intent(screens::shell::Intent::OpenFeedback);
+
+        assert_eq!(app.overlay, Some(Overlay::UserSettings));
+        assert!(!app.dialogs.feedback.is_open());
+    }
+
+    #[test]
+    fn user_menu_sign_out_opens_dialog() {
+        let mut app = App::with_host(None, Host::default());
+
+        let _ = app.update(Message::Shell(screens::shell::Message::OpenSignOut));
+
+        assert_eq!(app.overlay, Some(Overlay::SignOut));
+        assert!(app.dialogs.sign_out.is_open());
+    }
+
+    #[test]
+    fn sign_out_sends_logout_and_ends_on_the_answer() {
+        let (mut app, mut endpoint) = shell_with_core();
+        app.open_intent(screens::shell::Intent::OpenSignOut);
+        let _ = app.update(Message::Dialogs(screens::dialogs::Message::SignOut(
+            screens::dialogs::sign_out::Message::SignOut,
+        )));
+        let requests: Vec<RequestId> = sent(&mut endpoint)
+            .into_iter()
+            .filter_map(|command| match command {
+                Command::Session(SessionCmd::Logout { request }) => Some(request),
+                _ => None,
+            })
+            .collect();
+        let [request] = requests.as_slice() else {
+            panic!("one logout, got {requests:?}");
+        };
+        assert!(app.dialogs.sign_out.busy());
+
+        let _ = app.update(Message::Core(Event::Session(SessionEvt::LoggedOut {
+            request: Some(*request),
+        })));
+
+        assert_eq!(app.overlay, None, "the session is gone: the dialog closes");
+    }
+
+    #[test]
+    fn sign_out_busy_survives_escape_and_close() {
+        let (mut app, _endpoint) = shell_with_core();
+        app.open_intent(screens::shell::Intent::OpenSignOut);
+        let _ = app.update(Message::Dialogs(screens::dialogs::Message::SignOut(
+            screens::dialogs::sign_out::Message::SignOut,
+        )));
+
+        let _ = app.update(Message::Escape { captured: false });
+        let _ = app.update(Message::CloseOverlay);
+
+        assert_eq!(app.overlay, Some(Overlay::SignOut), "still open while busy");
+        assert!(app.dialogs.sign_out.busy());
+    }
+
+    #[test]
+    fn sign_out_core_stopped_gives_the_buttons_back() {
+        let (mut app, _endpoint) = shell_with_core();
+        app.open_intent(screens::shell::Intent::OpenSignOut);
+        let _ = app.update(Message::Dialogs(screens::dialogs::Message::SignOut(
+            screens::dialogs::sign_out::Message::SignOut,
+        )));
+
+        let _ = app.update(Message::CoreStopped);
+
+        assert_eq!(app.overlay, Some(Overlay::SignOut));
+        assert!(!app.dialogs.sign_out.busy(), "the buttons are back");
+    }
+
+    #[test]
+    fn setup_backup_opens_encryption_settings() {
+        let (mut app, mut endpoint) = shell_with_core();
+        app.open_intent(screens::shell::Intent::OpenSignOut);
+
+        let _ = app.update(Message::Dialogs(screens::dialogs::Message::SignOut(
+            screens::dialogs::sign_out::Message::SetUpBackup,
+        )));
+
+        assert_eq!(app.overlay, Some(Overlay::UserSettings));
+        assert!(app.user_settings.is_open());
+        assert!(
+            sent(&mut endpoint)
+                .iter()
+                .any(|command| matches!(command, Command::Settings(SettingsCmd::Get { .. }))),
+            "the Encryption tab reads its settings"
+        );
+    }
+
+    #[test]
+    fn home_greeting_follows_profile_and_logout() {
+        let mut app = App::with_host(None, Host::default());
+        assert_eq!(app.room.greeting(), "Welcome to Lattice");
+
+        let _ = app.update(Message::Core(Event::Session(SessionEvt::Restored {
+            request: RequestId::next(),
+            account: account(),
+        })));
+        assert_eq!(app.room.greeting(), "Welcome alice");
+
+        let _ = app.update(Message::Core(Event::Session(SessionEvt::OwnProfile {
+            request: RequestId::next(),
+            display_name: Some("Alice Martin".to_owned()),
+            avatar: None,
+        })));
+        assert_eq!(app.room.greeting(), "Welcome Alice Martin");
+
+        let _ = app.update(Message::Core(Event::Session(SessionEvt::OwnProfile {
+            request: RequestId::next(),
+            display_name: Some("Alicia".to_owned()),
+            avatar: None,
+        })));
+        assert_eq!(app.room.greeting(), "Welcome Alicia");
+
+        let _ = app.update(Message::Core(Event::Session(SessionEvt::LoggedOut {
+            request: None,
+        })));
+        assert_eq!(app.room.greeting(), "Welcome to Lattice");
+
+        let _ = app.update(Message::Core(Event::Session(SessionEvt::LoggedIn {
+            request: RequestId::next(),
+            account: account(),
+        })));
+        assert_eq!(
+            app.room.greeting(),
+            "Welcome alice",
+            "the name of the last account does not outlive its logout"
+        );
+    }
+
+    #[test]
+    fn feedback_debug_logs_opens_rageshake() {
+        let mut app = App::with_host(
+            None,
+            Host {
+                rageshake_enabled: true,
+                ..Host::default()
+            },
+        );
+        app.open_intent(screens::shell::Intent::OpenFeedback);
+
+        let _ = app.update(Message::Dialogs(screens::dialogs::Message::Feedback(
+            screens::dialogs::feedback::Message::SendDebugLogs,
+        )));
+
+        assert_eq!(app.overlay, Some(Overlay::Rageshake));
+        assert!(app.dialogs.rageshake.is_open());
+        assert!(!app.dialogs.feedback.is_open());
     }
 
     #[test]

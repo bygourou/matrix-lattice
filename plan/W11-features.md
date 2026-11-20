@@ -631,8 +631,19 @@ platform): small commits, expect main merged back often.
   key order (no order-preserving JSON map), only matters for duplicate keys; semantic aliases that
   differ between light and dark (action gradient stops) follow the app's base, not `is_dark`;
   `source_url` not kept, so no re-download.
-- [ ] **F64 Misc screens** (6.15 minus rageshake): welcome/home page, About (version, licence,
+- [x] **F64 Misc screens** (6.15 minus rageshake): welcome/home page, About (version, licence,
   links), feedback link; then the open gaps of 6.7 right panel and 6.10c media dialogs.
+  Done: home page greets with the own avatar (initial) and "Welcome <name>" (localpart, else brand),
+  fed from the app's own profile; Help & About gains links (source, report an issue, keyboard
+  shortcuts tab), AGPL licence, Advanced homeserver URL; user menu gains Feedback (dialog: issue
+  tracker link, "Send debug logs" → rageshake when bug reports are configured) and Sign out (there
+  was no UI sign-out): confirm when key backup is on, Element's lost-messages warning otherwise
+  ("Set up key backup" → Settings Encryption), busy guard, error or core stop gives the buttons back.
+  Pinned messages in the right panel open the room at the event. 6.7 and 6.10c ticked in W6 (stale
+  text fixed; map tiles are W10 M5). Gaps: no identity server line (not in the contract), no access
+  token or clear cache in Help; avatars are initials (the ui loads no own avatar image); the warning
+  variant has no separate Cancel button (dialog footer holds two; X and Escape cancel) and its
+  sign-out button is not red; sign-out strings are ours (Element has no matching keys).
 - [ ] **F65 Small gaps**: edit-history diff view; poll end accepted only from the poll creator or a
   moderator; QR code in Share room.
 - [ ] **F66 Rich text composer** (5.7) on the `wysiwyg` crate; Markdown mode stays the default.

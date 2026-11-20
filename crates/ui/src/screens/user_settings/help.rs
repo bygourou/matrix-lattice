@@ -1,7 +1,10 @@
 //! User settings tab "Help & About" (F10b): the version of the app, with a button that copies it,
-//! the updates when the host has them, and the attributions. Static: no core I/O, so no state
-//! beyond the update status the app sets. The copy and the update requests go out as an
-//! [`Intent`], handled by the app.
+//! the updates when the host has them, the bug reporting when a server is configured, the links
+//! (F64a: source code, issues, the keyboard shortcuts, the licence), the attributions, and the
+//! advanced server info. Static: no core I/O, so no state beyond the update status the app sets.
+//! The copy and the update requests go out as an [`Intent`], handled by the app. The links open
+//! through the core's `OpenUrl` command, and the keyboard link shows the Keyboard tab; both are
+//! handled by [`super::State::update`].
 
 use iced::widget::{column, row, text};
 use iced::{Element, Length};
@@ -11,6 +14,9 @@ use crate::host::UpdateOffer;
 use crate::t;
 use crate::theme::{self, Tokens};
 use crate::widgets::button;
+
+/// The licence of the app, linked from the Legal section (GNU Affero General Public License v3).
+const LICENCE_URL: &str = "https://www.gnu.org/licenses/agpl-3.0.html";
 
 /// Help tab messages.
 #[derive(Debug, Clone)]
@@ -23,6 +29,10 @@ pub enum Message {
     CheckForUpdate,
     /// Installs the offered version (its version string), then the app quits to relaunch.
     InstallUpdate(String),
+    /// Opens this URL in the browser.
+    OpenLink(String),
+    /// Shows the Keyboard tab.
+    ShowKeyboard,
 }
 
 /// What the Updates section shows. Set by the app.
@@ -51,20 +61,33 @@ pub fn version_line() -> String {
     )
 }
 
-/// Handles a message: the copy and the update requests are asked of the app.
+/// The issues page of the project, where the Report an issue link goes and the feedback dialog
+/// links too.
+pub(crate) fn issue_url() -> String {
+    format!("{}/issues", brand::APP_URL)
+}
+
+/// Handles a message: the copy and the update requests are asked of the app. The links and the
+/// Keyboard link are the dialog's own, so they give no intent here.
 pub fn update(message: Message) -> Option<Intent> {
     match message {
         Message::CopyVersion => Some(Intent::Copy(version_line())),
         Message::SubmitDebugLogs => Some(Intent::OpenRageshake),
         Message::CheckForUpdate => Some(Intent::CheckForUpdate),
         Message::InstallUpdate(version) => Some(Intent::InstallUpdate(version)),
+        Message::OpenLink(_) | Message::ShowKeyboard => None,
     }
 }
 
 /// Renders the tab: the versions, then the updates when `update` is set (the host has updates),
 /// then the bug reporting section when `rageshake` is set (a bug report server is configured),
-/// then the attributions.
-pub fn view<'a>(rageshake: bool, update: Option<&UpdateStatus>) -> Element<'a, Message> {
+/// then the links, the licence, the attributions, and the advanced section with the homeserver
+/// when `homeserver` is known.
+pub fn view<'a>(
+    rageshake: bool,
+    update: Option<&UpdateStatus>,
+    homeserver: Option<&str>,
+) -> Element<'a, Message> {
     let tokens = theme::active();
     let mut items: Vec<Element<'a, Message>> = vec![
         heading(&tokens, t!("w11-help-title")),
@@ -93,16 +116,77 @@ pub fn view<'a>(rageshake: bool, update: Option<&UpdateStatus>) -> Element<'a, M
             button::secondary(&t!("w10-rageshake-title"), Some(Message::SubmitDebugLogs)).into(),
         );
     }
+    items.push(faq_section(&tokens));
+    items.push(licence_section(&tokens));
     items.push(heading(&tokens, t!("w11-help-legal")));
     items.push(line(
         &tokens,
         tokens.colors.text_secondary,
         t!("w5-emoji-attribution"),
     ));
+    if let Some(homeserver) = homeserver {
+        items.push(advanced_section(&tokens, homeserver));
+    }
     column(items)
         .spacing(tokens.space.x4)
         .width(Length::Fill)
         .into()
+}
+
+/// The FAQ section: links to the source code and to the issues, and the keyboard shortcuts tab.
+fn faq_section<'a>(tokens: &Tokens) -> Element<'a, Message> {
+    column![
+        heading(tokens, t!("w11-help-faq")),
+        button::link(
+            &t!("w11-help-source-code"),
+            Some(Message::OpenLink(brand::APP_URL.to_owned()))
+        ),
+        button::link(
+            &t!("w11-help-report-issue"),
+            Some(Message::OpenLink(issue_url()))
+        ),
+        button::link(
+            &t!("w11-help-keyboard-shortcuts"),
+            Some(Message::ShowKeyboard)
+        ),
+    ]
+    .spacing(tokens.space.x2)
+    .width(Length::Fill)
+    .into()
+}
+
+/// The Legal section: the licence of the app, with a link to its text.
+fn licence_section<'a>(tokens: &Tokens) -> Element<'a, Message> {
+    column![
+        heading(tokens, t!("w11-help-licence-section")),
+        line(
+            tokens,
+            tokens.colors.text_secondary,
+            t!("w11-help-licence", brand = brand::APP_NAME)
+        ),
+        button::link(
+            &t!("w11-help-licence-link"),
+            Some(Message::OpenLink(LICENCE_URL.to_owned()))
+        ),
+    ]
+    .spacing(tokens.space.x2)
+    .width(Length::Fill)
+    .into()
+}
+
+/// The Advanced section: the homeserver the account lives on.
+fn advanced_section<'a>(tokens: &Tokens, homeserver: &str) -> Element<'a, Message> {
+    column![
+        heading(tokens, t!("w11-help-advanced")),
+        line(
+            tokens,
+            tokens.colors.text_secondary,
+            t!("w11-help-homeserver", url = homeserver)
+        ),
+    ]
+    .spacing(tokens.space.x2)
+    .width(Length::Fill)
+    .into()
 }
 
 /// The Updates section: the status line, then one button. An offered version gets the restart
@@ -144,7 +228,14 @@ fn update_section<'a>(tokens: &Tokens, status: &UpdateStatus) -> Element<'a, Mes
 
 #[cfg(test)]
 mod tests {
+    use lattice_core::api::{Command, SessionCmd, UserId};
+
     use super::*;
+    use crate::screens::user_settings::{Message as SettingsMessage, Section, State};
+
+    fn alice() -> UserId {
+        UserId::from("@alice:lattice.test")
+    }
 
     #[test]
     fn submit_debug_logs_asks_for_the_dialog() {
@@ -168,5 +259,45 @@ mod tests {
             update(Message::InstallUpdate("1.2.3".to_owned())),
             Some(Intent::InstallUpdate("1.2.3".to_owned()))
         );
+    }
+
+    #[test]
+    fn help_links_open_urls() {
+        let mut state = State::default();
+        state.open(Some(alice()));
+        let _ = state.take_outbox();
+
+        let _ = state.update(SettingsMessage::Help(Message::OpenLink(
+            brand::APP_URL.to_owned(),
+        )));
+        let _ = state.update(SettingsMessage::Help(Message::OpenLink(issue_url())));
+
+        let sent = state.take_outbox();
+        assert!(
+            matches!(
+                sent.as_slice(),
+                [
+                    Command::Session(SessionCmd::OpenUrl { url: first }),
+                    Command::Session(SessionCmd::OpenUrl { url: second }),
+                ] if first == brand::APP_URL && second == "https://github.com/jere344/matrix-lattice/issues"
+            ),
+            "{sent:?}"
+        );
+        assert!(state.take_intents().is_empty());
+    }
+
+    #[test]
+    fn help_shortcuts_opens_keyboard_tab() {
+        let mut state = State::default();
+        state.open(Some(alice()));
+        let _ = state.take_outbox();
+
+        let _ = state.update(SettingsMessage::Help(Message::ShowKeyboard));
+
+        assert_eq!(
+            state.session.as_ref().map(|session| session.section),
+            Some(Section::Keyboard)
+        );
+        assert!(state.take_outbox().is_empty());
     }
 }

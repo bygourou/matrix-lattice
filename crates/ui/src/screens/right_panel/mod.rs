@@ -394,6 +394,8 @@ pub enum Message {
     SetPower(UserId, i64),
     /// Removes a pinned message.
     Unpin(EventId),
+    /// Opens a pinned message in the timeline of the room.
+    OpenPinnedEvent(EventId),
     /// Opens the threads of the room, first page.
     OpenThreads,
     /// Loads the next page of threads (or retries the failed one).
@@ -780,6 +782,11 @@ impl State {
             Message::CancelAction => self.cancel_confirm(),
             Message::SetPower(user, level) => self.set_power(user, level),
             Message::Unpin(event) => self.unpin(event),
+            Message::OpenPinnedEvent(event) => {
+                if let Some(room) = self.room_id.clone() {
+                    self.intents.push(Intent::OpenEvent { room, event });
+                }
+            }
         }
         Task::none()
     }
@@ -2180,6 +2187,19 @@ mod tests {
         }));
 
         assert!(state.pinned().pinned_events().is_none());
+    }
+
+    #[test]
+    fn pinned_click_opens_event() {
+        let mut state = pinned_panel();
+        let _ = state.update(Message::OpenPinnedEvent(EventId::from("$two")));
+        match state.take_intents().as_slice() {
+            [Intent::OpenEvent { room, event }] => {
+                assert_eq!(room, &RoomId::from("!a:lattice.test"));
+                assert_eq!(event, &EventId::from("$two"));
+            }
+            other => panic!("expected one OpenEvent, got {other:?}"),
+        }
     }
 
     #[test]

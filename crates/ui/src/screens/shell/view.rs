@@ -206,7 +206,8 @@ pub(super) fn user_menu<'a>(
 }
 
 /// The entries of the user menu: the name (or the user ID), the user ID under a name, the settings
-/// pages, then `extra_items` after a separator when there are any.
+/// pages, then `extra_items` after a separator when there are any, and last, after a separator,
+/// Sign out (destructive).
 pub(super) fn user_menu_items(
     user_id: &str,
     name: Option<&str>,
@@ -237,10 +238,22 @@ pub(super) fn user_menu_items(
         Icon::Shield,
         Message::OpenSettingsAt(SettingsSection::Security),
     ));
+    items.push(settings_item(
+        t!("w11-user-menu-feedback"),
+        Icon::Help,
+        Message::OpenFeedback,
+    ));
     if !extra_items.is_empty() {
         items.push(Item::Separator);
         items.extend(extra_items);
     }
+    items.push(Item::Separator);
+    items.push(Item::Action {
+        label: t!("w11-user-menu-sign-out"),
+        icon: Some(Icon::SignOut),
+        on_select: Some(app::Message::Shell(Message::OpenSignOut)),
+        destructive: true,
+    });
     items
 }
 

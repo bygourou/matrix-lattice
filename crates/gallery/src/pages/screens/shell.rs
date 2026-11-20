@@ -170,6 +170,7 @@ mod tests {
         for wanted in [
             OWN_USER,
             "All settings",
+            "Feedback",
             "Notifications",
             "Security & Privacy",
         ] {
