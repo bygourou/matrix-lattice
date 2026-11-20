@@ -394,3 +394,4 @@ w11-devtools-event-content = Nội dung sự kiện
 w11-devtools-send = Gửi
 w11-devtools-event-sent = Sự kiện được gửi!
 w11-devtools-event-id = Định danh (ID) sự kiện: { $id }
+w11-devtools-json-label = JSON

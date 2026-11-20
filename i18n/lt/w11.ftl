@@ -315,3 +315,4 @@ w11-devtools-state-key = Būklės raktas
 w11-devtools-event-content = Įvykio turinys
 w11-devtools-send = Siųsti
 w11-devtools-event-sent = Įvykis išsiųstas!
+w11-devtools-json-label = JSON

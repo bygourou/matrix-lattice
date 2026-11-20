@@ -4199,10 +4199,22 @@ impl App {
             if self.recording.is_some() || self.playback.is_some() {
                 subs.push(iced::time::every(VOICE_TICK).map(|_| Message::AudioTick));
             }
-            // The quick switcher takes Escape from its own subscription: while it is open, the
-            // press must not reach the app too, or it would also close the search underneath.
-            if self.overlay != Some(Overlay::QuickSwitcher) {
+            // The quick switcher and the developer tools take Escape from their own subscriptions:
+            // while they are open, the press must not reach the app too, or it would also close
+            // the dialog after the screen went back.
+            if !matches!(
+                self.overlay,
+                Some(Overlay::QuickSwitcher | Overlay::Devtools)
+            ) {
                 subs.push(iced::event::listen_with(escape_shortcut));
+            }
+            if self.overlay == Some(Overlay::Devtools) {
+                subs.push(
+                    self.dialogs
+                        .devtools
+                        .subscription()
+                        .map(|m| Message::Dialogs(screens::dialogs::Message::Devtools(m))),
+                );
             }
             if self.message_dialogs.help_is_open() {
                 subs.push(iced::event::listen_with(help_shortcut));
@@ -5193,6 +5205,33 @@ mod tests {
         let _ = app.composer_intent(screens::composer::Intent::ShowDevtools(room));
         let _ = app.finish_dialog(Finished::Devtools(DevtoolsOutcome::Closed));
         assert_eq!(app.overlay, None);
+    }
+
+    #[test]
+    fn devtools_escape_goes_back_not_closed() {
+        let (handle, _endpoint) = CoreHandle::channel();
+        let mut app = App::new(Some(handle));
+        let room = RoomId::from("!design:lattice.test");
+        let back = || {
+            Message::Dialogs(screens::dialogs::Message::Devtools(
+                screens::dialogs::devtools::Message::Back,
+            ))
+        };
+
+        let _ = app.composer_intent(screens::composer::Intent::ShowDevtools(room));
+        let _ = app.update(Message::Dialogs(screens::dialogs::Message::Devtools(
+            screens::dialogs::devtools::Message::ExploreRoomState,
+        )));
+
+        // The first Escape leaves the room state for the home screen: the dialog stays open.
+        let _ = app.update(back());
+        assert_eq!(app.overlay, Some(Overlay::Devtools));
+        assert!(app.dialogs.devtools.is_open());
+
+        // On the home screen, Escape closes the dialog.
+        let _ = app.update(back());
+        assert_eq!(app.overlay, None);
+        assert!(!app.dialogs.devtools.is_open());
     }
 
     /// An app with the message subscriptions on, and no dialog open.

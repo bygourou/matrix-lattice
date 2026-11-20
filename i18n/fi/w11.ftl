@@ -404,3 +404,4 @@ w11-devtools-send = Lähetä
 w11-devtools-event-sent = Tapahtuma lähetetty!
 w11-devtools-event-id = Tapahtuman ID-tunniste: { $id }
 w11-devtools-saved = Tallennettu
+w11-devtools-json-label = JSON

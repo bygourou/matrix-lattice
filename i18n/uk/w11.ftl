@@ -416,3 +416,4 @@ w11-devtools-send = Надіслати
 w11-devtools-event-sent = Подію надіслано!
 w11-devtools-event-id = ID події: { $id }
 w11-devtools-saved = Збережено
+w11-devtools-json-label = JSON

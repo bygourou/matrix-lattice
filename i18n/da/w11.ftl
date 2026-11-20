@@ -408,3 +408,4 @@ w11-devtools-send = Send
 w11-devtools-event-sent = Begivenhed sendt!
 w11-devtools-event-id = Hændelses-id: { $id }
 w11-devtools-saved = Gemt
+w11-devtools-json-label = JSON

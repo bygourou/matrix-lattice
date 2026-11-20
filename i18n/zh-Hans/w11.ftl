@@ -414,3 +414,4 @@ w11-devtools-send = 发送
 w11-devtools-event-sent = 事件已发送！
 w11-devtools-event-id = 事件 ID：{ $id }
 w11-devtools-saved = 已保存
+w11-devtools-json-label = JSON

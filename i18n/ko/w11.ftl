@@ -423,3 +423,4 @@ w11-devtools-send = 보내기
 w11-devtools-event-sent = 이벤트를 보냈습니다!
 w11-devtools-event-id = 이벤트 ID:{ $id }
 w11-devtools-saved = 저장됨
+w11-devtools-json-label = JSON

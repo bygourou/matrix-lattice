@@ -407,3 +407,4 @@ w11-devtools-event-content = Contenuto dell'Evento
 w11-devtools-send = Invia
 w11-devtools-event-sent = Evento inviato!
 w11-devtools-event-id = ID evento: { $id }
+w11-devtools-json-label = JSON

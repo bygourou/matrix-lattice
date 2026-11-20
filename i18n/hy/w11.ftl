@@ -420,3 +420,4 @@ w11-devtools-send = Ուղարկել
 w11-devtools-event-sent = Իրադարձությունն ուղարկվել է !
 w11-devtools-event-id = Իրադարձության ID-ն՝ { $id }
 w11-devtools-saved = Պահված է
+w11-devtools-json-label = JSON

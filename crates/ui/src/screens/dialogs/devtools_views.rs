@@ -2,6 +2,8 @@
 //! that screen. They hold no state and send nothing: their buttons carry the [`Message`]s that
 //! [`super::devtools::State`] handles.
 
+use std::borrow::Cow;
+
 use iced::alignment::Vertical;
 use iced::widget::{Column, column, row, scrollable, text, text_editor};
 use iced::{Element, Font, Length};
@@ -9,10 +11,11 @@ use lattice_core::api::ErrorKind;
 use lattice_core::api::rooms::{AccountDataSource, StateEventSource};
 
 use super::devtools::{
-    Form, Load, Lookup, Message, Origin, Phase, Scope, Sent, Target, type_counts,
+    Form, Load, Lookup, Message, Origin, Phase, RoomEvents, Scope, Sent, Target,
 };
 use crate::t;
 use crate::theme;
+use crate::widgets::accessible;
 use crate::widgets::button;
 use crate::widgets::checkbox::checkbox;
 use crate::widgets::spinner;
@@ -112,22 +115,22 @@ pub(super) fn home<'a>() -> Element<'a, Message> {
 }
 
 /// Level 1: the event types with their counts, or the state of the request.
-pub(super) fn room_state_view(load: &Load<Vec<StateEventSource>>) -> Element<'_, Message> {
+pub(super) fn room_state_view(load: &Load<RoomEvents>) -> Element<'_, Message> {
     let tokens = theme::active();
     match load {
         Load::Loading => loading(),
         Load::Failed(kind) => failure(kind),
-        Load::Ready(events) if events.is_empty() => secondary(t!("w11-devtools-state-empty")),
-        Load::Ready(events) => {
+        Load::Ready(room) if room.events.is_empty() => secondary(t!("w11-devtools-state-empty")),
+        Load::Ready(room) => {
             let mut rows = Column::new().spacing(tokens.space.x1).width(Length::Fill);
-            for (event_type, count) in type_counts(events) {
+            for (event_type, count) in &room.types {
                 rows = rows.push(button::tertiary(
                     &t!(
                         "w11-devtools-type-count",
-                        event_type = event_type,
-                        count = count
+                        event_type = event_type.as_str(),
+                        count = *count
                     ),
-                    Some(Message::PickType(event_type.to_owned())),
+                    Some(Message::PickType(event_type.clone())),
                 ));
             }
             column![
@@ -151,10 +154,10 @@ pub(super) fn state_keys_view<'a>(
     let tokens = theme::active();
     let mut rows = Column::new().spacing(tokens.space.x1).width(Length::Fill);
     for event in events {
-        let label = if event.state_key.is_empty() {
-            t!("w11-devtools-empty-key")
+        let label: Cow<'_, str> = if event.state_key.is_empty() {
+            Cow::Owned(t!("w11-devtools-empty-key"))
         } else {
-            event.state_key.clone()
+            Cow::Borrowed(&event.state_key)
         };
         rows = rows.push(button::tertiary(
             &label,
@@ -172,14 +175,17 @@ pub(super) fn json_view<'a>(origin: &Origin, json: &'a str) -> Element<'a, Messa
     let title = match origin {
         Origin::State { event_type, .. } | Origin::Account { event_type, .. } => event_type,
     };
-    let body = scrollable(
-        text(json)
-            .font(Font::MONOSPACE)
-            .size(tokens.font.size_root)
-            .color(tokens.colors.text_primary),
-    )
-    .width(Length::Fill)
-    .height(Length::Fixed(LIST_HEIGHT));
+    let body = accessible::labelled(
+        scrollable(
+            text(json)
+                .font(Font::MONOSPACE)
+                .size(tokens.font.size_root)
+                .color(tokens.colors.text_primary),
+        )
+        .width(Length::Fill)
+        .height(Length::Fixed(LIST_HEIGHT)),
+        &t!("w11-devtools-json-label"),
+    );
     column![
         heading(title),
         body,
@@ -229,11 +235,12 @@ pub(super) fn form_view(form: &Form) -> Element<'_, Message> {
         )));
     }
     fields = fields.push(secondary(t!("w11-devtools-event-content")));
-    fields = fields.push(Element::from(
+    fields = fields.push(accessible::labelled(
         text_editor(&form.content)
             .on_action(Message::FormEdit)
             .font(Font::MONOSPACE)
             .height(Length::Fixed(EDITOR_HEIGHT)),
+        &t!("w11-devtools-event-content"),
     ));
 
     let status: Option<Element<'_, Message>> = match &form.phase {
@@ -295,6 +302,8 @@ pub(super) fn account_view<'a>(
         }
     };
     let looking = matches!(lookup, Lookup::Loading);
+    // A request in flight holds the navigation (see `devtools::State::update`): no form meanwhile.
+    let busy = matches!(entries, Load::Loading) || looking;
     let lookup_status: Option<Element<'_, Message>> = match lookup {
         Lookup::Idle => None,
         Lookup::Loading => Some(loading()),
@@ -323,7 +332,7 @@ pub(super) fn account_view<'a>(
     }
     body.push(button::secondary(
         &t!("w11-devtools-send-account-data"),
-        Some(Message::OpenAccountForm(scope)),
+        (!busy).then_some(Message::OpenAccountForm(scope)),
     ))
     .into()
 }

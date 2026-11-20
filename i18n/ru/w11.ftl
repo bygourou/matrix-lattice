@@ -415,3 +415,4 @@ w11-devtools-send = Отправить
 w11-devtools-event-sent = Событие отправлено!
 w11-devtools-event-id = ID события: { $id }
 w11-devtools-saved = Сохранено
+w11-devtools-json-label = JSON

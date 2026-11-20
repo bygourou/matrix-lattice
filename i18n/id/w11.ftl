@@ -423,3 +423,4 @@ w11-devtools-send = Kirim
 w11-devtools-event-sent = Peristiwa terkirim!
 w11-devtools-event-id = ID peristiwa: { $id }
 w11-devtools-saved = Disimpan
+w11-devtools-json-label = JSON

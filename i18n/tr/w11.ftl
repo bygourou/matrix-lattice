@@ -415,3 +415,4 @@ w11-devtools-send = Gönder
 w11-devtools-event-sent = Etkinlik gönderildi!
 w11-devtools-event-id = Etkinlik Kimliği: { $id }
 w11-devtools-saved = Kaydedildi
+w11-devtools-json-label = JSON

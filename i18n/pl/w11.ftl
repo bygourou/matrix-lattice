@@ -411,3 +411,4 @@ w11-devtools-send = Wyślij
 w11-devtools-event-sent = Wydarzenie wysłane!
 w11-devtools-event-id = ID wydarzenia: { $id }
 w11-devtools-saved = Zapisano
+w11-devtools-json-label = JSON

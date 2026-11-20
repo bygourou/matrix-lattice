@@ -426,3 +426,4 @@ w11-devtools-send = Odeslat
 w11-devtools-event-sent = Událost odeslána!
 w11-devtools-event-id = ID události: { $id }
 w11-devtools-saved = Uloženo
+w11-devtools-json-label = JSON

@@ -850,3 +850,4 @@ w11-devtools-error-forbidden = Vous n’êtes pas autorisé à faire cela.
 w11-devtools-error-not-found = Introuvable.
 w11-devtools-error-rate-limited = Trop de requêtes, réessayez plus tard.
 w11-devtools-error-crypto = Erreur de chiffrement.
+w11-devtools-json-label = JSON

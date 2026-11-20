@@ -486,3 +486,4 @@ w11-devtools-event-sent = Événement envoyé !
 w11-devtools-event-id = ID de l’événement : { $id }
 w11-devtools-saved = Enregistré
 w11-devtools-loading = Chargement…
+w11-devtools-json-label = JSON

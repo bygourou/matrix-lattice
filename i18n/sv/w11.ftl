@@ -426,3 +426,4 @@ w11-devtools-send = Skicka
 w11-devtools-event-sent = Händelse skickad!
 w11-devtools-event-id = Händelse-ID: { $id }
 w11-devtools-saved = Sparat
+w11-devtools-json-label = JSON

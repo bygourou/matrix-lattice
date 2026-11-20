@@ -393,3 +393,4 @@ w11-devtools-send = Sūtīt
 w11-devtools-event-sent = Notikums nosūtīts!
 w11-devtools-event-id = Notikuma ID: { $id }
 w11-devtools-saved = Saglabāts
+w11-devtools-json-label = JSON

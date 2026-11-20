@@ -334,3 +334,4 @@ w11-devtools-state-key = სახელმწიფო გასაღები
 w11-devtools-event-content = ღონისძიების შინაარსი
 w11-devtools-event-sent = ღონისძიება გაგზავნილია!
 w11-devtools-event-id = ღონისძიების ID:{ $id }
+w11-devtools-json-label = ჯსონი

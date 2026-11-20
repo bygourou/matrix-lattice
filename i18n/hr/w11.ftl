@@ -429,3 +429,4 @@ w11-devtools-send = Pošalji
 w11-devtools-event-sent = Događaj je poslan!
 w11-devtools-event-id = ID događaja: { $id }
 w11-devtools-saved = Spremljeno
+w11-devtools-json-label = JSON

@@ -407,3 +407,4 @@ w11-devtools-send = Anfon
 w11-devtools-event-sent = Digwyddiad wedi'i anfon!
 w11-devtools-event-id = ID y digwyddiad: { $id }
 w11-devtools-saved = Cadwyd
+w11-devtools-json-label = JSON

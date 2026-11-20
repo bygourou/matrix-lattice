@@ -403,3 +403,4 @@ w11-devtools-event-content = 事件內容
 w11-devtools-send = 傳送
 w11-devtools-event-sent = 事件已傳送！
 w11-devtools-event-id = 事件 ID：{ $id }
+w11-devtools-json-label = JSON

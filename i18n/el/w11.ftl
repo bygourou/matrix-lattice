@@ -395,3 +395,4 @@ w11-devtools-event-content = Περιεχόμενο συμβάντος
 w11-devtools-send = Αποστολή
 w11-devtools-event-sent = Το συμβάν στάλθηκε!
 w11-devtools-event-id = ID συμβάντος: { $id }
+w11-devtools-json-label = JSON

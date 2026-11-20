@@ -423,3 +423,4 @@ w11-devtools-send = Send
 w11-devtools-event-sent = Hendelse sendt!
 w11-devtools-event-id = Hendelses-ID: { $id }
 w11-devtools-saved = Lagret
+w11-devtools-json-label = JSON

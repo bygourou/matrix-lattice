@@ -916,3 +916,4 @@ w11-devtools-error-forbidden = You are not allowed to do this.
 w11-devtools-error-not-found = Not found.
 w11-devtools-error-rate-limited = Too many requests, try again later.
 w11-devtools-error-crypto = Encryption error.
+w11-devtools-json-label = JSON

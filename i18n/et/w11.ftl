@@ -426,3 +426,4 @@ w11-devtools-send = Saada
 w11-devtools-event-sent = Sündmus on saadetud!
 w11-devtools-event-id = Sündmuse tunnus: { $id }
 w11-devtools-saved = Salvestatud
+w11-devtools-json-label = JSON

@@ -403,3 +403,4 @@ w11-devtools-event-content = Votoatin'ny hetsika
 w11-devtools-send = Alefaso
 w11-devtools-event-sent = Hetsika nalefa
 w11-devtools-event-id = ID hetsika:{ $id }
+w11-devtools-json-label = JSON

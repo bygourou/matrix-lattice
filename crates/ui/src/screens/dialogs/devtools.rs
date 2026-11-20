@@ -5,9 +5,10 @@
 //! while its request is awaited ignores the late answer.
 //!
 //! Screens form a stack: Back returns to the screen the current one was opened from, and on the
-//! first screen it closes the dialog. Escape acts as Back (see [`State::subscription`]). The
-//! app builds the dialog with [`State::dialog`] and writes what [`State::take_clipboard`]
-//! returns.
+//! first screen it closes the dialog. Escape acts as Back (see [`State::subscription`]). While a
+//! request is awaited, the navigation waits for its answer: only Back, Close and the edits act.
+//! Back drops the screen with its request, so no screen is left waiting. The app builds the
+//! dialog with [`State::dialog`] and writes what [`State::take_clipboard`] returns.
 
 use std::collections::BTreeMap;
 
@@ -62,7 +63,7 @@ enum Screen {
     #[default]
     Home,
     /// Level 1: the state event types of the room, with their counts.
-    RoomState(Load<Vec<StateEventSource>>),
+    RoomState(Load<RoomEvents>),
     /// Level 2: the state keys of one state event type.
     StateKeys {
         /// The event type.
@@ -101,6 +102,15 @@ pub(super) enum Load<T> {
     Ready(T),
     /// The request failed, or the core was not reached.
     Failed(ErrorKind),
+}
+
+/// The state events of the room, with the events of each type counted once, when they arrive.
+#[derive(Debug)]
+pub(super) struct RoomEvents {
+    /// The events, as the core gave them.
+    pub(super) events: Vec<StateEventSource>,
+    /// The event types with their counts, sorted by type.
+    pub(super) types: Vec<(String, usize)>,
 }
 
 /// The state of the account data lookup.
@@ -295,6 +305,11 @@ impl State {
         if !self.open {
             return;
         }
+        // The navigation waits for the awaited answer: a screen pushed over it would be left
+        // loading, since its answer would have no request to come back to.
+        if self.awaiting.is_some() && navigates(&message) {
+            return;
+        }
         match message {
             Message::Back => self.back(),
             Message::Close => self.finish(),
@@ -339,11 +354,13 @@ impl State {
             Message::FormTypeChanged(value) => {
                 if let Some(form) = self.form_mut() {
                     form.event_type = value;
+                    form.edited();
                 }
             }
             Message::FormKeyChanged(value) => {
                 if let Some(form) = self.form_mut() {
                     form.state_key = value;
+                    form.edited();
                 }
             }
             Message::FormToggleState => {
@@ -353,11 +370,13 @@ impl State {
                         Target::State => Target::Timeline,
                         Target::Account(scope) => Target::Account(scope),
                     };
+                    form.edited();
                 }
             }
             Message::FormEdit(action) => {
                 if let Some(form) = self.form_mut() {
                     form.content.perform(action);
+                    form.edited();
                 }
             }
             Message::Send => self.send(),
@@ -374,7 +393,7 @@ impl State {
                 request, events, ..
             }) if self.take_awaited(*request) => {
                 if let Screen::RoomState(load) = &mut self.screen {
-                    *load = Load::Ready(events.clone());
+                    *load = Load::Ready(RoomEvents::new(events.clone()));
                 }
             }
             Event::Rooms(RoomsEvt::AccountData {
@@ -444,7 +463,8 @@ impl State {
         self.outcome = Some(Outcome::Closed);
     }
 
-    /// Goes back to the previous screen, or closes the dialog from the first one.
+    /// Goes back to the previous screen, or closes the dialog from the first one. The screen left
+    /// goes with the request it awaited: that request is forgotten and its late answer ignored.
     fn back(&mut self) {
         match self.stack.pop() {
             Some(previous) => {
@@ -455,9 +475,9 @@ impl State {
         }
     }
 
-    /// Shows `next`; the screen left is kept to go back to.
+    /// Shows `next`; the screen left is kept to go back to. Only called when no request is
+    /// awaited (see [`State::update`]), so the screen left is never waiting.
     fn push(&mut self, next: Screen) {
-        self.awaiting = None;
         let previous = std::mem::replace(&mut self.screen, next);
         self.stack.push(previous);
     }
@@ -513,10 +533,11 @@ impl State {
 
     /// Opens the event type: its only event at once, else the list of its state keys.
     fn pick_type(&mut self, event_type: &str) {
-        let Screen::RoomState(Load::Ready(events)) = &self.screen else {
+        let Screen::RoomState(Load::Ready(room)) = &self.screen else {
             return;
         };
-        let matching: Vec<StateEventSource> = events
+        let matching: Vec<StateEventSource> = room
+            .events
             .iter()
             .filter(|event| event.event_type == event_type)
             .cloned()
@@ -771,6 +792,14 @@ impl State {
     }
 }
 
+impl RoomEvents {
+    /// The events, with their types counted here, once, rather than on each frame.
+    fn new(events: Vec<StateEventSource>) -> Self {
+        let types = type_counts(&events);
+        Self { events, types }
+    }
+}
+
 impl Form {
     /// An empty form of `target`, with `event_type`, `state_key` and `content` typed.
     fn new(target: Target, event_type: String, state_key: String, content: &str) -> Self {
@@ -782,6 +811,31 @@ impl Form {
             phase: Phase::Idle,
         }
     }
+
+    /// An edit makes a finished send (sent or refused) stale: the phase goes back to Idle. A
+    /// send in flight is kept.
+    fn edited(&mut self) {
+        if matches!(self.phase, Phase::Sent(_) | Phase::Failed(_)) {
+            self.phase = Phase::Idle;
+        }
+    }
+}
+
+/// Whether `message` opens another screen (or shows another level), so it waits for an awaited
+/// answer.
+fn navigates(message: &Message) -> bool {
+    matches!(
+        message,
+        Message::ExploreRoomState
+            | Message::ExploreAccountData(_)
+            | Message::OpenTimelineForm
+            | Message::OpenStateForm
+            | Message::OpenAccountForm(_)
+            | Message::PickType(_)
+            | Message::PickKey(_)
+            | Message::PickAccountType(_)
+            | Message::EditJson
+    )
 }
 
 /// The room of a scope: the room itself, or none for the global account data.
@@ -793,12 +847,15 @@ fn room_of(scope: Scope, room: RoomId) -> Option<RoomId> {
 }
 
 /// The number of state events of each type, sorted by type.
-pub(super) fn type_counts(events: &[StateEventSource]) -> BTreeMap<&str, usize> {
-    let mut counts = BTreeMap::new();
+fn type_counts(events: &[StateEventSource]) -> Vec<(String, usize)> {
+    let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
     for event in events {
         *counts.entry(event.event_type.as_str()).or_insert(0) += 1;
     }
     counts
+        .into_iter()
+        .map(|(event_type, count)| (event_type.to_owned(), count))
+        .collect()
 }
 
 /// The `content` of a state event shown as JSON, pretty-printed; `{}` when it has none.
@@ -810,12 +867,15 @@ fn event_content(json: &str) -> String {
         .unwrap_or_else(|| EMPTY_CONTENT.to_owned())
 }
 
-/// Escape goes back.
+/// Escape goes back, unless a widget captured it (a text field typing Escape must not navigate).
 fn key_message(
     event: iced::Event,
-    _status: iced::event::Status,
+    status: iced::event::Status,
     _window: iced::window::Id,
 ) -> Option<Message> {
+    if status == iced::event::Status::Captured {
+        return None;
+    }
     let iced::Event::Keyboard(keyboard::Event::KeyPressed {
         key: Key::Named(Named::Escape),
         ..
@@ -902,13 +962,17 @@ mod tests {
             ],
         ));
 
-        let Screen::RoomState(Load::Ready(events)) = &state.screen else {
+        let Screen::RoomState(Load::Ready(room)) = &state.screen else {
             panic!("the types are listed: {:?}", state.screen);
         };
-        let counts = type_counts(events);
-        assert_eq!(counts.get("m.room.member"), Some(&2));
-        assert_eq!(counts.get("m.room.name"), Some(&1));
-        assert_eq!(counts.len(), 2);
+        assert_eq!(
+            room.types,
+            vec![
+                ("m.room.member".to_owned(), 2),
+                ("m.room.name".to_owned(), 1)
+            ]
+        );
+        assert_eq!(room.events.len(), 3);
     }
 
     #[test]
@@ -1018,5 +1082,240 @@ mod tests {
             panic!("the list stays: {:?}", state.screen);
         };
         assert_eq!(lookup, &Lookup::Absent);
+    }
+
+    /// A key press of Escape, as the window reports it.
+    fn escape_press() -> iced::Event {
+        iced::Event::Keyboard(keyboard::Event::KeyPressed {
+            key: Key::Named(Named::Escape),
+            modified_key: Key::Named(Named::Escape),
+            physical_key: keyboard::key::Physical::Unidentified(
+                keyboard::key::NativeCode::Unidentified,
+            ),
+            location: keyboard::Location::Standard,
+            modifiers: keyboard::Modifiers::empty(),
+            text: None,
+            repeat: false,
+        })
+    }
+
+    #[test]
+    fn stale_answer_for_other_request_ignored() {
+        let mut state = opened();
+        state.update(Message::ExploreRoomState);
+        let stale = asked(&mut state);
+        state.update(Message::Back);
+        state.update(Message::ExploreRoomState);
+        let current = asked(&mut state);
+
+        state.on_event(&room_state(stale, vec![state_event("m.room.name", "")]));
+        assert!(
+            matches!(state.screen, Screen::RoomState(Load::Loading)),
+            "{:?}",
+            state.screen
+        );
+
+        state.on_event(&room_state(current, vec![state_event("m.room.name", "")]));
+        assert!(
+            matches!(state.screen, Screen::RoomState(Load::Ready(_))),
+            "{:?}",
+            state.screen
+        );
+    }
+
+    #[test]
+    fn error_for_other_request_ignored() {
+        let mut state = opened();
+        state.update(Message::ExploreRoomState);
+        let request = asked(&mut state);
+
+        state.on_event(&Event::Error {
+            area: Area::Rooms,
+            request: Some(RequestId::next()),
+            kind: ErrorKind::Network,
+        });
+        assert!(
+            matches!(state.screen, Screen::RoomState(Load::Loading)),
+            "{:?}",
+            state.screen
+        );
+
+        state.on_event(&Event::Error {
+            area: Area::Rooms,
+            request: Some(request),
+            kind: ErrorKind::Network,
+        });
+        assert!(
+            matches!(
+                state.screen,
+                Screen::RoomState(Load::Failed(ErrorKind::Network))
+            ),
+            "{:?}",
+            state.screen
+        );
+    }
+
+    #[test]
+    fn send_success_shows_event_id() {
+        let mut state = opened();
+        state.update(Message::OpenTimelineForm);
+        state.update(Message::FormTypeChanged("m.test".to_owned()));
+        state.update(Message::Send);
+        let request = asked(&mut state);
+        let event_id = EventId::from("$sent:lattice.test");
+
+        state.on_event(&Event::Rooms(RoomsEvt::CustomEventSent {
+            request,
+            event_id: event_id.clone(),
+        }));
+
+        let Screen::Form(form) = &state.screen else {
+            panic!("the form is kept: {:?}", state.screen);
+        };
+        assert_eq!(form.phase, Phase::Sent(Sent::Event(event_id)));
+    }
+
+    #[test]
+    fn account_save_shows_saved() {
+        let mut state = opened();
+        state.update(Message::OpenAccountForm(Scope::Global));
+        state.update(Message::FormTypeChanged("m.test".to_owned()));
+        state.update(Message::Send);
+        let request = asked(&mut state);
+
+        state.on_event(&Event::Rooms(RoomsEvt::AccountDataSet { request }));
+
+        let Screen::Form(form) = &state.screen else {
+            panic!("the form is kept: {:?}", state.screen);
+        };
+        assert_eq!(form.phase, Phase::Sent(Sent::Saved));
+    }
+
+    #[test]
+    fn send_failed_shows_error() {
+        let mut state = opened();
+        state.update(Message::OpenTimelineForm);
+        state.update(Message::FormTypeChanged("m.test".to_owned()));
+        state.update(Message::Send);
+        let _ = asked(&mut state);
+
+        state.send_failed();
+
+        let Screen::Form(form) = &state.screen else {
+            panic!("the form is kept: {:?}", state.screen);
+        };
+        assert_eq!(form.phase, Phase::Failed(ErrorKind::Network));
+    }
+
+    #[test]
+    fn edit_after_refused_send_resets_phase() {
+        let mut state = opened();
+        state.update(Message::OpenTimelineForm);
+        state.update(Message::FormTypeChanged("m.test".to_owned()));
+        state.update(Message::Send);
+        let request = asked(&mut state);
+        state.on_event(&Event::Error {
+            area: Area::Rooms,
+            request: Some(request),
+            kind: ErrorKind::Network,
+        });
+
+        state.update(Message::FormTypeChanged("m.other".to_owned()));
+
+        let Screen::Form(form) = &state.screen else {
+            panic!("the form is kept: {:?}", state.screen);
+        };
+        assert_eq!(form.phase, Phase::Idle);
+        assert_eq!(form.event_type, "m.other");
+    }
+
+    #[test]
+    fn back_walk_reaches_home() {
+        let mut state = opened();
+        state.update(Message::ExploreRoomState);
+        let request = asked(&mut state);
+        state.on_event(&room_state(
+            request,
+            vec![
+                state_event("m.room.member", "@a:lattice.test"),
+                state_event("m.room.member", "@b:lattice.test"),
+            ],
+        ));
+        state.update(Message::PickType("m.room.member".to_owned()));
+        state.update(Message::PickKey("@a:lattice.test".to_owned()));
+        assert!(
+            matches!(state.screen, Screen::Json { .. }),
+            "{:?}",
+            state.screen
+        );
+
+        state.update(Message::Back);
+        assert!(
+            matches!(state.screen, Screen::StateKeys { .. }),
+            "{:?}",
+            state.screen
+        );
+        state.update(Message::Back);
+        assert!(
+            matches!(state.screen, Screen::RoomState(Load::Ready(_))),
+            "{:?}",
+            state.screen
+        );
+        state.update(Message::Back);
+        assert!(matches!(state.screen, Screen::Home), "{:?}", state.screen);
+        assert!(state.is_open());
+
+        state.update(Message::Back);
+        assert!(!state.is_open());
+        assert_eq!(state.take_outcome(), Some(Outcome::Closed));
+    }
+
+    #[test]
+    fn back_while_loading_does_not_stick() {
+        let mut state = opened();
+        state.update(Message::ExploreRoomState);
+        let first = asked(&mut state);
+
+        // Navigation waits for the answer: the form is not opened over the loading level.
+        state.update(Message::OpenAccountForm(Scope::Global));
+        assert!(state.take_outbox().is_empty());
+        assert!(
+            matches!(state.screen, Screen::RoomState(Load::Loading)),
+            "{:?}",
+            state.screen
+        );
+
+        state.update(Message::Back);
+        assert!(matches!(state.screen, Screen::Home), "{:?}", state.screen);
+
+        // The late answer is ignored, and a new request is answered as usual.
+        state.update(Message::ExploreRoomState);
+        let second = asked(&mut state);
+        state.on_event(&room_state(first, vec![state_event("m.room.name", "")]));
+        assert!(
+            matches!(state.screen, Screen::RoomState(Load::Loading)),
+            "{:?}",
+            state.screen
+        );
+        state.on_event(&room_state(second, vec![state_event("m.room.name", "")]));
+        assert!(
+            matches!(state.screen, Screen::RoomState(Load::Ready(_))),
+            "{:?}",
+            state.screen
+        );
+    }
+
+    #[test]
+    fn escape_in_captured_field_does_nothing() {
+        let window = iced::window::Id::unique();
+
+        assert!(
+            key_message(escape_press(), iced::event::Status::Captured, window).is_none(),
+            "a captured Escape is left to the widget"
+        );
+        assert!(matches!(
+            key_message(escape_press(), iced::event::Status::Ignored, window),
+            Some(Message::Back)
+        ));
     }
 }

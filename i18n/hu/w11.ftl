@@ -411,3 +411,4 @@ w11-devtools-send = Elküldés
 w11-devtools-event-sent = Az esemény elküldve!
 w11-devtools-event-id = Eseményazonosító: { $id }
 w11-devtools-saved = Mentve
+w11-devtools-json-label = JSON
