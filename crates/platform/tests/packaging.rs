@@ -679,3 +679,255 @@ fn release_workflow_packages_from_the_config_file() {
         );
     }
 }
+
+const FLATPAK_MANIFEST: &str = "flatpak/io.github.bygourou.lattice.json";
+const FLATPAK_DESKTOP: &str = "flatpak/io.github.bygourou.lattice.desktop";
+const FLATPAK_METAINFO: &str = "flatpak/io.github.bygourou.lattice.metainfo.xml";
+
+/// The Flatpak manifest, parsed.
+fn flatpak_manifest() -> Value {
+    let text = packaging_text(FLATPAK_MANIFEST);
+    serde_json::from_str(&text)
+        .unwrap_or_else(|e| panic!("packaging/{FLATPAK_MANIFEST} is not valid JSON: {e}"))
+}
+
+/// Every build command of every module of the Flatpak manifest.
+fn flatpak_build_commands(manifest: &Value) -> Vec<&str> {
+    manifest["modules"]
+        .as_array()
+        .unwrap_or_else(|| panic!("modules is not an array"))
+        .iter()
+        .flat_map(|module| strings(module, "build-commands"))
+        .collect()
+}
+
+/// Value of `key=` in the `[Desktop Entry]` group of a desktop file.
+fn desktop_key<'a>(text: &'a str, key: &str) -> Option<&'a str> {
+    text.lines()
+        .find_map(|line| line.strip_prefix(key)?.strip_prefix('='))
+}
+
+#[test]
+fn flatpak_manifest_is_valid_json() {
+    let value = flatpak_manifest();
+    assert!(value.is_object(), "top level must be a JSON object");
+    assert!(
+        value["modules"]
+            .as_array()
+            .is_some_and(|modules| !modules.is_empty()),
+        "modules must be a non-empty array"
+    );
+    // Cargo sources are generated (not committed): the manifest names the file, the tests do not
+    // need it to exist.
+    let sources: Vec<&str> = value["modules"]
+        .as_array()
+        .expect("modules is an array")
+        .iter()
+        .flat_map(|module| {
+            module["sources"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+        })
+        .collect();
+    assert!(
+        sources.contains(&"cargo-sources.json"),
+        "cargo-sources.json missing from the module sources: {sources:?}"
+    );
+}
+
+#[test]
+fn flatpak_app_id_matches_brand() {
+    let value = flatpak_manifest();
+    assert_eq!(value["app-id"], brand::APP_ID);
+    assert_eq!(value["runtime"], "org.freedesktop.Platform");
+    assert_eq!(value["sdk"], "org.freedesktop.Sdk");
+    assert_eq!(value["runtime-version"], "24.08");
+    assert!(
+        strings(&value, "sdk-extensions").contains(&"org.freedesktop.Sdk.Extension.rust-stable"),
+        "rust-stable SDK extension missing"
+    );
+}
+
+#[test]
+fn flatpak_command_matches_app_bin() {
+    let value = flatpak_manifest();
+    let bin = app_bin_name();
+    assert_eq!(value["command"], bin.as_str());
+    let commands = flatpak_build_commands(&value);
+    let install = format!("/app/bin/{bin}");
+    assert!(
+        commands
+            .iter()
+            .any(|cmd| cmd.starts_with("install ") && cmd.ends_with(install.as_str())),
+        "no build command installs the binary to {install}"
+    );
+    assert!(
+        commands
+            .iter()
+            .any(|cmd| cmd.starts_with("cargo ") && cmd.contains("-p app")),
+        "no cargo build of the app package: {commands:?}"
+    );
+}
+
+#[test]
+fn flatpak_builds_without_updater() {
+    let value = flatpak_manifest();
+    let commands = flatpak_build_commands(&value);
+    let cargo: Vec<&str> = commands
+        .iter()
+        .copied()
+        .filter(|cmd| cmd.starts_with("cargo "))
+        .collect();
+    assert_eq!(cargo.len(), 1, "one cargo build expected: {cargo:?}");
+    let tokens: Vec<&str> = cargo[0].split_whitespace().collect();
+    for required in ["--offline", "--release", "--locked"] {
+        assert!(
+            tokens.contains(&required),
+            "{required} missing: {}",
+            cargo[0]
+        );
+    }
+    assert!(
+        !tokens.contains(&"--all-features"),
+        "--all-features would enable updater: {}",
+        cargo[0]
+    );
+    assert!(
+        tokens.iter().all(|token| !token.contains("updater")),
+        "updater feature in the Flatpak build: {}",
+        cargo[0]
+    );
+    // The tray is off until its libraries are added as modules (packaging/README.md, Flatpak).
+    assert!(
+        tokens.contains(&"--no-default-features"),
+        "default features (tray) need modules the manifest does not build: {}",
+        cargo[0]
+    );
+    let text = packaging_text(FLATPAK_MANIFEST);
+    assert!(!text.contains("updater"), "manifest mentions updater");
+}
+
+#[test]
+fn flatpak_desktop_and_metainfo_ids_match_brand() {
+    let value = flatpak_manifest();
+    let commands = flatpak_build_commands(&value);
+    let installs = |dst: &str| commands.iter().any(|cmd| cmd.ends_with(dst));
+    let desktop_dst = format!("/app/share/applications/{}.desktop", brand::APP_ID);
+    let metainfo_dst = format!("/app/share/metainfo/{}.metainfo.xml", brand::APP_ID);
+    assert!(
+        installs(&desktop_dst),
+        "desktop file not installed to {desktop_dst}"
+    );
+    assert!(
+        installs(&metainfo_dst),
+        "metainfo not installed to {metainfo_dst}"
+    );
+    for size in [16u32, 32, 48, 64, 128, 256, 512] {
+        let src = format!("packaging/icons/{size}x{size}.png");
+        let dst = format!(
+            "/app/share/icons/hicolor/{size}x{size}/apps/{}.png",
+            brand::APP_ID
+        );
+        assert!(
+            commands
+                .iter()
+                .any(|cmd| cmd.contains(src.as_str()) && cmd.ends_with(dst.as_str())),
+            "icon {src} not installed to {dst}"
+        );
+    }
+
+    let desktop = packaging_text(FLATPAK_DESKTOP);
+    assert_eq!(desktop_key(&desktop, "Icon"), Some(brand::APP_ID));
+    assert_eq!(desktop_key(&desktop, "Name"), Some(brand::APP_NAME));
+    let exec = format!("{} %U", app_bin_name());
+    assert_eq!(desktop_key(&desktop, "Exec"), Some(exec.as_str()));
+
+    let metainfo = packaging_text(FLATPAK_METAINFO);
+    assert!(
+        metainfo.contains(&format!("<id>{}</id>", brand::APP_ID)),
+        "metainfo <id> does not match brand"
+    );
+    assert!(
+        metainfo.contains(&format!("<name>{}</name>", brand::APP_NAME)),
+        "metainfo <name> does not match brand"
+    );
+    assert!(
+        metainfo.contains(&format!(
+            "<launchable type=\"desktop-id\">{}.desktop</launchable>",
+            brand::APP_ID
+        )),
+        "metainfo launchable does not name the desktop file"
+    );
+}
+
+#[test]
+fn flatpak_desktop_schemes_match_packager() {
+    let desktop = packaging_text(FLATPAK_DESKTOP);
+    let mime = desktop_key(&desktop, "MimeType").expect("MimeType is set");
+    let mut from_desktop: Vec<&str> = mime
+        .split(';')
+        .filter(|entry| !entry.is_empty())
+        .map(|entry| {
+            entry
+                .strip_prefix("x-scheme-handler/")
+                .unwrap_or_else(|| panic!("MimeType entry is not a scheme handler: {entry}"))
+        })
+        .collect();
+    from_desktop.sort_unstable();
+
+    let value = config();
+    let mut from_packager: Vec<&str> = value["deepLinkProtocols"]
+        .as_array()
+        .expect("deepLinkProtocols is an array")
+        .iter()
+        .flat_map(|protocol| strings(protocol, "schemes"))
+        .collect();
+    from_packager.sort_unstable();
+    assert_eq!(
+        from_desktop, from_packager,
+        "Flatpak desktop MimeType and packager.json deepLinkProtocols differ"
+    );
+}
+
+#[test]
+fn flatpak_finish_args_include_portals_and_audio() {
+    let value = flatpak_manifest();
+    let args = strings(&value, "finish-args");
+    for required in [
+        "--share=network",
+        "--socket=wayland",
+        "--socket=fallback-x11",
+        "--device=dri",
+        "--socket=pulseaudio",
+        "--talk-name=org.freedesktop.Notifications",
+        "--talk-name=org.freedesktop.secrets",
+        "--system-talk-name=org.freedesktop.GeoClue2",
+        "--filesystem=xdg-download",
+    ] {
+        assert!(
+            args.contains(&required),
+            "missing finish-arg {required}: {args:?}"
+        );
+    }
+    // Too broad for a sandbox: the whole session or system bus, the home directory, the host.
+    for forbidden in [
+        "--socket=session-bus",
+        "--socket=system-bus",
+        "--filesystem=home",
+        "--filesystem=host",
+    ] {
+        assert!(
+            !args.contains(&forbidden),
+            "{forbidden} is too broad for Lattice: {args:?}"
+        );
+    }
+    // The file chooser and OpenURI go through xdg-desktop-portal, which needs no permission.
+    assert!(
+        !args
+            .iter()
+            .any(|arg| arg.contains("org.freedesktop.portal")),
+        "portals need no finish-arg: {args:?}"
+    );
+}

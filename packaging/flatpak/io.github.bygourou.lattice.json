@@ -1,0 +1,63 @@
+{
+  "app-id": "io.github.bygourou.lattice",
+  "runtime": "org.freedesktop.Platform",
+  "runtime-version": "24.08",
+  "sdk": "org.freedesktop.Sdk",
+  "sdk-extensions": [
+    "org.freedesktop.Sdk.Extension.rust-stable"
+  ],
+  "command": "lattice",
+  "finish-args": [
+    "--share=network",
+    "--share=ipc",
+    "--socket=wayland",
+    "--socket=fallback-x11",
+    "--device=dri",
+    "--socket=pulseaudio",
+    "--talk-name=org.freedesktop.Notifications",
+    "--talk-name=org.freedesktop.secrets",
+    "--system-talk-name=org.freedesktop.GeoClue2",
+    "--filesystem=xdg-download"
+  ],
+  "build-options": {
+    "append-path": "/usr/lib/sdk/rust-stable/bin",
+    "env": {
+      "CARGO_HOME": "/run/build/lattice/cargo",
+      "CARGO_NET_OFFLINE": "true",
+      "RUSTC_WRAPPER": "",
+      "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS": "",
+      "CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUSTFLAGS": ""
+    }
+  },
+  "modules": [
+    {
+      "name": "lattice",
+      "buildsystem": "simple",
+      "build-commands": [
+        "cargo --offline build --release --locked -p app --no-default-features --features audio,video",
+        "install -Dm755 target/release/lattice /app/bin/lattice",
+        "install -Dm644 packaging/flatpak/io.github.bygourou.lattice.desktop /app/share/applications/io.github.bygourou.lattice.desktop",
+        "install -Dm644 packaging/flatpak/io.github.bygourou.lattice.metainfo.xml /app/share/metainfo/io.github.bygourou.lattice.metainfo.xml",
+        "install -Dm644 packaging/icons/16x16.png /app/share/icons/hicolor/16x16/apps/io.github.bygourou.lattice.png",
+        "install -Dm644 packaging/icons/32x32.png /app/share/icons/hicolor/32x32/apps/io.github.bygourou.lattice.png",
+        "install -Dm644 packaging/icons/48x48.png /app/share/icons/hicolor/48x48/apps/io.github.bygourou.lattice.png",
+        "install -Dm644 packaging/icons/64x64.png /app/share/icons/hicolor/64x64/apps/io.github.bygourou.lattice.png",
+        "install -Dm644 packaging/icons/128x128.png /app/share/icons/hicolor/128x128/apps/io.github.bygourou.lattice.png",
+        "install -Dm644 packaging/icons/256x256.png /app/share/icons/hicolor/256x256/apps/io.github.bygourou.lattice.png",
+        "install -Dm644 packaging/icons/512x512.png /app/share/icons/hicolor/512x512/apps/io.github.bygourou.lattice.png"
+      ],
+      "sources": [
+        {
+          "type": "dir",
+          "path": "../..",
+          "skip": [
+            ".git",
+            "target",
+            "reference"
+          ]
+        },
+        "cargo-sources.json"
+      ]
+    }
+  ]
+}

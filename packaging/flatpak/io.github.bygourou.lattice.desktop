@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Lattice
+Comment=Native Matrix client
+Exec=lattice %U
+Icon=io.github.bygourou.lattice
+Terminal=false
+Categories=Network;InstantMessaging;
+MimeType=x-scheme-handler/matrix;x-scheme-handler/lattice;x-scheme-handler/io.github.bygourou.lattice;
