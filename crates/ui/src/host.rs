@@ -104,6 +104,30 @@ pub struct ClipboardImage {
     pub rgba: Vec<u8>,
 }
 
+/// The device position the OS gave, in degrees. Plain data.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct GeoPosition {
+    /// Latitude in degrees, north positive.
+    pub latitude: f64,
+    /// Longitude in degrees, east positive.
+    pub longitude: f64,
+    /// Accuracy radius in metres, when the OS gives one.
+    pub accuracy_m: Option<f64>,
+}
+
+/// Why the OS gave no device position: see [`Host::current_position`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PositionError {
+    /// This build cannot read the position.
+    Unsupported,
+    /// The position was refused, by the user or by the system.
+    Denied,
+    /// The position service is missing or failed.
+    Unavailable,
+    /// The position service did not answer in time.
+    Timeout,
+}
+
 /// An event from the OS layer (tray, second launch, notification click) for the UI.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HostEvent {
@@ -309,6 +333,10 @@ pub struct Host {
     /// Downloads, verifies and installs the offered version (its version string). On `Ok` the UI
     /// quits so that the app can relaunch.
     pub install_update: Arc<InstallUpdateFn>,
+    /// Asks the OS once for the device position. Does not block: the answer comes through the
+    /// future, which may take up to about 20 s.
+    pub current_position:
+        Arc<dyn Fn() -> DialogFuture<Result<GeoPosition, PositionError>> + Send + Sync>,
 }
 
 /// An update the manifest offers: the version to install and its release notes, if any.
@@ -394,6 +422,11 @@ impl Default for Host {
                 let failed: DialogFuture<Result<(), String>> =
                     Box::pin(async { Err("updates are off".to_owned()) });
                 failed
+            }),
+            current_position: Arc::new(|| {
+                let unsupported: DialogFuture<Result<GeoPosition, PositionError>> =
+                    Box::pin(async { Err(PositionError::Unsupported) });
+                unsupported
             }),
         }
     }

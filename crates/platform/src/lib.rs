@@ -10,6 +10,7 @@ pub mod clipboard;
 pub mod config;
 pub mod devices;
 pub mod dialogs;
+pub mod geolocation;
 pub mod instance;
 pub mod logging;
 pub mod menu;
