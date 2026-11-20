@@ -47,6 +47,9 @@ pub struct State {
     /// Whether a bug report server is configured (the Help tab offers Submit debug logs). Set by
     /// the app at start-up, kept across the dialog's openings.
     rageshake: bool,
+    /// The Updates section of the Help tab: `None` when the host has no updates. Set by the app,
+    /// kept across the dialog's openings.
+    update: Option<help::UpdateStatus>,
 }
 
 /// What is open: the user, the tab shown, and the state of each tab.
@@ -205,6 +208,10 @@ pub enum Intent {
     ListMediaDevices(u64),
     /// Open the submit debug logs dialog in place of these settings; the app closes the settings.
     OpenRageshake,
+    /// Look for an update now; the answer comes back through [`State::set_update`].
+    CheckForUpdate,
+    /// Install the offered version (its version string); the app quits when it is installed.
+    InstallUpdate(String),
 }
 
 impl State {
@@ -212,6 +219,18 @@ impl State {
     /// logs. Kept when the dialog reopens.
     pub fn set_rageshake(&mut self, enabled: bool) {
         self.rageshake = enabled;
+    }
+
+    /// Sets the Updates section of the Help tab: `None` when the host has no updates, otherwise
+    /// the status to show. Kept when the dialog reopens.
+    pub fn set_update(&mut self, status: Option<help::UpdateStatus>) {
+        self.update = status;
+    }
+
+    /// The Updates section's status, as set by the app.
+    #[cfg(test)]
+    pub fn update_status(&self) -> Option<&help::UpdateStatus> {
+        self.update.as_ref()
     }
 
     /// Opens the dialog as `own_user` (`None` while it is not known), on the Account tab, and
@@ -496,7 +515,7 @@ impl State {
                 .view()
                 .map(Message::Labs)
                 .map(app::Message::UserSettings),
-            Section::Help => help::view(self.rageshake)
+            Section::Help => help::view(self.rageshake, self.update.as_ref())
                 .map(Message::Help)
                 .map(app::Message::UserSettings),
             Section::Extensions => column(extension_views)

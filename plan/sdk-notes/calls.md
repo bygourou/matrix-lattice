@@ -245,7 +245,9 @@ impl PlatformAudio {
 Checked against the registry:
 
 - `Room::send_call_notification`, `Room::send_call_notification_if_needed`: NOT FOUND. Lattice builds `m.rtc.notification` with `send_state_event_raw` or `send`.
-- `Room::observe_live_location_shares`: NOT FOUND.
+- `Room::observe_live_location_shares`: NOT FOUND under that name; the real API (matrix-sdk 0.19.1) is
+  `Room::live_locations_observer()` → `LiveLocationsObserver::subscribe()`, plus `start_live_location_share`,
+  `stop_live_location_share`, `send_location_beacon` (W10 M5, 2026-11-20).
 - `Room::rtc_foci`: NOT FOUND. Use the `Client` methods in section 2.
 - `/sfu/get`: NOT FOUND.
 - Typed `io.element.call.encryption_keys` content: NOT FOUND.

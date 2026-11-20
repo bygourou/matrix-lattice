@@ -287,3 +287,17 @@ w10-video-failed = This video could not be played.
 w10-voice-recording = Recording…
 w10-voice-cancel = Cancel
 w10-voice-send = Send
+
+## Updates (M6b): the Help tab's Updates section, and the toast raised by a new version.
+# Element: update keys (en_EN.json), matched by English text.
+w10-update-section = Updates
+w10-update-check = Check for update
+w10-update-checking = Checking for an update…
+w10-update-up-to-date = No update available.
+w10-update-downloading = Downloading update…
+w10-update-failed = Error encountered ({ $errorDetail }).
+w10-update-available = Version { $version } is available.
+w10-update-restart = Restart to update
+w10-update-toast = Version { $version } of { $brand } is available.
+w10-update-install-failed = Could not install the update: { $error }
+w10-update-none = No update is available right now.

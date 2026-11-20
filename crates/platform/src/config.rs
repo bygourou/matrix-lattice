@@ -65,6 +65,13 @@ pub struct AppConfig {
     /// Endpoint for bug reports.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub bug_report_endpoint_url: Option<String>,
+    /// URL of the signed update manifest. May hold `{{target}}`, `{{arch}}` and
+    /// `{{current_version}}`. Without it the app does not update itself.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub update_manifest_url: Option<String>,
+    /// Minisign public key (base64) that signs the updates. Without it the updater is off.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub update_pubkey: Option<String>,
     /// Feature flags, by name.
     pub features: BTreeMap<String, FeatureValue>,
     /// Keys this struct does not know, kept as they were read.
@@ -82,6 +89,8 @@ impl Default for AppConfig {
             brand: brand::APP_NAME.to_owned(),
             map_style_url: None,
             bug_report_endpoint_url: None,
+            update_manifest_url: None,
+            update_pubkey: None,
             features: BTreeMap::new(),
             extra: BTreeMap::new(),
         }
@@ -183,6 +192,23 @@ mod tests {
         assert!(!object.contains_key("default_server_config"));
         assert!(!object.contains_key("map_style_url"));
         assert_eq!(back["brand"], "Acme");
+        Ok(())
+    }
+
+    #[test]
+    fn config_reads_update_keys() -> Result<(), Box<dyn std::error::Error>> {
+        let (_dir, path) = write_config(
+            r#"{"update_manifest_url":"https://updates.example.org/latest.json","update_pubkey":"dGVzdA=="}"#,
+        )?;
+        let config = load(&path)?;
+        assert_eq!(
+            config.update_manifest_url.as_deref(),
+            Some("https://updates.example.org/latest.json")
+        );
+        assert_eq!(config.update_pubkey.as_deref(), Some("dGVzdA=="));
+        let default = AppConfig::default();
+        assert_eq!(default.update_manifest_url, None);
+        assert_eq!(default.update_pubkey, None);
         Ok(())
     }
 

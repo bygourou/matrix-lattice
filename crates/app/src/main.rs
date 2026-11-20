@@ -101,25 +101,37 @@ fn main() -> anyhow::Result<()> {
     // a value it cannot use.
     let proxy = lattice_core::settings::read_device_value(&paths.data_dir, PROXY_URL)
         .and_then(|value| value.as_str().map(str::to_owned));
-    // The bug report server of config.json. A missing or invalid endpoint turns the Help tab's
-    // Submit debug logs off; the reason is logged without the URL.
-    let bug_report_endpoint = match platform::config::load(&config_dir.join("config.json")) {
-        Ok(config) => config.bug_report_endpoint_url,
+    // config.json, read once. A missing or invalid file gives the defaults, and the reason is logged
+    // without the URL.
+    let app_config = match platform::config::load(&config_dir.join("config.json")) {
+        Ok(config) => config,
         Err(err) => {
-            tracing::warn!(%err, "cannot read config.json: bug reports are off");
-            None
+            tracing::warn!(%err, "cannot read config.json: bug reports and updates are off");
+            platform::config::AppConfig::default()
         }
-    }
-    .and_then(|url| match platform::rageshake::check_endpoint(&url) {
-        Ok(valid) => Some(valid.to_string()),
-        Err(err) => {
-            tracing::warn!(%err, "bug reports are off");
-            None
-        }
-    });
+    };
+    // The bug report server. A missing or invalid endpoint turns the Help tab's Submit debug logs
+    // off; the reason is logged without the URL.
+    let bug_report_endpoint =
+        app_config.bug_report_endpoint_url.and_then(
+            |url| match platform::rageshake::check_endpoint(&url) {
+                Ok(valid) => Some(valid.to_string()),
+                Err(err) => {
+                    tracing::warn!(%err, "bug reports are off");
+                    None
+                }
+            },
+        );
     let rageshake_enabled = bug_report_endpoint.is_some();
     let submit_rageshake =
         glue::rageshake(bug_report_endpoint, paths.log_dir.clone(), proxy.clone());
+    // The update manifest and its key of config.json. Off unless both are usable (and this copy
+    // may update itself): see `glue::updater`.
+    let updates = glue::updater(
+        app_config.update_manifest_url,
+        app_config.update_pubkey,
+        proxy.clone(),
+    );
     let state_file = platform::window::state_path(&config_dir);
     let start_hidden = platform::window::start_hidden(cli.start_hidden, start_minimised);
     let initial = platform::window::sanitise(platform::window::load(&state_file), &[]);
@@ -194,6 +206,9 @@ fn main() -> anyhow::Result<()> {
         audio_supported,
         start_recording,
         play_audio,
+        updates_enabled: updates.enabled,
+        check_update: updates.check,
+        install_update: updates.install,
     };
     let result = ui::run(core, host);
 
@@ -209,6 +224,14 @@ fn main() -> anyhow::Result<()> {
         tracing::warn!(%err, "cannot save the window state");
     }
     drop(instance);
+    // The new version starts only now: the guard is gone, so it does not hand its launch to this
+    // process, and the shutdown is done.
+    #[cfg(feature = "updater")]
+    if updates.relaunch.load(std::sync::atomic::Ordering::SeqCst)
+        && let Err(err) = platform::updater::relaunch()
+    {
+        tracing::warn!(%err, "cannot restart after the update");
+    }
     Ok(())
 }
 
