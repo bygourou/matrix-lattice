@@ -34,3 +34,6 @@ w10-video-mute = Þagga niður
 w10-video-unmute = Ekki þagga
 w10-voice-cancel = Hætta við
 w10-voice-send = Senda
+w10-update-check = Athuga með uppfærslu
+w10-update-up-to-date = Engin uppfærsla tiltæk.
+w10-update-failed = Villa fannst ({ $errorDetail }).

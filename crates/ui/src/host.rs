@@ -300,7 +300,32 @@ pub struct Host {
     /// Decodes the bytes (Ogg Opus, mp3, m4a...) and starts playing them on the speaker chosen in
     /// settings. Blocking: the UI calls it on `spawn_blocking`.
     pub play_audio: Arc<PlayAudioFn>,
+    /// Whether this install updates itself (an update manifest is configured). The Help tab shows
+    /// the Updates section only then, and the app checks for updates at start and every hour.
+    pub updates_enabled: bool,
+    /// Asks the update manifest whether a newer version is offered; `Ok(None)` when up to date.
+    /// Does not block.
+    pub check_update: Arc<CheckUpdateFn>,
+    /// Downloads, verifies and installs the offered version (its version string). On `Ok` the UI
+    /// quits so that the app can relaunch.
+    pub install_update: Arc<InstallUpdateFn>,
 }
+
+/// An update the manifest offers: the version to install and its release notes, if any.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UpdateOffer {
+    /// The version offered, as written in the manifest.
+    pub version: String,
+    /// The release notes of this version, if the manifest has them.
+    pub notes: Option<String>,
+}
+
+/// Looks for an update: see [`Host::check_update`].
+pub type CheckUpdateFn =
+    dyn Fn() -> DialogFuture<Result<Option<UpdateOffer>, String>> + Send + Sync;
+
+/// Installs an offered version: see [`Host::install_update`].
+pub type InstallUpdateFn = dyn Fn(String) -> DialogFuture<Result<(), String>> + Send + Sync;
 
 /// Opens a microphone and starts a recording: see [`Host::start_recording`].
 pub type StartRecordingFn = dyn Fn() -> Result<Box<dyn HostRecording>, String> + Send + Sync;
@@ -358,6 +383,17 @@ impl Default for Host {
             }),
             play_audio: Arc::new(|_: Vec<u8>| -> Result<Box<dyn HostPlayback>, String> {
                 Err(UNSUPPORTED_AUDIO.to_owned())
+            }),
+            updates_enabled: false,
+            check_update: Arc::new(|| {
+                let failed: DialogFuture<Result<Option<UpdateOffer>, String>> =
+                    Box::pin(async { Err("updates are off".to_owned()) });
+                failed
+            }),
+            install_update: Arc::new(|_| {
+                let failed: DialogFuture<Result<(), String>> =
+                    Box::pin(async { Err("updates are off".to_owned()) });
+                failed
             }),
         }
     }

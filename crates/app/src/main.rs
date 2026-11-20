@@ -194,6 +194,8 @@ fn main() -> anyhow::Result<()> {
         audio_supported,
         start_recording,
         play_audio,
+        // Updates stay off until M6c wires the updater.
+        ..Host::default()
     };
     let result = ui::run(core, host);
 

@@ -33,3 +33,6 @@ w10-video-mute = השתק
 w10-video-unmute = בטל השתקה
 w10-voice-cancel = ביטול
 w10-voice-send = שלח
+w10-update-check = בדוק עדכונים
+w10-update-up-to-date = אין עדכון זמין.
+w10-update-failed = ארעה שגיעה { $errorDetail } .

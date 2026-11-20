@@ -33,3 +33,6 @@ w10-video-mute = سکوت
 w10-video-unmute = صدادار
 w10-voice-cancel = لغو
 w10-voice-send = ارسال
+w10-update-check = بررسی برای به‌روزرسانی جدید
+w10-update-up-to-date = هیچ به روزرسانی جدیدی موجود نیست.
+w10-update-failed = خطای رخ داده ({ $errorDetail }).

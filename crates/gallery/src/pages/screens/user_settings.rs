@@ -50,7 +50,7 @@ use crate::registry::{Page, PageMsg, PageView};
 /// notifications; `notifications_long`: twelve keywords and twelve addresses;
 /// `notifications_change_failed`: a default is refused, shown back as it was stored, with the
 /// error line), the Labs tab (`labs`: the developer switches as stored; `labs_failed`: the reads
-/// fail), the Help & About tab (`help`: the version and the copy button; `help_rageshake`: the same with the Bug reporting section), the Security & Privacy tab (`security`: three ignored users;
+/// fail), the Help & About tab (`help`: the version and the copy button; `help_rageshake`: the same with the Bug reporting section; `help_update_available`: the Updates section with a newer version and its restart button; `help_update_failed`: the Updates section after a failed check), the Security & Privacy tab (`security`: three ignored users;
 /// `security_loading`: no answer yet; `security_empty`: no ignored user; `security_failed`: the
 /// load fails; `security_long`: twelve ignored users; `security_unignoring`: the first user's
 /// unignore is in flight; `security_unignore_failed`: that unignore was refused;
@@ -112,6 +112,10 @@ pub fn page() -> Page {
             "labs_failed",
             "help",
             "help_rageshake",
+            "help_update_available",
+            "help_update_failed",
+            "help_update_checking",
+            "help_update_installing",
             "preferences",
             "preferences_loading",
             "preferences_failed",
@@ -184,6 +188,7 @@ fn build(fixture: &str) -> Box<dyn PageView> {
     state.set_crypto_status(crypto_status(fixture));
     // The bug reporting section shows only when a bug report server is configured.
     state.set_rageshake(fixture == "help_rageshake");
+    state.set_update(update_status(fixture));
     if matches!(fixture, "security_invites" | "security_invites_busy") {
         state.set_invites(fixtures::invites());
     }
@@ -197,7 +202,12 @@ fn build(fixture: &str) -> Box<dyn PageView> {
         "labs" | "labs_failed" => Some(Section::Labs),
         "desktop" | "desktop_minimal" | "desktop_failed" => Some(Section::Desktop),
         "voice" | "voice_unsupported" | "voice_failed" => Some(Section::Voice),
-        "help" | "help_rageshake" => Some(Section::Help),
+        "help"
+        | "help_rageshake"
+        | "help_update_available"
+        | "help_update_failed"
+        | "help_update_checking"
+        | "help_update_installing" => Some(Section::Help),
         "preferences"
         | "preferences_loading"
         | "preferences_failed"
@@ -474,6 +484,23 @@ fn export_passphrases(page: &mut SettingsPage) {
 fn choose_keys_file(page: &mut SettingsPage) {
     page.encryption(encryption::Message::ChooseImportFile);
     page.import_path(Some(PathBuf::from(KEYS_FILE)));
+}
+
+/// The Updates section of the Help tab for a fixture: `None` when the host has no updates, which
+/// is every fixture but the two update ones.
+fn update_status(fixture: &str) -> Option<ui::screens::user_settings::help::UpdateStatus> {
+    use ui::host::UpdateOffer;
+    use ui::screens::user_settings::help::UpdateStatus;
+    match fixture {
+        "help_update_available" => Some(UpdateStatus::Available(UpdateOffer {
+            version: "9.9.9".to_owned(),
+            notes: None,
+        })),
+        "help_update_failed" => Some(UpdateStatus::Failed("network unreachable".to_owned())),
+        "help_update_checking" => Some(UpdateStatus::Checking),
+        "help_update_installing" => Some(UpdateStatus::Installing),
+        _ => None,
+    }
 }
 
 /// The crypto state the Encryption fixtures show, `None` for the others (and for
@@ -937,6 +964,8 @@ impl SettingsPage {
                     "intent: list media devices".to_owned()
                 }
                 Intent::OpenRageshake => "intent: open rageshake".to_owned(),
+                Intent::CheckForUpdate => "intent: check for update".to_owned(),
+                Intent::InstallUpdate(version) => format!("intent: install update {version}"),
             };
             self.log.push(line);
         }
@@ -1610,6 +1639,33 @@ mod tests {
         );
         assert!(out.contains("Copy"), "{out}");
         assert!(out.contains("Attributions"), "{out}");
+    }
+
+    #[test]
+    fn help_update_available_shows_the_restart_button() {
+        let out = dump("help_update_available");
+        assert!(out.contains("Version 9.9.9 is available."), "{out}");
+        assert!(out.contains("Restart to update"), "{out}");
+        assert!(!out.contains("Check for update"), "{out}");
+    }
+
+    #[test]
+    fn help_update_failed_shows_the_error_and_the_check_button() {
+        let out = dump("help_update_failed");
+        assert!(
+            out.contains("Error encountered (network unreachable)."),
+            "{out}"
+        );
+        assert!(out.contains("Check for update"), "{out}");
+    }
+
+    #[test]
+    fn help_update_checking_and_installing_show_their_status() {
+        let out = dump("help_update_checking");
+        assert!(out.contains("Checking for an update…"), "{out}");
+        let out = dump("help_update_installing");
+        assert!(out.contains("Downloading update…"), "{out}");
+        assert!(!out.contains("Restart to update"), "{out}");
     }
 
     #[test]

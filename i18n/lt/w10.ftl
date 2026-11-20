@@ -34,3 +34,6 @@ w10-video-mute = Nutildyti
 w10-video-unmute = Atšaukti nutildymą
 w10-voice-cancel = Atšaukti
 w10-voice-send = Siųsti
+w10-update-check = Tikrinti, ar yra atnaujinimų
+w10-update-up-to-date = Nėra galimų atnaujinimų.
+w10-update-failed = Susidurta su klaida ({ $errorDetail }).

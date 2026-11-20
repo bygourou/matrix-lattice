@@ -32,3 +32,6 @@ w10-video-mute = Silentigi
 w10-video-unmute = Malsilentigi
 w10-voice-cancel = Nuligi
 w10-voice-send = Sendi
+w10-update-check = Kontroli ĝisdatigojn
+w10-update-up-to-date = Neniuj ĝisdatigoj haveblas.
+w10-update-failed = Eraron renkonti ({ $errorDetail }).
