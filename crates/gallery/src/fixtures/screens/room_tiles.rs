@@ -44,7 +44,9 @@ pub fn items(name: &str) -> Vec<TimelineItem> {
         "room_tiles_twelve_hour_always" => twelve_hour_always(),
         "link_previews" | "link_previews_disabled" => link_previews(),
         "link_previews_image" => link_previews_image(),
-        "locations" => locations(),
+        "locations" | "locations_map" | "locations_map_loading" | "locations_map_failed" => {
+            locations()
+        }
         "custom_emoji" => custom_emoji(),
         "poll_disclosed"
         | "poll_disclosed_voted"
@@ -224,7 +226,9 @@ fn messages() -> Vec<TimelineItem> {
 }
 
 /// Locations (W11, F53): a pin with a description, a pin without one, and a `geo:` URI that is
-/// not a place, which shows its fallback text.
+/// not a place, which shows its fallback text. `locations_map` and `locations_map_loading` are
+/// the same rows with the tile server set (the page answers the tiles of the first, not of the
+/// second).
 fn locations() -> Vec<TimelineItem> {
     vec![
         day("day-1"),

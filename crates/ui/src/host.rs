@@ -337,6 +337,28 @@ pub struct Host {
     /// future, which may take up to about 20 s.
     pub current_position:
         Arc<dyn Fn() -> DialogFuture<Result<GeoPosition, PositionError>> + Send + Sync>,
+    /// The raster tile server of the map pictures of location messages, from `config.json`. `None`
+    /// (the default) draws locations without a picture: there is no default tile server.
+    pub map_tiles: Option<MapTiles>,
+}
+
+/// The tile server of the map pictures: see [`Host::map_tiles`]. Its URL may hold an API key: it
+/// is never shown nor logged.
+#[derive(Clone, PartialEq, Eq)]
+pub struct MapTiles {
+    /// The XYZ URL template, with `{z}`, `{x}` and `{y}`.
+    pub url_template: String,
+    /// The credit under the picture, as the tile server asks. Empty when the config has none.
+    pub attribution: String,
+}
+
+// The template may hold an API key: only the shape of the config is printed.
+impl std::fmt::Debug for MapTiles {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("MapTiles")
+            .field("attribution", &self.attribution)
+            .finish_non_exhaustive()
+    }
 }
 
 /// An update the manifest offers: the version to install and its release notes, if any.
@@ -428,6 +450,7 @@ impl Default for Host {
                     Box::pin(async { Err(PositionError::Unsupported) });
                 unsupported
             }),
+            map_tiles: None,
         }
     }
 }

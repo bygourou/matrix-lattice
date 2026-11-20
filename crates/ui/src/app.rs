@@ -676,6 +676,7 @@ impl App {
             update_manual_pending: false,
         };
         app.user_settings.set_rageshake(app.host.rageshake_enabled);
+        app.room.set_map_tiles(app.host.map_tiles.clone());
         let update = app.host.updates_enabled.then_some(UpdateStatus::Idle);
         app.set_update_status(update);
         app.composer
