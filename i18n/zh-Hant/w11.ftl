@@ -411,3 +411,4 @@ w11-devtools-event-id = 事件 ID：{ $id }
 w11-devtools-json-label = JSON
 w11-user-menu-feedback = 回饋
 w11-feedback-title = 回饋
+w11-sign-out-cancel = 取消

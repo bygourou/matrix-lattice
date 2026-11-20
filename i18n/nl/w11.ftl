@@ -370,3 +370,4 @@ w11-devtools-event-content = Gebeurtenisinhoud
 w11-devtools-send = Versturen
 w11-devtools-event-sent = Gebeurtenis verstuurd!
 w11-devtools-event-id = Gebeurtenis ID: { $id }
+w11-sign-out-cancel = Annuleer

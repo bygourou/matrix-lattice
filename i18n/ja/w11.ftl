@@ -391,3 +391,4 @@ w11-devtools-event-sent = イベントを送信しました！
 w11-devtools-event-id = イベントID：{ $id }
 w11-user-menu-feedback = フィードバック
 w11-feedback-title = フィードバック
+w11-sign-out-cancel = キャンセル

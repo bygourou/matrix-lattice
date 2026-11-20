@@ -434,3 +434,7 @@ w11-devtools-saved = Sparat
 w11-devtools-json-label = JSON
 w11-user-menu-feedback = Återkoppling
 w11-feedback-title = Återkoppling
+w11-user-menu-sign-out = Logga ut
+w11-sign-out-title = Logga ut
+w11-sign-out-cancel = Avbryt
+w11-sign-out-action = Logga ut

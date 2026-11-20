@@ -434,3 +434,7 @@ w11-devtools-saved = Uložené
 w11-devtools-json-label = JSON
 w11-user-menu-feedback = Spätná väzba
 w11-feedback-title = Spätná väzba
+w11-user-menu-sign-out = Odhlásiť sa
+w11-sign-out-title = Odhlásiť sa
+w11-sign-out-cancel = Zrušiť
+w11-sign-out-action = Odhlásiť sa

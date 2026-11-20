@@ -324,3 +324,4 @@ w11-devtools-send = שלח
 w11-devtools-event-sent = ארוע נשלח!
 w11-user-menu-feedback = משוב
 w11-feedback-title = משוב
+w11-sign-out-cancel = ביטול

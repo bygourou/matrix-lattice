@@ -412,3 +412,4 @@ w11-devtools-saved = Tallennettu
 w11-devtools-json-label = JSON
 w11-user-menu-feedback = Palaute
 w11-feedback-title = Palaute
+w11-sign-out-cancel = Peruuta

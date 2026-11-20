@@ -365,3 +365,4 @@ w11-devtools-event-sent = ສົ່ງວຽກແລ້ວ!
 w11-devtools-event-id = ກໍລິນີ ID { $id }
 w11-user-menu-feedback = ຄໍາຕິຊົມ
 w11-feedback-title = ຄໍາຕິຊົມ
+w11-sign-out-cancel = ຍົກເລີກ

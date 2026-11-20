@@ -423,3 +423,7 @@ w11-devtools-saved = Сохранено
 w11-devtools-json-label = JSON
 w11-user-menu-feedback = Отзыв
 w11-feedback-title = Отзыв
+w11-user-menu-sign-out = Выйти
+w11-sign-out-title = Выйти
+w11-sign-out-cancel = Отмена
+w11-sign-out-action = Выйти

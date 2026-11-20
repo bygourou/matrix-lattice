@@ -415,3 +415,4 @@ w11-devtools-event-id = ID evento: { $id }
 w11-devtools-json-label = JSON
 w11-user-menu-feedback = Commenti
 w11-feedback-title = Commenti
+w11-sign-out-cancel = Annulla

@@ -437,3 +437,7 @@ w11-devtools-saved = Spremljeno
 w11-devtools-json-label = JSON
 w11-user-menu-feedback = Povratne informacije
 w11-feedback-title = Povratne informacije
+w11-user-menu-sign-out = Odjava
+w11-sign-out-title = Odjava
+w11-sign-out-cancel = Otkazati
+w11-sign-out-action = Odjava

@@ -403,3 +403,4 @@ w11-devtools-event-id = ID συμβάντος: { $id }
 w11-devtools-json-label = JSON
 w11-user-menu-feedback = Ανατροφοδότηση
 w11-feedback-title = Ανατροφοδότηση
+w11-sign-out-cancel = Ακύρωση

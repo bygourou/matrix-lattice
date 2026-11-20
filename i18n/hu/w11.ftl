@@ -419,3 +419,7 @@ w11-devtools-saved = Mentve
 w11-devtools-json-label = JSON
 w11-user-menu-feedback = Visszajelzés
 w11-feedback-title = Visszajelzés
+w11-user-menu-sign-out = Kijelentkezés
+w11-sign-out-title = Kijelentkezés
+w11-sign-out-cancel = Mégse
+w11-sign-out-action = Kijelentkezés

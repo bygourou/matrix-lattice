@@ -431,3 +431,4 @@ w11-devtools-saved = Disimpan
 w11-devtools-json-label = JSON
 w11-user-menu-feedback = Masukan
 w11-feedback-title = Masukan
+w11-sign-out-cancel = Batalkan

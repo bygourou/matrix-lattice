@@ -373,3 +373,4 @@ w11-devtools-event-sent = Evento enviado!
 w11-devtools-event-id = ID do evento: { $id }
 w11-user-menu-feedback = Comenta
 w11-feedback-title = Comenta
+w11-sign-out-cancel = Cancelar

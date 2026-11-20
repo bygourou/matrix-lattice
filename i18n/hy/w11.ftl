@@ -428,3 +428,4 @@ w11-devtools-saved = Պահված է
 w11-devtools-json-label = JSON
 w11-user-menu-feedback = Հետադարձ կապ
 w11-feedback-title = Հետադարձ կապ
+w11-sign-out-cancel = Չեղարկել

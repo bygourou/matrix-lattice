@@ -434,3 +434,4 @@ w11-devtools-saved = Uloženo
 w11-devtools-json-label = JSON
 w11-user-menu-feedback = Zpětná vazba
 w11-feedback-title = Zpětná vazba
+w11-sign-out-cancel = Storno

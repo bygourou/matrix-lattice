@@ -401,3 +401,4 @@ w11-devtools-saved = Saglabāts
 w11-devtools-json-label = JSON
 w11-user-menu-feedback = Atsauksmes
 w11-feedback-title = Atsauksmes
+w11-sign-out-cancel = Atcelt

@@ -415,3 +415,4 @@ w11-devtools-saved = Cadwyd
 w11-devtools-json-label = JSON
 w11-user-menu-feedback = Adborth
 w11-feedback-title = Adborth
+w11-sign-out-cancel = Canslo

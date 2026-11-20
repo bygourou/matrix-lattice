@@ -11,6 +11,7 @@ pub mod quick_switcher;
 pub mod rageshake;
 pub mod room_preview;
 pub mod share_room;
+pub mod sign_out;
 pub mod start_dm;
 
 use iced::{Element, Task};
@@ -33,6 +34,8 @@ pub enum Kind {
     Devtools,
     /// The feedback dialog (F64b).
     Feedback,
+    /// The sign-out dialog (F64b).
+    SignOut,
 }
 
 /// How a dialog ended, for the app to act on.
@@ -54,6 +57,8 @@ pub enum Finished {
     Devtools(devtools::Outcome),
     /// The feedback dialog ended (F64b).
     Feedback(feedback::Outcome),
+    /// The sign-out dialog ended (F64b).
+    SignOut(sign_out::Outcome),
 }
 
 /// Screen state: one field per dialog.
@@ -77,6 +82,8 @@ pub struct State {
     pub devtools: devtools::State,
     /// The feedback dialog (F64b).
     pub feedback: feedback::State,
+    /// The sign-out dialog (F64b).
+    pub sign_out: sign_out::State,
 }
 
 /// Screen messages: one variant per dialog.
@@ -100,6 +107,8 @@ pub enum Message {
     Devtools(devtools::Message),
     /// A message of the feedback dialog.
     Feedback(feedback::Message),
+    /// A message of the sign-out dialog.
+    SignOut(sign_out::Message),
 }
 
 impl State {
@@ -131,6 +140,10 @@ impl State {
             }
             Message::Feedback(m) => {
                 self.feedback.update(m);
+                Task::none()
+            }
+            Message::SignOut(m) => {
+                self.sign_out.update(m);
                 Task::none()
             }
         }
@@ -188,6 +201,12 @@ impl State {
                 .into_iter()
                 .map(|command| (Kind::Feedback, command)),
         );
+        outbox.extend(
+            self.sign_out
+                .take_outbox()
+                .into_iter()
+                .map(|command| (Kind::SignOut, command)),
+        );
         outbox
     }
 
@@ -199,6 +218,7 @@ impl State {
         self.room_preview.on_event(event);
         self.share_room.on_event(event);
         self.devtools.on_event(event);
+        self.sign_out.on_event(event);
     }
 
     /// Tells the dialog that queued a command of `kind` that the command was not sent (no core
@@ -211,6 +231,7 @@ impl State {
             Kind::RoomPreview => self.room_preview.send_failed(),
             Kind::ShareRoom => self.share_room.send_failed(),
             Kind::Devtools => self.devtools.send_failed(),
+            Kind::SignOut => self.sign_out.send_failed(),
             // The feedback link is only a browser open: nothing waits for it.
             Kind::Feedback => {}
         }
@@ -238,6 +259,9 @@ impl State {
         }
         if let Some(outcome) = self.feedback.take_outcome() {
             return Some(Finished::Feedback(outcome));
+        }
+        if let Some(outcome) = self.sign_out.take_outcome() {
+            return Some(Finished::SignOut(outcome));
         }
         self.share_room.take_outcome().map(Finished::ShareRoom)
     }

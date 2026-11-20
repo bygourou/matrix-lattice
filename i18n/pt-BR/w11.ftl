@@ -431,3 +431,4 @@ w11-devtools-saved = Salvo
 w11-devtools-json-label = JSON
 w11-user-menu-feedback = Fale conosco
 w11-feedback-title = Fale conosco
+w11-sign-out-cancel = Cancelar

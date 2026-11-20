@@ -422,3 +422,7 @@ w11-devtools-saved = 已保存
 w11-devtools-json-label = JSON
 w11-user-menu-feedback = 反馈
 w11-feedback-title = 反馈
+w11-user-menu-sign-out = 注销
+w11-sign-out-title = 注销
+w11-sign-out-cancel = 取消
+w11-sign-out-action = 注销

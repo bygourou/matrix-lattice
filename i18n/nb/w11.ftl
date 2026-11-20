@@ -431,3 +431,4 @@ w11-devtools-saved = Lagret
 w11-devtools-json-label = JSON
 w11-user-menu-feedback = Tilbakemelding
 w11-feedback-title = Tilbakemelding
+w11-sign-out-cancel = Avbryt

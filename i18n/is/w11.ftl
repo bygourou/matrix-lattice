@@ -370,3 +370,4 @@ w11-devtools-event-sent = Atburður sendur!
 w11-devtools-event-id = Auðkenni atburðar: { $id }
 w11-user-menu-feedback = Umsagnir
 w11-feedback-title = Umsagnir
+w11-sign-out-cancel = Hætta við

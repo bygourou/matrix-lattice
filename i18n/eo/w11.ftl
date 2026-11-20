@@ -329,3 +329,4 @@ w11-devtools-send = Sendi
 w11-devtools-event-sent = Okazo sendiĝis!
 w11-user-menu-feedback = Prikomenti
 w11-feedback-title = Prikomenti
+w11-sign-out-cancel = Nuligi

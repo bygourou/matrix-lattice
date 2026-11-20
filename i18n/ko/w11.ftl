@@ -431,3 +431,4 @@ w11-devtools-saved = 저장됨
 w11-devtools-json-label = JSON
 w11-user-menu-feedback = 피드백
 w11-feedback-title = 피드백
+w11-sign-out-cancel = 취소

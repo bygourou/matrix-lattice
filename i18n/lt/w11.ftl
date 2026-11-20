@@ -322,3 +322,4 @@ w11-devtools-event-sent = Įvykis išsiųstas!
 w11-devtools-json-label = JSON
 w11-user-menu-feedback = Atsiliepimai
 w11-feedback-title = Atsiliepimai
+w11-sign-out-cancel = Atšaukti

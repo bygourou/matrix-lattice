@@ -285,3 +285,4 @@ w11-devtools-send = ارسال
 w11-devtools-event-sent = رخداد ارسال شد!
 w11-user-menu-feedback = بازخورد
 w11-feedback-title = بازخورد
+w11-sign-out-cancel = لغو

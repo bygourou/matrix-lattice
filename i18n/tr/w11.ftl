@@ -423,3 +423,4 @@ w11-devtools-saved = Kaydedildi
 w11-devtools-json-label = JSON
 w11-user-menu-feedback = Geri bildirim
 w11-feedback-title = Geri bildirim
+w11-sign-out-cancel = İptal

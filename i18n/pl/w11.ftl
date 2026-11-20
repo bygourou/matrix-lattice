@@ -419,3 +419,7 @@ w11-devtools-saved = Zapisano
 w11-devtools-json-label = JSON
 w11-user-menu-feedback = Opinia użytkownika
 w11-feedback-title = Opinia użytkownika
+w11-user-menu-sign-out = Wyloguj
+w11-sign-out-title = Wyloguj
+w11-sign-out-cancel = Anuluj
+w11-sign-out-action = Wyloguj

@@ -341,3 +341,4 @@ w11-devtools-event-id = ღონისძიების ID:{ $id }
 w11-devtools-json-label = ჯსონი
 w11-user-menu-feedback = კავშირი
 w11-feedback-title = კავშირი
+w11-sign-out-cancel = გაუქმება

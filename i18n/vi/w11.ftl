@@ -402,3 +402,4 @@ w11-devtools-event-id = Định danh (ID) sự kiện: { $id }
 w11-devtools-json-label = JSON
 w11-user-menu-feedback = Phản hồi
 w11-feedback-title = Phản hồi
+w11-sign-out-cancel = Huỷ bỏ

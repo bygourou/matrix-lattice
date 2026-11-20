@@ -416,3 +416,4 @@ w11-devtools-saved = Gemt
 w11-devtools-json-label = JSON
 w11-user-menu-feedback = Feedback
 w11-feedback-title = Feedback
+w11-sign-out-cancel = Afbryd

@@ -411,3 +411,4 @@ w11-devtools-event-id = ID hetsika:{ $id }
 w11-devtools-json-label = JSON
 w11-user-menu-feedback = Iverina
 w11-feedback-title = Iverina
+w11-sign-out-cancel = Hanafoana

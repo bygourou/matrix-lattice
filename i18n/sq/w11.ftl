@@ -390,3 +390,4 @@ w11-devtools-event-sent = Akti u dërgua!
 w11-devtools-event-id = ID Veprimtarie: { $id }
 w11-user-menu-feedback = Mendime
 w11-feedback-title = Mendime
+w11-sign-out-cancel = Anuloje

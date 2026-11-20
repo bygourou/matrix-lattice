@@ -434,3 +434,4 @@ w11-devtools-saved = Salvestatud
 w11-devtools-json-label = JSON
 w11-user-menu-feedback = Tagasiside
 w11-feedback-title = Tagasiside
+w11-sign-out-cancel = Loobu

@@ -423,3 +423,4 @@ w11-devtools-saved = Guardado
 w11-devtools-json-label = JSON
 w11-user-menu-feedback = Comentários
 w11-feedback-title = Comentários
+w11-sign-out-cancel = Cancelar
