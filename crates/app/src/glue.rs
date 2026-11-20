@@ -5,6 +5,10 @@
 
 use std::path::PathBuf;
 use std::sync::Arc;
+#[cfg(feature = "updater")]
+use std::sync::Mutex;
+#[cfg(feature = "updater")]
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc as std_mpsc;
 use std::time::Duration;
 
@@ -23,10 +27,12 @@ use platform::tray::{Tray, TrayEvent, TrayState};
 use platform::window::WindowState;
 use tokio::runtime::Handle;
 use tokio::sync::{mpsc, watch};
+#[cfg(feature = "updater")]
+use ui::host::UpdateOffer;
 use ui::host::{
-    AutostartState, ClipboardImage, DialogFuture, HostEvent, HostNotification, MediaDevice,
-    MediaKind, MediaList, RageshakeReport, SpellChecker, SpellLanguages, SpellSuggester,
-    WindowGeometry, WindowInit,
+    AutostartState, CheckUpdateFn, ClipboardImage, DialogFuture, Host, HostEvent, HostNotification,
+    InstallUpdateFn, MediaDevice, MediaKind, MediaList, RageshakeReport, SpellChecker,
+    SpellLanguages, SpellSuggester, WindowGeometry, WindowInit,
 };
 
 /// The Host's read of the login entry: its state, or the OS message when it cannot be read.
@@ -415,6 +421,171 @@ pub fn rageshake(
     )
 }
 
+/// The Host's update hooks, and whether this install updates itself.
+pub struct UpdateHooks {
+    /// Whether this install updates itself: the Help tab shows the Updates section only then.
+    pub enabled: bool,
+    /// Asks the update manifest for a newer version.
+    pub check: Arc<CheckUpdateFn>,
+    /// Downloads, verifies and installs the offered version.
+    pub install: Arc<InstallUpdateFn>,
+    /// Set once an update is installed: `main` starts the new version after the shutdown.
+    #[cfg(feature = "updater")]
+    pub relaunch: Arc<AtomicBool>,
+}
+
+/// The update hooks of an install that does not update itself: off, with the Host's no-op hooks.
+fn disabled() -> UpdateHooks {
+    let host = Host::default();
+    UpdateHooks {
+        enabled: false,
+        check: host.check_update,
+        install: host.install_update,
+        #[cfg(feature = "updater")]
+        relaunch: Arc::new(AtomicBool::new(false)),
+    }
+}
+
+/// The update hooks for the manifest and key of config.json. Off without a usable manifest, and
+/// when this copy may not update itself (a package manager or a sandbox updates it). The proxy is
+/// the device's, as for the bug reports. Nothing is logged when the manifest is not configured.
+#[cfg(not(feature = "updater"))]
+pub fn updater(
+    _manifest_url: Option<String>,
+    _pubkey: Option<String>,
+    _proxy: Option<String>,
+) -> UpdateHooks {
+    disabled()
+}
+
+/// The update hooks for the manifest and key of config.json. Off without a usable manifest, and
+/// when this copy may not update itself (a package manager or a sandbox updates it). The proxy is
+/// the device's, as for the bug reports. Nothing is logged when the manifest is not configured.
+#[cfg(feature = "updater")]
+pub fn updater(
+    manifest_url: Option<String>,
+    pubkey: Option<String>,
+    proxy: Option<String>,
+) -> UpdateHooks {
+    let config = match platform::updater::config(manifest_url.as_deref(), pubkey.as_deref()) {
+        Ok(Some(config)) => config,
+        Ok(None) => return disabled(),
+        Err(err) => {
+            tracing::warn!(%err, "updates are off");
+            return disabled();
+        }
+    };
+    let availability = platform::updater::availability();
+    if availability != platform::updater::Availability::Allowed {
+        tracing::info!(?availability, "updates are managed elsewhere");
+        return disabled();
+    }
+    match enabled_hooks(config, proxy.as_deref()) {
+        Ok(hooks) => hooks,
+        Err(err) => {
+            tracing::warn!(%err, "updates are off");
+            disabled()
+        }
+    }
+}
+
+/// The hooks of an install that may update itself: the manifest client, the offer of the last
+/// check (what the install takes), and the relaunch flag.
+#[cfg(feature = "updater")]
+fn enabled_hooks(
+    config: platform::updater::UpdaterConfig,
+    proxy: Option<&str>,
+) -> Result<UpdateHooks, platform::updater::UpdateError> {
+    let client = platform::updater::client(proxy)?;
+    let offer: Arc<Mutex<Option<platform::updater::UpdateInfo>>> = Arc::new(Mutex::new(None));
+    let relaunch = Arc::new(AtomicBool::new(false));
+
+    let check_offer = Arc::clone(&offer);
+    let check = Arc::new(
+        move || -> DialogFuture<Result<Option<UpdateOffer>, String>> {
+            let client = client.clone();
+            let config = config.clone();
+            let offer = Arc::clone(&check_offer);
+            Box::pin(async move {
+                let found = platform::updater::check(&client, &config, env!("CARGO_PKG_VERSION"))
+                    .await
+                    .map_err(|err| err.to_string())?;
+                let answer = found.as_ref().map(|info| UpdateOffer {
+                    version: info.version.clone(),
+                    notes: info.notes.clone(),
+                });
+                store_offer(&offer, found)?;
+                Ok(answer)
+            })
+        },
+    );
+
+    let install_relaunch = Arc::clone(&relaunch);
+    let install = Arc::new(move |version: String| -> DialogFuture<Result<(), String>> {
+        Box::pin(run_install(
+            Arc::clone(&offer),
+            Arc::clone(&install_relaunch),
+            version,
+        ))
+    });
+
+    Ok(UpdateHooks {
+        enabled: true,
+        check,
+        install,
+        relaunch,
+    })
+}
+
+/// Keeps `found` as the offer of the last check: an absent offer clears the stored one.
+#[cfg(feature = "updater")]
+fn store_offer(
+    offer: &Mutex<Option<platform::updater::UpdateInfo>>,
+    found: Option<platform::updater::UpdateInfo>,
+) -> Result<(), String> {
+    let mut stored = offer
+        .lock()
+        .map_err(|_| "the update state is unavailable".to_owned())?;
+    *stored = found;
+    Ok(())
+}
+
+/// The stored offer of `version`, a copy for the download. Any other version is refused.
+#[cfg(feature = "updater")]
+fn offered_info(
+    offer: &Mutex<Option<platform::updater::UpdateInfo>>,
+    version: &str,
+) -> Result<platform::updater::UpdateInfo, String> {
+    let stored = offer
+        .lock()
+        .map_err(|_| "the update state is unavailable".to_owned())?;
+    match stored.as_ref() {
+        Some(info) if info.version == version => Ok(info.clone()),
+        _ => Err("no such update".to_owned()),
+    }
+}
+
+/// Downloads and installs the offer of `version` on a blocking thread, then sets the relaunch
+/// flag. A failed signature or install leaves the flag unset.
+#[cfg(feature = "updater")]
+async fn run_install(
+    offer: Arc<Mutex<Option<platform::updater::UpdateInfo>>>,
+    relaunch: Arc<AtomicBool>,
+    version: String,
+) -> Result<(), String> {
+    let info = offered_info(&offer, &version)?;
+    tokio::task::spawn_blocking(move || {
+        platform::updater::download_and_install(&info, |done, total| {
+            tracing::debug!(done, ?total, "update download");
+        })
+    })
+    .await
+    .map_err(|err| err.to_string())?
+    .map_err(|err| err.to_string())?;
+    relaunch.store(true, Ordering::SeqCst);
+    Ok(())
+}
+
 /// Converts a platform clipboard image to the UI one. `None` when a size does not fit `u32`.
 fn to_host_image(image: platform::clipboard::ClipboardImage) -> Option<ClipboardImage> {
     Some(ClipboardImage {
@@ -510,5 +681,31 @@ mod tests {
             hidden: true,
         };
         assert!(forwarded_events(args).is_empty());
+    }
+
+    #[test]
+    fn updater_off_without_url() {
+        let hooks = updater(None, Some("dGVzdA==".to_owned()), None);
+        assert!(!hooks.enabled);
+    }
+
+    #[test]
+    fn updater_off_with_insecure_url() {
+        let hooks = updater(
+            Some("http://updates.example.org/latest.json".to_owned()),
+            Some("dGVzdA==".to_owned()),
+            None,
+        );
+        assert!(!hooks.enabled);
+    }
+
+    #[cfg(feature = "updater")]
+    #[tokio::test]
+    async fn install_unknown_version_is_error() {
+        let offer = Arc::new(Mutex::new(None));
+        let relaunch = Arc::new(AtomicBool::new(false));
+        let result = run_install(offer, Arc::clone(&relaunch), "9.9.9".to_owned()).await;
+        assert_eq!(result, Err("no such update".to_owned()));
+        assert!(!relaunch.load(Ordering::SeqCst));
     }
 }
