@@ -17,10 +17,12 @@ pub mod source;
 use iced::Element;
 use iced::widget::text;
 use lattice_core::api::rooms::RoomSummary;
-use lattice_core::api::timeline::Poll;
+use lattice_core::api::timeline::{Poll, TimelineEvt};
 use lattice_core::api::{Command, Event, EventId, RoomId, UserId};
 
+use crate::host::{GeoPosition, PositionError};
 use crate::t;
+use share_location::LiveStart;
 
 /// The message a dialog is about: its room and its event.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -196,6 +198,10 @@ impl State {
     /// Applies a core event to the shown dialog. A report or a poll change that was sent closes
     /// its dialog.
     pub fn on_event(&mut self, event: &Event) {
+        // A live share answer is kept even when its dialog was closed: the share may be confirmed.
+        if let Event::Timeline(TimelineEvt::LiveLocationAnswer { .. }) = event {
+            self.share_location.on_event(event);
+        }
         match self.shown {
             Some(Shown::Forward) => self.forward.on_event(event),
             Some(Shown::Source) => self.source.on_event(event),
@@ -238,6 +244,22 @@ impl State {
         commands.extend(self.end_poll.take_outbox());
         commands.extend(self.share_location.take_outbox());
         commands
+    }
+
+    /// The device position the share location dialog wants: the app asks the host once, with the
+    /// returned number, and hands the answer back to [`State::on_position`] with it.
+    pub fn take_position_request(&mut self) -> Option<u64> {
+        self.share_location.take_position_request()
+    }
+
+    /// Applies the host's answer to the position ask `ask` of the share location dialog.
+    pub fn on_position(&mut self, ask: u64, result: Result<GeoPosition, PositionError>) {
+        self.share_location.on_position(ask, result);
+    }
+
+    /// The live share the share location dialog started, if the app has not taken it yet.
+    pub fn take_live_start(&mut self) -> Option<LiveStart> {
+        self.share_location.take_live_start()
     }
 
     /// Handles a message.

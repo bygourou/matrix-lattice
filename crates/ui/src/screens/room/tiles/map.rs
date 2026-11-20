@@ -208,7 +208,8 @@ impl Maps {
     }
 }
 
-/// The geo URI of a location message, when the item is one.
+/// The geo URI of a location message, or of the latest position of a live location, when the item
+/// is one and has a position.
 pub fn location_uri(item: &TimelineItem) -> Option<&str> {
     let TimelineItemKind::Event(event) = &item.kind else {
         return None;
@@ -216,6 +217,7 @@ pub fn location_uri(item: &TimelineItem) -> Option<&str> {
     match &event.content {
         TimelineContent::Message(message) => match &message.kind {
             MessageKind::Location { geo_uri, .. } => Some(geo_uri.as_str()),
+            MessageKind::LiveLocation(info) => info.latest_geo_uri.as_deref(),
             _ => None,
         },
         _ => None,

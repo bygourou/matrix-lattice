@@ -190,6 +190,52 @@ pub fn view<'a>(
     }
 }
 
+/// Renders a live location (M5d): its header (`header`, the sender's live location), its status
+/// line (`status`), then the place of the latest position when it has one, drawn as [`view`]
+/// does. Until a position comes, a live share shows that it is loading, and an ended share shows
+/// its status only.
+pub fn live_view<'a>(
+    header: String,
+    status: String,
+    live: bool,
+    latest_geo_uri: Option<&str>,
+    map: Option<MapPicture>,
+    tokens: &Tokens,
+) -> Element<'a, Message> {
+    let colors = &tokens.colors;
+    let body: Element<'a, Message> =
+        if let Some(geo_uri) = latest_geo_uri.filter(|uri| parse_geo_uri(uri).is_some()) {
+            // The status is the title of the place: it stays readable when the place is drawn.
+            view(status.clone(), geo_uri, Some(&status), map, tokens)
+        } else {
+            let mut lines = column![
+                text(status)
+                    .size(tokens.font.size_body_md)
+                    .color(colors.text_primary)
+            ]
+            .spacing(tokens.space.x1);
+            if live {
+                lines = lines.push(
+                    text(t!("w10-live-loading"))
+                        .size(tokens.font.size_body_sm)
+                        .color(colors.text_secondary),
+                );
+            }
+            row![icon(Icon::Pin, PIN_SIZE, colors.text_secondary), lines]
+                .spacing(tokens.space.x2)
+                .align_y(Alignment::Start)
+                .into()
+        };
+    column![
+        text(header)
+            .size(tokens.font.size_body_sm)
+            .color(colors.text_secondary),
+        body
+    ]
+    .spacing(tokens.space.x1)
+    .into()
+}
+
 /// The map picture of `place`: the tile (or a blank box while it loads), the pin at the place,
 /// and the attribution under it.
 fn map_picture<'a>(place: Coordinates, map: MapPicture, tokens: &Tokens) -> Element<'a, Message> {

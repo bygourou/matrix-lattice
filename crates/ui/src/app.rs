@@ -34,8 +34,9 @@ use tokio::sync::mpsc;
 use crate::display_prefs::DisplayPrefs;
 use crate::extensions::{ExtCtx, Extensions, SpaceBarTarget, UserMenuTarget};
 use crate::host::{
-    ClipboardImage, Host, HostEvent, HostNotification, HostPlayback, HostRecording, MediaKind,
-    MediaList, RageshakeReport, RecordedVoice, UpdateOffer, WindowGeometry, WindowInit,
+    ClipboardImage, GeoPosition, Host, HostEvent, HostNotification, HostPlayback, HostRecording,
+    MediaKind, MediaList, PositionError, RageshakeReport, RecordedVoice, UpdateOffer,
+    WindowGeometry, WindowInit,
 };
 use crate::keymap::{self, Action};
 use crate::permalink;
@@ -304,6 +305,13 @@ pub enum Message {
     RageshakeSent(u64, Result<(), String>),
     /// A message for the message dialogs (forward, view source, report).
     MessageDialogs(screens::message_dialogs::Message),
+    /// The device position the share location dialog asked the host for, with the number of its
+    /// ask. It carries coordinates: it is never logged.
+    SharePosition(u64, Result<GeoPosition, PositionError>),
+    /// A beacon of the live shares is due: the device position is asked, under a number.
+    BeaconTick,
+    /// The device position asked for the beacons of the live shares, under the number of its ask.
+    BeaconPosition(u64, Result<GeoPosition, PositionError>),
     /// A message for the room settings screen.
     RoomSettings(screens::room_settings::Message),
     /// A message for the user settings screen.
@@ -451,6 +459,9 @@ pub struct App {
     pub dialogs: screens::dialogs::State,
     /// State of the message dialogs (forward, view source, report).
     pub message_dialogs: screens::message_dialogs::State,
+    /// The live location shares the user runs: their beacons (M5d). `flush` starts them from the
+    /// share location dialog.
+    pub live_shares: screens::room::live_share::LiveShares,
     /// State of the room settings screen.
     pub room_settings: screens::room_settings::State,
     /// State of the user settings screen.
@@ -666,6 +677,7 @@ impl App {
             spaces: Default::default(),
             dialogs: Default::default(),
             message_dialogs: Default::default(),
+            live_shares: screens::room::live_share::LiveShares::default(),
             room_settings: Default::default(),
             user_settings: Default::default(),
             notifications: Default::default(),
@@ -728,6 +740,33 @@ impl App {
                 false
             }
         }
+    }
+
+    /// Forgets the live shares of the rooms the user is no longer joined to (left, kicked or banned
+    /// elsewhere). Nothing is sent for them: the room is out of the user's reach.
+    fn end_shares_of_unjoined_rooms(&mut self) {
+        for room in self.live_shares.rooms() {
+            let joined = self
+                .room_list
+                .rooms()
+                .iter()
+                .any(|summary| summary.id == room && summary.membership == Membership::Joined);
+            if !joined {
+                self.live_shares.leave(&room);
+            }
+        }
+    }
+
+    /// Sends a command a screen queued. A room the user leaves stops the live share run there
+    /// first: the stop is sent before the leave, while the core still knows the room.
+    fn send_queued(&mut self, cmd: Command) {
+        if let Command::Rooms(RoomsCmd::Leave { room, .. }) = &cmd {
+            self.live_shares.stop(room);
+            for stop in self.live_shares.take_outbox() {
+                self.send(stop);
+            }
+        }
+        self.send(cmd);
     }
 
     /// Sends the presence the controller returned, if any. Nothing waits for the answer: a failed
@@ -800,6 +839,7 @@ impl App {
                 self.user_settings.close();
                 self.spaces.reset();
                 self.clear_forced_presence();
+                self.live_shares.clear();
                 Task::none()
             }
             None => Task::none(),
@@ -1100,6 +1140,7 @@ impl App {
                     self.display_read = None;
                     self.display_device_read = None;
                     self.clear_forced_presence();
+                    self.live_shares.clear();
                     self.push_display_prefs();
                     // The results of the last account are not kept.
                     self.search = screens::search::State::default();
@@ -1115,6 +1156,10 @@ impl App {
                 {
                     self.right_panel.set_own_user(Some(account.user_id.clone()));
                     self.spaces.set_own_user(Some(&account.user_id));
+                    // The live shares of a previous user are not the new user's: they are dropped.
+                    if self.own_user.as_ref() != Some(&account.user_id) {
+                        self.live_shares.clear();
+                    }
                     self.own_user = Some(account.user_id.clone());
                     self.own_device = Some(account.device_id.clone());
                     self.read_indexing();
@@ -1145,6 +1190,7 @@ impl App {
                 self.dialogs.quick_switcher.on_event(&event);
                 self.dialogs.on_event(&event);
                 self.message_dialogs.on_event(&event);
+                self.live_shares.on_answer(&event);
                 self.verification.on_event(&event);
                 let composer = self.composer.on_event(&event).map(Message::Composer);
                 let thread_composer = self
@@ -1196,6 +1242,7 @@ impl App {
             }
             Message::RoomListDiff(diff) => {
                 let task = self.room_list.on_diff(diff).map(Message::RoomList);
+                self.end_shares_of_unjoined_rooms();
                 if self.search.is_open() {
                     self.search.set_rooms(self.room_list.rooms());
                 }
@@ -1553,6 +1600,20 @@ impl App {
                 self.message_dialogs.update(m);
                 Task::none()
             }
+            Message::SharePosition(ask, result) => {
+                self.message_dialogs.on_position(ask, result);
+                Task::none()
+            }
+            Message::BeaconTick => match self.live_shares.tick(Instant::now()) {
+                Some(ask) => Task::perform((self.host.current_position)(), move |result| {
+                    Message::BeaconPosition(ask, result)
+                }),
+                None => Task::none(),
+            },
+            Message::BeaconPosition(ask, result) => {
+                self.live_shares.on_position(ask, result, Instant::now());
+                Task::none()
+            }
             Message::RoomSettings(m) => self.room_settings.update(m).map(Message::RoomSettings),
             Message::UserSettings(m) => self.user_settings.update(m).map(Message::UserSettings),
             Message::Notifications(m) => self.notifications.update(m).map(Message::Notifications),
@@ -1659,8 +1720,15 @@ impl App {
         for cmd in self.shell.take_outbox() {
             self.send(cmd);
         }
-        for cmd in self.room_list.take_outbox() {
+        // The confirmed live shares come first, so their first beacon goes out in this flush.
+        while let Some(start) = self.message_dialogs.take_live_start() {
+            self.live_shares.start(start, Instant::now());
+        }
+        for cmd in self.live_shares.take_outbox() {
             self.send(cmd);
+        }
+        for cmd in self.room_list.take_outbox() {
+            self.send_queued(cmd);
         }
         for cmd in self.room.take_outbox() {
             self.send(cmd);
@@ -1691,7 +1759,7 @@ impl App {
             self.room.on_own_send();
         }
         for cmd in composer_cmds {
-            self.send(cmd);
+            self.send_queued(cmd);
         }
         for cmd in self.thread.take_outbox() {
             self.send(cmd);
@@ -1709,7 +1777,7 @@ impl App {
             self.send(cmd);
         }
         for cmd in self.spaces.take_outbox() {
-            self.send(cmd);
+            self.send_queued(cmd);
         }
         for cmd in self.room_settings.take_outbox() {
             self.send(cmd);
@@ -1718,8 +1786,17 @@ impl App {
             self.send(cmd);
         }
         for cmd in self.message_dialogs.take_outbox() {
-            self.send(cmd);
+            self.send_queued(cmd);
         }
+        if let Some(ask) = self.message_dialogs.take_position_request() {
+            tasks.push(Task::perform(
+                (self.host.current_position)(),
+                move |result| Message::SharePosition(ask, result),
+            ));
+        }
+        // The room bar follows the shares after the intents, so a Stop shows in this same flush.
+        let banner = self.live_shares.banner(self.room.current());
+        self.room.set_live_share(banner);
         // A report that was received closes its dialog.
         if self.overlay == Some(Overlay::MessageDialog) && !self.message_dialogs.is_open() {
             self.overlay = None;
@@ -1908,6 +1985,10 @@ impl App {
             }
             Intent::JumpNotice(notice) => {
                 self.jump_notice(notice);
+                Task::none()
+            }
+            Intent::StopLiveLocation(room) => {
+                self.live_shares.stop(&room);
                 Task::none()
             }
         }
@@ -4290,6 +4371,13 @@ impl App {
             }
             subs.push(iced::event::listen_with(user_activity));
             subs.push(iced::time::every(PRESENCE_TICK).map(|_| Message::PresenceTick));
+            // The position beacons run only while the user shares a live location.
+            if self.live_shares.is_active() {
+                subs.push(
+                    iced::time::every(screens::room::live_share::BEACON_INTERVAL)
+                        .map(|_| Message::BeaconTick),
+                );
+            }
             if self.update.is_some() {
                 subs.push(iced::time::every(UPDATE_INTERVAL).map(|_| Message::UpdateTick));
             }
@@ -5072,7 +5160,7 @@ mod tests {
     };
     use lattice_core::api::rooms::{Membership, RoomPreviewInfo, RoomsCmd, RoomsEvt, UserHit};
     use lattice_core::api::session::{Account, PresenceState};
-    use lattice_core::api::timeline::TimelineCmd;
+    use lattice_core::api::timeline::{LiveLocationError, TimelineCmd, TimelineEvt};
     use lattice_core::api::{
         CryptoCmd, CryptoEvt, DeviceId, EVENT_CAPACITY, Event, EventId, ExtrasCmd, ExtrasEvt,
         FeatureId, RequestId, SessionCmd, SessionEvt, UserId,
@@ -5751,6 +5839,212 @@ mod tests {
             mode: StatusMode::Automatic,
         })));
         assert!(set_presence(&sent(&mut endpoint)).is_empty());
+    }
+
+    /// A live share the core confirmed in `room`, lasting an hour.
+    fn live_start(room: &str) -> screens::message_dialogs::share_location::LiveStart {
+        screens::message_dialogs::share_location::LiveStart {
+            request: RequestId::next(),
+            room: RoomId::from(room),
+            duration_ms: 3_600_000,
+            first: crate::host::GeoPosition {
+                latitude: 48.8566,
+                longitude: 2.3522,
+                accuracy_m: None,
+            },
+        }
+    }
+
+    #[test]
+    fn logout_clears_live_shares() {
+        let (handle, mut endpoint) = CoreHandle::channel();
+        let mut app = App::new(Some(handle));
+        app.screen = Screen::Shell;
+        app.live_shares.start(live_start("!a:x"), Instant::now());
+        assert!(app.live_shares.is_active());
+
+        let _ = app.update(Message::Core(Event::Session(SessionEvt::LoggedOut {
+            request: None,
+        })));
+        assert!(!app.live_shares.is_active());
+        assert!(
+            sent(&mut endpoint)
+                .iter()
+                .all(|cmd| !matches!(cmd, Command::Timeline(TimelineCmd::StopLiveLocation { .. })))
+        );
+    }
+
+    #[test]
+    fn beacon_tick_only_while_sharing() {
+        let (handle, mut endpoint) = CoreHandle::channel();
+        let mut app = App::new(Some(handle));
+        app.screen = Screen::Shell;
+        let _ = app.update(Message::BeaconTick);
+        assert!(
+            sent(&mut endpoint)
+                .iter()
+                .all(|cmd| !matches!(cmd, Command::Timeline(TimelineCmd::SendBeacon { .. })))
+        );
+
+        app.live_shares.start(live_start("!a:x"), Instant::now());
+        let _ = app.flush();
+        sent(&mut endpoint);
+        // The first ask of a fresh app is number 0.
+        let _ = app.update(Message::BeaconTick);
+        let _ = app.update(Message::BeaconPosition(0, Ok(host_position())));
+        assert!(sends_beacon(&sent(&mut endpoint), "!a:x"));
+    }
+
+    /// The device position the host gives in the tests.
+    fn host_position() -> crate::host::GeoPosition {
+        crate::host::GeoPosition {
+            latitude: 48.8566,
+            longitude: 2.3522,
+            accuracy_m: Some(5.0),
+        }
+    }
+
+    /// Whether `commands` hold a beacon for `room`.
+    fn sends_beacon(commands: &[Command], room: &str) -> bool {
+        commands.iter().any(|cmd| {
+            matches!(
+                cmd,
+                Command::Timeline(TimelineCmd::SendBeacon { room: sent_room, .. })
+                    if sent_room.as_str() == room
+            )
+        })
+    }
+
+    /// The request of the first beacon in `commands`.
+    fn beacon_request(commands: &[Command]) -> Option<RequestId> {
+        commands.iter().find_map(|cmd| match cmd {
+            Command::Timeline(TimelineCmd::SendBeacon { request, .. }) => Some(*request),
+            _ => None,
+        })
+    }
+
+    #[test]
+    fn live_start_sends_the_first_beacon() {
+        let (handle, mut endpoint) = CoreHandle::channel();
+        let mut app = App::new(Some(handle));
+        app.screen = Screen::Shell;
+        app.message_dialogs
+            .open_share_location(RoomId::from("!a:x"), None);
+        app.message_dialogs
+            .update(screens::message_dialogs::Message::ShareLocation(
+                screens::message_dialogs::share_location::Message::ChoiceSelected(
+                    screens::message_dialogs::share_location::Choice::Live,
+                ),
+            ));
+        let ask = app
+            .message_dialogs
+            .take_position_request()
+            .expect("a position is asked");
+        let _ = app.update(Message::SharePosition(ask, Ok(host_position())));
+        let _ = app.update(Message::MessageDialogs(
+            screens::message_dialogs::Message::ShareLocation(
+                screens::message_dialogs::share_location::Message::Send,
+            ),
+        ));
+        let request = sent(&mut endpoint)
+            .iter()
+            .find_map(|cmd| match cmd {
+                Command::Timeline(TimelineCmd::StartLiveLocation { request, .. }) => Some(*request),
+                _ => None,
+            })
+            .expect("a StartLiveLocation");
+        let _ = app.update(Message::Core(Event::Timeline(
+            TimelineEvt::LiveLocationAnswer {
+                request,
+                result: Ok(()),
+            },
+        )));
+        let commands = sent(&mut endpoint);
+        assert!(matches!(
+            commands.iter().find(|cmd| matches!(cmd, Command::Timeline(TimelineCmd::SendBeacon { .. }))),
+            Some(Command::Timeline(TimelineCmd::SendBeacon { latitude, longitude, .. }))
+                if *latitude == 48.8566 && *longitude == 2.3522
+        ));
+    }
+
+    #[test]
+    fn position_after_logout_sends_nothing() {
+        let (handle, mut endpoint) = CoreHandle::channel();
+        let mut app = App::new(Some(handle));
+        app.screen = Screen::Shell;
+        app.live_shares.start(live_start("!a:x"), Instant::now());
+        let _ = app.flush();
+        sent(&mut endpoint);
+        let _ = app.update(Message::BeaconTick);
+        let _ = app.update(Message::Core(Event::Session(SessionEvt::LoggedOut {
+            request: None,
+        })));
+        let _ = app.update(Message::BeaconPosition(0, Ok(host_position())));
+        assert!(!sends_beacon(&sent(&mut endpoint), "!a:x"));
+    }
+
+    #[test]
+    fn stop_intent_sends_stop_live_location() {
+        let (handle, mut endpoint) = CoreHandle::channel();
+        let mut app = App::new(Some(handle));
+        app.screen = Screen::Shell;
+        app.live_shares.start(live_start("!a:x"), Instant::now());
+        let _ = app.flush();
+        sent(&mut endpoint);
+        let _ = app.room_intent(screens::room::Intent::StopLiveLocation(RoomId::from(
+            "!a:x",
+        )));
+        let _ = app.flush();
+        let commands = sent(&mut endpoint);
+        assert!(commands.iter().any(|cmd| matches!(
+            cmd,
+            Command::Timeline(TimelineCmd::StopLiveLocation { room, .. }) if room.as_str() == "!a:x"
+        )));
+        assert!(!app.live_shares.is_active());
+    }
+
+    #[test]
+    fn not_live_answer_ends_the_share_in_the_app() {
+        let (handle, mut endpoint) = CoreHandle::channel();
+        let mut app = App::new(Some(handle));
+        app.screen = Screen::Shell;
+        app.live_shares.start(live_start("!a:x"), Instant::now());
+        let _ = app.flush();
+        sent(&mut endpoint);
+        let _ = app.update(Message::BeaconTick);
+        let _ = app.update(Message::BeaconPosition(0, Ok(host_position())));
+        let request = beacon_request(&sent(&mut endpoint)).expect("a SendBeacon");
+        let _ = app.update(Message::Core(Event::Timeline(
+            TimelineEvt::LiveLocationAnswer {
+                request,
+                result: Err(LiveLocationError::NotLive),
+            },
+        )));
+        assert!(!app.live_shares.sharing(&RoomId::from("!a:x")));
+    }
+
+    #[test]
+    fn leaving_a_room_elsewhere_drops_its_share_without_a_stop() {
+        let (handle, mut endpoint) = CoreHandle::channel();
+        let mut app = App::new(Some(handle));
+        app.screen = Screen::Shell;
+        let _ = app.update(Message::RoomListDiff(ListDiff::Reset(vec![room_summary(
+            "!a:x",
+            Membership::Joined,
+        )])));
+        app.live_shares.start(live_start("!a:x"), Instant::now());
+        let _ = app.flush();
+        sent(&mut endpoint);
+        let _ = app.update(Message::RoomListDiff(ListDiff::Reset(vec![room_summary(
+            "!a:x",
+            Membership::Left,
+        )])));
+        assert!(!app.live_shares.sharing(&RoomId::from("!a:x")));
+        assert!(
+            sent(&mut endpoint)
+                .iter()
+                .all(|cmd| !matches!(cmd, Command::Timeline(TimelineCmd::StopLiveLocation { .. })))
+        );
     }
 
     #[test]
