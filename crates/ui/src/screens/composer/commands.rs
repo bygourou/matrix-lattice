@@ -32,6 +32,9 @@ pub enum Slash {
     Invalid { usage: String },
     /// `/help`: the list of the commands, shown in a read-only dialog.
     Help,
+    /// `/devtools`: the composer asks the app to open the developer tools of the room. Any
+    /// argument is ignored.
+    Devtools,
     /// `/roomavatar`: the composer asks the app to pick the picture of the room.
     PickRoomAvatar,
     /// `/roomavatar <mxc://server/id>`: the composer asks the app to set this `mxc://` URL as the
@@ -153,6 +156,7 @@ pub fn parse(text: &str, room: &RoomId, default_format: TextFormat) -> Option<Sl
             is_direct: false,
         })),
         "help" => Slash::Help,
+        "devtools" => Slash::Devtools,
         "topic" if !args.is_empty() => Slash::Run(Command::Rooms(RoomsCmd::SetRoomTopic {
             request: RequestId::next(),
             room: room.clone(),
@@ -558,5 +562,12 @@ mod tests {
     fn help_shows_help() {
         assert_eq!(parse_with("/help"), Some(Slash::Help));
         assert_eq!(parse_with("/help me"), Some(Slash::Help));
+    }
+
+    #[test]
+    fn devtools_parses() {
+        assert_eq!(parse_with("/devtools"), Some(Slash::Devtools));
+        // The arguments are ignored.
+        assert_eq!(parse_with("/devtools x"), Some(Slash::Devtools));
     }
 }
