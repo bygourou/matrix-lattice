@@ -32,6 +32,7 @@ use crate::api::{Area, ErrorKind, Event, EventId, RequestId, RoomId, UserId};
 use crate::ctx::CoreCtx;
 
 use super::key::item_id;
+use super::poll_end::{self, PollEnds};
 use super::registry::Registry;
 use super::{TimelineError, registry, room_lists};
 
@@ -99,8 +100,9 @@ struct PollTarget {
 }
 
 /// The view of `poll`: the votes counted per answer. `own_user` (when known) marks the
-/// answers they picked.
-pub(super) fn to_vm(poll: &PollState, own_user: Option<&SdkUserId>) -> Poll {
+/// answers they picked. `end_valid` tells whether the end of the poll, if any, counts: an end
+/// that does not is not shown as closing it.
+pub(super) fn to_vm(poll: &PollState, own_user: Option<&SdkUserId>, end_valid: bool) -> Poll {
     let results = poll.results();
     let voters: HashSet<&String> = results.votes.values().flatten().collect();
     let total_votes = count(voters.len());
@@ -139,7 +141,7 @@ pub(super) fn to_vm(poll: &PollState, own_user: Option<&SdkUserId>) -> Poll {
         answers,
         total_votes,
         own_votes,
-        ended: results.end_time.is_some(),
+        ended: results.end_time.is_some() && end_valid,
         edited: results.has_been_edited,
     }
 }
@@ -245,8 +247,12 @@ fn remote_poll(key: &EventKey) -> Result<OwnedEventId, ErrorKind> {
 }
 
 /// What `poll` is, as `timeline` shows it: a poll with its answers, or the reason it cannot
-/// be answered.
-async fn poll_target(timeline: &Timeline, poll: &SdkEventId) -> Result<PollTarget, ErrorKind> {
+/// be answered. `ends` holds the verdicts of the registry on the poll ends.
+async fn poll_target(
+    timeline: &Timeline,
+    poll: &SdkEventId,
+    ends: &PollEnds,
+) -> Result<PollTarget, ErrorKind> {
     let Some(item) = timeline.item_by_event_id(poll).await else {
         return Err(invalid("the poll is not in this timeline"));
     };
@@ -254,6 +260,15 @@ async fn poll_target(timeline: &Timeline, poll: &SdkEventId) -> Result<PollTarge
         return Err(invalid("not a poll"));
     };
     let results = state.results();
+    // The SDK takes every end at face value: an end that does not count leaves the poll open.
+    // The verdict the lists hold is read first, so a poll is judged the same way everywhere.
+    let ended = match results.end_time {
+        Some(_) => match ends.verdict(poll) {
+            Some(valid) => valid,
+            None => poll_end::end_is_valid(timeline.room(), poll, item.sender()).await,
+        },
+        None => false,
+    };
     Ok(PollTarget {
         answers: results
             .answers
@@ -261,7 +276,7 @@ async fn poll_target(timeline: &Timeline, poll: &SdkEventId) -> Result<PollTarge
             .map(|answer| answer.id.clone())
             .collect(),
         max_selections: results.max_selections,
-        ended: results.end_time.is_some(),
+        ended,
         is_own: item.is_own(),
         has_votes: results.votes.values().any(|voters| !voters.is_empty()),
     })
@@ -405,7 +420,7 @@ async fn queue_vote(
 ) -> Result<(), ErrorKind> {
     let poll = remote_poll(poll)?;
     let shown = shown_timeline(reg, ctx, room, thread).await?;
-    let target = poll_target(&shown, &poll).await?;
+    let target = poll_target(&shown, &poll, &reg.ends()).await?;
     check_vote(&target, answers)?;
     let content = AnyMessageLikeEventContent::UnstablePollResponse(
         UnstablePollResponseEventContent::new(answers.to_vec(), poll),
@@ -424,7 +439,7 @@ async fn queue_end(
 ) -> Result<(), ErrorKind> {
     let poll = remote_poll(poll)?;
     let shown = shown_timeline(reg, ctx, room, thread).await?;
-    let target = poll_target(&shown, &poll).await?;
+    let target = poll_target(&shown, &poll, &reg.ends()).await?;
     check_end(&target)?;
     let content = AnyMessageLikeEventContent::UnstablePollEnd(UnstablePollEndEventContent::new(
         ENDED_TEXT, poll,
@@ -443,7 +458,7 @@ async fn queue_edit(reg: &Registry, ctx: &CoreCtx, edit: &PollEdit) -> Result<()
         edit.max_selections,
     )?;
     let shown = shown_timeline(reg, ctx, &edit.room, edit.thread.as_ref()).await?;
-    let target = poll_target(&shown, &poll).await?;
+    let target = poll_target(&shown, &poll, &reg.ends()).await?;
     check_edit(&target)?;
     let item = item_id(&edit.poll)?;
     shown
@@ -616,8 +631,8 @@ struct Scan {
     starts: Vec<Start>,
     /// The questions of the edits read, by the poll each one replaces, with the editor.
     edits: HashMap<OwnedEventId, Vec<(OwnedUserId, String)>>,
-    /// The polls ended, by the poll and the sender of the end.
-    ends: HashSet<(OwnedEventId, OwnedUserId)>,
+    /// The senders of the ends read, by the poll they end.
+    ends: HashMap<OwnedEventId, Vec<OwnedUserId>>,
 }
 
 /// The question text of a stable poll: its plain text, else its first text representation.
@@ -700,15 +715,22 @@ impl Scan {
                 }
             }
             AnySyncMessageLikeEvent::PollEnd(SyncMessageLikeEvent::Original(ev)) => {
-                self.ends
-                    .insert((ev.content.relates_to.event_id.clone(), ev.sender.clone()));
+                self.end(&ev.content.relates_to.event_id, &ev.sender);
             }
             AnySyncMessageLikeEvent::UnstablePollEnd(SyncMessageLikeEvent::Original(ev)) => {
-                self.ends
-                    .insert((ev.content.relates_to.event_id.clone(), ev.sender.clone()));
+                self.end(&ev.content.relates_to.event_id, &ev.sender);
             }
             _ => {}
         }
+    }
+
+    /// Records an end of the poll `poll` sent by `sender`. Whether it counts is decided by
+    /// `take_polls`.
+    fn end(&mut self, poll: &OwnedEventId, sender: &OwnedUserId) {
+        self.ends
+            .entry(poll.clone())
+            .or_default()
+            .push(sender.clone());
     }
 
     /// Records an edit of the poll `poll` by `editor`, with the question it gives.
@@ -740,8 +762,9 @@ impl Scan {
     }
 
     /// The polls started since the last call, newest first. The question is the latest one
-    /// their sender gave, and `ended` tells whether their sender ended them.
-    fn take_polls(&mut self) -> Vec<PollSummary> {
+    /// their sender gave. `ended` tells whether an end counts: one sent by the sender of the
+    /// poll, or by a user `may_redact` allows to redact others' events.
+    fn take_polls(&mut self, may_redact: impl Fn(&SdkUserId) -> bool + Copy) -> Vec<PollSummary> {
         let starts = std::mem::take(&mut self.starts);
         let edits = &self.edits;
         let ends = &self.ends;
@@ -752,12 +775,17 @@ impl Scan {
                     .get(&start.id)
                     .and_then(|edits| edits.iter().find(|(editor, _)| *editor == start.sender))
                     .map_or(start.question, |(_, text)| text.clone());
+                let ended = ends.get(&start.id).is_some_and(|senders| {
+                    senders.iter().any(|sender| {
+                        poll_end::end_counts(sender, &start.sender, may_redact(sender))
+                    })
+                });
                 PollSummary {
                     event: EventId::from(start.id.as_str()),
                     sender: UserId::from(start.sender.as_str()),
                     question,
                     ts: start.ts,
-                    ended: ends.contains(&(start.id.clone(), start.sender.clone())),
+                    ended,
                     thread: start
                         .thread
                         .as_ref()
@@ -805,6 +833,8 @@ async fn read_history(
     };
     let found = room_lists::find_room(room, ctx).map_err(|err| err.kind())?;
     let encrypted = found.encryption_state().is_encrypted();
+    let levels = found.power_levels_or_default().await;
+    let may_redact = |user: &SdkUserId| levels.user_can_redact_event_of_other(user);
     let cutoff = now.saturating_sub(u64::from(days) * DAY_MS);
     for _ in 0..max_pages {
         let mut options = MessagesOptions::backward().from(token.as_deref());
@@ -820,7 +850,7 @@ async fn read_history(
         let end = page.end;
         if !in_window {
             return Ok(History {
-                polls: scan.take_polls(),
+                polls: scan.take_polls(may_redact),
                 next: None,
                 reached_start: end.is_none(),
             });
@@ -828,7 +858,7 @@ async fn read_history(
         match end {
             None => {
                 return Ok(History {
-                    polls: scan.take_polls(),
+                    polls: scan.take_polls(may_redact),
                     next: None,
                     reached_start: true,
                 });
@@ -836,7 +866,7 @@ async fn read_history(
             // The token of the page just read: the server repeats itself, so the walk stops here.
             Some(end) if token.as_deref() == Some(end.as_str()) => {
                 return Ok(History {
-                    polls: scan.take_polls(),
+                    polls: scan.take_polls(may_redact),
                     next: None,
                     reached_start: false,
                 });
@@ -844,7 +874,7 @@ async fn read_history(
             Some(end) => token = Some(end),
         }
     }
-    let polls = scan.take_polls();
+    let polls = scan.take_polls(may_redact);
     // The page cap was hit: the walk resumes from the next older page.
     let next = token.map(|server_token| cursors.insert(room, server_token, scan));
     Ok(History {
@@ -903,6 +933,10 @@ mod tests {
     const POLL: &str = "$poll:localhost";
     /// A poll sender other than the logged-in user.
     const ALICE: &str = "@alice:localhost";
+    /// A user who sends no poll and holds no power in `ROOM`.
+    const BOB: &str = "@bob:localhost";
+    /// A user who may redact others' events in `ROOM`.
+    const CAROL: &str = "@carol:localhost";
 
     /// A logged-in client that has joined `ROOM`.
     async fn logged_in_room() -> (MatrixMockServer, Client) {
@@ -1036,6 +1070,51 @@ mod tests {
         })
     }
 
+    /// The power levels of `ROOM`, where `user` holds `level`. Redacting others' events needs 50.
+    fn power_levels(user: &str, level: u64) -> Value {
+        let mut users = serde_json::Map::new();
+        users.insert(user.to_owned(), json!(level));
+        json!({
+            "type": "m.room.power_levels",
+            "event_id": "$levels:localhost",
+            "sender": "{ME}",
+            "origin_server_ts": 1_700_000_000_000u64,
+            "state_key": "",
+            "content": {
+                "users": users,
+                "users_default": 0,
+                "events_default": 0,
+                "state_default": 50,
+                "ban": 50,
+                "kick": 50,
+                "redact": 50,
+                "invite": 0
+            }
+        })
+    }
+
+    /// The creation of `ROOM` by `creator`: the power levels are read against it.
+    fn room_create(creator: &str) -> Value {
+        json!({
+            "type": "m.room.create",
+            "event_id": "$create:localhost",
+            "sender": creator,
+            "origin_server_ts": 1_700_000_000_000u64,
+            "state_key": "",
+            "content": { "creator": creator, "room_version": "10" }
+        })
+    }
+
+    /// Replaces `{ME}` by the logged-in user in each of `values`.
+    fn replace_me(values: &[Value], own: &OwnedUserId) -> Vec<Value> {
+        serde_json::from_str(
+            &serde_json::to_string(values)
+                .expect("the events serialise")
+                .replace("{ME}", own.as_str()),
+        )
+        .expect("the events parse back")
+    }
+
     /// A logged-in client whose timeline of `ROOM` holds `events`, with the registry and the
     /// context the commands run with.
     struct Fixture {
@@ -1051,6 +1130,11 @@ mod tests {
     /// before a timeline exists do not reach it. `{ME}` in `events` stands for the logged-in
     /// user.
     async fn fixture(events: Vec<Value>) -> Fixture {
+        fixture_with(events, Vec::new()).await
+    }
+
+    /// As `fixture`, with `state` as the room state the sync brings.
+    async fn fixture_with(events: Vec<Value>, state: Vec<Value>) -> Fixture {
         let (server, client) = logged_in_room().await;
         let own = client.user_id().expect("logged in").to_owned();
         let (dir, ctx, rx) = context(&client);
@@ -1059,17 +1143,13 @@ mod tests {
         registry::current(&reg, &ctx, &room)
             .await
             .expect("the timeline opens");
-        let events: Vec<Value> = serde_json::from_str(
-            &serde_json::to_string(&events)
-                .expect("the events serialise")
-                .replace("{ME}", own.as_str()),
-        )
-        .expect("the events parse back");
+        let events = replace_me(&events, &own);
+        let state = replace_me(&state, &own);
         let sync = json!({
             "next_batch": "s2",
             "rooms": { "join": { "!room:localhost": {
                 "timeline": { "events": events, "limited": false, "prev_batch": "t1" },
-                "state": { "events": [] }
+                "state": { "events": state }
             } } }
         });
         Mock::given(method("GET"))
@@ -1122,6 +1202,268 @@ mod tests {
             .ok_with_capture(sent_id.to_owned(), own.clone());
         mock.mount().await;
         sent
+    }
+
+    /// Mounts the relations the server holds for a poll: `ends` are the events that refer to
+    /// it, which the core reads to tell whether the end of the poll counts.
+    async fn mount_poll_ends(server: &MatrixMockServer, ends: Vec<Value>) {
+        Mock::given(method("GET"))
+            .and(path_regex(r"/_matrix/client/.*/rooms/[^/]+/relations/"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "chunk": ends,
+                "prev_batch": null,
+                "next_batch": null,
+            })))
+            .mount(server.server())
+            .await;
+    }
+
+    /// One page of relations: `chunk`, and `next` as the token of the page after it.
+    fn relations_page(chunk: Vec<Value>, next: Option<&str>) -> ResponseTemplate {
+        ResponseTemplate::new(200).set_body_json(json!({
+            "chunk": chunk,
+            "prev_batch": null,
+            "next_batch": next,
+        }))
+    }
+
+    #[tokio::test]
+    async fn poll_end_on_a_later_page_of_relations_is_kept() {
+        let stranger_end = end_at("$stranger:localhost", BOB, 1_700_000_000_001, POLL);
+        let creator_end = poll_end(ALICE);
+        let f = fixture(vec![poll_start(ALICE, 1), creator_end.clone()]).await;
+        Mock::given(method("GET"))
+            .and(path_regex(r"/_matrix/client/.*/rooms/[^/]+/relations/"))
+            .and(query_param_is_missing("from"))
+            .respond_with(relations_page(vec![stranger_end], Some("page-2")))
+            .mount(f.server.server())
+            .await;
+        Mock::given(method("GET"))
+            .and(path_regex(r"/_matrix/client/.*/rooms/[^/]+/relations/"))
+            .and(query_param("from", "page-2"))
+            .respond_with(relations_page(vec![creator_end], None))
+            .mount(f.server.server())
+            .await;
+        let mut rx = f.rx;
+        let request = RequestId::next();
+
+        let Fixture { reg, ctx, .. } = f;
+        vote(
+            &reg,
+            request,
+            RoomId::from(ROOM),
+            None,
+            poll_key(),
+            vec!["0".to_owned()],
+            &ctx,
+        )
+        .await;
+
+        let answer = answer_of(&mut rx, request).await;
+        assert_eq!(refusal(&answer), "the poll has ended");
+    }
+
+    #[tokio::test]
+    async fn relations_that_never_end_keep_the_sdk_view() {
+        let f = fixture(vec![poll_start(ALICE, 1), poll_end(ALICE)]).await;
+        // Every page says there is another: the walk stops at its cap, and the read fails.
+        Mock::given(method("GET"))
+            .and(path_regex(r"/_matrix/client/.*/rooms/[^/]+/relations/"))
+            .respond_with(relations_page(Vec::new(), Some("more")))
+            .mount(f.server.server())
+            .await;
+        let mut rx = f.rx;
+        let request = RequestId::next();
+
+        let Fixture { reg, ctx, .. } = f;
+        vote(
+            &reg,
+            request,
+            RoomId::from(ROOM),
+            None,
+            poll_key(),
+            vec!["0".to_owned()],
+            &ctx,
+        )
+        .await;
+
+        let answer = answer_of(&mut rx, request).await;
+        assert_eq!(refusal(&answer), "the poll has ended");
+    }
+
+    #[tokio::test]
+    async fn failed_read_keeps_no_verdict_and_the_next_read_counts() {
+        let stranger_end = end_at("$stranger:localhost", BOB, 1_700_000_000_001, POLL);
+        let f = fixture(vec![poll_start(ALICE, 1), poll_end(ALICE)]).await;
+        // The first read fails; the second one finds only a stranger's end.
+        Mock::given(method("GET"))
+            .and(path_regex(r"/_matrix/client/.*/rooms/[^/]+/relations/"))
+            .respond_with(ResponseTemplate::new(500))
+            .up_to_n_times(1)
+            .mount(f.server.server())
+            .await;
+        mount_poll_ends(&f.server, vec![stranger_end]).await;
+        let sent = mount_send(&f.server, &f.own, event_id!("$vote:localhost")).await;
+        let mut rx = f.rx;
+        let first = RequestId::next();
+        let second = RequestId::next();
+
+        let Fixture { reg, ctx, .. } = f;
+        vote(
+            &reg,
+            first,
+            RoomId::from(ROOM),
+            None,
+            poll_key(),
+            vec!["1".to_owned()],
+            &ctx,
+        )
+        .await;
+        let refused = answer_of(&mut rx, first).await;
+        assert_eq!(refusal(&refused), "the poll has ended");
+
+        vote(
+            &reg,
+            second,
+            RoomId::from(ROOM),
+            None,
+            poll_key(),
+            vec!["1".to_owned()],
+            &ctx,
+        )
+        .await;
+        let answer = answer_of(&mut rx, second).await;
+        assert!(
+            matches!(answer, Event::Timeline(TimelineEvt::Done { .. })),
+            "the failed read was kept as a verdict: {answer:?}"
+        );
+        sent_json(sent).await;
+    }
+
+    #[tokio::test]
+    async fn undecryptable_poll_end_on_the_server_does_not_close_the_poll() {
+        let encrypted_end = json!({
+            "type": "m.room.encrypted",
+            "event_id": "$end:localhost",
+            "sender": ALICE,
+            "origin_server_ts": 1_700_000_000_001u64,
+            "content": {
+                "algorithm": "m.megolm.v1.aes-sha2",
+                "ciphertext": "AAAA",
+                "sender_key": "abc",
+                "session_id": "unknown-session",
+                "device_id": "DEVICE"
+            }
+        });
+        let f = fixture(vec![poll_start(ALICE, 1), poll_end(ALICE)]).await;
+        Mock::given(method("GET"))
+            .and(path_regex(r"/_matrix/client/.*/rooms/[^/]+/relations/"))
+            .respond_with(relations_page(vec![encrypted_end], None))
+            .mount(f.server.server())
+            .await;
+        let sent = mount_send(&f.server, &f.own, event_id!("$vote:localhost")).await;
+        let mut rx = f.rx;
+        let request = RequestId::next();
+
+        let Fixture { reg, ctx, .. } = f;
+        vote(
+            &reg,
+            request,
+            RoomId::from(ROOM),
+            None,
+            poll_key(),
+            vec!["0".to_owned()],
+            &ctx,
+        )
+        .await;
+
+        let answer = answer_of(&mut rx, request).await;
+        assert!(
+            matches!(answer, Event::Timeline(TimelineEvt::Done { .. })),
+            "an undecryptable end closed the poll: {answer:?}"
+        );
+        sent_json(sent).await;
+    }
+
+    #[tokio::test]
+    async fn poll_end_by_stranger_is_ignored() {
+        let stranger_end = end_at("$end:localhost", BOB, 1_700_000_000_001, POLL);
+        let f = fixture(vec![poll_start(ALICE, 1), stranger_end.clone()]).await;
+        mount_poll_ends(&f.server, vec![stranger_end]).await;
+        let sent = mount_send(&f.server, &f.own, event_id!("$vote:localhost")).await;
+        let mut rx = f.rx;
+        let request = RequestId::next();
+
+        let Fixture { reg, ctx, .. } = f;
+        vote(
+            &reg,
+            request,
+            RoomId::from(ROOM),
+            None,
+            poll_key(),
+            vec!["1".to_owned()],
+            &ctx,
+        )
+        .await;
+
+        let answer = answer_of(&mut rx, request).await;
+        assert!(
+            matches!(answer, Event::Timeline(TimelineEvt::Done { .. })),
+            "a stranger's end closed the poll: {answer:?}"
+        );
+        sent_json(sent).await;
+    }
+
+    #[tokio::test]
+    async fn poll_end_by_creator_is_kept() {
+        let creator_end = poll_end(ALICE);
+        let f = fixture(vec![poll_start(ALICE, 1), creator_end.clone()]).await;
+        mount_poll_ends(&f.server, vec![creator_end]).await;
+        let mut rx = f.rx;
+        let request = RequestId::next();
+
+        let Fixture { reg, ctx, .. } = f;
+        vote(
+            &reg,
+            request,
+            RoomId::from(ROOM),
+            None,
+            poll_key(),
+            vec!["0".to_owned()],
+            &ctx,
+        )
+        .await;
+
+        let answer = answer_of(&mut rx, request).await;
+        assert_eq!(refusal(&answer), "the poll has ended");
+    }
+
+    #[tokio::test]
+    async fn poll_end_by_moderator_is_kept() {
+        let moderator_end = end_at("$end:localhost", CAROL, 1_700_000_000_001, POLL);
+        let f = fixture_with(
+            vec![poll_start(ALICE, 1), moderator_end.clone()],
+            vec![room_create("{ME}"), power_levels(CAROL, 50)],
+        )
+        .await;
+        mount_poll_ends(&f.server, vec![moderator_end]).await;
+        let mut rx = f.rx;
+        let request = RequestId::next();
+
+        let Fixture { reg, ctx, .. } = f;
+        vote(
+            &reg,
+            request,
+            RoomId::from(ROOM),
+            None,
+            poll_key(),
+            vec!["0".to_owned()],
+            &ctx,
+        )
+        .await;
+
+        let answer = answer_of(&mut rx, request).await;
+        assert_eq!(refusal(&answer), "the poll has ended");
     }
 
     #[tokio::test]
@@ -1903,6 +2245,41 @@ mod tests {
             .map(|poll| (poll.event.as_str(), poll.ended))
             .collect();
         assert_eq!(ended, [("$p2:localhost", true), ("$p1:localhost", false)]);
+    }
+
+    #[tokio::test]
+    async fn poll_history_ignores_stranger_end() {
+        let (server, client) = logged_in_room().await;
+        let (_dir, ctx, mut rx) = context(&client);
+        let now = now_ms();
+        mount_page(
+            &server,
+            None,
+            vec![
+                end_at("$e1:localhost", BOB, now - 500, "$p1:localhost"),
+                poll_at("$p1:localhost", ALICE, now - 2_000, 1),
+            ],
+            None,
+        )
+        .await;
+        let request = RequestId::next();
+
+        history(
+            request,
+            RoomId::from(ROOM),
+            1,
+            None,
+            &PollCursors::default(),
+            &ctx,
+        )
+        .await;
+
+        let (polls, _, _) = history_of(&mut rx, request).await;
+        let ended: Vec<(&str, bool)> = polls
+            .iter()
+            .map(|poll| (poll.event.as_str(), poll.ended))
+            .collect();
+        assert_eq!(ended, [("$p1:localhost", false)]);
     }
 
     #[tokio::test]
