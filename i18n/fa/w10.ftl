@@ -38,3 +38,4 @@ w10-update-up-to-date = هیچ به روزرسانی جدیدی موجود نی�
 w10-update-failed = خطای رخ داده ({ $errorDetail }).
 w10-location-find = پیدا کردن مکان
 w10-location-not-available = مکان در دسترس نیست
+w10-live-stop = توقف

@@ -36,8 +36,9 @@ use iced::{Element, Length, Task};
 use lattice_core::api::media::MediaRef;
 use lattice_core::api::session::SessionCmd;
 use lattice_core::api::timeline::{
-    EventItem, EventKey, FileInfo as CoreFileInfo, MembershipKind, MessageKind, SendState,
-    TimelineCmd, TimelineContent, TimelineItem, TimelineItemId, TimelineItemKind, VirtualItem,
+    EventItem, EventKey, FileInfo as CoreFileInfo, LiveLocationInfo, MembershipKind, MessageKind,
+    SendState, TimelineCmd, TimelineContent, TimelineItem, TimelineItemId, TimelineItemKind,
+    VirtualItem,
 };
 use lattice_core::api::{Command, Event, EventId, RequestId, RoomId};
 
@@ -59,7 +60,7 @@ use crate::widgets::media::voice_tile::{VoiceProgress, voice_tile};
 use crate::widgets::menu::{Item, Menu, menu_button};
 use crate::widgets::rich_text::Doc;
 use crate::widgets::separator;
-use crate::widgets::time::{local_zone, now_ms};
+use crate::widgets::time::{ClockFormat, local_zone, now_ms, timeline_time};
 
 /// Tile state: the membership groups and which of them are expanded, the rich text and the
 /// pictures of the messages.
@@ -133,6 +134,24 @@ fn percent(sent: u64, total: u64) -> u32 {
 /// Whether `url` is a matrix.to permalink (a pill or a link to an event), which opens in the app.
 fn is_permalink(url: &str) -> bool {
     url.starts_with("https://matrix.to/") || url.starts_with("matrix:")
+}
+
+/// The status line of a live location: `Live until 14:07` while it runs, `Live location ended`
+/// once it is over. The end is the start plus the timeout, shown in the local time zone.
+fn live_status(info: &LiveLocationInfo, twelve_hour: bool) -> String {
+    if !info.live {
+        return t!("w10-live-ended");
+    }
+    let clock = if twelve_hour {
+        ClockFormat::H12
+    } else {
+        ClockFormat::H24
+    };
+    let end = info.started_ms.saturating_add(info.timeout_ms);
+    t!(
+        "w10-live-until",
+        time = timeline_time(end, &local_zone(), clock).as_str()
+    )
 }
 
 /// Whether the account settings hide `item` from the timeline (element-web's shouldHideEvent):
@@ -666,8 +685,23 @@ impl State {
                 tokens,
             ),
             MessageKind::Image(_) => self.picture_or_label(item, event, tokens),
-            // Drawn as its fallback text until the live location tile (M5d-ui).
-            MessageKind::LiveLocation(_) => self.picture_or_label(item, event, tokens),
+            MessageKind::LiveLocation(info) => {
+                let status = live_status(info, self.prefs.twelve_hour_timestamps);
+                let name = event
+                    .sender_name
+                    .clone()
+                    .unwrap_or_else(|| event.sender.as_str().to_owned());
+                let header = t!("w10-live-header", name = name.as_str());
+                let latest = info.latest_geo_uri.as_deref();
+                location::live_view(
+                    header,
+                    status,
+                    info.live,
+                    latest,
+                    latest.and_then(|geo_uri| self.maps.picture(geo_uri)),
+                    tokens,
+                )
+            }
             // A video without a poster has no picture: it is drawn as a file.
             MessageKind::Video(info) => match self.media.view(&item.id) {
                 Some(poster) => {

@@ -322,3 +322,15 @@ w10-location-live-note = Please note: this is a labs feature using a temporary i
 w10-location-duration-15min = 15 minutes
 w10-location-duration-1h = 1 hour
 w10-location-duration-8h = 8 hours
+
+## Live location tiles and the share bar (M5d)
+# Element: live_location_active, live_location_ended, live_location_error, live_until,
+# loading_live_location, stop (common), matched by English text.
+w10-live-sharing = You are sharing your live location
+w10-live-stop = Stop
+w10-live-error = Live location error
+w10-live-ended = Live location ended
+w10-live-until = Live until { $time }
+w10-live-loading = Loading live location…
+# Element: live_description, matched by English text.
+w10-live-header = { $name }'s live location

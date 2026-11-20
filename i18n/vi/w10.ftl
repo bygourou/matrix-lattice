@@ -46,3 +46,4 @@ w10-location-find = Tìm vị trí của tôi
 w10-location-not-available = Vị trí không có
 w10-location-failed = Không tìm được vị trí của bạn. Hãy thử lại sau.
 w10-location-timeout = Tìm vị trí của bạn mất quá lâu. Hãy thử lại sau.
+w10-live-stop = Dừng

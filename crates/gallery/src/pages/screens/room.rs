@@ -12,6 +12,7 @@ use ui::extensions::{ExtCtx, Extensions};
 use ui::screens::call;
 use ui::screens::extras;
 use ui::screens::room::home;
+use ui::screens::room::live_share::Banner as LiveShareBanner;
 use ui::screens::room::{Message as RoomMessage, State, jump, tiles};
 
 use crate::fixtures::screens::auth;
@@ -38,7 +39,9 @@ const LONG_NAME: &str =
 /// and `date_entry_empty` (the same dialog, empty and without an error line), and `focused` (the
 /// joined room after a jump to an event above the live end: the event is highlighted and the
 /// "Jump to present" button shows, F27), and `unread` (the joined room with unread messages and
-/// no read marker loaded: the "Jump to first unread message" button shows, F38c).
+/// no read marker loaded: the "Jump to first unread message" button shows, F38c), and `sharing`
+/// (the joined room with the bar of the live share the user runs: its line and its Stop button,
+/// W10 M5d) and `sharing_error` (the same bar, its last position failed).
 pub fn page() -> Page {
     Page {
         name: "room",
@@ -59,6 +62,8 @@ pub fn page() -> Page {
             "date_entry_empty",
             "focused",
             "unread",
+            "sharing",
+            "sharing_error",
         ],
         build,
     }
@@ -139,6 +144,13 @@ fn build(fixture: &str) -> Box<dyn PageView> {
         "unread" => {
             state.open(fixtures::unread_room());
             let _ = state.on_diff(ListDiff::Reset(fixtures::timeline_without_marker()));
+        }
+        "sharing" | "sharing_error" => {
+            state.open(fixtures::joined_room());
+            let _ = state.on_diff(ListDiff::Reset(fixtures::timeline()));
+            state.set_live_share(Some(LiveShareBanner {
+                error: fixture == "sharing_error",
+            }));
         }
         "no_room_profile" | "no_room_no_name" | "no_room_long_name" => {
             // The session the home page greets: the account, and the display name read from the
@@ -339,6 +351,37 @@ mod tests {
             let log = page.take_log();
             assert_eq!(log, [intent.to_owned()], "{log:?}");
         }
+    }
+
+    #[test]
+    fn sharing_shows_the_bar_with_its_stop_button() {
+        let out = dump("sharing");
+        for expected in ["You are sharing your live location", "Stop"] {
+            assert!(out.contains(expected), "{expected} missing in:\n{out}");
+        }
+        assert!(!out.contains("Live location error"), "{out}");
+    }
+
+    #[test]
+    fn sharing_error_shows_the_error_in_the_bar() {
+        let out = dump("sharing_error");
+        for expected in ["Live location error", "Stop"] {
+            assert!(out.contains(expected), "{expected} missing in:\n{out}");
+        }
+        assert!(!out.contains("You are sharing your live location"), "{out}");
+    }
+
+    #[test]
+    fn sharing_stop_logs_the_stop_intent() {
+        let mut page = build("sharing");
+        let _ = page.take_log();
+        page.update(&PageMsg::new(Msg::Room(RoomMessage::StopLiveLocation)));
+        let log = page.take_log();
+        assert!(
+            log.iter()
+                .any(|line| line.starts_with("intent: StopLiveLocation(")),
+            "{log:?}"
+        );
     }
 
     #[test]
