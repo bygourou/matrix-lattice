@@ -43,6 +43,7 @@ use crate::screens;
 use crate::screens::auth::Outcome as AuthOutcome;
 use crate::screens::dialogs::Finished;
 use crate::screens::dialogs::create_room::Outcome as CreateRoomOutcome;
+use crate::screens::dialogs::devtools::Outcome as DevtoolsOutcome;
 use crate::screens::dialogs::explore_rooms::Outcome as ExploreRoomsOutcome;
 use crate::screens::dialogs::quick_switcher::Outcome as SwitcherOutcome;
 use crate::screens::dialogs::rageshake::Outcome as RageshakeOutcome;
@@ -161,6 +162,9 @@ pub enum Overlay {
     /// The debug logs dialog: notes and the recent logs sent to the bug report server
     /// (`screens::dialogs::rageshake`).
     Rageshake,
+    /// The developer tools dialog of a room: its state and account data, opened by `/devtools`
+    /// (`screens::dialogs::devtools`).
+    Devtools,
     /// The settings of one room or space (`screens::room_settings`).
     RoomSettings,
     /// A message dialog: forward, view source, report, or create or end a poll
@@ -1440,6 +1444,10 @@ impl App {
                             self.overlay = None;
                         }
                     }
+                    Some(Overlay::Devtools) => {
+                        self.dialogs.devtools.close();
+                        self.overlay = None;
+                    }
                     // The dialog decides: it cancels the flow, and its close intent (flushed
                     // after this message) hides it. While a recovery key is shown, it stays.
                     Some(Overlay::Verification) => self.verification.dismiss(),
@@ -2651,6 +2659,7 @@ impl App {
                 self.show_help();
                 Task::none()
             }
+            Intent::ShowDevtools(room) => self.show_devtools(room),
             Intent::PickRoomAvatar(room) => {
                 self.pick_picture(move |picked| Message::SlashAvatarRead(room.clone(), picked))
             }
@@ -2846,6 +2855,7 @@ impl App {
                 self.show_help();
                 Task::none()
             }
+            Intent::ShowDevtools(room) => self.show_devtools(room),
             Intent::PickRoomAvatar(room) => {
                 self.pick_picture(move |picked| Message::SlashAvatarRead(room.clone(), picked))
             }
@@ -2869,6 +2879,16 @@ impl App {
         }
         self.message_dialogs.open_help();
         self.overlay = Some(Overlay::MessageDialog);
+    }
+
+    /// Opens the developer tools dialog of `room` (`/devtools`), named as the room header names
+    /// it. Ignored while another overlay is open, as the other dialogs are.
+    fn show_devtools(&mut self, room: RoomId) -> Task<Message> {
+        let name = self.room_name(&room);
+        self.open_dialog(Overlay::Devtools, |dialogs| {
+            dialogs.devtools.open(room, name);
+            Task::none()
+        })
     }
 
     /// Asks the user for a picture, then reads it: `done` wraps the result (see
@@ -3866,6 +3886,7 @@ impl App {
             Finished::RoomPreview(RoomPreviewOutcome::Closed) => (Overlay::RoomPreview, None),
             Finished::ShareRoom(ShareRoomOutcome::Closed) => (Overlay::ShareRoom, None),
             Finished::Rageshake(RageshakeOutcome::Closed) => (Overlay::Rageshake, None),
+            Finished::Devtools(DevtoolsOutcome::Closed) => (Overlay::Devtools, None),
         };
         if self.overlay == Some(overlay) {
             self.overlay = None;
@@ -3987,6 +4008,13 @@ impl App {
                     .dialog(|m| Message::Dialogs(screens::dialogs::Message::Rageshake(m)));
                 modal::modal(base, dialog, Some(Message::CloseOverlay))
             }
+            Some(Overlay::Devtools) => {
+                let dialog = self
+                    .dialogs
+                    .devtools
+                    .dialog(|m| Message::Dialogs(screens::dialogs::Message::Devtools(m)));
+                modal::modal(base, dialog, Some(Message::CloseOverlay))
+            }
             Some(overlay) => {
                 let (title, body): (String, Element<'_, Message>) = match overlay {
                     Overlay::UserSettings => (
@@ -4012,7 +4040,8 @@ impl App {
                     | Overlay::ExploreRooms
                     | Overlay::RoomPreview
                     | Overlay::ShareRoom
-                    | Overlay::Rageshake => (String::new(), iced::widget::Space::new().into()),
+                    | Overlay::Rageshake
+                    | Overlay::Devtools => (String::new(), iced::widget::Space::new().into()),
                     Overlay::MessageDialog => (
                         self.message_dialogs.title(),
                         self.message_dialogs.view().map(Message::MessageDialogs),
@@ -4170,10 +4199,22 @@ impl App {
             if self.recording.is_some() || self.playback.is_some() {
                 subs.push(iced::time::every(VOICE_TICK).map(|_| Message::AudioTick));
             }
-            // The quick switcher takes Escape from its own subscription: while it is open, the
-            // press must not reach the app too, or it would also close the search underneath.
-            if self.overlay != Some(Overlay::QuickSwitcher) {
+            // The quick switcher and the developer tools take Escape from their own subscriptions:
+            // while they are open, the press must not reach the app too, or it would also close
+            // the dialog after the screen went back.
+            if !matches!(
+                self.overlay,
+                Some(Overlay::QuickSwitcher | Overlay::Devtools)
+            ) {
                 subs.push(iced::event::listen_with(escape_shortcut));
+            }
+            if self.overlay == Some(Overlay::Devtools) {
+                subs.push(
+                    self.dialogs
+                        .devtools
+                        .subscription()
+                        .map(|m| Message::Dialogs(screens::dialogs::Message::Devtools(m))),
+                );
             }
             if self.message_dialogs.help_is_open() {
                 subs.push(iced::event::listen_with(help_shortcut));
@@ -5135,6 +5176,62 @@ mod tests {
         );
         assert!(!app.message_dialogs.is_open());
         assert_eq!(app.next_toast_id, toasts + 1, "the refusal is said");
+    }
+
+    #[test]
+    fn devtools_command_opens_dialog() {
+        let (handle, _endpoint) = CoreHandle::channel();
+        let mut app = App::new(Some(handle));
+        let room = RoomId::from("!design:lattice.test");
+
+        let _ = app.composer_intent(screens::composer::Intent::ShowDevtools(room));
+
+        assert_eq!(app.overlay, Some(Overlay::Devtools));
+        assert!(app.dialogs.devtools.is_open());
+    }
+
+    #[test]
+    fn devtools_close_clears_overlay() {
+        let (handle, _endpoint) = CoreHandle::channel();
+        let mut app = App::new(Some(handle));
+        let room = RoomId::from("!design:lattice.test");
+
+        let _ = app.composer_intent(screens::composer::Intent::ShowDevtools(room.clone()));
+        let _ = app.update(Message::CloseOverlay);
+        assert_eq!(app.overlay, None);
+        assert!(!app.dialogs.devtools.is_open());
+
+        // The dialog's own close button ends it with an outcome: the overlay is cleared too.
+        let _ = app.composer_intent(screens::composer::Intent::ShowDevtools(room));
+        let _ = app.finish_dialog(Finished::Devtools(DevtoolsOutcome::Closed));
+        assert_eq!(app.overlay, None);
+    }
+
+    #[test]
+    fn devtools_escape_goes_back_not_closed() {
+        let (handle, _endpoint) = CoreHandle::channel();
+        let mut app = App::new(Some(handle));
+        let room = RoomId::from("!design:lattice.test");
+        let back = || {
+            Message::Dialogs(screens::dialogs::Message::Devtools(
+                screens::dialogs::devtools::Message::Back,
+            ))
+        };
+
+        let _ = app.composer_intent(screens::composer::Intent::ShowDevtools(room));
+        let _ = app.update(Message::Dialogs(screens::dialogs::Message::Devtools(
+            screens::dialogs::devtools::Message::ExploreRoomState,
+        )));
+
+        // The first Escape leaves the room state for the home screen: the dialog stays open.
+        let _ = app.update(back());
+        assert_eq!(app.overlay, Some(Overlay::Devtools));
+        assert!(app.dialogs.devtools.is_open());
+
+        // On the home screen, Escape closes the dialog.
+        let _ = app.update(back());
+        assert_eq!(app.overlay, None);
+        assert!(!app.dialogs.devtools.is_open());
     }
 
     /// An app with the message subscriptions on, and no dialog open.

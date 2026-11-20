@@ -401,6 +401,8 @@ pub enum Intent {
     SendRecording,
     /// `/help` was sent: the app opens the command help dialog.
     ShowHelp,
+    /// `/devtools` was sent: the app opens the developer tools dialog of this room.
+    ShowDevtools(RoomId),
     /// `/roomavatar` was sent: the app asks for a picture and sets it as the avatar of the room.
     PickRoomAvatar(RoomId),
     /// `/roomavatar <mxc://...>` was sent: the app sets the `mxc://` URL as the avatar of the room.
@@ -1951,10 +1953,14 @@ impl State {
                 self.outbox.push(command);
                 body.clear();
             }
-            // The app opens the help dialog, asks for the room picture or sets its `mxc://` URL;
-            // the text is not a message.
+            // The app opens the help or the developer tools dialog, asks for the room picture or
+            // sets its `mxc://` URL; the text is not a message.
             Some(Slash::Help) => {
                 self.intents.push(Intent::ShowHelp);
+                body.clear();
+            }
+            Some(Slash::Devtools) => {
+                self.intents.push(Intent::ShowDevtools(room.clone()));
                 body.clear();
             }
             Some(Slash::PickRoomAvatar) => {

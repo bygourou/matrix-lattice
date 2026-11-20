@@ -5,6 +5,7 @@ mod actions;
 mod aliases;
 mod banned;
 mod create;
+mod devtools;
 mod directory;
 mod error;
 mod filters;
@@ -400,6 +401,37 @@ impl AreaHandler for RoomsHandler {
             } => moderation::report_user(request, user, reason, ctx).await,
             RoomsCmd::GetModeration { request, room } => {
                 moderation::moderation(request, room, ctx).await;
+            }
+            RoomsCmd::GetRoomState { request, room } => {
+                devtools::room_state(request, room, ctx).await;
+            }
+            RoomsCmd::SendCustomEvent {
+                request,
+                room,
+                event_type,
+                state_key,
+                content,
+            } => {
+                devtools::send_custom_event(request, room, event_type, state_key, content, ctx)
+                    .await;
+            }
+            RoomsCmd::GetAccountData { request, room } => {
+                devtools::list_account_data(request, room, ctx).await;
+            }
+            RoomsCmd::GetAccountDataEntry {
+                request,
+                room,
+                event_type,
+            } => {
+                devtools::get_account_data_entry(request, room, event_type, ctx).await;
+            }
+            RoomsCmd::SetAccountData {
+                request,
+                room,
+                event_type,
+                content,
+            } => {
+                devtools::set_account_data(request, room, event_type, content, ctx).await;
             }
             RoomsCmd::SetSpaceScope { scope } => spaces::set_scope(scope, &self.state),
             RoomsCmd::LoadMoreSpaceChildren { space } => {

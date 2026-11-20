@@ -8,7 +8,7 @@ use crate::t;
 use crate::widgets::autocomplete::{Item, Leading, MAX_ROWS};
 
 /// The commands offered after `/`, without the slash, in element-web's order.
-pub(crate) const COMMANDS: [&str; 28] = [
+pub(crate) const COMMANDS: [&str; 29] = [
     "me",
     "shrug",
     "tableflip",
@@ -33,6 +33,7 @@ pub(crate) const COMMANDS: [&str; 28] = [
     "ignore",
     "unignore",
     "help",
+    "devtools",
     "myroomnick",
     "roomavatar",
     "converttodm",
@@ -154,6 +155,7 @@ pub(crate) fn description(name: &str) -> String {
         "roomname" => t!("w11-slash-roomname"),
         "ignore" => t!("w11-slash-ignore"),
         "help" => t!("w11-slash-help"),
+        "devtools" => t!("w11-slash-devtools"),
         "myroomnick" => t!("w11-slash-myroomnick"),
         "roomavatar" => t!("w11-slash-roomavatar"),
         "converttodm" => t!("w11-slash-converttodm"),
@@ -286,7 +288,7 @@ mod tests {
     #[test]
     fn commands_lists_all_matches() {
         // The empty query lists every command, none is cut off.
-        assert_eq!(commands("").len(), 28);
+        assert_eq!(commands("").len(), 29);
         let texts = |query: &str| -> Vec<String> {
             commands(query).into_iter().map(|item| item.text).collect()
         };

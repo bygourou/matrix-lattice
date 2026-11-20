@@ -606,7 +606,19 @@ platform): small commits, expect main merged back often.
   autocomplete popup; the picker view allocates per frame; the composer, room picker and tiles each
   keep their own emoji cache (same images fetched more than once); a tab of more than 256 emoji churns
   the cache.
-- [ ] **F62 /devtools** (3.13b rest): room state explorer, send custom event, account data, view source.
+- [x] **F62 /devtools** (3.13b rest): room state explorer, send custom event, account data, view source.
+  Done: core `RoomsCmd::GetRoomState` (server `/state`, pretty JSON sorted by type and key),
+  `SendCustomEvent` (timeline or state, content must be a JSON object), `GetAccountData` (known
+  global/room types present in the store), `GetAccountDataEntry` (any type; global read from the
+  server), `SetAccountData`; `RoomsError::InvalidContent`. `/devtools` (in /help and autocomplete)
+  opens a room-scoped dialog: room id with Copy; explore room state (types with counts → keys → JSON,
+  Copy, Edit prefills the send form), send custom timeline/state event, explore room and global
+  account data (JSON, Edit → save, look up any type). Escape and Back go one level up; navigation
+  waits while a request is pending. Gaps: account data lists only known types (no endpoint lists
+  them all); no Developer tools entry in room menus (Element shows one in developer mode); no
+  servers-in-room, notifications, widgets, settings or crypto tools; Escape typed in the content
+  editor goes back and drops the form (iced's text_editor does not capture Escape); unreadable
+  state events are omitted.
 - [ ] **F63 High-contrast theme** (5.14); Element custom theme JSON import only if W10's theme
   model (10.14) does not already cover it (reuse it, don't fork it).
 - [ ] **F64 Misc screens** (6.15 minus rageshake): welcome/home page, About (version, licence,

@@ -3,6 +3,8 @@
 //! to send, one for the core's answers, one for how a dialog ended.
 
 pub mod create_room;
+pub mod devtools;
+mod devtools_views;
 pub mod explore_rooms;
 pub mod quick_switcher;
 pub mod rageshake;
@@ -26,6 +28,8 @@ pub enum Kind {
     RoomPreview,
     /// The share-room dialog (F54).
     ShareRoom,
+    /// The developer tools dialog (F62b).
+    Devtools,
 }
 
 /// How a dialog ended, for the app to act on.
@@ -43,6 +47,8 @@ pub enum Finished {
     ShareRoom(share_room::Outcome),
     /// The debug logs dialog ended.
     Rageshake(rageshake::Outcome),
+    /// The developer tools dialog ended (F62c).
+    Devtools(devtools::Outcome),
 }
 
 /// Screen state: one field per dialog.
@@ -62,6 +68,8 @@ pub struct State {
     pub share_room: share_room::State,
     /// The debug logs dialog (M3).
     pub rageshake: rageshake::State,
+    /// The developer tools dialog (F62b).
+    pub devtools: devtools::State,
 }
 
 /// Screen messages: one variant per dialog.
@@ -81,6 +89,8 @@ pub enum Message {
     ShareRoom(share_room::Message),
     /// A message of the debug logs dialog.
     Rageshake(rageshake::Message),
+    /// A message of the developer tools dialog.
+    Devtools(devtools::Message),
 }
 
 impl State {
@@ -106,12 +116,18 @@ impl State {
                 self.rageshake.update(m);
                 Task::none()
             }
+            Message::Devtools(m) => {
+                self.devtools.update(m);
+                Task::none()
+            }
         }
     }
 
     /// Takes the text a dialog asked to copy to the clipboard, if one did.
     pub fn take_clipboard(&mut self) -> Option<String> {
-        self.share_room.take_clipboard()
+        self.share_room
+            .take_clipboard()
+            .or_else(|| self.devtools.take_clipboard())
     }
 
     /// Takes the commands the dialogs queued, each with the dialog that queued it.
@@ -147,6 +163,12 @@ impl State {
                 .into_iter()
                 .map(|command| (Kind::ShareRoom, command)),
         );
+        outbox.extend(
+            self.devtools
+                .take_outbox()
+                .into_iter()
+                .map(|command| (Kind::Devtools, command)),
+        );
         outbox
     }
 
@@ -157,6 +179,7 @@ impl State {
         self.explore_rooms.on_event(event);
         self.room_preview.on_event(event);
         self.share_room.on_event(event);
+        self.devtools.on_event(event);
     }
 
     /// Tells the dialog that queued a command of `kind` that the command was not sent (no core
@@ -168,6 +191,7 @@ impl State {
             Kind::ExploreRooms => self.explore_rooms.send_failed(),
             Kind::RoomPreview => self.room_preview.send_failed(),
             Kind::ShareRoom => self.share_room.send_failed(),
+            Kind::Devtools => self.devtools.send_failed(),
         }
     }
 
@@ -187,6 +211,9 @@ impl State {
         }
         if let Some(outcome) = self.rageshake.take_outcome() {
             return Some(Finished::Rageshake(outcome));
+        }
+        if let Some(outcome) = self.devtools.take_outcome() {
+            return Some(Finished::Devtools(outcome));
         }
         self.share_room.take_outcome().map(Finished::ShareRoom)
     }
