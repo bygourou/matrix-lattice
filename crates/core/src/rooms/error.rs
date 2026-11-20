@@ -19,6 +19,9 @@ pub enum RoomsError {
     /// A request to the homeserver failed.
     #[error(transparent)]
     Http(#[from] HttpError),
+    /// The content or the event type given cannot be used: empty, not JSON, not an object.
+    #[error("{0}")]
+    InvalidContent(String),
 }
 
 impl RoomsError {
@@ -35,7 +38,7 @@ impl RoomsError {
         match self {
             Self::RoomNotFound => ErrorKind::NotFound,
             Self::NotLoggedIn => ErrorKind::Auth,
-            Self::Sdk(message) => ErrorKind::Other(message.clone()),
+            Self::Sdk(message) | Self::InvalidContent(message) => ErrorKind::Other(message.clone()),
             Self::Http(err) => http_kind(err),
         }
     }

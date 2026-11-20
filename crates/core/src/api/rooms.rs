@@ -638,6 +638,60 @@ pub enum RoomsCmd {
         /// The room.
         room: RoomId,
     },
+    /// Lists the raw state events of a room from the server, answered by
+    /// [`RoomsEvt::RoomState`] or `Event::Error`. Needs the room to be known locally.
+    GetRoomState {
+        /// Request answered by [`RoomsEvt::RoomState`].
+        request: RequestId,
+        /// The room.
+        room: RoomId,
+    },
+    /// Sends a custom event from JSON, answered by [`RoomsEvt::CustomEventSent`] or
+    /// `Event::Error`. With a state key it is a state event, without one a message-like event.
+    SendCustomEvent {
+        /// Request answered by [`RoomsEvt::CustomEventSent`].
+        request: RequestId,
+        /// The room.
+        room: RoomId,
+        /// The event type; empty is refused.
+        event_type: String,
+        /// The state key, for a state event; `None` for a message-like event.
+        state_key: Option<String>,
+        /// The content, as JSON text. It must be a JSON object.
+        content: String,
+    },
+    /// Lists the account data of a room (`None` for the global account data) from the local
+    /// state, answered by [`RoomsEvt::AccountData`] or `Event::Error`. Only the known types are
+    /// read: no endpoint lists them all.
+    GetAccountData {
+        /// Request answered by [`RoomsEvt::AccountData`].
+        request: RequestId,
+        /// The room; `None` for the global account data.
+        room: Option<RoomId>,
+    },
+    /// Reads one account data type (`None` room for the global data), answered by
+    /// [`RoomsEvt::AccountDataEntry`] or `Event::Error`. Global data is read from the server,
+    /// room data from the local state.
+    GetAccountDataEntry {
+        /// Request answered by [`RoomsEvt::AccountDataEntry`].
+        request: RequestId,
+        /// The room; `None` for the global account data.
+        room: Option<RoomId>,
+        /// The account data type.
+        event_type: String,
+    },
+    /// Writes one account data type from JSON (`None` room for the global data), answered by
+    /// [`RoomsEvt::AccountDataSet`] or `Event::Error`.
+    SetAccountData {
+        /// Request answered by [`RoomsEvt::AccountDataSet`].
+        request: RequestId,
+        /// The room; `None` for the global account data.
+        room: Option<RoomId>,
+        /// The account data type.
+        event_type: String,
+        /// The content, as JSON text. It must be a JSON object.
+        content: String,
+    },
 }
 
 /// Events from the rooms area.
@@ -854,6 +908,48 @@ pub enum RoomsEvt {
         request: RequestId,
         /// The room's server ACL and bridges.
         info: RoomModeration,
+    },
+    /// Answer to [`RoomsCmd::GetRoomState`].
+    RoomState {
+        /// The request being answered.
+        request: RequestId,
+        /// The room asked about.
+        room: RoomId,
+        /// The state events, sorted by event type, then state key. Events that cannot be read
+        /// are omitted.
+        events: Vec<StateEventSource>,
+    },
+    /// Answer to [`RoomsCmd::SendCustomEvent`].
+    CustomEventSent {
+        /// The request being answered.
+        request: RequestId,
+        /// The ID the server gave the event.
+        event_id: EventId,
+    },
+    /// Answer to [`RoomsCmd::GetAccountData`].
+    AccountData {
+        /// The request being answered.
+        request: RequestId,
+        /// The room asked about; `None` for the global account data.
+        room: Option<RoomId>,
+        /// The account data types that exist, sorted by type.
+        entries: Vec<AccountDataSource>,
+    },
+    /// Answer to [`RoomsCmd::GetAccountDataEntry`].
+    AccountDataEntry {
+        /// The request being answered.
+        request: RequestId,
+        /// The room asked about; `None` for the global account data.
+        room: Option<RoomId>,
+        /// The account data type asked about.
+        event_type: String,
+        /// The content as pretty-printed JSON; `None` when the type is not set.
+        json: Option<String>,
+    },
+    /// Answer to [`RoomsCmd::SetAccountData`].
+    AccountDataSet {
+        /// The request being answered.
+        request: RequestId,
     },
 }
 
@@ -1520,4 +1616,24 @@ pub struct BridgeEntity {
     pub avatar: Option<String>,
     /// The external link, if given.
     pub url: Option<String>,
+}
+
+/// A raw state event of a room, as the developer tools list it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StateEventSource {
+    /// The event type (`type` field).
+    pub event_type: String,
+    /// The state key (`state_key` field).
+    pub state_key: String,
+    /// The whole event, pretty-printed JSON.
+    pub json: String,
+}
+
+/// One account data type that is set, as the developer tools list it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AccountDataSource {
+    /// The account data type.
+    pub event_type: String,
+    /// The content object, pretty-printed JSON.
+    pub json: String,
 }
