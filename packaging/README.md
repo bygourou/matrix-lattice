@@ -263,11 +263,138 @@ Not verified: nothing here has been run, on any runner. Only CI can check the in
 cargo-packager, the output names in the table, the signing and notarisation, the upload, and the
 draft release. The first `v*` tag should be a throw-away one on a fork.
 
+## Flatpak
+
+Flatpak manifest, desktop entry and AppStream metadata in `flatpak/`. The manifest builds
+Lattice from the repository source, on the `org.freedesktop.Platform` 24.08 runtime, so users
+install nothing else.
+
+| Path | What it is |
+|---|---|
+| `flatpak/io.github.bygourou.lattice.json` | flatpak-builder manifest (app ID, runtime, build, finish-args). |
+| `flatpak/io.github.bygourou.lattice.desktop` | Desktop entry, installed as `<APP_ID>.desktop`. |
+| `flatpak/io.github.bygourou.lattice.metainfo.xml` | AppStream metadata, installed as `<APP_ID>.metainfo.xml`. |
+| `flatpak/cargo-sources.json` | Generated, **not committed** (see Build). |
+
+**Not built yet.** flatpak-builder is not installed on the development machine and the manifest
+has never been built. Checked here: the manifest parses as JSON (`python3 -I -m json.tool`),
+`desktop-file-validate` passes, `appstreamcli validate --no-net` reports the two warnings listed
+under Gaps. The tests `flatpak_*` in `crates/platform/tests/packaging.rs` check the identity, the
+command, the desktop schemes and the finish-args against `brand` and `packager.json`.
+
+### Build
+
+1. Generate the crate list from the lock file. The generator is in flatpak-builder-tools, not in
+   this repository: `python3 flatpak-cargo-generator.py Cargo.lock -o packaging/flatpak/cargo-sources.json`.
+   Run it again whenever `Cargo.lock` changes.
+2. From the repository root: `flatpak-builder --user --install --force-clean build-dir packaging/flatpak/io.github.bygourou.lattice.json`.
+   The `dir` source is `../..` from the manifest, so the repository root is the source.
+3. Run it: `flatpak run io.github.bygourou.lattice`.
+
+The source copy skips `.git`, `target` and `reference` (the element-web checkout, not needed).
+
+### Build environment (manifest `build-options`)
+
+- **Rust.** The `rust-stable` SDK extension is put first on `PATH` (`append-path`). rustup is not
+  in the SDK, so `rust-toolchain.toml` (channel `1.99.0`) is not read in the build. The extension
+  must ship a Rust of at least `rust-version` = `1.99` (`Cargo.toml`). Not checked: the extension's
+  version for 24.08 at build time.
+- **Offline build.** `CARGO_HOME=/run/build/lattice/cargo` is where the generated sources and their
+  cargo configuration are placed (the generator's default `cargo` directory). `CARGO_NET_OFFLINE=true`
+  keeps cargo from reaching the network. Not verified until the first build.
+- **sccache.** `.cargo/config.toml` sets `build.rustc-wrapper = "sccache"` (D13), and the SDK has
+  no sccache. The environment variable `RUSTC_WRAPPER` takes precedence over that config key, and
+  an empty value means no wrapper: `RUSTC_WRAPPER=""`.
+- **mold.** `.cargo/config.toml` adds `-fuse-ld=mold` to the `rustflags` of the two Linux targets, and
+  the SDK has no mold. In cargo, a `CARGO_TARGET_<TRIPLE>_RUSTFLAGS` environment variable takes
+  precedence over `target.<triple>.rustflags` in the config files, and an empty value gives no
+  extra flags. The manifest sets both triples (x86_64 and aarch64), so it works on either host;
+  only the matching one is used. This is cargo's precedence rule as known when the manifest was
+  written, not checked by a build: if the link fails with `mold` not found, this is the first thing to check.
+- **Features.** `cargo --offline build --release --locked -p app --no-default-features --features audio,video`.
+  The app's default features are `tray`, `audio` and `video` (D28). `audio` and `video` are on.
+  `tray` is off because its system libraries (gtk3, libayatana-appindicator, libxdo) are not in
+  the runtime and the manifest does not build them yet (see Gaps). `updater` is off (D29).
+
+### Runtime libraries and codecs
+
+- GStreamer (core, base and good plugins) and opus are expected from `org.freedesktop.Platform`, and
+  the build expects their headers from `org.freedesktop.Sdk`. Not verified: that the 24.08 runtime
+  ships these plugins and libopus, and that the SDK has the `-devel` packages the `video` and `audio`
+  features link against.
+- H.264 and AAC playback needs the `org.freedesktop.Platform.codecs-extra` extension (24.08). The
+  expectation is that Flathub provides it automatically for 24.08 apps. **Unverified**: not in the
+  manifest. If playback of these codecs fails in the Flatpak, add the extension to the manifest.
+- `notify-rust` and `keyring` use zbus (pure Rust), and `rfd` is built without its gtk3 feature. The
+  windowing and GPU crates (winit, wgpu) need Wayland, xkbcommon, the Vulkan loader and GL: expected
+  from the runtime, not verified.
+
+### Finish-args
+
+| Argument | Why |
+|---|---|
+| `--share=network` | Matrix homeservers, media, SSO and OIDC. |
+| `--share=ipc` | Shared memory for the X11 and GL/Vulkan stacks (the usual default for graphical apps). |
+| `--socket=wayland` | Window on Wayland. |
+| `--socket=fallback-x11` | Window on X11, only when Wayland is not there. |
+| `--device=dri` | GPU for wgpu (Vulkan and GL). |
+| `--socket=pulseaudio` | Microphone (voice messages) and speakers. cpal uses ALSA, which reaches PipeWire or PulseAudio through the socket (the ALSA plugin of the runtime; not verified). |
+| `--talk-name=org.freedesktop.Notifications` | Desktop notifications (`notify-rust`, zbus). |
+| `--talk-name=org.freedesktop.secrets` | Keyring: the Secret Service stores the session and the store keys (`keyring`, `platform/secrets`). Gap: see below. |
+| `--system-talk-name=org.freedesktop.GeoClue2` | Device position (M5a) talks to GeoClue on the system bus directly. Gap: see below. |
+| `--filesystem=xdg-download` | Saves go to the Downloads folder. Other folders are picked through the file chooser portal. |
+
+Not granted: the session or system bus as a whole, the home directory, the host, `org.kde.StatusNotifierWatcher`
+(the tray is off; add it with the tray modules).
+
+### Portals
+
+- **File chooser.** `rfd` 0.17 is used with its default features, `xdg-portal` and `wayland`, and
+  without `gtk3`. Its file dialogs go through `org.freedesktop.portal.FileChooser`, which needs no
+  finish-arg, and the gtk3 libraries are not needed.
+- **Links.** `open` (`platform/src/open.rs`, `SystemOpener`) runs `xdg-open`, then `gio open`. Whether
+  these reach the `OpenURI` portal inside the sandbox is **not verified**. If links do not open, the fix
+  is in `platform/src/open.rs` (call the portal directly), not in the manifest.
+- **Notifications.** Through `org.freedesktop.Notifications` (a talk-name, not a portal). The
+  `org.freedesktop.portal.Notification` portal is the alternative; not used.
+
+### Gaps
+
+- **Tray off.** The tray needs gtk3, libayatana-appindicator (with ayatana-ido, libindicator,
+  libdbusmenu-gtk3) and libxdo, built as modules. Their release URLs and sha256 could not be checked
+  offline, so no module was invented. The app then quits when its window closes (see `crates/app/Cargo.toml`).
+  To enable the tray: add the modules (with real URLs and sha256), remove `--no-default-features`
+  from the build command and add `--talk-name=org.kde.StatusNotifierWatcher`.
+- **Window app ID.** No app ID or window class is set anywhere in `crates/app`, `crates/ui` or
+  `crates/platform` (iced's `platform_specific.application_id` is never set). So `StartupWMClass` is
+  omitted from the desktop entry, and on Wayland the shell cannot match the window to
+  `io.github.bygourou.lattice.desktop`. Fix: set the application ID on the window in `crates/app`.
+- **Secret Service.** `org.freedesktop.secrets` is a broad permission. The portal alternative,
+  `org.freedesktop.portal.Secret`, only returns a per-app master secret, not a keyring API, so it would
+  need changes in `platform/src/secrets`. Not done.
+- **Location.** `org.freedesktop.GeoClue2` is granted for M5a, which talks to GeoClue directly. The
+  `org.freedesktop.portal.Location` portal is the proper route; it needs code changes. Not done.
+- **Autostart.** `auto-launch` writes XDG autostart files under `~/.config`, which is the sandbox's own
+  config directory inside Flatpak, so the host does not see them. The `Background` portal is the fix. Not done.
+- **Spellcheck.** `platform/src/spellcheck/linux.rs` searches the host's `/usr/share/hunspell` and
+  similar. The runtime may not have dictionaries; the user's data directory is still searched. Not verified.
+- **Metainfo.** No screenshots (Flathub requires them). No `url homepage`: the repository has no git
+  remote, and `brand::APP_URL` (`https://github.com/jere344/matrix-lattice`) can be used once Em
+  confirms it. No `developer` element: no name was chosen. `appstreamcli validate --no-net` reports
+  `url-homepage-missing` and `developer-info-missing` (exit status 3 because of these two warnings).
+- **`cargo-sources.json`** is not in `.gitignore`. Adding it is outside this change.
+
+### Licence
+
+`project_license` in the metainfo is `AGPL-3.0-or-later`: the `license` of the workspace
+`Cargo.toml`, and D25 in `docs/decisions.md`. Em must confirm it. `metadata_license` is `CC0-1.0`
+(the AppStream metadata). The repository still has no LICENSE file (see the Licence section above).
+
 ## Licence
 
-There is no LICENSE file in the repository, although `Cargo.toml` declares Apache-2.0.
-`licenseFile` and `copyright` are therefore omitted from `packager.json`. Adding the licence
-file and these keys is a decision for Em.
+There is no LICENSE file in the repository, although `Cargo.toml` and D25 declare
+AGPL-3.0-or-later. `licenseFile` and `copyright` are therefore omitted from `packager.json`. Adding
+the licence file and these keys is a decision for Em.
 
 ## Icons (placeholder)
 

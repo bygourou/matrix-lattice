@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.bygourou.lattice</id>
+  <name>Lattice</name>
+  <summary>Native Matrix client</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>AGPL-3.0-or-later</project_license>
+  <description>
+    <p>Lattice is a native Matrix client: fast and smooth, with no Electron and no web view. Protocol, sync and end-to-end encryption come from matrix-rust-sdk.</p>
+  </description>
+  <launchable type="desktop-id">io.github.bygourou.lattice.desktop</launchable>
+  <content_rating type="oars-1.1">
+    <content_attribute id="social-chat">intense</content_attribute>
+  </content_rating>
+  <releases>
+    <release version="0.1.0" date="2026-11-20"/>
+  </releases>
+</component>
