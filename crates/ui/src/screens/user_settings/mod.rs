@@ -22,7 +22,7 @@ use std::path::PathBuf;
 
 use iced::{Color, Element, Length, Padding, Task};
 use lattice_core::api::crypto::CryptoStatus;
-use lattice_core::api::{Command, Event, RoomId, UserId};
+use lattice_core::api::{Command, Event, RoomId, SessionCmd, SessionEvt, UserId};
 
 use crate::app;
 use crate::extensions::{ExtCtx, Extensions, SettingsScope, SettingsTarget};
@@ -50,6 +50,9 @@ pub struct State {
     /// The Updates section of the Help tab: `None` when the host has no updates. Set by the app,
     /// kept across the dialog's openings.
     update: Option<help::UpdateStatus>,
+    /// The homeserver URL of the account, shown by the Help tab's Advanced section. `None` while
+    /// logged out. Set from the session events, kept across the dialog's openings.
+    homeserver: Option<String>,
 }
 
 /// What is open: the user, the tab shown, and the state of each tab.
@@ -268,6 +271,15 @@ impl State {
 
     /// Applies a core event to every tab.
     pub fn on_event(&mut self, event: &Event) {
+        match event {
+            Event::Session(
+                SessionEvt::Restored { account, .. } | SessionEvt::LoggedIn { account, .. },
+            ) => {
+                self.homeserver = Some(account.homeserver_url.clone());
+            }
+            Event::Session(SessionEvt::LoggedOut { .. }) => self.homeserver = None,
+            _ => {}
+        }
         if let Some(session) = self.session.as_mut() {
             session.account.on_event(event, &mut self.outbox);
             session.notifications.on_event(event, &mut self.outbox);
@@ -392,11 +404,20 @@ impl State {
                     .voice
                     .update(message, &mut self.outbox, &mut self.intents);
             }
-            Message::Help(message) => {
-                if let Some(intent) = help::update(message) {
-                    self.intents.push(intent);
+            Message::Help(message) => match message {
+                help::Message::OpenLink(url) => {
+                    self.outbox
+                        .push(Command::Session(SessionCmd::OpenUrl { url }));
                 }
-            }
+                help::Message::ShowKeyboard => {
+                    return self.update(Message::Select(Section::Keyboard));
+                }
+                message => {
+                    if let Some(intent) = help::update(message) {
+                        self.intents.push(intent);
+                    }
+                }
+            },
         }
         Task::none()
     }
@@ -515,9 +536,13 @@ impl State {
                 .view()
                 .map(Message::Labs)
                 .map(app::Message::UserSettings),
-            Section::Help => help::view(self.rageshake, self.update.as_ref())
-                .map(Message::Help)
-                .map(app::Message::UserSettings),
+            Section::Help => help::view(
+                self.rageshake,
+                self.update.as_ref(),
+                self.homeserver.as_deref(),
+            )
+            .map(Message::Help)
+            .map(app::Message::UserSettings),
             Section::Extensions => column(extension_views)
                 .spacing(tokens.space.x4)
                 .width(Length::Fill)
@@ -564,9 +589,12 @@ mod tests {
     use lattice_core::api::crypto::SecretString;
     use lattice_core::api::rooms::{RoomsCmd, RoomsEvt};
     use lattice_core::api::search::SearchCmd;
+    use lattice_core::api::session::Account;
     use lattice_core::api::session::Password;
     use lattice_core::api::settings::EXCLUDE_INSECURE_DEVICES;
-    use lattice_core::api::{Area, ErrorKind, SessionCmd, SessionEvt, SettingsCmd};
+    use lattice_core::api::{
+        Area, DeviceId, ErrorKind, RequestId, SessionCmd, SessionEvt, SettingsCmd,
+    };
 
     use super::*;
 
@@ -625,6 +653,32 @@ mod tests {
         assert_eq!(
             state.session.as_ref().map(|session| session.section),
             Some(Section::Keyboard)
+        );
+    }
+
+    #[test]
+    fn help_advanced_hidden_after_logout() {
+        let mut state = State::default();
+        state.open(Some(alice()));
+        state.on_event(&Event::Session(SessionEvt::Restored {
+            request: RequestId::next(),
+            account: Account {
+                user_id: alice(),
+                device_id: DeviceId::from("LATTICE"),
+                homeserver_url: "https://matrix.example.org".to_owned(),
+            },
+        }));
+        assert_eq!(
+            state.homeserver.as_deref(),
+            Some("https://matrix.example.org"),
+            "the Advanced section shows the homeserver while logged in"
+        );
+
+        state.on_event(&Event::Session(SessionEvt::LoggedOut { request: None }));
+
+        assert_eq!(
+            state.homeserver, None,
+            "no homeserver is shown after logout"
         );
     }
 

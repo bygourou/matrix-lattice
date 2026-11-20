@@ -103,6 +103,10 @@ pub enum Intent {
     OpenRecoveryEnter,
     /// The user settings, on the tab of the section.
     OpenUserSettingsAt(SettingsSection),
+    /// The feedback dialog (F64b).
+    OpenFeedback,
+    /// The sign-out confirmation (F64b).
+    OpenSignOut,
 }
 
 /// The panes the app fills in for the shell. Each pane is a screen rendered by the app.
@@ -132,6 +136,10 @@ pub enum Message {
     ToggleRightPanel,
     /// The settings button was pressed.
     OpenSettings,
+    /// The feedback entry of the user menu was chosen.
+    OpenFeedback,
+    /// The sign-out entry of the user menu was chosen.
+    OpenSignOut,
     /// The user menu was opened or closed.
     UserMenu(bool),
     /// A settings entry of the user menu was chosen: the user settings open on its section.
@@ -209,6 +217,8 @@ impl State {
                 }));
             }
             Message::OpenSettings => self.intents.push(Intent::OpenUserSettings),
+            Message::OpenFeedback => self.intents.push(Intent::OpenFeedback),
+            Message::OpenSignOut => self.intents.push(Intent::OpenSignOut),
             Message::UserMenu(open) => self.user_menu_open = open,
             Message::OpenSettingsAt(section) => {
                 self.intents.push(Intent::OpenUserSettingsAt(section));
@@ -838,6 +848,18 @@ mod tests {
     }
 
     #[test]
+    fn user_menu_feedback_opens_dialog() {
+        let items = view::user_menu_items("@me:example.org", None, Vec::new());
+        let message = chosen(&items)
+            .into_iter()
+            .find(|m| matches!(m, Message::OpenFeedback))
+            .expect("the Feedback item of the user menu");
+        let mut state = State::default();
+        let _ = state.update(message);
+        assert_eq!(state.take_intents(), vec![Intent::OpenFeedback]);
+    }
+
+    #[test]
     fn notifications_item_opens_that_section() {
         let items = view::user_menu_items("@me:example.org", None, Vec::new());
         let sections = [SettingsSection::Notifications, SettingsSection::Security];
@@ -856,8 +878,34 @@ mod tests {
     }
 
     #[test]
-    fn extension_items_follow_a_separator() {
-        let base = view::user_menu_items("@me:example.org", None, Vec::new()).len();
+    fn user_menu_sign_out_opens_dialog() {
+        let items = view::user_menu_items("@me:example.org", None, Vec::new());
+        let message = chosen(&items)
+            .into_iter()
+            .find(|m| matches!(m, Message::OpenSignOut))
+            .expect("the Sign out item of the user menu");
+        let mut state = State::default();
+        let _ = state.update(message);
+        assert_eq!(state.take_intents(), vec![Intent::OpenSignOut]);
+    }
+
+    #[test]
+    fn sign_out_is_the_last_item_after_a_separator() {
+        let items = view::user_menu_items("@me:example.org", None, Vec::new());
+        let n = items.len();
+        assert!(matches!(items[n - 2], Item::Separator));
+        assert!(matches!(
+            &items[n - 1],
+            Item::Action {
+                on_select: Some(_),
+                destructive: true,
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn extension_items_precede_the_sign_out_separator() {
         let extra = Item::Action {
             label: "Extra".to_owned(),
             icon: None,
@@ -865,7 +913,18 @@ mod tests {
             destructive: false,
         };
         let items = view::user_menu_items("@me:example.org", None, vec![extra]);
-        assert_eq!(items.len(), base + 2);
-        assert!(matches!(items[base], Item::Separator));
+        let n = items.len();
+        assert!(matches!(
+            &items[n - 3],
+            Item::Action { label, .. } if label == "Extra"
+        ));
+        assert!(matches!(items[n - 2], Item::Separator));
+        assert!(matches!(
+            items[n - 1],
+            Item::Action {
+                destructive: true,
+                ..
+            }
+        ));
     }
 }

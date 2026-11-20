@@ -11,15 +11,24 @@ use ui::app;
 use ui::extensions::{ExtCtx, Extensions};
 use ui::screens::call;
 use ui::screens::extras;
+use ui::screens::room::home;
 use ui::screens::room::{Message as RoomMessage, State, jump, tiles};
 
+use crate::fixtures::screens::auth;
 use crate::fixtures::screens::room as fixtures;
 use crate::registry::{Page, PageMsg, PageView};
 
 /// Rows of the timeline in the `typing` fixture, so that the typing line shows in the dump.
 const TYPING_ROWS: usize = 4;
 
-/// The page, with fixtures `no_room` (nothing open: the home page), `default` (the joined room
+/// The display name of the `no_room_long_name` fixture: far longer than the greeting line.
+const LONG_NAME: &str =
+    "Maximilian Alexander Konstantin Van Der Berg-Hohenstaufen of the Lattice Testing Collective";
+
+/// The page, with fixtures `no_room` (nothing open: the home page, logged out), `no_room_profile`
+/// (the home page with a session and a display name: "Welcome Alice Martin", F64a), `no_room_no_name`
+/// (the same session without a display name: "Welcome alice"), `no_room_long_name` (the same
+/// session with a very long display name), `default` (the joined room
 /// with its timeline),`typing` (the same, with two users typing), `long` (a joined room with a very long
 /// name and many users typing), `invite` (the invite to a room, with its preview),
 /// `invite_loading` (the invite, its preview still pending), `invite_error` (the invite, its
@@ -35,6 +44,9 @@ pub fn page() -> Page {
         name: "room",
         fixtures: &[
             "no_room",
+            "no_room_profile",
+            "no_room_no_name",
+            "no_room_long_name",
             "default",
             "typing",
             "long",
@@ -127,6 +139,19 @@ fn build(fixture: &str) -> Box<dyn PageView> {
         "unread" => {
             state.open(fixtures::unread_room());
             let _ = state.on_diff(ListDiff::Reset(fixtures::timeline_without_marker()));
+        }
+        "no_room_profile" | "no_room_no_name" | "no_room_long_name" => {
+            // The session the home page greets: the account, and the display name read from the
+            // profile (none in `no_room_no_name`, so the localpart shows).
+            let name = match fixture {
+                "no_room_profile" => Some("Alice Martin"),
+                "no_room_long_name" => Some(LONG_NAME),
+                _ => None,
+            };
+            state.set_me(Some(home::Me {
+                user_id: auth::account().user_id,
+                name: name.map(str::to_owned),
+            }));
         }
         "left" => state.open(fixtures::left_room()),
         "date_entry_empty" | "date_entry_invalid" => {
@@ -278,6 +303,27 @@ mod tests {
         assert!(out.contains("Send a Direct Message"), "{out}");
         assert!(out.contains("Explore Public Rooms"), "{out}");
         assert!(out.contains("Create a Group Chat"), "{out}");
+    }
+
+    #[test]
+    fn no_room_profile_greets_the_display_name() {
+        let out = dump("no_room_profile");
+        assert!(out.contains("Welcome Alice Martin"), "{out}");
+        assert!(!out.contains("Welcome to Lattice"), "{out}");
+    }
+
+    #[test]
+    fn no_room_no_name_greets_the_localpart() {
+        let out = dump("no_room_no_name");
+        assert!(out.contains("Welcome alice"), "{out}");
+        assert!(!out.contains("Welcome to Lattice"), "{out}");
+    }
+
+    #[test]
+    fn no_room_long_name_greets_the_whole_long_name() {
+        let out = dump("no_room_long_name");
+        assert!(out.contains("Welcome Maximilian Alexander"), "{out}");
+        assert!(!out.contains("Welcome to Lattice"), "{out}");
     }
 
     #[test]

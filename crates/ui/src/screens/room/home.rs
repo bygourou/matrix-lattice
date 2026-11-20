@@ -1,20 +1,26 @@
-//! The home page of the room pane (D5b), shown while no room is open: Element's HomePage. The
-//! app logo, "Welcome to <brand>" with its byline, then three buttons: a direct message, the room
-//! directory, a new room. Each button sends its message; the room view turns it into the intent
-//! the room list's compose menu asks for. Colours and sizes come from the active tokens.
+//! The home page of the room pane (D5b), shown while no room is open: Element's HomePage. With a
+//! session, the own avatar and "Welcome <name>" (F64a); without one, the app logo and "Welcome to
+//! <brand>". Then the byline, then three buttons: a direct message, the room directory, a new
+//! room. Each button sends its message; the room view turns it into the intent the room list's
+//! compose menu asks for. Colours and sizes come from the active tokens.
 
 use iced::alignment::Horizontal;
 use iced::widget::{column, container, image, row, text};
 use iced::{Background, Border, Color, Element, Length};
+use lattice_core::api::UserId;
 
 use crate::t;
 use crate::theme::{self, fonts};
+use crate::widgets::avatar::Avatar;
 use crate::widgets::button;
 use crate::widgets::icon::{self, Icon};
 use crate::widgets::logo;
 
 /// Height of the logo, in logical pixels (Element's `img { height: 48px }`).
 const LOGO_HEIGHT: f32 = 48.0;
+
+/// Side of the own avatar, in logical pixels (Element's home page avatar).
+const AVATAR_SIZE: f32 = 80.0;
 
 /// Width of a home button, in logical pixels.
 const BUTTON_WIDTH: f32 = 160.0;
@@ -25,12 +31,56 @@ const BUTTON_HEIGHT: f32 = 132.0;
 /// Side of a home button's icon, in logical pixels.
 const ICON_SIZE: f32 = 40.0;
 
-/// Renders the home page. Each argument is the message its button sends.
-pub fn view<'a, M: Clone + 'a>(on_send_dm: M, on_explore: M, on_new_room: M) -> Element<'a, M> {
+/// The session the home page greets: the own user, and the display name once it is read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Me {
+    /// The own user ID.
+    pub user_id: UserId,
+    /// The own display name, `None` when unset or not read yet.
+    pub name: Option<String>,
+}
+
+/// The greeting: "Welcome <name>", with the display name when set, else the localpart of the user
+/// ID; "Welcome to <brand>" when no session is known.
+pub fn greeting(me: Option<&Me>) -> String {
+    match me.and_then(greeting_name) {
+        Some(name) => t!("w11-home-welcome-user", name = name),
+        None => t!("w11-home-welcome", brand = brand::APP_NAME),
+    }
+}
+
+/// The name the greeting uses: the display name when it is not blank, else the localpart.
+fn greeting_name(me: &Me) -> Option<&str> {
+    let name = me
+        .name
+        .as_deref()
+        .map(str::trim)
+        .filter(|name| !name.is_empty());
+    name.or_else(|| localpart(me.user_id.as_str()))
+}
+
+/// The localpart of a user ID: `alice` for `@alice:example.org`.
+fn localpart(user_id: &str) -> Option<&str> {
+    let local = user_id
+        .strip_prefix('@')
+        .unwrap_or(user_id)
+        .split(':')
+        .next()?;
+    (!local.is_empty()).then_some(local)
+}
+
+/// Renders the home page. Each button argument is the message its button sends; `me` is the
+/// session, `None` while it is not known.
+pub fn view<'a, M: Clone + 'a>(
+    on_send_dm: M,
+    on_explore: M,
+    on_new_room: M,
+    me: Option<&Me>,
+) -> Element<'a, M> {
     let tokens = theme::active();
     let colors = &tokens.colors;
 
-    let title = text(t!("w11-home-welcome", brand = brand::APP_NAME))
+    let title = text(greeting(me))
         .size(tokens.font.size_heading_md)
         .font(fonts::weight(tokens.font.weight_semibold))
         .color(colors.text_primary)
@@ -39,8 +89,15 @@ pub fn view<'a, M: Clone + 'a>(on_send_dm: M, on_explore: M, on_new_room: M) -> 
         .size(tokens.font.size_body_lg)
         .color(colors.text_secondary)
         .align_x(Horizontal::Center);
-    let logo = image(logo::handle()).height(Length::Fixed(LOGO_HEIGHT));
-    let intro = column![logo, title, byline]
+    let head: Element<'a, M> = match me {
+        Some(me) => Avatar::new(me.user_id.as_str(), me.name.as_deref())
+            .size(AVATAR_SIZE)
+            .view(),
+        None => image(logo::handle())
+            .height(Length::Fixed(LOGO_HEIGHT))
+            .into(),
+    };
+    let intro = column![head, title, byline]
         .spacing(tokens.space.x1)
         .align_x(Horizontal::Center);
 
@@ -112,4 +169,31 @@ fn action<'a, M: Clone + 'a>(icon_kind: Icon, label: &str, on_press: M) -> Eleme
     });
 
     button::labelled(tile, label)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn alice(name: Option<&str>) -> Me {
+        Me {
+            user_id: UserId::from("@alice:lattice.test"),
+            name: name.map(str::to_owned),
+        }
+    }
+
+    #[test]
+    fn home_greets_display_name() {
+        assert_eq!(
+            greeting(Some(&alice(Some("Alice Martin")))),
+            "Welcome Alice Martin"
+        );
+    }
+
+    #[test]
+    fn home_falls_back_to_localpart() {
+        assert_eq!(greeting(Some(&alice(None))), "Welcome alice");
+        assert_eq!(greeting(Some(&alice(Some("   ")))), "Welcome alice");
+        assert_eq!(greeting(None), "Welcome to Lattice");
+    }
 }

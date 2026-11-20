@@ -11,6 +11,7 @@ use lattice_core::api::{EventId, ListDiff, RequestId};
 use super::{ICON_SIZE, Kind, Message, display_name, divided, is_last};
 use crate::t;
 use crate::theme;
+use crate::widgets::button;
 use crate::widgets::icon::{self, Icon};
 use crate::widgets::time::{ClockFormat, local_zone, timeline_time};
 use crate::widgets::tooltip::Position;
@@ -275,6 +276,11 @@ fn row_view<'a>(event: &'a PinnedEvent, members: &'a [Member]) -> Element<'a, Me
         .body
         .clone()
         .unwrap_or_else(|| t!("w6-panel-pinned-unavailable"));
+    let label = t!(
+        "w11-pinned-row-label",
+        sender = sender,
+        body = body.as_str()
+    );
 
     let mut details = column![
         text(sender)
@@ -296,6 +302,12 @@ fn row_view<'a>(event: &'a PinnedEvent, members: &'a [Member]) -> Element<'a, Me
         }
     }
 
+    // The row opens the event in the timeline; the unpin button beside it is its own control.
+    let open = button::labelled(
+        button::content(details, Some(Message::OpenPinnedEvent(event.event.clone())))
+            .width(Length::Fill),
+        &label,
+    );
     let unpin = icon::icon_button_labelled_at(
         Icon::Unpin,
         ICON_SIZE,
@@ -303,7 +315,7 @@ fn row_view<'a>(event: &'a PinnedEvent, members: &'a [Member]) -> Element<'a, Me
         &t!("w6-panel-unpin"),
         Position::Left,
     );
-    row![details, unpin]
+    row![open, unpin]
         .spacing(tokens.space.x2)
         .align_y(Vertical::Center)
         .width(Length::Fill)

@@ -8,7 +8,7 @@ use lattice_core::api::crypto::{
 };
 use lattice_core::api::rooms::{AccountNotificationSettings, NotifyMode};
 use lattice_core::api::search::IndexStats;
-use lattice_core::api::session::{OwnDevice, OwnDevices, Threepid, ThreepidMedium};
+use lattice_core::api::session::{Account, OwnDevice, OwnDevices, Threepid, ThreepidMedium};
 use lattice_core::api::settings::{
     ALL_ROOMS_IN_HOME, ALWAYS_SHOW_TIMESTAMPS, AUTOPLAY_GIFS, AUTOPLAY_VIDEO, SEND_READ_RECEIPTS,
     SHOW_JOIN_LEAVES, TWELVE_HOUR_TIMESTAMPS, URL_PREVIEWS, URL_PREVIEWS_E2EE,
@@ -111,6 +111,22 @@ pub fn device_settings(switched: bool) -> BTreeMap<String, Value> {
 /// The own user of the fixtures.
 pub fn own_user() -> UserId {
     UserId::from(USER_ID)
+}
+
+/// The homeserver the account of the fixtures lives on (the Help tab's Advanced section).
+pub const HOMESERVER: &str = "https://matrix.example.org";
+
+/// A homeserver URL too long for one line (`help_long_homeserver`).
+pub const LONG_HOMESERVER: &str = "https://matrix-synapse-eu-west.homeservers.lattice-test.example.org/_matrix/regional/alice-and-friends/session/7f3c9d2e";
+
+/// The account of the own user on `homeserver_url`: the session the Help tab reads its homeserver
+/// from.
+pub fn account(homeserver_url: &str) -> Account {
+    Account {
+        user_id: own_user(),
+        device_id: DeviceId::from("LATTICE01"),
+        homeserver_url: homeserver_url.to_owned(),
+    }
 }
 
 /// The account notification settings of the fixtures: every kind of setting, two keywords and
