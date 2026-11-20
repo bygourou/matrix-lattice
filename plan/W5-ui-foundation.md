@@ -130,6 +130,8 @@ Every widget gets a gallery page with light + dark variants, verified with
   rings, screen reader labels on every widget; document gaps.
 - [ ] **5.14 Themes extra** (M3) — high contrast, custom theme JSON import (element
   format), layouts: modern / IRC / bubble, compact mode, font override.
+  High contrast: done by W5 (Compound `light_hc`/`dark_hc` tokens, Appearance switch
+  `high_contrast`). Element theme JSON import: W11 F63.
 
 ## Open and known items (end of M1/M2-early, W5 paused)
 
