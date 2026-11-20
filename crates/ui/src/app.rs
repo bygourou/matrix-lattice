@@ -33,8 +33,9 @@ use tokio::sync::mpsc;
 use crate::display_prefs::DisplayPrefs;
 use crate::extensions::{ExtCtx, Extensions, SpaceBarTarget, UserMenuTarget};
 use crate::host::{
-    ClipboardImage, Host, HostEvent, HostNotification, HostPlayback, HostRecording, MediaKind,
-    MediaList, RageshakeReport, RecordedVoice, UpdateOffer, WindowGeometry, WindowInit,
+    ClipboardImage, GeoPosition, Host, HostEvent, HostNotification, HostPlayback, HostRecording,
+    MediaKind, MediaList, PositionError, RageshakeReport, RecordedVoice, UpdateOffer,
+    WindowGeometry, WindowInit,
 };
 use crate::keymap::{self, Action};
 use crate::permalink;
@@ -295,6 +296,9 @@ pub enum Message {
     RageshakeSent(u64, Result<(), String>),
     /// A message for the message dialogs (forward, view source, report).
     MessageDialogs(screens::message_dialogs::Message),
+    /// The device position the share location dialog asked the host for, with the number of its
+    /// ask. It carries coordinates: it is never logged.
+    SharePosition(u64, Result<GeoPosition, PositionError>),
     /// A message for the room settings screen.
     RoomSettings(screens::room_settings::Message),
     /// A message for the user settings screen.
@@ -442,6 +446,9 @@ pub struct App {
     pub dialogs: screens::dialogs::State,
     /// State of the message dialogs (forward, view source, report).
     pub message_dialogs: screens::message_dialogs::State,
+    /// Live shares started from the share location dialog, in the order they were started. The
+    /// beacon timer (M5d) takes them; `flush` fills it.
+    pub pending_live: Vec<screens::message_dialogs::share_location::LiveStart>,
     /// State of the room settings screen.
     pub room_settings: screens::room_settings::State,
     /// State of the user settings screen.
@@ -657,6 +664,7 @@ impl App {
             spaces: Default::default(),
             dialogs: Default::default(),
             message_dialogs: Default::default(),
+            pending_live: Vec::new(),
             room_settings: Default::default(),
             user_settings: Default::default(),
             notifications: Default::default(),
@@ -1516,6 +1524,10 @@ impl App {
                 self.message_dialogs.update(m);
                 Task::none()
             }
+            Message::SharePosition(ask, result) => {
+                self.message_dialogs.on_position(ask, result);
+                Task::none()
+            }
             Message::RoomSettings(m) => self.room_settings.update(m).map(Message::RoomSettings),
             Message::UserSettings(m) => self.user_settings.update(m).map(Message::UserSettings),
             Message::Notifications(m) => self.notifications.update(m).map(Message::Notifications),
@@ -1682,6 +1694,16 @@ impl App {
         }
         for cmd in self.message_dialogs.take_outbox() {
             self.send(cmd);
+        }
+        if let Some(ask) = self.message_dialogs.take_position_request() {
+            tasks.push(Task::perform(
+                (self.host.current_position)(),
+                move |result| Message::SharePosition(ask, result),
+            ));
+        }
+        while let Some(start) = self.message_dialogs.take_live_start() {
+            // M5d-ui starts the beacon timer from here, for this live share.
+            self.pending_live.push(start);
         }
         // A report that was received closes its dialog.
         if self.overlay == Some(Overlay::MessageDialog) && !self.message_dialogs.is_open() {

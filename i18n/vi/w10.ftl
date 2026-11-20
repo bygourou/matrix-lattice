@@ -42,3 +42,7 @@ w10-update-checking = Đang kiểm tra cập nhật…
 w10-update-up-to-date = Không có bản cập nhật nào.
 w10-update-downloading = Đang tải xuống cập nhật…
 w10-update-failed = Đã xảy ra lỗi ({ $errorDetail }).
+w10-location-find = Tìm vị trí của tôi
+w10-location-not-available = Vị trí không có
+w10-location-failed = Không tìm được vị trí của bạn. Hãy thử lại sau.
+w10-location-timeout = Tìm vị trí của bạn mất quá lâu. Hãy thử lại sau.

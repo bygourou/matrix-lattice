@@ -36,3 +36,5 @@ w10-voice-send = ارسال
 w10-update-check = بررسی برای به‌روزرسانی جدید
 w10-update-up-to-date = هیچ به روزرسانی جدیدی موجود نیست.
 w10-update-failed = خطای رخ داده ({ $errorDetail }).
+w10-location-find = پیدا کردن مکان
+w10-location-not-available = مکان در دسترس نیست

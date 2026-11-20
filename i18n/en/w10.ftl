@@ -301,3 +301,24 @@ w10-update-restart = Restart to update
 w10-update-toast = Version { $version } of { $brand } is available.
 w10-update-install-failed = Could not install the update: { $error }
 w10-update-none = No update is available right now.
+
+## Share location: the three ways (M5c)
+# Element: location_sharing keys (share_type_*, live_share_button, find_my_location, failed_*,
+# error_sharing_live_location, live_enable_description), matched by English text.
+w10-location-type-pin = Drop a Pin
+w10-location-type-own = My current location
+w10-location-type-live = My live location
+w10-location-live-share = Share for { $duration }
+w10-location-find = Find my location
+w10-location-not-available = Location not available
+w10-location-failed = Failed to fetch your location. Please try again later.
+w10-location-timeout = Timed out trying to fetch your location. Please try again later.
+w10-location-denied = { $brand } was denied permission to fetch your location. Allow location access in the system settings, then try again.
+w10-location-locating = Finding your location…
+w10-location-coordinates = Latitude { $latitude }, longitude { $longitude }
+w10-location-accuracy = Accuracy: about { $metres } m
+w10-location-live-error = An error occurred whilst sharing your live location
+w10-location-live-note = Please note: this is a labs feature using a temporary implementation. This means you will not be able to delete your location history, and advanced users will be able to see your location history even after you stop sharing your live location with this room.
+w10-location-duration-15min = 15 minutes
+w10-location-duration-1h = 1 hour
+w10-location-duration-8h = 8 hours

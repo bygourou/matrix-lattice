@@ -105,7 +105,7 @@ pub struct ClipboardImage {
 }
 
 /// The device position the OS gave, in degrees. Plain data.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, PartialEq)]
 pub struct GeoPosition {
     /// Latitude in degrees, north positive.
     pub latitude: f64,
@@ -113,6 +113,15 @@ pub struct GeoPosition {
     pub longitude: f64,
     /// Accuracy radius in metres, when the OS gives one.
     pub accuracy_m: Option<f64>,
+}
+
+impl std::fmt::Debug for GeoPosition {
+    /// The coordinates are left out: they are never logged.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("GeoPosition")
+            .field("accuracy_m", &self.accuracy_m)
+            .finish_non_exhaustive()
+    }
 }
 
 /// Why the OS gave no device position: see [`Host::current_position`].

@@ -1,13 +1,25 @@
-//! Share location dialog (W11, F53): asks for a place and an optional description, then sends a
-//! pinned location to the room (or to the thread). The place is typed as `lat, lon`, as a `geo:`
-//! URI, or as an OpenStreetMap or Google Maps link. A failed send keeps the form filled in.
+//! Share location dialog (W11, F53; W10, M5c). The location is shared in a room, or in a thread,
+//! in one of three ways, as in Element:
+//!
+//! - "Drop a Pin": a place typed by the user, sent as a pinned location;
+//! - "My current location": the device position, asked of the OS once, sent once;
+//! - "My live location": the device position, shared live for 15 minutes, 1 hour or 8 hours.
+//!   Not offered in a thread, as in Element.
+//!
+//! The device position is asked of the host by the app: [`State::take_position_request`] gives the
+//! sequence number of the ask, and the app hands the answer back to [`State::on_position`] with
+//! it. An answer to an ask that is no longer awaited is dropped. A live share is handed to the
+//! app ([`State::take_live_start`]) only once the core has confirmed it. A failed send keeps the
+//! form filled in. A place is read as `lat, lon`, as a `geo:` URI, or as an OpenStreetMap or
+//! Google Maps link.
 
 use iced::widget::{Space, column, row, text};
 use iced::{Element, Length};
-use lattice_core::api::timeline::TimelineCmd;
-use lattice_core::api::{Command, Event, EventId, RequestId, RoomId, timeline::TimelineEvt};
+use lattice_core::api::timeline::{TimelineCmd, TimelineEvt};
+use lattice_core::api::{Command, Event, EventId, RequestId, RoomId};
 use url::Url;
 
+use crate::host::{GeoPosition, PositionError};
 use crate::screens::room::tiles::location::{Coordinates, parse_geo_uri};
 use crate::t;
 use crate::theme;
@@ -78,6 +90,85 @@ fn parse_map_url(url: &Url) -> Option<Coordinates> {
     None
 }
 
+/// The way the location is shared.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum Choice {
+    /// A place typed by the user, sent as a pinned location.
+    #[default]
+    Pin,
+    /// The device position, sent once.
+    Own,
+    /// The device position, shared live for the chosen duration.
+    Live,
+}
+
+/// How long a live share lasts.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum LiveDuration {
+    /// 15 minutes: the default.
+    #[default]
+    Minutes15,
+    /// One hour.
+    Hour1,
+    /// Eight hours.
+    Hours8,
+}
+
+impl LiveDuration {
+    /// The durations offered, shortest first.
+    pub const ALL: [LiveDuration; 3] = [
+        LiveDuration::Minutes15,
+        LiveDuration::Hour1,
+        LiveDuration::Hours8,
+    ];
+
+    /// The length of the share, in milliseconds.
+    pub fn millis(self) -> u64 {
+        const MINUTE: u64 = 60_000;
+        match self {
+            LiveDuration::Minutes15 => 15 * MINUTE,
+            LiveDuration::Hour1 => 60 * MINUTE,
+            LiveDuration::Hours8 => 8 * 60 * MINUTE,
+        }
+    }
+
+    /// The name of the duration, as its button and the share button show it.
+    fn label(self) -> String {
+        match self {
+            LiveDuration::Minutes15 => t!("w10-location-duration-15min"),
+            LiveDuration::Hour1 => t!("w10-location-duration-1h"),
+            LiveDuration::Hours8 => t!("w10-location-duration-8h"),
+        }
+    }
+}
+
+/// Where the device position stands, for the own and live ways.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub enum PositionState {
+    /// Not asked.
+    #[default]
+    Idle,
+    /// Asked of the host, not answered yet.
+    Locating,
+    /// The device position.
+    Found(GeoPosition),
+    /// The host gave no position.
+    Failed(PositionError),
+}
+
+/// A live share the core confirmed. The app starts the beacon timer from it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LiveStart {
+    /// The request of the `StartLiveLocation` command.
+    pub request: RequestId,
+    /// The room the share is in.
+    pub room: RoomId,
+    /// How long the share lasts, in milliseconds.
+    pub duration_ms: u64,
+    /// The position the share starts from.
+    pub first: GeoPosition,
+}
+
 /// Dialog state.
 #[derive(Debug, Default)]
 pub struct State {
@@ -93,6 +184,22 @@ pub struct State {
     invalid: bool,
     /// Where the send stands.
     phase: Phase,
+    /// The way the location is shared.
+    choice: Choice,
+    /// The duration of a live share.
+    duration: LiveDuration,
+    /// The device position, for the own and live ways.
+    position: PositionState,
+    /// The number of position asks made so far. Each ask gets the next number.
+    asks: u64,
+    /// The ask whose answer is awaited, `None` when no answer is awaited.
+    awaited_ask: Option<u64>,
+    /// The ask not yet taken by the app, with its number.
+    position_wanted: Option<u64>,
+    /// The live share sent, not yet confirmed by the core.
+    awaiting_live: Option<LiveStart>,
+    /// The live shares the core confirmed, not yet taken by the app.
+    confirmed_live: Vec<LiveStart>,
     /// Commands waiting for the app to send them.
     outbox: Vec<Command>,
 }
@@ -118,6 +225,12 @@ pub enum Message {
     PlaceChanged(String),
     /// The user typed the description.
     DescriptionChanged(String),
+    /// The user picked a way to share the location.
+    ChoiceSelected(Choice),
+    /// The user picked the duration of the live share.
+    DurationSelected(LiveDuration),
+    /// The user asks for the device position again, after a failure.
+    FindMyLocation,
     /// The location is shared (Enter in a field, or the share button).
     Send,
     /// The cancel button was pressed. The parent closes the dialog.
@@ -132,7 +245,8 @@ impl State {
         self.thread = thread;
     }
 
-    /// Closes the dialog. Commands already queued are still sent.
+    /// Closes the dialog. Commands already queued are still sent, and a live share still awaited
+    /// is still confirmed.
     pub fn close(&mut self) {
         self.reset();
     }
@@ -142,7 +256,37 @@ impl State {
         self.phase == Phase::Done
     }
 
-    /// Applies a core event: the answer to the location sent.
+    /// The position ask the app must make, if one is wanted: its number, which the answer carries
+    /// back to [`State::on_position`].
+    pub fn take_position_request(&mut self) -> Option<u64> {
+        self.position_wanted.take()
+    }
+
+    /// Applies the host's answer to the position ask number `ask`. An answer to an ask that is no
+    /// longer awaited (the user left the way, closed the dialog, or asked again) is dropped.
+    pub fn on_position(&mut self, ask: u64, result: Result<GeoPosition, PositionError>) {
+        if self.awaited_ask != Some(ask) {
+            return;
+        }
+        self.awaited_ask = None;
+        self.position = match result {
+            Ok(position) => PositionState::Found(position),
+            Err(error) => PositionState::Failed(error),
+        };
+    }
+
+    /// The next live share the core confirmed, if the app has not taken it yet. A share the core
+    /// refused gives nothing.
+    pub fn take_live_start(&mut self) -> Option<LiveStart> {
+        if self.confirmed_live.is_empty() {
+            None
+        } else {
+            Some(self.confirmed_live.remove(0))
+        }
+    }
+
+    /// Applies a core event: the answer to the location sent. A live share answer is applied even
+    /// when the dialog is closed, so a confirmed share is not lost.
     pub fn on_event(&mut self, event: &Event) {
         match event {
             Event::Timeline(TimelineEvt::Queued { request, .. })
@@ -155,11 +299,28 @@ impl State {
             {
                 self.phase = Phase::Done;
             }
+            Event::Timeline(TimelineEvt::LiveLocationAnswer { request, result }) => {
+                self.on_live_answer(*request, result.is_ok());
+            }
             Event::Error {
                 request: Some(request),
                 ..
             } if self.phase == Phase::Sending(*request) => self.phase = Phase::Failed,
             _ => {}
+        }
+    }
+
+    /// Applies the core's answer to a live share: confirmed when `ok`, dropped otherwise. An
+    /// answer for another request is ignored.
+    fn on_live_answer(&mut self, request: RequestId, ok: bool) {
+        let Some(start) = self.awaiting_live.take_if(|start| start.request == request) else {
+            return;
+        };
+        if ok {
+            self.confirmed_live.push(start);
+        }
+        if self.phase == Phase::Sending(request) {
+            self.phase = if ok { Phase::Done } else { Phase::Failed };
         }
     }
 
@@ -180,9 +341,95 @@ impl State {
                 self.description = description;
                 self.back_to_editing();
             }
+            Message::ChoiceSelected(choice) => self.choose(choice),
+            Message::DurationSelected(duration) => {
+                if self.locked() {
+                    return;
+                }
+                self.duration = duration;
+                self.back_to_editing();
+            }
+            Message::FindMyLocation => {
+                if matches!(self.position, PositionState::Failed(_)) {
+                    self.ask_position();
+                }
+            }
             Message::Send => self.send(),
             // The parent closes the dialog.
             Message::Cancel => {}
+        }
+    }
+
+    /// Whether a send is awaited: the form is locked, and Cancel too, until the outcome is known.
+    fn sending(&self) -> bool {
+        matches!(self.phase, Phase::Sending(_)) || self.awaiting_live.is_some()
+    }
+
+    /// Whether the form cannot change: a send is awaited, or the location was queued.
+    fn locked(&self) -> bool {
+        self.sending() || self.phase == Phase::Done
+    }
+
+    /// Whether the share button is enabled: the form is not locked, and the way has what it needs
+    /// (the device position found, for the own and live ways).
+    pub fn can_share(&self) -> bool {
+        if self.locked() {
+            return false;
+        }
+        match self.choice {
+            Choice::Pin => true,
+            Choice::Own | Choice::Live => matches!(self.position, PositionState::Found(_)),
+        }
+    }
+
+    /// Whether the cancel button is enabled: not while a send is awaited.
+    pub fn can_cancel(&self) -> bool {
+        !self.sending()
+    }
+
+    /// Whether the live way is offered: not in a thread, as in Element.
+    fn offers_live(&self) -> bool {
+        self.thread.is_none()
+    }
+
+    /// Switches to the way `choice`. The device position is asked once, when the way needs it and
+    /// no position is known yet. Ignored while the location is locked.
+    fn choose(&mut self, choice: Choice) {
+        if self.locked() {
+            return;
+        }
+        if choice == Choice::Live && !self.offers_live() {
+            return;
+        }
+        self.back_to_editing();
+        self.choice = choice;
+        match choice {
+            Choice::Pin => self.leave_locating(),
+            Choice::Own | Choice::Live => {
+                if matches!(
+                    self.position,
+                    PositionState::Idle | PositionState::Failed(_)
+                ) {
+                    self.ask_position();
+                }
+            }
+        }
+    }
+
+    /// Asks the host for the device position: the answer is awaited, and carries the number of
+    /// this ask.
+    fn ask_position(&mut self) {
+        self.asks += 1;
+        self.awaited_ask = Some(self.asks);
+        self.position_wanted = Some(self.asks);
+        self.position = PositionState::Locating;
+    }
+
+    /// Leaves the locating state: the answer still due is no longer awaited.
+    fn leave_locating(&mut self) {
+        if self.position == PositionState::Locating {
+            self.awaited_ask = None;
+            self.position = PositionState::Idle;
         }
     }
 
@@ -193,29 +440,26 @@ impl State {
         }
     }
 
-    /// Renders the dialog body: the place, the description, and the buttons.
+    /// Renders the dialog body: the ways, the way's fields, the description, and the buttons.
     pub fn view(&self) -> Element<'_, Message> {
         let tokens = theme::active();
         let colors = &tokens.colors;
-        let sending = matches!(self.phase, Phase::Sending(_));
+        let sending = self.locked();
 
-        let place_label = t!("w11-location-place");
-        let place_help = t!("w11-location-place-help");
-        let mut place = text_field(Some(&place_label), &self.place, "", Message::PlaceChanged)
-            .help(&place_help);
-        if self.invalid {
-            let invalid = t!("w11-location-invalid");
-            place = place.error(&invalid);
+        let mut body = column![self.choices_view(sending)].spacing(tokens.space.x3);
+        match self.choice {
+            Choice::Pin => body = body.push(self.place_view(sending)),
+            Choice::Own => body = body.push(self.position_view()),
+            Choice::Live => {
+                body = body
+                    .push(self.position_view())
+                    .push(self.duration_view(sending));
+            }
         }
-        place = if sending {
-            place.disabled()
-        } else {
-            place.on_submit(Message::Send)
-        };
 
         let description_label = t!("w11-location-description");
         let mut description = text_field(
-            Some(&description_label),
+            Some(description_label.as_str()),
             &self.description,
             "",
             Message::DescriptionChanged,
@@ -225,70 +469,256 @@ impl State {
         } else {
             description.on_submit(Message::Send)
         };
+        body = body.push(Element::from(description));
 
-        let mut body =
-            column![Element::from(place), Element::from(description)].spacing(tokens.space.x3);
         if self.phase == Phase::Failed {
-            body = body
-                .push(text(t!("w11-location-share-failed")).color(colors.text_critical_primary));
+            let failed = if self.choice == Choice::Live {
+                t!("w10-location-live-error")
+            } else {
+                t!("w11-location-share-failed")
+            };
+            body = body.push(text(failed).color(colors.text_critical_primary));
         }
 
+        let share_label = match self.choice {
+            Choice::Live => t!("w10-location-live-share", duration = self.duration.label()),
+            Choice::Pin | Choice::Own => t!("w11-location-share"),
+        };
         let actions = row![
             Space::new().width(Length::Fill),
-            button::secondary(&t!("w11-location-cancel"), Some(Message::Cancel)),
-            button::primary(
-                &t!("w11-location-share"),
-                (!sending).then_some(Message::Send)
+            button::secondary(
+                &t!("w11-location-cancel"),
+                self.can_cancel().then_some(Message::Cancel),
             ),
+            button::primary(&share_label, self.can_share().then_some(Message::Send),),
         ]
         .spacing(tokens.space.x2);
 
         body.push(actions).into()
     }
 
-    /// Queues the location, unless one is being sent or the dialog is done. A place that cannot
-    /// be read is refused, and the form asks for another one.
+    /// The ways to share, as buttons: the selected one is primary. Live is left out in a thread.
+    fn choices_view(&self, sending: bool) -> Element<'_, Message> {
+        let tokens = theme::active();
+        let mut options = row![
+            option_button(
+                &t!("w10-location-type-pin"),
+                self.choice == Choice::Pin,
+                (!sending).then_some(Message::ChoiceSelected(Choice::Pin)),
+            ),
+            option_button(
+                &t!("w10-location-type-own"),
+                self.choice == Choice::Own,
+                (!sending).then_some(Message::ChoiceSelected(Choice::Own)),
+            ),
+        ]
+        .spacing(tokens.space.x2);
+        if self.offers_live() {
+            options = options.push(option_button(
+                &t!("w10-location-type-live"),
+                self.choice == Choice::Live,
+                (!sending).then_some(Message::ChoiceSelected(Choice::Live)),
+            ));
+        }
+        options.into()
+    }
+
+    /// The place field of the pin way.
+    fn place_view(&self, sending: bool) -> Element<'_, Message> {
+        let place_label = t!("w11-location-place");
+        let place_help = t!("w11-location-place-help");
+        let mut place = text_field(
+            Some(place_label.as_str()),
+            &self.place,
+            "",
+            Message::PlaceChanged,
+        )
+        .help(&place_help);
+        if self.invalid {
+            let invalid = t!("w11-location-invalid");
+            place = place.error(&invalid);
+        }
+        place = if sending {
+            place.disabled()
+        } else {
+            place.on_submit(Message::Send)
+        };
+        Element::from(place)
+    }
+
+    /// The device position of the own and live ways: the coordinates and accuracy when found, the
+    /// message and a retry button when the host gave none.
+    fn position_view(&self) -> Element<'_, Message> {
+        let tokens = theme::active();
+        let colors = &tokens.colors;
+        match self.position {
+            PositionState::Idle | PositionState::Locating => text(t!("w10-location-locating"))
+                .color(colors.text_secondary)
+                .into(),
+            PositionState::Found(position) => {
+                let coordinates = t!(
+                    "w10-location-coordinates",
+                    latitude = format!("{:.5}", position.latitude),
+                    longitude = format!("{:.5}", position.longitude),
+                );
+                let mut lines = column![text(coordinates)].spacing(tokens.space.x2);
+                if let Some(metres) = position.accuracy_m {
+                    let accuracy = t!("w10-location-accuracy", metres = format!("{metres:.0}"));
+                    lines = lines.push(text(accuracy).color(colors.text_secondary));
+                }
+                lines.into()
+            }
+            PositionState::Failed(error) => {
+                let mut lines =
+                    column![text(position_error_text(error)).color(colors.text_critical_primary)]
+                        .spacing(tokens.space.x2);
+                if offers_retry(error) {
+                    lines = lines.push(button::secondary(
+                        &t!("w10-location-find"),
+                        Some(Message::FindMyLocation),
+                    ));
+                }
+                lines.into()
+            }
+        }
+    }
+
+    /// The duration of the live share: one button per duration, and the privacy note.
+    fn duration_view(&self, sending: bool) -> Element<'_, Message> {
+        let tokens = theme::active();
+        let colors = &tokens.colors;
+        let mut options = row![].spacing(tokens.space.x2);
+        for duration in LiveDuration::ALL {
+            let label = duration.label();
+            options = options.push(option_button(
+                &label,
+                self.duration == duration,
+                (!sending).then_some(Message::DurationSelected(duration)),
+            ));
+        }
+        let note = text(t!("w10-location-live-note")).color(colors.text_secondary);
+        column![Element::from(options), Element::from(note)]
+            .spacing(tokens.space.x2)
+            .into()
+    }
+
+    /// Queues the location, when the form may be sent (see [`State::can_share`]). A place that
+    /// cannot be read is refused, and the form asks for another one. The own and live ways send
+    /// the device position, once it is found. A live share is awaited until the core confirms it.
     fn send(&mut self) {
-        if matches!(self.phase, Phase::Sending(_) | Phase::Done) {
+        if !self.can_share() {
             return;
         }
         let Some(room) = self.room.clone() else {
-            return;
-        };
-        let Some(place) = parse_place(&self.place) else {
-            self.invalid = true;
             return;
         };
         let description = Some(self.description.trim())
             .filter(|text| !text.is_empty())
             .map(str::to_owned);
         let request = RequestId::next();
-        self.outbox
-            .push(Command::Timeline(TimelineCmd::SendLocation {
-                request,
-                room,
-                thread: self.thread.clone(),
-                latitude: place.latitude,
-                longitude: place.longitude,
-                description,
-            }));
+        let command = match self.choice {
+            Choice::Pin => {
+                let Some(place) = parse_place(&self.place) else {
+                    self.invalid = true;
+                    return;
+                };
+                TimelineCmd::SendLocation {
+                    request,
+                    room,
+                    thread: self.thread.clone(),
+                    latitude: place.latitude,
+                    longitude: place.longitude,
+                    description,
+                }
+            }
+            Choice::Own => {
+                let PositionState::Found(position) = self.position else {
+                    return;
+                };
+                TimelineCmd::SendLocation {
+                    request,
+                    room,
+                    thread: self.thread.clone(),
+                    latitude: position.latitude,
+                    longitude: position.longitude,
+                    description,
+                }
+            }
+            Choice::Live => {
+                let PositionState::Found(position) = self.position else {
+                    return;
+                };
+                if !self.offers_live() {
+                    return;
+                }
+                let duration_ms = self.duration.millis();
+                self.awaiting_live = Some(LiveStart {
+                    request,
+                    room: room.clone(),
+                    duration_ms,
+                    first: position,
+                });
+                TimelineCmd::StartLiveLocation {
+                    request,
+                    room,
+                    duration_ms,
+                    description,
+                }
+            }
+        };
+        self.outbox.push(Command::Timeline(command));
         self.phase = Phase::Sending(request);
         self.invalid = false;
     }
 
-    /// Clears the dialog for the next opening. Queued commands are kept.
+    /// Clears the form for the next opening. Queued commands, and a live share awaited or
+    /// confirmed, are kept for the app. A position answer still due is no longer awaited.
     fn reset(&mut self) {
+        self.leave_locating();
         self.room = None;
         self.thread = None;
         self.place.clear();
         self.description.clear();
         self.invalid = false;
         self.phase = Phase::Editing;
+        self.choice = Choice::Pin;
+        self.duration = LiveDuration::default();
+        self.position = PositionState::Idle;
+    }
+}
+
+/// A button of the ways or durations: primary when `selected`. `None` disables it.
+fn option_button<'a, M: Clone + 'a>(
+    label: &str,
+    selected: bool,
+    on_press: Option<M>,
+) -> Element<'a, M> {
+    if selected {
+        button::primary(label, on_press).into()
+    } else {
+        button::secondary(label, on_press).into()
+    }
+}
+
+/// Whether the device position can be asked again after `error`: not when this build cannot read
+/// the position at all.
+fn offers_retry(error: PositionError) -> bool {
+    error != PositionError::Unsupported
+}
+
+/// The message for a position the host did not give.
+fn position_error_text(error: PositionError) -> String {
+    match error {
+        PositionError::Unsupported => t!("w10-location-not-available"),
+        PositionError::Denied => t!("w10-location-denied", brand = brand::APP_NAME),
+        PositionError::Timeout => t!("w10-location-timeout"),
+        PositionError::Unavailable => t!("w10-location-failed"),
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use lattice_core::api::timeline::LiveLocationError;
     use lattice_core::api::{Area, ErrorKind};
 
     use super::*;
@@ -301,6 +731,15 @@ mod tests {
         let mut state = State::default();
         state.open(room(), None);
         state
+    }
+
+    /// The position the host gives in the tests.
+    fn here() -> GeoPosition {
+        GeoPosition {
+            latitude: 48.8566,
+            longitude: 2.3522,
+            accuracy_m: Some(12.0),
+        }
     }
 
     /// The send command of the outbox: its request, coordinates and description.
@@ -319,9 +758,46 @@ mod tests {
         }
     }
 
+    /// The live share command of the outbox: its request and duration.
+    fn live_of(state: &mut State) -> (RequestId, u64) {
+        let commands = state.take_outbox();
+        match &commands[..] {
+            [
+                Command::Timeline(TimelineCmd::StartLiveLocation {
+                    request,
+                    duration_ms,
+                    ..
+                }),
+            ] => (*request, *duration_ms),
+            other => panic!("unexpected commands {other:?}"),
+        }
+    }
+
     fn fill(state: &mut State, place: &str, description: &str) {
         state.update(Message::PlaceChanged(place.to_owned()));
         state.update(Message::DescriptionChanged(description.to_owned()));
+    }
+
+    /// Chooses the own way, then answers the position ask with `answer`.
+    fn locate(state: &mut State, answer: Result<GeoPosition, PositionError>) {
+        state.update(Message::ChoiceSelected(Choice::Own));
+        let ask = state.take_position_request().expect("a position is asked");
+        state.on_position(ask, answer);
+    }
+
+    /// Chooses the live way, then answers the position ask with `answer`.
+    fn locate_live(state: &mut State, answer: Result<GeoPosition, PositionError>) {
+        state.update(Message::ChoiceSelected(Choice::Live));
+        let ask = state.take_position_request().expect("a position is asked");
+        state.on_position(ask, answer);
+    }
+
+    /// The core confirms (or refuses) the live share `request`.
+    fn live_answer(state: &mut State, request: RequestId, result: Result<(), LiveLocationError>) {
+        state.on_event(&Event::Timeline(TimelineEvt::LiveLocationAnswer {
+            request,
+            result,
+        }));
     }
 
     #[test]
@@ -475,5 +951,334 @@ mod tests {
         state.update(Message::Send);
         state.update(Message::Send);
         assert_eq!(state.take_outbox().len(), 1);
+    }
+
+    #[test]
+    fn own_location_requests_position_once() {
+        let mut state = open();
+        state.update(Message::ChoiceSelected(Choice::Own));
+        let ask = state.take_position_request().expect("a position is asked");
+        assert_eq!(state.position, PositionState::Locating);
+
+        state.update(Message::ChoiceSelected(Choice::Own));
+        assert_eq!(
+            state.take_position_request(),
+            None,
+            "already waiting for the host"
+        );
+
+        state.on_position(ask, Ok(here()));
+        assert_eq!(state.position, PositionState::Found(here()));
+        state.update(Message::ChoiceSelected(Choice::Own));
+        assert_eq!(
+            state.take_position_request(),
+            None,
+            "a found position is kept"
+        );
+    }
+
+    #[test]
+    fn stale_position_ignored_after_switch_to_pin() {
+        let mut state = open();
+        state.update(Message::ChoiceSelected(Choice::Own));
+        let first = state.take_position_request().expect("asked");
+        state.update(Message::ChoiceSelected(Choice::Pin));
+
+        state.on_position(first, Ok(here()));
+        assert_eq!(state.position, PositionState::Idle);
+
+        // Back to the own way: a new ask, and only its answer is applied.
+        state.update(Message::ChoiceSelected(Choice::Own));
+        let second = state.take_position_request().expect("asked again");
+        let other = GeoPosition {
+            latitude: 1.0,
+            longitude: 2.0,
+            accuracy_m: None,
+        };
+        state.on_position(first, Ok(here()));
+        assert_eq!(state.position, PositionState::Locating);
+        state.on_position(second, Ok(other));
+        assert_eq!(state.position, PositionState::Found(other));
+    }
+
+    #[test]
+    fn out_of_order_answers_apply_latest_only() {
+        let mut state = open();
+        state.update(Message::ChoiceSelected(Choice::Own));
+        let first = state.take_position_request().expect("asked");
+        state.update(Message::ChoiceSelected(Choice::Pin));
+        state.update(Message::ChoiceSelected(Choice::Own));
+        let second = state.take_position_request().expect("asked again");
+
+        state.on_position(second, Ok(here()));
+        assert_eq!(state.position, PositionState::Found(here()));
+
+        let older = GeoPosition {
+            latitude: 1.0,
+            longitude: 2.0,
+            accuracy_m: None,
+        };
+        state.on_position(first, Ok(older));
+        assert_eq!(
+            state.position,
+            PositionState::Found(here()),
+            "the older answer does not replace the latest"
+        );
+    }
+
+    #[test]
+    fn reopen_then_new_answer_applies() {
+        let mut state = open();
+        state.update(Message::ChoiceSelected(Choice::Own));
+        let before_close = state.take_position_request().expect("asked");
+        state.close();
+        state.open(room(), None);
+        state.update(Message::ChoiceSelected(Choice::Own));
+        let after_reopen = state.take_position_request().expect("asked again");
+
+        let other = GeoPosition {
+            latitude: 1.0,
+            longitude: 2.0,
+            accuracy_m: None,
+        };
+        state.on_position(before_close, Ok(other));
+        assert_eq!(state.position, PositionState::Locating);
+        state.on_position(after_reopen, Ok(here()));
+        assert_eq!(state.position, PositionState::Found(here()));
+    }
+
+    #[test]
+    fn denied_position_shows_message() {
+        let mut state = open();
+        locate(&mut state, Err(PositionError::Denied));
+        assert_eq!(state.position, PositionState::Failed(PositionError::Denied));
+        // The view shows the message of the error, and offers a retry for it.
+        let message = position_error_text(PositionError::Denied);
+        assert!(
+            message.contains("was denied permission to fetch your location"),
+            "{message}"
+        );
+        assert!(offers_retry(PositionError::Denied));
+        assert!(!offers_retry(PositionError::Unsupported));
+    }
+
+    #[test]
+    fn own_share_sends_location() {
+        let mut state = open();
+        state.update(Message::ChoiceSelected(Choice::Own));
+        state.update(Message::Send);
+        assert!(
+            state.take_outbox().is_empty(),
+            "nothing is sent before a position"
+        );
+
+        let ask = state.take_position_request().expect("asked");
+        state.on_position(ask, Ok(here()));
+        state.update(Message::DescriptionChanged("Here".to_owned()));
+        state.update(Message::Send);
+        let (_, latitude, longitude, description) = send_of(&mut state);
+        assert_eq!((latitude, longitude), (48.8566, 2.3522));
+        assert_eq!(description, Some("Here".to_owned()));
+    }
+
+    #[test]
+    fn share_disabled_while_locating_own() {
+        let mut state = open();
+        state.update(Message::ChoiceSelected(Choice::Own));
+        assert!(!state.can_share(), "no share while the position is awaited");
+        state.update(Message::Send);
+        assert!(state.take_outbox().is_empty());
+
+        let ask = state.take_position_request().expect("asked");
+        state.on_position(ask, Ok(here()));
+        assert!(state.can_share());
+    }
+
+    #[test]
+    fn share_disabled_while_locating_live() {
+        let mut state = open();
+        state.update(Message::ChoiceSelected(Choice::Live));
+        assert!(!state.can_share(), "no share while the position is awaited");
+        state.update(Message::Send);
+        assert!(state.take_outbox().is_empty());
+    }
+
+    #[test]
+    fn live_share_starts_with_duration() {
+        assert_eq!(LiveDuration::default().millis(), 15 * 60_000);
+
+        let mut state = open();
+        locate_live(&mut state, Ok(here()));
+        state.update(Message::DurationSelected(LiveDuration::Hour1));
+        state.update(Message::Send);
+        let (request, duration_ms) = live_of(&mut state);
+        assert_eq!(duration_ms, 60 * 60_000);
+        assert_eq!(
+            state.take_live_start(),
+            None,
+            "not before the core confirms"
+        );
+
+        live_answer(&mut state, request, Ok(()));
+        let start = state
+            .take_live_start()
+            .expect("the live share is confirmed");
+        assert_eq!(start.request, request);
+        assert_eq!(start.duration_ms, 60 * 60_000);
+        assert_eq!(start.first, here());
+        assert_eq!(state.take_live_start(), None, "taken once");
+    }
+
+    #[test]
+    fn live_choice_hidden_in_thread() {
+        let mut state = State::default();
+        state.open(room(), Some(EventId::from("$root")));
+        assert!(!state.offers_live());
+        state.update(Message::ChoiceSelected(Choice::Live));
+        assert_eq!(state.choice, Choice::Pin);
+        assert_eq!(state.take_position_request(), None);
+    }
+
+    #[test]
+    fn live_error_keeps_dialog_open() {
+        let mut state = open();
+        locate_live(&mut state, Ok(here()));
+        state.update(Message::Send);
+        let (request, _) = live_of(&mut state);
+        live_answer(
+            &mut state,
+            request,
+            Err(LiveLocationError::Failed("network".to_owned())),
+        );
+        assert!(!state.is_done());
+        assert_eq!(state.phase, Phase::Failed);
+    }
+
+    #[test]
+    fn live_ok_closes() {
+        let mut state = open();
+        locate_live(&mut state, Ok(here()));
+        state.update(Message::Send);
+        let (request, _) = live_of(&mut state);
+        live_answer(&mut state, request, Ok(()));
+        assert!(state.is_done());
+    }
+
+    #[test]
+    fn err_answer_starts_no_beacon() {
+        let mut state = open();
+        locate_live(&mut state, Ok(here()));
+        state.update(Message::Send);
+        let (request, _) = live_of(&mut state);
+        live_answer(&mut state, request, Err(LiveLocationError::NotLive));
+        assert_eq!(state.take_live_start(), None);
+        assert!(state.awaiting_live.is_none());
+    }
+
+    #[test]
+    fn ok_answer_yields_one_start() {
+        let mut state = open();
+        locate_live(&mut state, Ok(here()));
+        state.update(Message::Send);
+        let (request, _) = live_of(&mut state);
+        live_answer(&mut state, request, Ok(()));
+        assert!(state.take_live_start().is_some());
+        assert!(state.take_live_start().is_none());
+    }
+
+    #[test]
+    fn double_share_sends_once() {
+        let mut state = open();
+        locate_live(&mut state, Ok(here()));
+        state.update(Message::Send);
+        assert_eq!(state.take_outbox().len(), 1);
+
+        // The second press sends nothing while the first share is awaited.
+        state.update(Message::Send);
+        assert!(state.take_outbox().is_empty());
+        // Reopening the dialog does not lift the lock: the share is still awaited.
+        state.close();
+        state.open(room(), None);
+        state.update(Message::Send);
+        assert!(state.take_outbox().is_empty());
+        assert!(!state.can_share());
+    }
+
+    #[test]
+    fn live_share_survives_close() {
+        let mut state = open();
+        locate_live(&mut state, Ok(here()));
+        state.update(Message::Send);
+        let (request, _) = live_of(&mut state);
+        state.close();
+        live_answer(&mut state, request, Ok(()));
+        assert!(
+            state.take_live_start().is_some(),
+            "the confirmed share is kept"
+        );
+    }
+
+    #[test]
+    fn cancel_disabled_while_sending() {
+        let mut state = open();
+        fill(&mut state, "1, 2", "");
+        assert!(state.can_cancel());
+        state.update(Message::Send);
+        assert!(!state.can_cancel(), "a send is awaited");
+        let (request, _, _, _) = send_of(&mut state);
+        state.on_event(&Event::Error {
+            area: Area::Timeline,
+            request: Some(request),
+            kind: ErrorKind::Network,
+        });
+        assert!(state.can_cancel(), "the outcome is known");
+    }
+
+    #[test]
+    fn cancel_disabled_while_live_share_awaited() {
+        let mut state = open();
+        locate_live(&mut state, Ok(here()));
+        state.update(Message::Send);
+        assert!(!state.can_cancel(), "the live share is awaited");
+        let (request, _) = live_of(&mut state);
+        live_answer(&mut state, request, Ok(()));
+        assert!(state.is_done());
+    }
+
+    #[test]
+    fn duration_change_ignored_while_sending() {
+        let mut state = open();
+        locate_live(&mut state, Ok(here()));
+        state.update(Message::Send);
+        let _ = live_of(&mut state);
+        state.update(Message::DurationSelected(LiveDuration::Hours8));
+        assert_eq!(state.duration, LiveDuration::Minutes15);
+    }
+
+    #[test]
+    fn closing_while_waiting_drops_the_answer() {
+        let mut state = open();
+        state.update(Message::ChoiceSelected(Choice::Own));
+        let ask = state.take_position_request().expect("asked");
+        state.close();
+        state.open(room(), None);
+        state.on_position(ask, Ok(here()));
+        assert_eq!(state.position, PositionState::Idle);
+    }
+
+    #[test]
+    fn position_debug_does_not_show_coordinates() {
+        let found = format!("{:?}", PositionState::Found(here()));
+        assert!(!found.contains("48.8566"), "{found}");
+        let start = format!(
+            "{:?}",
+            LiveStart {
+                request: RequestId::next(),
+                room: room(),
+                duration_ms: 1,
+                first: here(),
+            }
+        );
+        assert!(!start.contains("48.8566"), "{start}");
     }
 }
