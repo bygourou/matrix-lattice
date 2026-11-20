@@ -10,18 +10,18 @@ use matrix_sdk::ruma::events::sticker::StickerMediaSource;
 use matrix_sdk::ruma::{UInt, UserId as SdkUserId};
 use matrix_sdk_base::crypto::types::events::UtdCause;
 use matrix_sdk_ui::timeline::{
-    EncryptedMessage, EventSendState, EventTimelineItem, InReplyToDetails, Message, MsgLikeKind,
-    Profile, ReactionsByKeyBySender, Sticker, TimelineDetails, TimelineEventItemId,
-    TimelineItem as SdkItem, TimelineItemContent, TimelineItemKind as SdkItemKind,
-    VirtualTimelineItem,
+    EncryptedMessage, EventSendState, EventTimelineItem, InReplyToDetails, LiveLocationState,
+    Message, MsgLikeKind, Profile, ReactionsByKeyBySender, Sticker, TimelineDetails,
+    TimelineEventItemId, TimelineItem as SdkItem, TimelineItemContent,
+    TimelineItemKind as SdkItemKind, VirtualTimelineItem,
 };
 
 use crate::api::crypto::UtdReason;
 use crate::api::media::MediaRef;
 use crate::api::timeline::{
-    EventItem, EventKey, FileInfo, ImageInfo, MessageContent, MessageKind, ReactionGroup,
-    ReplyDetails, ReplyPreview, SendState, ThreadSummary, TimelineContent, TimelineItem,
-    TimelineItemId, TimelineItemKind, VideoInfo, VirtualItem, VoiceInfo,
+    EventItem, EventKey, FileInfo, ImageInfo, LiveLocationInfo, MessageContent, MessageKind,
+    ReactionGroup, ReplyDetails, ReplyPreview, SendState, ThreadSummary, TimelineContent,
+    TimelineItem, TimelineItemId, TimelineItemKind, VideoInfo, VirtualItem, VoiceInfo,
 };
 use crate::api::{EventId, MxcUri, UserId};
 use crate::crypto::classify_utd;
@@ -207,7 +207,7 @@ pub(super) fn content_to_vm_for(
                 TimelineContent::UnableToDecrypt { reason, cause }
             }
             MsgLikeKind::Other(other) => unsupported(&other.event_type().to_string()),
-            MsgLikeKind::LiveLocation(_) => unsupported("org.matrix.msc3672.beacon_info"),
+            MsgLikeKind::LiveLocation(state) => live_location_to_vm(state),
         },
         TimelineItemContent::FailedToParseMessageLike { event_type, error } => {
             TimelineContent::Invalid {
@@ -304,6 +304,28 @@ fn message_to_vm(message: &Message) -> TimelineContent {
         }),
         None => unsupported(msgtype.msgtype()),
     }
+}
+
+/// A live location share (MSC3489) as a message: its latest position, live or ended.
+fn live_location_to_vm(state: &LiveLocationState) -> TimelineContent {
+    let latest = state.latest_location();
+    let info = LiveLocationInfo {
+        live: state.is_live(),
+        description: state.description().map(str::to_owned),
+        started_ms: u64::from(state.ts().get()),
+        timeout_ms: u64::try_from(state.timeout().as_millis()).unwrap_or(u64::MAX),
+        latest_geo_uri: latest.map(|position| position.geo_uri().to_owned()),
+        latest_ms: latest.map(|position| u64::from(position.ts().get())),
+    };
+    let body = match state.description() {
+        Some(text) => format!("Live location {text}"),
+        None => "Live location".to_owned(),
+    };
+    TimelineContent::Message(MessageContent {
+        body,
+        formatted_html: None,
+        kind: MessageKind::LiveLocation(info),
+    })
 }
 
 /// Body, formatted body and kind of a message. `None` when a media source cannot be kept:
@@ -496,7 +518,9 @@ mod tests {
 
     use futures_util::StreamExt;
     use matrix_sdk::Client;
+    use matrix_sdk::ruma::MilliSecondsSinceUnixEpoch;
     use matrix_sdk::ruma::events::AnyMessageLikeEventContent;
+    use matrix_sdk::ruma::events::beacon_info::BeaconInfoEventContent;
     use matrix_sdk::ruma::events::room::MediaSource;
     use matrix_sdk::ruma::events::room::message::RoomMessageEventContent;
     use matrix_sdk::ruma::{event_id, room_id};
@@ -1423,5 +1447,73 @@ mod tests {
         ))
         .expect("html kept");
         assert_eq!(https, r#"<img src="https://example.org/a.png" alt="a">"#);
+    }
+
+    /// A live location state started at `started`, shared for an hour.
+    fn live_state(
+        description: Option<&str>,
+        live: bool,
+        started: MilliSecondsSinceUnixEpoch,
+    ) -> LiveLocationState {
+        LiveLocationState::new(BeaconInfoEventContent::new(
+            description.map(str::to_owned),
+            Duration::from_secs(3_600),
+            live,
+            Some(started),
+        ))
+    }
+
+    /// The live location info of `state`, as a message.
+    fn live_info(state: &LiveLocationState) -> (String, LiveLocationInfo) {
+        let TimelineContent::Message(message) = live_location_to_vm(state) else {
+            panic!("expected a message");
+        };
+        let MessageKind::LiveLocation(info) = message.kind else {
+            panic!("expected a live location, got {:?}", message.kind);
+        };
+        (message.body, info)
+    }
+
+    #[test]
+    fn live_location_maps_a_running_share_with_its_description() {
+        let started = MilliSecondsSinceUnixEpoch::now();
+        let state = live_state(Some("Walk home"), true, started);
+
+        let (body, info) = live_info(&state);
+
+        assert_eq!(body, "Live location Walk home");
+        assert_eq!(
+            info,
+            LiveLocationInfo {
+                live: true,
+                description: Some("Walk home".to_owned()),
+                started_ms: u64::from(started.get()),
+                timeout_ms: 3_600_000,
+                latest_geo_uri: None,
+                latest_ms: None,
+            }
+        );
+    }
+
+    #[test]
+    fn live_location_maps_a_stopped_share_as_not_live() {
+        let state = live_state(None, false, MilliSecondsSinceUnixEpoch::now());
+
+        let (body, info) = live_info(&state);
+
+        assert_eq!(body, "Live location");
+        assert!(!info.live);
+        assert_eq!(info.description, None);
+    }
+
+    #[test]
+    fn live_location_maps_a_share_past_its_timeout_as_not_live() {
+        // Started at the epoch: its hour is long over, though the flag still says live.
+        let state = live_state(None, true, MilliSecondsSinceUnixEpoch(UInt::from(0u32)));
+
+        let (_, info) = live_info(&state);
+
+        assert!(!info.live);
+        assert_eq!(info.started_ms, 0);
     }
 }

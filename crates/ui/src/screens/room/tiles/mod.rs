@@ -666,6 +666,8 @@ impl State {
                 tokens,
             ),
             MessageKind::Image(_) => self.picture_or_label(item, event, tokens),
+            // Drawn as its fallback text until the live location tile (M5d-ui).
+            MessageKind::LiveLocation(_) => self.picture_or_label(item, event, tokens),
             // A video without a poster has no picture: it is drawn as a file.
             MessageKind::Video(info) => match self.media.view(&item.id) {
                 Some(poster) => {

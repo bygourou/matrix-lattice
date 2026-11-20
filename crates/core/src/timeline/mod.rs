@@ -147,6 +147,22 @@ impl AreaHandler for TimelineHandler {
                 };
                 location::send(&self.registry, new, ctx).await
             }
+            TimelineCmd::StartLiveLocation {
+                request,
+                room,
+                duration_ms,
+                description,
+            } => location::start_live(request, room, duration_ms, description, ctx).await,
+            TimelineCmd::StopLiveLocation { request, room } => {
+                location::stop_live(request, room, ctx).await
+            }
+            TimelineCmd::SendBeacon {
+                request,
+                room,
+                latitude,
+                longitude,
+                accuracy_m,
+            } => location::send_beacon(request, room, latitude, longitude, accuracy_m, ctx).await,
             TimelineCmd::SendPoll {
                 request,
                 room,
