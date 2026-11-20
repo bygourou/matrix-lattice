@@ -4,6 +4,7 @@ mod blurhash;
 mod cache;
 mod error;
 mod fetch;
+mod map_tile;
 mod plain;
 mod save;
 #[cfg(test)]
@@ -21,6 +22,8 @@ use crate::ctx::{AreaHandler, CoreCtx};
 pub struct MediaHandler {
     /// Link previews answered so far (in memory only).
     previews: url_preview::PreviewCache,
+    /// Map tiles fetched so far, the most recent kept (in memory only).
+    map_tiles: map_tile::TileCache,
 }
 
 impl AreaHandler for MediaHandler {
@@ -47,6 +50,9 @@ impl AreaHandler for MediaHandler {
             } => blurhash::handle(request, hash, width, height, ctx).await,
             MediaCmd::UrlPreview { request, url } => {
                 url_preview::handle(&self.previews, request, url, ctx).await;
+            }
+            MediaCmd::MapTile { request, url } => {
+                map_tile::handle(&self.map_tiles, request, url, ctx).await;
             }
         }
     }

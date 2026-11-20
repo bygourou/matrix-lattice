@@ -586,6 +586,11 @@ impl State {
         self.tiles.set_voice(voice);
     }
 
+    /// The tile server of the map pictures of location messages, from config.json.
+    pub fn set_map_tiles(&mut self, tiles: Option<crate::host::MapTiles>) {
+        self.tiles.set_map_tiles(tiles);
+    }
+
     /// Applies one diff of the open room's timeline stream. Diffs are ignored while no joined
     /// room is open.
     pub fn on_diff(&mut self, diff: ListDiff<TimelineItem>) -> Task<Message> {

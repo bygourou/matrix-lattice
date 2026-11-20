@@ -42,7 +42,7 @@ pub enum FeatureValue {
 }
 
 /// The subset of Element Desktop's `config.json` that Lattice reads, plus unknown keys.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AppConfig {
     /// Homeserver config in the `.well-known` shape (`"m.homeserver": {"base_url": …}`).
@@ -62,6 +62,13 @@ pub struct AppConfig {
     /// Map style URL for location sharing.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub map_style_url: Option<String>,
+    /// Raster tile server for the map pictures of location messages: an XYZ URL template with
+    /// `{z}`, `{x}` and `{y}`, https (or http on localhost). Without it there is no map picture.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub map_tile_url: Option<String>,
+    /// Credit shown under the map picture, as the tile server asks (for example "© OpenStreetMap").
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub map_attribution: Option<String>,
     /// Endpoint for bug reports.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub bug_report_endpoint_url: Option<String>,
@@ -79,6 +86,28 @@ pub struct AppConfig {
     pub extra: BTreeMap<String, serde_json::Value>,
 }
 
+// Printed as the derive would, except the tile server: its URL may hold a key, so only whether it
+// is set is shown.
+impl std::fmt::Debug for AppConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AppConfig")
+            .field("default_server_config", &self.default_server_config)
+            .field("default_server_name", &self.default_server_name)
+            .field("default_hs_url", &self.default_hs_url)
+            .field("default_is_url", &self.default_is_url)
+            .field("brand", &self.brand)
+            .field("map_style_url", &self.map_style_url)
+            .field("map_tile_url", &self.map_tile_url.as_ref().map(|_| "<set>"))
+            .field("map_attribution", &self.map_attribution)
+            .field("bug_report_endpoint_url", &self.bug_report_endpoint_url)
+            .field("update_manifest_url", &self.update_manifest_url)
+            .field("update_pubkey", &self.update_pubkey)
+            .field("features", &self.features)
+            .field("extra", &self.extra)
+            .finish()
+    }
+}
+
 impl Default for AppConfig {
     fn default() -> Self {
         Self {
@@ -88,6 +117,8 @@ impl Default for AppConfig {
             default_is_url: None,
             brand: brand::APP_NAME.to_owned(),
             map_style_url: None,
+            map_tile_url: None,
+            map_attribution: None,
             bug_report_endpoint_url: None,
             update_manifest_url: None,
             update_pubkey: None,
@@ -209,6 +240,41 @@ mod tests {
         let default = AppConfig::default();
         assert_eq!(default.update_manifest_url, None);
         assert_eq!(default.update_pubkey, None);
+        Ok(())
+    }
+
+    #[test]
+    fn debug_does_not_print_the_tile_url() {
+        let config = AppConfig {
+            map_tile_url: Some("https://tiles.example.org/secret-key/{z}/{x}/{y}.png".to_owned()),
+            ..AppConfig::default()
+        };
+        let shown = format!("{config:?}");
+        assert!(!shown.contains("secret-key"), "{shown}");
+        assert!(shown.contains("map_tile_url: Some(\"<set>\")"), "{shown}");
+    }
+
+    #[test]
+    fn map_tiles_round_trip_and_are_absent_by_default() -> Result<(), Box<dyn std::error::Error>> {
+        let (_dir, path) = write_config(
+            r#"{"map_tile_url":"https://tiles.example.org/{z}/{x}/{y}.png","map_attribution":"© Example"}"#,
+        )?;
+        let config = load(&path)?;
+        assert_eq!(
+            config.map_tile_url.as_deref(),
+            Some("https://tiles.example.org/{z}/{x}/{y}.png")
+        );
+        assert_eq!(config.map_attribution.as_deref(), Some("© Example"));
+        let back = serde_json::to_value(&config)?;
+        assert_eq!(back["map_attribution"], "© Example");
+
+        let default = AppConfig::default();
+        assert_eq!(default.map_tile_url, None);
+        assert_eq!(default.map_attribution, None);
+        let object = serde_json::to_value(&default)?;
+        let object = object.as_object().ok_or("config is not a JSON object")?;
+        assert!(!object.contains_key("map_tile_url"));
+        assert!(!object.contains_key("map_attribution"));
         Ok(())
     }
 

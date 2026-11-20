@@ -12,6 +12,7 @@
 pub mod decorations;
 mod link_preview;
 pub mod location;
+mod map;
 mod media;
 mod message;
 mod notice;
@@ -21,6 +22,7 @@ mod state;
 mod summary;
 
 /// The custom emoji cache, reusable by the composer (its own messages, see `media::EmojiMsg`).
+pub use map::MapMsg;
 pub use media::{Emoji, EmojiMsg};
 /// The HTML a row's rich text is parsed from (see `rich`): the gallery parses the same source.
 pub use rich::source as rich_source;
@@ -78,6 +80,9 @@ pub struct State {
     media: media::Media,
     /// The custom emoji of the messages and of their reactions, by `mxc://` URI. Bounded.
     emoji: media::Emoji,
+    /// The map pictures of the location messages, by tile. Bounded. Kept by `clear`, which drops
+    /// the tiles still loading (they are asked again).
+    maps: map::Maps,
     /// The link previews under the messages.
     previews: link_preview::Previews,
     /// The room's answer on link previews: `None` until the room settings (or their error) are
@@ -213,6 +218,8 @@ pub enum Message {
     FileRead(TimelineItemId, media::Bytes),
     /// A message of the custom emoji cache (its file was read, or its first frame was decoded).
     Emoji(media::EmojiMsg),
+    /// A map tile was decoded (or failed to decode).
+    Map(map::MapMsg),
     /// A message of the link previews (close, show the others, picture decodes).
     Preview(link_preview::Message),
     /// A click on a poll answer: the vote is sent to the core.
@@ -292,6 +299,7 @@ impl State {
             Message::Image(id, message) => self.media.update(&id, message),
             Message::FileRead(id, bytes) => return self.media.decode(id, bytes.0),
             Message::Emoji(message) => return self.emoji.update(message).map(Message::Emoji),
+            Message::Map(message) => self.maps.update(message),
             Message::Preview(message) => {
                 return self.previews.update(message).map(Message::Preview);
             }
@@ -340,6 +348,8 @@ impl State {
         self.regroup(items);
         self.outbox.extend(self.media.sync(items));
         self.outbox.extend(self.emoji.want(reaction_emoji(items)));
+        self.outbox
+            .extend(self.maps.sync(items.iter().filter_map(map::location_uri)));
         self.rich.sync(items)
     }
 
@@ -349,6 +359,7 @@ impl State {
             Event::Media(evt) => Task::batch([
                 self.media.on_evt(evt),
                 self.emoji.on_evt(evt).map(Message::Emoji),
+                self.maps.on_evt(evt).map(Message::Map),
                 self.previews.on_evt(evt).map(Message::Preview),
             ]),
             Event::Error {
@@ -358,6 +369,7 @@ impl State {
                 // A vote the core could not send is no longer shown as the user's choice.
                 self.votes.retain(|_, vote| vote.request != *request);
                 self.emoji.on_error(request);
+                self.maps.on_error(request);
                 Task::batch([
                     self.media.on_error(request),
                     self.previews.on_error(request).map(Message::Preview),
@@ -403,11 +415,14 @@ impl State {
         let prefs = self.prefs;
         let mut previews = std::mem::take(&mut self.previews);
         previews.clear_room();
+        let mut maps = std::mem::take(&mut self.maps);
+        maps.clear_room();
         *self = Self {
             thread_view,
             thread,
             prefs,
             previews,
+            maps,
             ..Self::default()
         };
     }
@@ -515,6 +530,12 @@ impl State {
     /// and it is reset by `clear`.
     pub fn set_voice(&mut self, voice: Option<(EventKey, VoiceProgress)>) {
         self.voice = voice;
+    }
+
+    /// Sets the tile server of the map pictures of the location messages, from config.json. Set
+    /// once when the app starts: `None` draws the locations without a picture.
+    pub fn set_map_tiles(&mut self, tiles: Option<crate::host::MapTiles>) {
+        self.maps.set_config(tiles);
     }
 
     /// The progress of the voice message `key`, when it is the one that plays.
@@ -697,6 +718,7 @@ impl State {
                 message::body(event),
                 geo_uri,
                 description.as_deref(),
+                self.maps.picture(geo_uri),
                 tokens,
             ),
             MessageKind::Other { .. } => plain_body(event, tokens),
@@ -1723,6 +1745,24 @@ mod tests {
         state.set_thread_view(true);
         state.clear();
         assert!(state.thread_view);
+    }
+
+    #[test]
+    fn clear_keeps_the_map_config_and_asks_the_loading_tiles_again() {
+        let mut state = State::default();
+        state.set_map_tiles(Some(crate::host::MapTiles {
+            url_template: "https://tiles.example.org/{z}/{x}/{y}.png".to_owned(),
+            attribution: "© Example".to_owned(),
+        }));
+        let place = "geo:48.8566,2.3522";
+        assert_eq!(state.maps.sync([place]).len(), 1);
+        state.clear();
+        assert_eq!(
+            state.maps.sync([place]).len(),
+            1,
+            "the config is kept and the loading tile is asked again"
+        );
+        assert!(state.maps.picture(place).is_some());
     }
 
     /// A poll of three answers (`a`, `b`, `c`) with the user's `own` choice.

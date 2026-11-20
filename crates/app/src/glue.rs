@@ -31,7 +31,7 @@ use tokio::sync::{mpsc, watch};
 use ui::host::UpdateOffer;
 use ui::host::{
     AutostartState, CheckUpdateFn, ClipboardImage, DialogFuture, GeoPosition, Host, HostEvent,
-    HostNotification, InstallUpdateFn, MediaDevice, MediaKind, MediaList, PositionError,
+    HostNotification, InstallUpdateFn, MapTiles, MediaDevice, MediaKind, MediaList, PositionError,
     RageshakeReport, SpellChecker, SpellLanguages, SpellSuggester, WindowGeometry, WindowInit,
 };
 
@@ -489,6 +489,31 @@ fn disabled() -> UpdateHooks {
     }
 }
 
+/// The tile server of the map pictures, from config.json. `None` (no picture) without a template.
+/// The template must be https, or http on localhost (the rule of the bug report server), hold the
+/// `{z}`, `{x}` and `{y}` placeholders, and carry no credentials. The attribution is kept as
+/// written: a missing or blank one turns the pictures off too, as the tile server asks for it. A
+/// setting that is not usable is logged without its text, since the template may hold a key.
+pub fn map_tiles(url: Option<String>, attribution: Option<String>) -> Option<MapTiles> {
+    let url = url?;
+    let scheme_ok = platform::rageshake::check_endpoint(&url)
+        .is_ok_and(|parsed| parsed.username().is_empty() && parsed.password().is_none());
+    let placeholders_ok = ["{z}", "{x}", "{y}"]
+        .iter()
+        .all(|placeholder| url.contains(placeholder));
+    let attribution = attribution.filter(|text| !text.trim().is_empty());
+    let Some(attribution) = attribution.filter(|_| scheme_ok && placeholders_ok) else {
+        tracing::warn!(
+            "map pictures are off: the tile server must be an https URL (http only for localhost), without credentials, with the z, x and y placeholders, and with an attribution"
+        );
+        return None;
+    };
+    Some(MapTiles {
+        url_template: url,
+        attribution,
+    })
+}
+
 /// The update hooks for the manifest and key of config.json. Off without a usable manifest, and
 /// when this copy may not update itself (a package manager or a sandbox updates it). The proxy is
 /// the device's, as for the bug reports. Nothing is logged when the manifest is not configured.
@@ -641,6 +666,92 @@ fn to_host_image(image: platform::clipboard::ClipboardImage) -> Option<Clipboard
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn map_tiles_are_off_without_a_template() {
+        assert!(map_tiles(None, Some("© Example".to_owned())).is_none());
+    }
+
+    #[test]
+    fn map_tiles_keep_an_https_template_and_its_attribution() {
+        let tiles = map_tiles(
+            Some("https://tiles.example.org/{z}/{x}/{y}.png".to_owned()),
+            Some("© Example".to_owned()),
+        );
+        assert_eq!(
+            tiles,
+            Some(MapTiles {
+                url_template: "https://tiles.example.org/{z}/{x}/{y}.png".to_owned(),
+                attribution: "© Example".to_owned(),
+            })
+        );
+        let url = "https://tiles.example.org/{z}/{x}/{y}.png";
+        assert!(map_tiles(Some(url.to_owned()), None).is_none());
+        assert!(map_tiles(Some(url.to_owned()), Some("  ".to_owned())).is_none());
+    }
+
+    #[test]
+    fn map_tiles_accept_http_only_on_loopback() {
+        let template = "/{z}/{x}/{y}.png";
+        let credit = Some("© Example".to_owned());
+        assert!(
+            map_tiles(
+                Some(format!("http://localhost:8080{template}")),
+                credit.clone()
+            )
+            .is_some()
+        );
+        assert!(
+            map_tiles(
+                Some(format!("http://127.0.0.1:8080{template}")),
+                credit.clone()
+            )
+            .is_some()
+        );
+        assert!(
+            map_tiles(
+                Some(format!("http://tiles.example.org{template}")),
+                credit.clone()
+            )
+            .is_none()
+        );
+        assert!(map_tiles(Some(format!("ftp://tiles.example.org{template}")), credit).is_none());
+    }
+
+    #[test]
+    fn map_tiles_need_the_three_placeholders() {
+        // With an attribution, so only the missing placeholders turn the map off.
+        let attribution = || Some("© Example".to_owned());
+        assert!(
+            map_tiles(
+                Some("https://tiles.example.org/{z}/{x}.png".to_owned()),
+                attribution()
+            )
+            .is_none()
+        );
+        assert!(
+            map_tiles(
+                Some("https://tiles.example.org/tile.png".to_owned()),
+                attribution()
+            )
+            .is_none()
+        );
+        assert!(
+            map_tiles(
+                Some("https://tiles.example.org/{z}/{x}/{y}.png".to_owned()),
+                attribution()
+            )
+            .is_some()
+        );
+    }
+
+    #[test]
+    fn map_tiles_reject_credentials_in_the_url() {
+        let url = "https://user:key@tiles.example.org/{z}/{x}/{y}.png";
+        assert!(map_tiles(Some(url.to_owned()), None).is_none());
+        let user_only = "https://key@tiles.example.org/{z}/{x}/{y}.png";
+        assert!(map_tiles(Some(user_only.to_owned()), None).is_none());
+    }
 
     fn state() -> WindowState {
         WindowState {
