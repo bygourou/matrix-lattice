@@ -29,6 +29,7 @@ w11-account-saving = Guardando…
 w11-account-profile-title = Perfil
 w11-account-name-save = Guardar
 w11-account-emails-title = Correos electrónicos
+w11-account-phones-title = Números de teléfono
 w11-account-email-remove = Eliminar
 w11-account-email-removing = Quitando…
 w11-account-email-add = Añadir

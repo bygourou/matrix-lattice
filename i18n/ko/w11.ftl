@@ -29,6 +29,7 @@ w11-account-saving = 저장 중...
 w11-account-profile-title = 프로필
 w11-account-name-save = 저장
 w11-account-emails-title = 이메일 주소
+w11-account-phones-title = 전화번호
 w11-account-email-remove = 제거
 w11-account-email-removing = 제거 중…
 w11-account-email-add = 추가

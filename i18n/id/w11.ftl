@@ -29,6 +29,7 @@ w11-account-saving = Menyimpan…
 w11-account-profile-title = Profil
 w11-account-name-save = Simpan
 w11-account-emails-title = Alamat email
+w11-account-phones-title = Nomor telepon
 w11-account-email-remove = Hapus
 w11-account-email-removing = Menghilangkan…
 w11-account-email-add = Tambahkan

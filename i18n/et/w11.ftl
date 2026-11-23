@@ -29,6 +29,7 @@ w11-account-saving = Salvestame…
 w11-account-profile-title = Profiil
 w11-account-name-save = Salvesta
 w11-account-emails-title = E-posti aadressid
+w11-account-phones-title = Telefoninumbrid
 w11-account-email-remove = Eemalda
 w11-account-email-removing = Eemaldan…
 w11-account-email-add = Lisa

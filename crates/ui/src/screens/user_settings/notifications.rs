@@ -10,6 +10,7 @@
 
 use std::collections::HashSet;
 
+use iced::alignment::Vertical;
 use iced::widget::{column, row, text};
 use iced::{Element, Length};
 use lattice_core::api::rooms::{
@@ -504,6 +505,7 @@ fn mentions_section<'a>(
                 remove,
             ]
             .spacing(tokens.space.x2)
+            .align_y(Vertical::Center)
             .into(),
         );
     }
@@ -525,6 +527,7 @@ fn mentions_section<'a>(
             ),
         ]
         .spacing(tokens.space.x2)
+        .align_y(Vertical::Center)
         .into(),
     );
     column(items).spacing(tokens.space.x2).into()

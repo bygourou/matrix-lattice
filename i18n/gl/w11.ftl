@@ -25,6 +25,7 @@ w11-account-cancel = Cancelar
 w11-account-profile-title = Perfil
 w11-account-name-save = Gardar
 w11-account-emails-title = Enderezos de email
+w11-account-phones-title = Número de teléfono
 w11-account-email-remove = Eliminar
 w11-account-email-removing = Eliminando…
 w11-account-email-add = Engadir

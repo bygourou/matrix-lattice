@@ -29,6 +29,7 @@ w11-account-saving = Saglabāšana...
 w11-account-profile-title = Profils
 w11-account-name-save = Saglabāt
 w11-account-emails-title = Epasta adreses
+w11-account-phones-title = Tālruņa numuri
 w11-account-email-remove = Dzēst
 w11-account-email-removing = Dzēš…
 w11-account-email-add = Pievienot

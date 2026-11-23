@@ -29,6 +29,7 @@ w11-account-saving = 保存しています…
 w11-account-profile-title = プロフィール
 w11-account-name-save = 保存
 w11-account-emails-title = メールアドレス
+w11-account-phones-title = 電話番号
 w11-account-email-remove = 削除
 w11-account-email-removing = 削除しています…
 w11-account-email-add = 追加

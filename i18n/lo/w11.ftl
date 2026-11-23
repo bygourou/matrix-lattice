@@ -25,6 +25,7 @@ w11-account-cancel = ຍົກເລີກ
 w11-account-profile-title = ໂປຣໄຟລ໌
 w11-account-name-save = ບັນທຶກ
 w11-account-emails-title = ທີ່ຢູ່ອີເມວ
+w11-account-phones-title = ເບີໂທລະສັບ
 w11-account-email-remove = ເອົາອອກ
 w11-account-email-removing = ກຳລັງລຶບ…
 w11-account-email-add = ຕື່ມ

@@ -29,6 +29,7 @@ w11-account-saving = Kaydediliyor...
 w11-account-profile-title = Profil
 w11-account-name-save = Kaydet
 w11-account-emails-title = E-posta adresleri
+w11-account-phones-title = Telefon numaraları
 w11-account-email-remove = Kaldır
 w11-account-email-removing = Siliniyor…
 w11-account-email-add = Ekle

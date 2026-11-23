@@ -22,6 +22,7 @@ w11-account-saving = მიმდინარეობს შენახვა�
 w11-account-profile-title = პროფილი
 w11-account-name-save = შენახვა
 w11-account-emails-title = ელფოსტის მისამართები
+w11-account-phones-title = ტელეფონის ნომრები
 w11-account-email-remove = წაშლა
 w11-account-email-add = რჩეულებში
 w11-account-email-password-label = პაროლი

@@ -23,6 +23,9 @@ use crate::widgets::checkbox::checkbox;
 use crate::widgets::error_text::error_text;
 use crate::widgets::text_field::text_field;
 
+/// Side of the profile picture, in logical pixels (Element's 88 px; the avatar sizes stop at 96).
+const PROFILE_AVATAR_SIZE: f32 = 88.0;
+
 /// Tab state.
 #[derive(Debug, Default)]
 pub struct State {
@@ -437,14 +440,15 @@ impl State {
     /// Renders the tab for `own_user` (`None` while it is not known).
     pub fn view(&self, own_user: Option<&UserId>) -> Element<'_, Message> {
         let tokens = theme::active();
-        let items: Vec<Element<'_, Message>> = vec![
+        let mut items: Vec<Element<'_, Message>> = vec![
             heading(&tokens, t!("w6-user-settings-account-title")),
             user_id_row(&tokens, own_user),
             self.profile_view(&tokens, own_user),
             self.emails_view(&tokens),
-            self.password_view(&tokens),
-            self.deactivate_view(&tokens),
         ];
+        items.extend(self.phones_view(&tokens));
+        items.push(self.password_view(&tokens));
+        items.push(self.deactivate_view(&tokens));
         column(items)
             .spacing(tokens.space.x4)
             .width(Length::Fill)
@@ -699,7 +703,11 @@ impl State {
                 let busy_name = self.name_busy();
                 let busy_avatar = self.is_busy(&Action::SetAvatar);
                 let id = own_user.map_or("", UserId::as_str);
-                items.push(Avatar::new(id, profile.display_name.as_deref()).view());
+                items.push(
+                    Avatar::new(id, profile.display_name.as_deref())
+                        .size(PROFILE_AVATAR_SIZE)
+                        .view(),
+                );
                 items.push(
                     text_field(
                         Some(&t!("w11-account-name-label")),
@@ -760,14 +768,19 @@ impl State {
             Load::Idle | Load::Loading(_) => items.push(loading_line(tokens)),
             Load::Failed => items.push(failed_line(tokens)),
             Load::Loaded(rows) => {
-                if rows.is_empty() {
+                let mut addresses = rows
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, row)| row.threepid.medium == ThreepidMedium::Email)
+                    .peekable();
+                if addresses.peek().is_none() {
                     items.push(line(
                         tokens,
                         tokens.colors.text_secondary,
                         t!("w11-account-emails-none"),
                     ));
                 }
-                for (index, row) in rows.iter().enumerate() {
+                for (index, row) in addresses {
                     items.push(self.threepid_view(tokens, index, row));
                 }
                 if self.threepids_refresh_failed {
@@ -787,6 +800,28 @@ impl State {
             }
         }
         column(items).spacing(tokens.space.x2).into()
+    }
+
+    /// The phone numbers section, after the email section, when the account has any. A phone
+    /// number is only shown: the removal is not offered here.
+    fn phones_view(&self, tokens: &Tokens) -> Option<Element<'_, Message>> {
+        let Load::Loaded(rows) = &self.threepids else {
+            return None;
+        };
+        let phones: Vec<(usize, &Row)> = rows
+            .iter()
+            .enumerate()
+            .filter(|(_, row)| row.threepid.medium == ThreepidMedium::Msisdn)
+            .collect();
+        if phones.is_empty() {
+            return None;
+        }
+        let mut items: Vec<Element<'_, Message>> =
+            vec![heading(tokens, t!("w11-account-phones-title"))];
+        for (index, row) in phones {
+            items.push(self.threepid_view(tokens, index, row));
+        }
+        Some(column(items).spacing(tokens.space.x2).into())
     }
 
     /// One row of the list, with its removal when it is an address: a button, then the confirm

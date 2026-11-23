@@ -13,8 +13,8 @@
 use std::collections::BTreeMap;
 use std::fmt;
 
-use iced::Element;
-use iced::widget::column;
+use iced::widget::{column, container};
+use iced::{Element, Length, Padding};
 use lattice_core::api::settings::{
     ALL_ROOMS_IN_HOME, ALWAYS_SHOW_TIMESTAMPS, AUTO_REPLACE_EMOJI, AUTOPLAY_GIFS, AUTOPLAY_VIDEO,
     BIG_EMOJI, BoolSetting, CTRL_ENTER_TO_SEND, CTRL_F_FOR_SEARCH, EXPAND_CODE_BY_DEFAULT,
@@ -437,7 +437,17 @@ impl State {
 
     /// Renders the Preferences tab.
     pub fn view_preferences(&self) -> Element<'_, Message> {
-        self.view(preferences_items)
+        let tokens = theme::active();
+        let padding = Padding {
+            top: 0.0,
+            right: tokens.space.x4,
+            bottom: 0.0,
+            left: 0.0,
+        };
+        container(self.view(preferences_items))
+            .padding(padding)
+            .width(Length::Fill)
+            .into()
     }
 
     /// Renders the Sidebar tab.

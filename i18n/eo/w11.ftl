@@ -24,6 +24,7 @@ w11-account-cancel = Nuligi
 w11-account-profile-title = Profilo
 w11-account-name-save = Konservi
 w11-account-emails-title = Retpoŝtadresoj
+w11-account-phones-title = Telefonnumeroj
 w11-account-email-remove = Forigi
 w11-account-email-removing = Forigante…
 w11-account-email-add = Aldoni

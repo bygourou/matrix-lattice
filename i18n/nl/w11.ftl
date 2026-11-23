@@ -27,6 +27,7 @@ w11-account-cancel = Annuleer
 w11-account-profile-title = Profiel
 w11-account-name-save = Opslaan
 w11-account-emails-title = E-mailadressen
+w11-account-phones-title = Telefoonnummers
 w11-account-email-remove = Verwijderen
 w11-account-email-removing = Bezig met verwijderen…
 w11-account-email-add = Toevoegen

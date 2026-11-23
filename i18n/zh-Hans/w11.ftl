@@ -29,6 +29,7 @@ w11-account-saving = 正在保存…
 w11-account-profile-title = 个人资料
 w11-account-name-save = 保存
 w11-account-emails-title = 邮件地址
+w11-account-phones-title = 电话号码
 w11-account-email-remove = 移除
 w11-account-email-removing = 正在移除…
 w11-account-email-add = 添加

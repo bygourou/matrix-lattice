@@ -29,6 +29,7 @@ w11-account-saving = Збереження…
 w11-account-profile-title = Профіль
 w11-account-name-save = Зберегти
 w11-account-emails-title = Адреси е-пошти
+w11-account-phones-title = Номери телефонів
 w11-account-email-remove = Прибрати
 w11-account-email-removing = Вилучення…
 w11-account-email-add = Додати

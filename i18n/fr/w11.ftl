@@ -47,6 +47,7 @@ w11-account-avatar-remove = Supprimer la photo
 w11-account-avatar-failed = Impossible de modifier la photo. Réessayez.
 w11-account-avatar-pick-title = Choisissez une photo
 w11-account-emails-title = Adresses e-mail
+w11-account-phones-title = Numéros de téléphone
 w11-account-emails-none = Aucune adresse e-mail n’est associée à ce compte.
 w11-account-emails-refresh-failed = Impossible d’actualiser la liste des adresses.
 w11-account-email-remove = Supprimer

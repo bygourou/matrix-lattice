@@ -29,6 +29,7 @@ w11-account-saving = Tallennetaan…
 w11-account-profile-title = Profiili
 w11-account-name-save = Tallenna
 w11-account-emails-title = Sähköpostiosoitteet
+w11-account-phones-title = Puhelinnumerot
 w11-account-email-remove = Poista
 w11-account-email-removing = Poistetaan…
 w11-account-email-add = Lisää
