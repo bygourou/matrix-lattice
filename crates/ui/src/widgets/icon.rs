@@ -192,10 +192,22 @@ pub fn icon_trigger<'a, M: Clone + 'a>(
     } else {
         colors.icon_disabled
     };
+    trigger_around(self::icon(icon, size, glyph), glyph, on_press)
+}
+
+/// A button with the look of [`icon_trigger`] around any `content` (an emoji glyph in the
+/// message action bar), so it lines up with the icon buttons beside it.
+pub fn trigger_around<'a, M: Clone + 'a>(
+    content: impl Into<Element<'a, M>>,
+    glyph: Color,
+    on_press: Option<M>,
+) -> Button<'a, M> {
+    let tokens = theme::active();
+    let colors = &tokens.colors;
     let hovered = colors.bg_action_secondary_hovered;
     let pressed = colors.bg_action_secondary_pressed;
     let radius = tokens.radius.md;
-    button(self::icon(icon, size, glyph))
+    button(content)
         .padding(tokens.space.x2)
         .on_press_maybe(on_press)
         .style(move |_: &iced::Theme, status| {

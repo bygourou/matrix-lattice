@@ -7,6 +7,7 @@
 //! The copy of a text or a link is a clipboard [`Task`], which only the app can run: the room
 //! view returns [`State::take_task`] from its `update`, after `update` of this module.
 
+use iced::widget::text::{LineHeight, Shaping};
 use iced::widget::{Space, container, row, text};
 use iced::{Border, Element, Length, Point, Task};
 use lattice_core::api::timeline::{EventItem, EventKey, SendState, TimelineCmd, TimelineContent};
@@ -18,7 +19,8 @@ use crate::i18n::tr;
 use crate::permalink::event_link;
 use crate::screens::message_dialogs::MessageRef;
 use crate::t;
-use crate::theme;
+use crate::theme::{self, fonts};
+use crate::widgets::accessible;
 use crate::widgets::button;
 use crate::widgets::icon::{self, Icon};
 use crate::widgets::menu::{self, ContextMenuState, Item, Menu};
@@ -689,8 +691,23 @@ fn bar_button<'a>(
                 target: target.clone(),
                 reaction: emoji.to_owned(),
             };
+            // The emoji font, in a square the size of the icons, so the quick reactions line up
+            // with the icon buttons of the bar.
+            let glyph = container(
+                text(emoji)
+                    .font(fonts::EMOJI)
+                    .shaping(Shaping::Advanced)
+                    .size(ICON_SIZE)
+                    .line_height(LineHeight::Absolute(ICON_SIZE.into())),
+            )
+            .center_x(ICON_SIZE)
+            .center_y(ICON_SIZE);
+            let colour = theme::active().colors.icon_primary;
             tooltip::tooltip(
-                button::tertiary(emoji, Some(wrap(message))),
+                accessible::labelled(
+                    icon::trigger_around(glyph, colour, Some(wrap(message))),
+                    &tr(label),
+                ),
                 &tr(label),
                 Position::Top,
             )
