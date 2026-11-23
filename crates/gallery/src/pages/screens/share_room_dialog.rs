@@ -11,13 +11,14 @@ use ui::widgets::modal;
 
 use crate::registry::{Page, PageMsg, PageView};
 
-/// The page, with fixtures `alias` (the room has a canonical alias: the link names it), `room_id`
-/// (no alias: the link names the room ID, with the servers it is joined through) and `copied`
-/// (the alias link was copied: the button says Copied).
+/// The page, with fixtures `alias` (the room has a canonical alias: the link names it, with its QR
+/// code under it), `room_id` (no alias: the link names the room ID, with the servers it is joined
+/// through, and its QR code), `copied` (the alias link was copied: the button says Copied) and
+/// `pending` (the core has not answered the lookup yet: no link, no QR code).
 pub fn page() -> Page {
     Page {
         name: "share_room_dialog",
-        fixtures: &["alias", "room_id", "copied"],
+        fixtures: &["alias", "room_id", "copied", "pending"],
         build,
     }
 }
@@ -39,30 +40,41 @@ fn canonical(fixture: &str) -> Option<&'static str> {
 }
 
 fn build(fixture: &str) -> Box<dyn PageView> {
+    Box::new(open(fixture))
+}
+
+/// The page for `fixture`, opened and answered as the fixture says.
+fn open(fixture: &str) -> ShareRoomPage {
     let mut state = State::default();
     state.open(
         RoomId::from(ROOM),
         VIA.iter().map(|server| (*server).to_owned()).collect(),
     );
     let canonical = canonical(fixture);
-    let mut log = settle(&mut state, canonical);
+    let answered = fixture != "pending";
+    let mut log = settle(&mut state, canonical, answered);
     if fixture == "copied" {
         state.update(Message::Copy);
         // The clipboard write is the app's: the page only notes that it was asked.
         log.push(format!("clipboard: {:?}", state.take_clipboard()));
     }
-    Box::new(ShareRoomPage {
+    ShareRoomPage {
         state,
         canonical,
+        answered,
         log,
-    })
+    }
 }
 
-/// Answers the commands the dialog queued the way the core would, and returns their log.
-fn settle(state: &mut State, canonical: Option<&'static str>) -> Vec<String> {
+/// Sends the commands the dialog queued to the fake core, and returns their log. When `answered`
+/// is false, the core does not answer them (the page stays pending).
+fn settle(state: &mut State, canonical: Option<&'static str>, answered: bool) -> Vec<String> {
     let mut log = Vec::new();
     for command in state.take_outbox() {
         log.push(format!("cmd: {command:?}"));
+        if !answered {
+            continue;
+        }
         if let Some(event) = answer(&command, canonical) {
             state.on_event(&event);
         }
@@ -94,6 +106,8 @@ struct ShareRoomPage {
     state: State,
     /// The canonical alias the fake core answers with.
     canonical: Option<&'static str>,
+    /// Whether the fake core answers the commands (not in the `pending` fixture).
+    answered: bool,
     /// Commands queued since the last [`PageView::take_log`].
     log: Vec<String>,
 }
@@ -118,7 +132,7 @@ impl PageView for ShareRoomPage {
         if let Some(text) = self.state.take_clipboard() {
             self.log.push(format!("clipboard: {text:?}"));
         }
-        let log = settle(&mut self.state, self.canonical);
+        let log = settle(&mut self.state, self.canonical, self.answered);
         self.log.extend(log);
     }
 
@@ -175,6 +189,40 @@ mod tests {
         assert!(
             log.iter()
                 .any(|line| line.contains("clipboard: Some(\"https://matrix.to/#/#design")),
+            "{log:?}"
+        );
+    }
+
+    #[test]
+    fn alias_and_room_id_fixtures_have_a_qr_code() {
+        assert!(
+            open("alias").state.has_qr(),
+            "the alias link has its QR code"
+        );
+        assert!(
+            open("room_id").state.has_qr(),
+            "the ID link has its QR code"
+        );
+        assert!(
+            open("copied").state.has_qr(),
+            "the copied link keeps its QR code"
+        );
+    }
+
+    #[test]
+    fn pending_fixture_has_no_link_and_no_qr_code() {
+        let out = dump("pending");
+        assert!(out.contains("Share room"), "{out}");
+        assert!(!out.contains("https://matrix.to"), "{out}");
+        let mut pending = open("pending");
+        assert!(
+            !pending.state.has_qr(),
+            "no QR code before the link is known"
+        );
+        let log = pending.take_log();
+        assert!(
+            log.iter()
+                .any(|line| line.starts_with("cmd: Rooms(GetAliases")),
             "{log:?}"
         );
     }

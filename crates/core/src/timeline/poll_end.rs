@@ -4,11 +4,13 @@
 //! the poll open.
 
 use std::collections::HashMap;
+use std::future::Future;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
 
 use eyeball_im::VectorDiff;
 use matrix_sdk::Room;
-use matrix_sdk::deserialized_responses::{TimelineEvent, TimelineEventKind};
+use matrix_sdk::deserialized_responses::TimelineEventKind;
 use matrix_sdk::room::{IncludeRelations, RelationsOptions};
 use matrix_sdk::ruma::events::relation::RelationType;
 use matrix_sdk::ruma::events::{
@@ -25,12 +27,16 @@ use super::registry::Registry;
 
 /// The most pages of relations read for one poll. A poll with more is not checked.
 const MAX_PAGES: usize = 20;
+/// How long one read of the relations may take. A read past it counts as a failed read.
+const READ_TIMEOUT: Duration = Duration::from_secs(20);
 
 /// Why the ends of a poll could not be read.
 #[derive(Debug, thiserror::Error)]
 pub(super) enum CheckError {
     #[error("the relations of the poll are not read")]
     Read(#[source] matrix_sdk::Error),
+    #[error("the relations of the poll did not arrive in time")]
+    Timeout,
     #[error("the relations of the poll go on past {MAX_PAGES} pages")]
     TooManyPages,
 }
@@ -74,41 +80,83 @@ fn relation_counts(
     Some(end_counts(&sender, creator, may_redact(&sender)))
 }
 
-/// Whether the ends among `relations`, for a poll sent by `creator`, close the poll.
-fn verdict<'a>(
+/// Whether each poll end among `relations`, for a poll sent by `creator`, counts: one entry per
+/// end, in order. The relations that are not ends are skipped.
+fn page_counts<'a>(
     relations: impl IntoIterator<Item = &'a TimelineEventKind>,
     creator: &SdkUserId,
     may_redact: impl Fn(&SdkUserId) -> bool,
-) -> bool {
-    let counts: Vec<bool> = relations
+) -> Vec<bool> {
+    relations
         .into_iter()
         .filter_map(|kind| relation_counts(kind, creator, &may_redact))
-        .collect();
-    closes(&counts)
+        .collect()
 }
 
-/// Every relation of `poll` the server holds, page by page, newest first. Pages follow
-/// `next_batch`, as the SDK's own relations walk does.
-async fn read_relations(room: &Room, poll: &SdkEventId) -> Result<Vec<TimelineEvent>, CheckError> {
-    let mut relations = Vec::new();
+/// One page of the relations of a poll, as the walk reads it.
+struct Page {
+    /// The events of the page.
+    chunk: Vec<TimelineEventKind>,
+    /// The token of the next page, `None` on the last one.
+    next: Option<String>,
+}
+
+/// Walks the pages of the relations of a poll and returns whether their ends close the poll.
+/// `fetch` gives the page of a token (`None`: the first page). The walk stops at the first end
+/// that counts, since the pages after it cannot change the verdict. A poll whose relations go
+/// past `MAX_PAGES` pages is not judged.
+async fn walk<F, Fut>(
+    mut fetch: F,
+    creator: &SdkUserId,
+    may_redact: impl Fn(&SdkUserId) -> bool,
+) -> Result<bool, CheckError>
+where
+    F: FnMut(Option<String>) -> Fut,
+    Fut: Future<Output = Result<Page, CheckError>>,
+{
+    let mut counts = Vec::new();
     let mut from = None;
     for _ in 0..MAX_PAGES {
-        let options = RelationsOptions {
-            from: from.take(),
-            include_relations: IncludeRelations::RelationsOfType(RelationType::Reference),
-            ..RelationsOptions::default()
-        };
-        let page = room
-            .relations(poll.to_owned(), options)
-            .await
-            .map_err(CheckError::Read)?;
-        relations.extend(page.chunk);
-        match page.next_batch_token {
+        let page = fetch(from.take()).await?;
+        let found = page_counts(&page.chunk, creator, &may_redact);
+        if found.contains(&true) {
+            return Ok(true);
+        }
+        counts.extend(found);
+        match page.next {
             Some(token) => from = Some(token),
-            None => return Ok(relations),
+            None => return Ok(closes(&counts)),
         }
     }
     Err(CheckError::TooManyPages)
+}
+
+/// The page of `from` (`None`: the first) of the relations of `poll`, read from the server.
+async fn read_page(
+    room: &Room,
+    poll: &SdkEventId,
+    from: Option<String>,
+) -> Result<Page, CheckError> {
+    let options = RelationsOptions {
+        from,
+        include_relations: IncludeRelations::RelationsOfType(RelationType::Reference),
+        // The default page is 10: votes are relations too, so a bigger page keeps popular polls
+        // under the page cap (a server may still send fewer).
+        limit: Some(100u32.into()),
+        ..RelationsOptions::default()
+    };
+    let relations = tokio::time::timeout(READ_TIMEOUT, room.relations(poll.to_owned(), options))
+        .await
+        .map_err(|_| CheckError::Timeout)?
+        .map_err(CheckError::Read)?;
+    Ok(Page {
+        chunk: relations
+            .chunk
+            .into_iter()
+            .map(|event| event.kind)
+            .collect(),
+        next: relations.next_batch_token,
+    })
 }
 
 /// Whether the ends of `poll`, sent by `creator`, close it, as the server holds them.
@@ -117,13 +165,13 @@ async fn server_verdict(
     poll: &SdkEventId,
     creator: &SdkUserId,
 ) -> Result<bool, CheckError> {
-    let relations = read_relations(room, poll).await?;
     let levels = room.power_levels_or_default().await;
-    Ok(verdict(
-        relations.iter().map(|event| &event.kind),
+    walk(
+        move |from| read_page(room, poll, from),
         creator,
         |user| levels.user_can_redact_event_of_other(user),
-    ))
+    )
+    .await
 }
 
 /// Whether the ends of `poll` close it, for a read that may fail: a failed read keeps the SDK's
@@ -201,20 +249,33 @@ impl PollEnds {
 }
 
 /// A check of one poll, taken by `PollEnds::claim`. Settled with a verdict, it keeps the
-/// verdict. Dropped unsettled (the read failed, or the task was aborted), it gives the claim back.
+/// verdict. Dropped unsettled (the task was aborted), it gives the claim back and asks the list
+/// to scan again, so the poll is checked by the producer that replaces the aborted one.
 struct Claim {
     ends: PollEnds,
     poll: OwnedEventId,
     previous: Option<bool>,
     settled: bool,
+    /// Asks the list of the check to scan its polls again.
+    restart: Box<dyn Fn() + Send>,
 }
 
 impl Claim {
-    /// Keeps `valid` as the verdict. Returns whether the poll as the list shows it changes.
-    fn settle(mut self, valid: bool) -> bool {
+    /// Keeps `valid` as the verdict. A verdict that changes the poll as the list shows it
+    /// restarts the list.
+    fn settle(mut self, valid: bool) {
         self.settled = true;
         self.ends.store(&self.poll, valid);
-        self.previous.unwrap_or(true) != valid
+        if self.previous.unwrap_or(true) != valid {
+            (self.restart)();
+        }
+    }
+
+    /// Gives the claim back after a failed read. The list is not restarted: the read would
+    /// fail again.
+    fn fail(mut self) {
+        self.settled = true;
+        self.ends.release(&self.poll, self.previous);
     }
 }
 
@@ -222,6 +283,7 @@ impl Drop for Claim {
     fn drop(&mut self) {
         if !self.settled {
             self.ends.release(&self.poll, self.previous);
+            (self.restart)();
         }
     }
 }
@@ -280,19 +342,16 @@ impl EndChecks {
             let Some(previous) = self.ends.claim(poll, recheck) else {
                 continue;
             };
+            let reg = self.reg.clone();
+            let key = self.key.clone();
             let claim = Claim {
                 ends: self.ends.clone(),
                 poll: poll.to_owned(),
                 previous,
                 settled: false,
+                restart: Box::new(move || reg.restart(&key)),
             };
-            tasks.spawn(check(
-                self.reg.clone(),
-                self.key.clone(),
-                self.room.clone(),
-                event.sender().to_owned(),
-                claim,
-            ));
+            tasks.spawn(check(self.room.clone(), event.sender().to_owned(), claim));
         }
     }
 
@@ -314,22 +373,31 @@ impl EndChecks {
     }
 }
 
-/// Reads the ends of the poll of `claim` and keeps the verdict. A verdict that changes the
-/// poll as the list shows it restarts the list. A failed read gives the claim back.
-async fn check(reg: Registry, key: ListKey, room: Room, creator: OwnedUserId, claim: Claim) {
-    match server_verdict(&room, &claim.poll, &creator).await {
-        Ok(valid) => {
-            if claim.settle(valid) {
-                reg.restart(&key);
-            }
+/// Reads the ends of the poll of `claim` and keeps the verdict.
+async fn check(room: Room, creator: OwnedUserId, claim: Claim) {
+    let outcome = server_verdict(&room, &claim.poll, &creator).await;
+    conclude(claim, outcome);
+}
+
+/// Keeps the verdict of a finished read, or gives the claim back when the read failed.
+fn conclude(claim: Claim, outcome: Result<bool, CheckError>) {
+    match outcome {
+        Ok(valid) => claim.settle(valid),
+        Err(err) => {
+            tracing::warn!(error = ?err, "poll ends not read, no verdict is kept");
+            claim.fail();
         }
-        Err(err) => tracing::warn!(error = ?err, "poll ends not read, no verdict is kept"),
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use matrix_sdk::deserialized_responses::{UnableToDecryptInfo, UnableToDecryptReason};
+    use std::cell::Cell;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use matrix_sdk::deserialized_responses::{
+        TimelineEvent, UnableToDecryptInfo, UnableToDecryptReason,
+    };
     use matrix_sdk::ruma::{event_id, user_id};
     use serde_json::{Value, json};
 
@@ -368,6 +436,16 @@ mod tests {
         })
     }
 
+    fn message_by(sender: &str) -> Value {
+        json!({
+            "type": "m.room.message",
+            "event_id": "$message:localhost",
+            "sender": sender,
+            "origin_server_ts": 1,
+            "content": { "msgtype": "m.text", "body": "hi" }
+        })
+    }
+
     fn encrypted_end() -> Value {
         json!({
             "type": "m.room.encrypted",
@@ -382,6 +460,33 @@ mod tests {
                 "device_id": "DEVICE"
             }
         })
+    }
+
+    fn page(chunk: Vec<TimelineEventKind>, next: Option<&str>) -> Page {
+        Page {
+            chunk,
+            next: next.map(str::to_owned),
+        }
+    }
+
+    /// A claim on `poll` taken from `ends` with `previous`, and the count of its restarts.
+    fn counted_claim(
+        ends: &PollEnds,
+        poll: &SdkEventId,
+        previous: Option<bool>,
+    ) -> (Claim, Arc<AtomicUsize>) {
+        let restarts = Arc::new(AtomicUsize::new(0));
+        let counter = Arc::clone(&restarts);
+        let claim = Claim {
+            ends: ends.clone(),
+            poll: poll.to_owned(),
+            previous,
+            settled: false,
+            restart: Box::new(move || {
+                counter.fetch_add(1, Ordering::SeqCst);
+            }),
+        };
+        (claim, restarts)
     }
 
     #[test]
@@ -413,28 +518,68 @@ mod tests {
         let creator = user_id!("@alice:localhost");
         let by_creator = plain(end_by("@alice:localhost"));
         let by_stranger = plain(end_by("@bob:localhost"));
-        assert!(verdict([&by_creator], creator, |_| false));
-        assert!(!verdict([&by_stranger], creator, |_| false));
+        assert!(closes(&page_counts([&by_creator], creator, |_| false)));
+        assert!(!closes(&page_counts([&by_stranger], creator, |_| false)));
     }
 
     #[test]
     fn undecryptable_end_does_not_close_the_poll() {
         let creator = user_id!("@alice:localhost");
         let encrypted = undecryptable(encrypted_end());
-        assert!(!verdict([&encrypted], creator, |_| true));
+        assert!(!closes(&page_counts([&encrypted], creator, |_| true)));
     }
 
     #[test]
     fn relations_that_are_not_ends_are_ignored() {
         let creator = user_id!("@alice:localhost");
-        let message = plain(json!({
-            "type": "m.room.message",
-            "event_id": "$message:localhost",
-            "sender": "@bob:localhost",
-            "origin_server_ts": 1,
-            "content": { "msgtype": "m.text", "body": "hi" }
-        }));
-        assert!(verdict([&message], creator, |_| false));
+        let message = plain(message_by("@bob:localhost"));
+        assert!(closes(&page_counts([&message], creator, |_| false)));
+    }
+
+    #[tokio::test]
+    async fn walk_stops_at_first_counting_end() {
+        let creator = user_id!("@alice:localhost");
+        let mut pages = vec![
+            page(vec![plain(end_by("@bob:localhost"))], Some("2")),
+            page(vec![plain(end_by("@alice:localhost"))], Some("3")),
+            page(vec![plain(end_by("@alice:localhost"))], None),
+        ];
+        let calls = Cell::new(0);
+        let closed = walk(
+            |_from| {
+                calls.set(calls.get() + 1);
+                let next = pages.remove(0);
+                async move { Ok(next) }
+            },
+            creator,
+            |_| false,
+        )
+        .await;
+        assert!(matches!(closed, Ok(true)));
+        // The refused end on page 1 is passed; page 2 counts, so page 3 is not read.
+        assert_eq!(calls.get(), 2);
+    }
+
+    #[tokio::test]
+    async fn walk_gives_up_past_max_pages() {
+        let creator = user_id!("@alice:localhost");
+        let calls = Cell::new(0);
+        let result = walk(
+            |_from| {
+                calls.set(calls.get() + 1);
+                async {
+                    Ok(page(
+                        vec![plain(message_by("@bob:localhost"))],
+                        Some("next"),
+                    ))
+                }
+            },
+            creator,
+            |_| false,
+        )
+        .await;
+        assert!(matches!(result, Err(CheckError::TooManyPages)));
+        assert_eq!(calls.get(), MAX_PAGES);
     }
 
     #[test]
@@ -465,13 +610,9 @@ mod tests {
         let ends = PollEnds::default();
         let poll = event_id!("$poll:localhost");
         ends.store(poll, false);
-        let claim = Claim {
-            ends: ends.clone(),
-            poll: poll.to_owned(),
-            previous: Some(false),
-            settled: false,
-        };
-        assert!(!claim.settle(false));
+        let (claim, restarts) = counted_claim(&ends, poll, Some(false));
+        claim.settle(false);
+        assert_eq!(restarts.load(Ordering::SeqCst), 0);
         assert_eq!(ends.verdict(poll), Some(false));
     }
 
@@ -479,13 +620,9 @@ mod tests {
     fn a_settled_check_that_closes_the_shown_poll_changes_it() {
         let ends = PollEnds::default();
         let poll = event_id!("$poll:localhost");
-        let claim = Claim {
-            ends: ends.clone(),
-            poll: poll.to_owned(),
-            previous: None,
-            settled: false,
-        };
-        assert!(claim.settle(false));
+        let (claim, restarts) = counted_claim(&ends, poll, None);
+        claim.settle(false);
+        assert_eq!(restarts.load(Ordering::SeqCst), 1);
         assert_eq!(ends.verdict(poll), Some(false));
     }
 
@@ -505,13 +642,31 @@ mod tests {
         let ends = PollEnds::default();
         let poll = event_id!("$poll:localhost");
         let previous = ends.claim(poll, false).expect("taken");
-        drop(Claim {
-            ends: ends.clone(),
-            poll: poll.to_owned(),
-            previous,
-            settled: false,
-        });
+        let (claim, _restarts) = counted_claim(&ends, poll, previous);
+        drop(claim);
         assert_eq!(ends.verdict(poll), None);
+        assert_eq!(ends.claim(poll, false), Some(None));
+    }
+
+    #[test]
+    fn dropped_unsettled_claim_requests_restart() {
+        let ends = PollEnds::default();
+        let poll = event_id!("$poll:localhost");
+        let previous = ends.claim(poll, false).expect("taken");
+        let (claim, restarts) = counted_claim(&ends, poll, previous);
+        drop(claim);
+        assert_eq!(restarts.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn read_error_does_not_restart() {
+        let ends = PollEnds::default();
+        let poll = event_id!("$poll:localhost");
+        let previous = ends.claim(poll, false).expect("taken");
+        let (claim, restarts) = counted_claim(&ends, poll, previous);
+        conclude(claim, Err(CheckError::Timeout));
+        assert_eq!(restarts.load(Ordering::SeqCst), 0);
+        // The claim is given back, so the poll is checked again by the next scan.
         assert_eq!(ends.claim(poll, false), Some(None));
     }
 }

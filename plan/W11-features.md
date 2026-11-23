@@ -644,15 +644,21 @@ platform): small commits, expect main merged back often.
   token or clear cache in Help; avatars are initials (the ui loads no own avatar image); the warning
   variant has no separate Cancel button (dialog footer holds two; X and Escape cancel) and its
   sign-out button is not red; sign-out strings are ours (Element has no matching keys).
-- [ ] **F65 Small gaps**: edit-history diff view; poll end accepted only from the poll creator or a
+- [x] **F65 Small gaps**: edit-history diff view; poll end accepted only from the poll creator or a
   moderator; QR code in Share room.
   F65a done (core): a poll end counts only from the poll creator or a user who can redact others'
   events: one check per ended poll on the producer's own tasks (server relations, all pages, capped
   at 20; undecryptable ends refused), verdicts kept per list; a refused end restarts the list so the
   poll shows open; votes/end commands and the poll history use the same rule; errors keep the SDK
   view and retry. Gaps: the SDK drops votes dated after the first end even when that end is refused;
-  moderator = current power levels; the history walk ignores undecryptable ends. Left: QR in Share
-  room, edit-history diff.
+  moderator = current power levels; the history walk ignores undecryptable ends.
+  F65a fix round 2: walk stops at the first counting end, pages of 100, 20 s timeout, an aborted check
+  restarts the list. Gap: a poll with more than 20 pages (2000+ votes) keeps the SDK view (SDK drops the
+  end sender; a server filter on m.poll.end would miss ends in encrypted rooms).
+  F65b done (ui): QR code (iced qr_code, cell 4) under the link in Share room; edit history shows a word
+  diff (LCS, 500-word cap, line breaks kept) of each plain version against the previous one: inserts
+  green and underlined, deletes red and struck. Gaps: versions with formatting are not diffed (they keep
+  their formatting); the dump cannot see the QR or the diff spans (tests use has_qr and word_diff).
 - [ ] **F66 Rich text composer** (5.7) on the `wysiwyg` crate; Markdown mode stays the default.
 - [ ] **F67 QR login and dehydrated devices** (1.12 per MSC4108 as the SDK supports it; 4.13
   behind a setting).

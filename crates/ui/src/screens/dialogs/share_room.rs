@@ -1,7 +1,8 @@
 //! Share room dialog (F54): the matrix.to link of a room, with a Copy link button that writes it to
 //! the clipboard and then says Copied. The link names the room by its canonical alias when it has
 //! one, else by its room ID with the servers the room is joined through (see
-//! [`crate::permalink`]). QR codes and social links are not offered.
+//! [`crate::permalink`]). The link is also drawn as a QR code once it is known. Social links are
+//! not offered.
 //!
 //! The dialog never talks to the core. On open it queues a [`RoomsCmd::GetAliases`] for the
 //! canonical alias; the app sends what [`State::take_outbox`] returns, and the answer comes back
@@ -9,8 +10,8 @@
 //! the room by its ID. The app builds the dialog with [`State::dialog`], writes what
 //! [`State::take_clipboard`] returns, and closes it on the [`Outcome`] it takes.
 
-use iced::widget::{Column, text};
-use iced::{Element, Length};
+use iced::widget::{Column, container, qr_code, text};
+use iced::{Color, Element, Length};
 use lattice_core::api::rooms::{RoomsCmd, RoomsEvt};
 use lattice_core::api::{Command, Event, RequestId, RoomId};
 
@@ -21,6 +22,9 @@ use crate::widgets::modal::Dialog;
 
 /// Width of the dialog, in logical pixels.
 const DIALOG_WIDTH: f32 = 480.0;
+
+/// Side of one module (square) of the QR code, in logical pixels.
+const QR_CELL_SIZE: f32 = 4.0;
 
 /// The room being shared, the link of it, and the copy asked for.
 #[derive(Debug, Default)]
@@ -33,6 +37,9 @@ pub struct State {
     via: Vec<String>,
     /// The link, once known: from the canonical alias, or from the room ID when no answer comes.
     link: Option<String>,
+    /// The QR code of the link, built once when the link is known (`None` when it could not be
+    /// encoded).
+    qr: Option<qr_code::Data>,
     /// The request of the alias lookup being asked (answered by `Aliases` or by an error).
     lookup: Option<RequestId>,
     /// Whether the link was copied.
@@ -109,6 +116,11 @@ impl State {
         self.link.as_deref()
     }
 
+    /// Whether the dialog shows a QR code: the link is known and could be encoded.
+    pub fn has_qr(&self) -> bool {
+        self.qr.is_some()
+    }
+
     /// Takes the commands the app must send.
     pub fn take_outbox(&mut self) -> Vec<Command> {
         std::mem::take(&mut self.outbox)
@@ -156,9 +168,12 @@ impl State {
         match event {
             Event::Rooms(RoomsEvt::Aliases { request, aliases }) if self.is_looking(*request) => {
                 self.lookup = None;
-                self.link = self.room.as_ref().map(|room| {
+                let link = self.room.as_ref().map(|room| {
                     permalink::room_link(room, aliases.canonical.as_deref(), &self.via)
                 });
+                if let Some(link) = link {
+                    self.set_link(link);
+                }
             }
             Event::Error {
                 request: Some(request),
@@ -196,10 +211,20 @@ impl State {
 
     /// The link names the room by its ID, with the servers of the open room.
     fn use_room_id_link(&mut self) {
-        self.link = self
+        let link = self
             .room
             .as_ref()
             .map(|room| permalink::room_link(room, None, &self.via));
+        if let Some(link) = link {
+            self.set_link(link);
+        }
+    }
+
+    /// Sets the link shown and builds its QR code. Without a QR code (the link cannot be encoded)
+    /// the dialog shows the link alone.
+    fn set_link(&mut self, link: String) {
+        self.qr = qr_code::Data::new(link.as_bytes()).ok();
+        self.link = Some(link);
     }
 
     /// Clears the dialog and closes it. The outcome is left alone.
@@ -208,6 +233,7 @@ impl State {
         self.room = None;
         self.via.clear();
         self.link = None;
+        self.qr = None;
         self.lookup = None;
         self.copied = false;
         self.clipboard = None;
@@ -220,15 +246,40 @@ impl State {
         let Some(link) = self.link.as_ref() else {
             return Column::new().into();
         };
-        Column::new()
+        let mut body = Column::new()
             .width(Length::Fill)
+            .spacing(tokens.space.x3)
             .push(
                 text(link.as_str())
                     .size(tokens.font.size_body_md)
                     .color(colors.text_primary),
-            )
-            .into()
+            );
+        if let Some(data) = self.qr.as_ref() {
+            // Dark modules on a light ground, whichever way the theme runs.
+            let ink = colors.text_primary;
+            let paper = colors.bg_canvas_default;
+            let (cell, background) = if brightness(ink) < brightness(paper) {
+                (ink, paper)
+            } else {
+                (paper, ink)
+            };
+            body = body.push(
+                container(
+                    qr_code(data)
+                        .cell_size(QR_CELL_SIZE)
+                        .style(move |_: &iced::Theme| qr_code::Style { cell, background }),
+                )
+                .width(Length::Fill)
+                .center_x(Length::Fill),
+            );
+        }
+        body.into()
     }
+}
+
+/// The sum of the channels of a colour: a rough measure of how light it is.
+fn brightness(color: Color) -> f32 {
+    color.r + color.g + color.b
 }
 
 #[cfg(test)]
@@ -369,5 +420,38 @@ mod tests {
         state.close();
         state.on_event(&answer(request, Some("#design:lattice.test")));
         assert_eq!(state.link(), None);
+    }
+
+    #[test]
+    fn qr_absent_before_link() {
+        let mut state = opened();
+        assert!(state.qr.is_none(), "no QR while the link is unknown");
+        let [request] = lookups(&mut state).try_into().expect("one lookup");
+        state.on_event(&Event::Error {
+            area: Area::Rooms,
+            request: Some(request),
+            kind: lattice_core::api::ErrorKind::Network,
+        });
+        assert!(state.qr.is_some(), "the ID link gets its QR code");
+
+        let mut closed = opened();
+        closed.close();
+        assert!(closed.qr.is_none(), "no QR once the dialog is closed");
+    }
+
+    #[test]
+    fn qr_built_once_link_known() {
+        let mut state = opened();
+        let [request] = lookups(&mut state).try_into().expect("one lookup");
+        state.on_event(&answer(request, Some("#design:lattice.test")));
+        let built = state
+            .qr
+            .as_ref()
+            .map(std::ptr::from_ref)
+            .expect("QR built once the link is known");
+
+        state.update(Message::Copy);
+        let after_copy = state.qr.as_ref().map(std::ptr::from_ref);
+        assert_eq!(after_copy, Some(built), "the QR code is not built again");
     }
 }
