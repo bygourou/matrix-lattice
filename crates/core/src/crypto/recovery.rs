@@ -15,10 +15,16 @@ use crate::ctx::CoreCtx;
 
 use super::CryptoError;
 use super::dehydration;
+use super::status::{Nudge, after_trust_change};
 
 /// Handles `CryptoCmd::EnableRecovery`: answers with the new key, streams progress before. The
 /// key then starts the dehydrated device in the background, when the setting is on.
-pub(super) async fn enable(request: RequestId, passphrase: Option<SecretString>, ctx: &CoreCtx) {
+pub(super) async fn enable(
+    request: RequestId,
+    passphrase: Option<SecretString>,
+    nudge: &Nudge,
+    ctx: &CoreCtx,
+) {
     let Some(client) = client_or_report(request, ctx) else {
         return;
     };
@@ -41,6 +47,7 @@ pub(super) async fn enable(request: RequestId, passphrase: Option<SecretString>,
     }
     match outcome {
         Ok(key) => {
+            after_trust_change(&client, nudge).await;
             emit_key(request, &key, ctx);
             dehydration::start_with_key(ctx, client, SecretString(key));
         }
@@ -52,6 +59,7 @@ pub(super) async fn enable(request: RequestId, passphrase: Option<SecretString>,
 pub(super) async fn change_key(
     request: RequestId,
     passphrase: Option<SecretString>,
+    nudge: &Nudge,
     ctx: &CoreCtx,
 ) {
     let Some(client) = client_or_report(request, ctx) else {
@@ -64,6 +72,7 @@ pub(super) async fn change_key(
     }
     match reset.await {
         Ok(key) => {
+            after_trust_change(&client, nudge).await;
             emit_key(request, &key, ctx);
             dehydration::start_with_key(ctx, client, SecretString(key));
         }
@@ -286,7 +295,7 @@ mod tests {
         let (ctx, mut rx) = ctx_with_client(dir.path(), Some(client));
         let request = RequestId::next();
 
-        enable(request, None, &ctx).await;
+        enable(request, None, &Nudge::default(), &ctx).await;
 
         let events = drain(&mut rx);
         let key = recovery_key_of(&events).unwrap_or_default();
@@ -312,11 +321,11 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let (_server, client, _data) = logged_in(AccountData::default()).await;
         let (ctx, mut rx) = ctx_with_client(dir.path(), Some(client));
-        enable(RequestId::next(), None, &ctx).await;
+        enable(RequestId::next(), None, &Nudge::default(), &ctx).await;
         let first = recovery_key_of(&drain(&mut rx)).unwrap_or_default();
         let request = RequestId::next();
 
-        change_key(request, None, &ctx).await;
+        change_key(request, None, &Nudge::default(), &ctx).await;
 
         let events = drain(&mut rx);
         let second = recovery_key_of(&events).unwrap_or_default();
@@ -337,7 +346,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let (_server, client, _data) = logged_in(AccountData::default()).await;
         let (ctx, mut rx) = ctx_with_client(dir.path(), Some(client.clone()));
-        enable(RequestId::next(), None, &ctx).await;
+        enable(RequestId::next(), None, &Nudge::default(), &ctx).await;
         drain(&mut rx);
         let request = RequestId::next();
 

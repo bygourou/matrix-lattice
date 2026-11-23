@@ -1,6 +1,7 @@
 //! Own crypto state for the banners (4.1): cross-signing, this device, key backup and recovery.
 //! One watcher task per `Core`: a new `WatchStatus` aborts the previous one.
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use futures_util::stream::{StreamExt, select_all};
@@ -8,6 +9,7 @@ use matrix_sdk::Client;
 use matrix_sdk::encryption::backups::BackupState;
 use matrix_sdk::encryption::recovery::RecoveryState;
 use matrix_sdk::encryption::{CrossSigningStatus as SdkCrossSigning, VerificationState};
+use tokio::sync::Notify;
 
 use crate::api::crypto::{
     BackupStatus, CrossSigningStatus, CryptoStatus, DeviceVerification, RecoveryStatus,
@@ -18,17 +20,30 @@ use crate::ctx::CoreCtx;
 /// Period of the cross-signing re-read (it has no SDK stream).
 const CROSS_SIGNING_RECHECK: Duration = Duration::from_secs(30);
 
+/// Asks the status watcher to read the status again now, without waiting for a stream or the
+/// recheck. Cheap to clone: every clone wakes the same watcher. A wake sent while the watcher
+/// is busy is kept for its next wait.
+#[derive(Debug, Default, Clone)]
+pub(super) struct Nudge(Arc<Notify>);
+
+impl Nudge {
+    /// Wakes the watcher.
+    pub(super) fn wake(&self) {
+        self.0.notify_one();
+    }
+}
+
 /// Handles `CryptoCmd::WatchStatus`: starts the watcher and returns at once.
 /// The task is registered in the core task registry: a new one replaces (aborts) the previous
 /// one. It ends by itself when the client is cleared or replaced.
-pub(super) async fn watch(ctx: &CoreCtx) {
-    let task = tokio::spawn(run(ctx.clone()));
+pub(super) async fn watch(ctx: &CoreCtx, nudge: &Nudge) {
+    let task = tokio::spawn(run(ctx.clone(), nudge.clone()));
     ctx.replace_task("crypto.status", task.abort_handle());
 }
 
 /// Waits for a client, watches it until the client is cleared or replaced, then ends.
 /// The UI sends `WatchStatus` again after the next login or restore.
-async fn run(ctx: CoreCtx) {
+async fn run(ctx: CoreCtx, nudge: Nudge) {
     let mut changes = ctx.client_changes();
     let client = loop {
         let current = changes.borrow_and_update().clone();
@@ -58,6 +73,7 @@ async fn run(ctx: CoreCtx) {
         tokio::select! {
             _ = changes.changed() => return,
             _ = recheck.tick() => emit_if_changed(&ctx, &client, &mut last).await,
+            () = nudge.0.notified() => emit_if_changed(&ctx, &client, &mut last).await,
             signal = triggers.next() => {
                 if signal.is_none() {
                     return;
@@ -87,6 +103,42 @@ async fn emit_if_changed(ctx: &CoreCtx, client: &Client, last: &mut Option<Crypt
     if *last != Some(status) {
         *last = Some(status);
         ctx.emit(Event::Crypto(CryptoEvt::Status(status)));
+    }
+}
+
+/// Makes this device verified after a command that changes the account's trust (recovery key
+/// entry or change, identity reset), then wakes the watcher. Best effort: a failed step is
+/// logged, and the status then shows what the SDK knows.
+pub(super) async fn after_trust_change(client: &Client, nudge: &Nudge) {
+    sign_own_device(client).await;
+    if let Some(user_id) = client.user_id() {
+        // A keys query of our own user: the SDK reads our device signatures from its answer
+        // and updates the verification state. The signature upload alone does not.
+        if let Err(err) = client.encryption().request_user_identity(user_id).await {
+            tracing::warn!(error = %err, "own keys query failed after a trust change");
+        }
+    }
+    nudge.wake();
+}
+
+/// Signs this device with the self-signing key, when we hold it and the device is not signed yet.
+async fn sign_own_device(client: &Client) {
+    let encryption = client.encryption();
+    let has_self_signing = encryption
+        .cross_signing_status()
+        .await
+        .is_some_and(|keys| keys.has_self_signing);
+    if !has_self_signing {
+        return;
+    }
+    match encryption.get_own_device().await {
+        Ok(Some(device)) if !device.is_cross_signed_by_owner() => {
+            if let Err(err) = device.verify().await {
+                tracing::warn!(error = %err, "could not sign this device with the self-signing key");
+            }
+        }
+        Ok(_) => {}
+        Err(err) => tracing::warn!(error = %err, "could not read this device"),
     }
 }
 
@@ -341,8 +393,8 @@ mod tests {
 
         // Both calls run before any watcher task is polled (current-thread runtime), so the
         // first task is aborted before it emits: only the second watcher emits its Status.
-        watch(&ctx).await;
-        watch(&ctx).await;
+        watch(&ctx, &Nudge::default()).await;
+        watch(&ctx, &Nudge::default()).await;
         let statuses = count_statuses(&mut rx, Duration::from_millis(300)).await;
 
         assert_eq!(statuses, 1, "the replaced watcher must not emit");
@@ -354,7 +406,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let (ctx, mut rx) = new_core(dir.path());
         ctx.set_client(Some(server.client_builder().build().await));
-        let task = tokio::spawn(run(ctx.clone()));
+        let task = tokio::spawn(run(ctx.clone(), Nudge::default()));
         // The first Status proves the watcher has subscribed to the client changes.
         assert!(await_status(&mut rx).await.is_some(), "no first Status");
 
@@ -373,7 +425,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let (ctx, mut rx) = new_core(dir.path());
         ctx.set_client(Some(server.client_builder().build().await));
-        watch(&ctx).await;
+        watch(&ctx, &Nudge::default()).await;
         assert!(await_status(&mut rx).await.is_some(), "no first Status");
 
         // The state streams fire on subscribe and the recheck is 30 s away: nothing new.

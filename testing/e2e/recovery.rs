@@ -32,6 +32,14 @@ async fn recovery_key_unlocks_a_new_device() {
         unreachable!()
     };
     assert!(!key.expose().is_empty(), "the recovery key is not empty");
+    // Enabling recovery signs device A with the identity: the banner must not say "verify this
+    // device" once the key is shown.
+    device_a
+        .wait_status("device A verified after enabling recovery", |status| {
+            status.recovery == RecoveryStatus::Enabled
+                && status.device == DeviceVerification::Verified
+        })
+        .await;
 
     // Device B is a new session: it has no secrets until the key unlocks them. The account's
     // identity is still set up, so the UI offers the recovery key, not a new recovery setup.

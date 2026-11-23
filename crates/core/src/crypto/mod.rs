@@ -33,6 +33,7 @@ use crate::ctx::{AreaHandler, CoreCtx};
 pub struct CryptoHandler {
     resets: identity_reset::Pending,
     flows: verification::Flows,
+    status: status::Nudge,
 }
 
 impl AreaHandler for CryptoHandler {
@@ -41,7 +42,7 @@ impl AreaHandler for CryptoHandler {
     async fn handle(&self, cmd: CryptoCmd, ctx: &CoreCtx) {
         match cmd {
             CryptoCmd::Ping { request } => ctx.emit(Event::Crypto(CryptoEvt::Pong { request })),
-            CryptoCmd::WatchStatus => status::watch(ctx).await,
+            CryptoCmd::WatchStatus => status::watch(ctx, &self.status).await,
             CryptoCmd::WatchBackupProgress => backup::watch_progress(ctx).await,
             CryptoCmd::DownloadRoomKey {
                 request,
@@ -51,18 +52,20 @@ impl AreaHandler for CryptoHandler {
             CryptoCmd::EnableRecovery {
                 request,
                 passphrase,
-            } => recovery::enable(request, passphrase, ctx).await,
+            } => recovery::enable(request, passphrase, &self.status, ctx).await,
             CryptoCmd::ChangeRecoveryKey {
                 request,
                 passphrase,
-            } => recovery::change_key(request, passphrase, ctx).await,
+            } => recovery::change_key(request, passphrase, &self.status, ctx).await,
             CryptoCmd::DisableRecovery { request } => recovery::disable(request, ctx).await,
-            CryptoCmd::RecoverWithKey { request, key } => restore::recover(request, key, ctx).await,
+            CryptoCmd::RecoverWithKey { request, key } => {
+                restore::recover(request, key, &self.status, ctx).await;
+            }
             CryptoCmd::ResetIdentity { request } => {
-                identity_reset::start(request, &self.resets, ctx).await;
+                identity_reset::start(request, &self.resets, &self.status, ctx).await;
             }
             CryptoCmd::ResetIdentityPassword { request, password } => {
-                identity_reset::password(request, password, &self.resets, ctx).await;
+                identity_reset::password(request, password, &self.resets, &self.status, ctx).await;
             }
             CryptoCmd::CancelIdentityReset { request } => {
                 identity_reset::cancel(request, &self.resets, ctx).await;
