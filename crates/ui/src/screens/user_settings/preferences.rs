@@ -34,6 +34,7 @@ use super::{heading, line};
 use crate::i18n::{self, tr};
 use crate::t;
 use crate::theme::{self, Tokens};
+use crate::widgets::error_text::error_text;
 use crate::widgets::{button, dropdown, toggle};
 
 /// A section of the Preferences tab: the heading (an ftl key), an optional explanation under it
@@ -458,11 +459,7 @@ impl State {
             ),
             Status::Failed => {
                 let content: Vec<Element<'_, Message>> = vec![
-                    line(
-                        &tokens,
-                        tokens.colors.text_critical_primary,
-                        t!("w11-preferences-load-failed"),
-                    ),
+                    error_text(t!("w11-preferences-load-failed")),
                     button::secondary(&t!("w11-preferences-retry"), Some(Message::Retry)).into(),
                 ];
                 column(content).spacing(tokens.space.x2).into()
@@ -470,11 +467,7 @@ impl State {
             Status::Loaded => {
                 let mut content = items(self, &tokens);
                 if self.save_failed {
-                    content.push(line(
-                        &tokens,
-                        tokens.colors.text_critical_primary,
-                        t!("w11-preferences-error"),
-                    ));
+                    content.push(error_text(t!("w11-preferences-error")));
                 }
                 column(content).spacing(tokens.space.x4).into()
             }

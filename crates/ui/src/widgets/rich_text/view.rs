@@ -19,8 +19,7 @@ use iced::{Color, Element};
 
 use super::doc_widget::DocWidget;
 use super::flow::flatten_with;
-use super::model::Doc;
-use super::parse::parse;
+use super::model::{Block, Doc, Inline, Style};
 use crate::theme;
 
 /// What a click on the rich text asks for.
@@ -83,7 +82,7 @@ pub fn rich_text_with_emoji<'a, M: 'a>(
 pub fn plain_selectable<'a, M: 'a>(text: &str, colour: Color) -> Element<'a, M> {
     let mut tokens = (*theme::active()).clone();
     tokens.colors.text_primary = colour;
-    let doc = parse(&escape_plain(text));
+    let doc = plain_doc(text);
     let flow = flatten_with(&doc, &|_| false, &|_| false);
     // The same key as rich_text_with_emoji: the flow tells the widget when the text changed.
     let mut hasher = DefaultHasher::new();
@@ -98,22 +97,22 @@ pub fn plain_selectable<'a, M: 'a>(text: &str, colour: Color) -> Element<'a, M> 
     ))
 }
 
-/// Escapes `text` for the HTML that [`parse`] reads: the markup characters become entities, and
-/// each line break becomes a `<br>`, so the text is read as written.
-pub(crate) fn escape_plain(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    for c in text.chars() {
-        match c {
-            '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            '"' => out.push_str("&quot;"),
-            '\'' => out.push_str("&#39;"),
-            '\n' => out.push_str("<br>"),
-            c => out.push(c),
+/// One paragraph holding `text` as written, its lines separated by breaks. Not parsed: markup
+/// stays text and URLs are not links (an error message is read, not followed).
+fn plain_doc(text: &str) -> Doc {
+    let mut inlines = Vec::new();
+    for (index, line) in text.split('\n').enumerate() {
+        if index > 0 {
+            inlines.push(Inline::Break);
         }
+        inlines.push(Inline::Text {
+            text: line.to_owned(),
+            style: Style::default(),
+            link: None,
+            spoiler: None,
+        });
     }
-    out
+    Doc::new(vec![Block::Paragraph(inlines)], 0)
 }
 
 #[cfg(test)]
@@ -121,8 +120,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn escape_keeps_markup_as_text() {
-        assert_eq!(escape_plain("<b>&\n"), "&lt;b&gt;&amp;<br>");
-        assert_eq!(escape_plain("\"x\" 'y'"), "&quot;x&quot; &#39;y&#39;");
+    fn plain_doc_keeps_markup_and_urls_as_text() {
+        let doc = plain_doc("<b>&\nsee https://x.org");
+        let Block::Paragraph(inlines) = &doc.blocks[0] else {
+            panic!("one paragraph");
+        };
+        assert_eq!(inlines.len(), 3);
+        assert!(matches!(&inlines[0], Inline::Text { text, link: None, .. } if text == "<b>&"));
+        assert!(matches!(inlines[1], Inline::Break));
+        assert!(
+            matches!(&inlines[2], Inline::Text { text, link: None, .. } if text == "see https://x.org")
+        );
     }
 }

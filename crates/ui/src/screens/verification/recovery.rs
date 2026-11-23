@@ -12,6 +12,7 @@ use super::{
 use crate::t;
 use crate::theme;
 use crate::widgets::button;
+use crate::widgets::error_text::error_text;
 use crate::widgets::text_field::text_field;
 
 /// Renders the recovery step of `state`.
@@ -77,7 +78,7 @@ pub fn view(state: &State) -> Element<'_, Message> {
             ]
         }
         Step::Failed => vec![
-            warning(t!("w6-recovery-failed")),
+            error_text(t!("w6-recovery-failed")),
             actions(vec![close(false)]),
         ],
         // Verification steps are rendered by `device`; `Idle` shows nothing.

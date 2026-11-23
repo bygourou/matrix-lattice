@@ -22,6 +22,7 @@ use super::{heading, line};
 use crate::t;
 use crate::theme::{self, Tokens};
 use crate::widgets::button;
+use crate::widgets::error_text::error_text;
 use crate::widgets::radio::radio_group_disabled;
 use crate::widgets::text_field::text_field;
 use crate::widgets::toggle::toggle;
@@ -370,11 +371,7 @@ fn loaded<'a>(
 ) -> Element<'a, Message> {
     let mut items: Vec<Element<'a, Message>> = Vec::new();
     if failed {
-        items.push(line(
-            tokens,
-            tokens.colors.text_critical_primary,
-            t!("w6-user-settings-notif-error"),
-        ));
+        items.push(error_text(t!("w6-user-settings-notif-error")));
     }
     items.push(default_section(settings, editable, tokens));
     items.push(mentions_section(settings, draft, editable, tokens));

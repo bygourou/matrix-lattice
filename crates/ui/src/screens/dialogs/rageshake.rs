@@ -12,6 +12,7 @@ use iced::{Element, Length};
 
 use crate::t;
 use crate::theme;
+use crate::widgets::error_text::error_text;
 use crate::widgets::modal::Dialog;
 use crate::widgets::text_field::text_field;
 
@@ -289,22 +290,18 @@ impl State {
                 .help(help.as_str()),
             );
 
-        let status = match &self.phase {
-            _ if self.empty_error => Some(
-                text(t!("w10-rageshake-error-empty"))
-                    .size(size_sm)
-                    .color(colors.text_critical_primary),
-            ),
+        let status: Option<Element<'_, Message>> = match &self.phase {
+            _ if self.empty_error => Some(error_text(t!("w10-rageshake-error-empty"))),
             Phase::Sending => Some(
                 text(t!("w10-rageshake-uploading"))
                     .size(size_sm)
-                    .color(colors.text_secondary),
+                    .color(colors.text_secondary)
+                    .into(),
             ),
-            Phase::Failed(error) => Some(
-                text(t!("w10-rageshake-failed", error = error.as_str()))
-                    .size(size_sm)
-                    .color(colors.text_critical_primary),
-            ),
+            Phase::Failed(error) => Some(error_text(t!(
+                "w10-rageshake-failed",
+                error = error.as_str()
+            ))),
             Phase::Editing | Phase::Sent => None,
         };
         if let Some(status) = status {

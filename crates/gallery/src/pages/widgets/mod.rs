@@ -9,6 +9,7 @@ pub mod composer;
 pub mod display_basics;
 pub mod emoji;
 pub mod emoji_picker;
+pub mod error_text;
 pub mod i18n;
 pub mod inputs;
 pub mod lightbox;
@@ -30,6 +31,7 @@ pub fn all() -> Vec<Page> {
         emoji_picker::page(),
         avatar_buttons::page(),
         display_basics::page(),
+        error_text::page(),
         inputs::page(),
         media::page(),
         voice_tile::page(),

@@ -24,6 +24,7 @@ use crate::screens::room::tiles::location::{Coordinates, parse_geo_uri};
 use crate::t;
 use crate::theme;
 use crate::widgets::button;
+use crate::widgets::error_text::error_text;
 use crate::widgets::text_field::text_field;
 
 /// Reads a place typed by the user: `lat, lon`, a `geo:` URI, or an OpenStreetMap or Google Maps
@@ -443,7 +444,6 @@ impl State {
     /// Renders the dialog body: the ways, the way's fields, the description, and the buttons.
     pub fn view(&self) -> Element<'_, Message> {
         let tokens = theme::active();
-        let colors = &tokens.colors;
         let sending = self.locked();
 
         let mut body = column![self.choices_view(sending)].spacing(tokens.space.x3);
@@ -477,7 +477,7 @@ impl State {
             } else {
                 t!("w11-location-share-failed")
             };
-            body = body.push(text(failed).color(colors.text_critical_primary));
+            body = body.push(error_text(failed));
         }
 
         let share_label = match self.choice {
@@ -570,8 +570,7 @@ impl State {
             }
             PositionState::Failed(error) => {
                 let mut lines =
-                    column![text(position_error_text(error)).color(colors.text_critical_primary)]
-                        .spacing(tokens.space.x2);
+                    column![error_text(position_error_text(error))].spacing(tokens.space.x2);
                 if offers_retry(error) {
                     lines = lines.push(button::secondary(
                         &t!("w10-location-find"),

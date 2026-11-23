@@ -14,6 +14,7 @@ use crate::screens::message_dialogs::MessageRef;
 use crate::t;
 use crate::theme;
 use crate::widgets::button;
+use crate::widgets::error_text::error_text;
 use crate::widgets::radio::radio_group_disabled;
 use crate::widgets::text_field::text_field;
 
@@ -260,8 +261,7 @@ impl State {
                     .color(colors.text_secondary),
             );
         if self.phase == Phase::Failed {
-            body =
-                body.push(text(t!("w11-poll-create-failed")).color(colors.text_critical_primary));
+            body = body.push(error_text(t!("w11-poll-create-failed")));
         }
 
         let submit = if self.edit_of.is_some() {

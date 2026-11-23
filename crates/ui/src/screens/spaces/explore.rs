@@ -21,6 +21,7 @@ use crate::theme::{self, fonts};
 use crate::widgets::avatar::{self, Avatar};
 use crate::widgets::button::{self, Kind, Size};
 use crate::widgets::checkbox::checkbox;
+use crate::widgets::error_text::error_text;
 use crate::widgets::radio::radio_group;
 use crate::widgets::text_field::text_field;
 use crate::widgets::virtual_list;
@@ -136,9 +137,7 @@ fn footer_element<'a>(footer: Footer) -> Option<Element<'a, Message>> {
         Footer::Loading => Some(button::secondary(&t!("w11-spaces-loading-more"), None).into()),
         Footer::Failed => Some(
             column![
-                text(t!("w11-spaces-page-failed"))
-                    .size(tokens.font.size_body_sm)
-                    .color(tokens.colors.text_critical_primary),
+                error_text(t!("w11-spaces-page-failed")),
                 button::secondary(&t!("w11-spaces-retry"), Some(Message::LoadMore)),
             ]
             .spacing(tokens.space.x2)
@@ -151,7 +150,6 @@ fn footer_element<'a>(footer: Footer) -> Option<Element<'a, Message>> {
 /// space says so), the failure line, and Add and Cancel. Ticks are locked while adds wait.
 fn picker(adding: &AddExisting) -> Element<'_, Message> {
     let tokens = theme::active();
-    let colors = &tokens.colors;
     let sending = !adding.sending.is_empty();
     let filter_label = t!("w11-spaces-add-filter");
     let filter = text_field(
@@ -175,11 +173,7 @@ fn picker(adding: &AddExisting) -> Element<'_, Message> {
         .push(filter)
         .push(scrollable(rows).height(Length::Fill));
     if adding.failed {
-        content = content.push(
-            text(t!("w11-spaces-add-failed"))
-                .size(tokens.font.size_body_sm)
-                .color(colors.text_critical_primary),
-        );
+        content = content.push(error_text(t!("w11-spaces-add-failed")));
     }
     let can_add = !sending && !adding.selected.is_empty();
     let answers = row![
@@ -220,11 +214,7 @@ fn create_form(create: &CreateSpace, sending: bool) -> Element<'_, Message> {
         .push(title)
         .push(body);
     if create.failed {
-        content = content.push(
-            text(t!("w11-spaces-create-failed"))
-                .size(tokens.font.size_body_sm)
-                .color(colors.text_critical_primary),
-        );
+        content = content.push(error_text(t!("w11-spaces-create-failed")));
     }
     content = content.push(create_buttons(create, sending));
     container(content)
@@ -440,18 +430,10 @@ fn entry<'a>(state: &State, child: &'a SpaceChild) -> Element<'a, Message> {
         );
     }
     if state.join_failed(&child.room) {
-        details = details.push(
-            text(t!("w6-spaces-join-failed"))
-                .size(tokens.font.size_body_sm)
-                .color(colors.text_critical_primary),
-        );
+        details = details.push(error_text(t!("w6-spaces-join-failed")));
     }
     if state.remove_failed.contains(&child.room) {
-        details = details.push(
-            text(t!("w11-spaces-remove-failed"))
-                .size(tokens.font.size_body_sm)
-                .color(colors.text_critical_primary),
-        );
+        details = details.push(error_text(t!("w11-spaces-remove-failed")));
     }
 
     let action: Element<'a, Message> = if State::joined(child) {

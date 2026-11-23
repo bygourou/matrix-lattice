@@ -18,6 +18,7 @@ use super::{Load, heading, line};
 use crate::t;
 use crate::theme;
 use crate::widgets::button;
+use crate::widgets::error_text::error_text;
 use crate::widgets::radio::radio_group;
 use crate::widgets::toggle::toggle;
 
@@ -204,11 +205,7 @@ impl State {
                 );
             }
             Load::Failed => {
-                return line(
-                    &tokens,
-                    tokens.colors.text_critical_primary,
-                    t!("w6-room-settings-load-failed"),
-                );
+                return error_text(t!("w6-room-settings-load-failed"));
             }
             Load::Loaded(settings) => settings,
         };
@@ -272,11 +269,7 @@ impl State {
             );
         }
         if self.failed {
-            items.push(line(
-                &tokens,
-                tokens.colors.text_critical_primary,
-                t!("w6-room-settings-error"),
-            ));
+            items.push(error_text(t!("w6-room-settings-error")));
         }
         column(items).spacing(tokens.space.x3).into()
     }
@@ -295,11 +288,7 @@ impl State {
                 );
             }
             Load::Failed => {
-                return line(
-                    &tokens,
-                    tokens.colors.text_critical_primary,
-                    t!("w6-room-settings-load-failed"),
-                );
+                return error_text(t!("w6-room-settings-load-failed"));
             }
             Load::Loaded(settings) => settings,
         };
@@ -327,11 +316,7 @@ impl State {
             ));
         }
         if self.failed {
-            items.push(line(
-                &tokens,
-                tokens.colors.text_critical_primary,
-                t!("w6-room-settings-error"),
-            ));
+            items.push(error_text(t!("w6-room-settings-error")));
         }
         column(items).spacing(tokens.space.x3).into()
     }

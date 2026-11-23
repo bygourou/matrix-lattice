@@ -14,6 +14,7 @@ use crate::theme;
 use crate::widgets::avatar::Avatar;
 use crate::widgets::button;
 use crate::widgets::dropdown::dropdown;
+use crate::widgets::error_text::error_text;
 use crate::widgets::text_field::text_field;
 
 /// Side of the member's avatar, in logical pixels.
@@ -161,11 +162,7 @@ pub fn view<'a>(member: &'a Member, actions: Actions<'a>) -> Element<'a, Message
         ));
     }
     if actions.failed {
-        content = content.push(
-            text(t!("w6-panel-error-action"))
-                .size(tokens.font.size_body_sm)
-                .color(colors.text_critical_primary),
-        );
+        content = content.push(error_text(t!("w6-panel-error-action")));
     }
 
     container(content)

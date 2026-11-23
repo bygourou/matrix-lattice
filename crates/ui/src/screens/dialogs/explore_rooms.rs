@@ -23,6 +23,7 @@ use crate::t;
 use crate::theme::{self, fonts};
 use crate::widgets::avatar::{self, Avatar};
 use crate::widgets::button::{self as kit, Kind, Size};
+use crate::widgets::error_text::error_text;
 use crate::widgets::modal::Dialog;
 use crate::widgets::spinner;
 use crate::widgets::text_field::{TextField, text_field};
@@ -612,12 +613,7 @@ impl State {
             Search::Answered => {
                 let mut lines: Vec<Element<'_, Message>> = Vec::new();
                 if self.search_failed {
-                    lines.push(
-                        text(t!("w11-explore-rooms-search-failed"))
-                            .size(tokens.font.size_body_sm)
-                            .color(tokens.colors.text_critical_primary)
-                            .into(),
-                    );
+                    lines.push(error_text(t!("w11-explore-rooms-search-failed")));
                 } else if self.rows.items().is_empty() {
                     lines.push(
                         text(t!("w11-explore-rooms-no-results"))
@@ -731,11 +727,7 @@ fn row_view<'a>(
             .width(Length::Fill),
     );
     if failed {
-        item = item.push(
-            text(labels.join_failed.clone())
-                .size(tokens.font.size_body_sm)
-                .color(colors.text_critical_primary),
-        );
+        item = item.push(error_text(labels.join_failed.clone()));
     }
     item.into()
 }

@@ -255,19 +255,9 @@ fn error_text(kind: &ErrorKind, form: Form) -> String {
     }
 }
 
-/// The error line of `kind` on `form`, in the critical colour; nothing when there is no error.
-fn error_line<'a>(
-    tokens: &Tokens,
-    error: Option<&ErrorKind>,
-    form: Form,
-) -> Option<Element<'a, Message>> {
-    error.map(|kind| {
-        line(
-            tokens,
-            tokens.colors.text_critical_primary,
-            error_text(kind, form),
-        )
-    })
+/// The error line of `kind` on `form`, selectable with a Copy button; nothing when there is no error.
+fn error_line<'a>(error: Option<&ErrorKind>, form: Form) -> Option<Element<'a, Message>> {
+    error.map(|kind| crate::widgets::error_text::error_text(error_text(kind, form)))
 }
 
 /// The page while the saved session is looked up.
@@ -312,7 +302,7 @@ fn login<'a>(state: &'a State, tokens: &Tokens) -> Element<'a, Message> {
         None if busy => items.push(checking(tokens)),
         None => {}
     }
-    items.extend(error_line(tokens, state.error.as_ref(), Form::Login));
+    items.extend(error_line(state.error.as_ref(), Form::Login));
     column(items).spacing(tokens.space.x4).into()
 }
 
@@ -458,7 +448,7 @@ fn picker_view<'a>(picker: &'a Picker, tokens: &Tokens) -> Element<'a, Message> 
     if busy {
         items.push(checking(tokens));
     }
-    items.extend(error_line(tokens, picker.error.as_ref(), Form::Login));
+    items.extend(error_line(picker.error.as_ref(), Form::Login));
     items.push(actions.into());
     column(items).spacing(tokens.space.x4).into()
 }
@@ -516,7 +506,7 @@ fn soft_logout<'a>(state: &'a State, account: &Account, tokens: &Tokens) -> Elem
         ),
         field.width(Length::Fill).into(),
     ];
-    items.extend(error_line(tokens, state.error.as_ref(), Form::Reauth));
+    items.extend(error_line(state.error.as_ref(), Form::Reauth));
     items.push(
         button::wide(
             button::Kind::Primary,
@@ -645,18 +635,9 @@ fn refusal_text(reason: &RegisterRefusal) -> String {
     }
 }
 
-/// The refusal line, in the critical colour; nothing when the server did not refuse.
-fn refusal_line<'a>(
-    tokens: &Tokens,
-    refusal: Option<&RegisterRefusal>,
-) -> Option<Element<'a, Message>> {
-    refusal.map(|reason| {
-        line(
-            tokens,
-            tokens.colors.text_critical_primary,
-            refusal_text(reason),
-        )
-    })
+/// The refusal line, selectable with a Copy button; nothing when the server did not refuse.
+fn refusal_line<'a>(refusal: Option<&RegisterRefusal>) -> Option<Element<'a, Message>> {
+    refusal.map(|reason| crate::widgets::error_text::error_text(refusal_text(reason)))
 }
 
 /// The spinner with "Working…", while a request runs on a registration or reset page.
@@ -705,8 +686,8 @@ fn register_form<'a>(state: &'a State, tokens: &Tokens) -> Element<'a, Message> 
         password_field(&state.password).width(Length::Fill).into(),
         confirm_field(state).width(Length::Fill).into(),
     ];
-    items.extend(refusal_line(tokens, state.refusal.as_ref()));
-    items.extend(error_line(tokens, state.error.as_ref(), Form::Account));
+    items.extend(refusal_line(state.refusal.as_ref()));
+    items.extend(error_line(state.error.as_ref(), Form::Account));
     if busy {
         items.push(working(tokens));
     }
@@ -731,8 +712,8 @@ fn stage_view<'a>(
 ) -> Element<'a, Message> {
     let busy = state.pending.is_some();
     let mut items = stage_body(state, stage, tokens, busy);
-    items.extend(refusal_line(tokens, state.refusal.as_ref()));
-    items.extend(error_line(tokens, state.error.as_ref(), Form::Account));
+    items.extend(refusal_line(state.refusal.as_ref()));
+    items.extend(error_line(state.error.as_ref(), Form::Account));
     if busy {
         items.push(working(tokens));
     }
@@ -864,8 +845,8 @@ fn stage_body<'a>(
 fn forgot_view<'a>(state: &'a State, stage: &ForgotStage, tokens: &Tokens) -> Element<'a, Message> {
     let busy = state.pending.is_some();
     let mut items = forgot_body(state, stage, tokens, busy);
-    items.extend(refusal_line(tokens, state.refusal.as_ref()));
-    items.extend(error_line(tokens, state.error.as_ref(), Form::Account));
+    items.extend(refusal_line(state.refusal.as_ref()));
+    items.extend(error_line(state.error.as_ref(), Form::Account));
     if busy {
         items.push(working(tokens));
     }

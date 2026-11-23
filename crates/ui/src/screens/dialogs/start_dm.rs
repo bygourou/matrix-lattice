@@ -26,6 +26,7 @@ use lattice_core::api::{Command, Event, RequestId, RoomId, UserId};
 use crate::t;
 use crate::theme;
 use crate::widgets::avatar::{self, Avatar};
+use crate::widgets::error_text::error_text;
 use crate::widgets::icon::{Icon, icon_button_labelled};
 use crate::widgets::modal::Dialog;
 use crate::widgets::spinner;
@@ -755,11 +756,7 @@ impl State {
             .push(list);
 
         if self.search_failed {
-            column = column.push(
-                text(t!("w11-start-dm-search-failed"))
-                    .size(tokens.font.size_body_sm)
-                    .color(tokens.colors.text_critical_primary),
-            );
+            column = column.push(error_text(t!("w11-start-dm-search-failed")));
         } else if self.shows_no_results() {
             column = column.push(
                 text(t!("w11-start-dm-no-results"))
@@ -778,11 +775,7 @@ impl State {
             );
         }
         if self.failed {
-            column = column.push(
-                text(t!("w11-start-dm-failed"))
-                    .size(tokens.font.size_body_sm)
-                    .color(tokens.colors.text_critical_primary),
-            );
+            column = column.push(error_text(t!("w11-start-dm-failed")));
         }
         if let Mode::Invite(invite) = &self.mode {
             if self.inviting() {
@@ -794,11 +787,10 @@ impl State {
             }
             if !invite.refused.is_empty() && !busy {
                 let users: Vec<&str> = invite.refused.iter().map(UserId::as_str).collect();
-                column = column.push(
-                    text(t!("w11-invite-failed", users = users.join(", ")))
-                        .size(tokens.font.size_body_sm)
-                        .color(tokens.colors.text_critical_primary),
-                );
+                column = column.push(error_text(t!(
+                    "w11-invite-failed",
+                    users = users.join(", ")
+                )));
             }
         }
         column.into()

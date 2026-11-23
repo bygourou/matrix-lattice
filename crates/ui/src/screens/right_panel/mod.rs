@@ -33,6 +33,7 @@ use lattice_core::api::{
 use crate::t;
 use crate::theme::{self, fonts};
 use crate::widgets::button;
+use crate::widgets::error_text::error_text;
 use crate::widgets::icon::{self, Icon, IconButtonSize};
 use crate::widgets::separator;
 use crate::widgets::tooltip::Position;
@@ -1510,9 +1511,7 @@ fn paged_footer<'a, T>(
     }
     if list.failed() {
         let retry = if list.loaded() { more } else { open };
-        let failure = text(failed_text)
-            .size(tokens.font.size_body_sm)
-            .color(colors.text_critical_primary);
+        let failure = error_text(failed_text);
         return Some(
             column![
                 failure,

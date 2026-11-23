@@ -27,6 +27,7 @@ use super::{Intent, heading, line};
 use crate::screens::verification::Entry;
 use crate::t;
 use crate::theme::{self, Tokens};
+use crate::widgets::error_text::error_text;
 use crate::widgets::text_field::text_field;
 use crate::widgets::{button, toggle};
 
@@ -688,14 +689,7 @@ fn turn_off_items<'a>(turn_off: TurnOff, tokens: &Tokens) -> Vec<Element<'a, Mes
     };
     match turn_off {
         TurnOff::Idle => vec![ask()],
-        TurnOff::Failed => vec![
-            line(
-                tokens,
-                tokens.colors.text_critical_primary,
-                t!("w11-encryption-turn-off-failed"),
-            ),
-            ask(),
-        ],
+        TurnOff::Failed => vec![error_text(t!("w11-encryption-turn-off-failed")), ask()],
         TurnOff::Confirming => vec![
             warning(),
             row![
@@ -766,11 +760,7 @@ fn advanced_items<'a>(state: &State, tokens: &Tokens) -> Vec<Element<'a, Message
         });
     }
     if state.save_failed {
-        items.push(line(
-            tokens,
-            tokens.colors.text_critical_primary,
-            t!("w11-encryption-exclude-failed"),
-        ));
+        items.push(error_text(t!("w11-encryption-exclude-failed")));
     }
     items.extend(export_items(&state.export, tokens));
     items.extend(import_items(&state.import, tokens));
@@ -832,11 +822,7 @@ fn export_items<'a>(form: &ExportForm, tokens: &Tokens) -> Vec<Element<'a, Messa
             tokens.colors.text_primary,
             t!("w11-encryption-keys-exported"),
         )),
-        ExportStep::Failed => items.push(line(
-            tokens,
-            tokens.colors.text_critical_primary,
-            t!("w11-encryption-export-failed"),
-        )),
+        ExportStep::Failed => items.push(error_text(t!("w11-encryption-export-failed"))),
         ExportStep::Idle | ExportStep::Choosing | ExportStep::Working { .. } => {}
     }
     items
@@ -900,11 +886,7 @@ fn import_items<'a>(form: &ImportForm, tokens: &Tokens) -> Vec<Element<'a, Messa
                 total = total.to_string()
             ),
         )),
-        ImportStep::Failed => items.push(line(
-            tokens,
-            tokens.colors.text_critical_primary,
-            t!("w11-encryption-import-failed"),
-        )),
+        ImportStep::Failed => items.push(error_text(t!("w11-encryption-import-failed"))),
         ImportStep::Idle | ImportStep::Choosing | ImportStep::Working { .. } => {}
     }
     items

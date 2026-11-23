@@ -18,6 +18,7 @@ use lattice_core::api::{Command, Event, RequestId, RoomId};
 use crate::t;
 use crate::theme;
 use crate::widgets::dropdown::dropdown;
+use crate::widgets::error_text::error_text;
 use crate::widgets::modal::Dialog;
 use crate::widgets::spinner;
 use crate::widgets::text_field::{TextField, text_field};
@@ -421,11 +422,7 @@ impl State {
             );
         }
         if self.failed {
-            column = column.push(
-                text(t!("w11-create-room-failed"))
-                    .size(tokens.font.size_body_sm)
-                    .color(tokens.colors.text_critical_primary),
-            );
+            column = column.push(error_text(t!("w11-create-room-failed")));
         }
         column.into()
     }
