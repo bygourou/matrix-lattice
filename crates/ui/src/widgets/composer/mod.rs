@@ -50,6 +50,7 @@ mod editor;
 mod format;
 mod history;
 mod keys;
+mod rich;
 mod view;
 
 pub use format::FormatAction;
