@@ -680,4 +680,9 @@ platform): small commits, expect main merged back often.
   covers QR exchange + check code up to MAS approval, then cancels). GAP: approval + B's LoggedIn not verified: SDK 0.19.1 sets the new
   device's user_code only after the existing device confirms, while MAS /link (no verification_uri_complete seen) asks for it. Follow-ups: PendingLogins
   duplicate request ids; QrGrantDone does not check the same account after re-login.
-  Left: F67b UI (login screen QR + check code, settings grant), F67d dehydrated devices.
+  F67b-1 done (login screen "Sign in with QR code": show QR, check code, approval, cancel; gallery qr_* fixtures). Gaps: scan flow
+  (ShowCheckCode) and camera; check-code field not auto-focused (needs a Task from auth on_event).
+  GAP (manual): approval and the new device's LoggedIn need a manual try between two real devices.
+  F67b-2 done (Settings > Sessions "Link new device": QR, check code, approval page, done; gallery sessions_link_*). Gaps: scan flow/camera,
+  check-code focus, residual core race (CancelLogin dispatched before the grant task's first line: runtime spawns each command; W9 runtime.rs).
+  Left: F67d dehydrated devices.

@@ -10,7 +10,9 @@ use lattice_core::api::crypto::CryptoStatus;
 use lattice_core::api::crypto::{BackupStatus, DeviceVerification, RecoveryStatus, SecretString};
 use lattice_core::api::rooms::{ChatCategory, NotifyMode, RoomsCmd, RoomsEvt};
 use lattice_core::api::search::{IndexState, SearchCmd, SearchEvt};
-use lattice_core::api::session::{EmailValidation, Password};
+use lattice_core::api::session::{
+    EmailValidation, Password, QR_GRANT_NEEDS_CROSS_SIGNING, QR_LOGIN_UNSUPPORTED, QrGrantProgress,
+};
 use lattice_core::api::settings::{
     AUDIO_INPUT_DEVICE, AUDIO_OUTPUT_DEVICE, DEVELOPER_MODE, EVENT_INDEXING, HARDWARE_ACCELERATION,
     MINIMISE_TO_TRAY, PROXY_URL, SEND_READ_RECEIPTS, SPELL_CHECK, SPELL_CHECK_LANGUAGES,
@@ -30,6 +32,7 @@ use ui::screens::user_settings::desktop::{self, DesktopHost};
 use ui::screens::user_settings::encryption;
 use ui::screens::user_settings::notifications;
 use ui::screens::user_settings::preferences;
+use ui::screens::user_settings::qr_link;
 use ui::screens::user_settings::security;
 use ui::screens::user_settings::sessions;
 use ui::screens::user_settings::voice;
@@ -75,7 +78,13 @@ use crate::registry::{Page, PageMsg, PageView};
 /// other devices, one with a long name; `sessions_sign_out_form`: one device checked and the
 /// password asked; `sessions_wrong_password`: the password is refused; `sessions_rename_failed`:
 /// the rename form open and its save refused; `sessions_oidc`: the account provider manages the
-/// devices; `sessions_dark`: the dark look), the Appearance tab (`appearance`: the defaults;
+/// devices; `sessions_dark`: the dark look; `sessions_link_qr`: Link new device with its QR code
+/// shown, `sessions_link_qr_dark`: the same in the dark look; `sessions_link_check_code`: the new
+/// device scanned and the check code typed; `sessions_link_approval`: the approval page to open;
+/// `sessions_link_done`: the new device signed in; `sessions_link_needs_cross_signing`: the link
+/// refused for the missing cross-signing; `sessions_link_unsupported` and `sessions_link_failed`:
+/// the link refused for an unsupported server or another failure, each with its `_dark` look),
+/// the Appearance tab (`appearance`: the defaults;
 /// `appearance_dark`: dark theme, high contrast, text at 125 %), `keyboard` (the shortcuts), and
 /// `closed` (no dialog open), the Preferences tab (`preferences`: the stored choices and the
 /// defaults of the others; `preferences_loading`: no answer yet; `preferences_failed`: the read
@@ -170,6 +179,16 @@ pub fn page() -> Page {
             "sessions_rename_failed",
             "sessions_oidc",
             "sessions_dark",
+            "sessions_link_qr",
+            "sessions_link_qr_dark",
+            "sessions_link_check_code",
+            "sessions_link_approval",
+            "sessions_link_done",
+            "sessions_link_needs_cross_signing",
+            "sessions_link_unsupported",
+            "sessions_link_unsupported_dark",
+            "sessions_link_failed",
+            "sessions_link_failed_dark",
             "appearance",
             "appearance_dark",
             "keyboard",
@@ -267,7 +286,17 @@ fn build(fixture: &str) -> Box<dyn PageView> {
         | "sessions_wrong_password"
         | "sessions_rename_failed"
         | "sessions_oidc"
-        | "sessions_dark" => Some(Section::Sessions),
+        | "sessions_dark"
+        | "sessions_link_qr"
+        | "sessions_link_qr_dark"
+        | "sessions_link_check_code"
+        | "sessions_link_approval"
+        | "sessions_link_done"
+        | "sessions_link_needs_cross_signing"
+        | "sessions_link_unsupported"
+        | "sessions_link_unsupported_dark"
+        | "sessions_link_failed"
+        | "sessions_link_failed_dark" => Some(Section::Sessions),
         "appearance" | "appearance_dark" => Some(Section::Appearance),
         "keyboard" => Some(Section::Keyboard),
         _ => None,
@@ -431,6 +460,38 @@ fn drive(page: &mut SettingsPage, fixture: &str) {
                 });
             }
         }
+        "sessions_link_qr" | "sessions_link_qr_dark" => {
+            link_with_code(page);
+        }
+        "sessions_link_check_code" => {
+            link_scanned(page);
+        }
+        "sessions_link_approval" => {
+            if link_approval(page).is_some() {
+                page.sessions(sessions::Message::OpenLinkApproval);
+            }
+        }
+        "sessions_link_done" => {
+            if let Some(request) = link_approval(page) {
+                page.sessions(sessions::Message::OpenLinkApproval);
+                page.sessions(sessions::Message::LinkApproved);
+                page.answer(&link_step(request, QrGrantProgress::SyncingSecrets));
+                page.answer(&Event::Session(SessionEvt::QrGrantDone { request }));
+            }
+        }
+        "sessions_link_needs_cross_signing" => {
+            link_refused(
+                page,
+                ErrorKind::Other(QR_GRANT_NEEDS_CROSS_SIGNING.to_owned()),
+            );
+        }
+        "sessions_link_unsupported" | "sessions_link_unsupported_dark" => {
+            link_refused(page, ErrorKind::Other(QR_LOGIN_UNSUPPORTED.to_owned()));
+        }
+        "sessions_link_failed" | "sessions_link_failed_dark" => {
+            // Any other failure: the tab says the device could not be linked.
+            link_refused(page, ErrorKind::Network);
+        }
         "encryption_export_form" => export_passphrases(page),
         "encryption_export_failed" => {
             export_passphrases(page);
@@ -477,6 +538,58 @@ const IMPORT_PASSPHRASE: &str = "import-passphrase";
 /// A password typed in a field.
 fn secret(value: &str) -> Password {
     Password(value.to_owned())
+}
+
+/// The core's step `progress` of the Link new device grant `request`.
+fn link_step(request: RequestId, progress: QrGrantProgress) -> Event {
+    Event::Session(SessionEvt::QrGrantProgress { request, progress })
+}
+
+/// Starts the Link new device flow and the core answers with the QR code. Returns the request of
+/// the grant.
+fn link_with_code(page: &mut SettingsPage) -> Option<RequestId> {
+    let request = page.sessions(sessions::Message::StartLink)?;
+    page.answer(&link_step(
+        request,
+        QrGrantProgress::QrReady {
+            data: fixtures::link_qr(),
+        },
+    ));
+    Some(request)
+}
+
+/// The new device scanned the code and the check code `42` is typed, not sent yet.
+fn link_scanned(page: &mut SettingsPage) -> Option<RequestId> {
+    let request = link_with_code(page)?;
+    page.answer(&link_step(request, QrGrantProgress::QrScanned));
+    page.sessions(sessions::Message::LinkCheckCode(qr_link::CheckCode(
+        "42".to_owned(),
+    )));
+    Some(request)
+}
+
+/// The check code is sent and matched: the approval page is to be opened.
+fn link_approval(page: &mut SettingsPage) -> Option<RequestId> {
+    let request = link_scanned(page)?;
+    page.sessions(sessions::Message::SubmitLinkCode);
+    page.answer(&link_step(
+        request,
+        QrGrantProgress::WaitingForAuth {
+            uri: fixtures::LINK_APPROVAL_URI.to_owned(),
+        },
+    ));
+    Some(request)
+}
+
+/// The core refuses the Link new device flow with `kind`, right after it started.
+fn link_refused(page: &mut SettingsPage, kind: ErrorKind) {
+    if let Some(request) = page.sessions(sessions::Message::StartLink) {
+        page.answer(&Event::Error {
+            area: Area::Session,
+            request: Some(request),
+            kind,
+        });
+    }
 }
 
 /// A passphrase typed in a field.
@@ -613,7 +726,12 @@ fn answer_loads(state: &mut State, fixture: &str) {
     );
     let dark = matches!(
         fixture,
-        "appearance_dark" | "encryption_dark" | "sessions_dark"
+        "appearance_dark"
+            | "encryption_dark"
+            | "sessions_dark"
+            | "sessions_link_qr_dark"
+            | "sessions_link_unsupported_dark"
+            | "sessions_link_failed_dark"
     );
     for command in state.take_outbox() {
         let event = match command {
@@ -1050,14 +1168,15 @@ impl SettingsPage {
     }
 
     /// Applies a message of the Sessions tab and logs what it queues. Returns the request of the
-    /// rename or the sign-out it queued, if any.
+    /// rename, the sign-out or the link it queued, if any.
     fn sessions(&mut self, message: sessions::Message) -> Option<RequestId> {
         let _ = self.state.update(Message::Sessions(message));
         let commands = self.state.take_outbox();
         let request = commands.iter().find_map(|command| match command {
             Command::Session(
                 SessionCmd::SignOutDevices { request, .. }
-                | SessionCmd::RenameDevice { request, .. },
+                | SessionCmd::RenameDevice { request, .. }
+                | SessionCmd::GrantQrGenerate { request },
             ) => Some(*request),
             _ => None,
         });
@@ -2073,6 +2192,105 @@ mod tests {
         let out = dump("sessions_dark");
         assert!(out.contains("Current device"), "{out}");
         assert!(out.contains("Other devices"), "{out}");
+    }
+
+    #[test]
+    fn sessions_link_qr_shows_the_grant_panel() {
+        let out = dump("sessions_link_qr");
+        assert!(out.contains("Link new device"), "{out}");
+        assert!(
+            out.contains("Scan the QR code with another device"),
+            "{out}"
+        );
+        assert!(out.contains("Cancel"), "{out}");
+        assert!(!out.contains("Show QR code"), "{out}");
+    }
+
+    #[test]
+    fn sessions_link_qr_dark_shows_the_grant_panel() {
+        let out = dump("sessions_link_qr_dark");
+        assert!(out.contains("Link new device"), "{out}");
+        assert!(
+            out.contains("Scan the QR code with another device"),
+            "{out}"
+        );
+    }
+
+    #[test]
+    fn sessions_link_check_code_asks_for_the_number() {
+        let out = dump("sessions_link_check_code");
+        assert!(
+            out.contains("Enter the number shown on your other device"),
+            "{out}"
+        );
+        assert!(out.contains("Cancel"), "{out}");
+    }
+
+    #[test]
+    fn sessions_link_approval_offers_the_approval_page() {
+        let out = dump("sessions_link_approval");
+        assert!(
+            out.contains("Approve the sign-in with your account provider"),
+            "{out}"
+        );
+        assert!(out.contains("Open the approval page"), "{out}");
+        assert!(out.contains("I approved the sign-in"), "{out}");
+    }
+
+    #[test]
+    fn sessions_link_done_says_the_device_is_signed_in() {
+        let out = dump("sessions_link_done");
+        assert!(out.contains("The new device is signed in."), "{out}");
+        assert!(out.contains("Close"), "{out}");
+        assert!(!out.contains("Cancel"), "{out}");
+    }
+
+    #[test]
+    fn sessions_link_needs_cross_signing_says_why() {
+        let out = dump("sessions_link_needs_cross_signing");
+        assert!(
+            out.contains("Set up encryption (cross-signing) on this device first"),
+            "{out}"
+        );
+        assert!(out.contains("Close"), "{out}");
+        assert!(!out.contains("Cancel"), "{out}");
+    }
+
+    #[test]
+    fn sessions_link_unsupported_says_why() {
+        for fixture in [
+            "sessions_link_unsupported",
+            "sessions_link_unsupported_dark",
+        ] {
+            let out = dump(fixture);
+            assert!(
+                out.contains("This homeserver does not support linking a device by QR code"),
+                "{out}"
+            );
+            assert!(out.contains("Close"), "{out}");
+        }
+    }
+
+    #[test]
+    fn sessions_link_failed_says_so() {
+        for fixture in ["sessions_link_failed", "sessions_link_failed_dark"] {
+            let out = dump(fixture);
+            assert!(
+                out.contains("The new device could not be linked. Try again."),
+                "{out}"
+            );
+            assert!(out.contains("Close"), "{out}");
+        }
+    }
+
+    #[test]
+    fn sessions_link_approve_waits_for_the_page_to_open() {
+        let out = dump("sessions_link_approval");
+        assert!(out.contains("I approved the sign-in"), "{out}");
+        assert!(
+            out.contains("Open the approval page, approve the sign-in there"),
+            "{out}"
+        );
     }
 
     #[test]

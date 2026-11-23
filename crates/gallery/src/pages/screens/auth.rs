@@ -4,7 +4,9 @@
 //! network.
 
 use iced::Element;
-use lattice_core::api::session::{Password, RegisterAuth, RegisterRefusal, RegisterStage};
+use lattice_core::api::session::{
+    Password, QrLoginProgress, RegisterAuth, RegisterRefusal, RegisterStage,
+};
 use lattice_core::api::{Area, Command, ErrorKind, Event, RequestId, SessionCmd, SessionEvt};
 use ui::screens::auth::{Message, State};
 
@@ -20,7 +22,10 @@ use crate::registry::{Page, PageMsg, PageView};
 /// `register_email_sent`, `register_captcha`, `register_token`, `register_user_in_use`, and the
 /// password reset fixtures `forgot` (email form), `forgot_email_sent` and `forgot_done`, and the
 /// failures `register_error` (the request fails), `register_busy` (the request is waiting) and
-/// `forgot_error` (the server refuses a weak password).
+/// `forgot_error` (the server refuses a weak password), and the QR sign-in fixtures `qr_waiting`
+/// (the code is being made), `qr_code` (the code to scan), `qr_check_code` (the other device
+/// scanned it: the check code), `qr_approval` (the check code is sent: the confirmation code)
+/// and `qr_unsupported` (the server refuses the QR sign-in).
 pub fn page() -> Page {
     Page {
         name: "auth",
@@ -51,6 +56,11 @@ pub fn page() -> Page {
             "register_error",
             "register_busy",
             "forgot_error",
+            "qr_waiting",
+            "qr_code",
+            "qr_check_code",
+            "qr_approval",
+            "qr_unsupported",
         ],
         build,
     }
@@ -128,6 +138,12 @@ fn steps(fixture: &str) -> Vec<Message> {
         "forgot" => vec![Message::OpenForgot],
         "forgot_email_sent" => forgot_sent(),
         "forgot_done" | "forgot_error" => forgot_reset("new-secret"),
+        "qr_waiting" | "qr_code" | "qr_check_code" | "qr_unsupported" => vec![Message::QrLogin],
+        "qr_approval" => vec![
+            Message::QrLogin,
+            Message::CheckCodeChanged("42".to_owned()),
+            Message::Submit,
+        ],
         _ => Vec::new(),
     }
 }
@@ -239,6 +255,46 @@ fn answer(command: &Command, fixture: &str) -> Option<Event> {
     Some(Event::Session(event))
 }
 
+/// The events the fake core sends back for `command`. Most commands get one event (see
+/// [`answer`]); the QR sign-in sends its steps in turn.
+fn answers(command: &Command, fixture: &str) -> Vec<Event> {
+    match command {
+        Command::Session(SessionCmd::LoginQrGenerate { request, .. }) => {
+            qr_generate(*request, fixture)
+        }
+        Command::Session(SessionCmd::QrLoginCheckCode { login, .. }) => {
+            vec![qr_progress(
+                *login,
+                QrLoginProgress::WaitingForApproval {
+                    user_code: fixtures::QR_USER_CODE.to_owned(),
+                },
+            )]
+        }
+        _ => answer(command, fixture).into_iter().collect(),
+    }
+}
+
+/// The steps of the QR sign-in `request` in `fixture`, as the core sends them. The `qr_waiting`
+/// fixture leaves the code pending.
+fn qr_generate(request: RequestId, fixture: &str) -> Vec<Event> {
+    let ready = QrLoginProgress::QrReady {
+        data: fixtures::qr_payload(),
+    };
+    match fixture {
+        "qr_waiting" => Vec::new(),
+        "qr_unsupported" => vec![failure(request, fixtures::qr_unsupported())],
+        "qr_check_code" | "qr_approval" => vec![
+            qr_progress(request, ready),
+            qr_progress(request, QrLoginProgress::QrScanned),
+        ],
+        _ => vec![qr_progress(request, ready)],
+    }
+}
+
+fn qr_progress(request: RequestId, progress: QrLoginProgress) -> Event {
+    Event::Session(SessionEvt::QrLoginProgress { request, progress })
+}
+
 fn failure(request: RequestId, kind: ErrorKind) -> Event {
     Event::Error {
         area: Area::Session,
@@ -283,7 +339,7 @@ impl AuthPage {
             }
             for command in commands {
                 self.log.push(format!("cmd: {command:?}"));
-                if let Some(event) = answer(&command, &self.fixture) {
+                for event in answers(&command, &self.fixture) {
                     self.state.on_event(&event);
                 }
             }
@@ -524,6 +580,74 @@ mod tests {
             "{out}"
         );
         assert!(out.contains("Confirm password"), "{out}");
+    }
+
+    #[test]
+    fn oidc_login_offers_the_qr_sign_in() {
+        let out = dump("login_oidc");
+        assert!(out.contains("Sign in with QR code"), "{out}");
+    }
+
+    #[test]
+    fn password_login_has_no_qr_sign_in() {
+        let out = dump("login");
+        assert!(!out.contains("Sign in with QR code"), "{out}");
+    }
+
+    #[test]
+    fn qr_waiting_shows_the_starting_step_and_cancel() {
+        let out = dump("qr_waiting");
+        assert!(out.contains("Starting…"), "{out}");
+        assert!(out.contains("Cancel"), "{out}");
+    }
+
+    #[test]
+    fn qr_code_shows_the_code_and_its_instructions() {
+        let out = dump("qr_code");
+        assert!(
+            out.contains("Scan the QR code with another device"),
+            "{out}"
+        );
+        assert!(out.contains("Follow the remaining instructions"), "{out}");
+        assert!(out.contains("Cancel"), "{out}");
+    }
+
+    #[test]
+    fn qr_check_code_shows_the_check_code_field() {
+        let out = dump("qr_check_code");
+        assert!(
+            out.contains("Enter the number shown on your other device"),
+            "{out}"
+        );
+        assert!(out.contains("2-digit code"), "{out}");
+    }
+
+    #[test]
+    fn qr_approval_shows_the_confirmation_code() {
+        let out = dump("qr_approval");
+        assert!(out.contains("Your confirmation code"), "{out}");
+        assert!(out.contains(fixtures::QR_USER_CODE), "{out}");
+        assert!(out.contains("Waiting for your other device"), "{out}");
+    }
+
+    #[test]
+    fn qr_unsupported_returns_to_login_with_the_refusal() {
+        let out = dump("qr_unsupported");
+        assert!(
+            out.contains("This homeserver does not support QR code sign-in"),
+            "{out}"
+        );
+        assert!(out.contains("Continue"), "{out}");
+    }
+
+    #[test]
+    fn script_qr_button_starts_the_sign_in() {
+        let out = scripted("login_oidc", "click \"Sign in with QR code\"\n");
+        assert!(out.contains("msg: QrLogin"), "{out}");
+        assert!(
+            out.contains("Scan the QR code with another device"),
+            "{out}"
+        );
     }
 
     #[test]

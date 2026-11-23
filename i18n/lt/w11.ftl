@@ -70,6 +70,7 @@ w11-sessions-sign-out-cancel = Atšaukti
 w11-sessions-wrong-password = Neteisingas slaptažodis
 w11-sessions-no-sessions = Jokių sesijų nerasta.
 w11-sessions-manage = Tvarkyti
+w11-sessions-link-close = Uždaryti
 w11-user-settings-tab-preferences = Nuostatos
 w11-user-settings-tab-sidebar = Šoninė juosta
 w11-user-settings-tab-labs = Laboratorijos

@@ -66,6 +66,7 @@ w11-sessions-sign-out-busy = در حال حذف…
 w11-sessions-sign-out-cancel = لغو
 w11-sessions-wrong-password = گذرواژه صحیح نیست
 w11-sessions-manage = مدیریت
+w11-sessions-link-close = بستن
 w11-user-settings-tab-preferences = ترجیحات
 w11-user-settings-tab-sidebar = نوارکناری
 w11-user-settings-tab-labs = قابلیت‌های بتا

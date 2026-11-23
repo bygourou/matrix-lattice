@@ -1,15 +1,20 @@
 //! Fixtures for the auth page (W6): plain `lattice_core::api` data, no network.
 
-use lattice_core::api::session::{Account, LoginFlow, ServerInfo, SsoProvider, TermsPolicy};
+use lattice_core::api::session::{
+    Account, LoginFlow, QR_LOGIN_UNSUPPORTED, ServerInfo, SsoProvider, TermsPolicy,
+};
 use lattice_core::api::{DeviceId, ErrorKind, UserId};
 
 /// The homeserver of the default fixtures.
 pub const HOMESERVER: &str = "https://matrix.org";
 
+/// The code the `qr_approval` fixture shows for the other device to approve.
+pub const QR_USER_CODE: &str = "KQ7P-XM4T";
+
 /// What the homeserver offers, in the named fixture: `login` has password and SSO with two
-/// providers, `login_long` a long URL and five providers, `login_oidc` an OIDC issuer only,
-/// `login_empty` no flow at all, `login_sso` SSO without providers. Every other fixture
-/// gets the `login` server.
+/// providers, `login_long` a long URL and five providers, `login_oidc` and the QR fixtures an
+/// OIDC issuer only, `login_empty` no flow at all, `login_sso` SSO without providers. Every
+/// other fixture gets the `login` server.
 pub fn info(fixture: &str) -> ServerInfo {
     let (homeserver_url, oidc_issuer, login_flows) = match fixture {
         "login_long" => (
@@ -29,7 +34,8 @@ pub fn info(fixture: &str) -> ServerInfo {
                 },
             ],
         ),
-        "login_oidc" => (
+        "login_oidc" | "qr_waiting" | "qr_code" | "qr_check_code" | "qr_approval"
+        | "qr_unsupported" => (
             HOMESERVER.to_owned(),
             Some("https://account.matrix.org".to_owned()),
             vec![LoginFlow::Password],
@@ -92,6 +98,16 @@ pub fn wrong_credentials() -> ErrorKind {
 /// The failure of a server that cannot be reached.
 pub fn unreachable() -> ErrorKind {
     ErrorKind::Network
+}
+
+/// The failure of a server without QR code sign-in.
+pub fn qr_unsupported() -> ErrorKind {
+    ErrorKind::Other(QR_LOGIN_UNSUPPORTED.to_owned())
+}
+
+/// The payload of the QR code the QR fixtures show: the rendezvous address of the sign-in.
+pub fn qr_payload() -> Vec<u8> {
+    b"https://matrix.org/_matrix/client/unstable/org.matrix.msc4108/rendezvous/gallery".to_vec()
 }
 
 fn provider(id: &str, name: &str) -> SsoProvider {

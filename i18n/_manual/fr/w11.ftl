@@ -135,6 +135,14 @@ w11-sessions-sign-out-title = Confirmer la suppression de ces appareils
 w11-sessions-sign-out-explain = Saisissez le mot de passe de votre compte pour supprimer les appareils sélectionnés.
 w11-sessions-sign-out-failed = Impossible de supprimer les appareils. Réessayez.
 w11-sessions-manage-explain = Votre fournisseur de compte gère ces appareils.
+w11-sessions-link-approval-title = Approuvez la connexion auprès de votre fournisseur de compte
+w11-sessions-link-approval-body = Ouvrez la page d’approbation, approuvez la connexion là-bas, puis revenez ici.
+w11-sessions-link-approval-open = Ouvrir la page d’approbation
+w11-sessions-link-approved = J’ai approuvé la connexion
+w11-sessions-link-done = Le nouvel appareil est connecté.
+w11-sessions-link-needs-cross-signing = Configurez d’abord le chiffrement (signatures croisées) sur cet appareil
+w11-sessions-link-unsupported = Ce serveur d’accueil ne permet pas de lier un appareil par code QR
+w11-sessions-link-failed = Le nouvel appareil n’a pas pu être lié. Réessayez.
 w11-help-version = Version de { $brand } : { $version }
 w11-help-legal = Crédits
 w11-help-source-code = Code source
@@ -514,3 +522,10 @@ w11-sign-out-error-network = Impossible de joindre le serveur. Réessayez.
 # Éditeur de texte enrichi (F66b) : bouton de mode et barre de mise en forme riche.
 w11-composer-rich-mode-toggle = Éditeur de texte enrichi
 w11-composer-format-remove-links = Supprimer les liens
+
+# Connexion par code QR (F67b) : chaînes absentes d'Element.
+w11-auth-qr-code-label = Code QR à scanner avec un autre appareil
+w11-auth-qr-starting = Démarrage…
+w11-auth-qr-syncing = Configuration du chiffrement…
+w11-auth-qr-unsupported = Ce serveur ne prend pas en charge la connexion par code QR
+w11-auth-qr-wrong-code = Le code ne correspond pas

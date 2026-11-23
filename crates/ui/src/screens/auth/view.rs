@@ -12,18 +12,21 @@ use std::sync::Arc;
 use iced::alignment::Horizontal;
 use iced::border::Radius;
 use iced::gradient::Linear;
-use iced::widget::{column, container, image, responsive, row, scrollable, text};
+use iced::widget::{column, container, image, qr_code, responsive, row, scrollable, text};
 use iced::{Background, Border, Color, Element, Length, Padding, Size};
 use lattice_core::api::ErrorKind;
 use lattice_core::api::session::{
-    Account, Password, RegisterRefusal, RegisterStage, ServerInfo, SsoProvider,
+    Account, Password, QR_LOGIN_UNSUPPORTED, QR_LOGIN_WRONG_CHECK_CODE, RegisterRefusal,
+    RegisterStage, ServerInfo, SsoProvider,
 };
 
 use super::forgot::{ForgotStage, forgot_offered};
+use super::qr::QrStage;
 use super::register::sign_up_offered;
 use super::{Message, Method, Picker, State, Step, methods};
 use crate::t;
 use crate::theme::{self, Tokens, fonts};
+use crate::widgets::accessible::labelled;
 use crate::widgets::button;
 use crate::widgets::checkbox::checkbox;
 use crate::widgets::logo;
@@ -47,6 +50,8 @@ const SHORT_HEIGHT: f32 = 768.0;
 /// Space above the card (px): 100 in a tall window, 50 in a short one.
 const TOP_TALL: f32 = 100.0;
 const TOP_SHORT: f32 = 50.0;
+/// Size of one module of the QR code of the QR sign-in (px).
+const QR_CELL_SIZE: f32 = 4.0;
 
 /// Renders the screen. The layout depends on the window size, so it is built in
 /// [`responsive`].
@@ -172,6 +177,7 @@ fn step_body<'a>(state: &'a State, tokens: &Tokens) -> Element<'a, Message> {
         Step::Register => register_form(state, tokens),
         Step::RegisterStage(stage) => stage_view(state, stage, tokens),
         Step::Forgot(stage) => forgot_view(state, stage, tokens),
+        Step::Qr(stage) => qr_view(state, stage, tokens),
     };
     container(body).width(Length::Fill).into()
 }
@@ -239,6 +245,12 @@ fn error_text(kind: &ErrorKind, form: Form) -> String {
         (ErrorKind::Auth, Form::Login) => t!("auth-error-credentials"),
         (ErrorKind::Network, _) => t!("auth-error-network"),
         (ErrorKind::RateLimited { .. }, _) => t!("auth-error-rate-limit"),
+        (ErrorKind::Other(message), _) if message.as_str() == QR_LOGIN_UNSUPPORTED => {
+            t!("w11-auth-qr-unsupported")
+        }
+        (ErrorKind::Other(message), _) if message.as_str() == QR_LOGIN_WRONG_CHECK_CODE => {
+            t!("w11-auth-qr-wrong-code")
+        }
         _ => t!("auth-error-other"),
     }
 }
@@ -340,6 +352,15 @@ fn methods_view<'a>(
             .into();
             buttons.push(create);
         }
+        buttons.push(
+            button::wide(
+                button::Kind::Secondary,
+                &t!("w11-auth-sign-in-qr"),
+                (!busy).then_some(Message::QrLogin),
+                button::Size::Medium,
+            )
+            .into(),
+        );
         return buttons;
     }
     let mut items: Vec<Element<'a, Message>> = Vec::new();
@@ -506,6 +527,107 @@ fn soft_logout<'a>(state: &'a State, account: &Account, tokens: &Tokens) -> Elem
         .into(),
     );
     column(items).spacing(tokens.space.x4).into()
+}
+
+/// The QR sign-in: the code for the other device to scan, the check code it shows, the
+/// confirmation code, then the set-up. Cancel stops the login at every step.
+fn qr_view<'a>(state: &'a State, stage: &'a QrStage, tokens: &Tokens) -> Element<'a, Message> {
+    let secondary = tokens.colors.text_secondary;
+    let mut items: Vec<Element<'a, Message>> = match stage {
+        QrStage::Starting => vec![
+            heading(tokens, t!("w11-auth-sign-in-qr")),
+            spinner_line(tokens, t!("w11-auth-qr-starting")),
+        ],
+        QrStage::Ready => vec![
+            heading(tokens, t!("w11-auth-sign-in-qr")),
+            line(tokens, secondary, t!("w11-auth-qr-instructions")),
+            qr_image(state.qr.as_ref(), tokens),
+            line(tokens, secondary, t!("w11-auth-qr-follow")),
+        ],
+        QrStage::Scanned => {
+            let label = t!("w11-auth-qr-check-label");
+            let ready = state.check_code.len() == 2;
+            let field = text_field(
+                Some(label.as_str()),
+                &state.check_code,
+                "",
+                Message::CheckCodeChanged,
+            )
+            .on_submit(Message::Submit);
+            vec![
+                heading(tokens, t!("w11-auth-qr-check-title")),
+                line(tokens, secondary, t!("w11-auth-qr-check-explainer")),
+                field.width(Length::Fill).into(),
+                button::wide(
+                    button::Kind::Primary,
+                    &t!("auth-continue"),
+                    ready.then_some(Message::Submit),
+                    button::Size::Medium,
+                )
+                .into(),
+            ]
+        }
+        QrStage::Checking => vec![
+            heading(tokens, t!("w11-auth-qr-check-title")),
+            line(tokens, secondary, t!("w11-auth-qr-check-explainer")),
+            working(tokens),
+        ],
+        QrStage::Cancelling => vec![heading(tokens, t!("w11-auth-sign-in-qr")), working(tokens)],
+        QrStage::Approval { user_code } => vec![
+            heading(tokens, t!("w11-auth-qr-approval-title")),
+            line(tokens, secondary, t!("w11-auth-qr-approval-body")),
+            text(user_code.clone())
+                .size(tokens.font.size_heading_sm)
+                .font(fonts::weight(tokens.font.weight_semibold))
+                .color(tokens.colors.text_primary)
+                .into(),
+            spinner_line(tokens, t!("w11-auth-qr-waiting")),
+        ],
+        QrStage::Syncing => vec![
+            heading(tokens, t!("w11-auth-sign-in-qr")),
+            spinner_line(tokens, t!("w11-auth-qr-syncing")),
+        ],
+    };
+    let cancel = (*stage != QrStage::Cancelling).then_some(Message::CancelBrowser);
+    items.push(button::tertiary(&t!("auth-cancel"), cancel).into());
+    column(items).spacing(tokens.space.x4).into()
+}
+
+/// The QR code to scan, centred, dark modules on a light ground whichever way the theme runs.
+/// Nothing when there is no code yet.
+fn qr_image<'a>(data: Option<&'a qr_code::Data>, tokens: &Tokens) -> Element<'a, Message> {
+    let Some(data) = data else {
+        return column![].into();
+    };
+    let ink = tokens.colors.text_primary;
+    let paper = tokens.colors.bg_canvas_default;
+    let (cell, background) = if brightness(ink) < brightness(paper) {
+        (ink, paper)
+    } else {
+        (paper, ink)
+    };
+    let code = qr_code(data)
+        .cell_size(QR_CELL_SIZE)
+        .style(move |_: &iced::Theme| qr_code::Style { cell, background });
+    container(labelled(code, &t!("w11-auth-qr-code-label")))
+        .width(Length::Fill)
+        .center_x(Length::Fill)
+        .into()
+}
+
+/// The sum of the channels of a colour: a rough measure of how light it is.
+fn brightness(color: Color) -> f32 {
+    color.r + color.g + color.b
+}
+
+/// A spinner with a line of text beside it, while a step of the QR sign-in runs.
+fn spinner_line<'a>(tokens: &Tokens, content: String) -> Element<'a, Message> {
+    row![
+        spinner_static(tokens.space.x4),
+        line(tokens, tokens.colors.text_secondary, content),
+    ]
+    .spacing(tokens.space.x2)
+    .into()
 }
 
 /// The text of a refusal of a registration or a password reset.

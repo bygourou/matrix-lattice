@@ -253,16 +253,20 @@ async fn run(
     waiting: &Waiting,
     timeout: Duration,
 ) {
+    // Registered before waiting for the lock, so a cancel sent from now on is not lost, even
+    // while the grant waits for the session lock.
+    let (registration, mut cancelled) = pending.register(request);
     let started = {
         let _guard = lock.lock().await;
-        ctx.client().map(|client| {
-            // Registered before the task starts, so a cancel sent from now on is not lost.
-            let (registration, cancelled) = pending.register(request);
-            waiting.start(request);
-            (client, registration, cancelled)
-        })
+        ctx.client().inspect(|_| waiting.start(request))
     };
-    let Some((client, registration, cancelled)) = started else {
+    let Some(client) = started else {
+        if cancelled.try_recv().is_ok() {
+            // Cancelled while waiting for the lock: the grant never started, and the cancel is
+            // answered as such.
+            ctx.emit(Event::Session(SessionEvt::LoginCancelled { request }));
+            return;
+        }
         tracing::warn!("a QR grant needs a logged-in device");
         ctx.error(Area::Session, Some(request), SessionError::NoClient.kind());
         return;
@@ -832,6 +836,42 @@ mod tests {
 
         assert!(matches!(outcome, Outcome::Cancelled));
         assert!(waiting.is_empty());
+    }
+
+    #[tokio::test]
+    async fn cancel_right_after_the_command_is_not_lost() {
+        let dir = tempfile::tempdir().unwrap();
+        let (ctx, mut rx) = ctx_on(dir.path());
+        let handler = Arc::new(SessionHandler::default());
+        let request = RequestId::next();
+        // The session lock is held, so the grant registers, then waits for the lock.
+        let held = handler.lock.lock().await;
+        let task = {
+            let handler = Arc::clone(&handler);
+            let ctx = ctx.clone();
+            tokio::spawn(async move {
+                handler
+                    .handle(SessionCmd::GrantQrGenerate { request }, &ctx)
+                    .await;
+            })
+        };
+        tokio::task::yield_now().await;
+
+        handler
+            .handle(SessionCmd::CancelLogin { login: request }, &ctx)
+            .await;
+        drop(held);
+
+        let got = await_event(&mut rx, TIMEOUT, |evt| {
+            matches!(
+                evt,
+                Event::Session(SessionEvt::LoginCancelled { request: r }) if *r == request
+            )
+        })
+        .await;
+        assert!(got.is_some(), "the cancel was lost");
+        assert!(task.await.is_ok());
+        assert!(handler.qr_grants.is_empty());
     }
 
     #[tokio::test]
