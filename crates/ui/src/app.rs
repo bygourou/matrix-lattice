@@ -5121,7 +5121,17 @@ pub fn run(core: CoreHandle, host: Host) -> iced::Result {
     .theme(|_: &App| theme::active_iced_theme())
     .subscription(App::subscription)
     .exit_on_close_request(false)
+    .settings(app_settings())
     .run()
+}
+
+/// The application settings: the app id is the window class on X11 and the Wayland `app_id`, so
+/// the shell can match the window to `<APP_ID>.desktop` (taskbar icon, grouping).
+fn app_settings() -> iced::Settings {
+    iced::Settings {
+        id: Some(brand::APP_ID.to_owned()),
+        ..iced::Settings::default()
+    }
 }
 
 /// The main window settings from the start-up settings of the host.

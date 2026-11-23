@@ -1,0 +1,22 @@
+{
+  "version": "1.28.9",
+  "baseUrl": "https://gstreamer.freedesktop.org/data/pkg",
+  "windows": {
+    "installer": "windows/{version}/msvc/gstreamer-1.0-msvc-x86_64-{version}.exe",
+    "sha256": "ce4008705e8c6fe92803535b82fb3d6551e183f438e6ef26682ac4d0aca61076",
+    "root": "C:\\gstreamer\\1.0\\msvc_x86_64"
+  },
+  "macos": {
+    "installers": [
+      {
+        "path": "osx/{version}/gstreamer-1.0-{version}-universal.pkg",
+        "sha256": "05d27c8e9b4374bbcf1788cf1604bb4b1a4bdcbdc13bc37b67d3a225c8aa86a6"
+      },
+      {
+        "path": "osx/{version}/gstreamer-1.0-devel-{version}-universal.pkg",
+        "sha256": "54e27ccc9af096f7f12cff32b6111b7f1b867d968cb8888e80719ad46a97c777"
+      }
+    ],
+    "root": "/Library/Frameworks/GStreamer.framework/Versions/1.0"
+  }
+}

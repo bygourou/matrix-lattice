@@ -1,0 +1,3 @@
+{
+  "beforePackagingCommand": "cargo build --release -p app --locked --features updater"
+}

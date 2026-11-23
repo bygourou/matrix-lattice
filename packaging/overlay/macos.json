@@ -1,0 +1,7 @@
+{
+  "beforePackagingCommand": null,
+  "binariesDir": "{{ROOT}}/stage/bin",
+  "macos": {
+    "frameworks": ["{{ROOT}}/stage/gstreamer/GStreamer.framework"]
+  }
+}
