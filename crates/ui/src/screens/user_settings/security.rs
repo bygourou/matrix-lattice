@@ -15,6 +15,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+use iced::alignment::Vertical;
 use iced::widget::{column, row, text};
 use iced::{Element, Length};
 use lattice_core::api::rooms::{RoomsCmd, RoomsEvt};
@@ -526,6 +527,7 @@ impl State {
                 action,
             ]
             .spacing(tokens.space.x2)
+            .align_y(Vertical::Center)
             .into(),
         ];
         if self.failed.contains(user) {

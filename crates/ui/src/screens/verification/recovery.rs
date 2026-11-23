@@ -12,6 +12,7 @@ use super::{
 use crate::t;
 use crate::theme;
 use crate::widgets::button;
+use crate::widgets::copy_button::copy_button;
 use crate::widgets::error_text::error_text;
 use crate::widgets::text_field::text_field;
 
@@ -140,7 +141,7 @@ fn show_key(state: &State) -> Vec<Element<'_, Message>> {
         hint(t!("w6-recovery-key-intro")),
         text(key.expose().to_owned()).font(Font::MONOSPACE).into(),
         actions(vec![
-            button::secondary(&t!("w6-recovery-copy"), Some(Message::CopyRecoveryKey)).into(),
+            copy_button(key.expose().to_owned()),
             button::secondary(&t!("w6-recovery-save"), Some(Message::SaveRecoveryKey)).into(),
             button::primary(&t!("w6-recovery-done"), Some(Message::Close)).into(),
         ]),

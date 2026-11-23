@@ -393,6 +393,7 @@ w11-room-list-menu-settings = Settings
 
 # Room list header (D2): the icon button of the sort menu, labelled like Element's room options.
 w11-room-list-options = Room options
+w11-room-list-search = Search
 
 # Space settings (F13d), from element-web room_settings|access and room_settings|visibility.
 w11-room-settings-tab-visibility = Visibility
@@ -466,6 +467,7 @@ w11-search-index-disabled = Local index off: encrypted messages are not searched
 w11-search-index-idle = Local index up to date
 w11-search-index-crawling = Indexing history: { $done } of { $total } rooms
 w11-search-index-unreadable = Local index unreadable
+w11-search-index-turn-on = Turn on in Settings
 
 # Notifications panel (F18b), from element-web NotificationPanel.tsx.
 w11-notif-title = Notifications
@@ -765,6 +767,8 @@ w11-create-room-cancel = Cancel
 w11-create-room-confirm = Create room
 w11-create-room-creating = Creating…
 w11-create-room-failed = Could not create the room. Try again.
+w11-create-room-hint-name = Enter a name for the room.
+w11-create-room-hint-address = Enter an address for the public room.
 
 # Start chat dialog (F44b), from element-web's InviteDialog. Element has no en_EN string for the
 # search label, the Go button or the failure line: new keys.
@@ -777,6 +781,7 @@ w11-start-dm-cancel = Cancel
 w11-start-dm-go = Go
 w11-start-dm-failed = Could not start the chat. Try again.
 w11-start-dm-search-failed = Could not search. Try again.
+w11-start-dm-hint = Pick a person from the results.
 
 # Invite dialog (F50): the start-chat dialog in invite mode, from element-web's InviteDialog.
 # The invite line and the toast have no element-web string: new keys.
@@ -787,6 +792,7 @@ w11-invite-in-room = In the room
 w11-invite-invited = Invited
 w11-invite-unpick = Remove { $name }
 w11-invite-failed = Could not invite { $users }. Try again.
+w11-invite-hint = Pick the people to invite.
 w11-invite-done = { $count ->
     [one] Invited 1 person.
    *[other] Invited { $count } people.
@@ -841,6 +847,8 @@ w11-location-cancel = Cancel
 w11-location-share-failed = The location could not be shared. Try again.
 w11-share-room-title = Share room
 w11-share-room-copied = Copied
+w11-copied = Copied
+w11-share-room-creating = Creating link…
 w11-panel-share-room = Share room
 w11-room-list-menu-copy-link = Copy room link
 w11-link-copied = Link copied
@@ -934,7 +942,6 @@ w11-actions-react = React
 w11-reaction-picker-title = Add reaction
 w11-devtools-title = Developer tools
 w11-devtools-back = Back
-w11-devtools-copy = Copy
 w11-devtools-edit = Edit
 w11-devtools-room-id = Room ID: { $id }
 w11-devtools-explore-room-state = Explore room state
@@ -998,4 +1005,3 @@ w11-auth-qr-waiting = Waiting for your other device
 w11-auth-qr-syncing = Setting up encryption…
 w11-auth-qr-unsupported = This homeserver does not support QR code sign-in
 w11-auth-qr-wrong-code = The code didn't match
-w11-error-copy = Copy error

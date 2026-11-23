@@ -1,4 +1,5 @@
 w11-spaces-page-failed = Impossible de charger davantage de salons.
+w11-room-list-search = Rechercher
 w11-upgrade-invites-failed = { $count ->
     [one] 1 membre n’a pas pu être invité dans le nouveau salon
    *[other] { $count } membres n’ont pas pu être invités dans le nouveau salon
@@ -218,6 +219,7 @@ w11-search-index-disabled = Index local désactivé : les messages chiffrés ne
 w11-search-index-idle = Index local à jour
 w11-search-index-crawling = Indexation de l’historique : { $done } salons sur { $total }
 w11-search-index-unreadable = Index local illisible
+w11-search-index-turn-on = Activer dans les paramètres
 
 # Panneau des notifications (F18b), d’après element-web NotificationPanel.tsx.
 w11-notif-loading = Chargement des notifications…
@@ -385,6 +387,8 @@ w11-reset-confirm-devices = Tous les appareils sur lesquels vous êtes connecté
 w11-reset-confirm-action = Réinitialiser l'identité
 w11-banner-verify-description =Bientôt, les appareils non vérifiés ne pourront plus envoyer ni recevoir de messages.
 w11-create-room-failed = Impossible de créer le salon. Réessayez.
+w11-create-room-hint-name = Saisissez un nom pour le salon.
+w11-create-room-hint-address = Saisissez une adresse pour le salon public.
 
 # Boîte de dialogue Démarrer une conversation (F44b), d’après InviteDialog d’element-web. Element n’a pas de chaîne
 # en_EN pour le libellé de recherche, le bouton Aller ni la ligne d’échec : nouvelles clés.
@@ -394,12 +398,14 @@ w11-start-dm-placeholder = Nom ou identifiant Matrix
 w11-start-dm-opening = Ouverture…
 w11-start-dm-failed = Impossible de démarrer la conversation. Réessayez.
 w11-start-dm-search-failed = Impossible de rechercher. Réessayez.
+w11-start-dm-hint = Choisissez une personne dans les résultats.
 
 # Boîte de dialogue d’invitation (F50) : la boîte Démarrer une conversation en mode invitation, d’après InviteDialog
 # d’element-web. La ligne d’invitation et le message éphémère n’ont pas de chaîne element-web : nouvelles clés.
 w11-invite-in-room = Dans le salon
 w11-invite-unpick = Retirer { $name }
 w11-invite-failed = Impossible d’inviter { $users }. Réessayez.
+w11-invite-hint = Choisissez les personnes à inviter.
 w11-invite-done = { $count ->
     [one] 1 personne invitée.
    *[other] { $count } personnes invitées.
@@ -431,6 +437,8 @@ w11-location-invalid = Ce n’est pas un lieu. Utilisez « lat, lon », un lie
 w11-location-share-failed = Le lieu n’a pas pu être partagé. Réessayez.
 w11-share-room-title = Partager le salon
 w11-share-room-copied = Copié
+w11-copied = Copié
+w11-share-room-creating = Création du lien…
 w11-panel-share-room = Partager le salon
 w11-room-list-menu-copy-link = Copier le lien du salon
 w11-keyboard-key-digits = 0-9
@@ -498,7 +506,6 @@ w11-devtools-title = Outils de développement
 w11-devtools-room-id = ID du salon : { $id }
 w11-devtools-type-count = { $event_type } ({ $count })
 w11-devtools-back = Retour
-w11-devtools-copy = Copier
 w11-devtools-edit = Modifier
 w11-devtools-explore-room-state = Explorer l’état du salon
 w11-devtools-explore-account-data = Explorer les données de compte
@@ -539,4 +546,3 @@ w11-auth-qr-starting = Démarrage…
 w11-auth-qr-syncing = Configuration du chiffrement…
 w11-auth-qr-unsupported = Ce serveur ne prend pas en charge la connexion par code QR
 w11-auth-qr-wrong-code = Le code ne correspond pas
-w11-error-copy = Copier l'erreur

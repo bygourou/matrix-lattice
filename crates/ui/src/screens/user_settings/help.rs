@@ -6,6 +6,7 @@
 //! through the core's `OpenUrl` command, and the keyboard link shows the Keyboard tab; both are
 //! handled by [`super::State::update`].
 
+use iced::alignment::Vertical;
 use iced::widget::{column, row, text};
 use iced::{Element, Length};
 
@@ -14,6 +15,7 @@ use crate::host::UpdateOffer;
 use crate::t;
 use crate::theme::{self, Tokens};
 use crate::widgets::button;
+use crate::widgets::copy_button::copy_button;
 
 /// The licence of the app, linked from the Legal section (GNU Affero General Public License v3).
 const LICENCE_URL: &str = "https://www.gnu.org/licenses/agpl-3.0.html";
@@ -97,9 +99,10 @@ pub fn view<'a>(
                 .size(tokens.font.size_root)
                 .color(tokens.colors.text_primary)
                 .width(Length::Fill),
-            button::secondary(&t!("w6-user-settings-copy"), Some(Message::CopyVersion)),
+            copy_button(version_line()),
         ]
         .spacing(tokens.space.x2)
+        .align_y(Vertical::Center)
         .into(),
     ];
     if let Some(status) = update {

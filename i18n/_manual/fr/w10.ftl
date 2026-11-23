@@ -215,6 +215,9 @@ w10-themes-image-invalid = Cette image ne peut pas être utilisée comme thème.
 w10-themes-image-too-large = L’image est trop volumineuse.
 w10-themes-image-preparing = Préparation de l’image…
 w10-themes-image-background-failed = L’image n’a pas pu être enregistrée ; le thème a été ajouté sans elle.
+w10-themes-image-busy = Préparation…
+w10-themes-image-cancelled = Aucune image n’a été choisie.
+w10-themes-image-add-failed = Le thème n’a pas pu être enregistré, l’image n’a donc pas été utilisée.
 
 ## Rageshake (M3)
 # Boîte de dialogue d’envoi des journaux de débogage. Element : clés bug_reporting (en_EN.json), sauf le libellé d’annulation.

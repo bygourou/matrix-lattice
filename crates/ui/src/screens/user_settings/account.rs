@@ -7,6 +7,7 @@
 
 use std::collections::HashMap;
 
+use iced::alignment::Vertical;
 use iced::widget::{column, row, text};
 use iced::{Element, Length};
 use lattice_core::api::session::{
@@ -20,6 +21,7 @@ use crate::theme::{self, Tokens};
 use crate::widgets::avatar::Avatar;
 use crate::widgets::button;
 use crate::widgets::checkbox::checkbox;
+use crate::widgets::copy_button::copy_button;
 use crate::widgets::error_text::error_text;
 use crate::widgets::text_field::text_field;
 
@@ -1075,27 +1077,30 @@ impl State {
 
 /// The user ID, with a button that copies it. Without a user ID, a dash and no copy button.
 fn user_id_row(tokens: &Tokens, own_user: Option<&UserId>) -> Element<'static, Message> {
-    let (id, copy) = match own_user {
-        Some(user) => {
-            let id = user.as_str().to_owned();
-            (id.clone(), Some(Message::Copy(id)))
-        }
-        None => (t!("w6-user-settings-no-user"), None),
+    let id = match own_user {
+        Some(user) => user.as_str().to_owned(),
+        None => t!("w6-user-settings-no-user"),
     };
+    let copy: Option<Element<'static, Message>> =
+        own_user.map(|user| copy_button(user.as_str().to_owned()));
+    let mut value = row![
+        text(id)
+            .size(tokens.font.size_root)
+            .color(tokens.colors.text_primary)
+            .width(Length::Fill),
+    ]
+    .spacing(tokens.space.x2)
+    .align_y(Vertical::Center);
+    if let Some(copy) = copy {
+        value = value.push(copy);
+    }
     column![
         line(
             tokens,
             tokens.colors.text_secondary,
             t!("w6-user-settings-account-user-id"),
         ),
-        row![
-            text(id)
-                .size(tokens.font.size_root)
-                .color(tokens.colors.text_primary)
-                .width(Length::Fill),
-            button::secondary(&t!("w6-user-settings-copy"), copy),
-        ]
-        .spacing(tokens.space.x2),
+        value,
     ]
     .spacing(tokens.space.x2)
     .into()

@@ -7,6 +7,7 @@ pub mod badge;
 pub mod button;
 pub mod checkbox;
 pub mod composer;
+pub mod copy_button;
 pub mod dropdown;
 pub mod emoji_picker;
 pub mod error_text;
