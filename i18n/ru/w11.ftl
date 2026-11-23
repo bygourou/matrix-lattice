@@ -328,6 +328,7 @@ w11-home-explore = Просмотреть публичные комнаты
 w11-home-create-room = Создать комнату
 w11-banner-set-up-description = Защитите себя от потери доступа к зашифрованным сообщениям и данным, создав резервные копии ключей шифрования на вашем сервере.
 w11-banner-enter-key-title = Введите ключ восстановления
+w11-banner-later = Позже
 w11-create-room-title = Создать чат
 w11-create-room-name = Название
 w11-create-room-topic = Тема (опционально)

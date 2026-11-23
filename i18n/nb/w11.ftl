@@ -331,6 +331,7 @@ w11-home-explore = Utforsk offentlige rom
 w11-home-create-room = Opprett en gruppechat
 w11-banner-set-up-description = Beskytt deg mot å miste tilgang til krypterte meldinger og data ved å sikkerhetskopiere krypteringsnøkler på serveren din.
 w11-banner-enter-key-title = Skriv inn gjenopprettingsnøkkel
+w11-banner-later = Senere
 w11-create-room-title = Opprett rom
 w11-create-room-name = Navn
 w11-create-room-topic = Tema (valgfritt)

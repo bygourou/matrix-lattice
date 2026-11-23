@@ -318,6 +318,7 @@ w11-home-send-dm = Send en Direkte Besked
 w11-home-explore = Udforsk offentlige rum
 w11-home-create-room = Opret en gruppechat
 w11-banner-set-up-description = Beskyt dig mod at miste adgangen til krypterede meddelelser og data ved at sikkerhedskopiere krypteringsnøgler på din server.
+w11-banner-later = Senere
 w11-create-room-title = Opret et rum
 w11-create-room-name = Navn
 w11-create-room-topic = Emne (valgfrit)

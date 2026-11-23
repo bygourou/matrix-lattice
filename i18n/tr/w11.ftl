@@ -323,6 +323,7 @@ w11-home-explore = Herkese açık odaları keşfet
 w11-home-create-room = Grup sohbeti başlat
 w11-banner-set-up-description = Şifrelenmiş mesajlarınıza ve verilerinize erişiminizi kaybetmemek için şifreleme anahtarlarınızı sunucunuzda yedekleyin.
 w11-banner-enter-key-title = Kurtarma anahtarını girin
+w11-banner-later = Sonra
 w11-create-room-title = Bir oda oluştur
 w11-create-room-name = İsim
 w11-create-room-topic = Konu (isteğe bağlı)

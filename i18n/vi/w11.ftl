@@ -309,6 +309,7 @@ w11-home-send-dm = Gửi tin nhắn trực tiếp
 w11-home-explore = Khám phá các phòng chung
 w11-home-create-room = Tạo một cuộc trò chuyện nhóm
 w11-banner-set-up-description = Bảo vệ chống mất quyền truy cập vào các tin nhắn và dữ liệu được mã hóa bằng cách sao lưu các khóa mã hóa trên máy chủ của bạn.
+w11-banner-later = Để sau
 w11-create-room-title = Tạo phòng
 w11-create-room-name = Tên
 w11-create-room-topic = Chủ đề (không bắt buộc)

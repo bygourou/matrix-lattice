@@ -379,7 +379,8 @@ w11-spell-no-suggestions = Aucune suggestion
 
 # Résumé de création de salon (D3a), d’après created_and_configured_the_room d’element-web : les événements
 # du créateur d’un nouveau salon regroupés en une seule ligne.
-w11-banner-verify-description = Bientôt, les appareils non vérifiés ne pourront plus envoyer ni recevoir de messages.
+w11-banner-later = Plus tard
+w11-banner-verify-description =Bientôt, les appareils non vérifiés ne pourront plus envoyer ni recevoir de messages.
 w11-create-room-failed = Impossible de créer le salon. Réessayez.
 
 # Boîte de dialogue Démarrer une conversation (F44b), d’après InviteDialog d’element-web. Element n’a pas de chaîne

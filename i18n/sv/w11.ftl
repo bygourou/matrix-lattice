@@ -334,6 +334,7 @@ w11-home-explore = Utforska offentliga rum
 w11-home-create-room = Skapa en gruppchatt
 w11-banner-set-up-description = Skydda mot att förlora åtkomst till krypterade meddelanden och data genom att säkerhetskopiera krypteringsnycklar på din server.
 w11-banner-enter-key-title = Ange återställningsnyckel
+w11-banner-later = Senare
 w11-create-room-title = Skapa ett rum
 w11-create-room-name = Namn
 w11-create-room-topic = Ämne (valfritt)

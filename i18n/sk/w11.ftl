@@ -333,6 +333,7 @@ w11-home-explore = Preskúmať verejné miestnosti
 w11-home-create-room = Vytvoriť skupinovú konverzáciu
 w11-banner-set-up-description = Zabezpečte sa pred stratou šifrovaných správ a údajov zálohovaním šifrovacích kľúčov na vašom serveri.
 w11-banner-enter-key-title = Zadajte kľúč na obnovenie
+w11-banner-later = Neskôr
 w11-create-room-title = Vytvoriť miestnosť
 w11-create-room-name = Názov
 w11-create-room-topic = Téma (voliteľné)

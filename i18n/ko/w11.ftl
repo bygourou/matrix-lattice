@@ -332,6 +332,7 @@ w11-home-explore = 공개 방 살펴보기
 w11-home-create-room = 그룹 대화 생성하기
 w11-banner-set-up-description = 암호화된 메시지와 데이터에 대한 접근 권한을 잃지 않도록 서버에 암호화 키를 백업하여 보호하십시오.
 w11-banner-enter-key-title = 복구 키 확인
+w11-banner-later = 나중에 하기
 w11-create-room-title = 방 생성
 w11-create-room-name = 이름
 w11-create-room-topic = 주제 (선택)

@@ -334,6 +334,7 @@ w11-home-explore = Öffentliche Chats erkunden
 w11-home-create-room = Gruppen Chat erstellen
 w11-banner-set-up-description = Verhindere, den Zugriff auf verschlüsselte Nachrichten und Daten zu verlieren, indem du die Verschlüsselungs-Schlüssel auf deinem Server sicherst.
 w11-banner-enter-key-title = Gib den Wiederherstellungsschlüssel ein
+w11-banner-later = Später
 w11-create-room-title = Chat erstellen
 w11-create-room-name = Name
 w11-create-room-topic = Thema (optional)

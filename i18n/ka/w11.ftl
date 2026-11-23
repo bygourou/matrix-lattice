@@ -263,6 +263,7 @@ w11-room-preview-members =
     }
 w11-timeline-created-and-configured = { $name }ოთახის შექმნა და კონფიგურაცია.
 w11-banner-set-up-description = დაიცავით დაშიფრულ შეტყობინებებსა და მონაცემებზე წვდომის დაკარგვისგან თქვენს სერვერზე დაშიფვრის გასაღებების სარეზერვო ასლის შექმნა.
+w11-banner-later = მოგვიანებით
 w11-create-room-title = ოთახის შექმნა
 w11-create-room-name = სახელი
 w11-create-room-topic = თემა (სურვილისამებრ)

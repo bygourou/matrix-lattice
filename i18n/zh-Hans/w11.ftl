@@ -335,6 +335,7 @@ w11-home-explore = 浏览公共房间
 w11-home-create-room = 创建群聊
 w11-banner-set-up-description = 通过在服务器上备份加密密钥，防止丢失对加密消息和数据的访问权。
 w11-banner-enter-key-title = 输入恢复密钥
+w11-banner-later = 稍后
 w11-create-room-title = 创建房间
 w11-create-room-name = 名称
 w11-create-room-topic = 主题（可选）

@@ -279,6 +279,7 @@ w11-home-send-dm = Envía unha Mensaxe Directa
 w11-home-explore = Explorar Salas Públicas
 w11-home-create-room = Crear unha Conversa en Grupo
 w11-banner-set-up-description = Protección contra a perda do acceso ás mensaxes cifradas e datos facendo unha copia de apoio das chaves no servidor.
+w11-banner-later = Máis tarde
 w11-create-room-title = Crear unha sala
 w11-create-room-name = Nome
 w11-create-room-topic = Asunto (optativo)

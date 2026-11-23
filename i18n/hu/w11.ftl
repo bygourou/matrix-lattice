@@ -324,6 +324,7 @@ w11-home-explore = Nyilvános szobák felfedezése
 w11-home-create-room = Készíts csoportos beszélgetést
 w11-banner-set-up-description = Védekezzen a titkosított üzenetekhez és adatokhoz való hozzáférés elvesztése ellen a titkosítási kulcsok kiszolgálóra történő mentésével.
 w11-banner-enter-key-title = Adja meg a helyreállítási kulcsot
+w11-banner-later = Később
 w11-create-room-title = Szoba létrehozása
 w11-create-room-name = Név
 w11-create-room-topic = Téma (nem kötelező)

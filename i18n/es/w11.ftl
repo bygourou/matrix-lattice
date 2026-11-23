@@ -317,6 +317,7 @@ w11-home-send-dm = Envía un mensaje directo
 w11-home-explore = Explora las salas públicas
 w11-home-create-room = Crea un grupo
 w11-banner-set-up-description = Protéjase contra la pérdida de acceso a los mensajes y datos cifrados haciendo una copia de seguridad de las claves de cifrado en su servidor.
+w11-banner-later = Más tarde
 w11-create-room-title = Crear una sala
 w11-create-room-name = Nombre
 w11-create-room-topic = Asunto (opcional)

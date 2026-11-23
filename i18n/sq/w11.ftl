@@ -309,6 +309,7 @@ w11-home-send-dm = Dërgoni Mesazh të Drejtpërdrejtë
 w11-home-explore = Eksploroni Dhoma Publike
 w11-home-create-room = Krijoni një Fjalosje Grupi
 w11-banner-set-up-description = Mbrohuni kundër humbjes së hyrjes në mesazhe & të dhëna të fshehtëzuara duke kopjeruajtur kyçe fshehtëzimi në shërbyesin tuaj.
+w11-banner-later = Më vonë
 w11-create-room-title = Krijoni një dhomë
 w11-create-room-name = Emër
 w11-create-room-topic = Temë (në daçi)

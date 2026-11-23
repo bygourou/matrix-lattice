@@ -321,6 +321,7 @@ w11-home-explore = Archwilio Ystafelloedd Cyhoeddus
 w11-home-create-room = Creu Sgwrs Grŵp
 w11-banner-set-up-description = Diogelwch rhag colli mynediad i negeseuon a data wedi'u hamgryptio trwy wneud copïau wrth gefn o allweddi amgryptio ar eich gweinydd.
 w11-banner-enter-key-title = Rhowch allwedd adfer
+w11-banner-later = Yn hwyrach
 w11-create-room-title = Creu ystafell
 w11-create-room-name = Enw
 w11-create-room-topic = Pwnc (dewisol)

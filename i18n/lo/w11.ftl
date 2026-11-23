@@ -267,6 +267,7 @@ w11-home-send-dm = ສົ່ງຂໍ້ຄວາມໂດຍກົງ
 w11-home-explore = ສຳຫຼວດຫ້ອງສາທາລະນະ
 w11-home-create-room = ສ້າງກຸ່ມສົນທະນາ
 w11-banner-set-up-description = ປ້ອງກັນການສູນເສຍການເຂົ້າເຖິງຂໍ້ຄວາມ & ຂໍ້ມູນທີ່ຖືກເຂົ້າລະຫັດໂດຍການສໍາຮອງລະຫັດການເຂົ້າລະຫັດຢູ່ໃນເຊີບເວີຂອງທ່ານ.
+w11-banner-later = ຕໍ່ມາ
 w11-create-room-title = ສ້າງຫ້ອງ
 w11-create-room-name = ຊື່
 w11-create-room-topic = ຫົວຂໍ້ (ທາງເລືອກ)

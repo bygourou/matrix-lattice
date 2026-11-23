@@ -246,6 +246,7 @@ w11-home-send-dm = Sendi rektan mesaĝon
 w11-home-explore = Esplori publikajn ĉambrojn
 w11-home-create-room = Krei grupan babilon
 w11-banner-set-up-description = Malhelpu perdon de aliro al ĉifritaj mesaĝoj kaj datumoj per savkopiado de ĉifraj ŝlosiloj al via servilo.
+w11-banner-later = Pli poste
 w11-create-room-title = Krei ĉambron
 w11-create-room-name = Nomo
 w11-create-room-topic = Temo (malnepra)

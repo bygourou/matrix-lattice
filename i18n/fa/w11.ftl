@@ -221,6 +221,7 @@ w11-home-send-dm = ارسال یک پیام مستقیم
 w11-home-explore = جستجوی اتاق‌های عمومی
 w11-home-create-room = ساختن یک گروه
 w11-banner-set-up-description = برای در امان ماندن در برابر از دست‌دادن پیام‌ها و داده‌های رمزشده‌ی خود، از کلید‌های رمزنگاری خود یک نسخه‌ی پشتیبان بر روی سرور قرار دهید.
+w11-banner-later = بعداً
 w11-create-room-name = نام
 w11-create-room-topic = موضوع (اختیاری)
 w11-create-room-encryption = فعال کردن رمزنگاری سرتاسر

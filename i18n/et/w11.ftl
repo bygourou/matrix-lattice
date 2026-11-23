@@ -334,6 +334,7 @@ w11-home-explore = Sirvi avalikke jututubasid
 w11-home-create-room = Loo rühmavestlus
 w11-banner-set-up-description = Tagamaks, et sa ei kaota ligipääsu krüptitud sõnumitele ja andmetele, varunda krüptimisvõtmed oma serveris.
 w11-banner-enter-key-title = Sisesta taastevõti
+w11-banner-later = Hiljem
 w11-create-room-title = Loo jututuba
 w11-create-room-name = Nimi
 w11-create-room-topic = Jututoa teema (kui soovid lisada)

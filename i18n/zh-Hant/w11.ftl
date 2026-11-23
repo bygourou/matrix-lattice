@@ -320,6 +320,7 @@ w11-home-explore = 探索公開聊天室
 w11-home-create-room = 建立群組聊天
 w11-banner-set-up-description = 透過備份您伺服器上的加密金鑰，來防止失去對加密訊息與資料的存取權。
 w11-banner-enter-key-title = 輸入復原金鑰
+w11-banner-later = 稍後
 w11-create-room-title = 建立聊天室
 w11-create-room-name = 名稱
 w11-create-room-topic = 主題（選擇性）
