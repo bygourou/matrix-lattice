@@ -71,16 +71,35 @@ async fn run(ctx: CoreCtx) {
 /// Reads the full status and emits it, unless it equals the last one emitted.
 async fn emit_if_changed(ctx: &CoreCtx, client: &Client, last: &mut Option<CryptoStatus>) {
     let encryption = client.encryption();
-    let status = to_vm(
+    let mut status = to_vm(
         encryption.verification_state().get(),
         encryption.recovery().state(),
         encryption.backups().state(),
         encryption.cross_signing_status().await,
     );
+    // The SDK status says whether this device holds the private keys. A new device of an account
+    // that already has an identity holds none: the account is still set up, and the UI must offer
+    // to verify or enter the recovery key, not to set up recovery again (that fails: the server
+    // already has a backup).
+    if status.cross_signing == CrossSigningStatus::NotSetUp && own_identity_known(client).await {
+        status.cross_signing = CrossSigningStatus::SetUp;
+    }
     if *last != Some(status) {
         *last = Some(status);
         ctx.emit(Event::Crypto(CryptoEvt::Status(status)));
     }
+}
+
+/// Whether the local store knows the account's own cross-signing identity (filled by the keys
+/// query of the first syncs). A store error counts as unknown identity.
+async fn own_identity_known(client: &Client) -> bool {
+    let Some(user_id) = client.user_id() else {
+        return false;
+    };
+    matches!(
+        client.encryption().get_user_identity(user_id).await,
+        Ok(Some(_))
+    )
 }
 
 /// Builds the view-model from the SDK states.
