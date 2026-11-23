@@ -140,6 +140,7 @@ w11-composer-format-italics = נטוי
 w11-composer-format-strikethrough = קו חוצה
 w11-composer-format-inline-code = קוד
 w11-composer-format-quote = ציטוט
+w11-composer-format-code-block = בלוק קוד
 w11-room-list-menu-settings = הגדרות
 w11-room-list-options = אפשרויות חדר
 w11-room-settings-access-title = גישה

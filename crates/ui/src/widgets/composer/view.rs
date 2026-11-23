@@ -22,7 +22,7 @@ use iced::{Alignment, Background, Border, ContentFit, Element, Length, Padding, 
 
 use super::attachments::{AttachmentKind, Chip, MAX_ATTACHMENTS, THUMBNAIL_PX};
 use super::decorations::Severity;
-use super::editor::{self, Mark, MarkShape};
+use super::editor::{self, Mark, MarkShape, StyleColors};
 use super::{Message, State, Stroke, keys};
 use crate::t;
 use crate::theme::{self, Tokens, fonts};
@@ -106,6 +106,8 @@ pub fn view(state: &State, tokens: Arc<Tokens>) -> Element<'_, Message> {
                 .or_else(|| keys::binding(press, is_empty, ctrl_enter))
         })
         .marks(marks(state, &tokens))
+        .styles(state.styles().to_vec())
+        .style_colors(style_colors(&tokens))
         .on_mark_click(|click| Message::DecorationClicked {
             source: click.source,
             id: click.id,
@@ -288,6 +290,17 @@ fn marks(state: &State, tokens: &Tokens) -> Vec<Mark> {
             },
         })
         .collect()
+}
+
+/// The colours of the style ranges: a link is the accent, a quote and a list marker are the
+/// secondary text, and underlines and strikes are the primary text.
+fn style_colors(tokens: &Tokens) -> StyleColors {
+    let colours = &tokens.colors;
+    StyleColors {
+        link: colours.text_action_accent,
+        muted: colours.text_secondary,
+        text: colours.text_primary,
+    }
 }
 
 /// The editor's look for `status`. Its border and background are those of the text field.

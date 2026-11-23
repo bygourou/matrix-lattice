@@ -13,7 +13,7 @@ use ui::host::{SpellChecker, SpellSuggester};
 use ui::screens::call;
 use ui::screens::composer::{Message as ComposerMessage, State};
 use ui::screens::extras;
-use ui::widgets::composer::Message as EditorMessage;
+use ui::widgets::composer::{Message as EditorMessage, RichAction};
 
 use crate::fixtures::screens::composer as fixtures;
 use crate::registry::{Page, PageMsg, PageView};
@@ -25,7 +25,9 @@ use crate::registry::{Page, PageMsg, PageView};
 /// selected in "say hello"), `no_room` (no joined room open: nothing shown), `spelling` (the
 /// spelling popover open on the misspelled "Teh", with its replacements) and `spelling_none` (the
 /// same, for a word with no replacement), `recording` (a voice message recorded: the recording bar
-/// shows in place of the field).
+/// shows in place of the field), `rich_toolbar` (rich mode, the rich format bar shown, "hello"
+/// selected and in bold), `rich_editing` (an edit of a formatted message, in rich mode) and
+/// `rich_replying` (a reply, typed in rich mode).
 pub fn page() -> Page {
     Page {
         name: "composer_area",
@@ -41,6 +43,9 @@ pub fn page() -> Page {
             "spelling",
             "spelling_none",
             "recording",
+            "rich_toolbar",
+            "rich_editing",
+            "rich_replying",
         ],
         build,
     }
@@ -74,6 +79,32 @@ fn build(fixture: &str) -> Box<dyn PageView> {
                 )));
             }
             let _ = state.update(ComposerMessage::ToggleFormatting);
+        }
+        "rich_toolbar" => {
+            let _ = state.update(ComposerMessage::ToggleRich);
+            type_text(&mut state, "say hello");
+            for _ in 0..5 {
+                let _ = state.update(ComposerMessage::Editor(EditorMessage::Edit(
+                    Action::Select(Motion::Left),
+                )));
+            }
+            let _ = state.update(ComposerMessage::RichFormat(RichAction::Bold));
+            let _ = state.update(ComposerMessage::ToggleFormatting);
+        }
+        "rich_editing" => {
+            let _ = state.update(ComposerMessage::ToggleRich);
+            let _ = state.edit(&fixtures::own_formatted_message());
+        }
+        "rich_replying" => {
+            let _ = state.update(ComposerMessage::ToggleRich);
+            let _ = state.reply_to(&fixtures::alice_message());
+            type_text(&mut state, "Doing well, thanks");
+            for _ in 0..6 {
+                let _ = state.update(ComposerMessage::Editor(EditorMessage::Edit(
+                    Action::Select(Motion::Left),
+                )));
+            }
+            let _ = state.update(ComposerMessage::RichFormat(RichAction::Italic));
         }
         _ => {}
     }
@@ -276,6 +307,58 @@ mod tests {
         let log = page.take_log();
         assert!(
             log.iter().any(|line| line.contains("say **hello**")),
+            "{log:?}"
+        );
+    }
+
+    #[test]
+    fn markdown_fixtures_keep_the_markdown_bar() {
+        // The rich bar has text buttons ("Remove links", "1."); the Markdown bar has only icons.
+        for fixture in ["empty", "with_text", "replying", "editing", "formatting"] {
+            let out = dump(fixture);
+            assert!(!out.contains("Remove links"), "{fixture}:\n{out}");
+        }
+    }
+
+    #[test]
+    fn rich_toolbar_shows_the_rich_bar_and_bolds_the_selection() {
+        let out = dump("rich_toolbar");
+        assert!(out.contains("Remove links"), "{out}");
+        assert!(out.contains("1."), "{out}");
+        let mut page = build("rich_toolbar");
+        page.update(&PageMsg::new(Msg::Composer(ComposerMessage::Send)));
+        let log = page.take_log();
+        assert!(
+            log.iter()
+                .any(|line| line.contains("<strong>hello</strong>")),
+            "{log:?}"
+        );
+    }
+
+    #[test]
+    fn rich_editing_shows_the_banner_and_sends_the_formatted_edit() {
+        let out = dump("rich_editing");
+        assert!(out.contains("Editing message"), "{out}");
+        let mut page = build("rich_editing");
+        page.update(&PageMsg::new(Msg::Composer(ComposerMessage::Send)));
+        let log = page.take_log();
+        assert!(
+            log.iter()
+                .any(|line| line.contains("Edit") && line.contains("<strong>Fine</strong>")),
+            "{log:?}"
+        );
+    }
+
+    #[test]
+    fn rich_replying_shows_the_banner_and_sends_the_reply_as_html() {
+        let out = dump("rich_replying");
+        assert!(out.contains("Replying to"), "{out}");
+        assert!(out.contains("Hi, how are you?"), "{out}");
+        let mut page = build("rich_replying");
+        page.update(&PageMsg::new(Msg::Composer(ComposerMessage::Send)));
+        let log = page.take_log();
+        assert!(
+            log.iter().any(|line| line.contains("<em>thanks</em>")),
             "{log:?}"
         );
     }

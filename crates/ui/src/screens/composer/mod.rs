@@ -13,7 +13,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use commands::Slash;
-use iced::widget::{Column, Id, Row, Space, container, operation, text};
+use iced::widget::{Column, Id, Row, Space, button as iced_button, container, operation, text};
 use iced::{Alignment, Background, Border, Element, Length, Point, Rectangle, Subscription, Task};
 use lattice_core::api::extras::ComposerText;
 use lattice_core::api::rooms::{Member, RoomSummary};
@@ -35,14 +35,16 @@ use crate::theme::{self, Tokens};
 use crate::widgets::accessible;
 use crate::widgets::autocomplete;
 use crate::widgets::button;
+use crate::widgets::composer::rich::{ActionState, ActionStates};
 use crate::widgets::composer::{
-    self as editor, Attachment, Decoration, FormatAction, MAX_DECORATIONS, Out, Severity, Stroke,
+    self as editor, Attachment, Decoration, FormatAction, MAX_DECORATIONS, Out, RichAction,
+    Severity, Stroke,
 };
 use crate::widgets::emoji_picker;
-use crate::widgets::icon::{self, Icon};
+use crate::widgets::icon::{self, Icon, IconButtonSize};
 use crate::widgets::media::voice_tile::clock;
 use crate::widgets::menu::{self, ContextMenuState, MENU_WIDTH};
-use crate::widgets::tooltip::Position;
+use crate::widgets::tooltip::{self, Position};
 
 /// Longest excerpt of a replied-to message shown in the banner, in characters.
 const EXCERPT_CHARS: usize = 120;
@@ -355,6 +357,10 @@ pub enum Message {
     ToggleFormatting,
     /// A button of the format bar: applies the format to the selection.
     Format(FormatAction),
+    /// The rich text button: switches the composer between Markdown and rich text (session only).
+    ToggleRich,
+    /// A button of the rich text format bar: applies the action to the selection.
+    RichFormat(RichAction),
     /// The debounce of a draft save ran out: saves the draft when `generation` is still the
     /// current one (see [`State::schedule_draft`]).
     DraftTick(u64),
@@ -582,7 +588,12 @@ impl State {
         let Some(room) = self.room.clone() else {
             return;
         };
-        let text = self.editor.text();
+        // In rich mode the draft keeps the plain text and the HTML, so that it reopens as rich text.
+        let (text, html) = if self.editor.is_rich() {
+            (self.editor.plain_text(), self.editor.rich_html())
+        } else {
+            (self.editor.text(), None)
+        };
         let kind = match &self.mode {
             Mode::Edit { .. } => return,
             Mode::Normal => DraftKind::NewMessage,
@@ -593,7 +604,7 @@ impl State {
             DraftKind::NewMessage if text.is_empty() && attachments.is_empty() => None,
             kind => Some(Draft {
                 text,
-                html: None,
+                html,
                 kind,
                 attachments,
             }),
@@ -711,7 +722,17 @@ impl State {
             return Task::none();
         }
         self.clear_pills();
-        self.editor.set_text(&draft.text);
+        // The draft decides the mode: a draft with HTML reopens as rich text, any other in plain
+        // text (Markdown). Invalid HTML gives the plain text, as a draft without HTML does.
+        self.editor.set_rich(draft.html.is_some());
+        let restored = match draft.html.as_deref() {
+            Some(html) => self.editor.set_rich_html(html).is_ok(),
+            None => false,
+        };
+        if !restored {
+            self.editor.set_rich(false);
+            self.editor.set_text(&draft.text);
+        }
         self.emoticons_from_text();
         self.text_replaced();
         self.recheck_spelling();
@@ -866,24 +887,37 @@ impl State {
         self.mode = Mode::Edit {
             key: event.key.clone(),
         };
-        // The edit is sent in the format of the message it changes: a formatted message stays
-        // formatted (Markdown, the editor has no HTML source mode), a plain one stays plain. The
-        // default format comes back when the edit ends (see `settle_format`).
-        let format = match content.formatted_html {
-            Some(_) => TextFormat::Markdown,
-            None => TextFormat::Plain,
-        };
-        self.editor.set_format(format);
         self.format_pending = true;
         // An edit has no attach menu: the menu would reappear when the edit ends.
         self.attach_open = false;
         self.command_error = None;
-        let text = match content.kind {
-            MessageKind::Emote => format!("{EMOTE_PREFIX}{}", content.body),
-            _ => content.body.clone(),
-        };
         self.clear_pills();
-        self.editor.set_text(&text);
+        // In rich mode a formatted text message is edited as rich text: its HTML fills the editor.
+        // An emote keeps its `/me ` prefix, which the HTML does not have, so it takes the path below.
+        let rich = match content.formatted_html.as_deref() {
+            Some(html) if self.editor.is_rich() && matches!(content.kind, MessageKind::Text) => {
+                self.editor.set_rich_html(html).is_ok()
+            }
+            _ => false,
+        };
+        if !rich {
+            // A message without HTML (or an emote) is edited in the plain text path, whatever the
+            // mode of the composer was: the rich mode goes off here.
+            self.editor.set_rich(false);
+            // The edit is sent in the format of the message it changes: a formatted message stays
+            // formatted (Markdown, the editor has no HTML source mode), a plain one stays plain. The
+            // default format comes back when the edit ends (see `settle_format`).
+            let format = match content.formatted_html {
+                Some(_) => TextFormat::Markdown,
+                None => TextFormat::Plain,
+            };
+            self.editor.set_format(format);
+            let text = match content.kind {
+                MessageKind::Emote => format!("{EMOTE_PREFIX}{}", content.body),
+                _ => content.body.clone(),
+            };
+            self.editor.set_text(&text);
+        }
         self.text_replaced();
         self.recheck_spelling();
         self.answer_autocomplete();
@@ -903,7 +937,12 @@ impl State {
         if self.is_recording()
             && matches!(
                 message,
-                Message::Editor(_) | Message::Send | Message::SendAsMessage | Message::Format(_)
+                Message::Editor(_)
+                    | Message::Send
+                    | Message::SendAsMessage
+                    | Message::Format(_)
+                    | Message::ToggleRich
+                    | Message::RichFormat(_)
             )
         {
             return Task::none();
@@ -984,6 +1023,20 @@ impl State {
             }
             Message::Format(action) => {
                 self.editor.apply_format(action);
+                self.focus_editor()
+            }
+            Message::ToggleRich => {
+                self.editor.set_rich(!self.editor.is_rich());
+                // The text is the same in both modes, but a list marker or a block break may move.
+                self.text_replaced();
+                self.recheck_spelling();
+                // The saved draft changes with the mode (its HTML): the save is scheduled as for a
+                // text change (see the end of `update`).
+                self.text_edited = self.room.is_some();
+                self.focus_editor()
+            }
+            Message::RichFormat(action) => {
+                self.editor.apply_rich(action);
                 self.focus_editor()
             }
             Message::DraftTick(generation) => {
@@ -1187,6 +1240,13 @@ impl State {
             &formatting_label,
             Position::Bottom,
         );
+        let rich_toggle = rich_button(
+            RichGlyph::Text("Aa"),
+            self.editor.is_rich(),
+            (self.editor.is_enabled() && recording.is_none())
+                .then_some(app::Message::Composer(Message::ToggleRich)),
+            &t!("w11-composer-rich-mode-toggle"),
+        );
         let input: Element<'_, app::Message> = match recording {
             Some(recording) => self.recording_bar(recording),
             None => {
@@ -1213,6 +1273,7 @@ impl State {
             .align_y(Alignment::Center)
             .push(input)
             .push(formatting)
+            .push(rich_toggle)
             .push(emoji);
         if let Some(attach) = attach {
             bar = bar.push(attach);
@@ -1253,7 +1314,12 @@ impl State {
             stack = stack.push(self.attach_panel());
         }
         if self.show_formatting {
-            stack = stack.push(format_bar(self.editor.is_enabled()));
+            // In rich mode the rich bar replaces the Markdown one (`rich_states` is `Some` only then).
+            let enabled = self.editor.is_enabled();
+            stack = match self.editor.rich_states() {
+                Some(states) => stack.push(rich_format_bar(states, enabled)),
+                None => stack.push(format_bar(enabled)),
+            };
         }
         stack.push(bar).into()
     }
@@ -1444,6 +1510,15 @@ impl State {
         self.autocomplete.on_text(&text, caret);
         for out in self.autocomplete.take_outbox() {
             self.popup_out(out);
+        }
+        // In rich mode a slash command is not a command (the HTML goes out as it is): no popup.
+        let command = self
+            .autocomplete
+            .trigger()
+            .is_some_and(|trigger| trigger.kind == autocomplete::Kind::Command);
+        if self.editor.is_rich() && command {
+            self.autocomplete
+                .update(autocomplete::Message::Key(autocomplete::Key::Dismiss));
         }
         self.editor.set_autocomplete(self.autocomplete.routing());
     }
@@ -1932,6 +2007,8 @@ impl State {
         let parsed = match self.mode {
             Mode::Edit { .. } => None,
             _ if self.send_unparsed => None,
+            // Rich text is HTML from the model: what it says is sent, never a command.
+            _ if format == TextFormat::Html => None,
             _ => commands::parse(&text, &room, format),
         };
         let mut body = text;
@@ -2031,6 +2108,7 @@ impl State {
     /// message is sent as typed. Only a plain text send links: not a command, not an edit, and
     /// only in Markdown or plain format. A Markdown message gets Markdown links; a plain one is
     /// sent as HTML. `body` is the text sent, the end of the editor text without its prefix.
+    /// Rich text (HTML) is sent as it is.
     fn link_pills(
         &self,
         body: &str,
@@ -2040,6 +2118,7 @@ impl State {
         if body.is_empty()
             || !matches!(kind, TextKind::Text)
             || matches!(self.mode, Mode::Edit { .. })
+            || format == TextFormat::Html
         {
             return None;
         }
@@ -2303,6 +2382,174 @@ fn format_bar<'a>(enabled: bool) -> Element<'a, app::Message> {
             icon,
             ICON_SIZE,
             enabled.then_some(app::Message::Composer(Message::Format(action))),
+            &label,
+        )
+    });
+    Row::with_children(buttons)
+        .spacing(tokens.space.x1)
+        .align_y(Alignment::Center)
+        .into()
+}
+
+/// What a rich text toolbar button shows: an icon of the set, or a short text where the set has no
+/// icon for the action.
+#[derive(Debug, Clone)]
+enum RichGlyph {
+    Icon(Icon),
+    Text(&'static str),
+    /// A translated text, for an action whose glyph would not be understood.
+    Label(String),
+}
+
+/// A button of the rich text toolbar, 28 px square like the round icon buttons. `active` draws it
+/// as on: the selection is in its format, or rich mode is on. `press` is `None` when it is
+/// disabled.
+fn rich_button<'a>(
+    glyph: RichGlyph,
+    active: bool,
+    press: Option<app::Message>,
+    label: &str,
+) -> Element<'a, app::Message> {
+    let tokens = theme::active();
+    let colours = &tokens.colors;
+    let enabled = press.is_some();
+    let colour = if enabled {
+        colours.icon_primary
+    } else {
+        colours.icon_disabled
+    };
+    let content: Element<'a, app::Message> = match glyph {
+        RichGlyph::Icon(icon) => icon::icon(icon, ICON_SIZE, colour),
+        RichGlyph::Text(glyph_text) => text(glyph_text)
+            .size(tokens.font.size_body_sm)
+            .color(colour)
+            .into(),
+        RichGlyph::Label(label) => text(label)
+            .size(tokens.font.size_body_sm)
+            .color(colour)
+            .into(),
+    };
+    let hovered = colours.bg_action_tertiary_hovered;
+    let selected = colours.bg_action_tertiary_selected;
+    let radius = tokens.radius.full;
+    let side = IconButtonSize::Small.side();
+    let trigger = iced_button(container(content).center(Length::Fill))
+        .width(side)
+        .height(side)
+        .padding(0)
+        .on_press_maybe(press)
+        .style(move |_: &iced::Theme, status| {
+            let background = match status {
+                iced_button::Status::Hovered if enabled => Some(Background::Color(hovered)),
+                _ if active => Some(Background::Color(selected)),
+                _ => None,
+            };
+            iced_button::Style {
+                background,
+                text_color: colour,
+                border: Border {
+                    radius: radius.into(),
+                    ..Border::default()
+                },
+                ..iced_button::Style::default()
+            }
+        });
+    tooltip::tooltip(
+        accessible::labelled(trigger, label),
+        label,
+        Position::Bottom,
+    )
+}
+
+/// The rich text format bar (F66b): one button per action of the rich model, above the editor.
+/// A button is active when the selection is in its format, disabled when the action cannot apply.
+fn rich_format_bar<'a>(states: ActionStates, enabled: bool) -> Element<'a, app::Message> {
+    let tokens = theme::active();
+    let press = |state: ActionState, action: RichAction| {
+        (enabled && state != ActionState::Disabled)
+            .then(|| app::Message::Composer(Message::RichFormat(action)))
+    };
+    // Remove links has no state of its own in the model: it always applies (it does nothing
+    // without a link).
+    let actions = [
+        (
+            RichGlyph::Icon(Icon::Bold),
+            states.bold,
+            RichAction::Bold,
+            t!("w11-composer-format-bold"),
+        ),
+        (
+            RichGlyph::Icon(Icon::Italics),
+            states.italic,
+            RichAction::Italic,
+            t!("w11-composer-format-italics"),
+        ),
+        (
+            RichGlyph::Icon(Icon::Strikethrough),
+            states.strike_through,
+            RichAction::Strike,
+            t!("w11-composer-format-strikethrough"),
+        ),
+        (
+            RichGlyph::Text("U"),
+            states.underline,
+            RichAction::Underline,
+            t!("w11-composer-format-underline"),
+        ),
+        (
+            RichGlyph::Icon(Icon::InlineCode),
+            states.inline_code,
+            RichAction::InlineCode,
+            t!("w11-composer-format-inline-code"),
+        ),
+        (
+            RichGlyph::Icon(Icon::Quote),
+            states.quote,
+            RichAction::Quote,
+            t!("w11-composer-format-quote"),
+        ),
+        (
+            RichGlyph::Text("{ }"),
+            states.code_block,
+            RichAction::CodeBlock,
+            t!("w11-composer-format-code-block"),
+        ),
+        (
+            RichGlyph::Text("1."),
+            states.ordered_list,
+            RichAction::OrderedList,
+            t!("w11-composer-format-ordered-list"),
+        ),
+        (
+            RichGlyph::Text("•"),
+            states.unordered_list,
+            RichAction::UnorderedList,
+            t!("w11-composer-format-unordered-list"),
+        ),
+        (
+            RichGlyph::Text("→"),
+            states.indent,
+            RichAction::Indent,
+            t!("w11-composer-format-indent"),
+        ),
+        (
+            RichGlyph::Text("←"),
+            states.unindent,
+            RichAction::Unindent,
+            t!("w11-composer-format-unindent"),
+        ),
+        (
+            RichGlyph::Label(t!("w11-composer-format-remove-links").to_string()),
+            ActionState::Enabled,
+            RichAction::RemoveLinks,
+            t!("w11-composer-format-remove-links"),
+        ),
+    ];
+    let buttons = actions.into_iter().map(|(glyph, state, action, label)| {
+        rich_button(
+            glyph,
+            state == ActionState::Reversed,
+            press(state, action),
             &label,
         )
     });
@@ -4683,6 +4930,193 @@ mod tests {
             ),
             "{cmds:?}"
         );
+    }
+
+    #[test]
+    fn rich_toggle_switches_mode() {
+        let mut state = open();
+        assert!(!state.editor.is_rich());
+        let _ = state.update(Message::ToggleRich);
+        assert!(state.editor.is_rich());
+        let _ = state.update(Message::ToggleRich);
+        assert!(!state.editor.is_rich());
+    }
+
+    #[test]
+    fn rich_format_button_applies_bold() {
+        let mut state = open();
+        let _ = state.update(Message::ToggleRich);
+        type_text(&mut state, "hi");
+        let _ = state.update(Message::Editor(editor::Message::Edit(Action::Select(
+            Motion::Left,
+        ))));
+        let _ = state.update(Message::RichFormat(RichAction::Bold));
+        let html = state.editor.rich_html().unwrap_or_default();
+        assert!(html.contains("<strong>") || html.contains("<b>"), "{html}");
+    }
+
+    #[test]
+    fn rich_send_emits_html_text_command() {
+        let mut state = open();
+        let _ = state.update(Message::ToggleRich);
+        type_text(&mut state, "hi");
+        send(&mut state);
+        let cmds = messages(&mut state);
+        assert!(
+            matches!(
+                cmds.as_slice(),
+                [TimelineCmd::SendText { body, format: TextFormat::Html, kind: TextKind::Text, .. }]
+                    if body.contains("hi")
+            ),
+            "{cmds:?}"
+        );
+    }
+
+    #[test]
+    fn rich_send_skips_slash_commands() {
+        let mut state = open();
+        let _ = state.update(Message::ToggleRich);
+        type_text(&mut state, "/shrug now");
+        send(&mut state);
+        let cmds = messages(&mut state);
+        assert!(
+            matches!(
+                cmds.as_slice(),
+                [TimelineCmd::SendText { body, format: TextFormat::Html, .. }]
+                    if body.contains("/shrug now")
+            ),
+            "{cmds:?}"
+        );
+    }
+
+    #[test]
+    fn rich_draft_saves_html() {
+        let mut state = open();
+        let _ = state.update(Message::ToggleRich);
+        type_text(&mut state, "hi");
+        let _ = timeline(&mut state);
+        state.set_room(Some(RoomId::from("!other:example.org")));
+        let draft = saved_draft(&mut state).expect("the draft has text");
+        assert_eq!(draft.text, "hi");
+        assert!(
+            draft
+                .html
+                .as_deref()
+                .is_some_and(|html| html.contains("hi")),
+            "{draft:?}"
+        );
+    }
+
+    #[test]
+    fn rich_draft_restores_rich_mode() {
+        let mut state = State::default();
+        state.set_room(Some(room()));
+        let request = load_request(&mut state);
+        let draft = Draft {
+            text: "hi".to_owned(),
+            html: Some("<strong>hi</strong>".to_owned()),
+            kind: DraftKind::NewMessage,
+            attachments: Vec::new(),
+        };
+        let _ = state.on_event(&draft_answer(request, &room(), None, Some(draft)));
+        assert!(state.editor.is_rich());
+        assert_eq!(state.editor.text(), "hi");
+    }
+
+    #[test]
+    fn rich_draft_invalid_html_falls_back_to_text() {
+        let mut state = State::default();
+        state.set_room(Some(room()));
+        let request = load_request(&mut state);
+        let draft = Draft {
+            text: "hi".to_owned(),
+            html: Some("a</span>".to_owned()),
+            kind: DraftKind::NewMessage,
+            attachments: Vec::new(),
+        };
+        let _ = state.on_event(&draft_answer(request, &room(), None, Some(draft)));
+        assert!(!state.editor.is_rich());
+        assert_eq!(state.editor.text(), "hi");
+    }
+
+    #[test]
+    fn rich_edit_loads_formatted_html() {
+        let mut state = open();
+        let _ = state.update(Message::ToggleRich);
+        let _ = state.edit(&formatted("$own", "hi", "<strong>hi</strong>"));
+        assert!(state.editor.is_rich());
+        assert_eq!(state.editor.text(), "hi");
+        let html = state.editor.rich_html().unwrap_or_default();
+        assert!(html.contains("hi"), "{html}");
+    }
+
+    #[test]
+    fn markdown_default_unchanged() {
+        let mut state = open();
+        assert!(!state.editor.is_rich());
+        type_text(&mut state, "**hi**");
+        send(&mut state);
+        let cmds = messages(&mut state);
+        assert!(
+            matches!(
+                cmds.as_slice(),
+                [TimelineCmd::SendText { body, format: TextFormat::Markdown, .. }]
+                    if body == "**hi**"
+            ),
+            "{cmds:?}"
+        );
+    }
+
+    #[test]
+    fn rich_edit_of_a_plain_message_keeps_its_format() {
+        let mut state = open();
+        let _ = state.update(Message::ToggleRich);
+        let _ = state.edit(&event("$own", "@em:example.org", "Fine", true));
+        assert!(!state.editor.is_rich());
+        assert_eq!(state.editor.text(), "Fine");
+        send(&mut state);
+        let cmds = messages(&mut state);
+        assert!(
+            matches!(
+                cmds.as_slice(),
+                [TimelineCmd::Edit { body, format: TextFormat::Plain, .. }] if body == "Fine"
+            ),
+            "{cmds:?}"
+        );
+    }
+
+    #[test]
+    fn markdown_draft_restores_as_markdown_in_a_rich_session() {
+        let mut state = State::default();
+        let _ = state.update(Message::ToggleRich);
+        state.set_room(Some(room()));
+        let request = load_request(&mut state);
+        let draft = Draft {
+            text: "**hi**".to_owned(),
+            html: None,
+            kind: DraftKind::NewMessage,
+            attachments: Vec::new(),
+        };
+        let _ = state.on_event(&draft_answer(request, &room(), None, Some(draft)));
+        assert!(!state.editor.is_rich());
+        assert_eq!(state.editor.text(), "**hi**");
+    }
+
+    #[test]
+    fn invalid_html_draft_restores_as_plain_text_in_a_rich_session() {
+        let mut state = State::default();
+        let _ = state.update(Message::ToggleRich);
+        state.set_room(Some(room()));
+        let request = load_request(&mut state);
+        let draft = Draft {
+            text: "hi".to_owned(),
+            html: Some("a</span>".to_owned()),
+            kind: DraftKind::NewMessage,
+            attachments: Vec::new(),
+        };
+        let _ = state.on_event(&draft_answer(request, &room(), None, Some(draft)));
+        assert!(!state.editor.is_rich());
+        assert_eq!(state.editor.text(), "hi");
     }
 
     /// A checker that marks the words `teh` and `wrold` of any text.

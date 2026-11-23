@@ -22,13 +22,20 @@ pub struct Start {
     pub attachments: Vec<(Attachment, Option<Handle>)>,
     /// The decorations the composer starts with, per source, in the order they are set.
     pub decorations: Vec<(&'static str, Vec<Decoration>)>,
+    /// Whether the composer starts in rich mode (its text is then the one of `rich_html`, or
+    /// empty).
+    pub rich: bool,
+    /// The HTML the rich composer starts with, when there is one.
+    pub rich_html: Option<String>,
 }
 
 /// The starting state of the named fixture: `empty` (default), `draft`, `long`, `disabled`,
 /// `multibyte`, `with_images` (an image with its thumbnail, a broken image and a file),
 /// `markdown_off` (plain text by default), `decorated` (a misspelling, a warning and a hint,
-/// on the first lines) and `decorated_scrolled` (the long text, scrolled to its end, with marks
-/// above and below the visible lines).
+/// on the first lines), `decorated_scrolled` (the long text, scrolled to its end, with marks
+/// above and below the visible lines), `rich_empty` (rich mode, nothing typed), `rich_styled`
+/// (every format of the bar, a quote and both lists), `rich_long` (many paragraphs and list
+/// items) and `rich_multibyte` (accents, emoji and CJK inside bold and italic).
 pub fn start(fixture: &str) -> Start {
     let (text, enabled) = match fixture {
         "draft" => (
@@ -63,13 +70,55 @@ pub fn start(fixture: &str) -> Start {
         "decorated_scrolled" => marks(&text, &["Line 2 "], &["Line 13 "], &["Line 14"], &[]),
         _ => Vec::new(),
     };
+    let rich = matches!(
+        fixture,
+        "rich_empty" | "rich_styled" | "rich_long" | "rich_multibyte"
+    );
+    let rich_html = match fixture {
+        "rich_styled" => Some(styled_html()),
+        "rich_long" => Some(long_html()),
+        "rich_multibyte" => Some(multibyte_html()),
+        _ => None,
+    };
     Start {
         text,
         enabled,
         format,
         attachments,
         decorations,
+        rich,
+        rich_html,
     }
+}
+
+/// Every format of the rich bar once, on a line of its own: bold, italic, strike, underline,
+/// inline code and a link; then a quote, an ordered list and a bullet list.
+fn styled_html() -> String {
+    concat!(
+        "<p><strong>bold</strong> <em>italic</em> <del>strike</del> <u>underline</u> ",
+        "<code>inline code</code> <a href=\"https://example.org/\">link</a></p>",
+        "<blockquote><p>A quoted line</p></blockquote>",
+        "<ol><li>first item</li><li>second item</li></ol>",
+        "<ul><li>a bullet</li><li>another bullet</li></ul>",
+    )
+    .to_owned()
+}
+
+/// The long rich draft: thirty paragraphs, then a bullet list of twenty items. It is taller
+/// than the editor shows, so the editor stops at its maximum height and scrolls.
+fn long_html() -> String {
+    let paragraphs = (1..=30).map(|n| {
+        format!("<p>Paragraph {n} of a long draft, with <strong>bold</strong> words.</p>")
+    });
+    let items: String = (1..=20).map(|n| format!("<li>item {n}</li>")).collect();
+    paragraphs
+        .chain(std::iter::once(format!("<ul>{items}</ul>")))
+        .collect()
+}
+
+/// Accents, an emoji and CJK inside bold and italic.
+fn multibyte_html() -> String {
+    "<p><strong>Héllo 👋 日本語</strong> — <em>ça marche ✓ 東京</em></p>".to_owned()
 }
 
 /// The long draft: fourteen numbered lines that wrap in a narrow window.

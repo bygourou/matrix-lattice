@@ -42,15 +42,18 @@ use iced::advanced::mouse;
 use iced::advanced::renderer::{self, Quad, Renderer as _};
 use iced::advanced::text::Renderer as _;
 use iced::advanced::text::editor::{Editor as _, LineEnding};
-use iced::advanced::text::highlighter::{self, PlainText};
+use iced::advanced::text::highlighter::{self, Highlighter, PlainText};
 use iced::advanced::text::{self, LineHeight, Text, Wrapping};
 use iced::advanced::widget::{self, Widget, operation};
 use iced::advanced::{Shell, text as core_text};
+use iced::font::{Style as FontStyle, Weight};
 use iced::widget::text_editor::{Binding, Catalog, Cursor, Edit, Status, Style, StyleFn};
 use iced::{
     Border, Color, Event, Font, Length, Padding, Pixels, Point, Rectangle, Size, Theme, Vector,
     keyboard, window,
 };
+
+use super::rich::{self, StyleKind};
 
 pub use iced::widget::text_editor::Action;
 
@@ -88,10 +91,27 @@ pub enum MarkShape {
     Underline,
     /// A zigzag underline, in the colour of the mark.
     Squiggle,
+    /// A straight line through the middle of the text, in the colour of the mark.
+    Strike,
     /// A filled background behind the text, with corners of `radius`. It is drawn under the
     /// text.
     Chip { fill: Color, radius: f32 },
 }
+
+/// The colours of the style ranges, from the tokens (see `view.rs`). The default colours are
+/// for an editor without style ranges.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct StyleColors {
+    /// The colour of a link.
+    pub link: Color,
+    /// The colour of a quote and of a list marker.
+    pub muted: Color,
+    /// The colour of underlines and strikes.
+    pub text: Color,
+}
+
+/// The source of the marks that paint style ranges. Those marks are never clicked.
+const STYLE_SOURCE: &str = "rich";
 
 /// A left click on a [`Mark`] that did not drag.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -110,6 +130,9 @@ pub struct Content(RefCell<Internal>);
 
 struct Internal {
     editor: Engine,
+    /// Whether the last draw with style ranges left formats on the lines. The lines are reset
+    /// once, by a draw with no style ranges, so that none is drawn when there are none.
+    styled: bool,
 }
 
 impl Content {
@@ -122,6 +145,7 @@ impl Content {
     pub fn with_text(text: &str) -> Self {
         Self(RefCell::new(Internal {
             editor: Engine::with_text(text),
+            styled: false,
         }))
     }
 
@@ -237,6 +261,8 @@ pub struct TextEditor<'a, Message> {
     key_binding: Option<KeyBinding<'a, Message>>,
     on_edit: Option<Box<dyn Fn(Action) -> Message + 'a>>,
     marks: Vec<Mark>,
+    styles: Vec<rich::Style>,
+    style_colors: StyleColors,
     on_mark_click: Option<Box<dyn Fn(MarkClick) -> Message + 'a>>,
     last_status: Option<Status>,
 }
@@ -266,6 +292,8 @@ impl<'a, Message> TextEditor<'a, Message> {
             key_binding: None,
             on_edit: None,
             marks: Vec::new(),
+            styles: Vec::new(),
+            style_colors: StyleColors::default(),
             on_mark_click: None,
             last_status: None,
         }
@@ -361,6 +389,21 @@ impl<'a, Message> TextEditor<'a, Message> {
     /// Sets the decorations to paint, replacing the previous ones.
     pub fn marks(mut self, marks: Vec<Mark>) -> Self {
         self.marks = marks;
+        self
+    }
+
+    /// Sets the style ranges of the text, replacing the previous ones. Bold, italic, code, link,
+    /// quote and list marker change the font or the colour of their text; strike and underline
+    /// are painted as marks. Overlapping kinds apply together. The ranges are byte ranges of the
+    /// text, as [`rich::Style`] has them.
+    pub fn styles(mut self, styles: Vec<rich::Style>) -> Self {
+        self.styles = styles;
+        self
+    }
+
+    /// Sets the colours the style ranges are painted with (see [`StyleColors`]).
+    pub fn style_colors(mut self, colors: StyleColors) -> Self {
+        self.style_colors = colors;
         self
     }
 
@@ -521,6 +564,14 @@ fn mark_quads(mark: &Mark, rect: Rectangle) -> Vec<MarkQuad> {
             radius: 0.0,
             color: mark.color,
         }],
+        MarkShape::Strike => vec![MarkQuad {
+            bounds: Rectangle::new(
+                Point::new(rect.x, rect.y + (rect.height - UNDERLINE_THICKNESS) / 2.0),
+                Size::new(rect.width, UNDERLINE_THICKNESS),
+            ),
+            radius: 0.0,
+            color: mark.color,
+        }],
         MarkShape::Squiggle => {
             // At most SQUIGGLE_MAX_SEGMENTS quads per segment: a very long segment gets a coarser
             // zigzag rather than one quad per SQUIGGLE_STEP. Each segment is one visible line of
@@ -565,6 +616,192 @@ fn paint_mark(renderer: &mut iced::Renderer, mark: &Mark, rect: Rectangle) {
             quad.color,
         );
     }
+}
+
+/// The emphasis of a span of text: the style kinds that cover it, merged. Strike and underline
+/// are marks, so they are not in it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct Emphasis {
+    bold: bool,
+    italic: bool,
+    code: bool,
+    link: bool,
+    muted: bool,
+}
+
+impl Emphasis {
+    /// The emphasis that `kind` adds to its text.
+    fn of(kind: StyleKind) -> Self {
+        let mut emphasis = Self::default();
+        match kind {
+            StyleKind::Bold => emphasis.bold = true,
+            StyleKind::Italic => emphasis.italic = true,
+            StyleKind::Code => emphasis.code = true,
+            StyleKind::Link => emphasis.link = true,
+            StyleKind::Quote | StyleKind::ListMarker => emphasis.muted = true,
+            StyleKind::Strike | StyleKind::Underline => {}
+        }
+        emphasis
+    }
+
+    /// The emphasis of two kinds that both cover the same text.
+    fn merge(self, other: Self) -> Self {
+        Self {
+            bold: self.bold || other.bold,
+            italic: self.italic || other.italic,
+            code: self.code || other.code,
+            link: self.link || other.link,
+            muted: self.muted || other.muted,
+        }
+    }
+
+    /// The format of this emphasis over the editor's font `base`. A link colour wins over the
+    /// muted one. Code uses the system monospace family, as the rich text widget does.
+    fn format(self, base: Font, colors: &StyleColors) -> highlighter::Format<Font> {
+        let font = (self.bold || self.italic || self.code).then_some(Font {
+            family: if self.code {
+                Font::MONOSPACE.family
+            } else {
+                base.family
+            },
+            weight: if self.bold { Weight::Bold } else { base.weight },
+            stretch: base.stretch,
+            style: if self.italic {
+                FontStyle::Italic
+            } else {
+                base.style
+            },
+        });
+        let color = if self.link {
+            Some(colors.link)
+        } else if self.muted {
+            Some(colors.muted)
+        } else {
+            None
+        };
+        highlighter::Format { color, font }
+    }
+}
+
+/// The pieces of `line` with an emphasis, as byte ranges relative to the line, in order.
+/// `line` starts at byte `start` of the text. A style is cut at the ends of the line, and its
+/// bounds move down to a character boundary. Pieces without emphasis are left out.
+fn line_spans(styles: &[rich::Style], line: &str, start: usize) -> Vec<(Range<usize>, Emphasis)> {
+    let end = start + line.len();
+    let ranges: Vec<(Range<usize>, Emphasis)> = styles
+        .iter()
+        .filter_map(|style| {
+            let emphasis = Emphasis::of(style.kind);
+            let from = style.start.max(start);
+            let to = style.end.min(end);
+            if emphasis == Emphasis::default() || from >= to {
+                return None;
+            }
+            let from = floor_boundary(line, from - start);
+            let to = floor_boundary(line, to - start);
+            (from < to).then_some((from..to, emphasis))
+        })
+        .collect();
+
+    let mut cuts = vec![0, line.len()];
+    for (range, _) in &ranges {
+        cuts.push(range.start);
+        cuts.push(range.end);
+    }
+    cuts.sort_unstable();
+    cuts.dedup();
+
+    cuts.windows(2)
+        .filter_map(|pair| {
+            let piece = pair[0]..pair[1];
+            let emphasis = ranges
+                .iter()
+                .filter(|(range, _)| range.start <= piece.start && piece.end <= range.end)
+                .fold(Emphasis::default(), |sum, (_, kind)| sum.merge(*kind));
+            (emphasis != Emphasis::default()).then_some((piece, emphasis))
+        })
+        .collect()
+}
+
+/// The largest character boundary of `text` that is at most `at`.
+fn floor_boundary(text: &str, at: usize) -> usize {
+    let mut at = at.min(text.len());
+    while !text.is_char_boundary(at) {
+        at -= 1;
+    }
+    at
+}
+
+/// Whether the lines may still hold formats after a draw: with style ranges they do, and without
+/// them until the draw reached the last of the `lines` (`reached` lines were highlighted).
+fn stays_styled(styles_empty: bool, reached: usize, lines: usize) -> bool {
+    !styles_empty || reached < lines
+}
+
+/// Highlights the style ranges line by line, for the editor's draw. A highlighter is made for
+/// each draw and starts at the first line, so it counts the lines and the bytes before them.
+struct StyleHighlighter {
+    styles: Vec<rich::Style>,
+    line: usize,
+    start: usize,
+}
+
+impl Highlighter for StyleHighlighter {
+    type Settings = Vec<rich::Style>;
+    type Highlight = Emphasis;
+
+    type Iterator<'a> = std::vec::IntoIter<(Range<usize>, Emphasis)>;
+
+    fn new(settings: &Self::Settings) -> Self {
+        Self {
+            styles: settings.clone(),
+            line: 0,
+            start: 0,
+        }
+    }
+
+    fn update(&mut self, new_settings: &Self::Settings) {
+        self.styles.clone_from(new_settings);
+    }
+
+    fn change_line(&mut self, _line: usize) {
+        // Every draw starts at the first line, so there is no earlier state to keep.
+    }
+
+    fn highlight_line(&mut self, line: &str) -> Self::Iterator<'_> {
+        let spans = line_spans(&self.styles, line, self.start);
+        // The lines are separated by one `\n`, which the composer keeps (see `normalise_paste`).
+        self.start += line.len() + 1;
+        self.line += 1;
+        spans.into_iter()
+    }
+
+    fn current_line(&self) -> usize {
+        self.line
+    }
+}
+
+/// The marks that paint the underline and strike style ranges, in the colours of `colors`.
+/// Their ids are the indexes of the ranges, and their source is not clickable.
+fn style_marks(styles: &[rich::Style], colors: &StyleColors) -> Vec<Mark> {
+    styles
+        .iter()
+        .enumerate()
+        .filter_map(|(index, style)| {
+            let shape = match style.kind {
+                StyleKind::Underline => MarkShape::Underline,
+                StyleKind::Strike => MarkShape::Strike,
+                _ => return None,
+            };
+            Some(Mark {
+                source: STYLE_SOURCE,
+                id: index as u64,
+                range: style.start..style.end,
+                color: colors.text,
+                shape,
+            })
+        })
+        .collect()
 }
 
 /// The state of a [`TextEditor`].
@@ -882,9 +1119,21 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for TextEditor<'_, Message>
             .font
             .unwrap_or_else(|| core_text::Renderer::default_font(renderer));
 
-        internal.editor.highlight(font, &mut PlainText, |_: &()| {
-            highlighter::Format::default()
-        });
+        // Without style ranges, nothing is highlighted, unless the formats of an earlier draw are
+        // still on the lines: then the draws reset them. The editor only highlights the lines up
+        // to the last visible one, so the reset is kept up until a draw has reached the last line.
+        if !self.styles.is_empty() || internal.styled {
+            let lines = internal.editor.line_count();
+            let mut highlighter = StyleHighlighter::new(&self.styles);
+            let colors = self.style_colors;
+            internal
+                .editor
+                .highlight(font, &mut highlighter, |emphasis: &Emphasis| {
+                    emphasis.format(font, &colors)
+                });
+            internal.styled =
+                stays_styled(self.styles.is_empty(), highlighter.current_line(), lines);
+        }
 
         let style = Catalog::style(
             theme,
@@ -926,19 +1175,29 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for TextEditor<'_, Message>
             }
         } else {
             let translation = text_bounds.position() - Point::ORIGIN;
-            let segments = if self.marks.is_empty() {
+            // The style marks follow the decorations, so their indexes are past `self.marks`.
+            // They are painted here and never clicked: `mark_under` reads `self.marks` only.
+            let styled = style_marks(&self.styles, &self.style_colors);
+            let joined: Vec<Mark>;
+            let marks: &[Mark] = if styled.is_empty() {
+                &self.marks
+            } else {
+                joined = self.marks.iter().cloned().chain(styled).collect();
+                &joined
+            };
+            let segments = if marks.is_empty() {
                 Vec::new()
             } else {
-                mark_segments(internal.editor.buffer(), &self.marks)
+                mark_segments(internal.editor.buffer(), marks)
             };
-            let is_chip = |index: usize| matches!(self.marks[index].shape, MarkShape::Chip { .. });
+            let is_chip = |index: usize| matches!(marks[index].shape, MarkShape::Chip { .. });
 
             // Chips go under the text, in the same draw pass and without a layer: a layer is
             // composited above the primitives drawn before it, which would hide the text. Each
             // chip is clipped to the text bounds by hand instead.
             for (index, rect) in segments.iter().filter(|(index, _)| is_chip(*index)) {
                 if let Some(clipped) = (*rect + translation).intersection(&text_bounds) {
-                    paint_mark(renderer, &self.marks[*index], clipped);
+                    paint_mark(renderer, &marks[*index], clipped);
                 }
             }
 
@@ -951,7 +1210,7 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for TextEditor<'_, Message>
 
             renderer.with_layer(text_bounds, |renderer| {
                 for (index, rect) in segments.iter().filter(|(index, _)| !is_chip(*index)) {
-                    paint_mark(renderer, &self.marks[*index], *rect + translation);
+                    paint_mark(renderer, &marks[*index], *rect + translation);
                 }
             });
         }
@@ -1290,6 +1549,193 @@ mod tests {
                 radius: 0.0,
                 color: Color::BLACK,
             }]
+        );
+    }
+
+    #[test]
+    fn a_strike_is_a_line_through_the_middle_of_its_segment() {
+        let rect = Rectangle::new(Point::new(10.0, 20.0), Size::new(40.0, 18.0));
+        let quads = mark_quads(&mark(MarkShape::Strike), rect);
+        assert_eq!(
+            quads,
+            vec![MarkQuad {
+                bounds: Rectangle::new(
+                    Point::new(10.0, 28.25),
+                    Size::new(40.0, UNDERLINE_THICKNESS),
+                ),
+                radius: 0.0,
+                color: Color::BLACK,
+            }]
+        );
+    }
+
+    #[test]
+    fn cleared_styles_reset_every_line_before_the_draws_stop() {
+        // Styles on: the lines keep their formats.
+        assert!(stays_styled(false, 0, 40));
+        // Styles cleared: the draw showed the first 20 lines of 40, so the rest keeps its formats.
+        assert!(stays_styled(true, 20, 40));
+        // Styles cleared and the last line reached: nothing is left to reset.
+        assert!(!stays_styled(true, 40, 40));
+    }
+
+    fn style(start: usize, end: usize, kind: StyleKind) -> rich::Style {
+        rich::Style { start, end, kind }
+    }
+
+    fn emphasis(of: &[StyleKind]) -> Emphasis {
+        of.iter().fold(Emphasis::default(), |sum, kind| {
+            sum.merge(Emphasis::of(*kind))
+        })
+    }
+
+    #[test]
+    fn no_style_or_no_text_gives_no_spans() {
+        assert!(line_spans(&[], "abc", 0).is_empty());
+        assert!(line_spans(&[style(0, 3, StyleKind::Bold)], "", 0).is_empty());
+        assert!(line_spans(&[style(0, 2, StyleKind::Strike)], "ab", 0).is_empty());
+        assert!(line_spans(&[style(0, 2, StyleKind::Underline)], "ab", 0).is_empty());
+    }
+
+    #[test]
+    fn bold_covers_its_bytes_of_the_line() {
+        let bold = emphasis(&[StyleKind::Bold]);
+        assert_eq!(
+            line_spans(&[style(3, 5, StyleKind::Bold)], "ab cd", 0),
+            vec![(3..5, bold)]
+        );
+    }
+
+    #[test]
+    fn overlapping_bold_and_italic_merge_where_both_cover() {
+        let styles = [style(0, 6, StyleKind::Bold), style(2, 4, StyleKind::Italic)];
+        assert_eq!(
+            line_spans(&styles, "abcdef", 0),
+            vec![
+                (0..2, emphasis(&[StyleKind::Bold])),
+                (2..4, emphasis(&[StyleKind::Bold, StyleKind::Italic])),
+                (4..6, emphasis(&[StyleKind::Bold])),
+            ]
+        );
+    }
+
+    #[test]
+    fn multibyte_ranges_are_byte_offsets_of_the_line() {
+        // The line starts at byte 10 of the text; "本語" is bytes 6..9 of the line.
+        let styles = [style(16, 19, StyleKind::Bold)];
+        assert_eq!(
+            line_spans(&styles, "日本語", 10),
+            vec![(6..9, emphasis(&[StyleKind::Bold]))]
+        );
+    }
+
+    #[test]
+    fn a_range_that_starts_inside_a_character_moves_down_to_its_start() {
+        // Bytes 1..4 of "日本" begin inside 日 and end inside 本: they become 0..3.
+        assert_eq!(
+            line_spans(&[style(1, 4, StyleKind::Bold)], "日本", 0),
+            vec![(0..3, emphasis(&[StyleKind::Bold]))]
+        );
+    }
+
+    #[test]
+    fn a_range_across_two_lines_is_cut_for_each_line() {
+        // The text is "ab\ncd"; bold on bytes 1..4 covers "b\nc".
+        let styles = [style(1, 4, StyleKind::Bold)];
+        let bold = emphasis(&[StyleKind::Bold]);
+        assert_eq!(line_spans(&styles, "ab", 0), vec![(1..2, bold)]);
+        assert_eq!(line_spans(&styles, "cd", 3), vec![(0..1, bold)]);
+    }
+
+    #[test]
+    fn the_highlighter_gives_each_line_its_own_spans() {
+        let settings = vec![style(1, 4, StyleKind::Bold)];
+        let mut highlighter = StyleHighlighter::new(&settings);
+        let first: Vec<_> = highlighter.highlight_line("ab").collect();
+        let second: Vec<_> = highlighter.highlight_line("cd").collect();
+        let bold = emphasis(&[StyleKind::Bold]);
+        assert_eq!(first, vec![(1..2, bold)]);
+        assert_eq!(second, vec![(0..1, bold)]);
+        assert_eq!(highlighter.current_line(), 2);
+    }
+
+    #[test]
+    fn a_link_colour_wins_over_the_muted_one_and_plain_text_has_no_format() {
+        let colors = StyleColors {
+            link: Color::BLACK,
+            muted: Color::WHITE,
+            text: Color::BLACK,
+        };
+        let base = Font::default();
+        let link = emphasis(&[StyleKind::Link, StyleKind::Quote]).format(base, &colors);
+        assert_eq!(
+            link,
+            highlighter::Format {
+                color: Some(Color::BLACK),
+                font: None,
+            }
+        );
+        let quote = emphasis(&[StyleKind::ListMarker]).format(base, &colors);
+        assert_eq!(quote.color, Some(Color::WHITE));
+        assert_eq!(
+            Emphasis::default().format(base, &colors),
+            highlighter::Format::default()
+        );
+    }
+
+    #[test]
+    fn bold_and_italic_change_the_font_and_code_is_monospace() {
+        let colors = StyleColors::default();
+        let base = Font::default();
+        let both = emphasis(&[StyleKind::Bold, StyleKind::Italic]).format(base, &colors);
+        assert_eq!(
+            both.font,
+            Some(Font {
+                weight: Weight::Bold,
+                style: FontStyle::Italic,
+                ..base
+            })
+        );
+        let code = emphasis(&[StyleKind::Code]).format(base, &colors);
+        assert_eq!(
+            code.font,
+            Some(Font {
+                family: Font::MONOSPACE.family,
+                ..base
+            })
+        );
+    }
+
+    #[test]
+    fn underline_and_strike_are_marks_in_the_text_colour() {
+        let colors = StyleColors {
+            link: Color::BLACK,
+            muted: Color::BLACK,
+            text: Color::WHITE,
+        };
+        let styles = [
+            style(0, 2, StyleKind::Bold),
+            style(1, 3, StyleKind::Underline),
+            style(4, 5, StyleKind::Strike),
+        ];
+        assert_eq!(
+            style_marks(&styles, &colors),
+            vec![
+                Mark {
+                    source: STYLE_SOURCE,
+                    id: 1,
+                    range: 1..3,
+                    color: Color::WHITE,
+                    shape: MarkShape::Underline,
+                },
+                Mark {
+                    source: STYLE_SOURCE,
+                    id: 2,
+                    range: 4..5,
+                    color: Color::WHITE,
+                    shape: MarkShape::Strike,
+                },
+            ]
         );
     }
 }

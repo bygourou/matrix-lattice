@@ -20,7 +20,8 @@ use crate::fixtures::widgets::composer::start;
 use crate::registry::{Page, PageMsg, PageView};
 
 /// The page, with fixtures `empty` (default), `draft`, `long`, `disabled`, `multibyte`,
-/// `with_images`, `markdown_off`, `decorated` and `decorated_scrolled`.
+/// `with_images`, `markdown_off`, `decorated`, `decorated_scrolled` and the rich mode ones:
+/// `rich_empty`, `rich_styled`, `rich_long` and `rich_multibyte`.
 pub fn page() -> Page {
     Page {
         name: "composer",
@@ -34,6 +35,10 @@ pub fn page() -> Page {
             "markdown_off",
             "decorated",
             "decorated_scrolled",
+            "rich_empty",
+            "rich_styled",
+            "rich_long",
+            "rich_multibyte",
         ],
         build,
     }
@@ -74,6 +79,13 @@ impl ComposerPage {
         state.set_text(&start.text);
         state.set_format(start.format);
         let mut log = Vec::new();
+        if let Some(html) = &start.rich_html {
+            if let Err(err) = state.set_rich_html(html) {
+                log.push(format!("Rejected: {err}"));
+            }
+        } else if start.rich {
+            state.set_rich(true);
+        }
         for (attachment, thumbnail) in start.attachments {
             // The fixtures give their thumbnails ready: there is no runtime to run the decode.
             let added = match thumbnail {
@@ -234,6 +246,7 @@ mod tests {
     use iced::widget::text_editor::{Action, Edit};
     use iced::{Padding, Pixels};
     use lattice_core::api::timeline::TextFormat;
+    use ui::widgets::composer::rich::StyleKind;
     use ui::widgets::composer::{attachment_remove_id, editor_id};
 
     use super::*;
@@ -502,6 +515,97 @@ mod tests {
     #[test]
     fn long_text_stops_at_eight_lines() {
         assert_height("long", 8.0);
+    }
+
+    const RICH: [&str; 4] = ["rich_empty", "rich_styled", "rich_long", "rich_multibyte"];
+
+    /// The text of every styled range of `kind` in the composer of `fixture`.
+    fn styled(fixture: &str, kind: StyleKind) -> Vec<String> {
+        let page = ComposerPage::new(fixture);
+        let text = page.state.text();
+        page.state
+            .styles()
+            .iter()
+            .filter(|style| style.kind == kind)
+            .map(|style| text[style.start..style.end].to_owned())
+            .collect()
+    }
+
+    #[test]
+    fn rich_fixtures_start_in_rich_mode_and_show_the_counts() {
+        for fixture in RICH {
+            assert!(ComposerPage::new(fixture).state.is_rich(), "{fixture}");
+            let out = dump(fixture);
+            assert!(out.contains("Edit last requested: 0"), "{fixture}:\n{out}");
+            assert!(out.contains("Paste requested: 0"), "{fixture}:\n{out}");
+        }
+    }
+
+    #[test]
+    fn markdown_fixtures_stay_out_of_rich_mode() {
+        for fixture in FIXTURES {
+            assert!(!ComposerPage::new(fixture).state.is_rich(), "{fixture}");
+        }
+    }
+
+    #[test]
+    fn rich_empty_has_no_text_and_no_html() {
+        let page = ComposerPage::new("rich_empty");
+        assert!(page.state.text().is_empty());
+        assert_eq!(page.state.rich_html(), None);
+    }
+
+    #[test]
+    fn rich_styled_has_each_format_on_its_text() {
+        let page = ComposerPage::new("rich_styled");
+        let text = page.state.text();
+        for word in [
+            "bold",
+            "italic",
+            "strike",
+            "underline",
+            "inline code",
+            "link",
+            "A quoted line",
+            "first item",
+            "a bullet",
+        ] {
+            assert!(text.contains(word), "{text}");
+        }
+        assert_eq!(styled("rich_styled", StyleKind::Bold), ["bold"]);
+        assert_eq!(styled("rich_styled", StyleKind::Italic), ["italic"]);
+        assert_eq!(styled("rich_styled", StyleKind::Strike), ["strike"]);
+        assert_eq!(styled("rich_styled", StyleKind::Underline), ["underline"]);
+        assert_eq!(styled("rich_styled", StyleKind::Code), ["inline code"]);
+        assert_eq!(styled("rich_styled", StyleKind::Link), ["link"]);
+        assert!(
+            styled("rich_styled", StyleKind::Quote)
+                .iter()
+                .any(|quoted| quoted.contains("A quoted line")),
+            "{text}"
+        );
+        assert!(!styled("rich_styled", StyleKind::ListMarker).is_empty());
+    }
+
+    #[test]
+    fn rich_long_stops_at_eight_lines_and_keeps_its_last_items() {
+        assert_height("rich_long", 8.0);
+        let page = ComposerPage::new("rich_long");
+        let text = page.state.text();
+        assert!(text.contains("Paragraph 30"), "{text}");
+        assert!(text.contains("item 20"), "{text}");
+    }
+
+    #[test]
+    fn rich_multibyte_keeps_accents_emoji_and_cjk_in_their_style() {
+        assert_eq!(
+            styled("rich_multibyte", StyleKind::Bold),
+            ["Héllo 👋 日本語"]
+        );
+        assert_eq!(
+            styled("rich_multibyte", StyleKind::Italic),
+            ["ça marche ✓ 東京"]
+        );
     }
 
     fn anchor() -> iced::Rectangle {

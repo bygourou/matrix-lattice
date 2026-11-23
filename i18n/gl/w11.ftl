@@ -149,6 +149,7 @@ w11-composer-format-strikethrough = Sobrescrito
 w11-composer-format-inline-code = Código
 w11-composer-format-quote = Cita
 w11-composer-format-insert-link = Escribir ligazón
+w11-composer-format-code-block = Bloque de código
 w11-room-list-menu-settings = Axustes
 w11-room-list-options = Opcións da Sala
 w11-room-settings-access-title = Acceder
