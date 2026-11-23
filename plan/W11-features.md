@@ -674,3 +674,6 @@ platform): small commits, expect main merged back often.
   mentions/pills in rich mode (RichModel has no insert_mention), no SVG icons for 8 toolbar buttons (text glyphs).
 - [ ] **F67 QR login and dehydrated devices** (1.12 per MSC4108 as the SDK supports it; 4.13
   behind a setting).
+  F67a done (core): SessionCmd::{LoginQrGenerate,LoginQrScan,QrLoginCheckCode}, SessionEvt::QrLoginProgress, session/qr_login.rs;
+  notes plan/sdk-notes/qrlogin.md. NOT verified live: testing/ Synapse lacks MSC4108 rendezvous config (needs W9), MAS device_code
+  metadata unverified. Left: F67b UI (login screen QR + check code), F67c grant from an existing device, F67d dehydrated devices.

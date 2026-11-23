@@ -9,6 +9,7 @@ mod login;
 mod loopback;
 mod oidc;
 mod presence;
+mod qr_login;
 mod register;
 mod reset;
 mod restore;
@@ -40,6 +41,8 @@ pub struct SessionHandler {
     lock: SessionLock,
     /// The browser logins waiting for the user, so `CancelLogin` can reach them.
     pending: PendingLogins,
+    /// The check codes the QR logins of this device wait for, so `QrLoginCheckCode` can reach them.
+    qr_checks: qr_login::CheckCodes,
     /// The password registration waiting for the user's answer to its next stage. Locked after
     /// `lock`, never the other way round.
     registration: tokio::sync::Mutex<Option<register::Pending>>,
@@ -109,6 +112,39 @@ impl AreaHandler for SessionHandler {
                     browser_login::LOGIN_TIMEOUT,
                 )
                 .await;
+            }
+            SessionCmd::LoginQrGenerate {
+                request,
+                homeserver_url,
+            } => {
+                qr_login::login_qr_generate(
+                    request,
+                    homeserver_url,
+                    ctx,
+                    &self.lock,
+                    &self.pending,
+                    &self.qr_checks,
+                )
+                .await;
+            }
+            SessionCmd::LoginQrScan {
+                request,
+                homeserver_url,
+                qr,
+            } => {
+                qr_login::login_qr_scan(
+                    request,
+                    homeserver_url,
+                    qr,
+                    ctx,
+                    &self.lock,
+                    &self.pending,
+                    &self.qr_checks,
+                )
+                .await;
+            }
+            SessionCmd::QrLoginCheckCode { login, code } => {
+                qr_login::check_code(login, code, &self.qr_checks).await;
             }
             SessionCmd::ReauthOidc { request } => {
                 oidc::reauth_oidc(

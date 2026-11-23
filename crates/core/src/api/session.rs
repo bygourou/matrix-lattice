@@ -89,10 +89,41 @@ pub enum SessionCmd {
         /// for a sign-in.
         sign_up: bool,
     },
-    /// Cancels a browser login in progress. The cancelled login is answered with
+    /// Logs this device in by showing a QR code for another device to scan (MSC4108). The core
+    /// answers with [`SessionEvt::QrLoginProgress`] events, then [`SessionEvt::LoggedIn`],
+    /// [`SessionEvt::LoginCancelled`] or an error. Progress [`QrLoginProgress::QrScanned`] is
+    /// followed by the check code to send with [`SessionCmd::QrLoginCheckCode`].
+    LoginQrGenerate {
+        /// Echoed back in the answer.
+        request: RequestId,
+        /// The homeserver URL from [`ServerInfo::homeserver_url`].
+        homeserver_url: String,
+    },
+    /// Logs this device in by scanning the QR code shown by another device (MSC4108). Same
+    /// answers as [`SessionCmd::LoginQrGenerate`], with [`QrLoginProgress::ShowCheckCode`] for
+    /// the code to show to the other device. An unreadable `qr` is answered with an error.
+    LoginQrScan {
+        /// Echoed back in the answer.
+        request: RequestId,
+        /// The homeserver URL from [`ServerInfo::homeserver_url`].
+        homeserver_url: String,
+        /// The raw bytes read from the QR code, as the QR decoder returns them.
+        qr: Vec<u8>,
+    },
+    /// Sends the check code typed by the user to a [`SessionCmd::LoginQrGenerate`] waiting for
+    /// it. No answer: a code for an unknown or finished login is ignored, and a code above 99
+    /// (check codes are two digits) is ignored too, so the login keeps waiting for a valid one.
+    QrLoginCheckCode {
+        /// The `request` of the `LoginQrGenerate` waiting for the code.
+        login: RequestId,
+        /// The code shown on the other device, 0 to 99.
+        code: u8,
+    },
+    /// Cancels a browser or QR login in progress. The cancelled login is answered with
     /// [`SessionEvt::LoginCancelled`]; cancelling nothing is a no-op.
     CancelLogin {
-        /// The `request` of the `LoginSso` or `LoginOidc` to cancel.
+        /// The `request` of the `LoginSso`, `LoginOidc`, `LoginQrGenerate` or `LoginQrScan` to
+        /// cancel.
         login: RequestId,
     },
     /// Logs out of the current session and erases its local data. The answer is [`SessionEvt::LoggedOut`].
@@ -273,6 +304,49 @@ pub enum SessionCmd {
     },
 }
 
+/// Error message of a QR login that the homeserver does not support (no MSC4108 rendezvous, or no
+/// device authorization grant). Sent as `ErrorKind::Other` with this exact text, so the UI can say
+/// "not supported by this server".
+pub const QR_LOGIN_UNSUPPORTED: &str = "QR login is not supported by this server";
+
+/// Error message of a QR code this client cannot read: bad bytes, or a protocol version it does not
+/// support. Sent as `ErrorKind::Other` with this exact text.
+pub const QR_LOGIN_INVALID_CODE: &str = "invalid QR code";
+
+/// Error message of a QR login whose check code did not match the one shown on the other device.
+/// Sent as `ErrorKind::Other` with this exact text.
+pub const QR_LOGIN_WRONG_CHECK_CODE: &str = "the check code does not match";
+
+/// Steps of a QR login (MSC4108), in [`SessionEvt::QrLoginProgress`] order. The last step of a
+/// successful login is followed by [`SessionEvt::LoggedIn`], not by a progress event.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum QrLoginProgress {
+    /// The login has started.
+    Starting,
+    /// This device shows the QR code: draw `data` as a QR code (`qr_code::Data::new`), the bytes
+    /// the other device scans.
+    QrReady {
+        /// The QR code bytes.
+        data: Vec<u8>,
+    },
+    /// The other device scanned our QR code. The check code is typed in by the user, then sent
+    /// with [`SessionCmd::QrLoginCheckCode`].
+    QrScanned,
+    /// This device scanned the other device's QR code: show `code` to the user, who types it on
+    /// the other device to confirm the link.
+    ShowCheckCode {
+        /// The check code to show.
+        code: u8,
+    },
+    /// Waiting for the approval on the other device (the device authorization grant).
+    WaitingForApproval {
+        /// The code to enter on the approval page.
+        user_code: String,
+    },
+    /// Fetching the encryption secrets from the other device.
+    SyncingSecrets,
+}
+
 /// Events from the session area.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum SessionEvt {
@@ -334,6 +408,13 @@ pub enum SessionEvt {
     LoginCancelled {
         /// The login request.
         request: RequestId,
+    },
+    /// A step of the QR login [`SessionCmd::LoginQrGenerate`] or [`SessionCmd::LoginQrScan`].
+    QrLoginProgress {
+        /// The login request.
+        request: RequestId,
+        /// The step reached.
+        progress: QrLoginProgress,
     },
     /// The session ended and its local data (keyring entries, store) is gone.
     LoggedOut {
