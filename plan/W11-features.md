@@ -655,10 +655,19 @@ platform): small commits, expect main merged back often.
   F65a fix round 2: walk stops at the first counting end, pages of 100, 20 s timeout, an aborted check
   restarts the list. Gap: a poll with more than 20 pages (2000+ votes) keeps the SDK view (SDK drops the
   end sender; a server filter on m.poll.end would miss ends in encrypted rooms).
+  Fix round 3 (final review of 63ec98b found no high issue): too-many-pages is not re-walked, drop-triggered
+  restarts capped at 3 per poll (aborts count too: 3 teardown aborts mid-read freeze the shown verdict).
   F65b done (ui): QR code (iced qr_code, cell 4) under the link in Share room; edit history shows a word
   diff (LCS, 500-word cap, line breaks kept) of each plain version against the previous one: inserts
   green and underlined, deletes red and struck. Gaps: versions with formatting are not diffed (they keep
   their formatting); the dump cannot see the QR or the diff spans (tests use has_qr and word_diff).
 - [ ] **F66 Rich text composer** (5.7) on the `wysiwyg` crate; Markdown mode stays the default.
+  F66a done (ui, not wired): widgets/composer/rich.rs, `RichModel` over wysiwyg `ComposerModel<String>`
+  (byte offsets; Utf16String is not importable without a widestring dep), display text + style ranges from
+  the model HTML, `sync_text(old,new)` -> text/styles/caret, formatting toggles, action states, message_html.
+  Notes: plan/sdk-notes/wysiwyg.md. Left (F66b): wire into screens/composer (toggle beside the Markdown
+  format bar; label "w11-composer-mode-rich-text" is taken by the Markdown bar), render styles in the
+  editor fork, send as TextFormat::Html (core sanitises, strips body, lists m.mentions: no contract change),
+  drafts, edit/reply, gallery, tools/e2e.
 - [ ] **F67 QR login and dehydrated devices** (1.12 per MSC4108 as the SDK supports it; 4.13
   behind a setting).

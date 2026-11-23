@@ -186,10 +186,22 @@ pub(super) async fn end_is_valid(room: &Room, poll: &SdkEventId, creator: &SdkUs
     }
 }
 
+/// The most restarts one poll may cause through checks dropped unsettled. Past it, the poll keeps
+/// the verdict shown and is not checked again, so a check that panics cannot loop the list.
+const MAX_DROP_RESTARTS: u32 = 3;
+
 /// The verdicts on the polls of the lists of a registry. A poll is checked once: its verdict
 /// is kept, and every snapshot and diff after it reads it.
 #[derive(Clone, Debug, Default)]
-pub(super) struct PollEnds(Arc<Mutex<HashMap<OwnedEventId, Check>>>);
+pub(super) struct PollEnds(Arc<Mutex<Book>>);
+
+/// The verdicts, and the checks dropped unsettled per poll.
+#[derive(Debug, Default)]
+struct Book {
+    checks: HashMap<OwnedEventId, Check>,
+    /// How many checks of each poll were dropped unsettled.
+    dropped: HashMap<OwnedEventId, u32>,
+}
 
 #[derive(Clone, Copy, Debug)]
 enum Check {
@@ -200,14 +212,14 @@ enum Check {
 }
 
 impl PollEnds {
-    fn book(&self) -> MutexGuard<'_, HashMap<OwnedEventId, Check>> {
+    fn book(&self) -> MutexGuard<'_, Book> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Whether the ends of `poll` count, as last checked. While a check runs, the verdict
     /// shown before it. `None` when there is none.
     pub(super) fn verdict(&self, poll: &SdkEventId) -> Option<bool> {
-        match self.book().get(poll) {
+        match self.book().checks.get(poll) {
             Some(Check::Running { previous }) => *previous,
             Some(Check::Done(valid)) => Some(*valid),
             None => None,
@@ -219,38 +231,65 @@ impl PollEnds {
     /// `recheck` is set. A taken poll is not taken again until its claim is settled or released.
     fn claim(&self, poll: &SdkEventId, recheck: bool) -> Option<Option<bool>> {
         let mut book = self.book();
-        let previous = match book.get(poll) {
+        let previous = match book.checks.get(poll) {
             None => None,
             Some(Check::Done(false)) if recheck => Some(false),
             Some(Check::Done(_) | Check::Running { .. }) => return None,
         };
-        book.insert(poll.to_owned(), Check::Running { previous });
+        book.checks
+            .insert(poll.to_owned(), Check::Running { previous });
         Some(previous)
     }
 
     /// Keeps `valid` as the verdict on `poll`.
     pub(super) fn store(&self, poll: &SdkEventId, valid: bool) {
-        self.book().insert(poll.to_owned(), Check::Done(valid));
+        self.book()
+            .checks
+            .insert(poll.to_owned(), Check::Done(valid));
     }
 
     /// Gives back the claim on `poll` without a new verdict. The verdict shown before it stays;
     /// with none, the poll has no verdict and the next snapshot or diff checks it again.
     fn release(&self, poll: &SdkEventId, previous: Option<bool>) {
+        give_back(&mut self.book(), poll, previous);
+    }
+
+    /// Records a check of `poll` dropped unsettled and returns whether the list should restart.
+    /// The claim is given back and the list restarts, up to `MAX_DROP_RESTARTS` times. After
+    /// that the poll keeps the verdict shown, as an unreadable end does, and is not checked again.
+    fn dropped(&self, poll: &SdkEventId, previous: Option<bool>) -> bool {
         let mut book = self.book();
-        match previous {
-            Some(valid) => {
-                book.insert(poll.to_owned(), Check::Done(valid));
-            }
-            None => {
-                book.remove(poll);
-            }
+        let drops = {
+            let count = book.dropped.entry(poll.to_owned()).or_insert(0);
+            *count += 1;
+            *count
+        };
+        if drops > MAX_DROP_RESTARTS {
+            book.checks
+                .insert(poll.to_owned(), Check::Done(previous.unwrap_or(true)));
+            return false;
+        }
+        give_back(&mut book, poll, previous);
+        true
+    }
+}
+
+/// Puts back the verdict shown before a check of `poll`, or none when there was none.
+fn give_back(book: &mut Book, poll: &SdkEventId, previous: Option<bool>) {
+    match previous {
+        Some(valid) => {
+            book.checks.insert(poll.to_owned(), Check::Done(valid));
+        }
+        None => {
+            book.checks.remove(poll);
         }
     }
 }
 
 /// A check of one poll, taken by `PollEnds::claim`. Settled with a verdict, it keeps the
-/// verdict. Dropped unsettled (the task was aborted), it gives the claim back and asks the list
-/// to scan again, so the poll is checked by the producer that replaces the aborted one.
+/// verdict. Dropped unsettled (the task was aborted or panicked), it gives the claim back and asks
+/// the list to scan again, so the poll is checked by the producer that replaces the aborted one;
+/// `PollEnds::dropped` bounds how often.
 struct Claim {
     ends: PollEnds,
     poll: OwnedEventId,
@@ -281,8 +320,7 @@ impl Claim {
 
 impl Drop for Claim {
     fn drop(&mut self) {
-        if !self.settled {
-            self.ends.release(&self.poll, self.previous);
+        if !self.settled && self.ends.dropped(&self.poll, self.previous) {
             (self.restart)();
         }
     }
@@ -379,10 +417,16 @@ async fn check(room: Room, creator: OwnedUserId, claim: Claim) {
     conclude(claim, outcome);
 }
 
-/// Keeps the verdict of a finished read, or gives the claim back when the read failed.
+/// Keeps the verdict of a finished read, or gives the claim back when the read failed. A poll
+/// past `MAX_PAGES` is not judged: it keeps the verdict shown, so it is not checked again.
 fn conclude(claim: Claim, outcome: Result<bool, CheckError>) {
     match outcome {
         Ok(valid) => claim.settle(valid),
+        Err(CheckError::TooManyPages) => {
+            tracing::warn!("poll ends not judged, the verdict shown is kept");
+            let shown = claim.previous.unwrap_or(true);
+            claim.settle(shown);
+        }
         Err(err) => {
             tracing::warn!(error = ?err, "poll ends not read, no verdict is kept");
             claim.fail();
@@ -392,7 +436,7 @@ fn conclude(claim: Claim, outcome: Result<bool, CheckError>) {
 
 #[cfg(test)]
 mod tests {
-    use std::cell::Cell;
+    use std::cell::{Cell, RefCell};
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     use matrix_sdk::deserialized_responses::{
@@ -561,6 +605,55 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn walk_threads_the_next_token_through_the_pages() {
+        let creator = user_id!("@alice:localhost");
+        let requested = RefCell::new(Vec::new());
+        let closed = walk(
+            |from| {
+                let next = match from.as_deref() {
+                    None => page(vec![plain(end_by("@bob:localhost"))], Some("2")),
+                    Some("2") => page(vec![plain(end_by("@bob:localhost"))], Some("3")),
+                    Some("3") => page(vec![plain(end_by("@bob:localhost"))], None),
+                    Some(other) => unreachable!("token {other} was not handed out"),
+                };
+                requested.borrow_mut().push(from);
+                async move { Ok(next) }
+            },
+            creator,
+            |_| false,
+        )
+        .await;
+        // Every end is refused, so the walk reads to the last page and keeps the refusal.
+        assert!(matches!(closed, Ok(false)));
+        assert_eq!(
+            *requested.borrow(),
+            vec![None, Some("2".to_owned()), Some("3".to_owned())]
+        );
+    }
+
+    #[tokio::test]
+    async fn walk_returns_a_read_error_at_once() {
+        let creator = user_id!("@alice:localhost");
+        let calls = Cell::new(0);
+        let result = walk(
+            |from| {
+                calls.set(calls.get() + 1);
+                let next = if from.is_none() {
+                    Ok(page(vec![plain(end_by("@bob:localhost"))], Some("2")))
+                } else {
+                    Err(CheckError::Timeout)
+                };
+                async move { next }
+            },
+            creator,
+            |_| false,
+        )
+        .await;
+        assert!(matches!(result, Err(CheckError::Timeout)));
+        assert_eq!(calls.get(), 2);
+    }
+
+    #[tokio::test]
     async fn walk_gives_up_past_max_pages() {
         let creator = user_id!("@alice:localhost");
         let calls = Cell::new(0);
@@ -656,6 +749,52 @@ mod tests {
         let (claim, restarts) = counted_claim(&ends, poll, previous);
         drop(claim);
         assert_eq!(restarts.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn too_many_pages_keeps_the_shown_verdict_and_is_not_retried() {
+        let ends = PollEnds::default();
+        let poll = event_id!("$poll:localhost");
+        let previous = ends.claim(poll, false).expect("taken");
+        let (claim, restarts) = counted_claim(&ends, poll, previous);
+        conclude(claim, Err(CheckError::TooManyPages));
+        assert_eq!(restarts.load(Ordering::SeqCst), 0);
+        assert_eq!(ends.verdict(poll), Some(true));
+        assert_eq!(ends.claim(poll, false), None);
+        assert_eq!(ends.claim(poll, true), None);
+    }
+
+    #[test]
+    fn repeated_drops_stop_restarting_the_list() {
+        let ends = PollEnds::default();
+        let poll = event_id!("$poll:localhost");
+        let mut restarts = 0;
+        // Four checks dropped unsettled, as a check that panics on every run would.
+        for _ in 0..4 {
+            let previous = ends.claim(poll, false).expect("taken");
+            let (claim, counter) = counted_claim(&ends, poll, previous);
+            drop(claim);
+            restarts += counter.load(Ordering::SeqCst);
+        }
+        // Three drops restart the list; the fourth keeps the SDK view and is not claimed again.
+        assert_eq!(restarts, 3);
+        assert_eq!(ends.verdict(poll), Some(true));
+        assert_eq!(ends.claim(poll, false), None);
+    }
+
+    #[test]
+    fn repeated_drops_keep_a_refused_verdict_shown() {
+        let ends = PollEnds::default();
+        let poll = event_id!("$poll:localhost");
+        ends.store(poll, false);
+        for _ in 0..=MAX_DROP_RESTARTS {
+            let previous = ends.claim(poll, true).expect("taken");
+            let (claim, _restarts) = counted_claim(&ends, poll, previous);
+            drop(claim);
+        }
+        assert_eq!(ends.verdict(poll), Some(false));
+        // A scan of a snapshot does not recheck a refused poll.
+        assert_eq!(ends.claim(poll, false), None);
     }
 
     #[test]
