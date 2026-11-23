@@ -22,6 +22,7 @@ w11-account-cancel = لغو
 w11-account-profile-title = پروفایل
 w11-account-name-save = ذخیره
 w11-account-emails-title = آدرس ایمیل
+w11-account-phones-title = شماره تلفن
 w11-account-email-remove = حذف کن
 w11-account-email-removing = در حال حذف…
 w11-account-email-add = افزودن

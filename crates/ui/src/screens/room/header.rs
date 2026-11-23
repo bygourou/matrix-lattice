@@ -74,6 +74,8 @@ pub fn view<'a, M: Clone + 'a>(
             .wrapping(Wrapping::None);
         heading = heading.push(topic);
     }
+    // The name column takes the free width and clips at its edge, so a long name stops before
+    // the call buttons (iced has no ellipsis, the clip cuts the glyph at the edge).
     let heading = container(heading).width(Length::Fill).clip(true);
     let identity = row![avatar, heading]
         .spacing(tokens.space.x3)
@@ -125,16 +127,20 @@ pub fn view<'a, M: Clone + 'a>(
         .spacing(tokens.space.x2)
         .align_y(Vertical::Center);
 
-    let bar = container(row![identity, actions].align_y(Vertical::Center))
-        .width(Length::Fill)
-        .height(Length::Fixed(HEADER_HEIGHT - RULE_THICKNESS))
-        .padding(Padding {
-            top: 0.0,
-            right: tokens.space.x3,
-            bottom: 0.0,
-            left: tokens.space.x3 + tokens.space.x1_5,
-        })
-        .align_y(Vertical::Center);
+    let bar = container(
+        row![identity, actions]
+            .spacing(tokens.space.x2)
+            .align_y(Vertical::Center),
+    )
+    .width(Length::Fill)
+    .height(Length::Fixed(HEADER_HEIGHT - RULE_THICKNESS))
+    .padding(Padding {
+        top: 0.0,
+        right: tokens.space.x3,
+        bottom: 0.0,
+        left: tokens.space.x3 + tokens.space.x1_5,
+    })
+    .align_y(Vertical::Center);
     let rule_colour = colors.separator_primary;
     let rule = container(
         space()

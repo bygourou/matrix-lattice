@@ -29,6 +29,7 @@ w11-account-saving = U tijeku je spremanje…
 w11-account-profile-title = Profil
 w11-account-name-save = Spremi
 w11-account-emails-title = E-adrese
+w11-account-phones-title = Telefonski brojevi
 w11-account-email-remove = Ukloni
 w11-account-email-removing = U tijeku je uklanjanje…
 w11-account-email-add = Dodaj

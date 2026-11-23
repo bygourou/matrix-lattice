@@ -29,6 +29,7 @@ w11-account-saving = Sparar …
 w11-account-profile-title = Profil
 w11-account-name-save = Spara
 w11-account-emails-title = E-postadresser
+w11-account-phones-title = Telefonnummer
 w11-account-email-remove = Ta bort
 w11-account-email-removing = Tar bort…
 w11-account-email-add = Lägg till

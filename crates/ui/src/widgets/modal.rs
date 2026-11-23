@@ -17,7 +17,9 @@
 
 use iced::alignment::{Horizontal, Vertical};
 use iced::widget::button::{self as button_style, Status};
-use iced::widget::{Button, Space, column, container, mouse_area, opaque, row, stack, text};
+use iced::widget::{
+    Button, Space, column, container, mouse_area, opaque, responsive, row, scrollable, stack, text,
+};
 use iced::{Background, Border, Color, Element, Length};
 
 use super::accessible;
@@ -35,6 +37,12 @@ const RING: f32 = 10.0;
 
 /// Alpha of the scrim: Element's backdrop, `gray_1400` at 30%.
 const SCRIM_ALPHA: f32 = 0.3;
+
+/// Tallest the body can get before it scrolls (px). The title and the buttons stay in view.
+const BODY_MAX_HEIGHT: f32 = 360.0;
+
+/// Average width of a label glyph, in em. Estimates whether the buttons fit side by side.
+const GLYPH_EM: f32 = 0.6;
 
 /// Glyph size of the close button (px).
 const CLOSE_SIZE: f32 = 20.0;
@@ -190,7 +198,14 @@ fn dialog_box<'a, M: Clone + 'a>(dialog: Dialog<'a, M>, on_dismiss: Option<M>) -
         title.into()
     };
 
-    let heading = column![header, dialog.body].spacing(space.x6);
+    let body = container(
+        scrollable(dialog.body)
+            .width(Length::Fill)
+            .height(Length::Shrink),
+    )
+    .width(Length::Fill)
+    .max_height(BODY_MAX_HEIGHT);
+    let heading = column![header, body].spacing(space.x6);
     let content: Element<'a, M> =
         match button_row(dialog.secondary, dialog.primary, dialog.destructive_primary) {
             Some(buttons) => column![heading, buttons].spacing(space.x8).into(),
@@ -273,8 +288,8 @@ fn close_trigger<'a, M: Clone + 'a>(on_press: Option<M>) -> Button<'a, M> {
         })
 }
 
-/// The buttons, right-aligned: the secondary one, then the primary one. `None` when there are
-/// no buttons.
+/// The buttons of the dialog, or `None` when there are none. They are laid out for the width
+/// of the box at view time (see [`buttons_in`]).
 fn button_row<'a, M: Clone + 'a>(
     secondary: Option<(String, Option<M>)>,
     primary: Option<(String, Option<M>)>,
@@ -283,21 +298,85 @@ fn button_row<'a, M: Clone + 'a>(
     if secondary.is_none() && primary.is_none() {
         return None;
     }
-    let spacing = theme::active().space.x4;
-    let mut buttons = row![Space::new().width(Length::Fill)]
-        .spacing(spacing)
-        .align_y(Vertical::Center);
-    if let Some((label, message)) = secondary {
-        buttons = buttons.push(button::secondary(&label, message));
+    Some(
+        responsive(move |size| {
+            buttons_in(size.width, secondary.clone(), primary.clone(), destructive)
+        })
+        .height(Length::Shrink)
+        .into(),
+    )
+}
+
+/// The buttons for a box `width` px wide: side by side, right-aligned, the secondary one then
+/// the primary one, when they fit; otherwise stacked full width, the primary one first (as
+/// Element does). Labels never wrap.
+fn buttons_in<'a, M: Clone + 'a>(
+    width: f32,
+    secondary: Option<(String, Option<M>)>,
+    primary: Option<(String, Option<M>)>,
+    destructive: bool,
+) -> Element<'a, M> {
+    let tokens = theme::active();
+    let spacing = tokens.space.x4;
+    let labels: Vec<&str> = secondary
+        .iter()
+        .chain(primary.iter())
+        .map(|(label, _)| label.as_str())
+        .collect();
+    let primary_kind = if destructive {
+        button::Kind::DestructivePrimary
+    } else {
+        button::Kind::Primary
+    };
+
+    if buttons_fit(&labels, width, &tokens) {
+        let mut buttons = row![Space::new().width(Length::Fill)]
+            .spacing(spacing)
+            .align_y(Vertical::Center);
+        if let Some((label, message)) = secondary {
+            buttons = buttons.push(button::secondary(&label, message));
+        }
+        if let Some((label, message)) = primary {
+            buttons = buttons.push(button::sized(
+                primary_kind,
+                &label,
+                message,
+                button::Size::Medium,
+            ));
+        }
+        return buttons.into();
     }
+
+    let mut stacked: Vec<Element<'a, M>> = Vec::new();
     if let Some((label, message)) = primary {
-        buttons = buttons.push(if destructive {
-            button::destructive_primary(&label, message)
-        } else {
-            button::primary(&label, message)
-        });
+        stacked.push(button::wide(primary_kind, &label, message, button::Size::Medium).into());
     }
-    Some(buttons.into())
+    if let Some((label, message)) = secondary {
+        stacked.push(
+            button::wide(
+                button::Kind::Secondary,
+                &label,
+                message,
+                button::Size::Medium,
+            )
+            .into(),
+        );
+    }
+    column(stacked).spacing(spacing).width(Length::Fill).into()
+}
+
+/// Whether the buttons with `labels` fit side by side in `width` px. Each button is its label
+/// (about [`GLYPH_EM`] em per glyph at the medium size) plus its side padding, with the gaps
+/// between them.
+fn buttons_fit(labels: &[&str], width: f32, tokens: &Tokens) -> bool {
+    let glyph = tokens.font.size_body_md * GLYPH_EM;
+    let side = 2.0 * tokens.space.x4;
+    let gaps = tokens.space.x4 * labels.len().saturating_sub(1) as f32;
+    let needed: f32 = labels
+        .iter()
+        .map(|label| label.chars().count() as f32 * glyph + side)
+        .sum();
+    needed + gaps <= width
 }
 
 #[cfg(test)]
@@ -332,6 +411,15 @@ mod tests {
     fn modal_dismiss_message_only_when_given() {
         assert!(matches!(scrim_for(Some(7_u8)), Scrim::Dismiss(7)));
         assert!(matches!(scrim_for::<u8>(None), Scrim::Block));
+    }
+
+    #[test]
+    fn buttons_stack_only_when_they_do_not_fit() {
+        let tokens = Tokens::dark();
+        assert!(buttons_fit(&["Cancel", "Set up"], DEFAULT_WIDTH, &tokens));
+        let long = "Cancel and sign out of every session";
+        assert!(!buttons_fit(&[long, "Set up"], 300.0, &tokens));
+        assert!(buttons_fit(&[long, "Set up"], 800.0, &tokens));
     }
 
     #[test]

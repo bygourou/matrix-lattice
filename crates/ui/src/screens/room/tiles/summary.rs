@@ -448,7 +448,11 @@ pub fn header<'a>(run: &Run, open: bool, tokens: &Tokens) -> Element<'a, app::Me
                     .view()
             })
             .collect();
-        line = line.push(row(avatars).spacing(tokens.space.x1));
+        line = line.push(
+            row(avatars)
+                .spacing(tokens.space.x1)
+                .align_y(Vertical::Center),
+        );
     }
     line = line
         .push(

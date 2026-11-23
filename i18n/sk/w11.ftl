@@ -29,6 +29,7 @@ w11-account-saving = Ukladanie…
 w11-account-profile-title = Profil
 w11-account-name-save = Uložiť
 w11-account-emails-title = Emailové adresy
+w11-account-phones-title = Telefónne čísla
 w11-account-email-remove = Odstrániť
 w11-account-email-removing = Odstraňovanie…
 w11-account-email-add = Pridať

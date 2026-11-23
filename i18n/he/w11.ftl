@@ -24,6 +24,7 @@ w11-account-cancel = ביטול
 w11-account-profile-title = פרופיל
 w11-account-name-save = שמירה
 w11-account-emails-title = כתובות דוא"ל
+w11-account-phones-title = מספרי טלפון
 w11-account-email-remove = הסר
 w11-account-email-removing = מסיר…
 w11-account-email-add = הוספה

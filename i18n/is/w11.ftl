@@ -22,6 +22,7 @@ w11-account-cancel = Hætta við
 w11-account-profile-title = Notandasnið
 w11-account-name-save = Vista
 w11-account-emails-title = Tölvupóstföng
+w11-account-phones-title = Símanúmer
 w11-account-email-remove = Fjarlægja
 w11-account-email-removing = Er að fjarlægja…
 w11-account-email-add = Bæta við

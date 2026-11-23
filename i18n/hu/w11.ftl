@@ -29,6 +29,7 @@ w11-account-saving = Mentés…
 w11-account-profile-title = Profil
 w11-account-name-save = Mentés
 w11-account-emails-title = E-mail-cím
+w11-account-phones-title = Telefonszámok
 w11-account-email-remove = Eltávolítás
 w11-account-email-removing = Eltávolítás…
 w11-account-email-add = Hozzáadás

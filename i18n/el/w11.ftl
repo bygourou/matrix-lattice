@@ -28,6 +28,7 @@ w11-account-saving = Γίνεται αποθήκευση...
 w11-account-profile-title = Προφίλ
 w11-account-name-save = Αποθήκευση
 w11-account-emails-title = Διευθύνσεις ηλεκτρονικού ταχυδρομείου
+w11-account-phones-title = Τηλεφωνικοί αριθμοί
 w11-account-email-remove = Αφαίρεση
 w11-account-email-removing = Αφαίρεση…
 w11-account-email-add = Προσθήκη

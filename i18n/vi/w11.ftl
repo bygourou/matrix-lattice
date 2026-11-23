@@ -29,6 +29,7 @@ w11-account-saving = Đang lưu…
 w11-account-profile-title = Hồ sơ
 w11-account-name-save = Lưu
 w11-account-emails-title = Địa chỉ thư điện tử
+w11-account-phones-title = Số điện thoại
 w11-account-email-remove = Xoá
 w11-account-email-removing = Đang xóa…
 w11-account-email-add = Thêm

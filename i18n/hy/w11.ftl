@@ -29,6 +29,7 @@ w11-account-saving = Պահպանվում է…
 w11-account-profile-title = Պրոֆիլ
 w11-account-name-save = Պահպանել
 w11-account-emails-title = Էլ.փոստի հասցեներ
+w11-account-phones-title = Հեռախոսահամարներ
 w11-account-email-remove = Հեռացնել
 w11-account-email-removing = Հեռացվում է…
 w11-account-email-add = Ավելացնել

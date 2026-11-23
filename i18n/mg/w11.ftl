@@ -28,6 +28,7 @@ w11-account-saving = Tsinjo
 w11-account-profile-title = TANTARANY
 w11-account-name-save = Hitahiry
 w11-account-emails-title = Adiresy imailaka
+w11-account-phones-title = Laharana finday
 w11-account-email-remove = Esorina
 w11-account-email-removing = Manala ...
 w11-account-email-add = Ametraka

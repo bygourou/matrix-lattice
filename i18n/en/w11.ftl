@@ -47,6 +47,7 @@ w11-account-avatar-remove = Remove picture
 w11-account-avatar-failed = Could not change the picture. Try again.
 w11-account-avatar-pick-title = Choose a picture
 w11-account-emails-title = Email addresses
+w11-account-phones-title = Phone numbers
 w11-account-emails-none = No email address on this account.
 w11-account-emails-refresh-failed = Could not refresh the list of addresses.
 w11-account-email-remove = Remove

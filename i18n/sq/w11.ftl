@@ -28,6 +28,7 @@ w11-account-saving = Po ruhet…
 w11-account-profile-title = Profil
 w11-account-name-save = Ruaje
 w11-account-emails-title = Adresa email
+w11-account-phones-title = Numra telefonash
 w11-account-email-remove = Hiqe
 w11-account-email-removing = Po hiqet…
 w11-account-email-add = Shtojeni

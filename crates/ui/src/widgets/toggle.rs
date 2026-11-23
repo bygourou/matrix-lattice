@@ -42,35 +42,43 @@ pub fn style_colours(tokens: &Tokens, status: Status) -> Style {
         Status::Hovered { is_toggled } => (is_toggled, true, false),
         Status::Disabled { is_toggled } => (is_toggled, false, true),
     };
-    let (track, border, text) = match (is_on, disabled, hovered) {
+    // Off: a grey outline and a grey knob, as Element's switch, so the track shows on the dark
+    // theme too. On: the knob stays the canvas colour.
+    let (track, border, knob, text) = match (is_on, disabled, hovered) {
         (true, true, _) => (
             colours.bg_action_primary_disabled,
             colours.bg_action_primary_disabled,
+            colours.bg_canvas_default,
             colours.text_disabled,
         ),
         (true, false, true) => (
             colours.bg_action_primary_hovered,
             colours.bg_action_primary_hovered,
+            colours.bg_canvas_default,
             colours.text_primary,
         ),
         (true, false, false) => (
             colours.bg_action_primary_rest,
             colours.bg_action_primary_rest,
+            colours.bg_canvas_default,
             colours.text_primary,
         ),
         (false, true, _) => (
             colours.bg_canvas_disabled,
             colours.border_disabled,
+            colours.bg_canvas_default,
             colours.text_disabled,
         ),
         (false, false, true) => (
             colours.bg_subtle_secondary,
             colours.border_interactive_hovered,
+            colours.border_interactive_hovered,
             colours.text_primary,
         ),
         (false, false, false) => (
             colours.bg_subtle_secondary,
-            colours.border_interactive_secondary,
+            colours.border_interactive_primary,
+            colours.border_interactive_primary,
             colours.text_primary,
         ),
     };
@@ -78,7 +86,7 @@ pub fn style_colours(tokens: &Tokens, status: Status) -> Style {
         background: Background::Color(track),
         background_border_width: BORDER_WIDTH,
         background_border_color: border,
-        foreground: Background::Color(colours.bg_canvas_default),
+        foreground: Background::Color(knob),
         foreground_border_width: 0.0,
         foreground_border_color: Color::TRANSPARENT,
         text_color: Some(text),
@@ -104,7 +112,11 @@ mod tests {
         assert_ne!(on.background, off.background);
         assert_eq!(
             off.background_border_color,
-            tokens.colors.border_interactive_secondary
+            tokens.colors.border_interactive_primary
+        );
+        assert_eq!(
+            off.foreground,
+            Background::Color(tokens.colors.border_interactive_primary)
         );
     }
 

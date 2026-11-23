@@ -9,6 +9,7 @@
 
 use std::collections::HashSet;
 
+use iced::alignment::Vertical;
 use iced::widget::{column, row, text};
 use iced::{Element, Length};
 use lattice_core::api::crypto::DeviceVerification;
@@ -453,7 +454,12 @@ impl State {
             let remove = (!busy).then(|| Message::RemoveOne(device.id.clone()));
             head.push(button::destructive_secondary(&t!("w11-sessions-remove"), remove).into());
         }
-        let mut items: Vec<Element<'a, Message>> = vec![row(head).spacing(tokens.space.x2).into()];
+        let mut items: Vec<Element<'a, Message>> = vec![
+            row(head)
+                .spacing(tokens.space.x2)
+                .align_y(Vertical::Center)
+                .into(),
+        ];
         items.push(line(
             tokens,
             tokens.colors.text_secondary,

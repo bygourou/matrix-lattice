@@ -78,9 +78,23 @@ pub fn view<'a, M: Clone + 'a>(
         .spacing(tokens.space.x2)
         .align_y(Vertical::Center);
 
-    let body = column![heading, footer]
-        .spacing(tokens.space.x1)
-        .width(Length::Fill);
+    // Without a preview line the name line is the whole text column: the badges move up beside
+    // it, and the row centres the column on the avatar instead of keeping the name at the top.
+    let has_preview = invite
+        || room
+            .last_message
+            .as_deref()
+            .is_some_and(|line| !line.is_empty());
+    let body = if has_preview {
+        column![heading, footer]
+            .spacing(tokens.space.x1)
+            .width(Length::Fill)
+    } else {
+        let line = row![container(heading).width(Length::Fill), badges(room)]
+            .spacing(tokens.space.x2)
+            .align_y(Vertical::Center);
+        column![line].width(Length::Fill)
+    };
     let avatar: Element<'a, M> = Avatar::new(room.id.as_str(), Some(&room.name)).view();
     let content = row![avatar, body]
         .spacing(tokens.space.x3)

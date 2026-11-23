@@ -20,6 +20,7 @@ w11-account-cancel = Atšaukti
 w11-account-profile-title = Profilis
 w11-account-name-save = Išsaugoti
 w11-account-emails-title = El. pašto adresai
+w11-account-phones-title = Telefono numeriai
 w11-account-email-remove = Pašalinti
 w11-account-email-removing = Pašalinama…
 w11-account-email-add = Pridėti

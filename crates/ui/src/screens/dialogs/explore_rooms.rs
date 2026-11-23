@@ -681,8 +681,8 @@ fn clipped<'a>(line: impl Into<Element<'a, Message>>) -> Element<'a, Message> {
     container(line).width(Length::Fill).clip(true).into()
 }
 
-/// One row: avatar, name, topic and members, the action on the right, and the line of a failed
-/// join under it.
+/// One row: avatar, name, topic and members, the action on the right. The line of a failed join
+/// sits under the name, inside the row it belongs to.
 fn row_view<'a>(
     entry: &Entry,
     action: Element<'a, Message>,
@@ -704,6 +704,9 @@ fn row_view<'a>(
         .spacing(tokens.space.x1)
         .width(Length::Fill)
         .push(clipped(name));
+    if failed {
+        body = body.push(error_text(labels.join_failed.clone()));
+    }
     if !entry.topic.is_empty() {
         let topic = text(entry.topic.clone())
             .size(tokens.font.size_body_sm)
@@ -721,15 +724,10 @@ fn row_view<'a>(
         .spacing(tokens.space.x3)
         .align_y(Vertical::Center)
         .width(Length::Fill);
-    let mut item = Column::new().spacing(tokens.space.x1).push(
-        container(line)
-            .padding([tokens.space.x2, 0.0])
-            .width(Length::Fill),
-    );
-    if failed {
-        item = item.push(error_text(labels.join_failed.clone()));
-    }
-    item.into()
+    container(line)
+        .padding([tokens.space.x2, 0.0])
+        .width(Length::Fill)
+        .into()
 }
 
 #[cfg(test)]

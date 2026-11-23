@@ -29,6 +29,7 @@ w11-account-saving = Yn cadw…
 w11-account-profile-title = Proffil
 w11-account-name-save = Cadw
 w11-account-emails-title = Cyfeiriadau e-bost
+w11-account-phones-title = Rhifau ffôn
 w11-account-email-remove = Tynnu
 w11-account-email-removing = Wrthi'n tynnu…
 w11-account-email-add = Ychwanegu
