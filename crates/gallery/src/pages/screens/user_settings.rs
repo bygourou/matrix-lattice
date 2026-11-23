@@ -14,9 +14,9 @@ use lattice_core::api::session::{
     EmailValidation, Password, QR_GRANT_NEEDS_CROSS_SIGNING, QR_LOGIN_UNSUPPORTED, QrGrantProgress,
 };
 use lattice_core::api::settings::{
-    AUDIO_INPUT_DEVICE, AUDIO_OUTPUT_DEVICE, DEVELOPER_MODE, EVENT_INDEXING, HARDWARE_ACCELERATION,
-    MINIMISE_TO_TRAY, PROXY_URL, SEND_READ_RECEIPTS, SPELL_CHECK, SPELL_CHECK_LANGUAGES,
-    START_MINIMISED, SettingLevel, VIDEO_INPUT_DEVICE,
+    AUDIO_INPUT_DEVICE, AUDIO_OUTPUT_DEVICE, DEHYDRATED_DEVICES, DEVELOPER_MODE, EVENT_INDEXING,
+    HARDWARE_ACCELERATION, MINIMISE_TO_TRAY, PROXY_URL, SEND_READ_RECEIPTS, SPELL_CHECK,
+    SPELL_CHECK_LANGUAGES, START_MINIMISED, SettingLevel, VIDEO_INPUT_DEVICE,
 };
 use lattice_core::api::{
     Area, Command, CryptoCmd, CryptoEvt, DeviceId, ErrorKind, Event, RequestId, SessionCmd,
@@ -53,7 +53,9 @@ use crate::registry::{Page, PageMsg, PageView};
 /// notifications; `notifications_long`: twelve keywords and twelve addresses;
 /// `notifications_change_failed`: a default is refused, shown back as it was stored, with the
 /// error line), the Labs tab (`labs`: the developer switches as stored; `labs_failed`: the reads
-/// fail), the Help & About tab (`help`: the version and the copy button; `help_rageshake`: the same with the Bug reporting section; `help_update_available`: the Updates section with a newer version and its restart button; `help_update_failed`: the Updates section after a failed check; `help_long_homeserver`: the Advanced section with a homeserver URL too long for one line), the Security & Privacy tab (`security`: three ignored users;
+/// fail; `labs_dehydrated_on`: the dehydrated devices switch on, with the state the core reported
+/// (started); `labs_dehydrated_unsupported`: the same with the server not supporting it;
+/// `labs_dehydrated_failed`: the same with the start refused), the Help & About tab (`help`: the version and the copy button; `help_rageshake`: the same with the Bug reporting section; `help_update_available`: the Updates section with a newer version and its restart button; `help_update_failed`: the Updates section after a failed check; `help_long_homeserver`: the Advanced section with a homeserver URL too long for one line), the Security & Privacy tab (`security`: three ignored users;
 /// `security_loading`: no answer yet; `security_empty`: no ignored user; `security_failed`: the
 /// load fails; `security_long`: twelve ignored users; `security_unignoring`: the first user's
 /// unignore is in flight; `security_unignore_failed`: that unignore was refused;
@@ -119,6 +121,9 @@ pub fn page() -> Page {
             "notifications_change_failed",
             "labs",
             "labs_failed",
+            "labs_dehydrated_on",
+            "labs_dehydrated_unsupported",
+            "labs_dehydrated_failed",
             "help",
             "help_rageshake",
             "help_update_available",
@@ -231,7 +236,11 @@ fn build(fixture: &str) -> Box<dyn PageView> {
         | "notifications_no_email"
         | "notifications_long"
         | "notifications_change_failed" => Some(Section::Notifications),
-        "labs" | "labs_failed" => Some(Section::Labs),
+        "labs"
+        | "labs_failed"
+        | "labs_dehydrated_on"
+        | "labs_dehydrated_unsupported"
+        | "labs_dehydrated_failed" => Some(Section::Labs),
         "desktop" | "desktop_minimal" | "desktop_failed" => Some(Section::Desktop),
         "voice" | "voice_unsupported" | "voice_failed" => Some(Section::Voice),
         "help"
@@ -306,6 +315,12 @@ fn build(fixture: &str) -> Box<dyn PageView> {
         let _ = state.update(Message::Select(section));
     }
     answer_loads(&mut state, fixture);
+    // The core reports the dehydrated device after the key entry: the Labs tab shows that state.
+    if let Some(dehydration) = fixtures::dehydration_state(fixture) {
+        state.on_event(&Event::Crypto(CryptoEvt::Dehydration {
+            state: dehydration,
+        }));
+    }
     if matches!(fixture, "desktop" | "desktop_minimal" | "desktop_failed") {
         let _ = state.update(Message::Desktop(desktop::Message::HostLoaded(
             desktop_host(fixture),
@@ -691,7 +706,7 @@ fn answer_loads(state: &mut State, fixture: &str) {
             | "notifications_long"
             | "notifications_change_failed"
     );
-    let labs = matches!(fixture, "labs" | "labs_failed");
+    let labs = fixture.starts_with("labs");
     let security = matches!(
         fixture,
         "security"
@@ -874,7 +889,7 @@ fn answer_loads(state: &mut State, fixture: &str) {
                 "labs_failed" => failure(Area::Settings, request),
                 _ => Event::Settings(SettingsEvt::Value {
                     request,
-                    value: Some(serde_json::json!(key == DEVELOPER_MODE.key)),
+                    value: Some(serde_json::json!(labs_stored(fixture, &key))),
                     key,
                     level,
                 }),
@@ -924,6 +939,17 @@ fn answer_loads(state: &mut State, fixture: &str) {
             _ => continue,
         };
         state.on_event(&event);
+    }
+}
+
+/// The stored value of a Labs switch in its fixture: developer mode as the Labs fixtures store it,
+/// the dehydrated devices on in the `labs_dehydrated_*` fixtures (the key entry started it), and
+/// the other switches off.
+fn labs_stored(fixture: &str, key: &str) -> bool {
+    if key == DEHYDRATED_DEVICES {
+        fixture.starts_with("labs_dehydrated")
+    } else {
+        key == DEVELOPER_MODE.key
     }
 }
 
@@ -1274,6 +1300,7 @@ mod tests {
     use super::*;
     use crate::harness;
     use ui::host::MediaKind;
+    use ui::screens::user_settings::labs::DEHYDRATED_DEVICE;
 
     fn dump(fixture: &str) -> String {
         let mut page = build(fixture);
@@ -1538,6 +1565,82 @@ mod tests {
         // The reads failed: the switches are disabled until the tab is selected again.
         let log = labs_log("labs_failed", Toggle(DEVELOPER_MODE, false));
         assert!(!log.iter().any(|line| line.starts_with("cmd: ")), "{log:?}");
+        let log = labs_log("labs_failed", Toggle(DEHYDRATED_DEVICE, true));
+        assert!(!log.iter().any(|line| line.starts_with("cmd: ")), "{log:?}");
+    }
+
+    #[test]
+    fn labs_dehydrated_shows_the_hint_without_a_state_until_reported() {
+        let out = dump("labs");
+        assert!(out.contains("Lets this account receive room keys"), "{out}");
+        assert!(!out.contains("The dehydrated device is set up."), "{out}");
+    }
+
+    #[test]
+    fn labs_dehydrated_on_shows_the_started_state() {
+        let out = dump("labs_dehydrated_on");
+        assert!(out.contains("Lets this account receive room keys"), "{out}");
+        assert!(out.contains("The dehydrated device is set up."), "{out}");
+        assert!(!out.contains("does not support it"), "{out}");
+    }
+
+    #[test]
+    fn labs_dehydrated_unsupported_says_the_server_does_not_support_it() {
+        let out = dump("labs_dehydrated_unsupported");
+        assert!(
+            out.contains("This homeserver does not support it."),
+            "{out}"
+        );
+        assert!(!out.contains("The dehydrated device is set up."), "{out}");
+    }
+
+    #[test]
+    fn labs_dehydrated_failed_says_the_start_failed() {
+        let out = dump("labs_dehydrated_failed");
+        assert!(
+            out.contains("Could not set up the dehydrated device."),
+            "{out}"
+        );
+        assert!(!out.contains("does not support it"), "{out}");
+    }
+
+    #[test]
+    fn labs_dehydrated_switch_on_writes_the_device_setting() {
+        use ui::screens::user_settings::labs::Message::Toggle;
+        // Stored off on the Labs fixture: turning it on is the one write.
+        let log = labs_log("labs", Toggle(DEHYDRATED_DEVICE, true));
+        let writes: Vec<&String> = log
+            .iter()
+            .filter(|line| line.starts_with("cmd: "))
+            .collect();
+        assert_eq!(writes.len(), 1, "{log:?}");
+        let write = writes[0];
+        assert!(write.contains("Set"), "{log:?}");
+        assert!(
+            write.contains("key: \"feature_dehydrated_devices\""),
+            "{log:?}"
+        );
+        assert!(write.contains("level: Device"), "{log:?}");
+        assert!(write.contains("value: Bool(true)"), "{log:?}");
+    }
+
+    #[test]
+    fn labs_dehydrated_switch_off_writes_the_device_setting() {
+        use ui::screens::user_settings::labs::Message::Toggle;
+        // Stored on in the dehydrated fixtures: turning it off is the one write, and it sets false.
+        let log = labs_log("labs_dehydrated_on", Toggle(DEHYDRATED_DEVICE, false));
+        let writes: Vec<&String> = log
+            .iter()
+            .filter(|line| line.starts_with("cmd: "))
+            .collect();
+        assert_eq!(writes.len(), 1, "{log:?}");
+        let write = writes[0];
+        assert!(
+            write.contains("key: \"feature_dehydrated_devices\""),
+            "{log:?}"
+        );
+        assert!(write.contains("level: Device"), "{log:?}");
+        assert!(write.contains("value: Bool(false)"), "{log:?}");
     }
 
     /// Applies a Desktop message to the page of `fixture` as the view sends it, and returns the log

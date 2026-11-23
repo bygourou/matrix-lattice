@@ -14,8 +14,10 @@ use crate::api::{Area, Event, RequestId};
 use crate::ctx::CoreCtx;
 
 use super::CryptoError;
+use super::dehydration;
 
-/// Handles `CryptoCmd::EnableRecovery`: answers with the new key, streams progress before.
+/// Handles `CryptoCmd::EnableRecovery`: answers with the new key, streams progress before. The
+/// key then starts the dehydrated device in the background, when the setting is on.
 pub(super) async fn enable(request: RequestId, passphrase: Option<SecretString>, ctx: &CoreCtx) {
     let Some(client) = client_or_report(request, ctx) else {
         return;
@@ -38,7 +40,10 @@ pub(super) async fn enable(request: RequestId, passphrase: Option<SecretString>,
         forward_progress(request, &item, ctx);
     }
     match outcome {
-        Ok(key) => emit_key(request, key, ctx),
+        Ok(key) => {
+            emit_key(request, &key, ctx);
+            dehydration::start_with_key(ctx, client, SecretString(key));
+        }
         Err(err) => report(request, ctx, CryptoError::from(err)),
     }
 }
@@ -58,7 +63,10 @@ pub(super) async fn change_key(
         reset = reset.with_passphrase(passphrase.expose());
     }
     match reset.await {
-        Ok(key) => emit_key(request, key, ctx),
+        Ok(key) => {
+            emit_key(request, &key, ctx);
+            dehydration::start_with_key(ctx, client, SecretString(key));
+        }
         Err(err) => report(request, ctx, CryptoError::from(err)),
     }
 }
@@ -92,10 +100,10 @@ fn forward_progress(request: RequestId, item: &EnableProgress, ctx: &CoreCtx) {
 }
 
 /// Emits the new recovery key. The key is shown once and never logged.
-fn emit_key(request: RequestId, key: String, ctx: &CoreCtx) {
+fn emit_key(request: RequestId, key: &str, ctx: &CoreCtx) {
     ctx.emit(Event::Crypto(CryptoEvt::RecoveryKey {
         request,
-        key: SecretString(key),
+        key: SecretString(key.to_owned()),
     }));
 }
 

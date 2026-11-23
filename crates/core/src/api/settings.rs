@@ -10,6 +10,12 @@ use super::{RequestId, RoomId};
 /// (MSC4153). Read when the client is built, so a change applies on the next login or start.
 pub const EXCLUDE_INSECURE_DEVICES: &str = "feature_exclude_insecure_devices";
 
+/// Device-level boolean, default `false`: keep an offline dehydrated device on the homeserver
+/// (MSC3814) that receives the room keys sent while this client is away. Lattice's own key. The
+/// device starts only after a recovery key entry (restore, enable, change of key), never at
+/// launch. Turning it off deletes the device; turning it on takes effect at the next key entry.
+pub const DEHYDRATED_DEVICES: &str = "feature_dehydrated_devices";
+
 /// Device-level boolean, default `true`: keep a local search index of encrypted rooms (element-web's
 /// key). The UI sends `SearchCmd::SetIndexing` with it after each login and on each change.
 pub const EVENT_INDEXING: &str = "enableEventIndexing";
