@@ -286,6 +286,7 @@ w11-home-send-dm = Senda bein skilaboð
 w11-home-explore = Kanna almenningsspjallrásir
 w11-home-create-room = Búa til hópspjall
 w11-banner-set-up-description = Tryggðu þig gegn því að missa aðgang að dulrituðum skilaboðum og gögnum með því að taka öryggisafrit af dulritunarlyklunum á netþjóninum þinum.
+w11-banner-later = Seinna
 w11-create-room-title = Búa til spjallrás
 w11-create-room-name = Heiti
 w11-create-room-topic = Umfjöllunarefni (valkvætt)

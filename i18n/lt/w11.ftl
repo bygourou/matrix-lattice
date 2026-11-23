@@ -244,6 +244,7 @@ w11-home-welcome = Sveiki prisijungę į { $brand }
 w11-home-send-dm = Siųsti tiesioginę žinutę
 w11-home-explore = Žvalgyti viešus kambarius
 w11-home-create-room = Sukurti grupės pokalbį
+w11-banner-later = Vėliau
 w11-create-room-name = Pavadinimas
 w11-create-room-topic = Tema (nebūtina)
 w11-create-room-rule-invite = Privatus (tik su pakvietimu)

@@ -324,6 +324,7 @@ w11-home-explore = Przeglądaj pokoje publiczne
 w11-home-create-room = Utwórz czat grupowy
 w11-banner-set-up-description = Zabezpiecz się przed utratą dostępu do szyfrowanych wiadomości i danych, tworząc kopię zapasową kluczy szyfrowania na naszym serwerze.
 w11-banner-enter-key-title = Wprowadź klucz przywracania
+w11-banner-later = Później
 w11-create-room-title = Utwórz pokój
 w11-create-room-name = Nazwa
 w11-create-room-topic = Temat (opcjonalnie)

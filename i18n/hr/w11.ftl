@@ -336,6 +336,7 @@ w11-home-explore = Pretražuj javne sobe
 w11-home-create-room = Izradi grupni razgovor
 w11-banner-set-up-description = Zaštitite se od gubitka pristupa šifriranim porukama i podatcima izradom sigurnosnih kopija ključeva za šifriranje na svom poslužitelju.
 w11-banner-enter-key-title = Unesi ključ za oporavak
+w11-banner-later = Poslije
 w11-create-room-title = Napravi sobu
 w11-create-room-name = Naziv
 w11-create-room-topic = Tema (neobavezno)

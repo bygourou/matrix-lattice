@@ -5,6 +5,7 @@
 //!   label is its text). A button cannot be told apart from its label through iced's
 //!   operations, so the click lands on the label, which the button covers. An empty text
 //!   field has no text to find: `click "text_input"` clicks the first field instead;
+//! - `hover "<label>"`: moves the cursor to the centre of that label, without clicking;
 //! - `double "<label>"`: two clicks on the centre of that label (a word, in rich text);
 //! - `drag "<from>" "<to>"`: presses at the centre of the first label, moves to the centre of
 //!   the second and releases. A label must not contain `" "` (the two are split on it);
@@ -48,6 +49,7 @@ pub enum Step {
 #[derive(Debug, Clone)]
 pub enum Action {
     Click(String),
+    Hover(String),
     Double(String),
     Drag(String, String),
     Copy,
@@ -78,6 +80,7 @@ fn parse_step(line: &str) -> anyhow::Result<Step> {
     };
     let action = match command {
         "click" => Action::Click(quoted(rest)?),
+        "hover" => Action::Hover(quoted(rest)?),
         "double" => Action::Double(quoted(rest)?),
         "drag" => {
             let (from, to) = two_quoted(rest)?;
@@ -184,6 +187,11 @@ fn action_events(
             let mut events = vec![Event::Mouse(mouse::Event::CursorMoved { position: centre })];
             events.extend(click());
             events
+        }
+        Action::Hover(label) => {
+            let centre = click_target(session, page, label)?;
+            session.cursor = mouse::Cursor::Available(centre);
+            vec![cursor_moved(centre)]
         }
         Action::Double(label) => {
             let centre = click_target(session, page, label)?;

@@ -247,6 +247,7 @@ w11-home-send-dm = שלח הודעה ישירה
 w11-home-explore = חקור חדרים ציבוריים
 w11-home-create-room = צור צ'אט קבוצתי
 w11-banner-set-up-description = הגן מפני אובדן גישה להודעות ונתונים מוצפנים על ידי גיבוי של מפתחות הצפנה בשרת שלך.
+w11-banner-later = מאוחר יותר
 w11-create-room-name = שם
 w11-create-room-topic = נושא (לא חובה)
 w11-create-room-visibility = נראות של החדר

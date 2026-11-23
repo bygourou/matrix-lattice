@@ -54,6 +54,8 @@ pub struct State {
     /// The own crypto state, once the core has sent it.
     crypto: Option<CryptoStatus>,
     toasts: Toasts<app::Message>,
+    /// The crypto banners dismissed with "Later", for the rest of this run.
+    dismissed: Vec<Banner>,
     /// Commands waiting for the app to send them.
     outbox: Vec<Command>,
     /// Dialogs asked for, waiting for the app to open them.
@@ -146,6 +148,8 @@ pub enum Message {
     OpenSettingsAt(SettingsSection),
     /// The button of a banner was pressed.
     BannerAction(Banner),
+    /// The "Later" button of a crypto banner was pressed: it stays hidden until the next launch.
+    DismissBanner(Banner),
     /// The close button of a toast was pressed.
     DismissToast(u64),
     /// A tick of the toasts' timers.
@@ -163,6 +167,7 @@ impl Default for State {
             offline: false,
             crypto: None,
             toasts: Toasts::new(|id| app::Message::Shell(Message::DismissToast(id))),
+            dismissed: Vec::new(),
             outbox: Vec::new(),
             intents: Vec::new(),
         }
@@ -226,6 +231,11 @@ impl State {
             Message::BannerAction(banner) => {
                 if let Some(intent) = banner.intent() {
                     self.intents.push(intent);
+                }
+            }
+            Message::DismissBanner(banner) => {
+                if !self.dismissed.contains(&banner) {
+                    self.dismissed.push(banner);
                 }
             }
             Message::DismissToast(id) => self.toasts.dismiss(id),
@@ -372,6 +382,7 @@ impl State {
                 banners.push(Banner::EnterRecoveryKey);
             }
         }
+        banners.retain(|banner| !self.dismissed.contains(banner));
         banners
     }
 
@@ -422,6 +433,7 @@ impl State {
         self.user_menu_open = false;
         self.drag = None;
         self.toasts = State::default().toasts;
+        self.dismissed.clear();
         self.outbox.clear();
         self.intents.clear();
     }
@@ -695,6 +707,24 @@ mod tests {
             DeviceVerification::Unverified,
             RecoveryStatus::Disabled,
         )));
+        assert_eq!(state.banners(), vec![Banner::VerifySession]);
+    }
+
+    #[test]
+    fn banner_later_hides_it_until_the_session_resets() {
+        let mut state = State::default();
+        let unverified = event_crypto(crypto(
+            DeviceVerification::Unverified,
+            RecoveryStatus::Disabled,
+        ));
+        state.on_event(&unverified);
+        let _ = state.update(Message::DismissBanner(Banner::VerifySession));
+        assert!(state.banners().is_empty());
+        // A new status keeps it hidden; a new session shows it again.
+        state.on_event(&unverified);
+        assert!(state.banners().is_empty());
+        state.reset_session();
+        state.on_event(&unverified);
         assert_eq!(state.banners(), vec![Banner::VerifySession]);
     }
 

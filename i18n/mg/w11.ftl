@@ -316,6 +316,7 @@ w11-home-send-dm = Mandefasa hafatra mivantana
 w11-home-explore = Tsidiho ny efitranom-bahoaka
 w11-home-create-room = Mamorona chat vondrona
 w11-banner-set-up-description = Arovy amin'ny fahaverezan'ny fidirana amin'ny hafatra sy angon-drakitra voatahiry amin'ny alàlan'ny fanohanana ny fanalahidin'ny fanafenana amin&#39;ny mpizaranao.
+w11-banner-later = Taty aoriana
 w11-create-room-title = Amorina efitrano
 w11-create-room-name = Anarana
 w11-create-room-topic = Lohahevitra (tsy voatery)

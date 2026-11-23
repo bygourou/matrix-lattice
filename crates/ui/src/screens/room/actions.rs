@@ -7,9 +7,8 @@
 //! The copy of a text or a link is a clipboard [`Task`], which only the app can run: the room
 //! view returns [`State::take_task`] from its `update`, after `update` of this module.
 
-use iced::alignment::{Horizontal, Vertical};
-use iced::widget::{Space, container, hover, row, text};
-use iced::{Border, Element, Length, Padding, Point, Task};
+use iced::widget::{Space, container, row, text};
+use iced::{Border, Element, Length, Point, Task};
 use lattice_core::api::timeline::{EventItem, EventKey, SendState, TimelineCmd, TimelineContent};
 use lattice_core::api::{Command, EventId, RequestId, RoomId, UserId};
 
@@ -24,6 +23,7 @@ use crate::widgets::button;
 use crate::widgets::icon::{self, Icon};
 use crate::widgets::menu::{self, ContextMenuState, Item, Menu};
 use crate::widgets::modal::{self, Dialog};
+use crate::widgets::overhang::overhang;
 use crate::widgets::tooltip::{self, Position};
 
 /// Size of the icons of the bar, in logical pixels.
@@ -397,9 +397,10 @@ impl State {
         let base = if actions.bar.is_empty() {
             tile
         } else {
-            hover(
+            overhang(
                 tile,
-                bar_view(&target, event, &actions, options_open, &extra),
+                bar_content(&target, event, &actions, options_open, &extra),
+                options_open,
             )
         };
         if actions.menu.is_empty() {
@@ -637,26 +638,8 @@ fn quick_reactions() -> Vec<BarAction> {
         .collect()
 }
 
-/// The hover action bar, at the top right of the tile. `extra` is the extension entries of the
-/// options menu (see [`bar_button`]).
-fn bar_view<'a>(
-    target: &Target,
-    event: &EventItem,
-    actions: &Actions,
-    options_open: bool,
-    extra: &[MenuItem],
-) -> Element<'a, app::Message> {
-    let space = theme::active().space;
-    container(bar_content(target, event, actions, options_open, extra))
-        .width(Length::Fill)
-        .height(Length::Fill)
-        .align_x(Horizontal::Right)
-        .align_y(Vertical::Top)
-        .padding(Padding::new(0.0).right(space.x2))
-        .into()
-}
-
-/// The bar itself, at its own size.
+/// The hover action bar at its own size; `overhang` hangs it over the tile's top right corner.
+/// `extra` is the extension entries of the options menu (see [`bar_button`]).
 fn bar_content<'a>(
     target: &Target,
     event: &EventItem,

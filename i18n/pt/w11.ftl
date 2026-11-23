@@ -323,6 +323,7 @@ w11-home-explore = Explora as salas públicas
 w11-home-create-room = Cria um chat de grupo
 w11-banner-set-up-description = Protege-te contra a perda de acesso a mensagens e dados encriptados fazendo uma cópia de segurança das chaves de encriptação no teu servidor.
 w11-banner-enter-key-title = Introduzir a chave de recuperação
+w11-banner-later = Mais tarde
 w11-create-room-title = Criar uma sala
 w11-create-room-name = Nome
 w11-create-room-topic = Tópico (opcional)

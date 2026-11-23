@@ -331,6 +331,7 @@ w11-home-explore = Jelajahi Ruangan Publik
 w11-home-create-room = Buat sebuah Obrolan Grup
 w11-banner-set-up-description = Amankan dari kehilangan akses ke pesan & data terenkripsi dengan mencadangkan kunci enkripsi ke server Anda.
 w11-banner-enter-key-title = Masukkan kunci pemulihan
+w11-banner-later = Nanti
 w11-create-room-title = Buat sebuah ruangan
 w11-create-room-name = Nama
 w11-create-room-topic = Topik (opsional)

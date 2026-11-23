@@ -319,6 +319,7 @@ w11-home-send-dm = Invia un messaggio diretto
 w11-home-explore = Esplora le stanze pubbliche
 w11-home-create-room = Crea una chat di gruppo
 w11-banner-set-up-description = Proteggiti contro la perdita dell'accesso ai messaggi e dati cifrati facendo un backup delle chiavi crittografiche sul tuo server.
+w11-banner-later = Più tardi
 w11-create-room-title = Crea una stanza
 w11-create-room-name = Nome
 w11-create-room-topic = Argomento (facoltativo)

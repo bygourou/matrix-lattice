@@ -314,6 +314,7 @@ w11-home-send-dm = Nosūtīt tiešu ziņu
 w11-home-explore = Pārlūkot publiskas istabas
 w11-home-create-room = Izveidot grupas tērzēšanu
 w11-banner-set-up-description = Nodrošinieties pret piekļuves zaudēšanu šifrētām ziņām un datiem, dublējot šifrēšanas atslēgas savā serverī.
+w11-banner-later = Vēlāk
 w11-create-room-title = Izveidot istabu
 w11-create-room-name = Nosaukums
 w11-create-room-topic = Temats (izvēles)

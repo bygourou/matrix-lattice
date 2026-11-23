@@ -307,6 +307,7 @@ w11-home-send-dm = ダイレクトメッセージを送信
 w11-home-explore = 公開ルームを探す
 w11-home-create-room = グループチャットを作成
 w11-banner-set-up-description = サーバー上の暗号鍵をバックアップして、暗号化されたメッセージとデータへのアクセスが失われるのを防ぎましょう。
+w11-banner-later = 後で
 w11-create-room-title = ルームを作成
 w11-create-room-name = 名前
 w11-create-room-topic = トピック（任意）
