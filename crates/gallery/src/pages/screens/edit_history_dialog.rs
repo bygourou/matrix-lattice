@@ -112,7 +112,9 @@ impl PageView for EditHistoryPage {
 
 #[cfg(test)]
 mod tests {
-    use ui::screens::message_dialogs::edit_history::Message as HistoryMessage;
+    use ui::screens::message_dialogs::edit_history::{
+        DiffOp, Message as HistoryMessage, word_diff,
+    };
 
     use super::*;
     use crate::harness;
@@ -136,12 +138,12 @@ mod tests {
     }
 
     #[test]
-    fn three_versions_fixture_lists_the_newest_first() {
+    fn three_versions_fixture_shows_the_original_last() {
+        // The diffs are spans the dump does not print: the original, plain, is what it shows.
         let out = dump("three_versions");
-        let newest = position(&out, "Lunch at Ramen Ya");
+        let label = position(&out, "Original");
         let original = position(&out, "Lunch at the usual place?");
-        assert!(newest < original, "{out}");
-        assert!(out.contains("Original"), "{out}");
+        assert!(label < original, "{out}");
         assert!(!out.contains("Loading edits"), "{out}");
     }
 
@@ -152,11 +154,33 @@ mod tests {
     }
 
     #[test]
-    fn rich_fixture_shows_the_formatted_version() {
+    fn three_versions_fixture_diffs_insert_and_delete_words() {
+        let versions = fixtures::three_versions();
+        let second = word_diff(&versions[0].body, &versions[1].body);
+        assert!(second.contains(&DiffOp::Delete("place?")), "{second:?}");
+        assert!(second.contains(&DiffOp::Insert("12:30?")), "{second:?}");
+        let third = word_diff(&versions[1].body, &versions[2].body);
+        assert!(third.contains(&DiffOp::Delete("usual")), "{third:?}");
+        assert!(third.contains(&DiffOp::Insert("Ramen")), "{third:?}");
+    }
+
+    #[test]
+    fn rich_fixture_shows_the_formatted_edit_newest_first() {
+        // A formatted version keeps its formatting: its text is in the dump, and it is not diffed.
         let out = dump("rich");
+        let edit = position(&out, "Bring the");
+        let original = position(&out, "Original");
         assert!(out.contains("Ramen Ya"), "{out}");
-        assert!(out.contains("Bring the"), "{out}");
-        assert!(out.contains("Original"), "{out}");
+        assert!(edit < original, "the newest comes first: {out}");
+    }
+
+    #[test]
+    fn rich_fixture_diffs_the_plain_words_of_the_formatted_version() {
+        // The word diff is the one a plain version gets: the formatted one is shown as it is.
+        let versions = fixtures::rich_versions();
+        let diff = word_diff(&versions[0].body, &versions[1].body);
+        assert!(diff.contains(&DiffOp::Insert("Ramen")), "{diff:?}");
+        assert!(diff.contains(&DiffOp::Insert("team.")), "{diff:?}");
     }
 
     #[test]
@@ -170,9 +194,16 @@ mod tests {
     #[test]
     fn long_fixture_lists_every_version() {
         let out = dump("long");
-        assert!(out.contains("Version 12"), "{out}");
-        assert!(out.contains("Version 1:"), "{out}");
         assert!(out.contains("Original"), "{out}");
+        // The original is plain, so the dump shows it; the later versions are diffed spans it does
+        // not print.
+        assert!(out.contains("Version 1:"), "{out}");
+        // Each version differs from the one before by its number only: the diff shows it.
+        let versions = fixtures::long_versions();
+        assert_eq!(versions.len(), 12);
+        let diff = word_diff(&versions[10].body, &versions[11].body);
+        assert!(diff.contains(&DiffOp::Delete("11:")), "{diff:?}");
+        assert!(diff.contains(&DiffOp::Insert("12:")), "{diff:?}");
     }
 
     #[test]
