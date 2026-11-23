@@ -5,7 +5,7 @@
 use std::collections::HashSet;
 
 use iced::widget::image::Handle;
-use iced::widget::{column, container, row, text};
+use iced::widget::{Space, column, container, row, text};
 use iced::{Background, Color, Element, Length, Padding};
 use lattice_core::api::timeline::{
     EventItem, MessageKind, TimelineContent, TimelineItem, TimelineItemId, TimelineItemKind,
@@ -118,6 +118,9 @@ pub fn view<'a>(
         .align_x(iced::alignment::Horizontal::Center)
         .align_y(iced::alignment::Vertical::Center);
         gutter = gutter.push(time);
+    } else {
+        // The time's place is kept when it is hidden, so hovering a row never changes its height.
+        gutter = gutter.push(Space::new().height(Length::Fixed(LINE_HEIGHT)));
     }
     // The lines are the row's own; the hover background covers them, not the group's top padding.
     let hovered_background = place
