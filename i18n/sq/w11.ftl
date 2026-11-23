@@ -398,3 +398,5 @@ w11-devtools-event-id = ID Veprimtarie: { $id }
 w11-user-menu-feedback = Mendime
 w11-feedback-title = Mendime
 w11-sign-out-cancel = Anuloje
+w11-auth-sign-in-qr = Skanoni kodin QR
+w11-auth-qr-waiting = Po pritet që të bëhet hyrja te pajisja

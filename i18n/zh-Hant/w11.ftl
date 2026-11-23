@@ -419,3 +419,5 @@ w11-devtools-json-label = JSON
 w11-user-menu-feedback = 回饋
 w11-feedback-title = 回饋
 w11-sign-out-cancel = 取消
+w11-auth-sign-in-qr = 掃描 QR Code
+w11-auth-qr-waiting = 正在等待裝置登入

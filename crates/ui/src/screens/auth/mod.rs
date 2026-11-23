@@ -6,11 +6,13 @@
 //! When the session is up, [`State::take_outcome`] says who signed in.
 
 mod forgot;
+mod qr;
 mod register;
 mod view;
 
 use std::fmt;
 
+use iced::widget::qr_code;
 use iced::{Element, Task};
 use lattice_core::api::session::{
     Account, LoginFlow, Password, RegisterRefusal, RegisterStage, ServerInfo, SsoProvider,
@@ -18,6 +20,7 @@ use lattice_core::api::session::{
 use lattice_core::api::{Command, ErrorKind, Event, RequestId, SessionCmd, SessionEvt};
 
 use forgot::ForgotStage;
+use qr::QrStage;
 
 /// The server the login form asks about before the user picks another one.
 pub const DEFAULT_SERVER: &str = "matrix.org";
@@ -45,6 +48,10 @@ pub struct State {
     email: String,
     /// The registration token typed at the token stage. Never printed.
     token: String,
+    /// The QR code of a QR sign-in, once the core sent it.
+    qr: Option<qr_code::Data>,
+    /// The check code typed in a QR sign-in: two digits at most.
+    check_code: String,
     /// Whether the password reset also signs the other devices out.
     logout_devices: bool,
     /// Why the last registration or reset was refused, shown on its form.
@@ -75,6 +82,8 @@ enum Step {
     RegisterStage(RegisterStage),
     /// The password reset, at the given step.
     Forgot(ForgotStage),
+    /// The QR sign-in, at the given step.
+    Qr(QrStage),
 }
 
 /// The server picker: a server name typed by the user and the check of it, if running.
@@ -124,8 +133,12 @@ pub enum Message {
     /// The user pressed Create account on an OIDC server: the browser opens the provider's
     /// account-creation page.
     OidcSignUp,
-    /// The user pressed Cancel while waiting for the browser.
+    /// The user pressed Sign in with QR code on an OIDC server.
+    QrLogin,
+    /// The user pressed Cancel while waiting for the browser or in a QR sign-in.
     CancelBrowser,
+    /// The user typed in the check code of a QR sign-in.
+    CheckCodeChanged(String),
     /// The user copied the URL the browser did not open.
     CopyUrl,
     /// The user pressed Edit next to the homeserver.
@@ -189,7 +202,9 @@ impl State {
             }
             Message::Oidc => self.oidc_login(false),
             Message::OidcSignUp => self.oidc_login(true),
+            Message::QrLogin => self.qr_login(),
             Message::CancelBrowser => self.cancel_browser(),
+            Message::CheckCodeChanged(typed) => self.check_code_changed(typed),
             Message::CopyUrl => return self.copy_url(),
             Message::OpenPicker => self.open_picker(),
             Message::PickerChanged(server) => {
@@ -218,6 +233,12 @@ impl State {
     /// next step of a registration or a password reset. Nothing happens for a blank field, a
     /// mismatch or while a request is running.
     fn submit(&mut self) {
+        // The QR sign-in holds its request while it waits for the check code, so the code is
+        // sent before the guard below.
+        if self.step == Step::Qr(QrStage::Scanned) {
+            self.qr_check_code();
+            return;
+        }
         if self.pending.is_some() {
             return;
         }
@@ -227,7 +248,7 @@ impl State {
             Step::Register => self.register_submit(),
             Step::RegisterStage(stage) => self.stage_submit(&stage),
             Step::Forgot(stage) => self.forgot_submit(stage),
-            Step::Restoring | Step::Browser { .. } => {}
+            Step::Restoring | Step::Browser { .. } | Step::Qr(_) => {}
         }
     }
 
@@ -342,11 +363,34 @@ impl State {
         self.error = None;
     }
 
-    /// Asks the core to stop the browser login. The core answers with `LoginCancelled`.
-    fn cancel_browser(&mut self) {
-        if let (Step::Browser { .. }, Some(login)) = (&self.step, self.pending) {
+    /// Whether a browser login or a QR sign-in runs, and its cancel is not sent yet.
+    fn login_running(&self) -> bool {
+        match &self.step {
+            Step::Browser { .. } => self.pending.is_some(),
+            Step::Qr(stage) => self.pending.is_some() && *stage != QrStage::Cancelling,
+            _ => false,
+        }
+    }
+
+    /// Asks the core to stop the running browser or QR login, once: a login that runs when the
+    /// screen moves on (a logout, a soft logout) is not left behind. The core answers with
+    /// `LoginCancelled`.
+    fn cancel_running_login(&mut self) {
+        if let (true, Some(login)) = (self.login_running(), self.pending) {
             self.outbox
                 .push(Command::Session(SessionCmd::CancelLogin { login }));
+        }
+    }
+
+    /// The Cancel button: stops the running login. A QR sign-in hides its code until the core
+    /// answers; a late `LoggedIn` is still taken.
+    fn cancel_browser(&mut self) {
+        if !self.login_running() {
+            return;
+        }
+        self.cancel_running_login();
+        if let Step::Qr(stage) = &mut self.step {
+            *stage = QrStage::Cancelling;
         }
     }
 
@@ -469,8 +513,12 @@ impl State {
                     url: Some(url.clone()),
                 };
             }
+            SessionEvt::QrLoginProgress { request, progress } if self.is_pending(*request) => {
+                self.qr_progress(*request, progress.clone());
+            }
             SessionEvt::LoginCancelled { request } if self.is_pending(*request) => {
                 self.pending = None;
+                self.qr_reset();
                 self.step = Step::Login;
             }
             SessionEvt::RegisterStage { request, stage } if self.is_pending(*request) => {
@@ -513,6 +561,10 @@ impl State {
         match self.step {
             Step::Restoring => self.show_login(),
             Step::Browser { .. } => self.step = Step::Login,
+            Step::Qr(_) => {
+                self.qr_reset();
+                self.step = Step::Login;
+            }
             Step::Login
             | Step::SoftLogout { .. }
             | Step::Register
@@ -530,15 +582,19 @@ impl State {
         self.confirm.clear();
         self.email.clear();
         self.token.clear();
+        self.qr_reset();
         self.outcome = Some(Outcome::SignedIn(account));
     }
 
-    /// The login form, with the default server checked for its login methods.
+    /// The login form, with the default server checked for its login methods. A running browser
+    /// or QR login is cancelled first.
     fn show_login(&mut self) {
+        self.cancel_running_login();
         self.step = Step::Login;
         self.picker = None;
         self.info = None;
         self.password.clear();
+        self.qr_reset();
         let request = RequestId::next();
         self.start(
             SessionCmd::FetchServerInfo {
@@ -549,8 +605,9 @@ impl State {
         );
     }
 
-    /// The re-auth page for `account`.
+    /// The re-auth page for `account`. A running browser or QR login is cancelled first.
     fn soft_logout(&mut self, account: Account) {
+        self.cancel_running_login();
         self.pending = None;
         self.picker = None;
         self.password.clear();
@@ -600,6 +657,8 @@ impl fmt::Debug for State {
             .field("confirm", &"<redacted>")
             .field("email", &"<redacted>")
             .field("token", &"<redacted>")
+            .field("qr", &self.qr.as_ref().map(|_| REDACTED))
+            .field("check_code", &REDACTED)
             .field("logout_devices", &self.logout_devices)
             .field("refusal", &self.refusal)
             .field("error", &self.error)
@@ -627,7 +686,11 @@ impl fmt::Debug for Message {
             Message::Sso(provider) => f.debug_tuple("Sso").field(provider).finish(),
             Message::Oidc => f.write_str("Oidc"),
             Message::OidcSignUp => f.write_str("OidcSignUp"),
+            Message::QrLogin => f.write_str("QrLogin"),
             Message::CancelBrowser => f.write_str("CancelBrowser"),
+            Message::CheckCodeChanged(_) => {
+                f.debug_tuple("CheckCodeChanged").field(&REDACTED).finish()
+            }
             Message::CopyUrl => f.write_str("CopyUrl"),
             Message::OpenPicker => f.write_str("OpenPicker"),
             Message::PickerChanged(server) => f.debug_tuple("PickerChanged").field(server).finish(),
@@ -665,12 +728,16 @@ impl fmt::Debug for Step {
             }
             Step::RegisterStage(stage) => f.debug_tuple("RegisterStage").field(stage).finish(),
             Step::Forgot(stage) => f.debug_tuple("Forgot").field(stage).finish(),
+            Step::Qr(stage) => f.debug_tuple("Qr").field(stage).finish(),
         }
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use lattice_core::api::session::{
+        QR_LOGIN_INVALID_CODE, QR_LOGIN_UNSUPPORTED, QR_LOGIN_WRONG_CHECK_CODE, QrLoginProgress,
+    };
     use lattice_core::api::{Area, DeviceId, UserId};
 
     use super::*;
@@ -728,6 +795,7 @@ mod tests {
                 | SessionCmd::ReauthPassword { request, .. }
                 | SessionCmd::LoginSso { request, .. }
                 | SessionCmd::LoginOidc { request, .. }
+                | SessionCmd::LoginQrGenerate { request, .. }
                 | SessionCmd::Register { request, .. }
                 | SessionCmd::RegisterContinue { request, .. }
                 | SessionCmd::RequestPasswordReset { request, .. }
@@ -1232,5 +1300,327 @@ mod tests {
         let shown = format!("{step:?}");
         assert!(!shown.contains("alice@example.org"), "{shown}");
         assert!(shown.contains("EmailSent"), "{shown}");
+    }
+
+    fn oidc_info() -> ServerInfo {
+        info(vec![LoginFlow::Password], Some("https://auth.example.org"))
+    }
+
+    /// An OIDC login form with the QR sign-in started: the state and the request of the sign-in.
+    fn qr_started() -> (State, RequestId) {
+        let mut state = at_login(oidc_info());
+        let _ = state.update(Message::QrLogin);
+        let login = sent_request(&mut state);
+        (state, login)
+    }
+
+    fn progress(state: &mut State, request: RequestId, progress: QrLoginProgress) {
+        state.on_event(&Event::Session(SessionEvt::QrLoginProgress {
+            request,
+            progress,
+        }));
+    }
+
+    #[test]
+    fn qr_login_queues_generate_on_oidc() {
+        let mut state = at_login(oidc_info());
+        let _ = state.update(Message::QrLogin);
+        match sent(&mut state) {
+            Command::Session(SessionCmd::LoginQrGenerate { homeserver_url, .. }) => {
+                assert_eq!(homeserver_url, "https://matrix.example.org");
+            }
+            other => panic!("expected a QR login, got {other:?}"),
+        }
+        assert_eq!(state.step, Step::Qr(QrStage::Starting));
+    }
+
+    #[test]
+    fn qr_code_is_kept_when_ready() {
+        let (mut state, login) = qr_started();
+        progress(
+            &mut state,
+            login,
+            QrLoginProgress::QrReady {
+                data: b"https://example.org/qr".to_vec(),
+            },
+        );
+        assert_eq!(state.step, Step::Qr(QrStage::Ready));
+        assert!(state.qr.is_some());
+    }
+
+    #[test]
+    fn qr_check_code_is_sent_with_the_login() {
+        let (mut state, login) = qr_started();
+        progress(&mut state, login, QrLoginProgress::QrScanned);
+        assert_eq!(state.step, Step::Qr(QrStage::Scanned));
+        let _ = state.update(Message::CheckCodeChanged("4x27".to_owned()));
+        assert_eq!(state.check_code, "42");
+        let _ = state.update(Message::Submit);
+        match sent(&mut state) {
+            Command::Session(SessionCmd::QrLoginCheckCode {
+                login: sent_login,
+                code,
+            }) => {
+                assert_eq!(sent_login, login);
+                assert_eq!(code, 42);
+            }
+            other => panic!("expected a check code, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn qr_blank_check_code_sends_nothing() {
+        let (mut state, login) = qr_started();
+        progress(&mut state, login, QrLoginProgress::QrScanned);
+        let _ = state.update(Message::CheckCodeChanged("x".to_owned()));
+        let _ = state.update(Message::Submit);
+        assert!(state.take_outbox().is_empty());
+    }
+
+    #[test]
+    fn qr_stale_progress_is_ignored() {
+        let (mut state, _login) = qr_started();
+        progress(&mut state, RequestId::next(), QrLoginProgress::QrScanned);
+        assert_eq!(state.step, Step::Qr(QrStage::Starting));
+    }
+
+    #[test]
+    fn qr_approval_and_syncing_show_their_steps() {
+        let (mut state, login) = qr_started();
+        progress(
+            &mut state,
+            login,
+            QrLoginProgress::WaitingForApproval {
+                user_code: "ABCD-EFGH".to_owned(),
+            },
+        );
+        assert_eq!(
+            state.step,
+            Step::Qr(QrStage::Approval {
+                user_code: "ABCD-EFGH".to_owned()
+            })
+        );
+        progress(&mut state, login, QrLoginProgress::SyncingSecrets);
+        assert_eq!(state.step, Step::Qr(QrStage::Syncing));
+    }
+
+    #[test]
+    fn qr_cancel_queues_cancel_login_and_returns_to_login() {
+        let (mut state, login) = qr_started();
+        let _ = state.update(Message::CancelBrowser);
+        match sent(&mut state) {
+            Command::Session(SessionCmd::CancelLogin { login: cancelled }) => {
+                assert_eq!(cancelled, login);
+            }
+            other => panic!("expected a cancel, got {other:?}"),
+        }
+        state.on_event(&Event::Session(SessionEvt::LoginCancelled {
+            request: login,
+        }));
+        assert_eq!(state.step, Step::Login);
+        assert!(state.qr.is_none());
+    }
+
+    #[test]
+    fn qr_unsupported_returns_to_login_with_error() {
+        let (mut state, login) = qr_started();
+        state.on_event(&Event::Error {
+            area: Area::Session,
+            request: Some(login),
+            kind: ErrorKind::Other(QR_LOGIN_UNSUPPORTED.to_owned()),
+        });
+        assert_eq!(state.step, Step::Login);
+        assert_eq!(
+            state.error,
+            Some(ErrorKind::Other(QR_LOGIN_UNSUPPORTED.to_owned()))
+        );
+        assert_eq!(state.pending, None);
+    }
+
+    #[test]
+    fn qr_wrong_check_code_returns_to_login_with_error() {
+        let (mut state, login) = qr_started();
+        progress(&mut state, login, QrLoginProgress::QrScanned);
+        let _ = state.update(Message::CheckCodeChanged("00".to_owned()));
+        let _ = state.update(Message::Submit);
+        let _ = sent(&mut state);
+        state.on_event(&Event::Error {
+            area: Area::Session,
+            request: Some(login),
+            kind: ErrorKind::Other(QR_LOGIN_WRONG_CHECK_CODE.to_owned()),
+        });
+        assert_eq!(state.step, Step::Login);
+        assert_eq!(
+            state.error,
+            Some(ErrorKind::Other(QR_LOGIN_WRONG_CHECK_CODE.to_owned()))
+        );
+        assert_eq!(state.pending, None);
+    }
+
+    #[test]
+    fn qr_code_too_long_cancels_the_login() {
+        let (mut state, login) = qr_started();
+        progress(
+            &mut state,
+            login,
+            QrLoginProgress::QrReady {
+                data: vec![0; 4000],
+            },
+        );
+        assert_eq!(state.step, Step::Login);
+        assert_eq!(
+            state.error,
+            Some(ErrorKind::Other(QR_LOGIN_INVALID_CODE.to_owned()))
+        );
+        match sent(&mut state) {
+            Command::Session(SessionCmd::CancelLogin { login: cancelled }) => {
+                assert_eq!(cancelled, login);
+            }
+            other => panic!("expected a cancel, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn qr_single_digit_check_code_sends_nothing() {
+        let (mut state, login) = qr_started();
+        progress(&mut state, login, QrLoginProgress::QrScanned);
+        let _ = state.update(Message::CheckCodeChanged("7".to_owned()));
+        let _ = state.update(Message::Submit);
+        assert!(state.take_outbox().is_empty());
+        assert_eq!(state.step, Step::Qr(QrStage::Scanned));
+    }
+
+    #[test]
+    fn qr_check_code_with_leading_zero_is_seven() {
+        let (mut state, login) = qr_started();
+        progress(&mut state, login, QrLoginProgress::QrScanned);
+        let _ = state.update(Message::CheckCodeChanged("07".to_owned()));
+        let _ = state.update(Message::Submit);
+        match sent(&mut state) {
+            Command::Session(SessionCmd::QrLoginCheckCode { code, .. }) => assert_eq!(code, 7),
+            other => panic!("expected a check code, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn qr_check_code_is_sent_once() {
+        let (mut state, login) = qr_started();
+        progress(&mut state, login, QrLoginProgress::QrScanned);
+        let _ = state.update(Message::CheckCodeChanged("42".to_owned()));
+        let _ = state.update(Message::Submit);
+        let _ = state.update(Message::Submit);
+        assert_eq!(state.take_outbox().len(), 1);
+        assert_eq!(state.step, Step::Qr(QrStage::Checking));
+    }
+
+    #[test]
+    fn qr_ready_after_scanned_is_ignored() {
+        let (mut state, login) = qr_started();
+        progress(&mut state, login, QrLoginProgress::QrScanned);
+        progress(
+            &mut state,
+            login,
+            QrLoginProgress::QrReady {
+                data: b"https://example.org/qr".to_vec(),
+            },
+        );
+        assert_eq!(state.step, Step::Qr(QrStage::Scanned));
+        assert!(state.qr.is_none());
+    }
+
+    #[test]
+    fn qr_show_check_code_changes_nothing() {
+        let (mut state, login) = qr_started();
+        progress(
+            &mut state,
+            login,
+            QrLoginProgress::ShowCheckCode { code: 42 },
+        );
+        assert_eq!(state.step, Step::Qr(QrStage::Starting));
+        assert!(state.take_outbox().is_empty());
+    }
+
+    #[test]
+    fn qr_cancel_is_sent_once() {
+        let (mut state, login) = qr_started();
+        let _ = state.update(Message::CancelBrowser);
+        let _ = state.update(Message::CancelBrowser);
+        let outbox = state.take_outbox();
+        assert_eq!(outbox.len(), 1, "{outbox:?}");
+        assert!(
+            matches!(
+                &outbox[0],
+                Command::Session(SessionCmd::CancelLogin { login: sent_login }) if *sent_login == login
+            ),
+            "{outbox:?}"
+        );
+        assert_eq!(state.step, Step::Qr(QrStage::Cancelling));
+    }
+
+    #[test]
+    fn qr_logged_in_after_cancel_is_taken() {
+        let (mut state, login) = qr_started();
+        let _ = state.update(Message::CancelBrowser);
+        progress(
+            &mut state,
+            login,
+            QrLoginProgress::QrReady {
+                data: b"https://example.org/qr".to_vec(),
+            },
+        );
+        assert_eq!(state.step, Step::Qr(QrStage::Cancelling));
+        state.on_event(&Event::Session(SessionEvt::LoggedIn {
+            request: login,
+            account: account(),
+        }));
+        assert_eq!(state.take_outcome(), Some(Outcome::SignedIn(account())));
+    }
+
+    #[test]
+    fn qr_logged_out_cancels_the_running_sign_in() {
+        let (mut state, login) = qr_started();
+        state.on_event(&Event::Session(SessionEvt::LoggedOut { request: None }));
+        let outbox = state.take_outbox();
+        assert!(
+            outbox.iter().any(|command| matches!(
+                command,
+                Command::Session(SessionCmd::CancelLogin { login: sent_login }) if *sent_login == login
+            )),
+            "{outbox:?}"
+        );
+    }
+
+    #[test]
+    fn qr_soft_logout_cancels_the_running_sign_in() {
+        let (mut state, login) = qr_started();
+        state.on_event(&Event::Session(SessionEvt::SoftLogout {
+            request: None,
+            account: account(),
+        }));
+        let outbox = state.take_outbox();
+        assert!(
+            outbox.iter().any(|command| matches!(
+                command,
+                Command::Session(SessionCmd::CancelLogin { login: sent_login }) if *sent_login == login
+            )),
+            "{outbox:?}"
+        );
+        assert_eq!(state.step, Step::SoftLogout { account: account() });
+    }
+
+    #[test]
+    fn check_code_is_redacted_in_debug() {
+        let shown = format!("{:?}", Message::CheckCodeChanged("42".to_owned()));
+        assert!(!shown.contains("42"), "{shown}");
+    }
+
+    #[test]
+    fn qr_logged_in_signs_in() {
+        let (mut state, login) = qr_started();
+        state.on_event(&Event::Session(SessionEvt::LoggedIn {
+            request: login,
+            account: account(),
+        }));
+        assert_eq!(state.take_outcome(), Some(Outcome::SignedIn(account())));
     }
 }

@@ -514,3 +514,10 @@ w11-sign-out-error-network = Impossible de joindre le serveur. Réessayez.
 # Éditeur de texte enrichi (F66b) : bouton de mode et barre de mise en forme riche.
 w11-composer-rich-mode-toggle = Éditeur de texte enrichi
 w11-composer-format-remove-links = Supprimer les liens
+
+# Connexion par code QR (F67b) : chaînes absentes d'Element.
+w11-auth-qr-code-label = Code QR à scanner avec un autre appareil
+w11-auth-qr-starting = Démarrage…
+w11-auth-qr-syncing = Configuration du chiffrement…
+w11-auth-qr-unsupported = Ce serveur ne prend pas en charge la connexion par code QR
+w11-auth-qr-wrong-code = Le code ne correspond pas

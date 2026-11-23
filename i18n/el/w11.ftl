@@ -411,3 +411,5 @@ w11-devtools-json-label = JSON
 w11-user-menu-feedback = Ανατροφοδότηση
 w11-feedback-title = Ανατροφοδότηση
 w11-sign-out-cancel = Ακύρωση
+w11-auth-sign-in-qr = Συνδεθείτε με κωδικό QR
+w11-auth-qr-waiting = Αναμονή για σύνδεση της συσκευής

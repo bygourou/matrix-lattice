@@ -419,3 +419,5 @@ w11-devtools-json-label = JSON
 w11-user-menu-feedback = Iverina
 w11-feedback-title = Iverina
 w11-sign-out-cancel = Hanafoana
+w11-auth-sign-in-qr = Fitiliana miafina QR
+w11-auth-qr-waiting = Miandry ny hidiran'ny fitaovana

@@ -376,3 +376,4 @@ w11-devtools-event-id = Auðkenni atburðar: { $id }
 w11-user-menu-feedback = Umsagnir
 w11-feedback-title = Umsagnir
 w11-sign-out-cancel = Hætta við
+w11-auth-qr-waiting = Bíð eftir að tækið skráist inn

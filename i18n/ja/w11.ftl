@@ -399,3 +399,5 @@ w11-devtools-event-id = イベントID：{ $id }
 w11-user-menu-feedback = フィードバック
 w11-feedback-title = フィードバック
 w11-sign-out-cancel = キャンセル
+w11-auth-sign-in-qr = QRコードをスキャン
+w11-auth-qr-waiting = 端末のサインインを待機しています

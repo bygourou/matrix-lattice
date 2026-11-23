@@ -424,3 +424,5 @@ w11-devtools-json-label = JSON
 w11-user-menu-feedback = Feedback
 w11-feedback-title = Feedback
 w11-sign-out-cancel = Afbryd
+w11-auth-sign-in-qr = Log ind med QR-kode
+w11-auth-qr-waiting = Venter på, at enheden logger ind
