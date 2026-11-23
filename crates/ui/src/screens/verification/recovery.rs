@@ -22,6 +22,22 @@ pub fn view(state: &State) -> Element<'_, Message> {
         Step::RecoveryWorking => vec![hint(progress_text(state.progress.as_ref()))],
         Step::ShowKey => show_key(state),
         Step::ResetWorking => vec![hint(t!("w6-verify-working")), actions(vec![cancel()])],
+        // Element's reset page: what the reset keeps and loses, before the destructive button.
+        Step::ResetConfirm => vec![
+            line(t!("w11-reset-confirm-title")),
+            hint(format!("• {}", t!("w11-reset-confirm-kept"))),
+            warning(format!("• {}", t!("w11-reset-confirm-history"))),
+            hint(format!("• {}", t!("w11-reset-confirm-others"))),
+            hint(format!("• {}", t!("w11-reset-confirm-devices"))),
+            actions(vec![
+                button::destructive_primary(
+                    &t!("w11-reset-confirm-action"),
+                    Some(Message::ConfirmReset),
+                )
+                .into(),
+                cancel(),
+            ]),
+        ],
         Step::ResetPassword { rejected } => {
             let field = text_field(
                 None,
@@ -97,6 +113,11 @@ fn enter_key(state: &State, problem: Option<KeyProblem>) -> Vec<Element<'_, Mess
     vec![
         hint(t!("w6-recovery-enter-intro")),
         field.into(),
+        button::link(
+            &t!("w11-forgot-recovery-key"),
+            Some(Message::ForgotRecoveryKey),
+        )
+        .into(),
         actions(vec![
             button::primary(
                 &t!("w6-recovery-continue"),

@@ -454,7 +454,9 @@ mod tests {
 
     #[test]
     fn script_cant_confirm_asks_for_the_password() {
-        let out = scripted("click \"Can't confirm?\"\n");
+        // The warning comes first; the reset starts on its button.
+        let out = scripted("click \"Can't confirm?\"\nclick \"Reset identity\"\n");
+        assert!(out.contains("will be kept"), "{out}");
         assert!(out.contains("cmd: Crypto(ResetIdentity"), "{out}");
         assert!(out.contains("Confirm your password"), "{out}");
     }

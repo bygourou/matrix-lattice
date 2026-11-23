@@ -739,6 +739,14 @@ w11-banner-verify-description = Soon, unverified devices will not be able to sen
 w11-banner-set-up-description = Safeguard against losing access to encrypted messages & data by backing up encryption keys on your server.
 w11-banner-enter-key-title = Enter recovery key
 w11-banner-later = Later
+# Identity reset warning of the verification dialog (element-web settings.encryption.advanced.breadcrumb_*).
+w11-forgot-recovery-key = Forgot recovery key?
+w11-reset-confirm-title = Can't confirm? You’ll need to reset your digital identity.
+w11-reset-confirm-kept = Your account details, contacts, preferences, and chat list will be kept
+w11-reset-confirm-history = You'll lose any encrypted chat history that's stored only on the server
+w11-reset-confirm-others = Other users will see that your digital identity has been reset
+w11-reset-confirm-devices = Any devices you're signed in to will need to be reconfirmed
+w11-reset-confirm-action = Reset identity
 
 # Create a room dialog (F44a), from element-web's CreateRoomDialog and its create_room strings.
 w11-create-room-title = Create a room
