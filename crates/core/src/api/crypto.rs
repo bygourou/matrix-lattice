@@ -232,6 +232,22 @@ pub enum EventShield {
     Red(ShieldReason),
 }
 
+/// The dehydrated device (MSC3814, `DEHYDRATED_DEVICES`) after a start or a stop.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum DehydrationState {
+    /// The device is up after a start. `device_id` is the one uploaded now, when the SDK reported it.
+    Started {
+        /// The uploaded dehydrated device, `None` when the SDK did not report its id.
+        device_id: Option<String>,
+    },
+    /// Turned off: the dehydrated device is deleted from the homeserver.
+    Stopped,
+    /// The homeserver does not support dehydrated devices: nothing was done, no error to show.
+    Unsupported,
+    /// The start or the delete failed. The reason is only in the logs.
+    Failed,
+}
+
 /// Commands for the crypto area.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum CryptoCmd {
@@ -562,5 +578,12 @@ pub enum CryptoEvt {
         flow: VerificationFlow,
         /// The QR payload bytes.
         data: Vec<u8>,
+    },
+    /// The dehydrated device started or stopped (`DEHYDRATED_DEVICES`). Sent in the background
+    /// after a key entry (restore, enable, change of key) or when the setting is turned off; it
+    /// answers no command. Never sent when the setting is off, except on turning it off.
+    Dehydration {
+        /// What happened.
+        state: DehydrationState,
     },
 }

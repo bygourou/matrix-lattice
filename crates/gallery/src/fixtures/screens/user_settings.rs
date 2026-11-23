@@ -4,7 +4,8 @@
 use std::collections::BTreeMap;
 
 use lattice_core::api::crypto::{
-    BackupStatus, CrossSigningStatus, CryptoStatus, DeviceVerification, RecoveryStatus,
+    BackupStatus, CrossSigningStatus, CryptoStatus, DehydrationState, DeviceVerification,
+    RecoveryStatus,
 };
 use lattice_core::api::rooms::{AccountNotificationSettings, NotifyMode};
 use lattice_core::api::search::IndexStats;
@@ -187,6 +188,20 @@ pub fn crypto_not_set_up() -> CryptoStatus {
         device: DeviceVerification::Unverified,
         backup: BackupStatus::Disabled,
         recovery: RecoveryStatus::Disabled,
+    }
+}
+
+/// The state the core reports for the dehydrated device after the key entry, for the Labs fixtures
+/// that show one: `labs_dehydrated_on` (started), `labs_dehydrated_unsupported` (the server does not
+/// support it) and `labs_dehydrated_failed` (the start was refused). `None` for the others.
+pub fn dehydration_state(fixture: &str) -> Option<DehydrationState> {
+    match fixture {
+        "labs_dehydrated_on" => Some(DehydrationState::Started {
+            device_id: Some("DEHYDRATED01".to_owned()),
+        }),
+        "labs_dehydrated_unsupported" => Some(DehydrationState::Unsupported),
+        "labs_dehydrated_failed" => Some(DehydrationState::Failed),
+        _ => None,
     }
 }
 

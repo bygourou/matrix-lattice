@@ -6,8 +6,10 @@ use crate::api::{Area, CryptoEvt, ErrorKind, Event, RequestId};
 use crate::ctx::CoreCtx;
 
 use super::CryptoError;
+use super::dehydration;
 
-/// Handles `CryptoCmd::RecoverWithKey`: answers [`CryptoEvt::Recovered`] or an error.
+/// Handles `CryptoCmd::RecoverWithKey`: answers [`CryptoEvt::Recovered`] or an error. The key
+/// then starts the dehydrated device in the background, when the setting is on.
 pub(super) async fn recover(request: RequestId, key: SecretString, ctx: &CoreCtx) {
     let key = clean_key(key.expose());
     if key.is_empty() {
@@ -21,7 +23,10 @@ pub(super) async fn recover(request: RequestId, key: SecretString, ctx: &CoreCtx
     // Plain `recover`: it imports the secrets and leaves the server backup alone.
     // `recover_and_fix_backup` would delete and recreate the backup, which is destructive.
     match client.encryption().recovery().recover(key).await {
-        Ok(()) => ctx.emit(Event::Crypto(CryptoEvt::Recovered { request })),
+        Ok(()) => {
+            ctx.emit(Event::Crypto(CryptoEvt::Recovered { request }));
+            dehydration::start_with_key(ctx, client, SecretString(key.to_owned()));
+        }
         Err(err) => {
             let err = CryptoError::from(err);
             tracing::warn!(error = %err, "recovery restore failed");

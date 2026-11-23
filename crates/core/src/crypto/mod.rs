@@ -1,6 +1,7 @@
 //! Crypto area (W4). The handler only dispatches; features live in sibling files.
 
 mod backup;
+mod dehydration;
 mod error;
 mod identity_reset;
 mod keys;
@@ -18,6 +19,7 @@ mod utd;
 mod verification;
 
 pub use backup::encryption_settings;
+pub(crate) use dehydration::on_device_setting;
 pub use error::CryptoError;
 pub use settings::{SharingSettings, sharing_settings};
 pub use trust::shield_to_vm;

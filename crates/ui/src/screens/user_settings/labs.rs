@@ -1,6 +1,8 @@
-//! User settings tab "Labs" (F10b): the developer group of element-web's labs, two switches.
-//! "Developer mode" is an account setting, synced with Element; "Show hidden events in timeline"
-//! is a device setting.
+//! User settings tab "Labs" (F10b): the developer group of element-web's labs, and the dehydrated
+//! devices (F67d). "Developer mode" is an account setting, synced with Element; "Show hidden events
+//! in timeline" and "Dehydrated devices" are device settings. The dehydrated devices switch takes
+//! effect at the next recovery key entry, so the tab shows the last state the core reported under
+//! it (`CryptoEvt::Dehydration`), if any.
 //!
 //! The same rules as the Preferences tab: the stored values are read each time the tab is
 //! selected; a change is optimistic, the switch shows the new value at once and the write is kept
@@ -9,26 +11,38 @@
 
 use iced::Element;
 use iced::widget::column;
+use lattice_core::api::crypto::{CryptoEvt, DehydrationState};
 use lattice_core::api::settings::{
-    BoolSetting, DEVELOPER_MODE, SHOW_HIDDEN_EVENTS, SettingLevel, SettingsCmd, SettingsEvt,
+    BoolSetting, DEHYDRATED_DEVICES, DEVELOPER_MODE, SHOW_HIDDEN_EVENTS, SettingLevel, SettingsCmd,
+    SettingsEvt,
 };
 use lattice_core::api::{Command, Event, RequestId};
 use serde_json::json;
 
 use super::{heading, line};
 use crate::t;
-use crate::theme;
+use crate::theme::{self, Tokens};
 use crate::widgets::toggle;
+
+/// The dehydrated devices switch: the core's device key (`DEHYDRATED_DEVICES`, a plain key in the
+/// core), off while absent.
+pub const DEHYDRATED_DEVICE: BoolSetting = BoolSetting {
+    key: DEHYDRATED_DEVICES,
+    default: false,
+};
 
 /// Tab state.
 #[derive(Debug)]
 pub struct State {
-    /// The switches, in Element's order.
+    /// The switches, in Element's order, then the dehydrated devices.
     items: Vec<Item>,
     /// Whether the core refused a read: shows the error line.
     load_failed: bool,
     /// Whether the core refused a write: shows the error line.
     save_failed: bool,
+    /// The last state the core reported for the dehydrated device. `None` until the core reports one
+    /// during this dialog.
+    dehydration: Option<DehydrationState>,
 }
 
 /// One switch: where its value is stored, what the core answered, and what is in flight.
@@ -93,13 +107,21 @@ impl State {
                     read: None,
                     write: None,
                 },
+                Item {
+                    setting: DEHYDRATED_DEVICE,
+                    level: SettingLevel::Device,
+                    stored: None,
+                    read: None,
+                    write: None,
+                },
             ],
             load_failed: false,
             save_failed: false,
+            dehydration: None,
         }
     }
 
-    /// Queues the reads of both switches. A stored value is kept while a write is in flight: the
+    /// Queues the reads of every switch. A stored value is kept while a write is in flight: the
     /// write's answer decides what it becomes.
     pub fn load(&mut self, outbox: &mut Vec<Command>) {
         self.load_failed = false;
@@ -118,8 +140,9 @@ impl State {
         }
     }
 
-    /// Applies a core event: the answers to the reads, the changes of the two settings, and the
-    /// outcome of the writes. Other keys, other levels and other requests are ignored.
+    /// Applies a core event: the answers to the reads, the changes of the switches, the outcome of
+    /// the writes, and the state of the dehydrated device. Other keys, other levels and other
+    /// requests are ignored.
     pub fn on_event(&mut self, event: &Event) {
         match event {
             Event::Settings(SettingsEvt::Value {
@@ -157,6 +180,9 @@ impl State {
                 request: Some(request),
                 ..
             } => self.on_error(*request),
+            Event::Crypto(CryptoEvt::Dehydration { state }) => {
+                self.dehydration = Some(state.clone());
+            }
             _ => {}
         }
     }
@@ -228,7 +254,13 @@ impl State {
                 t!("w11-labs-load-failed"),
             ));
         }
-        content.extend(self.items.iter().map(switch));
+        content.extend(self.items.iter().map(|item| {
+            if item.setting == DEHYDRATED_DEVICE {
+                dehydrated_devices(item, self.dehydration.as_ref(), &tokens)
+            } else {
+                switch(item)
+            }
+        }));
         if self.save_failed {
             content.push(line(
                 &tokens,
@@ -247,10 +279,47 @@ fn switch(item: &Item) -> Element<'_, Message> {
         .then_some(move |on: bool| Message::Toggle(setting, on));
     let label = if setting == DEVELOPER_MODE {
         t!("w11-labs-developer-mode")
+    } else if setting == DEHYDRATED_DEVICE {
+        t!("w11-labs-dehydrated-devices")
     } else {
         t!("w11-labs-show-hidden-events")
     };
     toggle::toggle(label, item.shown(), on_toggle)
+}
+
+/// The dehydrated devices switch, with what it does and the last state the core reported. A failed
+/// start or stop is the one state shown in the error colour: an unsupported server is not an error.
+fn dehydrated_devices<'a>(
+    item: &'a Item,
+    state: Option<&DehydrationState>,
+    tokens: &Tokens,
+) -> Element<'a, Message> {
+    let mut lines: Vec<Element<'a, Message>> = vec![
+        switch(item),
+        line(
+            tokens,
+            tokens.colors.text_secondary,
+            t!("w11-labs-dehydrated-hint"),
+        ),
+    ];
+    if let Some(state) = state {
+        let color = match state {
+            DehydrationState::Failed => tokens.colors.text_critical_primary,
+            _ => tokens.colors.text_secondary,
+        };
+        lines.push(line(tokens, color, dehydration_text(state)));
+    }
+    column(lines).spacing(tokens.space.x2).into()
+}
+
+/// The status line of a dehydrated device state.
+fn dehydration_text(state: &DehydrationState) -> String {
+    match state {
+        DehydrationState::Started { .. } => t!("w11-labs-dehydrated-started"),
+        DehydrationState::Stopped => t!("w11-labs-dehydrated-stopped"),
+        DehydrationState::Unsupported => t!("w11-labs-dehydrated-unsupported"),
+        DehydrationState::Failed => t!("w11-labs-dehydrated-failed"),
+    }
 }
 
 #[cfg(test)]
@@ -293,14 +362,26 @@ mod tests {
     }
 
     /// A state with both reads answered: `developer` and `hidden` are the stored values, `None`
-    /// for absent.
+    /// for absent. The dehydrated devices switch is stored off.
     fn loaded(developer: Option<bool>, hidden: Option<bool>) -> State {
+        loaded_all(developer, hidden, Some(false))
+    }
+
+    /// A state with every read answered: `dehydrated` is the stored value of the dehydrated
+    /// devices switch, the others as in [`loaded`].
+    fn loaded_all(
+        developer: Option<bool>,
+        hidden: Option<bool>,
+        dehydrated: Option<bool>,
+    ) -> State {
         let mut state = State::new();
         let mut outbox = Vec::new();
         state.load(&mut outbox);
         for (request, key, level) in gets(&outbox) {
             let value = if key == DEVELOPER_MODE.key {
                 developer
+            } else if key == DEHYDRATED_DEVICE.key {
+                dehydrated
             } else {
                 hidden
             };
@@ -336,7 +417,7 @@ mod tests {
     }
 
     #[test]
-    fn labs_load_gets_both_settings() {
+    fn labs_load_gets_every_switch() {
         let mut state = State::new();
         let mut outbox = Vec::new();
 
@@ -351,9 +432,123 @@ mod tests {
             [
                 (DEVELOPER_MODE.key.to_owned(), SettingLevel::Account),
                 (SHOW_HIDDEN_EVENTS.key.to_owned(), SettingLevel::Device),
+                (DEHYDRATED_DEVICE.key.to_owned(), SettingLevel::Device),
             ]
         );
-        assert_eq!(outbox.len(), 2, "{outbox:?}");
+        assert_eq!(outbox.len(), 3, "{outbox:?}");
+    }
+
+    #[test]
+    fn labs_dehydrated_switch_reads_the_device_setting_on_open() {
+        let state = loaded_all(Some(false), Some(false), Some(true));
+
+        assert!(state.items[2].shown(), "the stored value");
+        assert_eq!(state.items[2].level, SettingLevel::Device);
+        assert_eq!(state.dehydration, None, "no state reported yet");
+    }
+
+    #[test]
+    fn labs_dehydrated_toggle_sends_the_device_setting() {
+        let mut state = loaded_all(Some(false), Some(false), Some(false));
+        let mut outbox = Vec::new();
+
+        state.update(Message::Toggle(DEHYDRATED_DEVICE, true), &mut outbox);
+
+        let (_, key, level, value) = only_set(&outbox);
+        assert_eq!(key, DEHYDRATED_DEVICE.key);
+        assert_eq!(level, SettingLevel::Device);
+        assert_eq!(value, json!(true));
+        assert!(state.items[2].shown(), "optimistic");
+    }
+
+    #[test]
+    fn labs_dehydrated_toggle_off_sends_false_and_nothing_else() {
+        let mut state = loaded_all(Some(true), Some(true), Some(true));
+        let mut outbox = Vec::new();
+
+        state.update(Message::Toggle(DEHYDRATED_DEVICE, false), &mut outbox);
+
+        let (_, key, level, value) = only_set(&outbox);
+        assert_eq!(key, DEHYDRATED_DEVICE.key);
+        assert_eq!(level, SettingLevel::Device);
+        assert_eq!(value, json!(false));
+        // The other switches are untouched: no write of theirs, and their values stay.
+        assert!(state.items[0].write.is_none());
+        assert!(state.items[1].write.is_none());
+        assert!(state.items[0].shown());
+        assert!(state.items[1].shown());
+    }
+
+    #[test]
+    fn labs_dehydration_state_is_kept_as_the_core_reports_it() {
+        let mut state = loaded_all(Some(false), Some(false), Some(true));
+        let started = DehydrationState::Started {
+            device_id: Some("DEHYDRATED".to_owned()),
+        };
+
+        state.on_event(&Event::Crypto(CryptoEvt::Dehydration {
+            state: started.clone(),
+        }));
+        assert_eq!(state.dehydration, Some(started));
+
+        state.on_event(&Event::Crypto(CryptoEvt::Dehydration {
+            state: DehydrationState::Unsupported,
+        }));
+        assert_eq!(state.dehydration, Some(DehydrationState::Unsupported));
+
+        state.on_event(&Event::Crypto(CryptoEvt::Dehydration {
+            state: DehydrationState::Failed,
+        }));
+        assert_eq!(state.dehydration, Some(DehydrationState::Failed));
+
+        state.on_event(&Event::Crypto(CryptoEvt::Dehydration {
+            state: DehydrationState::Stopped,
+        }));
+        assert_eq!(state.dehydration, Some(DehydrationState::Stopped));
+    }
+
+    #[test]
+    fn labs_dehydration_text_per_state() {
+        assert_eq!(
+            dehydration_text(&DehydrationState::Started { device_id: None }),
+            t!("w11-labs-dehydrated-started")
+        );
+        assert_eq!(
+            dehydration_text(&DehydrationState::Stopped),
+            t!("w11-labs-dehydrated-stopped")
+        );
+        assert_eq!(
+            dehydration_text(&DehydrationState::Unsupported),
+            t!("w11-labs-dehydrated-unsupported")
+        );
+        assert_eq!(
+            dehydration_text(&DehydrationState::Failed),
+            t!("w11-labs-dehydrated-failed")
+        );
+        let texts = [
+            DehydrationState::Started { device_id: None },
+            DehydrationState::Stopped,
+            DehydrationState::Unsupported,
+            DehydrationState::Failed,
+        ]
+        .map(|state| dehydration_text(&state));
+        for (i, text) in texts.iter().enumerate() {
+            assert!(!text.is_empty());
+            assert!(!texts[..i].contains(text), "two states share {text:?}");
+        }
+    }
+
+    #[test]
+    fn labs_dehydration_state_survives_a_reload() {
+        let mut state = loaded_all(Some(false), Some(false), Some(true));
+        state.on_event(&Event::Crypto(CryptoEvt::Dehydration {
+            state: DehydrationState::Unsupported,
+        }));
+        let mut outbox = Vec::new();
+
+        state.load(&mut outbox);
+
+        assert_eq!(state.dehydration, Some(DehydrationState::Unsupported));
     }
 
     #[test]

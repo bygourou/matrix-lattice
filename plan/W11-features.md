@@ -672,7 +672,7 @@ platform): small commits, expect main merged back often.
   F66b done: editor paints styles, widget rich mode (RichAction, rich_html), screen toggle + rich toolbar,
   send as Html, drafts (html), edit, gallery rich_* fixtures; tools/e2e OK. Gaps: link creation (URL prompt),
   mentions/pills in rich mode (RichModel has no insert_mention), no SVG icons for 8 toolbar buttons (text glyphs).
-- [ ] **F67 QR login and dehydrated devices** (1.12 per MSC4108 as the SDK supports it; 4.13
+- [x] **F67 QR login and dehydrated devices** (1.12 per MSC4108 as the SDK supports it; 4.13
   behind a setting).
   F67a done (core): SessionCmd::{LoginQrGenerate,LoginQrScan,QrLoginCheckCode}, SessionEvt::QrLoginProgress, session/qr_login.rs;
   notes plan/sdk-notes/qrlogin.md. NOT verified live: testing/ Synapse lacks MSC4108 rendezvous config (needs W9), MAS device_code
@@ -685,4 +685,10 @@ platform): small commits, expect main merged back often.
   GAP (manual): approval and the new device's LoggedIn need a manual try between two real devices.
   F67b-2 done (Settings > Sessions "Link new device": QR, check code, approval page, done; gallery sessions_link_*). Gaps: scan flow/camera,
   check-code focus, residual core race (CancelLogin dispatched before the grant task's first line: runtime spawns each command; W9 runtime.rs).
-  Left: F67d dehydrated devices.
+  F67d done: setting feature_dehydrated_devices (device, default off, Labs switch + status line); core crypto/dehydration.rs starts it after
+  recover/enable/change_key (key in hand), deletes it when the setting goes off; single-flight per client; e2e
+  recovery::dehydrated_device_is_created_after_recovery_key_entry passes on Synapse (msc3814). Gaps: no launch-time start (SDK needs the key to
+  build a SecretStore; rotation only runs while the client lives after a key entry); failed/offline delete is not retried (device keeps receiving
+  keys); SDK start() swallows rehydration failures then replaces the device (queued keys may be lost, reported as Failed, see sdk-notes/crypto.md);
+  Labs status line only while the dialog is open (no query command); UI part of F67d not separately reviewed.
+  Gap (accepted by W9): runtime.rs spawns each command in its own task, so an early CancelLogin can be lost (QR grant/login); grants time out.

@@ -63,6 +63,12 @@ impl SettingsHandler {
                     .await??
             }
         };
+        if let Some(client) = ctx
+            .client()
+            .filter(|_| changed && event_level == SettingLevel::Device)
+        {
+            crate::crypto::on_device_setting(ctx, &client, &event_key, Some(&event_value));
+        }
         Ok(changed.then_some(SettingsEvt::Changed {
             key: event_key,
             level: event_level,
@@ -85,6 +91,12 @@ impl SettingsHandler {
                     .await??
             }
         };
+        if let Some(client) = ctx
+            .client()
+            .filter(|_| changed && event_level == SettingLevel::Device)
+        {
+            crate::crypto::on_device_setting(ctx, &client, &event_key, None);
+        }
         Ok(changed.then_some(SettingsEvt::Changed {
             key: event_key,
             level: event_level,

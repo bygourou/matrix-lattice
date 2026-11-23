@@ -231,6 +231,19 @@ pub fn start<'a>(&'a self, secret_store: &'a SecretStore) -> StartDehydration<'a
 pub enum DehydratedDeviceError { Http, Crypto, Olm }      // dehydrated_devices.rs:120
 ```
 
+Behaviour to know (matrix-sdk 0.19.1, `encryption/dehydrated_devices.rs`):
+- `start` swallows a rehydration failure: it emits `DehydratedDeviceEvent::RehydrationError` and
+  goes on, then `schedule_dehydration` calls `create`, which replaces the device on the server.
+  Room keys queued for the old device can be lost. `start` returns `Ok`, so the caller must read
+  the state stream for `RehydrationError`. No public API rehydrates with the stored pickle key
+  without `start`, so there is no retry of the rehydration alone.
+- `start` needs a `SecretStore`, which only `open_secret_store(recovery_key)` builds (private
+  fields). So the start cannot run at launch.
+- `delete` returns `Ok` when the server answers 404 or unrecognized; it emits `Deleted` only when
+  it removed a device. Use `is_supported` to tell an unsupported server apart.
+- The device id is not returned by `start`; read `DehydratedDeviceEvent::Uploaded` from the
+  state stream, subscribed before `start`. `state_stream` is a broadcast: a lagged item drops events.
+
 ## Secret storage (used by 4.4 and dehydrated devices)
 
 ```rust
