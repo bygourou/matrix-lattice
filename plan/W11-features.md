@@ -652,6 +652,9 @@ platform): small commits, expect main merged back often.
   poll shows open; votes/end commands and the poll history use the same rule; errors keep the SDK
   view and retry. Gaps: the SDK drops votes dated after the first end even when that end is refused;
   moderator = current power levels; the history walk ignores undecryptable ends.
+  F65a fix round 2: walk stops at the first counting end, pages of 100, 20 s timeout, an aborted check
+  restarts the list. Gap: a poll with more than 20 pages (2000+ votes) keeps the SDK view (SDK drops the
+  end sender; a server filter on m.poll.end would miss ends in encrypted rooms).
   F65b done (ui): QR code (iced qr_code, cell 4) under the link in Share room; edit history shows a word
   diff (LCS, 500-word cap, line breaks kept) of each plain version against the previous one: inserts
   green and underlined, deletes red and struck. Gaps: versions with formatting are not diffed (they keep
