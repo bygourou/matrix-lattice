@@ -23,9 +23,23 @@ use crate::registry::{PageMsg, PageView};
 
 type Renderer = iced::Renderer;
 
+/// The window size `--size` asks for: dumps and shots then use exactly this size, as a real
+/// window would, instead of 800 px wide and as tall as the content.
+static WINDOW: std::sync::OnceLock<Size> = std::sync::OnceLock::new();
+
+/// Sets the window size of the headless modes (`--size WxH`). Only the first call counts.
+pub fn set_window(size: Size) {
+    let _ = WINDOW.set(size);
+}
+
+/// The window size `--size` set, if any.
+fn window() -> Option<Size> {
+    WINDOW.get().copied()
+}
+
 /// Logical size of the headless window, the same default as the windowed gallery's.
 fn viewport() -> Size {
-    Size::new(800.0, 600.0)
+    window().unwrap_or(Size::new(800.0, 600.0))
 }
 
 #[cfg(test)]

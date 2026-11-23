@@ -159,7 +159,8 @@ fn view(state: &Gallery) -> Element<'_, Message> {
 }
 
 const USAGE: &str = "usage: gallery [--page <name>] [--fixture <name>] \
-[--theme light|dark|light-hc|dark-hc] [--dump [--max-lines N] | --shot <path>] [--script <file>]";
+[--theme light|dark|light-hc|dark-hc] [--dump [--max-lines N] | --shot <path>] [--script <file>] \
+[--size WxH]";
 
 /// The theme the gallery renders with: its tokens become the active ones, for the windowed
 /// gallery and the headless modes alike.
@@ -206,6 +207,18 @@ struct Cli {
     script: Option<PathBuf>,
     /// The node cap of `--dump`; `None` is the default, `Some(0)` is no cap.
     max_lines: Option<usize>,
+    /// `--size WxH`: the headless window size (default 800 wide, as tall as the content).
+    size: Option<iced::Size>,
+}
+
+/// Parses `WxH` (for example `1920x1080`) into a window size.
+fn parse_size(value: &str) -> anyhow::Result<iced::Size> {
+    let parsed = value.split_once('x').and_then(|(w, h)| {
+        let width = w.parse::<u16>().ok()?;
+        let height = h.parse::<u16>().ok()?;
+        (width > 0 && height > 0).then(|| iced::Size::new(f32::from(width), f32::from(height)))
+    });
+    parsed.ok_or_else(|| anyhow!("--size needs WxH, got `{value}`"))
 }
 
 impl Cli {
@@ -241,6 +254,10 @@ impl Cli {
                         args.next()
                             .ok_or_else(|| anyhow!("--script needs a file"))?,
                     ));
+                }
+                "--size" => {
+                    let value = args.next().ok_or_else(|| anyhow!("--size needs WxH"))?;
+                    cli.size = Some(parse_size(&value)?);
                 }
                 "--max-lines" => {
                     let value = args
@@ -312,6 +329,9 @@ fn resolve(pages: &[Page], name: &str, fixture: Option<&str>) -> anyhow::Result<
 fn main() -> anyhow::Result<()> {
     let cli = Cli::parse(std::env::args().skip(1))?;
     ui::theme::set_active(cli.theme.tokens());
+    if let Some(size) = cli.size {
+        harness::set_window(size);
+    }
     let pages = registry::all();
     let start = match &cli.page {
         None => None,
