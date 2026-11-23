@@ -655,6 +655,8 @@ platform): small commits, expect main merged back often.
   F65a fix round 2: walk stops at the first counting end, pages of 100, 20 s timeout, an aborted check
   restarts the list. Gap: a poll with more than 20 pages (2000+ votes) keeps the SDK view (SDK drops the
   end sender; a server filter on m.poll.end would miss ends in encrypted rooms).
+  Fix round 3 (final review of 63ec98b found no high issue): too-many-pages is not re-walked, drop-triggered
+  restarts capped at 3 per poll (aborts count too: 3 teardown aborts mid-read freeze the shown verdict).
   F65b done (ui): QR code (iced qr_code, cell 4) under the link in Share room; edit history shows a word
   diff (LCS, 500-word cap, line breaks kept) of each plain version against the previous one: inserts
   green and underlined, deletes red and struck. Gaps: versions with formatting are not diffed (they keep
