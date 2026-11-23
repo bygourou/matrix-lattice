@@ -80,6 +80,7 @@ w11-sessions-sign-out-cancel = Cancelar
 w11-sessions-wrong-password = Contrasinal incorrecto
 w11-sessions-no-sessions = Non se atopan sesións.
 w11-sessions-manage = Xestionar
+w11-sessions-link-close = Pechar
 w11-user-settings-tab-preferences = Preferencias
 w11-user-settings-tab-sidebar = Barra lateral
 w11-user-settings-tab-help = Axuda & Acerca de

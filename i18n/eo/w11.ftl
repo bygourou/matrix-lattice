@@ -71,6 +71,7 @@ w11-sessions-sign-out-cancel = Nuligi
 w11-sessions-wrong-password = Malĝusta pasvorto
 w11-sessions-no-sessions = Neniuj salutaĵoj trovitaj.
 w11-sessions-manage = Administri
+w11-sessions-link-close = Fermi
 w11-user-settings-tab-preferences = Agordoj
 w11-user-settings-tab-sidebar = Flanka kolumno
 w11-user-settings-tab-labs = Eksperimentaj funkcioj

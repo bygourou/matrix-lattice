@@ -73,6 +73,7 @@ w11-sessions-sign-out-busy = ກຳລັງລຶບ…
 w11-sessions-sign-out-cancel = ຍົກເລີກ
 w11-sessions-wrong-password = ລະຫັດຜ່ານບໍ່ຖືກຕ້ອງ
 w11-sessions-manage = ຄຸ້ມຄອງ
+w11-sessions-link-close = ປິດ
 w11-user-settings-tab-preferences = ການຕັ້ງຄ່າ
 w11-user-settings-tab-sidebar = ແຖບດ້ານຂ້າງ
 w11-user-settings-tab-labs = ຫ້ອງທົດລອງ

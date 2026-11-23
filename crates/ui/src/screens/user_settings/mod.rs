@@ -13,6 +13,7 @@ mod keyboard;
 pub mod labs;
 pub mod notifications;
 pub mod preferences;
+pub mod qr_link;
 pub mod security;
 pub mod sessions;
 pub mod voice;
@@ -259,8 +260,12 @@ impl State {
         self.session = Some(session);
     }
 
-    /// Closes the dialog. Answers that come later are ignored.
+    /// Closes the dialog. An open link of the Sessions tab is cancelled. Answers that come later
+    /// are ignored.
     pub fn close(&mut self) {
+        if let Some(session) = self.session.as_mut() {
+            session.sessions.leave(&mut self.outbox);
+        }
         self.session = None;
     }
 
@@ -277,7 +282,13 @@ impl State {
             ) => {
                 self.homeserver = Some(account.homeserver_url.clone());
             }
-            Event::Session(SessionEvt::LoggedOut { .. }) => self.homeserver = None,
+            Event::Session(SessionEvt::LoggedOut { .. }) => {
+                self.homeserver = None;
+                // An open link does not outlive the session it was made from.
+                if let Some(session) = self.session.as_mut() {
+                    session.sessions.leave(&mut self.outbox);
+                }
+            }
             _ => {}
         }
         if let Some(session) = self.session.as_mut() {
@@ -287,7 +298,7 @@ impl State {
             session.security.on_event(event, &mut self.outbox);
             session.appearance.on_event(event);
             session.encryption.on_event(event);
-            session.sessions.on_event(event);
+            session.sessions.on_event(event, &mut self.outbox);
             session.labs.on_event(event);
             session.desktop.on_event(event);
             session.voice.on_event(event);
@@ -363,6 +374,9 @@ impl State {
                 }
                 if section == Section::Voice {
                     session.voice.load(&mut self.outbox, &mut self.intents);
+                }
+                if session.section == Section::Sessions && section != Section::Sessions {
+                    session.sessions.leave(&mut self.outbox);
                 }
                 session.section = section;
             }
@@ -591,6 +605,7 @@ mod tests {
     use lattice_core::api::search::SearchCmd;
     use lattice_core::api::session::Account;
     use lattice_core::api::session::Password;
+    use lattice_core::api::session::QrGrantProgress;
     use lattice_core::api::settings::EXCLUDE_INSECURE_DEVICES;
     use lattice_core::api::{
         Area, DeviceId, ErrorKind, RequestId, SessionCmd, SessionEvt, SettingsCmd,
@@ -876,6 +891,120 @@ mod tests {
         assert_eq!(format!("{:?}", state.session), before);
         let _ = state.update(Message::Account(account::Message::ChangePassword));
         assert!(state.take_outbox().is_empty());
+    }
+
+    /// The Sessions tab of an open dialog, with a link started: the request of its grant. The
+    /// outbox is emptied.
+    fn linking() -> (State, RequestId) {
+        let mut state = State::default();
+        state.open(Some(alice()));
+        let _ = state.update(Message::Select(Section::Sessions));
+        let _ = state.update(Message::Sessions(sessions::Message::StartLink));
+        let request = state
+            .take_outbox()
+            .iter()
+            .find_map(|command| match command {
+                Command::Session(SessionCmd::GrantQrGenerate { request }) => Some(*request),
+                _ => None,
+            });
+        match request {
+            Some(request) => (state, request),
+            None => panic!("the link did not start"),
+        }
+    }
+
+    /// The commands of the outbox that cancel the login `request`.
+    fn cancels_of(outbox: &[Command], request: RequestId) -> usize {
+        outbox
+            .iter()
+            .filter(|command| {
+                matches!(
+                    command,
+                    Command::Session(SessionCmd::CancelLogin { login }) if *login == request
+                )
+            })
+            .count()
+    }
+
+    /// Whether the Sessions tab holds a link: starting one then queues nothing.
+    fn link_held(state: &mut State) -> bool {
+        let _ = state.update(Message::Sessions(sessions::Message::StartLink));
+        !state.take_outbox().iter().any(|command| {
+            matches!(
+                command,
+                Command::Session(SessionCmd::GrantQrGenerate { .. })
+            )
+        })
+    }
+
+    #[test]
+    fn close_cancels_an_open_link_once() {
+        let (mut state, request) = linking();
+
+        state.close();
+        let outbox = state.take_outbox();
+
+        assert_eq!(cancels_of(&outbox, request), 1);
+        state.close();
+        assert_eq!(cancels_of(&state.take_outbox(), request), 0);
+    }
+
+    #[test]
+    fn leaving_the_sessions_tab_cancels_an_open_link_once() {
+        let (mut state, request) = linking();
+
+        let _ = state.update(Message::Select(Section::Keyboard));
+        let outbox = state.take_outbox();
+
+        assert_eq!(cancels_of(&outbox, request), 1);
+        let _ = state.update(Message::Select(Section::Account));
+        assert_eq!(cancels_of(&state.take_outbox(), request), 0);
+    }
+
+    #[test]
+    fn logout_cancels_an_open_link_once() {
+        let (mut state, request) = linking();
+
+        state.on_event(&Event::Session(SessionEvt::LoggedOut { request: None }));
+        let outbox = state.take_outbox();
+
+        assert_eq!(cancels_of(&outbox, request), 1);
+        assert!(!link_held(&mut state));
+    }
+
+    #[test]
+    fn cancelling_then_an_error_closes_the_link() {
+        let (mut state, request) = linking();
+        let _ = state.update(Message::Sessions(sessions::Message::CancelLink));
+        assert_eq!(cancels_of(&state.take_outbox(), request), 1);
+
+        state.on_event(&Event::Error {
+            area: Area::Session,
+            request: Some(request),
+            kind: ErrorKind::Network,
+        });
+
+        assert!(state.take_outbox().is_empty());
+        assert!(!link_held(&mut state));
+    }
+
+    #[test]
+    fn oversized_qr_code_stops_the_grant() {
+        let (mut state, request) = linking();
+
+        // Too big for any QR code: the new device could not read it.
+        state.on_event(&Event::Session(SessionEvt::QrGrantProgress {
+            request,
+            progress: QrGrantProgress::QrReady {
+                data: vec![b'a'; 4000],
+            },
+        }));
+
+        assert_eq!(cancels_of(&state.take_outbox(), request), 1);
+        let _ = state.update(Message::Sessions(sessions::Message::CancelLink));
+        assert!(state.take_outbox().is_empty());
+        let _ = state.update(Message::Sessions(sessions::Message::CloseLink));
+        assert!(!link_held(&mut state));
     }
 
     #[test]

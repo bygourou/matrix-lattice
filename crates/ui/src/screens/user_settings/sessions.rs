@@ -4,7 +4,8 @@
 //!
 //! The list is read each time the tab is entered. Each change goes out with its request, kept
 //! until its answer; an answer the tab does not wait for is ignored. The password is a
-//! [`Password`], so its `Debug` never prints it.
+//! [`Password`], so its `Debug` never prints it. Linking a new device by QR code is in
+//! [`qr_link`](super::qr_link): an open link is cancelled when the tab or the dialog is left.
 
 use std::collections::HashSet;
 
@@ -14,6 +15,7 @@ use lattice_core::api::crypto::DeviceVerification;
 use lattice_core::api::session::{OwnDevice, OwnDevices, Password};
 use lattice_core::api::{Command, DeviceId, ErrorKind, Event, RequestId, SessionCmd, SessionEvt};
 
+use super::qr_link::{self, CheckCode, Grant};
 use super::{heading, line};
 use crate::t;
 use crate::theme::{self, Tokens};
@@ -37,6 +39,8 @@ pub struct State {
     rename: Option<Rename>,
     /// The rename waiting for its answer.
     rename_request: Option<RequestId>,
+    /// The Link new device flow, while it is open.
+    link: Option<Grant>,
 }
 
 /// The state of the read of the devices.
@@ -108,6 +112,20 @@ pub enum Message {
     CancelRename,
     /// Opens the sessions page of the account provider (OIDC accounts).
     Manage,
+    /// Starts linking a new device: this device shows a QR code for it to scan.
+    StartLink,
+    /// The check code typed by the user, shown by the new device.
+    LinkCheckCode(CheckCode),
+    /// Sends the check code typed.
+    SubmitLinkCode,
+    /// Opens the approval page of the new device's sign-in in the browser.
+    OpenLinkApproval,
+    /// The approval page is open and the sign-in is approved: the link goes on.
+    LinkApproved,
+    /// Cancels the link.
+    CancelLink,
+    /// Closes the link once it is done or has failed.
+    CloseLink,
 }
 
 impl State {
@@ -124,8 +142,9 @@ impl State {
         outbox.push(Command::Session(SessionCmd::GetDevices { request }));
     }
 
-    /// Applies a core event: the list, and the answers to the sign-out and the rename.
-    pub fn on_event(&mut self, event: &Event) {
+    /// Applies a core event: the list, the answers to the sign-out and the rename, and the steps of
+    /// the link. A step or an answer the tab does not wait for is ignored.
+    pub fn on_event(&mut self, event: &Event, outbox: &mut Vec<Command>) {
         match event {
             Event::Session(SessionEvt::Devices { request, devices }) if self.expects(*request) => {
                 self.status = Status::Loaded(devices.clone());
@@ -137,6 +156,25 @@ impl State {
                 if self.rename_request == Some(*request) {
                     self.rename_request = None;
                     self.rename = None;
+                }
+            }
+            Event::Session(SessionEvt::QrGrantProgress { request, progress }) => {
+                if let Some(grant) = self.link_for(*request) {
+                    grant.progress(progress.clone(), outbox);
+                }
+            }
+            Event::Session(SessionEvt::QrGrantDone { request }) => {
+                if let Some(grant) = self.link_for(*request) {
+                    grant.done();
+                }
+            }
+            Event::Session(SessionEvt::LoginCancelled { request }) => {
+                let answered = self
+                    .link
+                    .as_ref()
+                    .is_some_and(|grant| grant.is(*request) && !grant.finished());
+                if answered {
+                    self.link = None;
                 }
             }
             Event::Error {
@@ -173,7 +211,47 @@ impl State {
             Message::SaveRename => self.save_rename(outbox),
             Message::CancelRename => self.rename = None,
             Message::Manage => self.manage(outbox),
+            Message::StartLink => self.start_link(outbox),
+            Message::LinkCheckCode(code) => {
+                if let Some(grant) = self.link.as_mut() {
+                    grant.check_code_changed(code.0);
+                }
+            }
+            Message::SubmitLinkCode => {
+                if let Some(grant) = self.link.as_mut() {
+                    grant.submit_code(outbox);
+                }
+            }
+            Message::OpenLinkApproval => {
+                if let Some(grant) = self.link.as_mut() {
+                    grant.open_approval(outbox);
+                }
+            }
+            Message::LinkApproved => {
+                if let Some(grant) = self.link.as_mut() {
+                    grant.approved(outbox);
+                }
+            }
+            Message::CancelLink => {
+                if let Some(grant) = self.link.as_mut() {
+                    grant.cancel(outbox);
+                }
+            }
+            Message::CloseLink => {
+                if self.link.as_ref().is_some_and(Grant::finished) {
+                    self.link = None;
+                }
+            }
         }
+    }
+
+    /// Leaves the tab, or the dialog: an open link is cancelled, once, and forgotten. The new
+    /// device is then not linked.
+    pub fn leave(&mut self, outbox: &mut Vec<Command>) {
+        if let Some(grant) = self.link.as_mut() {
+            grant.cancel(outbox);
+        }
+        self.link = None;
     }
 
     /// Renders the tab.
@@ -187,6 +265,7 @@ impl State {
                 t!("w11-sessions-explain"),
             ),
         ];
+        items.push(self.link_view(&tokens));
         match &self.status {
             Status::Idle | Status::Loading(_) => items.push(line(
                 &tokens,
@@ -660,9 +739,55 @@ impl State {
         outbox.push(Command::Session(SessionCmd::OpenUrl { url }));
     }
 
-    /// The answer to a request that failed: the read fails the tab, a rename or a sign-out marks
-    /// its form. A wrong password is kept apart from the other failures.
+    /// Starts linking a new device: the core makes the QR code. One link at a time.
+    fn start_link(&mut self, outbox: &mut Vec<Command>) {
+        if self.link.is_some() {
+            return;
+        }
+        let request = RequestId::next();
+        outbox.push(Command::Session(SessionCmd::GrantQrGenerate { request }));
+        self.link = Some(Grant::new(request));
+    }
+
+    /// The open link, when `request` is its request.
+    fn link_for(&mut self, request: RequestId) -> Option<&mut Grant> {
+        self.link.as_mut().filter(|grant| grant.is(request))
+    }
+
+    /// The Link new device part: the button that starts it, or the panel of the flow while it is
+    /// open.
+    fn link_view<'a>(&'a self, tokens: &Tokens) -> Element<'a, Message> {
+        let Some(grant) = self.link.as_ref() else {
+            let items: Vec<Element<'a, Message>> = vec![
+                heading(tokens, t!("w11-sessions-link-start")),
+                line(
+                    tokens,
+                    tokens.colors.text_secondary,
+                    t!("w11-sessions-link-explain"),
+                ),
+                button::secondary(&t!("w11-sessions-link-button"), Some(Message::StartLink)).into(),
+            ];
+            return column(items)
+                .spacing(tokens.space.x2)
+                .width(Length::Fill)
+                .into();
+        };
+        qr_link::view(grant, tokens)
+    }
+
+    /// The answer to a request that failed: the read fails the tab, a link step fails the link, a
+    /// rename or a sign-out marks its form. A wrong password is kept apart from the other
+    /// failures.
     fn on_error(&mut self, request: RequestId, kind: &ErrorKind) {
+        if self.link.as_ref().is_some_and(|grant| grant.is(request)) {
+            // An error ends the grant: the cancel is over too, so the link is simply closed.
+            if self.link.as_ref().is_some_and(Grant::is_cancelling) {
+                self.link = None;
+            } else if let Some(grant) = self.link.as_mut() {
+                grant.fail(kind);
+            }
+            return;
+        }
         if matches!(self.status, Status::Loading(pending) if pending == request) {
             self.status = Status::Failed;
             return;
@@ -690,6 +815,7 @@ impl State {
 #[cfg(test)]
 mod tests {
     use lattice_core::api::Area;
+    use lattice_core::api::session::{QR_GRANT_NEEDS_CROSS_SIGNING, QrGrantProgress};
 
     use super::*;
 
@@ -742,10 +868,13 @@ mod tests {
         let mut out = Vec::new();
         state.load(&mut out);
         let request = get_request(&out);
-        state.on_event(&Event::Session(SessionEvt::Devices {
-            request,
-            devices: list,
-        }));
+        state.on_event(
+            &Event::Session(SessionEvt::Devices {
+                request,
+                devices: list,
+            }),
+            &mut out,
+        );
         state
     }
 
@@ -793,10 +922,13 @@ mod tests {
         state.load(&mut out);
         let request = get_request(&out);
 
-        state.on_event(&Event::Session(SessionEvt::Devices {
-            request,
-            devices: devices(None),
-        }));
+        state.on_event(
+            &Event::Session(SessionEvt::Devices {
+                request,
+                devices: devices(None),
+            }),
+            &mut out,
+        );
 
         assert!(state.selected.is_empty());
     }
@@ -877,7 +1009,7 @@ mod tests {
         };
         out.clear();
 
-        state.on_event(&session_error(request, ErrorKind::Auth));
+        state.on_event(&session_error(request, ErrorKind::Auth), &mut out);
 
         let form = state.sign_out.as_ref().expect("the form stays open");
         assert_eq!(form.failure, Some(Failure::Wrong));
@@ -901,7 +1033,7 @@ mod tests {
             other => panic!("expected SignOutDevices, got {other:?}"),
         };
 
-        state.on_event(&session_error(request, ErrorKind::Network));
+        state.on_event(&session_error(request, ErrorKind::Network), &mut out);
 
         let form = state.sign_out.as_ref().expect("the form stays open");
         assert_eq!(form.failure, Some(Failure::Other));
@@ -948,10 +1080,10 @@ mod tests {
             other => panic!("expected RenameDevice, got {other:?}"),
         };
 
-        state.on_event(&session_error(
-            request,
-            ErrorKind::Other("refused".to_owned()),
-        ));
+        state.on_event(
+            &session_error(request, ErrorKind::Other("refused".to_owned())),
+            &mut out,
+        );
 
         assert!(state.rename.as_ref().is_some_and(|rename| rename.failed));
         assert!(state.rename_request.is_none());
@@ -985,15 +1117,21 @@ mod tests {
         let mut out = Vec::new();
         state.update(Message::Toggle(DeviceId::from(BOB), true), &mut out);
 
-        state.on_event(&Event::Session(SessionEvt::Devices {
-            request: RequestId::next(),
-            devices: OwnDevices {
-                current: DeviceId::from(CURRENT),
-                devices: Vec::new(),
-                manage_url: None,
-            },
-        }));
-        state.on_event(&session_error(RequestId::next(), ErrorKind::Network));
+        state.on_event(
+            &Event::Session(SessionEvt::Devices {
+                request: RequestId::next(),
+                devices: OwnDevices {
+                    current: DeviceId::from(CURRENT),
+                    devices: Vec::new(),
+                    manage_url: None,
+                },
+            }),
+            &mut out,
+        );
+        state.on_event(
+            &session_error(RequestId::next(), ErrorKind::Network),
+            &mut out,
+        );
 
         assert!(state.selected.contains(&DeviceId::from(BOB)));
         assert!(matches!(&state.status, Status::Loaded(list) if list.devices.len() == 3));
@@ -1033,7 +1171,7 @@ mod tests {
         let request = get_request(&out);
         out.clear();
 
-        state.on_event(&session_error(request, ErrorKind::Network));
+        state.on_event(&session_error(request, ErrorKind::Network), &mut out);
         assert!(matches!(state.status, Status::Failed));
         assert!(out.is_empty());
 
@@ -1041,5 +1179,320 @@ mod tests {
 
         let retry = get_request(&out);
         assert!(matches!(state.status, Status::Loading(pending) if pending == retry));
+    }
+
+    /// A tab with a link started: the request of its grant.
+    fn linking() -> (State, RequestId) {
+        let mut state = listed_state();
+        let mut out = Vec::new();
+        state.update(Message::StartLink, &mut out);
+        let request = match out.as_slice() {
+            [Command::Session(SessionCmd::GrantQrGenerate { request })] => *request,
+            other => panic!("expected GrantQrGenerate, got {other:?}"),
+        };
+        (state, request)
+    }
+
+    /// A step of the grant `request`.
+    fn step(request: RequestId, progress: QrGrantProgress) -> Event {
+        Event::Session(SessionEvt::QrGrantProgress { request, progress })
+    }
+
+    /// The stage of the open link, which must be open.
+    fn stage_of(state: &State) -> &qr_link::Stage {
+        match state.link.as_ref() {
+            Some(grant) => &grant.stage,
+            None => panic!("the link is not open"),
+        }
+    }
+
+    #[test]
+    fn button_starts_grant_generate() {
+        let mut state = listed_state();
+        let mut out = Vec::new();
+
+        state.update(Message::StartLink, &mut out);
+
+        assert!(matches!(
+            out.as_slice(),
+            [Command::Session(SessionCmd::GrantQrGenerate { .. })]
+        ));
+        assert!(state.link.is_some());
+        out.clear();
+
+        state.update(Message::StartLink, &mut out);
+
+        assert!(out.is_empty());
+    }
+
+    #[test]
+    fn qr_ready_shows_qr() {
+        let (mut state, request) = linking();
+        let mut out = Vec::new();
+
+        state.on_event(
+            &step(
+                request,
+                QrGrantProgress::QrReady {
+                    data: b"MATRIX".to_vec(),
+                },
+            ),
+            &mut out,
+        );
+
+        assert_eq!(stage_of(&state), &qr_link::Stage::Ready);
+        assert!(state.link.as_ref().is_some_and(|grant| grant.qr.is_some()));
+    }
+
+    #[test]
+    fn check_code_two_digits_only() {
+        let (mut state, request) = linking();
+        let mut out = Vec::new();
+        state.on_event(&step(request, QrGrantProgress::QrScanned), &mut out);
+
+        state.update(
+            Message::LinkCheckCode(qr_link::CheckCode("1a2345".to_owned())),
+            &mut out,
+        );
+        assert_eq!(
+            state.link.as_ref().map(|grant| grant.check_code.as_str()),
+            Some("12")
+        );
+        state.update(
+            Message::LinkCheckCode(qr_link::CheckCode("7".to_owned())),
+            &mut out,
+        );
+        state.update(Message::SubmitLinkCode, &mut out);
+        assert!(out.is_empty());
+
+        state.update(
+            Message::LinkCheckCode(qr_link::CheckCode("07".to_owned())),
+            &mut out,
+        );
+        state.update(Message::SubmitLinkCode, &mut out);
+
+        assert!(matches!(
+            out.as_slice(),
+            [Command::Session(SessionCmd::GrantQrCheckCode {
+                code: 7,
+                ..
+            })]
+        ));
+    }
+
+    #[test]
+    fn single_submit() {
+        let (mut state, request) = linking();
+        let mut out = Vec::new();
+        state.on_event(&step(request, QrGrantProgress::QrScanned), &mut out);
+        state.update(
+            Message::LinkCheckCode(qr_link::CheckCode("42".to_owned())),
+            &mut out,
+        );
+
+        state.update(Message::SubmitLinkCode, &mut out);
+        state.update(Message::SubmitLinkCode, &mut out);
+
+        assert_eq!(out.len(), 1);
+        assert_eq!(stage_of(&state), &qr_link::Stage::Checking);
+    }
+
+    #[test]
+    fn cancel_once() {
+        let (mut state, request) = linking();
+        let mut out = Vec::new();
+
+        state.update(Message::CancelLink, &mut out);
+        state.update(Message::CancelLink, &mut out);
+
+        assert!(matches!(
+            out.as_slice(),
+            [Command::Session(SessionCmd::CancelLogin { login })] if *login == request
+        ));
+        assert_eq!(stage_of(&state), &qr_link::Stage::Cancelling);
+        out.clear();
+
+        state.on_event(
+            &Event::Session(SessionEvt::LoginCancelled { request }),
+            &mut out,
+        );
+
+        assert!(state.link.is_none());
+        assert!(out.is_empty());
+    }
+
+    #[test]
+    fn leave_cancels_an_open_link() {
+        let (mut state, request) = linking();
+        let mut out = Vec::new();
+
+        state.leave(&mut out);
+
+        assert!(matches!(
+            out.as_slice(),
+            [Command::Session(SessionCmd::CancelLogin { login })] if *login == request
+        ));
+        assert!(state.link.is_none());
+        out.clear();
+
+        state.leave(&mut out);
+
+        assert!(out.is_empty());
+    }
+
+    #[test]
+    fn waiting_for_auth_opens_url_then_continue() {
+        let url = "https://auth.example.org/device";
+        let (mut state, request) = linking();
+        let mut out = Vec::new();
+        state.on_event(
+            &step(
+                request,
+                QrGrantProgress::WaitingForAuth {
+                    uri: url.to_owned(),
+                },
+            ),
+            &mut out,
+        );
+
+        state.update(Message::OpenLinkApproval, &mut out);
+        assert!(matches!(
+            out.as_slice(),
+            [Command::Session(SessionCmd::OpenUrl { url: sent })] if sent == url
+        ));
+        out.clear();
+
+        state.update(Message::LinkApproved, &mut out);
+        state.update(Message::LinkApproved, &mut out);
+
+        assert!(matches!(
+            out.as_slice(),
+            [Command::Session(SessionCmd::GrantQrContinue { login })] if *login == request
+        ));
+    }
+
+    #[test]
+    fn approve_before_the_page_is_opened_sends_nothing() {
+        let (mut state, request) = linking();
+        let mut out = Vec::new();
+        state.on_event(
+            &step(
+                request,
+                QrGrantProgress::WaitingForAuth {
+                    uri: "https://auth.example.org/device".to_owned(),
+                },
+            ),
+            &mut out,
+        );
+
+        state.update(Message::LinkApproved, &mut out);
+
+        assert!(out.is_empty());
+        assert!(state.link.as_ref().is_some_and(|grant| !grant.continued));
+    }
+
+    #[test]
+    fn cancel_then_error_closes_the_link() {
+        let (mut state, request) = linking();
+        let mut out = Vec::new();
+        state.update(Message::CancelLink, &mut out);
+        out.clear();
+
+        state.on_event(&session_error(request, ErrorKind::Network), &mut out);
+
+        assert!(state.link.is_none());
+        assert!(out.is_empty());
+    }
+
+    #[test]
+    fn done_shows_success() {
+        let (mut state, request) = linking();
+        let mut out = Vec::new();
+
+        state.on_event(
+            &Event::Session(SessionEvt::QrGrantDone { request }),
+            &mut out,
+        );
+
+        assert_eq!(stage_of(&state), &qr_link::Stage::Done);
+        assert!(out.is_empty());
+
+        state.update(Message::CloseLink, &mut out);
+
+        assert!(state.link.is_none());
+    }
+
+    #[test]
+    fn needs_cross_signing_message() {
+        let (mut state, request) = linking();
+        let mut out = Vec::new();
+
+        state.on_event(
+            &session_error(
+                request,
+                ErrorKind::Other(QR_GRANT_NEEDS_CROSS_SIGNING.to_owned()),
+            ),
+            &mut out,
+        );
+
+        assert_eq!(
+            stage_of(&state),
+            &qr_link::Stage::Failed(qr_link::Failure::NeedsCrossSigning)
+        );
+    }
+
+    #[test]
+    fn other_request_ignored() {
+        let (mut state, _request) = linking();
+        let mut out = Vec::new();
+
+        state.on_event(
+            &step(
+                RequestId::next(),
+                QrGrantProgress::QrReady {
+                    data: b"MATRIX".to_vec(),
+                },
+            ),
+            &mut out,
+        );
+        state.on_event(
+            &session_error(RequestId::next(), ErrorKind::Network),
+            &mut out,
+        );
+
+        assert_eq!(stage_of(&state), &qr_link::Stage::Starting);
+        assert!(out.is_empty());
+    }
+
+    #[test]
+    fn monotonic_progress() {
+        let (mut state, request) = linking();
+        let mut out = Vec::new();
+
+        state.on_event(&step(request, QrGrantProgress::QrScanned), &mut out);
+        state.on_event(
+            &step(
+                request,
+                QrGrantProgress::QrReady {
+                    data: b"MATRIX".to_vec(),
+                },
+            ),
+            &mut out,
+        );
+        assert_eq!(stage_of(&state), &qr_link::Stage::Scanned);
+
+        state.on_event(&step(request, QrGrantProgress::SyncingSecrets), &mut out);
+        state.on_event(
+            &step(
+                request,
+                QrGrantProgress::WaitingForAuth {
+                    uri: "https://auth.example.org/device".to_owned(),
+                },
+            ),
+            &mut out,
+        );
+
+        assert_eq!(stage_of(&state), &qr_link::Stage::Syncing);
+        assert!(out.is_empty());
     }
 }

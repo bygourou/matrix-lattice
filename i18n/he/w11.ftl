@@ -72,6 +72,7 @@ w11-sessions-sign-out-busy = מסיר…
 w11-sessions-sign-out-cancel = ביטול
 w11-sessions-wrong-password = סיסמה שגויה
 w11-sessions-manage = ניהול
+w11-sessions-link-close = סגור
 w11-user-settings-tab-preferences = העדפות
 w11-user-settings-tab-sidebar = סרגל צד
 w11-user-settings-tab-labs = מעבדת הפיתוח

@@ -235,6 +235,15 @@ pub const LONG_DEVICE_NAME: &str =
 /// The sessions page of the account provider, for the OIDC fixture.
 pub const MANAGE_URL: &str = "https://auth.example.org/account/sessions";
 
+/// The approval page of the new device's sign-in, for the Link new device fixtures.
+pub const LINK_APPROVAL_URI: &str = "https://auth.example.org/device/approve";
+
+/// The data of the QR code this device shows for a new device to scan, for the Link new device
+/// fixtures.
+pub fn link_qr() -> Vec<u8> {
+    b"https://rendezvous.example.org/session/7f3a".to_vec()
+}
+
 /// One device of the Sessions fixtures.
 fn own_device(
     id: &str,

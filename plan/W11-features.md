@@ -683,4 +683,6 @@ platform): small commits, expect main merged back often.
   F67b-1 done (login screen "Sign in with QR code": show QR, check code, approval, cancel; gallery qr_* fixtures). Gaps: scan flow
   (ShowCheckCode) and camera; check-code field not auto-focused (needs a Task from auth on_event).
   GAP (manual): approval and the new device's LoggedIn need a manual try between two real devices.
-  Left: F67b-2 settings "Link new device" (grant), F67d dehydrated devices.
+  F67b-2 done (Settings > Sessions "Link new device": QR, check code, approval page, done; gallery sessions_link_*). Gaps: scan flow/camera,
+  check-code focus, residual core race (CancelLogin dispatched before the grant task's first line: runtime spawns each command; W9 runtime.rs).
+  Left: F67d dehydrated devices.
