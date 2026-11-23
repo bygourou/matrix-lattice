@@ -26,8 +26,9 @@ const SPACE_BAR_WIDTH: f32 = 68.0;
 const USER_MENU_AVATAR_SIZE: f32 = 32.0;
 /// Width of the grab area of a splitter, in logical pixels.
 const SPLITTER_WIDTH: f32 = 4.0;
-/// Side of the settings glyph: with the button's padding it makes a 32 px button.
-const SETTINGS_ICON_SIZE: f32 = 16.0;
+/// Side of the settings glyph (Element's quick settings button): with the button's padding it
+/// makes a 40 px button, centred in the space bar like the avatars above it.
+const SETTINGS_ICON_SIZE: f32 = 24.0;
 /// Height of the offline bar, in logical pixels.
 const OFFLINE_BAR_HEIGHT: f32 = 32.0;
 /// Width of a banner card at most, in logical pixels.
@@ -124,6 +125,8 @@ fn space_bar<'a>(
         column(items)
             .spacing(tokens.space.x2)
             .padding(tokens.space.x2)
+            .align_x(Horizontal::Center)
+            .width(Length::Fill)
             .height(Length::Fill),
     )
     .width(SPACE_BAR_WIDTH)
@@ -336,11 +339,16 @@ fn banner_card<'a>(tokens: &Tokens, banner: Banner) -> Element<'a, app::Message>
         items.push(
             row![
                 Space::new().width(Length::Fill),
+                button::secondary(
+                    &t!("w11-banner-later"),
+                    Some(app::Message::Shell(Message::DismissBanner(banner))),
+                ),
                 button::primary(
                     &action,
                     Some(app::Message::Shell(Message::BannerAction(banner))),
                 ),
             ]
+            .spacing(tokens.space.x2)
             .align_y(Vertical::Center)
             .into(),
         );
