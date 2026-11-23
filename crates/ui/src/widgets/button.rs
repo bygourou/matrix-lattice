@@ -19,6 +19,7 @@
 
 use iced::alignment::Vertical;
 use iced::widget::button::{self, Status};
+use iced::widget::text::Wrapping;
 use iced::widget::{Button, button as button_widget, container, text};
 use iced::{Border, Color, Element, Length};
 
@@ -146,7 +147,9 @@ fn build<'a, M: Clone + 'a>(
     wide: bool,
 ) -> Button<'a, M> {
     let tokens = theme::active();
-    let label = text(label.to_owned()).size(size.label_size(&tokens));
+    let label = text(label.to_owned())
+        .size(size.label_size(&tokens))
+        .wrapping(Wrapping::None);
     framed(kind, label, on_press, size, wide)
 }
 
@@ -331,8 +334,9 @@ pub fn status_colours(tokens: &Tokens, kind: Kind, status: Status) -> (Color, Co
         ),
         Kind::DestructiveSecondary => (
             match status {
-                Status::Hovered | Status::Pressed => c.bg_critical_subtle_hovered,
-                _ => c.bg_critical_subtle,
+                Status::Hovered => c.bg_critical_subtle,
+                Status::Pressed => c.bg_critical_subtle_hovered,
+                _ => c.transparent,
             },
             c.text_critical_primary,
         ),
@@ -477,13 +481,13 @@ mod tests {
             (
                 Kind::DestructiveSecondary,
                 Status::Active,
-                c.bg_critical_subtle,
+                c.transparent,
                 c.text_critical_primary,
             ),
             (
                 Kind::DestructiveSecondary,
                 Status::Hovered,
-                c.bg_critical_subtle_hovered,
+                c.bg_critical_subtle,
                 c.text_critical_primary,
             ),
             (

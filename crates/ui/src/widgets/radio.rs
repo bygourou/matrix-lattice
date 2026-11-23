@@ -133,7 +133,7 @@ pub fn style_colours(tokens: &Tokens, status: Status) -> Style {
         border_color: if hovered {
             colours.border_interactive_hovered
         } else {
-            colours.border_interactive_secondary
+            colours.border_interactive_primary
         },
         text_color: Some(colours.text_primary),
     }
