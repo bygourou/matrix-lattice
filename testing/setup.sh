@@ -34,8 +34,8 @@ cfg.update({
     "rc_login": {"address": fast, "account": fast, "failed_attempts": fast},
     # Synapse denies room directory publication by default since 1.164 (F44 e2e).
     "room_list_publication_rules": [{"action": "allow"}],
-    # QR login (MSC4108 rendezvous, F67); needs MAS, which is enabled above.
-    "experimental_features": {"msc4108_enabled": True},
+    # QR login (MSC4108 rendezvous) and dehydrated devices (MSC3814), F67; QR needs MAS (above).
+    "experimental_features": {"msc4108_enabled": True, "msc3814_enabled": True},
 })
 yaml.safe_dump(cfg, open(path, "w"), sort_keys=False)
 EOF
