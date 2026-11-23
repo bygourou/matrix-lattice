@@ -3,8 +3,12 @@
 //!
 //! Use: the screen keeps the instant it started loading, subscribes to [`ticks`] only while
 //! it loads (the subscription ends with the loading), and passes [`phase_at`] of its start
-//! and of the current instant to [`spinner`]. A place without animation uses
-//! [`spinner_static`].
+//! and of the current instant to [`spinner`]. A place that does not tick uses
+//! [`spinner_static`], which turns on its own: the canvas asks for a redraw every [`TICK`]
+//! and keeps its own start instant, so no subscription is needed. A spinner that is no longer
+//! in the view tree gets no events and stops asking. Caveat: iced gives a canvas no viewport,
+//! so a self-turning spinner that stays built while scrolled out of view or under a modal
+//! keeps the window redrawing (about 60 per second). Show it only while something loads.
 
 use std::f32::consts::{PI, TAU};
 use std::time::{Duration, Instant};
@@ -40,29 +44,79 @@ pub fn ticks() -> Subscription<Instant> {
 /// The spinner at `size` logical pixels square, its arc starting at `phase` radians.
 pub fn spinner<'a, M: 'a>(size: f32, phase: f32) -> Element<'a, M> {
     let color = theme::active().colors.icon_accent_primary;
-    Canvas::new(Ring { phase, color })
-        .width(size)
-        .height(size)
-        .into()
+    Canvas::new(Ring {
+        phase,
+        color,
+        turning: false,
+    })
+    .width(size)
+    .height(size)
+    .into()
 }
 
-/// A spinner frozen at phase 0, for places without animation.
+/// A spinner that turns on its own, for places that do not tick (despite the name, which is
+/// kept for the callers). It starts turning on its first frame.
 pub fn spinner_static<'a, M: 'a>(size: f32) -> Element<'a, M> {
-    spinner(size, 0.0)
+    let color = theme::active().colors.icon_accent_primary;
+    Canvas::new(Ring {
+        phase: 0.0,
+        color,
+        turning: true,
+    })
+    .width(size)
+    .height(size)
+    .into()
 }
 
 /// The arc, drawn with a round cap. The stroke is an eighth of the size, at least 1.5 px.
 struct Ring {
     phase: f32,
     color: Color,
+    /// The ring turns by itself, from the instant of its first frame (see [`SelfClock`]).
+    turning: bool,
+}
+
+/// The start instant of a self-turning ring, set on its first redraw.
+#[derive(Default)]
+struct SelfClock {
+    start: Option<Instant>,
+}
+
+impl SelfClock {
+    /// The phase to draw: the clock's own while turning, else the one given. Phase 0 until the
+    /// first redraw has set the start.
+    fn phase(&self, turning: bool, given: f32, now: Instant) -> f32 {
+        match (turning, self.start) {
+            (true, Some(start)) => phase_at(start, now),
+            (true, None) => 0.0,
+            (false, _) => given,
+        }
+    }
 }
 
 impl<M> canvas::Program<M> for Ring {
-    type State = ();
+    type State = SelfClock;
+
+    fn update(
+        &self,
+        state: &mut SelfClock,
+        event: &iced::Event,
+        _bounds: Rectangle,
+        _cursor: mouse::Cursor,
+    ) -> Option<canvas::Action<M>> {
+        if !self.turning {
+            return None;
+        }
+        if let iced::Event::Window(iced::window::Event::RedrawRequested(now)) = event {
+            state.start.get_or_insert(*now);
+            return Some(canvas::Action::request_redraw_at(*now + TICK));
+        }
+        None
+    }
 
     fn draw(
         &self,
-        _state: &(),
+        state: &SelfClock,
         renderer: &Renderer,
         _theme: &Theme,
         bounds: Rectangle,
@@ -72,7 +126,8 @@ impl<M> canvas::Program<M> for Ring {
         let stroke = (bounds.width / 8.0).max(1.5);
         let centre = frame.center();
         let radius = ((bounds.width.min(bounds.height) - stroke) / 2.0).max(0.0);
-        let (start, end) = (self.phase, self.phase + ARC);
+        let phase = state.phase(self.turning, self.phase, Instant::now());
+        let (start, end) = (phase, phase + ARC);
         let path = canvas::Path::new(|builder| {
             builder.arc(canvas::path::Arc {
                 center: centre,
@@ -113,6 +168,67 @@ mod tests {
             phase_at(start, start + Duration::from_millis(2250)),
             TAU / 4.0
         ));
+    }
+
+    fn ring(turning: bool) -> Ring {
+        Ring {
+            phase: 0.0,
+            color: Color::BLACK,
+            turning,
+        }
+    }
+
+    fn redraw(now: Instant) -> iced::Event {
+        iced::Event::Window(iced::window::Event::RedrawRequested(now))
+    }
+
+    #[test]
+    fn redraw_event_starts_the_clock_once_and_asks_for_another_frame() {
+        let program = ring(true);
+        let mut clock = SelfClock::default();
+        let first = Instant::now();
+        let action = <Ring as canvas::Program<()>>::update(
+            &program,
+            &mut clock,
+            &redraw(first),
+            Rectangle::default(),
+            mouse::Cursor::Unavailable,
+        );
+        assert!(action.is_some());
+        assert_eq!(clock.start, Some(first));
+        let _ = <Ring as canvas::Program<()>>::update(
+            &program,
+            &mut clock,
+            &redraw(first + TICK),
+            Rectangle::default(),
+            mouse::Cursor::Unavailable,
+        );
+        assert_eq!(clock.start, Some(first), "the start is set only once");
+    }
+
+    #[test]
+    fn a_spinner_that_does_not_turn_never_asks_for_frames() {
+        let program = ring(false);
+        let mut clock = SelfClock::default();
+        let action = <Ring as canvas::Program<()>>::update(
+            &program,
+            &mut clock,
+            &redraw(Instant::now()),
+            Rectangle::default(),
+            mouse::Cursor::Unavailable,
+        );
+        assert!(action.is_none());
+        assert_eq!(clock.start, None);
+    }
+
+    #[test]
+    fn self_clock_turns_only_when_asked_and_started() {
+        let start = Instant::now();
+        let later = start + Duration::from_millis(500);
+        let clock = SelfClock { start: Some(start) };
+        assert!(close(clock.phase(true, 1.0, later), PI));
+        assert!(close(clock.phase(false, 1.0, later), 1.0));
+        assert!(close(SelfClock::default().phase(true, 1.0, later), 0.0));
     }
 
     #[test]
