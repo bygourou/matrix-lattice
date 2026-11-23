@@ -17,6 +17,7 @@ use crate::theme;
 use crate::widgets::avatar::Avatar;
 use crate::widgets::button;
 use crate::widgets::checkbox::checkbox;
+use crate::widgets::error_text::error_text;
 use crate::widgets::text_field::{TextField, text_field};
 use crate::widgets::toggle::toggle;
 
@@ -321,11 +322,7 @@ impl State {
                 );
             }
             Load::Failed => {
-                return line(
-                    &tokens,
-                    tokens.colors.text_critical_primary,
-                    t!("w6-room-settings-load-failed"),
-                );
+                return error_text(t!("w6-room-settings-load-failed"));
             }
             Load::Loaded(settings) => {
                 let name_may = can("m.room.name");
@@ -384,11 +381,7 @@ impl State {
             }
         }
         if self.failed {
-            items.push(line(
-                &tokens,
-                tokens.colors.text_critical_primary,
-                t!("w6-room-settings-error"),
-            ));
+            items.push(error_text(t!("w6-room-settings-error")));
         }
         column(items).spacing(tokens.space.x3).into()
     }
@@ -478,11 +471,7 @@ impl State {
                     items.push(line(&tokens, tokens.colors.text_critical_primary, message));
                 }
             }
-            Load::Failed => items.push(line(
-                &tokens,
-                tokens.colors.text_critical_primary,
-                t!("w6-room-settings-load-failed"),
-            )),
+            Load::Failed => items.push(error_text(t!("w6-room-settings-load-failed"))),
             Load::Idle | Load::Loading(_) => items.push(line(
                 &tokens,
                 tokens.colors.text_secondary,

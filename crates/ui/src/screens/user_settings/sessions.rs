@@ -21,6 +21,7 @@ use crate::t;
 use crate::theme::{self, Tokens};
 use crate::widgets::button;
 use crate::widgets::checkbox::checkbox;
+use crate::widgets::error_text::error_text;
 use crate::widgets::text_field::text_field;
 use crate::widgets::time::{self, ClockFormat};
 
@@ -273,11 +274,7 @@ impl State {
                 t!("w11-sessions-loading"),
             )),
             Status::Failed => {
-                items.push(line(
-                    &tokens,
-                    tokens.colors.text_critical_primary,
-                    t!("w11-sessions-load-failed"),
-                ));
+                items.push(error_text(t!("w11-sessions-load-failed")));
                 items.push(
                     button::secondary(&t!("w11-sessions-retry"), Some(Message::Retry)).into(),
                 );
@@ -410,16 +407,8 @@ impl State {
             .into(),
         ];
         match form.failure {
-            Some(Failure::Wrong) => items.push(line(
-                tokens,
-                tokens.colors.text_critical_primary,
-                t!("w11-sessions-wrong-password"),
-            )),
-            Some(Failure::Other) => items.push(line(
-                tokens,
-                tokens.colors.text_critical_primary,
-                t!("w11-sessions-sign-out-failed"),
-            )),
+            Some(Failure::Wrong) => items.push(error_text(t!("w11-sessions-wrong-password"))),
+            Some(Failure::Other) => items.push(error_text(t!("w11-sessions-sign-out-failed"))),
             None => {}
         }
         column(items).spacing(tokens.space.x2).into()
@@ -548,11 +537,7 @@ impl State {
             .into(),
         ];
         if rename.failed {
-            items.push(line(
-                tokens,
-                tokens.colors.text_critical_primary,
-                t!("w11-sessions-rename-failed"),
-            ));
+            items.push(error_text(t!("w11-sessions-rename-failed")));
         }
         column(items).spacing(tokens.space.x2).into()
     }

@@ -263,11 +263,7 @@ impl State {
             );
         }
         if let Some(kind) = &self.error {
-            column = column.push(
-                text(error_text(kind))
-                    .size(tokens.font.size_body_sm)
-                    .color(colors.text_critical_primary),
-            );
+            column = column.push(crate::widgets::error_text::error_text(error_text(kind)));
         }
         column.into()
     }

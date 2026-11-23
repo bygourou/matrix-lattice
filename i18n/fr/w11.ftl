@@ -927,3 +927,4 @@ w11-auth-qr-waiting = En attente de votre autre appareil
 w11-auth-qr-syncing = Configuration du chiffrement…
 w11-auth-qr-unsupported = Ce serveur ne prend pas en charge la connexion par code QR
 w11-auth-qr-wrong-code = Le code ne correspond pas
+w11-error-copy = Copier l'erreur

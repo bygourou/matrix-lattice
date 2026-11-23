@@ -25,6 +25,7 @@ use lattice_core::api::{Command, Event, RequestId, RoomId, UserId};
 use crate::t;
 use crate::theme;
 use crate::widgets::avatar::Avatar;
+use crate::widgets::error_text::error_text;
 use crate::widgets::spinner;
 use crate::widgets::text_field::text_field;
 
@@ -346,11 +347,7 @@ impl State {
             );
         }
         if self.failed {
-            list = list.push(
-                text(t!("w6-quick-switcher-error"))
-                    .size(tokens.font.size_root)
-                    .color(colors.text_critical_primary),
-            );
+            list = list.push(error_text(t!("w6-quick-switcher-error")));
         }
 
         column![Element::from(field), scrollable(list).width(Length::Fill)]

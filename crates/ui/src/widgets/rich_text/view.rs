@@ -12,13 +12,14 @@
 
 use std::collections::BTreeMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
+use std::sync::Arc;
 
-use iced::Element;
 use iced::widget::image::Handle;
+use iced::{Color, Element};
 
 use super::doc_widget::DocWidget;
 use super::flow::flatten_with;
-use super::model::Doc;
+use super::model::{Block, Doc, Inline, Style};
 use crate::theme;
 
 /// What a click on the rich text asks for.
@@ -70,7 +71,65 @@ pub fn rich_text_with_emoji<'a, M: 'a>(
         flow,
         key,
         tokens,
-        Box::new(on_click),
+        Some(Box::new(on_click)),
         images,
     ))
+}
+
+/// Draws `text` as plain text in `colour`, selectable with the mouse (drag, double click, Ctrl+C).
+/// Markup in `text` is shown as written, line breaks are kept, and nothing in it is a link, a
+/// spoiler or an emoji.
+pub fn plain_selectable<'a, M: 'a>(text: &str, colour: Color) -> Element<'a, M> {
+    let mut tokens = (*theme::active()).clone();
+    tokens.colors.text_primary = colour;
+    let doc = plain_doc(text);
+    let flow = flatten_with(&doc, &|_| false, &|_| false);
+    // The same key as rich_text_with_emoji: the flow tells the widget when the text changed.
+    let mut hasher = DefaultHasher::new();
+    flow.hash(&mut hasher);
+    let key = hasher.finish();
+    Element::new(DocWidget::new(
+        flow,
+        key,
+        Arc::new(tokens),
+        None,
+        BTreeMap::new(),
+    ))
+}
+
+/// One paragraph holding `text` as written, its lines separated by breaks. Not parsed: markup
+/// stays text and URLs are not links (an error message is read, not followed).
+fn plain_doc(text: &str) -> Doc {
+    let mut inlines = Vec::new();
+    for (index, line) in text.split('\n').enumerate() {
+        if index > 0 {
+            inlines.push(Inline::Break);
+        }
+        inlines.push(Inline::Text {
+            text: line.to_owned(),
+            style: Style::default(),
+            link: None,
+            spoiler: None,
+        });
+    }
+    Doc::new(vec![Block::Paragraph(inlines)], 0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn plain_doc_keeps_markup_and_urls_as_text() {
+        let doc = plain_doc("<b>&\nsee https://x.org");
+        let Block::Paragraph(inlines) = &doc.blocks[0] else {
+            panic!("one paragraph");
+        };
+        assert_eq!(inlines.len(), 3);
+        assert!(matches!(&inlines[0], Inline::Text { text, link: None, .. } if text == "<b>&"));
+        assert!(matches!(inlines[1], Inline::Break));
+        assert!(
+            matches!(&inlines[2], Inline::Text { text, link: None, .. } if text == "see https://x.org")
+        );
+    }
 }

@@ -15,6 +15,7 @@ use crate::t;
 use crate::theme;
 use crate::widgets::button;
 use crate::widgets::checkbox::checkbox;
+use crate::widgets::error_text::error_text;
 use crate::widgets::text_field::text_field;
 
 /// What the dialog reports.
@@ -210,7 +211,7 @@ impl State {
             } else {
                 t!("w11-report-failed")
             };
-            body = body.push(text(failure).color(colors.text_critical_primary));
+            body = body.push(error_text(failure));
         }
 
         let actions = row![

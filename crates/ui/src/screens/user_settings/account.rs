@@ -20,6 +20,7 @@ use crate::theme::{self, Tokens};
 use crate::widgets::avatar::Avatar;
 use crate::widgets::button;
 use crate::widgets::checkbox::checkbox;
+use crate::widgets::error_text::error_text;
 use crate::widgets::text_field::text_field;
 
 /// Tab state.
@@ -724,7 +725,7 @@ impl State {
                     .into(),
                 );
                 if self.name_failed {
-                    items.push(alert_line(tokens, t!("w11-account-name-failed")));
+                    items.push(alert_line(t!("w11-account-name-failed")));
                 }
                 let mut pictures: Vec<Element<'_, Message>> = vec![
                     button::secondary(
@@ -744,7 +745,7 @@ impl State {
                 }
                 items.push(row(pictures).spacing(tokens.space.x2).into());
                 if self.avatar_failed {
-                    items.push(alert_line(tokens, t!("w11-account-avatar-failed")));
+                    items.push(alert_line(t!("w11-account-avatar-failed")));
                 }
             }
         }
@@ -772,7 +773,7 @@ impl State {
                 if self.threepids_refresh_failed {
                     items.push(
                         column![
-                            alert_line(tokens, t!("w11-account-emails-refresh-failed")),
+                            alert_line(t!("w11-account-emails-refresh-failed")),
                             button::secondary(&t!("w11-account-retry"), Some(Message::Retry)),
                         ]
                         .spacing(tokens.space.x2)
@@ -780,7 +781,7 @@ impl State {
                     );
                 }
                 if self.remove_failed {
-                    items.push(alert_line(tokens, t!("w11-account-email-remove-failed")));
+                    items.push(alert_line(t!("w11-account-email-remove-failed")));
                 }
                 items.push(self.add_email_view(tokens));
             }
@@ -872,10 +873,10 @@ impl State {
             );
             match self.email.confirm_failure {
                 Some(Failure::Wrong) => {
-                    items.push(alert_line(tokens, t!("w11-account-password-wrong")));
+                    items.push(alert_line(t!("w11-account-password-wrong")));
                 }
                 Some(Failure::Other) => {
-                    items.push(alert_line(tokens, t!("w11-account-email-confirm-failed")));
+                    items.push(alert_line(t!("w11-account-email-confirm-failed")));
                 }
                 None => {}
             }
@@ -904,7 +905,7 @@ impl State {
                 .into(),
             );
             if self.email.add_failed {
-                items.push(alert_line(tokens, t!("w11-account-email-add-failed")));
+                items.push(alert_line(t!("w11-account-email-add-failed")));
             }
         }
         column(items).spacing(tokens.space.x2).into()
@@ -954,15 +955,11 @@ impl State {
             .into(),
         ];
         if form.mismatch {
-            items.push(alert_line(tokens, t!("w11-account-password-mismatch")));
+            items.push(alert_line(t!("w11-account-password-mismatch")));
         }
         match form.failure {
-            Some(Failure::Wrong) => {
-                items.push(alert_line(tokens, t!("w11-account-password-wrong")))
-            }
-            Some(Failure::Other) => {
-                items.push(alert_line(tokens, t!("w11-account-password-failed")))
-            }
+            Some(Failure::Wrong) => items.push(alert_line(t!("w11-account-password-wrong"))),
+            Some(Failure::Other) => items.push(alert_line(t!("w11-account-password-failed"))),
             None => {}
         }
         if form.changed {
@@ -1028,10 +1025,10 @@ impl State {
                 );
                 match form.failure {
                     Some(Failure::Wrong) => {
-                        items.push(alert_line(tokens, t!("w11-account-password-wrong")));
+                        items.push(alert_line(t!("w11-account-password-wrong")));
                     }
                     Some(Failure::Other) => {
-                        items.push(alert_line(tokens, t!("w11-account-deactivate-failed")));
+                        items.push(alert_line(t!("w11-account-deactivate-failed")));
                     }
                     None => {}
                 }
@@ -1081,7 +1078,7 @@ fn loading_line(tokens: &Tokens) -> Element<'static, Message> {
 /// The line shown when a read failed, with the button that reads again.
 fn failed_line(tokens: &Tokens) -> Element<'static, Message> {
     column![
-        alert_line(tokens, t!("w11-account-load-failed")),
+        alert_line(t!("w11-account-load-failed")),
         button::secondary(&t!("w11-account-retry"), Some(Message::Retry)),
     ]
     .spacing(tokens.space.x2)
@@ -1089,8 +1086,8 @@ fn failed_line(tokens: &Tokens) -> Element<'static, Message> {
 }
 
 /// A line of error text.
-fn alert_line(tokens: &Tokens, content: String) -> Element<'static, Message> {
-    line(tokens, tokens.colors.text_critical_primary, content)
+fn alert_line(content: String) -> Element<'static, Message> {
+    error_text(content)
 }
 
 /// Whether `address` looks like an email address: a local part, an `@`, and a domain of at least

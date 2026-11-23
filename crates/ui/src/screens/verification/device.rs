@@ -9,6 +9,7 @@ use super::{Entry, Finished, Message, State, Step, actions, cancel, close, hint,
 use crate::t;
 use crate::theme;
 use crate::widgets::button;
+use crate::widgets::error_text::error_text;
 
 /// Renders the verification step of `state`.
 pub fn view(state: &State) -> Element<'_, Message> {
@@ -81,7 +82,10 @@ pub fn view(state: &State) -> Element<'_, Message> {
             };
             vec![hint(reason), actions(vec![close(false)])]
         }
-        Step::Failed => vec![warning(t!("w6-verify-failed")), actions(vec![close(false)])],
+        Step::Failed => vec![
+            error_text(t!("w6-verify-failed")),
+            actions(vec![close(false)]),
+        ],
         // Recovery steps are rendered by `recovery`; `Idle` shows nothing.
         Step::Idle
         | Step::Done(Finished::Recovered | Finished::Reset)

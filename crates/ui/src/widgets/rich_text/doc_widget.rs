@@ -68,7 +68,9 @@ pub struct DocWidget<'a, M> {
     flow: Flow,
     key: u64,
     tokens: Arc<Tokens>,
-    on_click: Box<dyn Fn(Target) -> M + 'a>,
+    /// What a click on a link, a pill or a hidden spoiler sends. `None`: the text is only
+    /// selectable, a click does nothing.
+    on_click: Option<Box<dyn Fn(Target) -> M + 'a>>,
     /// The loaded custom emoji of the document, by `mxc://` URI: the runs of these are drawn as
     /// images over their placeholder.
     images: BTreeMap<String, Handle>,
@@ -79,7 +81,7 @@ impl<'a, M> DocWidget<'a, M> {
         flow: Flow,
         key: u64,
         tokens: Arc<Tokens>,
-        on_click: Box<dyn Fn(Target) -> M + 'a>,
+        on_click: Option<Box<dyn Fn(Target) -> M + 'a>>,
         images: BTreeMap<String, Handle>,
     ) -> Self {
         Self {
@@ -516,8 +518,9 @@ impl<M> Widget<M, Theme, Renderer> for DocWidget<'_, M> {
                     if press.single
                         && !press.dragging
                         && let Some(target) = press.target
+                        && let Some(on_click) = &self.on_click
                     {
-                        shell.publish((self.on_click)(target));
+                        shell.publish(on_click(target));
                         shell.capture_event();
                     }
                     shell.request_redraw();
@@ -1326,7 +1329,7 @@ mod tests {
             flow,
             key,
             Arc::new(Tokens::default()),
-            Box::new(|_: Target| ()),
+            Some(Box::new(|_: Target| ())),
             BTreeMap::new(),
         )
     }

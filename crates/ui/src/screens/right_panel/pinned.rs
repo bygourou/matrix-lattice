@@ -12,6 +12,7 @@ use super::{ICON_SIZE, Kind, Message, display_name, divided, is_last};
 use crate::t;
 use crate::theme;
 use crate::widgets::button;
+use crate::widgets::error_text::error_text;
 use crate::widgets::icon::{self, Icon};
 use crate::widgets::time::{ClockFormat, local_zone, timeline_time};
 use crate::widgets::tooltip::Position;
@@ -212,11 +213,7 @@ pub fn view<'a>(pinned: &'a Pinned, members: &'a [Member], failed: bool) -> Elem
         );
     }
     if failed {
-        page = page.push(
-            text(t!("w6-panel-error-action"))
-                .size(tokens.font.size_body_sm)
-                .color(colors.text_critical_primary),
-        );
+        page = page.push(error_text(t!("w6-panel-error-action")));
     }
 
     let body: Element<'a, Message> = match pinned.list() {
@@ -224,10 +221,7 @@ pub fn view<'a>(pinned: &'a Pinned, members: &'a [Member], failed: bool) -> Elem
             .size(tokens.font.size_body_sm)
             .color(colors.text_secondary)
             .into(),
-        List::Failed => text(t!("w6-panel-pinned-failed"))
-            .size(tokens.font.size_body_sm)
-            .color(colors.text_critical_primary)
-            .into(),
+        List::Failed => error_text(t!("w6-panel-pinned-failed")),
         List::Ready(_) => {
             let rows = rows.unwrap_or_default();
             if rows.is_empty() {

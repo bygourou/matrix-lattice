@@ -14,6 +14,7 @@ use crate::t;
 use crate::theme;
 use crate::widgets::avatar::Avatar;
 use crate::widgets::button;
+use crate::widgets::error_text::error_text;
 use crate::widgets::spinner;
 use crate::widgets::text_field::text_field;
 
@@ -222,7 +223,7 @@ fn row_view<'a>(room: &RoomSummary, progress: Option<Progress>) -> Element<'a, M
             .color(colors.text_secondary)
             .into(),
         Some(Progress::Failed) => row![
-            text(t!("w11-forward-failed")).color(colors.text_critical_primary),
+            error_text(t!("w11-forward-failed")),
             button::secondary(&t!("w11-forward-send"), Some(send)),
         ]
         .spacing(spacing)

@@ -15,6 +15,7 @@ use super::MessageRef;
 use crate::t;
 use crate::theme;
 use crate::widgets::button;
+use crate::widgets::error_text::error_text;
 use crate::widgets::rich_text::{Doc, Target, parse, rich_text};
 use crate::widgets::spinner;
 use crate::widgets::time::{ClockFormat, date_separator, local_zone, now_ms, timeline_time};
@@ -323,7 +324,7 @@ impl State {
             .align_y(Vertical::Center)
             .into(),
             History::Failed => column![
-                text(t!("w11-edit-history-error")).color(colors.text_critical_primary),
+                error_text(t!("w11-edit-history-error")),
                 button::secondary(&t!("w11-edit-history-retry"), Some(Message::Retry)),
             ]
             .spacing(tokens.space.x2)

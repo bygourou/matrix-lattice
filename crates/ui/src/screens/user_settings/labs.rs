@@ -22,6 +22,7 @@ use serde_json::json;
 use super::{heading, line};
 use crate::t;
 use crate::theme::{self, Tokens};
+use crate::widgets::error_text::error_text;
 use crate::widgets::toggle;
 
 /// The dehydrated devices switch: the core's device key (`DEHYDRATED_DEVICES`, a plain key in the
@@ -248,11 +249,7 @@ impl State {
         let tokens = theme::active();
         let mut content: Vec<Element<'_, Message>> = vec![heading(&tokens, t!("w11-labs-group"))];
         if self.load_failed {
-            content.push(line(
-                &tokens,
-                tokens.colors.text_critical_primary,
-                t!("w11-labs-load-failed"),
-            ));
+            content.push(error_text(t!("w11-labs-load-failed")));
         }
         content.extend(self.items.iter().map(|item| {
             if item.setting == DEHYDRATED_DEVICE {
@@ -262,11 +259,7 @@ impl State {
             }
         }));
         if self.save_failed {
-            content.push(line(
-                &tokens,
-                tokens.colors.text_critical_primary,
-                t!("w11-preferences-error"),
-            ));
+            content.push(error_text(t!("w11-preferences-error")));
         }
         column(content).spacing(tokens.space.x4).into()
     }

@@ -11,6 +11,7 @@ use super::MessageRef;
 use crate::t;
 use crate::theme;
 use crate::widgets::button;
+use crate::widgets::error_text::error_text;
 
 /// Dialog state.
 #[derive(Debug, Default)]
@@ -106,7 +107,7 @@ impl State {
         ]
         .spacing(tokens.space.x3);
         if self.phase == Phase::Failed {
-            body = body.push(text(t!("w11-poll-end-failed")).color(colors.text_critical_primary));
+            body = body.push(error_text(t!("w11-poll-end-failed")));
         }
 
         let actions = row![
