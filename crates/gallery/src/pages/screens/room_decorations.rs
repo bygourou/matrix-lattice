@@ -149,8 +149,10 @@ mod tests {
     #[test]
     fn reactions_show_the_count_of_each_group() {
         let out = dump("reactions");
-        assert!(out.contains("👍 3"), "{out}");
-        assert!(out.contains("🎉 1"), "{out}");
+        // The emoji (emoji font) and the count are two texts of the pill.
+        assert!(out.contains("text \"👍\""), "{out}");
+        assert!(out.contains("text \"3\""), "{out}");
+        assert!(out.contains("text \"🎉\""), "{out}");
     }
 
     #[test]

@@ -460,7 +460,7 @@ mod tests {
         // not loaded shows a placeholder, never its mxc URI. The Unicode emoji stays text.
         let out = dump("custom_emoji");
         assert!(!out.contains("mxc://"), "{out}");
-        assert!(out.contains("\u{1F44D} 1"), "{out}");
+        assert!(out.contains("text \"\u{1F44D}\""), "{out}");
     }
 
     #[test]

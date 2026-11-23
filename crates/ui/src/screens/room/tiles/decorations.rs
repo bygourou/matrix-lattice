@@ -7,7 +7,7 @@
 
 use iced::widget::button::Status as ButtonStatus;
 use iced::widget::image::Handle;
-use iced::widget::text::Wrapping;
+use iced::widget::text::{Shaping, Wrapping};
 use iced::widget::{column, container, image, progress_bar, row, space, text};
 use iced::{Alignment, Border, Color, Element, Length};
 use lattice_core::api::crypto::{EventShield, ShieldReason};
@@ -259,8 +259,20 @@ fn reaction_pill<'a>(
         };
         custom_pill(picture, count, kind, toggle, tokens)
     } else {
-        let label = format!("{} {}", group.key, count);
-        button::sized(kind, &label, Some(toggle), Size::Small).into()
+        // The emoji in the emoji font (colour glyphs), the count in the normal font.
+        let (_, ink) = button::status_colours(tokens, kind, ButtonStatus::Active);
+        let content = row![
+            text(group.key.clone())
+                .font(crate::theme::fonts::EMOJI)
+                .shaping(Shaping::Advanced)
+                .size(tokens.font.size_body_sm),
+            text(count.to_string())
+                .size(tokens.font.size_body_sm)
+                .color(ink)
+        ]
+        .spacing(tokens.space.x1)
+        .align_y(Alignment::Center);
+        button::sized_content(kind, content, Some(toggle), Size::Small).into()
     };
     tooltip::tooltip(pill, &reactions_tooltip(&group.senders), Position::Top)
 }
@@ -373,8 +385,9 @@ fn send_status<'a>(
             reason,
             recoverable,
         } => {
+            // The size of the links beside it, so the line reads as one.
             let failed = text(t!("w6-deco-failed"))
-                .size(tokens.font.size_body_xs)
+                .size(tokens.font.size_body_md)
                 .color(tokens.colors.text_critical_primary);
             let failed: Element<'a, app::Message> = if reason.is_empty() {
                 failed.into()
@@ -547,6 +560,7 @@ fn receipts<'a>(readers: &[UserId], tokens: &Tokens) -> Element<'a, app::Message
     }
     row(line)
         .spacing(tokens.space.x1)
+        .padding([0.0, tokens.space.x2])
         .align_y(Alignment::Center)
         .into()
 }
