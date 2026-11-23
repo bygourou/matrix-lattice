@@ -1,7 +1,7 @@
 //! A recovery key made on one device unlocks the account's secrets on a new device.
 
 use lattice_core::api::crypto::{
-    DehydrationState, DeviceVerification, RecoveryStatus, SecretString,
+    CrossSigningStatus, DehydrationState, DeviceVerification, RecoveryStatus, SecretString,
 };
 use lattice_core::api::settings::{DEHYDRATED_DEVICES, SettingLevel, SettingsCmd, SettingsEvt};
 use lattice_core::api::{Command, CryptoCmd, CryptoEvt, Event, RequestId};
@@ -33,11 +33,13 @@ async fn recovery_key_unlocks_a_new_device() {
     };
     assert!(!key.expose().is_empty(), "the recovery key is not empty");
 
-    // Device B is a new session: it has no secrets until the key unlocks them.
+    // Device B is a new session: it has no secrets until the key unlocks them. The account's
+    // identity is still set up, so the UI offers the recovery key, not a new recovery setup.
     let mut device_b = Device::logged_in(5).await;
     device_b
         .wait_status("recovery incomplete on device B", |status| {
             status.recovery == RecoveryStatus::Incomplete
+                && status.cross_signing == CrossSigningStatus::SetUp
         })
         .await;
 
