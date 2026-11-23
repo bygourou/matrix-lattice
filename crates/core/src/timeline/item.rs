@@ -10,9 +10,9 @@ use matrix_sdk::ruma::events::sticker::StickerMediaSource;
 use matrix_sdk::ruma::{UInt, UserId as SdkUserId};
 use matrix_sdk_base::crypto::types::events::UtdCause;
 use matrix_sdk_ui::timeline::{
-    EncryptedMessage, EventSendState, EventTimelineItem, InReplyToDetails, LiveLocationState,
-    Message, MsgLikeKind, Profile, ReactionsByKeyBySender, Sticker, TimelineDetails,
-    TimelineEventItemId, TimelineItem as SdkItem, TimelineItemContent,
+    EmbeddedEvent, EncryptedMessage, EventSendState, EventTimelineItem, InReplyToDetails,
+    LiveLocationState, Message, MsgLikeKind, Profile, ReactionsByKeyBySender, Sticker,
+    TimelineDetails, TimelineEventItemId, TimelineItem as SdkItem, TimelineItemContent,
     TimelineItemKind as SdkItemKind, VirtualTimelineItem,
 };
 
@@ -112,6 +112,7 @@ fn event_to_vm(
             .map(|id| EventId::from(id.to_string())),
         thread_summary: content.thread_summary().map(|summary| ThreadSummary {
             replies: summary.num_replies,
+            latest: embedded_preview(&summary.latest_event),
         }),
         // Only encrypted events have a shield; a plain event has none.
         shield: encrypted.then(|| crate::crypto::shield_to_vm(event.get_shield(strict))),
@@ -179,7 +180,16 @@ fn reactions_to_vm(reactions: &ReactionsByKeyBySender, own_user: &SdkUserId) -> 
 }
 
 fn reply_to_vm(details: &InReplyToDetails) -> ReplyDetails {
-    let preview = match &details.event {
+    ReplyDetails {
+        event: EventId::from(details.event_id.to_string()),
+        preview: embedded_preview(&details.event),
+    }
+}
+
+/// The sender and text of an embedded event (a replied-to event, a thread's latest reply), once
+/// the SDK has it.
+fn embedded_preview(event: &TimelineDetails<Box<EmbeddedEvent>>) -> Option<ReplyPreview> {
+    match event {
         TimelineDetails::Ready(embedded) => Some(ReplyPreview {
             sender: UserId::from(embedded.sender.to_string()),
             sender_name: profile_name(&embedded.sender_profile),
@@ -197,10 +207,6 @@ fn reply_to_vm(details: &InReplyToDetails) -> ReplyDetails {
                 .unwrap_or_default(),
         }),
         TimelineDetails::Unavailable | TimelineDetails::Pending | TimelineDetails::Error(_) => None,
-    };
-    ReplyDetails {
-        event: EventId::from(details.event_id.to_string()),
-        preview,
     }
 }
 

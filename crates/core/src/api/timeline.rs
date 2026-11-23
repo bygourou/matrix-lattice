@@ -388,6 +388,8 @@ pub struct ReplyPreview {
 pub struct ThreadSummary {
     /// Number of replies.
     pub replies: u32,
+    /// The latest reply (sender and plain-text excerpt), once the SDK has loaded it.
+    pub latest: Option<ReplyPreview>,
 }
 
 /// A membership change.

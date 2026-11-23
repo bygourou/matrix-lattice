@@ -7,11 +7,12 @@
 
 use iced::widget::button::Status as ButtonStatus;
 use iced::widget::image::Handle;
+use iced::widget::text::Wrapping;
 use iced::widget::{column, container, image, progress_bar, row, space, text};
 use iced::{Alignment, Border, Color, Element, Length};
 use lattice_core::api::crypto::{EventShield, ShieldReason};
 use lattice_core::api::timeline::{
-    EventItem, EventKey, ReactionGroup, ReplyPreview, SendState, TimelineCmd,
+    EventItem, EventKey, ReactionGroup, ReplyPreview, SendState, ThreadSummary, TimelineCmd,
 };
 use lattice_core::api::{Command, EventId, RequestId, RoomId, UserId};
 
@@ -208,8 +209,8 @@ pub fn below<'a>(
     {
         lines.push(line);
     }
-    if let Some((root, replies)) = thread_summary_of(event, thread_link) {
-        lines.push(thread_link_button(root, replies));
+    if let Some((root, summary)) = thread_summary_of(event, thread_link) {
+        lines.push(thread_card(root, summary, tokens));
     }
     if show_receipts && !event.read_by.is_empty() {
         lines.push(receipts(&event.read_by, tokens));
@@ -438,14 +439,14 @@ fn uploading_row<'a>(
 
 /// The thread of `event` to link to: the root's event ID and its replies. Only for a remote
 /// event with replies, and only where the thread link is drawn (`thread_link`).
-fn thread_summary_of(event: &EventItem, thread_link: bool) -> Option<(&EventId, u32)> {
+fn thread_summary_of(event: &EventItem, thread_link: bool) -> Option<(&EventId, &ThreadSummary)> {
     if !thread_link {
         return None;
     }
     let (EventKey::Remote(root), Some(summary)) = (&event.key, &event.thread_summary) else {
         return None;
     };
-    (summary.replies > 0).then_some((root, summary.replies))
+    (summary.replies > 0).then_some((root, summary))
 }
 
 /// The text of the thread summary link: "1 reply", "3 replies".
@@ -453,10 +454,80 @@ fn thread_link_label(replies: u32) -> String {
     t!("w6-deco-thread-replies", count = replies)
 }
 
-/// The thread summary link under a thread root. A click opens the thread.
-fn thread_link_button<'a>(root: &EventId, replies: u32) -> Element<'a, app::Message> {
-    let label = thread_link_label(replies);
-    button::link(&label, Some(wrap(Message::OpenThread(root.clone())))).into()
+/// Widest the thread summary card grows, in logical pixels (Element's thread summary).
+const THREAD_CARD_WIDTH: f32 = 600.0;
+
+/// The thread summary under a thread root, as Element draws it: a card with "N replies", then
+/// the latest reply's avatar, sender and first line, once known. A click opens the thread.
+fn thread_card<'a>(
+    root: &EventId,
+    summary: &ThreadSummary,
+    tokens: &Tokens,
+) -> Element<'a, app::Message> {
+    let colours = &tokens.colors;
+    let count = text(thread_link_label(summary.replies))
+        .size(tokens.font.size_body_sm)
+        .font(crate::theme::fonts::weight(tokens.font.weight_semibold))
+        .color(colours.text_action_accent);
+    let mut line = row![count]
+        .spacing(tokens.space.x2)
+        .align_y(Alignment::Center);
+    if let Some(latest) = &summary.latest {
+        let name = latest.sender_name.as_deref();
+        let first_line = latest.body.lines().next().unwrap_or_default().to_owned();
+        line = line
+            .push(
+                Avatar::new(latest.sender.as_str(), name)
+                    .size(avatar::XS)
+                    .view(),
+            )
+            .push(
+                text(name.unwrap_or(latest.sender.as_str()).to_owned())
+                    .size(tokens.font.size_body_sm)
+                    .font(crate::theme::fonts::weight(tokens.font.weight_semibold))
+                    .color(colours.text_primary)
+                    .wrapping(Wrapping::None),
+            )
+            .push(
+                container(
+                    text(first_line)
+                        .size(tokens.font.size_body_sm)
+                        .color(colours.text_secondary)
+                        .wrapping(Wrapping::None),
+                )
+                .width(Length::Fill)
+                .clip(true),
+            );
+    }
+    let background = colours.bg_subtle_secondary;
+    let hovered = colours.bg_action_secondary_hovered;
+    let border = colours.border_interactive_secondary;
+    let radius = tokens.radius.md;
+    let card = iced::widget::button(line)
+        .padding([tokens.space.x1, tokens.space.x2])
+        .width(Length::Shrink)
+        .on_press(wrap(Message::OpenThread(root.clone())))
+        .style(move |_, status| iced::widget::button::Style {
+            background: Some(
+                match status {
+                    ButtonStatus::Hovered | ButtonStatus::Pressed => hovered,
+                    ButtonStatus::Active | ButtonStatus::Disabled => background,
+                }
+                .into(),
+            ),
+            border: Border {
+                color: border,
+                width: 1.0,
+                radius: radius.into(),
+            },
+            ..iced::widget::button::Style::default()
+        });
+    container(accessible::labelled(
+        card,
+        &thread_link_label(summary.replies),
+    ))
+    .max_width(THREAD_CARD_WIDTH)
+    .into()
 }
 
 /// The read receipts: up to three small avatars, then "+N" for the others, right-aligned.
@@ -656,16 +727,19 @@ mod tests {
     fn root_with_replies(replies: u32) -> EventItem {
         event_with(|event| {
             event.key = EventKey::Remote(EventId::from("$root"));
-            event.thread_summary = Some(ThreadSummary { replies });
+            event.thread_summary = Some(ThreadSummary {
+                replies,
+                latest: None,
+            });
         })
     }
 
     #[test]
     fn thread_link_shown_for_replies_in_the_room_view() {
         let root = root_with_replies(2);
-        let (link, replies) = thread_summary_of(&root, true).expect("a thread link");
+        let (link, summary) = thread_summary_of(&root, true).expect("a thread link");
         assert_eq!(link, &EventId::from("$root"));
-        assert_eq!(replies, 2);
+        assert_eq!(summary.replies, 2);
     }
 
     #[test]
@@ -684,7 +758,10 @@ mod tests {
         let echo = event_with(|event| {
             event.key = EventKey::Local("txn-1".to_owned());
             event.is_own = true;
-            event.thread_summary = Some(ThreadSummary { replies: 2 });
+            event.thread_summary = Some(ThreadSummary {
+                replies: 2,
+                latest: None,
+            });
         });
         assert!(thread_summary_of(&echo, true).is_none());
     }

@@ -66,7 +66,16 @@ pub fn items(name: &str) -> Vec<TimelineItem> {
             event.send_state = Some(SendState::Sending);
         }
         "thread_summary" => {
-            event.thread_summary = Some(ThreadSummary { replies: 3 });
+            event.thread_summary = Some(ThreadSummary {
+                replies: 3,
+                latest: Some(ReplyPreview {
+                    sender: UserId::from("@bob:example.org"),
+                    sender_name: Some("Bob".to_owned()),
+                    body: "Agreed, the smaller avatars read better on a narrow window. \
+                           Let's ship it in the next build and see what people say."
+                        .to_owned(),
+                }),
+            });
         }
         "failed" => {
             event.is_own = true;
