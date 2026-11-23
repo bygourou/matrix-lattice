@@ -30,6 +30,9 @@ const PAGE_SIZE: u16 = 50;
 /// Side of the close button's icon, in logical pixels.
 const ICON_SIZE: f32 = 20.0;
 
+/// Thickness of the rule under the header, in logical pixels.
+const RULE_THICKNESS: f32 = 1.0;
+
 /// Screen state.
 #[derive(Debug)]
 pub struct State {
@@ -496,12 +499,13 @@ impl State {
     }
 }
 
-/// The header of the thread: its title and the close button.
+/// The header of the thread: its title and the close button, over a 1 px rule as the right
+/// panel's header has. The title has the size and weight of the right panel's title.
 fn header<'a>() -> Element<'a, app::Message> {
     let tokens = theme::active();
     let title = text(t!("w6-thread-title"))
-        .size(tokens.font.size_heading_sm)
-        .font(fonts::weight(tokens.font.weight_semibold))
+        .size(tokens.font.size_body_md)
+        .font(fonts::weight(tokens.font.weight_medium))
         .color(tokens.colors.text_primary);
     let close = icon::icon_button_labelled(
         Icon::Close,
@@ -509,11 +513,26 @@ fn header<'a>() -> Element<'a, app::Message> {
         Some(app::Message::Thread(Message::Close)),
         &t!("w6-thread-close"),
     );
-    row![title, space().width(Length::Fill), close]
+    let bar = row![title, space().width(Length::Fill), close]
         .spacing(tokens.space.x2)
         .align_y(Vertical::Center)
         .padding([tokens.space.x2, tokens.space.x4])
+        .width(Length::Fill);
+    let rule_colour = tokens.colors.separator_primary;
+    let rule = container(
+        space()
+            .width(Length::Fill)
+            .height(Length::Fixed(RULE_THICKNESS)),
+    )
+    .width(Length::Fill)
+    .style(move |_: &iced::Theme| container::Style {
+        background: Some(iced::Background::Color(rule_colour)),
+        ..container::Style::default()
+    });
+    Column::new()
         .width(Length::Fill)
+        .push(bar)
+        .push(rule)
         .into()
 }
 

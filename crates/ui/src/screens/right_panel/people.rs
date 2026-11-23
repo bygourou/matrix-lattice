@@ -1,6 +1,7 @@
 //! People list: the filter, then the joined members and the invited ones. A row opens the info
 //! of its member. The rows are a virtualised list, rebuilt from the members and the filter.
 
+use iced::alignment::Vertical;
 use iced::widget::{column, container, row, text};
 use iced::{Element, Length, Task};
 use lattice_core::api::ListDiff;
@@ -163,6 +164,7 @@ fn member_row(member: &Member) -> Element<'_, Message> {
     }
     let mut content = row![avatar, names.width(Length::Fill)]
         .spacing(tokens.space.x2)
+        .align_y(Vertical::Center)
         .width(Length::Fill);
     if let Some(label) = power_label(member.power_level) {
         content = content.push(

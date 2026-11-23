@@ -41,6 +41,9 @@ const SPINNER_SIZE: f32 = 16.0;
 /// Side of the × of a chip, in logical pixels.
 const CHIP_ICON_SIZE: f32 = 12.0;
 
+/// Side of the avatar of a chip, in logical pixels.
+const CHIP_AVATAR_SIZE: f32 = 20.0;
+
 /// Shortest term (in characters) that is sent to the core.
 const MIN_SEARCH_CHARS: usize = 2;
 
@@ -820,7 +823,7 @@ fn chip_view<'a>(entry: &Entry, on_remove: Option<Message>) -> Element<'a, Messa
     let background = colors.bg_subtle_secondary;
 
     let avatar: Element<'a, Message> = Avatar::new(entry.id.as_str(), Some(entry.name.as_str()))
-        .size(avatar::XS)
+        .size(CHIP_AVATAR_SIZE)
         .view();
     let name = text(entry.name.clone())
         .size(tokens.font.size_body_sm)
@@ -897,14 +900,21 @@ fn row_view<'a>(
         .color(colors.text_primary)
         .wrapping(Wrapping::None);
     let name = container(name).width(Length::Fill).clip(true);
-    let detail = text(entry.detail.clone())
-        .size(tokens.font.size_body_sm)
-        .color(colors.text_secondary)
-        .wrapping(Wrapping::None);
-    let detail = container(detail).width(Length::Fill).clip(true);
-    let body = column![name, detail]
-        .spacing(tokens.space.x1)
-        .width(Length::Fill);
+    // A row without a detail is one line: an empty detail would still take a line of height and
+    // push the name above the avatar's centre.
+    let body: Element<'a, Message> = if entry.detail.is_empty() {
+        name.into()
+    } else {
+        let detail = text(entry.detail.clone())
+            .size(tokens.font.size_body_sm)
+            .color(colors.text_secondary)
+            .wrapping(Wrapping::None);
+        let detail = container(detail).width(Length::Fill).clip(true);
+        column![name, detail]
+            .spacing(tokens.space.x1)
+            .width(Length::Fill)
+            .into()
+    };
     let mut content = row![avatar, body]
         .spacing(tokens.space.x3)
         .align_y(Vertical::Center);

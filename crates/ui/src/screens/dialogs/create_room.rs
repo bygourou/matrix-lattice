@@ -377,8 +377,8 @@ impl State {
             ))
             .push(
                 text(visibility_label)
-                    .size(tokens.font.size_body_sm)
-                    .color(tokens.colors.text_secondary),
+                    .size(tokens.font.size_root)
+                    .color(tokens.colors.text_primary),
             )
             .push(dropdown(
                 Rule::ALL.to_vec(),

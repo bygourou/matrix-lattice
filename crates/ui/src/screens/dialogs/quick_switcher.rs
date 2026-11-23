@@ -319,10 +319,14 @@ impl State {
         let highlighted = self.highlighted();
         let mut list = column![].spacing(tokens.space.x1);
         for section in &self.sections {
+            // Inset like the rows, whose padding is `space.x4` on the left.
             list = list.push(
-                text(section.heading.clone())
-                    .size(tokens.font.size_body_xs)
-                    .color(colors.text_secondary),
+                container(
+                    text(section.heading.clone())
+                        .size(tokens.font.size_body_xs)
+                        .color(colors.text_secondary),
+                )
+                .padding([0.0, tokens.space.x4]),
             );
             for entry in &section.rows {
                 let selected = highlighted == Some(&entry.choice);
@@ -691,14 +695,21 @@ fn row_view<'a>(
         .color(colors.text_primary)
         .wrapping(Wrapping::None);
     let name = container(name).width(Length::Fill).clip(true);
-    let detail = text(entry.detail)
-        .size(tokens.font.size_body_sm)
-        .color(colors.text_secondary)
-        .wrapping(Wrapping::None);
-    let detail = container(detail).width(Length::Fill).clip(true);
-    let body = column![name, detail]
-        .spacing(tokens.space.x1)
-        .width(Length::Fill);
+    // A row without a detail is one line: an empty detail would still take a line of height and
+    // push the name above the avatar's centre.
+    let body: Element<'a, Message> = if entry.detail.is_empty() {
+        name.into()
+    } else {
+        let detail = text(entry.detail)
+            .size(tokens.font.size_body_sm)
+            .color(colors.text_secondary)
+            .wrapping(Wrapping::None);
+        let detail = container(detail).width(Length::Fill).clip(true);
+        column![name, detail]
+            .spacing(tokens.space.x1)
+            .width(Length::Fill)
+            .into()
+    };
 
     let trailing: Element<'a, Message> = match busy {
         Some(phase) => spinner::spinner(SPINNER_SIZE, phase),
