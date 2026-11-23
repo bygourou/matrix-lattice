@@ -59,6 +59,9 @@ pub struct Dialog<'a, M> {
     secondary: Option<(String, Option<M>)>,
     destructive_primary: bool,
     width: f32,
+    /// The height of the body when it is fixed (px); `None` keeps the body at most
+    /// [`BODY_MAX_HEIGHT`] tall.
+    body_height: Option<f32>,
     close_button: bool,
 }
 
@@ -72,6 +75,7 @@ impl<'a, M: Clone + 'a> Dialog<'a, M> {
             secondary: None,
             destructive_primary: false,
             width: DEFAULT_WIDTH,
+            body_height: None,
             close_button: false,
         }
     }
@@ -97,6 +101,13 @@ impl<'a, M: Clone + 'a> Dialog<'a, M> {
     /// The width of the box, in px. The box is at most this wide.
     pub fn width(mut self, width: f32) -> Self {
         self.width = width;
+        self
+    }
+
+    /// A fixed height for the body, in px, instead of the [`BODY_MAX_HEIGHT`] cap: the body
+    /// takes this height and scrolls inside it. For the large settings dialogs.
+    pub fn body_height(mut self, height: f32) -> Self {
+        self.body_height = Some(height);
         self
     }
 
@@ -198,13 +209,22 @@ fn dialog_box<'a, M: Clone + 'a>(dialog: Dialog<'a, M>, on_dismiss: Option<M>) -
         title.into()
     };
 
-    let body = container(
-        scrollable(dialog.body)
-            .width(Length::Fill)
-            .height(Length::Shrink),
-    )
-    .width(Length::Fill)
-    .max_height(BODY_MAX_HEIGHT);
+    let body = match dialog.body_height {
+        Some(height) => container(
+            scrollable(dialog.body)
+                .width(Length::Fill)
+                .height(Length::Fill),
+        )
+        .width(Length::Fill)
+        .height(Length::Fixed(height)),
+        None => container(
+            scrollable(dialog.body)
+                .width(Length::Fill)
+                .height(Length::Shrink),
+        )
+        .width(Length::Fill)
+        .max_height(BODY_MAX_HEIGHT),
+    };
     let heading = column![header, body].spacing(space.x6);
     let content: Element<'a, M> =
         match button_row(dialog.secondary, dialog.primary, dialog.destructive_primary) {
@@ -405,6 +425,14 @@ mod tests {
         assert_eq!(dialog.button_labels(), ["Cancel", "Save"]);
         assert!(matches!(&dialog.primary, Some((label, None)) if label == "Save"));
         assert!(matches!(&dialog.secondary, Some((_, Some(0)))));
+    }
+
+    #[test]
+    fn dialog_body_height_is_unset_by_default() {
+        let plain: Dialog<'_, u8> = Dialog::new("t", text("b"));
+        assert_eq!(plain.body_height, None);
+        let tall: Dialog<'_, u8> = Dialog::new("t", text("b")).body_height(640.0);
+        assert_eq!(tall.body_height, Some(640.0));
     }
 
     #[test]

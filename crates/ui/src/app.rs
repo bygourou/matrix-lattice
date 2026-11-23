@@ -82,6 +82,29 @@ const RECOVERY_KEY_FILE_NAME: &str = "recovery-key.txt";
 /// Element's settings dialogs are at most 980 px wide.
 const SETTINGS_WIDTH: f32 = 980.0;
 
+/// Share of the window width the settings dialogs take (Element's `90vw`).
+const SETTINGS_WIDTH_SHARE: f32 = 0.9;
+
+/// Share of the window height the settings dialogs take (Element's `80vh`).
+const SETTINGS_HEIGHT_SHARE: f32 = 0.8;
+
+/// Height of a settings dialog outside its body, in logical pixels: the glass ring, the box
+/// padding, the title row and the gap under it. Estimated from the tokens, with some slack.
+const SETTINGS_CHROME_HEIGHT: f32 = 160.0;
+
+/// The shortest body of a settings dialog, in logical pixels.
+const SETTINGS_MIN_BODY_HEIGHT: f32 = 320.0;
+
+/// The size of the room and user settings dialogs in a window of `window` logical pixels: the
+/// width is 90% of the window's, at most [`SETTINGS_WIDTH`]; the height is the body's, 80% of the
+/// window's less the dialog chrome, at least [`SETTINGS_MIN_BODY_HEIGHT`].
+fn settings_dialog_size(window: Size) -> Size {
+    let width = (window.width * SETTINGS_WIDTH_SHARE).min(SETTINGS_WIDTH);
+    let body = (window.height * SETTINGS_HEIGHT_SHARE - SETTINGS_CHROME_HEIGHT)
+        .max(SETTINGS_MIN_BODY_HEIGHT);
+    Size::new(width, body)
+}
+
 /// How often the presence is checked, and the period the resume detection measures against.
 const PRESENCE_TICK: Duration = Duration::from_secs(30);
 
@@ -368,6 +391,9 @@ pub struct App {
     window_focused: bool,
     /// Last known geometry of the main window, reported to the host on each change.
     window_geometry: WindowGeometry,
+    /// Last known size of the main window in logical pixels, maximised or not (the geometry
+    /// keeps the restored size while maximised).
+    window_size: Size,
     /// The unread count and highlight state last reported to the host.
     last_unread: Option<(u32, bool)>,
     /// The id of the next toast this app raises (toasts need unique ids).
@@ -618,6 +644,7 @@ impl App {
             height: init.height.round() as u32,
             maximised: init.maximised,
         };
+        let window_size = Size::new(init.width, init.height);
         let window_visible = !init.start_hidden;
         // The OS is asked only when there is a core (the real run): tests stay off the OS.
         let system_variant = if core.is_some() {
@@ -635,6 +662,7 @@ impl App {
             window_visible,
             window_focused: false,
             window_geometry,
+            window_size,
             last_unread: None,
             next_toast_id: 0,
             screen: Screen::default(),
@@ -1258,6 +1286,7 @@ impl App {
                 if size.width < 1.0 || size.height < 1.0 {
                     return Task::none();
                 }
+                self.window_size = size;
                 if !maximised {
                     self.window_geometry.width = size.width.round() as u32;
                     self.window_geometry.height = size.height.round() as u32;
@@ -4248,11 +4277,12 @@ impl App {
                     }
                 };
                 let mut dialog = Dialog::new(title, body).close_button(true);
-                if matches!(
-                    overlay,
-                    Overlay::RoomSettings | Overlay::UserSettings | Overlay::Extras
-                ) {
-                    dialog = dialog.width(SETTINGS_WIDTH);
+                match overlay {
+                    Overlay::RoomSettings | Overlay::UserSettings | Overlay::Extras => {
+                        let size = settings_dialog_size(self.window_size);
+                        dialog = dialog.width(size.width).body_height(size.height);
+                    }
+                    _ => {}
                 }
                 modal::modal(base, dialog, Some(Message::CloseOverlay))
             }
@@ -9646,6 +9676,37 @@ mod tests {
         assert_eq!((geometry.width, geometry.height), (900, 700));
         assert_eq!((geometry.x, geometry.y), (Some(40), Some(30)));
         assert!(geometry.maximised);
+    }
+
+    #[test]
+    fn settings_dialog_size_follows_the_window() {
+        // 1920x1080: the width is capped at 980, the body is 80% less the chrome.
+        let full = settings_dialog_size(Size::new(1920.0, 1080.0));
+        assert_eq!(full.width, SETTINGS_WIDTH);
+        assert_eq!(full.height, 1080.0 * 0.8 - SETTINGS_CHROME_HEIGHT);
+
+        // 960x600: the width is 90% of the window, the body is floored.
+        let small = settings_dialog_size(Size::new(960.0, 600.0));
+        assert_eq!(small.width, 864.0);
+        assert_eq!(small.height, SETTINGS_MIN_BODY_HEIGHT);
+
+        // A window just wide enough for the cap keeps the cap.
+        assert_eq!(
+            settings_dialog_size(Size::new(1200.0, 1000.0)).width,
+            SETTINGS_WIDTH
+        );
+    }
+
+    #[test]
+    fn resize_while_maximised_updates_the_window_size() {
+        let mut app = App::new(None);
+        let _ = app.update(Message::WindowResized(
+            iced::Size::new(1920.0, 1080.0),
+            true,
+        ));
+        assert_eq!(app.window_size, iced::Size::new(1920.0, 1080.0));
+        let _ = app.update(Message::WindowResized(iced::Size::new(0.0, 0.0), true));
+        assert_eq!(app.window_size, iced::Size::new(1920.0, 1080.0));
     }
 
     #[test]
