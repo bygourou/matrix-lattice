@@ -5,6 +5,7 @@
 //! has nothing to show. Clicks produce a [`Message`], which the tiles turn into a core command
 //! with [`command`].
 
+use iced::alignment::Vertical;
 use iced::widget::button::Status as ButtonStatus;
 use iced::widget::image::Handle;
 use iced::widget::text::{Shaping, Wrapping};
@@ -23,7 +24,7 @@ use crate::t;
 use crate::theme::Tokens;
 use crate::widgets::accessible;
 use crate::widgets::avatar::{self, Avatar};
-use crate::widgets::button::{self, Kind, Size};
+use crate::widgets::button;
 use crate::widgets::icon::{self, Icon};
 use crate::widgets::tooltip::{self, Position};
 
@@ -37,6 +38,12 @@ const REACTION_SENDERS: usize = 5;
 const ICON_SIZE: f32 = 16.0;
 /// Width of the bar on the left of a reply quote in px.
 const QUOTE_BAR: f32 = 2.0;
+/// Height of a reaction pill in px (Element's reaction pill).
+const REACTION_HEIGHT: f32 = 24.0;
+/// Height of the emoji, or of the custom emoji image, in a reaction pill in px.
+const REACTION_LINE: f32 = 16.0;
+/// Corner radius of a reaction pill in px.
+const REACTION_RADIUS: f32 = 10.0;
 
 /// What a click on a decoration asks for.
 #[derive(Debug, Clone, PartialEq)]
@@ -243,37 +250,32 @@ fn reaction_pill<'a>(
     emoji: &dyn Fn(&str) -> Option<Handle>,
     tokens: &Tokens,
 ) -> Element<'a, app::Message> {
-    let kind = if group.reacted_by_me {
-        Kind::Primary
-    } else {
-        Kind::Secondary
-    };
     let toggle = wrap(Message::ToggleReaction(key.clone(), group.key.clone()));
-    let count = group.senders.len();
-    let pill: Element<'a, app::Message> = if group.key.starts_with("mxc://") {
-        let picture = match reaction_image(&group.key, emoji) {
-            Some(handle) => image(handle)
-                .height(Length::Fixed(tokens.font.size_body_md))
-                .into(),
+    let ink = tokens.colors.text_primary;
+    let picture: Element<'a, app::Message> = if group.key.starts_with("mxc://") {
+        match reaction_image(&group.key, emoji) {
+            Some(handle) => image(handle).height(Length::Fixed(REACTION_LINE)).into(),
             None => emoji_placeholder(tokens),
-        };
-        custom_pill(picture, count, kind, toggle, tokens)
+        }
     } else {
-        // The emoji in the emoji font (colour glyphs), the count in the normal font.
-        let (_, ink) = button::status_colours(tokens, kind, ButtonStatus::Active);
-        let content = row![
-            text(group.key.clone())
-                .font(crate::theme::fonts::EMOJI)
-                .shaping(Shaping::Advanced)
-                .size(tokens.font.size_body_sm),
-            text(count.to_string())
-                .size(tokens.font.size_body_sm)
-                .color(ink)
-        ]
-        .spacing(tokens.space.x1)
-        .align_y(Alignment::Center);
-        button::sized_content(kind, content, Some(toggle), Size::Small).into()
+        // The emoji in the emoji font (colour glyphs).
+        text(group.key.clone())
+            .font(crate::theme::fonts::EMOJI)
+            .shaping(Shaping::Advanced)
+            .size(tokens.font.size_body_sm)
+            .color(ink)
+            .into()
     };
+    let content = row![
+        picture,
+        text(group.senders.len().to_string())
+            .size(tokens.font.size_body_sm)
+            .color(ink)
+            .wrapping(Wrapping::None),
+    ]
+    .spacing(tokens.space.x1)
+    .align_y(Alignment::Center);
+    let pill = reaction_button(content, group.reacted_by_me, toggle, tokens);
     tooltip::tooltip(pill, &reactions_tooltip(&group.senders), Position::Top)
 }
 
@@ -290,7 +292,7 @@ pub fn reaction_image(key: &str, emoji: &dyn Fn(&str) -> Option<Handle>) -> Opti
 /// The neutral stand-in of a custom emoji that is not loaded: a rounded square the size of the
 /// image, on a subtle background, named "Custom emoji" for accessibility.
 fn emoji_placeholder<'a>(tokens: &Tokens) -> Element<'a, app::Message> {
-    let side = tokens.font.size_body_md;
+    let side = REACTION_LINE;
     let background = tokens.colors.bg_subtle_primary;
     let radius = tokens.radius.md;
     let square = container(space().width(side).height(side)).style(move |_| container::Style {
@@ -304,26 +306,57 @@ fn emoji_placeholder<'a>(tokens: &Tokens) -> Element<'a, app::Message> {
     accessible::labelled(square, &t!("w11-custom-emoji"))
 }
 
-/// A reaction pill around `picture` (the image of a custom emoji, or its placeholder): the look
-/// of a pill of `kind` (see [`button::sized_content`]), the count after the picture, and a click
-/// on any of it toggles the reaction.
-fn custom_pill<'a>(
-    picture: Element<'a, app::Message>,
-    count: usize,
-    kind: Kind,
+/// The button of a reaction pill around `content`: 24 px high, 6 px sides, a 1 px outline and a
+/// radius of 10. Another reaction sits on the subtle grey, the user's own on the success tint;
+/// the hover strengthens the outline of the first, and keeps the tint of the second. A click
+/// sends `on_press`.
+fn reaction_button<'a>(
+    content: impl Into<Element<'a, app::Message>>,
+    reacted: bool,
     on_press: app::Message,
     tokens: &Tokens,
 ) -> Element<'a, app::Message> {
-    let (_, ink) = button::status_colours(tokens, kind, ButtonStatus::Active);
-    let content = row![
-        picture,
-        text(count.to_string())
-            .size(tokens.font.size_body_md)
-            .color(ink)
-    ]
-    .spacing(tokens.space.x1)
-    .align_y(Alignment::Center);
-    button::sized_content(kind, content, Some(on_press), Size::Small).into()
+    let colours = &tokens.colors;
+    let (rest_fill, rest_edge, hover_fill, hover_edge) = if reacted {
+        (
+            colours.bg_success_subtle,
+            colours.border_success_primary,
+            colours.bg_success_subtle,
+            colours.border_success_primary,
+        )
+    } else {
+        (
+            colours.bg_subtle_secondary,
+            colours.bg_subtle_primary,
+            colours.bg_subtle_secondary,
+            colours.border_interactive_secondary,
+        )
+    };
+    let ink = colours.text_primary;
+    let content = container(content)
+        .height(Length::Fill)
+        .align_y(Vertical::Center);
+    iced::widget::button(content)
+        .padding([1.0, tokens.space.x1_5])
+        .height(Length::Fixed(REACTION_HEIGHT))
+        .on_press(on_press)
+        .style(move |_, status| {
+            let (fill, edge) = match status {
+                ButtonStatus::Hovered | ButtonStatus::Pressed => (hover_fill, hover_edge),
+                ButtonStatus::Active | ButtonStatus::Disabled => (rest_fill, rest_edge),
+            };
+            iced::widget::button::Style {
+                background: Some(fill.into()),
+                text_color: ink,
+                border: Border {
+                    color: edge,
+                    width: 1.0,
+                    radius: REACTION_RADIUS.into(),
+                },
+                ..iced::widget::button::Style::default()
+            }
+        })
+        .into()
 }
 
 /// The tooltip of a reaction: up to five senders, then "and N others".
