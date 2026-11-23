@@ -206,6 +206,57 @@ pass on a signed build; `xcrun stapler validate` passes after notarisation; the 
 `io.github.bygourou.lattice:` links open the app; the `Info.plist` has `LSMinimumSystemVersion`
 13.0 and the URL types.
 
+## Release bundles: GStreamer (D28) and updater (D29)
+
+End users install nothing, so the Windows and macOS bundles carry the GStreamer runtime that the
+video player (`playbin`) needs. Opus needs no bundle: `opusic-sys` builds libopus from source
+(`bundled` feature, needs `cmake` at build time); audio is WASAPI / CoreAudio. `packager.json`
+stays the base config (no updater, no GStreamer); each release job merges an overlay into the
+runner's copy of it, never committed:
+
+| File | What it is |
+|---|---|
+| `gstreamer.json` | GStreamer version (1.28.9, the latest stable on 2026-11-23) and the sha256 of each official installer, copied from the `.sha256sum` files on gstreamer.freedesktop.org. |
+| `overlay/{linux,windows,macos}.json` | `--features updater` build command (D29); Windows `resources`; macOS `frameworks` + `binariesDir`. `{{ROOT}}` = absolute path of `packaging/`. |
+| `tools/apply_overlay.py` | Merges an overlay into `packager.json` in place (runner only). |
+| `tools/install_gstreamer.py` | Downloads the pinned installer(s), refuses on a sha256 mismatch, installs, exports `PKG_CONFIG_PATH` and `PATH`. |
+| `tools/stage_gstreamer.py` | Copies the installed runtime to `packaging/stage/gstreamer` (ignored by git, see Gaps). |
+| `tools/check_bundle.py` | After packaging: fails if the installer/app lacks the runtime. |
+
+- **Windows.** The whole runtime (all `bin/*.dll`, all `lib/gstreamer-1.0/*.dll`, `gst-plugin-scanner.exe`)
+  goes next to the exe through `resources` (NSIS and WiX place resources in the install root):
+  DLLs in the root, plugins in `lib/gstreamer-1.0`, scanner in `libexec/gstreamer-1.0`. GLib takes the
+  folder of `libgstreamer-1.0-0.dll` as the prefix unless it is named `bin` or `lib`, so the plugins are
+  found without an environment variable. `check_bundle.py windows` lists each installer with `7z`.
+- **macOS.** The official `.pkg` (runtime + devel, universal) installs
+  `/Library/Frameworks/GStreamer.framework`; the build links against it (`PKG_CONFIG_PATH`). Its install
+  names are absolute, so `stage_gstreamer.py macos` copies `lib` and `libexec`, rewrites every install name to
+  `@rpath/GStreamer.framework/Versions/1.0/...`, adds `@executable_path/../Frameworks` to a **copy** of the
+  binary (`stage/bin/lattice`, taken through `binariesDir`; `beforePackagingCommand` is `null` so
+  cargo-packager does not rebuild), and ad-hoc signs the touched files. `macos.frameworks` copies
+  the staged framework to `Contents/Frameworks`. `check_bundle.py macos` fails if the binary still links
+  `/Library/Frameworks/...`, and runs `codesign --verify --deep --strict` when the build is signed.
+- **Linux.** The AppImage/deb/pacman build with `--features updater` too; the updater stays off at run time
+  without AppImage (D29, `platform::updater`).
+
+Not verified (nothing here ran on Windows or macOS; the Linux machine ran only `py_compile`, the overlay
+merge and the file tests):
+
+- the cargo-packager 0.11.8 semantics of a **glob `src` with a `target` directory** in `resources` (flat
+  copy assumed) and of an absolute path in `macos.frameworks`; the sources of cargo-packager are not
+  available offline, the keys were checked on its JSON schema (main and the 0.11.8 tag). `check_bundle.py` is
+  there to catch a wrong layout on the first CI run;
+- the silent switches of the Windows installer (`/quiet /norestart`; since 1.28 it is a single `.exe` and
+  the docs still describe `.msi`), and its install directory `C:\gstreamer\1.0\msvc_x86_64`
+  (`gstreamer.json` `root`);
+- that the framework relocation works at run time (GStreamer finding `lib/gstreamer-1.0` from the
+  framework location); if not, set `GST_PLUGIN_SYSTEM_PATH_1_0` from the app at start;
+- that cargo-packager signs the nested dylibs of `GStreamer.framework` with the hardened runtime
+  (notarisation fails otherwise: sign them with `codesign --options runtime` before packaging);
+- installer size: no plugin allow-list yet (the full runtime is large); `gstreamer-*-bad` plugins with
+  patent-encumbered codecs come with the official build: a licensing point for Em;
+- Windows installers are **not code-signed** (no certificate, no workflow step).
+
 ## Release (GitHub workflow)
 
 `packaging/ci/release.yml` builds the installers of the three OSes on a tag `v*`, or by hand with
@@ -365,10 +416,10 @@ Not granted: the session or system bus as a whole, the home directory, the host,
   offline, so no module was invented. The app then quits when its window closes (see `crates/app/Cargo.toml`).
   To enable the tray: add the modules (with real URLs and sha256), remove `--no-default-features`
   from the build command and add `--talk-name=org.kde.StatusNotifierWatcher`.
-- **Window app ID.** No app ID or window class is set anywhere in `crates/app`, `crates/ui` or
-  `crates/platform` (iced's `platform_specific.application_id` is never set). So `StartupWMClass` is
-  omitted from the desktop entry, and on Wayland the shell cannot match the window to
-  `io.github.bygourou.lattice.desktop`. Fix: set the application ID on the window in `crates/app`.
+- **Window app ID.** Fixed: `ui::app::run` passes `iced::Settings { id: brand::APP_ID }`, which iced
+  hands to winit as the Wayland `app_id` and X11 class, and both desktop entries carry
+  `StartupWMClass=<APP_ID>`. Checked by the test only for the desktop entries; the window class
+  itself is not verified on a real session.
 - **Secret Service.** `org.freedesktop.secrets` is a broad permission. The portal alternative,
   `org.freedesktop.portal.Secret`, only returns a per-app master secret, not a keyring API, so it would
   need changes in `platform/src/secrets`. Not done.

@@ -7,6 +7,7 @@ Exec={{exec}} {{exec_arg}}
 Icon={{icon}}
 Name={{name}}
 Terminal=false
+StartupWMClass=io.github.bygourou.lattice
 Type=Application
 {{#if mime_type}}
 MimeType={{mime_type}}

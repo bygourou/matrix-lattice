@@ -109,8 +109,9 @@ All OS-specific code lives here behind traits so other crates have no `#[cfg]`.
   `bug_report_endpoint_url` (element-compatible format).
 - [x] **7.13 Auto-update** (M3) — signed update manifest, check/download/install per OS;
   disabled for Linux distro packages and Flatpak.
-- [ ] **7.14 Flatpak** (M3) — manifest, portal usage (notifications, file chooser,
+- [x] **7.14 Flatpak** (M3) — manifest, portal usage (notifications, file chooser,
   OpenURI, secret).
+  Done in W10 M7a/M7b (manifest unbuilt; gaps in `packaging/README.md`, Flatpak "Gaps" and "Release bundles").
 - [x] **7.15 Proxy & network** (M3) — system proxy, custom proxy setting, certificate
   store (rustls-platform-verifier).
   Done in W11 F57: custom http(s) proxy setting; env proxies honoured; the OS certificate store is

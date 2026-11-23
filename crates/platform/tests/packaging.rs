@@ -931,3 +931,136 @@ fn flatpak_finish_args_include_portals_and_audio() {
         "portals need no finish-arg: {args:?}"
     );
 }
+
+fn overlay(name: &str) -> Value {
+    serde_json::from_str(&packaging_text(&format!("overlay/{name}.json")))
+        .unwrap_or_else(|err| panic!("overlay/{name}.json is not JSON: {err}"))
+}
+
+#[test]
+fn release_overlays_build_with_the_updater_feature() {
+    // D29: AppImage, Windows and macOS bundles enable `updater`; the base config stays without it.
+    assert!(
+        !config_text().contains("updater"),
+        "packager.json must stay free of the updater feature (default and distro builds)"
+    );
+    for name in ["linux", "windows"] {
+        let command = overlay(name)["beforePackagingCommand"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned();
+        assert!(
+            command.contains("-p app")
+                && command.contains("--locked")
+                && command.contains("--features updater"),
+            "{name} overlay command: {command}"
+        );
+    }
+    // macOS builds in its own workflow step and packages the relocated copy of that binary.
+    let mac = overlay("macos");
+    assert!(mac["beforePackagingCommand"].is_null());
+    assert!(
+        mac["binariesDir"]
+            .as_str()
+            .is_some_and(|dir| dir.ends_with("/stage/bin"))
+    );
+    let text = packaging_text("ci/release.yml");
+    assert!(
+        text.contains("cargo build --release -p app --locked --features updater"),
+        "the macOS job must build with --features updater"
+    );
+}
+
+#[test]
+fn windows_overlay_bundles_the_gstreamer_runtime_next_to_the_exe() {
+    let resources = overlay("windows")["resources"].clone();
+    let targets: Vec<(&str, &str)> = resources
+        .as_array()
+        .expect("resources")
+        .iter()
+        .map(|r| {
+            (
+                r["src"].as_str().unwrap_or(""),
+                r["target"].as_str().unwrap_or(""),
+            )
+        })
+        .collect();
+    assert!(
+        targets
+            .iter()
+            .any(|(src, t)| src.ends_with("/dll/*.dll") && *t == ".")
+    );
+    assert!(
+        targets
+            .iter()
+            .any(|(src, t)| src.ends_with("/plugins/*.dll") && *t == "lib/gstreamer-1.0")
+    );
+    for (src, _) in targets {
+        assert!(src.starts_with("{{ROOT}}/stage/gstreamer/"), "{src}");
+    }
+}
+
+#[test]
+fn macos_overlay_bundles_the_gstreamer_framework() {
+    let mac = overlay("macos");
+    let frameworks = strings(&mac["macos"], "frameworks");
+    assert_eq!(frameworks, ["{{ROOT}}/stage/gstreamer/GStreamer.framework"]);
+}
+
+#[test]
+fn gstreamer_pins_are_complete_and_the_workflow_uses_the_scripts() {
+    let pins: Value =
+        serde_json::from_str(&packaging_text("gstreamer.json")).expect("gstreamer.json");
+    assert!(is_numeric_version(
+        pins["version"].as_str().unwrap_or(""),
+        3
+    ));
+    let mut hashes = vec![pins["windows"]["sha256"].as_str().unwrap_or("").to_owned()];
+    for installer in pins["macos"]["installers"]
+        .as_array()
+        .expect("macos installers")
+    {
+        hashes.push(installer["sha256"].as_str().unwrap_or("").to_owned());
+    }
+    for hash in hashes {
+        assert!(
+            hash.len() == 64 && hash.chars().all(|c| c.is_ascii_hexdigit()),
+            "not a sha256: {hash}"
+        );
+    }
+    let text = packaging_text("ci/release.yml");
+    for script in [
+        "install_gstreamer.py",
+        "stage_gstreamer.py",
+        "apply_overlay.py",
+        "check_bundle.py",
+    ] {
+        assert!(text.contains(script), "release.yml never runs {script}");
+        assert!(packaging_dir().join("tools").join(script).exists());
+    }
+    for job in ["windows", "macos"] {
+        let body = job_body(&text, job);
+        for script in [
+            "install_gstreamer.py",
+            "stage_gstreamer.py",
+            "overlay/",
+            "check_bundle.py",
+        ] {
+            assert!(body.contains(script), "{job} job does not use {script}");
+        }
+    }
+}
+
+#[test]
+fn desktop_entries_set_startup_wm_class_to_the_app_id() {
+    let want = format!("StartupWMClass={}", brand::APP_ID);
+    for rel in [
+        "linux/lattice.desktop",
+        "flatpak/io.github.bygourou.lattice.desktop",
+    ] {
+        assert!(
+            packaging_text(rel).lines().any(|l| l == want),
+            "{rel}: no {want}"
+        );
+    }
+}
