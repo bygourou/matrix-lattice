@@ -9,6 +9,7 @@ mod login;
 mod loopback;
 mod oidc;
 mod presence;
+mod qr_grant;
 mod qr_login;
 mod register;
 mod reset;
@@ -43,6 +44,9 @@ pub struct SessionHandler {
     pending: PendingLogins,
     /// The check codes the QR logins of this device wait for, so `QrLoginCheckCode` can reach them.
     qr_checks: qr_login::CheckCodes,
+    /// The QR grants of this device waiting for the user: the check codes of the generate flow and
+    /// the approval, so `GrantQrCheckCode` and `GrantQrContinue` can reach them.
+    qr_grants: qr_grant::Waiting,
     /// The password registration waiting for the user's answer to its next stage. Locked after
     /// `lock`, never the other way round.
     registration: tokio::sync::Mutex<Option<register::Pending>>,
@@ -71,6 +75,8 @@ impl AreaHandler for SessionHandler {
             }
             SessionCmd::Logout { request } => {
                 let _guard = self.lock.lock().await;
+                // The grants hold a client of this session: they are cancelled before the erase.
+                qr_grant::cancel_all(&self.qr_grants, &self.pending);
                 login::logout(request, ctx).await;
             }
             SessionCmd::RestoreSession { request } => {
@@ -145,6 +151,33 @@ impl AreaHandler for SessionHandler {
             }
             SessionCmd::QrLoginCheckCode { login, code } => {
                 qr_login::check_code(login, code, &self.qr_checks).await;
+            }
+            SessionCmd::GrantQrGenerate { request } => {
+                qr_grant::grant_qr_generate(
+                    request,
+                    ctx,
+                    &self.lock,
+                    &self.pending,
+                    &self.qr_grants,
+                )
+                .await;
+            }
+            SessionCmd::GrantQrScan { request, qr } => {
+                qr_grant::grant_qr_scan(
+                    request,
+                    qr,
+                    ctx,
+                    &self.lock,
+                    &self.pending,
+                    &self.qr_grants,
+                )
+                .await;
+            }
+            SessionCmd::GrantQrCheckCode { login, code } => {
+                qr_grant::check_code(login, code, &self.qr_grants).await;
+            }
+            SessionCmd::GrantQrContinue { login } => {
+                qr_grant::continue_grant(login, &self.qr_grants).await;
             }
             SessionCmd::ReauthOidc { request } => {
                 oidc::reauth_oidc(
