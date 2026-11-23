@@ -119,11 +119,50 @@ pub enum SessionCmd {
         /// The code shown on the other device, 0 to 99.
         code: u8,
     },
+    /// Grants a login to a new device by scanning the QR code it shows (MSC4108). This device
+    /// is already logged in. The core answers with [`SessionEvt::QrGrantProgress`] events, then
+    /// [`SessionEvt::QrGrantDone`], [`SessionEvt::LoginCancelled`] or an error. Progress
+    /// [`QrGrantProgress::ShowCheckCode`] carries the code to show, which the user types on the
+    /// new device. Then [`QrGrantProgress::WaitingForAuth`] asks the user to approve in the
+    /// browser, and [`SessionCmd::GrantQrContinue`] is sent once that page is open.
+    GrantQrScan {
+        /// Echoed back in the answers.
+        request: RequestId,
+        /// The raw bytes read from the QR code of the new device, as the QR decoder returns them.
+        qr: Vec<u8>,
+    },
+    /// Grants a login to a new device that scans a QR code shown here (MSC4108). This device is
+    /// already logged in. Same answers as [`SessionCmd::GrantQrScan`], with
+    /// [`QrGrantProgress::QrReady`] for the code to show and [`QrGrantProgress::QrScanned`] when
+    /// the new device scanned it: the code the new device shows is then sent with
+    /// [`SessionCmd::GrantQrCheckCode`].
+    GrantQrGenerate {
+        /// Echoed back in the answers.
+        request: RequestId,
+    },
+    /// Sends the check code typed by the user to a [`SessionCmd::GrantQrGenerate`] waiting for
+    /// it. No answer: a code for an unknown or finished grant is ignored, and a code above 99 is
+    /// ignored too, so the grant keeps waiting for a valid one.
+    GrantQrCheckCode {
+        /// The `request` of the `GrantQrGenerate` waiting for the code.
+        login: RequestId,
+        /// The code shown on the new device, 0 to 99.
+        code: u8,
+    },
+    /// Confirms that the approval page of a [`SessionCmd::GrantQrScan`] or
+    /// [`SessionCmd::GrantQrGenerate`] is open in the browser ([`QrGrantProgress::WaitingForAuth`]),
+    /// so the grant goes on and waits for the new device to finish. No answer: a grant that is not
+    /// waiting for it ignores it.
+    GrantQrContinue {
+        /// The `request` of the grant waiting for the approval.
+        login: RequestId,
+    },
     /// Cancels a browser or QR login in progress. The cancelled login is answered with
-    /// [`SessionEvt::LoginCancelled`]; cancelling nothing is a no-op.
+    /// [`SessionEvt::LoginCancelled`]; cancelling nothing is a no-op. Also cancels a QR grant
+    /// ([`SessionCmd::GrantQrScan`], [`SessionCmd::GrantQrGenerate`]), answered the same way.
     CancelLogin {
-        /// The `request` of the `LoginSso`, `LoginOidc`, `LoginQrGenerate` or `LoginQrScan` to
-        /// cancel.
+        /// The `request` of the `LoginSso`, `LoginOidc`, `LoginQrGenerate`, `LoginQrScan` or QR
+        /// grant to cancel.
         login: RequestId,
     },
     /// Logs out of the current session and erases its local data. The answer is [`SessionEvt::LoggedOut`].
@@ -317,6 +356,12 @@ pub const QR_LOGIN_INVALID_CODE: &str = "invalid QR code";
 /// Sent as `ErrorKind::Other` with this exact text.
 pub const QR_LOGIN_WRONG_CHECK_CODE: &str = "the check code does not match";
 
+/// Error message of a QR login grant (this device grants a login to a new device) that cannot share
+/// this device's cross-signing keys: they, or the secrets backup, are missing here. Sent as
+/// `ErrorKind::Other` with this exact text.
+pub const QR_GRANT_NEEDS_CROSS_SIGNING: &str =
+    "this device has no cross-signing keys to share with the new device";
+
 /// Steps of a QR login (MSC4108), in [`SessionEvt::QrLoginProgress`] order. The last step of a
 /// successful login is followed by [`SessionEvt::LoggedIn`], not by a progress event.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -344,6 +389,37 @@ pub enum QrLoginProgress {
         user_code: String,
     },
     /// Fetching the encryption secrets from the other device.
+    SyncingSecrets,
+}
+
+/// Steps of a QR grant (this device logs a new device in, MSC4108), in
+/// [`SessionEvt::QrGrantProgress`] order. The last step is followed by [`SessionEvt::QrGrantDone`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum QrGrantProgress {
+    /// The grant has started.
+    Starting,
+    /// This device shows the QR code: draw `data` as a QR code (`qr_code::Data::new`), the bytes
+    /// the new device scans.
+    QrReady {
+        /// The QR code bytes.
+        data: Vec<u8>,
+    },
+    /// The new device scanned our QR code. The check code it shows is typed in by the user, then
+    /// sent with [`SessionCmd::GrantQrCheckCode`].
+    QrScanned,
+    /// This device scanned the new device's QR code: show `code` to the user, who types it on the
+    /// new device to confirm the link.
+    ShowCheckCode {
+        /// The check code to show.
+        code: u8,
+    },
+    /// The check code matched: the user must approve the new login in the browser, at `uri`. Once
+    /// that page is open, send [`SessionCmd::GrantQrContinue`].
+    WaitingForAuth {
+        /// The approval page to open in the browser.
+        uri: String,
+    },
+    /// Sending the encryption secrets to the new device.
     SyncingSecrets,
 }
 
@@ -415,6 +491,19 @@ pub enum SessionEvt {
         request: RequestId,
         /// The step reached.
         progress: QrLoginProgress,
+    },
+    /// A step of the QR grant [`SessionCmd::GrantQrScan`] or [`SessionCmd::GrantQrGenerate`].
+    QrGrantProgress {
+        /// The grant request.
+        request: RequestId,
+        /// The step reached.
+        progress: QrGrantProgress,
+    },
+    /// The new device was granted its login: it now has its own device on the account. Answer to
+    /// [`SessionCmd::GrantQrScan`] and [`SessionCmd::GrantQrGenerate`]. This device stays logged in.
+    QrGrantDone {
+        /// The grant request being answered.
+        request: RequestId,
     },
     /// The session ended and its local data (keyring entries, store) is gone.
     LoggedOut {

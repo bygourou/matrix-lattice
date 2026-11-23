@@ -676,4 +676,8 @@ platform): small commits, expect main merged back often.
   behind a setting).
   F67a done (core): SessionCmd::{LoginQrGenerate,LoginQrScan,QrLoginCheckCode}, SessionEvt::QrLoginProgress, session/qr_login.rs;
   notes plan/sdk-notes/qrlogin.md. NOT verified live: testing/ Synapse lacks MSC4108 rendezvous config (needs W9), MAS device_code
-  metadata unverified. Left: F67b UI (login screen QR + check code), F67c grant from an existing device, F67d dehydrated devices.
+  metadata unverified. F67c done (core grant: GrantQrScan/GrantQrGenerate/GrantQrCheckCode/GrantQrContinue, qr_grant.rs; e2e qr_login_new_device_generates_existing_scans
+  covers QR exchange + check code up to MAS approval, then cancels). GAP: approval + B's LoggedIn not verified: SDK 0.19.1 sets the new
+  device's user_code only after the existing device confirms, while MAS /link (no verification_uri_complete seen) asks for it. Follow-ups: PendingLogins
+  duplicate request ids; QrGrantDone does not check the same account after re-login.
+  Left: F67b UI (login screen QR + check code, settings grant), F67d dehydrated devices.
