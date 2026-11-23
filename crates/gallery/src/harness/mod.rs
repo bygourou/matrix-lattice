@@ -159,6 +159,8 @@ struct Session {
     cache: Cache,
     size: Size,
     cursor: mouse::Cursor,
+    /// Whether a script moved the pointer: the shot then draws the hover states under it.
+    moved: bool,
     clipboard: MemClipboard,
     /// Nodes printed per tree before the `… N more` line; `0` prints all.
     max_lines: usize,
@@ -179,6 +181,7 @@ impl Session {
             cache: Cache::default(),
             size,
             cursor: mouse::Cursor::Available(centre),
+            moved: false,
             clipboard: MemClipboard::default(),
             max_lines: dump::DEFAULT_MAX_LINES,
         })
@@ -217,19 +220,31 @@ impl Session {
     fn settle(&mut self, ui: &mut UserInterface<'_, PageMsg, Theme, Renderer>) {
         let redraw = Event::Window(window::Event::RedrawRequested(Instant::now()));
         let mut messages = Vec::new();
+        let cursor = self.draw_cursor();
         let _ = ui.update(
             std::slice::from_ref(&redraw),
-            mouse::Cursor::Unavailable,
+            cursor,
             &mut self.renderer,
             &mut self.clipboard,
             &mut messages,
         );
     }
 
+    /// The cursor a shot is drawn with: where a script left the pointer, else none, so an
+    /// unscripted shot shows no hover state.
+    fn draw_cursor(&self) -> mouse::Cursor {
+        if self.moved {
+            self.cursor
+        } else {
+            mouse::Cursor::Unavailable
+        }
+    }
+
     /// Moves the cursor to where a pointer move puts it, so the next event sees it there.
     fn follow(&mut self, event: &Event) {
         if let Event::Mouse(mouse::Event::CursorMoved { position }) = event {
             self.cursor = mouse::Cursor::Available(*position);
+            self.moved = true;
         }
     }
 

@@ -4,8 +4,8 @@
 use std::path::Path;
 
 use anyhow::{Context as _, ensure};
+use iced::Size;
 use iced::advanced::renderer::{self, Headless};
-use iced::{Size, mouse};
 use ui::theme::{active, active_iced_theme};
 
 use super::{Session, dump};
@@ -77,12 +77,8 @@ fn pixels_in(session: &mut Session, page: &dyn PageView) -> anyhow::Result<(u32,
     let style = renderer::Style {
         text_color: palette.text,
     };
-    ui.draw(
-        &mut session.renderer,
-        &theme,
-        &style,
-        mouse::Cursor::Unavailable,
-    );
+    let cursor = session.draw_cursor();
+    ui.draw(&mut session.renderer, &theme, &style, cursor);
     let rgba = session
         .renderer
         .screenshot(Size::new(width, height), 1.0, canvas);
