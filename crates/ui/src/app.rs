@@ -5126,10 +5126,14 @@ pub fn run(core: CoreHandle, host: Host) -> iced::Result {
 }
 
 /// The application settings: the app id is the window class on X11 and the Wayland `app_id`, so
-/// the shell can match the window to `<APP_ID>.desktop` (taskbar icon, grouping).
+/// the shell can match the window to `<APP_ID>.desktop` (taskbar icon, grouping). The bundled
+/// fonts (Inter, Twemoji) are registered and Inter is the default, as in the gallery: without
+/// them the text and the emoji fall back to whatever the system has (D23).
 fn app_settings() -> iced::Settings {
     iced::Settings {
         id: Some(brand::APP_ID.to_owned()),
+        fonts: theme::fonts::bundled(),
+        default_font: theme::fonts::SANS,
         ..iced::Settings::default()
     }
 }
