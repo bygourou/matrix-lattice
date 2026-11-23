@@ -12,13 +12,15 @@
 
 use std::collections::BTreeMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
+use std::sync::Arc;
 
-use iced::Element;
 use iced::widget::image::Handle;
+use iced::{Color, Element};
 
 use super::doc_widget::DocWidget;
 use super::flow::flatten_with;
 use super::model::Doc;
+use super::parse::parse;
 use crate::theme;
 
 /// What a click on the rich text asks for.
@@ -70,7 +72,57 @@ pub fn rich_text_with_emoji<'a, M: 'a>(
         flow,
         key,
         tokens,
-        Box::new(on_click),
+        Some(Box::new(on_click)),
         images,
     ))
+}
+
+/// Draws `text` as plain text in `colour`, selectable with the mouse (drag, double click, Ctrl+C).
+/// Markup in `text` is shown as written, line breaks are kept, and nothing in it is a link, a
+/// spoiler or an emoji.
+pub fn plain_selectable<'a, M: 'a>(text: &str, colour: Color) -> Element<'a, M> {
+    let mut tokens = (*theme::active()).clone();
+    tokens.colors.text_primary = colour;
+    let doc = parse(&escape_plain(text));
+    let flow = flatten_with(&doc, &|_| false, &|_| false);
+    // The same key as rich_text_with_emoji: the flow tells the widget when the text changed.
+    let mut hasher = DefaultHasher::new();
+    flow.hash(&mut hasher);
+    let key = hasher.finish();
+    Element::new(DocWidget::new(
+        flow,
+        key,
+        Arc::new(tokens),
+        None,
+        BTreeMap::new(),
+    ))
+}
+
+/// Escapes `text` for the HTML that [`parse`] reads: the markup characters become entities, and
+/// each line break becomes a `<br>`, so the text is read as written.
+pub(crate) fn escape_plain(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&#39;"),
+            '\n' => out.push_str("<br>"),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn escape_keeps_markup_as_text() {
+        assert_eq!(escape_plain("<b>&\n"), "&lt;b&gt;&amp;<br>");
+        assert_eq!(escape_plain("\"x\" 'y'"), "&quot;x&quot; &#39;y&#39;");
+    }
 }
