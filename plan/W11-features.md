@@ -692,3 +692,21 @@ platform): small commits, expect main merged back often.
   keys); SDK start() swallows rehydration failures then replaces the device (queued keys may be lost, reported as Failed, see sdk-notes/crypto.md);
   Labs status line only while the dialog is open (no query command); UI part of F67d not separately reviewed.
   Gap (accepted by W9): runtime.rs spawns each command in its own task, so an early CancelLogin can be lost (QR grant/login); grants time out.
+- [x] **QA pass** (Em's manual test of the real app, then a gallery review against Element).
+  Done (Em's list): recovery status on a new device of a set-up account (c7a4458) and reset path with
+  Element's warning + "Forgot recovery key?" (9892f61); settings button centred (dadcf4e); timestamp place
+  reserved, no hover shift (0537aff); hover bar in an overlay at its own size (b15874f, widgets/overhang.rs);
+  thread summary card with latest reply (9d3855f, api ThreadSummary.latest); Later on crypto banners
+  (1d38cd6); bundled fonts registered in the app, Twemoji reactions (7946538, 5de5dba); selectable error
+  text with Copy (de28689, cd9e039).
+  Done (review): modal body scrolls, buttons stack, no label wrap; toggle/radio/destructive contrast on dark
+  (0d24e46); timeline + room list alignment (fcec021); dialog rows, thread header (225758b); settings rows,
+  phone numbers section, 88 px avatar (c20a5dd).
+  Gaps: space bar (Home tile 40 px vs 32 px space tiles, badges cover the letter, top badge clipped) — a
+  first fix was reverted, needs a design pass; settings tabs Desktop/Keyboard/Labs/Features have no icon (no
+  fitting SVG in assets; labels already aligned); right panel header (64 px, secondary colour) still differs
+  from the thread header; room header name is clipped, not ellipsised (iced 0.14 has no ellipsis); error
+  Copy button is mouse-only, no "Copied" feedback; modal body max height is fixed (360 px); 👌 reaction
+  still monochrome in a shot (glyph check pending); message_dialogs source/forward and verification look
+  unpadded in the gallery only (rendered without their modal: not checked in the app); identity reset's
+  last step is the MAS browser approval (manual).
