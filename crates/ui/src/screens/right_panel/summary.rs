@@ -178,6 +178,7 @@ fn row_button_styled<'a>(
             .color(ink),
     ]
     .spacing(tokens.space.x3)
+    .height(Length::Fill)
     .align_y(Vertical::Center);
     let style_tokens = tokens.clone();
     iced::widget::button(row_content)
