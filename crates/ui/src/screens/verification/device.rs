@@ -90,7 +90,8 @@ pub fn view(state: &State) -> Element<'_, Message> {
         | Step::ShowKey
         | Step::ResetWorking
         | Step::ResetPassword { .. }
-        | Step::ResetBrowser => Vec::new(),
+        | Step::ResetBrowser
+        | Step::ResetConfirm => Vec::new(),
     };
     column(body)
         .spacing(tokens.space.x2)

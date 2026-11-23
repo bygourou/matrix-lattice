@@ -145,6 +145,9 @@ enum Step {
     },
     /// Resetting the identity: approval is done in the browser.
     ResetBrowser,
+    /// Before an identity reset asked from the dialog ("Can't confirm?", "Forgot recovery key?"):
+    /// what the reset keeps and loses, with the destructive button.
+    ResetConfirm,
 }
 
 /// What a finished step achieved.
@@ -183,8 +186,12 @@ pub enum Message {
     VerifyWithDevice,
     /// "Use recovery key" was pressed.
     UseRecoveryKey,
-    /// "Can't confirm?" was pressed: reset the identity instead.
+    /// "Can't confirm?" was pressed: the reset warning is shown.
     CantConfirm,
+    /// "Forgot recovery key?" was pressed under the key field: the reset warning is shown.
+    ForgotRecoveryKey,
+    /// The reset warning was confirmed: the identity reset starts.
+    ConfirmReset,
     /// The recovery key field changed.
     RecoveryKeyChanged(SecretString),
     /// The recovery key was submitted (Continue, or Enter in the field).
@@ -244,6 +251,7 @@ impl State {
             Step::Sas { .. } => t!("w6-verify-emoji-title"),
             Step::ShowKey => t!("w6-recovery-key-title"),
             Step::Done(Finished::Recovered) => t!("w6-recovery-enter-title"),
+            Step::ResetConfirm => t!("w6-recovery-reset-title"),
             _ => entry_title(self.entry.as_ref()),
         }
     }
@@ -285,7 +293,16 @@ impl State {
                 self.request_verification(None);
             }
             Message::UseRecoveryKey => self.step = Step::EnterKey { problem: None },
-            Message::CantConfirm => self.start(Entry::ResetIdentity),
+            Message::CantConfirm | Message::ForgotRecoveryKey => {
+                self.abandon();
+                self.key_input.clear();
+                self.step = Step::ResetConfirm;
+            }
+            Message::ConfirmReset => {
+                if matches!(self.step, Step::ResetConfirm) {
+                    self.start(Entry::ResetIdentity);
+                }
+            }
             Message::RecoveryKeyChanged(key) => self.key_input = key.expose().to_owned(),
             Message::SubmitRecoveryKey => self.submit_recovery_key(),
             Message::PasswordChanged(password) => {
@@ -322,6 +339,7 @@ impl State {
             | Step::ResetWorking
             | Step::ResetPassword { .. }
             | Step::ResetBrowser
+            | Step::ResetConfirm
             | Step::Done(Finished::Recovered | Finished::Reset) => recovery::view(self),
             _ => device::view(self),
         }
@@ -1519,15 +1537,29 @@ mod tests {
     }
 
     #[test]
-    fn cant_confirm_starts_the_identity_reset() {
+    fn cant_confirm_warns_then_starts_the_identity_reset() {
         let mut state = State::default();
         state.start(Entry::VerifyDevice);
         let _ = state.update(Message::CantConfirm);
+        assert!(matches!(state.step, Step::ResetConfirm));
+        assert!(state.take_outbox().is_empty());
+        let _ = state.update(Message::ConfirmReset);
         assert!(matches!(state.step, Step::ResetWorking));
         assert!(matches!(
             state.take_outbox().as_slice(),
             [Command::Crypto(CryptoCmd::ResetIdentity { .. })]
         ));
+    }
+
+    #[test]
+    fn forgot_recovery_key_warns_and_cancel_resets_nothing() {
+        let mut state = State::default();
+        state.start(Entry::EnterRecoveryKey);
+        let _ = state.update(Message::ForgotRecoveryKey);
+        assert!(matches!(state.step, Step::ResetConfirm));
+        let _ = state.update(Message::Cancel);
+        assert!(matches!(state.step, Step::Idle));
+        assert!(state.take_outbox().is_empty());
     }
 
     #[test]

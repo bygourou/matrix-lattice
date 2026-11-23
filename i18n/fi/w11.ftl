@@ -321,6 +321,7 @@ w11-home-create-room = Luo huone
 w11-banner-set-up-description = Suojaudu salattuihin viesteihin ja tietoihin pääsyn menettämiseltä varmuuskopioimalla salausavaimesi palvelimellesi.
 w11-banner-enter-key-title = Kirjoita palautusavain
 w11-banner-later = Myöhemmin
+w11-forgot-recovery-key = Unohditko palautusavaimen?
 w11-create-room-title = Luo huone
 w11-create-room-name = Nimi
 w11-create-room-topic = Aihe (valinnainen)
