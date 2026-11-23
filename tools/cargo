@@ -28,6 +28,8 @@ while :; do
     if flock -n "$fd"; then
       printf '%s %s\n' "$PWD" "$*" 2>/dev/null > "$lockdir/slot$i.owner"
       export CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS:-${LATTICE_BUILD_JOBS:-2}}
+      # Incremental data grew to 10-15 GB per worktree and sccache can't use it (D13).
+      export CARGO_INCREMENTAL=${CARGO_INCREMENTAL:-0}
       # mold and the test harness otherwise use every core, whatever the job count.
       export MOLD_JOBS=${MOLD_JOBS:-1} RUST_TEST_THREADS=${RUST_TEST_THREADS:-4}
       # A hung test must not hold the machine-wide lock for hours (exit 124 = timed out).
