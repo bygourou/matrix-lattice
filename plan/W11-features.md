@@ -661,7 +661,7 @@ platform): small commits, expect main merged back often.
   diff (LCS, 500-word cap, line breaks kept) of each plain version against the previous one: inserts
   green and underlined, deletes red and struck. Gaps: versions with formatting are not diffed (they keep
   their formatting); the dump cannot see the QR or the diff spans (tests use has_qr and word_diff).
-- [ ] **F66 Rich text composer** (5.7) on the `wysiwyg` crate; Markdown mode stays the default.
+- [x] **F66 Rich text composer** (5.7) on the `wysiwyg` crate; Markdown mode stays the default.
   F66a done (ui, not wired): widgets/composer/rich.rs, `RichModel` over wysiwyg `ComposerModel<String>`
   (byte offsets; Utf16String is not importable without a widestring dep), display text + style ranges from
   the model HTML, `sync_text(old,new)` -> text/styles/caret, formatting toggles, action states, message_html.
@@ -669,5 +669,8 @@ platform): small commits, expect main merged back often.
   format bar; label "w11-composer-mode-rich-text" is taken by the Markdown bar), render styles in the
   editor fork, send as TextFormat::Html (core sanitises, strips body, lists m.mentions: no contract change),
   drafts, edit/reply, gallery, tools/e2e.
+  F66b done: editor paints styles, widget rich mode (RichAction, rich_html), screen toggle + rich toolbar,
+  send as Html, drafts (html), edit, gallery rich_* fixtures; tools/e2e OK. Gaps: link creation (URL prompt),
+  mentions/pills in rich mode (RichModel has no insert_mention), no SVG icons for 8 toolbar buttons (text glyphs).
 - [ ] **F67 QR login and dehydrated devices** (1.12 per MSC4108 as the SDK supports it; 4.13
   behind a setting).

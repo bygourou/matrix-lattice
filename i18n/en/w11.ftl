@@ -358,6 +358,17 @@ w11-composer-format-inline-code = Code
 w11-composer-format-quote = Quote
 w11-composer-format-insert-link = Insert link
 
+# Rich text composer (F66b): the mode button and the rich format bar, from element-web composer|format_*
+# and wysiwyg_composer. Remove links has no Element string.
+w11-composer-rich-mode-toggle = Rich text editor
+w11-composer-format-underline = Underline
+w11-composer-format-code-block = Code block
+w11-composer-format-ordered-list = Numbered list
+w11-composer-format-unordered-list = Bulleted list
+w11-composer-format-indent = Indent increase
+w11-composer-format-unindent = Indent decrease
+w11-composer-format-remove-links = Remove links
+
 # Room list context menu (F14b), from element-web common|settings.
 w11-room-list-menu-settings = Settings
 

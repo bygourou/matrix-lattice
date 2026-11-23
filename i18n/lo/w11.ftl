@@ -138,6 +138,7 @@ w11-composer-format-strikethrough = ບຸກທະລຸ
 w11-composer-format-inline-code = ລະຫັດ
 w11-composer-format-quote = ວົງຢືມ
 w11-composer-format-insert-link = ໃສ່ລິ້ງ
+w11-composer-format-code-block = ບລັອກລະຫັດ
 w11-room-list-menu-settings = ການຕັ້ງຄ່າ
 w11-room-list-options = ຕົວເລືອກຫ້ອງ
 w11-room-settings-access-title = ການເຂົ້າເຖິງ

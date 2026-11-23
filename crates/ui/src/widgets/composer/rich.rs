@@ -24,8 +24,6 @@
 //! Nothing here panics on user input: HTML is parsed with `set_content_from_html`, and the
 //! model's panicking getters (`from_html`, `clear`, the markdown getters) are not used.
 
-#![allow(dead_code)] // F66a: no screen uses the adaptor yet (wired in a later task).
-
 use wysiwyg::{ActionState as WysiwygState, ComposerAction, ComposerModel, Location};
 
 /// Error for content that the model refuses (invalid HTML).
@@ -344,7 +342,7 @@ impl RichModel {
     }
 
     /// Display offset of the cursor (the end of the model selection).
-    fn caret(&self) -> usize {
+    pub fn caret(&self) -> usize {
         let (_, end) = self.model.get_selection();
         self.cache.display_of(usize::from(end))
     }

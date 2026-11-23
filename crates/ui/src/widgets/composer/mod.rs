@@ -50,7 +50,7 @@ mod editor;
 mod format;
 mod history;
 mod keys;
-mod rich;
+pub mod rich;
 mod view;
 
 pub use format::FormatAction;
@@ -87,6 +87,26 @@ pub fn editor_id() -> Id {
     Id::new("composer.input")
 }
 
+/// A rich-text action of the format bar, applied to the selection in rich mode (see
+/// [`State::apply_rich`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RichAction {
+    Bold,
+    Italic,
+    Strike,
+    Underline,
+    InlineCode,
+    Quote,
+    CodeBlock,
+    OrderedList,
+    UnorderedList,
+    Indent,
+    Unindent,
+    /// Links the selection to this URL.
+    Link(String),
+    RemoveLinks,
+}
+
 /// The composer's state: the text, its undo history, the attachments and the outbox.
 pub struct State {
     /// The id of the editor widget: [`editor_id`] unless the screen gave another one.
@@ -96,6 +116,11 @@ pub struct State {
     len: usize,
     history: History<Snapshot>,
     decorations: Decorations,
+    /// The style ranges of the text, drawn by the editor (see [`State::set_styles`]).
+    styles: Vec<rich::Style>,
+    /// The rich-text model, when the composer is in rich mode (see [`State::set_rich`]). The
+    /// editor then holds its display text, and every edit is applied to the model too.
+    rich: Option<rich::RichModel>,
     attachments: Vec<Chip>,
     /// The id the next attachment gets. Ids are not reused, so a late thumbnail answer cannot
     /// reach another attachment.
@@ -209,6 +234,8 @@ impl State {
             len: 0,
             history: History::default(),
             decorations: Decorations::default(),
+            styles: Vec::new(),
+            rich: None,
             attachments: Vec::new(),
             next_id: 0,
             format: TextFormat::Markdown,
@@ -225,9 +252,18 @@ impl State {
         self.id.clone()
     }
 
-    /// The text.
+    /// The text. In rich mode it is the display text (see [`State::plain_text`]).
     pub fn text(&self) -> String {
         self.content.text()
+    }
+
+    /// The plain text: the model's text in rich mode (no list markers, `\n` between blocks),
+    /// otherwise [`State::text`].
+    pub fn plain_text(&self) -> String {
+        match &self.rich {
+            Some(rich) => rich.plain_text(),
+            None => self.text(),
+        }
     }
 
     /// The byte offset of the caret in the text. The end of the text when the caret cannot be
@@ -270,12 +306,17 @@ impl State {
     /// move as they do for an edit; the app sets them again when it has new ones.
     pub fn set_text(&mut self, text: &str) {
         let normalised = normalise_paste(text);
-        self.replace(cut(&normalised, MAX_BYTES));
+        let kept = cut(&normalised, MAX_BYTES);
+        if self.is_rich() {
+            self.reset_rich(kept);
+            return;
+        }
+        self.replace(kept);
         self.history.clear();
     }
 
     /// Empties the composer: the text, the undo history and the attachments. The format
-    /// stays as the user set it.
+    /// stays as the user set it, and rich mode stays on (with an empty model).
     pub fn clear(&mut self) {
         self.set_text("");
         self.attachments.clear();
@@ -374,6 +415,215 @@ impl State {
         self.decorations.of(source)
     }
 
+    /// Sets the style ranges of the text, replacing the previous ones. The ranges are byte
+    /// ranges of the text, on character boundaries; the editor draws them (see
+    /// [`rich::Style`]). They are not part of the undo history and do not follow the edits: the
+    /// caller sets them again after a change.
+    pub fn set_styles(&mut self, styles: Vec<rich::Style>) {
+        self.styles = styles;
+    }
+
+    /// The style ranges, as last set by [`State::set_styles`].
+    pub fn styles(&self) -> &[rich::Style] {
+        &self.styles
+    }
+
+    /// Whether the composer is in rich mode (see [`State::set_rich`]).
+    pub fn is_rich(&self) -> bool {
+        self.rich.is_some()
+    }
+
+    /// Switches rich mode on or off. On, the model is built from the text (`sync_text` from
+    /// empty), so the text becomes the display text of the model. Off, the editor gets the plain
+    /// text of the model, the styles are cleared and the undo history restarts from that text.
+    /// Neither switch is an undo step, and neither emits [`Out::TextChanged`]. Setting the mode
+    /// it is already in does nothing.
+    pub fn set_rich(&mut self, on: bool) {
+        if on == self.is_rich() {
+            return;
+        }
+        if on {
+            let text = self.text();
+            self.reset_rich(&text);
+        } else {
+            let plain = self.plain_text();
+            self.rich = None;
+            self.set_styles(Vec::new());
+            self.set_text(&plain);
+        }
+    }
+
+    /// Applies a rich-text action to the editor selection, in rich mode. Does nothing outside
+    /// rich mode or while the composer is disabled.
+    pub fn apply_rich(&mut self, action: RichAction) {
+        if !self.enabled || !self.is_rich() {
+            return;
+        }
+        let before = self.text();
+        let selection = self.selection_range();
+        if let Some(rich) = self.rich.as_mut() {
+            rich.select(selection.start, selection.end);
+            match action {
+                RichAction::Bold => rich.bold(),
+                RichAction::Italic => rich.italic(),
+                RichAction::Strike => rich.strike_through(),
+                RichAction::Underline => rich.underline(),
+                RichAction::InlineCode => rich.inline_code(),
+                RichAction::Quote => rich.quote(),
+                RichAction::CodeBlock => rich.code_block(),
+                RichAction::OrderedList => rich.ordered_list(),
+                RichAction::UnorderedList => rich.unordered_list(),
+                RichAction::Indent => rich.indent(),
+                RichAction::Unindent => rich.unindent(),
+                RichAction::Link(url) => rich.set_link(&url),
+                RichAction::RemoveLinks => rich.remove_links(),
+            }
+        }
+        self.history.break_run();
+        if self.refresh_rich(&before) {
+            self.outbox.push(Out::TextChanged);
+        }
+    }
+
+    /// The toolbar state of every rich action at the selection, or `None` outside rich mode.
+    pub fn rich_states(&self) -> Option<rich::ActionStates> {
+        self.rich.as_ref().map(|rich| rich.action_states())
+    }
+
+    /// Replaces the content with HTML and switches to rich mode. On invalid HTML nothing
+    /// changes and the error is returned. The undo history restarts; no undo step is made.
+    pub fn set_rich_html(&mut self, html: &str) -> Result<(), rich::RichError> {
+        let model = rich::RichModel::from_html(html)?;
+        let old = self.text();
+        let synced = synced_of(&model);
+        self.rich = Some(model);
+        self.history.clear();
+        self.show_display(&old, synced);
+        Ok(())
+    }
+
+    /// The text as HTML, in rich mode: `None` when it is empty or the composer is not in rich
+    /// mode.
+    pub fn rich_html(&self) -> Option<String> {
+        self.rich.as_ref().and_then(|rich| rich.message_html())
+    }
+
+    /// Rebuilds the model from `text` (normalised and cut already) and shows its display text.
+    fn reset_rich(&mut self, text: &str) {
+        let old = self.text();
+        let mut model = rich::RichModel::new();
+        let synced = model.sync_text("", text);
+        self.rich = Some(model);
+        self.history.clear();
+        self.show_display(&old, synced);
+    }
+
+    /// Puts the display state of the model in the editor, after an edit or a model change. `old`
+    /// is the editor text before it. Returns whether the text changed, and moves the decorations
+    /// across the change.
+    fn show_display(&mut self, old: &str, synced: rich::Synced) -> bool {
+        let changed = synced.text != old;
+        if changed {
+            self.remap_decorations(old, &synced.text);
+        }
+        // The editor may hold a text the model does not (a typed no-break space is a space in the
+        // model): the editor takes the display text whenever they differ, whatever `old` was.
+        if synced.text != self.content.text() {
+            self.content = Content::with_text(&synced.text);
+            self.len = synced.text.len();
+        }
+        let caret = if synced.text.is_char_boundary(synced.caret) {
+            synced.caret
+        } else {
+            synced.text.len()
+        };
+        self.content.move_to(Cursor {
+            position: position_of(&synced.text, caret),
+            selection: None,
+        });
+        self.set_styles(synced.styles);
+        changed
+    }
+
+    /// Syncs the model with the editor after an edit that changed the editor text from `old`,
+    /// then shows the display text. Returns whether the text changed.
+    fn rich_commit(&mut self, old: &str) -> bool {
+        let new = self.content.text();
+        let synced = match self.rich.as_mut() {
+            Some(rich) => rich.sync_text(old, &new),
+            None => return false,
+        };
+        self.show_display(old, synced)
+    }
+
+    /// Shows the model's state after a change made on the model alone (format, undo, redo).
+    /// Returns whether the text changed.
+    fn refresh_rich(&mut self, old: &str) -> bool {
+        let synced = match self.rich.as_ref() {
+            Some(rich) => synced_of(rich),
+            None => return false,
+        };
+        self.show_display(old, synced)
+    }
+
+    /// Gives the editor selection to the model, so that rich actions apply to it.
+    fn select_in_rich(&mut self) {
+        let selection = self.selection_range();
+        if let Some(rich) = self.rich.as_mut() {
+            rich.select(selection.start, selection.end);
+        }
+    }
+
+    /// Applies an edit made in rich mode: the editor performs it, then the model follows.
+    fn rich_edit(&mut self, edit: Edit) {
+        match edit {
+            Edit::Indent => self.apply_rich(RichAction::Indent),
+            Edit::Unindent => self.apply_rich(RichAction::Unindent),
+            edit => {
+                let before = self.text();
+                self.content.perform(Action::Edit(edit));
+                if self.rich_commit(&before) {
+                    self.outbox.push(Out::TextChanged);
+                }
+            }
+        }
+    }
+
+    /// Undo or redo in rich mode: the model does it, and the editor shows the result.
+    fn rich_step(&mut self, step: Step) {
+        let before = self.text();
+        if let Some(rich) = self.rich.as_mut() {
+            match step {
+                Step::Undo => rich.undo(),
+                Step::Redo => rich.redo(),
+            }
+        }
+        self.history.break_run();
+        if self.refresh_rich(&before) {
+            self.outbox.push(Out::TextChanged);
+        }
+    }
+
+    /// Sends the model's HTML in rich mode. Like the Markdown path, the composer keeps its text
+    /// and attachments: the app calls [`State::clear`] once the send went through.
+    fn submit_rich(&mut self) {
+        // Spaces and line breaks only are nothing to send, as in the Markdown path (which trims).
+        let blank = self.plain_text().trim().is_empty();
+        if blank && self.attachments.is_empty() {
+            return;
+        }
+        let body = if blank {
+            String::new()
+        } else {
+            self.rich_html().unwrap_or_default()
+        };
+        self.outbox.push(Out::Submit {
+            text: body,
+            format: TextFormat::Html,
+            attachments: self.attachments(),
+        });
+    }
+
     /// Replaces the bytes `range` of the text with `with`, as one undoable edit: the caret ends
     /// after the new text, and the decorations move with it. A decoration that covers replaced
     /// text is dropped (its text is gone), even when the source is at [`MAX_DECORATIONS`]:
@@ -410,16 +660,20 @@ impl State {
         let after = self.content.text();
         self.len = after.len();
         if after != before.text {
-            // The change is known exactly here: a comparison of the texts could not tell which
-            // of several identical bytes was replaced.
-            if !self.decorations.is_empty() {
-                self.decorations.remap(Change {
-                    start: range.start,
-                    removed: range.len(),
-                    inserted: after.len().saturating_sub(kept),
-                });
+            if self.is_rich() {
+                self.rich_commit(&before.text);
+            } else {
+                // The change is known exactly here: a comparison of the texts could not tell
+                // which of several identical bytes was replaced.
+                if !self.decorations.is_empty() {
+                    self.decorations.remap(Change {
+                        start: range.start,
+                        removed: range.len(),
+                        inserted: after.len().saturating_sub(kept),
+                    });
+                }
+                self.history.record(before);
             }
-            self.history.record(before);
             self.outbox.push(Out::TextChanged);
         }
         true
@@ -430,6 +684,11 @@ impl State {
     /// selected, or the caret placed for the markers (see [`format`]). Does nothing while the
     /// composer is disabled.
     pub fn apply_format(&mut self, action: FormatAction) {
+        if self.is_rich() {
+            // Markdown markers would be literal text in the rich model: rich mode uses
+            // [`State::apply_rich`].
+            return;
+        }
         let text = self.text();
         let edit = format::plan(&text, self.selection_range(), action);
         if !self.replace_range(edit.range.clone(), &edit.with) {
@@ -630,6 +889,7 @@ impl State {
                 // Motions, selections and clicks end a typing run.
                 self.history.break_run();
                 self.content.perform(other);
+                self.select_in_rich();
                 return;
             }
         };
@@ -638,6 +898,11 @@ impl State {
             self.history.break_run();
             return;
         };
+        if self.is_rich() {
+            // The model keeps its own undo history: the snapshot history is not used.
+            self.rich_edit(edit);
+            return;
+        }
 
         if let (Edit::Insert(c), 0) = (&edit, selected) {
             // A typed character always changes the text: no comparison. The text is copied
@@ -688,6 +953,10 @@ impl State {
         if !self.enabled {
             return;
         }
+        if self.is_rich() {
+            self.rich_step(step);
+            return;
+        }
         let before = self.text();
         let current = snapshot_of(&self.content);
         let restored = match step {
@@ -709,6 +978,10 @@ impl State {
             return;
         }
         self.history.break_run();
+        if self.is_rich() {
+            self.submit_rich();
+            return;
+        }
         let text = self.text();
         let (format, body) = split_format(&text, self.format);
         if body.is_empty() && self.attachments.is_empty() {
@@ -719,6 +992,16 @@ impl State {
             format,
             attachments: self.attachments(),
         });
+    }
+}
+
+/// The display state of a model: its text, styles and caret, as a [`rich::Synced`].
+fn synced_of(model: &rich::RichModel) -> rich::Synced {
+    let (text, styles) = model.display();
+    rich::Synced {
+        text,
+        styles,
+        caret: model.caret(),
     }
 }
 
@@ -1902,5 +2185,179 @@ mod tests {
             "the oldest is dropped"
         );
         assert_eq!(keys.last(), Some(&autocomplete::Key::Accept));
+    }
+
+    /// Selects `start..end` of the first line of the editor (columns in bytes).
+    fn select_line(state: &mut State, start: usize, end: usize) {
+        state.content.move_to(Cursor {
+            position: Position {
+                line: 0,
+                column: end,
+            },
+            selection: Some(Position {
+                line: 0,
+                column: start,
+            }),
+        });
+    }
+
+    #[test]
+    fn typing_in_rich_mode_keeps_model_in_step() {
+        let mut state = State::new();
+        state.set_rich(true);
+        typed(&mut state, "hé");
+        assert_eq!(state.text(), "hé");
+        assert_eq!(state.plain_text(), "hé");
+        assert!(state.rich_html().is_some());
+        assert_eq!(state.caret_byte(), "hé".len());
+    }
+
+    #[test]
+    fn bold_toggle_styles_selection() {
+        let mut state = State::new();
+        state.set_rich(true);
+        typed(&mut state, "hello");
+        select_line(&mut state, 0, 5);
+        state.apply_rich(RichAction::Bold);
+        assert_eq!(state.text(), "hello");
+        assert!(
+            state
+                .styles()
+                .iter()
+                .any(|s| s.kind == rich::StyleKind::Bold && s.start == 0 && s.end == 5),
+            "styles: {:?}",
+            state.styles()
+        );
+        assert_eq!(
+            state.rich_states().map(|s| s.bold),
+            Some(rich::ActionState::Reversed)
+        );
+    }
+
+    #[test]
+    fn undo_redo_use_model_in_rich_mode() {
+        let mut state = State::new();
+        state.set_rich(true);
+        paste(&mut state, "abc");
+        assert_eq!(state.text(), "abc");
+        let _ = state.update(Message::Undo);
+        assert_eq!(state.text(), "");
+        let _ = state.update(Message::Redo);
+        assert_eq!(state.text(), "abc");
+        assert_eq!(state.plain_text(), "abc");
+    }
+
+    #[test]
+    fn submit_rich_sends_html_format() {
+        let mut state = State::new();
+        state.set_rich(true);
+        typed(&mut state, "hi");
+        let html = state.rich_html().expect("HTML of a non-empty model");
+        let _ = state.update(Message::Submit);
+        let outbox = state.take_outbox();
+        assert_eq!(
+            outbox.last(),
+            Some(&Out::Submit {
+                text: html,
+                format: TextFormat::Html,
+                attachments: Vec::new(),
+            })
+        );
+        assert_eq!(
+            state.text(),
+            "hi",
+            "the app clears the composer after the send"
+        );
+        assert!(state.is_rich());
+        state.clear();
+        assert_eq!(state.text(), "");
+        assert!(state.is_rich());
+    }
+
+    #[test]
+    fn set_rich_off_keeps_plain_text() {
+        let mut state = State::new();
+        state.set_rich(true);
+        typed(&mut state, "ab");
+        select_line(&mut state, 0, 2);
+        state.apply_rich(RichAction::Bold);
+        state.set_rich(false);
+        assert!(!state.is_rich());
+        assert_eq!(state.text(), "ab");
+        assert!(state.styles().is_empty());
+        let _ = state.update(Message::Undo);
+        assert_eq!(state.text(), "ab", "the mode switch is not an undo step");
+    }
+
+    #[test]
+    fn set_rich_html_invalid_keeps_state() {
+        let mut state = State::new();
+        typed(&mut state, "x");
+        assert!(state.set_rich_html("a</span>").is_err());
+        assert!(!state.is_rich());
+        assert_eq!(state.text(), "x");
+        assert!(state.rich_html().is_none());
+    }
+
+    #[test]
+    fn rich_list_toggle_emits_text_changed() {
+        let mut state = State::new();
+        state.set_rich(true);
+        typed(&mut state, "a");
+        let _ = state.take_outbox();
+        state.apply_rich(RichAction::OrderedList);
+        assert!(state.take_outbox().contains(&Out::TextChanged));
+    }
+
+    #[test]
+    fn rich_nbsp_replacing_a_space_keeps_the_editor_in_step() {
+        let mut state = State::new();
+        state.set_rich(true);
+        typed(&mut state, "a b");
+        let _ = state.take_outbox();
+        // The model stores a no-break space as a space: the editor must show the space again.
+        assert!(state.replace_range(1..2, "\u{a0}"));
+        assert_eq!(state.text(), "a b");
+    }
+
+    #[test]
+    fn rich_blank_submit_sends_nothing() {
+        let mut state = State::new();
+        state.set_rich(true);
+        state.set_text(" \n\t ");
+        let _ = state.update(Message::Submit);
+        assert!(state.take_outbox().is_empty());
+    }
+
+    #[test]
+    fn enter_in_list_makes_new_item() {
+        let mut state = State::new();
+        state.set_rich(true);
+        state.apply_rich(RichAction::UnorderedList);
+        typed(&mut state, "a");
+        let _ = state.update(Message::Edit(Action::Edit(Edit::Enter)));
+        typed(&mut state, "b");
+        // The model ends a list item with a newline in its plain text.
+        assert_eq!(state.plain_text().trim_end(), "a\nb");
+        assert_eq!(state.text().lines().count(), 2);
+        assert!(
+            state
+                .text()
+                .lines()
+                .nth(1)
+                .is_some_and(|l| l.ends_with('b'))
+        );
+    }
+
+    #[test]
+    fn clear_keeps_rich_mode() {
+        let mut state = State::new();
+        state.set_rich(true);
+        typed(&mut state, "abc");
+        state.clear();
+        assert!(state.is_rich());
+        assert_eq!(state.text(), "");
+        assert_eq!(state.plain_text(), "");
+        assert!(state.rich_html().is_none());
     }
 }

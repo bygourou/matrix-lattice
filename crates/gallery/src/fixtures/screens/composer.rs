@@ -48,6 +48,17 @@ pub fn own_message() -> EventItem {
     )
 }
 
+/// The message of `own_message` with formatting: its HTML has bold and italic words, so a rich
+/// edit loads them as styles.
+pub fn own_formatted_message() -> EventItem {
+    let mut item = own_message();
+    if let TimelineContent::Message(content) = &mut item.content {
+        content.formatted_html =
+            Some("<strong>Fine</strong>, thanks! <em>And</em> you?".to_owned());
+    }
+    item
+}
+
 fn message(key: EventKey, sender: &str, name: &str, body: &str, own: bool) -> EventItem {
     EventItem {
         key,

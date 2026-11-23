@@ -120,6 +120,7 @@ w11-composer-format-italics = مورب
 w11-composer-format-strikethrough = خط روی متن
 w11-composer-format-inline-code = کد
 w11-composer-format-quote = نقل قول
+w11-composer-format-code-block = بلوک کد
 w11-room-list-menu-settings = تنظیمات
 w11-room-list-options = تنظیمات اتاق
 w11-room-settings-access-public = عمومی

@@ -510,3 +510,7 @@ w11-sign-out-action = Se déconnecter
 w11-sign-out-busy = Déconnexion en cours…
 w11-sign-out-error = Impossible de se déconnecter. Réessayez.
 w11-sign-out-error-network = Impossible de joindre le serveur. Réessayez.
+
+# Éditeur de texte enrichi (F66b) : bouton de mode et barre de mise en forme riche.
+w11-composer-rich-mode-toggle = Éditeur de texte enrichi
+w11-composer-format-remove-links = Supprimer les liens
