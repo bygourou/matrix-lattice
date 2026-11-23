@@ -133,6 +133,10 @@ w11-security-search-size-mb = { $value } MB
 w11-security-search-unreadable = The search index cannot be opened, so messages cannot be searched. Reset it to build it again.
 w11-security-search-reset = Reset search index
 w11-security-search-reset-failed = The search index could not be reset. Try again.
+w11-security-search-reset-warning = Resetting deletes the search index of this device. Messages are indexed again afterwards, which can take a while.
+w11-security-search-reset-confirm = Reset
+w11-security-cancel = Cancel
+w11-logger-cancel-clear = Cancel
 w11-security-search-restart = The search index will be deleted when Lattice restarts.
 w11-security-advanced = Advanced
 w11-security-bulk-title = Bulk options
@@ -144,6 +148,8 @@ w11-security-bulk-decline = Reject all { $count ->
     [one] 1 invite
    *[other] { $count } invites
 }
+w11-security-bulk-decline-warning = Rejected invites are removed. The people who sent them are not ignored.
+w11-security-bulk-decline-confirm = Reject
 w11-security-bulk-working = Answering the invites…
 w11-security-bulk-failed = { $count ->
     [one] One invite could not be answered.

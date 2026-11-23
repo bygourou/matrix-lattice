@@ -87,7 +87,9 @@ impl PageView for RoomListPage {
             extras: &self.extras,
             call: &self.call,
         };
-        self.state.view(&self.extensions, &ctx).map(map_message)
+        self.state
+            .view(&self.extensions, &ctx, ui::t!("w6-spaces-home"))
+            .map(map_message)
     }
 
     /// Applies a screen message. The commands it queued are logged; nothing answers them.

@@ -133,6 +133,10 @@ w11-security-search-size-mb = { $value } Mo
 w11-security-search-unreadable = L’index de recherche ne peut pas être ouvert, les messages ne peuvent donc pas être recherchés. Réinitialisez-le pour le reconstruire.
 w11-security-search-reset = Réinitialiser l’index de recherche
 w11-security-search-reset-failed = L’index de recherche n’a pas pu être réinitialisé. Réessayez.
+w11-security-search-reset-warning = La réinitialisation supprime l’index de recherche de cet appareil. Les messages sont ensuite indexés de nouveau, ce qui peut prendre du temps.
+w11-security-search-reset-confirm = Réinitialiser
+w11-security-cancel = Annuler
+w11-logger-cancel-clear = Annuler
 w11-security-search-restart = L’index de recherche sera supprimé au redémarrage de Lattice.
 w11-security-advanced = Avancé
 w11-security-bulk-title = Options de groupe
@@ -144,6 +148,8 @@ w11-security-bulk-decline = Tout refuser : { $count ->
     [one] 1 invitation
    *[other] { $count } invitations
 }
+w11-security-bulk-decline-warning = Les invitations refusées sont supprimées. Les personnes qui les ont envoyées ne sont pas ignorées.
+w11-security-bulk-decline-confirm = Refuser
 w11-security-bulk-working = Réponse aux invitations…
 w11-security-bulk-failed = { $count ->
     [one] Une invitation n’a pas pu être traitée.

@@ -8,9 +8,9 @@
 //! The rows are a plain [`virtual_list`]. One row is selected at a time (kept by room ID, so
 //! a diff that moves it keeps it selected); Alt+ArrowUp and Alt+ArrowDown move the selection.
 //!
-//! Above the rows, [`header`] holds the filter chips, the notifications bell, the sort menu and
-//! the compose menu. A
-//! right click on a row opens its [`context_menu`]; Leave asks for a confirmation first.
+//! Above the rows, [`header`] holds the search button (it opens the quick switcher), the title (the
+//! selected space's name), the notifications bell, the sort menu, the compose menu and the filter
+//! chips. A right click on a row opens its [`context_menu`]; Leave asks for a confirmation first.
 
 mod context_menu;
 mod header;
@@ -376,8 +376,14 @@ impl State {
 
     /// Renders the screen. Its messages are wrapped as [`app::Message::RoomList`]. The context
     /// menu of the open row lists its own entries, then the entries of the room menu
-    /// extensions (`ext.room_menu`) after a separator.
-    pub fn view<'a>(&'a self, ext: &'a Extensions, ctx: &ExtCtx<'a>) -> Element<'a, app::Message> {
+    /// extensions (`ext.room_menu`) after a separator. `title` is the header's title: the name
+    /// of the selected space, "Home" when none is selected.
+    pub fn view<'a>(
+        &'a self,
+        ext: &'a Extensions,
+        ctx: &ExtCtx<'a>,
+        title: String,
+    ) -> Element<'a, app::Message> {
         let now = time::now_ms();
         let selected = self.selected.as_ref();
         let context_room = self.context_room.as_ref();
@@ -427,6 +433,7 @@ impl State {
                 self.compose_menu_open,
                 &hidden,
                 extra_chips,
+                title,
             ),
             container(rows).height(Length::Fill)
         ]
