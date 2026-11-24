@@ -6,7 +6,7 @@
 //!   of the group shown is filled; a tab is hidden in the search (the hits replace the grid).
 //! - Grid: [`virtual_list`] rows of [`COLUMNS`] cells. A cell is a button, and the pointer over
 //!   it sets the footer. An empty grid says why: "No results" for a query, a hint for an empty
-//!   "Frequently used".
+//!   tab.
 //! - Footer: the shortcode of the emoji under the pointer (or a hint), and the six skin tone
 //!   swatches. A swatch is a hand in that tone, with its name as a tooltip.
 //! - The strings, the swatches and the footer are read from [`State`], made when it changes:

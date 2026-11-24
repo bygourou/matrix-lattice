@@ -11,8 +11,8 @@
 //! - The list closes on Escape, on a press outside the list and the trigger, and after an
 //!   action is chosen (the action's message is sent first, then the close message).
 //! - The list is placed below its trigger (or at the pointer), flipped above when it would
-//!   leave the window, and kept inside the window horizontally (see [`place`]). It scrolls
-//!   when it is taller than [`MAX_HEIGHT`].
+//!   leave the window, kept [`EDGE_MARGIN`] from every window edge and [`ANCHOR_GAP`] from its
+//!   trigger (see [`place`]). It scrolls when it is taller than [`MAX_HEIGHT`].
 //! - [`popover`] opens any content in the same panel, anchored to its trigger (the reaction
 //!   picker). Its content is laid out at its own size, up to the window.
 //!
@@ -42,7 +42,15 @@ pub const MENU_WIDTH: f32 = 240.0;
 pub const MAX_HEIGHT: f32 = 360.0;
 
 /// Height of an action row, in logical pixels (Element's context menu item).
+/// The minimum height of an action row, in logical pixels. A label that wraps makes its row
+/// taller, so the rows never overlap.
 pub const ITEM_HEIGHT: f32 = 36.0;
+
+/// Gap kept between a list and the window edges, in logical pixels (`tokens.space.x2`).
+pub const EDGE_MARGIN: f32 = 8.0;
+
+/// Gap between a list and its trigger, in logical pixels (`tokens.space.x1`).
+pub const ANCHOR_GAP: f32 = 4.0;
 
 /// Size of an action's icon, in logical pixels.
 const ICON_SIZE: f32 = 16.0;
@@ -120,25 +128,29 @@ impl ContextMenuState {
 /// Where a list of `size` goes in a window of `viewport`, for an `anchor` rectangle (the
 /// trigger, or a zero-size rectangle at the pointer).
 ///
-/// Vertically: below the anchor when it fits; otherwise above it when that fits; otherwise
-/// at the bottom of the window. Horizontally: at the anchor's left edge, moved left when it
-/// would leave the window. Never negative.
+/// Vertically: [`ANCHOR_GAP`] below the anchor when it fits; otherwise [`ANCHOR_GAP`] above it
+/// when that fits; otherwise at the bottom of the window. Horizontally: at the anchor's left
+/// edge, moved left when it would leave the window. Every edge keeps [`EDGE_MARGIN`] from the
+/// window, so the list never touches it.
 pub fn place(anchor: Rectangle, size: Size, viewport: Size) -> Point {
-    let x = anchor.x.min(viewport.width - size.width).max(0.0);
-    let below = anchor.y + anchor.height;
-    let y = if below + size.height <= viewport.height {
+    let max_x = viewport.width - size.width - EDGE_MARGIN;
+    let x = anchor.x.min(max_x).max(EDGE_MARGIN);
+    let below = (anchor.y + anchor.height + ANCHOR_GAP).max(EDGE_MARGIN);
+    let fits_below = below + size.height + EDGE_MARGIN <= viewport.height;
+    let above = anchor.y - ANCHOR_GAP - size.height;
+    let y = if fits_below {
         below
-    } else if anchor.y - size.height >= 0.0 {
-        anchor.y - size.height
+    } else if above >= EDGE_MARGIN {
+        above
     } else {
-        (viewport.height - size.height).max(0.0)
+        (viewport.height - EDGE_MARGIN - size.height).max(EDGE_MARGIN)
     };
     Point::new(x, y)
 }
 
-/// The style of a row in `status`. Hover and press fill the row with a subtle token; a
-/// destructive action is drawn in the critical text colour; a disabled one in
-/// `text_disabled`.
+/// The style of a row in `status`. Hover and press fill the row with a visible token (the
+/// secondary hover is too faint on dark); a destructive action is drawn in the critical text
+/// colour; a disabled one in `text_disabled`.
 pub fn row_style(tokens: &Tokens, status: Status, destructive: bool) -> button_style::Style {
     let c = &tokens.colors;
     let ink = if destructive {
@@ -149,7 +161,7 @@ pub fn row_style(tokens: &Tokens, status: Status, destructive: bool) -> button_s
     let (background, text_color) = match status {
         Status::Disabled => (c.transparent, c.text_disabled),
         Status::Pressed => (c.bg_action_secondary_pressed, ink),
-        Status::Hovered => (c.bg_action_secondary_hovered, ink),
+        Status::Hovered => (c.bg_action_tertiary_hovered, ink),
         Status::Active => (c.transparent, ink),
     };
     button_style::Style {
@@ -307,18 +319,22 @@ fn list<'a, M: Clone + 'a>(menu: Menu<M>) -> Element<'a, M> {
                     bottom: 0.0,
                     left: tokens.space.x3,
                 };
-                button(
-                    row(parts)
-                        .height(Length::Fill)
-                        .spacing(tokens.space.x2)
-                        .align_y(Alignment::Center),
-                )
-                .width(Length::Fill)
-                .height(Length::Fixed(ITEM_HEIGHT))
-                .padding(padding)
-                .on_press_maybe(on_select)
-                .style(move |_, status| row_style(&style_tokens, status, destructive))
-                .into()
+                let content = row(parts)
+                    .width(Length::Fill)
+                    .spacing(tokens.space.x2)
+                    .align_y(Alignment::Center);
+                // The spacer is as tall as the minimum, so the row is at least ITEM_HEIGHT and
+                // grows with a label that wraps (the content is centred on the row).
+                let content = row![content, Space::new().height(ITEM_HEIGHT)]
+                    .width(Length::Fill)
+                    .align_y(Alignment::Center);
+                button(content)
+                    .width(Length::Fill)
+                    .height(Length::Shrink)
+                    .padding(padding)
+                    .on_press_maybe(on_select)
+                    .style(move |_, status| row_style(&style_tokens, status, destructive))
+                    .into()
             }
             Item::Separator => container(separator::horizontal())
                 .width(Length::Fill)
@@ -657,7 +673,7 @@ mod tests {
         let c = &tokens.colors;
 
         let hovered = row_style(&tokens, Status::Hovered, false);
-        assert_eq!(fill(&hovered), Some(c.bg_action_secondary_hovered));
+        assert_eq!(fill(&hovered), Some(c.bg_action_tertiary_hovered));
         assert_eq!(hovered.text_color, c.text_primary);
 
         let destructive = row_style(&tokens, Status::Active, true);
@@ -692,22 +708,59 @@ mod tests {
         let viewport = Size::new(800.0, 600.0);
         let list = Size::new(200.0, 300.0);
 
-        // Room below the trigger: the list opens under it.
+        // Room below the trigger: the list opens under it, one gap down.
         let trigger = Rectangle::new(Point::new(100.0, 20.0), Size::new(80.0, 30.0));
-        assert_eq!(place(trigger, list, viewport), Point::new(100.0, 50.0));
+        assert_eq!(place(trigger, list, viewport), Point::new(100.0, 54.0));
 
-        // No room below, room above: the list flips above the trigger.
+        // No room below, room above: the list flips above the trigger, one gap up.
         let low = Rectangle::new(Point::new(100.0, 500.0), Size::new(80.0, 30.0));
-        assert_eq!(place(low, list, viewport), Point::new(100.0, 200.0));
+        assert_eq!(place(low, list, viewport), Point::new(100.0, 196.0));
 
-        // Right edge: the list moves left to stay in the window.
+        // Right edge: the list moves left to keep the margin from the window.
         let right = Rectangle::new(Point::new(700.0, 20.0), Size::new(80.0, 30.0));
-        assert_eq!(place(right, list, viewport), Point::new(600.0, 50.0));
+        assert_eq!(place(right, list, viewport), Point::new(592.0, 54.0));
 
-        // A pointer where neither side fits in a short window: pinned to the bottom, never
-        // negative.
+        // A pointer where neither side fits in a short window: pinned to the bottom, kept
+        // inside the margin.
         let pointer = Rectangle::new(Point::new(10.0, 150.0), Size::ZERO);
         let short = Size::new(800.0, 200.0);
-        assert_eq!(place(pointer, list, short), Point::new(10.0, 0.0));
+        assert_eq!(place(pointer, list, short), Point::new(10.0, 8.0));
+    }
+
+    #[test]
+    fn place_keeps_a_margin_from_every_window_edge() {
+        let tokens = Tokens::default();
+        assert_eq!(EDGE_MARGIN, tokens.space.x2);
+        assert_eq!(ANCHOR_GAP, tokens.space.x1);
+
+        let viewport = Size::new(800.0, 600.0);
+        let list = Size::new(200.0, 300.0);
+        let margin = EDGE_MARGIN;
+        // Anchors at each corner and at the middle of each side, as a trigger or a pointer.
+        for &(x, y) in &[
+            (0.0, 0.0),
+            (790.0, 0.0),
+            (0.0, 590.0),
+            (790.0, 590.0),
+            (400.0, 0.0),
+            (400.0, 590.0),
+            (0.0, 300.0),
+            (790.0, 300.0),
+        ] {
+            for size in [Size::ZERO, Size::new(10.0, 10.0)] {
+                let anchor = Rectangle::new(Point::new(x, y), size);
+                let at = place(anchor, list, viewport);
+                assert!(at.x >= margin, "left of {anchor:?}: {at:?}");
+                assert!(
+                    at.x + list.width <= viewport.width - margin,
+                    "right of {anchor:?}"
+                );
+                assert!(at.y >= margin, "top of {anchor:?}: {at:?}");
+                assert!(
+                    at.y + list.height <= viewport.height - margin,
+                    "bottom of {anchor:?}"
+                );
+            }
+        }
     }
 }
