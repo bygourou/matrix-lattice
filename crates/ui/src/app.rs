@@ -107,6 +107,17 @@ fn settings_dialog_size(window: Size) -> Size {
     Size::new(width, body)
 }
 
+/// The display prefs the views get: while the GhostMode feature is on, our read receipts and our
+/// typing notifications are off. A receipt is then sent private (the timelines send private
+/// receipts when the pref is off), and no typing is sent. The account prefs are kept as they are.
+fn ghost_adjusted(prefs: DisplayPrefs, ghost: bool) -> DisplayPrefs {
+    DisplayPrefs {
+        send_read_receipts: prefs.send_read_receipts && !ghost,
+        send_typing_notifications: prefs.send_typing_notifications && !ghost,
+        ..prefs
+    }
+}
+
 /// How often the presence is checked, and the period the resume detection measures against.
 const PRESENCE_TICK: Duration = Duration::from_secs(30);
 
@@ -433,6 +444,9 @@ pub struct App {
     pub thread_composer: screens::composer::State,
     /// The text revision of each composer (room, thread) last given to the Autocorrect check.
     autocorrect_revisions: [Option<u64>; 2],
+    /// Whether the display prefs the views hold were adjusted for hiding the activity (see
+    /// [`App::ghost_hides_activity`]).
+    ghost_applied: bool,
     /// The media saves asked of the core and not answered yet.
     saves: HashSet<RequestId>,
     /// The picture of the lightbox, while it is open (`Overlay::Lightbox`).
@@ -688,6 +702,7 @@ impl App {
             composer: Default::default(),
             thread_composer: screens::composer::State::for_thread(),
             autocorrect_revisions: [None, None],
+            ghost_applied: false,
             saves: HashSet::new(),
             lightbox: None,
             video: None,
@@ -898,6 +913,8 @@ impl App {
         self.shell.init();
         self.room_list.init();
         self.extras.init();
+        // The features are unknown again for this session: the views hide the activity until read.
+        self.push_display_prefs();
         self.composer.load_prefs();
         // The emoji catalogue is parsed off the UI thread, before the first `:` or picker.
         let prewarm = Task::future(async {
@@ -1071,18 +1088,44 @@ impl App {
     }
 
     /// Hands the account display settings to the room and the thread views, and to the room and
-    /// thread composers.
+    /// thread composers, adjusted by the GhostMode feature. The room list's "mark as read" receipt
+    /// follows the same adjusted setting.
+    ///
+    /// A request-less features push wins over a change still in flight (see the extras screen).
     fn push_display_prefs(&mut self) {
-        self.room.set_prefs(self.display_prefs);
-        self.thread.set_prefs(self.display_prefs);
-        self.composer.set_prefs(self.display_prefs);
-        self.thread_composer.set_prefs(self.display_prefs);
-        self.search.set_prefs(self.display_prefs);
+        let ghost = self.ghost_hides_activity();
+        let prefs = ghost_adjusted(self.display_prefs, ghost);
+        self.ghost_applied = ghost;
+        self.room.set_prefs(prefs);
+        self.thread.set_prefs(prefs);
+        self.composer.set_prefs(prefs);
+        self.thread_composer.set_prefs(prefs);
+        self.search.set_prefs(prefs);
+        self.room_list
+            .set_private_receipts(!prefs.send_read_receipts);
         self.room_list
             .set_developer_mode(self.display_prefs.developer_mode);
         self.dialogs
             .explore_rooms
             .set_show_nsfw(self.display_prefs.show_nsfw_public_rooms);
+    }
+
+    /// Whether our read receipts and typing notifications are hidden now. Fails closed: until the
+    /// features are read after login, they are hidden as if GhostMode were on, so the first moments
+    /// of a session never leak them. The trade-off: a user with GhostMode off loses the typing
+    /// notices and gets private receipts for that short window. Once the features are answered, or
+    /// the read failed for good, the last known GhostMode value counts (off by default). Presence
+    /// does not use this: it follows the GhostMode value only.
+    fn ghost_hides_activity(&self) -> bool {
+        self.extras.ghost_mode_on() || self.extras.ghost_unknown()
+    }
+
+    /// Hands the display prefs again when the activity hiding changed since they were last given
+    /// (the toggle, the features read or answered, a refused change).
+    fn sync_ghost_mode(&mut self) {
+        if self.ghost_hides_activity() != self.ghost_applied {
+            self.push_display_prefs();
+        }
     }
 
     /// The invites of the room list: the bulk options of the Security & Privacy tab answer them.
@@ -1780,6 +1823,8 @@ impl App {
         // After the composers' intents and the room switch, so the text checked is the one the
         // composers hold now. Its decorations are set in this same flush.
         tasks.extend(self.sync_autocorrect());
+        self.sync_blur_media();
+        self.sync_ghost_mode();
         for intent in self.extras.take_intents() {
             tasks.push(self.extras_intent(intent));
         }
@@ -3034,6 +3079,12 @@ impl App {
         let native_off = self.extras.native_spellcheck_off();
         self.composer.set_native_spelling(!native_off);
         self.thread_composer.set_native_spelling(!native_off);
+        let clean_urls = self.extras.clean_urls_on();
+        self.composer.set_clean_urls(clean_urls);
+        self.thread_composer.set_clean_urls(clean_urls);
+        let anonymise = self.extras.anonymise_uploads_on();
+        self.composer.set_anonymise_uploads(anonymise);
+        self.thread_composer.set_anonymise_uploads(anonymise);
         if !self.extras.autocorrect_on() {
             // Turned on again later: both texts are given again then.
             self.autocorrect_revisions = [None, None];
@@ -3052,6 +3103,14 @@ impl App {
             tasks.push(self.extras.composer_text(slot, text).map(Message::Extras));
         }
         tasks
+    }
+
+    /// Tells the room and thread timelines whether their pictures and videos are blurred: the
+    /// BlurMedia mod is on and its scope covers the open room (a direct message or not).
+    fn sync_blur_media(&mut self) {
+        let blur = self.extras.blur_media(self.room.is_direct());
+        self.room.set_blur(blur);
+        self.thread.set_blur(blur);
     }
 
     /// The revision of a composer's text last given to the Autocorrect check.
@@ -6632,6 +6691,12 @@ mod tests {
             values,
         })));
         assert!(!app.display_prefs.show_join_leaves);
+        // Until the features are read, receipts stay private and typing off (ghost assumed).
+        assert_eq!(app.room.prefs(), ghost_adjusted(app.display_prefs, true));
+        let _ = app.update(Message::Core(Event::Extras(ExtrasEvt::Features {
+            request: None,
+            enabled: Vec::new(),
+        })));
         assert_eq!(app.room.prefs(), app.display_prefs);
 
         let _ = app.update(Message::Core(Event::Settings(SettingsEvt::Changed {
@@ -6644,7 +6709,113 @@ mod tests {
         let _ = app.update(Message::Core(Event::Session(SessionEvt::LoggedOut {
             request: None,
         })));
-        assert_eq!(app.room.prefs(), DisplayPrefs::default());
+        assert_eq!(
+            app.room.prefs(),
+            ghost_adjusted(DisplayPrefs::default(), true)
+        );
+    }
+
+    #[test]
+    fn ghost_makes_receipts_private_and_stops_typing() {
+        let (handle, _endpoint) = CoreHandle::channel();
+        let mut app = App::new(Some(handle));
+        let _ = app.update(Message::Core(Event::Extras(ExtrasEvt::Features {
+            request: None,
+            enabled: vec![FeatureId::GhostMode],
+        })));
+        assert!(!app.room.prefs().send_read_receipts);
+        assert!(!app.room.prefs().send_typing_notifications);
+        // The account prefs are kept: they come back when the feature is off.
+        assert!(app.display_prefs.send_read_receipts);
+        assert!(app.display_prefs.send_typing_notifications);
+
+        let _ = app.update(Message::Core(Event::Extras(ExtrasEvt::Features {
+            request: None,
+            enabled: Vec::new(),
+        })));
+        assert_eq!(app.room.prefs(), app.display_prefs);
+    }
+
+    #[test]
+    fn ghost_overrides_receipts_and_typing() {
+        let prefs = DisplayPrefs {
+            send_read_receipts: true,
+            send_typing_notifications: true,
+            ..DisplayPrefs::default()
+        };
+        let adjusted = ghost_adjusted(prefs, true);
+        assert!(!adjusted.send_read_receipts);
+        assert!(!adjusted.send_typing_notifications);
+        assert_eq!(
+            adjusted,
+            DisplayPrefs {
+                send_read_receipts: false,
+                send_typing_notifications: false,
+                ..prefs
+            }
+        );
+    }
+
+    #[test]
+    fn ghost_off_keeps_prefs() {
+        let prefs = DisplayPrefs {
+            send_read_receipts: true,
+            send_typing_notifications: true,
+            show_join_leaves: false,
+            ..DisplayPrefs::default()
+        };
+        assert_eq!(ghost_adjusted(prefs, false), prefs);
+    }
+
+    #[test]
+    fn ghost_prefs_reach_every_view() {
+        let mut app = App::new(None);
+        let _ = app.update(Message::Core(Event::Extras(ExtrasEvt::Features {
+            request: None,
+            enabled: vec![FeatureId::GhostMode],
+        })));
+        assert!(!app.room.prefs().send_read_receipts);
+        assert!(!app.thread.send_read_receipts());
+        assert!(!app.composer.prefs().send_typing_notifications);
+        assert!(!app.thread_composer.prefs().send_typing_notifications);
+        assert!(app.room_list.private_receipts());
+        assert!(app.display_prefs.send_read_receipts);
+
+        // With the account setting off, the room list's mark as read is private too.
+        app.display_prefs.send_read_receipts = false;
+        app.push_display_prefs();
+        assert!(app.room_list.private_receipts());
+        app.display_prefs.send_read_receipts = true;
+        let _ = app.update(Message::Core(Event::Extras(ExtrasEvt::Features {
+            request: None,
+            enabled: Vec::new(),
+        })));
+        assert!(!app.room_list.private_receipts());
+        assert!(app.room.prefs().send_read_receipts);
+        assert!(app.thread.send_read_receipts());
+        assert!(app.composer.prefs().send_typing_notifications);
+        assert!(app.thread_composer.prefs().send_typing_notifications);
+    }
+
+    #[test]
+    fn ghost_is_assumed_until_the_features_are_read() {
+        let mut app = App::new(None);
+        // Before the features are answered: receipts private, no typing, as if GhostMode were on.
+        app.push_display_prefs();
+        assert!(!app.room.prefs().send_read_receipts);
+        assert!(!app.room.prefs().send_typing_notifications);
+        assert!(!app.thread_composer.prefs().send_typing_notifications);
+        assert!(app.room_list.private_receipts());
+        // The account prefs are kept.
+        assert!(app.display_prefs.send_read_receipts);
+
+        let _ = app.update(Message::Core(Event::Extras(ExtrasEvt::Features {
+            request: None,
+            enabled: Vec::new(),
+        })));
+        assert!(app.room.prefs().send_read_receipts);
+        assert!(app.room.prefs().send_typing_notifications);
+        assert!(!app.room_list.private_receipts());
     }
 
     #[test]
@@ -6753,7 +6924,10 @@ mod tests {
         })));
 
         assert_eq!(app.display_prefs, DisplayPrefs::default());
-        assert_eq!(app.room.prefs(), DisplayPrefs::default());
+        assert_eq!(
+            app.room.prefs(),
+            ghost_adjusted(DisplayPrefs::default(), true)
+        );
         assert!(app.display_read.is_some());
     }
 
@@ -6767,7 +6941,10 @@ mod tests {
         }));
 
         assert_eq!(app.display_prefs, DisplayPrefs::default());
-        assert_eq!(app.room.prefs(), DisplayPrefs::default());
+        assert_eq!(
+            app.room.prefs(),
+            ghost_adjusted(DisplayPrefs::default(), true)
+        );
         assert!(app.display_read.is_none());
     }
 
@@ -6792,7 +6969,7 @@ mod tests {
         })));
 
         assert_eq!(app.display_prefs, before);
-        assert_eq!(app.room.prefs(), before);
+        assert_eq!(app.room.prefs(), ghost_adjusted(before, true));
     }
 
     #[test]

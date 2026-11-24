@@ -52,6 +52,7 @@ pub fn items(name: &str) -> Vec<TimelineItem> {
             live_locations(name)
         }
         "custom_emoji" => custom_emoji(),
+        "blur_media" => blur_media(),
         "poll_disclosed"
         | "poll_disclosed_voted"
         | "poll_undisclosed"
@@ -378,6 +379,43 @@ fn custom_emoji() -> Vec<TimelineItem> {
             &format!("<p>Text {missing} stays</p>"),
         ),
         reacted,
+    ]
+}
+
+/// The rows of the Blur media mod (`blur_media`, the page sets the blur on): a picture with its
+/// blurhash, a sticker and a text message. The picture and the sticker are blurred, the text is not.
+fn blur_media() -> Vec<TimelineItem> {
+    vec![
+        day("day-1"),
+        message_kind(
+            "blur-picture",
+            "@alice:example.org",
+            Some("Alice"),
+            "photo.png",
+            MessageKind::Image(ImageInfo {
+                source: media("photo"),
+                thumbnail: None,
+                width: Some(640),
+                height: Some(480),
+                blurhash: Some(BLURHASH.to_owned()),
+                mimetype: Some("image/png".to_owned()),
+            }),
+        ),
+        event(
+            "blur-sticker",
+            "@bob:example.org",
+            Some("Bob"),
+            TimelineContent::Sticker {
+                body: "wave".to_owned(),
+                source: media("wave"),
+            },
+        ),
+        message(
+            "blur-text",
+            "@carol:example.org",
+            Some("Carol"),
+            "Just text",
+        ),
     ]
 }
 

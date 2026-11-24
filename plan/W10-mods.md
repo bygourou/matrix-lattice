@@ -162,3 +162,39 @@ W3/W5/W6/W7 items when it merges. System packages: `tools/install-deps` (D28).
 - [x] **M7 Packaging** (7.14 Flatpak, D28) — Flatpak manifest with portals, bundling notes for the
   Windows and macOS installers (GStreamer), so end users install nothing.
   Done: M7a Flatpak (cfb9488). M7b: `packaging/gstreamer.json` (1.28.9 + sha256 pins), `overlay/{linux,windows,macos}.json` (`--features updater`, D29; Windows `resources`; macOS `frameworks` + relocated binary), `tools/{install,stage}_gstreamer.py`, `apply_overlay.py`, `check_bundle.py`; release.yml (tags/dispatch only) wired for all three jobs; window app id (`iced::Settings.id = brand::APP_ID`) + `StartupWMClass` in both desktop entries; 5 new tests. Gaps (nothing built or run on Windows/macOS): cargo-packager glob/`target` and absolute `frameworks` semantics, Windows installer silent switches and install dir, macOS framework relocation + nested-dylib signing/notarisation, full unfiltered runtime (installer size, codec licensing), Windows unsigned, no `.gitignore` entry for `packaging/stage/` (W9), metainfo `url homepage` left out until Em confirms `brand::APP_URL`, `tools/install-deps` Windows/macOS branches need W9's edit (diff sent), Flatpak gaps as in the README.
+
+## Wave 6: client-side mods
+
+Em's wishlist after comparing Lattice with other chat clients and Vencord/BetterDiscord/AyuGram plugins.
+Each mod is a toggle in the Features tab (10.1/10.2 registry), off by default, local data in
+`extras.sqlite`, never synced (D8); 1, 2 and 9 are Element parity, not mods. Strings in English + French
+(`docs/rules/ui.md`, `python3 tools/import_element_i18n.py`), a gallery fixture per new UI, `tools/check`
+per crate. No new dependency.
+
+- [x] **6.1 Mark as unread** — room context menu "Mark as unread" / "Mark as read" with the
+  `m.marked_unread` room account data (MSC2867); the room list shows the room as unread.
+  Already built in 6.3a2 (menu entry, `RoomsCmd` set_unread_flag in `rooms/actions.rs`, `RoomSummary.marked_unread`, room-list fixture); nothing to add.
+- [ ] **6.2 Message layouts** — Appearance tab: Modern (current), IRC, Message bubbles; stored
+  like Element's `layout` setting (reference: `IRCLayout` / bubble CSS, docs/reference-map.md).
+- [x] **6.3 Ghost mode** — quick toggle + Features entry: no read receipts (private ones instead),
+  no typing notifications, presence offline/unavailable; reuse Element's settings where they exist.
+  Hides only, never spoofs.
+  UI-only: `ghost_adjusted` prefs (receipts private, no typing) fan out from `push_display_prefs`; presence forced Offline in `applied_presence()` (StatusMode never written); toggle in the avatar menu (`GhostMenu`). Fail closed: until the features are first read, receipts are private and typing off; a failed refetch keeps the last known value. Contract change (W9-approved): `RoomsCmd::SetUnread` gained `private: bool`, the room list sets it from the effective prefs (room-list "Mark as read" no longer reads the account setting in core). Gaps: a request-less Features push during a pending toggle can flap presence once; nothing checked visually.
+- [x] **6.4 Clean URLs** — strip known tracking query parameters (utm_*, fbclid, gclid, si,
+  igshid…) from links in outgoing messages (small built-in list).
+  Pure fn in `ui/screens/extras/text_mods.rs` (the composer folder only grants composer/mod.rs), applied in the composer's `submit` for text, replies, threads and edits, not for HTML (rich text) and never for matrix.to; `si` is removed only on YouTube/Spotify hosts (and subdomains).
+- [x] **6.5 Anonymise uploads** — random file names on upload, EXIF/metadata stripped from
+  JPEG/PNG (`image` crate already in the workspace).
+  Lossless chunk/segment filtering in `ui/screens/extras/upload_mods.rs` instead of the `image` crate (no re-encode, ICC and APNG kept); JPEG keeps a minimal Exif with only Orientation (2..=8) so photos stay upright; data after PNG IEND dropped; malformed files are sent unchanged (metadata kept) but still renamed. Runs on the UI thread in `send_attachments` (one copy of the file; accepted for now). Random names come from std `RandomState` (no rand dep).
+- [x] **6.6 Blur media** — images/videos blurred until clicked; setting: everywhere / non-DM
+  rooms only / off; reuse the blurhash path.
+  Feature `blur-media` + the new generic `ModChoice` store (`ExtrasCmd::GetChoices/SetChoice`, `choice.<key>` in the settings table; later mods reuse it) for the scope; page "Blur media" in settings. Tiles show the 32×32 blurhash placeholder (neutral block when none) with "Click to show"; images, videos (with poster) and stickers; URL-preview cards draw no picture while blur is on; reveals are per session and reset when blur is turned on again. Gaps: videos without a poster stay a file row; the Files panel still offers Save on blurred images; the blurhash frame was not checked visually.
+- [ ] **6.7 Streamer mode** — blur names, avatars, notification previews and room list previews
+  while on (manual toggle).
+- [ ] **6.8 Mute for a time** — room menu "Mute for 1 h / 8 h / 24 h / until I turn it back on";
+  previous notification mode restored when time is up (stored in `extras.sqlite`, re-armed at startup).
+- [ ] **6.9 Mark all as read** — space context menu and Home menu.
+- [ ] **6.10 Text replace** — user-defined replacements (plain or regex) applied to the composer
+  text before sending, managed in the mod's settings.
+- [ ] **6.11 Message link previews** — matrix.to / `matrix:` event links to a room we are in show
+  the quoted message inline (fetch via the SDK; E2EE respected; "unable to load" otherwise).

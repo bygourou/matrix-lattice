@@ -5,6 +5,7 @@
 //! [`State::on_event`].
 
 pub mod autocorrect;
+pub mod blur_media;
 pub mod gif_picker;
 pub mod hidden_rooms;
 pub mod message_logger;
@@ -15,7 +16,9 @@ pub mod settings;
 pub mod status;
 pub mod subscription_page;
 pub mod subscriptions;
+pub mod text_mods;
 pub mod themes;
+pub mod upload_mods;
 
 use std::collections::{BTreeSet, HashMap};
 use std::time::Instant;
@@ -23,9 +26,9 @@ use std::time::Instant;
 use iced::{Element, Task};
 use lattice_core::api::extras::{
     ComposerText, DeletedMessage, GifProvider, HiddenRoom, LOGGER_DEFAULT_BODY,
-    LOGGER_DEFAULT_ENTRIES, LOGGER_LIMIT_MAX, LOGGER_LIMIT_MIN, PinnedRoom, RoomListSection,
-    SUBSCRIPTION_DEFAULT_DAYS, SUBSCRIPTION_WORD_MAX_CHARS, SavedMessage, Secret, StatusMode,
-    Subscription, SubscriptionMatch, SubscriptionWord,
+    LOGGER_DEFAULT_ENTRIES, LOGGER_LIMIT_MAX, LOGGER_LIMIT_MIN, ModChoice, PinnedRoom,
+    RoomListSection, SUBSCRIPTION_DEFAULT_DAYS, SUBSCRIPTION_WORD_MAX_CHARS, SavedMessage, Secret,
+    StatusMode, Subscription, SubscriptionMatch, SubscriptionWord,
 };
 use lattice_core::api::rooms::RoomListFilter;
 use lattice_core::api::session::PresenceState;
@@ -43,6 +46,16 @@ use crate::widgets::menu;
 pub struct State {
     /// The enabled features, `None` until the core has answered the first read.
     features: Option<BTreeSet<FeatureId>>,
+    /// Whether the GhostMode feature is on, as the core last answered (or as toggled since). It is
+    /// kept when a refetch fails, so ghost mode never turns off silently.
+    ghost_on: bool,
+    /// Whether the core has answered the features since the shell was entered (`ghost_on` is then
+    /// the stored value).
+    ghost_known: bool,
+    /// The features read queued when the shell was entered, while it awaits its answer.
+    features_read: Option<RequestId>,
+    /// Whether that read failed: the features stay unread until a later answer.
+    features_failed: bool,
     /// The request awaited: the last `SetFeature`, whose failure is shown and reverted, or
     /// the refetch reverting it.
     pending: Option<RequestId>,
@@ -178,6 +191,17 @@ pub struct State {
     status_reverting: bool,
     /// Whether the last change of the status mode failed.
     status_error: bool,
+    /// The mod choices of the account, as the core last answered (or as changed since). Empty
+    /// until the first answer.
+    choices: Vec<(ModChoice, String)>,
+    /// The request awaited for the choices: the last `SetChoice`, or the refetch reverting it.
+    choices_pending: Option<RequestId>,
+    /// The last change or read of the choices sent this session: only its answer applies.
+    choices_latest: Option<RequestId>,
+    /// Whether `choices_pending` is the refetch queued after a failed change.
+    choices_reverting: bool,
+    /// Whether the last change of the choices failed.
+    choices_error: bool,
     /// The settings page shown.
     page: SettingsPage,
     /// Commands waiting for the app to send them.
@@ -197,6 +221,9 @@ pub enum SettingsPage {
     /// The list of native mods, with their toggles.
     #[default]
     Features,
+    /// Where the images and videos are blurred: everywhere, or except the direct messages. Always
+    /// shown; its radio is disabled while the BlurMedia feature is off.
+    BlurMedia,
     /// The rooms hidden by the user, with Unhide. Shown when the HideRoom feature is on.
     HiddenRooms,
     /// The room list sections, each with a switch. Shown when the RoomListSections feature is on.
@@ -413,6 +440,8 @@ pub enum Message {
     CloseGifKeys,
     /// The user chose a status in the user menu.
     SetStatusMode(StatusMode),
+    /// The user chose a scope on the Blur media settings page.
+    SetBlurMediaScope(blur_media::BlurScope),
     /// The user chose Dismiss on a deleted message shown in its tile.
     DismissDeleted(EventId),
     /// The user chose Clear log: the next Confirm clear empties the log.
@@ -490,6 +519,7 @@ impl State {
     pub fn init(&mut self) {
         // A new session: nothing of the previous account's state is kept.
         self.features = None;
+        self.reset_ghost();
         self.autocorrect.reset();
         self.themes.init();
         self.pending = None;
@@ -524,12 +554,21 @@ impl State {
         self.status_latest = None;
         self.status_reverting = false;
         self.status_error = false;
-        // The read is the latest request: an answer to a change of the previous session can't
+        self.choices.clear();
+        self.choices_pending = None;
+        self.choices_latest = None;
+        self.choices_reverting = false;
+        self.choices_error = false;
+        // The reads are the latest requests: an answer to a change of the previous session can't
         // apply.
         let status_read = RequestId::next();
         self.status_latest = Some(status_read);
+        let choices_read = RequestId::next();
+        self.choices_latest = Some(choices_read);
+        let features_read = RequestId::next();
+        self.features_read = Some(features_read);
         self.outbox.push(Command::Extras(ExtrasCmd::GetFeatures {
-            request: RequestId::next(),
+            request: features_read,
         }));
         self.queue_hidden(|request| ExtrasCmd::GetHiddenRooms { request });
         self.queue_pinned(|request| ExtrasCmd::GetPinnedRooms { request });
@@ -544,6 +583,9 @@ impl State {
         self.queue_limits(|request| ExtrasCmd::GetLoggerLimits { request });
         self.outbox.push(Command::Extras(ExtrasCmd::GetStatusMode {
             request: status_read,
+        }));
+        self.outbox.push(Command::Extras(ExtrasCmd::GetChoices {
+            request: choices_read,
         }));
     }
 
@@ -564,19 +606,100 @@ impl State {
         self.status_error
     }
 
-    /// The presence the status mode forces now: none while the StatusControl feature is off.
+    /// The value of a mod choice as the core last answered (or as changed since), `None` until
+    /// the first answer.
+    fn choice_value(&self, choice: ModChoice) -> Option<&str> {
+        self.choices
+            .iter()
+            .find(|(stored, _)| *stored == choice)
+            .map(|(_, value)| value.as_str())
+    }
+
+    /// Sets the value of a mod choice in the state, at once (before the core answers).
+    fn set_choice_value(&mut self, choice: ModChoice, value: &str) {
+        match self
+            .choices
+            .iter_mut()
+            .find(|(stored, _)| *stored == choice)
+        {
+            Some((_, stored)) => *stored = value.to_owned(),
+            None => self.choices.push((choice, value.to_owned())),
+        }
+    }
+
+    /// The blur scope of the BlurMedia mod: everywhere until the core has answered.
+    pub fn blur_scope(&self) -> blur_media::BlurScope {
+        self.choice_value(ModChoice::BlurMediaScope)
+            .and_then(blur_media::BlurScope::from_value)
+            .unwrap_or_default()
+    }
+
+    /// Whether the blur scope was read (or changed) since the session started.
+    pub fn blur_scope_loaded(&self) -> bool {
+        self.choice_value(ModChoice::BlurMediaScope).is_some()
+    }
+
+    /// Whether the last change of the blur scope failed.
+    pub fn blur_scope_failed(&self) -> bool {
+        self.choices_error
+    }
+
+    /// Whether the BlurMedia feature is on.
+    pub fn blur_media_on(&self) -> bool {
+        self.is_enabled(FeatureId::BlurMedia)
+    }
+
+    /// Whether the pictures and videos of a room are blurred until clicked: the feature is on and
+    /// its scope covers the room (`is_dm` tells a direct message).
+    pub fn blur_media(&self, is_dm: bool) -> bool {
+        self.blur_media_on() && self.blur_scope().blurs(is_dm)
+    }
+
+    /// Whether the GhostMode feature is on: our read receipts are private, our typing
+    /// notifications are not sent, and our presence is Offline. The last known value: off until
+    /// the core has answered, and kept when a later read fails.
+    pub fn ghost_mode_on(&self) -> bool {
+        self.ghost_on
+    }
+
+    /// Whether the GhostMode feature is not known yet: the features are not answered since the
+    /// shell was entered, and the read did not fail for good. The app then hides the activity
+    /// (see `App::ghost_hides_activity`).
+    pub fn ghost_unknown(&self) -> bool {
+        !self.ghost_known && !self.features_failed
+    }
+
+    /// Forgets the GhostMode state of the account: it is unknown again until the features are read.
+    fn reset_ghost(&mut self) {
+        self.ghost_on = false;
+        self.ghost_known = false;
+        self.features_read = None;
+        self.features_failed = false;
+    }
+
+    /// Whether the features are read: the switches of the features are usable only then.
+    pub fn features_loaded(&self) -> bool {
+        self.features.is_some()
+    }
+
+    /// The presence the features force now: Offline while the GhostMode feature is on, else the
+    /// status mode while the StatusControl feature is on, else none. The status mode is kept.
     fn applied_presence(&self) -> Option<(PresenceState, Option<String>)> {
-        if self.is_enabled(FeatureId::StatusControl) {
+        if self.ghost_mode_on() {
+            Some((PresenceState::Offline, None))
+        } else if self.is_enabled(FeatureId::StatusControl) {
             status::presence_of(self.status_mode)
         } else {
             None
         }
     }
 
-    /// Pushes the presence the StatusControl feature forces now (none when it is off), when the
-    /// feature was switched on or off since `was_on`.
-    fn status_feature_changed(&mut self, was_on: bool) {
-        if was_on != self.is_enabled(FeatureId::StatusControl) {
+    /// Pushes the presence the features force now, when the StatusControl or the GhostMode feature
+    /// was switched on or off since `status_was_on` and `ghost_was_on`.
+    fn presence_feature_changed(&mut self, status_was_on: bool, ghost_was_on: bool) {
+        if status_was_on != self.is_enabled(FeatureId::StatusControl)
+            || ghost_was_on != self.ghost_mode_on()
+        {
             self.intents
                 .push(Intent::ApplyPresence(self.applied_presence()));
         }
@@ -598,6 +721,25 @@ impl State {
             .push(Command::Extras(ExtrasCmd::SetStatusMode { request, mode }));
         self.intents
             .push(Intent::ApplyPresence(self.applied_presence()));
+    }
+
+    /// Sets the blur scope at once and queues the change for the core. Ignored while the
+    /// BlurMedia feature is off.
+    fn set_blur_scope(&mut self, scope: blur_media::BlurScope) {
+        if !self.blur_media_on() {
+            return;
+        }
+        self.set_choice_value(ModChoice::BlurMediaScope, scope.value());
+        self.choices_error = false;
+        self.choices_reverting = false;
+        let request = RequestId::next();
+        self.choices_pending = Some(request);
+        self.choices_latest = Some(request);
+        self.outbox.push(Command::Extras(ExtrasCmd::SetChoice {
+            request,
+            choice: ModChoice::BlurMediaScope,
+            value: scope.value().to_owned(),
+        }));
     }
 
     /// Whether `room` is in the hidden rooms list.
@@ -649,11 +791,12 @@ impl State {
             && self.is_section_visible(RoomListSection::Latest)
     }
 
-    /// The settings pages shown: Features always, Hidden rooms while the HideRoom feature is on,
+    /// The settings pages shown: Features and Blur media always, Hidden rooms while the HideRoom
+    /// feature is on,
     /// Room list while the RoomListSections feature is on, Message logger while the
     /// MessageLogger feature is on.
     pub fn settings_pages(&self) -> Vec<SettingsPage> {
-        let mut pages = vec![SettingsPage::Features];
+        let mut pages = vec![SettingsPage::Features, SettingsPage::BlurMedia];
         if self.is_enabled(FeatureId::HideRoom) {
             pages.push(SettingsPage::HiddenRooms);
         }
@@ -678,6 +821,18 @@ impl State {
     /// Whether the Autocorrect feature is on.
     pub fn autocorrect_on(&self) -> bool {
         self.is_enabled(FeatureId::Autocorrect)
+    }
+
+    /// Whether the CleanUrls feature is on: the links of the messages sent lose their tracking
+    /// parameters.
+    pub fn clean_urls_on(&self) -> bool {
+        self.is_enabled(FeatureId::CleanUrls)
+    }
+
+    /// Whether the AnonymiseUploads feature is on: the files sent from the composer get a random
+    /// name and, for JPEG and PNG images, lose their metadata.
+    pub fn anonymise_uploads_on(&self) -> bool {
+        self.is_enabled(FeatureId::AnonymiseUploads)
     }
 
     /// Whether the native spellcheck of the composers is turned off: only while Autocorrect is on,
@@ -856,7 +1011,9 @@ impl State {
                 }
             }
             // An answer to an older toggle would undo a later one still in flight. The error
-            // stays until the next toggle: the refetch it queued is answered at once.
+            // stays until the next toggle: the refetch it queued is answered at once. A push
+            // (no request) always applies, even while a toggle is in flight: the core's state
+            // wins over the optimistic one.
             Event::Extras(ExtrasEvt::Features { request, enabled })
                 if request.is_none() || self.pending.is_none() || *request == self.pending =>
             {
@@ -864,12 +1021,18 @@ impl State {
                     self.pending = None;
                     self.reverting = false;
                 }
+                if request.is_some() && *request == self.features_read {
+                    self.features_read = None;
+                }
                 let status_on = self.is_enabled(FeatureId::StatusControl);
+                let ghost_on = self.ghost_mode_on();
                 let autocorrect_on = self.autocorrect_on();
                 let themes_on = self.is_enabled(FeatureId::Themes);
                 self.features = Some(enabled.iter().copied().collect());
+                self.ghost_on = enabled.contains(&FeatureId::GhostMode);
+                self.ghost_known = true;
                 self.leave_unavailable_page();
-                self.status_feature_changed(status_on);
+                self.presence_feature_changed(status_on, ghost_on);
                 if self.autocorrect_on() != autocorrect_on {
                     self.autocorrect.feature_changed(self.autocorrect_on());
                 }
@@ -879,8 +1042,20 @@ impl State {
                 }
             }
             // Only the latest request's answer applies (the read of the session, then each
-            // change), as for the sections. A push only applies while no change is in flight. The
-            // error stays until the next choice.
+            // change), as for the sections and the status mode. A push only applies while no
+            // change is in flight. The error stays until the next choice.
+            Event::Extras(ExtrasEvt::Choices { request, choices })
+                if match request {
+                    Some(_) => *request == self.choices_latest,
+                    None => self.choices_pending.is_none(),
+                } =>
+            {
+                if request.is_some() && *request == self.choices_pending {
+                    self.choices_pending = None;
+                    self.choices_reverting = false;
+                }
+                self.choices = choices.clone();
+            }
             Event::Extras(ExtrasEvt::StatusMode { request, mode })
                 if match request {
                     Some(_) => *request == self.status_latest,
@@ -901,11 +1076,17 @@ impl State {
             // Logout: the next account starts from the automatic mode. Nothing is pushed, and
             // the answers still in flight are ignored (their requests are no longer the latest).
             Event::Session(SessionEvt::LoggedOut { .. }) => {
+                self.reset_ghost();
                 self.status_mode = StatusMode::Automatic;
                 self.status_pending = None;
                 self.status_latest = None;
                 self.status_reverting = false;
                 self.status_error = false;
+                self.choices.clear();
+                self.choices_pending = None;
+                self.choices_latest = None;
+                self.choices_reverting = false;
+                self.choices_error = false;
                 self.gif.clear_download();
                 self.reset_subscriptions();
                 self.reset_logger();
@@ -960,6 +1141,15 @@ impl State {
                     self.pinned_refetch = Some(refetch);
                 }
             }
+            // The features read of the shell failed: the GhostMode state stays the last known one.
+            Event::Error {
+                area: Area::Extras,
+                request: Some(request),
+                ..
+            } if self.features_read == Some(*request) => {
+                self.features_read = None;
+                self.features_failed = true;
+            }
             Event::Error {
                 area: Area::Extras,
                 request: Some(request),
@@ -1000,6 +1190,26 @@ impl State {
                     self.outbox.push(Command::Extras(ExtrasCmd::GetStatusMode {
                         request: refetch,
                     }));
+                }
+            }
+            Event::Error {
+                area: Area::Extras,
+                request: Some(request),
+                ..
+            } if self.choices_pending == Some(*request) => {
+                self.choices_error = true;
+                if self.choices_reverting {
+                    // The refetch failed too: the scope stays as it was last set.
+                    self.choices_pending = None;
+                    self.choices_reverting = false;
+                } else {
+                    // Reverts the optimistic choice to the stored scope.
+                    let refetch = RequestId::next();
+                    self.choices_pending = Some(refetch);
+                    self.choices_latest = Some(refetch);
+                    self.choices_reverting = true;
+                    self.outbox
+                        .push(Command::Extras(ExtrasCmd::GetChoices { request: refetch }));
                 }
             }
             Event::Error {
@@ -1257,6 +1467,7 @@ impl State {
             Message::RemoveGifKey => self.remove_gif_key(),
             Message::CloseGifKeys => self.close_gif_keys(),
             Message::SetStatusMode(mode) => self.set_status_mode(mode),
+            Message::SetBlurMediaScope(scope) => self.set_blur_scope(scope),
             Message::DismissDeleted(event) => self.dismiss_deleted(event),
             Message::AskClearLog => self.clear_confirming = true,
             Message::ConfirmClearLog => self.confirm_clear_log(),
@@ -1709,7 +1920,8 @@ impl State {
     /// Applies a switch optimistically and queues the change for the core.
     fn toggle(&mut self, feature: FeatureId, enabled: bool) {
         // The switches are disabled until the set is loaded.
-        let was_on = self.is_enabled(FeatureId::StatusControl);
+        let status_was_on = self.is_enabled(FeatureId::StatusControl);
+        let ghost_was_on = self.ghost_mode_on();
         let Some(set) = self.features.as_mut() else {
             return;
         };
@@ -1717,6 +1929,9 @@ impl State {
             set.insert(feature);
         } else {
             set.remove(&feature);
+        }
+        if feature == FeatureId::GhostMode {
+            self.ghost_on = enabled;
         }
         self.error = false;
         self.reverting = false;
@@ -1728,7 +1943,7 @@ impl State {
             enabled,
         }));
         self.leave_unavailable_page();
-        self.status_feature_changed(was_on);
+        self.presence_feature_changed(status_was_on, ghost_was_on);
     }
 
     /// Applies a section switch optimistically and queues the change for the core. Ignored
@@ -1813,11 +2028,12 @@ mod tests {
                 Command::Extras(ExtrasCmd::GetDeletedMessages { .. }),
                 Command::Extras(ExtrasCmd::GetLoggerLimits { .. }),
                 Command::Extras(ExtrasCmd::GetStatusMode { .. }),
+                Command::Extras(ExtrasCmd::GetChoices { .. }),
             ] => {}
             other => panic!(
                 "expected GetFeatures, GetHiddenRooms, GetPinnedRooms, GetRoomListSections, \
                  GetSavedMessages, GetSubscriptions, GetGifSettings, GetDeletedMessages, \
-                 GetLoggerLimits then GetStatusMode, got {other:?}"
+                 GetLoggerLimits, GetStatusMode then GetChoices, got {other:?}"
             ),
         }
     }
@@ -2087,11 +2303,18 @@ mod tests {
     #[test]
     fn hidden_rooms_page_only_when_feature_on() {
         let mut state = loaded();
-        assert_eq!(state.settings_pages(), vec![SettingsPage::Features]);
+        assert_eq!(
+            state.settings_pages(),
+            vec![SettingsPage::Features, SettingsPage::BlurMedia]
+        );
         state.on_event(&features(&[FeatureId::HideRoom]));
         assert_eq!(
             state.settings_pages(),
-            vec![SettingsPage::Features, SettingsPage::HiddenRooms]
+            vec![
+                SettingsPage::Features,
+                SettingsPage::BlurMedia,
+                SettingsPage::HiddenRooms
+            ]
         );
     }
 
@@ -2402,7 +2625,11 @@ mod tests {
         state.on_event(&features(&[FeatureId::RoomListSections]));
         assert_eq!(
             state.settings_pages(),
-            vec![SettingsPage::Features, SettingsPage::RoomListSections]
+            vec![
+                SettingsPage::Features,
+                SettingsPage::BlurMedia,
+                SettingsPage::RoomListSections
+            ]
         );
     }
 
@@ -2757,6 +2984,117 @@ mod tests {
     }
 
     #[test]
+    fn applied_presence_is_offline_while_ghost() {
+        let mut state = status_loaded();
+        let _ = state.update(Message::SetStatusMode(StatusMode::Busy));
+        let _ = state.take_outbox();
+        let _ = state.take_intents();
+        state.on_event(&features(&[FeatureId::StatusControl, FeatureId::GhostMode]));
+        assert_eq!(
+            state.take_intents(),
+            vec![Intent::ApplyPresence(Some((PresenceState::Offline, None)))]
+        );
+        assert_eq!(state.status_mode(), StatusMode::Busy);
+    }
+
+    #[test]
+    fn ghost_presence_is_offline_without_status_control() {
+        let mut state = loaded();
+        state.on_event(&features(&[FeatureId::GhostMode]));
+        assert_eq!(
+            state.applied_presence(),
+            Some((PresenceState::Offline, None))
+        );
+        assert_eq!(state.status_mode(), StatusMode::Automatic);
+    }
+
+    #[test]
+    fn ghost_toggle_pushes_apply_presence_both_ways() {
+        let mut state = loaded();
+        let _ = state.update(Message::Toggle(FeatureId::GhostMode, true));
+        let (_, feature, enabled) = only_set(&mut state);
+        assert_eq!((feature, enabled), (FeatureId::GhostMode, true));
+        assert_eq!(
+            state.take_intents(),
+            vec![Intent::ApplyPresence(Some((PresenceState::Offline, None)))]
+        );
+        let _ = state.update(Message::Toggle(FeatureId::GhostMode, false));
+        let (_, feature, enabled) = only_set(&mut state);
+        assert_eq!((feature, enabled), (FeatureId::GhostMode, false));
+        assert_eq!(state.take_intents(), vec![Intent::ApplyPresence(None)]);
+    }
+
+    #[test]
+    fn ghost_stays_on_when_the_features_cannot_be_read() {
+        let mut state = loaded();
+        state.on_event(&features(&[FeatureId::GhostMode]));
+        assert!(state.ghost_mode_on());
+        // A change of another feature fails, and so does the refetch that reverts it.
+        let _ = state.update(Message::Toggle(FeatureId::HideRoom, true));
+        let (request, _, _) = only_set(&mut state);
+        state.on_event(&Event::Error {
+            area: Area::Extras,
+            request: Some(request),
+            kind: lattice_core::api::ErrorKind::Network,
+        });
+        let refetch = match state.take_outbox().as_slice() {
+            [Command::Extras(ExtrasCmd::GetFeatures { request })] => *request,
+            other => panic!("expected one GetFeatures, got {other:?}"),
+        };
+        state.on_event(&Event::Error {
+            area: Area::Extras,
+            request: Some(refetch),
+            kind: lattice_core::api::ErrorKind::Network,
+        });
+        assert!(!state.features_loaded());
+        assert!(state.ghost_mode_on(), "the last known value is kept");
+    }
+
+    #[test]
+    fn ghost_is_unknown_until_the_features_are_read() {
+        let mut state = State::default();
+        state.init();
+        let read = state
+            .take_outbox()
+            .into_iter()
+            .find_map(|command| match command {
+                Command::Extras(ExtrasCmd::GetFeatures { request }) => Some(request),
+                _ => None,
+            })
+            .expect("init reads the features");
+        assert!(state.ghost_unknown());
+        assert!(!state.ghost_mode_on());
+
+        state.on_event(&Event::Extras(ExtrasEvt::Features {
+            request: Some(read),
+            enabled: vec![FeatureId::GhostMode],
+        }));
+        assert!(!state.ghost_unknown());
+        assert!(state.ghost_mode_on());
+    }
+
+    #[test]
+    fn ghost_is_off_when_the_read_fails_for_good() {
+        let mut state = State::default();
+        state.init();
+        let read = state
+            .take_outbox()
+            .into_iter()
+            .find_map(|command| match command {
+                Command::Extras(ExtrasCmd::GetFeatures { request }) => Some(request),
+                _ => None,
+            })
+            .expect("init reads the features");
+        state.on_event(&Event::Error {
+            area: Area::Extras,
+            request: Some(read),
+            kind: lattice_core::api::ErrorKind::Network,
+        });
+        assert!(!state.ghost_unknown());
+        assert!(!state.ghost_mode_on());
+    }
+
+    #[test]
     fn login_push_applies_the_stored_mode() {
         let mut state = status_loaded();
         state.on_event(&Event::Extras(ExtrasEvt::StatusMode {
@@ -2838,6 +3176,125 @@ mod tests {
         }));
         assert_eq!(state.status_mode(), StatusMode::Automatic);
         assert!(state.status_failed());
+    }
+
+    /// A state whose features were read, with the BlurMedia feature on, and the first choices
+    /// read taken into account (the scope read as `scope`).
+    fn blur_loaded(scope: &str) -> State {
+        let mut state = State::default();
+        state.on_event(&features(&[FeatureId::BlurMedia]));
+        state.take_intents();
+        state.on_event(&Event::Extras(ExtrasEvt::Choices {
+            request: None,
+            choices: vec![(ModChoice::BlurMediaScope, scope.to_owned())],
+        }));
+        state
+    }
+
+    /// The single queued extras command, a set choice one: its request and value.
+    fn only_set_choice(state: &mut State) -> (RequestId, String) {
+        match state.take_outbox().as_slice() {
+            [
+                Command::Extras(ExtrasCmd::SetChoice {
+                    request,
+                    choice: ModChoice::BlurMediaScope,
+                    value,
+                }),
+            ] => (*request, value.clone()),
+            other => panic!("expected one SetChoice, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn blur_scope_defaults_to_everywhere_until_read() {
+        let state = State::default();
+        assert_eq!(state.blur_scope(), blur_media::BlurScope::Everywhere);
+        assert!(!state.blur_scope_loaded());
+        assert!(!state.blur_media(false));
+    }
+
+    #[test]
+    fn blur_scope_change_queues_set_choice() {
+        let mut state = blur_loaded("everywhere");
+        let _ = state.update(Message::SetBlurMediaScope(blur_media::BlurScope::NonDm));
+        assert_eq!(state.blur_scope(), blur_media::BlurScope::NonDm);
+        let (_, value) = only_set_choice(&mut state);
+        assert_eq!(value, "non-dm");
+    }
+
+    #[test]
+    fn blur_scope_change_ignored_while_feature_off() {
+        let mut state = State::default();
+        state.on_event(&features(&[]));
+        state.on_event(&Event::Extras(ExtrasEvt::Choices {
+            request: None,
+            choices: vec![(ModChoice::BlurMediaScope, "everywhere".to_owned())],
+        }));
+        let _ = state.update(Message::SetBlurMediaScope(blur_media::BlurScope::NonDm));
+        assert_eq!(state.blur_scope(), blur_media::BlurScope::Everywhere);
+        assert!(state.take_outbox().is_empty());
+    }
+
+    #[test]
+    fn blur_flag_follows_scope_and_dm() {
+        let mut state = blur_loaded("everywhere");
+        assert!(state.blur_media(true));
+        assert!(state.blur_media(false));
+        state.on_event(&Event::Extras(ExtrasEvt::Choices {
+            request: None,
+            choices: vec![(ModChoice::BlurMediaScope, "non-dm".to_owned())],
+        }));
+        assert!(!state.blur_media(true));
+        assert!(state.blur_media(false));
+        state.on_event(&features(&[]));
+        assert!(!state.blur_media(false));
+    }
+
+    #[test]
+    fn answer_to_older_blur_change_is_ignored() {
+        let mut state = blur_loaded("everywhere");
+        let _ = state.update(Message::SetBlurMediaScope(blur_media::BlurScope::NonDm));
+        let (first, _) = only_set_choice(&mut state);
+        let _ = state.update(Message::SetBlurMediaScope(
+            blur_media::BlurScope::Everywhere,
+        ));
+        let _ = only_set_choice(&mut state);
+        state.on_event(&Event::Extras(ExtrasEvt::Choices {
+            request: Some(first),
+            choices: vec![(ModChoice::BlurMediaScope, "non-dm".to_owned())],
+        }));
+        assert_eq!(state.blur_scope(), blur_media::BlurScope::Everywhere);
+    }
+
+    #[test]
+    fn failed_blur_change_reverts_via_one_refetch() {
+        let mut state = blur_loaded("everywhere");
+        let _ = state.update(Message::SetBlurMediaScope(blur_media::BlurScope::NonDm));
+        let (request, _) = only_set_choice(&mut state);
+        state.on_event(&Event::Error {
+            area: Area::Extras,
+            request: Some(request),
+            kind: lattice_core::api::ErrorKind::Network,
+        });
+        assert!(state.blur_scope_failed());
+        let refetch = match state.take_outbox().as_slice() {
+            [Command::Extras(ExtrasCmd::GetChoices { request })] => *request,
+            other => panic!("expected one GetChoices, got {other:?}"),
+        };
+        state.on_event(&Event::Extras(ExtrasEvt::Choices {
+            request: Some(refetch),
+            choices: vec![(ModChoice::BlurMediaScope, "everywhere".to_owned())],
+        }));
+        assert_eq!(state.blur_scope(), blur_media::BlurScope::Everywhere);
+        assert!(state.blur_scope_failed());
+    }
+
+    #[test]
+    fn logout_resets_blur_scope() {
+        let mut state = blur_loaded("non-dm");
+        state.on_event(&Event::Session(SessionEvt::LoggedOut { request: None }));
+        assert_eq!(state.blur_scope(), blur_media::BlurScope::Everywhere);
+        assert!(!state.blur_scope_loaded());
     }
 
     #[test]

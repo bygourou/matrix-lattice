@@ -224,6 +224,18 @@ impl State {
         self.tiles.set_prefs(prefs, self.list.items());
     }
 
+    /// Whether the thread sends its read receipts as public ones (the app's display prefs).
+    #[cfg(test)]
+    pub fn send_read_receipts(&self) -> bool {
+        self.send_read_receipts
+    }
+
+    /// Tells the thread's rows whether its pictures and videos are blurred until clicked (the
+    /// BlurMedia mod, for the room of the thread).
+    pub fn set_blur(&mut self, on: bool) {
+        self.tiles.set_blur(on);
+    }
+
     /// Sets the events pinned in the open room, for the Unpin entry of the replies' menus. The
     /// app passes the open room's list when it changes.
     pub fn set_pinned(&mut self, pinned: HashSet<EventId>) {

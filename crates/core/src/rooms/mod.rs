@@ -115,7 +115,8 @@ impl AreaHandler for RoomsHandler {
                 request,
                 room,
                 unread,
-            } => actions::set_unread(request, room, unread, ctx).await,
+                private,
+            } => actions::set_unread(request, room, unread, private, ctx).await,
             RoomsCmd::Leave { request, room } => actions::leave(request, room, ctx).await,
             RoomsCmd::Forget { request, room } => actions::forget(request, room, ctx).await,
             RoomsCmd::GetInvitePreview { request, room } => {

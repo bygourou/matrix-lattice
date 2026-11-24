@@ -17,11 +17,20 @@ pub fn none() -> BTreeSet<FeatureId> {
     BTreeSet::new()
 }
 
-/// Three features on: hide rooms, pinned rooms and custom themes.
+/// Seven features on: hide rooms, pinned rooms, custom themes, clean URLs, anonymised uploads,
+/// blur media and ghost mode.
 pub fn some_enabled() -> BTreeSet<FeatureId> {
-    [FeatureId::HideRoom, FeatureId::PinRooms, FeatureId::Themes]
-        .into_iter()
-        .collect()
+    [
+        FeatureId::HideRoom,
+        FeatureId::PinRooms,
+        FeatureId::Themes,
+        FeatureId::CleanUrls,
+        FeatureId::AnonymiseUploads,
+        FeatureId::BlurMedia,
+        FeatureId::GhostMode,
+    ]
+    .into_iter()
+    .collect()
 }
 
 /// The features on for the hidden rooms pages: the HideRoom feature, so its page is listed.
@@ -330,6 +339,14 @@ pub fn status_control_on() -> BTreeSet<FeatureId> {
     [FeatureId::StatusControl].into_iter().collect()
 }
 
+/// The features on for the status pages with the ghost mode: the StatusControl and GhostMode
+/// features.
+pub fn status_and_ghost_on() -> BTreeSet<FeatureId> {
+    [FeatureId::StatusControl, FeatureId::GhostMode]
+        .into_iter()
+        .collect()
+}
+
 /// The features on for the GIF picker pages: the GifPicker feature.
 pub fn gif_picker_on() -> BTreeSet<FeatureId> {
     [FeatureId::GifPicker].into_iter().collect()
@@ -451,6 +468,11 @@ fn autocorrect_ignored(rule: &str, text: &str) -> AutocorrectIgnored {
 /// The Themes feature on, and nothing else.
 pub fn themes_on() -> BTreeSet<FeatureId> {
     [FeatureId::Themes].into_iter().collect()
+}
+
+/// The BlurMedia feature on, and nothing else.
+pub fn blur_media_on() -> BTreeSet<FeatureId> {
+    [FeatureId::BlurMedia].into_iter().collect()
 }
 
 /// A user theme of the account, as the core stores it: its text is the JSON of the theme.

@@ -46,6 +46,9 @@ pub enum RoomsCmd {
         room: RoomId,
         /// `true` flags the room unread, `false` marks it read.
         unread: bool,
+        /// `true` sends a private read receipt when marking read, `false` a public one. Ignored
+        /// when `unread` is `true`.
+        private: bool,
     },
     /// Leaves a room.
     Leave {

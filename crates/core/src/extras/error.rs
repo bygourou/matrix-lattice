@@ -100,6 +100,10 @@ pub enum ExtrasError {
     /// The theme is unknown to the account (deleted, or never added).
     #[error("theme not found")]
     ThemeNotFound,
+    /// The value is not one the choice allows. The reason is a fixed text: it never contains the
+    /// value.
+    #[error("invalid choice: {0}")]
+    InvalidChoice(&'static str),
 }
 
 impl ExtrasError {

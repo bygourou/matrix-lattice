@@ -335,11 +335,13 @@ impl Previews {
     }
 
     /// The cards of message `id`, with the button that shows the others. `None` when there is
-    /// no card to draw. The element's messages are the tiles' messages.
+    /// no card to draw. The element's messages are the tiles' messages. `blur` is whether the
+    /// pictures are blurred: the cards then draw no picture.
     pub fn view<'a>(
         &'a self,
         id: &TimelineItemId,
         tokens: &Tokens,
+        blur: bool,
     ) -> Option<Element<'a, super::Message>> {
         let (shown, hidden) = self.cards(id);
         if shown.is_empty() {
@@ -347,7 +349,7 @@ impl Previews {
         }
         let mut stack = Column::new().spacing(tokens.space.x2);
         for (url, preview) in shown {
-            stack = stack.push(self.card(id, url, preview, tokens));
+            stack = stack.push(self.card(id, url, preview, tokens, blur));
         }
         if hidden > 0 {
             let show = super::Message::Preview(Message::ShowAll(id.clone()));
@@ -359,6 +361,14 @@ impl Previews {
         Some(stack.into())
     }
 
+    /// The picture of the card of `url`: none while the pictures are blurred.
+    fn card_image(&self, url: &str, blur: bool) -> Option<&ImageView> {
+        if blur {
+            return None;
+        }
+        self.images.get(url)
+    }
+
     /// One card: the image, the site name, the title (a link to the page), the description, and
     /// a close button.
     fn card<'a>(
@@ -367,10 +377,11 @@ impl Previews {
         url: &'a str,
         preview: &'a UrlPreview,
         tokens: &Tokens,
+        blur: bool,
     ) -> Element<'a, super::Message> {
         let colours = &tokens.colors;
         let mut content = Column::new().spacing(tokens.space.x1);
-        if let Some(view) = self.images.get(url) {
+        if let Some(view) = self.card_image(url, blur) {
             content = content.push(view.view::<super::Message>(None));
         }
         if let Some(site) = &preview.site_name {
@@ -692,6 +703,17 @@ mod tests {
         previews.set_enabled(false);
         previews.set_enabled(true);
         assert!(previews.take_outbox().is_empty());
+    }
+
+    #[test]
+    fn card_draws_no_picture_while_blurred() {
+        let mut previews = Previews::default();
+        let url = "https://a.example/x";
+        previews
+            .images
+            .insert(url.to_owned(), ImageView::new(None, (100.0, 100.0), None));
+        assert!(previews.card_image(url, false).is_some());
+        assert!(previews.card_image(url, true).is_none());
     }
 
     #[test]

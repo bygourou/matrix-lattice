@@ -23,12 +23,13 @@ use crate::fixtures::extras as fixtures;
 use crate::registry::{Page, PageMsg, PageView};
 
 /// The page, with fixtures `off` (the feature is off: no choice, no dot), `automatic` (the
-/// default: Automatic ticked, no dot), `busy` (Busy ticked, with its dot) and `failed` (the user
-/// chose Busy and the core refused it: Automatic stays ticked, with the failure line).
+/// default: Automatic ticked, no dot), `busy` (Busy ticked, with its dot), `failed` (the user
+/// chose Busy and the core refused it: Automatic stays ticked, with the failure line) and `ghost`
+/// (the Ghost mode switch is on: its entry says so, with the status choices).
 pub fn page() -> Page {
     Page {
         name: "extras_status",
-        fixtures: &["off", "automatic", "busy", "failed"],
+        fixtures: &["off", "automatic", "busy", "failed", "ghost"],
         build,
     }
 }
@@ -52,6 +53,7 @@ fn new_page(fixture: &str) -> StatusPage {
         "off" => page.features = fixtures::none(),
         "busy" => page.stored = StatusMode::Busy,
         "failed" => page.refuse_changes = true,
+        "ghost" => page.features = fixtures::status_and_ghost_on(),
         _ => {}
     }
     page.state.init();
@@ -211,6 +213,20 @@ mod tests {
         }
         assert!(out.contains("✓ Automatic"), "{out}");
         assert!(!out.contains("✓ Busy"), "{out}");
+    }
+
+    #[test]
+    fn ghost_entry_says_its_state_and_offers_the_other_one() {
+        let out = dump("automatic");
+        assert!(
+            out.contains("Ghost mode: off — click to turn on"),
+            "the ghost entry is missing:\n{out}"
+        );
+        let out = dump("ghost");
+        assert!(
+            out.contains("Ghost mode: on — click to turn off"),
+            "the ghost entry is missing:\n{out}"
+        );
     }
 
     #[test]

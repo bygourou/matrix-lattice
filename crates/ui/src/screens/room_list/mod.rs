@@ -64,6 +64,8 @@ pub struct State {
     intents: Vec<Intent>,
     /// The room waiting for the leave confirmation, with its name.
     leave: Option<(RoomId, String)>,
+    /// Whether "mark as read" sends a private read receipt (see [`State::set_private_receipts`]).
+    private_receipts: bool,
     /// Developer mode is on: the room menus list the developer tools entry.
     developer_mode: bool,
 }
@@ -83,6 +85,7 @@ impl Default for State {
             context_menu: ContextMenuState::default(),
             intents: Vec::new(),
             leave: None,
+            private_receipts: false,
             developer_mode: false,
         }
     }
@@ -295,6 +298,7 @@ impl State {
                     request: RequestId::next(),
                     room,
                     unread,
+                    private: self.private_receipts,
                 }))
             }
             RoomAction::SetFavourite(value) => {
@@ -356,6 +360,18 @@ impl State {
     /// each update.
     pub fn take_intents(&mut self) -> Vec<Intent> {
         std::mem::take(&mut self.intents)
+    }
+
+    /// Sets whether "mark as read" sends a private read receipt (true) or a public one (false).
+    /// The app calls it with the ghost-adjusted receipt setting, so the flag follows ghost mode.
+    pub fn set_private_receipts(&mut self, on: bool) {
+        self.private_receipts = on;
+    }
+
+    /// Whether "mark as read" sends a private read receipt.
+    #[cfg(test)]
+    pub fn private_receipts(&self) -> bool {
+        self.private_receipts
     }
 
     /// The selected room, `None` when nothing is selected. The app opens it in the room view.
@@ -1198,6 +1214,41 @@ mod tests {
                 Command::Rooms(RoomsCmd::SetUnread { room: first, unread: true, .. }),
                 Command::Rooms(RoomsCmd::SetUnread { room: second, unread: false, .. }),
             ] if first.as_str() == "!a:x" && second.as_str() == "!a:x"
+        ));
+    }
+
+    #[test]
+    fn mark_read_is_private_when_receipts_are_private() {
+        let mut state = with_rooms(&["!a:x"]);
+        state.set_private_receipts(true);
+        let _task = state.update(Message::MenuAction(
+            RoomId::from("!a:x"),
+            RoomAction::SetUnread(false),
+        ));
+        assert!(matches!(
+            state.take_outbox().as_slice(),
+            [Command::Rooms(RoomsCmd::SetUnread {
+                unread: false,
+                private: true,
+                ..
+            })]
+        ));
+    }
+
+    #[test]
+    fn mark_read_is_public_by_default() {
+        let mut state = with_rooms(&["!a:x"]);
+        let _task = state.update(Message::MenuAction(
+            RoomId::from("!a:x"),
+            RoomAction::SetUnread(false),
+        ));
+        assert!(matches!(
+            state.take_outbox().as_slice(),
+            [Command::Rooms(RoomsCmd::SetUnread {
+                unread: false,
+                private: false,
+                ..
+            })]
         ));
     }
 
