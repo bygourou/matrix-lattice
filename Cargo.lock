@@ -12389,6 +12389,7 @@ dependencies = [
  "iced_aw",
  "iced_test",
  "image",
+ "regex",
  "serde",
  "serde_json",
  "syntect",

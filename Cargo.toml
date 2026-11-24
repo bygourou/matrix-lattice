@@ -54,6 +54,8 @@ syntect = "5.3.0"
 wysiwyg = { git = "https://github.com/matrix-org/matrix-rich-text-editor", tag = "2.37.9" }
 spellbook = "0.4.2"
 fluent = "0.17.0"
+# User-defined replacements (W10 6.10 Text replace); already in Cargo.lock.
+regex = "1.13.1"
 unic-langid = "0.9.6"
 
 # Media

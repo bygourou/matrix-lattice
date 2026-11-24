@@ -41,6 +41,7 @@ gstreamer-video = { workspace = true, optional = true }
 html5ever.workspace = true
 # Local-time formatting of timestamps (shared helper in W5).
 chrono.workspace = true
+regex.workspace = true
 
 [dev-dependencies]
 # Feature unification for checks (tools/gen-hack); never in release builds.
