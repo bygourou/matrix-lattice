@@ -65,3 +65,21 @@ How to look:
    result is visible right after (a created theme appears and is applied).
 2. Disabled controls say why (tooltip or helper text).
 3. Empty states explain what to do next.
+4. A success message is only shown when the result is true: after "Recovery key accepted"
+   the device is verified; if it is not, say why and offer the next step.
+5. A change is reflected everywhere it shows (a new avatar in the user menu, the settings,
+   the timeline and the member list; a rename in the header and the room list).
+
+## 6. Parity per surface
+
+1. Every message action Element offers exists on every surface that shows messages: the
+   main timeline, threads, search results (react, reply, edit, pin, forward, copy link,
+   view source, report, redact), each with the same rules.
+2. Images are images: avatars (own, rooms, senders, members) show the picture once loaded,
+   initials only as the placeholder.
+3. Media behave as in Element: GIFs play on hover (or always, with the autoplay setting);
+   opening an image shows the thumbnail with a spinner over it until the full file is in.
+4. Two pickers of one kind look and behave the same (the composer emoji picker and the
+   reaction picker; the GIF picker opens like them).
+5. A feature that exists but is hidden must be discoverable where Element puts it (the
+   format bar appears when text is selected, not only behind a toggle).

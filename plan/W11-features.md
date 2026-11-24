@@ -735,3 +735,29 @@ platform): small commits, expect main merged back often.
   the lock; at 1024 px with the right panel open the timeline is ~300 px (Element collapses the room
   list); icon-only buttons cannot be targeted by gallery scripts (no hover shots of them); attach menu
   items have no icons (no poll/location glyph).
+- [ ] **UX pass 3** (Em's 11 items + audits 3a/3b in the W9 notes folder; checklist gained §5.4-5.5, §6).
+  Done (Em's list): composer emoji picker is a popover at its button, closes outside, tabs/tones keep
+  the reaction picker open (a1bd3cb); GIF picker popover (63b3e62); thread replies: core finds them in
+  thread timelines (6431df0), threads get react/reply/edit/remove/pin (0301964); pin + unpin (0301964,
+  bc33d72); recovery key: RecoveredUnverified when the device stays unsigned, UI says so and offers reset
+  (5857692, 821815c; e2e recovery green); avatars show pictures everywhere incl. own after a change
+  (fb9d715, 78390a4); lightbox thumbnail + spinner, GIFs play on hover or with autoplay (2f0facd); format
+  bar on selection, Ctrl+B/I, Escape cancels reply/edit (bc33d72).
+  Done (audit): preferences wired: big emoji, developer tools entry, surround with, code line numbers,
+  scroll on send, NSFW filter; stickers switch removed (D4, W9 OK) (5176259).
+  Queue (preferences, W9-approved order): AUTOPLAY_VIDEO (visible in normal builds, D28: wire it),
+  SYNTAX_HIGHLIGHT_DETECTION, PROMPT_BEFORE_INVITE_UNKNOWN, EXPAND_CODE_BY_DEFAULT (needs code-block
+  collapse), SHOW_PILL_AVATAR, USE_ONLY_CURRENT_PROFILES (core override of sender profile),
+  SHOW_CHAT_EFFECTS (effect commands + particle overlay).
+  Queue (audits): 3a — edit mode Save/Cancel buttons; reply/edit silently ignored with pending
+  attachments; redaction_pending not drawn; read receipts without names tooltip; voice message without
+  download; remove confirm without reason; thin message context menu (quote, share); video without
+  poster falls back to the file row; lightbox rotate/forward. 3b — room settings Save always enabled;
+  room info Invite below Report; no Export chat; no Invite in People; sessions without a Verify action;
+  room name "D…" at 1024x700 with the panel open; notifications panel without mark-all-read/settings
+  link; member detail without copy user ID; Sign in disabled without hint; phone numbers read-only;
+  room row menu without pin/move to space.
+  Gaps: avatar sites without an mxc in their data (read receipts, reaction senders, summaries); GIF
+  "on screen" includes the list overscan; no "GIF" badge on paused images; an emoticon typed right
+  before Enter-to-send is sent as text (replacement runs on space/line break only); an avatar whose
+  cache file keeps reading empty is asked again on every want.
