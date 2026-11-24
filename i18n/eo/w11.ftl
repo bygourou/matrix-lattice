@@ -268,6 +268,7 @@ w11-start-dm-cancel = Nuligi
 w11-start-dm-go = Iri
 w11-invite-title = Inviti al { $room }
 w11-invite-go = Inviti
+w11-invite-anyway = Tamen inviti
 w11-verify-user-waiting = Atendante akcepton de { $user }…
 w11-explore-rooms-title = Esplori ĉambrojn
 w11-explore-rooms-search-label = Serĉi ĉambrojn

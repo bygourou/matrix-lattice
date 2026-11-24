@@ -185,6 +185,15 @@ pub enum RoomsCmd {
         /// Optional reason.
         reason: Option<String>,
     },
+    /// Looks up a user's profile, to tell whether the account exists before inviting it.
+    /// Answered by [`RoomsEvt::UserProfile`] when the profile is there; a user that does not
+    /// exist (or whose profile the server does not show) is answered by [`RoomsEvt::Error`].
+    GetUserProfile {
+        /// Request answered by [`RoomsEvt::UserProfile`].
+        request: RequestId,
+        /// The user to look up.
+        user: UserId,
+    },
     /// Searches the user directory, answered by [`RoomsEvt::UserSearchResults`].
     SearchUsers {
         /// Request echoed in the answer.
@@ -771,6 +780,13 @@ pub enum RoomsEvt {
         rooms: Vec<DirectoryRoom>,
         /// Pass as `since` to get the next page; `None` at the end.
         next_batch: Option<String>,
+    },
+    /// Answer to [`RoomsCmd::GetUserProfile`]: the profile of `user` exists.
+    UserProfile {
+        /// The request being answered.
+        request: RequestId,
+        /// The user found.
+        user: UserId,
     },
     /// Answer to [`RoomsCmd::SearchUsers`].
     UserSearchResults {

@@ -192,6 +192,9 @@ impl AreaHandler for RoomsHandler {
                 term,
                 limit,
             } => members::search_users(request, term, limit, ctx).await,
+            RoomsCmd::GetUserProfile { request, user } => {
+                members::user_profile(request, user, ctx).await
+            }
             RoomsCmd::GetRoomSettings { request, room } => general::get(request, room, ctx).await,
             RoomsCmd::SetRoomName {
                 request,

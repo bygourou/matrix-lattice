@@ -335,6 +335,7 @@ w11-start-dm-cancel = Ακύρωση
 w11-start-dm-go = Μετάβαση
 w11-invite-title = Πρόσκληση στο { $room }
 w11-invite-go = Πρόσκληση
+w11-invite-anyway = Πρόσκληση ούτως ή άλλως
 w11-verify-user-waiting = Αναμονή αποδοχής από { $user }…
 w11-explore-rooms-title = Εξερευνήστε αίθουσες
 w11-explore-rooms-search-label = Αναζητήστε δωμάτια

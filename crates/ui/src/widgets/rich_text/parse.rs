@@ -29,7 +29,7 @@ use html5ever::{
     Attribute, LocalName, Namespace, ParseOpts, QualName, local_name, ns, parse_fragment,
 };
 
-use super::highlight::highlight;
+use super::highlight::{highlight, highlight_detected};
 use super::model::{Block, Doc, Inline, PillKind, Style};
 
 /// Most bytes of HTML read (256 KiB). A longer body is cut at a char boundary.
@@ -53,7 +53,8 @@ const LINK_SCHEMES: [&str; 4] = ["http", "https", "mailto", "matrix"];
 
 /// Parses a sanitised HTML body into a [`Doc`]. Never fails.
 ///
-/// Parsing highlights the code blocks with a known language, and the first highlight loads the
+/// Parsing highlights the code blocks with a known language (or, without one, a first-line
+/// header such as a shebang), and the first highlight loads the
 /// syntaxes, which takes a noticeable time (see [`prewarm`](super::prewarm)). So a caller parses
 /// off the UI thread, and caches the `Doc` per event: the view draws a `Doc` without parsing.
 pub fn parse(html: &str) -> Doc {
@@ -912,7 +913,12 @@ impl Walk<'_> {
             flow.close();
             return;
         }
-        let highlighted = language.as_deref().and_then(|name| highlight(name, text));
+        // A block with no language is looked at for a first-line header (a shebang); the view
+        // draws it highlighted only when the switch is on.
+        let highlighted = match language.as_deref() {
+            Some(name) => highlight(name, text),
+            None => highlight_detected(text),
+        };
         flow.blocks.push(Block::Code {
             language,
             text: text.to_owned(),

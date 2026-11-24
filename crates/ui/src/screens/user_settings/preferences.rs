@@ -15,9 +15,11 @@ use std::fmt;
 
 use iced::widget::{column, container};
 use iced::{Element, Length, Padding};
+#[cfg(feature = "video")]
+use lattice_core::api::settings::AUTOPLAY_VIDEO;
 use lattice_core::api::settings::{
-    ALL_ROOMS_IN_HOME, ALWAYS_SHOW_TIMESTAMPS, AUTO_REPLACE_EMOJI, AUTOPLAY_GIFS, AUTOPLAY_VIDEO,
-    BIG_EMOJI, BoolSetting, CTRL_ENTER_TO_SEND, CTRL_F_FOR_SEARCH, EXPAND_CODE_BY_DEFAULT,
+    ALL_ROOMS_IN_HOME, ALWAYS_SHOW_TIMESTAMPS, AUTO_REPLACE_EMOJI, AUTOPLAY_GIFS, BIG_EMOJI,
+    BoolSetting, CTRL_ENTER_TO_SEND, CTRL_F_FOR_SEARCH, EXPAND_CODE_BY_DEFAULT,
     INSERT_TRAILING_COLON, LANGUAGE, PROMPT_BEFORE_INVITE_UNKNOWN, SCROLL_TO_BOTTOM_ON_SEND,
     SEND_READ_RECEIPTS, SEND_TYPING_NOTIFICATIONS, SHOW_AVATAR_CHANGES, SHOW_CHAT_EFFECTS,
     SHOW_CODE_LINE_NUMBERS, SHOW_DISPLAYNAME_CHANGES, SHOW_JOIN_LEAVES, SHOW_NSFW_PUBLIC_ROOMS,
@@ -43,6 +45,18 @@ type Section = (
     Option<&'static str>,
     &'static [(BoolSetting, &'static str)],
 );
+
+/// The switches of the media section. Inline video (AUTOPLAY_VIDEO) needs the in-app player, so
+/// its switch is shown only in builds with the `video` feature.
+#[cfg(feature = "video")]
+const MEDIA_SWITCHES: &[(BoolSetting, &str)] = &[
+    (AUTOPLAY_GIFS, "w11-preferences-autoplay-gifs"),
+    (AUTOPLAY_VIDEO, "w11-preferences-autoplay-video"),
+];
+
+/// The switches of the media section, without the inline video switch (no `video` feature).
+#[cfg(not(feature = "video"))]
+const MEDIA_SWITCHES: &[(BoolSetting, &str)] = &[(AUTOPLAY_GIFS, "w11-preferences-autoplay-gifs")];
 
 /// The switches of the Preferences tab, in Element's order.
 const SECTIONS: &[Section] = &[
@@ -101,14 +115,7 @@ const SECTIONS: &[Section] = &[
             (URL_PREVIEWS_E2EE, "w11-preferences-url-previews-e2ee"),
         ],
     ),
-    (
-        "w11-preferences-section-media",
-        None,
-        &[
-            (AUTOPLAY_GIFS, "w11-preferences-autoplay-gifs"),
-            (AUTOPLAY_VIDEO, "w11-preferences-autoplay-video"),
-        ],
-    ),
+    ("w11-preferences-section-media", None, MEDIA_SWITCHES),
     (
         "w11-preferences-section-timeline",
         None,
@@ -550,6 +557,7 @@ fn sidebar_items<'a>(state: &'a State, tokens: &Tokens) -> Vec<Element<'a, Messa
 
 #[cfg(test)]
 mod tests {
+    use lattice_core::api::settings::AUTOPLAY_VIDEO;
     use lattice_core::api::{Area, ErrorKind};
 
     use super::*;
@@ -843,6 +851,15 @@ mod tests {
         assert_eq!(retry.len(), 2, "{outbox:?}");
         assert_ne!(retry[0].0, first);
         assert!(matches!(state.status, Status::Loading(_)));
+    }
+
+    #[test]
+    fn the_inline_video_switch_is_shown_only_with_the_video_feature() {
+        let shown = SECTIONS
+            .iter()
+            .flat_map(|(_, _, switches)| switches.iter())
+            .any(|(setting, _)| *setting == AUTOPLAY_VIDEO);
+        assert_eq!(shown, cfg!(feature = "video"));
     }
 
     #[test]

@@ -349,6 +349,7 @@ w11-invite-title = Kutsu huoneeseen { $room }
 w11-invite-go = Kutsu
 w11-invite-inviting = Kutsutaan…
 w11-invite-invited = Kutsuttu
+w11-invite-anyway = Kutsu silti
 w11-verify-user-waiting = Odotetaan, että { $user } hyväksyy…
 w11-explore-rooms-title = Selaa huoneita
 w11-explore-rooms-search-label = Etsi huoneita

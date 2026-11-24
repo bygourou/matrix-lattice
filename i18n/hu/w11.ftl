@@ -357,6 +357,7 @@ w11-invite-title = Meghívás ide: { $room }
 w11-invite-go = Meghívás
 w11-invite-inviting = Meghívás…
 w11-invite-invited = Meghívott
+w11-invite-anyway = Meghívás mindenképp
 w11-verify-user-waiting = { $user } felhasználóra várakozás az elfogadáshoz…
 w11-explore-rooms-title = Szobák felderítése
 w11-explore-rooms-search-label = Szobák keresése

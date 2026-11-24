@@ -309,6 +309,7 @@ w11-start-dm-cancel = Hætta við
 w11-start-dm-go = Fara
 w11-invite-title = Bjóða í { $room }
 w11-invite-go = Bjóða
+w11-invite-anyway = Bjóða samt
 w11-verify-user-waiting = Bíð eftir að { $user } samþykki…
 w11-explore-rooms-title = Kanna spjallrásir
 w11-explore-rooms-search-label = Leita að spjallrásum

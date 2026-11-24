@@ -362,6 +362,7 @@ w11-invite-title = Запросити до { $room }
 w11-invite-go = Запросити
 w11-invite-inviting = Запрошення…
 w11-invite-invited = Запрошено
+w11-invite-anyway = Усе одно запросити
 w11-verify-user-waiting = Очікування згоди { $user }…
 w11-explore-rooms-title = Каталог кімнат
 w11-explore-rooms-search-label = Пошук кімнат

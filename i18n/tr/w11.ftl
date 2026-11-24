@@ -356,6 +356,7 @@ w11-invite-title = { $room } davet et
 w11-invite-go = Davet et
 w11-invite-inviting = Davet ediliyor...
 w11-invite-invited = Davet Edildi
+w11-invite-anyway = Yinede davet et
 w11-verify-user-waiting = { $user } kullanıcısın onaylaması için bekleniliyor…
 w11-explore-rooms-title = Odaları keşfet
 w11-explore-rooms-search-label = Oda ara

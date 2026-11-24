@@ -368,6 +368,7 @@ w11-invite-title = Bjud in till { $room }
 w11-invite-go = Bjud in
 w11-invite-inviting = Bjuder in …
 w11-invite-invited = Inbjuden
+w11-invite-anyway = Bjud in ändå
 w11-verify-user-waiting = Väntar på att { $user } ska acceptera…
 w11-explore-rooms-title = Utforska rum
 w11-explore-rooms-search-label = Sök efter rum
