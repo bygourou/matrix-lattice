@@ -12,6 +12,7 @@ use iced::widget::{button as button_widget, column, container, row, text};
 use iced::{Background, Border, Element, Font, Length};
 use lattice_core::api::rooms::{Membership, RoomSummary};
 
+use crate::screens::extras::streamer;
 use crate::t;
 use crate::theme::{self, fonts};
 use crate::widgets::avatar::Avatar;
@@ -46,7 +47,7 @@ pub fn view<'a, M: Clone + 'a>(
     } else {
         Font::DEFAULT
     };
-    let name = ellipsis(room.name.as_str())
+    let name = ellipsis(streamer::name(&room.name).into_owned())
         .size(tokens.font.size_body_md)
         .font(name_font)
         .color(colors.text_primary);
@@ -66,7 +67,10 @@ pub fn view<'a, M: Clone + 'a>(
         (t!("w6-room-list-invited"), colors.text_action_accent)
     } else {
         let last_message = room.last_message.as_deref().unwrap_or("");
-        (last_message.to_owned(), colors.text_secondary)
+        (
+            streamer::preview(last_message).into_owned(),
+            colors.text_secondary,
+        )
     };
     let preview = ellipsis(preview)
         .size(tokens.font.size_body_sm)
@@ -168,7 +172,49 @@ mod tests {
     use chrono::Utc;
 
     use super::*;
+    use crate::widgets::avatar::set_streamer_mode;
     use crate::widgets::time::fixed_zone;
+
+    /// A joined room named "Design review", whose last message is `last`.
+    fn room_with_last(last: Option<&str>) -> RoomSummary {
+        RoomSummary {
+            id: lattice_core::api::RoomId::from("!design:lattice.test"),
+            name: "Design review".to_owned(),
+            avatar: None,
+            last_message: last.map(str::to_owned),
+            timestamp_ms: None,
+            unread_count: 0,
+            highlight_count: 0,
+            marked_unread: false,
+            topic: None,
+            is_dm: false,
+            is_encrypted: true,
+            is_favourite: false,
+            is_low_priority: false,
+            is_space: false,
+            membership: Membership::Joined,
+        }
+    }
+
+    #[test]
+    fn room_list_row_masks_name_and_preview_in_streamer_mode() {
+        let room = room_with_last(Some("See you at noon"));
+        set_streamer_mode(true);
+        {
+            let mut sim = iced_test::simulator(view(&room, false, 0, ()));
+            assert!(sim.find("Design review").is_err(), "the name is hidden");
+            assert!(
+                sim.find("See you at noon").is_err(),
+                "the preview is hidden"
+            );
+            assert!(sim.find(streamer::MASK).is_ok(), "the name is masked");
+            assert!(sim.find("Hidden").is_ok(), "the preview is masked");
+        }
+        set_streamer_mode(false);
+        let mut sim = iced_test::simulator(view(&room, false, 0, ()));
+        assert!(sim.find("Design review").is_ok(), "the name is shown");
+        assert!(sim.find("See you at noon").is_ok(), "the preview is shown");
+    }
 
     #[test]
     fn room_list_label_is_local() {

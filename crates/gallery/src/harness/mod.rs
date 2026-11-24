@@ -153,8 +153,35 @@ impl Clipboard for MemClipboard {
     }
 }
 
+/// Serialises the renders of the harness. The streamer mode is process-wide: a page that masks
+/// names sets it while its view is built, so no other render may run meanwhile.
+static RENDERING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Holds [`RENDERING`] for the life of a [`Session`]. Dropping it turns the streamer mode off,
+/// so a page that turned it on does not leak it into the next render.
+struct Rendering {
+    _lock: std::sync::MutexGuard<'static, ()>,
+}
+
+impl Drop for Rendering {
+    fn drop(&mut self) {
+        ui::widgets::avatar::set_streamer_mode(false);
+    }
+}
+
+/// Takes [`RENDERING`]; a poisoned lock is taken anyway, since the guard only serialises.
+fn rendering() -> Rendering {
+    Rendering {
+        _lock: RENDERING
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner),
+    }
+}
+
 /// One headless renderer, the widget state kept between builds, and the input state.
 struct Session {
+    /// Held for the whole render: see [`RENDERING`].
+    _rendering: Rendering,
     renderer: Renderer,
     cache: Cache,
     size: Size,
@@ -177,6 +204,7 @@ impl Session {
         .ok_or_else(|| anyhow!("no tiny-skia renderer available"))?;
         let centre = Point::new(size.width / 2.0, size.height / 2.0);
         Ok(Self {
+            _rendering: rendering(),
             renderer,
             cache: Cache::default(),
             size,

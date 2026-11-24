@@ -13,16 +13,18 @@ use lattice_core::api::timeline::{
 };
 
 use crate::app;
+use crate::screens::extras::streamer;
 use crate::t;
 use crate::theme::Tokens;
 
 /// Name shown for `user` in `event`: the display name of the sender when `user` is the sender
 /// (the only display name the event carries), the user id otherwise.
 pub fn name(event: &EventItem, user: &UserId) -> String {
-    match &event.sender_name {
+    let shown = match &event.sender_name {
         Some(name) if *user == event.sender => name.clone(),
         _ => user.as_str().to_owned(),
-    }
+    };
+    streamer::name(&shown).into_owned()
 }
 
 /// The one-line text of a membership, profile or state event. Other contents give an empty
@@ -54,7 +56,7 @@ pub fn detail(event: &EventItem) -> Option<String> {
 /// that is set and not blank, else [`name`].
 pub fn target_name(event: &EventItem, change: &MembershipChange) -> String {
     match &change.user_name {
-        Some(name) if !name.trim().is_empty() => name.clone(),
+        Some(name) if !name.trim().is_empty() => streamer::name(name).into_owned(),
         _ => name(event, &change.user),
     }
 }
@@ -116,14 +118,14 @@ fn profile(event: &EventItem, change: &ProfileChange) -> String {
             t!(
                 "w6-tile-name-and-avatar-changed",
                 user = user,
-                name = new.as_str()
+                name = streamer::name(new).into_owned()
             )
         }
         (Some((_, Some(new))), Some(None)) => {
             t!(
                 "w6-tile-name-and-avatar-removed",
                 user = user,
-                name = new.as_str()
+                name = streamer::name(new).into_owned()
             )
         }
         (Some((_, None)), Some(Some(_))) => {
@@ -136,7 +138,7 @@ fn profile(event: &EventItem, change: &ProfileChange) -> String {
             t!(
                 "w6-tile-display-name-changed",
                 user = user,
-                name = new.as_str()
+                name = streamer::name(new).into_owned()
             )
         }
         (Some((_, None)), None) => t!("w6-tile-display-name-removed", user = user),
@@ -150,7 +152,11 @@ fn state(event: &EventItem, change: &StateChange) -> String {
     let actor = name(event, &event.sender);
     match change {
         StateChange::Name(Some(name)) => {
-            t!("w6-tile-name-changed", actor = actor, name = name.as_str())
+            t!(
+                "w6-tile-name-changed",
+                actor = actor,
+                name = streamer::name(name).into_owned()
+            )
         }
         StateChange::Name(None) => t!("w6-tile-name-removed", actor = actor),
         StateChange::Topic(Some(topic)) => {
@@ -167,7 +173,7 @@ fn state(event: &EventItem, change: &StateChange) -> String {
             t!(
                 "w6-tile-alias-changed",
                 actor = actor,
-                alias = alias.as_str()
+                alias = streamer::name(alias.as_str()).into_owned()
             )
         }
         StateChange::CanonicalAlias(None) => t!("w6-tile-alias-removed", actor = actor),
@@ -251,6 +257,16 @@ mod tests {
         let e = event("@alice:x", Some("Alice"), TimelineContent::Redacted);
         assert_eq!(name(&e, &UserId::from("@alice:x")), "Alice");
         assert_eq!(name(&e, &UserId::from("@bob:x")), "@bob:x");
+    }
+
+    #[test]
+    fn name_is_masked_in_streamer_mode() {
+        let e = event("@alice:x", Some("Alice"), TimelineContent::Redacted);
+        crate::widgets::avatar::set_streamer_mode(true);
+        assert_eq!(name(&e, &UserId::from("@alice:x")), streamer::MASK);
+        assert_eq!(name(&e, &UserId::from("@bob:x")), streamer::MASK);
+        crate::widgets::avatar::set_streamer_mode(false);
+        assert_eq!(name(&e, &UserId::from("@alice:x")), "Alice");
     }
 
     #[test]

@@ -10,6 +10,7 @@ use iced::{Element, Length};
 use lattice_core::api::rooms::{InvitePreview, Membership, RoomSummary};
 use lattice_core::api::{Command, Event, RequestId, RoomId, RoomsCmd, RoomsEvt};
 
+use crate::screens::extras::streamer;
 use crate::t;
 use crate::theme::{self, fonts};
 use crate::widgets::avatar::Avatar;
@@ -153,7 +154,7 @@ pub fn view<'a>(room: &'a RoomSummary, state: &'a State) -> Element<'a, Message>
         .mxc(room.avatar.as_ref())
         .size(ROOM_AVATAR_SIZE)
         .view();
-    let name = text(room.name.as_str())
+    let name = text(streamer::name(&room.name).into_owned())
         .size(tokens.font.size_heading_md)
         .font(fonts::weight(tokens.font.weight_semibold))
         .color(colors.text_primary)
@@ -231,10 +232,13 @@ fn invite_details<'a>(state: &'a State) -> Element<'a, Message> {
                 .mxc(inviter.avatar.as_ref())
                 .size(INVITER_AVATAR_SIZE)
                 .view();
-        let who = inviter
-            .display_name
-            .clone()
-            .unwrap_or_else(|| inviter.id.to_string());
+        let who = streamer::name(
+            inviter
+                .display_name
+                .as_deref()
+                .unwrap_or(inviter.id.as_str()),
+        )
+        .into_owned();
         let line = Row::new()
             .spacing(tokens.space.x2)
             .push(avatar)

@@ -6,7 +6,7 @@ use iced::widget::{column, row, text};
 use iced::{Alignment, Element, Length};
 use lattice_core::api::extras::HiddenRoom;
 
-use super::{Message, State};
+use super::{Message, State, streamer};
 use crate::t;
 use crate::theme::Tokens;
 use crate::widgets::button;
@@ -64,7 +64,7 @@ pub fn view<'a>(state: &State, tokens: &Tokens) -> Element<'a, Message> {
 fn room_row<'a>(tokens: &Tokens, hidden: &HiddenRoom) -> Element<'a, Message> {
     let colours = &tokens.colors;
     let details = column![
-        text(hidden.name.clone())
+        text(streamer::name(&hidden.name).into_owned())
             .size(tokens.font.size_body_md)
             .color(colours.text_primary)
             .width(Length::Fill),
@@ -76,7 +76,10 @@ fn room_row<'a>(tokens: &Tokens, hidden: &HiddenRoom) -> Element<'a, Message> {
     .spacing(tokens.space.x1)
     .width(Length::Fill);
     // The spoken label names the room, the visible one says only Unhide.
-    let accessible = t!("w10-unhide-room-named", room = hidden.name.as_str());
+    let accessible = t!(
+        "w10-unhide-room-named",
+        room = streamer::name(&hidden.name).into_owned()
+    );
     let unhide = button::labelled(
         button::secondary(
             &t!("w10-unhide-room"),

@@ -23,6 +23,7 @@ use iced::{Element, Length, Subscription, Task, widget};
 use lattice_core::api::rooms::{Member, MemberState, RoomsCmd, RoomsEvt, UserHit};
 use lattice_core::api::{Command, Event, MxcUri, RequestId, RoomId, UserId};
 
+use crate::screens::extras::streamer;
 use crate::t;
 use crate::theme;
 use crate::widgets::avatar::{self, Avatar};
@@ -450,7 +451,10 @@ impl State {
     fn title(&self) -> String {
         match &self.mode {
             Mode::Direct => t!("w11-start-dm-title"),
-            Mode::Invite(invite) => t!("w11-invite-title", room = invite.room_name.as_str()),
+            Mode::Invite(invite) => t!(
+                "w11-invite-title",
+                room = streamer::name(&invite.room_name).into_owned()
+            ),
         }
     }
 
@@ -843,11 +847,12 @@ fn chip_view<'a>(entry: &Entry, on_remove: Option<Message>) -> Element<'a, Messa
         .mxc(entry.avatar.as_ref())
         .size(CHIP_AVATAR_SIZE)
         .view();
-    let name = text(entry.name.clone())
+    let shown = streamer::name(&entry.name).into_owned();
+    let name = text(shown.clone())
         .size(tokens.font.size_body_sm)
         .color(colors.text_primary)
         .wrapping(Wrapping::None);
-    let label = t!("w11-invite-unpick", name = entry.name.clone());
+    let label = t!("w11-invite-unpick", name = shown);
     let remove = icon_button_labelled(Icon::Close, CHIP_ICON_SIZE, on_remove, label.as_str());
     let content = row![avatar, name, remove]
         .spacing(tokens.space.x2)
@@ -915,7 +920,7 @@ fn row_view<'a>(
         .mxc(entry.avatar.as_ref())
         .size(avatar::MD)
         .view();
-    let name = text(entry.name.clone())
+    let name = text(streamer::name(&entry.name).into_owned())
         .size(tokens.font.size_body_md)
         .color(colors.text_primary)
         .wrapping(Wrapping::None);

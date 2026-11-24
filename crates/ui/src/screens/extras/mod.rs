@@ -14,6 +14,7 @@ pub mod saved_messages;
 pub mod sections;
 pub mod settings;
 pub mod status;
+pub mod streamer;
 pub mod subscription_page;
 pub mod subscriptions;
 pub mod text_mods;
@@ -52,6 +53,10 @@ pub struct State {
     /// Whether the core has answered the features since the shell was entered (`ghost_on` is then
     /// the stored value).
     ghost_known: bool,
+    /// Whether the core has answered the features since the shell was entered: until then the
+    /// streamer mode hides the names, so that a slow answer never shows them (see
+    /// [`State::streamer_hides`]).
+    streamer_known: bool,
     /// The features read queued when the shell was entered, while it awaits its answer.
     features_read: Option<RequestId>,
     /// Whether that read failed: the features stay unread until a later answer.
@@ -655,6 +660,12 @@ impl State {
         self.blur_media_on() && self.blur_scope().blurs(is_dm)
     }
 
+    /// Whether the StreamerMode feature is on: names, avatars and message previews are hidden
+    /// outside the open timeline's bodies.
+    pub fn streamer_mode_on(&self) -> bool {
+        self.is_enabled(FeatureId::StreamerMode)
+    }
+
     /// Whether the GhostMode feature is on: our read receipts are private, our typing
     /// notifications are not sent, and our presence is Offline. The last known value: off until
     /// the core has answered, and kept when a later read fails.
@@ -669,10 +680,20 @@ impl State {
         !self.ghost_known && !self.features_failed
     }
 
+    /// Whether the streamer mode hides the names, the avatars and the previews now: the
+    /// StreamerMode feature is on, or it is not known yet (the features are not answered since the
+    /// shell was entered, and the read did not fail for good). A failed read keeps the last known
+    /// value, so a streamer who turned the mode on keeps it hidden.
+    pub fn streamer_hides(&self) -> bool {
+        self.streamer_mode_on() || (!self.streamer_known && !self.features_failed)
+    }
+
     /// Forgets the GhostMode state of the account: it is unknown again until the features are read.
+    /// The streamer mode is then unknown too, so it hides until the features are read.
     fn reset_ghost(&mut self) {
         self.ghost_on = false;
         self.ghost_known = false;
+        self.streamer_known = false;
         self.features_read = None;
         self.features_failed = false;
     }
@@ -1031,6 +1052,7 @@ impl State {
                 self.features = Some(enabled.iter().copied().collect());
                 self.ghost_on = enabled.contains(&FeatureId::GhostMode);
                 self.ghost_known = true;
+                self.streamer_known = true;
                 self.leave_unavailable_page();
                 self.presence_feature_changed(status_on, ghost_on);
                 if self.autocorrect_on() != autocorrect_on {

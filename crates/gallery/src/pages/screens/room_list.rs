@@ -10,6 +10,7 @@ use ui::app;
 use ui::extensions::{ExtCtx, Extensions};
 use ui::screens::room_list::{Message, RoomAction, State};
 use ui::screens::{call, extras};
+use ui::widgets::avatar::set_streamer_mode;
 
 use crate::fixtures::screens::room_list as fixtures;
 use crate::registry::{Page, PageMsg, PageView};
@@ -17,7 +18,8 @@ use crate::registry::{Page, PageMsg, PageView};
 /// The page, with fixtures `default`, `selected` (the second row selected), `filtered` (the
 /// Unread chip selected), `context_menu` (the context menu open on the first row),
 /// `leave_confirm` (the leave confirmation open on the first row), `long` (500 rows, to check
-/// that only the visible rows are drawn) and `empty` (no rows).
+/// that only the visible rows are drawn), `empty` (no rows) and `streamer` (the default rows with
+/// the Streamer mode on: no names, no avatars, no previews).
 pub fn page() -> Page {
     Page {
         name: "room_list",
@@ -29,6 +31,7 @@ pub fn page() -> Page {
             "leave_confirm",
             "long",
             "empty",
+            "streamer",
         ],
         build,
     }
@@ -67,6 +70,7 @@ fn build(fixture: &str) -> Box<dyn PageView> {
         extras: extras::State::default(),
         call: call::State,
         log: Vec::new(),
+        streamer: fixture == "streamer",
     })
 }
 
@@ -79,10 +83,14 @@ struct RoomListPage {
     call: call::State,
     /// Commands queued since the last [`PageView::take_log`].
     log: Vec<String>,
+    /// Whether the streamer mode is on for this page (the `streamer` fixture).
+    streamer: bool,
 }
 
 impl PageView for RoomListPage {
     fn view(&self) -> Element<'_, PageMsg> {
+        // The harness holds its render lock around the view: the flag is set for this render.
+        set_streamer_mode(self.streamer);
         let ctx = ExtCtx {
             extras: &self.extras,
             call: &self.call,
@@ -130,6 +138,15 @@ mod tests {
     fn dump(fixture: &str) -> String {
         let mut page = build(fixture);
         harness::transcript(page.as_mut(), None).expect("dump")
+    }
+
+    #[test]
+    fn streamer_fixture_hides_names_and_previews() {
+        let out = dump("streamer");
+        assert!(!out.contains("Alice Martin"), "{out}");
+        assert!(!out.contains("Design review"), "{out}");
+        assert!(!out.contains("Are you coming to the meeting?"), "{out}");
+        assert!(out.contains(ui::screens::extras::streamer::MASK), "{out}");
     }
 
     #[test]

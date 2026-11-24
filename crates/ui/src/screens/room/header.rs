@@ -8,6 +8,7 @@ use iced::widget::{column, container, row, space};
 use iced::{Background, Element, Length, Padding};
 use lattice_core::api::rooms::{Membership, RoomSummary};
 
+use crate::screens::extras::streamer;
 use crate::t;
 use crate::theme::{self, fonts};
 use crate::widgets::avatar::Avatar;
@@ -59,7 +60,7 @@ pub fn view<'a, M: Clone + 'a>(
     // The name and the lock form one run, the lock right after the name. The name is as wide as
     // its shown text (an ellipsis where it does not fit); the container around the run takes the
     // free width and clips at its edge, so a long name stops before the buttons.
-    let name = ellipsis(room.name.as_str())
+    let name = ellipsis(streamer::name(&room.name).into_owned())
         .size(tokens.font.size_body_lg)
         .font(fonts::weight(tokens.font.weight_semibold))
         .color(colors.text_primary)

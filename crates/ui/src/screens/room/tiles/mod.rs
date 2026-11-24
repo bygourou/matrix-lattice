@@ -47,6 +47,7 @@ use lattice_core::api::{Command, Event, EventId, RequestId, RoomId};
 use crate::app;
 use crate::display_prefs::DisplayPrefs;
 use crate::extensions::{ExtCtx, Extensions, TileTarget};
+use crate::screens::extras::streamer;
 use crate::screens::room;
 use crate::screens::room::jump;
 use crate::t;
@@ -798,7 +799,8 @@ impl State {
                     .sender_name
                     .clone()
                     .unwrap_or_else(|| event.sender.as_str().to_owned());
-                let header = t!("w10-live-header", name = name.as_str());
+                let name = streamer::name(&name);
+                let header = t!("w10-live-header", name = name.as_ref());
                 let latest = info.latest_geo_uri.as_deref();
                 location::live_view(
                     header,
@@ -931,10 +933,13 @@ pub fn lightbox_of(event: &EventItem) -> Option<Picture> {
     Some(Picture {
         source,
         name,
-        sender: event
-            .sender_name
-            .clone()
-            .unwrap_or_else(|| event.sender.as_str().to_owned()),
+        sender: streamer::name(
+            &event
+                .sender_name
+                .clone()
+                .unwrap_or_else(|| event.sender.as_str().to_owned()),
+        )
+        .into_owned(),
         timestamp_ms: event.timestamp_ms,
         declared,
         blurhash,
@@ -958,10 +963,13 @@ pub fn video_of(event: &EventItem) -> Option<VideoClip> {
             .filename
             .clone()
             .unwrap_or_else(|| message.body.clone()),
-        sender: event
-            .sender_name
-            .clone()
-            .unwrap_or_else(|| event.sender.as_str().to_owned()),
+        sender: streamer::name(
+            &event
+                .sender_name
+                .clone()
+                .unwrap_or_else(|| event.sender.as_str().to_owned()),
+        )
+        .into_owned(),
         timestamp_ms: event.timestamp_ms,
     })
 }

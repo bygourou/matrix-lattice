@@ -32,6 +32,8 @@ w10-feature-blur-media = Flouter les médias
 w10-feature-blur-media-description = Les images et les vidéos restent floutées jusqu’à ce que vous cliquiez dessus.
 w10-feature-ghost-mode = Mode fantôme
 w10-feature-ghost-mode-description = N’envoie plus d’accusés de lecture publics (des accusés privés sont envoyés à la place), ni les notifications de saisie, ni votre présence en ligne. Cache seulement, rien n’est simulé.
+w10-feature-streamer-mode = Mode streamer
+w10-feature-streamer-mode-description = Masque les noms, les avatars et les aperçus des messages en dehors de la conversation ouverte, dans la liste des salons, la chronologie et les notifications du bureau, pour partager votre écran. Le contenu des messages du salon ouvert reste visible.
 
 ## Masquer un salon (10.3)
 w10-hide-room = Masquer le salon
@@ -239,6 +241,12 @@ w10-blur-media-click-to-show = Cliquer pour afficher
 ## Ghost mode (6.3) : le raccourci du menu utilisateur
 w10-ghost-menu-on = Mode fantôme : activé — cliquer pour désactiver
 w10-ghost-menu-off = Mode fantôme : désactivé — cliquer pour activer
+
+## Mode streamer (6.7) : l’accès rapide du menu utilisateur, et ce qu’il masque
+w10-streamer-menu-on = Mode streamer : activé — cliquer pour désactiver
+w10-streamer-menu-off = Mode streamer : désactivé — cliquer pour activer
+w10-streamer-hidden = Masqué
+w10-streamer-notification-body = Nouveau message
 
 ## Rageshake (M3)
 # Boîte de dialogue d’envoi des journaux de débogage. Element : clés bug_reporting (en_EN.json), sauf le libellé d’annulation.

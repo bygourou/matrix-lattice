@@ -36,6 +36,8 @@ w10-feature-blur-media = Blur media
 w10-feature-blur-media-description = Images and videos stay blurred until you click them.
 w10-feature-ghost-mode = Ghost mode
 w10-feature-ghost-mode-description = Stops sending read receipts (private ones are sent instead), typing notifications and your online presence. Hides only, nothing is faked.
+w10-feature-streamer-mode = Streamer mode
+w10-feature-streamer-mode-description = Hides the names, the avatars and the message previews outside the open timeline, in the room list, the timeline and the desktop notifications, so you can share your screen. Message bodies in the open room stay visible.
 
 ## Hide room (10.3)
 w10-hide-room = Hide room
@@ -272,6 +274,12 @@ w10-blur-media-click-to-show = Click to show
 ## Ghost mode (6.3): the quick switch of the user menu
 w10-ghost-menu-on = Ghost mode: on — click to turn off
 w10-ghost-menu-off = Ghost mode: off — click to turn on
+
+## Streamer mode (6.7): the quick switch of the user menu, and what it hides
+w10-streamer-menu-on = Streamer mode: on — click to turn off
+w10-streamer-menu-off = Streamer mode: off — click to turn on
+w10-streamer-hidden = Hidden
+w10-streamer-notification-body = New message
 
 ## Rageshake (M3)
 # Submit debug logs dialog. Element: bug_reporting keys (en_EN.json), except the cancel label.

@@ -189,8 +189,9 @@ per crate. No new dependency.
 - [x] **6.6 Blur media** — images/videos blurred until clicked; setting: everywhere / non-DM
   rooms only / off; reuse the blurhash path.
   Feature `blur-media` + the new generic `ModChoice` store (`ExtrasCmd::GetChoices/SetChoice`, `choice.<key>` in the settings table; later mods reuse it) for the scope; page "Blur media" in settings. Tiles show the 32×32 blurhash placeholder (neutral block when none) with "Click to show"; images, videos (with poster) and stickers; URL-preview cards draw no picture while blur is on; reveals are per session and reset when blur is turned on again. Gaps: videos without a poster stay a file row; the Files panel still offers Save on blurred images; the blurhash frame was not checked visually.
-- [ ] **6.7 Streamer mode** — blur names, avatars, notification previews and room list previews
+- [x] **6.7 Streamer mode** — blur names, avatars, notification previews and room list previews
   while on (manual toggle).
+  Feature `streamer-mode` + avatar-menu toggle. No blur in iced, so names become "••••••", previews "Hidden", avatars a neutral disc (process-wide flag in `widgets/avatar.rs`; also hides the user's own avatar in the menu/settings); OS notifications become "••••••" / "New message". Masked: room list rows and header, room header, typing line, timeline sender lines and reply quotes, thread cards, invites, quick switcher, start DM, explore rooms, room preview, right-panel title/files, saved messages, subscriptions. Fails closed like ghost mode: masked until the features are first read (a failed read keeps the last known value). Gaps (files outside W10's grants): right-panel members/people/threads/pinned/notifications pages, composer reply banner and autocomplete rows, search results, spaces bar tooltips, forward dialog, room settings roles list; message bodies in the open room are never masked.
 - [ ] **6.8 Mute for a time** — room menu "Mute for 1 h / 8 h / 24 h / until I turn it back on";
   previous notification mode restored when time is up (stored in `extras.sqlite`, re-armed at startup).
 - [ ] **6.9 Mark all as read** — space context menu and Home menu.

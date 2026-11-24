@@ -54,6 +54,7 @@ pub fn register(extensions: &mut super::Extensions) {
     extensions.composer_buttons.register(Box::new(GifButton));
     extensions.user_menu.register(Box::new(StatusMenu));
     extensions.user_menu.register(Box::new(GhostMenu));
+    extensions.user_menu.register(Box::new(StreamerMenu));
     extensions.user_avatar.register(Box::new(StatusDot));
     extensions.tile_overlays.register(Box::new(DeletedOverlay));
 }
@@ -468,6 +469,37 @@ impl Extension<UserMenuTarget> for GhostMenu {
             icon: None,
             on_select: Some(crate::app::Message::Extras(Message::Toggle(
                 FeatureId::GhostMode,
+                !on,
+            ))),
+            destructive: false,
+        }]
+    }
+}
+
+/// The quick switch of the Streamer mode feature in the user menu, next to the Ghost mode one: one
+/// entry, labelled with the state it switches to. Hidden until the features are read.
+struct StreamerMenu;
+
+impl Extension<UserMenuTarget> for StreamerMenu {
+    fn key(&self) -> &'static str {
+        "w10.streamer"
+    }
+
+    fn menu_items(&self, ctx: &ExtCtx<'_>, _target: &UserMenuTarget) -> Vec<MenuItem> {
+        if !ctx.extras.features_loaded() {
+            return Vec::new();
+        }
+        let on = ctx.extras.streamer_mode_on();
+        let label = if on {
+            t!("w10-streamer-menu-on")
+        } else {
+            t!("w10-streamer-menu-off")
+        };
+        vec![Item::Action {
+            label,
+            icon: None,
+            on_select: Some(crate::app::Message::Extras(Message::Toggle(
+                FeatureId::StreamerMode,
                 !on,
             ))),
             destructive: false,
@@ -1133,6 +1165,7 @@ mod tests {
                 "Offline",
                 "Automatic",
                 "Ghost mode: off — click to turn on",
+                "Streamer mode: off — click to turn on",
             ]
         );
         let selected: Vec<StatusMode> = items
@@ -1168,8 +1201,8 @@ mod tests {
             call: &call,
         };
         let items = extensions.user_menu.menu_items(&ctx, &user());
-        // Five modes, then the failure line, then the Ghost mode switch.
-        assert_eq!(items.len(), 7);
+        // Five modes, then the failure line, then the Ghost and Streamer mode switches.
+        assert_eq!(items.len(), 8);
         assert!(matches!(items.get(5), Some(Item::Header(_))));
         assert!(matches!(items.last(), Some(Item::Action { .. })));
     }
@@ -1199,7 +1232,6 @@ mod tests {
 
     #[test]
     fn ghost_menu_label_flips_with_the_flag_and_dispatches_the_toggle() {
-        let extensions = Extensions::new();
         let call: call::State = Default::default();
         for (enabled, label, next) in [
             (false, "Ghost mode: off — click to turn on", true),
@@ -1214,7 +1246,7 @@ mod tests {
                 extras: &extras,
                 call: &call,
             };
-            let items = extensions.user_menu.menu_items(&ctx, &user());
+            let items = GhostMenu.menu_items(&ctx, &user());
             match items.as_slice() {
                 [
                     Item::Action {
@@ -1227,6 +1259,52 @@ mod tests {
                     assert_eq!((*feature, *to), (FeatureId::GhostMode, next));
                 }
                 other => panic!("expected one ghost action, got {}", other.len()),
+            }
+        }
+    }
+
+    #[test]
+    fn streamer_menu_registered_and_hidden_until_features_are_read() {
+        let extensions = Extensions::new();
+        assert!(extensions.user_menu.keys().contains(&"w10.streamer"));
+        let call: call::State = Default::default();
+        let extras: extras::State = Default::default();
+        let ctx = ExtCtx {
+            extras: &extras,
+            call: &call,
+        };
+        assert!(StreamerMenu.menu_items(&ctx, &user()).is_empty());
+    }
+
+    #[test]
+    fn streamer_menu_label_flips_with_the_flag_and_dispatches_the_toggle() {
+        let call: call::State = Default::default();
+        for (enabled, label, next) in [
+            (false, "Streamer mode: off — click to turn on", true),
+            (true, "Streamer mode: on — click to turn off", false),
+        ] {
+            let extras = features_on(if enabled {
+                &[FeatureId::StreamerMode]
+            } else {
+                &[]
+            });
+            let ctx = ExtCtx {
+                extras: &extras,
+                call: &call,
+            };
+            let items = StreamerMenu.menu_items(&ctx, &user());
+            match items.as_slice() {
+                [
+                    Item::Action {
+                        label: shown,
+                        on_select: Some(crate::app::Message::Extras(Message::Toggle(feature, to))),
+                        ..
+                    },
+                ] => {
+                    assert_eq!(shown, label);
+                    assert_eq!((*feature, *to), (FeatureId::StreamerMode, next));
+                }
+                other => panic!("expected one streamer action, got {}", other.len()),
             }
         }
     }

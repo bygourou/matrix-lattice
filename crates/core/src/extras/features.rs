@@ -458,12 +458,13 @@ mod tests {
             FeatureId::AnonymiseUploads => 12,
             FeatureId::BlurMedia => 13,
             FeatureId::GhostMode => 14,
+            FeatureId::StreamerMode => 15,
         }
     }
 
     #[test]
     fn all_lists_every_feature_once() {
-        let mut seen = [false; 15];
+        let mut seen = [false; 16];
         for feature in FeatureId::ALL {
             seen[ordinal(feature)] = true;
         }
