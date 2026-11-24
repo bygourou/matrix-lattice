@@ -30,7 +30,7 @@ use lattice_core::api::settings::{SettingLevel, SettingsCmd, SettingsEvt};
 use lattice_core::api::{Command, Event, RequestId};
 use serde_json::{Value, json};
 
-use super::{heading, line};
+use super::{heading, line, loading};
 use crate::i18n::{self, tr};
 use crate::t;
 use crate::theme::{self, Tokens};
@@ -462,11 +462,7 @@ impl State {
     ) -> Element<'a, Message> {
         let tokens = theme::active();
         match &self.status {
-            Status::Idle | Status::Loading(_) => line(
-                &tokens,
-                tokens.colors.text_secondary,
-                t!("w11-preferences-loading"),
-            ),
+            Status::Idle | Status::Loading(_) => loading(&tokens, t!("w11-preferences-loading")),
             Status::Failed => {
                 let content: Vec<Element<'_, Message>> = vec![
                     error_text(t!("w11-preferences-load-failed")),

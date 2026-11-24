@@ -5,13 +5,14 @@
 
 use iced::keyboard::key::Named;
 use iced::widget::operation::{self, AbsoluteOffset, RelativeOffset};
-use iced::widget::{Column, Id, column, row, scrollable, text};
+use iced::widget::{Column, Id, column, row, text};
 use iced::{Element, Length, Task};
 
 use crate::screens::composer::suggest;
 use crate::t;
 use crate::theme;
 use crate::widgets::button;
+use crate::widgets::scroll;
 
 /// Height of the list of commands, in px. The list scrolls past it. No size token fits a list.
 /// Page Up and Page Down scroll by it.
@@ -134,7 +135,7 @@ pub fn view(content: &Content) -> Element<'_, Message> {
             .spacing(tokens.space.x3),
         );
     }
-    let list = scrollable(list)
+    let list = scroll::vertical(list)
         .id(Id::new(LIST_ID))
         .width(Length::Fill)
         .height(Length::Fixed(LIST_HEIGHT));

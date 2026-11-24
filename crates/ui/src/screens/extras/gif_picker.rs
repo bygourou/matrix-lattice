@@ -12,7 +12,7 @@ use std::fmt;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use iced::widget::{column, row, scrollable, text};
+use iced::widget::{column, row, text};
 use iced::{Alignment, Element, Length, Subscription, Task, window};
 use lattice_core::api::extras::{Gif, GifImage, GifProvider, Secret};
 use lattice_core::api::{Command, EventId, ExtrasCmd, RequestId, RoomId};
@@ -26,6 +26,7 @@ use crate::widgets::composer::Attachment;
 use crate::widgets::dropdown::dropdown;
 use crate::widgets::icon::{Icon, icon, icon_button_labelled};
 use crate::widgets::media::image::{self, ImageView};
+use crate::widgets::scroll;
 use crate::widgets::text_field::text_field;
 
 /// The pause after the last keystroke before the search is sent.
@@ -749,9 +750,14 @@ pub fn view(state: &State) -> Element<'_, Message> {
     } else if gif.download_error {
         lines.push(critical(t!("w10-gif-download-failed")));
     }
-    scrollable(column(lines).spacing(tokens.space.x2).width(Length::Fill))
-        .width(Length::Fill)
-        .into()
+    scroll::vertical(
+        column(lines)
+            .spacing(tokens.space.x2)
+            .padding([0.0, tokens.space.x4])
+            .width(Length::Fill),
+    )
+    .width(Length::Fill)
+    .into()
 }
 
 /// One preview: the picture (a click picks it) and its star below. The star's colour shows

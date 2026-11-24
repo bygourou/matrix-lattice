@@ -8,9 +8,9 @@
 //! The rows are a plain [`virtual_list`]. One row is selected at a time (kept by room ID, so
 //! a diff that moves it keeps it selected); Alt+ArrowUp and Alt+ArrowDown move the selection.
 //!
-//! Above the rows, [`header`] holds the filter chips, the notifications bell, the sort menu and
-//! the compose menu. A
-//! right click on a row opens its [`context_menu`]; Leave asks for a confirmation first.
+//! Above the rows, [`header`] holds the search button (it opens the quick switcher), the title (the
+//! selected space's name), the notifications bell, the sort menu, the compose menu and the filter
+//! chips. A right click on a row opens its [`context_menu`]; Leave asks for a confirmation first.
 
 mod context_menu;
 mod header;
@@ -54,6 +54,8 @@ pub struct State {
     sort_menu_open: bool,
     /// Whether the compose menu is open.
     compose_menu_open: bool,
+    /// Whether the filter chips show all of them (the chevron of the chip row toggles it).
+    filters_expanded: bool,
     /// The room whose context menu is open (its row shows the menu).
     context_room: Option<RoomId>,
     /// The open state of the context menu, at the pointer position it opened at.
@@ -74,6 +76,7 @@ impl Default for State {
             load_more_len: None,
             sort_menu_open: false,
             compose_menu_open: false,
+            filters_expanded: false,
             context_room: None,
             context_menu: ContextMenuState::default(),
             intents: Vec::new(),
@@ -95,6 +98,9 @@ pub enum Message {
     SelectNext,
     /// A filter chip was clicked: selects its filter, or back to All when it was selected.
     Filter(RoomListFilter),
+    /// The chevron of the chip row was clicked: all the chips are drawn (`true`) or the first
+    /// ones only (`false`).
+    FiltersExpanded(bool),
     /// The Latest chip of W10 room list sections was clicked: every room, newest first (filter
     /// All, sort Activity, no text).
     ShowLatest,
@@ -163,6 +169,10 @@ impl State {
                     filter
                 };
                 self.query_changed();
+                Task::none()
+            }
+            Message::FiltersExpanded(expanded) => {
+                self.filters_expanded = expanded;
                 Task::none()
             }
             Message::ShowLatest => {
@@ -376,8 +386,14 @@ impl State {
 
     /// Renders the screen. Its messages are wrapped as [`app::Message::RoomList`]. The context
     /// menu of the open row lists its own entries, then the entries of the room menu
-    /// extensions (`ext.room_menu`) after a separator.
-    pub fn view<'a>(&'a self, ext: &'a Extensions, ctx: &ExtCtx<'a>) -> Element<'a, app::Message> {
+    /// extensions (`ext.room_menu`) after a separator. `title` is the header's title: the name
+    /// of the selected space, "Home" when none is selected.
+    pub fn view<'a>(
+        &'a self,
+        ext: &'a Extensions,
+        ctx: &ExtCtx<'a>,
+        title: String,
+    ) -> Element<'a, app::Message> {
         let now = time::now_ms();
         let selected = self.selected.as_ref();
         let context_room = self.context_room.as_ref();
@@ -426,7 +442,9 @@ impl State {
                 self.sort_menu_open,
                 self.compose_menu_open,
                 &hidden,
+                self.filters_expanded,
                 extra_chips,
+                title,
             ),
             container(rows).height(Length::Fill)
         ]
@@ -816,6 +834,18 @@ mod tests {
                 ..RoomListQuery::default()
             }))]
         );
+    }
+
+    #[test]
+    fn chevron_toggles_the_chip_row_without_a_query() {
+        let mut state = with_rooms(&["!a:x"]);
+        let _ = state.take_outbox();
+        assert!(!state.filters_expanded);
+        let _task = state.update(Message::FiltersExpanded(true));
+        assert!(state.filters_expanded);
+        let _task = state.update(Message::FiltersExpanded(false));
+        assert!(!state.filters_expanded);
+        assert!(state.take_outbox().is_empty());
     }
 
     #[test]

@@ -17,8 +17,8 @@ use std::sync::Arc;
 use iced::advanced::text::LineHeight;
 use iced::widget::button as iced_button;
 use iced::widget::text_editor::{Status, Style};
-use iced::widget::{Column, container, image, row, text, text_input};
-use iced::{Alignment, Background, Border, ContentFit, Element, Length, Padding, Pixels};
+use iced::widget::{Column, container, image, row, text};
+use iced::{Alignment, Background, Border, Color, ContentFit, Element, Length, Padding, Pixels};
 
 use super::attachments::{AttachmentKind, Chip, MAX_ATTACHMENTS, THUMBNAIL_PX};
 use super::decorations::Severity;
@@ -30,7 +30,6 @@ use crate::widgets::accessible;
 use crate::widgets::icon::{
     Icon, IconButtonSize, icon, icon_button_labelled_at, round_icon_button_labelled,
 };
-use crate::widgets::text_field::border_and_background;
 use crate::widgets::tooltip::{Position, tooltip};
 
 /// Lines shown before the composer scrolls.
@@ -303,28 +302,18 @@ fn style_colors(tokens: &Tokens) -> StyleColors {
     }
 }
 
-/// The editor's look for `status`. Its border and background are those of the text field.
+/// The editor's look for `status`. The editor is bare: the box around it (the composer screen)
+/// draws the border and the background, so the text sits in that box with the icons beside it.
 fn style(tokens: &Tokens, status: Status) -> Style {
     let colours = &tokens.colors;
-    let (input_status, disabled) = match status {
-        Status::Active => (text_input::Status::Active, false),
-        Status::Hovered => (text_input::Status::Hovered, false),
-        Status::Focused { is_hovered } => (text_input::Status::Focused { is_hovered }, false),
-        Status::Disabled => (text_input::Status::Disabled, true),
-    };
-    let (border, background) = border_and_background(tokens, input_status, false);
-    let value = if disabled {
+    let value = if matches!(status, Status::Disabled) {
         colours.text_disabled
     } else {
         colours.text_primary
     };
     Style {
-        background: background.into(),
-        border: Border {
-            color: border,
-            width: BORDER_WIDTH,
-            radius: tokens.radius.lg.into(),
-        },
+        background: Background::Color(Color::TRANSPARENT),
+        border: Border::default(),
         placeholder: colours.text_secondary,
         value,
         selection: colours.bg_action_primary_rest.scale_alpha(SELECTION_ALPHA),
@@ -349,7 +338,7 @@ mod tests {
         let tokens = Tokens::light();
         let disabled = style(&tokens, Status::Disabled);
         assert_eq!(disabled.value, tokens.colors.text_disabled);
-        assert_eq!(disabled.border.color, tokens.colors.border_disabled);
+        assert_eq!(disabled.border.width, 0.0);
     }
 
     #[test]
@@ -357,10 +346,7 @@ mod tests {
         let tokens = Tokens::dark();
         let focused = style(&tokens, Status::Focused { is_hovered: false });
         assert_eq!(focused.value, tokens.colors.text_primary);
-        assert_eq!(
-            focused.border.color,
-            tokens.colors.border_interactive_primary
-        );
+        assert_eq!(focused.border.width, 0.0, "the box draws the border");
     }
 
     #[test]

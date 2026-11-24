@@ -1,7 +1,10 @@
-//! Header of the room list (6.3a2): a row of icon buttons (the notifications bell, a room
-//! options menu, a compose menu), then the filter chips. The chips wrap onto a new line when
-//! they do not fit, so all of them stay visible. The state (the query, which menu is open)
-//! belongs to the screen; this file draws it and maps each click to a screen message.
+//! Header of the room list (6.3a2, as Element's room list top): a search field-looking button
+//! that opens the quick switcher, then a title row (the selected space's name, then the
+//! notifications bell, a room options menu and a compose menu), then the filter chips. The chips
+//! take one row: collapsed, the first ones and the active one are drawn, then a chevron button
+//! shows them all (and hides them again). The state (the query, which menu is open, whether the
+//! chips are expanded) belongs to the screen; this file draws it and maps each click to a screen
+//! message.
 
 use iced::widget::button::{self, Status};
 use iced::widget::{Space, button as button_widget, column, container, row, text};
@@ -10,12 +13,21 @@ use lattice_core::api::rooms::{RoomListFilter, RoomListQuery, RoomSort};
 
 use super::{Intent, Message};
 use crate::app;
+use crate::keymap::{self, Action};
 use crate::t;
 use crate::theme::{self, fonts};
 use crate::widgets::accessible;
-use crate::widgets::icon::{Icon, IconButtonSize, round_icon_button, round_icon_button_labelled};
+use crate::widgets::icon::{
+    self, Icon, IconButtonSize, round_icon_button, round_icon_button_labelled,
+};
 use crate::widgets::menu::{self, Item, Menu};
 use crate::widgets::tooltip::{self, Position};
+
+/// Side of the search button's icon, in logical pixels.
+const SEARCH_ICON_SIZE: f32 = 16.0;
+
+/// How many filter chips the row shows while collapsed (the active one is shown too).
+const COLLAPSED_FILTERS: usize = 3;
 
 /// The filter chips, in the order they are drawn.
 pub const FILTERS: [RoomListFilter; 7] = [
@@ -51,19 +63,61 @@ pub fn visible_filters(query: &RoomListQuery, hidden: &[RoomListFilter]) -> Vec<
         .collect()
 }
 
+/// Whether the chip row can be collapsed: more chips are drawn than fit the collapsed row.
+pub fn collapsible(query: &RoomListQuery, hidden: &[RoomListFilter]) -> bool {
+    visible_filters(query, hidden).len() > COLLAPSED_FILTERS
+}
+
+/// The filters whose chips are drawn in the row. Expanded, that is [`visible_filters`]. Collapsed,
+/// it is the first [`COLLAPSED_FILTERS`] of them, plus the active filter when it is further down,
+/// so the user always sees which filter is on.
+pub fn shown_filters(
+    query: &RoomListQuery,
+    hidden: &[RoomListFilter],
+    expanded: bool,
+) -> Vec<RoomListFilter> {
+    let visible = visible_filters(query, hidden);
+    if expanded {
+        return visible;
+    }
+    // An active filter past the first ones takes the last collapsed slot, so the row stays one
+    // line: the first chips, then the active one.
+    let active_hidden = visible
+        .iter()
+        .skip(COLLAPSED_FILTERS)
+        .any(|filter| query.filter == *filter);
+    let leading = if active_hidden {
+        COLLAPSED_FILTERS - 1
+    } else {
+        COLLAPSED_FILTERS
+    };
+    visible
+        .iter()
+        .enumerate()
+        .filter(|(index, filter)| {
+            *index < leading || (active_hidden && *index >= leading && query.filter == **filter)
+        })
+        .map(|(_, filter)| *filter)
+        .collect()
+}
+
 /// Renders the header for `query`. `sort_open` and `compose_open` say which menus are shown.
-/// `hidden` filters are not drawn (see [`visible_filters`]); `extra_chips` join the chip row
-/// after the filter chips.
+/// `hidden` filters are not drawn (see [`visible_filters`]); `expanded` says whether all the
+/// chips are drawn (see [`shown_filters`]), and when the row can collapse a chevron button
+/// toggles it. `extra_chips` join the chip row after the filter chips. `title` is the name of the
+/// selected space, "Home" when none is.
 pub fn view<'a>(
     query: &RoomListQuery,
     sort_open: bool,
     compose_open: bool,
     hidden: &[RoomListFilter],
+    expanded: bool,
     extra_chips: Vec<Element<'a, app::Message>>,
+    title: String,
 ) -> Element<'a, app::Message> {
     let tokens = theme::active();
 
-    let mut chips: Vec<Element<'a, app::Message>> = visible_filters(query, hidden)
+    let mut chips: Vec<Element<'a, app::Message>> = shown_filters(query, hidden, expanded)
         .into_iter()
         .map(|filter| {
             // The selected chip is filled; a second click on it clears the filter (see update).
@@ -76,6 +130,23 @@ pub fn view<'a>(
         })
         .collect();
     chips.extend(extra_chips);
+    if collapsible(query, hidden) {
+        let (icon, label) = if expanded {
+            (Icon::ChevronUp, t!("w11-room-list-filters-hide"))
+        } else {
+            (Icon::ChevronDown, t!("w11-room-list-filters-show"))
+        };
+        chips.push(
+            round_icon_button_labelled(
+                icon,
+                IconButtonSize::Small,
+                Some(Message::FiltersExpanded(!expanded)),
+                &label,
+                Position::Bottom,
+            )
+            .map(app::Message::RoomList),
+        );
+    }
     let chips = container(
         row(chips)
             .spacing(tokens.space.x2)
@@ -100,50 +171,58 @@ pub fn view<'a>(
         Position::Bottom,
     );
 
+    // An open menu is drawn without its tooltip: the bubble would cover the menu.
     let sort_label = t!("w11-room-list-options");
-    let sort = tooltip::tooltip(
-        accessible::labelled(
-            menu::menu_button(
-                round_icon_button(
-                    Icon::OverflowHorizontal,
-                    IconButtonSize::Medium,
-                    Some(Message::SortMenu(!sort_open)),
-                ),
-                sort_menu(query.sort),
-                sort_open,
-                true,
-                Message::SortMenu,
+    let sort_trigger = accessible::labelled(
+        menu::menu_button(
+            round_icon_button(
+                Icon::OverflowHorizontal,
+                IconButtonSize::Medium,
+                Some(Message::SortMenu(!sort_open)),
             ),
-            &sort_label,
+            sort_menu(query.sort),
+            sort_open,
+            true,
+            Message::SortMenu,
         ),
         &sort_label,
-        Position::Bottom,
     );
+    let sort = if sort_open {
+        sort_trigger
+    } else {
+        tooltip::tooltip(sort_trigger, &sort_label, Position::Bottom)
+    };
 
     let compose_label = t!("w6-room-list-compose");
-    let compose = tooltip::tooltip(
-        accessible::labelled(
-            menu::menu_button(
-                round_icon_button(
-                    Icon::Plus,
-                    IconButtonSize::Medium,
-                    Some(Message::ComposeMenu(!compose_open)),
-                ),
-                compose_menu(),
-                compose_open,
-                true,
-                Message::ComposeMenu,
+    let compose_trigger = accessible::labelled(
+        menu::menu_button(
+            round_icon_button(
+                Icon::Plus,
+                IconButtonSize::Medium,
+                Some(Message::ComposeMenu(!compose_open)),
             ),
-            &compose_label,
+            compose_menu(),
+            compose_open,
+            true,
+            Message::ComposeMenu,
         ),
         &compose_label,
-        Position::Bottom,
     );
+    let compose = if compose_open {
+        compose_trigger
+    } else {
+        tooltip::tooltip(compose_trigger, &compose_label, Position::Bottom)
+    };
 
-    let buttons: Element<'a, Message> = row![Space::new().width(Length::Fill), bell, sort, compose]
+    let title = text(title)
+        .size(tokens.font.size_heading_sm)
+        .font(fonts::weight(tokens.font.weight_semibold))
+        .color(tokens.colors.text_primary)
+        .width(Length::Fill);
+    let title_row: Element<'a, Message> = row![title, bell, sort, compose]
         .spacing(tokens.space.x2)
         .padding(Padding {
-            top: tokens.space.x3,
+            top: tokens.space.x2,
             right: tokens.space.x4,
             bottom: tokens.space.x2,
             left: tokens.space.x3,
@@ -151,7 +230,64 @@ pub fn view<'a>(
         .align_y(iced::Alignment::Center)
         .into();
 
-    column![buttons.map(app::Message::RoomList), chips].into()
+    let search = container(search_button())
+        .padding(Padding {
+            top: tokens.space.x3,
+            right: tokens.space.x4,
+            bottom: 0.0,
+            left: tokens.space.x3,
+        })
+        .width(Length::Fill);
+
+    column![search, title_row.map(app::Message::RoomList), chips].into()
+}
+
+/// The search row's button: a field-looking button with the shortcut of the quick switcher
+/// (Ctrl+K, from the keymap). It opens the quick switcher.
+fn search_button<'a>() -> Element<'a, app::Message> {
+    let tokens = theme::active();
+    let colors = &tokens.colors;
+    let shortcut = keymap::defaults()
+        .iter()
+        .find(|binding| binding.action == Action::FilterRooms)
+        .map(|binding| keymap::combo_text(binding.keys))
+        .unwrap_or_default();
+    let content = row![
+        icon::icon::<app::Message>(Icon::Search, SEARCH_ICON_SIZE, colors.icon_secondary),
+        text(t!("w11-room-list-search"))
+            .size(tokens.font.size_body_md)
+            .color(colors.text_secondary),
+        Space::new().width(Length::Fill),
+        text(shortcut)
+            .size(tokens.font.size_body_sm)
+            .color(colors.text_secondary),
+    ]
+    .spacing(tokens.space.x2)
+    .align_y(iced::Alignment::Center);
+    let background = colors.bg_canvas_default;
+    let outline = colors.border_interactive_secondary;
+    let outline_hovered = colors.border_interactive_hovered;
+    let radius = tokens.radius.md;
+    button_widget(content)
+        .width(Length::Fill)
+        .padding([tokens.space.x2, tokens.space.x3])
+        .on_press(app::Message::OpenQuickSwitcher)
+        .style(move |_, status: Status| {
+            let border = match status {
+                Status::Hovered | Status::Pressed => outline_hovered,
+                Status::Active | Status::Disabled => outline,
+            };
+            button::Style {
+                background: Some(Background::Color(background)),
+                border: Border {
+                    color: border,
+                    width: 1.0,
+                    radius: radius.into(),
+                },
+                ..button::Style::default()
+            }
+        })
+        .into()
 }
 
 /// One filter chip (Compound's ChatFilter): a pill with a 1 px outline. The selected chip is
@@ -258,5 +394,55 @@ mod tests {
         let visible = visible_filters(&query, &[RoomListFilter::Mentions]);
         assert!(visible.contains(&RoomListFilter::Mentions));
         assert_eq!(visible.len(), FILTERS.len());
+    }
+
+    #[test]
+    fn collapsed_shows_the_first_chips_and_can_collapse() {
+        let query = RoomListQuery::default();
+        assert!(collapsible(&query, &[]));
+        assert_eq!(
+            shown_filters(&query, &[], false),
+            [
+                RoomListFilter::Unread,
+                RoomListFilter::People,
+                RoomListFilter::Rooms
+            ]
+        );
+    }
+
+    #[test]
+    fn expanded_shows_all_the_chips() {
+        let query = RoomListQuery::default();
+        assert_eq!(shown_filters(&query, &[], true), FILTERS.to_vec());
+    }
+
+    #[test]
+    fn active_hidden_filter_stays_visible_when_collapsed() {
+        let query = RoomListQuery {
+            filter: RoomListFilter::LowPriority,
+            ..RoomListQuery::default()
+        };
+        // It takes the last collapsed slot, so the row keeps three chips and one line.
+        assert_eq!(
+            shown_filters(&query, &[], false),
+            [
+                RoomListFilter::Unread,
+                RoomListFilter::People,
+                RoomListFilter::LowPriority
+            ]
+        );
+    }
+
+    #[test]
+    fn short_rows_have_no_toggle() {
+        let query = RoomListQuery::default();
+        let hidden = [
+            RoomListFilter::Favourites,
+            RoomListFilter::Mentions,
+            RoomListFilter::Invites,
+            RoomListFilter::LowPriority,
+        ];
+        assert!(!collapsible(&query, &hidden));
+        assert_eq!(shown_filters(&query, &hidden, false).len(), 3);
     }
 }

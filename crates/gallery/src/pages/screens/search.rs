@@ -31,6 +31,7 @@ pub fn page() -> Page {
             "no_results",
             "error",
             "indexing",
+            "index_off",
         ],
         build,
     }
@@ -72,6 +73,11 @@ fn build(fixture: &str) -> Box<dyn PageView> {
                     rooms_total: 8,
                 },
             )));
+            search(&mut state, QUERY);
+        }
+        "index_off" => {
+            state.open(Some(fixtures::team()));
+            let _ = state.on_event(&Event::Search(SearchEvt::IndexStatus(IndexState::Disabled)));
             search(&mut state, QUERY);
         }
         _ => {}

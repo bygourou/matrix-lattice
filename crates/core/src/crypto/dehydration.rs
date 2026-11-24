@@ -322,7 +322,13 @@ mod tests {
             .unwrap();
         let setup_dir = tempfile::tempdir().unwrap();
         let (setup_ctx, mut setup_rx) = ctx_with_client(setup_dir.path(), Some(client.clone()));
-        crate::crypto::recovery::enable(RequestId::next(), None, &setup_ctx).await;
+        crate::crypto::recovery::enable(
+            RequestId::next(),
+            None,
+            &crate::crypto::status::Nudge::default(),
+            &setup_ctx,
+        )
+        .await;
         let key = recovery_key_of(&drain(&mut setup_rx)).unwrap_or_default();
         assert!(!key.is_empty(), "enable gave no key");
         key

@@ -2,13 +2,12 @@
 //! shows "Invited" in place of the message and no time. Colours and sizes come from the active
 //! tokens ([`theme::active`]).
 //!
-//! The name and the preview take the free width and clip what does not fit; the time and the
-//! badges keep their own width, so a long name never runs under them.
+//! The name and the preview take the free width and end with an ellipsis where they do not fit;
+//! the time and the badges keep their own width, so a long name never runs under them.
 
 use chrono::TimeZone;
 use iced::alignment::Vertical;
 use iced::widget::button::{self, Status};
-use iced::widget::text::Wrapping;
 use iced::widget::{button as button_widget, column, container, row, text};
 use iced::{Background, Border, Element, Font, Length};
 use lattice_core::api::rooms::{Membership, RoomSummary};
@@ -17,6 +16,8 @@ use crate::t;
 use crate::theme::{self, fonts};
 use crate::widgets::avatar::Avatar;
 use crate::widgets::badge::{self, Kind};
+use crate::widgets::ellipsis::ellipsis;
+use crate::widgets::motion;
 use crate::widgets::time::{self, ClockFormat};
 
 /// The clock format of the times of the room list. Settings do not carry it yet, so 24 hours.
@@ -45,12 +46,10 @@ pub fn view<'a, M: Clone + 'a>(
     } else {
         Font::DEFAULT
     };
-    let name = text(room.name.as_str())
+    let name = ellipsis(room.name.as_str())
         .size(tokens.font.size_body_md)
         .font(name_font)
-        .color(colors.text_primary)
-        .wrapping(Wrapping::None);
-    let name = container(name).width(Length::Fill).clip(true);
+        .color(colors.text_primary);
 
     let stamp = match room.timestamp_ms {
         Some(timestamp) if !invite => stamp_label(timestamp, now_ms, &time::local_zone()),
@@ -64,16 +63,14 @@ pub fn view<'a, M: Clone + 'a>(
         .align_y(Vertical::Center);
 
     let (preview, preview_colour) = if invite {
-        (text(t!("w6-room-list-invited")), colors.text_action_accent)
+        (t!("w6-room-list-invited"), colors.text_action_accent)
     } else {
         let last_message = room.last_message.as_deref().unwrap_or("");
-        (text(last_message), colors.text_secondary)
+        (last_message.to_owned(), colors.text_secondary)
     };
-    let preview = preview
+    let preview = ellipsis(preview)
         .size(tokens.font.size_body_sm)
-        .color(preview_colour)
-        .wrapping(Wrapping::None);
-    let preview = container(preview).width(Length::Fill).clip(true);
+        .color(preview_colour);
     let footer = row![preview, badges(room)]
         .spacing(tokens.space.x2)
         .align_y(Vertical::Center);
@@ -116,10 +113,10 @@ pub fn view<'a, M: Clone + 'a>(
         .padding([0.0, tokens.space.x2])
         .width(Length::Fill)
         .style(move |_, status: Status| {
+            // The fill at rest and on hover is drawn by `hover_bg`, so it can fade.
             let background = match status {
                 Status::Pressed => Some(pressed_background),
-                Status::Hovered => Some(hovered_background),
-                Status::Active | Status::Disabled => selected_background,
+                Status::Hovered | Status::Active | Status::Disabled => None,
             };
             button::Style {
                 background: background.map(Background::Color),
@@ -131,6 +128,8 @@ pub fn view<'a, M: Clone + 'a>(
                 ..button::Style::default()
             }
         });
+    let rest = selected_background.unwrap_or(colors.transparent);
+    let boxed = motion::hover_bg(boxed, rest, hovered_background, radius);
     container(boxed)
         .padding([tokens.space.x1, tokens.space.x3])
         .width(Length::Fill)

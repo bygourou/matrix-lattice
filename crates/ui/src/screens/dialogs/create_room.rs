@@ -301,6 +301,23 @@ impl State {
             && (self.rule != Rule::Public || !address_local(&self.alias).is_empty())
     }
 
+    /// The line under the name field, while Create room is off for want of a name. Nothing while
+    /// the room is created: the spinner says why.
+    fn name_hint(&self) -> Option<String> {
+        (self.open && !self.busy() && self.name.trim().is_empty())
+            .then(|| t!("w11-create-room-hint-name"))
+    }
+
+    /// The line under the address field, while Create room is off for want of the address of a
+    /// public room. Nothing while the room is created.
+    fn address_hint(&self) -> Option<String> {
+        (self.open
+            && !self.busy()
+            && self.rule == Rule::Public
+            && address_local(&self.alias).is_empty())
+        .then(|| t!("w11-create-room-hint-address"))
+    }
+
     /// Queues the creation, when it is allowed.
     fn create(&mut self) {
         if !self.can_create() {
@@ -353,19 +370,20 @@ impl State {
         let topic_label = t!("w11-create-room-topic");
         let visibility_label = t!("w11-create-room-visibility");
 
+        let mut name_field = text_field(
+            Some(name_label.as_str()),
+            &self.name,
+            "",
+            Message::NameChanged,
+        )
+        .id(field_id())
+        .on_submit(Message::Create);
+        if let Some(hint) = self.name_hint() {
+            name_field = name_field.help(&hint);
+        }
         let mut column = Column::new()
             .spacing(tokens.space.x3)
-            .push(field(
-                text_field(
-                    Some(name_label.as_str()),
-                    &self.name,
-                    "",
-                    Message::NameChanged,
-                )
-                .id(field_id())
-                .on_submit(Message::Create),
-                busy,
-            ))
+            .push(field(name_field, busy))
             .push(field(
                 text_field(
                     Some(topic_label.as_str()),
@@ -390,15 +408,16 @@ impl State {
         if self.rule == Rule::Public {
             let address_label = t!("w11-create-room-address");
             let placeholder = t!("w11-create-room-address-placeholder");
-            column = column.push(field(
-                text_field(
-                    Some(address_label.as_str()),
-                    &self.alias,
-                    placeholder.as_str(),
-                    Message::AliasChanged,
-                ),
-                busy,
-            ));
+            let mut address = text_field(
+                Some(address_label.as_str()),
+                &self.alias,
+                placeholder.as_str(),
+                Message::AliasChanged,
+            );
+            if let Some(hint) = self.address_hint() {
+                address = address.help(&hint);
+            }
+            column = column.push(field(address, busy));
         } else {
             let encryption_label = t!("w11-create-room-encryption");
             let on_toggle = (!busy).then_some(Message::EncryptionToggled as fn(bool) -> Message);
@@ -520,6 +539,56 @@ mod tests {
         assert!(!state.can_create());
         state.update(Message::Create);
         assert!(sent(&mut state).is_empty());
+    }
+
+    #[test]
+    fn name_hint_shows_only_while_the_name_is_missing() {
+        let mut state = State::default();
+        assert_eq!(state.name_hint(), None, "a closed dialog shows no hint");
+        state.open();
+        assert_eq!(
+            state.name_hint().as_deref(),
+            Some(t!("w11-create-room-hint-name").as_str())
+        );
+        state.update(Message::NameChanged("  ".to_owned()));
+        assert!(state.name_hint().is_some(), "a blank name is no name");
+        state.update(Message::NameChanged("Team".to_owned()));
+        assert_eq!(state.name_hint(), None);
+    }
+
+    #[test]
+    fn address_hint_shows_only_for_a_public_room_without_address() {
+        let mut state = filled("Team");
+        assert_eq!(
+            state.address_hint(),
+            None,
+            "no address asked for a private room"
+        );
+        state.update(Message::RuleChanged(Rule::Public));
+        assert!(state.address_hint().is_some());
+        state.update(Message::AliasChanged("#team:lattice.test".to_owned()));
+        assert_eq!(state.address_hint(), None);
+    }
+
+    #[test]
+    fn hints_show_exactly_when_create_is_off() {
+        let mut state = State::default();
+        for step in [
+            |s: &mut State| s.open(),
+            |s: &mut State| s.update(Message::NameChanged("Team".to_owned())),
+            |s: &mut State| s.update(Message::RuleChanged(Rule::Public)),
+            |s: &mut State| s.update(Message::AliasChanged("#team:lattice.test".to_owned())),
+            |s: &mut State| s.update(Message::Create),
+        ] {
+            step(&mut state);
+            let off = !state.can_create();
+            let hinted = state.name_hint().is_some() || state.address_hint().is_some();
+            assert_eq!(
+                hinted,
+                off && !state.busy(),
+                "hint and disabled button disagree"
+            );
+        }
     }
 
     #[test]

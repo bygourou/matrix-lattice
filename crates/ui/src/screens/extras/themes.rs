@@ -23,7 +23,7 @@ use std::path::PathBuf;
 
 use iced::gradient::Linear;
 use iced::widget::image::Handle;
-use iced::widget::{column, container, row, scrollable, text};
+use iced::widget::{column, container, row, text};
 use iced::{Alignment, Background, ContentFit, Element, Gradient, Length};
 use lattice_core::api::extras::{
     StoredTheme, THEME_MAX_BYTES, THEME_NAME_MAX_CHARS, ThemeImage, ThemeText, ThemeUrl,
@@ -37,6 +37,7 @@ use crate::theme::custom::image::{PrepareError, Prepared};
 use crate::theme::custom::{self, CustomTheme, ThemeError, TokenOverride, css, element};
 use crate::widgets::button;
 use crate::widgets::checkbox::checkbox;
+use crate::widgets::scroll;
 use crate::widgets::text_field::text_field;
 use crate::widgets::toggle::toggle;
 
@@ -130,6 +131,10 @@ enum ImportNote {
     ImageTooLarge,
     /// The theme of the image was added, but its background was not saved.
     ImageBackgroundFailed,
+    /// No image was chosen in the dialog.
+    ImageCancelled,
+    /// The theme of the image was not saved (its add failed): nothing was added.
+    ImageAddFailed,
 }
 
 /// Where the "From image" import is. One image at a time: while it is not idle, and while the
@@ -144,7 +149,6 @@ enum ImageState {
     /// The chosen file is being read and prepared.
     Preparing,
 }
-
 /// The import fields and their state.
 #[derive(Default)]
 struct Import {
@@ -383,7 +387,7 @@ fn stack(base: &Tokens, themes: &[&CustomTheme]) -> Tokens {
             &mut colours.bg_subtle_secondary,
             &mut colours.bg_subtle_tertiary,
         ] {
-            colour.a = GLASS_ALPHA;
+            colour.a = colour.a.min(GLASS_ALPHA);
         }
     }
     tokens
@@ -706,6 +710,7 @@ impl State {
     fn add_image_theme(&mut self, prepared: Prepared) {
         let Prepared { theme, background } = prepared;
         let Ok(json) = custom::to_json(&theme) else {
+            tracing::warn!("theme image: theme could not be written as JSON");
             self.import.note = Some(ImportNote::ImageInvalid);
             return;
         };
@@ -722,6 +727,7 @@ impl State {
             name,
             json: ThemeText(json),
         });
+        tracing::info!(add = ?add, "theme image: add queued");
         self.staged = Some(Staged {
             add,
             before,
@@ -736,11 +742,13 @@ impl State {
         let Some(staged) = self.staged.take_if(|staged| staged.add == request) else {
             return;
         };
+        tracing::info!(add = ?request, "theme image: add answered");
         let Some(added) = list
             .iter()
             .rev()
             .find(|theme| !theme.bundled && !staged.before.contains(&theme.id))
         else {
+            tracing::warn!(add = ?request, "theme image: no new theme in the list, no background set");
             return;
         };
         let id = added.id.clone();
@@ -750,17 +758,43 @@ impl State {
             id,
             image: Some(image),
         });
+        tracing::info!(background = ?request, "theme image: background queued");
         self.background = Some(request);
+    }
+
+    /// Releases the image steps whose request is no longer awaited: such a request can never be
+    /// answered, so the image would keep the import busy. The user is told which step was lost.
+    /// Called before an answer is taken, while the answered request is still pending.
+    fn release_orphans(&mut self) {
+        if self
+            .staged
+            .as_ref()
+            .is_some_and(|staged| !self.pending.contains(&staged.add))
+        {
+            tracing::warn!("theme image: the add is no longer awaited, released");
+            self.staged = None;
+            self.import.note = Some(ImportNote::ImageAddFailed);
+        }
+        if self
+            .background
+            .is_some_and(|background| !self.pending.contains(&background))
+        {
+            tracing::warn!("theme image: the background is no longer awaited, released");
+            self.background = None;
+            self.import.note = Some(ImportNote::ImageBackgroundFailed);
+        }
     }
 
     /// Answer to a read or a change of the themes. Only the latest request's answer replaces
     /// the list. A push (no request) replaces it only while no change is in flight, and an empty
     /// push (logout) always does.
     pub fn on_list(&mut self, request: Option<RequestId>, list: &[StoredTheme]) {
+        self.release_orphans();
         match request {
             Some(request) => {
                 self.pending.retain(|pending| *pending != request);
                 if self.background == Some(request) {
+                    tracing::info!(background = ?request, "theme image: background answered");
                     self.background = None;
                 }
                 self.stage_background(request, list);
@@ -792,6 +826,7 @@ impl State {
     /// queues one read, to show the stored list again; a failed read of that kind shows the list
     /// as not loaded.
     pub fn on_error(&mut self, request: RequestId, _kind: &ErrorKind) {
+        self.release_orphans();
         self.pending.retain(|pending| *pending != request);
         if self.import.fetch == Some(request) {
             self.import.fetch = None;
@@ -812,10 +847,13 @@ impl State {
             .is_some_and(|staged| staged.add == request)
         {
             // The theme of the image was not added: its background is not set either.
+            tracing::warn!(add = ?request, "theme image: add failed, nothing added");
             self.staged = None;
+            self.import.note = Some(ImportNote::ImageAddFailed);
         }
         if self.background == Some(request) {
             // The theme was added without its background: it stays, and the user is told.
+            tracing::warn!(background = ?request, "theme image: background failed, theme kept");
             self.background = None;
             self.import.note = Some(ImportNote::ImageBackgroundFailed);
         }
@@ -926,7 +964,14 @@ impl State {
             Message::File(Some(text)) => self.import_text(&text.0),
             Message::File(None) => self.import.note = Some(ImportNote::Read),
             Message::PickImage => {
-                if !self.image_busy() {
+                if self.image_busy() {
+                    tracing::info!(
+                        image = ?self.image,
+                        staged = self.staged.is_some(),
+                        background = self.background.is_some(),
+                        "theme image: pick refused, the import is busy"
+                    );
+                } else {
                     self.image = ImageState::Picking;
                     self.intents.push(Intent::PickThemeImage {
                         blurred: self.import.blurred,
@@ -937,18 +982,41 @@ impl State {
             Message::ImageStarted => {
                 if self.image == ImageState::Picking {
                     self.image = ImageState::Preparing;
+                } else {
+                    tracing::warn!(
+                        image = ?self.image,
+                        "theme image: start dropped, no image was being picked"
+                    );
                 }
             }
             Message::ImageCancelled => {
                 if self.image == ImageState::Picking {
+                    tracing::info!("theme image: no image chosen");
                     self.image = ImageState::Idle;
+                    self.import.note = Some(ImportNote::ImageCancelled);
+                } else {
+                    tracing::warn!(
+                        image = ?self.image,
+                        "theme image: cancel dropped, no image was being picked"
+                    );
                 }
             }
             Message::ImagePrepared(result) => {
-                if self.image != ImageState::Preparing {
-                    // No image is being prepared (the session ended, or the result is late).
-                    tracing::debug!("image result dropped: none was being prepared");
-                    return;
+                match self.image {
+                    ImageState::Preparing => {}
+                    ImageState::Picking => {
+                        // The start of the preparing was lost: the result is taken all the same.
+                        tracing::warn!("theme image: result taken while picking, start was lost");
+                    }
+                    ImageState::Idle => {
+                        // No image is being prepared (the session ended, or the result is late).
+                        tracing::info!(
+                            staged = self.staged.is_some(),
+                            background = self.background.is_some(),
+                            "theme image: result dropped, none was being prepared"
+                        );
+                        return;
+                    }
                 }
                 self.image = ImageState::Idle;
                 match result {
@@ -1193,9 +1261,14 @@ impl State {
             lines.push(critical(tokens, t!("w10-themes-action-failed")));
         }
         lines.push(self.import_view(tokens));
-        scrollable(column(lines).spacing(tokens.space.x4).width(Length::Fill))
-            .width(Length::Fill)
-            .into()
+        scroll::vertical(
+            column(lines)
+                .spacing(tokens.space.x4)
+                .padding([0.0, tokens.space.x4])
+                .width(Length::Fill),
+        )
+        .width(Length::Fill)
+        .into()
     }
 
     /// One theme of the list: its switch, its move buttons, and for a user theme its actions.
@@ -1365,7 +1438,12 @@ impl State {
                 button::secondary(&remove, Some(Message::RemoveToken(index))),
                 &remove,
             ));
-            lines.push(row(cells).spacing(tokens.space.x2).into());
+            lines.push(
+                row(cells)
+                    .spacing(tokens.space.x2)
+                    .align_y(Alignment::Center)
+                    .into(),
+            );
         }
         let add = t!("w10-themes-add-token");
         lines.push(button::labelled(
@@ -1385,6 +1463,7 @@ impl State {
         let cancel = t!("w10-themes-cancel");
         lines.push(
             row![
+                iced::widget::space::horizontal(),
                 button::labelled(button::primary(&save, Some(Message::SaveEdit)), &save),
                 button::labelled(
                     button::secondary(&cancel, Some(Message::CloseEdit)),
@@ -1392,11 +1471,17 @@ impl State {
                 ),
             ]
             .spacing(tokens.space.x2)
+            .align_y(Alignment::Center)
             .into(),
         );
-        scrollable(column(lines).spacing(tokens.space.x4).width(Length::Fill))
-            .width(Length::Fill)
-            .into()
+        scroll::vertical(
+            column(lines)
+                .spacing(tokens.space.x4)
+                .padding([0.0, tokens.space.x4])
+                .width(Length::Fill),
+        )
+        .width(Length::Fill)
+        .into()
     }
 
     /// The import: the note on what is used from a CSS theme, the pasted text, the file, and
@@ -1433,9 +1518,14 @@ impl State {
             .spacing(tokens.space.x2)
             .into(),
         );
-        let from_image = t!("w10-themes-from-image");
+        let busy = self.image_busy();
+        let from_image = if busy {
+            t!("w10-themes-image-busy")
+        } else {
+            t!("w10-themes-from-image")
+        };
         let blur = t!("w10-themes-blur");
-        let from_image_message = (!self.image_busy()).then_some(Message::PickImage);
+        let from_image_message = (!busy).then_some(Message::PickImage);
         lines.push(
             row![
                 button::labelled(
@@ -1487,6 +1577,16 @@ impl State {
             Some(ImportNote::ImageTooLarge) => Some(t!("w10-themes-image-too-large")),
             Some(ImportNote::ImageBackgroundFailed) => {
                 Some(t!("w10-themes-image-background-failed"))
+            }
+            Some(ImportNote::ImageAddFailed) => Some(t!("w10-themes-image-add-failed")),
+            Some(ImportNote::ImageCancelled) => {
+                lines.push(
+                    text(t!("w10-themes-image-cancelled"))
+                        .size(tokens.font.size_body_sm)
+                        .color(colours.text_secondary)
+                        .into(),
+                );
+                None
             }
             Some(ImportNote::Ignored { .. }) | None => None,
         };
@@ -1682,6 +1782,20 @@ mod tests {
         assert_eq!(tokens.colors.bg_canvas_default.a, GLASS_ALPHA);
         assert_eq!(tokens.colors.bg_subtle_primary.a, GLASS_ALPHA);
         assert!(tokens.colors.bg_canvas_default.a < 1.0);
+    }
+
+    #[test]
+    fn glass_keeps_a_translucent_tokens_alpha() {
+        const TRANSLUCENT_JSON: &str = r##"{"id":"user-t","name":"Translucent","glass":true,"overrides":[{"token":"cpd-color-bg-canvas-default","value":"rgba(34, 34, 34, 0.5)"}]}"##;
+        let state = loaded(&[stored(
+            "user-t",
+            "Translucent",
+            true,
+            false,
+            TRANSLUCENT_JSON,
+        )]);
+        let tokens = state.themed(light());
+        assert!((tokens.colors.bg_canvas_default.a - 0.5).abs() < 1e-3);
     }
 
     #[test]
@@ -1935,12 +2049,28 @@ mod tests {
     }
 
     #[test]
+    fn a_result_while_picking_is_taken_when_its_start_was_lost() {
+        let mut state = loaded(&[]);
+        state.update(Message::PickImage);
+        state.take_intents();
+        // The ImageStarted message was lost: the prepared image is still added.
+        state.update(Message::ImagePrepared(Ok(prepared())));
+        assert_eq!(state.image, ImageState::Idle);
+        assert!(state.staged.is_some());
+        assert!(matches!(
+            last_command(&mut state),
+            ExtrasCmd::AddTheme { .. }
+        ));
+    }
+
+    #[test]
     fn a_cancelled_dialog_frees_the_import() {
         let mut state = loaded(&[]);
         state.update(Message::PickImage);
         state.take_intents();
         state.update(Message::ImageCancelled);
         assert!(!state.image_busy());
+        assert_eq!(state.import.note, Some(ImportNote::ImageCancelled));
         state.update(Message::PickImage);
         assert_eq!(
             state.take_intents(),
@@ -1958,6 +2088,62 @@ mod tests {
         assert!(state.staged.is_none());
         assert!(!state.image_busy());
         assert!(state.background.is_none());
+        assert_eq!(state.import.note, Some(ImportNote::ImageAddFailed));
+    }
+
+    #[test]
+    fn a_prepared_image_is_saved_then_the_import_is_idle() {
+        let mut state = loaded(&[]);
+        started(&mut state);
+        state.update(Message::ImagePrepared(Ok(prepared())));
+        assert!(state.image_busy());
+        let add = request_of(&last_command(&mut state));
+        let added = stored("user-new", "Red", false, false, "{}");
+        state.on_list(Some(add), std::slice::from_ref(&added));
+        assert!(state.image_busy(), "the background is still being saved");
+        let background = request_of(&last_command(&mut state));
+        let with_image = with_background(added, "/data/red.jpg");
+        state.on_list(Some(background), std::slice::from_ref(&with_image));
+        assert!(!state.image_busy());
+        assert_eq!(state.import.note, None);
+        assert_eq!(state.themes.as_ref().map(Vec::len), Some(1));
+        // The button is enabled again: another image can be taken.
+        state.update(Message::PickImage);
+        assert!(
+            state
+                .take_intents()
+                .contains(&Intent::PickThemeImage { blurred: false })
+        );
+    }
+
+    #[test]
+    fn a_lost_add_is_released_by_the_next_answer() {
+        let mut state = loaded(&[]);
+        started(&mut state);
+        state.update(Message::ImagePrepared(Ok(prepared())));
+        let _add = request_of(&last_command(&mut state));
+        // The answer never comes: the request is no longer awaited.
+        state.pending.clear();
+        state.on_list(None, &[]);
+        assert!(state.staged.is_none());
+        assert!(!state.image_busy());
+        assert_eq!(state.import.note, Some(ImportNote::ImageAddFailed));
+    }
+
+    #[test]
+    fn a_lost_background_is_released_by_the_next_error() {
+        let mut state = loaded(&[]);
+        started(&mut state);
+        state.update(Message::ImagePrepared(Ok(prepared())));
+        let add = request_of(&last_command(&mut state));
+        let added = stored("user-new", "Red", false, false, "{}");
+        state.on_list(Some(add), std::slice::from_ref(&added));
+        let _background = request_of(&last_command(&mut state));
+        state.pending.clear();
+        state.on_error(RequestId::next(), &ErrorKind::Other(String::new()));
+        assert!(state.background.is_none());
+        assert!(!state.image_busy());
+        assert_eq!(state.import.note, Some(ImportNote::ImageBackgroundFailed));
     }
 
     #[test]

@@ -4,7 +4,7 @@
 //! dialog) and Remove. A plain column in a scrollable. Colours, spacing and fonts come from the
 //! active tokens.
 
-use iced::widget::{column, row, scrollable, text};
+use iced::widget::{column, row, text};
 use iced::{Alignment, Element, Length};
 use lattice_core::api::extras::SavedMessage;
 
@@ -12,6 +12,7 @@ use super::{Message, State};
 use crate::t;
 use crate::theme::{self, fonts};
 use crate::widgets::button;
+use crate::widgets::scroll;
 use crate::widgets::text_field::text_field;
 use crate::widgets::time::{ClockFormat, full_timestamp, local_zone};
 
@@ -52,9 +53,14 @@ pub fn view(state: &State) -> Element<'_, Message> {
     } else {
         lines.extend(shown.into_iter().map(saved_row));
     }
-    scrollable(column(lines).spacing(tokens.space.x4).width(Length::Fill))
-        .width(Length::Fill)
-        .into()
+    scroll::vertical(
+        column(lines)
+            .spacing(tokens.space.x4)
+            .padding([0.0, tokens.space.x4])
+            .width(Length::Fill),
+    )
+    .width(Length::Fill)
+    .into()
 }
 
 /// One saved message: the sender (bold), the room and the time on one line, the body below,

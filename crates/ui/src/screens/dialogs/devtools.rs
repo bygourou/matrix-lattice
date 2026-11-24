@@ -25,6 +25,7 @@ use super::devtools_views::{
 use crate::t;
 use crate::theme;
 use crate::widgets::button;
+use crate::widgets::copy_button::copy_button;
 use crate::widgets::modal::Dialog;
 
 /// Width of the dialog, in logical pixels.
@@ -211,8 +212,6 @@ pub enum Message {
     Back,
     /// Close the dialog.
     Close,
-    /// Copy the room ID to the clipboard.
-    CopyRoomId,
     /// Explore the raw state events of the room.
     ExploreRoomState,
     /// Explore the account data of a scope.
@@ -229,8 +228,6 @@ pub enum Message {
     PickKey(String),
     /// Open the JSON of an account data type of the list.
     PickAccountType(String),
-    /// Copy the JSON shown.
-    CopyJson,
     /// Open the send form with the JSON shown.
     EditJson,
     /// The account data type typed for the lookup changed.
@@ -313,9 +310,6 @@ impl State {
         match message {
             Message::Back => self.back(),
             Message::Close => self.finish(),
-            Message::CopyRoomId => {
-                self.clipboard = self.room.as_ref().map(|room| room.as_str().to_owned());
-            }
             Message::ExploreRoomState => self.explore_room_state(),
             Message::ExploreAccountData(scope) => self.explore_account_data(scope),
             Message::OpenTimelineForm => self.push(Screen::Form(Form::new(
@@ -339,11 +333,6 @@ impl State {
             Message::PickType(event_type) => self.pick_type(&event_type),
             Message::PickKey(state_key) => self.pick_key(&state_key),
             Message::PickAccountType(event_type) => self.pick_account_type(&event_type),
-            Message::CopyJson => {
-                if let Screen::Json { json, .. } = &self.screen {
-                    self.clipboard = Some(json.clone());
-                }
-            }
             Message::EditJson => self.edit_json(),
             Message::LookupTypeChanged(value) => {
                 if let Screen::AccountData { lookup_type, .. } = &mut self.screen {
@@ -774,18 +763,25 @@ impl State {
         let tokens = theme::active();
         let colors = &tokens.colors;
         let room_id = self.room.as_ref().map_or("", RoomId::as_str);
+        let copy: Option<Element<'_, Message>> = self
+            .room
+            .as_ref()
+            .map(|room| copy_button(room.as_str().to_owned()));
+        let mut id_row = row![
+            text(t!("w11-devtools-room-id", id = room_id))
+                .size(tokens.font.size_body_sm)
+                .color(colors.text_secondary),
+        ]
+        .spacing(tokens.space.x2)
+        .align_y(Vertical::Center);
+        if let Some(copy) = copy {
+            id_row = id_row.push(copy);
+        }
         column![
             text(self.room_name.clone())
                 .size(tokens.font.size_body_md)
                 .color(colors.text_primary),
-            row![
-                text(t!("w11-devtools-room-id", id = room_id))
-                    .size(tokens.font.size_body_sm)
-                    .color(colors.text_secondary),
-                button::tertiary(&t!("w11-devtools-copy"), Some(Message::CopyRoomId)),
-            ]
-            .spacing(tokens.space.x2)
-            .align_y(Vertical::Center),
+            id_row,
         ]
         .spacing(tokens.space.x1)
         .into()

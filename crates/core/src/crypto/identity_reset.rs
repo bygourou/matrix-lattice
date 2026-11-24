@@ -17,6 +17,7 @@ use crate::api::{Area, ErrorKind, Event, RequestId};
 use crate::ctx::CoreCtx;
 
 use super::CryptoError;
+use super::status::{Nudge, after_trust_change};
 
 /// Pending resets, per request (task state of the handler, never a static).
 /// Cheap to clone: the browser-polling task keeps a clone to remove its entry when it ends.
@@ -41,7 +42,7 @@ enum Step {
 }
 
 /// Handles `CryptoCmd::ResetIdentity`.
-pub(super) async fn start(request: RequestId, pending: &Pending, ctx: &CoreCtx) {
+pub(super) async fn start(request: RequestId, pending: &Pending, nudge: &Nudge, ctx: &CoreCtx) {
     // Subscribed before the client is read: any later change (logout, new client) ends the reset.
     let mut changes = ctx.client_changes();
     drop(changes.borrow_and_update());
@@ -51,6 +52,7 @@ pub(super) async fn start(request: RequestId, pending: &Pending, ctx: &CoreCtx) 
     let handle = match client.encryption().recovery().reset_identity().await {
         Ok(Some(handle)) => Arc::new(handle),
         Ok(None) => {
+            after_trust_change(&client, nudge).await;
             ctx.emit(Event::Crypto(CryptoEvt::IdentityResetDone { request }));
             return;
         }
@@ -82,7 +84,16 @@ pub(super) async fn start(request: RequestId, pending: &Pending, ctx: &CoreCtx) 
             });
         }
         CrossSigningResetAuthType::OAuth(info) => {
-            start_browser(request, handle, &info.approval_url, changes, pending, ctx).await;
+            start_browser(
+                request,
+                handle,
+                &info.approval_url,
+                changes,
+                pending,
+                nudge,
+                ctx,
+            )
+            .await;
         }
     }
 }
@@ -94,6 +105,7 @@ async fn start_browser(
     url: &Url,
     changes: watch::Receiver<Option<Client>>,
     pending: &Pending,
+    nudge: &Nudge,
     ctx: &CoreCtx,
 ) {
     if let Err(err) = ctx.url_opener().open(url) {
@@ -116,7 +128,14 @@ async fn start_browser(
     ctx.emit(Event::Crypto(CryptoEvt::IdentityResetNeedsBrowser {
         request,
     }));
-    let poll = spawn_poll(request, handle, changes, pending.clone(), ctx.clone());
+    let poll = spawn_poll(
+        request,
+        handle,
+        changes,
+        pending.clone(),
+        nudge.clone(),
+        ctx.clone(),
+    );
     if !pending.attach_poll(request, poll.clone()) {
         // Cancelled while the task was being spawned: nothing must keep polling.
         poll.abort();
@@ -130,6 +149,7 @@ fn spawn_poll(
     handle: Arc<IdentityResetHandle>,
     changes: watch::Receiver<Option<Client>>,
     pending: Pending,
+    nudge: Nudge,
     ctx: CoreCtx,
 ) -> AbortHandle {
     tokio::spawn(async move {
@@ -145,7 +165,12 @@ fn spawn_poll(
             return;
         }
         match outcome {
-            Ok(()) => ctx.emit(Event::Crypto(CryptoEvt::IdentityResetDone { request })),
+            Ok(()) => {
+                if let Some(client) = ctx.client() {
+                    after_trust_change(&client, &nudge).await;
+                }
+                ctx.emit(Event::Crypto(CryptoEvt::IdentityResetDone { request }));
+            }
             Err(err) => report(request, &ctx, CryptoError::from(err)),
         }
     })
@@ -163,6 +188,7 @@ pub(super) async fn password(
     request: RequestId,
     password: SecretString,
     pending: &Pending,
+    nudge: &Nudge,
     ctx: &CoreCtx,
 ) {
     let Some((handle, session)) = pending.password_target(request) else {
@@ -181,6 +207,7 @@ pub(super) async fn password(
     match handle.reset(Some(AuthData::Password(auth))).await {
         Ok(()) => {
             if pending.remove(request) {
+                after_trust_change(&client, nudge).await;
                 ctx.emit(Event::Crypto(CryptoEvt::IdentityResetDone { request }));
             }
         }
@@ -429,7 +456,7 @@ mod tests {
         let (ctx, mut rx) = ctx_with_client(dir.path(), None);
         let request = RequestId::next();
 
-        start(request, &Pending::default(), &ctx).await;
+        start(request, &Pending::default(), &Nudge::default(), &ctx).await;
 
         assert_eq!(
             drain(&mut rx),
@@ -462,6 +489,7 @@ mod tests {
             request,
             SecretString::from(PASSWORD),
             &Pending::default(),
+            &Nudge::default(),
             &ctx,
         )
         .await;
@@ -484,7 +512,7 @@ mod tests {
         let (ctx, mut rx) = ctx_with_client(dir.path(), Some(client));
         let request = RequestId::next();
 
-        start(request, &Pending::default(), &ctx).await;
+        start(request, &Pending::default(), &Nudge::default(), &ctx).await;
 
         assert_eq!(drain(&mut rx), vec![done(request)]);
     }
@@ -501,7 +529,7 @@ mod tests {
         let (ctx, mut rx) = ctx_with_client(dir.path(), Some(client));
         let request = RequestId::next();
 
-        start(request, &Pending::default(), &ctx).await;
+        start(request, &Pending::default(), &Nudge::default(), &ctx).await;
 
         assert_eq!(
             drain(&mut rx),
@@ -527,10 +555,17 @@ mod tests {
         let (ctx, mut rx) = ctx_with_client(dir.path(), Some(client));
         let pending = Pending::default();
         let request = RequestId::next();
-        start(request, &pending, &ctx).await;
+        start(request, &pending, &Nudge::default(), &ctx).await;
         drain(&mut rx);
 
-        password(request, SecretString::from(PASSWORD), &pending, &ctx).await;
+        password(
+            request,
+            SecretString::from(PASSWORD),
+            &pending,
+            &Nudge::default(),
+            &ctx,
+        )
+        .await;
 
         assert_eq!(drain(&mut rx), vec![done(request)]);
         let sent = bodies
@@ -559,10 +594,17 @@ mod tests {
         let (ctx, mut rx) = ctx_with_client(dir.path(), Some(client));
         let pending = Pending::default();
         let request = RequestId::next();
-        start(request, &pending, &ctx).await;
+        start(request, &pending, &Nudge::default(), &ctx).await;
         drain(&mut rx);
 
-        password(request, SecretString::from("wrong"), &pending, &ctx).await;
+        password(
+            request,
+            SecretString::from("wrong"),
+            &pending,
+            &Nudge::default(),
+            &ctx,
+        )
+        .await;
         assert_eq!(
             drain(&mut rx),
             vec![Event::Error {
@@ -572,7 +614,14 @@ mod tests {
             }]
         );
 
-        password(request, SecretString::from(PASSWORD), &pending, &ctx).await;
+        password(
+            request,
+            SecretString::from(PASSWORD),
+            &pending,
+            &Nudge::default(),
+            &ctx,
+        )
+        .await;
         assert_eq!(drain(&mut rx), vec![done(request)]);
     }
 
@@ -589,7 +638,7 @@ mod tests {
         let pending = Pending::default();
         let request = RequestId::next();
 
-        start(request, &pending, &ctx).await;
+        start(request, &pending, &Nudge::default(), &ctx).await;
 
         assert_eq!(
             drain(&mut rx),
@@ -615,7 +664,7 @@ mod tests {
         let (ctx, mut rx) = ctx_with_client(dir.path(), Some(client));
         let pending = Pending::default();
         let request = RequestId::next();
-        start(request, &pending, &ctx).await;
+        start(request, &pending, &Nudge::default(), &ctx).await;
         drain(&mut rx);
 
         approved.store(true, Ordering::SeqCst);
@@ -639,7 +688,7 @@ mod tests {
         let (ctx, mut rx) = ctx_with_client(dir.path(), Some(client));
         let pending = Pending::default();
         let request = RequestId::next();
-        start(request, &pending, &ctx).await;
+        start(request, &pending, &Nudge::default(), &ctx).await;
         drain(&mut rx);
 
         cancel(request, &pending, &ctx).await;
@@ -663,7 +712,7 @@ mod tests {
         let (ctx, mut rx) = ctx_with_client(dir.path(), Some(client));
         let pending = Pending::default();
         let request = RequestId::next();
-        start(request, &pending, &ctx).await;
+        start(request, &pending, &Nudge::default(), &ctx).await;
         drain(&mut rx);
 
         ctx.set_client(None);
@@ -685,7 +734,7 @@ mod tests {
         let (ctx, mut rx) = ctx_with_client(dir.path(), Some(client.clone()));
         let pending = Pending::default();
         let request = RequestId::next();
-        start(request, &pending, &ctx).await;
+        start(request, &pending, &Nudge::default(), &ctx).await;
         drain(&mut rx);
         assert!(pending.is_pending(request));
 

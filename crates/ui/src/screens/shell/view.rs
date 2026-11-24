@@ -5,7 +5,7 @@
 use iced::alignment::{Horizontal, Vertical};
 use iced::widget::button as iced_button;
 use iced::widget::{Space, column, container, mouse_area, opaque, row, stack, text};
-use iced::{Background, Border, Element, Length, Padding, mouse};
+use iced::{Background, Border, Color, Element, Length, Padding, mouse};
 
 use super::{Banner, Message, Panes, Splitter, State};
 use crate::app;
@@ -55,22 +55,15 @@ pub fn layout<'a>(state: &'a State, panes: Panes<'a>) -> Element<'a, app::Messag
 
     let mut items: Vec<Element<'a, app::Message>> = vec![
         space_bar(&tokens, user_menu, space_bar_slots),
-        container(room_list)
-            .width(state.room_list_width)
-            .height(Length::Fill)
-            .into(),
+        pane(&tokens, room_list).width(state.room_list_width).into(),
         splitter(&tokens, Splitter::RoomList),
-        container(room)
-            .width(Length::Fill)
-            .height(Length::Fill)
-            .into(),
+        pane(&tokens, room).width(Length::Fill).into(),
     ];
     if let Some(right_panel) = right_panel {
         items.push(splitter(&tokens, Splitter::RightPanel));
         items.push(
-            container(right_panel)
+            pane(&tokens, right_panel)
                 .width(state.right_panel_width)
-                .height(Length::Fill)
                 .into(),
         );
     }
@@ -97,6 +90,26 @@ pub fn layout<'a>(state: &'a State, panes: Panes<'a>) -> Element<'a, app::Messag
     }
     column_items.push(body);
     column(column_items).height(Length::Fill).into()
+}
+
+/// A pane of the body: its content on the canvas colour, as the space bar is. A glass theme makes
+/// that colour translucent, so the backdrop shows through every pane alike, not only the space bar.
+fn pane<'a>(
+    tokens: &Tokens,
+    content: Element<'a, app::Message>,
+) -> iced::widget::Container<'a, app::Message> {
+    let canvas = tokens.colors.bg_canvas_default;
+    container(content)
+        .height(Length::Fill)
+        .style(move |_| pane_style(canvas))
+}
+
+/// The style of a pane: its canvas colour as the background, with its alpha.
+fn pane_style(canvas: Color) -> container::Style {
+    container::Style {
+        background: Some(canvas.into()),
+        ..container::Style::default()
+    }
 }
 
 /// The left column: the user menu at the top, then the slots of the space bar, then the settings
@@ -404,5 +417,35 @@ fn banner_text(banner: Banner) -> (Icon, String, Option<String>, Option<String>)
             Some(t!("shell-banner-enter-key-text")),
             Some(t!("shell-banner-enter-recovery-key")),
         ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A translucent canvas (a glass theme's panel) stays translucent in a pane: the backdrop shows
+    /// through the room list, the room and the right panel as through the space bar.
+    #[test]
+    fn a_pane_keeps_the_alpha_of_the_canvas() {
+        let mut tokens = Tokens::light();
+        tokens.colors.bg_canvas_default.a = 0.5;
+        let canvas = tokens.colors.bg_canvas_default;
+        let style = pane_style(canvas);
+        match style.background {
+            Some(Background::Color(color)) => assert_eq!(color, canvas),
+            other => panic!("a pane is a colour, got {other:?}"),
+        }
+    }
+
+    /// An opaque canvas (any theme but a glass one) gives an opaque pane, as before.
+    #[test]
+    fn a_pane_of_an_opaque_canvas_is_opaque() {
+        let canvas = Tokens::light().colors.bg_canvas_default;
+        assert!((canvas.a - 1.0).abs() < f32::EPSILON);
+        assert!(matches!(
+            pane_style(canvas).background,
+            Some(Background::Color(color)) if (color.a - 1.0).abs() < f32::EPSILON
+        ));
     }
 }

@@ -248,6 +248,9 @@ w10-themes-image-invalid = This image cannot be used as a theme.
 w10-themes-image-too-large = The image is too large.
 w10-themes-image-preparing = Preparing the image…
 w10-themes-image-background-failed = The image could not be saved; the theme was added without it.
+w10-themes-image-busy = Preparing…
+w10-themes-image-cancelled = No image was chosen.
+w10-themes-image-add-failed = The theme could not be saved, so the image was not used.
 
 ## Rageshake (M3)
 # Submit debug logs dialog. Element: bug_reporting keys (en_EN.json), except the cancel label.

@@ -7,10 +7,11 @@ use crate::ctx::CoreCtx;
 
 use super::CryptoError;
 use super::dehydration;
+use super::status::{Nudge, after_trust_change};
 
 /// Handles `CryptoCmd::RecoverWithKey`: answers [`CryptoEvt::Recovered`] or an error. The key
 /// then starts the dehydrated device in the background, when the setting is on.
-pub(super) async fn recover(request: RequestId, key: SecretString, ctx: &CoreCtx) {
+pub(super) async fn recover(request: RequestId, key: SecretString, nudge: &Nudge, ctx: &CoreCtx) {
     let key = clean_key(key.expose());
     if key.is_empty() {
         ctx.error(Area::Crypto, Some(request), ErrorKind::Crypto);
@@ -24,6 +25,7 @@ pub(super) async fn recover(request: RequestId, key: SecretString, ctx: &CoreCtx
     // `recover_and_fix_backup` would delete and recreate the backup, which is destructive.
     match client.encryption().recovery().recover(key).await {
         Ok(()) => {
+            after_trust_change(&client, nudge).await;
             ctx.emit(Event::Crypto(CryptoEvt::Recovered { request }));
             dehydration::start_with_key(ctx, client, SecretString(key.to_owned()));
         }
@@ -128,7 +130,7 @@ mod tests {
         // account data it holds.
         let (_source_server, source, source_data) = logged_in(AccountData::default()).await;
         let (source_ctx, mut source_rx) = ctx_with_client(dir.path(), Some(source));
-        recovery::enable(RequestId::next(), None, &source_ctx).await;
+        recovery::enable(RequestId::next(), None, &Nudge::default(), &source_ctx).await;
         let key = recovery_key_of(&drain(&mut source_rx)).unwrap_or_default();
         assert!(!key.is_empty(), "enable gave no key");
 
@@ -137,7 +139,7 @@ mod tests {
         let (ctx, mut rx) = ctx_with_client(dir.path(), Some(target));
         let request = RequestId::next();
 
-        recover(request, SecretString(key), &ctx).await;
+        recover(request, SecretString(key), &Nudge::default(), &ctx).await;
 
         assert_eq!(
             drain(&mut rx),
@@ -150,13 +152,13 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let (_source_server, source, source_data) = logged_in(AccountData::default()).await;
         let (source_ctx, mut source_rx) = ctx_with_client(dir.path(), Some(source));
-        recovery::enable(RequestId::next(), None, &source_ctx).await;
+        recovery::enable(RequestId::next(), None, &Nudge::default(), &source_ctx).await;
         drain(&mut source_rx);
 
         // A valid key, but for another account's secret storage.
         let (_other_server, other, _other_data) = logged_in(AccountData::default()).await;
         let (other_ctx, mut other_rx) = ctx_with_client(dir.path(), Some(other));
-        recovery::enable(RequestId::next(), None, &other_ctx).await;
+        recovery::enable(RequestId::next(), None, &Nudge::default(), &other_ctx).await;
         let wrong_key = recovery_key_of(&drain(&mut other_rx)).unwrap_or_default();
         assert!(!wrong_key.is_empty(), "enable gave no key");
 
@@ -165,7 +167,7 @@ mod tests {
         let (ctx, mut rx) = ctx_with_client(dir.path(), Some(target));
         let request = RequestId::next();
 
-        recover(request, SecretString(wrong_key), &ctx).await;
+        recover(request, SecretString(wrong_key), &Nudge::default(), &ctx).await;
 
         assert_eq!(
             drain(&mut rx),

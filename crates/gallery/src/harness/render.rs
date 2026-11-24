@@ -4,8 +4,8 @@
 use std::path::Path;
 
 use anyhow::{Context as _, ensure};
+use iced::Size;
 use iced::advanced::renderer::{self, Headless};
-use iced::{Size, mouse};
 use ui::theme::{active, active_iced_theme};
 
 use super::{Session, dump};
@@ -57,38 +57,37 @@ fn pixels_in(session: &mut Session, page: &dyn PageView) -> anyhow::Result<(u32,
     let theme = active_iced_theme();
     let palette = theme.palette();
     let canvas = active().colors.bg_canvas_default;
-    session.size = Size::new(WIDTH as f32, FIRST_PASS_HEIGHT);
-
-    // First pass: the page's content height, from its laid-out widgets.
-    let height = {
-        let mut ui = session.build(page.view());
-        let nodes = dump::collect(&mut ui, &session.renderer);
-        session.keep(ui);
-        content_height(&nodes)
+    let (width, height) = match super::window() {
+        // `--size`: the exact window, like the real app's.
+        Some(size) => (size.width.round() as u32, size.height.round() as u32),
+        None => {
+            session.size = Size::new(WIDTH as f32, FIRST_PASS_HEIGHT);
+            // First pass: the page's content height, from its laid-out widgets.
+            let mut ui = session.build(page.view());
+            let nodes = dump::collect(&mut ui, &session.renderer);
+            session.keep(ui);
+            (WIDTH, content_height(&nodes))
+        }
     };
 
     // Second pass: lay out and draw at the content height.
-    session.size = Size::new(WIDTH as f32, height as f32);
+    session.size = Size::new(width as f32, height as f32);
     let mut ui = session.build(page.view());
     session.settle(&mut ui);
     let style = renderer::Style {
         text_color: palette.text,
     };
-    ui.draw(
-        &mut session.renderer,
-        &theme,
-        &style,
-        mouse::Cursor::Unavailable,
-    );
+    let cursor = session.draw_cursor();
+    ui.draw(&mut session.renderer, &theme, &style, cursor);
     let rgba = session
         .renderer
-        .screenshot(Size::new(WIDTH, height), 1.0, canvas);
+        .screenshot(Size::new(width, height), 1.0, canvas);
     ensure!(
-        rgba.len() == WIDTH as usize * height as usize * 4,
-        "screenshot is {} bytes, expected {WIDTH}x{height} RGBA",
+        rgba.len() == width as usize * height as usize * 4,
+        "screenshot is {} bytes, expected {width}x{height} RGBA",
         rgba.len()
     );
-    Ok((WIDTH, height, rgba))
+    Ok((width, height, rgba))
 }
 
 /// The bottom of the lowest laid-out widget, in whole pixels (at least 1). The root is

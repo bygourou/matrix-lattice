@@ -204,8 +204,6 @@ pub enum Message {
     SasMatch,
     /// "They don't match": the SAS is rejected.
     SasMismatch,
-    /// "Copy" the recovery key.
-    CopyRecoveryKey,
     /// "Save" the recovery key: asks the app to save it to a file.
     SaveRecoveryKey,
     /// Cancel the step in progress: ends the flow or the reset, then closes.
@@ -321,7 +319,6 @@ impl State {
                     self.step = Step::Working;
                 }
             }
-            Message::CopyRecoveryKey => return self.copy_key(),
             Message::SaveRecoveryKey => self.save_key(),
             Message::Cancel | Message::Close => self.close(),
         }
@@ -622,14 +619,6 @@ impl State {
             self.entry,
             None | Some(Entry::VerifyDevice | Entry::VerifyUser(_))
         )
-    }
-
-    /// Copies the recovery key to the clipboard.
-    fn copy_key(&self) -> Task<Message> {
-        match &self.recovery_key {
-            Some(key) => iced::clipboard::write(key.expose().to_owned()),
-            None => Task::none(),
-        }
     }
 
     /// Asks the app to save the recovery key shown. Nothing is queued while no key is shown.

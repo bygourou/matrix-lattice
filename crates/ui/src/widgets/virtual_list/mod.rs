@@ -37,6 +37,10 @@ pub const OVERSCAN: usize = 5;
 /// Viewport height assumed until the scrollable reports its real one (first frame).
 const FALLBACK_VIEWPORT_HEIGHT: f32 = 800.0;
 
+/// Width of the vertical scrollbar (and of its scroller). Thin, and embedded: the rows are
+/// laid out beside it, with `tokens.space.x1` between the two.
+const SCROLLBAR_WIDTH: f32 = 6.0;
+
 /// Distance in logical pixels within which a rendered row counts as shown, so that
 /// overscan rows are measured too.
 const MEASURE_MARGIN: f32 = 1000.0;
@@ -406,8 +410,17 @@ where
     }
     rows = rows.push(space().height(bottom));
 
+    // The scrollbar is embedded: it takes its own gutter beside the rows (only while the
+    // list overflows), so trailing buttons of a row are never drawn under it.
+    let tokens = crate::theme::active();
+    let scrollbar = scrollable::Scrollbar::new()
+        .width(SCROLLBAR_WIDTH)
+        .scroller_width(SCROLLBAR_WIDTH)
+        .spacing(tokens.space.x1);
+
     scrollable::Scrollable::new(rows)
         .id(state.id.clone())
+        .direction(scrollable::Direction::Vertical(scrollbar))
         .width(Length::Fill)
         .height(Length::Fill)
         .on_scroll(move |viewport| (*wrap)(Message::Scrolled(viewport)))

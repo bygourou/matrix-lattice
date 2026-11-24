@@ -480,6 +480,16 @@ pub fn themes_defaults() -> Vec<StoredTheme> {
         .collect()
 }
 
+/// The three bundled themes, with the bundled theme `id` on and the two others off: the list of an
+/// account that applies one of them (a bundled theme is stored without its text).
+pub fn bundled_theme_on(id: &str) -> Vec<StoredTheme> {
+    let mut themes = themes_defaults();
+    for theme in &mut themes {
+        theme.enabled = theme.id == id;
+    }
+    themes
+}
+
 /// The bundled OLED theme on, then a user theme with a gradient on, then a user theme off.
 pub fn themes_enabled() -> Vec<StoredTheme> {
     let mut themes = themes_defaults();

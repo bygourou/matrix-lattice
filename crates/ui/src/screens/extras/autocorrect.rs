@@ -11,7 +11,7 @@
 use std::fmt;
 use std::time::Duration;
 
-use iced::widget::{column, row, scrollable, text};
+use iced::widget::{column, row, text};
 use iced::{Element, Length, Task};
 use lattice_core::api::extras::{
     AUTOCORRECT_DEFAULT_LANGUAGE, AUTOCORRECT_DEFAULT_SERVER, AUTOCORRECT_MAX_CHARS,
@@ -26,6 +26,7 @@ use crate::theme::Tokens;
 use crate::widgets::button;
 use crate::widgets::composer::{Decoration, MAX_DECORATIONS, Severity, Stroke};
 use crate::widgets::menu;
+use crate::widgets::scroll;
 use crate::widgets::text_field::text_field;
 use crate::widgets::toggle::toggle;
 
@@ -617,9 +618,14 @@ impl State {
         lines.push(self.rules_view(tokens));
         lines.push(self.ignored_view());
 
-        scrollable(column(lines).spacing(tokens.space.x4).width(Length::Fill))
-            .width(Length::Fill)
-            .into()
+        scroll::vertical(
+            column(lines)
+                .spacing(tokens.space.x4)
+                .padding([0.0, tokens.space.x4])
+                .width(Length::Fill),
+        )
+        .width(Length::Fill)
+        .into()
     }
 
     /// The API key: the field (secure), whether a key is stored, Save key and Remove key.

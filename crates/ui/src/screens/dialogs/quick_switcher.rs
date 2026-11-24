@@ -13,9 +13,7 @@ use iced::alignment::Vertical;
 use iced::keyboard::{self, Key, key::Named};
 use iced::widget::button::{self, Status};
 use iced::widget::text::Wrapping;
-use iced::widget::{
-    Space, button as button_widget, column, container, operation, row, scrollable, text,
-};
+use iced::widget::{Space, button as button_widget, column, container, operation, row, text};
 use iced::{Element, Length, Subscription, Task, widget};
 use lattice_core::api::rooms::{
     DirectoryRoom, Membership, RoomSummary, RoomsCmd, RoomsEvt, UserHit,
@@ -26,6 +24,7 @@ use crate::t;
 use crate::theme;
 use crate::widgets::avatar::Avatar;
 use crate::widgets::error_text::error_text;
+use crate::widgets::scroll;
 use crate::widgets::spinner;
 use crate::widgets::text_field::text_field;
 
@@ -354,9 +353,12 @@ impl State {
             list = list.push(error_text(t!("w6-quick-switcher-error")));
         }
 
-        column![Element::from(field), scrollable(list).width(Length::Fill)]
-            .spacing(tokens.space.x3)
-            .into()
+        column![
+            Element::from(field),
+            scroll::vertical(list).width(Length::Fill)
+        ]
+        .spacing(tokens.space.x3)
+        .into()
     }
 
     /// The task that gives the search field the keyboard focus. The app runs it when the

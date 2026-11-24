@@ -5,7 +5,7 @@
 
 use iced::Element;
 use lattice_core::api::rooms::{RoomsCmd, RoomsEvt};
-use lattice_core::api::timeline::{TimelineCmd, TimelineEvt};
+use lattice_core::api::timeline::{EventKey, TimelineCmd, TimelineEvt};
 use lattice_core::api::{Area, Command, ErrorKind, Event, EventId, ListDiff, RoomId};
 use ui::app;
 use ui::extensions::{ExtCtx, Extensions};
@@ -13,7 +13,7 @@ use ui::screens::call;
 use ui::screens::extras;
 use ui::screens::room::home;
 use ui::screens::room::live_share::Banner as LiveShareBanner;
-use ui::screens::room::{Message as RoomMessage, State, jump, tiles};
+use ui::screens::room::{Message as RoomMessage, State, actions, jump, tiles};
 
 use crate::fixtures::screens::auth;
 use crate::fixtures::screens::room as fixtures;
@@ -64,6 +64,7 @@ pub fn page() -> Page {
             "unread",
             "sharing",
             "sharing_error",
+            "react_picker",
         ],
         build,
     }
@@ -177,6 +178,13 @@ fn build(fixture: &str) -> Box<dyn PageView> {
                 let _ = state.update(RoomMessage::Date(jump::Message::Submit));
             }
         }
+        "react_picker" => {
+            state.open(fixtures::joined_room());
+            let _ = state.on_diff(ListDiff::Reset(fixtures::timeline()));
+            let _ = state.update(RoomMessage::Action(actions::Message::ReactMore(
+                react_target(),
+            )));
+        }
         "replaced" => {
             state.open(fixtures::joined_room());
             let mut rows = fixtures::timeline();
@@ -200,6 +208,15 @@ fn build(fixture: &str) -> Box<dyn PageView> {
     };
     page.drain();
     Box::new(page)
+}
+
+/// The React button of the message "Nice. I'll check the contrast of the badges." (`$8`), which is
+/// in view at the default scroll, so its bar and picker are drawn.
+fn react_target() -> actions::Target {
+    actions::Target {
+        room: RoomId::from(fixtures::ROOM_ID),
+        key: EventKey::Remote(EventId::from("$8")),
+    }
 }
 
 /// Answers every successor request the room queued with the fixture's successor, and returns the
@@ -501,5 +518,32 @@ mod tests {
             log.iter().any(|line| line.contains("WatchTyping")),
             "{log:?}"
         );
+    }
+
+    /// Presses the React button of [`react_target`], as the room view sends it.
+    fn press_react(page: &mut dyn PageView) {
+        page.update(&PageMsg::new(Msg::Room(RoomMessage::Action(
+            actions::Message::ReactMore(react_target()),
+        ))));
+    }
+
+    #[test]
+    fn react_opens_the_picker_as_a_popover_not_a_dialog() {
+        let mut page = build("default");
+        press_react(page.as_mut());
+        let out = harness::transcript_capped(page.as_mut(), None, 0).expect("dump");
+        // The search field's placeholder is not dumped (a text input dumps its value), so the
+        // footer hint stands for the picker.
+        assert!(out.contains("Choose an emoji"), "{out}");
+        assert!(!out.contains("Add reaction"), "{out}");
+    }
+
+    #[test]
+    fn react_again_closes_the_picker() {
+        let mut page = build("default");
+        press_react(page.as_mut());
+        press_react(page.as_mut());
+        let out = harness::transcript_capped(page.as_mut(), None, 0).expect("dump");
+        assert!(!out.contains("Choose an emoji"), "{out}");
     }
 }

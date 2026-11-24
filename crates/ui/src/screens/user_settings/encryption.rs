@@ -23,7 +23,7 @@ use lattice_core::api::settings::{
 use lattice_core::api::{Command, CryptoCmd, CryptoEvt, Event, RequestId};
 use serde_json::{Value, json};
 
-use super::{Intent, heading, line};
+use super::{Intent, heading, line, loading};
 use crate::screens::verification::Entry;
 use crate::t;
 use crate::theme::{self, Tokens};
@@ -560,11 +560,7 @@ impl State {
 
 /// The line shown while the crypto state is not known.
 fn loading_line<'a>(tokens: &Tokens) -> Element<'a, Message> {
-    line(
-        tokens,
-        tokens.colors.text_secondary,
-        t!("w11-encryption-loading"),
-    )
+    loading(tokens, t!("w11-encryption-loading"))
 }
 
 /// This device: verified, or not with the button that starts the verification when it is

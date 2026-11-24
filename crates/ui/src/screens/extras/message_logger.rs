@@ -3,7 +3,7 @@
 //! Clear log, which needs a second press. Shown only while the MessageLogger feature is on. A
 //! plain column in a scrollable. Colours and sizes come from the active tokens.
 
-use iced::widget::{column, scrollable, text};
+use iced::widget::{column, row, text};
 use iced::{Element, Length};
 
 use lattice_core::api::extras::{LOGGER_LIMIT_MAX, LOGGER_LIMIT_MIN};
@@ -12,6 +12,7 @@ use super::{LimitNote, Message, State};
 use crate::t;
 use crate::theme::Tokens;
 use crate::widgets::button;
+use crate::widgets::scroll;
 use crate::widgets::text_field::text_field;
 
 /// Renders the page: the intro, the two limit fields, the note on the last apply, the failure
@@ -96,11 +97,16 @@ pub fn view<'a>(state: &State, tokens: &Tokens) -> Element<'a, Message> {
                 .into(),
         );
     }
-    lines.push(clear_button(state));
+    lines.push(clear_button(state, tokens));
 
-    scrollable(column(lines).spacing(tokens.space.x4).width(Length::Fill))
-        .width(Length::Fill)
-        .into()
+    scroll::vertical(
+        column(lines)
+            .spacing(tokens.space.x4)
+            .padding([0.0, tokens.space.x4])
+            .width(Length::Fill),
+    )
+    .width(Length::Fill)
+    .into()
 }
 
 /// One limit field: its label above, the range under it, and Enter applies the limits.
@@ -116,14 +122,24 @@ fn limit_field<'a>(
         .into()
 }
 
-/// Clear log. The first press asks for the second one, which empties the log.
-fn clear_button<'a>(state: &State) -> Element<'a, Message> {
+/// Clear log. The first press asks for the second one, which empties the log; Cancel keeps the
+/// log and goes back to Clear log.
+fn clear_button<'a>(state: &State, tokens: &Tokens) -> Element<'a, Message> {
     if state.clear_confirming {
         let confirm = t!("w10-logger-confirm-clear");
-        button::labelled(
-            button::destructive_primary(&confirm, Some(Message::ConfirmClearLog)),
-            &confirm,
-        )
+        let cancel = t!("w11-logger-cancel-clear");
+        row![
+            button::labelled(
+                button::destructive_primary(&confirm, Some(Message::ConfirmClearLog)),
+                &confirm,
+            ),
+            button::labelled(
+                button::secondary(&cancel, Some(Message::CancelClearLog)),
+                &cancel,
+            ),
+        ]
+        .spacing(tokens.space.x2)
+        .into()
     } else {
         let clear = t!("w10-logger-clear");
         button::labelled(

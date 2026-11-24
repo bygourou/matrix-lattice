@@ -23,9 +23,23 @@ use crate::registry::{PageMsg, PageView};
 
 type Renderer = iced::Renderer;
 
+/// The window size `--size` asks for: dumps and shots then use exactly this size, as a real
+/// window would, instead of 800 px wide and as tall as the content.
+static WINDOW: std::sync::OnceLock<Size> = std::sync::OnceLock::new();
+
+/// Sets the window size of the headless modes (`--size WxH`). Only the first call counts.
+pub fn set_window(size: Size) {
+    let _ = WINDOW.set(size);
+}
+
+/// The window size `--size` set, if any.
+fn window() -> Option<Size> {
+    WINDOW.get().copied()
+}
+
 /// Logical size of the headless window, the same default as the windowed gallery's.
-fn viewport() -> Size {
-    Size::new(800.0, 600.0)
+pub(crate) fn viewport() -> Size {
+    window().unwrap_or(Size::new(800.0, 600.0))
 }
 
 #[cfg(test)]
@@ -145,6 +159,8 @@ struct Session {
     cache: Cache,
     size: Size,
     cursor: mouse::Cursor,
+    /// Whether a script moved the pointer: the shot then draws the hover states under it.
+    moved: bool,
     clipboard: MemClipboard,
     /// Nodes printed per tree before the `… N more` line; `0` prints all.
     max_lines: usize,
@@ -165,6 +181,7 @@ impl Session {
             cache: Cache::default(),
             size,
             cursor: mouse::Cursor::Available(centre),
+            moved: false,
             clipboard: MemClipboard::default(),
             max_lines: dump::DEFAULT_MAX_LINES,
         })
@@ -201,21 +218,38 @@ impl Session {
     /// their status (enabled, hovered, focused) from that event: until it is processed they
     /// draw in the `Disabled` style, so a shot must not be drawn without it.
     fn settle(&mut self, ui: &mut UserInterface<'_, PageMsg, Theme, Renderer>) {
-        let redraw = Event::Window(window::Event::RedrawRequested(Instant::now()));
+        // A first frame starts the animations (appear, hover fades), a second one a second later
+        // ends them, so a shot shows the settled state, as a user sees it.
+        let start = Instant::now();
         let mut messages = Vec::new();
-        let _ = ui.update(
-            std::slice::from_ref(&redraw),
-            mouse::Cursor::Unavailable,
-            &mut self.renderer,
-            &mut self.clipboard,
-            &mut messages,
-        );
+        let cursor = self.draw_cursor();
+        for now in [start, start + std::time::Duration::from_secs(1)] {
+            let redraw = Event::Window(window::Event::RedrawRequested(now));
+            let _ = ui.update(
+                std::slice::from_ref(&redraw),
+                cursor,
+                &mut self.renderer,
+                &mut self.clipboard,
+                &mut messages,
+            );
+        }
+    }
+
+    /// The cursor a shot is drawn with: where a script left the pointer, else none, so an
+    /// unscripted shot shows no hover state.
+    fn draw_cursor(&self) -> mouse::Cursor {
+        if self.moved {
+            self.cursor
+        } else {
+            mouse::Cursor::Unavailable
+        }
     }
 
     /// Moves the cursor to where a pointer move puts it, so the next event sees it there.
     fn follow(&mut self, event: &Event) {
         if let Event::Mouse(mouse::Event::CursorMoved { position }) = event {
             self.cursor = mouse::Cursor::Available(*position);
+            self.moved = true;
         }
     }
 

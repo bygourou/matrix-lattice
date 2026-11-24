@@ -1419,9 +1419,9 @@ fn card_header<'a>(title: String, back: bool) -> Element<'a, Message> {
     let bar = bar
         .push(
             text(title)
-                .size(tokens.font.size_body_md)
-                .font(fonts::weight(tokens.font.weight_medium))
-                .color(colors.text_secondary)
+                .size(tokens.font.size_heading_sm)
+                .font(fonts::weight(tokens.font.weight_semibold))
+                .color(colors.text_primary)
                 .wrapping(iced::widget::text::Wrapping::None)
                 .width(Length::Fill),
         )

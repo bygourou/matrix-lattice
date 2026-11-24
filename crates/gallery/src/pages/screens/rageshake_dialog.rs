@@ -166,6 +166,15 @@ mod tests {
     }
 
     #[test]
+    fn failed_fixture_shows_the_reason_before_the_send_button() {
+        // The status is at the top of the body, so it is seen without scrolling past the fields.
+        let out = dump("failed");
+        let reason = out.find("Failed to send logs").expect("reason in the dump");
+        let send = out.find("Send logs").expect("Send in the dump");
+        assert!(reason < send, "the reason comes after Send:\n{out}");
+    }
+
+    #[test]
     fn sent_fixture_logs_the_upload_redacted() {
         let mut page = build("sent");
         let log = page.take_log();

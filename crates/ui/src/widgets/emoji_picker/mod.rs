@@ -48,6 +48,19 @@ const FIELD_ID: &str = "w5-emoji-search";
 /// The waving hand, the emoji the skin tone swatches show.
 const HAND: &str = "\u{1F44B}";
 
+/// The quick reactions of Element, shown under "Frequently used" until the user has picked
+/// an emoji. Not stored: the list only holds what the user chose.
+const DEFAULT_RECENT: [&str; 8] = [
+    "\u{1F44D}",
+    "\u{1F44E}",
+    "\u{1F604}",
+    "\u{1F389}",
+    "\u{1F615}",
+    "\u{2764}\u{FE0F}",
+    "\u{1F680}",
+    "\u{1F440}",
+];
+
 /// A tab of the picker: the recent glyphs, or one group of the catalogue.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Category {
@@ -197,7 +210,8 @@ pub struct State {
 
 impl State {
     /// A picker showing the "Frequently used" tab, with the stored recent glyphs (checked by
-    /// [`recent::load`]) and the default skin tone. Its search field has the default id.
+    /// [`recent::load`]) or, when there are none, the default quick reactions; and the default
+    /// skin tone. Its search field has the default id.
     pub fn new(recent: &[String]) -> Self {
         Self::with_field_id(recent, field_id())
     }
@@ -412,12 +426,18 @@ impl State {
     fn rows(&self) -> Vec<Line> {
         let entries: Vec<Entry> = if data::is_blank(&self.query) {
             match self.category {
-                Category::Recent => self
-                    .recent
-                    .iter()
-                    .filter_map(|glyph| data::lookup(glyph))
-                    .map(|(emoji, glyph)| Entry::Standard(Cell { emoji, glyph }))
-                    .collect(),
+                Category::Recent => {
+                    let glyphs: Vec<&str> = if self.recent.is_empty() {
+                        DEFAULT_RECENT.to_vec()
+                    } else {
+                        self.recent.iter().map(String::as_str).collect()
+                    };
+                    glyphs
+                        .into_iter()
+                        .filter_map(data::lookup)
+                        .map(|(emoji, glyph)| Entry::Standard(Cell { emoji, glyph }))
+                        .collect()
+                }
                 Category::Group(group) => data::group(group)
                     .map(|emoji| Entry::Standard(Cell::of(emoji, self.tone)))
                     .collect(),
@@ -557,9 +577,30 @@ mod tests {
     }
 
     #[test]
-    fn an_empty_recent_tab_has_no_rows() {
+    fn an_empty_recent_tab_shows_the_default_quick_reactions() {
         let state = State::new(&[]);
-        assert!(state.list().items().is_empty());
+        let expected: Vec<&str> = DEFAULT_RECENT
+            .iter()
+            .filter_map(|glyph| data::lookup(glyph))
+            .map(|(_, canonical)| canonical)
+            .collect();
+        assert_eq!(
+            expected.len(),
+            DEFAULT_RECENT.len(),
+            "all are in the catalogue"
+        );
+        let shown: Vec<&str> = cells(&state).iter().map(|cell| cell.glyph).collect();
+        assert_eq!(shown, expected);
+        assert!(state.recent().is_empty(), "the defaults are not stored");
+    }
+
+    #[test]
+    fn stored_recent_glyphs_replace_the_defaults() {
+        let stored = vec![WAVING_HAND.to_owned()];
+        let state = State::new(&stored);
+        let shown: Vec<&str> = cells(&state).iter().map(|cell| cell.glyph).collect();
+        assert_eq!(shown.len(), 1);
+        assert_eq!(shown[0], WAVING_HAND);
     }
 
     #[test]

@@ -39,7 +39,7 @@ use crate::widgets::emoji_picker;
 use crate::widgets::media::lightbox::Picture;
 use crate::widgets::media::video_player::VideoClip;
 use crate::widgets::media::voice_tile::VoiceProgress;
-use crate::widgets::modal::{Dialog, modal};
+use crate::widgets::modal::modal;
 use crate::widgets::time::{format_day, local_zone, now_ms};
 use crate::widgets::virtual_list::{self, Anchor, Edge};
 
@@ -1095,7 +1095,18 @@ impl State {
         match message {
             Message::Action(actions::Message::ReactMore(target)) => {
                 self.actions.update(actions::Message::CloseMenu);
-                self.open_reaction_picker(target)
+                // The React button toggles the picker of its event: a press while it is open
+                // for that event closes it.
+                if self
+                    .reaction_picker
+                    .as_ref()
+                    .is_some_and(|(open, _)| *open == target)
+                {
+                    self.reaction_picker = None;
+                    Task::none()
+                } else {
+                    self.open_reaction_picker(target)
+                }
             }
             Message::ReactionPicker(message) => self.picker_update(message),
             Message::PickerEmoji(message) => {
@@ -1314,20 +1325,6 @@ impl State {
             Some(overlay) => stack(vec![content, overlay]).into(),
             None => content,
         };
-        let content = match self.reaction_picker.as_ref() {
-            Some((_, picker)) => {
-                let images = |mxc: &str| self.picker_emoji.image(mxc);
-                let body = emoji_picker::view(picker, &images)
-                    .map(|message| app::Message::Room(Message::ReactionPicker(message)));
-                let dialog = Dialog::new(t!("w11-reaction-picker-title"), body).close_button(true);
-                modal(
-                    content,
-                    dialog,
-                    Some(app::Message::Room(Message::CloseReactionPicker)),
-                )
-            }
-            None => content,
-        };
         match self.date_entry.as_ref() {
             Some(entry) => modal(
                 content,
@@ -1512,6 +1509,8 @@ impl State {
         let tile_actions = &self.actions;
         let highlighted = self.highlighted.as_ref();
         let surface = tokens.colors.bg_subtle_secondary;
+        let reaction_picker = self.reaction_picker.as_ref();
+        let picker_images = &self.picker_emoji;
         let row = move |item: &'a TimelineItem| -> Element<'a, app::Message> {
             let ctx = ExtCtx { extras, call };
             let tile = tile_state.view(item, &room.id, ext, &ctx);
@@ -1522,7 +1521,15 @@ impl State {
             };
             match &item.kind {
                 TimelineItemKind::Event(event) => {
-                    tile_actions.decorate(&room.id, event, tile, ext, &ctx)
+                    // The picker is drawn on the event it is open for, from its React button.
+                    let picker = reaction_picker
+                        .filter(|(target, _)| target.room == room.id && target.key == event.key)
+                        .map(|(_, picker)| {
+                            let images = |mxc: &str| picker_images.image(mxc);
+                            emoji_picker::view(picker, &images)
+                                .map(|message| app::Message::Room(Message::ReactionPicker(message)))
+                        });
+                    tile_actions.decorate_with_picker(&room.id, event, tile, ext, &ctx, picker)
                 }
                 TimelineItemKind::Virtual(_) => tile,
             }
@@ -3861,5 +3868,27 @@ mod tests {
             Command::Timeline(TimelineCmd::ToggleReaction { .. })
         )));
         assert!(state.reaction_picker.is_none());
+    }
+
+    #[test]
+    fn react_more_again_closes_picker_of_the_same_event() {
+        let mut state = State::default();
+        let _ = open_picker(&mut state);
+        let _ = state.update(Message::Action(actions::Message::ReactMore(target(
+            "$message",
+        ))));
+        assert!(state.reaction_picker.is_none());
+        assert!(toggled(&state.take_outbox()).is_empty());
+    }
+
+    #[test]
+    fn react_more_on_another_event_moves_picker() {
+        let mut state = State::default();
+        let _ = open_picker(&mut state);
+        let _ = state.update(Message::Action(actions::Message::ReactMore(target(
+            "$other",
+        ))));
+        let open = state.reaction_picker.as_ref().map(|(open, _)| open.clone());
+        assert_eq!(open, Some(target("$other")));
     }
 }

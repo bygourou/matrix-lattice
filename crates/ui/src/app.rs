@@ -15,7 +15,7 @@ use lattice_core::api::crypto::BackupStatus;
 use lattice_core::api::extras::{THEME_MAX_BYTES, ThemeText};
 use lattice_core::api::media::{MediaCmd, MediaEvt, MediaRef};
 use lattice_core::api::rooms::{
-    Member, Membership, NotificationItem, RoomSummary, SpaceChild, SpaceSummary,
+    Member, Membership, NotificationItem, RoomSummary, SpaceChild, SpaceScope, SpaceSummary,
 };
 use lattice_core::api::search::SearchCmd;
 use lattice_core::api::session::PresenceState;
@@ -81,6 +81,29 @@ const RECOVERY_KEY_FILE_NAME: &str = "recovery-key.txt";
 /// Width of the room and user settings dialogs (their tab list and tab body), in logical pixels.
 /// Element's settings dialogs are at most 980 px wide.
 const SETTINGS_WIDTH: f32 = 980.0;
+
+/// Share of the window width the settings dialogs take (Element's `90vw`).
+const SETTINGS_WIDTH_SHARE: f32 = 0.9;
+
+/// Share of the window height the settings dialogs take (Element's `80vh`).
+const SETTINGS_HEIGHT_SHARE: f32 = 0.8;
+
+/// Height of a settings dialog outside its body, in logical pixels: the glass ring, the box
+/// padding, the title row and the gap under it. Estimated from the tokens, with some slack.
+const SETTINGS_CHROME_HEIGHT: f32 = 160.0;
+
+/// The shortest body of a settings dialog, in logical pixels.
+const SETTINGS_MIN_BODY_HEIGHT: f32 = 320.0;
+
+/// The size of the room and user settings dialogs in a window of `window` logical pixels: the
+/// width is 90% of the window's, at most [`SETTINGS_WIDTH`]; the height is the body's, 80% of the
+/// window's less the dialog chrome, at least [`SETTINGS_MIN_BODY_HEIGHT`].
+fn settings_dialog_size(window: Size) -> Size {
+    let width = (window.width * SETTINGS_WIDTH_SHARE).min(SETTINGS_WIDTH);
+    let body = (window.height * SETTINGS_HEIGHT_SHARE - SETTINGS_CHROME_HEIGHT)
+        .max(SETTINGS_MIN_BODY_HEIGHT);
+    Size::new(width, body)
+}
 
 /// How often the presence is checked, and the period the resume detection measures against.
 const PRESENCE_TICK: Duration = Duration::from_secs(30);
@@ -368,6 +391,9 @@ pub struct App {
     window_focused: bool,
     /// Last known geometry of the main window, reported to the host on each change.
     window_geometry: WindowGeometry,
+    /// Last known size of the main window in logical pixels, maximised or not (the geometry
+    /// keeps the restored size while maximised).
+    window_size: Size,
     /// The unread count and highlight state last reported to the host.
     last_unread: Option<(u32, bool)>,
     /// The id of the next toast this app raises (toasts need unique ids).
@@ -618,6 +644,7 @@ impl App {
             height: init.height.round() as u32,
             maximised: init.maximised,
         };
+        let window_size = Size::new(init.width, init.height);
         let window_visible = !init.start_hidden;
         // The OS is asked only when there is a core (the real run): tests stay off the OS.
         let system_variant = if core.is_some() {
@@ -635,6 +662,7 @@ impl App {
             window_visible,
             window_focused: false,
             window_geometry,
+            window_size,
             last_unread: None,
             next_toast_id: 0,
             screen: Screen::default(),
@@ -1258,6 +1286,7 @@ impl App {
                 if size.width < 1.0 || size.height < 1.0 {
                     return Task::none();
                 }
+                self.window_size = size;
                 if !maximised {
                     self.window_geometry.width = size.width.round() as u32;
                     self.window_geometry.height = size.height.round() as u32;
@@ -1885,6 +1914,14 @@ impl App {
     fn search_intent(&mut self, intent: screens::search::Intent) -> Task<Message> {
         match intent {
             screens::search::Intent::OpenEvent { room, event } => self.open_event(room, event),
+            // The search closes first: the settings dialog is drawn over the shell.
+            screens::search::Intent::OpenIndexSettings => {
+                self.search.close();
+                self.open_intent(screens::shell::Intent::OpenUserSettingsAt(
+                    screens::user_settings::Section::Security,
+                ));
+                Task::none()
+            }
         }
     }
 
@@ -2657,10 +2694,35 @@ impl App {
         }
     }
 
-    /// Shows the notifications page of the right panel, and shows the panel when it is hidden:
-    /// the page takes its place, as the thread does. The panel is opened, never closed.
+    /// Shows the notifications page of the right panel, and shows the panel when it is hidden.
+    /// An open thread is closed: the thread is drawn first in the panel, so the page would be
+    /// hidden behind it. When the page is already shown, the bell closes the panel.
     fn open_notifications(&mut self) -> Task<Message> {
+        let page_shown = self.shell.right_panel_open()
+            && self.right_panel.page() == &screens::right_panel::Page::Notifications
+            && self.thread.key().is_none();
+        if page_shown {
+            return self
+                .shell
+                .update(screens::shell::Message::ToggleRightPanel)
+                .map(Message::Shell);
+        }
+        self.thread.close();
         self.open_right_panel_page(screens::right_panel::Message::OpenNotifications)
+    }
+
+    /// The title of the room list: the name of the selected space, "Home" when none is.
+    fn room_list_title(&self) -> String {
+        match self.spaces.scope() {
+            SpaceScope::Space(id) => self
+                .spaces
+                .spaces()
+                .iter()
+                .find(|space| &space.id == id)
+                .map(|space| space.name.clone())
+                .unwrap_or_else(|| t!("w6-spaces-home")),
+            SpaceScope::Home { .. } => t!("w6-spaces-home"),
+        }
     }
 
     /// Applies `message` to the right panel, and shows the panel when it is hidden (see
@@ -2859,6 +2921,7 @@ impl App {
                 Task::perform(pick, |paths| paths).then(read_theme_file)
             }
             screens::extras::Intent::PickThemeImage { blurred } => {
+                tracing::info!(blurred, "theme image: file dialog opened");
                 let pick = (self.host.pick_files)(t!("w10-themes-image-pick-title"));
                 Task::perform(pick, |paths| paths)
                     .then(move |paths| prepare_theme_image(paths, blurred))
@@ -4100,7 +4163,9 @@ impl App {
         let panes = screens::shell::Panes {
             space_bar_slots,
             user_menu,
-            room_list: self.room_list.view(&self.extensions, &ctx),
+            room_list: self
+                .room_list
+                .view(&self.extensions, &ctx, self.room_list_title()),
             room,
             right_panel: self.shell.right_panel_open().then(|| self.right_side()),
         };
@@ -4248,11 +4313,12 @@ impl App {
                     }
                 };
                 let mut dialog = Dialog::new(title, body).close_button(true);
-                if matches!(
-                    overlay,
-                    Overlay::RoomSettings | Overlay::UserSettings | Overlay::Extras
-                ) {
-                    dialog = dialog.width(SETTINGS_WIDTH);
+                match overlay {
+                    Overlay::RoomSettings | Overlay::UserSettings | Overlay::Extras => {
+                        let size = settings_dialog_size(self.window_size);
+                        dialog = dialog.width(size.width).body_height(size.height);
+                    }
+                    _ => {}
                 }
                 modal::modal(base, dialog, Some(Message::CloseOverlay))
             }
@@ -4293,6 +4359,7 @@ impl App {
                     extras: &self.extras,
                     call: &self.call,
                 },
+                self.room_list_title(),
             ),
             Screen::Room => {
                 let ctx = ExtCtx {
@@ -4675,6 +4742,7 @@ fn read_theme_file(paths: Vec<PathBuf>) -> Task<Message> {
 /// (`ImageStarted`), or that the dialog returned nothing (`ImageCancelled`). The result comes back
 /// as the Themes message `ImagePrepared`. A failed job is a read failure.
 fn prepare_theme_image(paths: Vec<PathBuf>, blurred: bool) -> Task<Message> {
+    tracing::info!(count = paths.len(), "theme image: dialog returned");
     let Some(path) = paths.into_iter().next() else {
         return Task::done(Message::Extras(screens::extras::Message::Themes(
             screens::extras::themes::Message::ImageCancelled,
@@ -4685,13 +4753,24 @@ fn prepare_theme_image(paths: Vec<PathBuf>, blurred: bool) -> Task<Message> {
     )))
     .then(move |_| {
         let path = path.clone();
+        tracing::info!("theme image: preparing started");
         let job = tokio::task::spawn_blocking(move || {
             crate::theme::custom::image::prepare_file(&path, blurred)
         });
         Task::perform(
             async move {
-                job.await
-                    .unwrap_or(Err(crate::theme::custom::image::PrepareError::Read))
+                let result = match job.await {
+                    Ok(result) => result,
+                    Err(err) => {
+                        tracing::warn!(%err, "theme image: preparing job did not finish");
+                        Err(crate::theme::custom::image::PrepareError::Read)
+                    }
+                };
+                match &result {
+                    Ok(_) => tracing::info!("theme image: prepared"),
+                    Err(err) => tracing::warn!(%err, "theme image: not prepared"),
+                }
+                result
             },
             |result| {
                 Message::Extras(screens::extras::Message::Themes(
@@ -9061,6 +9140,51 @@ mod tests {
             cmd,
             Command::Rooms(lattice_core::api::rooms::RoomsCmd::ListNotifications { .. })
         )));
+
+        // An open thread is closed: the page replaces it in the panel.
+        let mut app = shell_with_room(Host::default(), "!design:lattice.test");
+        app.room
+            .open(room_summary("!design:lattice.test", Membership::Joined));
+        let _ = app.open_thread(EventId::from("$root:lattice.test"));
+        assert!(app.thread.key().is_some());
+        let _ = app.update(Message::RoomList(
+            screens::room_list::Message::OpenNotifications,
+        ));
+        assert!(app.thread.key().is_none(), "the thread closes");
+        assert_eq!(
+            app.right_panel.page(),
+            &screens::right_panel::Page::Notifications
+        );
+        assert!(app.shell.right_panel_open());
+
+        // The bell pressed again closes the panel while the page is shown.
+        let _ = app.update(Message::RoomList(
+            screens::room_list::Message::OpenNotifications,
+        ));
+        assert!(!app.shell.right_panel_open(), "the bell toggles the panel");
+    }
+
+    #[test]
+    fn search_index_settings_opens_the_security_section() {
+        let (handle, mut endpoint) = CoreHandle::channel();
+        let mut app = App::with_host(Some(handle), Host::default());
+        app.screen = Screen::Shell;
+        app.display_prefs.ctrl_f_for_search = true;
+        let _ = sent(&mut endpoint);
+        let _ = app.update(Message::SearchShortcut);
+        assert!(app.search.is_open());
+
+        let _ = app.update(Message::Search(screens::search::Message::OpenIndexSettings));
+
+        assert!(!app.search.is_open(), "the search closes first");
+        assert!(app.user_settings.is_open());
+        assert!(
+            sent(&mut endpoint).iter().any(|cmd| matches!(
+                cmd,
+                Command::Rooms(lattice_core::api::rooms::RoomsCmd::GetIgnoredUsers { .. })
+            )),
+            "the Security section loads its data"
+        );
     }
 
     /// An Escape key press, as the window reports it.
@@ -9646,6 +9770,37 @@ mod tests {
         assert_eq!((geometry.width, geometry.height), (900, 700));
         assert_eq!((geometry.x, geometry.y), (Some(40), Some(30)));
         assert!(geometry.maximised);
+    }
+
+    #[test]
+    fn settings_dialog_size_follows_the_window() {
+        // 1920x1080: the width is capped at 980, the body is 80% less the chrome.
+        let full = settings_dialog_size(Size::new(1920.0, 1080.0));
+        assert_eq!(full.width, SETTINGS_WIDTH);
+        assert_eq!(full.height, 1080.0 * 0.8 - SETTINGS_CHROME_HEIGHT);
+
+        // 960x600: the width is 90% of the window, the body is floored.
+        let small = settings_dialog_size(Size::new(960.0, 600.0));
+        assert_eq!(small.width, 864.0);
+        assert_eq!(small.height, SETTINGS_MIN_BODY_HEIGHT);
+
+        // A window just wide enough for the cap keeps the cap.
+        assert_eq!(
+            settings_dialog_size(Size::new(1200.0, 1000.0)).width,
+            SETTINGS_WIDTH
+        );
+    }
+
+    #[test]
+    fn resize_while_maximised_updates_the_window_size() {
+        let mut app = App::new(None);
+        let _ = app.update(Message::WindowResized(
+            iced::Size::new(1920.0, 1080.0),
+            true,
+        ));
+        assert_eq!(app.window_size, iced::Size::new(1920.0, 1080.0));
+        let _ = app.update(Message::WindowResized(iced::Size::new(0.0, 0.0), true));
+        assert_eq!(app.window_size, iced::Size::new(1920.0, 1080.0));
     }
 
     #[test]

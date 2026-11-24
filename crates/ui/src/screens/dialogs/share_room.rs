@@ -10,7 +10,8 @@
 //! the room by its ID. The app builds the dialog with [`State::dialog`], writes what
 //! [`State::take_clipboard`] returns, and closes it on the [`Outcome`] it takes.
 
-use iced::widget::{Column, container, qr_code, text};
+use iced::alignment::Vertical;
+use iced::widget::{Column, Row, container, qr_code, text};
 use iced::{Color, Element, Length};
 use lattice_core::api::rooms::{RoomsCmd, RoomsEvt};
 use lattice_core::api::{Command, Event, RequestId, RoomId};
@@ -19,9 +20,13 @@ use crate::permalink;
 use crate::t;
 use crate::theme;
 use crate::widgets::modal::Dialog;
+use crate::widgets::spinner;
 
 /// Width of the dialog, in logical pixels.
 const DIALOG_WIDTH: f32 = 480.0;
+
+/// Side of the spinner shown while the link is created, in logical pixels.
+const SPINNER_SIZE: f32 = 16.0;
 
 /// Side of one module (square) of the QR code, in logical pixels.
 const QR_CELL_SIZE: f32 = 4.0;
@@ -239,12 +244,12 @@ impl State {
         self.clipboard = None;
     }
 
-    /// The link of the room, or nothing while it is not known.
+    /// The link of the room, or a spinner while it is not known.
     fn body(&self) -> Element<'_, Message> {
         let tokens = theme::active();
         let colors = &tokens.colors;
         let Some(link) = self.link.as_ref() else {
-            return Column::new().into();
+            return pending();
         };
         let mut body = Column::new()
             .width(Length::Fill)
@@ -275,6 +280,22 @@ impl State {
         }
         body.into()
     }
+}
+
+/// The body while the link is created: a spinner and what it waits for. The Copy link button is
+/// off until then, and this line says why.
+fn pending<'a>() -> Element<'a, Message> {
+    let tokens = theme::active();
+    Row::new()
+        .spacing(tokens.space.x2)
+        .align_y(Vertical::Center)
+        .push(spinner::spinner_static(SPINNER_SIZE))
+        .push(
+            text(t!("w11-share-room-creating"))
+                .size(tokens.font.size_body_sm)
+                .color(tokens.colors.text_secondary),
+        )
+        .into()
 }
 
 /// The sum of the channels of a colour: a rough measure of how light it is.

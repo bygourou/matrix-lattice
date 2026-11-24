@@ -2,7 +2,7 @@
 //! Shown only while the HideRoom feature is on. A plain column in a scrollable (the list is
 //! short). Colours and sizes come from the active tokens.
 
-use iced::widget::{column, row, scrollable, text};
+use iced::widget::{column, row, text};
 use iced::{Alignment, Element, Length};
 use lattice_core::api::extras::HiddenRoom;
 
@@ -10,6 +10,7 @@ use super::{Message, State};
 use crate::t;
 use crate::theme::Tokens;
 use crate::widgets::button;
+use crate::widgets::scroll;
 
 /// Renders the page: the intro, the failure line, then one row per hidden room, or the empty
 /// line when there is none.
@@ -49,9 +50,14 @@ pub fn view<'a>(state: &State, tokens: &Tokens) -> Element<'a, Message> {
                 .map(|hidden| room_row(tokens, hidden)),
         );
     }
-    scrollable(column(lines).spacing(tokens.space.x4).width(Length::Fill))
-        .width(Length::Fill)
-        .into()
+    scroll::vertical(
+        column(lines)
+            .spacing(tokens.space.x4)
+            .padding([0.0, tokens.space.x4])
+            .width(Length::Fill),
+    )
+    .width(Length::Fill)
+    .into()
 }
 
 /// One hidden room: its name, its room ID below in small text, and the Unhide button.

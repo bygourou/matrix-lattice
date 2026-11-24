@@ -18,7 +18,8 @@ pub mod security;
 pub mod sessions;
 pub mod voice;
 
-use iced::widget::{column, container, row, scrollable, text};
+use iced::alignment::Vertical;
+use iced::widget::{column, container, row, text};
 use std::path::PathBuf;
 
 use iced::{Color, Element, Length, Padding, Task};
@@ -31,6 +32,8 @@ use crate::screens::verification::Entry;
 use crate::t;
 use crate::theme::{self, Tokens, fonts};
 use crate::widgets::icon::Icon;
+use crate::widgets::scroll;
+use crate::widgets::spinner;
 use crate::widgets::tabs::{self, Tab};
 
 /// Width of the tab list, in logical pixels (Element's settings dialogs).
@@ -150,12 +153,12 @@ impl Section {
             Section::Encryption => Some(Icon::Lock),
             Section::Sessions => Some(Icon::Devices),
             Section::Appearance => Some(Icon::VisibilityOn),
-            Section::Desktop => None,
+            Section::Desktop => Some(Icon::Computer),
             Section::Voice => Some(Icon::MicOn),
-            Section::Keyboard => None,
-            Section::Labs => None,
+            Section::Keyboard => Some(Icon::Keyboard),
+            Section::Labs => Some(Icon::Explore),
             Section::Help => Some(Icon::Help),
-            Section::Extensions => None,
+            Section::Extensions => Some(Icon::Favourite),
         }
     }
 }
@@ -489,9 +492,12 @@ impl State {
             .iter()
             .map(|(section, label)| Tab::new(*section, label.as_str(), section.icon()))
             .collect();
-        let sidebar: Element<'a, app::Message> =
+        let sidebar: Element<'a, app::Message> = scroll::vertical(
             tabs::vertical(&items, &session.section, Message::Select)
-                .map(app::Message::UserSettings);
+                .map(app::Message::UserSettings),
+        )
+        .height(Length::Fill)
+        .into();
 
         let body: Element<'a, app::Message> = match session.section {
             Section::Account => session
@@ -565,9 +571,10 @@ impl State {
 
         row![
             container(sidebar).width(Length::Fixed(SIDEBAR_WIDTH)),
-            scrollable(
+            scroll::vertical(
                 container(body)
                     .padding(Padding {
+                        top: tokens.space.x2,
                         right: tokens.space.x4,
                         ..Padding::ZERO
                     })
@@ -596,6 +603,21 @@ fn heading<'a, M: 'a>(tokens: &Tokens, content: String) -> Element<'a, M> {
         .font(fonts::weight(tokens.font.weight_semibold))
         .color(tokens.colors.text_primary)
         .into()
+}
+
+/// Side of the spinner shown before a loading line, in logical pixels.
+const LOADING_SPINNER_SIZE: f32 = 16.0;
+
+/// A line shown while something loads: a spinner turning before the text, the text in
+/// secondary colour.
+fn loading<'a, M: 'a>(tokens: &Tokens, content: String) -> Element<'a, M> {
+    row![
+        spinner::spinner_static(LOADING_SPINNER_SIZE),
+        line(tokens, tokens.colors.text_secondary, content),
+    ]
+    .spacing(tokens.space.x2)
+    .align_y(Vertical::Center)
+    .into()
 }
 
 #[cfg(test)]

@@ -142,6 +142,8 @@ pub enum Message {
     Open(usize),
     /// Close the search and go back to the room.
     Close,
+    /// The link under the index line: open the settings where the local index is switched on.
+    OpenIndexSettings,
     /// A message of the results list (scrolling, measures).
     List(virtual_list::Message),
 }
@@ -157,6 +159,9 @@ pub enum Intent {
         /// The event of the hit.
         event: EventId,
     },
+    /// Open the user settings at the security section, where the search index is switched on.
+    /// The app closes the search first.
+    OpenIndexSettings,
 }
 
 impl State {
@@ -252,6 +257,7 @@ impl State {
             Message::LoadMore => self.load_more(),
             Message::Open(index) => self.open_hit(index),
             Message::Close => self.close(),
+            Message::OpenIndexSettings => self.intents.push(Intent::OpenIndexSettings),
             Message::List(message) => {
                 if let virtual_list::Message::Scrolled(viewport) = &message {
                     self.on_scroll(
@@ -327,11 +333,7 @@ impl State {
             .push(top)
             .push(scopes);
         if let Some(line) = index_line(self.index) {
-            page = page.push(
-                text(line)
-                    .size(tokens.font.size_body_sm)
-                    .color(colors.text_secondary),
-            );
+            page = page.push(index_notice(line, index_needs_settings(self.index)));
         }
         let body = match self.status() {
             Status::Idle => hint(t!("w11-search-idle")),
@@ -548,6 +550,33 @@ fn hint<'a>(line: String) -> Element<'a, Message> {
         .size(tokens.font.size_body_md)
         .color(tokens.colors.text_secondary)
         .into()
+}
+
+/// The line about the local index, with a link to the settings when the index is off or
+/// unreadable (`link`): the index is switched on there.
+fn index_notice<'a>(line: String, link: bool) -> Element<'a, Message> {
+    let tokens = theme::active();
+    let line = text(line)
+        .size(tokens.font.size_body_sm)
+        .color(tokens.colors.text_secondary);
+    if !link {
+        return line.into();
+    }
+    row![
+        line,
+        button::link(
+            &t!("w11-search-index-turn-on"),
+            Some(Message::OpenIndexSettings)
+        )
+    ]
+    .spacing(tokens.space.x2)
+    .align_y(iced::alignment::Vertical::Center)
+    .into()
+}
+
+/// Whether the index line has the link to the settings: the index is off, or unreadable.
+fn index_needs_settings(index: Option<IndexState>) -> bool {
+    matches!(index, Some(IndexState::Disabled | IndexState::Unreadable))
 }
 
 /// The line about the local index, `None` until the index state is known.
@@ -793,6 +822,27 @@ mod tests {
                 event: EventId::from("$event"),
             }]
         );
+    }
+
+    #[test]
+    fn index_settings_link_queues_the_intent() {
+        let mut state = State::default();
+        state.open(Some(room()));
+        let _ = state.take_outbox();
+        let _ = state.update(Message::OpenIndexSettings);
+        assert_eq!(state.take_intents(), vec![Intent::OpenIndexSettings]);
+    }
+
+    #[test]
+    fn index_settings_link_shows_when_the_index_is_off_or_unreadable() {
+        assert!(index_needs_settings(Some(IndexState::Disabled)));
+        assert!(index_needs_settings(Some(IndexState::Unreadable)));
+        assert!(!index_needs_settings(Some(IndexState::Idle)));
+        assert!(!index_needs_settings(Some(IndexState::Crawling {
+            rooms_done: 1,
+            rooms_total: 2,
+        })));
+        assert!(!index_needs_settings(None));
     }
 
     #[test]

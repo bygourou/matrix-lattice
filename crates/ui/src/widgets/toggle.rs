@@ -1,10 +1,14 @@
-//! Toggle switch (W5.3b): an on/off switch with its label. Without a handler the switch is
-//! disabled. Colours come from the tokens active when the switch is built.
+//! Toggle switch (W5.3b): an on/off switch with its label. The label takes the width on the
+//! left and the switch sits on the right edge, vertically centred with the label, as Element's
+//! settings do. Without a handler the switch is disabled. Colours come from the tokens active
+//! when the switch is built.
 //!
 //! Not keyboard reachable in iced 0.14: known gap, tracked in plan W5 5.13.
 
+use iced::alignment::Vertical;
 use iced::widget::toggler::{Status, Style, Toggler};
-use iced::{Background, Color, Element};
+use iced::widget::{row, text};
+use iced::{Background, Color, Element, Length};
 
 use crate::theme::{self, Tokens};
 
@@ -14,8 +18,8 @@ const BORDER_WIDTH: f32 = 1.0;
 /// Gap between the track and the knob, as a ratio of the track height.
 const PADDING_RATIO: f32 = 0.2;
 
-/// An on/off switch with `label` next to it. `on_toggle` gets the new state; `None` disables
-/// the switch.
+/// An on/off switch with `label` on its left, the switch on the right edge. `on_toggle` gets the
+/// new state; `None` disables the switch.
 pub fn toggle<'a, M: Clone + 'a>(
     label: impl Into<String>,
     is_on: bool,
@@ -24,14 +28,29 @@ pub fn toggle<'a, M: Clone + 'a>(
     let tokens = theme::active();
     let size = tokens.font.size_root;
     let spacing = tokens.space.x2;
+    let status = if on_toggle.is_some() {
+        Status::Active { is_toggled: is_on }
+    } else {
+        Status::Disabled { is_toggled: is_on }
+    };
+    let label_colour = style_colours(&tokens, status)
+        .text_color
+        .unwrap_or(tokens.colors.text_primary);
     let style_tokens = tokens.clone();
-    Toggler::new(is_on)
-        .label(label.into())
-        .text_size(size)
-        .spacing(spacing)
+    let switch = Toggler::new(is_on)
         .on_toggle_maybe(on_toggle)
-        .style(move |_, status| style_colours(&style_tokens, status))
-        .into()
+        .style(move |_, status| style_colours(&style_tokens, status));
+    row![
+        text(label.into())
+            .size(size)
+            .color(label_colour)
+            .width(Length::Fill),
+        switch,
+    ]
+    .spacing(spacing)
+    .align_y(Vertical::Center)
+    .width(Length::Fill)
+    .into()
 }
 
 /// The iced style of the switch in `status`: track, knob and label colours.

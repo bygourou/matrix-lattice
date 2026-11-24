@@ -3,7 +3,7 @@
 //! add dialog asks for a word and a look-back in days, opened from a room's menu. Colours, spacing
 //! and fonts come from the active tokens.
 
-use iced::widget::{column, row, scrollable, text};
+use iced::widget::{column, row, text};
 use iced::{Alignment, Element, Length};
 use lattice_core::api::extras::{SUBSCRIPTION_WORD_MAX_CHARS, SubscriptionMatch, SubscriptionWord};
 
@@ -11,6 +11,7 @@ use super::{AddNote, Message, SUBSCRIPTION_MAX_DAYS, State};
 use crate::t;
 use crate::theme::{self, fonts};
 use crate::widgets::button;
+use crate::widgets::scroll;
 use crate::widgets::text_field::text_field;
 use crate::widgets::time::{ClockFormat, full_timestamp, local_zone};
 
@@ -56,9 +57,14 @@ pub fn matches_view(state: &State, id: u64) -> Element<'_, Message> {
                 .map(|found| match_row(found, room_name.clone())),
         );
     }
-    scrollable(column(lines).spacing(tokens.space.x4).width(Length::Fill))
-        .width(Length::Fill)
-        .into()
+    scroll::vertical(
+        column(lines)
+            .spacing(tokens.space.x4)
+            .padding([0.0, tokens.space.x4])
+            .width(Length::Fill),
+    )
+    .width(Length::Fill)
+    .into()
 }
 
 /// One match: the sender (bold), the room and the time on one line, the body below, then Jump.

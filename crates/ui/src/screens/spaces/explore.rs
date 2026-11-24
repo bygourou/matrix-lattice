@@ -11,7 +11,7 @@
 
 use iced::alignment::Vertical;
 use iced::widget::text::Wrapping;
-use iced::widget::{Column, Row, Space, column, container, row, scrollable, text};
+use iced::widget::{Column, Row, Space, column, container, row, text};
 use iced::{Element, Length};
 use lattice_core::api::rooms::{RoomAccess, SpaceChild};
 
@@ -23,6 +23,7 @@ use crate::widgets::button::{self, Kind, Size};
 use crate::widgets::checkbox::checkbox;
 use crate::widgets::error_text::error_text;
 use crate::widgets::radio::radio_group;
+use crate::widgets::scroll;
 use crate::widgets::text_field::text_field;
 use crate::widgets::virtual_list;
 
@@ -171,7 +172,7 @@ fn picker(adding: &AddExisting) -> Element<'_, Message> {
         .spacing(tokens.space.x3)
         .height(Length::Fill)
         .push(filter)
-        .push(scrollable(rows).height(Length::Fill));
+        .push(scroll::vertical(rows).height(Length::Fill));
     if adding.failed {
         content = content.push(error_text(t!("w11-spaces-add-failed")));
     }

@@ -4,14 +4,19 @@
 //! error. An undisclosed poll
 //! shows no count at all until it ends; an ended poll highlights its winner(s).
 
+use iced::alignment::{Horizontal, Vertical};
 use iced::widget::{column, container, progress_bar, row, text};
-use iced::{Alignment, Background, Border, Element, Length, Theme};
+use iced::{Alignment, Background, Border, Element, Length, Padding, Theme};
 use lattice_core::api::RequestId;
 use lattice_core::api::timeline::{EventKey, Poll, PollAnswer, PollKind};
 
 use crate::t;
 use crate::theme::Tokens;
 use crate::widgets::button;
+use crate::widgets::icon::{Icon, icon};
+
+/// Width of the slot of an answer's count, right-aligned, in logical pixels.
+const COUNT_SLOT: f32 = 32.0;
 
 /// A vote sent and not yet shown by the poll.
 #[derive(Debug, Clone)]
@@ -119,10 +124,65 @@ pub fn is_winner(poll: &Poll, answer: &PollAnswer) -> bool {
 }
 
 /// The hint under the question: how many answers the user may pick, for a poll that allows more
-/// than one. `None` for a single-choice poll, and once the poll has ended.
-pub fn select_many_hint(poll: &Poll) -> Option<String> {
-    (poll.max_selections > 1 && !poll.ended)
-        .then(|| t!("w11-poll-select-many", count = poll.max_selections))
+/// than one. Once `choice` holds the maximum, the hint says why the other answers are off. `None`
+/// for a single-choice poll, and once the poll has ended.
+pub fn select_many_hint(poll: &Poll, choice: &[String]) -> Option<String> {
+    if poll.max_selections <= 1 || poll.ended {
+        return None;
+    }
+    if choice.len() as u64 >= poll.max_selections {
+        return Some(t!("w11-poll-max-reached", count = poll.max_selections));
+    }
+    Some(t!("w11-poll-select-many", count = poll.max_selections))
+}
+
+/// A picked answer: a filled accent box with a check mark, so the user's choice reads as chosen
+/// (the picked answer of a single-choice poll takes no vote when clicked again, and must not look
+/// disabled). `press` is `None` when the click would take nothing.
+fn picked_answer<'a>(label: &str, press: Option<Message>, tokens: &Tokens) -> Element<'a, Message> {
+    let colors = &tokens.colors;
+    let ink = colors.text_primary;
+    let surface = colors.bg_accent_subtle;
+    let hovered = colors.bg_accent_hovered;
+    let edge = colors.border_accent_primary;
+    let radius = tokens.radius.md;
+    let content = row![
+        icon(
+            Icon::Check,
+            tokens.font.size_body_md,
+            colors.icon_accent_primary
+        ),
+        text(label.to_owned())
+            .size(tokens.font.size_body_md)
+            .color(ink),
+    ]
+    .spacing(tokens.space.x2)
+    .align_y(Alignment::Center);
+    let content = container(content)
+        .height(Length::Fill)
+        .align_y(Vertical::Center);
+    iced::widget::button(content)
+        .width(Length::Shrink)
+        .height(button::MEDIUM)
+        .padding([0.0, tokens.space.x4])
+        .on_press_maybe(press)
+        .style(move |_: &Theme, status| {
+            let background = match status {
+                iced::widget::button::Status::Hovered => hovered,
+                _ => surface,
+            };
+            iced::widget::button::Style {
+                background: Some(Background::Color(background)),
+                text_color: ink,
+                border: Border {
+                    color: edge,
+                    width: 1.0,
+                    radius: radius.into(),
+                },
+                ..iced::widget::button::Style::default()
+            }
+        })
+        .into()
 }
 
 /// The marker under the question of a poll that was edited after it was sent.
@@ -150,7 +210,13 @@ pub fn view<'a>(
             .size(tokens.font.size_body_md)
             .color(colors.text_primary)
     ]
-    .spacing(tokens.space.x2);
+    .spacing(tokens.space.x2)
+    .width(Length::Fill)
+    // The counts keep a gap to the edge of the timeline.
+    .padding(Padding {
+        right: tokens.space.x2,
+        ..Padding::ZERO
+    });
     if let Some(marker) = edited_marker(poll) {
         lines = lines.push(
             text(marker)
@@ -158,7 +224,7 @@ pub fn view<'a>(
                 .color(colors.text_secondary),
         );
     }
-    if let Some(hint) = select_many_hint(poll) {
+    if let Some(hint) = select_many_hint(poll, choice) {
         lines = lines.push(
             text(hint)
                 .size(tokens.font.size_body_sm)
@@ -177,11 +243,11 @@ pub fn view<'a>(
             EventKey::Local(_) => None,
         };
         let option: Element<'a, Message> = if picked {
-            button::primary(&answer.text, press).into()
+            picked_answer(&answer.text, press, tokens)
         } else {
             button::secondary(&answer.text, press).into()
         };
-        let mut block = column![option].spacing(tokens.space.x1);
+        let mut block = column![option].spacing(tokens.space.x1).width(Length::Fill);
         if counted {
             let share = if total == 0 {
                 0.0
@@ -192,14 +258,21 @@ pub fn view<'a>(
                 .length(Length::Fill)
                 .girth(4.0);
             block = block.push(
+                // The count sits in a fixed slot: the bar takes the width left by the slot, so
+                // the count stays inside the tile.
                 row![
                     bar,
-                    text(votes.to_string())
-                        .size(tokens.font.size_body_sm)
-                        .color(colors.text_secondary),
+                    container(
+                        text(votes.to_string())
+                            .size(tokens.font.size_body_sm)
+                            .color(colors.text_secondary),
+                    )
+                    .width(Length::Fixed(COUNT_SLOT))
+                    .align_x(Horizontal::Right),
                 ]
                 .spacing(tokens.space.x2)
-                .align_y(Alignment::Center),
+                .align_y(Alignment::Center)
+                .width(Length::Fill),
             );
         }
         if is_winner(poll, answer) {
@@ -387,11 +460,23 @@ mod tests {
 
     #[test]
     fn select_many_hint_only_for_multi_choice_open_polls() {
-        assert_eq!(select_many_hint(&poll(1, false)), None);
-        assert_eq!(select_many_hint(&poll(2, true)), None);
+        assert_eq!(select_many_hint(&poll(1, false), &[]), None);
+        assert_eq!(select_many_hint(&poll(2, true), &[]), None);
         assert_eq!(
-            select_many_hint(&poll(3, false)),
+            select_many_hint(&poll(3, false), &picked(&["a"])),
             Some(t!("w11-poll-select-many", count = 3u64))
+        );
+    }
+
+    #[test]
+    fn select_many_hint_says_why_the_other_answers_are_off() {
+        assert_eq!(
+            select_many_hint(&poll(2, false), &picked(&["a", "b"])),
+            Some(t!("w11-poll-max-reached", count = 2u64))
+        );
+        assert_eq!(
+            select_many_hint(&poll(2, false), &picked(&["a"])),
+            Some(t!("w11-poll-select-many", count = 2u64))
         );
     }
 

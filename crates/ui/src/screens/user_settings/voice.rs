@@ -21,7 +21,7 @@ use lattice_core::api::settings::{
 use lattice_core::api::{Command, Event, RequestId};
 use serde_json::{Value, json};
 
-use super::{Intent, heading, line};
+use super::{Intent, heading, line, loading};
 use crate::host::{MediaDevice, MediaKind, MediaList};
 use crate::t;
 use crate::theme;
@@ -351,6 +351,18 @@ impl State {
     pub fn view(&self) -> Element<'_, Message> {
         let tokens = theme::active();
         let mut content: Vec<Element<'_, Message>> = vec![heading(&tokens, t!("w11-voice-group"))];
+        // The build cannot list devices for any kind at once: its line is shown once, here.
+        if self
+            .rows
+            .iter()
+            .any(|row| row.devices == Some(MediaList::Unsupported))
+        {
+            content.push(line(
+                &tokens,
+                tokens.colors.text_secondary,
+                t!("w11-voice-unsupported"),
+            ));
+        }
         if self.load_failed {
             content.push(line(
                 &tokens,
@@ -374,16 +386,9 @@ impl State {
 fn row_view<'a>(row: &'a Row, tokens: &theme::Tokens) -> Element<'a, Message> {
     let mut items: Vec<Element<'a, Message>> = vec![heading(tokens, label(row.kind))];
     match &row.devices {
-        None => items.push(line(
-            tokens,
-            tokens.colors.text_secondary,
-            t!("w11-voice-looking"),
-        )),
-        Some(MediaList::Unsupported) => items.push(line(
-            tokens,
-            tokens.colors.text_secondary,
-            t!("w11-voice-unsupported"),
-        )),
+        None => items.push(loading(tokens, t!("w11-voice-looking"))),
+        // The build's line is shown once, at the top of the tab.
+        Some(MediaList::Unsupported) => {}
         Some(MediaList::Failed(_)) => items.push(line(
             tokens,
             tokens.colors.text_critical_primary,

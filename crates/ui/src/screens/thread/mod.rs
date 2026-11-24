@@ -19,16 +19,17 @@ use crate::screens::message_dialogs::MessageRef;
 use crate::screens::room::{self, tiles};
 use crate::t;
 use crate::theme::{self, fonts};
-use crate::widgets::icon::{self, Icon};
+use crate::widgets::icon::{Icon, IconButtonSize, round_icon_button_labelled};
 use crate::widgets::media::lightbox::Picture;
 use crate::widgets::media::video_player::VideoClip;
+use crate::widgets::tooltip::Position;
 use crate::widgets::virtual_list::{self, Anchor, Edge};
 
 /// Events requested per backwards pagination of the thread.
 const PAGE_SIZE: u16 = 50;
 
-/// Side of the close button's icon, in logical pixels.
-const ICON_SIZE: f32 = 20.0;
+/// Height of the header, its bottom rule included (as the right panel's card header: 64 px).
+const HEADER_HEIGHT: f32 = 64.0;
 
 /// Thickness of the rule under the header, in logical pixels.
 const RULE_THICKNESS: f32 = 1.0;
@@ -499,25 +500,33 @@ impl State {
     }
 }
 
-/// The header of the thread: its title and the close button, over a 1 px rule as the right
-/// panel's header has. The title has the size and weight of the right panel's title.
+/// The header of the thread: its title and the close button, over a 1 px rule. It is the right
+/// panel's card header: 64 px, the title with the same size, weight and colour, the same round
+/// close button at the same place.
 fn header<'a>() -> Element<'a, app::Message> {
     let tokens = theme::active();
     let title = text(t!("w6-thread-title"))
-        .size(tokens.font.size_body_md)
-        .font(fonts::weight(tokens.font.weight_medium))
-        .color(tokens.colors.text_primary);
-    let close = icon::icon_button_labelled(
+        .size(tokens.font.size_heading_sm)
+        .font(fonts::weight(tokens.font.weight_semibold))
+        .color(tokens.colors.text_primary)
+        .wrapping(iced::widget::text::Wrapping::None)
+        .width(Length::Fill);
+    let close = round_icon_button_labelled(
         Icon::Close,
-        ICON_SIZE,
+        IconButtonSize::Small,
         Some(app::Message::Thread(Message::Close)),
         &t!("w6-thread-close"),
+        Position::Bottom,
     );
-    let bar = row![title, space().width(Length::Fill), close]
-        .spacing(tokens.space.x2)
-        .align_y(Vertical::Center)
-        .padding([tokens.space.x2, tokens.space.x4])
-        .width(Length::Fill);
+    let bar = container(
+        row![title, close]
+            .spacing(tokens.space.x3)
+            .align_y(Vertical::Center),
+    )
+    .width(Length::Fill)
+    .height(Length::Fixed(HEADER_HEIGHT - RULE_THICKNESS))
+    .padding([0.0, tokens.space.x4])
+    .align_y(Vertical::Center);
     let rule_colour = tokens.colors.separator_primary;
     let rule = container(
         space()

@@ -469,6 +469,18 @@ impl State {
         self.open && !self.busy() && picked
     }
 
+    /// The line under the search field, while Go is off for want of a person picked. Nothing
+    /// while a direct message opens or invites are sent: the spinner says why.
+    fn hint(&self) -> Option<String> {
+        if !self.open || self.busy() || self.can_go() {
+            return None;
+        }
+        Some(match self.mode {
+            Mode::Direct => t!("w11-start-dm-hint"),
+            Mode::Invite(_) => t!("w11-invite-hint"),
+        })
+    }
+
     /// Whether `request` is the one the direct message is opened with.
     fn is_opening(&self, request: RequestId) -> bool {
         self.opening
@@ -723,14 +735,16 @@ impl State {
         // In invite mode the label, the chips and the field form one group, so the label is
         // drawn here, above the chips, rather than by the field.
         let invite = matches!(self.mode, Mode::Invite(_));
-        let field = text_field(
+        let mut field = text_field(
             (!invite).then_some(search_label.as_str()),
             &self.query,
             placeholder.as_str(),
             Message::QueryChanged,
-        )
-        .id(field_id())
-        .on_submit(Message::Go);
+        );
+        if let Some(hint) = self.hint() {
+            field = field.help(&hint);
+        }
+        let field = field.id(field_id()).on_submit(Message::Go);
         let search: Element<'_, Message> = if invite {
             let mut group = Column::new().spacing(tokens.space.x1).push(
                 text(search_label.clone())
@@ -1484,6 +1498,45 @@ mod tests {
             picked_users(&state),
             vec![UserId::from("@carol:lattice.test")]
         );
+    }
+
+    #[test]
+    fn the_hint_shows_exactly_while_go_is_off() {
+        let mut state = answered("ann", vec![hit("@ann:lattice.test", Some("Ann"))]);
+        assert!(!state.can_go());
+        assert_eq!(
+            state.hint().as_deref(),
+            Some(t!("w11-start-dm-hint").as_str())
+        );
+        let _ = state.update(Message::Pick(UserId::from("@ann:lattice.test")));
+        assert!(state.can_go());
+        assert_eq!(state.hint(), None);
+        let _ = state.update(Message::Go);
+        assert!(state.busy());
+        assert_eq!(state.hint(), None, "the spinner says why Go is off");
+    }
+
+    #[test]
+    fn the_invite_hint_shows_until_someone_is_picked() {
+        let mut state = invite_answered(&[], "ann", ann_and_bob());
+        assert_eq!(
+            state.hint().as_deref(),
+            Some(t!("w11-invite-hint").as_str())
+        );
+        let _ = state.update(Message::Pick(UserId::from("@ann:lattice.test")));
+        assert_eq!(state.hint(), None);
+        let _ = state.update(Message::Unpick(UserId::from("@ann:lattice.test")));
+        assert!(state.hint().is_some());
+    }
+
+    #[test]
+    fn no_hint_while_the_dialog_is_closed() {
+        let mut state = State::default();
+        assert_eq!(state.hint(), None);
+        state.open();
+        assert!(state.hint().is_some());
+        state.cancel();
+        assert_eq!(state.hint(), None);
     }
 
     #[test]

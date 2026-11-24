@@ -18,13 +18,14 @@
 use iced::alignment::{Horizontal, Vertical};
 use iced::widget::button::{self as button_style, Status};
 use iced::widget::{
-    Button, Space, column, container, mouse_area, opaque, responsive, row, scrollable, stack, text,
+    Button, Space, column, container, mouse_area, opaque, responsive, row, stack, text,
 };
 use iced::{Background, Border, Color, Element, Length};
 
 use super::accessible;
 use super::button;
 use super::icon::{self, Icon};
+use super::motion;
 use super::tooltip::{Position, tooltip};
 use crate::t;
 use crate::theme::{self, Tokens, fonts};
@@ -59,6 +60,9 @@ pub struct Dialog<'a, M> {
     secondary: Option<(String, Option<M>)>,
     destructive_primary: bool,
     width: f32,
+    /// The height of the body when it is fixed (px); `None` keeps the body at most
+    /// [`BODY_MAX_HEIGHT`] tall.
+    body_height: Option<f32>,
     close_button: bool,
 }
 
@@ -72,6 +76,7 @@ impl<'a, M: Clone + 'a> Dialog<'a, M> {
             secondary: None,
             destructive_primary: false,
             width: DEFAULT_WIDTH,
+            body_height: None,
             close_button: false,
         }
     }
@@ -100,6 +105,14 @@ impl<'a, M: Clone + 'a> Dialog<'a, M> {
         self
     }
 
+    /// A fixed height for the body, in px, instead of the [`BODY_MAX_HEIGHT`] cap: the body
+    /// takes this height and is not wrapped in a scroll area, so it scrolls its own panes. For
+    /// the large settings dialogs.
+    pub fn body_height(mut self, height: f32) -> Self {
+        self.body_height = Some(height);
+        self
+    }
+
     /// Shows a close button in the title row. It sends the dismiss message of [`modal`].
     pub fn close_button(mut self, shown: bool) -> Self {
         self.close_button = shown;
@@ -123,7 +136,7 @@ pub fn modal<'a, M: Clone + 'a>(
     dialog: Dialog<'a, M>,
     on_dismiss: Option<M>,
 ) -> Element<'a, M> {
-    let boxed = opaque(dialog_box(dialog, on_dismiss.clone()));
+    let boxed = opaque(motion::appear(dialog_box(dialog, on_dismiss.clone())));
     let centred = container(boxed)
         .width(Length::Fill)
         .height(Length::Fill)
@@ -157,21 +170,18 @@ fn scrim_colour(tokens: &Tokens) -> Color {
     }
 }
 
-/// The dimmed layer over the base. Opaque, so the base gets no click.
+/// The dimmed layer over the base. Opaque, so the base gets no click. The colour fades in
+/// behind the layer ([`motion::backdrop`]).
 fn scrim<'a, M: Clone + 'a>(on_dismiss: Option<M>) -> Element<'a, M> {
     let colour = scrim_colour(&theme::active());
     let area = container(Space::new().width(Length::Fill).height(Length::Fill))
         .width(Length::Fill)
-        .height(Length::Fill)
-        .style(move |_| container::Style {
-            background: Some(Background::Color(colour)),
-            ..container::Style::default()
-        });
+        .height(Length::Fill);
     let layer: Element<'a, M> = match scrim_for(on_dismiss) {
         Scrim::Dismiss(message) => mouse_area(area).on_press(message).into(),
         Scrim::Block => area.into(),
     };
-    opaque(layer)
+    motion::backdrop(opaque(layer), colour)
 }
 
 /// The box: title row, body, buttons on the right, inside a glass ring. The ring is at most
@@ -198,13 +208,20 @@ fn dialog_box<'a, M: Clone + 'a>(dialog: Dialog<'a, M>, on_dismiss: Option<M>) -
         title.into()
     };
 
-    let body = container(
-        scrollable(dialog.body)
+    let body = match dialog.body_height {
+        // A fixed body is a large dialog (the settings) whose panes scroll on their own: a scroll
+        // area around them would add a second scrollbar.
+        Some(height) => container(dialog.body)
             .width(Length::Fill)
-            .height(Length::Shrink),
-    )
-    .width(Length::Fill)
-    .max_height(BODY_MAX_HEIGHT);
+            .height(Length::Fixed(height)),
+        None => container(
+            super::scroll::vertical(dialog.body)
+                .width(Length::Fill)
+                .height(Length::Shrink),
+        )
+        .width(Length::Fill)
+        .max_height(BODY_MAX_HEIGHT),
+    };
     let heading = column![header, body].spacing(space.x6);
     let content: Element<'a, M> =
         match button_row(dialog.secondary, dialog.primary, dialog.destructive_primary) {
@@ -405,6 +422,14 @@ mod tests {
         assert_eq!(dialog.button_labels(), ["Cancel", "Save"]);
         assert!(matches!(&dialog.primary, Some((label, None)) if label == "Save"));
         assert!(matches!(&dialog.secondary, Some((_, Some(0)))));
+    }
+
+    #[test]
+    fn dialog_body_height_is_unset_by_default() {
+        let plain: Dialog<'_, u8> = Dialog::new("t", text("b"));
+        assert_eq!(plain.body_height, None);
+        let tall: Dialog<'_, u8> = Dialog::new("t", text("b")).body_height(640.0);
+        assert_eq!(tall.body_height, Some(640.0));
     }
 
     #[test]
