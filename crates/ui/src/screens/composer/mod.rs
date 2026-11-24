@@ -344,6 +344,9 @@ pub enum Message {
     Emoji(EmojiMsg),
     /// The emoji button: opens the picker, or closes it when it is open.
     TogglePicker,
+    /// The emoji picker's popover closes: a press outside it, or Escape. The focus does not move
+    /// (a press on another field keeps its focus); see [`State::picker_update`] for Escape.
+    PickerClose,
     /// The attach button: opens the attach menu, or closes it when it is open.
     ToggleAttachMenu,
     /// The attach menu asks to be opened (`true`) or closed (`false`): by its trigger, or by a
@@ -991,6 +994,10 @@ impl State {
             Message::Picker(message) => self.picker_update(message),
             Message::Emoji(message) => self.emoji.update(message).map(Message::Emoji),
             Message::TogglePicker => self.toggle_picker(),
+            Message::PickerClose => {
+                self.picker = None;
+                Task::none()
+            }
             Message::ToggleAttachMenu => self.toggle_attach_menu(),
             Message::AttachMenu(open) => {
                 if open == self.attach_open {
@@ -1237,6 +1244,7 @@ impl State {
             &t!("w6-composer-emoji"),
             Position::Top,
         );
+        let emoji = self.emoji_popover(emoji, recording.is_none());
         let formatting_label = if self.show_formatting {
             t!("w11-composer-mode-plain")
         } else {
@@ -1324,13 +1332,6 @@ impl State {
                 .map(Message::Autocomplete)
                 .map(app::Message::Composer);
             stack = stack.push(popup);
-        }
-        if let Some(picker) = self.picker.as_ref().filter(|_| recording.is_none()) {
-            let images = |mxc: &str| self.emoji.image(mxc);
-            let panel = emoji_picker::view(picker, &images)
-                .map(Message::Picker)
-                .map(app::Message::Composer);
-            stack = stack.push(panel);
         }
         if self.show_formatting {
             // In rich mode the rich bar replaces the Markdown one (`rich_states` is `Some` only then).
@@ -1895,8 +1896,32 @@ impl State {
         }
     }
 
-    /// Opens the emoji picker above the composer with the saved recents and tone, or closes it.
-    /// Nothing opens while no room is open.
+    /// The emoji button as the anchor of the emoji picker: the picker opens as a popover of the
+    /// button, at its right edge (above it, as the composer is at the bottom of the window). The
+    /// picker is shown only when `shown` is set (not while recording).
+    fn emoji_popover<'a>(
+        &'a self,
+        button: Element<'a, app::Message>,
+        shown: bool,
+    ) -> Element<'a, app::Message> {
+        let picker = self.picker.as_ref().filter(|_| shown);
+        let images = |mxc: &str| self.emoji.image(mxc);
+        let content: Element<'a, app::Message> = match picker {
+            Some(picker) => emoji_picker::view(picker, &images)
+                .map(Message::Picker)
+                .map(app::Message::Composer),
+            None => Space::new().into(),
+        };
+        menu::popover_end(
+            button,
+            content,
+            picker.is_some(),
+            app::Message::Composer(Message::PickerClose),
+        )
+    }
+
+    /// Opens the emoji picker, as a popover of the emoji button, with the saved recents and tone,
+    /// or closes it. Nothing opens while no room is open.
     fn toggle_picker(&mut self) -> Task<Message> {
         if self.picker.take().is_some() {
             return self.focus_editor();
@@ -1934,7 +1959,13 @@ impl State {
     /// picker; the recents and a tone change are saved.
     fn picker_update(&mut self, message: emoji_picker::Message) -> Task<Message> {
         let Some(mut picker) = self.picker.take() else {
-            return Task::none();
+            // The popover and the picker both hear Escape: when the popover's close came first,
+            // the picker is already closed and the focus still returns to the editor.
+            return if matches!(message, emoji_picker::Message::Escape) {
+                self.focus_editor()
+            } else {
+                Task::none()
+            };
         };
         let tone_chosen = matches!(message, emoji_picker::Message::Tone(_));
         let mut task = picker.update(message).map(Message::Picker);
@@ -4424,6 +4455,47 @@ mod tests {
             closed.units() > 0,
             "closing the picker focuses the thread editor"
         );
+    }
+
+    #[test]
+    fn emoji_button_opens_the_picker_popover() {
+        let mut state = open();
+        let _ = state.update(Message::TogglePicker);
+        assert!(state.picker.is_some(), "the emoji button opens the picker");
+        let _ = state.update(Message::TogglePicker);
+        assert!(state.picker.is_none(), "a second press closes it");
+    }
+
+    #[test]
+    fn popover_close_closes_the_picker_without_moving_focus() {
+        let mut state = open();
+        let _ = state.update(Message::TogglePicker);
+        let closed = state.update(Message::PickerClose);
+        assert!(state.picker.is_none(), "a press outside closes the picker");
+        assert_eq!(
+            closed.units(),
+            0,
+            "a press outside keeps the focus where the press put it"
+        );
+    }
+
+    #[test]
+    fn escape_closes_the_picker_and_returns_focus_to_the_editor() {
+        let mut state = open();
+        let _ = state.update(Message::TogglePicker);
+        let _ = state.update(Message::PickerClose);
+        // The picker's own Escape arrives after the popover closed: the editor gets the focus.
+        let escaped = state.update(Message::Picker(emoji_picker::Message::Escape));
+        assert!(state.picker.is_none());
+        assert!(escaped.units() > 0, "Escape focuses the editor again");
+    }
+
+    #[test]
+    fn popover_close_is_ignored_while_no_picker_is_open() {
+        let mut state = open();
+        let closed = state.update(Message::PickerClose);
+        assert!(state.picker.is_none());
+        assert_eq!(closed.units(), 0);
     }
 
     #[test]

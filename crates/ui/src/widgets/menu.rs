@@ -134,16 +134,38 @@ impl ContextMenuState {
     }
 }
 
+/// The edge of the anchor a list lines up with, horizontally.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Align {
+    /// The list's left edge is the anchor's left edge (menus, the default).
+    Start,
+    /// The list's right edge is the anchor's right edge (a trigger at the right of a bar).
+    End,
+}
+
 /// Where a list of `size` goes in a window of `viewport`, for an `anchor` rectangle (the
-/// trigger, or a zero-size rectangle at the pointer).
+/// trigger, or a zero-size rectangle at the pointer), lined up at the start of the anchor.
+///
+/// See [`place_aligned`].
+pub fn place(anchor: Rectangle, size: Size, viewport: Size) -> Point {
+    place_aligned(anchor, size, viewport, Align::Start)
+}
+
+/// Where a list of `size` goes in a window of `viewport`, for an `anchor` rectangle, lined up at
+/// `align` with it.
 ///
 /// Vertically: [`ANCHOR_GAP`] below the anchor when it fits; otherwise [`ANCHOR_GAP`] above it
-/// when that fits; otherwise at the bottom of the window. Horizontally: at the anchor's left
-/// edge, moved left when it would leave the window. Every edge keeps [`EDGE_MARGIN`] from the
+/// when that fits; otherwise at the bottom of the window. Horizontally: at the anchor's left edge
+/// ([`Align::Start`]) or with its right edge on the anchor's right edge ([`Align::End`]), moved
+/// back inside the window when it would leave it. Every edge keeps [`EDGE_MARGIN`] from the
 /// window, so the list never touches it.
-pub fn place(anchor: Rectangle, size: Size, viewport: Size) -> Point {
+pub fn place_aligned(anchor: Rectangle, size: Size, viewport: Size, align: Align) -> Point {
     let max_x = viewport.width - size.width - EDGE_MARGIN;
-    let x = anchor.x.min(max_x).max(EDGE_MARGIN);
+    let left = match align {
+        Align::Start => anchor.x,
+        Align::End => anchor.x + anchor.width - size.width,
+    };
+    let x = left.min(max_x).max(EDGE_MARGIN);
     let below = (anchor.y + anchor.height + ANCHOR_GAP).max(EDGE_MARGIN);
     let fits_below = below + size.height + EDGE_MARGIN <= viewport.height;
     let above = anchor.y - ANCHOR_GAP - size.height;
@@ -222,12 +244,16 @@ pub fn menu_button<'a, M: Clone + 'a>(
         dismiss: on_toggle(false),
         on_open: None,
         max: Some(MENU_SIZE),
+        align: Align::Start,
+        close_on_release: true,
     })
 }
 
 /// Popover: `content` opens in a panel below `trigger` while `open` is set (flipped above it
-/// when it would leave the window). Escape, a press outside the panel and the trigger send
-/// `on_dismiss`; the trigger itself is the caller's to handle (its press may toggle `open`).
+/// when it would leave the window), lined up with the trigger's left edge. Escape, a press
+/// outside the panel and the trigger send `on_dismiss`; the trigger itself is the caller's to
+/// handle (its press may toggle `open`). A press in the panel does not close it: its content
+/// closes it (see [`popover_end`]).
 ///
 /// The panel has the look of the menus. The content is laid out at its own size, up to the
 /// window, so it may be larger than a menu. While `open` is not set, `content` is not drawn.
@@ -236,6 +262,29 @@ pub fn popover<'a, M: Clone + 'a>(
     content: impl Into<Element<'a, M>>,
     open: bool,
     on_dismiss: M,
+) -> Element<'a, M> {
+    popover_aligned(trigger, content, open, on_dismiss, Align::Start)
+}
+
+/// [`popover`], with the panel's right edge on the trigger's right edge: for a trigger at the
+/// right of a bar (the composer's emoji button). Past the window's left edge, the panel is moved
+/// back inside it.
+pub fn popover_end<'a, M: Clone + 'a>(
+    trigger: impl Into<Element<'a, M>>,
+    content: impl Into<Element<'a, M>>,
+    open: bool,
+    on_dismiss: M,
+) -> Element<'a, M> {
+    popover_aligned(trigger, content, open, on_dismiss, Align::End)
+}
+
+/// The popover of [`popover`] and [`popover_end`], lined up at `align`.
+fn popover_aligned<'a, M: Clone + 'a>(
+    trigger: impl Into<Element<'a, M>>,
+    content: impl Into<Element<'a, M>>,
+    open: bool,
+    on_dismiss: M,
+    align: Align,
 ) -> Element<'a, M> {
     let list = if open {
         motion::appear_from(panel(content.into()), OPEN_OFFSET, OPEN_DURATION)
@@ -249,6 +298,10 @@ pub fn popover<'a, M: Clone + 'a>(
         dismiss: on_dismiss,
         on_open: None,
         max: None,
+        align,
+        // A popover's content closes it itself (a pick sends its close message): a press in
+        // the panel, on a tab or a swatch, must not close it.
+        close_on_release: false,
     })
 }
 
@@ -269,6 +322,8 @@ pub fn context_menu<'a, M: Clone + 'a>(
         dismiss: on_close,
         on_open: Some(Box::new(on_open)),
         max: Some(MENU_SIZE),
+        align: Align::Start,
+        close_on_release: true,
     })
 }
 
@@ -387,6 +442,11 @@ struct Popover<'a, M> {
     on_open: Option<Box<dyn Fn(Point) -> M + 'a>>,
     /// The largest size the list is laid out in; `None` for the window.
     max: Option<Size>,
+    /// The edge of the anchor the list lines up with.
+    align: Align,
+    /// Whether a left release inside the list closes it. True for menus, whose chosen action
+    /// closes them; false for popovers, whose content decides when it closes.
+    close_on_release: bool,
 }
 
 impl<'a, M: Clone + 'a> Widget<M, Theme, Renderer> for Popover<'a, M> {
@@ -532,6 +592,8 @@ impl<'a, M: Clone + 'a> Widget<M, Theme, Renderer> for Popover<'a, M> {
             anchor,
             dismiss: self.dismiss.clone(),
             max: self.max,
+            align: self.align,
+            close_on_release: self.close_on_release,
         })))
     }
 }
@@ -546,6 +608,10 @@ struct PopoverOverlay<'a, 'b, M> {
     dismiss: M,
     /// The largest size of the list; `None` for the window.
     max: Option<Size>,
+    /// The edge of the anchor the list lines up with.
+    align: Align,
+    /// Whether a left release inside the list closes it (see [`Popover::close_on_release`]).
+    close_on_release: bool,
 }
 
 impl<M: Clone> overlay::Overlay<M, Theme, Renderer> for PopoverOverlay<'_, '_, M> {
@@ -555,7 +621,7 @@ impl<M: Clone> overlay::Overlay<M, Theme, Renderer> for PopoverOverlay<'_, '_, M
             .list
             .as_widget_mut()
             .layout(self.tree, renderer, &limits);
-        let position = place(self.anchor, node.size(), bounds);
+        let position = place_aligned(self.anchor, node.size(), bounds, self.align);
         layout::Node::with_children(bounds, vec![node.move_to(position)])
     }
 
@@ -619,8 +685,10 @@ impl<M: Clone> overlay::Overlay<M, Theme, Renderer> for PopoverOverlay<'_, '_, M
             shell,
             &layout.bounds(),
         );
-        // The list captures the release of a chosen action: close after its message.
-        if let Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) = event
+        // The list captures the release of a chosen action: a menu closes after its message. A
+        // popover stays open: its tabs and swatches capture the release too.
+        if self.close_on_release
+            && let Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) = event
             && shell.is_event_captured()
             && cursor.is_over(list_bounds)
         {
@@ -767,6 +835,64 @@ mod tests {
                 assert!(at.y >= margin, "top of {anchor:?}: {at:?}");
                 assert!(
                     at.y + list.height <= viewport.height - margin,
+                    "bottom of {anchor:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn end_alignment_puts_the_right_edge_on_the_anchor() {
+        let viewport = Size::new(800.0, 600.0);
+        let list = Size::new(200.0, 300.0);
+        let trigger = Rectangle::new(Point::new(400.0, 500.0), Size::new(80.0, 30.0));
+
+        // The panel's right edge is the trigger's right edge (480), so its left edge is 280.
+        // The trigger is low in the window: the panel flips above it, one gap up.
+        assert_eq!(
+            place_aligned(trigger, list, viewport, Align::End),
+            Point::new(280.0, 196.0)
+        );
+        // Start alignment is unchanged: the panel's left edge is the trigger's.
+        assert_eq!(
+            place_aligned(trigger, list, viewport, Align::Start),
+            Point::new(400.0, 196.0)
+        );
+        assert_eq!(place(trigger, list, viewport), Point::new(400.0, 196.0));
+
+        // Near the left edge, the panel would leave the window: it is moved back inside the margin.
+        let left = Rectangle::new(Point::new(10.0, 20.0), Size::new(30.0, 30.0));
+        assert_eq!(
+            place_aligned(left, list, viewport, Align::End),
+            Point::new(EDGE_MARGIN, 54.0)
+        );
+
+        // A pointer (zero width): the right edge of the list is at the pointer.
+        let pointer = Rectangle::new(Point::new(300.0, 20.0), Size::ZERO);
+        assert_eq!(
+            place_aligned(pointer, list, viewport, Align::End),
+            Point::new(100.0, 24.0)
+        );
+
+        // The end alignment keeps the margin from every window edge, as the start one does.
+        for &(x, y) in &[
+            (0.0, 0.0),
+            (790.0, 0.0),
+            (0.0, 590.0),
+            (790.0, 590.0),
+            (400.0, 300.0),
+        ] {
+            for size in [Size::ZERO, Size::new(10.0, 10.0), Size::new(400.0, 40.0)] {
+                let anchor = Rectangle::new(Point::new(x, y), size);
+                let at = place_aligned(anchor, list, viewport, Align::End);
+                assert!(at.x >= EDGE_MARGIN, "left of {anchor:?}: {at:?}");
+                assert!(
+                    at.x + list.width <= viewport.width - EDGE_MARGIN,
+                    "right of {anchor:?}"
+                );
+                assert!(at.y >= EDGE_MARGIN, "top of {anchor:?}: {at:?}");
+                assert!(
+                    at.y + list.height <= viewport.height - EDGE_MARGIN,
                     "bottom of {anchor:?}"
                 );
             }
