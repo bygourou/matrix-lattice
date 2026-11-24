@@ -17,8 +17,8 @@ pub fn none() -> BTreeSet<FeatureId> {
     BTreeSet::new()
 }
 
-/// Six features on: hide rooms, pinned rooms, custom themes, clean URLs, anonymised uploads and
-/// blur media.
+/// Seven features on: hide rooms, pinned rooms, custom themes, clean URLs, anonymised uploads,
+/// blur media and ghost mode.
 pub fn some_enabled() -> BTreeSet<FeatureId> {
     [
         FeatureId::HideRoom,
@@ -27,6 +27,7 @@ pub fn some_enabled() -> BTreeSet<FeatureId> {
         FeatureId::CleanUrls,
         FeatureId::AnonymiseUploads,
         FeatureId::BlurMedia,
+        FeatureId::GhostMode,
     ]
     .into_iter()
     .collect()
@@ -336,6 +337,14 @@ pub fn deleted_some() -> Vec<DeletedMessage> {
 /// The features on for the status pages: the StatusControl feature.
 pub fn status_control_on() -> BTreeSet<FeatureId> {
     [FeatureId::StatusControl].into_iter().collect()
+}
+
+/// The features on for the status pages with the ghost mode: the StatusControl and GhostMode
+/// features.
+pub fn status_and_ghost_on() -> BTreeSet<FeatureId> {
+    [FeatureId::StatusControl, FeatureId::GhostMode]
+        .into_iter()
+        .collect()
 }
 
 /// The features on for the GIF picker pages: the GifPicker feature.

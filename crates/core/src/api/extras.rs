@@ -38,11 +38,13 @@ pub enum FeatureId {
     AnonymiseUploads,
     /// Show the images and videos of the timeline blurred until they are clicked.
     BlurMedia,
+    /// Hide the activity: read receipts sent as private, no typing notifications, presence Offline.
+    GhostMode,
 }
 
 impl FeatureId {
     /// Every feature, in the order the UI lists them.
-    pub const ALL: [FeatureId; 14] = [
+    pub const ALL: [FeatureId; 15] = [
         FeatureId::HideRoom,
         FeatureId::PinRooms,
         FeatureId::RoomListSections,
@@ -57,6 +59,7 @@ impl FeatureId {
         FeatureId::CleanUrls,
         FeatureId::AnonymiseUploads,
         FeatureId::BlurMedia,
+        FeatureId::GhostMode,
     ];
 
     /// The stable key of the feature, as stored on disk.
@@ -76,6 +79,7 @@ impl FeatureId {
             Self::CleanUrls => "clean-urls",
             Self::AnonymiseUploads => "anonymise-uploads",
             Self::BlurMedia => "blur-media",
+            Self::GhostMode => "ghost-mode",
         }
     }
 

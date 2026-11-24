@@ -176,9 +176,10 @@ per crate. No new dependency.
   Already built in 6.3a2 (menu entry, `RoomsCmd` set_unread_flag in `rooms/actions.rs`, `RoomSummary.marked_unread`, room-list fixture); nothing to add.
 - [ ] **6.2 Message layouts** — Appearance tab: Modern (current), IRC, Message bubbles; stored
   like Element's `layout` setting (reference: `IRCLayout` / bubble CSS, docs/reference-map.md).
-- [ ] **6.3 Ghost mode** — quick toggle + Features entry: no read receipts (private ones instead),
+- [x] **6.3 Ghost mode** — quick toggle + Features entry: no read receipts (private ones instead),
   no typing notifications, presence offline/unavailable; reuse Element's settings where they exist.
   Hides only, never spoofs.
+  UI-only: `ghost_adjusted` prefs (receipts private, no typing) fan out from `push_display_prefs`; presence forced Offline in `applied_presence()` (StatusMode never written); toggle in the avatar menu (`GhostMenu`). Fail closed: until the features are first read, receipts are private and typing off; a failed refetch keeps the last known value. Contract change (W9-approved): `RoomsCmd::SetUnread` gained `private: bool`, the room list sets it from the effective prefs (room-list "Mark as read" no longer reads the account setting in core). Gaps: a request-less Features push during a pending toggle can flap presence once; nothing checked visually.
 - [x] **6.4 Clean URLs** — strip known tracking query parameters (utm_*, fbclid, gclid, si,
   igshid…) from links in outgoing messages (small built-in list).
   Pure fn in `ui/screens/extras/text_mods.rs` (the composer folder only grants composer/mod.rs), applied in the composer's `submit` for text, replies, threads and edits, not for HTML (rich text) and never for matrix.to; `si` is removed only on YouTube/Spotify hosts (and subdomains).

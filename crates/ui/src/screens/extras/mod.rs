@@ -46,6 +46,16 @@ use crate::widgets::menu;
 pub struct State {
     /// The enabled features, `None` until the core has answered the first read.
     features: Option<BTreeSet<FeatureId>>,
+    /// Whether the GhostMode feature is on, as the core last answered (or as toggled since). It is
+    /// kept when a refetch fails, so ghost mode never turns off silently.
+    ghost_on: bool,
+    /// Whether the core has answered the features since the shell was entered (`ghost_on` is then
+    /// the stored value).
+    ghost_known: bool,
+    /// The features read queued when the shell was entered, while it awaits its answer.
+    features_read: Option<RequestId>,
+    /// Whether that read failed: the features stay unread until a later answer.
+    features_failed: bool,
     /// The request awaited: the last `SetFeature`, whose failure is shown and reverted, or
     /// the refetch reverting it.
     pending: Option<RequestId>,
@@ -508,6 +518,7 @@ impl State {
     pub fn init(&mut self) {
         // A new session: nothing of the previous account's state is kept.
         self.features = None;
+        self.reset_ghost();
         self.autocorrect.reset();
         self.themes.init();
         self.pending = None;
@@ -553,8 +564,10 @@ impl State {
         self.status_latest = Some(status_read);
         let choices_read = RequestId::next();
         self.choices_latest = Some(choices_read);
+        let features_read = RequestId::next();
+        self.features_read = Some(features_read);
         self.outbox.push(Command::Extras(ExtrasCmd::GetFeatures {
-            request: RequestId::next(),
+            request: features_read,
         }));
         self.queue_hidden(|request| ExtrasCmd::GetHiddenRooms { request });
         self.queue_pinned(|request| ExtrasCmd::GetPinnedRooms { request });
@@ -641,19 +654,51 @@ impl State {
         self.blur_media_on() && self.blur_scope().blurs(is_dm)
     }
 
-    /// The presence the status mode forces now: none while the StatusControl feature is off.
+    /// Whether the GhostMode feature is on: our read receipts are private, our typing
+    /// notifications are not sent, and our presence is Offline. The last known value: off until
+    /// the core has answered, and kept when a later read fails.
+    pub fn ghost_mode_on(&self) -> bool {
+        self.ghost_on
+    }
+
+    /// Whether the GhostMode feature is not known yet: the features are not answered since the
+    /// shell was entered, and the read did not fail for good. The app then hides the activity
+    /// (see `App::ghost_hides_activity`).
+    pub fn ghost_unknown(&self) -> bool {
+        !self.ghost_known && !self.features_failed
+    }
+
+    /// Forgets the GhostMode state of the account: it is unknown again until the features are read.
+    fn reset_ghost(&mut self) {
+        self.ghost_on = false;
+        self.ghost_known = false;
+        self.features_read = None;
+        self.features_failed = false;
+    }
+
+    /// Whether the features are read: the switches of the features are usable only then.
+    pub fn features_loaded(&self) -> bool {
+        self.features.is_some()
+    }
+
+    /// The presence the features force now: Offline while the GhostMode feature is on, else the
+    /// status mode while the StatusControl feature is on, else none. The status mode is kept.
     fn applied_presence(&self) -> Option<(PresenceState, Option<String>)> {
-        if self.is_enabled(FeatureId::StatusControl) {
+        if self.ghost_mode_on() {
+            Some((PresenceState::Offline, None))
+        } else if self.is_enabled(FeatureId::StatusControl) {
             status::presence_of(self.status_mode)
         } else {
             None
         }
     }
 
-    /// Pushes the presence the StatusControl feature forces now (none when it is off), when the
-    /// feature was switched on or off since `was_on`.
-    fn status_feature_changed(&mut self, was_on: bool) {
-        if was_on != self.is_enabled(FeatureId::StatusControl) {
+    /// Pushes the presence the features force now, when the StatusControl or the GhostMode feature
+    /// was switched on or off since `status_was_on` and `ghost_was_on`.
+    fn presence_feature_changed(&mut self, status_was_on: bool, ghost_was_on: bool) {
+        if status_was_on != self.is_enabled(FeatureId::StatusControl)
+            || ghost_was_on != self.ghost_mode_on()
+        {
             self.intents
                 .push(Intent::ApplyPresence(self.applied_presence()));
         }
@@ -965,7 +1010,9 @@ impl State {
                 }
             }
             // An answer to an older toggle would undo a later one still in flight. The error
-            // stays until the next toggle: the refetch it queued is answered at once.
+            // stays until the next toggle: the refetch it queued is answered at once. A push
+            // (no request) always applies, even while a toggle is in flight: the core's state
+            // wins over the optimistic one.
             Event::Extras(ExtrasEvt::Features { request, enabled })
                 if request.is_none() || self.pending.is_none() || *request == self.pending =>
             {
@@ -973,12 +1020,18 @@ impl State {
                     self.pending = None;
                     self.reverting = false;
                 }
+                if request.is_some() && *request == self.features_read {
+                    self.features_read = None;
+                }
                 let status_on = self.is_enabled(FeatureId::StatusControl);
+                let ghost_on = self.ghost_mode_on();
                 let autocorrect_on = self.autocorrect_on();
                 let themes_on = self.is_enabled(FeatureId::Themes);
                 self.features = Some(enabled.iter().copied().collect());
+                self.ghost_on = enabled.contains(&FeatureId::GhostMode);
+                self.ghost_known = true;
                 self.leave_unavailable_page();
-                self.status_feature_changed(status_on);
+                self.presence_feature_changed(status_on, ghost_on);
                 if self.autocorrect_on() != autocorrect_on {
                     self.autocorrect.feature_changed(self.autocorrect_on());
                 }
@@ -1022,6 +1075,7 @@ impl State {
             // Logout: the next account starts from the automatic mode. Nothing is pushed, and
             // the answers still in flight are ignored (their requests are no longer the latest).
             Event::Session(SessionEvt::LoggedOut { .. }) => {
+                self.reset_ghost();
                 self.status_mode = StatusMode::Automatic;
                 self.status_pending = None;
                 self.status_latest = None;
@@ -1085,6 +1139,15 @@ impl State {
                         self.queue_pinned(|request| ExtrasCmd::GetPinnedRooms { request });
                     self.pinned_refetch = Some(refetch);
                 }
+            }
+            // The features read of the shell failed: the GhostMode state stays the last known one.
+            Event::Error {
+                area: Area::Extras,
+                request: Some(request),
+                ..
+            } if self.features_read == Some(*request) => {
+                self.features_read = None;
+                self.features_failed = true;
             }
             Event::Error {
                 area: Area::Extras,
@@ -1856,7 +1919,8 @@ impl State {
     /// Applies a switch optimistically and queues the change for the core.
     fn toggle(&mut self, feature: FeatureId, enabled: bool) {
         // The switches are disabled until the set is loaded.
-        let was_on = self.is_enabled(FeatureId::StatusControl);
+        let status_was_on = self.is_enabled(FeatureId::StatusControl);
+        let ghost_was_on = self.ghost_mode_on();
         let Some(set) = self.features.as_mut() else {
             return;
         };
@@ -1864,6 +1928,9 @@ impl State {
             set.insert(feature);
         } else {
             set.remove(&feature);
+        }
+        if feature == FeatureId::GhostMode {
+            self.ghost_on = enabled;
         }
         self.error = false;
         self.reverting = false;
@@ -1875,7 +1942,7 @@ impl State {
             enabled,
         }));
         self.leave_unavailable_page();
-        self.status_feature_changed(was_on);
+        self.presence_feature_changed(status_was_on, ghost_was_on);
     }
 
     /// Applies a section switch optimistically and queues the change for the core. Ignored
@@ -2913,6 +2980,117 @@ mod tests {
         assert_eq!(state.status_mode(), StatusMode::Automatic);
         assert!(state.take_outbox().is_empty());
         assert!(state.take_intents().is_empty());
+    }
+
+    #[test]
+    fn applied_presence_is_offline_while_ghost() {
+        let mut state = status_loaded();
+        let _ = state.update(Message::SetStatusMode(StatusMode::Busy));
+        let _ = state.take_outbox();
+        let _ = state.take_intents();
+        state.on_event(&features(&[FeatureId::StatusControl, FeatureId::GhostMode]));
+        assert_eq!(
+            state.take_intents(),
+            vec![Intent::ApplyPresence(Some((PresenceState::Offline, None)))]
+        );
+        assert_eq!(state.status_mode(), StatusMode::Busy);
+    }
+
+    #[test]
+    fn ghost_presence_is_offline_without_status_control() {
+        let mut state = loaded();
+        state.on_event(&features(&[FeatureId::GhostMode]));
+        assert_eq!(
+            state.applied_presence(),
+            Some((PresenceState::Offline, None))
+        );
+        assert_eq!(state.status_mode(), StatusMode::Automatic);
+    }
+
+    #[test]
+    fn ghost_toggle_pushes_apply_presence_both_ways() {
+        let mut state = loaded();
+        let _ = state.update(Message::Toggle(FeatureId::GhostMode, true));
+        let (_, feature, enabled) = only_set(&mut state);
+        assert_eq!((feature, enabled), (FeatureId::GhostMode, true));
+        assert_eq!(
+            state.take_intents(),
+            vec![Intent::ApplyPresence(Some((PresenceState::Offline, None)))]
+        );
+        let _ = state.update(Message::Toggle(FeatureId::GhostMode, false));
+        let (_, feature, enabled) = only_set(&mut state);
+        assert_eq!((feature, enabled), (FeatureId::GhostMode, false));
+        assert_eq!(state.take_intents(), vec![Intent::ApplyPresence(None)]);
+    }
+
+    #[test]
+    fn ghost_stays_on_when_the_features_cannot_be_read() {
+        let mut state = loaded();
+        state.on_event(&features(&[FeatureId::GhostMode]));
+        assert!(state.ghost_mode_on());
+        // A change of another feature fails, and so does the refetch that reverts it.
+        let _ = state.update(Message::Toggle(FeatureId::HideRoom, true));
+        let (request, _, _) = only_set(&mut state);
+        state.on_event(&Event::Error {
+            area: Area::Extras,
+            request: Some(request),
+            kind: lattice_core::api::ErrorKind::Network,
+        });
+        let refetch = match state.take_outbox().as_slice() {
+            [Command::Extras(ExtrasCmd::GetFeatures { request })] => *request,
+            other => panic!("expected one GetFeatures, got {other:?}"),
+        };
+        state.on_event(&Event::Error {
+            area: Area::Extras,
+            request: Some(refetch),
+            kind: lattice_core::api::ErrorKind::Network,
+        });
+        assert!(!state.features_loaded());
+        assert!(state.ghost_mode_on(), "the last known value is kept");
+    }
+
+    #[test]
+    fn ghost_is_unknown_until_the_features_are_read() {
+        let mut state = State::default();
+        state.init();
+        let read = state
+            .take_outbox()
+            .into_iter()
+            .find_map(|command| match command {
+                Command::Extras(ExtrasCmd::GetFeatures { request }) => Some(request),
+                _ => None,
+            })
+            .expect("init reads the features");
+        assert!(state.ghost_unknown());
+        assert!(!state.ghost_mode_on());
+
+        state.on_event(&Event::Extras(ExtrasEvt::Features {
+            request: Some(read),
+            enabled: vec![FeatureId::GhostMode],
+        }));
+        assert!(!state.ghost_unknown());
+        assert!(state.ghost_mode_on());
+    }
+
+    #[test]
+    fn ghost_is_off_when_the_read_fails_for_good() {
+        let mut state = State::default();
+        state.init();
+        let read = state
+            .take_outbox()
+            .into_iter()
+            .find_map(|command| match command {
+                Command::Extras(ExtrasCmd::GetFeatures { request }) => Some(request),
+                _ => None,
+            })
+            .expect("init reads the features");
+        state.on_event(&Event::Error {
+            area: Area::Extras,
+            request: Some(read),
+            kind: lattice_core::api::ErrorKind::Network,
+        });
+        assert!(!state.ghost_unknown());
+        assert!(!state.ghost_mode_on());
     }
 
     #[test]

@@ -34,6 +34,8 @@ w10-feature-anonymise-uploads = Anonymise uploads
 w10-feature-anonymise-uploads-description = Sends files under a random name and removes the metadata (EXIF, GPS, camera, author) from JPEG and PNG images.
 w10-feature-blur-media = Blur media
 w10-feature-blur-media-description = Images and videos stay blurred until you click them.
+w10-feature-ghost-mode = Ghost mode
+w10-feature-ghost-mode-description = Stops sending read receipts (private ones are sent instead), typing notifications and your online presence. Hides only, nothing is faked.
 
 ## Hide room (10.3)
 w10-hide-room = Hide room
@@ -266,6 +268,10 @@ w10-blur-media-scope-everywhere = Everywhere
 w10-blur-media-scope-non-dm = Everywhere except direct messages
 w10-blur-media-failed = Could not save the choice. Try again.
 w10-blur-media-click-to-show = Click to show
+
+## Ghost mode (6.3): the quick switch of the user menu
+w10-ghost-menu-on = Ghost mode: on — click to turn off
+w10-ghost-menu-off = Ghost mode: off — click to turn on
 
 ## Rageshake (M3)
 # Submit debug logs dialog. Element: bug_reporting keys (en_EN.json), except the cancel label.

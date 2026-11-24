@@ -787,6 +787,12 @@ impl State {
         }
     }
 
+    /// The account display settings the composer holds (the app's display prefs tests).
+    #[cfg(test)]
+    pub fn prefs(&self) -> DisplayPrefs {
+        self.prefs
+    }
+
     /// Sets the editor's default format to the Markdown preference, once no edit is in progress:
     /// a change made during an edit applies after it. Only the default changes: the text typed
     /// so far is sent in the format the editor has when the user sends it.

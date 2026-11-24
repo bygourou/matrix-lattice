@@ -137,6 +137,7 @@ fn feature_name(feature: FeatureId) -> String {
         FeatureId::CleanUrls => t!("w10-feature-clean-urls"),
         FeatureId::AnonymiseUploads => t!("w10-feature-anonymise-uploads"),
         FeatureId::BlurMedia => t!("w10-feature-blur-media"),
+        FeatureId::GhostMode => t!("w10-feature-ghost-mode"),
     }
 }
 
@@ -157,6 +158,7 @@ fn feature_description(feature: FeatureId) -> String {
         FeatureId::CleanUrls => t!("w10-feature-clean-urls-description"),
         FeatureId::AnonymiseUploads => t!("w10-feature-anonymise-uploads-description"),
         FeatureId::BlurMedia => t!("w10-feature-blur-media-description"),
+        FeatureId::GhostMode => t!("w10-feature-ghost-mode-description"),
     }
 }
 

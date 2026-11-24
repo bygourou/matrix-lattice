@@ -196,6 +196,12 @@ impl State {
         self.tiles.set_prefs(prefs, self.list.items());
     }
 
+    /// Whether the thread sends its read receipts as public ones (the app's display prefs).
+    #[cfg(test)]
+    pub fn send_read_receipts(&self) -> bool {
+        self.send_read_receipts
+    }
+
     /// Tells the thread's rows whether its pictures and videos are blurred until clicked (the
     /// BlurMedia mod, for the room of the thread).
     pub fn set_blur(&mut self, on: bool) {

@@ -30,6 +30,8 @@ w10-feature-anonymise-uploads = Anonymiser les envois
 w10-feature-anonymise-uploads-description = Envoie les fichiers sous un nom aléatoire et retire les métadonnées (EXIF, GPS, appareil, auteur) des images JPEG et PNG.
 w10-feature-blur-media = Flouter les médias
 w10-feature-blur-media-description = Les images et les vidéos restent floutées jusqu’à ce que vous cliquiez dessus.
+w10-feature-ghost-mode = Mode fantôme
+w10-feature-ghost-mode-description = N’envoie plus d’accusés de lecture publics (des accusés privés sont envoyés à la place), ni les notifications de saisie, ni votre présence en ligne. Cache seulement, rien n’est simulé.
 
 ## Masquer un salon (10.3)
 w10-hide-room = Masquer le salon
@@ -233,6 +235,10 @@ w10-blur-media-scope-everywhere = Partout
 w10-blur-media-scope-non-dm = Partout sauf les messages privés
 w10-blur-media-failed = Impossible d’enregistrer le choix. Réessayez.
 w10-blur-media-click-to-show = Cliquer pour afficher
+
+## Ghost mode (6.3) : le raccourci du menu utilisateur
+w10-ghost-menu-on = Mode fantôme : activé — cliquer pour désactiver
+w10-ghost-menu-off = Mode fantôme : désactivé — cliquer pour activer
 
 ## Rageshake (M3)
 # Boîte de dialogue d’envoi des journaux de débogage. Element : clés bug_reporting (en_EN.json), sauf le libellé d’annulation.
