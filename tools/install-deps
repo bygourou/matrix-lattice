@@ -28,7 +28,8 @@ case "$(uname -s)" in
         libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev
         gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-libav)
       $calls && pkgs+=(libva-dev)
-      $print_only || run sudo apt-get update
+      # A third-party repository failing (e.g. a renamed PPA) must not stop the install.
+      $print_only || run sudo apt-get update || echo "apt-get update reported errors (see above); continuing" >&2
       run sudo apt-get install -y "${pkgs[@]}"
       # Distro clang is too old on Ubuntu 24.04 (18): the LLVM project's apt repository.
       if $calls && ! command -v clang++-21 >/dev/null; then
