@@ -9,7 +9,7 @@ use iced::alignment::Vertical;
 use iced::widget::{column, row, text};
 use iced::{Element, Length};
 use lattice_core::api::rooms::{RoomAliases, RoomSettings, RoomsCmd, RoomsEvt};
-use lattice_core::api::{Command, Event, RequestId, RoomId, UserId};
+use lattice_core::api::{Command, Event, MxcUri, RequestId, RoomId, UserId};
 
 use super::{Load, heading, labelled, line};
 use crate::t;
@@ -30,6 +30,8 @@ struct Settings {
     topic: Option<String>,
     /// Whether the room has an avatar.
     has_avatar: bool,
+    /// The address of the room avatar, `None` when unset or not yet known after an upload.
+    avatar: Option<MxcUri>,
     /// Whether the URL previews are on.
     url_previews: bool,
 }
@@ -40,6 +42,7 @@ impl From<&RoomSettings> for Settings {
             name: settings.name.clone(),
             topic: settings.topic.clone(),
             has_avatar: settings.avatar.is_some(),
+            avatar: settings.avatar.clone(),
             url_previews: settings.url_previews,
         }
     }
@@ -52,8 +55,8 @@ enum Undo {
     Name(Option<String>),
     /// The topic before a change.
     Topic(Option<String>),
-    /// Whether the room had an avatar before a change.
-    Avatar(bool),
+    /// Whether the room had an avatar, and its address, before a change.
+    Avatar(bool, Option<MxcUri>),
     /// Whether the URL previews were on before a change.
     UrlPreviews(bool),
     /// Whether an address was local before a change.
@@ -70,7 +73,7 @@ impl Undo {
         match (self, other) {
             (Undo::Name(_), Undo::Name(_))
             | (Undo::Topic(_), Undo::Topic(_))
-            | (Undo::Avatar(_), Undo::Avatar(_))
+            | (Undo::Avatar(..), Undo::Avatar(..))
             | (Undo::UrlPreviews(_), Undo::UrlPreviews(_))
             | (Undo::Canonical(_), Undo::Canonical(_)) => true,
             (Undo::Local(alias, _), Undo::Local(other, _))
@@ -250,7 +253,10 @@ impl State {
                 self.edit_settings(
                     out,
                     |request, room| Command::Rooms(RoomsCmd::RemoveRoomAvatar { request, room }),
-                    |settings| Undo::Avatar(std::mem::replace(&mut settings.has_avatar, false)),
+                    |settings| {
+                        let had = std::mem::replace(&mut settings.has_avatar, false);
+                        Undo::Avatar(had, settings.avatar.take())
+                    },
                 );
             }
             // Not gated by the power levels: see `general_event` in `mod.rs`.
@@ -299,7 +305,10 @@ impl State {
                     data,
                 })
             },
-            |settings| Undo::Avatar(std::mem::replace(&mut settings.has_avatar, true)),
+            |settings| {
+                let had = std::mem::replace(&mut settings.has_avatar, true);
+                Undo::Avatar(had, settings.avatar.clone())
+            },
         );
     }
 
@@ -521,9 +530,10 @@ impl State {
         match undo {
             Undo::Name(name) => self.with_settings(|settings| settings.name = name),
             Undo::Topic(topic) => self.with_settings(|settings| settings.topic = topic),
-            Undo::Avatar(has_avatar) => {
-                self.with_settings(|settings| settings.has_avatar = has_avatar);
-            }
+            Undo::Avatar(has_avatar, avatar) => self.with_settings(|settings| {
+                settings.has_avatar = has_avatar;
+                settings.avatar = avatar;
+            }),
             Undo::UrlPreviews(enabled) => {
                 self.with_settings(|settings| settings.url_previews = enabled);
             }
@@ -731,7 +741,10 @@ fn editable<'a>(field: TextField<'a, Message>, may: bool) -> TextField<'a, Messa
 /// The avatar, with the buttons to change and remove it.
 fn avatar_row<'a>(settings: &Settings, may: bool, room: &RoomId) -> Element<'a, Message> {
     let tokens = theme::active();
-    let avatar = Avatar::new(room.as_str(), None).size(64.0).view();
+    let avatar = Avatar::new(room.as_str(), None)
+        .mxc(settings.avatar.as_ref())
+        .size(64.0)
+        .view();
     let mut buttons: Vec<Element<'a, Message>> = vec![
         button::secondary(
             &t!("w6-room-settings-avatar-change"),

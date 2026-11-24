@@ -4249,19 +4249,22 @@ impl App {
         };
         // The user menu: our name and avatar, then the extension items after the built-in ones
         // and the extension badges over the avatar.
-        let (user_id, name, extra_items, badges) = match &self.own_user {
+        let (user_id, name, avatar, extra_items, badges) = match &self.own_user {
             Some(user) => {
                 let target = UserMenuTarget { user: user.clone() };
                 (
                     user.as_str(),
                     self.own_name.as_deref(),
+                    self.own_avatar.as_ref(),
                     self.extensions.user_menu.menu_items(&ctx, &target),
                     self.extensions.user_avatar.views(&ctx, &target),
                 )
             }
-            None => ("", None, Vec::new(), Vec::new()),
+            None => ("", None, None, Vec::new(), Vec::new()),
         };
-        let user_menu = self.shell.user_menu(user_id, name, extra_items, badges);
+        let user_menu = self
+            .shell
+            .user_menu(user_id, name, avatar, extra_items, badges);
         let panes = screens::shell::Panes {
             space_bar_slots,
             user_menu,

@@ -6,6 +6,7 @@ use iced::alignment::{Horizontal, Vertical};
 use iced::widget::button as iced_button;
 use iced::widget::{Space, column, container, mouse_area, opaque, row, stack, text};
 use iced::{Background, Border, Color, Element, Length, Padding, mouse};
+use lattice_core::api::MxcUri;
 
 use super::{Banner, Message, Panes, Splitter, State};
 use crate::app;
@@ -163,6 +164,7 @@ pub(super) fn user_menu<'a>(
     open: bool,
     user_id: &str,
     name: Option<&str>,
+    avatar: Option<&MxcUri>,
     extra_items: Vec<MenuItem>,
     badges: Vec<Element<'a, app::Message>>,
 ) -> Element<'a, app::Message> {
@@ -172,6 +174,7 @@ pub(super) fn user_menu<'a>(
     let radius = tokens.radius.full;
 
     let avatar: Element<'a, app::Message> = Avatar::new(user_id, name)
+        .mxc(avatar)
         .size(USER_MENU_AVATAR_SIZE)
         .view();
     let face: Element<'a, app::Message> = if badges.is_empty() {

@@ -127,8 +127,13 @@ fn row_button<'a>(
         Leading::Glyph(glyph) => {
             content = content.push(text(glyph.as_str()).size(tokens.font.size_body_lg));
         }
-        Leading::Avatar { id, name } => {
-            content = content.push(Avatar::new(id, name.as_deref()).size(AVATAR_PX).view());
+        Leading::Avatar { id, name, mxc } => {
+            content = content.push(
+                Avatar::new(id, name.as_deref())
+                    .mxc(mxc.as_ref())
+                    .size(AVATAR_PX)
+                    .view(),
+            );
         }
     }
     let mut lines = Column::new().push(
