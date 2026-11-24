@@ -458,8 +458,15 @@ pub enum CryptoEvt {
         /// The request being answered.
         request: RequestId,
     },
-    /// Answer to `RecoverWithKey`: secrets imported.
+    /// Answer to `RecoverWithKey`: secrets imported and this device is verified.
     Recovered {
+        /// The request being answered.
+        request: RequestId,
+    },
+    /// Answer to `RecoverWithKey` when the secrets were imported (backup unlocked) but this device
+    /// is still not verified: the key storage does not hold the account's cross-signing keys. The
+    /// UI should offer to reset the identity.
+    RecoveredUnverified {
         /// The request being answered.
         request: RequestId,
     },
