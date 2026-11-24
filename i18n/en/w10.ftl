@@ -28,6 +28,8 @@ w10-feature-autocorrect = Autocorrect
 w10-feature-autocorrect-description = Spelling and grammar checks in the composer, using a LanguageTool server.
 w10-feature-themes = Custom themes
 w10-feature-themes-description = Apply and stack custom themes: bundled, imported, or generated from an image.
+w10-feature-clean-urls = Clean URLs
+w10-feature-clean-urls-description = Removes tracking parameters (utm_*, fbclid, gclid…) from the links in the messages you send.
 
 ## Hide room (10.3)
 w10-hide-room = Hide room

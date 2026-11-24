@@ -15,6 +15,7 @@ pub mod settings;
 pub mod status;
 pub mod subscription_page;
 pub mod subscriptions;
+pub mod text_mods;
 pub mod themes;
 
 use std::collections::{BTreeSet, HashMap};
@@ -677,6 +678,12 @@ impl State {
     /// Whether the Autocorrect feature is on.
     pub fn autocorrect_on(&self) -> bool {
         self.is_enabled(FeatureId::Autocorrect)
+    }
+
+    /// Whether the CleanUrls feature is on: the links of the messages sent lose their tracking
+    /// parameters.
+    pub fn clean_urls_on(&self) -> bool {
+        self.is_enabled(FeatureId::CleanUrls)
     }
 
     /// Whether the native spellcheck of the composers is turned off: only while Autocorrect is on,

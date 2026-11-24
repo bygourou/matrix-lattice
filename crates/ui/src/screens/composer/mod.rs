@@ -189,6 +189,8 @@ pub struct State {
     /// Whether the native speller marks the misspelled words. Off while another source of
     /// spelling marks them (see [`State::set_native_spelling`]).
     native_spelling: bool,
+    /// Whether the Clean URLs mod is on (see [`State::set_clean_urls`]).
+    clean_urls: bool,
     /// The file name of each `SendAttachment` not answered yet, by its request. A refused one
     /// gets a notice naming the file (see [`State::on_event`]).
     attachment_requests: HashMap<RequestId, String>,
@@ -310,6 +312,7 @@ impl State {
             external_popup: None,
             text_revision: 0,
             native_spelling: true,
+            clean_urls: false,
             attachment_requests: HashMap::new(),
             recording: None,
         }
@@ -1748,6 +1751,12 @@ impl State {
         self.editor.text()
     }
 
+    /// Turns the Clean URLs mod on or off: the links of the text sent lose their tracking
+    /// parameters.
+    pub fn set_clean_urls(&mut self, on: bool) {
+        self.clean_urls = on;
+    }
+
     /// Turns the native speller on or off. Off while another source of spelling marks the words, so
     /// that the two do not underline the same text twice. Turning it off clears its marks.
     pub fn set_native_spelling(&mut self, on: bool) {
@@ -2108,6 +2117,9 @@ impl State {
         if let Some((linked, linked_format)) = self.link_pills(&body, format, kind) {
             body = linked;
             format = linked_format;
+        }
+        if self.clean_urls && matches!(kind, TextKind::Text) && format != TextFormat::Html {
+            body = extras::text_mods::clean_urls(&body);
         }
         // A reply with no text sends its reply with the first file, so the files answer it.
         let reply_to = match &self.mode {
@@ -2786,6 +2798,22 @@ mod tests {
         assert_eq!(*format, TextFormat::Markdown);
         assert_eq!(*kind, TextKind::Text);
         assert!(state.editor.is_empty());
+    }
+
+    #[test]
+    fn submit_cleans_urls_only_when_the_mod_is_on() {
+        let sent = |on: bool| {
+            let mut state = open();
+            state.set_clean_urls(on);
+            type_text(&mut state, "see https://example.com/a?utm_source=x&id=1");
+            send(&mut state);
+            match messages(&mut state).as_slice() {
+                [TimelineCmd::SendText { body, .. }] => body.clone(),
+                other => panic!("one text expected: {other:?}"),
+            }
+        };
+        assert_eq!(sent(true), "see https://example.com/a?id=1");
+        assert_eq!(sent(false), "see https://example.com/a?utm_source=x&id=1");
     }
 
     #[test]

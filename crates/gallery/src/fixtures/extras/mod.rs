@@ -17,11 +17,16 @@ pub fn none() -> BTreeSet<FeatureId> {
     BTreeSet::new()
 }
 
-/// Three features on: hide rooms, pinned rooms and custom themes.
+/// Four features on: hide rooms, pinned rooms, custom themes and clean URLs.
 pub fn some_enabled() -> BTreeSet<FeatureId> {
-    [FeatureId::HideRoom, FeatureId::PinRooms, FeatureId::Themes]
-        .into_iter()
-        .collect()
+    [
+        FeatureId::HideRoom,
+        FeatureId::PinRooms,
+        FeatureId::Themes,
+        FeatureId::CleanUrls,
+    ]
+    .into_iter()
+    .collect()
 }
 
 /// The features on for the hidden rooms pages: the HideRoom feature, so its page is listed.

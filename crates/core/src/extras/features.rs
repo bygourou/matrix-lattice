@@ -441,12 +441,13 @@ mod tests {
             FeatureId::GifPicker => 8,
             FeatureId::Autocorrect => 9,
             FeatureId::Themes => 10,
+            FeatureId::CleanUrls => 11,
         }
     }
 
     #[test]
     fn all_lists_every_feature_once() {
-        let mut seen = [false; 11];
+        let mut seen = [false; 12];
         for feature in FeatureId::ALL {
             seen[ordinal(feature)] = true;
         }

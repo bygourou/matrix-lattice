@@ -2943,6 +2943,9 @@ impl App {
         let native_off = self.extras.native_spellcheck_off();
         self.composer.set_native_spelling(!native_off);
         self.thread_composer.set_native_spelling(!native_off);
+        let clean_urls = self.extras.clean_urls_on();
+        self.composer.set_clean_urls(clean_urls);
+        self.thread_composer.set_clean_urls(clean_urls);
         if !self.extras.autocorrect_on() {
             // Turned on again later: both texts are given again then.
             self.autocorrect_revisions = [None, None];

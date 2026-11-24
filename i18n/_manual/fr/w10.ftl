@@ -24,6 +24,8 @@ w10-feature-gif-picker-description = Ajoute un bouton à la zone de rédaction p
 w10-feature-autocorrect = Correction automatique
 w10-feature-autocorrect-description = Vérification de l’orthographe et de la grammaire dans la zone de rédaction, à l’aide d’un serveur LanguageTool.
 w10-feature-themes-description = Appliquez et superposez des thèmes personnalisés : intégrés, importés ou générés à partir d’une image.
+w10-feature-clean-urls = URLs propres
+w10-feature-clean-urls-description = Retire les paramètres de suivi (utm_*, fbclid, gclid…) des liens des messages que vous envoyez.
 
 ## Masquer un salon (10.3)
 w10-hide-room = Masquer le salon

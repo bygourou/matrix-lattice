@@ -130,6 +130,7 @@ fn feature_name(feature: FeatureId) -> String {
         FeatureId::GifPicker => t!("w10-feature-gif-picker"),
         FeatureId::Autocorrect => t!("w10-feature-autocorrect"),
         FeatureId::Themes => t!("w10-feature-themes"),
+        FeatureId::CleanUrls => t!("w10-feature-clean-urls"),
     }
 }
 
@@ -147,6 +148,7 @@ fn feature_description(feature: FeatureId) -> String {
         FeatureId::GifPicker => t!("w10-feature-gif-picker-description"),
         FeatureId::Autocorrect => t!("w10-feature-autocorrect-description"),
         FeatureId::Themes => t!("w10-feature-themes-description"),
+        FeatureId::CleanUrls => t!("w10-feature-clean-urls-description"),
     }
 }
 

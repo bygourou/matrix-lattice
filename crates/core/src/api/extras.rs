@@ -32,11 +32,13 @@ pub enum FeatureId {
     Autocorrect,
     /// Custom themes (token overrides).
     Themes,
+    /// Remove tracking parameters from the links of the text messages sent.
+    CleanUrls,
 }
 
 impl FeatureId {
     /// Every feature, in the order the UI lists them.
-    pub const ALL: [FeatureId; 11] = [
+    pub const ALL: [FeatureId; 12] = [
         FeatureId::HideRoom,
         FeatureId::PinRooms,
         FeatureId::RoomListSections,
@@ -48,6 +50,7 @@ impl FeatureId {
         FeatureId::GifPicker,
         FeatureId::Autocorrect,
         FeatureId::Themes,
+        FeatureId::CleanUrls,
     ];
 
     /// The stable key of the feature, as stored on disk.
@@ -64,6 +67,7 @@ impl FeatureId {
             Self::GifPicker => "gif-picker",
             Self::Autocorrect => "autocorrect",
             Self::Themes => "themes",
+            Self::CleanUrls => "clean-urls",
         }
     }
 
