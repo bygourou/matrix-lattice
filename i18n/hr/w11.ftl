@@ -369,6 +369,7 @@ w11-invite-title = Pozovi u sobu { $room }
 w11-invite-go = Pozovi
 w11-invite-inviting = U tijeku je pozivanje…
 w11-invite-invited = Pozvani
+w11-invite-anyway = Svejedno pozovi
 w11-verify-user-waiting = Čeka se da { $user } prihvati…
 w11-explore-rooms-title = Pretražuj sobe
 w11-explore-rooms-search-label = Pretraži sobe

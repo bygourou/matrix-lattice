@@ -357,6 +357,7 @@ w11-invite-title = Zaproś do { $room }
 w11-invite-go = Zaproś
 w11-invite-inviting = Zapraszanie…
 w11-invite-invited = Zaproszono
+w11-invite-anyway = Zaproś mimo to
 w11-verify-user-waiting = Oczekiwanie na akceptację przez { $user }…
 w11-explore-rooms-title = Przeglądaj pokoje
 w11-explore-rooms-search-label = Szukaj pokoi

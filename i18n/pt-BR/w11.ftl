@@ -364,6 +364,7 @@ w11-invite-title = Convide para { $room }
 w11-invite-go = Convidar
 w11-invite-inviting = Convidando...
 w11-invite-invited = Convidado
+w11-invite-anyway = Convide mesmo assim
 w11-verify-user-waiting = Aguardando { $user } aceitar…
 w11-explore-rooms-title = Explorar salas
 w11-explore-rooms-search-label = Buscar salas

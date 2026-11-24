@@ -302,6 +302,7 @@ w11-start-dm-cancel = Cancelar
 w11-start-dm-go = Ir
 w11-invite-title = Convidar a { $room }
 w11-invite-go = Convidar
+w11-invite-anyway = Convidar igualmente
 w11-verify-user-waiting = Agardando a que { $user } acepte…
 w11-explore-rooms-title = Explorar salas
 w11-explore-rooms-search-label = Buscar salas

@@ -2,12 +2,13 @@
 //!
 //! [`highlight`] runs once, when the body is parsed, and gives the segments of each line with
 //! the class of their token (a scope, mapped to a [`Token`]). The view only colours them. Long
-//! blocks and unknown languages are not highlighted: they are drawn as plain code.
+//! blocks and unknown languages are not highlighted: they are drawn as plain code. A block with
+//! no language can be detected from its first line ([`highlight_detected`]).
 
 use std::ops::Range;
 use std::sync::LazyLock;
 
-use syntect::parsing::{ParseState, Scope, ScopeStack, SyntaxSet};
+use syntect::parsing::{ParseState, Scope, ScopeStack, SyntaxReference, SyntaxSet};
 
 use super::model::{Segment, Token};
 
@@ -59,10 +60,25 @@ pub fn prewarm() {
 /// such as `rust`, or a file extension). `None` when the language is unknown, or the code is
 /// too long. A line keeps its segments in order, and joined they give the line back.
 pub fn highlight(language: &str, code: &str) -> Option<Vec<Vec<Segment>>> {
+    let syntax = SYNTAXES.find_syntax_by_token(language)?;
+    highlight_with(syntax, code)
+}
+
+/// The coloured segments of `code`, for the syntax its first line names (a shebang such as
+/// `#!/bin/bash`, an editor modeline, a `<?php` or `<!DOCTYPE html>` header). `None` when the
+/// first line names no syntax, or the code is too long. Only the first line is looked at: code
+/// without such a line stays plain.
+pub fn highlight_detected(code: &str) -> Option<Vec<Vec<Segment>>> {
+    let first_line = code.split('\n').next()?;
+    let syntax = SYNTAXES.find_syntax_by_first_line(first_line)?;
+    highlight_with(syntax, code)
+}
+
+/// The segments of each line of `code` for `syntax`, or `None` when the code is too long.
+fn highlight_with(syntax: &SyntaxReference, code: &str) -> Option<Vec<Vec<Segment>>> {
     if code.len() > MAX_BYTES || code.split('\n').count() > MAX_LINES {
         return None;
     }
-    let syntax = SYNTAXES.find_syntax_by_token(language)?;
     let mut state = ParseState::new(syntax);
     let mut stack = ScopeStack::new();
     let mut lines = Vec::new();
@@ -211,6 +227,24 @@ mod tests {
         let lines = highlight("rust", "/* one\ntwo */ let a = 1;").expect("rust is known");
         assert_eq!(joined(&lines), vec!["/* one", "two */ let a = 1;"]);
         assert_eq!(lines[1][0].token, Token::Comment);
+    }
+
+    #[test]
+    fn a_shebang_first_line_names_the_syntax() {
+        let lines = highlight_detected("#!/bin/bash\necho \"hi\"").expect("shebang is known");
+        assert_eq!(joined(&lines), vec!["#!/bin/bash", "echo \"hi\""]);
+        assert_eq!(token_of(&lines, "\"hi\""), Some(Token::String));
+    }
+
+    #[test]
+    fn code_without_a_recognised_first_line_is_not_detected() {
+        assert!(highlight_detected("let x = 1;\nlet y = 2;").is_none());
+        assert!(highlight_detected("").is_none());
+    }
+
+    #[test]
+    fn detection_looks_only_at_the_first_line() {
+        assert!(highlight_detected("let x = 1;\n#!/bin/bash").is_none());
     }
 
     #[test]

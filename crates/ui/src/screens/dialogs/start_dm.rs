@@ -7,6 +7,10 @@
 //! The people already in the room, or invited, are shown with that status and cannot be picked.
 //! The dialog stays open while an invite is refused, and lists the refused people.
 //!
+//! With the prompt switch on ([`State::set_prompt_unknown`]), Go first looks up the profile of
+//! each person (`GetUserProfile`) and the spinner shows meanwhile. A person whose profile is not
+//! found gets an inline warning, with Invite anyway and Cancel; without the switch Go acts at once.
+//!
 //! The dialog never talks to the core. `update` queues a [`Command`], the app sends what
 //! [`State::take_outbox`] returns, and the core's answer comes back to [`State::on_event`].
 //! Only the answers to our own requests count. The search is sent once the typing paused for
@@ -26,6 +30,7 @@ use lattice_core::api::{Command, Event, MxcUri, RequestId, RoomId, UserId};
 use crate::t;
 use crate::theme;
 use crate::widgets::avatar::{self, Avatar};
+use crate::widgets::button as ui_button;
 use crate::widgets::error_text::error_text;
 use crate::widgets::icon::{Icon, icon_button_labelled};
 use crate::widgets::modal::Dialog;
@@ -86,6 +91,13 @@ pub struct State {
     opening: Option<Opening>,
     /// The last opening failed; the dialog shows an error line.
     failed: bool,
+    /// Whether Go looks up the profiles first (the Preferences switch), set by the app.
+    prompt_unknown: bool,
+    /// The profile lookups asked before the invite or the direct message, while the core answers.
+    checking: Option<Lookups>,
+    /// The people whose profile was not found, waiting for the user to invite them anyway or
+    /// to cancel. Empty when there is no warning.
+    unknown: Vec<UserId>,
     /// Commands waiting for the app to send them.
     outbox: Vec<Command>,
     /// How the dialog ended, until the app takes it.
@@ -204,6 +216,20 @@ struct Opening {
     now: Instant,
 }
 
+/// The profile lookups of one Go, while the core answers. Their spinner clock is as in
+/// [`Opening`].
+#[derive(Debug, Clone)]
+struct Lookups {
+    /// The lookups not answered yet, with the person each one is for.
+    asked: Vec<(RequestId, UserId)>,
+    /// The people whose profile the core could not find.
+    missing: Vec<UserId>,
+    /// When the wait started: the spinner turns from here.
+    started: Instant,
+    /// The last frame of the spinner.
+    now: Instant,
+}
+
 /// One row of the results: the person, the name shown and the line under it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Entry {
@@ -230,6 +256,10 @@ pub enum Message {
     Go,
     /// Cancel (the button).
     Cancel,
+    /// Invite anyway (the warning about people whose profile was not found).
+    InviteAnyway,
+    /// Cancel the warning: nothing is sent, the people stay picked.
+    DismissUnknown,
     /// The pause after a query ran out: the search is sent when `generation` is still the
     /// latest one.
     SearchDue(u64),
@@ -263,6 +293,12 @@ impl State {
         self.mode = Mode::Invite(Invite::new(room, room_name, members));
     }
 
+    /// Sets whether Go looks up the profiles first. Kept across openings, like the other
+    /// settings the app hands over.
+    pub fn set_prompt_unknown(&mut self, on: bool) {
+        self.prompt_unknown = on;
+    }
+
     /// Closes the dialog without an outcome (the app's session ended).
     pub fn close(&mut self) {
         self.reset();
@@ -291,7 +327,7 @@ impl State {
     /// Whether a direct message is being opened, or invites are waiting for the core. The close
     /// button is off meanwhile.
     pub fn busy(&self) -> bool {
-        self.opening.is_some() || self.inviting()
+        self.opening.is_some() || self.inviting() || self.checking.is_some()
     }
 
     /// Whether invites are asked and not answered yet.
@@ -304,7 +340,15 @@ impl State {
     /// being awaited is answered as failed. No search runs while a direct message opens or
     /// invites are sent, so the three cannot be mixed up.
     pub fn send_failed(&mut self) {
-        if self.opening.take().is_some() {
+        if let Some(lookups) = self.checking.take() {
+            // The profiles could not be looked up: the people are not known to exist.
+            self.unknown = lookups
+                .asked
+                .into_iter()
+                .map(|(_, user)| user)
+                .chain(lookups.missing)
+                .collect();
+        } else if self.opening.take().is_some() {
             self.failed = true;
         } else if self.inviting() {
             self.refuse_waiting();
@@ -338,7 +382,7 @@ impl State {
 
     /// The spinner frames, while a direct message opens. Nothing otherwise.
     pub fn subscription(&self) -> Subscription<Message> {
-        if self.opening.is_some() {
+        if self.opening.is_some() || self.checking.is_some() {
             spinner::ticks().map(Message::Tick)
         } else {
             Subscription::none()
@@ -351,6 +395,9 @@ impl State {
             Message::Tick(now) => {
                 if let Some(opening) = self.opening.as_mut() {
                     opening.now = now;
+                }
+                if let Some(lookups) = self.checking.as_mut() {
+                    lookups.now = now;
                 }
                 Task::none()
             }
@@ -371,6 +418,17 @@ impl State {
             }
             Message::Cancel => {
                 self.cancel();
+                Task::none()
+            }
+            Message::InviteAnyway => {
+                if !self.unknown.is_empty() {
+                    self.unknown.clear();
+                    self.proceed();
+                }
+                Task::none()
+            }
+            Message::DismissUnknown => {
+                self.unknown.clear();
                 Task::none()
             }
             Message::SearchDue(generation) => {
@@ -412,6 +470,15 @@ impl State {
             } if self.is_opening(*request) => {
                 self.opening = None;
                 self.failed = true;
+            }
+            Event::Rooms(RoomsEvt::UserProfile { request, .. }) if self.is_looking(*request) => {
+                self.answer_lookup(*request, true);
+            }
+            Event::Error {
+                request: Some(request),
+                ..
+            } if self.is_looking(*request) => {
+                self.answer_lookup(*request, false);
             }
             Event::Rooms(RoomsEvt::ActionDone { request }) if self.awaits_invite(*request) => {
                 self.answer_invite(*request, true);
@@ -468,13 +535,14 @@ impl State {
             Mode::Direct => self.picked.is_some(),
             Mode::Invite(_) => !self.picks.is_empty(),
         };
-        self.open && !self.busy() && picked
+        self.open && !self.busy() && self.unknown.is_empty() && picked
     }
 
     /// The line under the search field, while Go is off for want of a person picked. Nothing
-    /// while a direct message opens or invites are sent: the spinner says why.
+    /// while a direct message opens, the profiles are looked up or invites are sent, nor while
+    /// the warning about unknown people shows.
     fn hint(&self) -> Option<String> {
-        if !self.open || self.busy() || self.can_go() {
+        if !self.open || self.busy() || !self.unknown.is_empty() || self.can_go() {
             return None;
         }
         Some(match self.mode {
@@ -488,6 +556,42 @@ impl State {
         self.opening
             .as_ref()
             .is_some_and(|opening| opening.request == request)
+    }
+
+    /// Whether `request` is a profile lookup the dialog waits for.
+    fn is_looking(&self, request: RequestId) -> bool {
+        self.checking
+            .as_ref()
+            .is_some_and(|lookups| lookups.asked.iter().any(|(pending, _)| *pending == request))
+    }
+
+    /// Records the answer to a profile lookup. When the last one is in, the invite or the direct
+    /// message goes on if every profile was found; else the warning lists the people not found.
+    fn answer_lookup(&mut self, request: RequestId, found: bool) {
+        let Some(lookups) = self.checking.as_mut() else {
+            return;
+        };
+        let Some(index) = lookups
+            .asked
+            .iter()
+            .position(|(pending, _)| *pending == request)
+        else {
+            return;
+        };
+        let (_, user) = lookups.asked.remove(index);
+        if !found {
+            lookups.missing.push(user);
+        }
+        if !lookups.asked.is_empty() {
+            return;
+        }
+        let missing = std::mem::take(&mut lookups.missing);
+        self.checking = None;
+        if missing.is_empty() {
+            self.proceed();
+        } else {
+            self.unknown = missing;
+        }
     }
 
     /// Whether `request` is an invite the dialog waits for.
@@ -629,6 +733,7 @@ impl State {
         self.search_failed = false;
         self.users.clear();
         self.picked = None;
+        self.unknown.clear();
         self.refresh();
         if self.term().chars().count() < MIN_SEARCH_CHARS {
             return Task::none();
@@ -660,11 +765,50 @@ impl State {
         self.search_failed = false;
     }
 
-    /// Go: queues the direct message with the person picked, or the invites, when allowed.
+    /// Go: when allowed, looks up the profiles first if the switch is on, else goes on at once.
     fn go(&mut self) {
         if !self.can_go() {
             return;
         }
+        if !self.prompt_unknown {
+            self.proceed();
+            return;
+        }
+        let people: Vec<UserId> = match &self.mode {
+            Mode::Direct => self.picked.iter().cloned().collect(),
+            Mode::Invite(_) => self.picks.iter().map(|pick| pick.id.clone()).collect(),
+        };
+        self.look_up(people);
+    }
+
+    /// Asks the core for the profile of each person; the answers come back to `on_event`.
+    fn look_up(&mut self, people: Vec<UserId>) {
+        if people.is_empty() {
+            return;
+        }
+        let asked: Vec<(RequestId, UserId)> = people
+            .into_iter()
+            .map(|user| {
+                let request = RequestId::next();
+                self.outbox.push(Command::Rooms(RoomsCmd::GetUserProfile {
+                    request,
+                    user: user.clone(),
+                }));
+                (request, user)
+            })
+            .collect();
+        let now = Instant::now();
+        self.checking = Some(Lookups {
+            asked,
+            missing: Vec::new(),
+            started: now,
+            now,
+        });
+    }
+
+    /// Goes on with the Go: the invites of the people picked, or the direct message with the
+    /// person picked.
+    fn proceed(&mut self) {
         if matches!(self.mode, Mode::Invite(_)) {
             self.send_invites();
             return;
@@ -717,6 +861,8 @@ impl State {
         self.mode = Mode::Direct;
         self.opening = None;
         self.failed = false;
+        self.checking = None;
+        self.unknown.clear();
     }
 
     /// Whether the dialog says "No results": a term long enough to be searched was answered
@@ -794,6 +940,19 @@ impl State {
                     .push(text(t!("w11-start-dm-opening")).size(tokens.font.size_body_sm)),
             );
         }
+        if let Some(lookups) = self.checking.as_ref() {
+            let phase = spinner::phase_at(lookups.started, lookups.now);
+            column = column.push(
+                Row::new()
+                    .spacing(tokens.space.x2)
+                    .align_y(Vertical::Center)
+                    .push(spinner::spinner(SPINNER_SIZE, phase))
+                    .push(text(t!("w11-invite-checking")).size(tokens.font.size_body_sm)),
+            );
+        }
+        if !self.unknown.is_empty() {
+            column = column.push(self.unknown_view());
+        }
         if self.failed {
             column = column.push(error_text(t!("w11-start-dm-failed")));
         }
@@ -814,6 +973,29 @@ impl State {
             }
         }
         column.into()
+    }
+}
+
+impl State {
+    /// The warning about the people whose profile was not found: their IDs, and Invite anyway or
+    /// Cancel (which keeps the people picked, and sends nothing).
+    fn unknown_view(&self) -> Element<'_, Message> {
+        let tokens = theme::active();
+        let users: Vec<&str> = self.unknown.iter().map(UserId::as_str).collect();
+        let warning = text(t!("w11-invite-unknown", users = users.join(", ")))
+            .size(tokens.font.size_body_sm)
+            .color(tokens.colors.text_warning_primary);
+        let cancel = t!("w11-start-dm-cancel");
+        let anyway = t!("w11-invite-anyway");
+        let buttons = Row::new()
+            .spacing(tokens.space.x2)
+            .push(ui_button::secondary(&cancel, Some(Message::DismissUnknown)))
+            .push(ui_button::primary(&anyway, Some(Message::InviteAnyway)));
+        Column::new()
+            .spacing(tokens.space.x2)
+            .push(warning)
+            .push(buttons)
+            .into()
     }
 }
 
@@ -1555,5 +1737,168 @@ mod tests {
         assert!(matches!(state.mode, Mode::Direct));
         assert!(state.picks.is_empty());
         assert_eq!(state.title(), t!("w11-start-dm-title"));
+    }
+
+    /// The profile lookups queued since the last call: their requests and people.
+    fn lookups(state: &mut State) -> Vec<(RequestId, UserId)> {
+        state
+            .take_outbox()
+            .into_iter()
+            .filter_map(|command| match command {
+                Command::Rooms(RoomsCmd::GetUserProfile { request, user }) => Some((request, user)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Answers a profile lookup: the person is found.
+    fn found(state: &mut State, request: RequestId, user: &UserId) {
+        state.on_event(&Event::Rooms(RoomsEvt::UserProfile {
+            request,
+            user: user.clone(),
+        }));
+    }
+
+    /// Answers a profile lookup: the person is not found.
+    fn not_found(state: &mut State, request: RequestId) {
+        state.on_event(&Event::Error {
+            area: Area::Rooms,
+            request: Some(request),
+            kind: ErrorKind::NotFound,
+        });
+    }
+
+    #[test]
+    fn without_the_prompt_go_sends_the_direct_message_at_once() {
+        let mut state = answered("ann", vec![hit("@ann:lattice.test", Some("Ann"))]);
+        let _ = state.update(Message::Pick(UserId::from("@ann:lattice.test")));
+        let _ = state.update(Message::Go);
+        let sent = state.take_outbox();
+        assert_eq!(sent.len(), 1);
+        assert!(matches!(sent[0], Command::Rooms(RoomsCmd::CreateDm { .. })));
+    }
+
+    #[test]
+    fn with_the_prompt_go_looks_the_person_up_first() {
+        let mut state = answered("ann", vec![hit("@ann:lattice.test", Some("Ann"))]);
+        state.set_prompt_unknown(true);
+        let _ = state.update(Message::Pick(UserId::from("@ann:lattice.test")));
+        let _ = state.update(Message::Go);
+        assert!(state.busy());
+        assert!(!state.can_go());
+        let asked = lookups(&mut state);
+        assert_eq!(asked.len(), 1);
+        assert_eq!(asked[0].1, UserId::from("@ann:lattice.test"));
+        assert!(dms(&mut state).is_empty());
+        found(&mut state, asked[0].0, &asked[0].1);
+        assert!(state.unknown.is_empty());
+        assert_eq!(dms(&mut state).len(), 1);
+    }
+
+    #[test]
+    fn a_person_not_found_gets_the_warning_and_no_direct_message() {
+        let mut state = answered("ann", vec![hit("@ann:lattice.test", Some("Ann"))]);
+        state.set_prompt_unknown(true);
+        let _ = state.update(Message::Pick(UserId::from("@ann:lattice.test")));
+        let _ = state.update(Message::Go);
+        let asked = lookups(&mut state);
+        not_found(&mut state, asked[0].0);
+        assert!(state.is_open());
+        assert!(!state.busy());
+        assert!(!state.can_go());
+        assert_eq!(state.unknown, vec![UserId::from("@ann:lattice.test")]);
+        assert_eq!(state.hint(), None);
+        assert!(dms(&mut state).is_empty());
+    }
+
+    #[test]
+    fn invite_anyway_goes_on_with_the_direct_message() {
+        let mut state = answered("ann", vec![hit("@ann:lattice.test", Some("Ann"))]);
+        state.set_prompt_unknown(true);
+        let _ = state.update(Message::Pick(UserId::from("@ann:lattice.test")));
+        let _ = state.update(Message::Go);
+        let asked = lookups(&mut state);
+        not_found(&mut state, asked[0].0);
+        let _ = state.update(Message::InviteAnyway);
+        assert!(state.unknown.is_empty());
+        assert!(state.busy());
+        assert_eq!(dms(&mut state).len(), 1);
+    }
+
+    #[test]
+    fn cancel_of_the_warning_sends_nothing_and_keeps_the_pick() {
+        let mut state = answered("ann", vec![hit("@ann:lattice.test", Some("Ann"))]);
+        state.set_prompt_unknown(true);
+        let _ = state.update(Message::Pick(UserId::from("@ann:lattice.test")));
+        let _ = state.update(Message::Go);
+        let asked = lookups(&mut state);
+        not_found(&mut state, asked[0].0);
+        let _ = state.update(Message::DismissUnknown);
+        assert!(state.unknown.is_empty());
+        assert!(state.take_outbox().is_empty());
+        assert!(state.is_open());
+        assert!(state.can_go());
+        assert_eq!(state.picked, Some(UserId::from("@ann:lattice.test")));
+    }
+
+    #[test]
+    fn cancel_is_refused_while_the_profiles_are_looked_up() {
+        let mut state = answered("ann", vec![hit("@ann:lattice.test", Some("Ann"))]);
+        state.set_prompt_unknown(true);
+        let _ = state.update(Message::Pick(UserId::from("@ann:lattice.test")));
+        let _ = state.update(Message::Go);
+        let _ = state.update(Message::Cancel);
+        assert!(state.is_open());
+        assert_eq!(state.take_outcome(), None);
+    }
+
+    #[test]
+    fn a_send_that_fails_during_the_lookup_shows_the_warning() {
+        let mut state = answered("ann", vec![hit("@ann:lattice.test", Some("Ann"))]);
+        state.set_prompt_unknown(true);
+        let _ = state.update(Message::Pick(UserId::from("@ann:lattice.test")));
+        let _ = state.update(Message::Go);
+        let _ = lookups(&mut state);
+        state.send_failed();
+        assert!(!state.busy());
+        assert!(state.is_open());
+        assert_eq!(state.unknown, vec![UserId::from("@ann:lattice.test")]);
+        assert_eq!(state.take_outcome(), None);
+    }
+
+    #[test]
+    fn invite_looks_up_each_person_then_invites_them() {
+        let mut state = invite_answered(&[], "ann", ann_and_bob());
+        state.set_prompt_unknown(true);
+        let _ = state.update(Message::Pick(UserId::from("@ann:lattice.test")));
+        let _ = state.update(Message::Pick(UserId::from("@bob:lattice.test")));
+        let _ = state.update(Message::Go);
+        assert!(!state.can_go());
+        let asked = lookups(&mut state);
+        assert_eq!(asked.len(), 2);
+        assert!(invites(&mut state).is_empty());
+        found(&mut state, asked[0].0, &asked[0].1);
+        found(&mut state, asked[1].0, &asked[1].1);
+        let sent = invites(&mut state);
+        assert_eq!(sent.len(), 2);
+        assert_eq!(sent[0].2, UserId::from("@ann:lattice.test"));
+        assert_eq!(sent[1].2, UserId::from("@bob:lattice.test"));
+    }
+
+    #[test]
+    fn invite_warns_about_the_people_not_found_and_invites_all_on_invite_anyway() {
+        let mut state = invite_answered(&[], "ann", ann_and_bob());
+        state.set_prompt_unknown(true);
+        let _ = state.update(Message::Pick(UserId::from("@ann:lattice.test")));
+        let _ = state.update(Message::Pick(UserId::from("@bob:lattice.test")));
+        let _ = state.update(Message::Go);
+        let asked = lookups(&mut state);
+        found(&mut state, asked[0].0, &asked[0].1);
+        not_found(&mut state, asked[1].0);
+        assert!(invites(&mut state).is_empty());
+        assert_eq!(state.unknown, vec![UserId::from("@bob:lattice.test")]);
+        assert!(!state.can_go());
+        let _ = state.update(Message::InviteAnyway);
+        assert_eq!(invites(&mut state).len(), 2);
     }
 }

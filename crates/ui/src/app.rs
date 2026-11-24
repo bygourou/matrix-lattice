@@ -3355,7 +3355,9 @@ impl App {
         } else {
             Vec::new()
         };
+        let prompt = self.display_prefs.prompt_before_invite_unknown;
         self.open_dialog(Overlay::StartDm, |dialogs| {
+            dialogs.start_dm.set_prompt_unknown(prompt);
             dialogs.start_dm.open_invite(room, name, &members);
             screens::dialogs::start_dm::State::focus_task().map(screens::dialogs::Message::StartDm)
         })
@@ -4227,7 +4229,9 @@ impl App {
 
     /// Opens the start-chat dialog and focuses its search field.
     fn open_start_dm(&mut self) -> Task<Message> {
+        let prompt = self.display_prefs.prompt_before_invite_unknown;
         self.open_dialog(Overlay::StartDm, |dialogs| {
+            dialogs.start_dm.set_prompt_unknown(prompt);
             dialogs.start_dm.open();
             screens::dialogs::start_dm::State::focus_task().map(screens::dialogs::Message::StartDm)
         })
@@ -8058,6 +8062,22 @@ mod tests {
             .dialogs
             .start_dm
             .update(screens::dialogs::start_dm::Message::Go);
+        let lookup = app
+            .dialogs
+            .start_dm
+            .take_outbox()
+            .into_iter()
+            .find_map(|cmd| match cmd {
+                Command::Rooms(RoomsCmd::GetUserProfile { request, .. }) => Some(request),
+                _ => None,
+            })
+            .expect("the dialog looked the person up");
+        app.dialogs
+            .start_dm
+            .on_event(&Event::Rooms(RoomsEvt::UserProfile {
+                request: lookup,
+                user: UserId::from("@ann:lattice.test"),
+            }));
         let request = app
             .dialogs
             .start_dm
@@ -8139,6 +8159,22 @@ mod tests {
             .dialogs
             .start_dm
             .update(screens::dialogs::start_dm::Message::Go);
+        let lookup = app
+            .dialogs
+            .start_dm
+            .take_outbox()
+            .into_iter()
+            .find_map(|cmd| match cmd {
+                Command::Rooms(RoomsCmd::GetUserProfile { request, .. }) => Some(request),
+                _ => None,
+            })
+            .expect("the dialog looked the person up");
+        app.dialogs
+            .start_dm
+            .on_event(&Event::Rooms(RoomsEvt::UserProfile {
+                request: lookup,
+                user: UserId::from("@ann:lattice.test"),
+            }));
         let invite = app
             .dialogs
             .start_dm

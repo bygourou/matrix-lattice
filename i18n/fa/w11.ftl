@@ -238,6 +238,7 @@ w11-start-dm-cancel = لغو
 w11-start-dm-go = برو
 w11-invite-title = دعوت به { $room }
 w11-invite-go = دعوت
+w11-invite-anyway = به هر حال دعوت کن
 w11-verify-user-waiting = منتظر قبول کردن توسط { $user }…
 w11-explore-rooms-title = جستجو در اتاق ها
 w11-explore-rooms-join = پیوستن

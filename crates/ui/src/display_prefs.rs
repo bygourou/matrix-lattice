@@ -8,12 +8,14 @@
 use std::collections::BTreeMap;
 
 use lattice_core::api::settings::{
-    ALWAYS_SHOW_TIMESTAMPS, AUTO_REPLACE_EMOJI, AUTOPLAY_GIFS, BIG_EMOJI, BoolSetting,
-    CTRL_ENTER_TO_SEND, CTRL_F_FOR_SEARCH, DEVELOPER_MODE, INSERT_TRAILING_COLON,
-    SCROLL_TO_BOTTOM_ON_SEND, SEND_READ_RECEIPTS, SEND_TYPING_NOTIFICATIONS, SHOW_AVATAR_CHANGES,
-    SHOW_CODE_LINE_NUMBERS, SHOW_DISPLAYNAME_CHANGES, SHOW_JOIN_LEAVES, SHOW_NSFW_PUBLIC_ROOMS,
-    SHOW_READ_RECEIPTS, SHOW_REDACTIONS, SHOW_TYPING_NOTIFICATIONS, SUGGEST_EMOJI, SURROUND_WITH,
-    TWELVE_HOUR_TIMESTAMPS, URL_PREVIEWS, URL_PREVIEWS_E2EE, USE_MARKDOWN,
+    ALWAYS_SHOW_TIMESTAMPS, AUTO_REPLACE_EMOJI, AUTOPLAY_GIFS, AUTOPLAY_VIDEO, BIG_EMOJI,
+    BoolSetting, CTRL_ENTER_TO_SEND, CTRL_F_FOR_SEARCH, DEVELOPER_MODE, INSERT_TRAILING_COLON,
+    PROMPT_BEFORE_INVITE_UNKNOWN, SCROLL_TO_BOTTOM_ON_SEND, SEND_READ_RECEIPTS,
+    SEND_TYPING_NOTIFICATIONS, SHOW_AVATAR_CHANGES, SHOW_CODE_LINE_NUMBERS,
+    SHOW_DISPLAYNAME_CHANGES, SHOW_JOIN_LEAVES, SHOW_NSFW_PUBLIC_ROOMS, SHOW_READ_RECEIPTS,
+    SHOW_REDACTIONS, SHOW_TYPING_NOTIFICATIONS, SUGGEST_EMOJI, SURROUND_WITH,
+    SYNTAX_HIGHLIGHT_DETECTION, TWELVE_HOUR_TIMESTAMPS, URL_PREVIEWS, URL_PREVIEWS_E2EE,
+    USE_MARKDOWN,
 };
 
 /// The display and composer switches, one field per account or device setting.
@@ -51,6 +53,9 @@ pub struct DisplayPrefs {
     pub ctrl_f_for_search: bool,
     /// Animated GIFs play whenever they are on screen (otherwise only while hovered).
     pub autoplay_gifs: bool,
+    /// Videos of the timeline play inline, muted and looping, while they are on screen (only in a
+    /// build with the `video` feature; otherwise they open in the video view as before).
+    pub autoplay_video: bool,
     /// Link previews are shown in unencrypted rooms (device level).
     pub url_previews: bool,
     /// Link previews are shown in encrypted rooms (device level).
@@ -65,6 +70,11 @@ pub struct DisplayPrefs {
     pub surround_with: bool,
     /// The lines of a code block are numbered.
     pub show_code_line_numbers: bool,
+    /// A code block with no language is highlighted when its first line names one (a shebang).
+    pub syntax_highlight_detection: bool,
+    /// Before a person is invited or messaged, their profile is looked up, and a person whose
+    /// profile is not found is asked about first.
+    pub prompt_before_invite_unknown: bool,
     /// The timeline jumps to the bottom when a message is sent.
     pub scroll_to_bottom_on_send: bool,
     /// NSFW rooms are listed in the room directory.
@@ -91,6 +101,7 @@ impl Default for DisplayPrefs {
             insert_trailing_colon: INSERT_TRAILING_COLON.default,
             ctrl_f_for_search: CTRL_F_FOR_SEARCH.default,
             autoplay_gifs: AUTOPLAY_GIFS.default,
+            autoplay_video: AUTOPLAY_VIDEO.default,
             url_previews: URL_PREVIEWS.default,
             url_previews_e2ee: URL_PREVIEWS_E2EE.default,
             big_emoji: BIG_EMOJI.default,
@@ -98,6 +109,8 @@ impl Default for DisplayPrefs {
             auto_replace_emoji: AUTO_REPLACE_EMOJI.default,
             surround_with: SURROUND_WITH.default,
             show_code_line_numbers: SHOW_CODE_LINE_NUMBERS.default,
+            syntax_highlight_detection: SYNTAX_HIGHLIGHT_DETECTION.default,
+            prompt_before_invite_unknown: PROMPT_BEFORE_INVITE_UNKNOWN.default,
             scroll_to_bottom_on_send: SCROLL_TO_BOTTOM_ON_SEND.default,
             show_nsfw_public_rooms: SHOW_NSFW_PUBLIC_ROOMS.default,
         }
@@ -108,8 +121,9 @@ impl Default for DisplayPrefs {
 type Field = fn(&mut DisplayPrefs) -> &mut bool;
 
 /// The account setting behind each field, by its key.
-const SETTINGS: [(BoolSetting, Field); 23] = [
+const SETTINGS: [(BoolSetting, Field); 26] = [
     (AUTOPLAY_GIFS, |p| &mut p.autoplay_gifs),
+    (AUTOPLAY_VIDEO, |p| &mut p.autoplay_video),
     (TWELVE_HOUR_TIMESTAMPS, |p| &mut p.twelve_hour_timestamps),
     (ALWAYS_SHOW_TIMESTAMPS, |p| &mut p.always_show_timestamps),
     (SHOW_JOIN_LEAVES, |p| &mut p.show_join_leaves),
@@ -136,6 +150,12 @@ const SETTINGS: [(BoolSetting, Field); 23] = [
     (AUTO_REPLACE_EMOJI, |p| &mut p.auto_replace_emoji),
     (SURROUND_WITH, |p| &mut p.surround_with),
     (SHOW_CODE_LINE_NUMBERS, |p| &mut p.show_code_line_numbers),
+    (SYNTAX_HIGHLIGHT_DETECTION, |p| {
+        &mut p.syntax_highlight_detection
+    }),
+    (PROMPT_BEFORE_INVITE_UNKNOWN, |p| {
+        &mut p.prompt_before_invite_unknown
+    }),
     (SCROLL_TO_BOTTOM_ON_SEND, |p| {
         &mut p.scroll_to_bottom_on_send
     }),
@@ -363,6 +383,44 @@ mod tests {
         assert!(prefs.surround_with);
         assert!(prefs.apply(AUTO_REPLACE_EMOJI.key, Some(&serde_json::json!(true))));
         assert!(prefs.auto_replace_emoji);
+    }
+
+    #[test]
+    fn syntax_detection_switch_is_read_and_applied() {
+        let mut prefs = DisplayPrefs::default();
+        assert_eq!(
+            prefs.syntax_highlight_detection,
+            SYNTAX_HIGHLIGHT_DETECTION.default
+        );
+        assert!(prefs.apply(
+            SYNTAX_HIGHLIGHT_DETECTION.key,
+            Some(&serde_json::json!(true))
+        ));
+        assert!(prefs.syntax_highlight_detection);
+        let mut values = BTreeMap::new();
+        values.insert(
+            SYNTAX_HIGHLIGHT_DETECTION.key.to_owned(),
+            serde_json::json!(false),
+        );
+        assert!(!DisplayPrefs::from_values(&values).syntax_highlight_detection);
+    }
+
+    #[test]
+    fn invite_prompt_switch_defaults_on_and_is_read_and_applied() {
+        let mut prefs = DisplayPrefs::default();
+        assert!(prefs.prompt_before_invite_unknown);
+        assert!(prefs.apply(
+            PROMPT_BEFORE_INVITE_UNKNOWN.key,
+            Some(&serde_json::json!(false))
+        ));
+        assert!(!prefs.prompt_before_invite_unknown);
+        let mut values = BTreeMap::new();
+        values.insert(
+            PROMPT_BEFORE_INVITE_UNKNOWN.key.to_owned(),
+            serde_json::json!(false),
+        );
+        assert!(!DisplayPrefs::from_values(&values).prompt_before_invite_unknown);
+        assert!(DisplayPrefs::from_values(&BTreeMap::new()).prompt_before_invite_unknown);
     }
 
     #[test]

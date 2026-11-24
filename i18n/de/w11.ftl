@@ -367,6 +367,7 @@ w11-invite-title = In { $room } einladen
 w11-invite-go = Einladen
 w11-invite-inviting = Lade ein …
 w11-invite-invited = Eingeladen
+w11-invite-anyway = Dennoch einladen
 w11-verify-user-waiting = Warte auf die Annahme von { $user } …
 w11-explore-rooms-title = Chats erkunden
 w11-explore-rooms-search-label = Gruppen suchen

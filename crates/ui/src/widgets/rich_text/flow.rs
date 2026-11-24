@@ -79,19 +79,22 @@ pub struct Code {
 }
 
 /// How a document is flattened, from the display switches: whether an emoji-only message is
-/// drawn big, and whether the lines of a code block are numbered.
+/// drawn big, whether the lines of a code block are numbered, and whether a code block with no
+/// language is highlighted from its first line (a shebang).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Look {
     pub big_emoji: bool,
     pub line_numbers: bool,
+    pub syntax_detection: bool,
 }
 
 impl Default for Look {
-    /// The settings' defaults: big emoji and numbered code lines.
+    /// The settings' defaults: big emoji, numbered code lines, no detection of the language.
     fn default() -> Self {
         Self {
             big_emoji: true,
             line_numbers: true,
+            syntax_detection: false,
         }
     }
 }
@@ -163,6 +166,7 @@ pub fn flatten_look(
         next_id: 0,
         big: look.big_emoji && doc.is_emoji_only(),
         line_numbers: look.line_numbers,
+        syntax_detection: look.syntax_detection,
         revealed,
         has_image,
     };
@@ -192,6 +196,7 @@ struct Flatten<'r> {
     next_id: u32,
     big: bool,
     line_numbers: bool,
+    syntax_detection: bool,
     revealed: &'r dyn Fn(u32) -> bool,
     has_image: &'r dyn Fn(&str) -> bool,
 }
@@ -263,8 +268,19 @@ impl Flatten<'_> {
                 }
             }
             Block::Code {
-                text, highlight, ..
-            } => self.code(text, highlight.as_deref()),
+                language,
+                text,
+                highlight,
+            } => {
+                // A block with no language is drawn highlighted only when its first line names
+                // a syntax and the switch is on.
+                let highlight = if language.is_none() && !self.syntax_detection {
+                    None
+                } else {
+                    highlight.as_deref()
+                };
+                self.code(text, highlight);
+            }
             Block::Rule => self.emit(Vec::new(), TextSize::Body, None, true),
         }
     }
@@ -726,7 +742,7 @@ mod tests {
         let body = doc(vec![para("\u{1F980}")]);
         let off = Look {
             big_emoji: false,
-            line_numbers: true,
+            ..Look::default()
         };
         let flow = flatten_look(&body, &hide_all, &|_| false, off);
         assert_eq!(flow.rows[0].size, TextSize::Body);
@@ -751,8 +767,8 @@ mod tests {
         assert_eq!(numbers, vec![Some(1), Some(2), Some(3)]);
 
         let plain = Look {
-            big_emoji: true,
             line_numbers: false,
+            ..Look::default()
         };
         let flow = flatten_look(&body, &hide_all, &|_| false, plain);
         assert!(
@@ -760,6 +776,54 @@ mod tests {
                 .iter()
                 .all(|row| row.code.is_some_and(|c| c.number.is_none()))
         );
+    }
+
+    /// A code block with no language whose first line is a shebang, and its tokens.
+    fn detected_block() -> Block {
+        Block::Code {
+            language: None,
+            text: "#!/bin/bash\necho".to_owned(),
+            highlight: Some(vec![
+                vec![Segment {
+                    text: "#!/bin/bash".to_owned(),
+                    token: Token::Comment,
+                }],
+                vec![Segment {
+                    text: "echo".to_owned(),
+                    token: Token::Function,
+                }],
+            ]),
+        }
+    }
+
+    #[test]
+    fn the_syntax_detection_switch_highlights_an_untagged_block() {
+        let body = doc(vec![detected_block()]);
+        let on = Look {
+            syntax_detection: true,
+            ..Look::default()
+        };
+        let flow = flatten_look(&body, &hide_all, &|_| false, on);
+        assert!(flow.rows[1].code.is_some());
+        let tokens: Vec<Token> = flow
+            .rows
+            .iter()
+            .flat_map(|row| row.runs.iter().map(|run| run.token))
+            .collect();
+        assert!(tokens.contains(&Token::Comment));
+        assert!(tokens.contains(&Token::Function));
+    }
+
+    #[test]
+    fn the_syntax_detection_switch_off_draws_an_untagged_block_plain() {
+        let body = doc(vec![detected_block()]);
+        let flow = flatten_look(&body, &hide_all, &|_| false, Look::default());
+        let tokens: Vec<Token> = flow
+            .rows
+            .iter()
+            .flat_map(|row| row.runs.iter().map(|run| run.token))
+            .collect();
+        assert!(tokens.iter().all(|token| *token == Token::Plain));
     }
 
     fn custom_emoji(mxc: &str) -> Inline {

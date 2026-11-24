@@ -312,6 +312,7 @@ w11-start-dm-cancel = Annuleer
 w11-start-dm-go = Start
 w11-invite-title = Uitnodiging voor { $room }
 w11-invite-go = Uitnodigen
+w11-invite-anyway = Alsnog uitnodigen
 w11-verify-user-waiting = Wachten tot { $user } aanvaardt…
 w11-explore-rooms-title = Kamers ontdekken
 w11-explore-rooms-search-label = Naar kamers zoeken

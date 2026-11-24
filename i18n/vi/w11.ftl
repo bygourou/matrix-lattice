@@ -335,6 +335,7 @@ w11-start-dm-cancel = Huỷ bỏ
 w11-start-dm-go = Đi
 w11-invite-title = Mời tham gia { $room }
 w11-invite-go = Mời
+w11-invite-anyway = Vẫn mời
 w11-verify-user-waiting = Đang chờ { $user } chấp nhận…
 w11-explore-rooms-title = Khám phá các phòng
 w11-explore-rooms-search-label = Tìm kiếm phòng
