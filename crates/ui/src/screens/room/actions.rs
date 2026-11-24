@@ -933,7 +933,7 @@ fn menu_item(target: &Target, entry: MenuEntry, event: &EventItem) -> Option<Ite
         ),
         MenuEntry::ViewSource => item(
             t!("w11-action-view-source"),
-            None,
+            Some(Icon::Document),
             Message::ViewSource(target.clone()),
             false,
         ),

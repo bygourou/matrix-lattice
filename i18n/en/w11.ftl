@@ -665,6 +665,7 @@ w11-poll-footer-final = { $count ->
 w11-poll-footer-choose = Vote to see the results. Results are hidden until the poll ends.
 w11-poll-footer-hidden = Results are hidden until the poll ends.
 w11-poll-select-many = Select up to { $count } answers
+w11-poll-max-reached = You can pick up to { $count } answers
 w11-poll-winner = Winner
 w11-poll-create-title = Create a poll
 w11-poll-edit-title = Edit poll

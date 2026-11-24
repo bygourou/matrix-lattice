@@ -338,6 +338,7 @@ w11-poll-footer-final = { $count ->
 w11-poll-footer-choose = Votez pour voir les résultats. Les résultats restent masqués jusqu’à la fin du sondage.
 w11-poll-footer-hidden = Les résultats restent masqués jusqu’à la fin du sondage.
 w11-poll-select-many = Sélectionnez jusqu’à { $count } réponses
+w11-poll-max-reached = Vous pouvez choisir jusqu’à { $count } réponses
 w11-poll-winner = Gagnant
 w11-poll-create-title = Créer un sondage
 w11-poll-question = Question

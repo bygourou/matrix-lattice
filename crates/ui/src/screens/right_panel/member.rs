@@ -12,7 +12,7 @@ use super::{ADMIN_POWER, Confirm, MODERATOR_POWER, Message, display_name, power_
 use crate::t;
 use crate::theme;
 use crate::widgets::avatar::Avatar;
-use crate::widgets::button;
+use crate::widgets::button::{self, Kind, Size};
 use crate::widgets::dropdown::dropdown;
 use crate::widgets::error_text::error_text;
 use crate::widgets::text_field::text_field;
@@ -117,15 +117,20 @@ pub fn view<'a>(member: &'a Member, actions: Actions<'a>) -> Element<'a, Message
         }
     }
 
+    // The action buttons fill the panel's width, as the member list of Element's panel does.
     let joined = member.state == MemberState::Joined;
     if joined && !actions.is_self {
-        content = content.push(button::secondary(
+        content = content.push(button::wide(
+            Kind::Secondary,
             &t!("w6-panel-send-message"),
             Some(Message::StartDm(member.id.clone())),
+            Size::Medium,
         ));
-        content = content.push(button::secondary(
+        content = content.push(button::wide(
+            Kind::Secondary,
             &t!("w6-panel-verify"),
             Some(Message::Verify(member.id.clone())),
+            Size::Medium,
         ));
     }
     if actions.can_moderate {
@@ -134,13 +139,17 @@ pub fn view<'a>(member: &'a Member, actions: Actions<'a>) -> Element<'a, Message
                 content = content.push(confirm_section(member, confirm, actions.reason));
             }
             None => {
-                content = content.push(button::destructive_secondary(
+                content = content.push(button::wide(
+                    Kind::DestructiveSecondary,
                     &t!("w6-panel-remove"),
                     Some(Message::AskKick(member.id.clone())),
+                    Size::Medium,
                 ));
-                content = content.push(button::destructive_secondary(
+                content = content.push(button::wide(
+                    Kind::DestructiveSecondary,
                     &t!("w6-panel-ban"),
                     Some(Message::AskBan(member.id.clone())),
+                    Size::Medium,
                 ));
             }
         }
@@ -155,10 +164,17 @@ pub fn view<'a>(member: &'a Member, actions: Actions<'a>) -> Element<'a, Message
             (t!("w11-panel-ignore"), Message::Ignore(member.id.clone()))
         };
         let on_press = (!actions.ignore_busy).then_some(message);
-        content = content.push(button::secondary(&label, on_press));
-        content = content.push(button::destructive_secondary(
+        content = content.push(button::wide(
+            Kind::Secondary,
+            &label,
+            on_press,
+            Size::Medium,
+        ));
+        content = content.push(button::wide(
+            Kind::DestructiveSecondary,
             &t!("w11-panel-report-user"),
             Some(Message::ReportUser(member.id.clone())),
+            Size::Medium,
         ));
     }
     if actions.failed {

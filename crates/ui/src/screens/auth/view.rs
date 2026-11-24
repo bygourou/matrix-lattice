@@ -12,7 +12,8 @@ use std::sync::Arc;
 use iced::alignment::Horizontal;
 use iced::border::Radius;
 use iced::gradient::Linear;
-use iced::widget::{column, container, image, qr_code, responsive, row, scrollable, text};
+use iced::widget::text::Wrapping;
+use iced::widget::{column, container, image, qr_code, responsive, row, text};
 use iced::{Background, Border, Color, Element, Length, Padding, Size};
 use lattice_core::api::ErrorKind;
 use lattice_core::api::session::{
@@ -30,6 +31,7 @@ use crate::widgets::accessible::labelled;
 use crate::widgets::button;
 use crate::widgets::checkbox::checkbox;
 use crate::widgets::logo;
+use crate::widgets::scroll;
 use crate::widgets::spinner::spinner_static;
 use crate::widgets::text_field::{TextField, text_field};
 
@@ -91,14 +93,18 @@ fn page(state: &State, size: Size) -> Element<'_, Message> {
     let backdrop = Linear::new(FRAC_PI_4 * 3.0)
         .add_stop(0.0, tokens.colors.bg_accent_subtle)
         .add_stop(1.0, tokens.colors.bg_info_subtle);
-    container(scrollable(centred).width(Length::Fill).height(Length::Fill))
-        .width(Length::Fill)
-        .height(Length::Fill)
-        .style(move |_| container::Style {
-            background: Some(Background::from(backdrop)),
-            ..container::Style::default()
-        })
-        .into()
+    container(
+        scroll::vertical(centred)
+            .width(Length::Fill)
+            .height(Length::Fill),
+    )
+    .width(Length::Fill)
+    .height(Length::Fill)
+    .style(move |_| container::Style {
+        background: Some(Background::from(backdrop)),
+        ..container::Style::default()
+    })
+    .into()
 }
 
 /// The card: the brand header (left) and the step (right), on the surface colour, with a soft
@@ -401,18 +407,34 @@ fn methods_view<'a>(
                 Some(provider) => (continue_with(&provider), Some(provider.id)),
                 None => (t!("auth-sso-button"), None),
             };
-            items.push(
-                button::wide(
-                    button::Kind::Secondary,
-                    &label,
-                    (!busy).then_some(Message::Sso(provider_id)),
-                    button::Size::Medium,
-                )
-                .into(),
-            );
+            items.push(sso_button(
+                &label,
+                (!busy).then_some(Message::Sso(provider_id)),
+            ));
         }
     }
     items
+}
+
+/// The button of an SSO provider: as wide as the card, its label centred and wrapped inside it.
+/// The button grows in height for a long label, so no line is cut.
+fn sso_button<'a>(label: &str, on_press: Option<Message>) -> Element<'a, Message> {
+    let tokens = theme::active();
+    let label = text(label.to_owned())
+        .size(tokens.font.size_body_md)
+        .wrapping(Wrapping::Word)
+        .align_x(Horizontal::Center)
+        .width(Length::Fill);
+    button::sized_content(
+        button::Kind::Secondary,
+        label,
+        on_press,
+        button::Size::Medium,
+    )
+    .width(Length::Fill)
+    .height(Length::Shrink)
+    .padding([tokens.space.x2, tokens.space.x4])
+    .into()
 }
 
 /// The label of the button of an SSO `provider`: "Continue with GitHub".

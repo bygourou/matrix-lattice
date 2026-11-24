@@ -19,7 +19,7 @@ pub mod sessions;
 pub mod voice;
 
 use iced::alignment::Vertical;
-use iced::widget::{column, container, row, scrollable, text};
+use iced::widget::{column, container, row, text};
 use std::path::PathBuf;
 
 use iced::{Color, Element, Length, Padding, Task};
@@ -32,6 +32,7 @@ use crate::screens::verification::Entry;
 use crate::t;
 use crate::theme::{self, Tokens, fonts};
 use crate::widgets::icon::Icon;
+use crate::widgets::scroll;
 use crate::widgets::spinner;
 use crate::widgets::tabs::{self, Tab};
 
@@ -155,7 +156,7 @@ impl Section {
             Section::Desktop => None,
             Section::Voice => Some(Icon::MicOn),
             Section::Keyboard => None,
-            Section::Labs => None,
+            Section::Labs => Some(Icon::Explore),
             Section::Help => Some(Icon::Help),
             Section::Extensions => None,
         }
@@ -567,7 +568,7 @@ impl State {
 
         row![
             container(sidebar).width(Length::Fixed(SIDEBAR_WIDTH)),
-            scrollable(
+            scroll::vertical(
                 container(body)
                     .padding(Padding {
                         top: tokens.space.x2,

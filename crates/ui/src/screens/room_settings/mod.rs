@@ -15,7 +15,7 @@ pub mod roles;
 pub mod security;
 
 use iced::alignment::Vertical;
-use iced::widget::{column, container, row, scrollable, text};
+use iced::widget::{column, container, row, text};
 use iced::{Color, Element, Length, Padding, Task};
 use lattice_core::api::rooms::Permissions;
 use lattice_core::api::{Command, Event, RequestId, RoomId, UserId};
@@ -25,6 +25,7 @@ use crate::extensions::{ExtCtx, Extensions, SettingsScope, SettingsTarget};
 use crate::t;
 use crate::theme::{self, Tokens, fonts};
 use crate::widgets::icon::Icon;
+use crate::widgets::scroll;
 use crate::widgets::tabs::{self, Tab};
 
 /// Width of the tab list, in logical pixels (Element's settings dialogs).
@@ -108,7 +109,7 @@ impl Section {
             Section::Visibility => Some(Icon::Public),
             Section::Roles => Some(Icon::User),
             Section::Notifications => Some(Icon::Notifications),
-            Section::Bridges => None,
+            Section::Bridges => Some(Icon::Link),
             Section::Advanced => Some(Icon::InlineCode),
             Section::Extensions => None,
         }
@@ -369,9 +370,10 @@ impl State {
 
         row![
             container(sidebar).width(Length::Fixed(SIDEBAR_WIDTH)),
-            scrollable(
+            scroll::vertical(
                 container(body)
                     .padding(Padding {
+                        top: tokens.space.x2,
                         right: tokens.space.x4,
                         ..Padding::ZERO
                     })

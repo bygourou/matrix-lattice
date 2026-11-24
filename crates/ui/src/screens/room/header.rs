@@ -1,13 +1,13 @@
 //! Header of the room view, as Element's RoomHeader (`_RoomHeader.pcss`): 64 px high with a
-//! bottom rule, the avatar, the name and the topic, and on the right the call buttons (disabled
-//! until calls land, 6.10), the bell, the search and the room info buttons. Colours and sizes
+//! bottom rule, the avatar, the name and the topic, and on the right the call buttons of a joined
+//! room (disabled until calls land, 6.10), the bell, the search and the room info buttons. Colours and sizes
 //! come from the active tokens ([`theme::active`]).
 
 use iced::alignment::Vertical;
 use iced::widget::text::Wrapping;
 use iced::widget::{column, container, row, space, text};
 use iced::{Background, Element, Length, Padding};
-use lattice_core::api::rooms::RoomSummary;
+use lattice_core::api::rooms::{Membership, RoomSummary};
 
 use crate::t;
 use crate::theme::{self, fonts};
@@ -34,6 +34,12 @@ const ICON_SIZE: f32 = 20.0;
 /// Longest topic shown in the header, in characters (the last one is the ellipsis).
 const TOPIC_MAX_CHARS: usize = 120;
 
+/// Whether the header offers the call buttons for `room`: only in a room we have joined (an
+/// invite, a knock or a left room has no call to offer).
+pub fn shows_calls(room: &RoomSummary) -> bool {
+    room.membership == Membership::Joined
+}
+
 /// Renders the header of `room`: the name, and the topic under it when there is one.
 /// `on_notifications` is sent by the bell, `on_search` by the search button, `on_info` by the
 /// room info button.
@@ -49,14 +55,23 @@ pub fn view<'a, M: Clone + 'a>(
     let avatar: Element<'a, M> = Avatar::new(room.id.as_str(), Some(&room.name))
         .size(AVATAR_SIZE)
         .view();
-    let name = text(room.name.as_str())
-        .size(tokens.font.size_body_lg)
-        .font(fonts::weight(tokens.font.weight_semibold))
-        .color(colors.text_primary)
-        .wrapping(Wrapping::None);
+    // The name takes the free width and clips at its edge, so a long name stops before the
+    // buttons (iced has no ellipsis, the clip cuts the glyph at the edge). The lock stays
+    // visible after the clipped name.
+    let name = container(
+        text(room.name.as_str())
+            .size(tokens.font.size_body_lg)
+            .font(fonts::weight(tokens.font.weight_semibold))
+            .color(colors.text_primary)
+            .wrapping(Wrapping::None)
+            .width(Length::Shrink),
+    )
+    .width(Length::Fill)
+    .clip(true);
     let mut title = row![name]
         .spacing(tokens.space.x1_5)
-        .align_y(Vertical::Center);
+        .align_y(Vertical::Center)
+        .width(Length::Fill);
     if room.is_encrypted {
         let lock = icon::icon::<M>(Icon::Lock, ICON_SIZE, colors.icon_secondary);
         title = title.push(tooltip::tooltip(
@@ -74,33 +89,12 @@ pub fn view<'a, M: Clone + 'a>(
             .wrapping(Wrapping::None);
         heading = heading.push(topic);
     }
-    // The name column takes the free width and clips at its edge, so a long name stops before
-    // the call buttons (iced has no ellipsis, the clip cuts the glyph at the edge).
     let heading = container(heading).width(Length::Fill).clip(true);
     let identity = row![avatar, heading]
         .spacing(tokens.space.x3)
         .align_y(Vertical::Center)
         .width(Length::Fill);
 
-    // Calls are not available yet: the buttons show and do nothing. The voice call uses the
-    // microphone glyph until the set has a voice call icon. Their tooltip says why they are
-    // disabled, so the label (D27) is not the tooltip here.
-    let voice = tooltip::tooltip(
-        button::labelled(
-            round_icon_button::<M>(Icon::MicOn, IconButtonSize::Medium, None),
-            &t!("w11-a11y-voice-call"),
-        ),
-        &t!("w6-room-calls-unavailable"),
-        Position::Bottom,
-    );
-    let video = tooltip::tooltip(
-        button::labelled(
-            round_icon_button::<M>(Icon::VideoCall, IconButtonSize::Medium, None),
-            &t!("w11-a11y-video-call"),
-        ),
-        &t!("w6-room-calls-unavailable"),
-        Position::Bottom,
-    );
     let notifications = round_icon_button_labelled(
         Icon::Notifications,
         IconButtonSize::Medium,
@@ -123,9 +117,31 @@ pub fn view<'a, M: Clone + 'a>(
         Position::Bottom,
     );
 
-    let actions = row![voice, video, notifications, search, info]
-        .spacing(tokens.space.x2)
-        .align_y(Vertical::Center);
+    let mut actions = row![].spacing(tokens.space.x2).align_y(Vertical::Center);
+    // Calls exist only in a room we have joined: an invite offers none. Calls are not available
+    // yet: the buttons show and do nothing. The voice call uses the microphone glyph until the
+    // set has a voice call icon. Their tooltip says why they are disabled, so the label (D27) is
+    // not the tooltip here.
+    if shows_calls(room) {
+        let voice = tooltip::tooltip(
+            button::labelled(
+                round_icon_button::<M>(Icon::MicOn, IconButtonSize::Medium, None),
+                &t!("w11-a11y-voice-call"),
+            ),
+            &t!("w6-room-calls-unavailable"),
+            Position::Bottom,
+        );
+        let video = tooltip::tooltip(
+            button::labelled(
+                round_icon_button::<M>(Icon::VideoCall, IconButtonSize::Medium, None),
+                &t!("w11-a11y-video-call"),
+            ),
+            &t!("w6-room-calls-unavailable"),
+            Position::Bottom,
+        );
+        actions = actions.push(voice).push(video);
+    }
+    let actions = actions.push(notifications).push(search).push(info);
 
     let bar = container(
         row![identity, actions]
@@ -171,7 +187,39 @@ pub fn topic_line(topic: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{TOPIC_MAX_CHARS, topic_line};
+    use lattice_core::api::RoomId;
+    use lattice_core::api::rooms::{Membership, RoomSummary};
+
+    use super::{TOPIC_MAX_CHARS, shows_calls, topic_line};
+
+    fn room(membership: Membership) -> RoomSummary {
+        RoomSummary {
+            id: RoomId::from("!room:lattice.test"),
+            name: "Team".to_owned(),
+            avatar: None,
+            last_message: None,
+            timestamp_ms: None,
+            unread_count: 0,
+            highlight_count: 0,
+            marked_unread: false,
+            topic: None,
+            is_dm: false,
+            is_encrypted: false,
+            is_favourite: false,
+            is_low_priority: false,
+            is_space: false,
+            membership,
+        }
+    }
+
+    #[test]
+    fn calls_are_offered_only_in_a_joined_room() {
+        assert!(shows_calls(&room(Membership::Joined)));
+        assert!(!shows_calls(&room(Membership::Invited)));
+        assert!(!shows_calls(&room(Membership::Knocked)));
+        assert!(!shows_calls(&room(Membership::Left)));
+        assert!(!shows_calls(&room(Membership::Banned)));
+    }
 
     #[test]
     fn header_topic_is_one_line_and_truncated() {

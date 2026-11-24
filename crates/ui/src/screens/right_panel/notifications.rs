@@ -5,7 +5,7 @@
 //! "Mentions" chips show every notification, or the highlights only.
 
 use iced::widget::text::Wrapping;
-use iced::widget::{column, container, row, text};
+use iced::widget::{column, container, row, space, text};
 use iced::{Element, Length};
 use lattice_core::api::rooms::NotificationEntry;
 
@@ -16,6 +16,9 @@ use crate::widgets::badge;
 use crate::widgets::button;
 use crate::widgets::time::{ClockFormat, local_zone, timeline_time};
 use crate::widgets::virtual_list;
+
+/// Width of the slot the unread dot takes at the start of a row (the dot is 8 px wide).
+const UNREAD_DOT_SLOT: f32 = 8.0;
 
 /// Renders the notifications page: the filter chips, the rows so far, the state of the page in
 /// flight, and the footer. `mentions` says whether the rows are the highlights only.
@@ -144,7 +147,10 @@ fn row_view<'a>(entry: &'a NotificationEntry, index: Option<usize>) -> Element<'
     let mut heading = row![]
         .spacing(tokens.space.x2)
         .align_y(iced::alignment::Vertical::Center);
-    if !entry.read {
+    // The dot's slot is kept on read rows too, so the room names of all the rows line up.
+    if entry.read {
+        heading = heading.push(space().width(Length::Fixed(UNREAD_DOT_SLOT)));
+    } else {
         heading = heading.push(badge::dot::<Message>(badge::Kind::Highlight));
     }
     heading = heading.push(room);
