@@ -16,6 +16,7 @@ pub mod logo;
 pub mod media;
 pub mod menu;
 pub mod modal;
+pub mod motion;
 pub mod overhang;
 pub mod radio;
 pub mod rich_text;

@@ -17,6 +17,7 @@ use crate::t;
 use crate::theme::{self, fonts};
 use crate::widgets::avatar::Avatar;
 use crate::widgets::badge::{self, Kind};
+use crate::widgets::motion;
 use crate::widgets::time::{self, ClockFormat};
 
 /// The clock format of the times of the room list. Settings do not carry it yet, so 24 hours.
@@ -116,10 +117,10 @@ pub fn view<'a, M: Clone + 'a>(
         .padding([0.0, tokens.space.x2])
         .width(Length::Fill)
         .style(move |_, status: Status| {
+            // The fill at rest and on hover is drawn by `hover_bg`, so it can fade.
             let background = match status {
                 Status::Pressed => Some(pressed_background),
-                Status::Hovered => Some(hovered_background),
-                Status::Active | Status::Disabled => selected_background,
+                Status::Hovered | Status::Active | Status::Disabled => None,
             };
             button::Style {
                 background: background.map(Background::Color),
@@ -131,6 +132,8 @@ pub fn view<'a, M: Clone + 'a>(
                 ..button::Style::default()
             }
         });
+    let rest = selected_background.unwrap_or(colors.transparent);
+    let boxed = motion::hover_bg(boxed, rest, hovered_background, radius);
     container(boxed)
         .padding([tokens.space.x1, tokens.space.x3])
         .width(Length::Fill)

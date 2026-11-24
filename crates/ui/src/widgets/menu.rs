@@ -20,6 +20,8 @@
 //! opened with Tab and Enter, and the arrow keys do not move between items. Escape does close
 //! an open menu. Tracked in plan W5 5.13.
 
+use std::time::Duration;
+
 use iced::advanced::layout::{self, Layout};
 use iced::advanced::widget::{Operation, Tree};
 use iced::advanced::{Clipboard, Shell, Widget, mouse, overlay, renderer};
@@ -32,8 +34,15 @@ use iced::{
 };
 
 use super::icon::{self, Icon};
+use super::motion;
 use super::separator;
 use crate::theme::{self, Tokens, fonts};
+
+/// How far an open list starts below its place, in logical pixels: it slides up into it.
+const OPEN_OFFSET: f32 = 4.0;
+
+/// How long an open list takes to slide into place.
+const OPEN_DURATION: Duration = Duration::from_millis(120);
 
 /// Width of the list, in logical pixels.
 pub const MENU_WIDTH: f32 = 240.0;
@@ -229,7 +238,7 @@ pub fn popover<'a, M: Clone + 'a>(
     on_dismiss: M,
 ) -> Element<'a, M> {
     let list = if open {
-        panel(content.into())
+        motion::appear_from(panel(content.into()), OPEN_OFFSET, OPEN_DURATION)
     } else {
         Space::new().into()
     };
@@ -269,7 +278,7 @@ const MENU_SIZE: Size = Size::new(MENU_WIDTH, MAX_HEIGHT);
 /// The list when open, an empty element when closed (the list keeps its tree slot).
 fn list_or_space<'a, M: Clone + 'a>(open: bool, items: Menu<M>) -> Element<'a, M> {
     if open {
-        list(items)
+        motion::appear_from(list(items), OPEN_OFFSET, OPEN_DURATION)
     } else {
         Space::new().into()
     }

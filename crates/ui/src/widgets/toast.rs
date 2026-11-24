@@ -22,6 +22,7 @@ use iced::{Background, Border, Element, Length, Subscription};
 
 use super::button;
 use super::icon::{Icon, icon, icon_button_labelled};
+use super::motion;
 use crate::t;
 use crate::theme::{self, Tokens};
 
@@ -208,7 +209,7 @@ impl<M: Clone> Toasts<M> {
         let cards = self
             .visible()
             .iter()
-            .map(|entry| card(&tokens, &entry.toast, self.on_dismiss));
+            .map(|entry| motion::appear(card(&tokens, &entry.toast, self.on_dismiss)));
         column(cards).spacing(tokens.space.x2).width(WIDTH).into()
     }
 }

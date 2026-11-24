@@ -12,7 +12,7 @@ use crate::t;
 use crate::theme::{self, fonts};
 use crate::widgets::avatar::Avatar;
 use crate::widgets::icon::{self, Icon};
-use crate::widgets::{button, menu, separator};
+use crate::widgets::{button, menu, motion, separator};
 
 /// Side of the room avatar, in logical pixels.
 const AVATAR_SIZE: f32 = 80.0;
@@ -181,11 +181,23 @@ fn row_button_styled<'a>(
     .height(Length::Fill)
     .align_y(Vertical::Center);
     let style_tokens = tokens.clone();
-    iced::widget::button(row_content)
+    let trigger = iced::widget::button(row_content)
         .width(Length::Fill)
         .height(Length::Fixed(ROW_HEIGHT))
         .padding([0.0, tokens.space.x4])
         .on_press(message)
-        .style(move |_, status| menu::row_style(&style_tokens, status, destructive))
-        .into()
+        .style(move |_, status| {
+            let mut style = menu::row_style(&style_tokens, status, destructive);
+            // The hover fill is drawn by `hover_bg`, so it can fade.
+            if status == iced::widget::button::Status::Hovered {
+                style.background = None;
+            }
+            style
+        });
+    motion::hover_bg(
+        trigger,
+        colors.transparent,
+        colors.bg_action_tertiary_hovered,
+        tokens.radius.sm,
+    )
 }
