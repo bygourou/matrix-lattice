@@ -17,7 +17,7 @@ use iced::widget::text::Wrapping;
 use iced::widget::{Column, container, operation, row, text};
 use iced::{Element, Length, Subscription, Task, widget};
 use lattice_core::api::rooms::{DirectoryRoom, RoomsCmd, RoomsEvt};
-use lattice_core::api::{Command, Event, ListDiff, RequestId, RoomId};
+use lattice_core::api::{Command, Event, ListDiff, MxcUri, RequestId, RoomId};
 
 use crate::t;
 use crate::theme::{self, fonts};
@@ -73,6 +73,8 @@ pub struct State {
     failed: Option<RoomId>,
     /// The last search failed; the list shows an error line. Cleared by the next search.
     search_failed: bool,
+    /// Whether rooms named or topiced with "nsfw" are listed (the Show NSFW public rooms switch).
+    show_nsfw: bool,
     /// Commands waiting for the app to send them.
     outbox: Vec<Command>,
     /// How the dialog ended, until the app takes it.
@@ -93,10 +95,20 @@ impl Default for State {
             joining: None,
             failed: None,
             search_failed: false,
+            show_nsfw: false,
             outbox: Vec::new(),
             outcome: None,
         }
     }
+}
+
+/// Whether a directory room is marked NSFW: its name or its topic has "nsfw", in any case.
+fn is_nsfw(room: &DirectoryRoom) -> bool {
+    let marked = |text: &Option<String>| {
+        text.as_deref()
+            .is_some_and(|text| text.to_lowercase().contains("nsfw"))
+    };
+    marked(&room.name) || marked(&room.topic)
 }
 
 /// Where the directory search stands.
@@ -174,6 +186,8 @@ struct Entry {
     members: u64,
     /// Whether we are in the room: its row says View.
     joined: bool,
+    /// The avatar of the room, `None` when it has none.
+    avatar: Option<MxcUri>,
 }
 
 impl Entry {
@@ -190,6 +204,7 @@ impl Entry {
             topic: room.topic.clone().unwrap_or_default(),
             members: room.member_count,
             joined,
+            avatar: room.avatar.clone(),
         }
     }
 }
@@ -248,6 +263,14 @@ pub enum Outcome {
 }
 
 impl State {
+    /// Sets the Show NSFW public rooms switch; the rows follow at once.
+    pub fn set_show_nsfw(&mut self, on: bool) {
+        if self.show_nsfw != on {
+            self.show_nsfw = on;
+            self.refresh();
+        }
+    }
+
     /// Opens the dialog: the first page of the directory is asked with an empty term. `joined`
     /// are the rooms we are in, whose rows say View.
     pub fn open(&mut self, joined: HashSet<RoomId>) {
@@ -532,11 +555,14 @@ impl State {
         self.outcome = Some(Outcome::OpenRoom(room));
     }
 
-    /// Brings the rows up to the rooms and the joined rooms.
+    /// Brings the rows up to the rooms and the joined rooms. NSFW rooms are left out unless the
+    /// switch is on.
     fn refresh(&mut self) {
+        let show_nsfw = self.show_nsfw;
         let entries: Vec<Entry> = self
             .rooms
             .iter()
+            .filter(|room| show_nsfw || !is_nsfw(room))
             .map(|room| Entry::new(room, self.joined.contains(&room.room)))
             .collect();
         self.rows.apply_diff(ListDiff::Reset(entries));
@@ -693,6 +719,7 @@ fn row_view<'a>(
     let colors = &tokens.colors;
 
     let avatar: Element<'a, Message> = Avatar::new(entry.room.as_str(), Some(entry.name.as_str()))
+        .mxc(entry.avatar.as_ref())
         .size(avatar::MD)
         .view();
     let name = text(entry.name.clone())
@@ -1038,6 +1065,28 @@ mod tests {
         assert!(state.is_open());
         assert!(!state.search_failed);
         assert!(state.rows.items().is_empty());
+    }
+
+    #[test]
+    fn nsfw_rooms_are_listed_only_with_the_switch_on() {
+        let mut by_topic = room("!t:lattice.test", Some("Chat"), 2);
+        by_topic.topic = Some("Adults only, NsFw".to_owned());
+        let by_name = room("!n:lattice.test", Some("NSFW corner"), 5);
+        let mut plain = room("!p:lattice.test", Some("Garden"), 9);
+        plain.topic = Some("Plants".to_owned());
+        let rooms = vec![by_topic, by_name, plain];
+
+        let mut state = listed(&[], rooms, None);
+        assert_eq!(shown(&state), vec!["!p:lattice.test"]);
+
+        state.set_show_nsfw(true);
+        assert_eq!(
+            shown(&state),
+            vec!["!t:lattice.test", "!n:lattice.test", "!p:lattice.test"]
+        );
+
+        state.set_show_nsfw(false);
+        assert_eq!(shown(&state), vec!["!p:lattice.test"]);
     }
 
     #[test]

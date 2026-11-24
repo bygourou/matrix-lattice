@@ -71,6 +71,7 @@ fn user(id: &str, name: &str) -> Item {
         .with_leading(Leading::Avatar {
             id: id.to_owned(),
             name: Some(name.to_owned()),
+            mxc: None,
         })
 }
 
@@ -97,6 +98,7 @@ fn room(id: &str, name: &str) -> Item {
         .with_leading(Leading::Avatar {
             id: id.to_owned(),
             name: Some(name.to_owned()),
+            mxc: None,
         })
 }
 

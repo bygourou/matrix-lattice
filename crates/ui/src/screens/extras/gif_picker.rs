@@ -1,8 +1,8 @@
-//! The GIF picker page of the extras dialog (W10.11a2): a provider dropdown, a search field
-//! (sent once the typing paused for [`DEBOUNCE`]), a grid of animated previews, the favourites
-//! while the query is empty, a star on each preview to keep it, and a gear opening the API key
-//! editor of the provider. A click on a preview asks the core for its full image, which is then
-//! attached to the composer the page was opened for (the dialog closes).
+//! The GIF picker (W10.11a2), a popover of the GIF button of the composer: a provider dropdown, a
+//! search field (sent once the typing paused for [`DEBOUNCE`]), a grid of animated previews, the
+//! favourites while the query is empty, a star on each preview to keep it, and a gear opening the
+//! API key editor of the provider. A click on a preview asks the core for its full image, which is
+//! then attached to the composer the picker was opened for (the popover closes).
 //!
 //! The screen never fetches. It asks the core for the search and for the preview bytes, and
 //! decodes the bytes on the blocking pool through [`ImageView`]. The frame clock runs only while
@@ -12,18 +12,19 @@ use std::fmt;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use iced::widget::{column, row, text};
+use iced::widget::{column, container, row, text};
 use iced::{Alignment, Element, Length, Subscription, Task, window};
 use lattice_core::api::extras::{Gif, GifImage, GifProvider, Secret};
 use lattice_core::api::{Command, EventId, ExtrasCmd, RequestId, RoomId};
 
-use super::{Message, OverlayPage, State};
+use super::{Message, State};
 use crate::t;
 use crate::theme;
 use crate::widgets::accessible;
 use crate::widgets::button;
 use crate::widgets::composer::Attachment;
 use crate::widgets::dropdown::dropdown;
+use crate::widgets::emoji_picker;
 use crate::widgets::icon::{Icon, icon, icon_button_labelled};
 use crate::widgets::media::image::{self, ImageView};
 use crate::widgets::scroll;
@@ -40,6 +41,13 @@ const PREVIEW_MAX: (f32, f32) = (160.0, 120.0);
 
 /// Size of the icons of the star and the gear, in logical pixels.
 const ICON_SIZE: f32 = 16.0;
+
+/// Width of the picker's panel, in logical pixels: the emoji picker's, so the composer's popovers
+/// have the same size.
+pub const PANEL_WIDTH: f32 = emoji_picker::WIDTH;
+
+/// Height of the picker's panel, in logical pixels: the emoji picker's.
+pub const PANEL_HEIGHT: f32 = emoji_picker::HEIGHT;
 
 /// The composer the picked GIF goes to: its room and its thread, if it is in one.
 #[derive(Debug, Clone, PartialEq)]
@@ -77,9 +85,9 @@ struct KeyEditor {
 /// The state of the GIF picker page.
 #[derive(Default)]
 pub struct GifState {
-    /// Whether the GIF picker page is the one shown in the dialog.
+    /// Whether the GIF picker is open, as a popover of the composer's GIF button.
     open: bool,
-    /// The composer the GIF goes to, set when the page is opened.
+    /// The composer the GIF goes to, set when the picker is opened.
     target: Option<GifTarget>,
     /// The provider used, as the core last answered (or as changed since).
     provider: GifProvider,
@@ -188,16 +196,26 @@ impl State {
         self.gif.wants_frames()
     }
 
-    /// Called when the extras dialog closes (Escape, the close button, or a jump to a message):
-    /// the previews stop and are freed with the results, the key editor is dropped with its key,
-    /// and a search still in flight is ignored. The favourites are fetched again on reopen. A
-    /// Clear log waiting for its second press is cancelled too. An add of a subscription still in
-    /// flight is forgotten: its answer does not switch the dialog.
-    pub fn overlay_closed(&mut self) {
-        self.reset_subscription_add();
-        self.clear_confirming = false;
+    /// Whether the GIF picker is open, as a popover of the composer's GIF button.
+    pub fn gif_picker_open(&self) -> bool {
+        self.gif.open
+    }
+
+    /// Whether the GIF picker is open for the composer of `room` (and `thread`): the composer the
+    /// popover is shown in.
+    pub fn gif_picker_open_for(&self, room: &RoomId, thread: Option<&EventId>) -> bool {
+        self.gif.open
+            && self
+                .gif
+                .target
+                .as_ref()
+                .is_some_and(|target| &target.room == room && target.thread.as_ref() == thread)
+    }
+
+    /// Closes the GIF picker: its previews stop and are freed with the results, and a search or
+    /// a download still in flight is ignored. The favourites are fetched again on reopen.
+    pub fn close_gif_picker(&mut self) {
         self.gif.open = false;
-        self.gif.key_editor = None;
         self.gif.last_tick = None;
         self.gif.search_latest = None;
         self.gif.clear_download();
@@ -206,14 +224,25 @@ impl State {
         self.sync_gif();
     }
 
-    /// Opens the GIF picker page for the composer of `room` (and `thread`). The favourites are
-    /// fetched again, and a query typed before the close is searched again at once.
+    /// Called when the extras dialog closes (Escape, the close button, or a jump to a message):
+    /// the key editor is dropped with its key, the GIF picker closes, and a search still in flight
+    /// is ignored. The favourites are fetched again on reopen. A Clear log waiting for its second
+    /// press is cancelled too. An add of a subscription still in flight is forgotten: its answer
+    /// does not switch the dialog.
+    pub fn overlay_closed(&mut self) {
+        self.reset_subscription_add();
+        self.clear_confirming = false;
+        self.gif.key_editor = None;
+        self.close_gif_picker();
+    }
+
+    /// Opens the GIF picker for the composer of `room` (and `thread`), as a popover of the GIF
+    /// button. The favourites are fetched again, and a query typed before the close is searched
+    /// again at once.
     pub(super) fn open_gif_picker(&mut self, room: RoomId, thread: Option<EventId>) {
-        self.overlay_page = OverlayPage::GifPicker;
         self.gif.open = true;
         self.gif.target = Some(GifTarget { room, thread });
         self.gif.clear_download();
-        self.intents.push(super::Intent::OpenOverlay);
         self.queue_gif(|request| ExtrasCmd::GetGifSettings { request });
         self.rebuild_favourite_tiles();
         if !self.gif.query.trim().is_empty() {
@@ -750,14 +779,18 @@ pub fn view(state: &State) -> Element<'_, Message> {
     } else if gif.download_error {
         lines.push(critical(t!("w10-gif-download-failed")));
     }
-    scroll::vertical(
+    let body = scroll::vertical(
         column(lines)
             .spacing(tokens.space.x2)
             .padding([0.0, tokens.space.x4])
             .width(Length::Fill),
     )
     .width(Length::Fill)
-    .into()
+    .height(Length::Fill);
+    container(body)
+        .width(Length::Fixed(PANEL_WIDTH))
+        .height(Length::Fixed(PANEL_HEIGHT))
+        .into()
 }
 
 /// One preview: the picture (a click picks it) and its star below. The star's colour shows
@@ -1080,6 +1113,47 @@ mod tests {
         }));
         assert_eq!(state.gif.tasks.len(), 1);
         assert!(state.gif.results[0].fetch.is_none());
+    }
+
+    #[test]
+    fn opening_the_picker_opens_no_overlay_and_only_its_room() {
+        let mut state = loaded();
+        let room = RoomId::from("!a:example.org");
+        state.open_gif_picker(room.clone(), None);
+        assert!(state.gif_picker_open());
+        assert!(state.gif_picker_open_for(&room, None));
+        assert!(!state.gif_picker_open_for(&RoomId::from("!b:example.org"), None));
+        assert!(!state.gif_picker_open_for(&room, Some(&EventId::from("$root:example.org"))));
+        assert!(state.take_intents().is_empty());
+        assert!(
+            queued(&mut state)
+                .iter()
+                .any(|command| matches!(command, ExtrasCmd::GetGifSettings { .. }))
+        );
+    }
+
+    #[test]
+    fn closing_the_picker_closes_it_and_stops_the_frames() {
+        let mut state = with_result("a");
+        assert!(state.gif_picker_open());
+        let _ = state.update(Message::CloseGifPicker);
+        assert!(!state.gif_picker_open());
+        assert!(!state.wants_frames());
+        assert!(state.gif.results.is_empty());
+        assert!(state.gif.favourite_tiles.is_empty());
+        assert!(state.take_intents().is_empty());
+    }
+
+    #[test]
+    fn closing_the_picker_ignores_a_search_still_in_flight() {
+        let mut state = open();
+        let _ = state.update(Message::GifSearch("cat".to_owned()));
+        state.gif_search_due(state.gif.generation);
+        let search = search_request(&mut state);
+        state.close_gif_picker();
+        state.gif_results(search, &[gif("a")]);
+        assert!(state.gif.results.is_empty());
+        assert!(!state.gif_picker_open());
     }
 
     #[test]

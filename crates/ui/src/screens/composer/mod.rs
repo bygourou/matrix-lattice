@@ -350,6 +350,9 @@ pub enum Message {
     Emoji(EmojiMsg),
     /// The emoji button: opens the picker, or closes it when it is open.
     TogglePicker,
+    /// The emoji picker's popover closes: a press outside it, or Escape. The focus does not move
+    /// (a press on another field keeps its focus); see [`State::picker_update`] for Escape.
+    PickerClose,
     /// The attach button: opens the attach menu, or closes it when it is open.
     ToggleAttachMenu,
     /// The attach menu asks to be opened (`true`) or closed (`false`): by its trigger, or by a
@@ -448,6 +451,9 @@ pub enum Intent {
     /// A message of an external source, from its popover or its settings: the app hands it to
     /// the source.
     External(extras::Message),
+    /// A message or files were sent from the room composer, and the Scroll to bottom on send
+    /// switch is on: the app scrolls the room timeline to its end. Not pushed for a thread.
+    Sent,
 }
 
 impl State {
@@ -774,6 +780,8 @@ impl State {
     pub fn set_prefs(&mut self, prefs: DisplayPrefs) {
         let old = std::mem::replace(&mut self.prefs, prefs);
         self.editor.set_ctrl_enter_to_send(prefs.ctrl_enter_to_send);
+        self.editor.set_surround_with(prefs.surround_with);
+        self.editor.set_auto_replace_emoji(prefs.auto_replace_emoji);
         self.autocomplete.set_emoji_suggestions(prefs.suggest_emoji);
         // Turning the emoji suggestions off may close the popup: the editor must stop routing
         // its keys to it, or Enter would be swallowed.
@@ -791,6 +799,12 @@ impl State {
     #[cfg(test)]
     pub fn prefs(&self) -> DisplayPrefs {
         self.prefs
+    }
+
+    /// Whether the format bar is shown: the toggle is on, or the Markdown editor has a selection
+    /// to format. Rich mode shows its bar only with the toggle.
+    fn format_bar_shown(&self) -> bool {
+        self.show_formatting || (!self.editor.is_rich() && self.editor.has_selection())
     }
 
     /// Sets the editor's default format to the Markdown preference, once no edit is in progress:
@@ -846,6 +860,11 @@ impl State {
         matches!(self.mode, Mode::Reply { .. })
     }
 
+    /// Whether the composer edits an event.
+    pub fn is_editing(&self) -> bool {
+        matches!(self.mode, Mode::Edit { .. })
+    }
+
     /// The event the reply in progress answers, `None` when no reply is in progress. Unlike
     /// [`State::pending_reply`], it is set while the banner shows, so a voice message sent then
     /// is sent as that reply.
@@ -859,6 +878,11 @@ impl State {
     /// Shows the recording bar with `recording` (the app pushes it at the start and on each status
     /// tick), or the text field again with `None` (stopped, cancelled or failed).
     pub fn set_recording(&mut self, recording: Option<RecordingView>) {
+        // The emoji picker is hidden while recording: it closes with the recording start, so that
+        // Escape finds no popover left behind and cancels the reply as usual.
+        if recording.is_some() && self.recording.is_none() {
+            self.picker = None;
+        }
         self.recording = recording;
     }
 
@@ -1003,6 +1027,10 @@ impl State {
             Message::Picker(message) => self.picker_update(message),
             Message::Emoji(message) => self.emoji.update(message).map(Message::Emoji),
             Message::TogglePicker => self.toggle_picker(),
+            Message::PickerClose => {
+                self.picker = None;
+                Task::none()
+            }
             Message::ToggleAttachMenu => self.toggle_attach_menu(),
             Message::AttachMenu(open) => {
                 if open == self.attach_open {
@@ -1249,6 +1277,7 @@ impl State {
             &t!("w6-composer-emoji"),
             Position::Top,
         );
+        let emoji = self.emoji_popover(emoji, recording.is_none());
         let formatting_label = if self.show_formatting {
             t!("w11-composer-mode-plain")
         } else {
@@ -1337,14 +1366,7 @@ impl State {
                 .map(app::Message::Composer);
             stack = stack.push(popup);
         }
-        if let Some(picker) = self.picker.as_ref().filter(|_| recording.is_none()) {
-            let images = |mxc: &str| self.emoji.image(mxc);
-            let panel = emoji_picker::view(picker, &images)
-                .map(Message::Picker)
-                .map(app::Message::Composer);
-            stack = stack.push(panel);
-        }
-        if self.show_formatting {
+        if self.format_bar_shown() {
             // In rich mode the rich bar replaces the Markdown one (`rich_states` is `Some` only then).
             let enabled = self.editor.is_enabled();
             stack = match self.editor.rich_states() {
@@ -1919,8 +1941,32 @@ impl State {
         }
     }
 
-    /// Opens the emoji picker above the composer with the saved recents and tone, or closes it.
-    /// Nothing opens while no room is open.
+    /// The emoji button as the anchor of the emoji picker: the picker opens as a popover of the
+    /// button, at its right edge (above it, as the composer is at the bottom of the window). The
+    /// picker is shown only when `shown` is set (not while recording).
+    fn emoji_popover<'a>(
+        &'a self,
+        button: Element<'a, app::Message>,
+        shown: bool,
+    ) -> Element<'a, app::Message> {
+        let picker = self.picker.as_ref().filter(|_| shown);
+        let images = |mxc: &str| self.emoji.image(mxc);
+        let content: Element<'a, app::Message> = match picker {
+            Some(picker) => emoji_picker::view(picker, &images)
+                .map(Message::Picker)
+                .map(app::Message::Composer),
+            None => Space::new().into(),
+        };
+        menu::popover_end(
+            button,
+            content,
+            picker.is_some(),
+            app::Message::Composer(Message::PickerClose),
+        )
+    }
+
+    /// Opens the emoji picker, as a popover of the emoji button, with the saved recents and tone,
+    /// or closes it. Nothing opens while no room is open.
     fn toggle_picker(&mut self) -> Task<Message> {
         if self.picker.take().is_some() {
             return self.focus_editor();
@@ -1958,7 +2004,13 @@ impl State {
     /// picker; the recents and a tone change are saved.
     fn picker_update(&mut self, message: emoji_picker::Message) -> Task<Message> {
         let Some(mut picker) = self.picker.take() else {
-            return Task::none();
+            // The popover and the picker both hear Escape: when the popover's close came first,
+            // the picker is already closed and the focus still returns to the editor.
+            return if matches!(message, emoji_picker::Message::Escape) {
+                self.focus_editor()
+            } else {
+                Task::none()
+            };
         };
         let tone_chosen = matches!(message, emoji_picker::Message::Tone(_));
         let mut task = picker.update(message).map(Message::Picker);
@@ -2141,6 +2193,7 @@ impl State {
             Mode::Reply { event, .. } if body.is_empty() => Some(event.clone()),
             _ => None,
         };
+        let sends = !body.is_empty() || !attachments.is_empty();
         if !body.is_empty() {
             let emoticons = self.emoticons_in(&body);
             let command = self.message(room.clone(), body, format, kind, emoticons);
@@ -2153,6 +2206,9 @@ impl State {
             } else {
                 self.send_attachments(&room, attachments, reply_to);
             }
+        }
+        if sends && self.thread.is_none() && self.prefs.scroll_to_bottom_on_send {
+            self.intents.push(Intent::Sent);
         }
         // The message replaces the draft it was written in. An edit never had one.
         if !matches!(self.mode, Mode::Edit { .. }) {
@@ -2374,6 +2430,21 @@ impl State {
             self.outbox
                 .push(Command::Timeline(TimelineCmd::SetTyping { room, typing }));
         }
+    }
+
+    /// Leaves the reply or the edit, for Escape: the editor gets the focus back, since the key
+    /// press took it. `None` when the composer writes a new message, or while one of its popovers
+    /// is open (Escape closes that first).
+    pub fn leave_mode(&mut self) -> Option<Task<Message>> {
+        let popover = self.picker.is_some()
+            || self.autocomplete.is_open()
+            || self.spelling_popup.is_some()
+            || self.external_popup.is_some();
+        if popover || matches!(self.mode, Mode::Normal) {
+            return None;
+        }
+        self.cancel_mode();
+        Some(self.focus_editor())
     }
 
     /// Leaves the reply or the edit. An edit also drops its text: the draft was the edit.
@@ -2767,6 +2838,16 @@ mod tests {
         let _ = state.update(Message::Send);
     }
 
+    /// The intents taken, without the [`Intent::Sent`] of a send (the scroll to bottom on send
+    /// is on by default): the tests below look at the other intents.
+    fn other_intents(state: &mut State) -> Vec<Intent> {
+        state
+            .take_intents()
+            .into_iter()
+            .filter(|intent| !matches!(intent, Intent::Sent))
+            .collect()
+    }
+
     /// The timeline commands in the outbox, typing notices included.
     fn timeline(state: &mut State) -> Vec<TimelineCmd> {
         state
@@ -2851,6 +2932,26 @@ mod tests {
         assert_ne!(renamed[0].0, "holiday.txt");
         assert!(renamed[0].0.ends_with(".txt"), "{renamed:?}");
         assert_eq!(sent(false), vec![("holiday.txt".to_owned(), None)]);
+    }
+
+    #[test]
+    fn a_send_asks_for_the_scroll_to_bottom_only_when_the_switch_is_on() {
+        let mut state = open();
+        state.set_prefs(DisplayPrefs {
+            scroll_to_bottom_on_send: true,
+            ..DisplayPrefs::default()
+        });
+        type_text(&mut state, "hello");
+        send(&mut state);
+        assert!(matches!(state.take_intents().as_slice(), [Intent::Sent]));
+
+        state.set_prefs(DisplayPrefs {
+            scroll_to_bottom_on_send: false,
+            ..DisplayPrefs::default()
+        });
+        type_text(&mut state, "again");
+        send(&mut state);
+        assert!(state.take_intents().is_empty());
     }
 
     #[test]
@@ -3191,7 +3292,7 @@ mod tests {
             ),
             "{cmds:?}"
         );
-        assert!(state.take_intents().is_empty());
+        assert!(other_intents(&mut state).is_empty());
         assert!(state.editor.attachments().is_empty());
     }
 
@@ -3350,6 +3451,25 @@ mod tests {
         assert!(state.is_recording());
         state.set_recording(None);
         assert!(!state.is_recording());
+    }
+
+    #[test]
+    fn starting_a_recording_closes_the_emoji_picker() {
+        let mut state = open();
+        let _ = state.reply_to(&event("$alice", "@alice:example.org", "Hi", false));
+        let _ = state.update(Message::TogglePicker);
+        assert!(state.picker.is_some());
+
+        state.set_recording(Some(RecordingView {
+            duration_ms: 0,
+            level: 0.0,
+        }));
+        assert!(state.picker.is_none(), "no popover is left while recording");
+        assert!(
+            state.leave_mode().is_some(),
+            "Escape cancels the reply, the picker no longer takes it"
+        );
+        assert_eq!(state.mode, Mode::Normal);
     }
 
     #[test]
@@ -3704,7 +3824,7 @@ mod tests {
             request: Some(request),
             kind: ErrorKind::Other("file too large: 60 MiB, the limit is 50 MiB".to_owned()),
         });
-        let intents = state.take_intents();
+        let intents = other_intents(&mut state);
         assert!(
             matches!(
                 intents.as_slice(),
@@ -3730,7 +3850,7 @@ mod tests {
             request: Some(request),
             kind: ErrorKind::Other("late".to_owned()),
         });
-        assert!(state.take_intents().is_empty());
+        assert!(other_intents(&mut state).is_empty());
     }
 
     #[test]
@@ -3753,6 +3873,25 @@ mod tests {
         let _ = state.reply_to(&event("$alice", "@alice:example.org", "Hi", false));
         type_text(&mut state, "ok");
         let _ = state.update(Message::CancelMode);
+        assert_eq!(state.mode, Mode::Normal);
+        assert_eq!(state.editor.text(), "ok");
+    }
+
+    #[test]
+    fn escape_leaves_the_edit_and_the_reply_like_cancel() {
+        let mut state = open();
+        let _ = state.edit(&event("$own", "@em:example.org", "Fine", true));
+        assert!(state.leave_mode().is_some());
+        assert_eq!(state.mode, Mode::Normal);
+        assert!(state.editor.is_empty());
+        assert!(
+            state.leave_mode().is_none(),
+            "a new message has nothing to leave"
+        );
+
+        let _ = state.reply_to(&event("$alice", "@alice:example.org", "Hi", false));
+        type_text(&mut state, "ok");
+        assert!(state.leave_mode().is_some());
         assert_eq!(state.mode, Mode::Normal);
         assert_eq!(state.editor.text(), "ok");
     }
@@ -4492,6 +4631,47 @@ mod tests {
     }
 
     #[test]
+    fn emoji_button_opens_the_picker_popover() {
+        let mut state = open();
+        let _ = state.update(Message::TogglePicker);
+        assert!(state.picker.is_some(), "the emoji button opens the picker");
+        let _ = state.update(Message::TogglePicker);
+        assert!(state.picker.is_none(), "a second press closes it");
+    }
+
+    #[test]
+    fn popover_close_closes_the_picker_without_moving_focus() {
+        let mut state = open();
+        let _ = state.update(Message::TogglePicker);
+        let closed = state.update(Message::PickerClose);
+        assert!(state.picker.is_none(), "a press outside closes the picker");
+        assert_eq!(
+            closed.units(),
+            0,
+            "a press outside keeps the focus where the press put it"
+        );
+    }
+
+    #[test]
+    fn escape_closes_the_picker_and_returns_focus_to_the_editor() {
+        let mut state = open();
+        let _ = state.update(Message::TogglePicker);
+        let _ = state.update(Message::PickerClose);
+        // The picker's own Escape arrives after the popover closed: the editor gets the focus.
+        let escaped = state.update(Message::Picker(emoji_picker::Message::Escape));
+        assert!(state.picker.is_none());
+        assert!(escaped.units() > 0, "Escape focuses the editor again");
+    }
+
+    #[test]
+    fn popover_close_is_ignored_while_no_picker_is_open() {
+        let mut state = open();
+        let closed = state.update(Message::PickerClose);
+        assert!(state.picker.is_none());
+        assert_eq!(closed.units(), 0);
+    }
+
+    #[test]
     fn thread_emoji_picker_has_its_own_field_id() {
         let mut state = State::for_thread();
         state.set_thread(Some(room()), Some(EventId::from("$root")));
@@ -4541,6 +4721,55 @@ mod tests {
         assert!(state.show_formatting);
         let _ = state.update(Message::ToggleFormatting);
         assert!(!state.show_formatting);
+    }
+
+    /// Selects the `count` characters before the caret.
+    fn select_left(state: &mut State, count: usize) {
+        for _ in 0..count {
+            let _ = state.update(Message::Editor(editor::Message::Edit(Action::Select(
+                Motion::Left,
+            ))));
+        }
+    }
+
+    #[test]
+    fn format_bar_appears_on_a_selection_in_markdown_mode() {
+        let mut state = open();
+        type_text(&mut state, "say hello");
+        assert!(!state.format_bar_shown(), "no selection, no bar");
+
+        select_left(&mut state, 5);
+        assert!(state.format_bar_shown());
+
+        let _ = state.update(Message::Editor(editor::Message::Edit(Action::Move(
+            Motion::Right,
+        ))));
+        assert!(!state.format_bar_shown(), "the bar goes with the selection");
+    }
+
+    #[test]
+    fn format_bar_on_a_selection_stays_out_of_rich_mode() {
+        let mut state = open();
+        type_text(&mut state, "say hello");
+        state.editor.set_rich(true);
+        select_left(&mut state, 5);
+        assert!(
+            !state.format_bar_shown(),
+            "the rich bar only shows with the toggle"
+        );
+
+        let _ = state.update(Message::ToggleFormatting);
+        assert!(state.format_bar_shown());
+    }
+
+    #[test]
+    fn formatting_toggle_shows_the_bar_without_a_selection() {
+        let mut state = open();
+        type_text(&mut state, "say hello");
+        let _ = state.update(Message::ToggleFormatting);
+        assert!(state.format_bar_shown());
+        let _ = state.update(Message::ToggleFormatting);
+        assert!(!state.format_bar_shown());
     }
 
     #[test]

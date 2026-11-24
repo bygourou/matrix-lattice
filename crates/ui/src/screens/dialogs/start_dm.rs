@@ -21,7 +21,7 @@ use iced::widget::text::Wrapping;
 use iced::widget::{Column, Row, button as button_widget, column, container, operation, row, text};
 use iced::{Element, Length, Subscription, Task, widget};
 use lattice_core::api::rooms::{Member, MemberState, RoomsCmd, RoomsEvt, UserHit};
-use lattice_core::api::{Command, Event, RequestId, RoomId, UserId};
+use lattice_core::api::{Command, Event, MxcUri, RequestId, RoomId, UserId};
 
 use crate::t;
 use crate::theme;
@@ -213,6 +213,8 @@ struct Entry {
     name: String,
     /// The user ID under the name (empty when the name is the user ID).
     detail: String,
+    /// The avatar of the person, `None` when there is none.
+    avatar: Option<MxcUri>,
 }
 
 /// Dialog messages.
@@ -691,6 +693,7 @@ impl State {
                 rows.push(Entry {
                     name: typed.as_str().to_owned(),
                     detail: String::new(),
+                    avatar: None,
                     id: typed,
                 });
             }
@@ -837,6 +840,7 @@ fn chip_view<'a>(entry: &Entry, on_remove: Option<Message>) -> Element<'a, Messa
     let background = colors.bg_subtle_secondary;
 
     let avatar: Element<'a, Message> = Avatar::new(entry.id.as_str(), Some(entry.name.as_str()))
+        .mxc(entry.avatar.as_ref())
         .size(CHIP_AVATAR_SIZE)
         .view();
     let name = text(entry.name.clone())
@@ -891,6 +895,7 @@ fn user_entry(user: &UserHit) -> Entry {
         id: user.id.clone(),
         name,
         detail,
+        avatar: user.avatar.clone(),
     }
 }
 
@@ -907,6 +912,7 @@ fn row_view<'a>(
     let colors = &tokens.colors;
 
     let avatar: Element<'a, Message> = Avatar::new(entry.id.as_str(), Some(entry.name.as_str()))
+        .mxc(entry.avatar.as_ref())
         .size(avatar::MD)
         .view();
     let name = text(entry.name.clone())

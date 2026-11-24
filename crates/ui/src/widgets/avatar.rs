@@ -10,7 +10,10 @@ use iced::alignment::{Horizontal, Vertical};
 use iced::widget::{container, image, space, stack, text};
 use iced::{Background, Border, Color, ContentFit, Element, Font, Length, widget::image::Handle};
 
+use lattice_core::api::MxcUri;
+
 use crate::theme::{self, Tokens};
+use crate::widgets::avatar_cache;
 
 /// Extra-small size (px).
 pub const XS: f32 = 16.0;
@@ -94,6 +97,13 @@ impl Avatar {
     /// Shows `handle` instead of the initials. The image is clipped to the shape.
     pub fn image(mut self, handle: Handle) -> Self {
         self.image = Some(handle);
+        self
+    }
+
+    /// Shows the picture of `uri` when it is loaded (see [`avatar_cache`]), else the initials.
+    /// No URI gives the initials.
+    pub fn mxc(mut self, uri: Option<&MxcUri>) -> Self {
+        self.image = uri.and_then(|uri| avatar_cache::image(uri.as_str()));
         self
     }
 

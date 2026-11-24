@@ -18,7 +18,7 @@ use iced::{Element, Length, Subscription, Task, widget};
 use lattice_core::api::rooms::{
     DirectoryRoom, Membership, RoomSummary, RoomsCmd, RoomsEvt, UserHit,
 };
-use lattice_core::api::{Command, Event, RequestId, RoomId, UserId};
+use lattice_core::api::{Command, Event, MxcUri, RequestId, RoomId, UserId};
 
 use crate::t;
 use crate::theme;
@@ -174,6 +174,8 @@ struct Row {
     choice: Choice,
     /// The ID the avatar is coloured and labelled from.
     avatar_id: String,
+    /// The picture of the avatar, `None` when unset.
+    avatar: Option<MxcUri>,
     /// The name shown first.
     name: String,
     /// The line shown under the name (may be empty).
@@ -608,6 +610,7 @@ fn room_row(room: &RoomSummary) -> Row {
     Row {
         choice: Choice::Room(room.id.clone()),
         avatar_id: room.id.as_str().to_owned(),
+        avatar: room.avatar.clone(),
         name: room.name.clone(),
         detail,
     }
@@ -622,6 +625,7 @@ fn person_row(user: &UserHit) -> Row {
     Row {
         choice: Choice::Person(user.id.clone()),
         avatar_id: user.id.as_str().to_owned(),
+        avatar: user.avatar.clone(),
         name,
         detail,
     }
@@ -646,6 +650,7 @@ fn public_row(room: &DirectoryRoom) -> Row {
     Row {
         choice: Choice::Public(room.room.clone()),
         avatar_id: room.room.as_str().to_owned(),
+        avatar: room.avatar.clone(),
         name,
         detail,
     }
@@ -691,7 +696,7 @@ fn row_view<'a>(
     let tokens = theme::active();
     let colors = &tokens.colors;
 
-    let avatar = Avatar::new(&entry.avatar_id, Some(&entry.name));
+    let avatar = Avatar::new(&entry.avatar_id, Some(&entry.name)).mxc(entry.avatar.as_ref());
     let name = text(entry.name)
         .size(tokens.font.size_body_md)
         .color(colors.text_primary)

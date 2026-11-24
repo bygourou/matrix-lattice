@@ -356,8 +356,6 @@ pub enum OverlayPage {
     /// The saved messages, opened from the space bar.
     #[default]
     SavedMessages,
-    /// The GIF picker of a composer.
-    GifPicker,
     /// The matches of a message subscription, opened from the space bar.
     Subscription(u64),
     /// The form that subscribes to a word in the room, opened from the room's menu.
@@ -409,8 +407,11 @@ pub enum Message {
     RemoveSubscription(u64),
     /// The user chose Jump on a match of a subscription.
     JumpToMatch(RoomId, EventId),
-    /// The composer asked for the GIF picker of its room (and thread).
+    /// The composer asked for the GIF picker of its room (and thread), as a popover of its GIF
+    /// button.
     OpenGifPicker(RoomId, Option<EventId>),
+    /// The user closed the GIF picker: by its GIF button again, or a click outside it.
+    CloseGifPicker,
     /// The user chose a GIF provider in the GIF picker.
     SelectGifProvider(GifProvider),
     /// The user typed in the GIF search.
@@ -482,7 +483,7 @@ pub enum Intent {
     /// Subscriptions page selected (the "+N" button of the space bar).
     OpenSubscriptionSettings,
     /// Attaches a downloaded GIF to the composer its picker was opened for, and closes the
-    /// dialog.
+    /// picker.
     AttachGif {
         /// The composer the picker was opened for.
         target: gif_picker::GifTarget,
@@ -1378,6 +1379,7 @@ impl State {
                     && let Some((target, attachment)) =
                         self.gif_file(*request, name, mime, &bytes.0)
                 {
+                    self.close_gif_picker();
                     self.intents.push(Intent::AttachGif { target, attachment });
                 }
             }
@@ -1451,6 +1453,7 @@ impl State {
                 self.intents.push(Intent::JumpToEvent { room, event })
             }
             Message::OpenGifPicker(room, thread) => self.open_gif_picker(room, thread),
+            Message::CloseGifPicker => self.close_gif_picker(),
             Message::SelectGifProvider(provider) => self.select_gif_provider(provider),
             Message::GifSearch(query) => return self.gif_search(query),
             Message::GifSearchDue(generation) => self.gif_search_due(generation),
@@ -1534,7 +1537,6 @@ impl State {
     pub fn overlay_title(&self) -> String {
         match &self.overlay_page {
             OverlayPage::SavedMessages => t!("w10-saved-messages"),
-            OverlayPage::GifPicker => t!("w10-gif-picker"),
             OverlayPage::Subscription(id) => match self.find_subscription(*id) {
                 Some(subscription) => t!(
                     "w10-subs-title",
@@ -1551,7 +1553,6 @@ impl State {
     pub fn overlay_view(&self) -> Element<'_, Message> {
         match &self.overlay_page {
             OverlayPage::SavedMessages => saved_messages::view(self),
-            OverlayPage::GifPicker => gif_picker::view(self),
             OverlayPage::Subscription(id) => subscription_page::matches_view(self, *id),
             OverlayPage::AddSubscription(_) => subscription_page::add_view(self),
         }

@@ -84,6 +84,7 @@ fn user_item(member: &Member) -> Item {
         .with_leading(Leading::Avatar {
             id: id.to_owned(),
             name,
+            mxc: member.avatar.clone(),
         })
 }
 
@@ -115,6 +116,7 @@ fn room_item(room: &RoomSummary) -> Item {
         .with_leading(Leading::Avatar {
             id: id.to_owned(),
             name: Some(room.name.clone()),
+            mxc: room.avatar.clone(),
         })
 }
 

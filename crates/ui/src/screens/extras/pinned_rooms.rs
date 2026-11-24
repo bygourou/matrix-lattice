@@ -59,6 +59,7 @@ fn room_button(room: &PinnedRoom) -> Element<'_, Message> {
     let pressed_background = colors.bg_subtle_primary;
     let radius = tokens.radius.md;
     let avatar: Element<'_, Message> = Avatar::new(room.room.as_str(), Some(&room.name))
+        .mxc(room.avatar.as_ref())
         .size(avatar::MD)
         .square()
         .view();

@@ -8,11 +8,12 @@
 use std::collections::BTreeMap;
 
 use lattice_core::api::settings::{
-    ALWAYS_SHOW_TIMESTAMPS, BoolSetting, CTRL_ENTER_TO_SEND, CTRL_F_FOR_SEARCH,
-    INSERT_TRAILING_COLON, SEND_READ_RECEIPTS, SEND_TYPING_NOTIFICATIONS, SHOW_AVATAR_CHANGES,
-    SHOW_DISPLAYNAME_CHANGES, SHOW_JOIN_LEAVES, SHOW_READ_RECEIPTS, SHOW_REDACTIONS,
-    SHOW_TYPING_NOTIFICATIONS, SUGGEST_EMOJI, TWELVE_HOUR_TIMESTAMPS, URL_PREVIEWS,
-    URL_PREVIEWS_E2EE, USE_MARKDOWN,
+    ALWAYS_SHOW_TIMESTAMPS, AUTO_REPLACE_EMOJI, AUTOPLAY_GIFS, BIG_EMOJI, BoolSetting,
+    CTRL_ENTER_TO_SEND, CTRL_F_FOR_SEARCH, DEVELOPER_MODE, INSERT_TRAILING_COLON,
+    SCROLL_TO_BOTTOM_ON_SEND, SEND_READ_RECEIPTS, SEND_TYPING_NOTIFICATIONS, SHOW_AVATAR_CHANGES,
+    SHOW_CODE_LINE_NUMBERS, SHOW_DISPLAYNAME_CHANGES, SHOW_JOIN_LEAVES, SHOW_NSFW_PUBLIC_ROOMS,
+    SHOW_READ_RECEIPTS, SHOW_REDACTIONS, SHOW_TYPING_NOTIFICATIONS, SUGGEST_EMOJI, SURROUND_WITH,
+    TWELVE_HOUR_TIMESTAMPS, URL_PREVIEWS, URL_PREVIEWS_E2EE, USE_MARKDOWN,
 };
 
 /// The display and composer switches, one field per account or device setting.
@@ -48,10 +49,26 @@ pub struct DisplayPrefs {
     pub insert_trailing_colon: bool,
     /// Ctrl+F opens the message search of the room (otherwise the key does nothing).
     pub ctrl_f_for_search: bool,
+    /// Animated GIFs play whenever they are on screen (otherwise only while hovered).
+    pub autoplay_gifs: bool,
     /// Link previews are shown in unencrypted rooms (device level).
     pub url_previews: bool,
     /// Link previews are shown in encrypted rooms (device level).
     pub url_previews_e2ee: bool,
+    /// An emoji-only message is drawn big.
+    pub big_emoji: bool,
+    /// The developer options are offered (the room menu's Developer tools entry).
+    pub developer_mode: bool,
+    /// A typed emoticon followed by a space or punctuation becomes its emoji (Markdown composer).
+    pub auto_replace_emoji: bool,
+    /// Typing a bracket, quote or markup character with a selection wraps the selection.
+    pub surround_with: bool,
+    /// The lines of a code block are numbered.
+    pub show_code_line_numbers: bool,
+    /// The timeline jumps to the bottom when a message is sent.
+    pub scroll_to_bottom_on_send: bool,
+    /// NSFW rooms are listed in the room directory.
+    pub show_nsfw_public_rooms: bool,
 }
 
 impl Default for DisplayPrefs {
@@ -73,8 +90,16 @@ impl Default for DisplayPrefs {
             suggest_emoji: SUGGEST_EMOJI.default,
             insert_trailing_colon: INSERT_TRAILING_COLON.default,
             ctrl_f_for_search: CTRL_F_FOR_SEARCH.default,
+            autoplay_gifs: AUTOPLAY_GIFS.default,
             url_previews: URL_PREVIEWS.default,
             url_previews_e2ee: URL_PREVIEWS_E2EE.default,
+            big_emoji: BIG_EMOJI.default,
+            developer_mode: DEVELOPER_MODE.default,
+            auto_replace_emoji: AUTO_REPLACE_EMOJI.default,
+            surround_with: SURROUND_WITH.default,
+            show_code_line_numbers: SHOW_CODE_LINE_NUMBERS.default,
+            scroll_to_bottom_on_send: SCROLL_TO_BOTTOM_ON_SEND.default,
+            show_nsfw_public_rooms: SHOW_NSFW_PUBLIC_ROOMS.default,
         }
     }
 }
@@ -83,7 +108,8 @@ impl Default for DisplayPrefs {
 type Field = fn(&mut DisplayPrefs) -> &mut bool;
 
 /// The account setting behind each field, by its key.
-const SETTINGS: [(BoolSetting, Field); 15] = [
+const SETTINGS: [(BoolSetting, Field); 23] = [
+    (AUTOPLAY_GIFS, |p| &mut p.autoplay_gifs),
     (TWELVE_HOUR_TIMESTAMPS, |p| &mut p.twelve_hour_timestamps),
     (ALWAYS_SHOW_TIMESTAMPS, |p| &mut p.always_show_timestamps),
     (SHOW_JOIN_LEAVES, |p| &mut p.show_join_leaves),
@@ -105,6 +131,15 @@ const SETTINGS: [(BoolSetting, Field); 15] = [
     (SUGGEST_EMOJI, |p| &mut p.suggest_emoji),
     (INSERT_TRAILING_COLON, |p| &mut p.insert_trailing_colon),
     (CTRL_F_FOR_SEARCH, |p| &mut p.ctrl_f_for_search),
+    (BIG_EMOJI, |p| &mut p.big_emoji),
+    (DEVELOPER_MODE, |p| &mut p.developer_mode),
+    (AUTO_REPLACE_EMOJI, |p| &mut p.auto_replace_emoji),
+    (SURROUND_WITH, |p| &mut p.surround_with),
+    (SHOW_CODE_LINE_NUMBERS, |p| &mut p.show_code_line_numbers),
+    (SCROLL_TO_BOTTOM_ON_SEND, |p| {
+        &mut p.scroll_to_bottom_on_send
+    }),
+    (SHOW_NSFW_PUBLIC_ROOMS, |p| &mut p.show_nsfw_public_rooms),
 ];
 
 /// The device setting behind each field, by its key.
@@ -296,6 +331,38 @@ mod tests {
         assert!(!prefs.url_previews);
         assert_eq!(prefs.url_previews_e2ee, URL_PREVIEWS_E2EE.default);
         assert_eq!(prefs.show_join_leaves, SHOW_JOIN_LEAVES.default);
+    }
+
+    #[test]
+    fn new_switches_default_to_their_settings_and_apply() {
+        let mut prefs = DisplayPrefs::default();
+        assert_eq!(prefs.big_emoji, BIG_EMOJI.default);
+        assert_eq!(prefs.developer_mode, DEVELOPER_MODE.default);
+        assert_eq!(prefs.auto_replace_emoji, AUTO_REPLACE_EMOJI.default);
+        assert_eq!(prefs.surround_with, SURROUND_WITH.default);
+        assert_eq!(prefs.show_code_line_numbers, SHOW_CODE_LINE_NUMBERS.default);
+        assert_eq!(
+            prefs.scroll_to_bottom_on_send,
+            SCROLL_TO_BOTTOM_ON_SEND.default
+        );
+        assert_eq!(prefs.show_nsfw_public_rooms, SHOW_NSFW_PUBLIC_ROOMS.default);
+        assert!(prefs.apply(BIG_EMOJI.key, Some(&serde_json::json!(false))));
+        assert!(!prefs.big_emoji);
+        assert!(prefs.apply(DEVELOPER_MODE.key, Some(&serde_json::json!(true))));
+        assert!(prefs.developer_mode);
+        assert!(prefs.apply(SHOW_CODE_LINE_NUMBERS.key, Some(&serde_json::json!(false))));
+        assert!(!prefs.show_code_line_numbers);
+        assert!(prefs.apply(
+            SCROLL_TO_BOTTOM_ON_SEND.key,
+            Some(&serde_json::json!(false))
+        ));
+        assert!(!prefs.scroll_to_bottom_on_send);
+        assert!(prefs.apply(SHOW_NSFW_PUBLIC_ROOMS.key, Some(&serde_json::json!(true))));
+        assert!(prefs.show_nsfw_public_rooms);
+        assert!(prefs.apply(SURROUND_WITH.key, Some(&serde_json::json!(true))));
+        assert!(prefs.surround_with);
+        assert!(prefs.apply(AUTO_REPLACE_EMOJI.key, Some(&serde_json::json!(true))));
+        assert!(prefs.auto_replace_emoji);
     }
 
     #[test]

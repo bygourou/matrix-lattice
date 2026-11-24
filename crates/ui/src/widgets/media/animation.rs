@@ -103,6 +103,12 @@ impl Player {
             .saturating_sub(1)
     }
 
+    /// Puts the loop back at its first frame.
+    pub fn rewind(&mut self) {
+        self.position = Duration::ZERO;
+        self.index = 0;
+    }
+
     /// Moves the time on by `elapsed` and picks the frame at the new time. Returns whether the
     /// frame shown changed, so that the caller redraws only then.
     pub fn advance(&mut self, elapsed: Duration) -> bool {
@@ -255,6 +261,17 @@ mod tests {
         let player = Player::new(vec![frame(0), frame(5), frame(40)]).expect("frames");
         assert_eq!(player.starts, vec![ms(0), ms(100), ms(200)]);
         assert_eq!(player.total, ms(240));
+    }
+
+    #[test]
+    fn rewind_puts_the_loop_back_at_the_first_frame() {
+        let mut player = three();
+        player.advance(ms(350));
+        assert_eq!(player.index(), 2);
+        player.rewind();
+        assert_eq!(player.index(), 0);
+        assert!(player.advance(ms(100)));
+        assert_eq!(player.index(), 1);
     }
 
     #[test]

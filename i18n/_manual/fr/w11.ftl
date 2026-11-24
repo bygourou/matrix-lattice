@@ -201,6 +201,8 @@ w11-spaces-move-down = Descendre
 
 # Actions sur les messages (F15b), d’après element-web timeline|context_menu, action|forward, forward|*,
 # timeline|context_menu|view_source et report_content|*.
+w11-action-pin = Épingler
+w11-action-unpin = Désépingler
 w11-source-loading = Chargement de la source
 w11-source-unavailable = Source indisponible
 w11-edit-history-loading = Chargement des modifications
@@ -432,7 +434,6 @@ w11-explore-rooms-join-failed = Impossible de rejoindre ce salon. Réessayez.
 w11-explore-rooms-search-failed = Impossible de rechercher. Réessayez.
 w11-user-menu = Menu utilisateur
 w11-lightbox-fit = Ajuster
-w11-lightbox-loading = Chargement de l’image…
 w11-lightbox-failed = Cette image n’a pas pu être chargée.
 
 ## Lieux (F53)
@@ -478,7 +479,6 @@ w11-keyboard-action-edit-next = Modifier le message suivant
 w11-keyboard-action-edit-prev = Modifier le message précédent
 w11-keyboard-action-history-next = Message suivant dans l’historique
 w11-keyboard-action-history-prev = Message précédent dans l’historique
-w11-keyboard-action-sticker-picker = Afficher le sélecteur d’autocollants
 w11-keyboard-action-toggle-mic = Activer ou désactiver le micro pendant un appel
 w11-keyboard-action-toggle-webcam = Activer ou désactiver la caméra pendant un appel
 w11-keyboard-action-arrow-left = Flèche gauche
@@ -555,3 +555,6 @@ w11-auth-qr-unsupported = Ce serveur ne prend pas en charge la connexion par cod
 w11-auth-qr-wrong-code = Le code ne correspond pas
 w11-room-list-filters-show = Afficher tous les filtres
 w11-room-list-filters-hide = Afficher moins de filtres
+# Clé de récupération acceptée, mais cette session n'est pas encore vérifiée (stockage des clés désynchronisé).
+w11-recovery-unverified = Votre clé de récupération a déverrouillé l'historique de vos messages, mais cette session n'a pas pu être vérifiée : le stockage des clés n'est pas synchronisé avec l'identité actuelle de votre compte.
+w11-recovery-unverified-reset = Réinitialiser l'identité

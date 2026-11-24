@@ -2,7 +2,8 @@
 //! Ctrl+Y redo, and Up in an empty composer asks to edit the last message. Ctrl/Cmd+V,
 //! Ctrl+Shift+V and Shift+Insert paste the text through the editor, from iced's window clipboard
 //! (the stock paste), then send a request so the app can look at the clipboard for an image or a
-//! file. The composer does not read the OS clipboard itself. Enter with Shift or Alt (Shift+Enter
+//! file. The composer does not read the OS clipboard itself. Ctrl/Cmd+B and Ctrl/Cmd+I wrap the
+//! selection in bold and italics (the Markdown format bar). Enter with Shift or Alt (Shift+Enter
 //! breaks the line) and every other key keep the stock binding of the editor. Only a focused
 //! editor has bindings.
 //!
@@ -13,8 +14,8 @@
 use iced::keyboard::{Key, Modifiers, key::Named};
 use iced::widget::text_editor::{Binding, Status};
 
-use super::Message;
 use super::editor::KeyPress;
+use super::{FormatAction, Message};
 use crate::widgets::autocomplete;
 
 /// The binding of `press` for the autocomplete popup, which takes the keys `routing` gives it
@@ -78,6 +79,12 @@ pub(super) fn binding(
             Some('z') if modifiers.shift() => return Some(Binding::Custom(Message::Redo)),
             Some('z') => return Some(Binding::Custom(Message::Undo)),
             Some('y') if !modifiers.shift() => return Some(Binding::Custom(Message::Redo)),
+            Some('b') if !modifiers.shift() => {
+                return Some(Binding::Custom(Message::Format(FormatAction::Bold)));
+            }
+            Some('i') if !modifiers.shift() => {
+                return Some(Binding::Custom(Message::Format(FormatAction::Italics)));
+            }
             Some('v') => return Some(paste()),
             _ => {}
         }
@@ -313,6 +320,51 @@ mod tests {
             binding(key_y(Modifiers::CTRL), false, false),
             Some(Binding::Custom(Message::Redo))
         );
+    }
+
+    fn key_b(modifiers: Modifiers) -> KeyPress {
+        press(Key::Character("b".into()), Code::KeyB, modifiers, FOCUSED)
+    }
+
+    fn key_i(modifiers: Modifiers) -> KeyPress {
+        press(Key::Character("i".into()), Code::KeyI, modifiers, FOCUSED)
+    }
+
+    #[test]
+    fn command_b_and_command_i_format_the_selection() {
+        assert_eq!(
+            binding(key_b(Modifiers::CTRL), false, false),
+            Some(Binding::Custom(Message::Format(FormatAction::Bold)))
+        );
+        assert_eq!(
+            binding(key_i(Modifiers::CTRL), false, false),
+            Some(Binding::Custom(Message::Format(FormatAction::Italics)))
+        );
+    }
+
+    #[test]
+    fn shift_or_alt_with_b_and_i_is_not_a_format() {
+        for press in [
+            key_b(Modifiers::CTRL | Modifiers::SHIFT),
+            key_i(Modifiers::CTRL | Modifiers::SHIFT),
+            key_b(Modifiers::CTRL | Modifiers::ALT),
+        ] {
+            let got = binding(press.clone(), false, false);
+            assert!(
+                !matches!(got, Some(Binding::Custom(Message::Format(_)))),
+                "{press:?} gave {got:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn plain_b_and_i_are_not_formats() {
+        for plain in [key_b(Modifiers::empty()), key_i(Modifiers::empty())] {
+            assert!(!matches!(
+                binding(plain, false, false),
+                Some(Binding::Custom(Message::Format(_)))
+            ));
+        }
     }
 
     #[test]

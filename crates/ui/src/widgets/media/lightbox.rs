@@ -122,6 +122,9 @@ pub struct Picture {
     pub declared: Option<(u32, u32)>,
     /// The blurhash of the picture, shown until it is decoded.
     pub blurhash: Option<String>,
+    /// The frame the timeline shows, scaled to the picture area until the full file is decoded.
+    /// Preferred to the blurhash as the placeholder.
+    pub preview: Option<Handle>,
 }
 
 /// A picture decoded off the UI thread: its frames and its size in pixels.
@@ -247,7 +250,10 @@ enum Load {
 impl Lightbox {
     /// A lightbox of `picture`, waiting for the full file of request `request`.
     pub fn new(picture: Picture, request: RequestId) -> Self {
-        let placeholder = picture.blurhash.as_deref().and_then(blurhash::placeholder);
+        let placeholder = picture
+            .preview
+            .clone()
+            .or_else(|| picture.blurhash.as_deref().and_then(blurhash::placeholder));
         Self {
             picture,
             request,
@@ -439,12 +445,7 @@ impl Lightbox {
             .height(Length::Fill);
         let mut layers: Vec<Element<'_, Message>> = vec![picture.into()];
         match self.load {
-            Load::Loading => layers.push(centred(column![
-                spinner::spinner_static(SPINNER),
-                text(t!("w11-lightbox-loading"))
-                    .size(tokens.font.size_body_md)
-                    .color(chrome.secondary),
-            ])),
+            Load::Loading => layers.push(centred(spinner::spinner_static(SPINNER))),
             Load::Failed => layers.push(centred(
                 text(t!("w11-lightbox-failed"))
                     .size(tokens.font.size_body_md)
@@ -908,6 +909,7 @@ mod tests {
             timestamp_ms: 0,
             declared: Some((2000, 1000)),
             blurhash: None,
+            preview: None,
         }
     }
 
@@ -930,6 +932,26 @@ mod tests {
             decoded: Some(solid(natural.0, natural.1)),
         });
         lightbox
+    }
+
+    #[test]
+    fn the_timeline_preview_is_the_placeholder_before_the_full_file() {
+        let preview = Handle::from_rgba(1, 1, vec![9, 9, 9, 255]);
+        let mut with_preview = picture();
+        with_preview.blurhash = Some("LEHV6nWB2yk8pyo0adR*.7kCMdnj".to_owned());
+        with_preview.preview = Some(preview.clone());
+        let lightbox = Lightbox::new(with_preview, RequestId::next());
+        assert_eq!(lightbox.status(), Status::Loading);
+        assert_eq!(lightbox.placeholder, Some(preview));
+
+        let blurred = Lightbox::new(
+            Picture {
+                preview: None,
+                ..picture()
+            },
+            RequestId::next(),
+        );
+        assert!(blurred.placeholder.is_none(), "no blurhash, no preview");
     }
 
     #[test]

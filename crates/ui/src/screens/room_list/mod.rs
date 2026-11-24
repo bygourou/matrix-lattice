@@ -66,6 +66,8 @@ pub struct State {
     leave: Option<(RoomId, String)>,
     /// Whether "mark as read" sends a private read receipt (see [`State::set_private_receipts`]).
     private_receipts: bool,
+    /// Developer mode is on: the room menus list the developer tools entry.
+    developer_mode: bool,
 }
 
 impl Default for State {
@@ -84,6 +86,7 @@ impl Default for State {
             intents: Vec::new(),
             leave: None,
             private_receipts: false,
+            developer_mode: false,
         }
     }
 }
@@ -147,9 +150,16 @@ pub enum Intent {
     ReportRoom(RoomId),
     /// The header's bell: the app opens the notifications page of the right panel.
     OpenNotifications,
+    /// The room's "Developer tools" entry: the app opens the developer tools dialog of the room.
+    OpenDevtools(RoomId),
 }
 
 impl State {
+    /// Sets whether developer mode is on: the room menus list the developer tools entry then.
+    pub fn set_developer_mode(&mut self, on: bool) {
+        self.developer_mode = on;
+    }
+
     /// Handles a message.
     pub fn update(&mut self, message: Message) -> Task<Message> {
         match message {
@@ -308,6 +318,7 @@ impl State {
             RoomAction::CopyLink => self.intents.push(Intent::CopyLink(room)),
             RoomAction::Settings => self.intents.push(Intent::OpenSettings(room)),
             RoomAction::Report => self.intents.push(Intent::ReportRoom(room)),
+            RoomAction::DevTools => self.intents.push(Intent::OpenDevtools(room)),
             RoomAction::Leave => {
                 let name = self
                     .list
@@ -415,9 +426,10 @@ impl State {
         let context_room = self.context_room.as_ref();
         let context_state = self.context_menu;
         // The entries of the open menu are built once here; the rows only clone them.
+        let developer_mode = self.developer_mode;
         let open_entries = context_room
             .and_then(|id| self.list.items().iter().find(|room| &room.id == id))
-            .map(|room| menu_entries(room, ext, ctx))
+            .map(|room| menu_entries(room, developer_mode, ext, ctx))
             .unwrap_or_default();
         let rows = virtual_list::virtual_list(
             &self.list,
@@ -517,8 +529,13 @@ impl State {
 
 /// The entries of the context menu of `room`, an offered room: its own, then the entries of
 /// the room menu extensions after a separator (none when there are no extension entries).
-fn menu_entries(room: &RoomSummary, ext: &Extensions, ctx: &ExtCtx<'_>) -> Vec<MenuItem> {
-    let mut entries = context_menu::items(room)
+fn menu_entries(
+    room: &RoomSummary,
+    developer_mode: bool,
+    ext: &Extensions,
+    ctx: &ExtCtx<'_>,
+) -> Vec<MenuItem> {
+    let mut entries = context_menu::items(room, developer_mode)
         .map(context_menu::to_app)
         .unwrap_or_default();
     let extra = ext.room_menu.menu_items(
@@ -946,13 +963,13 @@ mod tests {
             ..room("!a:x")
         };
         let read = room("!b:x");
-        let unread_labels = labels(&context_menu::items(&unread).expect("a menu"));
+        let unread_labels = labels(&context_menu::items(&unread, false).expect("a menu"));
         assert!(
             unread_labels.contains(&"Mark as read".to_owned()),
             "{unread_labels:?}"
         );
         assert!(!unread_labels.contains(&"Mark as unread".to_owned()));
-        let read_labels = labels(&context_menu::items(&read).expect("a menu"));
+        let read_labels = labels(&context_menu::items(&read, false).expect("a menu"));
         assert!(
             read_labels.contains(&"Mark as unread".to_owned()),
             "{read_labels:?}"
@@ -977,7 +994,7 @@ mod tests {
 
     #[test]
     fn context_menu_offers_settings() {
-        let labels = labels(&context_menu::items(&room("!a:x")).expect("a menu"));
+        let labels = labels(&context_menu::items(&room("!a:x"), false).expect("a menu"));
         let settings = labels
             .iter()
             .position(|label| label == "Settings")
@@ -1089,7 +1106,7 @@ mod tests {
             membership: Membership::Invited,
             ..room("!i:x")
         };
-        assert!(context_menu::items(&invite).is_none());
+        assert!(context_menu::items(&invite, false).is_none());
         let mut state = State::default();
         let _task = state.on_diff(ListDiff::Reset(vec![invite]));
         let _task = state.update(Message::OpenMenu(
@@ -1106,7 +1123,7 @@ mod tests {
             membership,
             ..room("!m:x")
         };
-        assert!(context_menu::items(&with_membership(Membership::Joined)).is_some());
+        assert!(context_menu::items(&with_membership(Membership::Joined), false).is_some());
         for membership in [
             Membership::Invited,
             Membership::Knocked,
@@ -1114,7 +1131,10 @@ mod tests {
             Membership::Banned,
         ] {
             let room = with_membership(membership);
-            assert!(context_menu::items(&room).is_none(), "{membership:?}");
+            assert!(
+                context_menu::items(&room, false).is_none(),
+                "{membership:?}"
+            );
             assert!(!context_menu::offers_menu(&room), "{membership:?}");
         }
     }
@@ -1349,12 +1369,15 @@ mod tests {
             call: &call,
         };
         let target = room("!a:x");
-        let own = context_menu::items(&target)
+        let own = context_menu::items(&target, false)
             .map(context_menu::to_app)
             .unwrap_or_default();
         let mut expected = entry_labels(&own);
         expected.extend(["---".to_owned(), "Extra".to_owned()]);
-        assert_eq!(entry_labels(&menu_entries(&target, &ext, &ctx)), expected);
+        assert_eq!(
+            entry_labels(&menu_entries(&target, false, &ext, &ctx)),
+            expected
+        );
     }
 
     #[test]
@@ -1367,12 +1390,34 @@ mod tests {
             call: &call,
         };
         let target = room("!a:x");
-        let own = context_menu::items(&target)
+        let own = context_menu::items(&target, false)
             .map(context_menu::to_app)
             .unwrap_or_default();
-        let entries = menu_entries(&target, &ext, &ctx);
+        let entries = menu_entries(&target, false, &ext, &ctx);
         assert_eq!(entry_labels(&entries), entry_labels(&own));
         assert!(!matches!(entries.last(), Some(Item::Separator)));
+    }
+
+    #[test]
+    fn developer_tools_entry_is_listed_only_in_developer_mode() {
+        let target = room("!a:x");
+        let off = labels(&context_menu::items(&target, false).expect("a menu"));
+        assert!(!off.contains(&"Developer tools".to_owned()), "{off:?}");
+
+        let on = labels(&context_menu::items(&target, true).expect("a menu"));
+        assert!(on.contains(&"Developer tools".to_owned()), "{on:?}");
+        assert_eq!(on.last().map(String::as_str), Some("Leave"));
+
+        let mut state = with_rooms(&["!a:x"]);
+        state.set_developer_mode(true);
+        let _task = state.update(Message::MenuAction(
+            RoomId::from("!a:x"),
+            RoomAction::DevTools,
+        ));
+        assert_eq!(
+            state.take_intents(),
+            [Intent::OpenDevtools(RoomId::from("!a:x"))]
+        );
     }
 
     /// A state holding the rooms `ids`; the rooms in `unread` have an unread message.

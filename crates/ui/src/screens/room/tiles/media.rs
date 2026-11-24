@@ -4,6 +4,7 @@
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
+use std::time::Duration;
 
 use iced::Task;
 use iced::widget::image::Handle;
@@ -33,6 +34,10 @@ pub struct Media {
     views: HashMap<TimelineItemId, ImageView>,
     /// The message each fetch in flight is for.
     requests: HashMap<RequestId, TimelineItemId>,
+    /// Whether the animated pictures on screen play without a hover (the AUTOPLAY_GIFS setting).
+    autoplay: bool,
+    /// The messages whose rows are on screen.
+    on_screen: HashSet<TimelineItemId>,
 }
 
 // The views hold decoded pictures: only their count is printed.
@@ -134,6 +139,45 @@ impl Media {
         if let Some(view) = self.views.get_mut(id) {
             view.update(message);
         }
+    }
+
+    /// Sets whether the animated pictures on screen play without a hover. The motion is
+    /// brought in line with [`Media::set_motion`].
+    pub fn set_autoplay(&mut self, autoplay: bool) {
+        self.autoplay = autoplay;
+    }
+
+    /// Sets the messages whose rows are on screen. The motion is brought in line with
+    /// [`Media::set_motion`].
+    pub fn set_on_screen(&mut self, on_screen: HashSet<TimelineItemId>) {
+        self.on_screen = on_screen;
+    }
+
+    /// Brings the motion of every picture in line: an animation plays while the pointer is on
+    /// its message, and, with autoplay, while its message is on screen. A view that starts
+    /// playing begins at its first frame. The others show their first frame.
+    pub fn set_motion(&mut self, hovered: Option<&TimelineItemId>) {
+        for (id, view) in self.views.iter_mut() {
+            let play = hovered == Some(id) || (self.autoplay && self.on_screen.contains(id));
+            if play && !view.is_visible() {
+                view.restart();
+            }
+            view.set_visible(play);
+        }
+    }
+
+    /// Whether an animation moves now: the frame clock of the timeline is wanted.
+    pub fn wants_ticks(&self) -> bool {
+        self.views.values().any(ImageView::wants_ticks)
+    }
+
+    /// Moves the animations on by `elapsed`. Returns whether a frame changed.
+    pub fn tick(&mut self, elapsed: Duration) -> bool {
+        let mut changed = false;
+        for view in self.views.values_mut() {
+            changed |= view.tick(elapsed);
+        }
+        changed
     }
 
     /// The image view of message `id`, when it has a picture.
@@ -366,6 +410,8 @@ async fn decode_in_background(bytes: Vec<u8>) -> Option<Handle> {
 
 #[cfg(test)]
 mod tests {
+    use lattice_core::api::timeline::{ImageInfo, MessageContent};
+
     use super::*;
 
     fn uris(names: &[&str]) -> Vec<String> {
@@ -457,5 +503,110 @@ mod tests {
         emoji.order.clear();
         emoji.loaded("mxc://h/a", Some(pixel()));
         assert!(emoji.image("mxc://h/a").is_none());
+    }
+
+    /// An image message `id`, with a declared size and no thumbnail.
+    fn image_item(id: &str) -> TimelineItem {
+        super::super::testing::item_with_id(
+            id,
+            "@alice:x",
+            Some("Alice"),
+            TimelineContent::Message(MessageContent {
+                body: "loop.gif".to_owned(),
+                formatted_html: None,
+                kind: MessageKind::Image(ImageInfo {
+                    source: MediaRef {
+                        uri: MxcUri::from("mxc://h/loop"),
+                        source_json: "{}".to_owned(),
+                    },
+                    thumbnail: None,
+                    width: Some(4),
+                    height: Some(4),
+                    blurhash: None,
+                    mimetype: None,
+                }),
+            }),
+        )
+    }
+
+    /// A GIF of three frames of 100 ms.
+    fn animated() -> Vec<u8> {
+        use image::codecs::gif::GifEncoder;
+        use image::{Delay, Frame, Rgba, RgbaImage};
+        let frames = (0u8..3).map(|shade| {
+            let pixels = RgbaImage::from_pixel(2, 2, Rgba([shade * 40, 0, 255, 255]));
+            Frame::from_parts(pixels, 0, 0, Delay::from_numer_denom_ms(100, 1))
+        });
+        let mut out = Vec::new();
+        GifEncoder::new(&mut out)
+            .encode_frames(frames)
+            .expect("a GIF of generated frames");
+        out
+    }
+
+    /// A media with two animated pictures, `first` and `second`, both decoded.
+    fn two_animations(first: &TimelineItem, second: &TimelineItem) -> Media {
+        let mut media = Media::default();
+        media.sync(&[first.clone(), second.clone()]);
+        for item in [first, second] {
+            let view = media.views.get_mut(&item.id).expect("a view per picture");
+            view.load(&animated());
+        }
+        media
+    }
+
+    #[test]
+    fn a_hovered_animation_plays_and_the_others_wait() {
+        let (first, second) = (image_item("a"), image_item("b"));
+        let mut media = two_animations(&first, &second);
+        assert!(!media.wants_ticks());
+        media.set_motion(Some(&first.id));
+        assert!(media.views[&first.id].is_visible());
+        assert!(!media.views[&second.id].is_visible());
+        assert!(media.wants_ticks(), "a hovered GIF wants the frame clock");
+        media.set_motion(None);
+        assert!(!media.wants_ticks(), "leaving the row stops it");
+    }
+
+    #[test]
+    fn autoplay_plays_a_gif_on_screen_without_a_hover() {
+        let (first, second) = (image_item("a"), image_item("b"));
+        let mut media = two_animations(&first, &second);
+        media.set_autoplay(false);
+        media.set_on_screen(HashSet::from([first.id.clone()]));
+        media.set_motion(None);
+        assert!(!media.wants_ticks(), "autoplay is off: nothing moves");
+
+        media.set_autoplay(true);
+        media.set_motion(None);
+        assert!(media.views[&first.id].is_visible(), "on screen: it plays");
+        assert!(!media.views[&second.id].is_visible());
+        assert!(media.wants_ticks());
+
+        media.set_on_screen(HashSet::new());
+        media.set_motion(None);
+        assert!(!media.views[&first.id].is_visible(), "off screen: it waits");
+        assert!(!media.wants_ticks());
+    }
+
+    #[test]
+    fn a_tick_advances_the_playing_frame() {
+        let first = image_item("a");
+        let mut media = two_animations(&first, &image_item("b"));
+        media.set_motion(Some(&first.id));
+        let step = Duration::from_millis(100);
+        assert!(
+            !media.tick(step),
+            "the first tick after playing starts the clock"
+        );
+        assert!(media.tick(step));
+        assert_eq!(media.views[&first.id].frame_index(), 1);
+        media.set_motion(None);
+        assert!(!media.tick(step), "a paused GIF does not move");
+        assert_eq!(
+            media.views[&first.id].frame_index(),
+            0,
+            "and shows its first frame"
+        );
     }
 }

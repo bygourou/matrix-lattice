@@ -74,6 +74,26 @@ pub struct Code {
     pub id: u32,
     pub first: bool,
     pub last: bool,
+    /// The line number in its block, from 1, when the line numbers are shown.
+    pub number: Option<u32>,
+}
+
+/// How a document is flattened, from the display switches: whether an emoji-only message is
+/// drawn big, and whether the lines of a code block are numbered.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Look {
+    pub big_emoji: bool,
+    pub line_numbers: bool,
+}
+
+impl Default for Look {
+    /// The settings' defaults: big emoji and numbered code lines.
+    fn default() -> Self {
+        Self {
+            big_emoji: true,
+            line_numbers: true,
+        }
+    }
 }
 
 /// A piece of text of a row, in one style and with one role.
@@ -125,13 +145,24 @@ pub fn flatten_with(
     revealed: &dyn Fn(u32) -> bool,
     has_image: &dyn Fn(&str) -> bool,
 ) -> Flow {
+    flatten_look(doc, revealed, has_image, Look::default())
+}
+
+/// Flattens `doc` like [`flatten_with`], laid out as `look` says.
+pub fn flatten_look(
+    doc: &Doc,
+    revealed: &dyn Fn(u32) -> bool,
+    has_image: &dyn Fn(&str) -> bool,
+    look: Look,
+) -> Flow {
     let mut flat = Flatten {
         flow: Flow::default(),
         open: Vec::new(),
         gap: Gap::None,
         block_index: 0,
         next_id: 0,
-        big: doc.is_emoji_only(),
+        big: look.big_emoji && doc.is_emoji_only(),
+        line_numbers: look.line_numbers,
         revealed,
         has_image,
     };
@@ -160,6 +191,7 @@ struct Flatten<'r> {
     block_index: usize,
     next_id: u32,
     big: bool,
+    line_numbers: bool,
     revealed: &'r dyn Fn(u32) -> bool,
     has_image: &'r dyn Fn(&str) -> bool,
 }
@@ -331,6 +363,9 @@ impl Flatten<'_> {
                 id,
                 first: index == 0,
                 last: index == last,
+                number: self
+                    .line_numbers
+                    .then_some((index as u32).saturating_add(1)),
             };
             self.emit(runs, TextSize::Code, Some(code), false);
         }
@@ -684,6 +719,47 @@ mod tests {
         assert_eq!(flow.rows[0].size, TextSize::Big);
         let text = flatten(&doc(vec![para("hi")]), &hide_all);
         assert_eq!(text.rows[0].size, TextSize::Body);
+    }
+
+    #[test]
+    fn the_big_emoji_switch_keeps_an_emoji_only_body_at_body_size() {
+        let body = doc(vec![para("\u{1F980}")]);
+        let off = Look {
+            big_emoji: false,
+            line_numbers: true,
+        };
+        let flow = flatten_look(&body, &hide_all, &|_| false, off);
+        assert_eq!(flow.rows[0].size, TextSize::Body);
+        let on = flatten_look(&body, &hide_all, &|_| false, Look::default());
+        assert_eq!(on.rows[0].size, TextSize::Big);
+    }
+
+    #[test]
+    fn the_line_numbers_switch_numbers_the_code_lines_of_each_block() {
+        let code = Block::Code {
+            language: None,
+            text: "a\nb\nc".to_owned(),
+            highlight: None,
+        };
+        let body = doc(vec![code]);
+        let numbered = flatten_look(&body, &hide_all, &|_| false, Look::default());
+        let numbers: Vec<Option<u32>> = numbered
+            .rows
+            .iter()
+            .map(|row| row.code.and_then(|code| code.number))
+            .collect();
+        assert_eq!(numbers, vec![Some(1), Some(2), Some(3)]);
+
+        let plain = Look {
+            big_emoji: true,
+            line_numbers: false,
+        };
+        let flow = flatten_look(&body, &hide_all, &|_| false, plain);
+        assert!(
+            flow.rows
+                .iter()
+                .all(|row| row.code.is_some_and(|c| c.number.is_none()))
+        );
     }
 
     fn custom_emoji(mxc: &str) -> Inline {

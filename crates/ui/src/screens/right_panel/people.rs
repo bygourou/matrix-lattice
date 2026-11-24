@@ -148,6 +148,7 @@ fn member_row(member: &Member) -> Element<'_, Message> {
     let name = display_name(member);
 
     let avatar: Element<'_, Message> = Avatar::new(member.id.as_str(), Some(name))
+        .mxc(member.avatar.as_ref())
         .size(AVATAR_SIZE)
         .view();
     let mut names = column![

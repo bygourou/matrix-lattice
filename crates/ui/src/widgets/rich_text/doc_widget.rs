@@ -120,6 +120,9 @@ struct Built {
     tokens: Arc<Tokens>,
     /// The indent of an item: the widest marker, and the gap after it.
     item_indent: f32,
+    /// The gutter of the code blocks for their line numbers: the widest number, and the gap after
+    /// it. Zero when no line is numbered.
+    gutter: f32,
     /// The markers drawn on each row, in order (empty for most rows).
     markers: Vec<Vec<Marker>>,
     rows: Vec<RowBuild>,
@@ -137,6 +140,8 @@ struct RowBuild {
     cuts: Vec<usize>,
     /// `None` for a rule.
     paragraph: Option<Paragraph>,
+    /// The line number of a code line, drawn in the gutter.
+    number: Option<Paragraph>,
     /// One piece per span of the paragraph, in the same order.
     pieces: Vec<Piece>,
     /// The rectangles of each span, relative to the paragraph, cached when the row is built: a
@@ -353,6 +358,18 @@ impl<M> Widget<M, Theme, Renderer> for DocWidget<'_, M> {
             }
 
             renderer.fill_paragraph(paragraph, at, t.colors.text_primary, clip);
+
+            // The line number sits in the gutter, right-aligned against the text. It does not
+            // scroll with the code.
+            if let Some(number) = build.number.as_ref() {
+                let x = geo.text_x - t.space.x2 - number.min_width();
+                renderer.fill_paragraph(
+                    number,
+                    origin + Vector::new(x, geo.y),
+                    t.colors.text_secondary,
+                    clip,
+                );
+            }
 
             // A custom emoji is drawn over its placeholder: the square of the span, centred.
             for (span, piece) in build.pieces.iter().enumerate() {
@@ -600,8 +617,8 @@ impl<M> DocWidget<'_, M> {
                 && built.width == width
                 && Arc::ptr_eq(&built.tokens, &self.tokens)
         });
-        let (item_indent, markers, mut previous) = match reuse {
-            Some(built) => (built.item_indent, built.markers, built.rows),
+        let (item_indent, gutter, markers, mut previous) = match reuse {
+            Some(built) => (built.item_indent, built.gutter, built.markers, built.rows),
             None => {
                 let markers: Vec<Vec<Marker>> = self
                     .flow
@@ -630,7 +647,7 @@ impl<M> DocWidget<'_, M> {
                     .fold(0.0, f32::max);
                 let any = markers.iter().any(|row| !row.is_empty());
                 let item_indent = if any { widest + t.space.x2 } else { 0.0 };
-                (item_indent, markers, Vec::new())
+                (item_indent, gutter_of(t, &self.flow), markers, Vec::new())
             }
         };
 
@@ -648,6 +665,7 @@ impl<M> DocWidget<'_, M> {
             width,
             tokens: Arc::clone(&self.tokens),
             item_indent,
+            gutter,
             markers,
             rows,
         };
@@ -710,9 +728,14 @@ impl<M> DocWidget<'_, M> {
         let regions = (0..pieces.len())
             .map(|span| paragraph.span_bounds(span))
             .collect();
+        let number = row
+            .code
+            .and_then(|code| code.number)
+            .map(|number| number_paragraph(t, &number.to_string()));
         RowBuild {
             cuts,
             paragraph: Some(paragraph),
+            number,
             pieces,
             regions,
             height,
@@ -737,7 +760,12 @@ impl<M> DocWidget<'_, M> {
             let y = top + gap + if first { pad } else { 0.0 };
             let bottom = y + build.height + if last { pad } else { 0.0 };
             let start = indent(&row.frames, t, built.item_indent).text;
-            let text_x = start + if row.code.is_some() { pad } else { 0.0 };
+            let text_x = start
+                + if row.code.is_some() {
+                    pad + built.gutter
+                } else {
+                    0.0
+                };
             geometry.rows.push(RowGeo {
                 top,
                 y,
@@ -1189,6 +1217,43 @@ fn marker_paragraph(t: &Tokens, marker: &str) -> Paragraph {
         shaping: Shaping::Advanced,
         wrapping: Wrapping::None,
     })
+}
+
+/// The paragraph of a code line's number, at the code size in the code font.
+fn number_paragraph(t: &Tokens, number: &str) -> Paragraph {
+    <Paragraph as text::Paragraph>::with_text(text::Text {
+        content: number,
+        bounds: Size::new(f32::INFINITY, f32::INFINITY),
+        size: Pixels(t.font.size_body_sm),
+        line_height: LineHeight::default(),
+        font: font_of(
+            t,
+            &Style {
+                code: true,
+                ..Style::default()
+            },
+            false,
+        ),
+        align_x: text::Alignment::Default,
+        align_y: iced::alignment::Vertical::Top,
+        shaping: Shaping::Advanced,
+        wrapping: Wrapping::None,
+    })
+}
+
+/// The width of the gutter of the code blocks: the widest line number of the flow, in digits, and
+/// the gap after it. Zero when no line is numbered.
+fn gutter_of(t: &Tokens, flow: &Flow) -> f32 {
+    let widest = flow
+        .rows
+        .iter()
+        .filter_map(|row| row.code.and_then(|code| code.number))
+        .max();
+    let Some(widest) = widest else {
+        return 0.0;
+    };
+    let digits = "0".repeat(widest.to_string().len());
+    number_paragraph(t, &digits).min_width() + t.space.x2
 }
 
 /// The offset of a code block, kept inside its scrollable range.

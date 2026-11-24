@@ -3,12 +3,14 @@
 //! The app subscribes to the thread's `ListKey::Thread` list, forwards its diffs and the core
 //! events, and sends what the screen queues.
 
+use std::collections::HashSet;
+
 use iced::alignment::Vertical;
-use iced::widget::{Column, container, row, space, text};
-use iced::{Element, Length, Task};
+use iced::widget::{self, Column, container, row, space, text};
+use iced::{Element, Length, Subscription, Task};
 use lattice_core::api::media::MediaRef;
 use lattice_core::api::timeline::{
-    EventItem, EventKey, TimelineCmd, TimelineEvt, TimelineItem, TimelineItemKind,
+    EventItem, EventKey, ImagePack, TimelineCmd, TimelineEvt, TimelineItem, TimelineItemKind,
 };
 use lattice_core::api::{Command, Event, EventId, ListDiff, RequestId, RoomId, UserId};
 
@@ -19,6 +21,7 @@ use crate::screens::message_dialogs::MessageRef;
 use crate::screens::room::{self, tiles};
 use crate::t;
 use crate::theme::{self, fonts};
+use crate::widgets::emoji_picker;
 use crate::widgets::icon::{Icon, IconButtonSize, round_icon_button_labelled};
 use crate::widgets::media::lightbox::Picture;
 use crate::widgets::media::video_player::VideoClip;
@@ -34,6 +37,9 @@ const HEADER_HEIGHT: f32 = 64.0;
 /// Thickness of the rule under the header, in logical pixels.
 const RULE_THICKNESS: f32 = 1.0;
 
+/// The search field of the thread's reaction picker: its own id, apart from the room's picker.
+const REACTION_PICKER_FIELD: &str = "w11-thread-reaction-picker-search";
+
 /// Screen state.
 #[derive(Debug)]
 pub struct State {
@@ -45,8 +51,16 @@ pub struct State {
     list: virtual_list::State<TimelineItem>,
     /// The tiles of the thread's rows.
     tiles: tiles::State,
-    /// The tile actions of the thread's replies (forward, view source, report).
+    /// The tile actions of the thread's replies (hover bar, menu, forward, view source, report).
     actions: room::actions::State,
+    /// The reaction picker of a reply, while it is open: the reply reacted to, and the picker.
+    reaction_picker: Option<(room::actions::Target, emoji_picker::State)>,
+    /// The image packs of the room asked for the reaction picker: only its answer is applied.
+    packs_request: Option<RequestId>,
+    /// The custom emoji of the reaction picker's packs, by `mxc://` URI. Its own cache.
+    picker_emoji: tiles::Emoji,
+    /// The reactions picked from the thread's reaction picker, most recent first.
+    reaction_recent: Vec<String>,
     /// The backwards pagination in flight.
     paginate: Option<RequestId>,
     /// The last pagination failed.
@@ -73,6 +87,10 @@ impl Default for State {
             list: virtual_list::State::timeline(Vec::new()),
             tiles,
             actions: room::actions::State::default(),
+            reaction_picker: None,
+            packs_request: None,
+            picker_emoji: tiles::Emoji::default(),
+            reaction_recent: Vec::new(),
             paginate: None,
             failed: false,
             loaded: false,
@@ -91,6 +109,12 @@ pub enum Message {
     Tile(tiles::Message),
     /// A message of the tile actions of a reply (the hover bar and the menu).
     Action(room::actions::Message),
+    /// A message of the reaction picker of a reply.
+    ReactionPicker(emoji_picker::Message),
+    /// A message of the reaction picker's custom emoji cache.
+    PickerEmoji(tiles::EmojiMsg),
+    /// The reaction picker closes without a choice (its popover closed on an outside press).
+    CloseReactionPicker,
     /// A message of the timeline list (scrolling, measures).
     Timeline(virtual_list::Message),
     /// The close button of the header.
@@ -115,6 +139,10 @@ pub enum Intent {
     OpenVideo(VideoClip),
     /// Jump the open room's timeline to this event (the reply quote was clicked).
     JumpTo(EventId),
+    /// Reply to an event of the thread: the thread composer quotes it.
+    Reply(EventKey),
+    /// Edit an event of the thread: the thread composer edits it.
+    Edit(EventKey),
     /// Forward the reply (the forward dialog). The message carries the thread root.
     Forward(MessageRef),
     /// Show the original JSON of the reply (the source dialog). The message carries the thread
@@ -208,14 +236,37 @@ impl State {
         self.tiles.set_blur(on);
     }
 
+    /// Sets the events pinned in the open room, for the Unpin entry of the replies' menus. The
+    /// app passes the open room's list when it changes.
+    pub fn set_pinned(&mut self, pinned: HashSet<EventId>) {
+        self.actions.set_pinned(pinned);
+    }
+
     /// Applies a core event: the answers of the thread's pagination, and the tiles' fetches.
     pub fn on_event(&mut self, event: &Event) -> Task<Message> {
         let tiles = self.tiles.on_event(event).map(Message::Tile);
         self.on_own_event(event);
-        tiles
+        let picker = self.on_picker_emoji(event);
+        Task::batch([tiles, picker])
     }
 
-    /// The core events the thread handles itself: the answers to its pagination.
+    /// The answers of the reaction picker's custom emoji fetches.
+    fn on_picker_emoji(&mut self, event: &Event) -> Task<Message> {
+        match event {
+            Event::Media(evt) => self.picker_emoji.on_evt(evt).map(Message::PickerEmoji),
+            Event::Error {
+                request: Some(request),
+                ..
+            } => {
+                self.picker_emoji.on_error(request);
+                Task::none()
+            }
+            _ => Task::none(),
+        }
+    }
+
+    /// The core events the thread handles itself: the answers to its pagination and to the
+    /// reaction picker's image packs.
     fn on_own_event(&mut self, event: &Event) {
         match event {
             Event::Timeline(TimelineEvt::Paginated {
@@ -234,6 +285,17 @@ impl State {
                 self.paginate = None;
                 self.failed = true;
                 self.list.finish_edge(Edge::Start);
+            }
+            Event::Timeline(TimelineEvt::ImagePacks { request, packs, .. })
+                if Some(*request) == self.packs_request =>
+            {
+                self.packs_arrived(packs);
+            }
+            Event::Error {
+                request: Some(request),
+                ..
+            } if Some(*request) == self.packs_request => {
+                self.packs_request = None;
             }
             _ => {}
         }
@@ -265,11 +327,10 @@ impl State {
                     }
                     room::actions::Intent::EndPoll(message) => Some(Intent::EndPoll(message)),
                     room::actions::Intent::EditPoll(message) => Some(Intent::EditPoll(message)),
-                    // The thread's replies are offered no reply, edit or thread action: those
-                    // belong to the room's timeline.
-                    room::actions::Intent::Reply(_)
-                    | room::actions::Intent::OpenThread(_)
-                    | room::actions::Intent::Edit(_) => None,
+                    room::actions::Intent::Reply(key) => Some(Intent::Reply(key)),
+                    room::actions::Intent::Edit(key) => Some(Intent::Edit(key)),
+                    // The thread's replies are offered no thread action: the thread is open.
+                    room::actions::Intent::OpenThread(_) => None,
                 }),
         );
         intents
@@ -285,7 +346,7 @@ impl State {
                 Task::none()
             }
             Message::Tile(tiles::Message::OpenImage(key)) => {
-                if let Some(picture) = self.event(&key).and_then(tiles::lightbox_of) {
+                if let Some(picture) = self.tiles.picture_of(self.list.items(), &key) {
                     self.intents.push(Intent::OpenImage(picture));
                 }
                 Task::none()
@@ -326,11 +387,34 @@ impl State {
             // Playback of voice messages in a thread comes later: the click does nothing here.
             Message::Tile(tiles::Message::Voice(..)) => Task::none(),
             Message::Tile(m) => self.tiles.update(m).map(Message::Tile),
+            // The React button toggles the picker of its reply: a press while it is open for that
+            // reply closes it.
+            Message::Action(room::actions::Message::ReactMore(target)) => {
+                self.actions.update(room::actions::Message::CloseMenu);
+                if self
+                    .reaction_picker
+                    .as_ref()
+                    .is_some_and(|(open, _)| *open == target)
+                {
+                    self.reaction_picker = None;
+                    Task::none()
+                } else {
+                    self.open_reaction_picker(target)
+                }
+            }
             Message::Action(m) => {
                 self.actions.update(m);
                 self.actions
                     .take_task()
                     .map_or_else(Task::none, |task| task.map(Message::Action))
+            }
+            Message::ReactionPicker(message) => self.picker_update(message),
+            Message::PickerEmoji(message) => {
+                self.picker_emoji.update(message).map(Message::PickerEmoji)
+            }
+            Message::CloseReactionPicker => {
+                self.reaction_picker = None;
+                Task::none()
             }
             Message::Timeline(m) => {
                 let task = self.list.update(m).map(Message::Timeline);
@@ -383,6 +467,8 @@ impl State {
         self.list = virtual_list::State::timeline(Vec::new());
         self.tiles.clear();
         self.actions.forget_room();
+        self.reaction_picker = None;
+        self.packs_request = None;
         self.paginate = None;
         self.failed = false;
         self.loaded = false;
@@ -404,6 +490,86 @@ impl State {
         })
     }
 
+    /// The subscription of the open reaction picker (its search field and its keys). The app
+    /// subscribes to it for the whole shell.
+    pub fn subscription(&self) -> Subscription<Message> {
+        let picker = match self.reaction_picker.as_ref() {
+            Some((_, picker)) => picker.subscription().map(Message::ReactionPicker),
+            None => Subscription::none(),
+        };
+        let motion = self.tiles.subscription().map(Message::Tile);
+        Subscription::batch([picker, motion])
+    }
+
+    /// Opens the reaction picker for `target`, and asks the room's image packs for its custom
+    /// emoji. Returns the task that focuses its search field.
+    fn open_reaction_picker(&mut self, target: room::actions::Target) -> Task<Message> {
+        let request = RequestId::next();
+        self.packs_request = Some(request);
+        self.outbox
+            .push(Command::Timeline(TimelineCmd::GetImagePacks {
+                request,
+                room: Some(target.room.clone()),
+            }));
+        let field = widget::Id::new(REACTION_PICKER_FIELD);
+        let picker = emoji_picker::State::with_field_id(&self.reaction_recent, field);
+        let focus = picker.focus().map(Message::ReactionPicker);
+        self.reaction_picker = Some((target, picker));
+        focus
+    }
+
+    /// Applies the packs the room lists to the open reaction picker, and asks the images of
+    /// its custom emoji.
+    fn packs_arrived(&mut self, packs: &[ImagePack]) {
+        self.packs_request = None;
+        if let Some((_, picker)) = self.reaction_picker.as_mut() {
+            picker.set_packs(packs.to_vec());
+            let commands = room::picker_wants(&mut self.picker_emoji, picker);
+            self.outbox.extend(commands);
+        }
+    }
+
+    /// Applies a message of the reaction picker. A choice toggles its reaction on the reply and
+    /// closes the picker; the glyph also goes to the recent reactions.
+    fn picker_update(&mut self, message: emoji_picker::Message) -> Task<Message> {
+        let Some((target, mut picker)) = self.reaction_picker.take() else {
+            return Task::none();
+        };
+        let task = picker.update(message).map(Message::ReactionPicker);
+        let mut closed = false;
+        for out in picker.take_outbox() {
+            match out {
+                emoji_picker::Out::Picked(glyph) => {
+                    emoji_picker::recent::push(&mut self.reaction_recent, &glyph);
+                    self.toggle_reaction(&target, glyph);
+                    closed = true;
+                }
+                emoji_picker::Out::PickedCustom(emoticon) => {
+                    self.toggle_reaction(&target, emoticon.mxc.as_str().to_owned());
+                    closed = true;
+                }
+                emoji_picker::Out::Closed => closed = true,
+            }
+        }
+        if !closed {
+            let commands = room::picker_wants(&mut self.picker_emoji, &picker);
+            self.outbox.extend(commands);
+            self.reaction_picker = Some((target, picker));
+        }
+        task
+    }
+
+    /// Queues the toggle of `reaction` on the reply of `target`.
+    fn toggle_reaction(&mut self, target: &room::actions::Target, reaction: String) {
+        self.outbox
+            .push(Command::Timeline(TimelineCmd::ToggleReaction {
+                request: RequestId::next(),
+                room: target.room.clone(),
+                key: target.key.clone(),
+                reaction,
+            }));
+    }
+
     /// The event of the thread with this key, if loaded.
     pub fn event(&self, key: &EventKey) -> Option<&EventItem> {
         self.list.items().iter().find_map(|item| match &item.kind {
@@ -418,6 +584,8 @@ impl State {
         while let Some(edge) = self.list.take_edge_request() {
             self.request_edge(edge);
         }
+        self.tiles
+            .set_on_screen(self.list.items(), self.list.visible_range());
         self.mark_read();
         task
     }
@@ -496,12 +664,25 @@ impl State {
         let call = ctx.call;
         let tiles = &self.tiles;
         let actions = &self.actions;
+        let reaction_picker = self.reaction_picker.as_ref();
+        let picker_images = &self.picker_emoji;
         let row = move |item: &'a TimelineItem| -> Element<'a, app::Message> {
             let ctx = ExtCtx { extras, call };
             let tile = tiles.view(item, room, ext, &ctx).map(remap);
             match &item.kind {
                 TimelineItemKind::Event(event) => {
-                    actions.decorate(room, event, tile, ext, &ctx).map(remap)
+                    // The picker is drawn on the reply it is open for, from its React button.
+                    let picker = reaction_picker
+                        .filter(|(target, _)| target.room == *room && target.key == event.key)
+                        .map(|(_, picker)| {
+                            let images = |mxc: &str| picker_images.image(mxc);
+                            emoji_picker::view(picker, &images).map(|message| {
+                                app::Message::Thread(Message::ReactionPicker(message))
+                            })
+                        });
+                    actions
+                        .decorate_with_picker(room, event, tile, ext, &ctx, picker)
+                        .map(remap)
                 }
                 TimelineItemKind::Virtual(_) => tile,
             }
@@ -562,6 +743,9 @@ fn remap(message: app::Message) -> app::Message {
     match message {
         app::Message::Room(room::Message::Tile(m)) => app::Message::Thread(Message::Tile(m)),
         app::Message::Room(room::Message::Action(m)) => app::Message::Thread(Message::Action(m)),
+        app::Message::Room(room::Message::CloseReactionPicker) => {
+            app::Message::Thread(Message::CloseReactionPicker)
+        }
         other => other,
     }
 }
@@ -1140,6 +1324,122 @@ mod tests {
                 app::Message::Thread(Message::Action(room::actions::Message::Forward(_)))
             ),
             "{mapped:?}"
+        );
+    }
+
+    /// The image packs listing in `outbox`, if any.
+    fn packs_listing(outbox: &[Command]) -> Option<RequestId> {
+        outbox.iter().find_map(|command| match command {
+            Command::Timeline(TimelineCmd::GetImagePacks { request, .. }) => Some(*request),
+            _ => None,
+        })
+    }
+
+    /// The toggles of a reaction on the reply `$r1` in `outbox`: the reaction keys, in order.
+    fn toggled_on_r1(outbox: &[Command]) -> Vec<String> {
+        outbox
+            .iter()
+            .filter_map(|command| match command {
+                Command::Timeline(TimelineCmd::ToggleReaction {
+                    room,
+                    key,
+                    reaction,
+                    ..
+                }) if *room == thread_room() && *key == EventKey::Remote(root("$r1")) => {
+                    Some(reaction.clone())
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The thread `$root` open with its reply `$r1`, and the reaction picker opened on `$r1`
+    /// from its React button. Returns the request of its packs listing.
+    fn open_thread_picker(state: &mut State) -> RequestId {
+        state.open(thread_room(), root("$root"));
+        let _ = state.on_diff(ListDiff::Reset(vec![reply("$r1")]));
+        let _ = state.take_outbox();
+        let _ = state.update(Message::Action(room::actions::Message::ReactMore(
+            reply_target("$r1"),
+        )));
+        packs_listing(&state.take_outbox()).expect("a packs listing")
+    }
+
+    #[test]
+    fn react_more_on_a_reply_opens_its_picker() {
+        let mut state = State::default();
+        let _ = open_thread_picker(&mut state);
+        assert_eq!(
+            state.reaction_picker.as_ref().map(|(target, _)| target),
+            Some(&reply_target("$r1"))
+        );
+    }
+
+    #[test]
+    fn picking_glyph_in_thread_toggles_the_reply_reaction() {
+        let mut state = State::default();
+        let _ = open_thread_picker(&mut state);
+        let (emoji, glyph) = emoji_picker::data::lookup("👍").expect("the thumbs up");
+        let cell = emoji_picker::Cell { emoji, glyph };
+        let _ = state.update(Message::ReactionPicker(emoji_picker::Message::Pick(cell)));
+        assert_eq!(toggled_on_r1(&state.take_outbox()), [glyph.to_owned()]);
+        assert!(state.reaction_picker.is_none());
+    }
+
+    #[test]
+    fn react_more_again_closes_the_thread_picker() {
+        let mut state = State::default();
+        let _ = open_thread_picker(&mut state);
+        let _ = state.update(Message::Action(room::actions::Message::ReactMore(
+            reply_target("$r1"),
+        )));
+        assert!(state.reaction_picker.is_none());
+    }
+
+    #[test]
+    fn packs_answer_reaches_the_thread_picker() {
+        let mut state = State::default();
+        let request = open_thread_picker(&mut state);
+        let zorb = lattice_core::api::timeline::Emoticon {
+            shortcode: "zorb".to_owned(),
+            mxc: lattice_core::api::MxcUri::from("mxc://h/zorb"),
+            body: None,
+        };
+        let _ = state.on_event(&Event::Timeline(TimelineEvt::ImagePacks {
+            request,
+            room: Some(thread_room()),
+            packs: vec![ImagePack {
+                id: "room/zorbs".to_owned(),
+                name: "Zorbs".to_owned(),
+                avatar: None,
+                emoticons: vec![zorb],
+            }],
+        }));
+        let packs = state
+            .reaction_picker
+            .as_ref()
+            .map(|(_, picker)| picker.packs().len());
+        assert_eq!(packs, Some(1));
+        assert!(state.packs_request.is_none());
+    }
+
+    #[test]
+    fn reply_and_edit_actions_queue_thread_intents_with_the_key() {
+        let mut state = State::default();
+        state.open(thread_room(), root("$root"));
+        let _ = state.take_outbox();
+        state
+            .actions
+            .update(room::actions::Message::Edit(reply_target("$r1")));
+        state
+            .actions
+            .update(room::actions::Message::Reply(reply_target("$r1")));
+        assert_eq!(
+            state.take_intents(),
+            vec![
+                Intent::Edit(EventKey::Remote(root("$r1"))),
+                Intent::Reply(EventKey::Remote(root("$r1"))),
+            ]
         );
     }
 }

@@ -27,6 +27,7 @@ pub fn picture() -> Picture {
         timestamp_ms: 1_700_000_000_000,
         declared: Some((WIDTH, HEIGHT)),
         blurhash: Some(BLURHASH.to_owned()),
+        preview: None,
     }
 }
 

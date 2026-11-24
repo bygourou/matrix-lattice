@@ -93,7 +93,6 @@ pub enum Action {
     EditPrevMessage,
     SelectNextSendHistory,
     SelectPrevSendHistory,
-    ShowStickerPicker,
     // Calls
     ToggleMicInCall,
     ToggleWebcamInCall,
@@ -165,8 +164,7 @@ impl Action {
             | Action::EditNextMessage
             | Action::EditPrevMessage
             | Action::SelectNextSendHistory
-            | Action::SelectPrevSendHistory
-            | Action::ShowStickerPicker => Category::Composer,
+            | Action::SelectPrevSendHistory => Category::Composer,
             Action::ToggleMicInCall | Action::ToggleWebcamInCall => Category::Calls,
             Action::Escape
             | Action::Enter
@@ -432,7 +430,6 @@ const DEFAULTS: &[Binding] = &[
         ctrl_alt(named(Named::ArrowUp)),
         false,
     ),
-    bind(Action::ShowStickerPicker, ctrl(KeyName::Char(';')), false),
     // Calls
     bind(Action::ToggleMicInCall, ctrl(KeyName::Char('d')), false),
     bind(Action::ToggleWebcamInCall, ctrl(KeyName::Char('e')), false),
@@ -532,7 +529,6 @@ pub fn label(action: Action) -> String {
         Action::EditPrevMessage => t!("w11-keyboard-action-edit-prev"),
         Action::SelectNextSendHistory => t!("w11-keyboard-action-history-next"),
         Action::SelectPrevSendHistory => t!("w11-keyboard-action-history-prev"),
-        Action::ShowStickerPicker => t!("w11-keyboard-action-sticker-picker"),
         Action::ToggleMicInCall => t!("w11-keyboard-action-toggle-mic"),
         Action::ToggleWebcamInCall => t!("w11-keyboard-action-toggle-webcam"),
         Action::Escape => t!("w11-keyboard-close-escape"),

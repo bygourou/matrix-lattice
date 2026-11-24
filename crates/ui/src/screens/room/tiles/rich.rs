@@ -21,7 +21,7 @@ use super::Message;
 use super::message;
 use super::state;
 use crate::theme::Tokens;
-use crate::widgets::rich_text::{Doc, Target, parse, rich_text_with_emoji};
+use crate::widgets::rich_text::{Doc, Look, Target, parse, rich_text_with_look};
 
 /// The parsed documents of the messages, the spoilers the user revealed, and the parses in
 /// progress.
@@ -205,17 +205,19 @@ fn push_escaped(out: &mut String, ch: char) {
 
 /// The body of a text, notice or emote message: its rich text once parsed, else its plain
 /// text (an emote is `* name body`). A notice is drawn in the secondary colour when it is plain.
-/// `emoji` is the loaded image of a custom emoji (see `rich_text_with_emoji`).
+/// `emoji` is the loaded image of a custom emoji (see `rich_text_with_emoji`). `look` says how
+/// the rich text is laid out (big emoji, numbered code lines).
 pub fn body<'a>(
     cache: &'a Cache,
     item: &'a TimelineItem,
     event: &'a EventItem,
     emoji: &dyn Fn(&str) -> Option<Handle>,
+    look: Look,
     tokens: &Tokens,
 ) -> Element<'a, Message> {
     let id = &item.id;
     if let Some(doc) = cache.doc(id) {
-        return rich_text_with_emoji(
+        return rich_text_with_look(
             doc,
             move |spoiler| cache.is_revealed(id, spoiler),
             move |target| match target {
@@ -224,6 +226,7 @@ pub fn body<'a>(
                 Target::Href(url) => Message::OpenLink(url),
             },
             emoji,
+            look,
         );
     }
     let colour = match &event.content {
