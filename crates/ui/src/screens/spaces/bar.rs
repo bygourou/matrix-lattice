@@ -12,14 +12,16 @@ use std::collections::HashSet;
 
 use iced::alignment::{Horizontal, Vertical};
 use iced::widget::button::{self, Status};
-use iced::widget::{Column, Space, button as button_widget, container, row, stack, text};
+use iced::widget::{
+    Column, Space, button as button_widget, container, responsive, row, stack, text,
+};
 use iced::{Background, Border, Element, Length};
 use lattice_core::api::RoomId;
 use lattice_core::api::rooms::{SpaceScope, SpaceSummary};
 
 use super::{Message, OpenMenu, Shown, State, drag};
 use crate::t;
-use crate::theme;
+use crate::theme::{self, Tokens};
 use crate::widgets::avatar::{self, Avatar};
 use crate::widgets::badge::{self, Kind};
 use crate::widgets::button as action;
@@ -139,9 +141,54 @@ fn push<'a>(
     path.pop();
 }
 
+/// Height of a row of the bar, in logical pixels: the tile of the space (its avatar with the
+/// tile's padding). The chevron of a row is smaller and sits beside the tile.
+fn row_height(tokens: &Tokens) -> f32 {
+    avatar::MD + 2.0 * tokens.space.x1
+}
+
+/// Estimated height of the status lines of the bar. They wrap in the narrow bar, so their height
+/// is not known before the layout; the rows give this much room when they are shown.
+const STATUS_HEIGHT: f32 = 120.0;
+
+/// Height of the separator under Home, in logical pixels (a 1 px rule, see [`separator`]).
+const SEPARATOR_HEIGHT: f32 = 1.0;
+
+/// Height of the parts of the bar that are not rows, in logical pixels: its padding, the Home
+/// tile and the "+" tile, the separator under Home (`has_spaces`), the status lines
+/// (`has_status`, see [`STATUS_HEIGHT`]), and the spacings between the parts.
+fn chrome_height(tokens: &Tokens, has_spaces: bool, has_status: bool) -> f32 {
+    let spacing = tokens.space.x2;
+    let tile = row_height(tokens);
+    let mut height = 2.0 * spacing + 2.0 * tile + 2.0 * spacing;
+    if has_spaces {
+        height += spacing + SEPARATOR_HEIGHT;
+    }
+    if has_status {
+        height += spacing + STATUS_HEIGHT;
+    }
+    height
+}
+
+/// Height of the rows of the bar in a bar of `available` height, in logical pixels: all the rows
+/// (`rows` of `row` each) when they fit beside the other parts of the bar (`chrome`), else the
+/// room left, so the list scrolls and the "+" tile stays under it.
+fn rows_height(rows: usize, row: f32, chrome: f32, available: f32) -> f32 {
+    (rows as f32 * row).min((available - chrome).max(0.0))
+}
+
 /// The bar: the Home button and a separator above the rows of the spaces (a virtual list of the
-/// cached rows, see [`State::bar_list`]), then the "+" tile and the status lines under them.
+/// cached rows, see [`State::bar_list`]), then the "+" tile and the status lines under them. The
+/// bar is as tall as its content: the rows take the height the shell leaves it ([`rows_height`]),
+/// so the "+" tile follows the last row and the list scrolls when it does not fit.
 pub fn view(state: &State) -> Element<'_, Message> {
+    responsive(move |size| bar_content(state, size.height))
+        .height(Length::Shrink)
+        .into()
+}
+
+/// The bar of `available` height, see [`view`].
+fn bar_content(state: &State, available: f32) -> Element<'_, Message> {
     let tokens = theme::active();
     let home = home_button(state);
     let mut head = Column::new().spacing(tokens.space.x2).push(home);
@@ -162,18 +209,27 @@ pub fn view(state: &State) -> Element<'_, Message> {
         },
         Message::BarList,
     );
+    let status = status(state);
+    let chrome = chrome_height(&tokens, !state.spaces.is_empty(), status.is_some());
+    let list = rows_height(
+        state.bar_list.items().len(),
+        row_height(&tokens),
+        chrome,
+        available,
+    );
     let mut body = Column::new()
         .spacing(tokens.space.x2)
-        .height(Length::Fill)
         .push(head)
-        .push(container(rows).width(Length::Fill).height(Length::Fill))
+        .push(
+            container(rows)
+                .width(Length::Fill)
+                .height(Length::Fixed(list)),
+        )
         .push(create_button());
-    if let Some(status) = status(state) {
+    if let Some(status) = status {
         body = body.push(status);
     }
-    let bar = container(body)
-        .padding(tokens.space.x2)
-        .height(Length::Fill);
+    let bar = container(body).padding(tokens.space.x2);
     drag::bar(bar.into(), drag_slot.is_some())
 }
 
@@ -727,6 +783,30 @@ mod tests {
             expanded: false,
             place,
         }
+    }
+
+    #[test]
+    fn rows_height_fits_every_row_when_room_allows() {
+        // Three rows of 40 px beside 100 px of other parts, in 1000 px: all of them.
+        assert_eq!(rows_height(3, 40.0, 100.0, 1000.0), 120.0);
+        assert_eq!(rows_height(0, 40.0, 100.0, 1000.0), 0.0);
+    }
+
+    #[test]
+    fn rows_height_takes_the_room_left_when_rows_do_not_fit() {
+        // Thirty rows do not fit in 500 px beside 100 px: the list gets the 400 px left.
+        assert_eq!(rows_height(30, 40.0, 100.0, 500.0), 400.0);
+        // No room at all, or less than the other parts: no row height, never negative.
+        assert_eq!(rows_height(30, 40.0, 100.0, 50.0), 0.0);
+        assert_eq!(rows_height(30, 40.0, 100.0, 0.0), 0.0);
+    }
+
+    #[test]
+    fn row_height_is_the_tile_and_fits_the_chevron() {
+        let tokens = theme::active();
+        // The chevron is 16 px in a 32 px button: it fits in the tile, so the tile sets the row.
+        assert_eq!(row_height(&tokens), avatar::MD + 2.0 * tokens.space.x1);
+        assert!(row_height(&tokens) >= CHEVRON_SIZE + 2.0 * tokens.space.x2);
     }
 
     #[test]
