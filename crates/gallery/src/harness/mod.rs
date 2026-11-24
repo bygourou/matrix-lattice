@@ -218,16 +218,21 @@ impl Session {
     /// their status (enabled, hovered, focused) from that event: until it is processed they
     /// draw in the `Disabled` style, so a shot must not be drawn without it.
     fn settle(&mut self, ui: &mut UserInterface<'_, PageMsg, Theme, Renderer>) {
-        let redraw = Event::Window(window::Event::RedrawRequested(Instant::now()));
+        // A first frame starts the animations (appear, hover fades), a second one a second later
+        // ends them, so a shot shows the settled state, as a user sees it.
+        let start = Instant::now();
         let mut messages = Vec::new();
         let cursor = self.draw_cursor();
-        let _ = ui.update(
-            std::slice::from_ref(&redraw),
-            cursor,
-            &mut self.renderer,
-            &mut self.clipboard,
-            &mut messages,
-        );
+        for now in [start, start + std::time::Duration::from_secs(1)] {
+            let redraw = Event::Window(window::Event::RedrawRequested(now));
+            let _ = ui.update(
+                std::slice::from_ref(&redraw),
+                cursor,
+                &mut self.renderer,
+                &mut self.clipboard,
+                &mut messages,
+            );
+        }
     }
 
     /// The cursor a shot is drawn with: where a script left the pointer, else none, so an
