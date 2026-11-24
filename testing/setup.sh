@@ -61,13 +61,51 @@ exp.update({
     "msc4140_enabled": True,
     # state_after in sync, needed by Element Call.
     "msc4222_enabled": True,
+    # Appservice scopes + /rtc/livekit proxying to lk-jwt-service: Element Call calls
+    # /_matrix/client/*/rtc/livekit/* (MSC4195) on the homeserver and gives up on 404.
+    "msc4502_enabled": True,
+    "msc4512_enabled": True,
 })
 cfg["experimental_features"] = exp
 # Delayed events (MSC4140) limits, with the same relaxed rate limits as the tests.
 cfg["max_event_delay_duration"] = "24h"
 cfg["rc_delayed_event_mgmt"] = {"per_second": 1000, "burst_count": 1000}
+# lk-jwt-service registered as an appservice (file written below, /data = data/synapse).
+cfg["app_service_config_files"] = ["/data/lk-jwt-registration.yaml"]
+# New rooms let every member join calls (call.member at PL 0), like Element Web does;
+# the other values are Synapse's defaults (the override replaces the whole dict).
+events = {
+    "m.room.avatar": 50, "m.room.canonical_alias": 50, "m.room.encryption": 100,
+    "m.room.history_visibility": 100, "m.room.name": 50, "m.room.power_levels": 100,
+    "m.room.server_acl": 100, "m.room.tombstone": 150,
+    "org.matrix.msc3401.call.member": 0,
+}
+cfg["default_power_level_content_override"] = {
+    p: {"events": events} for p in ("private_chat", "trusted_private_chat", "public_chat")
+}
 yaml.safe_dump(cfg, open(path, "w"), sort_keys=False)
 EOF
+
+# lk-jwt-service appservice registration (random dev tokens), read by Synapse and lk-jwt.
+if [ ! -f data/synapse/lk-jwt-registration.yaml ]; then
+  python3 - data/synapse/lk-jwt-registration.yaml <<'EOF'
+import sys, yaml, secrets
+reg = {
+    "id": "lk-jwt-service",
+    "as_token": secrets.token_hex(24),
+    "hs_token": secrets.token_hex(24),
+    "sender_localpart": "_lk_jwt_service",
+    "namespaces": {"users": [{"exclusive": False, "regex": ".*"}]},
+    "url": None,
+    "io.element.msc4502.scopes": ["urn:matrix:client:io.element.msc4502:rooms:is_joined"],
+    "io.element.msc4512.proxy_prefix": "rtc/livekit",
+    # lk-jwt listens on :8080 in the proxy container's network namespace.
+    "io.element.msc4512.proxy_url": "http://proxy:8080",
+}
+yaml.safe_dump(reg, open(sys.argv[1], "w"), sort_keys=False)
+EOF
+  echo "lk-jwt appservice registration generated"
+fi
 
 # Self-signed cert for nginx's federation listener (:8448), which lk-jwt-service
 # uses to check OpenID tokens for `localhost`.
