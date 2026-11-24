@@ -9130,6 +9130,8 @@ mod tests {
 
         // An open thread is closed: the page replaces it in the panel.
         let mut app = shell_with_room(Host::default(), "!design:lattice.test");
+        app.room
+            .open(room_summary("!design:lattice.test", Membership::Joined));
         let _ = app.open_thread(EventId::from("$root:lattice.test"));
         assert!(app.thread.key().is_some());
         let _ = app.update(Message::RoomList(
