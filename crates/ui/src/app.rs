@@ -8066,6 +8066,7 @@ mod tests {
             timestamp_ms: 0,
             declared: Some((640, 480)),
             blurhash: None,
+            preview: None,
         }
     }
 

@@ -28,11 +28,12 @@ pub use media::{Emoji, EmojiMsg};
 pub use rich::source as rich_source;
 
 use std::collections::{HashMap, HashSet};
+use std::ops::Range;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use iced::widget::{Column, column, container, mouse_area, row, text};
-use iced::{Element, Length, Task};
+use iced::{Element, Length, Subscription, Task};
 use lattice_core::api::media::MediaRef;
 use lattice_core::api::session::SessionCmd;
 use lattice_core::api::timeline::{
@@ -116,7 +117,14 @@ pub struct State {
     hidden: HashSet<TimelineItemId>,
     /// Commands to send to the core, taken by the room view after each update.
     outbox: Vec<Command>,
+    /// When the frame clock last ticked: the animations move on by the time since. `None` while
+    /// no animation moves.
+    motion_clock: Option<Instant>,
 }
+
+/// The step of the clock of the animated pictures: the shortest GIF frame (20 ms), so that no
+/// frame is skipped by the clock.
+const MOTION_TICK: Duration = Duration::from_millis(20);
 
 /// The percent of an upload of `sent` out of `total` bytes. 100 only once everything is sent;
 /// before that at most 99, so a finished upload shows 100 only when its last byte is sent. 0 for
@@ -253,6 +261,8 @@ pub enum Message {
     Hover(TimelineItemId),
     /// The pointer left the message row of this id.
     Unhover(TimelineItemId),
+    /// A frame of the clock that moves the animated pictures on, at this time.
+    Frame(Instant),
 }
 
 /// What the user asked on a voice message.
@@ -327,13 +337,18 @@ impl State {
             // The room view (or the thread) takes the choice before it reaches the tiles, and
             // closes the menu.
             Message::Jump(_) => {}
-            Message::Hover(id) => self.hovered = Some(id),
+            Message::Hover(id) => {
+                self.hovered = Some(id);
+                self.sync_motion();
+            }
             // Leaving a row after entering the next one must not clear the next one.
             Message::Unhover(id) => {
                 if self.hovered.as_ref() == Some(&id) {
                     self.hovered = None;
+                    self.sync_motion();
                 }
             }
+            Message::Frame(now) => self.frame(now),
         }
         Task::none()
     }
@@ -473,7 +488,54 @@ impl State {
     /// runs of `items` (the whole timeline) with them.
     pub fn set_prefs(&mut self, prefs: DisplayPrefs, items: &[TimelineItem]) {
         self.prefs = prefs;
+        self.media.set_autoplay(prefs.autoplay_gifs);
+        self.sync_motion();
         self.regroup(items);
+    }
+
+    /// Tells the pictures which messages are on screen (`items[range]`). The animated ones play
+    /// there when autoplay is on. The room and the thread call it after each change of the list
+    /// and each scroll.
+    pub fn set_on_screen(&mut self, items: &[TimelineItem], range: Range<usize>) {
+        let on_screen = items
+            .get(range)
+            .unwrap_or_default()
+            .iter()
+            .map(|item| item.id.clone())
+            .collect();
+        self.media.set_on_screen(on_screen);
+        self.sync_motion();
+    }
+
+    /// The frame clock of the animated pictures: runs while one moves, `Subscription::none()`
+    /// otherwise.
+    pub fn subscription(&self) -> Subscription<Message> {
+        if self.media.wants_ticks() {
+            iced::time::every(MOTION_TICK).map(Message::Frame)
+        } else {
+            Subscription::none()
+        }
+    }
+
+    /// Brings the motion of the pictures in line with the pointer and the screen (see
+    /// [`Media::set_motion`]). The clock stops when no picture moves.
+    fn sync_motion(&mut self) {
+        self.media.set_motion(self.hovered.as_ref());
+        if !self.media.wants_ticks() {
+            self.motion_clock = None;
+        }
+    }
+
+    /// Moves the animated pictures on by the time since the last frame of the clock.
+    fn frame(&mut self, now: Instant) {
+        let elapsed = self
+            .motion_clock
+            .map_or(Duration::ZERO, |last| now.saturating_duration_since(last));
+        self.motion_clock = Some(now);
+        self.media.tick(elapsed);
+        if !self.media.wants_ticks() {
+            self.motion_clock = None;
+        }
     }
 
     /// Recomputes the groups of consecutive membership / profile events and the runs of
@@ -762,6 +824,22 @@ impl State {
     }
 
     /// The picture of a row, or its text when it has none (yet).
+    /// The picture of the image event `key` among `items`, as the lightbox opens it: the full
+    /// file, and the frame the timeline shows as its preview.
+    pub fn picture_of(&self, items: &[TimelineItem], key: &EventKey) -> Option<Picture> {
+        items.iter().find_map(|item| match &item.kind {
+            TimelineItemKind::Event(event) if &event.key == key => {
+                let mut picture = lightbox_of(event)?;
+                picture.preview = self
+                    .media
+                    .view(&item.id)
+                    .and_then(image::ImageView::preview);
+                Some(picture)
+            }
+            _ => None,
+        })
+    }
+
     fn picture_or_label<'a>(
         &'a self,
         item: &'a TimelineItem,
@@ -806,6 +884,7 @@ pub fn lightbox_of(event: &EventItem) -> Option<Picture> {
         timestamp_ms: event.timestamp_ms,
         declared,
         blurhash,
+        preview: None,
     })
 }
 

@@ -1132,7 +1132,8 @@ impl State {
             Some((_, picker)) => picker.subscription().map(Message::ReactionPicker),
             None => Subscription::none(),
         };
-        Subscription::batch([event::listen_with(file_dropped), picker])
+        let motion = self.tiles.subscription().map(Message::Tile);
+        Subscription::batch([event::listen_with(file_dropped), picker, motion])
     }
 
     /// Handles a message.
@@ -1168,7 +1169,7 @@ impl State {
                 Task::none()
             }
             Message::Tile(tiles::Message::OpenImage(key)) => {
-                if let Some(picture) = self.event(&key).and_then(tiles::lightbox_of) {
+                if let Some(picture) = self.tiles.picture_of(self.list.items(), &key) {
                     self.intents.push(Intent::OpenImage(picture));
                 }
                 Task::none()
@@ -1470,6 +1471,8 @@ impl State {
         while let Some(edge) = self.list.take_edge_request() {
             self.request_edge(edge);
         }
+        self.tiles
+            .set_on_screen(self.list.items(), self.list.visible_range());
         self.mark_read();
         task
     }

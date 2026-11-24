@@ -840,7 +840,6 @@ w11-lightbox-zoom-in = Zoom in
 w11-lightbox-fit = Fit
 w11-lightbox-save = Save
 w11-lightbox-close = Close
-w11-lightbox-loading = Loading image…
 w11-lightbox-failed = This image could not be loaded.
 
 ## Locations (F53)

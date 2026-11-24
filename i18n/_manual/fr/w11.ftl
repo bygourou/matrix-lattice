@@ -434,7 +434,6 @@ w11-explore-rooms-join-failed = Impossible de rejoindre ce salon. Réessayez.
 w11-explore-rooms-search-failed = Impossible de rechercher. Réessayez.
 w11-user-menu = Menu utilisateur
 w11-lightbox-fit = Ajuster
-w11-lightbox-loading = Chargement de l’image…
 w11-lightbox-failed = Cette image n’a pas pu être chargée.
 
 ## Lieux (F53)

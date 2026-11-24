@@ -8,7 +8,7 @@
 use std::collections::BTreeMap;
 
 use lattice_core::api::settings::{
-    ALWAYS_SHOW_TIMESTAMPS, BoolSetting, CTRL_ENTER_TO_SEND, CTRL_F_FOR_SEARCH,
+    ALWAYS_SHOW_TIMESTAMPS, AUTOPLAY_GIFS, BoolSetting, CTRL_ENTER_TO_SEND, CTRL_F_FOR_SEARCH,
     INSERT_TRAILING_COLON, SEND_READ_RECEIPTS, SEND_TYPING_NOTIFICATIONS, SHOW_AVATAR_CHANGES,
     SHOW_DISPLAYNAME_CHANGES, SHOW_JOIN_LEAVES, SHOW_READ_RECEIPTS, SHOW_REDACTIONS,
     SHOW_TYPING_NOTIFICATIONS, SUGGEST_EMOJI, TWELVE_HOUR_TIMESTAMPS, URL_PREVIEWS,
@@ -48,6 +48,8 @@ pub struct DisplayPrefs {
     pub insert_trailing_colon: bool,
     /// Ctrl+F opens the message search of the room (otherwise the key does nothing).
     pub ctrl_f_for_search: bool,
+    /// Animated GIFs play whenever they are on screen (otherwise only while hovered).
+    pub autoplay_gifs: bool,
     /// Link previews are shown in unencrypted rooms (device level).
     pub url_previews: bool,
     /// Link previews are shown in encrypted rooms (device level).
@@ -73,6 +75,7 @@ impl Default for DisplayPrefs {
             suggest_emoji: SUGGEST_EMOJI.default,
             insert_trailing_colon: INSERT_TRAILING_COLON.default,
             ctrl_f_for_search: CTRL_F_FOR_SEARCH.default,
+            autoplay_gifs: AUTOPLAY_GIFS.default,
             url_previews: URL_PREVIEWS.default,
             url_previews_e2ee: URL_PREVIEWS_E2EE.default,
         }
@@ -83,7 +86,8 @@ impl Default for DisplayPrefs {
 type Field = fn(&mut DisplayPrefs) -> &mut bool;
 
 /// The account setting behind each field, by its key.
-const SETTINGS: [(BoolSetting, Field); 15] = [
+const SETTINGS: [(BoolSetting, Field); 16] = [
+    (AUTOPLAY_GIFS, |p| &mut p.autoplay_gifs),
     (TWELVE_HOUR_TIMESTAMPS, |p| &mut p.twelve_hour_timestamps),
     (ALWAYS_SHOW_TIMESTAMPS, |p| &mut p.always_show_timestamps),
     (SHOW_JOIN_LEAVES, |p| &mut p.show_join_leaves),

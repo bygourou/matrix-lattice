@@ -774,7 +774,6 @@ w11-lightbox-zoom-in = Zoomer
 w11-lightbox-fit = Ajuster
 w11-lightbox-save = Enregistrer
 w11-lightbox-close = Fermer
-w11-lightbox-loading = Chargement de l’image…
 w11-lightbox-failed = Cette image n’a pas pu être chargée.
 w11-location-title = Position
 w11-location-open-map = Ouvrir dans la carte

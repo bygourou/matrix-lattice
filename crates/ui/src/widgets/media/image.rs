@@ -136,12 +136,40 @@ impl ImageView {
         }
     }
 
+    /// Whether an animation moves: it is on screen and motion is not reduced.
+    fn moving(&self) -> bool {
+        self.visible && !self.reduce_motion
+    }
+
     /// The index of the frame shown now: 0 for a still, a loading or a failed view, and for an
-    /// animation under reduced motion.
+    /// animation that does not move (hidden, or under reduced motion): it shows its first frame.
     pub fn frame_index(&self) -> usize {
         match &self.state {
-            State::Ready(player) if !self.reduce_motion => player.index(),
+            State::Ready(player) if self.moving() => player.index(),
             State::Ready(_) | State::Loading | State::Failed => 0,
+        }
+    }
+
+    /// Whether the frame is on screen.
+    pub fn is_visible(&self) -> bool {
+        self.visible
+    }
+
+    /// Puts an animation back at its first frame, so that a view which starts playing begins at
+    /// the start. Does nothing to a picture that is not decoded.
+    pub fn restart(&mut self) {
+        if let State::Ready(player) = &mut self.state {
+            player.rewind();
+        }
+    }
+
+    /// The picture as the frame shows it, for the lightbox to show until the full file is
+    /// decoded: the first frame once decoded, the placeholder while loading, `None` when failed.
+    pub fn preview(&self) -> Option<Handle> {
+        match &self.state {
+            State::Ready(player) => Some(player.first().handle.clone()),
+            State::Loading => self.placeholder.clone(),
+            State::Failed => None,
         }
     }
 
@@ -232,10 +260,10 @@ impl ImageView {
 
         let body: Element<'a, M> = match &self.state {
             State::Ready(player) => {
-                let frame = if self.reduce_motion {
-                    player.first()
-                } else {
+                let frame = if self.moving() {
                     player.current()
+                } else {
+                    player.first()
                 };
                 picture(frame.handle.clone())
                     .width(Length::Fill)
@@ -541,6 +569,28 @@ mod tests {
     }
 
     #[test]
+    fn a_paused_animation_shows_its_first_frame() {
+        let mut view = view_of(&gif(3));
+        view.set_visible(true);
+        assert!(!view.tick(ms(100)));
+        assert!(view.tick(ms(100)));
+        assert_eq!(view.frame_index(), 1);
+        view.set_visible(false);
+        assert_eq!(view.frame_index(), 0, "paused: the first frame");
+    }
+
+    #[test]
+    fn restart_begins_the_loop_again() {
+        let mut view = view_of(&gif(3));
+        view.set_visible(true);
+        assert!(!view.tick(ms(100)));
+        assert!(view.tick(ms(100)));
+        view.restart();
+        assert_eq!(view.frame_index(), 0);
+        assert!(view.is_visible(), "restarting keeps the frame on screen");
+    }
+
+    #[test]
     fn reduced_motion_keeps_an_animation_still() {
         let mut view = view_of(&gif(3));
         view.set_visible(true);
@@ -601,6 +651,22 @@ mod tests {
     fn too_many_frames_show_the_first_frame_only() {
         let view = view_of(&gif(super::super::animation::MAX_FRAMES + 1));
         assert_eq!(view.status(), Status::Still);
+    }
+
+    #[test]
+    fn the_preview_is_the_picture_once_decoded() {
+        let placeholder = Handle::from_rgba(1, 1, vec![0, 0, 0, 255]);
+        let mut view = ImageView::new(Some((4, 3)), (320.0, 240.0), Some(placeholder.clone()));
+        assert_eq!(
+            view.preview(),
+            Some(placeholder),
+            "loading: the placeholder"
+        );
+        view.load(&png(4, 3));
+        assert!(view.preview().is_some(), "decoded: the first frame");
+        let mut failed = ImageView::new(Some((4, 3)), (320.0, 240.0), None);
+        failed.load(b"broken");
+        assert_eq!(failed.preview(), None, "failed: nothing to show");
     }
 
     #[test]
