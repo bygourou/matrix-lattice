@@ -366,6 +366,7 @@ w11-invite-title = Pozvať do miestnosti { $room }
 w11-invite-go = Pozvať
 w11-invite-inviting = Pozývanie…
 w11-invite-invited = Pozvaní
+w11-invite-anyway = Napriek tomu pozvať
 w11-verify-user-waiting = Čaká sa, kým to { $user } prijme…
 w11-explore-rooms-title = Preskúmať miestnosti
 w11-explore-rooms-search-label = Hľadať miestnosti

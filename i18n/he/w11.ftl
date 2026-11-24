@@ -267,6 +267,7 @@ w11-start-dm-cancel = ביטול
 w11-start-dm-go = המשך
 w11-invite-title = הזמן אל { $room }
 w11-invite-go = הזמן
+w11-invite-anyway = הזמן בכל מקרה
 w11-verify-user-waiting = ממתין לקבלת { $user } …
 w11-explore-rooms-title = גלה חדרים
 w11-explore-rooms-join = הצטרפות

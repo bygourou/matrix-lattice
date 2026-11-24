@@ -367,6 +367,7 @@ w11-invite-title = Kutsu jututuppa { $room }
 w11-invite-go = Kutsu
 w11-invite-inviting = Saadan kutset…
 w11-invite-invited = Kutsutud
+w11-invite-anyway = Kutsu siiski
 w11-verify-user-waiting = Ootan, et { $user } nõustuks…
 w11-explore-rooms-title = Tutvu jututubadega
 w11-explore-rooms-search-label = Otsi jututube

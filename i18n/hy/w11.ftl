@@ -361,6 +361,7 @@ w11-invite-title = Հրավիրել { $room }
 w11-invite-go = Հրավիրել
 w11-invite-inviting = Հրավիրում...
 w11-invite-invited = Հրավիրված
+w11-invite-anyway = Հրավիրել ամեն դեպքում
 w11-verify-user-waiting = Սպասում ենք { $user }-ին ընդունելու համար...
 w11-explore-rooms-title = Փնտրել սենյակներ
 w11-explore-rooms-search-label = Սենյակների որոնում

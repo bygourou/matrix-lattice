@@ -58,8 +58,8 @@ use crate::widgets::media::blurhash::placeholder as blurhash_placeholder;
 use crate::widgets::media::file_tile::{FileInfo, file_tile};
 use crate::widgets::media::image;
 use crate::widgets::media::lightbox::Picture;
-use crate::widgets::media::video_player::VideoClip;
-use crate::widgets::media::video_tile::video_tile;
+use crate::widgets::media::video_player::{SharedPlayer, VideoClip};
+use crate::widgets::media::video_tile::video_tile_with_frame;
 use crate::widgets::media::voice_tile::{VoiceProgress, voice_tile};
 use crate::widgets::menu::{Item, Menu, menu_button};
 use crate::widgets::rich_text::{Doc, Look};
@@ -274,6 +274,8 @@ pub enum Message {
     RevealMedia(TimelineItemId),
     /// A frame of the clock that moves the animated pictures on, at this time.
     Frame(Instant),
+    /// The inline player of the video of this message is opened, or failed to open.
+    InlineOpened(TimelineItemId, Result<SharedPlayer, String>),
 }
 
 /// What the user asked on a voice message.
@@ -363,6 +365,7 @@ impl State {
                 }
             }
             Message::Frame(now) => self.frame(now),
+            Message::InlineOpened(id, result) => self.media.inline_opened(&id, result),
         }
         Task::none()
     }
@@ -396,6 +399,7 @@ impl State {
         self.regroup(items);
         self.prune_revealed(items);
         self.outbox.extend(self.media.sync(items));
+        self.outbox.extend(self.media.sync_inline());
         self.outbox.extend(self.emoji.want(reaction_emoji(items)));
         self.outbox
             .extend(self.maps.sync(items.iter().filter_map(map::location_uri)));
@@ -472,6 +476,8 @@ impl State {
         let thread = self.thread.clone();
         let prefs = self.prefs;
         let blur = self.blur;
+        // The inline players are stopped before the pictures are dropped with the rest.
+        self.media.stop_inline();
         let mut previews = std::mem::take(&mut self.previews);
         previews.clear_room();
         let mut maps = std::mem::take(&mut self.maps);
@@ -530,21 +536,29 @@ impl State {
     pub fn set_prefs(&mut self, prefs: DisplayPrefs, items: &[TimelineItem]) {
         self.prefs = prefs;
         self.media.set_autoplay(prefs.autoplay_gifs);
+        self.media.set_autoplay_video(prefs.autoplay_video);
+        self.outbox.extend(self.media.sync_inline());
         self.sync_motion();
         self.regroup(items);
     }
 
     /// Tells the pictures which messages are on screen (`items[range]`). The animated ones play
     /// there when autoplay is on. The room and the thread call it after each change of the list
-    /// and each scroll.
+    /// and each scroll. A blurred picture or video does not count: it is not drawn, so it does not
+    /// play (an inline video would be fetched and decoded for nothing).
     pub fn set_on_screen(&mut self, items: &[TimelineItem], range: Range<usize>) {
         let on_screen = items
             .get(range)
             .unwrap_or_default()
             .iter()
+            .filter(|item| match &item.kind {
+                TimelineItemKind::Event(event) => !self.is_blurred(item, event),
+                TimelineItemKind::Virtual(_) => true,
+            })
             .map(|item| item.id.clone())
             .collect();
         self.media.set_on_screen(on_screen);
+        self.outbox.extend(self.media.sync_inline());
         self.sync_motion();
     }
 
@@ -789,6 +803,7 @@ impl State {
                 Look {
                     big_emoji: self.prefs.big_emoji,
                     line_numbers: self.prefs.show_code_line_numbers,
+                    syntax_detection: self.prefs.syntax_highlight_detection,
                 },
                 tokens,
             ),
@@ -821,7 +836,12 @@ impl State {
                 ),
                 Some(poster) => {
                     let on_play = downloadable.then(|| Message::OpenVideo(event.key.clone()));
-                    video_tile(poster, info.duration_ms.map(Duration::from_millis), on_play)
+                    video_tile_with_frame(
+                        poster,
+                        self.media.frame(&item.id),
+                        info.duration_ms.map(Duration::from_millis),
+                        on_play,
+                    )
                 }
                 None => file_row(
                     &info.file,

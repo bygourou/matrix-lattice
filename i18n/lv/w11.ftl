@@ -341,6 +341,7 @@ w11-start-dm-go = Aiziet
 w11-invite-title = Uzaicināt uz { $room }
 w11-invite-go = Uzaicināt
 w11-invite-inviting = Uzaicina...
+w11-invite-anyway = Uzaiciniet jebkurā gadījumā
 w11-verify-user-waiting = Gaida, kamēr { $user } apstiprinās…
 w11-explore-rooms-title = Pārlūkot istabas
 w11-explore-rooms-search-label = Meklēt istabas

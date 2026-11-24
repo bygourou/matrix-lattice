@@ -369,6 +369,7 @@ w11-invite-title = 邀请到 { $room }
 w11-invite-go = 邀请
 w11-invite-inviting = 正在邀请…
 w11-invite-invited = 已邀请
+w11-invite-anyway = 强制邀请
 w11-verify-user-waiting = 正在等待 { $user } 接受…
 w11-explore-rooms-title = 查找房间
 w11-explore-rooms-search-label = 搜索房间

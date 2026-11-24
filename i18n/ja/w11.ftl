@@ -333,6 +333,7 @@ w11-start-dm-go = 続行
 w11-invite-title = { $room }に招待
 w11-invite-go = 招待
 w11-invite-inviting = 招待しています…
+w11-invite-anyway = 招待
 w11-verify-user-waiting = { $user }による承認を待機しています…
 w11-explore-rooms-title = ルームを探す
 w11-explore-rooms-search-label = ルームを検索

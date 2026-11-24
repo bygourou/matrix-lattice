@@ -343,6 +343,7 @@ w11-start-dm-go = Mandeha
 w11-invite-title = Asao ho{ $room }
 w11-invite-go = Asao
 w11-invite-inviting = Manasa…
+w11-invite-anyway = Manasa ihany
 w11-verify-user-waiting = Miandry{ $user } manaiky…
 w11-explore-rooms-title = Tsidiho ny efitrano
 w11-explore-rooms-search-label = Mitadiava efitrano

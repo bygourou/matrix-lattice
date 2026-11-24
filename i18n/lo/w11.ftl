@@ -291,6 +291,7 @@ w11-start-dm-cancel = ຍົກເລີກ
 w11-start-dm-go = ໄປ
 w11-invite-title = ຊີນໄປຫາ { $room }
 w11-invite-go = ເຊີນ
+w11-invite-anyway = ເຊີນເລີຍ
 w11-verify-user-waiting = ກຳລັງລໍຖ້າ { $user } ຍອມຮັບ…
 w11-explore-rooms-title = ການສຳຫຼວດຫ້ອງ
 w11-explore-rooms-search-label = ຄົ້ນຫາຫ້ອງ

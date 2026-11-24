@@ -335,6 +335,7 @@ w11-start-dm-go = Shko
 w11-invite-title = Ftojeni te { $room }
 w11-invite-go = Ftoje
 w11-invite-inviting = Po ftohen…
+w11-invite-anyway = Ftoji sido qoftë
 w11-verify-user-waiting = Po pritet për { $user } të pranojë…
 w11-explore-rooms-title = Eksploroni dhoma
 w11-explore-rooms-search-label = Kërkoni për dhoma
