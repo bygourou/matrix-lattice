@@ -153,12 +153,12 @@ impl Section {
             Section::Encryption => Some(Icon::Lock),
             Section::Sessions => Some(Icon::Devices),
             Section::Appearance => Some(Icon::VisibilityOn),
-            Section::Desktop => None,
+            Section::Desktop => Some(Icon::Computer),
             Section::Voice => Some(Icon::MicOn),
-            Section::Keyboard => None,
+            Section::Keyboard => Some(Icon::Keyboard),
             Section::Labs => Some(Icon::Explore),
             Section::Help => Some(Icon::Help),
-            Section::Extensions => None,
+            Section::Extensions => Some(Icon::Favourite),
         }
     }
 }

@@ -12,7 +12,7 @@ use crate::t;
 use crate::theme::{self, fonts};
 use crate::widgets::avatar::Avatar;
 use crate::widgets::icon::{self, Icon};
-use crate::widgets::{button, menu, motion, separator};
+use crate::widgets::{button, menu, motion, scroll, separator};
 
 /// Side of the room avatar, in logical pixels.
 const AVATAR_SIZE: f32 = 80.0;
@@ -135,10 +135,15 @@ pub fn view<'a>(
             ));
     }
 
-    container(content)
-        .padding(tokens.space.x4)
-        .width(Length::Fill)
-        .into()
+    // The rows are fixed-height: when the panel is shorter than the page, the page scrolls.
+    scroll::vertical(
+        container(content)
+            .padding(tokens.space.x4)
+            .width(Length::Fill),
+    )
+    .width(Length::Fill)
+    .height(Length::Fill)
+    .into()
 }
 
 /// A row of the summary: an icon and a label, pressed to send `message`. Full width, the menu

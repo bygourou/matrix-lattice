@@ -27,6 +27,9 @@ Added for the message tiles, the composer and the room list (W6 requests, same l
 block, check-circle-solid, error-solid, explore, help, info-solid, left-panel-close, lock-solid,
 public, reaction, send-solid, shield, sticker, unpin, video-call-solid, voice-call
 
+Added for the user settings tabs (same licence): computer (Icon::Computer, the Desktop tab),
+keyboard (Icon::Keyboard, the Keyboard tab).
+
 `reaction` is the Icon::Emoji variant (the emoji button glyph); `reaction-add` stays
 Icon::Reaction. The package has no `warning-solid` and no `shield-solid` (`shield` is the only
 shield); `reaction-solid` is not needed yet, so not taken.

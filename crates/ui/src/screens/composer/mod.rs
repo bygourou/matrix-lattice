@@ -2616,10 +2616,10 @@ fn spelling_items(popup: &SpellingPopup) -> Vec<menu::Item<Message>> {
 }
 
 /// The composer box: one rounded frame, with the field and its buttons inside it, inset from the
-/// edges of the pane by the space margin.
+/// edges of the pane by the space margin. The frame has no fill of its own: the pane behind it
+/// already has one, and a second fill would double a translucent one (glass themes).
 fn composer_box<'a>(contents: Element<'a, app::Message>) -> Element<'a, app::Message> {
     let tokens = theme::active();
-    let fill = tokens.colors.bg_canvas_default;
     let edge = tokens.colors.border_interactive_secondary;
     let radius = tokens.radius.lg;
     let framed = container(contents)
@@ -2631,7 +2631,7 @@ fn composer_box<'a>(contents: Element<'a, app::Message>) -> Element<'a, app::Mes
             left: 0.0,
         })
         .style(move |_| container::Style {
-            background: Some(Background::Color(fill)),
+            background: None,
             border: Border {
                 color: edge,
                 width: BOX_BORDER,

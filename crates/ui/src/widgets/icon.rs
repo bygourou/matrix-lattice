@@ -121,6 +121,8 @@ icons! {
     Strikethrough => "strikethrough",
     InlineCode => "inline-code",
     Quote => "quote",
+    Computer => "computer",
+    Keyboard => "keyboard",
 }
 
 /// Handles built so far, one per icon: a handle is built from the bytes once, then cloned.

@@ -15,6 +15,7 @@ use crate::widgets::avatar::Avatar;
 use crate::widgets::button::{self, Kind, Size};
 use crate::widgets::dropdown::dropdown;
 use crate::widgets::error_text::error_text;
+use crate::widgets::scroll;
 use crate::widgets::text_field::text_field;
 
 /// Side of the member's avatar, in logical pixels.
@@ -181,10 +182,14 @@ pub fn view<'a>(member: &'a Member, actions: Actions<'a>) -> Element<'a, Message
         content = content.push(error_text(t!("w6-panel-error-action")));
     }
 
-    container(content)
-        .padding(tokens.space.x4)
-        .width(Length::Fill)
-        .into()
+    scroll::vertical(
+        container(content)
+            .padding(tokens.space.x4)
+            .width(Length::Fill),
+    )
+    .width(Length::Fill)
+    .height(Length::Fill)
+    .into()
 }
 
 /// The power dropdown of `member`, for our level `own`.
