@@ -750,9 +750,14 @@ pub fn view(state: &State) -> Element<'_, Message> {
     } else if gif.download_error {
         lines.push(critical(t!("w10-gif-download-failed")));
     }
-    scroll::vertical(column(lines).spacing(tokens.space.x2).width(Length::Fill))
-        .width(Length::Fill)
-        .into()
+    scroll::vertical(
+        column(lines)
+            .spacing(tokens.space.x2)
+            .padding([0.0, tokens.space.x4])
+            .width(Length::Fill),
+    )
+    .width(Length::Fill)
+    .into()
 }
 
 /// One preview: the picture (a click picks it) and its star below. The star's colour shows

@@ -492,9 +492,12 @@ impl State {
             .iter()
             .map(|(section, label)| Tab::new(*section, label.as_str(), section.icon()))
             .collect();
-        let sidebar: Element<'a, app::Message> =
+        let sidebar: Element<'a, app::Message> = scroll::vertical(
             tabs::vertical(&items, &session.section, Message::Select)
-                .map(app::Message::UserSettings);
+                .map(app::Message::UserSettings),
+        )
+        .height(Length::Fill)
+        .into();
 
         let body: Element<'a, app::Message> = match session.section {
             Section::Account => session

@@ -64,9 +64,14 @@ pub fn view<'a>(state: &State, tokens: &Tokens) -> Element<'a, Message> {
                 .map(|subscription| row_view(tokens, subscription)),
         );
     }
-    scroll::vertical(column(lines).spacing(tokens.space.x4).width(Length::Fill))
-        .width(Length::Fill)
-        .into()
+    scroll::vertical(
+        column(lines)
+            .spacing(tokens.space.x4)
+            .padding([0.0, tokens.space.x4])
+            .width(Length::Fill),
+    )
+    .width(Length::Fill)
+    .into()
 }
 
 /// One subscription: the word, the room, the look-back and the total on one line, then Open and

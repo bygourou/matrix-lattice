@@ -53,9 +53,14 @@ pub fn view(state: &State) -> Element<'_, Message> {
     } else {
         lines.extend(shown.into_iter().map(saved_row));
     }
-    scroll::vertical(column(lines).spacing(tokens.space.x4).width(Length::Fill))
-        .width(Length::Fill)
-        .into()
+    scroll::vertical(
+        column(lines)
+            .spacing(tokens.space.x4)
+            .padding([0.0, tokens.space.x4])
+            .width(Length::Fill),
+    )
+    .width(Length::Fill)
+    .into()
 }
 
 /// One saved message: the sender (bold), the room and the time on one line, the body below,

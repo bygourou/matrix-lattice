@@ -44,9 +44,14 @@ pub fn view<'a>(state: &State, tokens: &Tokens) -> Element<'a, Message> {
             .into_iter()
             .map(|section| section_switch(state, section)),
     );
-    scroll::vertical(column(lines).spacing(tokens.space.x4).width(Length::Fill))
-        .width(Length::Fill)
-        .into()
+    scroll::vertical(
+        column(lines)
+            .spacing(tokens.space.x4)
+            .padding([0.0, tokens.space.x4])
+            .width(Length::Fill),
+    )
+    .width(Length::Fill)
+    .into()
 }
 
 /// One section: its switch, on while the chip is shown. The switch is named by the section, so

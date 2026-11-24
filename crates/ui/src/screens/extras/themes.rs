@@ -387,7 +387,7 @@ fn stack(base: &Tokens, themes: &[&CustomTheme]) -> Tokens {
             &mut colours.bg_subtle_secondary,
             &mut colours.bg_subtle_tertiary,
         ] {
-            colour.a = GLASS_ALPHA;
+            colour.a = colour.a.min(GLASS_ALPHA);
         }
     }
     tokens
@@ -1261,9 +1261,14 @@ impl State {
             lines.push(critical(tokens, t!("w10-themes-action-failed")));
         }
         lines.push(self.import_view(tokens));
-        scroll::vertical(column(lines).spacing(tokens.space.x4).width(Length::Fill))
-            .width(Length::Fill)
-            .into()
+        scroll::vertical(
+            column(lines)
+                .spacing(tokens.space.x4)
+                .padding([0.0, tokens.space.x4])
+                .width(Length::Fill),
+        )
+        .width(Length::Fill)
+        .into()
     }
 
     /// One theme of the list: its switch, its move buttons, and for a user theme its actions.
@@ -1777,6 +1782,20 @@ mod tests {
         assert_eq!(tokens.colors.bg_canvas_default.a, GLASS_ALPHA);
         assert_eq!(tokens.colors.bg_subtle_primary.a, GLASS_ALPHA);
         assert!(tokens.colors.bg_canvas_default.a < 1.0);
+    }
+
+    #[test]
+    fn glass_keeps_a_translucent_tokens_alpha() {
+        const TRANSLUCENT_JSON: &str = r##"{"id":"user-t","name":"Translucent","glass":true,"overrides":[{"token":"cpd-color-bg-canvas-default","value":"rgba(34, 34, 34, 0.5)"}]}"##;
+        let state = loaded(&[stored(
+            "user-t",
+            "Translucent",
+            true,
+            false,
+            TRANSLUCENT_JSON,
+        )]);
+        let tokens = state.themed(light());
+        assert!((tokens.colors.bg_canvas_default.a - 0.5).abs() < 1e-3);
     }
 
     #[test]

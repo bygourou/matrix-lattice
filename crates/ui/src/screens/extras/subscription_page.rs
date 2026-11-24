@@ -57,9 +57,14 @@ pub fn matches_view(state: &State, id: u64) -> Element<'_, Message> {
                 .map(|found| match_row(found, room_name.clone())),
         );
     }
-    scroll::vertical(column(lines).spacing(tokens.space.x4).width(Length::Fill))
-        .width(Length::Fill)
-        .into()
+    scroll::vertical(
+        column(lines)
+            .spacing(tokens.space.x4)
+            .padding([0.0, tokens.space.x4])
+            .width(Length::Fill),
+    )
+    .width(Length::Fill)
+    .into()
 }
 
 /// One match: the sender (bold), the room and the time on one line, the body below, then Jump.

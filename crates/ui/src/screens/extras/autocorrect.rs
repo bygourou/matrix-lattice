@@ -618,9 +618,14 @@ impl State {
         lines.push(self.rules_view(tokens));
         lines.push(self.ignored_view());
 
-        scroll::vertical(column(lines).spacing(tokens.space.x4).width(Length::Fill))
-            .width(Length::Fill)
-            .into()
+        scroll::vertical(
+            column(lines)
+                .spacing(tokens.space.x4)
+                .padding([0.0, tokens.space.x4])
+                .width(Length::Fill),
+        )
+        .width(Length::Fill)
+        .into()
     }
 
     /// The API key: the field (secure), whether a key is stored, Save key and Remove key.
