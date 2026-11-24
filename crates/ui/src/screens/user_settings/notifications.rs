@@ -19,7 +19,7 @@ use lattice_core::api::rooms::{
 use lattice_core::api::session::{Threepid, ThreepidMedium};
 use lattice_core::api::{Command, Event, RequestId, SessionCmd, SessionEvt};
 
-use super::{heading, line};
+use super::{heading, line, loading};
 use crate::t;
 use crate::theme::{self, Tokens};
 use crate::widgets::button;
@@ -161,11 +161,9 @@ impl State {
     pub fn view(&self) -> Element<'_, Message> {
         let tokens = theme::active();
         match &self.status {
-            Status::Idle | Status::Loading { .. } => line(
-                &tokens,
-                tokens.colors.text_secondary,
-                t!("w6-user-settings-notif-loading"),
-            ),
+            Status::Idle | Status::Loading { .. } => {
+                loading(&tokens, t!("w6-user-settings-notif-loading"))
+            }
             Status::Failed => {
                 let items: Vec<Element<'_, Message>> = vec![
                     line(
@@ -489,7 +487,7 @@ fn mentions_section<'a>(
         ),
     ];
     for keyword in &settings.keywords {
-        let remove = button::tertiary(
+        let remove = button::secondary(
             &t!(
                 "w6-user-settings-notif-keyword-remove",
                 keyword = keyword.as_str()
@@ -509,18 +507,20 @@ fn mentions_section<'a>(
             .into(),
         );
     }
+    // The label sits above the row, so the Add button lines up with the input box.
     let label = t!("w6-user-settings-notif-keyword-label");
     let placeholder = t!("w6-user-settings-notif-keyword-placeholder");
     items.push(
+        text(label)
+            .size(tokens.font.size_root)
+            .color(tokens.colors.text_primary)
+            .into(),
+    );
+    items.push(
         row![
-            text_field(
-                Some(label.as_str()),
-                draft,
-                &placeholder,
-                Message::KeywordDraft,
-            )
-            .on_submit(Message::AddKeyword)
-            .width(Length::Fill),
+            text_field(None, draft, &placeholder, Message::KeywordDraft)
+                .on_submit(Message::AddKeyword)
+                .width(Length::Fill),
             button::secondary(
                 &t!("w6-user-settings-notif-keyword-add"),
                 editable.then_some(Message::AddKeyword),

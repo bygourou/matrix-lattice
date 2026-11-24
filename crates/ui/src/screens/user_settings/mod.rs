@@ -18,6 +18,7 @@ pub mod security;
 pub mod sessions;
 pub mod voice;
 
+use iced::alignment::Vertical;
 use iced::widget::{column, container, row, scrollable, text};
 use std::path::PathBuf;
 
@@ -31,6 +32,7 @@ use crate::screens::verification::Entry;
 use crate::t;
 use crate::theme::{self, Tokens, fonts};
 use crate::widgets::icon::Icon;
+use crate::widgets::spinner;
 use crate::widgets::tabs::{self, Tab};
 
 /// Width of the tab list, in logical pixels (Element's settings dialogs).
@@ -568,6 +570,7 @@ impl State {
             scrollable(
                 container(body)
                     .padding(Padding {
+                        top: tokens.space.x2,
                         right: tokens.space.x4,
                         ..Padding::ZERO
                     })
@@ -596,6 +599,21 @@ fn heading<'a, M: 'a>(tokens: &Tokens, content: String) -> Element<'a, M> {
         .font(fonts::weight(tokens.font.weight_semibold))
         .color(tokens.colors.text_primary)
         .into()
+}
+
+/// Side of the spinner shown before a loading line, in logical pixels.
+const LOADING_SPINNER_SIZE: f32 = 16.0;
+
+/// A line shown while something loads: a spinner turning before the text, the text in
+/// secondary colour.
+fn loading<'a, M: 'a>(tokens: &Tokens, content: String) -> Element<'a, M> {
+    row![
+        spinner::spinner_static(LOADING_SPINNER_SIZE),
+        line(tokens, tokens.colors.text_secondary, content),
+    ]
+    .spacing(tokens.space.x2)
+    .align_y(Vertical::Center)
+    .into()
 }
 
 #[cfg(test)]

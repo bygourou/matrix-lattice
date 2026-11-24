@@ -249,9 +249,12 @@ mod tests {
 
     #[test]
     fn off_shows_the_features_page_without_autocorrect() {
-        // The Features page is the only tab: the Autocorrect tab is not listed.
+        // The Features page is the only tab: the Autocorrect tab is not listed. Its feature
+        // switch is labelled "Autocorrect" further down, so only the tab bar (before the
+        // scrollable) is checked.
         let out = dump("off");
-        assert!(!out.contains("text \"Autocorrect\""), "{out}");
+        let tab_bar = out.split("scrollable").next().unwrap_or_default();
+        assert!(!tab_bar.contains("text \"Autocorrect\""), "{out}");
         assert!(
             !out.contains("Underlines spelling and grammar problems"),
             "{out}"

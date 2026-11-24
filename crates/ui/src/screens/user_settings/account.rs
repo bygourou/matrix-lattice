@@ -15,7 +15,7 @@ use lattice_core::api::session::{
 };
 use lattice_core::api::{Command, ErrorKind, Event, RequestId, SessionCmd, SessionEvt, UserId};
 
-use super::{Intent, heading, line};
+use super::{Intent, heading, line, loading};
 use crate::t;
 use crate::theme::{self, Tokens};
 use crate::widgets::avatar::Avatar;
@@ -1108,11 +1108,7 @@ fn user_id_row(tokens: &Tokens, own_user: Option<&UserId>) -> Element<'static, M
 
 /// The line shown while a read is in flight.
 fn loading_line(tokens: &Tokens) -> Element<'static, Message> {
-    line(
-        tokens,
-        tokens.colors.text_secondary,
-        t!("w11-account-loading"),
-    )
+    loading(tokens, t!("w11-account-loading"))
 }
 
 /// The line shown when a read failed, with the button that reads again.
