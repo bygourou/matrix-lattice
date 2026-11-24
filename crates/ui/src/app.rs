@@ -24,8 +24,9 @@ use lattice_core::api::settings::{
 };
 use lattice_core::api::timeline::{EventKey, TimelineCmd, TimelineContent, TimelineItem};
 use lattice_core::api::{
-    Command, CoreHandle, CryptoEvt, DeviceId, Event, EventId, ListDiff, ListKey, RequestId, RoomId,
-    RoomsCmd, RoomsEvt, SessionCmd, SessionEvt, SettingLevel, SettingsCmd, SettingsEvt, UserId,
+    Command, CoreHandle, CryptoEvt, DeviceId, Event, EventId, ListDiff, ListKey, MxcUri, RequestId,
+    RoomId, RoomsCmd, RoomsEvt, SessionCmd, SessionEvt, SettingLevel, SettingsCmd, SettingsEvt,
+    UserId,
 };
 use tokio::sync::broadcast;
 use tokio::sync::broadcast::error::RecvError;
@@ -64,6 +65,7 @@ use crate::screens::user_settings::help::UpdateStatus;
 use crate::screens::user_settings::voice;
 use crate::t;
 use crate::theme::{self, Mode, Variant};
+use crate::widgets::avatar_cache::{AvatarMsg, Avatars, event_avatars, list_avatars};
 use crate::widgets::composer::{Attachment, MAX_ATTACHMENT_BYTES};
 use crate::widgets::emoji_picker;
 use crate::widgets::media::lightbox::{self, Lightbox, Picture};
@@ -218,6 +220,8 @@ pub enum Message {
     Core(Event),
     /// The core has stopped; nothing sent to it is handled any more.
     CoreStopped,
+    /// A message of the avatar fetcher (a picture read or decoded).
+    Avatar(AvatarMsg),
     /// A diff of the room list stream.
     RoomListDiff(ListDiff<RoomSummary>),
     /// An event from the OS layer (tray, second launch).
@@ -458,6 +462,11 @@ pub struct App {
     /// Our display name, read after login and kept up to date by the profile events. Shown in
     /// the user menu.
     own_name: Option<String>,
+    /// Our avatar, from the same profile reads as the display name. Used by the home page.
+    own_avatar: Option<MxcUri>,
+    /// The avatars the screens show, asked of the core once each. Their pictures are read from
+    /// the store of `avatar_cache` when a screen is drawn.
+    avatars: Avatars,
     /// The read of the saved message search setting, sent after login, until it is answered.
     indexing_read: Option<RequestId>,
     /// The message search value last sent to the core, to skip an identical one. Reset at logout.
@@ -692,6 +701,8 @@ impl App {
             own_user: None,
             own_device: None,
             own_name: None,
+            own_avatar: None,
+            avatars: Avatars::default(),
             indexing_read: None,
             indexing_sent: None,
             display_prefs: DisplayPrefs::default(),
@@ -1159,9 +1170,13 @@ impl App {
                 self.apply_indexing(&event);
                 self.apply_display_prefs(&event);
                 self.apply_desktop(&event);
+                let avatar = self.avatar_answer(&event);
+                self.want_avatars(event_avatars(&event));
                 if matches!(event, Event::Session(SessionEvt::LoggedOut { .. })) {
                     self.indexing_sent = None;
                     self.own_name = None;
+                    self.own_avatar = None;
+                    self.avatars.clear();
                     // A bug report sent after the logout must not name the last account.
                     self.own_device = None;
                     self.display_prefs = DisplayPrefs::default();
@@ -1194,8 +1209,14 @@ impl App {
                     self.read_display_prefs();
                     self.read_own_profile();
                 }
-                if let Event::Session(SessionEvt::OwnProfile { display_name, .. }) = &event {
+                if let Event::Session(SessionEvt::OwnProfile {
+                    display_name,
+                    avatar,
+                    ..
+                }) = &event
+                {
                     self.own_name = display_name.clone();
+                    self.own_avatar = avatar.clone();
                 }
                 // The home page greets the session: its user and display name, none after the logout.
                 if matches!(
@@ -1247,6 +1268,7 @@ impl App {
                     lightbox,
                     video,
                     voice,
+                    avatar,
                 ])
             }
             Message::ToastAction(id, message) => {
@@ -1271,7 +1293,9 @@ impl App {
                 }
                 Task::none()
             }
+            Message::Avatar(msg) => self.avatars.update(msg).map(Message::Avatar),
             Message::RoomListDiff(diff) => {
+                self.want_avatars(list_avatars(&diff));
                 let task = self.room_list.on_diff(diff).map(Message::RoomList);
                 self.end_shares_of_unjoined_rooms();
                 if self.search.is_open() {
@@ -1363,16 +1387,19 @@ impl App {
             // Like timeline diffs, a member diff of the previous room is dropped.
             Message::MembersDiff(room, diff) => {
                 if self.right_panel.room() == Some(&room) {
+                    self.want_avatars(list_avatars(&diff));
                     self.right_panel.on_members(diff);
                 }
                 Task::none()
             }
             Message::SpacesDiff(diff) => {
+                self.want_avatars(list_avatars(&diff));
                 self.spaces.on_spaces(diff);
                 Task::none()
             }
             // The screen drops a diff of a space that is no longer the explored one.
             Message::SpaceChildrenDiff(space, diff) => {
+                self.want_avatars(list_avatars(&diff));
                 self.spaces.on_children(&space, diff);
                 Task::none()
             }
@@ -1421,6 +1448,7 @@ impl App {
             // A diff of a room that is no longer the open one can still arrive after a switch.
             Message::TimelineDiff(room, diff) => {
                 if self.room.timeline_room() == Some(&room) {
+                    self.want_avatars(list_avatars(&diff));
                     self.room.on_diff(diff).map(Message::Room)
                 } else {
                     Task::none()
@@ -1429,6 +1457,7 @@ impl App {
             // Like timeline diffs: a diff of a thread that is no longer the open one is dropped.
             Message::ThreadDiff(room, root, diff) => {
                 if self.thread.key() == Some((&room, &root)) {
+                    self.want_avatars(list_avatars(&diff));
                     self.thread.on_diff(diff).map(Message::Thread)
                 } else {
                     Task::none()
@@ -3945,7 +3974,32 @@ impl App {
         Some(screens::room::home::Me {
             user_id: user_id.clone(),
             name: self.own_name.clone(),
+            avatar: self.own_avatar.clone(),
         })
+    }
+
+    /// Asks the core for the avatars of `uris` that are not kept yet; the answers come back as
+    /// [`Message::Avatar`].
+    fn want_avatars(&mut self, uris: Vec<MxcUri>) {
+        for command in self.avatars.want(uris) {
+            self.send(command);
+        }
+    }
+
+    /// Applies the media answers and the failed fetches to the avatars. The task decodes the
+    /// pictures of the avatars asked for.
+    fn avatar_answer(&mut self, event: &Event) -> Task<Message> {
+        if let Event::Error {
+            request: Some(request),
+            ..
+        } = event
+        {
+            self.avatars.on_error(request);
+        }
+        match event {
+            Event::Media(media) => self.avatars.on_evt(media).map(Message::Avatar),
+            _ => Task::none(),
+        }
     }
 
     /// Uploads the debug logs the dialog asked for, with the ids of the session. The host is
@@ -5330,6 +5384,38 @@ mod tests {
     /// The commands the app sent to the core so far.
     fn sent(endpoint: &mut lattice_core::api::CoreEndpoint) -> Vec<Command> {
         std::iter::from_fn(|| endpoint.commands.try_recv().ok()).collect()
+    }
+
+    #[test]
+    fn an_own_avatar_is_asked_once_and_again_when_it_changes() {
+        let (handle, mut endpoint) = CoreHandle::channel();
+        let mut app = App::with_host(Some(handle), Host::default());
+        let profile = |name: &str| {
+            Event::Session(SessionEvt::OwnProfile {
+                request: RequestId::next(),
+                display_name: Some("Alice".to_owned()),
+                avatar: Some(MxcUri::from(format!("mxc://lattice.test/{name}").as_str())),
+            })
+        };
+        let fetches = |endpoint: &mut lattice_core::api::CoreEndpoint| {
+            sent(endpoint)
+                .iter()
+                .filter(|command| matches!(command, Command::Media(MediaCmd::Fetch { .. })))
+                .count()
+        };
+
+        let _ = app.update(Message::Core(profile("me-1")));
+        assert_eq!(fetches(&mut endpoint), 1);
+        assert_eq!(
+            app.own_avatar.as_ref().map(MxcUri::as_str),
+            Some("mxc://lattice.test/me-1")
+        );
+
+        let _ = app.update(Message::Core(profile("me-1")));
+        assert_eq!(fetches(&mut endpoint), 0);
+
+        let _ = app.update(Message::Core(profile("me-2")));
+        assert_eq!(fetches(&mut endpoint), 1);
     }
 
     /// A GIF of Giphy with the ID `id`, as a search gives it.

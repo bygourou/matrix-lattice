@@ -7,7 +7,7 @@
 use iced::alignment::Horizontal;
 use iced::widget::{column, container, image, row, text};
 use iced::{Background, Border, Color, Element, Length};
-use lattice_core::api::UserId;
+use lattice_core::api::{MxcUri, UserId};
 
 use crate::t;
 use crate::theme::{self, fonts};
@@ -38,6 +38,8 @@ pub struct Me {
     pub user_id: UserId,
     /// The own display name, `None` when unset or not read yet.
     pub name: Option<String>,
+    /// The own avatar, `None` when unset or not read yet.
+    pub avatar: Option<MxcUri>,
 }
 
 /// The greeting: "Welcome <name>", with the display name when set, else the localpart of the user
@@ -91,6 +93,7 @@ pub fn view<'a, M: Clone + 'a>(
         .align_x(Horizontal::Center);
     let head: Element<'a, M> = match me {
         Some(me) => Avatar::new(me.user_id.as_str(), me.name.as_deref())
+            .mxc(me.avatar.as_ref())
             .size(AVATAR_SIZE)
             .view(),
         None => image(logo::handle())
@@ -179,6 +182,7 @@ mod tests {
         Me {
             user_id: UserId::from("@alice:lattice.test"),
             name: name.map(str::to_owned),
+            avatar: None,
         }
     }
 

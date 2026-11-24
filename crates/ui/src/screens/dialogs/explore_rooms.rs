@@ -17,7 +17,7 @@ use iced::widget::text::Wrapping;
 use iced::widget::{Column, container, operation, row, text};
 use iced::{Element, Length, Subscription, Task, widget};
 use lattice_core::api::rooms::{DirectoryRoom, RoomsCmd, RoomsEvt};
-use lattice_core::api::{Command, Event, ListDiff, RequestId, RoomId};
+use lattice_core::api::{Command, Event, ListDiff, MxcUri, RequestId, RoomId};
 
 use crate::t;
 use crate::theme::{self, fonts};
@@ -174,6 +174,8 @@ struct Entry {
     members: u64,
     /// Whether we are in the room: its row says View.
     joined: bool,
+    /// The avatar of the room, `None` when it has none.
+    avatar: Option<MxcUri>,
 }
 
 impl Entry {
@@ -190,6 +192,7 @@ impl Entry {
             topic: room.topic.clone().unwrap_or_default(),
             members: room.member_count,
             joined,
+            avatar: room.avatar.clone(),
         }
     }
 }
@@ -693,6 +696,7 @@ fn row_view<'a>(
     let colors = &tokens.colors;
 
     let avatar: Element<'a, Message> = Avatar::new(entry.room.as_str(), Some(entry.name.as_str()))
+        .mxc(entry.avatar.as_ref())
         .size(avatar::MD)
         .view();
     let name = text(entry.name.clone())

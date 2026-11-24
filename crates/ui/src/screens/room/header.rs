@@ -53,6 +53,7 @@ pub fn view<'a, M: Clone + 'a>(
     let colors = &tokens.colors;
 
     let avatar: Element<'a, M> = Avatar::new(room.id.as_str(), Some(&room.name))
+        .mxc(room.avatar.as_ref())
         .size(AVATAR_SIZE)
         .view();
     // The name and the lock form one run, the lock right after the name. The name is as wide as

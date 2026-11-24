@@ -613,6 +613,7 @@ fn chevron<'a>(row: &Row<'a>) -> Option<Element<'a, Message>> {
 /// [`lane_row`].
 fn space_tile(space: &SpaceSummary, size: f32) -> Element<'_, Message> {
     Avatar::new(space.id.as_str(), Some(&space.name))
+        .mxc(space.avatar.as_ref())
         .size(size)
         .square()
         .view()

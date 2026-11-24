@@ -164,6 +164,7 @@ fn build(fixture: &str) -> Box<dyn PageView> {
             state.set_me(Some(home::Me {
                 user_id: auth::account().user_id,
                 name: name.map(str::to_owned),
+                avatar: None,
             }));
         }
         "left" => state.open(fixtures::left_room()),

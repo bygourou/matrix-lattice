@@ -92,7 +92,9 @@ pub fn view<'a, M: Clone + 'a>(
             .align_y(Vertical::Center);
         column![line].width(Length::Fill)
     };
-    let avatar: Element<'a, M> = Avatar::new(room.id.as_str(), Some(&room.name)).view();
+    let avatar: Element<'a, M> = Avatar::new(room.id.as_str(), Some(&room.name))
+        .mxc(room.avatar.as_ref())
+        .view();
     let content = row![avatar, body]
         .spacing(tokens.space.x3)
         .align_y(Vertical::Center);
