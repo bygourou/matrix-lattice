@@ -3,7 +3,7 @@
 //! (sending, sent, failed); the search field filters the rooms by name.
 
 use iced::alignment::Vertical;
-use iced::widget::{column, row, scrollable, text};
+use iced::widget::{column, row, text};
 use iced::{Element, Length};
 use lattice_core::api::rooms::{Membership, RoomSummary};
 use lattice_core::api::timeline::{TimelineCmd, TimelineEvt};
@@ -15,6 +15,7 @@ use crate::theme;
 use crate::widgets::avatar::Avatar;
 use crate::widgets::button;
 use crate::widgets::error_text::error_text;
+use crate::widgets::scroll;
 use crate::widgets::spinner;
 use crate::widgets::text_field::text_field;
 
@@ -136,9 +137,12 @@ impl State {
             );
         }
 
-        column![Element::from(field), scrollable(list).width(Length::Fill)]
-            .spacing(tokens.space.x3)
-            .into()
+        column![
+            Element::from(field),
+            scroll::vertical(list).width(Length::Fill)
+        ]
+        .spacing(tokens.space.x3)
+        .into()
     }
 
     /// Clears the dialog: the message, the search and the progress of the copies.

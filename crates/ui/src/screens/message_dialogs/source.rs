@@ -3,7 +3,7 @@
 //! event has none (a local echo, or an event that left the open timeline).
 
 use iced::alignment::Vertical;
-use iced::widget::{column, row, scrollable, text};
+use iced::widget::{column, row, text};
 use iced::{Element, Font, Length};
 use lattice_core::api::timeline::{TimelineCmd, TimelineEvt};
 use lattice_core::api::{Command, Event, RequestId};
@@ -11,6 +11,7 @@ use lattice_core::api::{Command, Event, RequestId};
 use super::MessageRef;
 use crate::t;
 use crate::theme;
+use crate::widgets::scroll;
 use crate::widgets::spinner;
 
 /// Side of the spinner shown while the JSON is awaited, in logical pixels.
@@ -167,7 +168,7 @@ fn json_section<'a, M: 'a>(title: &str, json: &'a str) -> Element<'a, M> {
     let heading = text(title.to_owned())
         .size(tokens.font.size_body_sm)
         .color(colors.text_secondary);
-    let body = scrollable(
+    let body = scroll::vertical(
         text(json)
             .font(Font::MONOSPACE)
             .size(tokens.font.size_root)

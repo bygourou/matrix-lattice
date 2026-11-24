@@ -5,7 +5,7 @@
 
 use iced::alignment::{Horizontal, Vertical};
 use iced::widget::button::{self, Status};
-use iced::widget::{button as button_widget, column, container, row, scrollable, stack, text};
+use iced::widget::{button as button_widget, column, container, row, stack, text};
 use iced::{Alignment, Background, Border, Element, Length};
 use lattice_core::api::FeatureId;
 use lattice_core::api::extras::Subscription;
@@ -16,6 +16,7 @@ use crate::theme::{self, Tokens};
 use crate::widgets::avatar::{self, Avatar};
 use crate::widgets::badge::{self, Kind};
 use crate::widgets::button as action;
+use crate::widgets::scroll;
 use crate::widgets::tooltip::{self, Position};
 
 /// Renders the Subscriptions page: the intro and the hint, the failure lines, then one row per
@@ -63,7 +64,7 @@ pub fn view<'a>(state: &State, tokens: &Tokens) -> Element<'a, Message> {
                 .map(|subscription| row_view(tokens, subscription)),
         );
     }
-    scrollable(column(lines).spacing(tokens.space.x4).width(Length::Fill))
+    scroll::vertical(column(lines).spacing(tokens.space.x4).width(Length::Fill))
         .width(Length::Fill)
         .into()
 }

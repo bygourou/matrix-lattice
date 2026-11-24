@@ -23,7 +23,7 @@ use std::path::PathBuf;
 
 use iced::gradient::Linear;
 use iced::widget::image::Handle;
-use iced::widget::{column, container, row, scrollable, text};
+use iced::widget::{column, container, row, text};
 use iced::{Alignment, Background, ContentFit, Element, Gradient, Length};
 use lattice_core::api::extras::{
     StoredTheme, THEME_MAX_BYTES, THEME_NAME_MAX_CHARS, ThemeImage, ThemeText, ThemeUrl,
@@ -37,6 +37,7 @@ use crate::theme::custom::image::{PrepareError, Prepared};
 use crate::theme::custom::{self, CustomTheme, ThemeError, TokenOverride, css, element};
 use crate::widgets::button;
 use crate::widgets::checkbox::checkbox;
+use crate::widgets::scroll;
 use crate::widgets::text_field::text_field;
 use crate::widgets::toggle::toggle;
 
@@ -1260,7 +1261,7 @@ impl State {
             lines.push(critical(tokens, t!("w10-themes-action-failed")));
         }
         lines.push(self.import_view(tokens));
-        scrollable(column(lines).spacing(tokens.space.x4).width(Length::Fill))
+        scroll::vertical(column(lines).spacing(tokens.space.x4).width(Length::Fill))
             .width(Length::Fill)
             .into()
     }
@@ -1468,7 +1469,7 @@ impl State {
             .align_y(Alignment::Center)
             .into(),
         );
-        scrollable(
+        scroll::vertical(
             column(lines)
                 .spacing(tokens.space.x4)
                 .padding([0.0, tokens.space.x4])

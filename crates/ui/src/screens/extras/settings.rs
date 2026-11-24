@@ -4,13 +4,14 @@
 
 use std::sync::Arc;
 
-use iced::widget::{column, scrollable, text};
+use iced::widget::{column, text};
 use iced::{Element, Length};
 use lattice_core::api::FeatureId;
 
 use super::{Message, SettingsPage, State, hidden_rooms, message_logger, sections, subscriptions};
 use crate::t;
 use crate::theme::{self, Tokens};
+use crate::widgets::scroll;
 use crate::widgets::tabs::{self, Tab};
 use crate::widgets::toggle::toggle;
 
@@ -90,9 +91,14 @@ fn features_page<'a>(state: &State, tokens: &Tokens) -> Element<'a, Message> {
     for feature in FeatureId::ALL {
         lines.push(feature_block(state, tokens, feature));
     }
-    scrollable(column(lines).spacing(tokens.space.x4).width(Length::Fill))
-        .width(Length::Fill)
-        .into()
+    scroll::vertical(
+        column(lines)
+            .spacing(tokens.space.x4)
+            .padding([0.0, tokens.space.x4])
+            .width(Length::Fill),
+    )
+    .width(Length::Fill)
+    .into()
 }
 
 /// One feature: its switch, labelled with the name, and the description below it.

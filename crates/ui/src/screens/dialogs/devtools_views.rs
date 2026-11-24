@@ -5,7 +5,7 @@
 use std::borrow::Cow;
 
 use iced::alignment::Vertical;
-use iced::widget::{Column, column, row, scrollable, text, text_editor};
+use iced::widget::{Column, column, row, text, text_editor};
 use iced::{Element, Font, Length};
 use lattice_core::api::ErrorKind;
 use lattice_core::api::rooms::{AccountDataSource, StateEventSource};
@@ -20,6 +20,7 @@ use crate::widgets::button;
 use crate::widgets::checkbox::checkbox;
 use crate::widgets::copy_button::copy_button;
 use crate::widgets::error_text::error_text;
+use crate::widgets::scroll;
 use crate::widgets::spinner;
 use crate::widgets::text_field::text_field;
 
@@ -82,7 +83,7 @@ fn failure<'a>(kind: &ErrorKind) -> Element<'a, Message> {
 
 /// A rows box that scrolls, at the list height.
 fn list<'a>(rows: Column<'a, Message>) -> Element<'a, Message> {
-    scrollable(rows)
+    scroll::vertical(rows)
         .width(Length::Fill)
         .height(Length::Fixed(LIST_HEIGHT))
         .into()
@@ -175,7 +176,7 @@ pub(super) fn json_view<'a>(origin: &Origin, json: &'a str) -> Element<'a, Messa
         Origin::State { event_type, .. } | Origin::Account { event_type, .. } => event_type,
     };
     let body = accessible::labelled(
-        scrollable(
+        scroll::vertical(
             text(json)
                 .font(Font::MONOSPACE)
                 .size(tokens.font.size_root)

@@ -3,7 +3,7 @@
 //! disabled until the core has answered the first read. Colours and sizes come from the active
 //! tokens.
 
-use iced::widget::{column, scrollable, text};
+use iced::widget::{column, text};
 use iced::{Element, Length};
 use lattice_core::api::extras::RoomListSection;
 
@@ -11,6 +11,7 @@ use super::{Message, State};
 use crate::t;
 use crate::theme::Tokens;
 use crate::widgets::accessible::labelled;
+use crate::widgets::scroll;
 use crate::widgets::toggle::toggle;
 
 /// Renders the page: the intro, the loading or failure line, then one switch per section.
@@ -43,7 +44,7 @@ pub fn view<'a>(state: &State, tokens: &Tokens) -> Element<'a, Message> {
             .into_iter()
             .map(|section| section_switch(state, section)),
     );
-    scrollable(column(lines).spacing(tokens.space.x4).width(Length::Fill))
+    scroll::vertical(column(lines).spacing(tokens.space.x4).width(Length::Fill))
         .width(Length::Fill)
         .into()
 }

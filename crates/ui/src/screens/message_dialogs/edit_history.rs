@@ -6,7 +6,7 @@
 
 use iced::alignment::Vertical;
 use iced::widget::text::Span;
-use iced::widget::{column, container, row, scrollable, span, text};
+use iced::widget::{column, container, row, span, text};
 use iced::{Element, Length};
 use lattice_core::api::timeline::{EditRevision, TimelineCmd, TimelineEvt};
 use lattice_core::api::{Command, Event, RequestId};
@@ -17,6 +17,7 @@ use crate::theme;
 use crate::widgets::button;
 use crate::widgets::error_text::error_text;
 use crate::widgets::rich_text::{Doc, Target, parse, rich_text};
+use crate::widgets::scroll;
 use crate::widgets::spinner;
 use crate::widgets::time::{ClockFormat, date_separator, local_zone, now_ms, timeline_time};
 
@@ -331,7 +332,7 @@ impl State {
             .into(),
             History::Loaded(versions) => versions_view(versions, self.clock()),
         };
-        container(scrollable(body).width(Length::Fill))
+        container(scroll::vertical(body).width(Length::Fill))
             .width(Length::Fill)
             .max_height(HISTORY_HEIGHT)
             .into()
