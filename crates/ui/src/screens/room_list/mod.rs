@@ -54,6 +54,8 @@ pub struct State {
     sort_menu_open: bool,
     /// Whether the compose menu is open.
     compose_menu_open: bool,
+    /// Whether the filter chips show all of them (the chevron of the chip row toggles it).
+    filters_expanded: bool,
     /// The room whose context menu is open (its row shows the menu).
     context_room: Option<RoomId>,
     /// The open state of the context menu, at the pointer position it opened at.
@@ -74,6 +76,7 @@ impl Default for State {
             load_more_len: None,
             sort_menu_open: false,
             compose_menu_open: false,
+            filters_expanded: false,
             context_room: None,
             context_menu: ContextMenuState::default(),
             intents: Vec::new(),
@@ -95,6 +98,9 @@ pub enum Message {
     SelectNext,
     /// A filter chip was clicked: selects its filter, or back to All when it was selected.
     Filter(RoomListFilter),
+    /// The chevron of the chip row was clicked: all the chips are drawn (`true`) or the first
+    /// ones only (`false`).
+    FiltersExpanded(bool),
     /// The Latest chip of W10 room list sections was clicked: every room, newest first (filter
     /// All, sort Activity, no text).
     ShowLatest,
@@ -163,6 +169,10 @@ impl State {
                     filter
                 };
                 self.query_changed();
+                Task::none()
+            }
+            Message::FiltersExpanded(expanded) => {
+                self.filters_expanded = expanded;
                 Task::none()
             }
             Message::ShowLatest => {
@@ -432,6 +442,7 @@ impl State {
                 self.sort_menu_open,
                 self.compose_menu_open,
                 &hidden,
+                self.filters_expanded,
                 extra_chips,
                 title,
             ),
@@ -823,6 +834,18 @@ mod tests {
                 ..RoomListQuery::default()
             }))]
         );
+    }
+
+    #[test]
+    fn chevron_toggles_the_chip_row_without_a_query() {
+        let mut state = with_rooms(&["!a:x"]);
+        let _ = state.take_outbox();
+        assert!(!state.filters_expanded);
+        let _task = state.update(Message::FiltersExpanded(true));
+        assert!(state.filters_expanded);
+        let _task = state.update(Message::FiltersExpanded(false));
+        assert!(!state.filters_expanded);
+        assert!(state.take_outbox().is_empty());
     }
 
     #[test]

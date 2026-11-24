@@ -174,11 +174,12 @@ mod tests {
     }
 
     #[test]
-    fn default_shows_the_header_chips() {
+    fn default_shows_the_first_header_chips_and_the_toggle() {
         let out = dump("default");
-        for wanted in ["Favourites", "Unread"] {
+        for wanted in ["Unread", "People", "Rooms", "Show all filters"] {
             assert!(out.contains(wanted), "{wanted} missing from:\n{out}");
         }
+        assert!(!out.contains("Favourites"), "{out}");
     }
 
     #[test]

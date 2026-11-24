@@ -1011,3 +1011,5 @@ w11-auth-qr-waiting = Waiting for your other device
 w11-auth-qr-syncing = Setting up encryption…
 w11-auth-qr-unsupported = This homeserver does not support QR code sign-in
 w11-auth-qr-wrong-code = The code didn't match
+w11-room-list-filters-show = Show all filters
+w11-room-list-filters-hide = Show fewer filters
