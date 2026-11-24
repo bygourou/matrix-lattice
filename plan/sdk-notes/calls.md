@@ -314,3 +314,32 @@ pub fn send_state_event_raw<'a>(
   JWT TTL 1 h. Fields are `#[serde(default)]`, so a missing field is not rejected: send every field.
 - Which endpoint and member id Element Call uses (it decides the LiveKit identity, hence E2EE key mapping) is
   still a SPIKE item (8.0).
+
+## Element Call wire format (8.0 spike, observed 2026-11-24, Element Web v1.12.35 headless, fake media)
+
+Sequence (all 200): `GET /_matrix/client/unstable/org.matrix.msc4143/rtc/transports` →
+`PUT /_matrix/client/unstable/org.matrix.msc4140/rooms/{room}/delayed_event/org.matrix.msc3401.call.member/{txn}`
+(delayed leave, returns `delay_id`) → `POST /_matrix/client/v3/user/{me}/openid/request_token` →
+`POST {livekit_service_url}/sfu/get` `{"room", "openid_token", "device_id", "delay_id", "delay_timeout": 3600000,
+"delay_cs_api_url"}` → LiveKit `ws://localhost:7880/rtc/v1` → `PUT .../state/org.matrix.msc3401.call.member/_@bob:localhost_{DEVICE}_m.call`
+→ `POST .../delayed_events/{delay_id}/restart` (keep-alive) → mic + camera published →
+`PUT .../send/org.matrix.msc4075.rtc.notification/{txn}`. Leave: `POST .../delayed_events/{delay_id}/send`
+(the delayed empty membership is sent), LiveKit disconnect.
+
+- **Element Call uses the legacy `/sfu/get`** (log: "Trying to get JWT with legacy endpoint"), so its LiveKit
+  identity is `"@user:server:DEVICE"`. Lattice uses `/sfu/get` with `device_id` too, so identities match
+  (E2EE keys are keyed by identity).
+- Join content (state key `_@bob:localhost_cO8chCr6Nr_m.call`):
+  `{"application": "m.call", "call_id": "", "scope": "m.room", "device_id": "cO8chCr6Nr", "expires": 14400000,
+  "m.call.intent": "video", "membershipID": "@bob:localhost:cO8chCr6Nr",
+  "focus_active": {"type": "livekit", "focus_selection": "multi_sfu"},
+  "foci_preferred": [{"type": "livekit", "livekit_alias": "<room id>", "livekit_service_url": "http://localhost:8008/livekit/jwt", "url": "ws://localhost:7880"}]}`.
+  Not what ruma's `ActiveLivekitFocus::new()` (`oldest_membership`) produces: write this JSON with
+  `send_state_event_raw`, parse leniently.
+- Leave content: `{}` (same state key).
+- Ring/notify: type **`org.matrix.msc4075.rtc.notification`** (unstable; ruma types `m.rtc.notification`), content
+  `{"slot_id": "m.call#ROOM", "notification_type": "notification" | "ring", "lifetime": 90000, "sender_ts",
+  "m.call.intent": "video" | "audio", "m.mentions": {"room": true, "user_ids": []}, "msc4354_sticky_key": "m.call#ROOM",
+  "m.relates_to": {"rel_type": "m.reference", "event_id": "<own call.member event>"}}`. It tries MSC4354 sticky events
+  first and falls back to a normal event (Synapse has no sticky events). Lattice must listen to both type names.
+- `delegate_delayed_leave` (homeserver, MSC4195) is called but optional.
