@@ -418,6 +418,8 @@ pub enum Message {
     AskClearLog,
     /// The user chose Confirm clear: the log is emptied.
     ConfirmClearLog,
+    /// The user chose Cancel instead of Confirm clear: the log is kept.
+    CancelClearLog,
     /// The user typed in the max entries field of the message log.
     LoggerEntriesInput(String),
     /// The user typed in the max body field of the message log.
@@ -1255,6 +1257,7 @@ impl State {
             Message::DismissDeleted(event) => self.dismiss_deleted(event),
             Message::AskClearLog => self.clear_confirming = true,
             Message::ConfirmClearLog => self.confirm_clear_log(),
+            Message::CancelClearLog => self.clear_confirming = false,
             Message::LoggerEntriesInput(input) => self.entries_input = input,
             Message::LoggerBodyInput(input) => self.body_input = input,
             Message::ApplyLoggerLimits => self.apply_logger_limits(),
@@ -3103,6 +3106,21 @@ mod tests {
         ));
         assert!(!is_deleted(&state, "$a"));
         assert!(!is_deleted(&state, "$b"));
+    }
+
+    #[test]
+    fn cancel_clear_log_keeps_the_log_and_closes_the_confirm() {
+        let mut state = logger_loaded();
+        let _ = state.update(Message::AskClearLog);
+        let _ = state.update(Message::CancelClearLog);
+        assert!(!state.clear_confirming);
+        assert!(state.take_outbox().is_empty());
+        assert!(is_deleted(&state, "$a"));
+
+        // The next press asks again instead of clearing.
+        let _ = state.update(Message::ConfirmClearLog);
+        assert!(state.take_outbox().is_empty());
+        assert!(is_deleted(&state, "$a"));
     }
 
     #[test]

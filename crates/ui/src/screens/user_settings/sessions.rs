@@ -388,7 +388,6 @@ impl State {
                 |value| Message::SignOutPassword(Password(value)),
             )
             .secure()
-            .on_submit(Message::ConfirmSignOut)
             .into(),
             row![
                 button::destructive_primary(

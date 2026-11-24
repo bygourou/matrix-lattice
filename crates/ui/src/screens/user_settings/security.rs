@@ -48,6 +48,8 @@ pub struct State {
     bulk_waiting: HashMap<RequestId, RoomId>,
     /// How many invites the last bulk answer could not answer.
     bulk_failed: usize,
+    /// The decline of every invite waits for its confirmation.
+    decline_confirming: bool,
 }
 
 /// The state of the read of the list.
@@ -89,6 +91,8 @@ struct Search {
     restart_required: bool,
     /// The deletion was refused.
     reset_failed: bool,
+    /// The deletion waits for its confirmation.
+    reset_confirming: bool,
 }
 
 impl Search {
@@ -163,9 +167,17 @@ pub enum Message {
     Unignore(UserId),
     /// Turns the message search of this device on or off.
     SetSearch(bool),
-    /// Deletes the local search index (offered when the index cannot be opened).
+    /// Asks for the confirmation before the local search index is deleted.
+    AskResetIndex,
+    /// Keeps the search index: the confirmation is closed.
+    CancelResetIndex,
+    /// Deletes the local search index, once confirmed (offered when the index cannot be opened).
     ResetIndex,
-    /// Accepts or declines every invite.
+    /// Asks for the confirmation before every invite is declined.
+    AskDecline,
+    /// Keeps the invites: the confirmation is closed.
+    CancelDecline,
+    /// Accepts every invite, or declines them once confirmed.
     Bulk(BulkAction),
 }
 
@@ -297,7 +309,11 @@ impl State {
             Message::Retry => self.load(outbox),
             Message::Unignore(user) => self.unignore(user, outbox),
             Message::SetSearch(on) => self.set_search(on, outbox),
+            Message::AskResetIndex => self.ask_reset(),
+            Message::CancelResetIndex => self.search.reset_confirming = false,
             Message::ResetIndex => self.reset_index(outbox),
+            Message::AskDecline => self.ask_decline(),
+            Message::CancelDecline => self.decline_confirming = false,
             Message::Bulk(action) => self.bulk(action, outbox),
         }
     }
@@ -452,13 +468,35 @@ impl State {
                         t!("w11-security-search-reset-failed"),
                     ));
                 }
-                items.push(
-                    button::secondary(
-                        &t!("w11-security-search-reset"),
-                        search.reset.is_none().then_some(Message::ResetIndex),
-                    )
-                    .into(),
-                );
+                if search.reset_confirming {
+                    items.push(line(
+                        tokens,
+                        tokens.colors.text_secondary,
+                        t!("w11-security-search-reset-warning"),
+                    ));
+                    items.push(
+                        row![
+                            button::destructive_primary(
+                                &t!("w11-security-search-reset-confirm"),
+                                Some(Message::ResetIndex),
+                            ),
+                            button::secondary(
+                                &t!("w11-security-cancel"),
+                                Some(Message::CancelResetIndex),
+                            ),
+                        ]
+                        .spacing(tokens.space.x2)
+                        .into(),
+                    );
+                } else {
+                    items.push(
+                        button::secondary(
+                            &t!("w11-security-search-reset"),
+                            search.reset.is_none().then_some(Message::AskResetIndex),
+                        )
+                        .into(),
+                    );
+                }
             }
         }
         items
@@ -486,13 +524,32 @@ impl State {
             )
             .into(),
         );
-        items.push(
-            button::secondary(
-                &t!("w11-security-bulk-decline", count = self.invites.len()),
-                (!busy).then_some(Message::Bulk(BulkAction::Decline)),
-            )
-            .into(),
-        );
+        if self.decline_confirming {
+            items.push(line(
+                tokens,
+                tokens.colors.text_secondary,
+                t!("w11-security-bulk-decline-warning"),
+            ));
+            items.push(
+                row![
+                    button::destructive_primary(
+                        &t!("w11-security-bulk-decline-confirm"),
+                        Some(Message::Bulk(BulkAction::Decline)),
+                    ),
+                    button::secondary(&t!("w11-security-cancel"), Some(Message::CancelDecline),),
+                ]
+                .spacing(tokens.space.x2)
+                .into(),
+            );
+        } else {
+            items.push(
+                button::secondary(
+                    &t!("w11-security-bulk-decline", count = self.invites.len()),
+                    (!busy).then_some(Message::AskDecline),
+                )
+                .into(),
+            );
+        }
         if self.bulk_failed > 0 {
             items.push(line(
                 tokens,
@@ -576,18 +633,39 @@ impl State {
         }));
     }
 
+    /// Whether the index can be deleted: it cannot be opened, and no deletion is in flight or
+    /// waiting for the restart.
+    fn reset_allowed(&self) -> bool {
+        self.search.reset.is_none()
+            && !self.search.restart_required
+            && self.search.index == Some(IndexState::Unreadable)
+    }
+
+    /// Asks for the confirmation of the index deletion, when it can be deleted.
+    fn ask_reset(&mut self) {
+        if self.reset_allowed() {
+            self.search.reset_confirming = true;
+        }
+    }
+
     /// Deletes the index, when the core cannot open it and no deletion is in flight.
     fn reset_index(&mut self, outbox: &mut Vec<Command>) {
-        if self.search.reset.is_some()
-            || self.search.restart_required
-            || self.search.index != Some(IndexState::Unreadable)
-        {
+        if !self.reset_allowed() {
             return;
         }
         let request = RequestId::next();
         self.search.reset = Some(request);
         self.search.reset_failed = false;
+        self.search.reset_confirming = false;
         outbox.push(Command::Search(SearchCmd::DeleteIndex { request }));
+    }
+
+    /// Asks for the confirmation of the decline of every invite, when there is one to answer and
+    /// no answer is in flight.
+    fn ask_decline(&mut self) {
+        if self.bulk_waiting.is_empty() && self.bulk_shown() {
+            self.decline_confirming = true;
+        }
     }
 
     /// Sends the accept or decline of every invite: one request per room. Nothing is sent while
@@ -596,6 +674,7 @@ impl State {
         if !self.bulk_waiting.is_empty() || !self.bulk_shown() {
             return;
         }
+        self.decline_confirming = false;
         self.bulk_failed = 0;
         for room in &self.invites {
             let request = RequestId::next();
@@ -1284,6 +1363,113 @@ mod tests {
 
         let state = inviting(&["!a:lattice.test"]);
         assert!(state.bulk_shown());
+    }
+
+    /// A tab whose index is unreadable.
+    fn unreadable() -> State {
+        let (mut state, _, _) = searching(true);
+        state.on_event(
+            &Event::Search(SearchEvt::IndexStatus(IndexState::Unreadable)),
+            &mut Vec::new(),
+        );
+        state
+    }
+
+    #[test]
+    fn reset_waits_for_confirmation() {
+        let mut state = unreadable();
+        let mut out = Vec::new();
+
+        state.update(Message::AskResetIndex, &mut out);
+        assert!(state.search.reset_confirming);
+        assert!(out.is_empty(), "{out:?}");
+
+        state.update(Message::CancelResetIndex, &mut out);
+        assert!(!state.search.reset_confirming);
+        assert!(out.is_empty(), "{out:?}");
+
+        state.update(Message::AskResetIndex, &mut out);
+        state.update(Message::ResetIndex, &mut out);
+        assert!(!state.search.reset_confirming);
+        assert!(matches!(
+            out.as_slice(),
+            [Command::Search(SearchCmd::DeleteIndex { .. })]
+        ));
+    }
+
+    #[test]
+    fn reset_is_not_offered_for_a_healthy_index() {
+        let (mut state, _, _) = searching(true);
+        let mut out = Vec::new();
+
+        state.update(Message::AskResetIndex, &mut out);
+
+        assert!(!state.search.reset_confirming);
+        assert!(out.is_empty(), "{out:?}");
+    }
+
+    #[test]
+    fn decline_waits_for_confirmation() {
+        let mut state = inviting(&["!a:lattice.test"]);
+        let mut out = Vec::new();
+
+        state.update(Message::AskDecline, &mut out);
+        assert!(state.decline_confirming);
+        assert!(out.is_empty(), "{out:?}");
+
+        state.update(Message::CancelDecline, &mut out);
+        assert!(!state.decline_confirming);
+        assert!(out.is_empty(), "{out:?}");
+
+        state.update(Message::AskDecline, &mut out);
+        state.update(Message::Bulk(BulkAction::Decline), &mut out);
+        assert!(!state.decline_confirming);
+        assert!(matches!(
+            out.as_slice(),
+            [Command::Rooms(RoomsCmd::DeclineInvite {
+                ignore_inviter: false,
+                ..
+            })]
+        ));
+    }
+
+    #[test]
+    fn accept_is_one_click() {
+        let mut state = inviting(&["!a:lattice.test"]);
+        let mut out = Vec::new();
+
+        state.update(Message::Bulk(BulkAction::Accept), &mut out);
+
+        assert!(!state.decline_confirming);
+        assert!(matches!(
+            out.as_slice(),
+            [Command::Rooms(RoomsCmd::AcceptInvite { .. })]
+        ));
+    }
+
+    #[test]
+    fn accepting_closes_the_decline_confirmation() {
+        let mut state = inviting(&["!a:lattice.test"]);
+        let mut out = Vec::new();
+        state.update(Message::AskDecline, &mut out);
+
+        state.update(Message::Bulk(BulkAction::Accept), &mut out);
+
+        assert!(!state.decline_confirming);
+    }
+
+    #[test]
+    fn decline_is_not_asked_while_busy_or_without_invites() {
+        let mut state = inviting(&["!a:lattice.test"]);
+        let mut out = Vec::new();
+        state.update(Message::Bulk(BulkAction::Accept), &mut out);
+        state.update(Message::AskDecline, &mut out);
+        assert!(!state.decline_confirming);
+
+        let mut empty = inviting(&[]);
+        empty.update(Message::AskDecline, &mut out);
+        assert!(!empty.decline_confirming);
+        assert_eq!(out.len(), 1, "{out:?}");
     }
 
     #[test]
