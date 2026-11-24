@@ -189,6 +189,10 @@ pub struct State {
     /// Whether the native speller marks the misspelled words. Off while another source of
     /// spelling marks them (see [`State::set_native_spelling`]).
     native_spelling: bool,
+    /// Whether the Clean URLs mod is on (see [`State::set_clean_urls`]).
+    clean_urls: bool,
+    /// Whether the Anonymise uploads mod is on (see [`State::set_anonymise_uploads`]).
+    anonymise_uploads: bool,
     /// The file name of each `SendAttachment` not answered yet, by its request. A refused one
     /// gets a notice naming the file (see [`State::on_event`]).
     attachment_requests: HashMap<RequestId, String>,
@@ -310,6 +314,8 @@ impl State {
             external_popup: None,
             text_revision: 0,
             native_spelling: true,
+            clean_urls: false,
+            anonymise_uploads: false,
             attachment_requests: HashMap::new(),
             recording: None,
         }
@@ -787,6 +793,12 @@ impl State {
         if !prefs.send_typing_notifications {
             self.stop_typing();
         }
+    }
+
+    /// The account display settings the composer holds (the app's display prefs tests).
+    #[cfg(test)]
+    pub fn prefs(&self) -> DisplayPrefs {
+        self.prefs
     }
 
     /// Whether the format bar is shown: the toggle is on, or the Markdown editor has a selection
@@ -1770,6 +1782,18 @@ impl State {
         self.editor.text()
     }
 
+    /// Turns the Clean URLs mod on or off: the links of the text sent lose their tracking
+    /// parameters.
+    pub fn set_clean_urls(&mut self, on: bool) {
+        self.clean_urls = on;
+    }
+
+    /// Turns the Anonymise uploads mod on or off: the files sent get a random name and lose the
+    /// metadata of their JPEG and PNG images (see [`extras::upload_mods::anonymise`]).
+    pub fn set_anonymise_uploads(&mut self, on: bool) {
+        self.anonymise_uploads = on;
+    }
+
     /// Turns the native speller on or off. Off while another source of spelling marks the words, so
     /// that the two do not underline the same text twice. Turning it off clears its marks.
     pub fn set_native_spelling(&mut self, on: bool) {
@@ -2161,6 +2185,9 @@ impl State {
             body = linked;
             format = linked_format;
         }
+        if self.clean_urls && matches!(kind, TextKind::Text) && format != TextFormat::Html {
+            body = extras::text_mods::clean_urls(&body);
+        }
         // A reply with no text sends its reply with the first file, so the files answer it.
         let reply_to = match &self.mode {
             Mode::Reply { event, .. } if body.is_empty() => Some(event.clone()),
@@ -2293,11 +2320,17 @@ impl State {
             let bytes = Arc::try_unwrap(data).unwrap_or_else(|arc| (*arc).clone());
             let request = RequestId::next();
             self.attachment_requests.insert(request, name.clone());
+            // The error notice names the file as the user picked it, so only the sent name changes.
+            let (sent_name, bytes) = if self.anonymise_uploads {
+                extras::upload_mods::anonymise(&name, &mime, bytes)
+            } else {
+                (name, bytes)
+            };
             self.outbox
                 .push(Command::Timeline(TimelineCmd::SendAttachment {
                     request,
                     room: room.clone(),
-                    name,
+                    name: sent_name,
                     mime,
                     bytes,
                     caption: None,
@@ -2867,6 +2900,38 @@ mod tests {
         assert_eq!(*format, TextFormat::Markdown);
         assert_eq!(*kind, TextKind::Text);
         assert!(state.editor.is_empty());
+    }
+
+    #[test]
+    fn submit_cleans_urls_only_when_the_mod_is_on() {
+        let sent = |on: bool| {
+            let mut state = open();
+            state.set_clean_urls(on);
+            type_text(&mut state, "see https://example.com/a?utm_source=x&id=1");
+            send(&mut state);
+            match messages(&mut state).as_slice() {
+                [TimelineCmd::SendText { body, .. }] => body.clone(),
+                other => panic!("one text expected: {other:?}"),
+            }
+        };
+        assert_eq!(sent(true), "see https://example.com/a?id=1");
+        assert_eq!(sent(false), "see https://example.com/a?utm_source=x&id=1");
+    }
+
+    #[test]
+    fn submit_with_attachment_anonymises_when_on() {
+        let sent = |on: bool| {
+            let mut state = open();
+            state.set_anonymise_uploads(on);
+            let _ = state.add_attachment(Attachment::new("holiday.txt", "text/plain", vec![1, 2]));
+            send(&mut state);
+            attachments_sent(&mut state)
+        };
+        let renamed = sent(true);
+        assert_eq!(renamed.len(), 1, "{renamed:?}");
+        assert_ne!(renamed[0].0, "holiday.txt");
+        assert!(renamed[0].0.ends_with(".txt"), "{renamed:?}");
+        assert_eq!(sent(false), vec![("holiday.txt".to_owned(), None)]);
     }
 
     #[test]

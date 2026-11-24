@@ -23,8 +23,8 @@ use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use super::error::ExtrasError;
 use super::logger::Limits;
 use crate::api::extras::{
-    DeletedMessage, FeatureId, Gif, GifProvider, HiddenRoom, RoomListSection, SavedMessage,
-    StatusMode, StoredTheme, THEME_BUNDLED, ThemeText, is_bundled_theme,
+    DeletedMessage, FeatureId, Gif, GifProvider, HiddenRoom, ModChoice, RoomListSection,
+    SavedMessage, StatusMode, StoredTheme, THEME_BUNDLED, ThemeText, is_bundled_theme,
 };
 use crate::api::{EventId, MxcUri, RoomId, UserId};
 use crate::ports::{PortError, SecretStore};
@@ -420,6 +420,26 @@ impl ExtrasStore {
         self.set_setting("status_mode", mode.key())
     }
 
+    /// The value of a choice of the account. The default when none was stored, or when the stored
+    /// value is not one the choice allows now.
+    pub fn choice(&self, choice: ModChoice) -> Result<String, ExtrasError> {
+        let value = self.with_conn(|conn| setting_on(conn, &choice_key(choice)))?;
+        Ok(value
+            .filter(|value| choice.values().contains(&value.as_str()))
+            .unwrap_or_else(|| choice.default_value().to_owned()))
+    }
+
+    /// Stores a value of a choice of the account. A value the choice does not allow is refused,
+    /// and nothing is written.
+    pub fn set_choice(&self, choice: ModChoice, value: &str) -> Result<(), ExtrasError> {
+        if !choice.values().contains(&value) {
+            return Err(ExtrasError::InvalidChoice(
+                "the value is not allowed for this choice",
+            ));
+        }
+        self.set_setting(&choice_key(choice), value)
+    }
+
     /// Dismisses a deleted message: it leaves the deleted list and is not reported again when it is
     /// redacted again. Returns whether a deleted message was dismissed.
     pub fn dismiss_logged(&self, event: &EventId) -> Result<bool, ExtrasError> {
@@ -789,6 +809,11 @@ pub(super) fn limits_on(conn: &Connection) -> rusqlite::Result<Limits> {
             .and_then(|value| value.parse().ok())
             .unwrap_or(Limits::DEFAULT.max_body),
     ))
+}
+
+/// The key of a choice in the settings table.
+fn choice_key(choice: ModChoice) -> String {
+    format!("choice.{}", choice.key())
 }
 
 /// The value of a setting of the account, `None` when it is not set.
@@ -2026,6 +2051,51 @@ mod tests {
             .unwrap();
 
         assert_eq!(store.status_mode().unwrap(), StatusMode::Automatic);
+    }
+
+    #[test]
+    fn choice_defaults_then_keeps_the_stored_value() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("extras.sqlite");
+        let store = ExtrasStore::open(&path, KEY).unwrap();
+        let choice = ModChoice::BlurMediaScope;
+        assert_eq!(store.choice(choice).unwrap(), "everywhere");
+
+        store.set_choice(choice, "non-dm").unwrap();
+        drop(store);
+        let reopened = ExtrasStore::open(&path, KEY).unwrap();
+        assert_eq!(reopened.choice(choice).unwrap(), "non-dm");
+    }
+
+    #[test]
+    fn choice_refuses_a_value_it_does_not_allow() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = ExtrasStore::open(&dir.path().join("extras.sqlite"), KEY).unwrap();
+        let choice = ModChoice::BlurMediaScope;
+        store.set_choice(choice, "non-dm").unwrap();
+
+        let err = store.set_choice(choice, "nowhere").unwrap_err();
+        assert!(matches!(err, ExtrasError::InvalidChoice(_)), "{err:?}");
+        assert_eq!(store.choice(choice).unwrap(), "non-dm");
+    }
+
+    #[test]
+    fn choice_with_a_stale_stored_value_gives_the_default() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = ExtrasStore::open(&dir.path().join("extras.sqlite"), KEY).unwrap();
+        store
+            .with_conn(|conn| {
+                conn.execute(
+                    "INSERT INTO settings (key, value) VALUES ('choice.blur-media-scope', 'nowhere')",
+                    [],
+                )
+            })
+            .unwrap();
+
+        assert_eq!(
+            store.choice(ModChoice::BlurMediaScope).unwrap(),
+            "everywhere"
+        );
     }
 
     /// The IDs of the themes, in list order.

@@ -42,6 +42,91 @@ EOF
   echo "synapse config generated"
 fi
 
+# Calls (W8) patch, on every run so existing installs get it too. Idempotent.
+python3 - data/synapse/homeserver.yaml <<'EOF'
+import sys, yaml
+path = sys.argv[1]
+cfg = yaml.safe_load(open(path))
+# Tells clients where the LiveKit JWT service is (MatrixRTC foci), via nginx on :8008.
+cfg["extra_well_known_client_content"] = {
+    "org.matrix.msc4143.rtc_foci": [
+        {"type": "livekit", "livekit_service_url": "http://localhost:8008/livekit/jwt"},
+    ],
+}
+exp = cfg.get("experimental_features") or {}
+exp.update({
+    # Room summary, used by Element Call.
+    "msc3266_enabled": True,
+    # Delayed events, so a call member leaves when the client disconnects.
+    "msc4140_enabled": True,
+    # state_after in sync, needed by Element Call.
+    "msc4222_enabled": True,
+    # Appservice scopes + /rtc/livekit proxying to lk-jwt-service: Element Call calls
+    # /_matrix/client/*/rtc/livekit/* (MSC4195) on the homeserver and gives up on 404.
+    "msc4502_enabled": True,
+    "msc4512_enabled": True,
+    # GET /_matrix/client/unstable/org.matrix.msc4143/rtc/transports, where current
+    # Element Call discovers the SFU (it ignores the well-known rtc_foci).
+    "msc4143_enabled": True,
+})
+cfg["experimental_features"] = exp
+# Transports for that endpoint (synapse/config/matrixrtc.py): `url` = the SFU, used
+# with the homeserver get_token (MSC4195); `livekit_service_url` = lk-jwt, older flow.
+cfg["matrix_rtc"] = {"transports": [{
+    "type": "livekit",
+    "url": "ws://localhost:7880",
+    "livekit_service_url": "http://localhost:8008/livekit/jwt",
+}]}
+# Delayed events (MSC4140) limits, with the same relaxed rate limits as the tests.
+cfg["max_event_delay_duration"] = "24h"
+cfg["rc_delayed_event_mgmt"] = {"per_second": 1000, "burst_count": 1000}
+# lk-jwt-service registered as an appservice (file written below, /data = data/synapse).
+cfg["app_service_config_files"] = ["/data/lk-jwt-registration.yaml"]
+# New rooms let every member join calls (call.member at PL 0), like Element Web does;
+# the other values are Synapse's defaults (the override replaces the whole dict).
+events = {
+    "m.room.avatar": 50, "m.room.canonical_alias": 50, "m.room.encryption": 100,
+    "m.room.history_visibility": 100, "m.room.name": 50, "m.room.power_levels": 100,
+    "m.room.server_acl": 100, "m.room.tombstone": 150,
+    "org.matrix.msc3401.call.member": 0,
+}
+cfg["default_power_level_content_override"] = {
+    p: {"events": events} for p in ("private_chat", "trusted_private_chat", "public_chat")
+}
+yaml.safe_dump(cfg, open(path, "w"), sort_keys=False)
+EOF
+
+# lk-jwt-service appservice registration (random dev tokens), read by Synapse and lk-jwt.
+if [ ! -f data/synapse/lk-jwt-registration.yaml ]; then
+  python3 - data/synapse/lk-jwt-registration.yaml <<'EOF'
+import sys, yaml, secrets
+reg = {
+    "id": "lk-jwt-service",
+    "as_token": secrets.token_hex(24),
+    "hs_token": secrets.token_hex(24),
+    "sender_localpart": "_lk_jwt_service",
+    "namespaces": {"users": [{"exclusive": False, "regex": ".*"}]},
+    "url": None,
+    "io.element.msc4502.scopes": ["urn:matrix:client:io.element.msc4502:rooms:is_joined"],
+    "io.element.msc4512.proxy_prefix": "rtc/livekit",
+    # lk-jwt listens on :8080 in the proxy container's network namespace.
+    "io.element.msc4512.proxy_url": "http://proxy:8080",
+}
+yaml.safe_dump(reg, open(sys.argv[1], "w"), sort_keys=False)
+EOF
+  echo "lk-jwt appservice registration generated"
+fi
+
+# Self-signed cert for nginx's federation listener (:8448), which lk-jwt-service
+# uses to check OpenID tokens for `localhost`.
+mkdir -p data/certs
+if [ ! -f data/certs/cert.pem ]; then
+  openssl req -x509 -newkey rsa:2048 -nodes -days 3650 -subj /CN=localhost \
+    -addext subjectAltName=DNS:localhost \
+    -keyout data/certs/key.pem -out data/certs/cert.pem 2>/dev/null
+  echo "tls cert generated (data/certs)"
+fi
+
 if [ ! -s data/mas/generated.yaml ]; then
   docker compose run --rm --no-deps -T mas config generate > data/mas/generated.yaml
   echo "mas config generated"

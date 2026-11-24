@@ -8,7 +8,9 @@ use iced::widget::{column, text};
 use iced::{Element, Length};
 use lattice_core::api::FeatureId;
 
-use super::{Message, SettingsPage, State, hidden_rooms, message_logger, sections, subscriptions};
+use super::{
+    Message, SettingsPage, State, blur_media, hidden_rooms, message_logger, sections, subscriptions,
+};
 use crate::t;
 use crate::theme::{self, Tokens};
 use crate::widgets::scroll;
@@ -37,6 +39,7 @@ pub fn view(state: &State) -> Element<'_, Message> {
 
     let body = match page {
         SettingsPage::Features => features_page(state, &tokens),
+        SettingsPage::BlurMedia => blur_media::view(state, &tokens),
         SettingsPage::HiddenRooms => hidden_rooms::view(state, &tokens),
         SettingsPage::RoomListSections => sections::view(state, &tokens),
         SettingsPage::MessageLogger => message_logger::view(state, &tokens),
@@ -54,6 +57,7 @@ pub fn view(state: &State) -> Element<'_, Message> {
 fn page_label(page: SettingsPage) -> String {
     match page {
         SettingsPage::Features => t!("w10-settings-features"),
+        SettingsPage::BlurMedia => t!("w10-settings-blur-media"),
         SettingsPage::HiddenRooms => t!("w10-settings-hidden-rooms"),
         SettingsPage::RoomListSections => t!("w10-settings-room-list"),
         SettingsPage::MessageLogger => t!("w10-settings-message-logger"),
@@ -130,6 +134,10 @@ fn feature_name(feature: FeatureId) -> String {
         FeatureId::GifPicker => t!("w10-feature-gif-picker"),
         FeatureId::Autocorrect => t!("w10-feature-autocorrect"),
         FeatureId::Themes => t!("w10-feature-themes"),
+        FeatureId::CleanUrls => t!("w10-feature-clean-urls"),
+        FeatureId::AnonymiseUploads => t!("w10-feature-anonymise-uploads"),
+        FeatureId::BlurMedia => t!("w10-feature-blur-media"),
+        FeatureId::GhostMode => t!("w10-feature-ghost-mode"),
     }
 }
 
@@ -147,6 +155,10 @@ fn feature_description(feature: FeatureId) -> String {
         FeatureId::GifPicker => t!("w10-feature-gif-picker-description"),
         FeatureId::Autocorrect => t!("w10-feature-autocorrect-description"),
         FeatureId::Themes => t!("w10-feature-themes-description"),
+        FeatureId::CleanUrls => t!("w10-feature-clean-urls-description"),
+        FeatureId::AnonymiseUploads => t!("w10-feature-anonymise-uploads-description"),
+        FeatureId::BlurMedia => t!("w10-feature-blur-media-description"),
+        FeatureId::GhostMode => t!("w10-feature-ghost-mode-description"),
     }
 }
 

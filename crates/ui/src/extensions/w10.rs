@@ -53,6 +53,7 @@ pub fn register(extensions: &mut super::Extensions) {
     extensions.room_list_sections.register(Box::new(LatestChip));
     extensions.composer_buttons.register(Box::new(GifButton));
     extensions.user_menu.register(Box::new(StatusMenu));
+    extensions.user_menu.register(Box::new(GhostMenu));
     extensions.user_avatar.register(Box::new(StatusDot));
     extensions.tile_overlays.register(Box::new(DeletedOverlay));
 }
@@ -440,6 +441,37 @@ impl Extension<UserMenuTarget> for StatusMenu {
             items.push(Item::Header(t!("w10-status-failed")));
         }
         items
+    }
+}
+
+/// The quick switch of the Ghost mode feature in the user menu: one entry, labelled with the state
+/// it switches to. Hidden until the features are read, since the switch is then not usable.
+struct GhostMenu;
+
+impl Extension<UserMenuTarget> for GhostMenu {
+    fn key(&self) -> &'static str {
+        "w10.ghost"
+    }
+
+    fn menu_items(&self, ctx: &ExtCtx<'_>, _target: &UserMenuTarget) -> Vec<MenuItem> {
+        if !ctx.extras.features_loaded() {
+            return Vec::new();
+        }
+        let on = ctx.extras.ghost_mode_on();
+        let label = if on {
+            t!("w10-ghost-menu-on")
+        } else {
+            t!("w10-ghost-menu-off")
+        };
+        vec![Item::Action {
+            label,
+            icon: None,
+            on_select: Some(crate::app::Message::Extras(Message::Toggle(
+                FeatureId::GhostMode,
+                !on,
+            ))),
+            destructive: false,
+        }]
     }
 }
 
@@ -1092,7 +1124,17 @@ mod tests {
                 _ => "",
             })
             .collect();
-        assert_eq!(labels, ["Online", "✓ Away", "Busy", "Offline", "Automatic"]);
+        assert_eq!(
+            labels,
+            [
+                "Online",
+                "✓ Away",
+                "Busy",
+                "Offline",
+                "Automatic",
+                "Ghost mode: off — click to turn on",
+            ]
+        );
         let selected: Vec<StatusMode> = items
             .iter()
             .filter_map(|item| match item {
@@ -1126,8 +1168,67 @@ mod tests {
             call: &call,
         };
         let items = extensions.user_menu.menu_items(&ctx, &user());
-        assert_eq!(items.len(), 6);
-        assert!(matches!(items.last(), Some(Item::Header(_))));
+        // Five modes, then the failure line, then the Ghost mode switch.
+        assert_eq!(items.len(), 7);
+        assert!(matches!(items.get(5), Some(Item::Header(_))));
+        assert!(matches!(items.last(), Some(Item::Action { .. })));
+    }
+
+    /// A state whose features were read, with the given ones on.
+    fn features_on(enabled: &[FeatureId]) -> extras::State {
+        let mut extras: extras::State = Default::default();
+        extras.on_event(&Event::Extras(ExtrasEvt::Features {
+            request: None,
+            enabled: enabled.to_vec(),
+        }));
+        extras
+    }
+
+    #[test]
+    fn ghost_menu_registered_and_hidden_until_features_are_read() {
+        let extensions = Extensions::new();
+        assert!(extensions.user_menu.keys().contains(&"w10.ghost"));
+        let call: call::State = Default::default();
+        let extras: extras::State = Default::default();
+        let ctx = ExtCtx {
+            extras: &extras,
+            call: &call,
+        };
+        assert!(extensions.user_menu.menu_items(&ctx, &user()).is_empty());
+    }
+
+    #[test]
+    fn ghost_menu_label_flips_with_the_flag_and_dispatches_the_toggle() {
+        let extensions = Extensions::new();
+        let call: call::State = Default::default();
+        for (enabled, label, next) in [
+            (false, "Ghost mode: off — click to turn on", true),
+            (true, "Ghost mode: on — click to turn off", false),
+        ] {
+            let extras = features_on(if enabled {
+                &[FeatureId::GhostMode]
+            } else {
+                &[]
+            });
+            let ctx = ExtCtx {
+                extras: &extras,
+                call: &call,
+            };
+            let items = extensions.user_menu.menu_items(&ctx, &user());
+            match items.as_slice() {
+                [
+                    Item::Action {
+                        label: shown,
+                        on_select: Some(crate::app::Message::Extras(Message::Toggle(feature, to))),
+                        ..
+                    },
+                ] => {
+                    assert_eq!(shown, label);
+                    assert_eq!((*feature, *to), (FeatureId::GhostMode, next));
+                }
+                other => panic!("expected one ghost action, got {}", other.len()),
+            }
+        }
     }
 
     #[test]

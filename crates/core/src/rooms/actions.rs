@@ -33,18 +33,21 @@ pub(super) async fn set_low_priority(request: RequestId, room: RoomId, value: bo
     answer(request, outcome, ctx);
 }
 
-/// Marks a room read or unread.
-pub(super) async fn set_unread(request: RequestId, room: RoomId, unread: bool, ctx: &CoreCtx) {
+/// Marks a room read or unread. The receipt sent when marking read is private when `private` is
+/// set: the caller decides, the account setting is not read here.
+pub(super) async fn set_unread(
+    request: RequestId,
+    room: RoomId,
+    unread: bool,
+    private: bool,
+    ctx: &CoreCtx,
+) {
     let outcome = match find(&room, ctx) {
         Ok(room) if unread => room
             .set_unread_flag(true)
             .await
             .map_err(RoomsError::from_sdk),
-        Ok(room) => {
-            let setting = crate::api::settings::SEND_READ_RECEIPTS;
-            let public = crate::settings::account_bool(ctx, setting.key, setting.default).await;
-            mark_read(&room, public).await
-        }
+        Ok(room) => mark_read(&room, !private).await,
         Err(err) => Err(err),
     };
     answer(request, outcome, ctx);
@@ -77,9 +80,9 @@ fn find(room: &RoomId, ctx: &CoreCtx) -> Result<Room, RoomsError> {
     client.get_room(&id).ok_or(RoomsError::RoomNotFound)
 }
 
-/// Marks a room read: a read receipt on the latest event (public, or private when the user turned
-/// public receipts off), which the SDK also uses to clear the unread flag. Without a known latest
-/// event, only the flag is cleared.
+/// Marks a room read: a read receipt on the latest event (public, or private when `public` is
+/// false), which the SDK also uses to clear the unread flag. Without a known latest event, only
+/// the flag is cleared.
 async fn mark_read(room: &Room, public: bool) -> Result<(), RoomsError> {
     let receipt = if public {
         ReceiptType::Read
@@ -274,7 +277,7 @@ mod tests {
             .await;
         let request = RequestId::next();
 
-        set_unread(request, RoomId::from(ROOM), true, &ctx).await;
+        set_unread(request, RoomId::from(ROOM), true, false, &ctx).await;
 
         let got = await_event(&mut rx, TIMEOUT, |evt| {
             matches!(evt, Event::Rooms(RoomsEvt::ActionDone { request: got }) if *got == request)
@@ -286,17 +289,16 @@ mod tests {
 
     #[tokio::test]
     async fn set_unread_false_sends_receipt() {
-        mark_read_sends(true, ReceiptType::Read).await;
+        mark_read_sends(false, ReceiptType::Read).await;
     }
 
     #[tokio::test]
-    async fn set_unread_false_sends_private_receipt_when_public_off() {
-        mark_read_sends(false, ReceiptType::ReadPrivate).await;
+    async fn set_unread_false_sends_private_receipt_when_private() {
+        mark_read_sends(true, ReceiptType::ReadPrivate).await;
     }
 
-    /// Marks a room read with the account setting "send read receipts" at `public` and checks the
-    /// receipt sent is `expected`.
-    async fn mark_read_sends(public: bool, expected: ReceiptType) {
+    /// Marks a room read with `private` set as given and checks the receipt sent is `expected`.
+    async fn mark_read_sends(private: bool, expected: ReceiptType) {
         let server = MatrixMockServer::new().await;
         let dir = tempfile::tempdir().unwrap();
         let client = server.client_builder().build().await;
@@ -356,14 +358,6 @@ mod tests {
         let (tx, mut rx) = broadcast::channel(16);
         let ctx = CoreCtx::new(test_util::test_config(dir.path()), tx);
         ctx.set_client(Some(client));
-        let store = ctx.settings().await.expect("settings store opens");
-        store
-            .set(
-                &crate::api::settings::SettingLevel::Account,
-                crate::api::settings::SEND_READ_RECEIPTS.key,
-                json!(public),
-            )
-            .expect("setting is written");
         server
             .mock_send_receipt(expected)
             .ok()
@@ -372,7 +366,7 @@ mod tests {
             .await;
         let request = RequestId::next();
 
-        set_unread(request, RoomId::from(ROOM), false, &ctx).await;
+        set_unread(request, RoomId::from(ROOM), false, private, &ctx).await;
 
         let got = await_event(&mut rx, TIMEOUT, |evt| {
             matches!(evt, Event::Rooms(RoomsEvt::ActionDone { request: got }) if *got == request)

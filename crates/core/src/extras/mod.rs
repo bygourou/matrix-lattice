@@ -1,6 +1,7 @@
 //! Extras area (W10). The handler only dispatches; features live in sibling files.
 
 mod autocorrect;
+mod choices;
 mod error;
 mod features;
 mod gif;
@@ -106,6 +107,12 @@ impl AreaHandler for ExtrasHandler {
             ExtrasCmd::DownloadGif { request, gif } => {
                 gif::download(&self.state, request, gif, ctx).await
             }
+            ExtrasCmd::GetChoices { request } => choices::get(&self.state, request, ctx).await,
+            ExtrasCmd::SetChoice {
+                request,
+                choice,
+                value,
+            } => choices::set(&self.state, request, choice, value, ctx).await,
             ExtrasCmd::GetStatusMode { request } => status::get(&self.state, request, ctx).await,
             ExtrasCmd::SetStatusMode { request, mode } => {
                 status::set(&self.state, request, mode, ctx).await

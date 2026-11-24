@@ -1,0 +1,15 @@
+# LiveKit SFU for MatrixRTC calls (W8). Clients reach it through the nginx proxy
+# (ws://localhost:7880); media uses the published TCP and UDP ports directly.
+port: 7880
+rtc:
+  tcp_port: 7881
+  port_range_start: 50100
+  port_range_end: 50200
+  # Local test only: advertise loopback so host clients can reach the published ports.
+  use_external_ip: false
+  node_ip: 127.0.0.1
+# Dev key pair, shared with lk-jwt-service in docker-compose.yml. Not a secret.
+keys:
+  devkey: lattice-dev-livekit-secret-0123456789abcdef
+logging:
+  level: info

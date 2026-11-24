@@ -78,7 +78,8 @@ iced_aw = "0.14.1"
 iced_test = "0.14.0"
 
 # Calls (D12: behind features, off by default)
-livekit = "0.10.0"
+# The default has no TLS (W8 design note).
+livekit = { version = "0.10.0", features = ["rustls-tls-native-roots"] }
 webrtc = "0.21.1"
 nokhwa = { version = "0.10.11", features = ["input-native"] }
 xcap = "0.9.8"

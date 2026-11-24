@@ -297,3 +297,20 @@ pub fn send_state_event_raw<'a>(
 - **Deprecated options.** `RoomOptions.e2ee` is deprecated (use `encryption`). `RoomOptions` is `#[non_exhaustive]`: never use a struct literal. `Client::rtc_foci` is deprecated.
 - **Key indexes.** `set_key` and `set_shared_key` take an index. Rotate with `get_latest_key_index`; respect `key_ring_size`.
 - **Unverified items.** Every **SPIKE** item must be confirmed by the spike (8.0) before an implementer uses it.
+
+## Confirmed on the test stack (W8, 2026-11-24, lk-jwt-service 0.10.0, Rust)
+
+- `.well-known/matrix/client` (Synapse, `http://localhost:8008/`) returns
+  `"org.matrix.msc4143.rtc_foci": [{"type": "livekit", "livekit_service_url": "http://localhost:8008/livekit/jwt"}]`.
+- OpenID: `client.account().request_openid_token()` (`matrix-sdk-0.19.1/src/account.rs:163`) →
+  `{access_token, token_type, matrix_server_name, expires_in}`; serialise it as-is into `openid_token`.
+- `POST {livekit_service_url}/get_token` (current), body
+  `{"room_id", "slot_id": "m.call#ROOM", "openid_token": {..}, "member": {"id", "claimed_user_id", "claimed_device_id"}}`
+  → `{"url": "ws://localhost:7880", "jwt"}`. LiveKit room = unpadded base64 SHA-256 of JSON `["<room_id>","<slot_id>"]`
+  (slot normalised to `m.call#room`); identity = unpadded base64 SHA-256 of JSON `["<user_id>","<member.id>"]`.
+- `POST {livekit_service_url}/sfu/get` (legacy), body `{"room": "<room_id>", "openid_token": {..}, "device_id"}` →
+  same response; identity `"<user_id>:<device_id>"`, slot fixed `m.call#room`.
+- Both answer 200 with CORS `*`; errors are Matrix-style JSON (`M_UNAUTHORIZED` 401, `M_UNRECOGNIZED` 404).
+  JWT TTL 1 h. Fields are `#[serde(default)]`, so a missing field is not rejected: send every field.
+- Which endpoint and member id Element Call uses (it decides the LiveKit identity, hence E2EE key mapping) is
+  still a SPIKE item (8.0).

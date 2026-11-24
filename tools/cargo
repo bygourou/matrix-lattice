@@ -32,6 +32,10 @@ while :; do
       export CARGO_INCREMENTAL=${CARGO_INCREMENTAL:-0}
       # mold and the test harness otherwise use every core, whatever the job count.
       export MOLD_JOBS=${MOLD_JOBS:-1} RUST_TEST_THREADS=${RUST_TEST_THREADS:-4}
+      # livekit's webrtc-sys needs clang >= 21 (W8); only for builds with the `calls` feature.
+      if [[ " $* " == *calls* ]] && [ -z "${CXX:-}" ]; then
+        for c in clang++-21 clang++; do command -v $c >/dev/null && { export CXX=$c CC=${c/++/}; break; }; done
+      fi
       # A hung test must not hold the machine-wide lock for hours (exit 124 = timed out).
       cmd=(timeout "${LATTICE_BUILD_TIMEOUT:-1800}" nice -n 19 ionice -c 3 cargo "$@")
       if command -v systemd-run >/dev/null && systemd-run --user --scope -q true 2>/dev/null; then
