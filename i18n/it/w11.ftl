@@ -346,6 +346,7 @@ w11-start-dm-go = Vai
 w11-invite-title = Invita in { $room }
 w11-invite-go = Invita
 w11-invite-inviting = Invito in corso…
+w11-invite-anyway = Invita comunque
 w11-verify-user-waiting = In attesa che { $user } accetti…
 w11-explore-rooms-title = Esplora stanze
 w11-explore-rooms-search-label = Cerca stanze

@@ -354,6 +354,7 @@ w11-invite-title = Gwahodd i { $room }
 w11-invite-go = Gwahodd
 w11-invite-inviting = Wrthi'n gwahodd…
 w11-invite-invited = Gwahoddwyd
+w11-invite-anyway = Gwahodd beth bynnag
 w11-verify-user-waiting = Yn aros i { $user } dderbyn…
 w11-explore-rooms-title = Archwilio Ystafelloedd
 w11-explore-rooms-search-label = Chwilio am ystafelloedd

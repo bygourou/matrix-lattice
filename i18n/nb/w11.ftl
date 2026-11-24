@@ -364,6 +364,7 @@ w11-invite-title = Inviter til { $room }
 w11-invite-go = Inviter
 w11-invite-inviting = Inviterer...
 w11-invite-invited = Invitert
+w11-invite-anyway = Inviter likevel
 w11-verify-user-waiting = Venter på at { $user } skal akseptere …
 w11-explore-rooms-title = Se alle rom
 w11-explore-rooms-search-label = Søk etter rom

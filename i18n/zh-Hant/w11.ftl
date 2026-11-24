@@ -348,6 +348,7 @@ w11-start-dm-go = 前往
 w11-invite-title = 邀請加入 { $room }
 w11-invite-go = 邀請
 w11-invite-inviting = 正在邀請…
+w11-invite-anyway = 無論如何都要邀請
 w11-verify-user-waiting = 正在等待 { $user } 接受…
 w11-explore-rooms-title = 探索聊天室
 w11-explore-rooms-search-label = 搜尋聊天室

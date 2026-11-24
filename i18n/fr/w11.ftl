@@ -742,6 +742,9 @@ w11-invite-invited = Invité
 w11-invite-unpick = Retirer { $name }
 w11-invite-failed = Impossible d’inviter { $users }. Réessayez.
 w11-invite-hint = Choisissez les personnes à inviter.
+w11-invite-checking = Vérification de l’existence du compte…
+w11-invite-unknown = { $users } pourrait ne pas exister
+w11-invite-anyway = Inviter quand même
 w11-invite-done = { $count ->
     [one] 1 personne invitée.
    *[other] { $count } personnes invitées.

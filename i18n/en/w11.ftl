@@ -801,6 +801,9 @@ w11-invite-invited = Invited
 w11-invite-unpick = Remove { $name }
 w11-invite-failed = Could not invite { $users }. Try again.
 w11-invite-hint = Pick the people to invite.
+w11-invite-checking = Checking that the account exists…
+w11-invite-unknown = { $users } may not exist
+w11-invite-anyway = Invite anyway
 w11-invite-done = { $count ->
     [one] Invited 1 person.
    *[other] Invited { $count } people.

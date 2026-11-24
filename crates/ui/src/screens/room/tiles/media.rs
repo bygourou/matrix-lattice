@@ -17,6 +17,10 @@ use lattice_core::api::{Command, MediaCmd, MediaEvt, MxcUri, RequestId};
 use super::Message;
 use crate::widgets::media::blurhash;
 use crate::widgets::media::image::{ImageView, Message as ImageMessage, decode_first_frame};
+use crate::widgets::media::video_player::{ControlMessage, SharedPlayer, VideoPlayer, VideoSource};
+
+/// Most videos played inline at once: the first ones on screen, in timeline order.
+const MAX_INLINE_VIDEOS: usize = 2;
 
 /// Largest side of a picture in the timeline, in logical pixels.
 const MAX_FRAME: (f32, f32) = (360.0, 360.0);
@@ -38,14 +42,35 @@ pub struct Media {
     autoplay: bool,
     /// The messages whose rows are on screen.
     on_screen: HashSet<TimelineItemId>,
+    /// Whether the videos on screen play inline (the AUTOPLAY_VIDEO setting, with the `video`
+    /// feature).
+    autoplay_video: bool,
+    /// The videos of the timeline, in order, with the full file of each.
+    videos: Vec<(TimelineItemId, MediaRef)>,
+    /// The videos played inline: at most [`MAX_INLINE_VIDEOS`], the ones on screen.
+    inline: HashMap<TimelineItemId, Inline>,
 }
 
-// The views hold decoded pictures: only their count is printed.
+/// The state of a video played inline.
+enum Inline {
+    /// The full file is fetched under this request.
+    Fetching(RequestId),
+    /// The player is opening off the UI thread.
+    Opening,
+    /// Playing, muted and looping: the player and its last frame.
+    Playing {
+        player: Box<VideoPlayer>,
+        frame: Option<Handle>,
+    },
+}
+
+// The views hold decoded pictures and the players hold streams: only their count is printed.
 impl std::fmt::Debug for Media {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Media")
             .field("views", &self.views.len())
             .field("requests", &self.requests.len())
+            .field("inline", &self.inline.len())
             .finish()
     }
 }
@@ -79,6 +104,7 @@ impl Media {
         let live: HashSet<&TimelineItemId> = items.iter().map(|item| &item.id).collect();
         self.views.retain(|id, _| live.contains(id));
         self.requests.retain(|_, id| live.contains(id));
+        self.videos = items.iter().filter_map(video_of).collect();
         let mut commands = Vec::new();
         for item in items {
             if self.views.contains_key(&item.id) {
@@ -106,6 +132,9 @@ impl Media {
     pub fn on_evt(&mut self, event: &MediaEvt) -> Task<Message> {
         match event {
             MediaEvt::FetchedBytes { request, bytes } => {
+                if let Some(id) = self.inline_fetch(request) {
+                    return self.open_inline(id, VideoSource::Bytes(Arc::from(bytes.clone())));
+                }
                 let Some(id) = self.requests.remove(request) else {
                     return Task::none();
                 };
@@ -113,6 +142,9 @@ impl Media {
             }
             // Unencrypted media is in the disk cache: read off the UI thread, then decoded.
             MediaEvt::Fetched { request, path } => {
+                if let Some(id) = self.inline_fetch(request) {
+                    return self.open_inline(id, VideoSource::File(path.clone()));
+                }
                 let Some(id) = self.requests.remove(request) else {
                     return Task::none();
                 };
@@ -128,6 +160,11 @@ impl Media {
 
     /// A fetch failed: its picture shows the failed frame.
     pub fn on_error(&mut self, request: &RequestId) -> Task<Message> {
+        if let Some(id) = self.inline_fetch(request) {
+            // The video is not played: its poster stays.
+            self.inline.remove(&id);
+            return Task::none();
+        }
         match self.requests.remove(request) {
             Some(id) => self.decode(id, Vec::new()),
             None => Task::none(),
@@ -147,10 +184,126 @@ impl Media {
         self.autoplay = autoplay;
     }
 
+    /// Sets whether the videos on screen play inline. The owner then calls
+    /// [`Media::sync_inline`].
+    pub fn set_autoplay_video(&mut self, autoplay: bool) {
+        self.autoplay_video = autoplay;
+    }
+
     /// Sets the messages whose rows are on screen. The motion is brought in line with
-    /// [`Media::set_motion`].
+    /// [`Media::set_motion`]; the inline videos with [`Media::sync_inline`].
     pub fn set_on_screen(&mut self, on_screen: HashSet<TimelineItemId>) {
         self.on_screen = on_screen;
+    }
+
+    /// Brings the inline videos in line with the screen. The first [`MAX_INLINE_VIDEOS`] videos
+    /// on screen play inline, muted and looping, when AUTOPLAY_VIDEO is on and the `video`
+    /// feature is built. The others stop, and the new ones are fetched: one fetch per video.
+    pub fn sync_inline(&mut self) -> Vec<Command> {
+        let wanted: Vec<(TimelineItemId, MediaRef)> =
+            if cfg!(feature = "video") && self.autoplay_video {
+                self.videos
+                    .iter()
+                    .filter(|(id, _)| self.on_screen.contains(id))
+                    .take(MAX_INLINE_VIDEOS)
+                    .cloned()
+                    .collect()
+            } else {
+                Vec::new()
+            };
+        let stopped: Vec<TimelineItemId> = self
+            .inline
+            .keys()
+            .filter(|id| !wanted.iter().any(|(wanted, _)| wanted == *id))
+            .cloned()
+            .collect();
+        for id in stopped {
+            if let Some(state) = self.inline.remove(&id) {
+                stop(state);
+            }
+        }
+        let mut commands = Vec::new();
+        for (id, source) in wanted {
+            if self.inline.contains_key(&id) {
+                continue;
+            }
+            let request = RequestId::next();
+            self.inline.insert(id, Inline::Fetching(request));
+            commands.push(Command::Media(MediaCmd::Fetch {
+                request,
+                source,
+                thumbnail: None,
+            }));
+        }
+        commands
+    }
+
+    /// Applies the opening of an inline video: its player plays muted and looping. A player that
+    /// is no longer wanted (it left the screen while it opened) is stopped.
+    pub fn inline_opened(&mut self, id: &TimelineItemId, result: Result<SharedPlayer, String>) {
+        if let Err(error) = &result {
+            tracing::warn!(%error, "inline video could not be opened");
+        }
+        let player = result.ok().and_then(|shared| shared.take());
+        let Some(Inline::Opening) = self.inline.get(id) else {
+            if let Some(player) = player {
+                drop_off_thread(Box::new(player));
+            }
+            return;
+        };
+        let Some(mut player) = player else {
+            self.inline.remove(id);
+            return;
+        };
+        if !player.status().muted {
+            player.apply(ControlMessage::ToggleMute);
+        }
+        player.apply(ControlMessage::TogglePlay);
+        self.inline.insert(
+            id.clone(),
+            Inline::Playing {
+                player: Box::new(player),
+                frame: None,
+            },
+        );
+    }
+
+    /// Stops every inline video: the owner calls it before it drops the pictures.
+    pub fn stop_inline(&mut self) {
+        for (_, state) in self.inline.drain() {
+            stop(state);
+        }
+    }
+
+    /// The current frame of the video of message `id`, while it plays inline.
+    pub fn frame(&self, id: &TimelineItemId) -> Option<&Handle> {
+        match self.inline.get(id) {
+            Some(Inline::Playing { frame, .. }) => frame.as_ref(),
+            _ => None,
+        }
+    }
+
+    /// The message whose inline video is fetched under `request`, if any.
+    fn inline_fetch(&self, request: &RequestId) -> Option<TimelineItemId> {
+        self.inline.iter().find_map(|(id, state)| match state {
+            Inline::Fetching(pending) if pending == request => Some(id.clone()),
+            _ => None,
+        })
+    }
+
+    /// Opens the fetched file of the inline video `id` off the UI thread: the answer is
+    /// [`Message::InlineOpened`].
+    fn open_inline(&mut self, id: TimelineItemId, source: VideoSource) -> Task<Message> {
+        self.inline.insert(id.clone(), Inline::Opening);
+        Task::perform(
+            async move {
+                match tokio::task::spawn_blocking(move || VideoPlayer::open(source)).await {
+                    Ok(result) => result,
+                    Err(error) => Err(error.to_string()),
+                }
+            },
+            move |result| Message::InlineOpened(id.clone(), result.map(SharedPlayer::new)),
+        )
     }
 
     /// Brings the motion of every picture in line: an animation plays while the pointer is on
@@ -166,16 +319,45 @@ impl Media {
         }
     }
 
-    /// Whether an animation moves now: the frame clock of the timeline is wanted.
+    /// Whether an animation moves now, or an inline video plays: the frame clock of the timeline
+    /// is wanted.
     pub fn wants_ticks(&self) -> bool {
         self.views.values().any(ImageView::wants_ticks)
+            || self
+                .inline
+                .values()
+                .any(|state| matches!(state, Inline::Playing { .. }))
     }
 
-    /// Moves the animations on by `elapsed`. Returns whether a frame changed.
+    /// Moves the animations on by `elapsed`, and reads the inline videos: a video that ended
+    /// plays again, a video that failed stops. Returns whether a frame changed.
     pub fn tick(&mut self, elapsed: Duration) -> bool {
         let mut changed = false;
         for view in self.views.values_mut() {
             changed |= view.tick(elapsed);
+        }
+        let mut failed = Vec::new();
+        for (id, state) in self.inline.iter_mut() {
+            let Inline::Playing { player, frame } = state else {
+                continue;
+            };
+            let status = player.status();
+            if player.error().is_some() {
+                failed.push(id.clone());
+                continue;
+            }
+            if status.ended {
+                player.apply(ControlMessage::TogglePlay);
+            }
+            if let Some(handle) = player.frame() {
+                *frame = Some(handle);
+                changed = true;
+            }
+        }
+        for id in failed {
+            if let Some(state) = self.inline.remove(&id) {
+                stop(state);
+            }
         }
         changed
     }
@@ -245,6 +427,32 @@ fn need_of(item: &TimelineItem) -> Option<Need<'_>> {
 /// The declared size, when both sides are known.
 fn declared(width: Option<u32>, height: Option<u32>) -> Option<(u32, u32)> {
     Some((width?, height?))
+}
+
+/// The full file of a video message, which is what an inline player plays.
+fn video_of(item: &TimelineItem) -> Option<(TimelineItemId, MediaRef)> {
+    let TimelineItemKind::Event(event) = &item.kind else {
+        return None;
+    };
+    match &event.content {
+        TimelineContent::Message(message) => match &message.kind {
+            MessageKind::Video(info) => Some((item.id.clone(), info.file.source.clone())),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// Stops an inline video. A playing player is dropped off the UI thread.
+fn stop(state: Inline) {
+    if let Inline::Playing { player, .. } = state {
+        drop_off_thread(player);
+    }
+}
+
+/// Drops a player off the UI thread: dropping a playing player can block.
+fn drop_off_thread(player: Box<VideoPlayer>) {
+    std::thread::spawn(move || drop(player));
 }
 
 /// Most custom emoji kept at once. The oldest one is dropped to make room, and asked again if it
@@ -410,7 +618,7 @@ async fn decode_in_background(bytes: Vec<u8>) -> Option<Handle> {
 
 #[cfg(test)]
 mod tests {
-    use lattice_core::api::timeline::{ImageInfo, MessageContent};
+    use lattice_core::api::timeline::{FileInfo, ImageInfo, MessageContent, VideoInfo};
 
     use super::*;
 
@@ -608,5 +816,109 @@ mod tests {
             0,
             "and shows its first frame"
         );
+    }
+
+    /// A video message `id`: its poster is `mxc://h/poster`, its full file `mxc://h/clip`.
+    fn video_item(id: &str) -> TimelineItem {
+        super::super::testing::item_with_id(
+            id,
+            "@alice:x",
+            Some("Alice"),
+            TimelineContent::Message(MessageContent {
+                body: "clip.mp4".to_owned(),
+                formatted_html: None,
+                kind: MessageKind::Video(VideoInfo {
+                    file: FileInfo {
+                        source: MediaRef {
+                            uri: MxcUri::from("mxc://h/clip"),
+                            source_json: "{}".to_owned(),
+                        },
+                        filename: None,
+                        size: None,
+                        mimetype: None,
+                    },
+                    thumbnail: Some(MediaRef {
+                        uri: MxcUri::from("mxc://h/poster"),
+                        source_json: "{}".to_owned(),
+                    }),
+                    width: Some(4),
+                    height: Some(4),
+                    blurhash: None,
+                    duration_ms: None,
+                }),
+            }),
+        )
+    }
+
+    #[test]
+    fn inline_videos_wait_for_the_setting() {
+        let video = video_item("v");
+        let mut media = Media::default();
+        media.sync(std::slice::from_ref(&video));
+        media.set_on_screen(HashSet::from([video.id.clone()]));
+        assert!(media.sync_inline().is_empty(), "AUTOPLAY_VIDEO is off");
+        assert!(!media.wants_ticks());
+    }
+
+    #[test]
+    fn an_on_screen_video_is_fetched_in_full_when_the_setting_is_on() {
+        let (first, second, third) = (video_item("a"), video_item("b"), video_item("c"));
+        let mut media = Media::default();
+        media.sync(&[first.clone(), second.clone(), third.clone()]);
+        media.set_autoplay_video(true);
+        media.set_on_screen(HashSet::from([
+            first.id.clone(),
+            second.id.clone(),
+            third.id.clone(),
+        ]));
+        let commands = media.sync_inline();
+        if cfg!(feature = "video") {
+            // At most two inline players, the first two in timeline order: two fetches of the
+            // full file, not of the poster.
+            assert_eq!(commands.len(), MAX_INLINE_VIDEOS);
+            for command in &commands {
+                let Command::Media(MediaCmd::Fetch {
+                    source, thumbnail, ..
+                }) = command
+                else {
+                    panic!("a fetch expected");
+                };
+                assert_eq!(source.uri, MxcUri::from("mxc://h/clip"));
+                assert_eq!(*thumbnail, None);
+            }
+            assert!(
+                media.sync_inline().is_empty(),
+                "a video in flight is not asked again"
+            );
+        } else {
+            assert!(commands.is_empty(), "no player without the video feature");
+        }
+    }
+
+    #[test]
+    fn leaving_the_screen_stops_an_inline_video() {
+        let video = video_item("v");
+        let mut media = Media::default();
+        media.sync(std::slice::from_ref(&video));
+        media.set_autoplay_video(true);
+        media.set_on_screen(HashSet::from([video.id.clone()]));
+        media
+            .inline
+            .insert(video.id.clone(), Inline::Fetching(RequestId::next()));
+        media.set_on_screen(HashSet::new());
+        assert!(media.sync_inline().is_empty());
+        assert!(media.inline.is_empty(), "off screen: it stops");
+    }
+
+    #[test]
+    fn stopping_the_inline_videos_empties_them() {
+        let video = video_item("v");
+        let mut media = Media::default();
+        media.sync(std::slice::from_ref(&video));
+        media
+            .inline
+            .insert(video.id.clone(), Inline::Fetching(RequestId::next()));
+        media.stop_inline();
+        assert!(media.inline.is_empty(), "the room closed: nothing plays");
     }
 }

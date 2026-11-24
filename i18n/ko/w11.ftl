@@ -365,6 +365,7 @@ w11-invite-title = { $room } 채팅방에 초대
 w11-invite-go = 초대
 w11-invite-inviting = 초대 중...
 w11-invite-invited = 초대됨
+w11-invite-anyway = 무시하고 초대
 w11-verify-user-waiting = { $user } 의 승인을 기다리는 중…
 w11-explore-rooms-title = 방 검색
 w11-explore-rooms-search-label = 방 검색

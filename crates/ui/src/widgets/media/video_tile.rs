@@ -10,8 +10,9 @@
 use std::time::Duration;
 
 use iced::alignment::{Horizontal, Vertical};
-use iced::widget::{button, container, stack, text};
-use iced::{Element, Length, Theme};
+use iced::widget::image::Handle;
+use iced::widget::{button, container, image, stack, text};
+use iced::{ContentFit, Element, Length, Theme};
 
 use super::image::ImageView;
 use crate::theme;
@@ -27,12 +28,30 @@ pub fn video_tile<'a, M: Clone + 'a>(
     duration: Option<Duration>,
     on_play: Option<M>,
 ) -> Element<'a, M> {
+    video_tile_with_frame(thumbnail, None, duration, on_play)
+}
+
+/// The video tile as [`video_tile`], but `frame` (the current frame of a video playing inline)
+/// is drawn in place of the thumbnail when given.
+pub fn video_tile_with_frame<'a, M: Clone + 'a>(
+    thumbnail: &'a ImageView,
+    frame: Option<&Handle>,
+    duration: Option<Duration>,
+    on_play: Option<M>,
+) -> Element<'a, M> {
     let tokens = theme::active();
     let on_video = tokens.colors.text_on_solid_primary;
     let size = tokens.font.size_body_sm;
     let space = tokens.space.x2;
 
-    let picture = thumbnail.view::<M>(None);
+    let picture: Element<'a, M> = match frame {
+        Some(frame) => image(frame.clone())
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .content_fit(ContentFit::Contain)
+            .into(),
+        None => thumbnail.view::<M>(None),
+    };
     let mark = container(icon::<M>(Icon::Play, PLAY_SIZE, on_video))
         .width(Length::Fill)
         .height(Length::Fill)

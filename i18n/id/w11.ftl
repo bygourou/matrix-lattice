@@ -364,6 +364,7 @@ w11-invite-title = Undang ke { $room }
 w11-invite-go = Undang
 w11-invite-inviting = Mengundang…
 w11-invite-invited = Diundang
+w11-invite-anyway = Undang saja
 w11-verify-user-waiting = Menunggu untuk { $user } untuk menerima…
 w11-explore-rooms-title = Jelajahi ruangan
 w11-explore-rooms-search-label = Cari ruangan

@@ -108,6 +108,30 @@ pub(super) async fn search_users(request: RequestId, term: String, limit: u64, c
     }
 }
 
+/// Looks up a user's profile; answers `RoomsEvt::UserProfile` when it is there, else the reported
+/// failure (the server answers `NotFound` for an unknown account).
+pub(super) async fn user_profile(request: RequestId, user: UserId, ctx: &CoreCtx) {
+    let outcome = fetch_profile(&user, ctx).await;
+    match outcome {
+        Ok(()) => ctx.emit(Event::Rooms(RoomsEvt::UserProfile { request, user })),
+        Err(err) => {
+            tracing::warn!(error = %err, "user profile lookup failed");
+            report(request, &err, ctx);
+        }
+    }
+}
+
+async fn fetch_profile(user: &UserId, ctx: &CoreCtx) -> Result<(), RoomsError> {
+    let client: Client = ctx.client().ok_or(RoomsError::NotLoggedIn)?;
+    let user = parse_user(user)?;
+    client
+        .account()
+        .fetch_user_profile_of(&user)
+        .await
+        .map(|_| ())
+        .map_err(RoomsError::from_sdk)
+}
+
 /// The member list producer: loads every member once (lazy loading may fetch them), then
 /// resets the list whenever a membership or a power level changes, until the sink closes,
 /// the client changes or the stream ends.
@@ -907,6 +931,66 @@ mod tests {
                     },
                 ],
             }))
+        );
+        h.server.server().verify().await;
+    }
+
+    #[tokio::test]
+    async fn existing_profile_emits_user_profile() {
+        let mut h = harness(json!({})).await;
+        Mock::given(method("GET"))
+            .and(path_regex(r"^/_matrix/client/v3/profile/.*$"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "displayname": "Bob"
+            })))
+            .expect(1)
+            .mount(h.server.server())
+            .await;
+        let request = RequestId::next();
+
+        user_profile(request, UserId::from(BOB), &h.ctx).await;
+
+        let got = await_event(&mut h.rx, TIMEOUT, |evt| {
+            matches!(evt, Event::Rooms(RoomsEvt::UserProfile { request: got, .. }) if *got == request)
+        })
+        .await;
+        assert_eq!(
+            got,
+            Some(Event::Rooms(RoomsEvt::UserProfile {
+                request,
+                user: UserId::from(BOB),
+            }))
+        );
+        h.server.server().verify().await;
+    }
+
+    #[tokio::test]
+    async fn missing_profile_reports_not_found() {
+        let mut h = harness(json!({})).await;
+        Mock::given(method("GET"))
+            .and(path_regex(r"^/_matrix/client/v3/profile/.*$"))
+            .respond_with(ResponseTemplate::new(404).set_body_json(json!({
+                "errcode": "M_NOT_FOUND",
+                "error": "Profile not found"
+            })))
+            .expect(1)
+            .mount(h.server.server())
+            .await;
+        let request = RequestId::next();
+
+        user_profile(request, UserId::from("@ghost:localhost"), &h.ctx).await;
+
+        let got = await_event(&mut h.rx, TIMEOUT, |evt| {
+            matches!(evt, Event::Error { area: Area::Rooms, request: Some(got), .. } if *got == request)
+        })
+        .await;
+        assert_eq!(
+            got,
+            Some(Event::Error {
+                area: Area::Rooms,
+                request: Some(request),
+                kind: ErrorKind::NotFound,
+            })
         );
         h.server.server().verify().await;
     }
