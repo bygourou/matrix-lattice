@@ -206,6 +206,7 @@ w11-room-settings-preview-description = Umožněte lidem prohlédnout si váš p
 w11-space-settings-title = Nastavení - { $name }
 w11-action-forward = Přeposlat
 w11-action-pin = Připnout
+w11-action-unpin = Odepnout
 w11-action-view-source = Zobrazit zdroj
 w11-action-report = Nahlásit
 w11-action-edit-history = Klikněte pro zobrazení úprav

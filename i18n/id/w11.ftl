@@ -203,6 +203,7 @@ w11-room-settings-preview-description = Memungkinkan orang-orang untuk memperlih
 w11-space-settings-title = Pengaturan — { $name }
 w11-action-forward = Teruskan
 w11-action-pin = Sematkan
+w11-action-unpin = Lepaskan Pin
 w11-action-view-source = Tampilkan Sumber
 w11-action-report = Laporkan
 w11-action-edit-history = Klik untuk melihat editan

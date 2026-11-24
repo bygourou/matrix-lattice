@@ -163,6 +163,7 @@ w11-room-settings-preview = Peržiūrėti erdvę
 w11-room-settings-preview-description = Leisti žmonėms peržiūrėti jūsų erdvę prieš prisijungiant.
 w11-action-forward = Persiųsti
 w11-action-pin = Prisegti
+w11-action-unpin = Atsegti
 w11-action-view-source = Peržiūrėti šaltinį
 w11-action-edit-history = Spustelėkite kad peržiūrėti pakeitimus
 w11-forward-title = Persiųsti žinutę

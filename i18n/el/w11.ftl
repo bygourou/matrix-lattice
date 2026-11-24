@@ -190,6 +190,7 @@ w11-room-settings-preview-description = Επιτρέψτε στους χρήστ
 w11-space-settings-title = Ρυθμίσεις - { $name }
 w11-action-forward = Προώθηση
 w11-action-pin = Καρφίτσα
+w11-action-unpin = Ξεκαρφίτσωμα
 w11-action-view-source = Προβολή κώδικα
 w11-action-report = Αναφορά
 w11-action-edit-history = Κάντε κλικ για να δείτε τις τροποποιήσεις

@@ -206,6 +206,7 @@ w11-room-settings-preview-description = A tér előnézetének engedélyezése a
 w11-space-settings-title = Beállítások – { $name }
 w11-action-forward = Továbbítás
 w11-action-pin = Kitűzés
+w11-action-unpin = Leszedés
 w11-action-view-source = Forrás megjelenítése
 w11-action-report = Jelentés
 w11-action-edit-history = Szerkesztési előzmények megtekintése

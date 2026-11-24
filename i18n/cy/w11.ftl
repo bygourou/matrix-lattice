@@ -203,6 +203,7 @@ w11-room-settings-preview-description = Caniatáu i bobl gael rhagolwg o'ch gofo
 w11-space-settings-title = Gosodiadau - { $name }
 w11-action-forward = Ymlaen
 w11-action-pin = Pinio
+w11-action-unpin = Dadbinio
 w11-action-view-source = Gweld Ffynhonnell
 w11-action-report = Adrodd
 w11-action-edit-history = Cliciwch i weld golygiadau

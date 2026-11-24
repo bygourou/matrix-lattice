@@ -197,6 +197,7 @@ w11-room-settings-preview-description = Permetti a chiunque di vedere l'anteprim
 w11-space-settings-title = Impostazioni - { $name }
 w11-action-forward = Inoltra
 w11-action-pin = Spillo
+w11-action-unpin = Sblocca
 w11-action-view-source = Visualizza sorgente
 w11-action-report = Segnala
 w11-action-edit-history = Clicca per vedere le modifiche

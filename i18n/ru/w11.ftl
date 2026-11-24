@@ -205,6 +205,7 @@ w11-room-settings-preview-description = Дайте людям возможнос
 w11-space-settings-title = Настройки — { $name }
 w11-action-forward = Переслать
 w11-action-pin = Закрепить
+w11-action-unpin = Открепить
 w11-action-view-source = Исходный код
 w11-action-report = Сообщить
 w11-action-edit-history = Просмотреть историю изменений

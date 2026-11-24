@@ -206,6 +206,7 @@ w11-room-settings-preview-description = Omogućite osobama da pregledaju vaš pr
 w11-space-settings-title = Postavke – { $name }
 w11-action-forward = Proslijedi
 w11-action-pin = Prikvači
+w11-action-unpin = Otkvači
 w11-action-view-source = Prikaži izvor
 w11-action-report = Prijavi
 w11-action-edit-history = Prikaži povijest uređivanja

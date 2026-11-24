@@ -164,6 +164,7 @@ w11-room-settings-preview = Vista previa do Espazo
 w11-room-settings-preview-description = Permitir que sexa visible o espazo antes de unirte a el.
 w11-space-settings-title = Axustes - { $name }
 w11-action-forward = Reenviar
+w11-action-unpin = Desafixar
 w11-action-view-source = Ver fonte
 w11-action-report = Denunciar
 w11-action-edit-history = Preme para ver as edicións

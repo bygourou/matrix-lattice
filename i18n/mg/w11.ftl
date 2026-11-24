@@ -196,6 +196,7 @@ w11-room-settings-preview-description = Avelao ny olona hijery ny toerana misy a
 w11-space-settings-title = Fikirana -{ $name }
 w11-action-forward = Teo aloa
 w11-action-pin = Hahantona
+w11-action-unpin = Avela
 w11-action-view-source = Ijery loharano nopoirany
 w11-action-report = TATITRA
 w11-action-edit-history = Kitiho raha hijery ny fanovana

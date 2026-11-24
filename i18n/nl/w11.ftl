@@ -173,6 +173,7 @@ w11-room-settings-preview-description = Personen toestaan een voorvertoning van 
 w11-space-settings-title = Instellingen - { $name }
 w11-action-forward = Doorsturen
 w11-action-pin = Vastmaken
+w11-action-unpin = Losmaken
 w11-action-view-source = Bron bekijken
 w11-action-report = Melden
 w11-action-edit-history = Klik om bewerkingen te zien

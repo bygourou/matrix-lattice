@@ -189,6 +189,7 @@ w11-room-settings-preview-description = Lejojini personat të parashohin hapësi
 w11-space-settings-title = Rregullime - { $name }
 w11-action-forward = Përcille
 w11-action-pin = Fiksoje
+w11-action-unpin = Shfiksoje
 w11-action-view-source = Shihini Burimin
 w11-action-report = Raportoje
 w11-action-edit-history = Klikoni që të shihni përpunime

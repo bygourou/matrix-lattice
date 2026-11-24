@@ -200,6 +200,7 @@ w11-room-settings-preview-description = İnsanların katılmadan önce alanını
 w11-space-settings-title = Ayarlar - { $name }
 w11-action-forward = İleri
 w11-action-pin = PIN Kodu
+w11-action-unpin = Sabitlemeyi kaldır
 w11-action-view-source = Kaynağı Görüntüle
 w11-action-report = Şikayet et
 w11-action-edit-history = Düzenlemeleri görmek için tıkla

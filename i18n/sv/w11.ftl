@@ -206,6 +206,7 @@ w11-room-settings-preview-description = Låt personer förhandsgranska ditt utry
 w11-space-settings-title = Inställningar - { $name }
 w11-action-forward = Vidarebefordra
 w11-action-pin = Häftstift
+w11-action-unpin = Avfäst
 w11-action-view-source = Visa källa
 w11-action-report = Rapportera
 w11-action-edit-history = Visa redigeringshistorik

@@ -186,6 +186,7 @@ w11-room-settings-preview-description = 参加する前にスペースのプレ�
 w11-space-settings-title = 設定 - { $name }
 w11-action-forward = 転送
 w11-action-pin = ピン
+w11-action-unpin = ピン留めを外す
 w11-action-view-source = ソースコードを表示
 w11-action-report = 報告
 w11-action-edit-history = クリックすると変更履歴を表示

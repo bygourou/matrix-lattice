@@ -72,6 +72,19 @@ pub fn view(state: &State) -> Element<'_, Message> {
         Step::Done(Finished::Recovered) => {
             vec![line(t!("w6-recovery-accepted")), actions(vec![close(true)])]
         }
+        // The backup is unlocked, but this device is not cross-signed: the reset warning (the
+        // same entry as "Can't confirm?") is the way out, before its destructive button.
+        Step::Done(Finished::RecoveredUnverified) => vec![
+            line(t!("w11-recovery-unverified")),
+            actions(vec![
+                button::secondary(
+                    &t!("w11-recovery-unverified-reset"),
+                    Some(Message::CantConfirm),
+                )
+                .into(),
+                close(false),
+            ]),
+        ],
         Step::Done(Finished::Reset) => {
             vec![
                 line(t!("w6-recovery-reset-done")),

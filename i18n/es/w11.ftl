@@ -192,6 +192,7 @@ w11-room-settings-preview-description = Permitir que se pueda ver una vista prev
 w11-space-settings-title = Ajustes - { $name }
 w11-action-forward = Reenviar
 w11-action-pin = Fijar
+w11-action-unpin = Desprender
 w11-action-view-source = Ver fuente
 w11-action-report = Denunciar
 w11-action-edit-history = Haz clic para ver las ediciones

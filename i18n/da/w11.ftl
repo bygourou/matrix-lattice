@@ -198,6 +198,7 @@ w11-room-settings-preview-description = Tillad andre at få forhåndsvist din kl
 w11-space-settings-title = Indstillinger - { $name }
 w11-action-forward = Videresend
 w11-action-pin = Fastgør
+w11-action-unpin = Frigør
 w11-action-view-source = Se Kilde
 w11-action-report = Anmeld
 w11-action-edit-history = Klik for at se redigeringer

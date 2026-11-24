@@ -146,6 +146,7 @@ w11-room-settings-preview-description = Povigi personojn antaŭrigardi vian aron
 w11-space-settings-title = Agordoj – { $name }
 w11-action-forward = Plusendi
 w11-action-pin = Pinglo
+w11-action-unpin = Malfiksi
 w11-action-view-source = Vidi fonton
 w11-action-report = Raporti
 w11-action-edit-history = Klaku por vidi redaktojn

@@ -206,6 +206,7 @@ w11-room-settings-preview-description = 스페이스에 참여하기 전에 미�
 w11-space-settings-title = 설정 -{ $name }
 w11-action-forward = 전달
 w11-action-pin = 핀
+w11-action-unpin = 고정 해제
 w11-action-view-source = 소스 보기
 w11-action-report = 보고
 w11-action-edit-history = 편집 내용을 보려면 클릭하세요

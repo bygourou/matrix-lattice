@@ -88,7 +88,7 @@ pub fn view(state: &State) -> Element<'_, Message> {
         ],
         // Recovery steps are rendered by `recovery`; `Idle` shows nothing.
         Step::Idle
-        | Step::Done(Finished::Recovered | Finished::Reset)
+        | Step::Done(Finished::Recovered | Finished::RecoveredUnverified | Finished::Reset)
         | Step::EnterKey { .. }
         | Step::RecoveryWorking
         | Step::ShowKey

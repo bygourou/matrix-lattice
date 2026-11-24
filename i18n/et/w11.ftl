@@ -206,6 +206,7 @@ w11-room-settings-preview-description = Luba huvilistel enne liitumist näha kog
 w11-space-settings-title = Seadistused - { $name }
 w11-action-forward = Edasta
 w11-action-pin = Tõsta esile
+w11-action-unpin = Eemalda esiletõstmine
 w11-action-view-source = Vaata lähtekoodi
 w11-action-report = Teata sisust
 w11-action-edit-history = Muudatuste nägemiseks klõpsi

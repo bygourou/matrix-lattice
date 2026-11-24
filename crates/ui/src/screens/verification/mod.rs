@@ -157,6 +157,9 @@ enum Finished {
     Verified,
     /// The recovery key was accepted: secrets imported.
     Recovered,
+    /// The recovery key unlocked the backup, but this device is still not cross-signed: the
+    /// key storage does not match the account's current identity. Offers the identity reset.
+    RecoveredUnverified,
     /// The identity was reset.
     Reset,
 }
@@ -248,7 +251,9 @@ impl State {
             Step::Idle => String::new(),
             Step::Sas { .. } => t!("w6-verify-emoji-title"),
             Step::ShowKey => t!("w6-recovery-key-title"),
-            Step::Done(Finished::Recovered) => t!("w6-recovery-enter-title"),
+            Step::Done(Finished::Recovered | Finished::RecoveredUnverified) => {
+                t!("w6-recovery-enter-title")
+            }
             Step::ResetConfirm => t!("w6-recovery-reset-title"),
             _ => entry_title(self.entry.as_ref()),
         }
@@ -337,7 +342,9 @@ impl State {
             | Step::ResetPassword { .. }
             | Step::ResetBrowser
             | Step::ResetConfirm
-            | Step::Done(Finished::Recovered | Finished::Reset) => recovery::view(self),
+            | Step::Done(Finished::Recovered | Finished::RecoveredUnverified | Finished::Reset) => {
+                recovery::view(self)
+            }
             _ => device::view(self),
         }
     }
@@ -419,6 +426,11 @@ impl State {
                 self.pending = None;
                 self.key_input.clear();
                 self.step = Step::Done(Finished::Recovered);
+            }
+            CryptoEvt::RecoveredUnverified { request } if self.pending == Some(*request) => {
+                self.pending = None;
+                self.key_input.clear();
+                self.step = Step::Done(Finished::RecoveredUnverified);
             }
             CryptoEvt::IdentityResetNeedsPassword { request } if self.pending == Some(*request) => {
                 self.step = Step::ResetPassword { rejected: false };
@@ -1445,6 +1457,57 @@ mod tests {
         state.on_event(&Event::Crypto(CryptoEvt::Recovered { request }));
         assert!(matches!(state.step, Step::Done(Finished::Recovered)));
         assert_eq!(state.title(), t!("w6-recovery-enter-title"));
+    }
+
+    #[test]
+    fn recovered_unverified_ends_in_its_own_step() {
+        let mut state = State::default();
+        state.start(Entry::EnterRecoveryKey);
+        let _ = state.update(Message::RecoveryKeyChanged(SecretString::from(KEY)));
+        let _ = state.update(Message::SubmitRecoveryKey);
+        let request = queued_request(&mut state);
+        state.on_event(&Event::Crypto(CryptoEvt::RecoveredUnverified { request }));
+        assert!(matches!(
+            state.step,
+            Step::Done(Finished::RecoveredUnverified)
+        ));
+        assert!(state.pending.is_none());
+        assert!(state.key_input.is_empty());
+        assert_eq!(state.title(), t!("w6-recovery-enter-title"));
+        assert!(state.take_outbox().is_empty());
+    }
+
+    #[test]
+    fn recovered_unverified_for_another_request_is_ignored() {
+        let mut state = State::default();
+        state.start(Entry::EnterRecoveryKey);
+        let _ = state.update(Message::RecoveryKeyChanged(SecretString::from(KEY)));
+        let _ = state.update(Message::SubmitRecoveryKey);
+        let _ = queued_request(&mut state);
+        state.on_event(&Event::Crypto(CryptoEvt::RecoveredUnverified {
+            request: RequestId::next(),
+        }));
+        assert!(matches!(state.step, Step::EnterKey { problem: None }));
+    }
+
+    #[test]
+    fn recovered_unverified_reset_goes_through_the_reset_warning() {
+        let mut state = State::default();
+        state.start(Entry::EnterRecoveryKey);
+        let _ = state.update(Message::RecoveryKeyChanged(SecretString::from(KEY)));
+        let _ = state.update(Message::SubmitRecoveryKey);
+        let request = queued_request(&mut state);
+        state.on_event(&Event::Crypto(CryptoEvt::RecoveredUnverified { request }));
+        // The reset button sends the same message as "Can't confirm?": the warning comes first.
+        let _ = state.update(Message::CantConfirm);
+        assert!(matches!(state.step, Step::ResetConfirm));
+        assert!(state.take_outbox().is_empty());
+        let _ = state.update(Message::ConfirmReset);
+        assert!(matches!(
+            state.take_outbox().as_slice(),
+            [Command::Crypto(CryptoCmd::ResetIdentity { .. })]
+        ));
+        assert!(matches!(state.step, Step::ResetWorking));
     }
 
     #[test]

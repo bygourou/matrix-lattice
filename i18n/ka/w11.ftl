@@ -170,6 +170,7 @@ w11-room-settings-preview = გადახედვის სივრცე
 w11-room-settings-preview-description = ნება მიეცით ხალხს, გადახედონ თქვენს სივრცეს, სანამ შეუერთდებიან.
 w11-action-forward = გადაგზავნა
 w11-action-pin = $
+w11-action-unpin = ჩამაგრების მოხსნა
 w11-action-view-source = Წყაროს ნახვა
 w11-action-report = მოხსენება
 w11-action-edit-history = დააწკაპუნეთ რედაქტირების სანახავად

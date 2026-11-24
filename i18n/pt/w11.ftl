@@ -200,6 +200,7 @@ w11-room-settings-preview-description = Permite que as pessoas visualizem o teu 
 w11-space-settings-title = Configurações - { $name }
 w11-action-forward = Encaminhar
 w11-action-pin = Fixar
+w11-action-unpin = Desafixar
 w11-action-view-source = Ver a fonte
 w11-action-report = Relatório
 w11-action-edit-history = Clica para ver as edições

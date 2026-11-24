@@ -416,6 +416,7 @@ w11-spaces-move-down = Move down
 # timeline|context_menu|view_source and report_content|*.
 w11-action-forward = Forward
 w11-action-pin = Pin
+w11-action-unpin = Unpin
 w11-action-view-source = View source
 w11-action-report = Report
 w11-action-edit-history = View edit history
@@ -1015,3 +1016,6 @@ w11-auth-qr-unsupported = This homeserver does not support QR code sign-in
 w11-auth-qr-wrong-code = The code didn't match
 w11-room-list-filters-show = Show all filters
 w11-room-list-filters-hide = Show fewer filters
+# Recovery key accepted, but this session is still not verified (key storage out of sync).
+w11-recovery-unverified = Your recovery key unlocked your message history, but this session could not be verified: the key storage is out of sync with your account's current identity.
+w11-recovery-unverified-reset = Reset identity

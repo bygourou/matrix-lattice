@@ -200,6 +200,7 @@ w11-room-settings-preview-description = Թույլատրել մարդկանց ն
 w11-space-settings-title = Կարգավորումներ - { $name }
 w11-action-forward = Առաջ
 w11-action-pin = Քորոց
+w11-action-unpin = Ապաամրացնել
 w11-action-view-source = Դիտել աղբյուրը
 w11-action-report = Բողոք
 w11-action-edit-history = Սեղմեք՝ փոփոխությունները դիտելու համար
