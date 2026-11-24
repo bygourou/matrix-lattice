@@ -146,7 +146,6 @@ w11-preferences-markdown = Markdown engedélyezése
 w11-preferences-suggest-emoji = Emodzsik gépelés közbeni felajánlásának bekapcsolása
 w11-preferences-ctrl-enter = Ctrl + Enter használata az üzenet elküldéséhez
 w11-preferences-surround = Kijelölt szöveg körülvétele speciális karakterek beírásakor
-w11-preferences-stickers = Matricák gomb megjelenítése
 w11-preferences-trailing-colon = Záró kettőspont beszúrása egy felhasználó üzenet elején való megemlítésekor
 w11-preferences-section-code = Kódblokkok
 w11-preferences-syntax-detect = Nyelv automatikus felismerése a szintaxiskiemeléshez

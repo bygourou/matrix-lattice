@@ -146,7 +146,6 @@ w11-preferences-markdown = Omogući Markdown
 w11-preferences-suggest-emoji = Omogući prijedloge emotikona tijekom tipkanja
 w11-preferences-ctrl-enter = Koristite Ctrl + Enter za slanje message
 w11-preferences-surround = Okruži odabrani tekst prilikom tipkanja posebnih znakova
-w11-preferences-stickers = Gumb za prikaz naljepnica
 w11-preferences-trailing-colon = Umetni dvotočku nakon što spominjanja korisnika na početku poruke
 w11-preferences-section-code = Blokovi koda
 w11-preferences-syntax-detect = Omogući automatsko otkrivanje jezika za isticanje sintakse

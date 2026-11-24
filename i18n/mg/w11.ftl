@@ -139,7 +139,6 @@ w11-preferences-markdown = Alefaso ny Markdown
 w11-preferences-suggest-emoji = Alefaso ny soso-kevitra Emoji rehefa manoratra
 w11-preferences-ctrl-enter = Ampiasao Ctrl + Enter raha handefa hafatra
 w11-preferences-surround = Manodidina ny lahatsoratra voafantina rehefa manoratra tarehintsoratra manokana
-w11-preferences-stickers = Asehoy ny bokotra an-tsary
 w11-preferences-trailing-colon = Ampidiro tsangambato aoriana aorian'ny fiteny mpampiasa eo am-piandohany hafatra
 w11-preferences-section-code = Sakana kaody
 w11-preferences-syntax-detect = Alefaso ny fitadiavana fiteny mandeha ho azy amin'ny fanasongadinana syntaxe

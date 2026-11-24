@@ -142,7 +142,6 @@ w11-preferences-auto-emoji = Korvaa automaattisesti teksimuotoiset emojit
 w11-preferences-markdown = Ota Markdown käyttöön
 w11-preferences-suggest-emoji = Näytä emoji-ehdotuksia kirjoittaessa
 w11-preferences-ctrl-enter = Ctrl + Enter lähettää viestin
-w11-preferences-stickers = Näytä tarrapainike
 w11-preferences-trailing-colon = Lisää kaksoispiste käyttäjän maininnan perään viestin alussa
 w11-preferences-section-code = Koodilohkot
 w11-preferences-syntax-detect = Ota automaattinen kielentunnistus käyttöön syntaksikorostusta varten

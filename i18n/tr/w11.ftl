@@ -143,7 +143,6 @@ w11-preferences-markdown = İşaretlemeyi Etkinleştir
 w11-preferences-suggest-emoji = Yazarken Emoji önerilerini aç
 w11-preferences-ctrl-enter = Mesaj göndermek için Ctrl + Enter tuşlarını kullanın
 w11-preferences-surround = Özel karakterler yazarken seçili metni çevrele
-w11-preferences-stickers = Çıkartma tuşunu göster
 w11-preferences-trailing-colon = Mesajın başında kullanıcı etiketlerinden sonra iki nokta üst üste ekle
 w11-preferences-section-code = Kod blokları
 w11-preferences-syntax-detect = Sözdizimi vurgulama için otomatik dil algılamayı etkinleştir

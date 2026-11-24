@@ -146,7 +146,6 @@ w11-preferences-markdown = Povoliť funkciu Markdown
 w11-preferences-suggest-emoji = Umožniť automatické návrhy emotikonov počas písania
 w11-preferences-ctrl-enter = Použiť Ctrl + Enter na odoslanie správy
 w11-preferences-surround = Obklopiť vybraný text pri písaní špeciálnych znakov
-w11-preferences-stickers = Zobraziť tlačidlo nálepiek
 w11-preferences-trailing-colon = Vložiť na koniec dvojbodku za zmienkou používateľa na začiatku správy
 w11-preferences-section-code = Bloky kódu
 w11-preferences-syntax-detect = Povoliť automatickú detekciu jazyka pre zvýraznenie syntaxe

@@ -108,7 +108,6 @@ w11-preferences-auto-emoji = Memfare anstataŭigi tekstajn mienetojn
 w11-preferences-suggest-emoji = Ŝalti proponojn de bildsignoj dum tajpado
 w11-preferences-ctrl-enter = Sendu mesaĝon per stirklavo (Ctrl) + eniga klavo
 w11-preferences-surround = Ĉirkaŭi elektitan tekston dum tajpado de specialaj signoj
-w11-preferences-stickers = Butono por montri glumarkojn
 w11-preferences-section-code = Kodujoj
 w11-preferences-syntax-detect = Ŝalti memagan rekonon de lingvo por sintaksa markado
 w11-preferences-expand-code = Implicite etendi kodujojn

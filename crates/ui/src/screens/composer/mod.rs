@@ -445,6 +445,9 @@ pub enum Intent {
     /// A message of an external source, from its popover or its settings: the app hands it to
     /// the source.
     External(extras::Message),
+    /// A message or files were sent from the room composer, and the Scroll to bottom on send
+    /// switch is on: the app scrolls the room timeline to its end. Not pushed for a thread.
+    Sent,
 }
 
 impl State {
@@ -771,6 +774,7 @@ impl State {
     pub fn set_prefs(&mut self, prefs: DisplayPrefs) {
         let old = std::mem::replace(&mut self.prefs, prefs);
         self.editor.set_ctrl_enter_to_send(prefs.ctrl_enter_to_send);
+        self.editor.set_surround_with(prefs.surround_with);
         self.autocomplete.set_emoji_suggestions(prefs.suggest_emoji);
         // Turning the emoji suggestions off may close the popup: the editor must stop routing
         // its keys to it, or Enter would be swallowed.
@@ -2156,6 +2160,7 @@ impl State {
             Mode::Reply { event, .. } if body.is_empty() => Some(event.clone()),
             _ => None,
         };
+        let sends = !body.is_empty() || !attachments.is_empty();
         if !body.is_empty() {
             let emoticons = self.emoticons_in(&body);
             let command = self.message(room.clone(), body, format, kind, emoticons);
@@ -2168,6 +2173,9 @@ impl State {
             } else {
                 self.send_attachments(&room, attachments, reply_to);
             }
+        }
+        if sends && self.thread.is_none() && self.prefs.scroll_to_bottom_on_send {
+            self.intents.push(Intent::Sent);
         }
         // The message replaces the draft it was written in. An edit never had one.
         if !matches!(self.mode, Mode::Edit { .. }) {
@@ -2791,6 +2799,16 @@ mod tests {
         let _ = state.update(Message::Send);
     }
 
+    /// The intents taken, without the [`Intent::Sent`] of a send (the scroll to bottom on send
+    /// is on by default): the tests below look at the other intents.
+    fn other_intents(state: &mut State) -> Vec<Intent> {
+        state
+            .take_intents()
+            .into_iter()
+            .filter(|intent| !matches!(intent, Intent::Sent))
+            .collect()
+    }
+
     /// The timeline commands in the outbox, typing notices included.
     fn timeline(state: &mut State) -> Vec<TimelineCmd> {
         state
@@ -2843,6 +2861,26 @@ mod tests {
         assert_eq!(*format, TextFormat::Markdown);
         assert_eq!(*kind, TextKind::Text);
         assert!(state.editor.is_empty());
+    }
+
+    #[test]
+    fn a_send_asks_for_the_scroll_to_bottom_only_when_the_switch_is_on() {
+        let mut state = open();
+        state.set_prefs(DisplayPrefs {
+            scroll_to_bottom_on_send: true,
+            ..DisplayPrefs::default()
+        });
+        type_text(&mut state, "hello");
+        send(&mut state);
+        assert!(matches!(state.take_intents().as_slice(), [Intent::Sent]));
+
+        state.set_prefs(DisplayPrefs {
+            scroll_to_bottom_on_send: false,
+            ..DisplayPrefs::default()
+        });
+        type_text(&mut state, "again");
+        send(&mut state);
+        assert!(state.take_intents().is_empty());
     }
 
     #[test]
@@ -3183,7 +3221,7 @@ mod tests {
             ),
             "{cmds:?}"
         );
-        assert!(state.take_intents().is_empty());
+        assert!(other_intents(&mut state).is_empty());
         assert!(state.editor.attachments().is_empty());
     }
 
@@ -3696,7 +3734,7 @@ mod tests {
             request: Some(request),
             kind: ErrorKind::Other("file too large: 60 MiB, the limit is 50 MiB".to_owned()),
         });
-        let intents = state.take_intents();
+        let intents = other_intents(&mut state);
         assert!(
             matches!(
                 intents.as_slice(),
@@ -3722,7 +3760,7 @@ mod tests {
             request: Some(request),
             kind: ErrorKind::Other("late".to_owned()),
         });
-        assert!(state.take_intents().is_empty());
+        assert!(other_intents(&mut state).is_empty());
     }
 
     #[test]

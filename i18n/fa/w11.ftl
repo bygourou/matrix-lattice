@@ -102,7 +102,6 @@ w11-preferences-auto-emoji = متن ساده را به صورت خودکار ب�
 w11-preferences-markdown = Markdown را فعال کن
 w11-preferences-suggest-emoji = پیشنهاد دادن شکلک‌ها هنگام تایپ‌کردن را فعال کن
 w11-preferences-ctrl-enter = استفاده از Ctrl + Enter برای ارسال پیام
-w11-preferences-stickers = نمایش دکمه‌ی استکیر
 w11-preferences-syntax-detect = فعال‌سازی تشخیص خودکار زبان برای پررنگ‌سازی نحوی
 w11-preferences-expand-code = بلاک‌های کد را به صورت پیش‌فرض کامل نشان بده
 w11-preferences-line-numbers = شماره‌ی خط‌ها را در بلاک‌های کد نمایش بده

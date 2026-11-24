@@ -135,7 +135,6 @@ w11-preferences-markdown = Bật đánh dấu
 w11-preferences-suggest-emoji = Cho phép gợi ý Emoji khi đánh máy
 w11-preferences-ctrl-enter = Sử dụng Ctrl + Enter để gửi tin nhắn
 w11-preferences-surround = Bao quanh văn bản đã chọn khi nhập các ký tự đặc biệt
-w11-preferences-stickers = Hiển thị nút sticker cảm xúc
 w11-preferences-trailing-colon = Chèn dấu hai chấm phía sau các đề cập người dùng ở đầu một tin nhắn
 w11-preferences-section-code = Khối mã
 w11-preferences-syntax-detect = Bật chức năng tự động xác định ngôn ngữ đẻ hiển thị quy tắc

@@ -114,7 +114,6 @@ w11-preferences-markdown = Įjungti Markdown
 w11-preferences-suggest-emoji = Įjungti Jaustukų pasiūlymus rašant
 w11-preferences-ctrl-enter = Naudokite Ctrl + Enter žinutės išsiuntimui
 w11-preferences-surround = Apvesti pasirinktą tekstą rašant specialiuosius simbolius
-w11-preferences-stickers = Rodyti lipdukų mygtuką
 w11-preferences-trailing-colon = Įterpti dvitaškį po naudotojo paminėjimų žinutės pradžioje
 w11-preferences-section-code = Kodo blokai
 w11-preferences-syntax-detect = Įjungti automatinį kalbos aptikimą sintaksės paryškinimui

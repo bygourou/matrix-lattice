@@ -28,6 +28,8 @@ pub enum Action {
     Settings,
     /// Opens the report dialog of the room (it can also leave the room).
     Report,
+    /// Opens the developer tools dialog of the room. Offered in developer mode only.
+    DevTools,
     /// Leaves the room, after a confirmation.
     Leave,
 }
@@ -38,8 +40,9 @@ pub(super) fn offers_menu(room: &RoomSummary) -> bool {
     room.membership == Membership::Joined
 }
 
-/// The menu of `room`, `None` when the room has no entries (see [`offers_menu`]).
-pub(super) fn items(room: &RoomSummary) -> Option<Menu<Message>> {
+/// The menu of `room`, `None` when the room has no entries (see [`offers_menu`]). The developer
+/// tools entry is listed when `developer_mode` is on (the Developer mode switch).
+pub(super) fn items(room: &RoomSummary, developer_mode: bool) -> Option<Menu<Message>> {
     if !offers_menu(room) {
         return None;
     }
@@ -78,16 +81,20 @@ pub(super) fn items(room: &RoomSummary) -> Option<Menu<Message>> {
         on_select: Some(Message::MenuAction(room.id.clone(), action)),
         destructive,
     };
-    Some(Menu::new(vec![
+    let mut items = vec![
         entry(read_label, read_action, false),
         entry(favourite_label, favourite_action, false),
         entry(low_label, low_action, false),
         entry(t!("w11-room-list-menu-copy-link"), Action::CopyLink, false),
         entry(t!("w11-room-list-menu-settings"), Action::Settings, false),
         entry(t!("w11-room-list-menu-report"), Action::Report, true),
-        Item::Separator,
-        entry(t!("w6-room-list-menu-leave"), Action::Leave, true),
-    ]))
+    ];
+    if developer_mode {
+        items.push(entry(t!("w11-devtools-title"), Action::DevTools, false));
+    }
+    items.push(Item::Separator);
+    items.push(entry(t!("w6-room-list-menu-leave"), Action::Leave, true));
+    Some(Menu::new(items))
 }
 
 /// The entries of `menu` as entries of the app: each message is wrapped as

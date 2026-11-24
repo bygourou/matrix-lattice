@@ -134,7 +134,6 @@ w11-preferences-markdown = マークダウンを有効にする
 w11-preferences-suggest-emoji = 入力中に絵文字を提案
 w11-preferences-ctrl-enter = Ctrl+Enterでメッセージを送信
 w11-preferences-surround = 特殊な文字の入力中に、選択した文章を囲む
-w11-preferences-stickers = ステッカーボタンを表示
 w11-preferences-trailing-colon = ユーザーをメンションする際にコロンを挿入
 w11-preferences-section-code = コードブロック
 w11-preferences-syntax-detect = 構文強調表示の自動言語検出を有効にする

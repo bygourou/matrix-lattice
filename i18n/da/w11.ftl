@@ -141,7 +141,6 @@ w11-preferences-markdown = Aktivér Markdown
 w11-preferences-suggest-emoji = Aktiver emoji forslag under indtastning
 w11-preferences-ctrl-enter = Brug Ctrl + Enter til at sende en besked
 w11-preferences-surround = Omring markeret tekst, når du skriver specialtegn
-w11-preferences-stickers = Vis klistermærkeknappen
 w11-preferences-trailing-colon = Indsæt et afsluttende kolon efter brugeromtaler i starten af en meddelelse
 w11-preferences-section-code = Kodeblokke
 w11-preferences-syntax-detect = Aktiver automatisk sprogregistrering for syntaksfremhævning

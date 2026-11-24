@@ -137,7 +137,6 @@ w11-preferences-markdown = Iespējot Markdown
 w11-preferences-suggest-emoji = Iespējot emocijzīmju ieteikumus rakstīšanas laikā
 w11-preferences-ctrl-enter = Lietot Ctrl + Enter ziņas nosūtīšanai
 w11-preferences-surround = Iekļaut iezīmēto tekstu, rakstot speciālās rakstzīmes
-w11-preferences-stickers = Rādīt uzlīmju pogu
 w11-preferences-trailing-colon = Jāievieto beigu kols pēc lietotāja pieminēšanas ziņas sākumā
 w11-preferences-section-code = Koda bloki
 w11-preferences-syntax-detect = Iespējot automātisko valodas noteikšanu sintakses iezīmējumiem

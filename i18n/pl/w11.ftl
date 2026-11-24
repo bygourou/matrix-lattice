@@ -146,7 +146,6 @@ w11-preferences-markdown = Włącz Markdown
 w11-preferences-suggest-emoji = Włącz podpowiedzi Emoji podczas pisania
 w11-preferences-ctrl-enter = Użyj Ctrl + Enter, aby wysłać wiadomość
 w11-preferences-surround = Otocz zaznaczony tekst podczas wpisywania specjalnych znaków
-w11-preferences-stickers = Pokaż przycisk naklejek
 w11-preferences-trailing-colon = Wstawiaj dwukropek po wzmiance użytkownika na początku wiadomości
 w11-preferences-section-code = Bloki kodu
 w11-preferences-syntax-detect = Włącz automatyczne rozpoznawanie języka dla podświetlania składni

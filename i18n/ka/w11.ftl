@@ -118,7 +118,6 @@ w11-preferences-markdown = ჩართეთ Markdown
 w11-preferences-suggest-emoji = აკრეფისას ჩართეთ Emoji შემოთავაზებები
 w11-preferences-ctrl-enter = გამოიყენეთ Ctrl + Enter შეტყობინების გასაგზავნად
 w11-preferences-surround = შერჩეული ტექსტის გარშემორტყმა სპეციალური სიმბოლოების აკრეფისას
-w11-preferences-stickers = სტიკერების ღილაკის ჩვენება
 w11-preferences-trailing-colon = ჩადეთ ბოლო ორწერტილი მას შემდეგ, რაც მომხმარებელი აღნიშნავს შეტყობინების დასაწყისში
 w11-preferences-section-code = კოდის ბლოკები
 w11-preferences-syntax-detect = ჩართეთ ენის ავტომატური ამოცნობა სინტაქსის ხაზგასმისთვის

@@ -147,7 +147,6 @@ w11-preferences-markdown = 启用 Markdown
 w11-preferences-suggest-emoji = 在键入期间启用 Emoji 建议
 w11-preferences-ctrl-enter = 允许按 Ctrl + Enter 发送消息
 w11-preferences-surround = 当键入特殊字符时圈选文字
-w11-preferences-stickers = 显示贴纸按钮
 w11-preferences-trailing-colon = 在位于消息开头的用户提及后插入一个冒号
 w11-preferences-section-code = 代码块
 w11-preferences-syntax-detect = 启用“自动检测编程语言的语法高亮”

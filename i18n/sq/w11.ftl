@@ -135,7 +135,6 @@ w11-preferences-markdown = Aktivizoni Markdown
 w11-preferences-suggest-emoji = Aktivizo sugjerime emoji-sh teksa shtypet
 w11-preferences-ctrl-enter = Që të dërgoni një mesazh përdorni tastet Ctrl + Enter
 w11-preferences-surround = Rrethoje tekstin e përzgjedhur, kur shtypen shenja speciale
-w11-preferences-stickers = Shfaq buton ngjitësish
 w11-preferences-trailing-colon = Fut dy pika pas përmendjesh përdoruesi, në fillim të një mesazhi
 w11-preferences-section-code = Blloqe kodi
 w11-preferences-syntax-detect = Aktivizo pikasje të vetvetishme të gjuhës për theksim sintakse

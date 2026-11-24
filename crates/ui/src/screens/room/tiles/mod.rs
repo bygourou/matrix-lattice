@@ -59,7 +59,7 @@ use crate::widgets::media::video_player::VideoClip;
 use crate::widgets::media::video_tile::video_tile;
 use crate::widgets::media::voice_tile::{VoiceProgress, voice_tile};
 use crate::widgets::menu::{Item, Menu, menu_button};
-use crate::widgets::rich_text::Doc;
+use crate::widgets::rich_text::{Doc, Look};
 use crate::widgets::separator;
 use crate::widgets::time::{ClockFormat, local_zone, now_ms, timeline_time};
 
@@ -744,6 +744,10 @@ impl State {
                 item,
                 event,
                 &|mxc| self.emoji.image(mxc),
+                Look {
+                    big_emoji: self.prefs.big_emoji,
+                    line_numbers: self.prefs.show_code_line_numbers,
+                },
                 tokens,
             ),
             MessageKind::Image(_) => self.picture_or_label(item, event, tokens),

@@ -146,7 +146,6 @@ w11-preferences-markdown = Aktifkan Markdown
 w11-preferences-suggest-emoji = Aktifkan saran emoji saat mengetik
 w11-preferences-ctrl-enter = Gunakan Ctrl + Enter untuk mengirim pesan
 w11-preferences-surround = Kelilingi teks yang dipilih saat mengetik karakter khusus
-w11-preferences-stickers = Tampilkan tombol stiker
 w11-preferences-trailing-colon = Tambahkan sebuah karakter titik dua sesudah sebutan pengguna dari awal pesan
 w11-preferences-section-code = Blok kode
 w11-preferences-syntax-detect = Aktifkan deteksi bahasa otomatis untuk penyorotan sintaks

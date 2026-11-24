@@ -125,7 +125,6 @@ w11-preferences-markdown = Virkja Markdown
 w11-preferences-suggest-emoji = Virkja uppástungur tákna á meðan skrifað er
 w11-preferences-ctrl-enter = Notaðu Ctrl + Enter til að senda skilaboð
 w11-preferences-surround = Umlykja valinn texta þegar sértákn eru skrifuð
-w11-preferences-stickers = Birta límmerkjahnapp
 w11-preferences-trailing-colon = Setja tvípunkt á eftir þar sem minnst er á notanda í upphafi skilaboða
 w11-preferences-section-code = Kóðablokkir
 w11-preferences-syntax-detect = Virkja greiningu á forritunarmálum fyrir málskipunarlitun

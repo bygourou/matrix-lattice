@@ -112,7 +112,6 @@ w11-preferences-markdown = אפשר Markdown
 w11-preferences-suggest-emoji = החל הצעות לסמלים בזמן כתיבה
 w11-preferences-ctrl-enter = השתמש ב Ctrl + Enter על מנת לשלוח הודעה
 w11-preferences-surround = סמן טקסט כאשר מקלידים סמלים מיוחדים
-w11-preferences-stickers = הצג את לחצן המדבקות
 w11-preferences-trailing-colon = הוסף נקודתיים לאחר אזכור המשתמש בתחילת ההודעה
 w11-preferences-section-code = מקטעי קוד
 w11-preferences-syntax-detect = החל זיהוי שפה אוטומטי עבור הדגשת מבנה הכתיבה

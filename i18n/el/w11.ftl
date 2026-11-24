@@ -135,7 +135,6 @@ w11-preferences-markdown = Ενεργοποίηση Markdown
 w11-preferences-suggest-emoji = Ενεργοποιήστε τις προτάσεις Emoji κατά την πληκτρολόγηση
 w11-preferences-ctrl-enter = Χρησιμοποιήστε Ctrl + Enter για να στείλετε ένα μήνυμα
 w11-preferences-surround = Περιτριγυριστείτε το επιλεγμένο κείμενο κατά την πληκτρολόγηση ειδικών χαρακτήρων
-w11-preferences-stickers = Εμφάνιση κουμπιού αυτοκόλλητων
 w11-preferences-trailing-colon = Εισαγάγετε άνω και κάτω τελεία μετά την αναφορά του χρήστη στην αρχή ενός μηνύματος
 w11-preferences-section-code = Μπλοκ κώδικα
 w11-preferences-syntax-detect = Ενεργοποίηση αυτόματης ανίχνευσης γλώσσας για επισήμανση σύνταξης

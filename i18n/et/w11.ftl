@@ -146,7 +146,6 @@ w11-preferences-markdown = Kasuta Markdown-süntaksit
 w11-preferences-suggest-emoji = Näita kirjutamise ajal emoji-soovitusi
 w11-preferences-ctrl-enter = Sõnumi saatmiseks vajuta Ctrl + Enter
 w11-preferences-surround = Erimärkide sisestamisel märgista valitud tekst
-w11-preferences-stickers = Näita kleepsude nuppu
 w11-preferences-trailing-colon = Mainimiste järel näita sõnumi alguses koolonit
 w11-preferences-section-code = Lähtekoodi lõigud
 w11-preferences-syntax-detect = Kasuta süntaksi esiletõstmisel automaatset keeletuvastust

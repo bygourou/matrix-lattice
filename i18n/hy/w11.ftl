@@ -143,7 +143,6 @@ w11-preferences-markdown = Միացնել Markdown
 w11-preferences-suggest-emoji = Միացնել էմոջիների առաջարկները տեքստ գրելու ժամանակ
 w11-preferences-ctrl-enter = Հաղորդագրություն ուղարկելու համար օգտագործեք Ctrl + Enter
 w11-preferences-surround = Հատուկ նիշերի մուտքագրման ժամանակ շրջապատել ընտրված տեքստը
-w11-preferences-stickers = Ցույց տալ ստիկերների կոճակը
 w11-preferences-trailing-colon = Հաղորդագրության սկզբում գտնվող օգտատիրոջ հիշատակումից հետո ավելացնել երկկետ
 w11-preferences-section-code = Կոդի բլոկներ
 w11-preferences-syntax-detect = Միացնել լեզվի ավտոմատ հայտնաբերումը շարահյուսության ընդգծման համար

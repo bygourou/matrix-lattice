@@ -479,7 +479,6 @@ w11-keyboard-action-edit-next = Modifier le message suivant
 w11-keyboard-action-edit-prev = Modifier le message précédent
 w11-keyboard-action-history-next = Message suivant dans l’historique
 w11-keyboard-action-history-prev = Message précédent dans l’historique
-w11-keyboard-action-sticker-picker = Afficher le sélecteur d’autocollants
 w11-keyboard-action-toggle-mic = Activer ou désactiver le micro pendant un appel
 w11-keyboard-action-toggle-webcam = Activer ou désactiver la caméra pendant un appel
 w11-keyboard-action-arrow-left = Flèche gauche

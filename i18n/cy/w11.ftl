@@ -146,7 +146,6 @@ w11-preferences-markdown = Galluogi Markdown
 w11-preferences-suggest-emoji = Galluogi awgrymiadau Emoji wrth deipio
 w11-preferences-ctrl-enter = Defnyddio Ctrl + Enter i anfon neges
 w11-preferences-surround = Amgylchynu testun dethol wrth deipio nodau arbennig
-w11-preferences-stickers = Dangos botwm sticeri
 w11-preferences-trailing-colon = Mewnosod colon sy'n llusgo ar ôl i'r defnyddiwr sôn amdano ar ddechrau neges
 w11-preferences-section-code = Blociau cod
 w11-preferences-syntax-detect = Galluogi canfod iaith yn awtomatig ar gyfer amlygu cystrawen

@@ -140,7 +140,6 @@ w11-preferences-markdown = 啟用 Markdown
 w11-preferences-suggest-emoji = 啟用在打字時出現表情符號建議
 w11-preferences-ctrl-enter = 使用 Ctrl + Enter 來傳送訊息
 w11-preferences-surround = 輸入特殊字元時，圍繞選取的文字
-w11-preferences-stickers = 顯示貼圖案按鈕
 w11-preferences-trailing-colon = 在使用者於訊息開頭提及之後插入跟隨冒號
 w11-preferences-section-code = 程式碼區塊
 w11-preferences-syntax-detect = 啟用語法突顯的自動語言偵測

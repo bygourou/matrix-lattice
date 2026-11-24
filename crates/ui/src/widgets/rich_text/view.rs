@@ -18,7 +18,7 @@ use iced::widget::image::Handle;
 use iced::{Color, Element};
 
 use super::doc_widget::DocWidget;
-use super::flow::flatten_with;
+use super::flow::{Look, flatten_look, flatten_with};
 use super::model::{Block, Doc, Inline, Style};
 use crate::theme;
 
@@ -55,13 +55,25 @@ pub fn rich_text_with_emoji<'a, M: 'a>(
     on_click: impl Fn(Target) -> M + 'a,
     emoji: &dyn Fn(&str) -> Option<Handle>,
 ) -> Element<'a, M> {
+    rich_text_with_look(doc, revealed, on_click, emoji, Look::default())
+}
+
+/// Draws `doc` like [`rich_text_with_emoji`], laid out as `look` says (big emoji, numbered code
+/// lines).
+pub fn rich_text_with_look<'a, M: 'a>(
+    doc: &'a Doc,
+    revealed: impl Fn(u32) -> bool + 'a,
+    on_click: impl Fn(Target) -> M + 'a,
+    emoji: &dyn Fn(&str) -> Option<Handle>,
+    look: Look,
+) -> Element<'a, M> {
     let tokens = theme::active();
     let images: BTreeMap<String, Handle> = doc
         .emoji_mxc_uris()
         .into_iter()
         .filter_map(|mxc| emoji(&mxc).map(|handle| (mxc, handle)))
         .collect();
-    let flow = flatten_with(doc, &revealed, &|mxc| images.contains_key(mxc));
+    let flow = flatten_look(doc, &revealed, &|mxc| images.contains_key(mxc), look);
     // The flow holds what is drawn (revealed spoilers and loaded emoji included): its hash tells
     // the widget when the document changed, and its selection must then be dropped.
     let mut hasher = DefaultHasher::new();

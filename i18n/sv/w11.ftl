@@ -146,7 +146,6 @@ w11-preferences-markdown = Aktivera Markdown
 w11-preferences-suggest-emoji = Aktivera emojiförslag medan du skriver
 w11-preferences-ctrl-enter = Använd Ctrl + Enter för att skicka ett meddelande
 w11-preferences-surround = Inneslut valt text vid skrivning av specialtecken
-w11-preferences-stickers = Visa dekalknapp
 w11-preferences-trailing-colon = Infoga kolon efter användaromnämnande på början av ett meddelande
 w11-preferences-section-code = Kodblock
 w11-preferences-syntax-detect = Aktivera automatisk språkdetektering för syntaxmarkering

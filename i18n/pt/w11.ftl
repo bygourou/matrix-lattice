@@ -143,7 +143,6 @@ w11-preferences-markdown = Ativar Markdown
 w11-preferences-suggest-emoji = Permitir sugestões de Emoji durante a escrita
 w11-preferences-ctrl-enter = Utiliza Ctrl + Enter para enviar uma mensagem
 w11-preferences-surround = Rodeia o texto selecionado ao escrever caracteres especiais
-w11-preferences-stickers = Mostrar botão de stickers
 w11-preferences-trailing-colon = Insere dois pontos após as menções do utilizador no início de uma mensagem
 w11-preferences-section-code = Blocos de código
 w11-preferences-syntax-detect = Ativar deteção automática da linguagem para realce da sintaxe

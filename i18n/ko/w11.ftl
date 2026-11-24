@@ -146,7 +146,6 @@ w11-preferences-markdown = 마크다운 활성화
 w11-preferences-suggest-emoji = 입력 중 이모지 제안 켜기
 w11-preferences-ctrl-enter = 메시지를 보내려면 Ctrl + Enter를 누르세요
 w11-preferences-surround = 특수 문자를 입력할 때 선택한 텍스트를 둘러싸기
-w11-preferences-stickers = 스티커 표시 버튼
 w11-preferences-trailing-colon = 메시지 시작 부분에 사용자 언급 뒤에 콜론을 추가합니다
 w11-preferences-section-code = 코드 블록
 w11-preferences-syntax-detect = 구문 강조를 위해 자동 언어 감지 사용하기

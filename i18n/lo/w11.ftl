@@ -111,7 +111,6 @@ w11-preferences-markdown = ເປີດໃຊ້ Markdown
 w11-preferences-suggest-emoji = ເປີດໃຊ້ການແນະນຳອີໂມຈິໃນຂະນະທີ່ພິມ
 w11-preferences-ctrl-enter = ໃຊ້ Ctrl + Enter ເພື່ອສົ່ງຂໍ້ຄວາມ
 w11-preferences-surround = ອ້ອມຮອບຂໍ້ຄວາມທີ່ເລືອກໃນເວລາພິມຕົວອັກສອນພິເສດ
-w11-preferences-stickers = ສະແດງປຸ່ມສະຕິກເກີ
 w11-preferences-trailing-colon = ຈໍ້າສອງເມັດພາຍຫຼັງຈາກຜູ້ໃຊ້ກ່າວເຖິງໃນຕອນເລີ່ມຕົ້ນຂອງຂໍ້ຄວາມ
 w11-preferences-section-code = ບລັອກລະຫັດ
 w11-preferences-syntax-detect = ເປີດໃຊ້ການກວດຫາພາສາອັດຕະໂນມັດສຳລັບການເນັ້ນໄວຍະກອນ

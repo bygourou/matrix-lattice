@@ -1078,6 +1078,11 @@ impl App {
         self.composer.set_prefs(self.display_prefs);
         self.thread_composer.set_prefs(self.display_prefs);
         self.search.set_prefs(self.display_prefs);
+        self.room_list
+            .set_developer_mode(self.display_prefs.developer_mode);
+        self.dialogs
+            .explore_rooms
+            .set_show_nsfw(self.display_prefs.show_nsfw_public_rooms);
     }
 
     /// The invites of the room list: the bulk options of the Security & Privacy tab answer them.
@@ -2006,6 +2011,7 @@ impl App {
                 self.report_room(room);
                 Task::none()
             }
+            Intent::OpenDevtools(room) => self.show_devtools(room),
             Intent::OpenNotifications => self.open_notifications(),
             Intent::NewRoom => self.open_create_room(),
             Intent::StartChat => self.open_start_dm(),
@@ -2918,6 +2924,8 @@ impl App {
             Intent::StartRecording | Intent::CancelRecording | Intent::SendRecording => {
                 Task::none()
             }
+            // The thread panel has no timeline of its own to scroll: only the room one.
+            Intent::Sent => Task::none(),
             Intent::ShowHelp => {
                 self.show_help();
                 Task::none()
@@ -3110,6 +3118,10 @@ impl App {
                 Task::none()
             }
             Intent::SendRecording => self.send_recording(),
+            Intent::Sent => self
+                .room
+                .update(screens::room::Message::JumpToBottom)
+                .map(Message::Room),
             Intent::ShowHelp => {
                 self.show_help();
                 Task::none()
