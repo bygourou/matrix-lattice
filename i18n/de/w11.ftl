@@ -205,6 +205,7 @@ w11-room-settings-preview = Space-Vorschau erlauben
 w11-room-settings-preview-description = Erlaube anderen, deinen Space vor dem Beitritt anzusehen.
 w11-space-settings-title = Einstellungen – { $name }
 w11-action-forward = Weiterleiten
+w11-action-pin = Fixieren
 w11-action-view-source = Rohdaten anzeigen
 w11-action-report = Melden
 w11-action-edit-history = Änderungsverlauf anzeigen

@@ -169,6 +169,7 @@ w11-room-settings-access-public = საჯარო
 w11-room-settings-preview = გადახედვის სივრცე
 w11-room-settings-preview-description = ნება მიეცით ხალხს, გადახედონ თქვენს სივრცეს, სანამ შეუერთდებიან.
 w11-action-forward = გადაგზავნა
+w11-action-pin = $
 w11-action-view-source = Წყაროს ნახვა
 w11-action-report = მოხსენება
 w11-action-edit-history = დააწკაპუნეთ რედაქტირების სანახავად

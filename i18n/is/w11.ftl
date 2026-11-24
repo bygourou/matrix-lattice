@@ -173,6 +173,7 @@ w11-room-settings-preview = Forskoða svæði
 w11-room-settings-preview-description = Bjóddu fólki að forskoða svæðið þitt áður en þau geta tekið þátt.
 w11-space-settings-title = Stillingar - { $name }
 w11-action-forward = Áfram
+w11-action-pin = Pinni
 w11-action-view-source = Skoða frumkóða
 w11-action-report = Tilkynna
 w11-action-edit-history = Smelltu hér til að skoða breytingar

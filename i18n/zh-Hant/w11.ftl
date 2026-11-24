@@ -196,6 +196,7 @@ w11-room-settings-preview = 預覽聊天空間
 w11-room-settings-preview-description = 允許人們在加入前預覽您的聊天空間。
 w11-space-settings-title = 設定 - { $name }
 w11-action-forward = 轉寄
+w11-action-pin = 圖釘
 w11-action-view-source = 檢視原始碼
 w11-action-report = 回報
 w11-action-edit-history = 點擊以檢視編輯

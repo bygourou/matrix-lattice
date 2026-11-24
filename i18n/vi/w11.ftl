@@ -190,6 +190,7 @@ w11-room-settings-preview = Xem trước space
 w11-room-settings-preview-description = Cho phép mọi người xem trước space của bạn trước khi tham gia.
 w11-space-settings-title = Cài đặt - { $name }
 w11-action-forward = Chuyển tiếp
+w11-action-pin = Ghim
 w11-action-view-source = Xem nguồn
 w11-action-report = Bản báo cáo
 w11-action-edit-history = Nhấp để xem các chỉnh sửa

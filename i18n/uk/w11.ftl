@@ -205,6 +205,7 @@ w11-room-settings-preview = Попередній перегляд простор
 w11-room-settings-preview-description = Дозвольте людям переглядати ваш простір, перш ніж вони приєднаються.
 w11-space-settings-title = Налаштування — { $name }
 w11-action-forward = Переслати
+w11-action-pin = Кнопка
 w11-action-view-source = Переглянути код
 w11-action-report = Поскаржитися
 w11-action-edit-history = Переглянути історію змін

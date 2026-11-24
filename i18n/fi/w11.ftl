@@ -195,6 +195,7 @@ w11-room-settings-preview = Esikatsele tilaa
 w11-room-settings-preview-description = Salli ihmisten esikatsella tilaasi ennen liittymistä.
 w11-space-settings-title = Asetukset - { $name }
 w11-action-forward = Välitä
+w11-action-pin = Kiinnitä
 w11-action-view-source = Näytä lähdekoodi
 w11-action-report = Ilmoita
 w11-action-edit-history = Napsauta nähdäksesi muokkaukset

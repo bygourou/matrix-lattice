@@ -401,6 +401,7 @@ w11-space-settings-title = Paramètres - { $name }
 w11-spaces-move-up = Monter
 w11-spaces-move-down = Descendre
 w11-action-forward = Transférer
+w11-action-pin = Épingler
 w11-action-view-source = Voir la source
 w11-action-report = Signaler
 w11-action-edit-history = Afficher l'historique des modifications

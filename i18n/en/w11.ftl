@@ -415,6 +415,7 @@ w11-spaces-move-down = Move down
 # Message actions (F15b), from element-web timeline|context_menu, action|forward, forward|*,
 # timeline|context_menu|view_source and report_content|*.
 w11-action-forward = Forward
+w11-action-pin = Pin
 w11-action-view-source = View source
 w11-action-report = Report
 w11-action-edit-history = View edit history

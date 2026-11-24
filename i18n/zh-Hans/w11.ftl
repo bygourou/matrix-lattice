@@ -206,6 +206,7 @@ w11-room-settings-preview = 预览空间
 w11-room-settings-preview-description = 允许人员在加入前预览空间。
 w11-space-settings-title = 设置：{ $name }
 w11-action-forward = 转发
+w11-action-pin = 置顶
 w11-action-view-source = 查看源码
 w11-action-report = 举报
 w11-action-edit-history = 查看编辑历史

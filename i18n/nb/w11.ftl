@@ -202,6 +202,7 @@ w11-room-settings-preview = Forhåndsvisning av område
 w11-room-settings-preview-description = La folk få en forhåndsvisning av området ditt før de blir med.
 w11-space-settings-title = Innstillinger - { $name }
 w11-action-forward = Videresend
+w11-action-pin = Fest
 w11-action-view-source = Vis kilde
 w11-action-report = Rapporter
 w11-action-edit-history = Klikk for å vise redigeringer

@@ -193,6 +193,7 @@ w11-room-settings-preview = Priekšskatīt telpu
 w11-room-settings-preview-description = Ļaujiet cilvēkiem priekšskatīt jūsu telpu pirms pievienošanās.
 w11-space-settings-title = Iestatījumi - { $name }
 w11-action-forward = Pārsūtīt
+w11-action-pin = Piespraust
 w11-action-view-source = Skatīt pirmkodu
 w11-action-report = Ziņot
 w11-action-edit-history = Noklikšķiniet, lai skatītu labojumus

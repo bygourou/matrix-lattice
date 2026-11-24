@@ -837,6 +837,11 @@ impl State {
         matches!(self.mode, Mode::Reply { .. })
     }
 
+    /// Whether the composer edits an event.
+    pub fn is_editing(&self) -> bool {
+        matches!(self.mode, Mode::Edit { .. })
+    }
+
     /// The event the reply in progress answers, `None` when no reply is in progress. Unlike
     /// [`State::pending_reply`], it is set while the banner shows, so a voice message sent then
     /// is sent as that reply.

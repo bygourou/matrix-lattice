@@ -2788,6 +2788,20 @@ impl App {
                 self.edit_poll(message);
                 Task::none()
             }
+            Intent::Reply(key) => match self.thread.event(&key) {
+                Some(event) => self
+                    .thread_composer
+                    .reply_to(event)
+                    .map(Message::ThreadComposer),
+                None => Task::none(),
+            },
+            Intent::Edit(key) => match self.thread.event(&key) {
+                Some(event) => self
+                    .thread_composer
+                    .edit(event)
+                    .map(Message::ThreadComposer),
+                None => Task::none(),
+            },
         }
     }
 
@@ -4427,6 +4441,7 @@ impl App {
             subs.push(self.shell.subscription().map(Message::Shell));
             subs.push(self.room_list.subscription().map(Message::RoomList));
             subs.push(self.room.subscription().map(Message::Room));
+            subs.push(self.thread.subscription().map(Message::Thread));
             subs.push(self.composer.subscription().map(Message::Composer));
             // The GIF picker is a popover of the composer, not an overlay: its frame clock runs
             // whatever the overlay.
@@ -8888,6 +8903,43 @@ mod tests {
         ));
         assert_eq!(app.overlay, Some(Overlay::MessageDialog));
         assert_eq!(app.message_dialogs.title(), t!("w11-poll-edit-title"));
+    }
+
+    #[test]
+    fn edit_intent_in_thread_puts_the_thread_composer_in_edit_mode() {
+        use lattice_core::api::timeline::EventKey;
+        let (mut app, mut endpoint) = app_in_thread();
+        let _ = sent(&mut endpoint);
+        let mut own = message_item("$r1");
+        if let lattice_core::api::timeline::TimelineItemKind::Event(event) = &mut own.kind {
+            event.is_own = true;
+            event.can_edit = true;
+        }
+        let _ = app
+            .thread
+            .on_diff(lattice_core::api::ListDiff::Reset(vec![own]));
+        let _ = app.thread_intent(screens::thread::Intent::Edit(EventKey::Remote(
+            EventId::from("$r1"),
+        )));
+        assert!(app.thread_composer.is_editing());
+        assert!(!app.thread_composer.is_replying());
+    }
+
+    #[test]
+    fn reply_intent_in_thread_quotes_the_reply_in_thread_composer() {
+        use lattice_core::api::timeline::EventKey;
+        let (mut app, mut endpoint) = app_in_thread();
+        let _ = sent(&mut endpoint);
+        let _ = app
+            .thread
+            .on_diff(lattice_core::api::ListDiff::Reset(vec![message_item(
+                "$r1",
+            )]));
+        let _ = app.thread_intent(screens::thread::Intent::Reply(EventKey::Remote(
+            EventId::from("$r1"),
+        )));
+        assert!(app.thread_composer.is_replying());
+        assert!(!app.thread_composer.is_editing());
     }
 
     #[test]

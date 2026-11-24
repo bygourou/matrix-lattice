@@ -130,6 +130,7 @@ w11-room-list-menu-settings = تنظیمات
 w11-room-list-options = تنظیمات اتاق
 w11-room-list-search = جستجو
 w11-room-settings-access-public = عمومی
+w11-action-pin = سنجاق
 w11-action-view-source = دیدن منبع
 w11-action-edit-history = برای مشاهده ویرایش ها کلیک کنید
 w11-forward-send = ارسال

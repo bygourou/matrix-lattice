@@ -201,6 +201,7 @@ w11-spaces-move-down = Descendre
 
 # Actions sur les messages (F15b), d’après element-web timeline|context_menu, action|forward, forward|*,
 # timeline|context_menu|view_source et report_content|*.
+w11-action-pin = Épingler
 w11-source-loading = Chargement de la source
 w11-source-unavailable = Source indisponible
 w11-edit-history-loading = Chargement des modifications

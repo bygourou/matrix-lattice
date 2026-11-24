@@ -1772,7 +1772,7 @@ fn replaced_banner<'a>() -> Element<'a, app::Message> {
 
 /// The images the reaction picker shows that are not asked yet: the avatars of its packs, and
 /// the custom emoji of its list (the tab shown, or the search hits).
-fn picker_wants(emoji: &mut tiles::Emoji, picker: &emoji_picker::State) -> Vec<Command> {
+pub(crate) fn picker_wants(emoji: &mut tiles::Emoji, picker: &emoji_picker::State) -> Vec<Command> {
     let avatars = picker
         .packs()
         .iter()

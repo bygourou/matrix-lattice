@@ -197,6 +197,7 @@ w11-room-settings-preview = Forhåndsvis klynge
 w11-room-settings-preview-description = Tillad andre at få forhåndsvist din klynge før de tilslutter sig.
 w11-space-settings-title = Indstillinger - { $name }
 w11-action-forward = Videresend
+w11-action-pin = Fastgør
 w11-action-view-source = Se Kilde
 w11-action-report = Anmeld
 w11-action-edit-history = Klik for at se redigeringer

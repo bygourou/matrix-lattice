@@ -154,6 +154,7 @@ w11-room-settings-access-public = ציבורי
 w11-room-settings-preview = תצוגה מקדימה של מרחב העבודה
 w11-room-settings-preview-description = אפשרו לאנשים תצוגה מקדימה של מרחב העבודה שלכם לפני שהם מצטרפים.
 w11-action-forward = קדימה
+w11-action-pin = נעץ
 w11-action-view-source = הצג מקור
 w11-action-edit-history = לחץ לצפות בעריכות
 w11-forward-title = העבירו את ההודעה

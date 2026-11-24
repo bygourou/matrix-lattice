@@ -205,6 +205,7 @@ w11-room-settings-preview = Podgląd przestrzeni
 w11-room-settings-preview-description = Pozwól ludziom na podgląd Twojej przestrzeni zanim dołączą.
 w11-space-settings-title = Ustawienia - { $name }
 w11-action-forward = Przekaż
+w11-action-pin = Przypnij
 w11-action-view-source = Wyświetl źródło
 w11-action-report = Zgłoś
 w11-action-edit-history = Wyświetl historię edycji

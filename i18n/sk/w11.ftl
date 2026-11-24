@@ -202,6 +202,7 @@ w11-room-settings-preview = Prehľad priestoru
 w11-room-settings-preview-description = Umožnite ľuďom prezrieť si váš priestor predtým, ako sa k vám pripoja.
 w11-space-settings-title = Nastavenia - { $name }
 w11-action-forward = Preposlať
+w11-action-pin = Špendlík
 w11-action-view-source = Zobraziť zdroj
 w11-action-report = Nahlásiť
 w11-action-edit-history = Kliknutím zobrazíte úpravy

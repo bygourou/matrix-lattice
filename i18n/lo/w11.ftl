@@ -153,6 +153,7 @@ w11-room-settings-preview = ເບິ່ງຕົວຢ່າງພື້ນທ�
 w11-room-settings-preview-description = ອະນຸຍາດໃຫ້ຄົນເບິ່ງຕົວຢ່າງພື້ນທີ່ຂອງທ່ານກ່ອນທີ່ເຂົາເຈົ້າເຂົ້າຮ່ວມ.
 w11-space-settings-title = ການຕັ້ງຄ່າ - { $name }
 w11-action-forward = ສົ່ງຕໍ່
+w11-action-pin = ປັກໝຸດ
 w11-action-view-source = ເບິ່ງແຫຼ່ງ
 w11-action-report = ລາຍງານ
 w11-action-edit-history = ກົດເພື່ອເບິ່ງການແກ້ໄຂ

@@ -199,6 +199,7 @@ w11-room-settings-preview = Տարածքի նախադիտում
 w11-room-settings-preview-description = Թույլատրել մարդկանց նախադիտել ձեր տարածքը՝ նախքան նրանք միանալը:
 w11-space-settings-title = Կարգավորումներ - { $name }
 w11-action-forward = Առաջ
+w11-action-pin = Քորոց
 w11-action-view-source = Դիտել աղբյուրը
 w11-action-report = Բողոք
 w11-action-edit-history = Սեղմեք՝ փոփոխությունները դիտելու համար

@@ -10,6 +10,7 @@
 use iced::widget::text::{LineHeight, Shaping};
 use iced::widget::{Space, container, row, text};
 use iced::{Border, Element, Length, Point, Task};
+use lattice_core::api::rooms::RoomsCmd;
 use lattice_core::api::timeline::{EventItem, EventKey, SendState, TimelineCmd, TimelineContent};
 use lattice_core::api::{Command, EventId, RequestId, RoomId, UserId};
 
@@ -128,6 +129,8 @@ pub enum Message {
     CancelRemove,
     /// Forward the message: the forward dialog opens.
     Forward(Target),
+    /// Pin the event in its room.
+    Pin(Target),
     /// View the original JSON of the event: the source dialog opens.
     ViewSource(Target),
     /// View the earlier versions of the edited event: the edit history dialog opens.
@@ -208,6 +211,8 @@ enum MenuEntry {
     CopyLink,
     /// Forwards the body of a message to another room.
     Forward,
+    /// Pins a remote event in its room.
+    Pin,
     /// Shows the original JSON of a remote event.
     ViewSource,
     /// Shows the earlier versions of an edited remote event.
@@ -308,6 +313,16 @@ impl State {
             Message::Forward(target) => {
                 if let Some(message) = message_ref(target, &self.surface) {
                     self.intents.push(Intent::Forward(message));
+                }
+                self.close_menus();
+            }
+            Message::Pin(target) => {
+                if let EventKey::Remote(event) = target.key {
+                    self.outbox.push(Command::Rooms(RoomsCmd::PinEvent {
+                        request: RequestId::next(),
+                        room: target.room,
+                        event,
+                    }));
                 }
                 self.close_menus();
             }
@@ -526,12 +541,19 @@ fn message_ref(target: Target, surface: &Surface) -> Option<MessageRef> {
     }
 }
 
-/// The actions of an event in `surface`: see [`actions_for`] and [`thread_actions`].
+/// The actions of an event in `surface`: see [`actions_for`]. A thread has the same actions as
+/// the main timeline, except reply in thread (the thread is the surface itself).
 fn actions_in(event: &EventItem, surface: &Surface) -> Actions {
-    match surface {
-        Surface::Timeline => actions_for(event),
-        Surface::Thread(_) => thread_actions(event),
+    let mut actions = actions_for(event);
+    if let Surface::Thread(_) = surface {
+        actions
+            .bar
+            .retain(|action| *action != BarAction::ThreadReply);
+        actions
+            .menu
+            .retain(|entry| *entry != MenuEntry::ThreadReply);
     }
+    actions
 }
 
 /// Whether the content of an event has actions at all, and whether it is a message (copy
@@ -590,6 +612,7 @@ fn actions_for(event: &EventItem) -> Actions {
     if let EventKey::Remote(_) = &event.key {
         actions.menu.push(MenuEntry::CopyLink);
         actions.menu.push(MenuEntry::Forward);
+        actions.menu.push(MenuEntry::Pin);
         actions.menu.push(MenuEntry::ViewSource);
         if event.edited {
             actions.menu.push(MenuEntry::ViewEditHistory);
@@ -619,40 +642,6 @@ fn is_open_poll(content: &TimelineContent) -> bool {
 /// can be edited.
 fn is_editable_poll(content: &TimelineContent) -> bool {
     matches!(content, TimelineContent::Poll(poll) if !poll.ended && poll.total_votes == 0)
-}
-
-/// The actions of a thread reply: the options button, and the menu of copy link, forward,
-/// view source, end poll (own open polls, as on the main timeline), then report for the others'
-/// events. Only remote messages, stickers and polls have them, as on the main timeline.
-fn thread_actions(event: &EventItem) -> Actions {
-    let EventKey::Remote(_) = &event.key else {
-        return Actions::default();
-    };
-    if action_kind(&event.content).is_none() {
-        return Actions::default();
-    }
-    let mut actions = Actions {
-        bar: vec![BarAction::Options],
-        menu: vec![
-            MenuEntry::CopyLink,
-            MenuEntry::Forward,
-            MenuEntry::ViewSource,
-        ],
-    };
-    if event.edited {
-        actions.menu.push(MenuEntry::ViewEditHistory);
-    }
-    if event.is_own && is_editable_poll(&event.content) {
-        actions.menu.push(MenuEntry::EditPoll);
-    }
-    if event.is_own && is_open_poll(&event.content) {
-        actions.menu.push(MenuEntry::EndPoll);
-    }
-    if !event.is_own {
-        actions.menu.push(MenuEntry::Separator);
-        actions.menu.push(MenuEntry::Report);
-    }
-    actions
 }
 
 /// The quick reactions as bar actions.
@@ -931,6 +920,12 @@ fn menu_item(target: &Target, entry: MenuEntry, event: &EventItem) -> Option<Ite
             Message::Forward(target.clone()),
             false,
         ),
+        MenuEntry::Pin => item(
+            t!("w11-action-pin"),
+            Some(Icon::Pin),
+            Message::Pin(target.clone()),
+            false,
+        ),
         MenuEntry::ViewSource => item(
             t!("w11-action-view-source"),
             Some(Icon::Document),
@@ -1171,13 +1166,14 @@ mod tests {
         assert_eq!(actions.bar[3], BarAction::ReactMore);
         assert_eq!(actions.bar[4], BarAction::Reply);
 
-        // The thread's replies have no quick reactions, so no React button either.
+        // A thread's replies have the same bar: quick reactions, then the React button.
         let reply = EventItem {
             thread_root: Some(EventId::from("$root")),
             ..own_message()
         };
-        let thread = thread_actions(&reply);
-        assert!(!thread.bar.contains(&BarAction::ReactMore));
+        let thread = actions_in(&reply, &Surface::Thread(EventId::from("$root")));
+        assert!(matches!(thread.bar[0], BarAction::React { .. }));
+        assert!(thread.bar.contains(&BarAction::ReactMore));
 
         // Local echoes have no reactions at all.
         let local = local_failed();
@@ -1479,6 +1475,7 @@ mod tests {
         assert!(actions.menu.contains(&MenuEntry::Forward));
         assert!(actions.menu.contains(&MenuEntry::ViewSource));
         assert!(actions.menu.contains(&MenuEntry::Report));
+        assert!(actions.menu.contains(&MenuEntry::Pin));
         assert!(!actions.menu.contains(&MenuEntry::Remove));
         let menu = menu_items(&target(&event), &actions.menu, &event);
         assert_eq!(
@@ -1489,6 +1486,7 @@ mod tests {
                 "Copy text".to_owned(),
                 "Copy link".to_owned(),
                 "Forward".to_owned(),
+                "Pin".to_owned(),
                 "View source".to_owned(),
                 "---".to_owned(),
                 "Report".to_owned(),
@@ -1735,14 +1733,18 @@ mod tests {
         assert!(actions.menu.contains(&MenuEntry::Forward));
         assert!(actions.menu.contains(&MenuEntry::ViewSource));
         assert!(actions.menu.contains(&MenuEntry::Report));
-        assert!(!actions.menu.contains(&MenuEntry::Reply));
+        assert!(actions.menu.contains(&MenuEntry::Reply));
+        assert!(!actions.menu.contains(&MenuEntry::ThreadReply));
         assert!(!actions.menu.contains(&MenuEntry::Remove));
         let menu = menu_items(&target(&event), &actions.menu, &event);
         assert_eq!(
             labels(&menu),
             vec![
+                "Reply".to_owned(),
+                "Copy text".to_owned(),
                 "Copy link".to_owned(),
                 "Forward".to_owned(),
+                "Pin".to_owned(),
                 "View source".to_owned(),
                 "---".to_owned(),
                 "Report".to_owned(),
@@ -1792,6 +1794,7 @@ mod tests {
                 "Copy text".to_owned(),
                 "Copy link".to_owned(),
                 "Forward".to_owned(),
+                "Pin".to_owned(),
                 "View source".to_owned(),
                 "View edit history".to_owned(),
                 "---".to_owned(),
@@ -1869,6 +1872,47 @@ mod tests {
         let actions = actions_in(&own_message(), &Surface::Thread(EventId::from("$root")));
         assert!(actions.menu.contains(&MenuEntry::Forward));
         assert!(!actions.menu.contains(&MenuEntry::Report));
-        assert!(!actions.menu.contains(&MenuEntry::Remove));
+        assert!(actions.menu.contains(&MenuEntry::Remove));
+    }
+
+    #[test]
+    fn thread_hover_bar_has_quick_reactions_react_more_and_edit() {
+        let root = EventId::from("$root");
+        let surface = Surface::Thread(root);
+        let event = own_message();
+        let actions = actions_in(&event, &surface);
+        assert!(matches!(actions.bar[0], BarAction::React { .. }));
+        assert!(actions.bar.contains(&BarAction::ReactMore));
+        assert!(actions.bar.contains(&BarAction::Edit));
+        assert!(actions.bar.contains(&BarAction::Options));
+        assert!(!actions.bar.contains(&BarAction::ThreadReply));
+        assert!(!actions.menu.contains(&MenuEntry::ThreadReply));
+
+        // Others' replies can be reacted to, but not edited.
+        let other = actions_in(&other_message(), &surface);
+        assert!(other.bar.contains(&BarAction::ReactMore));
+        assert!(!other.bar.contains(&BarAction::Edit));
+    }
+
+    #[test]
+    fn pin_is_offered_on_remote_events_only() {
+        assert!(actions_for(&other_message()).menu.contains(&MenuEntry::Pin));
+        assert!(actions_for(&own_message()).menu.contains(&MenuEntry::Pin));
+        assert!(!actions_for(&local_failed()).menu.contains(&MenuEntry::Pin));
+    }
+
+    #[test]
+    fn pin_queues_the_pin_command() {
+        let event = other_message();
+        let mut state = State::default();
+        state.update(Message::Pin(target(&event)));
+        let commands = state.take_outbox();
+        assert_eq!(commands.len(), 1, "{commands:?}");
+        assert!(matches!(
+            &commands[0],
+            Command::Rooms(RoomsCmd::PinEvent { room: pinned, event, .. })
+                if *pinned == room() && *event == EventId::from("$other")
+        ));
+        assert!(state.take_intents().is_empty());
     }
 }
