@@ -131,6 +131,7 @@ fn feature_name(feature: FeatureId) -> String {
         FeatureId::Autocorrect => t!("w10-feature-autocorrect"),
         FeatureId::Themes => t!("w10-feature-themes"),
         FeatureId::CleanUrls => t!("w10-feature-clean-urls"),
+        FeatureId::AnonymiseUploads => t!("w10-feature-anonymise-uploads"),
     }
 }
 
@@ -149,6 +150,7 @@ fn feature_description(feature: FeatureId) -> String {
         FeatureId::Autocorrect => t!("w10-feature-autocorrect-description"),
         FeatureId::Themes => t!("w10-feature-themes-description"),
         FeatureId::CleanUrls => t!("w10-feature-clean-urls-description"),
+        FeatureId::AnonymiseUploads => t!("w10-feature-anonymise-uploads-description"),
     }
 }
 

@@ -442,12 +442,13 @@ mod tests {
             FeatureId::Autocorrect => 9,
             FeatureId::Themes => 10,
             FeatureId::CleanUrls => 11,
+            FeatureId::AnonymiseUploads => 12,
         }
     }
 
     #[test]
     fn all_lists_every_feature_once() {
-        let mut seen = [false; 12];
+        let mut seen = [false; 13];
         for feature in FeatureId::ALL {
             seen[ordinal(feature)] = true;
         }

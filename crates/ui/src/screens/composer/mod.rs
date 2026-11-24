@@ -191,6 +191,8 @@ pub struct State {
     native_spelling: bool,
     /// Whether the Clean URLs mod is on (see [`State::set_clean_urls`]).
     clean_urls: bool,
+    /// Whether the Anonymise uploads mod is on (see [`State::set_anonymise_uploads`]).
+    anonymise_uploads: bool,
     /// The file name of each `SendAttachment` not answered yet, by its request. A refused one
     /// gets a notice naming the file (see [`State::on_event`]).
     attachment_requests: HashMap<RequestId, String>,
@@ -313,6 +315,7 @@ impl State {
             text_revision: 0,
             native_spelling: true,
             clean_urls: false,
+            anonymise_uploads: false,
             attachment_requests: HashMap::new(),
             recording: None,
         }
@@ -1757,6 +1760,12 @@ impl State {
         self.clean_urls = on;
     }
 
+    /// Turns the Anonymise uploads mod on or off: the files sent get a random name and lose the
+    /// metadata of their JPEG and PNG images (see [`extras::upload_mods::anonymise`]).
+    pub fn set_anonymise_uploads(&mut self, on: bool) {
+        self.anonymise_uploads = on;
+    }
+
     /// Turns the native speller on or off. Off while another source of spelling marks the words, so
     /// that the two do not underline the same text twice. Turning it off clears its marks.
     pub fn set_native_spelling(&mut self, on: bool) {
@@ -2249,11 +2258,17 @@ impl State {
             let bytes = Arc::try_unwrap(data).unwrap_or_else(|arc| (*arc).clone());
             let request = RequestId::next();
             self.attachment_requests.insert(request, name.clone());
+            // The error notice names the file as the user picked it, so only the sent name changes.
+            let (sent_name, bytes) = if self.anonymise_uploads {
+                extras::upload_mods::anonymise(&name, &mime, bytes)
+            } else {
+                (name, bytes)
+            };
             self.outbox
                 .push(Command::Timeline(TimelineCmd::SendAttachment {
                     request,
                     room: room.clone(),
-                    name,
+                    name: sent_name,
                     mime,
                     bytes,
                     caption: None,
@@ -2814,6 +2829,22 @@ mod tests {
         };
         assert_eq!(sent(true), "see https://example.com/a?id=1");
         assert_eq!(sent(false), "see https://example.com/a?utm_source=x&id=1");
+    }
+
+    #[test]
+    fn submit_with_attachment_anonymises_when_on() {
+        let sent = |on: bool| {
+            let mut state = open();
+            state.set_anonymise_uploads(on);
+            let _ = state.add_attachment(Attachment::new("holiday.txt", "text/plain", vec![1, 2]));
+            send(&mut state);
+            attachments_sent(&mut state)
+        };
+        let renamed = sent(true);
+        assert_eq!(renamed.len(), 1, "{renamed:?}");
+        assert_ne!(renamed[0].0, "holiday.txt");
+        assert!(renamed[0].0.ends_with(".txt"), "{renamed:?}");
+        assert_eq!(sent(false), vec![("holiday.txt".to_owned(), None)]);
     }
 
     #[test]

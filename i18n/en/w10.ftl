@@ -30,6 +30,8 @@ w10-feature-themes = Custom themes
 w10-feature-themes-description = Apply and stack custom themes: bundled, imported, or generated from an image.
 w10-feature-clean-urls = Clean URLs
 w10-feature-clean-urls-description = Removes tracking parameters (utm_*, fbclid, gclid…) from the links in the messages you send.
+w10-feature-anonymise-uploads = Anonymise uploads
+w10-feature-anonymise-uploads-description = Sends files under a random name and removes the metadata (EXIF, GPS, camera, author) from JPEG and PNG images.
 
 ## Hide room (10.3)
 w10-hide-room = Hide room

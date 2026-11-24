@@ -17,13 +17,14 @@ pub fn none() -> BTreeSet<FeatureId> {
     BTreeSet::new()
 }
 
-/// Four features on: hide rooms, pinned rooms, custom themes and clean URLs.
+/// Five features on: hide rooms, pinned rooms, custom themes, clean URLs and anonymised uploads.
 pub fn some_enabled() -> BTreeSet<FeatureId> {
     [
         FeatureId::HideRoom,
         FeatureId::PinRooms,
         FeatureId::Themes,
         FeatureId::CleanUrls,
+        FeatureId::AnonymiseUploads,
     ]
     .into_iter()
     .collect()

@@ -182,8 +182,9 @@ per crate. No new dependency.
 - [x] **6.4 Clean URLs** — strip known tracking query parameters (utm_*, fbclid, gclid, si,
   igshid…) from links in outgoing messages (small built-in list).
   Pure fn in `ui/screens/extras/text_mods.rs` (the composer folder only grants composer/mod.rs), applied in the composer's `submit` for text, replies, threads and edits, not for HTML (rich text) and never for matrix.to; `si` is removed only on YouTube/Spotify hosts (and subdomains).
-- [ ] **6.5 Anonymise uploads** — random file names on upload, EXIF/metadata stripped from
+- [x] **6.5 Anonymise uploads** — random file names on upload, EXIF/metadata stripped from
   JPEG/PNG (`image` crate already in the workspace).
+  Lossless chunk/segment filtering in `ui/screens/extras/upload_mods.rs` instead of the `image` crate (no re-encode, ICC and APNG kept); JPEG keeps a minimal Exif with only Orientation (2..=8) so photos stay upright; data after PNG IEND dropped; malformed files are sent unchanged (metadata kept) but still renamed. Runs on the UI thread in `send_attachments` (one copy of the file; accepted for now). Random names come from std `RandomState` (no rand dep).
 - [ ] **6.6 Blur media** — images/videos blurred until clicked; setting: everywhere / non-DM
   rooms only / off; reuse the blurhash path.
 - [ ] **6.7 Streamer mode** — blur names, avatars, notification previews and room list previews

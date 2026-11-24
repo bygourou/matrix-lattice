@@ -17,6 +17,7 @@ pub mod subscription_page;
 pub mod subscriptions;
 pub mod text_mods;
 pub mod themes;
+pub mod upload_mods;
 
 use std::collections::{BTreeSet, HashMap};
 use std::time::Instant;
@@ -684,6 +685,12 @@ impl State {
     /// parameters.
     pub fn clean_urls_on(&self) -> bool {
         self.is_enabled(FeatureId::CleanUrls)
+    }
+
+    /// Whether the AnonymiseUploads feature is on: the files sent from the composer get a random
+    /// name and, for JPEG and PNG images, lose their metadata.
+    pub fn anonymise_uploads_on(&self) -> bool {
+        self.is_enabled(FeatureId::AnonymiseUploads)
     }
 
     /// Whether the native spellcheck of the composers is turned off: only while Autocorrect is on,

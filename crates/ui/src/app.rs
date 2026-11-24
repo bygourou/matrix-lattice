@@ -2946,6 +2946,9 @@ impl App {
         let clean_urls = self.extras.clean_urls_on();
         self.composer.set_clean_urls(clean_urls);
         self.thread_composer.set_clean_urls(clean_urls);
+        let anonymise = self.extras.anonymise_uploads_on();
+        self.composer.set_anonymise_uploads(anonymise);
+        self.thread_composer.set_anonymise_uploads(anonymise);
         if !self.extras.autocorrect_on() {
             // Turned on again later: both texts are given again then.
             self.autocorrect_revisions = [None, None];
