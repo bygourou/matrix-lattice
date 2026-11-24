@@ -1,0 +1,160 @@
+//! Gallery page of the composed app (W11): the real `ui::app::App` in the shell, with the space
+//! bar, the room list, the open room (timeline and composer) and the right panel, as the app draws
+//! them. The `shell` page draws placeholders instead, so the cross-panel bugs show only here. The
+//! page feeds the app the state of a signed-in session through the messages the app takes: core
+//! events, list diffs, and the row click of the room list. The commands the app sends go to a core
+//! channel nothing answers. Fixtures are plain `lattice_core::api` data; no network.
+
+use iced::Element;
+use lattice_core::api::{CoreEndpoint, CoreHandle, CryptoEvt, Event, ListDiff, RequestId, RoomId};
+use lattice_core::api::{RoomsEvt, SessionEvt};
+use ui::app::{App, Message, Screen};
+use ui::screens::room_list::Message as RoomListMessage;
+use ui::screens::shell::Message as ShellMessage;
+
+use crate::fixtures::screens::{
+    auth, right_panel, room, room_list, shell as shell_fixtures, spaces,
+};
+use crate::registry::{Page, PageMsg, PageView};
+
+/// The display name of the signed-in user, in the user menu.
+const OWN_NAME: &str = "Alice Martin";
+
+/// The page, with fixtures `default` (the shell: spaces, room list, the joined room open with its
+/// timeline and composer), `right_panel` (the same, with the right panel open on room info) and
+/// `settings` (the same, with the user settings dialog open).
+pub fn page() -> Page {
+    Page {
+        name: "app",
+        fixtures: &["default", "right_panel", "settings"],
+        build,
+    }
+}
+
+fn build(fixture: &str) -> Box<dyn PageView> {
+    let (handle, endpoint) = CoreHandle::channel();
+    let mut app = App::new(Some(handle));
+    app.screen = Screen::Shell;
+    // The session: the account, its display name, the sync and the crypto state.
+    let _ = app.update(Message::Core(Event::Session(SessionEvt::Restored {
+        request: RequestId::next(),
+        account: auth::account(),
+    })));
+    let _ = app.update(Message::Core(Event::Session(SessionEvt::OwnProfile {
+        request: RequestId::next(),
+        display_name: Some(OWN_NAME.to_owned()),
+        avatar: None,
+    })));
+    let _ = app.update(Message::Core(Event::Rooms(RoomsEvt::SyncState(
+        shell_fixtures::sync(fixture),
+    ))));
+    let _ = app.update(Message::Core(Event::Crypto(CryptoEvt::Status(
+        shell_fixtures::crypto(fixture),
+    ))));
+    // The lists: the space bar, then the room list, which also lists the room that is open.
+    app.spaces.on_spaces(ListDiff::Reset(spaces::spaces(false)));
+    let mut rooms = room_list::rooms("default");
+    rooms.push(room::joined_room());
+    let _ = app.room_list.on_diff(ListDiff::Reset(rooms));
+    // The row click of the room list: the app opens the room and gives the right panel its summary.
+    let _ = app.update(Message::RoomList(RoomListMessage::Open(RoomId::from(
+        room::ROOM_ID,
+    ))));
+    let _ = app.room.on_diff(ListDiff::Reset(room::timeline()));
+    let _ = app.update(Message::MembersDiff(
+        RoomId::from(room::ROOM_ID),
+        ListDiff::Reset(right_panel::members()),
+    ));
+    match fixture {
+        "right_panel" => {
+            let _ = app.update(Message::Shell(ShellMessage::ToggleRightPanel));
+        }
+        "settings" => {
+            let _ = app.update(Message::Shell(ShellMessage::OpenSettings));
+        }
+        _ => {}
+    }
+    Box::new(AppPage {
+        app,
+        // Kept alive, so that the commands of the app are queued, not refused.
+        _endpoint: endpoint,
+    })
+}
+
+/// The page: the composed app. Its own messages are the app's messages.
+struct AppPage {
+    app: App,
+    _endpoint: CoreEndpoint,
+}
+
+impl PageView for AppPage {
+    fn view(&self) -> Element<'_, PageMsg> {
+        self.app.view().map(PageMsg::new)
+    }
+
+    /// Applies an app message. The task it returns is not run (the gallery has no runtime).
+    fn update(&mut self, msg: &PageMsg) {
+        let Some(message) = msg.downcast::<Message>() else {
+            return;
+        };
+        let _ = self.app.update(message.clone());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::harness;
+
+    /// The last message of the timeline fixture: the bottom of the room view.
+    const BODY: &str = "Will do. Anything else for the review?";
+
+    fn dump(fixture: &str) -> String {
+        let mut page = build(fixture);
+        harness::transcript_capped(page.as_mut(), None, 0).expect("dump")
+    }
+
+    #[test]
+    fn every_fixture_renders() {
+        for fixture in page().fixtures {
+            let out = dump(fixture);
+            assert!(
+                out.contains("Team Lattice"),
+                "{fixture} has no room list:\n{out}"
+            );
+            assert!(
+                out.contains(room::ROOM_NAME),
+                "{fixture} has no open room:\n{out}"
+            );
+            assert!(out.contains(BODY), "{fixture} has no timeline:\n{out}");
+        }
+    }
+
+    /// Text only the room info page of the right panel draws. ("Room info" itself is also the
+    /// label of the header button, drawn with the panel closed.)
+    const ROOM_INFO_ONLY: &str = "Pinned messages";
+
+    /// Text only the user settings dialog draws: the sections of the closed shell do not show it.
+    const SETTINGS_ONLY: &str = "Voice & Video";
+
+    #[test]
+    fn default_has_the_right_panel_closed() {
+        let out = dump("default");
+        assert!(!out.contains(ROOM_INFO_ONLY), "{out}");
+        assert!(!out.contains(SETTINGS_ONLY), "{out}");
+    }
+
+    #[test]
+    fn right_panel_shows_room_info() {
+        let out = dump("right_panel");
+        assert!(out.contains("Room info"), "{out}");
+        assert!(out.contains(ROOM_INFO_ONLY), "{out}");
+    }
+
+    #[test]
+    fn settings_opens_the_user_settings() {
+        let out = dump("settings");
+        assert!(out.contains(SETTINGS_ONLY), "{out}");
+        assert!(out.contains("Deactivate account"), "{out}");
+    }
+}

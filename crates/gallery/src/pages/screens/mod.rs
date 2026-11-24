@@ -4,6 +4,7 @@
 
 use crate::registry::Page;
 
+pub mod app;
 pub mod auth;
 pub mod composer;
 pub mod create_room;
@@ -40,6 +41,7 @@ pub fn all() -> Vec<Page> {
     vec![
         auth::page(),
         shell::page(),
+        app::page(),
         room_list::page(),
         quick_switcher::page(),
         create_room::page(),
