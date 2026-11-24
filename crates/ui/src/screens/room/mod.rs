@@ -545,6 +545,11 @@ impl State {
         self.room.as_ref().map(|room| &room.id)
     }
 
+    /// Whether the open room is a direct message. False when no room is open.
+    pub fn is_direct(&self) -> bool {
+        self.room.as_ref().is_some_and(|room| room.is_dm)
+    }
+
     /// The room whose timeline stream the app must subscribe to: the open room once joined.
     pub fn timeline_room(&self) -> Option<&RoomId> {
         self.room
@@ -598,6 +603,12 @@ impl State {
     /// The tile server of the map pictures of location messages, from config.json.
     pub fn set_map_tiles(&mut self, tiles: Option<crate::host::MapTiles>) {
         self.tiles.set_map_tiles(tiles);
+    }
+
+    /// Tells the timeline whether its pictures and videos are blurred until clicked (the
+    /// BlurMedia mod, for this room).
+    pub fn set_blur(&mut self, on: bool) {
+        self.tiles.set_blur(on);
     }
 
     /// Sets the live share bar of the open room, from the live shares the app runs (`None` when

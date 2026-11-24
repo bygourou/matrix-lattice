@@ -36,11 +36,13 @@ pub enum FeatureId {
     CleanUrls,
     /// Send the files under a random name, without the metadata of the JPEG and PNG images.
     AnonymiseUploads,
+    /// Show the images and videos of the timeline blurred until they are clicked.
+    BlurMedia,
 }
 
 impl FeatureId {
     /// Every feature, in the order the UI lists them.
-    pub const ALL: [FeatureId; 13] = [
+    pub const ALL: [FeatureId; 14] = [
         FeatureId::HideRoom,
         FeatureId::PinRooms,
         FeatureId::RoomListSections,
@@ -54,6 +56,7 @@ impl FeatureId {
         FeatureId::Themes,
         FeatureId::CleanUrls,
         FeatureId::AnonymiseUploads,
+        FeatureId::BlurMedia,
     ];
 
     /// The stable key of the feature, as stored on disk.
@@ -72,6 +75,7 @@ impl FeatureId {
             Self::Themes => "themes",
             Self::CleanUrls => "clean-urls",
             Self::AnonymiseUploads => "anonymise-uploads",
+            Self::BlurMedia => "blur-media",
         }
     }
 
@@ -291,6 +295,22 @@ pub enum ExtrasCmd {
         request: RequestId,
         /// The mode to force from now on.
         mode: StatusMode,
+    },
+    /// Reads the choices of the enabled mods of the logged-in account: answered with
+    /// [`ExtrasEvt::Choices`].
+    GetChoices {
+        /// Correlates the answer.
+        request: RequestId,
+    },
+    /// Stores the value of a choice of the account, whether its feature is on or not: answered
+    /// with [`ExtrasEvt::Choices`]. A value the choice does not allow is refused with an error.
+    SetChoice {
+        /// Correlates the answer.
+        request: RequestId,
+        /// The choice to change.
+        choice: ModChoice,
+        /// The new value, one of [`ModChoice::values`].
+        value: String,
     },
     /// Reads the deleted messages the logger kept (deleted, not dismissed), newest first: answered
     /// with [`ExtrasEvt::DeletedMessages`].
@@ -631,6 +651,15 @@ pub enum ExtrasEvt {
         request: Option<RequestId>,
         /// The mode the account forces.
         mode: StatusMode,
+    },
+    /// The choices of the mods of the account, every choice in [`ModChoice::ALL`] order. `request`
+    /// is `Some` when it answers a command, and `None` when it is pushed after login, or at logout
+    /// (empty: the UI then shows the defaults).
+    Choices {
+        /// The request being answered, if any.
+        request: Option<RequestId>,
+        /// The value of each choice of the account.
+        choices: Vec<(ModChoice, String)>,
     },
     /// A message the logger kept was redacted: the original text is shown instead of "Message
     /// deleted". `request` is always `None` (pushed by the logger, not an answer).
@@ -1113,6 +1142,50 @@ impl<'de> Deserialize<'de> for GifBytes {
     }
 }
 
+/// The scope of BlurMedia: every room and direct message.
+pub const BLUR_SCOPE_EVERYWHERE: &str = "everywhere";
+/// The scope of BlurMedia: every room, but not the direct messages.
+pub const BLUR_SCOPE_NON_DM: &str = "non-dm";
+
+/// A choice of a mod that is not a feature: a value among a few, stored per account. The
+/// feature the choice belongs to may be off: the value is kept anyway.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum ModChoice {
+    /// Which images and videos are blurred by the BlurMedia feature: `everywhere` or `non-dm`.
+    BlurMediaScope,
+}
+
+impl ModChoice {
+    /// Every choice, in the order the UI lists them.
+    pub const ALL: [ModChoice; 1] = [ModChoice::BlurMediaScope];
+
+    /// The stable key of the choice, as stored on disk (under `choice.<key>`).
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::BlurMediaScope => "blur-media-scope",
+        }
+    }
+
+    /// The choice with this key, `None` for an unknown key.
+    pub fn from_key(key: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|choice| choice.key() == key)
+    }
+
+    /// The value the choice has when none was stored.
+    pub fn default_value(self) -> &'static str {
+        match self {
+            Self::BlurMediaScope => BLUR_SCOPE_EVERYWHERE,
+        }
+    }
+
+    /// The values the choice accepts, the default first.
+    pub fn values(self) -> &'static [&'static str] {
+        match self {
+            Self::BlurMediaScope => &[BLUR_SCOPE_EVERYWHERE, BLUR_SCOPE_NON_DM],
+        }
+    }
+}
+
 /// The presence mode the user forces from the own avatar (W10 status control). `Automatic` forces
 /// nothing: the presence is the client's own. The others force Online, Away, Busy or Offline. Stored
 /// per account.
@@ -1488,6 +1561,15 @@ mod tests {
         let line = format!("{found:?}");
         assert!(!line.contains("secret"), "{line}");
         assert!(line.contains("replacements: 1"), "{line}");
+    }
+
+    #[test]
+    fn mod_choice_keys_and_values() {
+        for choice in ModChoice::ALL {
+            assert_eq!(ModChoice::from_key(choice.key()), Some(choice));
+            assert!(choice.values().contains(&choice.default_value()));
+        }
+        assert_eq!(ModChoice::from_key("blur-media-mode"), None);
     }
 
     #[test]

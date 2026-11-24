@@ -1,6 +1,7 @@
 //! Gallery pages for extras (W10): register each page in [`all`].
 
 pub mod autocorrect;
+pub mod blur_media;
 pub mod features;
 pub mod gif_picker;
 pub mod hidden_rooms;
@@ -18,6 +19,7 @@ use crate::registry::Page;
 pub fn all() -> Vec<Page> {
     vec![
         autocorrect::page(),
+        blur_media::page(),
         features::page(),
         gif_picker::page(),
         hidden_rooms::page(),

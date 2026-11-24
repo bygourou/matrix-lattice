@@ -32,6 +32,8 @@ w10-feature-clean-urls = Clean URLs
 w10-feature-clean-urls-description = Removes tracking parameters (utm_*, fbclid, gclid…) from the links in the messages you send.
 w10-feature-anonymise-uploads = Anonymise uploads
 w10-feature-anonymise-uploads-description = Sends files under a random name and removes the metadata (EXIF, GPS, camera, author) from JPEG and PNG images.
+w10-feature-blur-media = Blur media
+w10-feature-blur-media-description = Images and videos stay blurred until you click them.
 
 ## Hide room (10.3)
 w10-hide-room = Hide room
@@ -255,6 +257,15 @@ w10-themes-image-background-failed = The image could not be saved; the theme was
 w10-themes-image-busy = Preparing…
 w10-themes-image-cancelled = No image was chosen.
 w10-themes-image-add-failed = The theme could not be saved, so the image was not used.
+
+## Blur media (10.6b)
+w10-settings-blur-media = Blur media
+w10-blur-media-intro = Images and videos stay blurred until you click them.
+w10-blur-media-off = Turn on Blur media in the Features tab to choose where it applies.
+w10-blur-media-scope-everywhere = Everywhere
+w10-blur-media-scope-non-dm = Everywhere except direct messages
+w10-blur-media-failed = Could not save the choice. Try again.
+w10-blur-media-click-to-show = Click to show
 
 ## Rageshake (M3)
 # Submit debug logs dialog. Element: bug_reporting keys (en_EN.json), except the cancel label.

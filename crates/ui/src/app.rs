@@ -1736,6 +1736,7 @@ impl App {
         // After the composers' intents and the room switch, so the text checked is the one the
         // composers hold now. Its decorations are set in this same flush.
         tasks.extend(self.sync_autocorrect());
+        self.sync_blur_media();
         for intent in self.extras.take_intents() {
             tasks.push(self.extras_intent(intent));
         }
@@ -2967,6 +2968,14 @@ impl App {
             tasks.push(self.extras.composer_text(slot, text).map(Message::Extras));
         }
         tasks
+    }
+
+    /// Tells the room and thread timelines whether their pictures and videos are blurred: the
+    /// BlurMedia mod is on and its scope covers the open room (a direct message or not).
+    fn sync_blur_media(&mut self) {
+        let blur = self.extras.blur_media(self.room.is_direct());
+        self.room.set_blur(blur);
+        self.thread.set_blur(blur);
     }
 
     /// The revision of a composer's text last given to the Autocorrect check.

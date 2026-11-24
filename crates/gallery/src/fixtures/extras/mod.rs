@@ -17,7 +17,8 @@ pub fn none() -> BTreeSet<FeatureId> {
     BTreeSet::new()
 }
 
-/// Five features on: hide rooms, pinned rooms, custom themes, clean URLs and anonymised uploads.
+/// Six features on: hide rooms, pinned rooms, custom themes, clean URLs, anonymised uploads and
+/// blur media.
 pub fn some_enabled() -> BTreeSet<FeatureId> {
     [
         FeatureId::HideRoom,
@@ -25,6 +26,7 @@ pub fn some_enabled() -> BTreeSet<FeatureId> {
         FeatureId::Themes,
         FeatureId::CleanUrls,
         FeatureId::AnonymiseUploads,
+        FeatureId::BlurMedia,
     ]
     .into_iter()
     .collect()
@@ -457,6 +459,11 @@ fn autocorrect_ignored(rule: &str, text: &str) -> AutocorrectIgnored {
 /// The Themes feature on, and nothing else.
 pub fn themes_on() -> BTreeSet<FeatureId> {
     [FeatureId::Themes].into_iter().collect()
+}
+
+/// The BlurMedia feature on, and nothing else.
+pub fn blur_media_on() -> BTreeSet<FeatureId> {
+    [FeatureId::BlurMedia].into_iter().collect()
 }
 
 /// A user theme of the account, as the core stores it: its text is the JSON of the theme.

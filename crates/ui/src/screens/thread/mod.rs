@@ -196,6 +196,12 @@ impl State {
         self.tiles.set_prefs(prefs, self.list.items());
     }
 
+    /// Tells the thread's rows whether its pictures and videos are blurred until clicked (the
+    /// BlurMedia mod, for the room of the thread).
+    pub fn set_blur(&mut self, on: bool) {
+        self.tiles.set_blur(on);
+    }
+
     /// Applies a core event: the answers of the thread's pagination, and the tiles' fetches.
     pub fn on_event(&mut self, event: &Event) -> Task<Message> {
         let tiles = self.tiles.on_event(event).map(Message::Tile);

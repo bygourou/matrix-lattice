@@ -31,8 +31,9 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
 
-use iced::widget::{Column, column, container, mouse_area, row, text};
-use iced::{Element, Length, Task};
+use iced::alignment::{Horizontal, Vertical};
+use iced::widget::{Column, column, container, image as picture, mouse_area, row, stack, text};
+use iced::{Background, Border, ContentFit, Element, Length, Task};
 use lattice_core::api::media::MediaRef;
 use lattice_core::api::session::SessionCmd;
 use lattice_core::api::timeline::{
@@ -51,6 +52,7 @@ use crate::t;
 use crate::theme::{self, Tokens};
 use crate::widgets::button;
 use crate::widgets::media::audio_tile::audio_tile;
+use crate::widgets::media::blurhash::placeholder as blurhash_placeholder;
 use crate::widgets::media::file_tile::{FileInfo, file_tile};
 use crate::widgets::media::image;
 use crate::widgets::media::lightbox::Picture;
@@ -114,6 +116,12 @@ pub struct State {
     /// The rows the settings hide (see [`hidden_by`]). They are left out of the groups and of
     /// the continuation runs, as if they were not in the timeline.
     hidden: HashSet<TimelineItemId>,
+    /// Whether the pictures and videos are blurred until clicked (the BlurMedia mod), set by the
+    /// app for the room. Kept by `clear`.
+    blur: bool,
+    /// The blurred pictures and videos the user clicked: they are shown from then on. Pruned by
+    /// `sync` when their row is gone. Reset by `clear`.
+    revealed_media: HashSet<TimelineItemId>,
     /// Commands to send to the core, taken by the room view after each update.
     outbox: Vec<Command>,
 }
@@ -253,6 +261,8 @@ pub enum Message {
     Hover(TimelineItemId),
     /// The pointer left the message row of this id.
     Unhover(TimelineItemId),
+    /// The user clicked a blurred picture or video of this row: it is shown from now on.
+    RevealMedia(TimelineItemId),
 }
 
 /// What the user asked on a voice message.
@@ -328,6 +338,9 @@ impl State {
             // closes the menu.
             Message::Jump(_) => {}
             Message::Hover(id) => self.hovered = Some(id),
+            Message::RevealMedia(id) => {
+                self.revealed_media.insert(id);
+            }
             // Leaving a row after entering the next one must not clear the next one.
             Message::Unhover(id) => {
                 if self.hovered.as_ref() == Some(&id) {
@@ -365,11 +378,21 @@ impl State {
     pub fn sync(&mut self, items: &[TimelineItem], room: &RoomId) -> Task<Message> {
         self.room = Some(room.clone());
         self.regroup(items);
+        self.prune_revealed(items);
         self.outbox.extend(self.media.sync(items));
         self.outbox.extend(self.emoji.want(reaction_emoji(items)));
         self.outbox
             .extend(self.maps.sync(items.iter().filter_map(map::location_uri)));
         self.rich.sync(items)
+    }
+
+    /// Forgets the revealed pictures whose row is not in `items` any more.
+    fn prune_revealed(&mut self, items: &[TimelineItem]) {
+        if self.revealed_media.is_empty() {
+            return;
+        }
+        let ids: HashSet<&TimelineItemId> = items.iter().map(|item| &item.id).collect();
+        self.revealed_media.retain(|id| ids.contains(id));
     }
 
     /// Applies a core event: the answers of the media fetches.
@@ -432,6 +455,7 @@ impl State {
         let thread_view = self.thread_view;
         let thread = self.thread.clone();
         let prefs = self.prefs;
+        let blur = self.blur;
         let mut previews = std::mem::take(&mut self.previews);
         previews.clear_room();
         let mut maps = std::mem::take(&mut self.maps);
@@ -440,10 +464,26 @@ impl State {
             thread_view,
             thread,
             prefs,
+            blur,
             previews,
             maps,
             ..Self::default()
         };
+    }
+
+    /// Tells the tiles whether the pictures and videos are blurred until clicked. Kept by `clear`.
+    pub fn set_blur(&mut self, on: bool) {
+        if on && !self.blur {
+            // Turning the blur on hides the pictures again, even those clicked before.
+            self.revealed_media.clear();
+        }
+        self.blur = on;
+    }
+
+    /// Whether the picture or the video of this row is drawn blurred: the tiles blur them, and
+    /// the user did not click it. Stickers and the other events are never blurred.
+    fn is_blurred(&self, item: &TimelineItem, event: &EventItem) -> bool {
+        self.blur && !self.revealed_media.contains(&item.id) && is_blur_target(event)
     }
 
     /// Tells the tiles whether they draw the thread view, where rows get no thread summary link.
@@ -634,8 +674,9 @@ impl State {
                     thread_link: !self.thread_view,
                 };
                 let mut body = self.body(item, event, tokens);
-                // The link previews go inside the body: message::view keeps its arguments.
-                if let Some(cards) = self.previews.view(&item.id, tokens) {
+                // The link previews go inside the body: message::view keeps its arguments. Their
+                // pictures are not drawn while the media are blurred.
+                if let Some(cards) = self.previews.view(&item.id, tokens, self.blur) {
                     body = column![body, cards].into();
                 }
                 let body = body.map(wrap);
@@ -704,6 +745,12 @@ impl State {
             }
             // A video without a poster has no picture: it is drawn as a file.
             MessageKind::Video(info) => match self.media.view(&item.id) {
+                Some(poster) if self.is_blurred(item, event) => blurred_frame(
+                    poster.frame_size(),
+                    &item.id,
+                    tokens,
+                    info.blurhash.as_deref(),
+                ),
                 Some(poster) => {
                     let on_play = downloadable.then(|| Message::OpenVideo(event.key.clone()));
                     video_tile(poster, info.duration_ms.map(Duration::from_millis), on_play)
@@ -769,6 +816,9 @@ impl State {
         tokens: &Tokens,
     ) -> Element<'a, Message> {
         match self.media.view(&item.id) {
+            Some(view) if self.is_blurred(item, event) => {
+                blurred_frame(view.frame_size(), &item.id, tokens, blurhash_of(event))
+            }
             // A local echo has no full file on the server yet: nothing to open.
             Some(view) => {
                 let on_press = matches!(event.key, EventKey::Remote(_))
@@ -836,6 +886,92 @@ pub fn video_of(event: &EventItem) -> Option<VideoClip> {
 /// Wraps a tile message as an app message, the way the room view forwards it.
 fn wrap(message: Message) -> app::Message {
     app::Message::Room(room::Message::Tile(message))
+}
+
+/// Whether the event is an image or a video message: the pictures the BlurMedia mod blurs.
+/// Whether the event is a picture the blur covers: an image, a video or a sticker.
+fn is_blur_target(event: &EventItem) -> bool {
+    match &event.content {
+        TimelineContent::Sticker { .. } => true,
+        TimelineContent::Message(message) => {
+            matches!(message.kind, MessageKind::Image(_) | MessageKind::Video(_))
+        }
+        _ => false,
+    }
+}
+
+/// The blurhash of the picture of an image or a video event, when it has one.
+fn blurhash_of(event: &EventItem) -> Option<&str> {
+    match &event.content {
+        TimelineContent::Message(message) => match &message.kind {
+            MessageKind::Image(info) => info.blurhash.as_deref(),
+            MessageKind::Video(info) => info.blurhash.as_deref(),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// The frame of a blurred picture, video or sticker: its blurhash placeholder scaled to the
+/// picture's size when it has one, else a neutral block. The click to show stays readable over
+/// it. The click sends [`Message::RevealMedia`], and the picture is then drawn as usual.
+fn blurred_frame<'a>(
+    size: (f32, f32),
+    id: &TimelineItemId,
+    tokens: &Tokens,
+    blurhash: Option<&str>,
+) -> Element<'a, Message> {
+    let colours = &tokens.colors;
+    let surface = colours.bg_subtle_primary;
+    let radius = tokens.radius.md;
+    let label = container(
+        text(t!("w10-blur-media-click-to-show"))
+            .size(tokens.font.size_body_sm)
+            .color(colours.text_secondary),
+    )
+    .padding(tokens.space.x2)
+    .style(move |_: &iced::Theme| container::Style {
+        background: Some(Background::Color(surface)),
+        border: Border {
+            radius: radius.into(),
+            ..Border::default()
+        },
+        ..container::Style::default()
+    });
+    let centred: Element<'a, Message> = container(label)
+        .width(Length::Fixed(size.0))
+        .height(Length::Fixed(size.1))
+        .align_x(Horizontal::Center)
+        .align_y(Vertical::Center)
+        .into();
+    let layers: Element<'a, Message> = match blurhash.and_then(blurhash_placeholder) {
+        Some(handle) => {
+            let picture_layer: Element<'a, Message> = picture(handle)
+                .width(Length::Fixed(size.0))
+                .height(Length::Fixed(size.1))
+                .content_fit(ContentFit::Fill)
+                .into();
+            stack([picture_layer, centred]).into()
+        }
+        None => centred,
+    };
+    let frame = container(layers)
+        .width(Length::Fixed(size.0))
+        .height(Length::Fixed(size.1))
+        .clip(true)
+        .style(move |_: &iced::Theme| container::Style {
+            background: Some(Background::Color(surface)),
+            border: Border {
+                radius: radius.into(),
+                ..Border::default()
+            },
+            ..container::Style::default()
+        });
+    iced::widget::button(frame)
+        .on_press(Message::RevealMedia(id.clone()))
+        .padding(0)
+        .style(|_: &iced::Theme, _| iced::widget::button::Style::default())
+        .into()
 }
 
 /// The file tile of a file: its name from the event, else `fallback`, and its size. The
@@ -1799,6 +1935,89 @@ mod tests {
             "the config is kept and the loading tile is asked again"
         );
         assert!(state.maps.picture(place).is_some());
+    }
+
+    #[test]
+    fn blurred_tile_hides_picture_until_revealed() {
+        let mut state = State::default();
+        state.set_blur(true);
+        let picture = image("$photo");
+        assert!(state.is_blurred(&picture, event_of(&picture)));
+        let _ = state.update(Message::RevealMedia(picture.id.clone()));
+        assert!(!state.is_blurred(&picture, event_of(&picture)));
+    }
+
+    #[test]
+    fn blur_off_draws_the_picture() {
+        let state = State::default();
+        let picture = image("$photo");
+        assert!(!state.is_blurred(&picture, event_of(&picture)));
+    }
+
+    #[test]
+    fn reveal_pruned_when_item_gone() {
+        let mut state = State::default();
+        state.set_blur(true);
+        let picture = image("$photo");
+        let _ = state.update(Message::RevealMedia(picture.id.clone()));
+        let _ = state.sync(std::slice::from_ref(&picture), &room());
+        assert!(state.revealed_media.contains(&picture.id));
+        let _ = state.sync(&[], &room());
+        assert!(state.revealed_media.is_empty());
+    }
+
+    #[test]
+    fn clear_keeps_the_blur_and_forgets_the_reveals() {
+        let mut state = State::default();
+        state.set_blur(true);
+        let picture = image("$photo");
+        let _ = state.update(Message::RevealMedia(picture.id.clone()));
+        state.clear();
+        assert!(state.blur);
+        assert!(state.is_blurred(&picture, event_of(&picture)));
+    }
+
+    #[test]
+    fn text_is_never_blurred_but_stickers_are() {
+        let mut state = State::default();
+        state.set_blur(true);
+        let text_item = item_with_id(
+            "$text",
+            "@alice:x",
+            Some("Alice"),
+            TimelineContent::Message(MessageContent {
+                body: "hello".to_owned(),
+                formatted_html: None,
+                kind: MessageKind::Text,
+            }),
+        );
+        assert!(!state.is_blurred(&text_item, event_of(&text_item)));
+        let sticker = item_with_id(
+            "$sticker",
+            "@alice:x",
+            Some("Alice"),
+            TimelineContent::Sticker {
+                body: "wave".to_owned(),
+                source: MediaRef {
+                    uri: MxcUri::from("mxc://example.org/wave"),
+                    source_json: "{}".to_owned(),
+                },
+            },
+        );
+        assert!(state.is_blurred(&sticker, event_of(&sticker)));
+    }
+
+    #[test]
+    fn turning_the_blur_on_hides_the_clicked_pictures_again() {
+        let mut state = State::default();
+        let picture = image("$photo");
+        state.set_blur(true);
+        let _ = state.update(Message::RevealMedia(picture.id.clone()));
+        state.set_blur(true);
+        assert!(!state.is_blurred(&picture, event_of(&picture)));
+        state.set_blur(false);
+        state.set_blur(true);
+        assert!(state.is_blurred(&picture, event_of(&picture)));
     }
 
     /// A poll of three answers (`a`, `b`, `c`) with the user's `own` choice.

@@ -28,6 +28,8 @@ w10-feature-clean-urls = URLs propres
 w10-feature-clean-urls-description = Retire les paramètres de suivi (utm_*, fbclid, gclid…) des liens des messages que vous envoyez.
 w10-feature-anonymise-uploads = Anonymiser les envois
 w10-feature-anonymise-uploads-description = Envoie les fichiers sous un nom aléatoire et retire les métadonnées (EXIF, GPS, appareil, auteur) des images JPEG et PNG.
+w10-feature-blur-media = Flouter les médias
+w10-feature-blur-media-description = Les images et les vidéos restent floutées jusqu’à ce que vous cliquiez dessus.
 
 ## Masquer un salon (10.3)
 w10-hide-room = Masquer le salon
@@ -222,6 +224,15 @@ w10-themes-image-background-failed = L’image n’a pas pu être enregistrée 
 w10-themes-image-busy = Préparation…
 w10-themes-image-cancelled = Aucune image n’a été choisie.
 w10-themes-image-add-failed = Le thème n’a pas pu être enregistré, l’image n’a donc pas été utilisée.
+
+## Flouter les médias (10.6b)
+w10-settings-blur-media = Flouter les médias
+w10-blur-media-intro = Les images et les vidéos restent floutées jusqu’à ce que vous cliquiez dessus.
+w10-blur-media-off = Activez « Flouter les médias » dans l’onglet Fonctionnalités pour choisir où il s’applique.
+w10-blur-media-scope-everywhere = Partout
+w10-blur-media-scope-non-dm = Partout sauf les messages privés
+w10-blur-media-failed = Impossible d’enregistrer le choix. Réessayez.
+w10-blur-media-click-to-show = Cliquer pour afficher
 
 ## Rageshake (M3)
 # Boîte de dialogue d’envoi des journaux de débogage. Element : clés bug_reporting (en_EN.json), sauf le libellé d’annulation.

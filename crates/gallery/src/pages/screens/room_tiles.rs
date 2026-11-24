@@ -48,7 +48,8 @@ use crate::registry::{Page, PageMsg, PageView};
 /// `locations_map_failed` (the same, the tile server failed: the plain layout, without picture),
 /// `live_location_active` (a live share that runs, with its latest position and "Live until"),
 /// `live_location_ended` (the share is over: its last position and "Live location ended") and
-/// `live_location_loading` (a live share that runs, with no position yet).
+/// `live_location_loading` (a live share that runs, with no position yet), `blur_media` (the Blur
+/// media mod on: a picture and a sticker show "Click to show", the text does not).
 pub fn page() -> Page {
     Page {
         name: "room_tiles",
@@ -83,6 +84,7 @@ pub fn page() -> Page {
             "poll_pending_move",
             "day_menu_open",
             "custom_emoji",
+            "blur_media",
         ],
         build,
     }
@@ -146,6 +148,9 @@ fn tiles_page(fixture: &str, ext: Extensions) -> TilesPage {
     answer_emoji(&mut state);
     if fixture == "locations_map" {
         answer_map_tiles(&mut state);
+    }
+    if fixture == "blur_media" {
+        state.set_blur(true);
     }
     if fixture == "memberships_expanded" {
         let _ = state.update(tiles::Message::ToggleGroup(fixtures::group_first()));
@@ -650,6 +655,27 @@ mod tests {
         for expected in ["Pizza", "Ramen", "Based on 2 votes"] {
             assert!(out.contains(expected), "{expected} missing in:\n{out}");
         }
+    }
+
+    #[test]
+    fn blur_media_blurs_the_picture_and_the_sticker_until_clicked() {
+        let mut page = build("blur_media");
+        let out = dump("blur_media");
+        assert_eq!(out.matches("Click to show").count(), 2, "{out}");
+        assert!(out.contains("Just text"), "{out}");
+        let messages: Vec<PageMsg> = {
+            let mut sim = iced_test::simulator(page.view());
+            sim.click("Click to show")
+                .expect("a blurred tile shows the label");
+            sim.into_messages().collect()
+        };
+        assert_eq!(messages.len(), 1, "one click, one message");
+        for msg in &messages {
+            page.update(msg);
+        }
+        assert_eq!(page.take_log().len(), 1);
+        let out = harness::transcript(page.as_mut(), None).expect("dump");
+        assert_eq!(out.matches("Click to show").count(), 1, "{out}");
     }
 
     #[test]

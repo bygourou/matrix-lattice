@@ -185,8 +185,9 @@ per crate. No new dependency.
 - [x] **6.5 Anonymise uploads** — random file names on upload, EXIF/metadata stripped from
   JPEG/PNG (`image` crate already in the workspace).
   Lossless chunk/segment filtering in `ui/screens/extras/upload_mods.rs` instead of the `image` crate (no re-encode, ICC and APNG kept); JPEG keeps a minimal Exif with only Orientation (2..=8) so photos stay upright; data after PNG IEND dropped; malformed files are sent unchanged (metadata kept) but still renamed. Runs on the UI thread in `send_attachments` (one copy of the file; accepted for now). Random names come from std `RandomState` (no rand dep).
-- [ ] **6.6 Blur media** — images/videos blurred until clicked; setting: everywhere / non-DM
+- [x] **6.6 Blur media** — images/videos blurred until clicked; setting: everywhere / non-DM
   rooms only / off; reuse the blurhash path.
+  Feature `blur-media` + the new generic `ModChoice` store (`ExtrasCmd::GetChoices/SetChoice`, `choice.<key>` in the settings table; later mods reuse it) for the scope; page "Blur media" in settings. Tiles show the 32×32 blurhash placeholder (neutral block when none) with "Click to show"; images, videos (with poster) and stickers; URL-preview cards draw no picture while blur is on; reveals are per session and reset when blur is turned on again. Gaps: videos without a poster stay a file row; the Files panel still offers Save on blurred images; the blurhash frame was not checked visually.
 - [ ] **6.7 Streamer mode** — blur names, avatars, notification previews and room list previews
   while on (manual toggle).
 - [ ] **6.8 Mute for a time** — room menu "Mute for 1 h / 8 h / 24 h / until I turn it back on";

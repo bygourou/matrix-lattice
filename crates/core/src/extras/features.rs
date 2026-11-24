@@ -12,6 +12,7 @@ use crate::api::extras::{
 use crate::api::{Area, Event, ExtrasEvt, RequestId, RoomId};
 use crate::ctx::CoreCtx;
 
+use super::choices;
 use super::error::ExtrasError;
 use super::gif;
 use super::hidden;
@@ -246,6 +247,10 @@ async fn run_watch(state: Arc<StoreState>, ctx: CoreCtx) {
                     request: None,
                     themes: Vec::new(),
                 }));
+                ctx.emit(Event::Extras(ExtrasEvt::Choices {
+                    request: None,
+                    choices: Vec::new(),
+                }));
                 ctx.emit(Event::Extras(ExtrasEvt::StatusMode {
                     request: None,
                     mode: StatusMode::Automatic,
@@ -260,7 +265,7 @@ async fn run_watch(state: Arc<StoreState>, ctx: CoreCtx) {
 
 /// Opens the store of a newly logged-in account, publishes its hidden and pinned rooms, and
 /// pushes its features, hidden rooms, pinned rooms, hidden room list sections, saved messages,
-/// GIF settings and forced presence mode (last). Nothing is pushed when the account changed during
+/// GIF settings, the choices and forced presence mode (last). Nothing is pushed when the account changed during
 /// the open: the answer would be for an account that is no longer the logged-in one.
 async fn push_at_login(state: &Arc<StoreState>, user_id: String, ctx: &CoreCtx) {
     // Held to the end of the pushes: a subscription command or a live match cannot push a list of
@@ -286,6 +291,7 @@ async fn push_at_login(state: &Arc<StoreState>, user_id: String, ctx: &CoreCtx) 
                 let mode = status::login_mode(&store);
                 let logged = logger::login_events(&store);
                 let subscriptions = subscriptions::snapshot(&store)?;
+                let choices = choices::login_choices(&store);
                 Ok(ids.map(|ids| {
                     (
                         enabled,
@@ -297,6 +303,7 @@ async fn push_at_login(state: &Arc<StoreState>, user_id: String, ctx: &CoreCtx) 
                         mode,
                         logged,
                         subscriptions,
+                        choices,
                     )
                 }))
             })
@@ -315,7 +322,7 @@ async fn push_at_login(state: &Arc<StoreState>, user_id: String, ctx: &CoreCtx) 
     };
     match result {
         Ok(Some((
-            (enabled, rooms, hidden_sections, ids, messages, gif, mode, logged, subs),
+            (enabled, rooms, hidden_sections, ids, messages, gif, mode, logged, subs, choices),
             themes,
         ))) => {
             ctx.emit(Event::Extras(ExtrasEvt::Features {
@@ -349,6 +356,12 @@ async fn push_at_login(state: &Arc<StoreState>, user_id: String, ctx: &CoreCtx) 
                     themes,
                 })),
                 Err(err) => tracing::warn!(error = %err, "theme list unavailable at login"),
+            }
+            if let Some(choices) = choices {
+                ctx.emit(Event::Extras(ExtrasEvt::Choices {
+                    request: None,
+                    choices,
+                }));
             }
             if let Some(mode) = mode {
                 ctx.emit(Event::Extras(ExtrasEvt::StatusMode {
@@ -443,12 +456,13 @@ mod tests {
             FeatureId::Themes => 10,
             FeatureId::CleanUrls => 11,
             FeatureId::AnonymiseUploads => 12,
+            FeatureId::BlurMedia => 13,
         }
     }
 
     #[test]
     fn all_lists_every_feature_once() {
-        let mut seen = [false; 13];
+        let mut seen = [false; 14];
         for feature in FeatureId::ALL {
             seen[ordinal(feature)] = true;
         }
