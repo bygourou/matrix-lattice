@@ -75,6 +75,13 @@ services:
       LIVEKIT_FULL_ACCESS_HOMESERVERS: localhost
       # Self-signed federation cert (setup.sh) on localhost.
       LIVEKIT_INSECURE_SKIP_VERIFY_TLS: YES_I_KNOW_WHAT_I_AM_DOING
+      # Appservice mode: Synapse proxies /_matrix/client/*/rtc/livekit/* here (MSC4512).
+      LIVEKIT_AS_REGISTRATION_FILE: /registration.yaml
+      LIVEKIT_HS_SERVER_NAME: localhost
+      # `localhost` has no client well-known over https; nginx :8008 in this namespace.
+      LIVEKIT_CS_API_URL_OVERRIDES: localhost=http://localhost:8008
+    volumes:
+      - ./data/synapse/lk-jwt-registration.yaml:/registration.yaml:ro
     depends_on:
       - proxy
       - livekit
