@@ -1,9 +1,9 @@
 //! The banner over the composer while it replies to or edits a message.
 
 use iced::widget::{Column, Row, column, container, row, text};
-use iced::{Alignment, Element, Length};
+use iced::{Alignment, Element, Length, Padding};
 
-use super::{Message, Mode};
+use super::{BOX_BORDER, Message, Mode};
 use crate::app;
 use crate::t;
 use crate::theme;
@@ -45,7 +45,8 @@ pub fn view(mode: &Mode) -> Option<Element<'_, app::Message>> {
             .size(tokens.font.size_root)
             .color(colors.text_primary),
     ]
-    .spacing(tokens.space.x1);
+    .spacing(tokens.space.x1)
+    .width(Length::Fill);
     if let Some(excerpt) = excerpt.filter(|excerpt| !excerpt.is_empty()) {
         labels = labels.push(
             text(excerpt.to_owned())
@@ -54,13 +55,21 @@ pub fn view(mode: &Mode) -> Option<Element<'_, app::Message>> {
         );
     }
 
+    // The labels fill the line, so the close button sits at its right edge. The left inset is
+    // the editor's text inset (its padding and the box border), so the banner text and the typed
+    // text start on one edge.
     let line: Row<'_, app::Message> = row![labels, cancel]
         .spacing(tokens.space.x2)
         .align_y(Alignment::Center);
     Some(
         container(line)
             .width(Length::Fill)
-            .padding(tokens.space.x2)
+            .padding(Padding {
+                top: tokens.space.x2,
+                right: tokens.space.x1,
+                bottom: tokens.space.x2,
+                left: tokens.space.x3 + BOX_BORDER,
+            })
             .into(),
     )
 }

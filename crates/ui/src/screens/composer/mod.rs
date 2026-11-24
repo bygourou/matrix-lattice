@@ -14,7 +14,9 @@ use std::time::Duration;
 
 use commands::Slash;
 use iced::widget::{Column, Id, Row, Space, button as iced_button, container, operation, text};
-use iced::{Alignment, Background, Border, Element, Length, Point, Rectangle, Subscription, Task};
+use iced::{
+    Alignment, Background, Border, Element, Length, Padding, Point, Rectangle, Subscription, Task,
+};
 use lattice_core::api::extras::ComposerText;
 use lattice_core::api::rooms::{Member, RoomSummary};
 use lattice_core::api::settings::{SettingLevel, SettingsCmd, SettingsEvt};
@@ -31,7 +33,7 @@ use crate::host::{SpellChecker, SpellSuggester};
 use crate::screens::extras;
 use crate::screens::room::tiles::{Emoji, EmojiMsg};
 use crate::t;
-use crate::theme::{self, Tokens};
+use crate::theme;
 use crate::widgets::accessible;
 use crate::widgets::autocomplete;
 use crate::widgets::button;
@@ -43,7 +45,7 @@ use crate::widgets::composer::{
 use crate::widgets::emoji_picker;
 use crate::widgets::icon::{self, Icon, IconButtonSize};
 use crate::widgets::media::voice_tile::clock;
-use crate::widgets::menu::{self, ContextMenuState, MENU_WIDTH};
+use crate::widgets::menu::{self, ContextMenuState};
 use crate::widgets::tooltip::{self, Position};
 
 /// Longest excerpt of a replied-to message shown in the banner, in characters.
@@ -64,6 +66,10 @@ const METER_WIDTH: f32 = 60.0;
 
 /// The height of the level meter of the recording bar (logical px).
 const METER_HEIGHT: f32 = 4.0;
+
+/// The width of the border of the composer box (logical px). The banner's left inset adds it to
+/// the editor's padding, so the banner text starts where the typed text does.
+const BOX_BORDER: f32 = 1.0;
 
 /// Id of the editor of the thread composer (the room composer has `composer.input`).
 const THREAD_EDITOR_ID: &str = "thread.composer.input";
@@ -340,6 +346,9 @@ pub enum Message {
     TogglePicker,
     /// The attach button: opens the attach menu, or closes it when it is open.
     ToggleAttachMenu,
+    /// The attach menu asks to be opened (`true`) or closed (`false`): by its trigger, or by a
+    /// press outside it or Escape.
+    AttachMenu(bool),
     /// "File" in the attach menu: closes the menu and asks the app to pick files.
     PickFiles,
     /// "Poll" in the attach menu: closes the menu and asks the app to open the create poll dialog.
@@ -983,6 +992,13 @@ impl State {
             Message::Emoji(message) => self.emoji.update(message).map(Message::Emoji),
             Message::TogglePicker => self.toggle_picker(),
             Message::ToggleAttachMenu => self.toggle_attach_menu(),
+            Message::AttachMenu(open) => {
+                if open == self.attach_open {
+                    Task::none()
+                } else {
+                    self.toggle_attach_menu()
+                }
+            }
             Message::PickFiles => {
                 self.attach_open = false;
                 self.intents.push(Intent::PickFiles);
@@ -1212,14 +1228,7 @@ impl State {
         // While recording, the field and what writes to it (the attach menu, the emoji picker,
         // the format bar and the text send) are not offered.
         let recording = self.recording.as_ref();
-        let attach = (self.can_attach() && recording.is_none()).then(|| {
-            editor::toolbar_button(
-                Icon::Attachment,
-                Some(app::Message::Composer(Message::ToggleAttachMenu)),
-                &t!("w6-composer-attach"),
-                Position::Top,
-            )
-        });
+        let attach = (self.can_attach() && recording.is_none()).then(|| self.attach_button());
         let emoji = editor::toolbar_button(
             Icon::Emoji,
             recording
@@ -1266,29 +1275,42 @@ impl State {
             Position::Top,
         );
 
-        // Element's order: the editor, then its buttons on the right and the send button last;
-        // 6 px between them.
-        let mut bar = Row::new()
-            .spacing(tokens.space.x1_5)
-            .align_y(Alignment::Center)
-            .push(input)
-            .push(formatting)
-            .push(rich_toggle)
-            .push(emoji);
-        if let Some(attach) = attach {
-            bar = bar.push(attach);
-        }
-        if !ext.composer_buttons.is_empty() {
-            let target = ComposerTarget {
-                room: room.clone(),
-                thread: self.thread.clone(),
-                text: self.editor.text(),
-            };
-            for button in ext.composer_buttons.views(ctx, &target) {
-                bar = bar.push(button);
+        // The box holds the field, and on its right Element's buttons in its order: format, Aa,
+        // emoji, attach, the composer buttons, then send. While recording it holds the recording
+        // bar only: the buttons are not offered.
+        let contents: Element<'_, app::Message> = match recording {
+            Some(_) => input,
+            None => {
+                let mut tools = Row::new()
+                    .spacing(tokens.space.x1_5)
+                    .align_y(Alignment::Center)
+                    .push(formatting)
+                    .push(rich_toggle)
+                    .push(emoji);
+                if let Some(attach) = attach {
+                    tools = tools.push(attach.map(app::Message::Composer));
+                }
+                if !ext.composer_buttons.is_empty() {
+                    let target = ComposerTarget {
+                        room: room.clone(),
+                        thread: self.thread.clone(),
+                        text: self.editor.text(),
+                    };
+                    for button in ext.composer_buttons.views(ctx, &target) {
+                        tools = tools.push(button);
+                    }
+                }
+                let tools = tools.push(send);
+                Row::new()
+                    .align_y(Alignment::Center)
+                    .push(container(input).width(Length::Fill))
+                    .push(tools)
+                    .into()
             }
-        }
-        let bar = Column::new().push(editor::rule()).push(bar.push(send));
+        };
+        let bar = Column::new()
+            .push(editor::rule())
+            .push(composer_box(contents));
 
         let mut stack = Column::new().spacing(spacing);
         if let Some(banner) = banner::view(&self.mode) {
@@ -1310,9 +1332,6 @@ impl State {
                 .map(app::Message::Composer);
             stack = stack.push(panel);
         }
-        if self.attach_open && self.can_attach() {
-            stack = stack.push(self.attach_panel());
-        }
         if self.show_formatting {
             // In rich mode the rich bar replaces the Markdown one (`rich_states` is `Some` only then).
             let enabled = self.editor.is_enabled();
@@ -1321,7 +1340,15 @@ impl State {
                 None => stack.push(format_bar(enabled)),
             };
         }
-        stack.push(bar).into()
+        // The stack is inset like the composer box, so the banner text starts where the typed text
+        // does; the rule above the box spans the pane.
+        let stack = container(stack).width(Length::Fill).padding(Padding {
+            top: 0.0,
+            right: tokens.space.x2,
+            bottom: 0.0,
+            left: tokens.space.x2,
+        });
+        Column::new().push(stack).push(bar).into()
     }
 
     /// The recording bar, in place of the text field while a voice message is recorded (Element's
@@ -1398,7 +1425,15 @@ impl State {
             .push(Space::new().width(Length::Fill))
             .push(cancel)
             .push(send);
-        container(row).width(Length::Fill).into()
+        container(row)
+            .width(Length::Fill)
+            .padding(Padding {
+                top: tokens.space.x1,
+                right: tokens.space.x1,
+                bottom: tokens.space.x1,
+                left: tokens.space.x3,
+            })
+            .into()
     }
 
     /// The line that says why the last send was refused, above the editor. An unknown command
@@ -1435,45 +1470,54 @@ impl State {
         )
     }
 
-    /// The attach menu: "File" and "Voice" (enabled in the main timeline only, as files and voice
-    /// messages cannot be sent in a thread), "Poll" and "Location" (enabled).
-    fn attach_panel(&self) -> Element<'_, app::Message> {
-        let tokens = theme::active();
-        let file = button::tertiary(
-            &t!("w6-composer-attach-file"),
-            self.thread
-                .is_none()
-                .then(|| app::Message::Composer(Message::PickFiles)),
+    /// The attach button: a round icon button that opens the attach menu above it. It has the
+    /// accessible name and tooltip "Attach".
+    fn attach_button(&self) -> Element<'_, Message> {
+        let label = t!("w6-composer-attach");
+        // The trigger's press is replaced by the menu's toggle; `Some` only sets its colour.
+        let trigger = icon::round_icon_button(
+            Icon::Attachment,
+            IconButtonSize::Small,
+            Some(Message::ToggleAttachMenu),
         );
-        let entries: Vec<Element<'_, app::Message>> = vec![
-            file.width(Length::Fill).into(),
-            button::tertiary(
-                &t!("w6-composer-attach-poll"),
-                Some(app::Message::Composer(Message::CreatePoll)),
-            )
-            .width(Length::Fill)
-            .into(),
-            button::tertiary(
-                &t!("w6-composer-attach-location"),
-                Some(app::Message::Composer(Message::ShareLocation)),
-            )
-            .width(Length::Fill)
-            .into(),
-            button::tertiary(
-                &t!("w6-composer-attach-voice"),
-                self.thread
-                    .is_none()
-                    .then(|| app::Message::Composer(Message::RecordVoice)),
-            )
-            .width(Length::Fill)
-            .into(),
-        ];
-        let panel = tokens.clone();
-        container(Column::with_children(entries).spacing(tokens.space.x1))
-            .padding(tokens.space.x1)
-            .width(Length::Fixed(MENU_WIDTH))
-            .style(move |_| attach_panel_style(&panel))
-            .into()
+        let menu = menu::menu_button(
+            trigger,
+            menu::Menu::new(self.attach_items()),
+            self.attach_open,
+            true,
+            Message::AttachMenu,
+        );
+        tooltip::tooltip(accessible::labelled(menu, &label), &label, Position::Top)
+    }
+
+    /// The entries of the attach menu: "File", "Poll", "Location" and "Voice". "File" and "Voice"
+    /// are enabled in the main timeline only, as files and voice messages cannot be sent in a
+    /// thread. A pick closes the menu (the message does).
+    fn attach_items(&self) -> Vec<menu::Item<Message>> {
+        let action = |label: String, on_select: Option<Message>| menu::Item::Action {
+            label,
+            icon: None,
+            on_select,
+            destructive: false,
+        };
+        vec![
+            action(
+                t!("w6-composer-attach-file").to_string(),
+                self.thread.is_none().then_some(Message::PickFiles),
+            ),
+            action(
+                t!("w6-composer-attach-poll").to_string(),
+                Some(Message::CreatePoll),
+            ),
+            action(
+                t!("w6-composer-attach-location").to_string(),
+                Some(Message::ShareLocation),
+            ),
+            action(
+                t!("w6-composer-attach-voice").to_string(),
+                self.thread.is_none().then_some(Message::RecordVoice),
+            ),
+        ]
     }
 
     /// Applies what the widget and the popup did since the last drain: the widget's outputs and
@@ -2397,8 +2441,6 @@ fn format_bar<'a>(enabled: bool) -> Element<'a, app::Message> {
 enum RichGlyph {
     Icon(Icon),
     Text(&'static str),
-    /// A translated text, for an action whose glyph would not be understood.
-    Label(String),
 }
 
 /// A button of the rich text toolbar, 28 px square like the round icon buttons. `active` draws it
@@ -2421,10 +2463,6 @@ fn rich_button<'a>(
     let content: Element<'a, app::Message> = match glyph {
         RichGlyph::Icon(icon) => icon::icon(icon, ICON_SIZE, colour),
         RichGlyph::Text(glyph_text) => text(glyph_text)
-            .size(tokens.font.size_body_sm)
-            .color(colour)
-            .into(),
-        RichGlyph::Label(label) => text(label)
             .size(tokens.font.size_body_sm)
             .color(colour)
             .into(),
@@ -2539,7 +2577,7 @@ fn rich_format_bar<'a>(states: ActionStates, enabled: bool) -> Element<'a, app::
             t!("w11-composer-format-unindent"),
         ),
         (
-            RichGlyph::Label(t!("w11-composer-format-remove-links").to_string()),
+            RichGlyph::Icon(Icon::Link),
             ActionState::Enabled,
             RichAction::RemoveLinks,
             t!("w11-composer-format-remove-links"),
@@ -2577,18 +2615,39 @@ fn spelling_items(popup: &SpellingPopup) -> Vec<menu::Item<Message>> {
         .collect()
 }
 
-/// The surface of the attach menu: the same as the emoji picker's panel.
-fn attach_panel_style(tokens: &Tokens) -> container::Style {
-    let c = &tokens.colors;
-    container::Style {
-        background: Some(Background::Color(c.bg_canvas_default)),
-        border: Border {
-            color: c.border_interactive_secondary,
-            width: 1.0,
-            radius: tokens.radius.md.into(),
-        },
-        ..container::Style::default()
-    }
+/// The composer box: one rounded frame, with the field and its buttons inside it, inset from the
+/// edges of the pane by the space margin.
+fn composer_box<'a>(contents: Element<'a, app::Message>) -> Element<'a, app::Message> {
+    let tokens = theme::active();
+    let fill = tokens.colors.bg_canvas_default;
+    let edge = tokens.colors.border_interactive_secondary;
+    let radius = tokens.radius.lg;
+    let framed = container(contents)
+        .width(Length::Fill)
+        .padding(Padding {
+            top: 0.0,
+            right: tokens.space.x1,
+            bottom: 0.0,
+            left: 0.0,
+        })
+        .style(move |_| container::Style {
+            background: Some(Background::Color(fill)),
+            border: Border {
+                color: edge,
+                width: BOX_BORDER,
+                radius: radius.into(),
+            },
+            ..container::Style::default()
+        });
+    container(framed)
+        .width(Length::Fill)
+        .padding(Padding {
+            top: 0.0,
+            right: tokens.space.x2,
+            bottom: tokens.space.x2,
+            left: tokens.space.x2,
+        })
+        .into()
 }
 
 /// The first line of `body`, cut to [`EXCERPT_CHARS`] characters with an ellipsis.
