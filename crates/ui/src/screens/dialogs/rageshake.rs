@@ -7,17 +7,22 @@
 //! [`State::on_result`]. The app builds the dialog with [`State::dialog`] and closes it on the
 //! [`Outcome`] it takes.
 
-use iced::widget::{Column, text};
+use iced::alignment::Vertical;
+use iced::widget::{Column, Row, text};
 use iced::{Element, Length};
 
 use crate::t;
 use crate::theme;
 use crate::widgets::error_text::error_text;
 use crate::widgets::modal::Dialog;
+use crate::widgets::spinner;
 use crate::widgets::text_field::text_field;
 
 /// Width of the dialog, in logical pixels.
 const DIALOG_WIDTH: f32 = 520.0;
+
+/// Side of the spinner shown while the logs are uploaded, in logical pixels.
+const SPINNER_SIZE: f32 = 16.0;
 
 /// The example of an issue link, shown in the empty issue field.
 const ISSUE_PLACEHOLDER: &str = "https://github.com/…";
@@ -67,6 +72,17 @@ pub enum Phase {
     Sending,
     /// The host sent the logs.
     Sent,
+    /// The host could not send the logs; the message says why.
+    Failed(String),
+}
+
+/// What the status line says, when it says something.
+#[derive(Debug, Clone, PartialEq)]
+enum StatusLine {
+    /// Send was pressed with both fields empty.
+    Empty,
+    /// The logs are being uploaded.
+    Uploading,
     /// The host could not send the logs; the message says why.
     Failed(String),
 }
@@ -240,8 +256,22 @@ impl State {
         self.request = None;
     }
 
-    /// The description, the fields and the status line. Once the logs are sent, only the thank
-    /// you line is left.
+    /// The status line: the empty-fields error, the upload, or the failure. `None` when there is
+    /// nothing to say.
+    fn status(&self) -> Option<StatusLine> {
+        if self.empty_error {
+            return Some(StatusLine::Empty);
+        }
+        match &self.phase {
+            Phase::Sending => Some(StatusLine::Uploading),
+            Phase::Failed(error) => Some(StatusLine::Failed(error.clone())),
+            Phase::Editing | Phase::Sent => None,
+        }
+    }
+
+    /// The status line, the description and the fields. Once the logs are sent, only the thank
+    /// you line is left. The status line comes first, above the fields: it is the body's first
+    /// line, so it is not left below the fold of the fields.
     fn body(&self) -> Element<'_, Message> {
         let tokens = theme::active();
         let colors = &tokens.colors;
@@ -261,9 +291,11 @@ impl State {
         let issue_label = t!("w10-rageshake-issue");
         let notes_label = t!("w10-rageshake-notes");
         let help = t!("w10-rageshake-additional-context");
-        let mut column = Column::new()
-            .spacing(tokens.space.x3)
-            .width(Length::Fill)
+        let mut column = Column::new().spacing(tokens.space.x3).width(Length::Fill);
+        if let Some(status) = self.status() {
+            column = column.push(status_view(status));
+        }
+        column
             .push(
                 text(t!("w10-rageshake-description"))
                     .size(size_sm)
@@ -288,26 +320,30 @@ impl State {
                     Message::NotesChanged,
                 )
                 .help(help.as_str()),
-            );
+            )
+            .into()
+    }
+}
 
-        let status: Option<Element<'_, Message>> = match &self.phase {
-            _ if self.empty_error => Some(error_text(t!("w10-rageshake-error-empty"))),
-            Phase::Sending => Some(
-                text(t!("w10-rageshake-uploading"))
-                    .size(size_sm)
-                    .color(colors.text_secondary)
-                    .into(),
-            ),
-            Phase::Failed(error) => Some(error_text(t!(
-                "w10-rageshake-failed",
-                error = error.as_str()
-            ))),
-            Phase::Editing | Phase::Sent => None,
-        };
-        if let Some(status) = status {
-            column = column.push(status);
+/// The status line as an element: the error (selectable, with its Copy button), or the upload
+/// with its spinner.
+fn status_view<'a>(status: StatusLine) -> Element<'a, Message> {
+    match status {
+        StatusLine::Empty => error_text(t!("w10-rageshake-error-empty")),
+        StatusLine::Uploading => {
+            let tokens = theme::active();
+            Row::new()
+                .spacing(tokens.space.x2)
+                .align_y(Vertical::Center)
+                .push(spinner::spinner_static(SPINNER_SIZE))
+                .push(
+                    text(t!("w10-rageshake-uploading"))
+                        .size(tokens.font.size_body_sm)
+                        .color(tokens.colors.text_secondary),
+                )
+                .into()
         }
-        column.into()
+        StatusLine::Failed(error) => error_text(t!("w10-rageshake-failed", error = error.as_str())),
     }
 }
 
@@ -331,6 +367,30 @@ mod tests {
         assert!(state.empty_error);
         assert_eq!(state.take_request(), None);
         assert_eq!(state.phase(), &Phase::Editing);
+    }
+
+    #[test]
+    fn empty_send_is_the_status_line() {
+        let mut state = filled("  ", "");
+        assert_eq!(state.status(), None);
+        state.update(Message::Send);
+        assert_eq!(state.status(), Some(StatusLine::Empty));
+    }
+
+    #[test]
+    fn the_status_line_follows_the_upload() {
+        let mut state = filled("logs", "");
+        state.update(Message::Send);
+        assert_eq!(state.status(), Some(StatusLine::Uploading));
+        state.on_result(state.ticket(), Err("no route".to_owned()));
+        assert_eq!(
+            state.status(),
+            Some(StatusLine::Failed("no route".to_owned()))
+        );
+        state.update(Message::Send);
+        assert_eq!(state.status(), Some(StatusLine::Uploading));
+        state.on_result(state.ticket(), Ok(()));
+        assert_eq!(state.status(), None, "nothing to say once sent");
     }
 
     #[test]
