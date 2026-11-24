@@ -15,13 +15,14 @@ use iced::widget::button::{self, Status};
 use iced::widget::{
     Column, Space, button as button_widget, container, responsive, row, stack, text,
 };
-use iced::{Background, Border, Element, Length};
+use iced::{Background, Border, Element, Length, Padding};
 use lattice_core::api::RoomId;
 use lattice_core::api::rooms::{SpaceScope, SpaceSummary};
 
 use super::{Message, OpenMenu, Shown, State, drag};
 use crate::t;
 use crate::theme::{self, Tokens};
+use crate::widgets::accessible;
 use crate::widgets::avatar::{self, Avatar};
 use crate::widgets::badge::{self, Kind};
 use crate::widgets::button as action;
@@ -31,8 +32,19 @@ use crate::widgets::separator;
 use crate::widgets::tooltip::{self, Position};
 use crate::widgets::virtual_list;
 
-/// Side of the chevrons, in logical pixels (the icon button adds its own padding).
-const CHEVRON_SIZE: f32 = 16.0;
+/// Side of the chevron glyph, in logical pixels. Its button is a tile tall and the glyph wide, and it
+/// is laid over the left edge of the row, beside the tile.
+const CHEVRON_SIZE: f32 = 12.0;
+
+/// Inner width of the bar, in logical pixels: the space bar column (68 px, see the shell) less its
+/// padding on each side.
+const BAR_WIDTH: f32 = 52.0;
+
+/// Width of the scrollbar of the virtual list, in logical pixels (see [`column_width`]).
+const SCROLLBAR_WIDTH: f32 = 6.0;
+
+/// Height of an unread badge, in logical pixels (the pill of [`badge::badge`]).
+const BADGE_HEIGHT: f32 = 20.0;
 
 /// Side of the Home icon, in logical pixels, inside the square of a tile.
 const HOME_ICON_SIZE: f32 = 20.0;
@@ -141,10 +153,69 @@ fn push<'a>(
     path.pop();
 }
 
-/// Height of a row of the bar, in logical pixels: the tile of the space (its avatar with the
-/// tile's padding). The chevron of a row is smaller and sits beside the tile.
-fn row_height(tokens: &Tokens) -> f32 {
+/// Side of the tile of a row, in logical pixels: the avatar (32 px) with the tile's padding (`x1`)
+/// around it. The chevron and the badge are laid over the tile, they do not make it bigger.
+fn tile_size(tokens: &Tokens) -> f32 {
     avatar::MD + 2.0 * tokens.space.x1
+}
+
+/// How far the unread badge hangs out of an avatar of `avatar` px, in logical pixels. The centre of
+/// the badge sits `x0_5` inside the corner of the avatar, so this is the part of its half that is
+/// outside the avatar, and therefore outside the tile too: the room it needs above and right of it.
+fn badge_overhang(avatar: f32, tokens: &Tokens) -> f32 {
+    let inset = (tile_size(tokens) - avatar) / 2.0;
+    (BADGE_HEIGHT / 2.0 - tokens.space.x0_5 - inset).max(0.0)
+}
+
+/// Height of a row of the bar, in logical pixels: the tile, with the room its badge needs above it
+/// (the badge of a full-size avatar, see [`badge_overhang`]). Home and "+" are rows too.
+fn row_height(tokens: &Tokens) -> f32 {
+    tile_size(tokens) + badge_overhang(avatar::MD, tokens)
+}
+
+/// Width of the rows of the bar, in logical pixels: the bar's inner width, less the gutter of the
+/// virtual list while the rows overflow (its scrollbar and the `x1` spacing after it).
+fn column_width(tokens: &Tokens, overflowing: bool) -> f32 {
+    if overflowing {
+        BAR_WIDTH - SCROLLBAR_WIDTH - tokens.space.x1
+    } else {
+        BAR_WIDTH
+    }
+}
+
+/// Whether `rows` rows of `row` pixels each do not fit in a list of `list` pixels: the list then
+/// scrolls, and it takes its gutter (see [`column_width`]).
+fn overflows(rows: usize, row: f32, list: f32) -> bool {
+    rows as f32 * row > list
+}
+
+/// Where a row sits across the bar: the `width` of its column, the side of the avatar of its tile
+/// and the `indent` of its depth. The tile is centred after the indent.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Lane {
+    width: f32,
+    avatar: f32,
+    indent: f32,
+}
+
+/// The lane of a row at `depth`. When the rows overflow, the avatars are smaller (`avatar::SM`), so
+/// that their badges stay inside the narrower column. A child is indented `x1` per depth.
+fn lane_for(depth: usize, overflowing: bool, tokens: &Tokens) -> Lane {
+    let width = column_width(tokens, overflowing);
+    let avatar = if overflowing { avatar::SM } else { avatar::MD };
+    let wanted = tokens.space.x1 * depth as f32;
+    let indent = wanted.min(max_indent(width, avatar, tokens));
+    Lane {
+        width,
+        avatar,
+        indent,
+    }
+}
+
+/// The most a row can be indented in a column of `width`: its tile, centred after the indent, and
+/// the badge hanging over the right of the tile must still fit in the column.
+fn max_indent(width: f32, avatar: f32, tokens: &Tokens) -> f32 {
+    (width - tile_size(tokens) - 2.0 * badge_overhang(avatar, tokens)).max(0.0)
 }
 
 /// Estimated height of the status lines of the bar. They wrap in the narrow bar, so their height
@@ -190,8 +261,18 @@ pub fn view(state: &State) -> Element<'_, Message> {
 /// The bar of `available` height, see [`view`].
 fn bar_content(state: &State, available: f32) -> Element<'_, Message> {
     let tokens = theme::active();
-    let home = home_button(state);
-    let mut head = Column::new().spacing(tokens.space.x2).push(home);
+    let status = status(state);
+    let chrome = chrome_height(&tokens, !state.spaces.is_empty(), status.is_some());
+    let shown_rows = state.bar_list.items().len();
+    let list = rows_height(shown_rows, row_height(&tokens), chrome, available);
+    let overflowing = overflows(shown_rows, row_height(&tokens), list);
+    // Home and the "+" tile share the lane of the rows: their centre is the rows' centre line.
+    let lane = lane_for(0, overflowing, &tokens);
+    let home = home_button(state, lane);
+    let mut head = Column::new()
+        .width(Length::Fill)
+        .spacing(tokens.space.x2)
+        .push(home);
     if !state.spaces.is_empty() {
         head = head.push(separator::horizontal());
     }
@@ -205,19 +286,20 @@ fn bar_content(state: &State, available: f32) -> Element<'_, Message> {
         move |shown| {
             let is_last = last.is_some_and(|last| std::ptr::eq(last, shown));
             let lines = drop_lines(shown, is_last, drop, count);
-            bar_row(state, shown, dragged.as_ref(), drag_slot, lines, count)
+            bar_row(
+                state,
+                shown,
+                dragged.as_ref(),
+                drag_slot,
+                lines,
+                count,
+                overflowing,
+            )
         },
         Message::BarList,
     );
-    let status = status(state);
-    let chrome = chrome_height(&tokens, !state.spaces.is_empty(), status.is_some());
-    let list = rows_height(
-        state.bar_list.items().len(),
-        row_height(&tokens),
-        chrome,
-        available,
-    );
     let mut body = Column::new()
+        .width(Length::Fill)
         .spacing(tokens.space.x2)
         .push(head)
         .push(
@@ -225,11 +307,13 @@ fn bar_content(state: &State, available: f32) -> Element<'_, Message> {
                 .width(Length::Fill)
                 .height(Length::Fixed(list)),
         )
-        .push(create_button());
+        .push(create_button(lane));
     if let Some(status) = status {
         body = body.push(status);
     }
-    let bar = container(body).padding(tokens.space.x2);
+    let bar = container(body)
+        .width(Length::Fill)
+        .padding([tokens.space.x2, 0.0]);
     drag::bar(bar.into(), drag_slot.is_some())
 }
 
@@ -253,6 +337,7 @@ fn bar_row<'a>(
     drag_slot: Option<usize>,
     lines: (bool, bool),
     count: usize,
+    overflowing: bool,
 ) -> Element<'a, Message> {
     let Some(space) = state
         .index
@@ -275,7 +360,8 @@ fn bar_row<'a>(
         at: shown.place,
         count,
     });
-    let content = with_drop_lines(space_row(state, row, place), lines);
+    let lane = lane_for(shown.depth, overflowing, &theme::active());
+    let content = with_drop_lines(space_row(state, row, place, lane), lines);
     let part = if root {
         drag::Part::Root {
             space: space.id.clone(),
@@ -361,7 +447,7 @@ pub fn status(state: &State) -> Option<Element<'_, Message>> {
 
 /// The "+" tile at the foot of the bar: it opens the create form. Its tooltip is the label a
 /// screen reader gets.
-fn create_button() -> Element<'static, Message> {
+fn create_button(lane: Lane) -> Element<'static, Message> {
     let tokens = theme::active();
     let icon = container(icon::icon(
         Icon::Plus,
@@ -373,15 +459,14 @@ fn create_button() -> Element<'static, Message> {
     .align_x(Horizontal::Center)
     .align_y(Vertical::Center);
     let tile = tile(icon.into(), false, Message::OpenCreateSpace);
-    tooltip::tooltip(tile, &t!("w11-spaces-create-title"), Position::Right)
+    let tile = tooltip::tooltip(tile, &t!("w11-spaces-create-title"), Position::Right);
+    lane_row(tile, lane, None, None)
 }
 
 /// The Home button, selected while the home is shown, with its "Show all rooms" menu.
-fn home_button(state: &State) -> Element<'_, Message> {
+fn home_button(state: &State, lane: Lane) -> Element<'_, Message> {
     let selected = matches!(state.scope, SpaceScope::Home { .. });
     let tokens = theme::active();
-    let background = tokens.colors.bg_subtle_primary;
-    let radius = tokens.radius.md;
     let icon = container(icon::icon(
         Icon::Home,
         HOME_ICON_SIZE,
@@ -390,17 +475,10 @@ fn home_button(state: &State) -> Element<'_, Message> {
     .width(Length::Fixed(avatar::MD))
     .height(Length::Fixed(avatar::MD))
     .align_x(Horizontal::Center)
-    .align_y(Vertical::Center)
-    .style(move |_| container::Style {
-        background: Some(background.into()),
-        border: Border {
-            radius: radius.into(),
-            ..Border::default()
-        },
-        ..container::Style::default()
-    });
+    .align_y(Vertical::Center);
     let tile = tile(icon.into(), selected, Message::SelectHome);
     let tile = tooltip::tooltip(tile, &t!("w6-spaces-home"), Position::Right);
+    let content = lane_row(tile, lane, None, None);
     let open = menu_for(state, None);
     let items = if open.is_some() {
         home_menu(state.show_all_rooms)
@@ -411,7 +489,7 @@ fn home_button(state: &State) -> Element<'_, Message> {
         open_at: open.map(|menu| menu.at),
     };
     menu::context_menu(
-        tile,
+        content,
         items,
         &menu_state,
         |at| Message::OpenMenu(None, at),
@@ -441,25 +519,24 @@ fn drop_line() -> Element<'static, Message> {
         .into()
 }
 
-/// The row of a space: its indent, its chevron, its tile, with its context menu. `place` is the
-/// place of a top-level row (`None` for a child, which does not move).
-fn space_row<'a>(state: &'a State, row: Row<'a>, place: Option<Place>) -> Element<'a, Message> {
-    let tokens = theme::active();
+/// The row of a space: its tile in its `lane`, with its badge and its chevron, and its context menu.
+/// `place` is the place of a top-level row (`None` for a child, which does not move).
+fn space_row<'a>(
+    state: &'a State,
+    row: Row<'a>,
+    place: Option<Place>,
+    lane: Lane,
+) -> Element<'a, Message> {
     let space = row.space;
     let selected = matches!(&state.scope, SpaceScope::Space(id) if id == &space.id);
     let tile = tile(
-        space_tile(space),
+        space_tile(space, lane.avatar),
         selected,
         Message::SelectSpace(space.id.clone()),
     );
+    let tile = accessible::labelled(tile, &space.name);
     let tile = tooltip::tooltip(tile, &space.name, Position::Right);
-    let indent = tokens.space.x3 * row.depth as f32;
-    let content = row![
-        Space::new().width(Length::Fixed(indent)),
-        chevron(&row),
-        tile,
-    ]
-    .align_y(Vertical::Center);
+    let content = lane_row(tile, lane, badge_for(space), chevron(&row));
 
     let open = menu_for(state, Some(&space.id));
     let items = if open.is_some() {
@@ -480,46 +557,125 @@ fn space_row<'a>(state: &'a State, row: Row<'a>, place: Option<Place>) -> Elemen
     )
 }
 
-/// The chevron of an expandable row (open or closed), or a spacer of the same width.
-fn chevron<'a>(row: &Row<'a>) -> Element<'a, Message> {
-    if row.expandable {
-        let glyph = if row.expanded {
-            Icon::ChevronDown
-        } else {
-            Icon::ChevronRight
-        };
-        let on_press = Message::ToggleExpand(row.space.id.clone());
-        let label = if row.expanded {
-            t!("w6-spaces-collapse")
-        } else {
-            t!("w6-spaces-expand")
-        };
-        icon::icon_button_labelled_at(glyph, CHEVRON_SIZE, Some(on_press), &label, Position::Right)
-    } else {
-        let tokens = theme::active();
-        let width = CHEVRON_SIZE + 2.0 * tokens.space.x2;
-        Space::new().width(Length::Fixed(width)).into()
+/// The chevron of an expandable row, open or closed: a button a tile tall, at the left edge of the
+/// row, with its label as tooltip. `None` for a row with no children.
+fn chevron<'a>(row: &Row<'a>) -> Option<Element<'a, Message>> {
+    if !row.expandable {
+        return None;
     }
+    let tokens = theme::active();
+    let colors = &tokens.colors;
+    let glyph = if row.expanded {
+        Icon::ChevronDown
+    } else {
+        Icon::ChevronRight
+    };
+    let on_press = Message::ToggleExpand(row.space.id.clone());
+    let label = if row.expanded {
+        t!("w6-spaces-collapse")
+    } else {
+        t!("w6-spaces-expand")
+    };
+    let hovered = colors.bg_action_tertiary_hovered;
+    let radius = tokens.radius.md;
+    let glyph = container(icon::icon(glyph, CHEVRON_SIZE, colors.icon_primary))
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .align_x(Horizontal::Center)
+        .align_y(Vertical::Center);
+    let button = button_widget(glyph)
+        .width(Length::Fixed(CHEVRON_SIZE))
+        .height(Length::Fixed(tile_size(&tokens)))
+        .padding(Padding::ZERO)
+        .on_press(on_press)
+        .style(move |_: &iced::Theme, status: Status| {
+            let background = match status {
+                Status::Hovered | Status::Pressed => Some(Background::Color(hovered)),
+                Status::Active | Status::Disabled => None,
+            };
+            button::Style {
+                background,
+                border: Border {
+                    radius: radius.into(),
+                    ..Border::default()
+                },
+                ..button::Style::default()
+            }
+        });
+    Some(tooltip::tooltip(
+        accessible::labelled(button, &label),
+        &label,
+        Position::Right,
+    ))
 }
 
-/// The picture of a space: its square avatar, with the unread badge on its corner when it has
-/// unread messages (mentions in red, else the count in green).
-fn space_tile(space: &SpaceSummary) -> Element<'_, Message> {
-    let avatar: Element<'_, Message> = Avatar::new(space.id.as_str(), Some(&space.name))
-        .size(avatar::MD)
+/// The picture of a space: its square avatar of `size` px. Its unread badge is laid over it by
+/// [`lane_row`].
+fn space_tile(space: &SpaceSummary, size: f32) -> Element<'_, Message> {
+    Avatar::new(space.id.as_str(), Some(&space.name))
+        .size(size)
         .square()
-        .view();
-    match badge_for(space) {
-        Some(badge) => {
-            let corner = container(badge)
+        .view()
+}
+
+/// A row of the bar in its `lane`: the tile, centred after the indent and at the foot of the row,
+/// with the unread `badge` over its top right corner and the `chevron` over its left edge (both
+/// optional, the chevron is laid over the gap beside the tile).
+fn lane_row<'a>(
+    tile: Element<'a, Message>,
+    lane: Lane,
+    badge: Option<Element<'a, Message>>,
+    chevron: Option<Element<'a, Message>>,
+) -> Element<'a, Message> {
+    let tokens = theme::active();
+    let mut layers: Vec<Element<'a, Message>> = vec![
+        container(tile)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .padding(Padding::ZERO.left(lane.indent))
+            .align_x(Horizontal::Center)
+            .align_y(Vertical::Bottom)
+            .into(),
+    ];
+    if let Some(badge) = badge {
+        layers.push(badge_layer(badge, lane, &tokens));
+    }
+    if let Some(chevron) = chevron {
+        layers.push(
+            container(chevron)
                 .width(Length::Fill)
                 .height(Length::Fill)
-                .align_x(Horizontal::Right)
-                .align_y(Vertical::Top);
-            stack([avatar, corner.into()]).into()
-        }
-        None => avatar,
+                .align_x(Horizontal::Left)
+                .align_y(Vertical::Bottom)
+                .into(),
+        );
     }
+    stack(layers)
+        .width(Length::Fixed(lane.width))
+        .height(Length::Fixed(row_height(&tokens)))
+        .into()
+}
+
+/// The layer of the unread badge of a row: the badge over the top right corner of its tile, its
+/// centre inside the corner, so that about half of it hangs out of the avatar (see
+/// [`badge_overhang`]). The offsets are measured from the edges of the row.
+fn badge_layer<'a>(
+    badge: Element<'a, Message>,
+    lane: Lane,
+    tokens: &Tokens,
+) -> Element<'a, Message> {
+    let overhang = badge_overhang(lane.avatar, tokens);
+    // The tile sits at the foot of the row, so its top is `badge_overhang(MD)` below the top.
+    let top = (badge_overhang(avatar::MD, tokens) - overhang).max(0.0);
+    // The tile is centred after the indent: its right edge is half a column past the centre.
+    let right = ((lane.width - lane.indent) / 2.0 - tile_size(tokens) / 2.0 - overhang).max(0.0);
+    container(badge)
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .padding(Padding::ZERO.top(top).right(right))
+        .align_x(Horizontal::Right)
+        .align_y(Vertical::Top)
+        .into()
 }
 
 /// The badge of a space: the highlight count when there are mentions, else the unread count,
@@ -539,8 +695,9 @@ fn count(value: u64) -> u32 {
     u32::try_from(value).unwrap_or(u32::MAX)
 }
 
-/// A tile of the bar: `content` on a button that sends `on_press`. A selected tile has the
-/// selection background; the hover and press backgrounds are the row ones of the room list.
+/// A tile of the bar: `content` centred on a square button that sends `on_press`, with a radius.
+/// A selected tile has the selection background and a ring; hovering any tile shows the hover
+/// background, the press one while it is pressed. The button gives the pointer cursor.
 fn tile<'a>(
     content: Element<'a, Message>,
     selected: bool,
@@ -548,12 +705,22 @@ fn tile<'a>(
 ) -> Element<'a, Message> {
     let tokens = theme::active();
     let colors = &tokens.colors;
+    let side = tile_size(&tokens);
     let selected_background = selected.then_some(colors.bg_action_tertiary_selected);
     let hovered_background = colors.bg_action_tertiary_hovered;
     let pressed_background = colors.bg_subtle_primary;
+    let ring = colors.border_focused;
+    let ring_width = if selected { tokens.space.x0_5 } else { 0.0 };
     let radius = tokens.radius.md;
-    button_widget(content)
-        .padding(tokens.space.x1)
+    let body = container(content)
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .align_x(Horizontal::Center)
+        .align_y(Vertical::Center);
+    button_widget(body)
+        .width(Length::Fixed(side))
+        .height(Length::Fixed(side))
+        .padding(Padding::ZERO)
         .on_press(on_press)
         .style(move |_: &iced::Theme, status: Status| {
             let background = match status {
@@ -564,8 +731,9 @@ fn tile<'a>(
             button::Style {
                 background: background.map(Background::Color),
                 border: Border {
+                    color: ring,
+                    width: ring_width,
                     radius: radius.into(),
-                    ..Border::default()
                 },
                 ..button::Style::default()
             }
@@ -802,11 +970,83 @@ mod tests {
     }
 
     #[test]
-    fn row_height_is_the_tile_and_fits_the_chevron() {
+    fn row_height_is_the_tile_and_the_room_of_its_badge() {
         let tokens = theme::active();
-        // The chevron is 16 px in a 32 px button: it fits in the tile, so the tile sets the row.
-        assert_eq!(row_height(&tokens), avatar::MD + 2.0 * tokens.space.x1);
-        assert!(row_height(&tokens) >= CHEVRON_SIZE + 2.0 * tokens.space.x2);
+        assert_eq!(
+            row_height(&tokens),
+            tile_size(&tokens) + badge_overhang(avatar::MD, &tokens)
+        );
+        // The chevron is laid over the tile, so it is no taller than the tile.
+        assert!(CHEVRON_SIZE <= tile_size(&tokens));
+    }
+
+    #[test]
+    fn column_width_takes_the_scrollbar_gutter_only_when_rows_overflow() {
+        let tokens = theme::active();
+        assert_eq!(column_width(&tokens, false), BAR_WIDTH);
+        assert_eq!(
+            column_width(&tokens, true),
+            BAR_WIDTH - SCROLLBAR_WIDTH - tokens.space.x1
+        );
+        // Even with the gutter, a tile fits in the column.
+        assert!(column_width(&tokens, true) >= tile_size(&tokens));
+    }
+
+    #[test]
+    fn overflows_only_when_the_rows_do_not_fit_the_list() {
+        assert!(!overflows(3, 44.0, 132.0));
+        assert!(overflows(4, 44.0, 132.0));
+        assert!(!overflows(0, 44.0, 0.0));
+    }
+
+    /// The horizontal span of the tile of `lane`: centred after its indent.
+    fn tile_span(lane: Lane, tokens: &Tokens) -> (f32, f32) {
+        let left = lane.indent + (lane.width - lane.indent - tile_size(tokens)) / 2.0;
+        (left, left + tile_size(tokens))
+    }
+
+    #[test]
+    fn every_row_keeps_its_tile_and_badge_in_the_column() {
+        let tokens = theme::active();
+        for overflowing in [false, true] {
+            for depth in 0..=8 {
+                let lane = lane_for(depth, overflowing, &tokens);
+                let (left, right) = tile_span(lane, &tokens);
+                assert!(lane.indent >= 0.0, "depth {depth}: negative indent");
+                assert!(left >= lane.indent, "depth {depth}: tile under its indent");
+                let badge_right = right + badge_overhang(lane.avatar, &tokens);
+                assert!(
+                    badge_right <= lane.width + 0.001,
+                    "depth {depth}, overflowing {overflowing}: badge leaves the column"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn top_level_tiles_share_the_centre_line_of_home() {
+        let tokens = theme::active();
+        for overflowing in [false, true] {
+            let lane = lane_for(0, overflowing, &tokens);
+            let (left, right) = tile_span(lane, &tokens);
+            assert!(((left + right) / 2.0 - lane.width / 2.0).abs() < 0.001);
+        }
+    }
+
+    #[test]
+    fn child_rows_indent_a_little_then_stop_at_the_room_left() {
+        let tokens = theme::active();
+        assert_eq!(lane_for(0, false, &tokens).indent, 0.0);
+        assert_eq!(lane_for(1, false, &tokens).indent, tokens.space.x1);
+        // Deep children stop at the most the column allows, so they stay visible.
+        let deep = lane_for(9, false, &tokens);
+        assert_eq!(deep.indent, max_indent(BAR_WIDTH, avatar::MD, &tokens));
+        let deep = lane_for(9, true, &tokens);
+        assert_eq!(deep.avatar, avatar::SM);
+        assert_eq!(
+            deep.indent,
+            max_indent(column_width(&tokens, true), avatar::SM, &tokens)
+        );
     }
 
     #[test]
