@@ -13,7 +13,8 @@ use futures_util::{Stream, StreamExt};
 use matrix_sdk::Client;
 use matrix_sdk::ruma::{OwnedEventId, OwnedUserId};
 use matrix_sdk_ui::timeline::{
-    RoomExt, Timeline, TimelineEventFocusThreadMode, TimelineFocus, TimelineItem as SdkItem,
+    RoomExt, Timeline, TimelineEventFocusThreadMode, TimelineEventItemId, TimelineFocus,
+    TimelineItem as SdkItem,
 };
 use matrix_sdk_ui::unable_to_decrypt_hook::UtdHookManager;
 use tokio::sync::broadcast::{self, error::RecvError};
@@ -276,6 +277,17 @@ impl Registry {
             .open
             .get(room)
             .is_some_and(|warm| warm.show_hidden != show_hidden)
+    }
+
+    /// The open thread timelines of `room`, most recent first. Not marked recent.
+    fn open_threads(&self, room: &RoomId) -> Vec<Arc<Timeline>> {
+        lock(&self.state)
+            .threads
+            .entries
+            .iter()
+            .filter(|((owner, _), _)| owner == room)
+            .map(|(_, warm)| Arc::clone(&warm.timeline))
+            .collect()
     }
 
     /// The thread counterpart of `room_is_stale`.
@@ -918,6 +930,39 @@ pub(super) async fn current(
     room: &RoomId,
 ) -> Result<Arc<Timeline>, TimelineError> {
     open(reg, ctx, room).await.map_err(to_error)
+}
+
+/// The timeline that holds the item `target` of `room`, for the commands that act on one
+/// event (edit, redact, reactions). The main timeline holds the items of the room, but not
+/// the thread replies (`hide_threaded_events`): those are in the open thread timelines. So
+/// this is the main timeline when it has the item, else the first open thread timeline that
+/// has it. When none has it, the main timeline is returned, and the SDK reports the error.
+pub(super) async fn timeline_of_item(
+    reg: &Registry,
+    ctx: &CoreCtx,
+    room: &RoomId,
+    target: &TimelineEventItemId,
+) -> Result<Arc<Timeline>, TimelineError> {
+    let main = current(reg, ctx, room).await?;
+    if has_item(&main, target).await {
+        return Ok(main);
+    }
+    for thread in reg.open_threads(room) {
+        if has_item(&thread, target).await {
+            return Ok(thread);
+        }
+    }
+    Ok(main)
+}
+
+/// Whether `timeline` holds the event item `target`, local echoes included.
+async fn has_item(timeline: &Timeline, target: &TimelineEventItemId) -> bool {
+    timeline
+        .items()
+        .await
+        .iter()
+        .filter_map(|item| item.as_event())
+        .any(|event| event.identifier() == *target)
 }
 
 /// The live timeline of `room`, whatever its focus. Without a focus it is the open one,
