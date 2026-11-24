@@ -6,8 +6,8 @@
 # Exit 75 = waited LATTICE_LOCK_WAIT seconds for a slot without getting one: retry.
 # All builds share one systemd slice whose memory cap (LATTICE_BUILD_TOTAL_MEM, 7G) holds
 # for every slot together: if two builds outgrow it, one is killed (exit 137), never the machine.
-# Env: LATTICE_BUILD_SLOTS (2), LATTICE_BUILD_JOBS (2), LATTICE_BUILD_MEM (6G per build),
-#      LATTICE_BUILD_CPU (200% = 2 cores, applied with systemd),
+# Env: LATTICE_BUILD_SLOTS (2), LATTICE_BUILD_JOBS (4), LATTICE_BUILD_MEM (6G per build),
+#      LATTICE_BUILD_CPU (400% = 4 cores, applied with systemd),
 #      LATTICE_LOCK_WAIT (540, stays under the 600 s Bash tool limit).
 set -uo pipefail
 slots=${LATTICE_BUILD_SLOTS:-2}
@@ -29,7 +29,7 @@ while :; do
     exec {fd}<"$lockdir/slot$i.lock"
     if flock -n "$fd"; then
       printf '%s %s\n' "$PWD" "$*" 2>/dev/null > "$lockdir/slot$i.owner"
-      export CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS:-${LATTICE_BUILD_JOBS:-2}}
+      export CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS:-${LATTICE_BUILD_JOBS:-4}}
       # Incremental data grew to 10-15 GB per worktree and sccache can't use it (D13).
       export CARGO_INCREMENTAL=${CARGO_INCREMENTAL:-0}
       # mold and the test harness otherwise use every core, whatever the job count.
@@ -43,9 +43,9 @@ while :; do
       if command -v systemd-run >/dev/null && systemd-run --user --scope -q true 2>/dev/null; then
         total=${LATTICE_BUILD_TOTAL_MEM:-7G}
         systemctl --user set-property --runtime lattice-build.slice "MemoryMax=$total" \
-          MemorySwapMax=1G CPUQuota=$((slots * 200))% 2>/dev/null
+          MemorySwapMax=1G CPUQuota=$((slots * 400))% 2>/dev/null
         cmd=(systemd-run --user --scope -q --slice=lattice-build.slice -p "MemoryMax=${LATTICE_BUILD_MEM:-6G}" \
-             -p MemorySwapMax=512M -p "CPUQuota=${LATTICE_BUILD_CPU:-200%}" "${cmd[@]}")
+             -p MemorySwapMax=512M -p "CPUQuota=${LATTICE_BUILD_CPU:-400%}" "${cmd[@]}")
       fi
       "${cmd[@]}"; status=$?
       [ $status -eq 124 ] && echo "tools/cargo: timed out after ${LATTICE_BUILD_TIMEOUT:-1800}s (a hung test?)" >&2
