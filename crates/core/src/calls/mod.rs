@@ -1,5 +1,13 @@
 //! Calls area (W8). The handler only dispatches; features live in sibling files.
 
+pub mod error;
+#[allow(dead_code)] // used by 8.1b
+pub(crate) mod focus;
+#[allow(dead_code)] // used by 8.1b
+pub(crate) mod membership;
+
+pub use error::CallsError;
+
 use crate::api::{CallsCmd, CallsEvt, Event};
 use crate::ctx::{AreaHandler, CoreCtx};
 
