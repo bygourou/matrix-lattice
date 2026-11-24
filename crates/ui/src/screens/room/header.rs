@@ -55,32 +55,28 @@ pub fn view<'a, M: Clone + 'a>(
     let avatar: Element<'a, M> = Avatar::new(room.id.as_str(), Some(&room.name))
         .size(AVATAR_SIZE)
         .view();
-    // The name takes the free width and clips at its edge, so a long name stops before the
-    // buttons (iced has no ellipsis, the clip cuts the glyph at the edge). The lock stays
-    // visible after the clipped name.
-    let name = container(
-        text(room.name.as_str())
-            .size(tokens.font.size_body_lg)
-            .font(fonts::weight(tokens.font.weight_semibold))
-            .color(colors.text_primary)
-            .wrapping(Wrapping::None)
-            .width(Length::Shrink),
-    )
-    .width(Length::Fill)
-    .clip(true);
-    let mut title = row![name]
+    // The name and the lock form one run, the lock right after the name. The run is as wide as
+    // its content; the container around it takes the free width and clips at its edge, so a long
+    // name stops before the buttons (iced has no ellipsis, the clip cuts the glyph at the edge).
+    let name = text(room.name.as_str())
+        .size(tokens.font.size_body_lg)
+        .font(fonts::weight(tokens.font.weight_semibold))
+        .color(colors.text_primary)
+        .wrapping(Wrapping::None)
+        .width(Length::Shrink);
+    let mut run = row![name]
         .spacing(tokens.space.x1_5)
-        .align_y(Vertical::Center)
-        .width(Length::Fill);
+        .align_y(Vertical::Center);
     if room.is_encrypted {
         let lock = icon::icon::<M>(Icon::Lock, ICON_SIZE, colors.icon_secondary);
-        title = title.push(tooltip::tooltip(
+        run = run.push(tooltip::tooltip(
             container(lock),
             &t!("w6-room-encrypted"),
             Position::Bottom,
         ));
     }
-    let mut heading = column![title];
+    let title = container(run).width(Length::Fill).clip(true);
+    let mut heading = column![title].width(Length::Fill);
     let topic = topic_line(room.topic.as_deref().unwrap_or_default());
     if !topic.is_empty() {
         let topic = text(topic)
