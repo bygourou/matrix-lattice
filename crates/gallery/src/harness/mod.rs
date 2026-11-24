@@ -38,7 +38,7 @@ fn window() -> Option<Size> {
 }
 
 /// Logical size of the headless window, the same default as the windowed gallery's.
-fn viewport() -> Size {
+pub(crate) fn viewport() -> Size {
     window().unwrap_or(Size::new(800.0, 600.0))
 }
 

@@ -55,6 +55,9 @@ fn build(fixture: &str) -> Box<dyn PageView> {
     let (handle, endpoint) = CoreHandle::channel();
     let mut app = App::new(Some(handle));
     app.screen = Screen::Shell;
+    // The window the shot is taken in (`--size`), so window-relative layout (the settings
+    // dialog) is drawn as in a real window of that size.
+    let _ = app.update(Message::WindowResized(crate::harness::viewport(), false));
     // The session: the account, its display name, the sync and the crypto state.
     let _ = app.update(Message::Core(Event::Session(SessionEvt::Restored {
         request: RequestId::next(),
