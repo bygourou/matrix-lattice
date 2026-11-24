@@ -709,6 +709,7 @@ impl State {
     fn add_image_theme(&mut self, prepared: Prepared) {
         let Prepared { theme, background } = prepared;
         let Ok(json) = custom::to_json(&theme) else {
+            tracing::warn!("theme image: theme could not be written as JSON");
             self.import.note = Some(ImportNote::ImageInvalid);
             return;
         };
@@ -725,6 +726,7 @@ impl State {
             name,
             json: ThemeText(json),
         });
+        tracing::info!(add = ?add, "theme image: add queued");
         self.staged = Some(Staged {
             add,
             before,
@@ -739,11 +741,13 @@ impl State {
         let Some(staged) = self.staged.take_if(|staged| staged.add == request) else {
             return;
         };
+        tracing::info!(add = ?request, "theme image: add answered");
         let Some(added) = list
             .iter()
             .rev()
             .find(|theme| !theme.bundled && !staged.before.contains(&theme.id))
         else {
+            tracing::warn!(add = ?request, "theme image: no new theme in the list, no background set");
             return;
         };
         let id = added.id.clone();
@@ -753,6 +757,7 @@ impl State {
             id,
             image: Some(image),
         });
+        tracing::info!(background = ?request, "theme image: background queued");
         self.background = Some(request);
     }
 
@@ -765,6 +770,7 @@ impl State {
             .as_ref()
             .is_some_and(|staged| !self.pending.contains(&staged.add))
         {
+            tracing::warn!("theme image: the add is no longer awaited, released");
             self.staged = None;
             self.import.note = Some(ImportNote::ImageAddFailed);
         }
@@ -772,6 +778,7 @@ impl State {
             .background
             .is_some_and(|background| !self.pending.contains(&background))
         {
+            tracing::warn!("theme image: the background is no longer awaited, released");
             self.background = None;
             self.import.note = Some(ImportNote::ImageBackgroundFailed);
         }
@@ -786,6 +793,7 @@ impl State {
             Some(request) => {
                 self.pending.retain(|pending| *pending != request);
                 if self.background == Some(request) {
+                    tracing::info!(background = ?request, "theme image: background answered");
                     self.background = None;
                 }
                 self.stage_background(request, list);
@@ -838,11 +846,13 @@ impl State {
             .is_some_and(|staged| staged.add == request)
         {
             // The theme of the image was not added: its background is not set either.
+            tracing::warn!(add = ?request, "theme image: add failed, nothing added");
             self.staged = None;
             self.import.note = Some(ImportNote::ImageAddFailed);
         }
         if self.background == Some(request) {
             // The theme was added without its background: it stays, and the user is told.
+            tracing::warn!(background = ?request, "theme image: background failed, theme kept");
             self.background = None;
             self.import.note = Some(ImportNote::ImageBackgroundFailed);
         }
@@ -953,7 +963,14 @@ impl State {
             Message::File(Some(text)) => self.import_text(&text.0),
             Message::File(None) => self.import.note = Some(ImportNote::Read),
             Message::PickImage => {
-                if !self.image_busy() {
+                if self.image_busy() {
+                    tracing::info!(
+                        image = ?self.image,
+                        staged = self.staged.is_some(),
+                        background = self.background.is_some(),
+                        "theme image: pick refused, the import is busy"
+                    );
+                } else {
                     self.image = ImageState::Picking;
                     self.intents.push(Intent::PickThemeImage {
                         blurred: self.import.blurred,
@@ -964,19 +981,41 @@ impl State {
             Message::ImageStarted => {
                 if self.image == ImageState::Picking {
                     self.image = ImageState::Preparing;
+                } else {
+                    tracing::warn!(
+                        image = ?self.image,
+                        "theme image: start dropped, no image was being picked"
+                    );
                 }
             }
             Message::ImageCancelled => {
                 if self.image == ImageState::Picking {
+                    tracing::info!("theme image: no image chosen");
                     self.image = ImageState::Idle;
                     self.import.note = Some(ImportNote::ImageCancelled);
+                } else {
+                    tracing::warn!(
+                        image = ?self.image,
+                        "theme image: cancel dropped, no image was being picked"
+                    );
                 }
             }
             Message::ImagePrepared(result) => {
-                if self.image != ImageState::Preparing {
-                    // No image is being prepared (the session ended, or the result is late).
-                    tracing::debug!("image result dropped: none was being prepared");
-                    return;
+                match self.image {
+                    ImageState::Preparing => {}
+                    ImageState::Picking => {
+                        // The start of the preparing was lost: the result is taken all the same.
+                        tracing::warn!("theme image: result taken while picking, start was lost");
+                    }
+                    ImageState::Idle => {
+                        // No image is being prepared (the session ended, or the result is late).
+                        tracing::info!(
+                            staged = self.staged.is_some(),
+                            background = self.background.is_some(),
+                            "theme image: result dropped, none was being prepared"
+                        );
+                        return;
+                    }
                 }
                 self.image = ImageState::Idle;
                 match result {
@@ -1987,6 +2026,21 @@ mod tests {
         state.update(Message::ImagePrepared(Err(PrepareError::Decode)));
         assert_eq!(state.import.note, None);
         assert!(state.take_outbox().is_empty());
+    }
+
+    #[test]
+    fn a_result_while_picking_is_taken_when_its_start_was_lost() {
+        let mut state = loaded(&[]);
+        state.update(Message::PickImage);
+        state.take_intents();
+        // The ImageStarted message was lost: the prepared image is still added.
+        state.update(Message::ImagePrepared(Ok(prepared())));
+        assert_eq!(state.image, ImageState::Idle);
+        assert!(state.staged.is_some());
+        assert!(matches!(
+            last_command(&mut state),
+            ExtrasCmd::AddTheme { .. }
+        ));
     }
 
     #[test]

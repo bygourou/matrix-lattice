@@ -2921,6 +2921,7 @@ impl App {
                 Task::perform(pick, |paths| paths).then(read_theme_file)
             }
             screens::extras::Intent::PickThemeImage { blurred } => {
+                tracing::info!(blurred, "theme image: file dialog opened");
                 let pick = (self.host.pick_files)(t!("w10-themes-image-pick-title"));
                 Task::perform(pick, |paths| paths)
                     .then(move |paths| prepare_theme_image(paths, blurred))
@@ -4741,6 +4742,7 @@ fn read_theme_file(paths: Vec<PathBuf>) -> Task<Message> {
 /// (`ImageStarted`), or that the dialog returned nothing (`ImageCancelled`). The result comes back
 /// as the Themes message `ImagePrepared`. A failed job is a read failure.
 fn prepare_theme_image(paths: Vec<PathBuf>, blurred: bool) -> Task<Message> {
+    tracing::info!(count = paths.len(), "theme image: dialog returned");
     let Some(path) = paths.into_iter().next() else {
         return Task::done(Message::Extras(screens::extras::Message::Themes(
             screens::extras::themes::Message::ImageCancelled,
@@ -4751,13 +4753,24 @@ fn prepare_theme_image(paths: Vec<PathBuf>, blurred: bool) -> Task<Message> {
     )))
     .then(move |_| {
         let path = path.clone();
+        tracing::info!("theme image: preparing started");
         let job = tokio::task::spawn_blocking(move || {
             crate::theme::custom::image::prepare_file(&path, blurred)
         });
         Task::perform(
             async move {
-                job.await
-                    .unwrap_or(Err(crate::theme::custom::image::PrepareError::Read))
+                let result = match job.await {
+                    Ok(result) => result,
+                    Err(err) => {
+                        tracing::warn!(%err, "theme image: preparing job did not finish");
+                        Err(crate::theme::custom::image::PrepareError::Read)
+                    }
+                };
+                match &result {
+                    Ok(_) => tracing::info!("theme image: prepared"),
+                    Err(err) => tracing::warn!(%err, "theme image: not prepared"),
+                }
+                result
             },
             |result| {
                 Message::Extras(screens::extras::Message::Themes(
