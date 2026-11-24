@@ -7,11 +7,12 @@
 
 use iced::Element;
 use lattice_core::api::{CoreEndpoint, CoreHandle, CryptoEvt, Event, ListDiff, RequestId, RoomId};
-use lattice_core::api::{RoomsEvt, SessionEvt};
+use lattice_core::api::{ExtrasEvt, RoomsEvt, SessionEvt};
 use ui::app::{App, Message, Screen};
 use ui::screens::room_list::Message as RoomListMessage;
 use ui::screens::shell::Message as ShellMessage;
 
+use crate::fixtures::extras as extras_fixtures;
 use crate::fixtures::screens::{
     auth, right_panel, room, room_list, shell as shell_fixtures, spaces,
 };
@@ -22,12 +23,31 @@ const OWN_NAME: &str = "Alice Martin";
 
 /// The page, with fixtures `default` (the shell: spaces, room list, the joined room open with its
 /// timeline and composer), `right_panel` (the same, with the right panel open on room info) and
-/// `settings` (the same, with the user settings dialog open).
+/// `settings` (the same, with the user settings dialog open). The fixtures `glass`, `oled` and
+/// `tokyo-night` are the same shell with that bundled theme applied through the Themes mod, as
+/// the app applies it (its tokens stacked over the appearance, with its backdrop behind the shell).
 pub fn page() -> Page {
     Page {
         name: "app",
-        fixtures: &["default", "right_panel", "settings"],
+        fixtures: &[
+            "default",
+            "right_panel",
+            "settings",
+            "glass",
+            "oled",
+            "tokyo-night",
+        ],
         build,
+    }
+}
+
+/// The bundled theme a fixture applies, by its stored ID, `None` for a fixture without a theme.
+fn applied_theme(fixture: &str) -> Option<&'static str> {
+    match fixture {
+        "glass" => Some("bundled:vibrant-glass"),
+        "oled" => Some("bundled:oled"),
+        "tokyo-night" => Some("bundled:tokyo-night"),
+        _ => None,
     }
 }
 
@@ -51,6 +71,18 @@ fn build(fixture: &str) -> Box<dyn PageView> {
     let _ = app.update(Message::Core(Event::Crypto(CryptoEvt::Status(
         shell_fixtures::crypto(fixture),
     ))));
+    // The Themes mod, when the fixture applies a bundled theme: the feature on, then the list with
+    // the theme enabled. The app then stacks it over its tokens and draws its backdrop.
+    if let Some(theme) = applied_theme(fixture) {
+        let _ = app.update(Message::Core(Event::Extras(ExtrasEvt::Features {
+            request: None,
+            enabled: extras_fixtures::themes_on().into_iter().collect(),
+        })));
+        let _ = app.update(Message::Core(Event::Extras(ExtrasEvt::Themes {
+            request: None,
+            themes: extras_fixtures::bundled_theme_on(theme),
+        })));
+    }
     // The lists: the space bar, then the room list, which also lists the room that is open.
     app.spaces.on_spaces(ListDiff::Reset(spaces::spaces(false)));
     let mut rooms = room_list::rooms("default");
