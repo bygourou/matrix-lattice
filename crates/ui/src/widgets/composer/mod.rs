@@ -158,6 +158,9 @@ pub enum Message {
     Undo,
     /// Redo the last undone change.
     Redo,
+    /// Apply a Markdown format to the selection (Ctrl/Cmd+B, Ctrl/Cmd+I). Same as the format bar
+    /// button; see [`State::apply_format`].
+    Format(FormatAction),
     /// Send the text, if it is not blank or an attachment is there.
     Submit,
     /// Ask the app to edit the last message sent (Up in an empty composer).
@@ -731,6 +734,11 @@ impl State {
         self.enabled
     }
 
+    /// Whether some text is selected in the editor.
+    pub fn has_selection(&self) -> bool {
+        !self.selection_range().is_empty()
+    }
+
     /// The events since the last call, oldest first.
     pub fn take_outbox(&mut self) -> Vec<Out> {
         std::mem::take(&mut self.outbox)
@@ -743,6 +751,7 @@ impl State {
             Message::Edit(action) => self.edit(action),
             Message::Undo => self.step(Step::Undo),
             Message::Redo => self.step(Step::Redo),
+            Message::Format(action) => self.apply_format(action),
             Message::Submit => self.submit(),
             Message::EditLast => {
                 if self.enabled {
@@ -2210,6 +2219,23 @@ mod tests {
         assert_eq!(state.plain_text(), "hé");
         assert!(state.rich_html().is_some());
         assert_eq!(state.caret_byte(), "hé".len());
+    }
+
+    #[test]
+    fn format_message_wraps_the_selection_in_markdown() {
+        let mut state = State::new();
+        typed(&mut state, "hello");
+        select_line(&mut state, 0, 5);
+        assert!(state.has_selection());
+        let _ = state.update(Message::Format(FormatAction::Bold));
+        assert_eq!(state.text(), "**hello**");
+    }
+
+    #[test]
+    fn has_selection_is_false_without_a_selection() {
+        let mut state = State::new();
+        typed(&mut state, "hello");
+        assert!(!state.has_selection());
     }
 
     #[test]

@@ -1214,6 +1214,9 @@ impl App {
                 self.shell.on_event(&event);
                 self.room_list.on_event(&event);
                 let room = self.room.on_event(&event).map(Message::Room);
+                if matches!(event, Event::Rooms(RoomsEvt::PinnedEvents { .. })) {
+                    self.thread.set_pinned(self.room.pinned().clone());
+                }
                 let thread = self.thread.on_event(&event).map(Message::Thread);
                 self.dialogs.quick_switcher.on_event(&event);
                 self.dialogs.on_event(&event);
@@ -1498,6 +1501,9 @@ impl App {
                 if self.search.is_open() {
                     self.search.close();
                 } else if !self.spaces.close_create() {
+                    if let Some(task) = self.leave_composer_mode(captured) {
+                        return task;
+                    }
                     // Nothing to close: a captured Escape belongs to the widget that took it.
                     tracing::trace!(captured, "Escape with nothing to close");
                 }
@@ -1795,7 +1801,20 @@ impl App {
             self.send_queued(cmd);
         }
         for cmd in self.thread.take_outbox() {
+            // A pin or unpin from a reply: the open room lists its pinned events again.
+            let pin_room = match &cmd {
+                Command::Rooms(
+                    RoomsCmd::PinEvent { room, .. } | RoomsCmd::UnpinEvent { room, .. },
+                ) => Some(room.clone()),
+                _ => None,
+            };
             self.send(cmd);
+            if let Some(room) = pin_room {
+                self.room.request_pinned(room);
+                for cmd in self.room.take_outbox() {
+                    self.send(cmd);
+                }
+            }
         }
         for cmd in self.thread_composer.take_outbox() {
             self.send(cmd);
@@ -2682,6 +2701,21 @@ impl App {
         }
     }
 
+    /// Escape leaves a reply or an edit in the thread composer first (the thread is drawn over
+    /// the room), then in the main composer. A captured Escape belongs to the widget that took
+    /// it, and returns None. Returns None when neither composer is in a reply or an edit.
+    fn leave_composer_mode(&mut self, captured: bool) -> Option<Task<Message>> {
+        if captured {
+            return None;
+        }
+        if let Some(task) = self.thread_composer.leave_mode() {
+            return Some(task.map(Message::ThreadComposer));
+        }
+        self.composer
+            .leave_mode()
+            .map(|task| task.map(Message::Composer))
+    }
+
     /// Opens the thread rooted on `root` in the open room, and shows the right panel if it is
     /// hidden: the thread takes the panel's place. Does nothing without an open room.
     fn open_thread(&mut self, root: EventId) -> Task<Message> {
@@ -2689,6 +2723,7 @@ impl App {
             return Task::none();
         };
         self.thread.open(room, root);
+        self.thread.set_pinned(self.room.pinned().clone());
         if self.shell.right_panel_open() {
             Task::none()
         } else {
@@ -9414,6 +9449,58 @@ mod tests {
         let _ = app.update(Message::Escape { captured: false });
         assert!(!app.search.is_open());
         assert!(app.composer.is_replying(), "the reply stays");
+    }
+
+    #[test]
+    fn escape_cancels_the_composer_reply() {
+        use lattice_core::api::timeline::TimelineItemKind;
+        let mut app = shell_with_room(Host::default(), "!design:lattice.test");
+        app.room
+            .open(room_summary("!design:lattice.test", Membership::Joined));
+        let _ = app.flush();
+        let TimelineItemKind::Event(event) = message_item("$hello").kind else {
+            panic!("an event expected");
+        };
+        let _ = app.composer.reply_to(&event);
+        assert!(app.composer.is_replying());
+
+        let _ = app.update(Message::Escape { captured: true });
+        assert!(app.composer.is_replying(), "a captured Escape is not ours");
+
+        let _ = app.update(Message::Escape { captured: false });
+        assert!(!app.composer.is_replying());
+    }
+
+    #[test]
+    fn escape_cancels_the_thread_composer_reply_first() {
+        use lattice_core::api::timeline::TimelineItemKind;
+        let mut app = shell_with_room(Host::default(), "!design:lattice.test");
+        app.room
+            .open(room_summary("!design:lattice.test", Membership::Joined));
+        let _ = app.flush();
+        let TimelineItemKind::Event(event) = message_item("$hello").kind else {
+            panic!("an event expected");
+        };
+        let _ = app.composer.reply_to(&event);
+        app.thread_composer.set_thread(
+            Some(RoomId::from("!design:lattice.test")),
+            Some(EventId::from("$root:lattice.test")),
+        );
+        let _ = app.thread_composer.reply_to(&event);
+        assert!(app.thread_composer.is_replying(), "precondition");
+
+        let _ = app.update(Message::Escape { captured: false });
+        assert!(
+            !app.thread_composer.is_replying(),
+            "the thread reply goes first"
+        );
+        assert!(
+            app.composer.is_replying(),
+            "the room reply stays for one press"
+        );
+
+        let _ = app.update(Message::Escape { captured: false });
+        assert!(!app.composer.is_replying());
     }
 
     #[test]

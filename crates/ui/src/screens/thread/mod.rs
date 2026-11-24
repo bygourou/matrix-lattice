@@ -3,6 +3,8 @@
 //! The app subscribes to the thread's `ListKey::Thread` list, forwards its diffs and the core
 //! events, and sends what the screen queues.
 
+use std::collections::HashSet;
+
 use iced::alignment::Vertical;
 use iced::widget::{self, Column, container, row, space, text};
 use iced::{Element, Length, Subscription, Task};
@@ -220,6 +222,12 @@ impl State {
     pub fn set_prefs(&mut self, prefs: DisplayPrefs) {
         self.send_read_receipts = prefs.send_read_receipts;
         self.tiles.set_prefs(prefs, self.list.items());
+    }
+
+    /// Sets the events pinned in the open room, for the Unpin entry of the replies' menus. The
+    /// app passes the open room's list when it changes.
+    pub fn set_pinned(&mut self, pinned: HashSet<EventId>) {
+        self.actions.set_pinned(pinned);
     }
 
     /// Applies a core event: the answers of the thread's pagination, and the tiles' fetches.

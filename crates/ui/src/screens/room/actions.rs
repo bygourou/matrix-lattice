@@ -7,6 +7,8 @@
 //! The copy of a text or a link is a clipboard [`Task`], which only the app can run: the room
 //! view returns [`State::take_task`] from its `update`, after `update` of this module.
 
+use std::collections::HashSet;
+
 use iced::widget::text::{LineHeight, Shaping};
 use iced::widget::{Space, container, row, text};
 use iced::{Border, Element, Length, Point, Task};
@@ -64,6 +66,8 @@ pub enum Surface {
 pub struct State {
     /// The view the actions are offered in.
     surface: Surface,
+    /// The events pinned in the open room: they get Unpin instead of Pin. Set by the room view.
+    pinned: HashSet<EventId>,
     /// Position of the right-click context menu. `menu_for` says which event it is open for.
     menu: ContextMenuState,
     /// The event whose right-click menu is open.
@@ -131,6 +135,8 @@ pub enum Message {
     Forward(Target),
     /// Pin the event in its room.
     Pin(Target),
+    /// Unpin the event from its room.
+    Unpin(Target),
     /// View the original JSON of the event: the source dialog opens.
     ViewSource(Target),
     /// View the earlier versions of the edited event: the edit history dialog opens.
@@ -213,6 +219,8 @@ enum MenuEntry {
     Forward,
     /// Pins a remote event in its room.
     Pin,
+    /// Unpins a remote event that is pinned in its room (in place of `Pin`).
+    Unpin,
     /// Shows the original JSON of a remote event.
     ViewSource,
     /// Shows the earlier versions of an edited remote event.
@@ -326,6 +334,16 @@ impl State {
                 }
                 self.close_menus();
             }
+            Message::Unpin(target) => {
+                if let EventKey::Remote(event) = target.key {
+                    self.outbox.push(Command::Rooms(RoomsCmd::UnpinEvent {
+                        request: RequestId::next(),
+                        room: target.room,
+                        event,
+                    }));
+                }
+                self.close_menus();
+            }
             Message::ViewSource(target) => {
                 if let Some(message) = message_ref(target, &self.surface) {
                     self.intents.push(Intent::ViewSource(message));
@@ -387,6 +405,30 @@ impl State {
         self.surface = Surface::Thread(root);
     }
 
+    /// Sets the events pinned in the open room: their menu offers Unpin instead of Pin. The room
+    /// view calls it when its pinned list changes.
+    pub fn set_pinned(&mut self, pinned: HashSet<EventId>) {
+        self.pinned = pinned;
+    }
+
+    /// The actions of `event` in this surface, with Unpin in place of Pin when the event is
+    /// pinned in the room.
+    fn actions_of(&self, event: &EventItem) -> Actions {
+        let mut actions = actions_in(event, &self.surface);
+        let pinned = match &event.key {
+            EventKey::Remote(id) => self.pinned.contains(id),
+            EventKey::Local(_) => false,
+        };
+        if pinned {
+            for entry in &mut actions.menu {
+                if *entry == MenuEntry::Pin {
+                    *entry = MenuEntry::Unpin;
+                }
+            }
+        }
+        actions
+    }
+
     /// Wraps the tile of `event` in `room` with the hover action bar and the context menu.
     /// Events without actions (state events, redacted, undecryptable) get the tile as it is.
     pub fn decorate<'a>(
@@ -416,7 +458,7 @@ impl State {
             room: room.clone(),
             key: event.key.clone(),
         };
-        let actions = actions_in(event, &self.surface);
+        let actions = self.actions_of(event);
         let options_open = self.options_for.as_ref() == Some(&target);
         let picker_open = picker.is_some();
         let menu_open = self.menu_for.as_ref() == Some(&target);
@@ -477,7 +519,7 @@ impl State {
             room: room.clone(),
             key: event.key.clone(),
         };
-        let actions = actions_in(event, &self.surface);
+        let actions = self.actions_of(event);
         if actions.bar.is_empty() {
             return None;
         }
@@ -924,6 +966,12 @@ fn menu_item(target: &Target, entry: MenuEntry, event: &EventItem) -> Option<Ite
             t!("w11-action-pin"),
             Some(Icon::Pin),
             Message::Pin(target.clone()),
+            false,
+        ),
+        MenuEntry::Unpin => item(
+            t!("w11-action-unpin"),
+            Some(Icon::Unpin),
+            Message::Unpin(target.clone()),
             false,
         ),
         MenuEntry::ViewSource => item(
@@ -1912,6 +1960,38 @@ mod tests {
             &commands[0],
             Command::Rooms(RoomsCmd::PinEvent { room: pinned, event, .. })
                 if *pinned == room() && *event == EventId::from("$other")
+        ));
+        assert!(state.take_intents().is_empty());
+    }
+
+    #[test]
+    fn pinned_event_offers_unpin_instead_of_pin() {
+        let event = other_message();
+        let mut state = State::default();
+        state.set_pinned(HashSet::from([EventId::from("$other")]));
+        let menu = state.actions_of(&event).menu;
+        assert!(menu.contains(&MenuEntry::Unpin));
+        assert!(!menu.contains(&MenuEntry::Pin));
+
+        // Another event in the same room keeps Pin.
+        let other = own_message();
+        let menu = state.actions_of(&other).menu;
+        assert!(menu.contains(&MenuEntry::Pin));
+        assert!(!menu.contains(&MenuEntry::Unpin));
+    }
+
+    #[test]
+    fn unpin_queues_the_unpin_command() {
+        let event = other_message();
+        let mut state = State::default();
+        state.set_pinned(HashSet::from([EventId::from("$other")]));
+        state.update(Message::Unpin(target(&event)));
+        let commands = state.take_outbox();
+        assert_eq!(commands.len(), 1, "{commands:?}");
+        assert!(matches!(
+            &commands[0],
+            Command::Rooms(RoomsCmd::UnpinEvent { room: unpinned, event, .. })
+                if *unpinned == room() && *event == EventId::from("$other")
         ));
         assert!(state.take_intents().is_empty());
     }

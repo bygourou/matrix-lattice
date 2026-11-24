@@ -784,6 +784,12 @@ impl State {
         }
     }
 
+    /// Whether the format bar is shown: the toggle is on, or the Markdown editor has a selection
+    /// to format. Rich mode shows its bar only with the toggle.
+    fn format_bar_shown(&self) -> bool {
+        self.show_formatting || (!self.editor.is_rich() && self.editor.has_selection())
+    }
+
     /// Sets the editor's default format to the Markdown preference, once no edit is in progress:
     /// a change made during an edit applies after it. Only the default changes: the text typed
     /// so far is sent in the format the editor has when the user sends it.
@@ -1338,7 +1344,7 @@ impl State {
                 .map(app::Message::Composer);
             stack = stack.push(popup);
         }
-        if self.show_formatting {
+        if self.format_bar_shown() {
             // In rich mode the rich bar replaces the Markdown one (`rich_states` is `Some` only then).
             let enabled = self.editor.is_enabled();
             stack = match self.editor.rich_states() {
@@ -2377,6 +2383,21 @@ impl State {
             self.outbox
                 .push(Command::Timeline(TimelineCmd::SetTyping { room, typing }));
         }
+    }
+
+    /// Leaves the reply or the edit, for Escape: the editor gets the focus back, since the key
+    /// press took it. `None` when the composer writes a new message, or while one of its popovers
+    /// is open (Escape closes that first).
+    pub fn leave_mode(&mut self) -> Option<Task<Message>> {
+        let popover = self.picker.is_some()
+            || self.autocomplete.is_open()
+            || self.spelling_popup.is_some()
+            || self.external_popup.is_some();
+        if popover || matches!(self.mode, Mode::Normal) {
+            return None;
+        }
+        self.cancel_mode();
+        Some(self.focus_editor())
     }
 
     /// Leaves the reply or the edit. An edit also drops its text: the draft was the edit.
@@ -3729,6 +3750,25 @@ mod tests {
     }
 
     #[test]
+    fn escape_leaves_the_edit_and_the_reply_like_cancel() {
+        let mut state = open();
+        let _ = state.edit(&event("$own", "@em:example.org", "Fine", true));
+        assert!(state.leave_mode().is_some());
+        assert_eq!(state.mode, Mode::Normal);
+        assert!(state.editor.is_empty());
+        assert!(
+            state.leave_mode().is_none(),
+            "a new message has nothing to leave"
+        );
+
+        let _ = state.reply_to(&event("$alice", "@alice:example.org", "Hi", false));
+        type_text(&mut state, "ok");
+        assert!(state.leave_mode().is_some());
+        assert_eq!(state.mode, Mode::Normal);
+        assert_eq!(state.editor.text(), "ok");
+    }
+
+    #[test]
     fn reply_after_edit_drops_the_edit_text() {
         let mut state = open();
         let _ = state.edit(&event("$own", "@em:example.org", "Fine", true));
@@ -4553,6 +4593,55 @@ mod tests {
         assert!(state.show_formatting);
         let _ = state.update(Message::ToggleFormatting);
         assert!(!state.show_formatting);
+    }
+
+    /// Selects the `count` characters before the caret.
+    fn select_left(state: &mut State, count: usize) {
+        for _ in 0..count {
+            let _ = state.update(Message::Editor(editor::Message::Edit(Action::Select(
+                Motion::Left,
+            ))));
+        }
+    }
+
+    #[test]
+    fn format_bar_appears_on_a_selection_in_markdown_mode() {
+        let mut state = open();
+        type_text(&mut state, "say hello");
+        assert!(!state.format_bar_shown(), "no selection, no bar");
+
+        select_left(&mut state, 5);
+        assert!(state.format_bar_shown());
+
+        let _ = state.update(Message::Editor(editor::Message::Edit(Action::Move(
+            Motion::Right,
+        ))));
+        assert!(!state.format_bar_shown(), "the bar goes with the selection");
+    }
+
+    #[test]
+    fn format_bar_on_a_selection_stays_out_of_rich_mode() {
+        let mut state = open();
+        type_text(&mut state, "say hello");
+        state.editor.set_rich(true);
+        select_left(&mut state, 5);
+        assert!(
+            !state.format_bar_shown(),
+            "the rich bar only shows with the toggle"
+        );
+
+        let _ = state.update(Message::ToggleFormatting);
+        assert!(state.format_bar_shown());
+    }
+
+    #[test]
+    fn formatting_toggle_shows_the_bar_without_a_selection() {
+        let mut state = open();
+        type_text(&mut state, "say hello");
+        let _ = state.update(Message::ToggleFormatting);
+        assert!(state.format_bar_shown());
+        let _ = state.update(Message::ToggleFormatting);
+        assert!(!state.format_bar_shown());
     }
 
     #[test]
