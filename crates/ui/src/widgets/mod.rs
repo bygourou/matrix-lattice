@@ -3,6 +3,7 @@
 pub mod accessible;
 pub mod autocomplete;
 pub mod avatar;
+pub mod avatar_cache;
 pub mod badge;
 pub mod button;
 pub mod checkbox;

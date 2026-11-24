@@ -36,6 +36,7 @@ pub fn view<'a>(
     let name = summary.map_or(room.as_str(), |summary| summary.name.as_str());
 
     let avatar: Element<'_, Message> = Avatar::new(room.as_str(), Some(name))
+        .mxc(summary.and_then(|summary| summary.avatar.as_ref()))
         .size(AVATAR_SIZE)
         .view();
     let title = text(name)

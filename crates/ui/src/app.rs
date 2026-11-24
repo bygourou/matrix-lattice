@@ -24,8 +24,9 @@ use lattice_core::api::settings::{
 };
 use lattice_core::api::timeline::{EventKey, TimelineCmd, TimelineContent, TimelineItem};
 use lattice_core::api::{
-    Command, CoreHandle, CryptoEvt, DeviceId, Event, EventId, ListDiff, ListKey, RequestId, RoomId,
-    RoomsCmd, RoomsEvt, SessionCmd, SessionEvt, SettingLevel, SettingsCmd, SettingsEvt, UserId,
+    Command, CoreHandle, CryptoEvt, DeviceId, Event, EventId, ListDiff, ListKey, MxcUri, RequestId,
+    RoomId, RoomsCmd, RoomsEvt, SessionCmd, SessionEvt, SettingLevel, SettingsCmd, SettingsEvt,
+    UserId,
 };
 use tokio::sync::broadcast;
 use tokio::sync::broadcast::error::RecvError;
@@ -64,6 +65,7 @@ use crate::screens::user_settings::help::UpdateStatus;
 use crate::screens::user_settings::voice;
 use crate::t;
 use crate::theme::{self, Mode, Variant};
+use crate::widgets::avatar_cache::{AvatarMsg, Avatars, event_avatars, list_avatars};
 use crate::widgets::composer::{Attachment, MAX_ATTACHMENT_BYTES};
 use crate::widgets::emoji_picker;
 use crate::widgets::media::lightbox::{self, Lightbox, Picture};
@@ -218,6 +220,8 @@ pub enum Message {
     Core(Event),
     /// The core has stopped; nothing sent to it is handled any more.
     CoreStopped,
+    /// A message of the avatar fetcher (a picture read or decoded).
+    Avatar(AvatarMsg),
     /// A diff of the room list stream.
     RoomListDiff(ListDiff<RoomSummary>),
     /// An event from the OS layer (tray, second launch).
@@ -458,6 +462,11 @@ pub struct App {
     /// Our display name, read after login and kept up to date by the profile events. Shown in
     /// the user menu.
     own_name: Option<String>,
+    /// Our avatar, from the same profile reads as the display name. Used by the home page.
+    own_avatar: Option<MxcUri>,
+    /// The avatars the screens show, asked of the core once each. Their pictures are read from
+    /// the store of `avatar_cache` when a screen is drawn.
+    avatars: Avatars,
     /// The read of the saved message search setting, sent after login, until it is answered.
     indexing_read: Option<RequestId>,
     /// The message search value last sent to the core, to skip an identical one. Reset at logout.
@@ -692,6 +701,8 @@ impl App {
             own_user: None,
             own_device: None,
             own_name: None,
+            own_avatar: None,
+            avatars: Avatars::default(),
             indexing_read: None,
             indexing_sent: None,
             display_prefs: DisplayPrefs::default(),
@@ -1067,6 +1078,11 @@ impl App {
         self.composer.set_prefs(self.display_prefs);
         self.thread_composer.set_prefs(self.display_prefs);
         self.search.set_prefs(self.display_prefs);
+        self.room_list
+            .set_developer_mode(self.display_prefs.developer_mode);
+        self.dialogs
+            .explore_rooms
+            .set_show_nsfw(self.display_prefs.show_nsfw_public_rooms);
     }
 
     /// The invites of the room list: the bulk options of the Security & Privacy tab answer them.
@@ -1159,9 +1175,13 @@ impl App {
                 self.apply_indexing(&event);
                 self.apply_display_prefs(&event);
                 self.apply_desktop(&event);
+                let avatar = self.avatar_answer(&event);
+                self.want_avatars(event_avatars(&event));
                 if matches!(event, Event::Session(SessionEvt::LoggedOut { .. })) {
                     self.indexing_sent = None;
                     self.own_name = None;
+                    self.own_avatar = None;
+                    self.avatars.clear();
                     // A bug report sent after the logout must not name the last account.
                     self.own_device = None;
                     self.display_prefs = DisplayPrefs::default();
@@ -1194,8 +1214,14 @@ impl App {
                     self.read_display_prefs();
                     self.read_own_profile();
                 }
-                if let Event::Session(SessionEvt::OwnProfile { display_name, .. }) = &event {
+                if let Event::Session(SessionEvt::OwnProfile {
+                    display_name,
+                    avatar,
+                    ..
+                }) = &event
+                {
                     self.own_name = display_name.clone();
+                    self.own_avatar = avatar.clone();
                 }
                 // The home page greets the session: its user and display name, none after the logout.
                 if matches!(
@@ -1214,6 +1240,9 @@ impl App {
                 self.shell.on_event(&event);
                 self.room_list.on_event(&event);
                 let room = self.room.on_event(&event).map(Message::Room);
+                if matches!(event, Event::Rooms(RoomsEvt::PinnedEvents { .. })) {
+                    self.thread.set_pinned(self.room.pinned().clone());
+                }
                 let thread = self.thread.on_event(&event).map(Message::Thread);
                 self.dialogs.quick_switcher.on_event(&event);
                 self.dialogs.on_event(&event);
@@ -1244,6 +1273,7 @@ impl App {
                     lightbox,
                     video,
                     voice,
+                    avatar,
                 ])
             }
             Message::ToastAction(id, message) => {
@@ -1268,7 +1298,9 @@ impl App {
                 }
                 Task::none()
             }
+            Message::Avatar(msg) => self.avatars.update(msg).map(Message::Avatar),
             Message::RoomListDiff(diff) => {
+                self.want_avatars(list_avatars(&diff));
                 let task = self.room_list.on_diff(diff).map(Message::RoomList);
                 self.end_shares_of_unjoined_rooms();
                 if self.search.is_open() {
@@ -1360,16 +1392,19 @@ impl App {
             // Like timeline diffs, a member diff of the previous room is dropped.
             Message::MembersDiff(room, diff) => {
                 if self.right_panel.room() == Some(&room) {
+                    self.want_avatars(list_avatars(&diff));
                     self.right_panel.on_members(diff);
                 }
                 Task::none()
             }
             Message::SpacesDiff(diff) => {
+                self.want_avatars(list_avatars(&diff));
                 self.spaces.on_spaces(diff);
                 Task::none()
             }
             // The screen drops a diff of a space that is no longer the explored one.
             Message::SpaceChildrenDiff(space, diff) => {
+                self.want_avatars(list_avatars(&diff));
                 self.spaces.on_children(&space, diff);
                 Task::none()
             }
@@ -1418,6 +1453,7 @@ impl App {
             // A diff of a room that is no longer the open one can still arrive after a switch.
             Message::TimelineDiff(room, diff) => {
                 if self.room.timeline_room() == Some(&room) {
+                    self.want_avatars(list_avatars(&diff));
                     self.room.on_diff(diff).map(Message::Room)
                 } else {
                     Task::none()
@@ -1426,6 +1462,7 @@ impl App {
             // Like timeline diffs: a diff of a thread that is no longer the open one is dropped.
             Message::ThreadDiff(room, root, diff) => {
                 if self.thread.key() == Some((&room, &root)) {
+                    self.want_avatars(list_avatars(&diff));
                     self.thread.on_diff(diff).map(Message::Thread)
                 } else {
                     Task::none()
@@ -1491,9 +1528,16 @@ impl App {
                 if self.overlay.is_some() {
                     return self.route(Message::CloseOverlay);
                 }
+                if self.extras.gif_picker_open() {
+                    self.extras.close_gif_picker();
+                    return Task::none();
+                }
                 if self.search.is_open() {
                     self.search.close();
                 } else if !self.spaces.close_create() {
+                    if let Some(task) = self.leave_composer_mode(captured) {
+                        return task;
+                    }
                     // Nothing to close: a captured Escape belongs to the widget that took it.
                     tracing::trace!(captured, "Escape with nothing to close");
                 }
@@ -1791,13 +1835,29 @@ impl App {
             self.send_queued(cmd);
         }
         for cmd in self.thread.take_outbox() {
+            // A pin or unpin from a reply: the open room lists its pinned events again.
+            let pin_room = match &cmd {
+                Command::Rooms(
+                    RoomsCmd::PinEvent { room, .. } | RoomsCmd::UnpinEvent { room, .. },
+                ) => Some(room.clone()),
+                _ => None,
+            };
             self.send(cmd);
+            if let Some(room) = pin_room {
+                self.room.request_pinned(room);
+                for cmd in self.room.take_outbox() {
+                    self.send(cmd);
+                }
+            }
         }
         for cmd in self.thread_composer.take_outbox() {
             self.send(cmd);
         }
         for cmd in self.extras.take_outbox() {
             self.send(cmd);
+        }
+        if let Some(room) = self.room.take_pins_requested() {
+            self.right_panel.pins_changed(&room);
         }
         for cmd in self.right_panel.take_outbox() {
             self.send(cmd);
@@ -1887,6 +1947,9 @@ impl App {
         // space home in the room pane.
         let summary = summary.clone();
         self.close_explore();
+        // The GIF picker is a popover of the composer of the room it was opened in: it closes
+        // with that room, so that an invisible picker does not take the Escape of the new one.
+        self.extras.close_gif_picker();
         self.room.open(summary);
         // The search looks in the room it was opened in: another room closes it.
         self.search.close();
@@ -1954,6 +2017,7 @@ impl App {
                 self.report_room(room);
                 Task::none()
             }
+            Intent::OpenDevtools(room) => self.show_devtools(room),
             Intent::OpenNotifications => self.open_notifications(),
             Intent::NewRoom => self.open_create_room(),
             Intent::StartChat => self.open_start_dm(),
@@ -2678,6 +2742,21 @@ impl App {
         }
     }
 
+    /// Escape leaves a reply or an edit in the thread composer first (the thread is drawn over
+    /// the room), then in the main composer. A captured Escape belongs to the widget that took
+    /// it, and returns None. Returns None when neither composer is in a reply or an edit.
+    fn leave_composer_mode(&mut self, captured: bool) -> Option<Task<Message>> {
+        if captured {
+            return None;
+        }
+        if let Some(task) = self.thread_composer.leave_mode() {
+            return Some(task.map(Message::ThreadComposer));
+        }
+        self.composer
+            .leave_mode()
+            .map(|task| task.map(Message::Composer))
+    }
+
     /// Opens the thread rooted on `root` in the open room, and shows the right panel if it is
     /// hidden: the thread takes the panel's place. Does nothing without an open room.
     fn open_thread(&mut self, root: EventId) -> Task<Message> {
@@ -2685,6 +2764,7 @@ impl App {
             return Task::none();
         };
         self.thread.open(room, root);
+        self.thread.set_pinned(self.room.pinned().clone());
         if self.shell.right_panel_open() {
             Task::none()
         } else {
@@ -2784,6 +2864,20 @@ impl App {
                 self.edit_poll(message);
                 Task::none()
             }
+            Intent::Reply(key) => match self.thread.event(&key) {
+                Some(event) => self
+                    .thread_composer
+                    .reply_to(event)
+                    .map(Message::ThreadComposer),
+                None => Task::none(),
+            },
+            Intent::Edit(key) => match self.thread.event(&key) {
+                Some(event) => self
+                    .thread_composer
+                    .edit(event)
+                    .map(Message::ThreadComposer),
+                None => Task::none(),
+            },
         }
     }
 
@@ -2836,6 +2930,8 @@ impl App {
             Intent::StartRecording | Intent::CancelRecording | Intent::SendRecording => {
                 Task::none()
             }
+            // The thread panel has no timeline of its own to scroll: only the room one.
+            Intent::Sent => Task::none(),
             Intent::ShowHelp => {
                 self.show_help();
                 Task::none()
@@ -2893,11 +2989,6 @@ impl App {
                 Task::none()
             }
             screens::extras::Intent::AttachGif { target, attachment } => {
-                // The GIF picker closes once its GIF is attached.
-                if self.overlay == Some(Overlay::Extras) {
-                    self.extras.overlay_closed();
-                    self.overlay = None;
-                }
                 self.attach_gif(target, attachment)
             }
             screens::extras::Intent::JumpToEvent { room, event } => {
@@ -3033,6 +3124,10 @@ impl App {
                 Task::none()
             }
             Intent::SendRecording => self.send_recording(),
+            Intent::Sent => self
+                .room
+                .update(screens::room::Message::JumpToBottom)
+                .map(Message::Room),
             Intent::ShowHelp => {
                 self.show_help();
                 Task::none()
@@ -3897,7 +3992,32 @@ impl App {
         Some(screens::room::home::Me {
             user_id: user_id.clone(),
             name: self.own_name.clone(),
+            avatar: self.own_avatar.clone(),
         })
+    }
+
+    /// Asks the core for the avatars of `uris` that are not kept yet; the answers come back as
+    /// [`Message::Avatar`].
+    fn want_avatars(&mut self, uris: Vec<MxcUri>) {
+        for command in self.avatars.want(uris) {
+            self.send(command);
+        }
+    }
+
+    /// Applies the media answers and the failed fetches to the avatars. The task decodes the
+    /// pictures of the avatars asked for.
+    fn avatar_answer(&mut self, event: &Event) -> Task<Message> {
+        if let Event::Error {
+            request: Some(request),
+            ..
+        } = event
+        {
+            self.avatars.on_error(request);
+        }
+        match event {
+            Event::Media(media) => self.avatars.on_evt(media).map(Message::Avatar),
+            _ => Task::none(),
+        }
     }
 
     /// Uploads the debug logs the dialog asked for, with the ids of the session. The host is
@@ -4147,19 +4267,22 @@ impl App {
         };
         // The user menu: our name and avatar, then the extension items after the built-in ones
         // and the extension badges over the avatar.
-        let (user_id, name, extra_items, badges) = match &self.own_user {
+        let (user_id, name, avatar, extra_items, badges) = match &self.own_user {
             Some(user) => {
                 let target = UserMenuTarget { user: user.clone() };
                 (
                     user.as_str(),
                     self.own_name.as_deref(),
+                    self.own_avatar.as_ref(),
                     self.extensions.user_menu.menu_items(&ctx, &target),
                     self.extensions.user_avatar.views(&ctx, &target),
                 )
             }
-            None => ("", None, Vec::new(), Vec::new()),
+            None => ("", None, None, Vec::new(), Vec::new()),
         };
-        let user_menu = self.shell.user_menu(user_id, name, extra_items, badges);
+        let user_menu = self
+            .shell
+            .user_menu(user_id, name, avatar, extra_items, badges);
         let panes = screens::shell::Panes {
             space_bar_slots,
             user_menu,
@@ -4428,10 +4551,11 @@ impl App {
             subs.push(self.shell.subscription().map(Message::Shell));
             subs.push(self.room_list.subscription().map(Message::RoomList));
             subs.push(self.room.subscription().map(Message::Room));
+            subs.push(self.thread.subscription().map(Message::Thread));
             subs.push(self.composer.subscription().map(Message::Composer));
-            if self.overlay == Some(Overlay::Extras) {
-                subs.push(self.extras.subscription().map(Message::Extras));
-            }
+            // The GIF picker is a popover of the composer, not an overlay: its frame clock runs
+            // whatever the overlay.
+            subs.push(self.extras.subscription().map(Message::Extras));
             // The global shortcuts stop while an overlay or the help dialog owns the keys.
             if self.overlay.is_none() && !self.message_dialogs.help_is_open() {
                 subs.push(iced::event::listen_with(global_shortcut));
@@ -5283,6 +5407,38 @@ mod tests {
         std::iter::from_fn(|| endpoint.commands.try_recv().ok()).collect()
     }
 
+    #[test]
+    fn an_own_avatar_is_asked_once_and_again_when_it_changes() {
+        let (handle, mut endpoint) = CoreHandle::channel();
+        let mut app = App::with_host(Some(handle), Host::default());
+        let profile = |name: &str| {
+            Event::Session(SessionEvt::OwnProfile {
+                request: RequestId::next(),
+                display_name: Some("Alice".to_owned()),
+                avatar: Some(MxcUri::from(format!("mxc://lattice.test/{name}").as_str())),
+            })
+        };
+        let fetches = |endpoint: &mut lattice_core::api::CoreEndpoint| {
+            sent(endpoint)
+                .iter()
+                .filter(|command| matches!(command, Command::Media(MediaCmd::Fetch { .. })))
+                .count()
+        };
+
+        let _ = app.update(Message::Core(profile("me-1")));
+        assert_eq!(fetches(&mut endpoint), 1);
+        assert_eq!(
+            app.own_avatar.as_ref().map(MxcUri::as_str),
+            Some("mxc://lattice.test/me-1")
+        );
+
+        let _ = app.update(Message::Core(profile("me-1")));
+        assert_eq!(fetches(&mut endpoint), 0);
+
+        let _ = app.update(Message::Core(profile("me-2")));
+        assert_eq!(fetches(&mut endpoint), 1);
+    }
+
     /// A GIF of Giphy with the ID `id`, as a search gives it.
     fn gif_of(id: &str) -> Gif {
         let image = |name: &str| GifImage {
@@ -5361,15 +5517,14 @@ mod tests {
     fn downloaded_gif_is_attached_to_the_composer_and_sent_on_send() {
         let (mut app, mut endpoint) = app_with_gif_picker("!design:lattice.test", None);
         let download = pick_first_gif(&mut app, &mut endpoint);
-        assert_eq!(
-            app.overlay,
-            Some(Overlay::Extras),
-            "the dialog waits for the file"
+        assert!(
+            app.extras.gif_picker_open(),
+            "the picker waits for the file"
         );
 
         let _ = app.update(gif_file(download));
-        assert_eq!(
-            app.overlay, None,
+        assert!(
+            !app.extras.gif_picker_open(),
             "the picker closes once the GIF is attached"
         );
         assert!(
@@ -5399,12 +5554,59 @@ mod tests {
     fn gif_answer_after_the_picker_closed_is_not_attached() {
         let (mut app, mut endpoint) = app_with_gif_picker("!design:lattice.test", None);
         let download = pick_first_gif(&mut app, &mut endpoint);
-        app.extras.overlay_closed();
-        app.overlay = None;
+        let _ = app.update(Message::Extras(screens::extras::Message::CloseGifPicker));
 
         let _ = app.update(gif_file(download));
         let _ = app.update(Message::Composer(screens::composer::Message::Send));
         assert!(!sends_gif(&sent(&mut endpoint)));
+    }
+
+    #[test]
+    fn switching_rooms_closes_the_gif_picker() {
+        let (mut app, _endpoint) = app_with_gif_picker("!design:lattice.test", None);
+        let _ = app.room_list.on_diff(ListDiff::Reset(vec![
+            room_summary("!design:lattice.test", Membership::Joined),
+            room_summary("!other:lattice.test", Membership::Joined),
+        ]));
+        assert!(app.extras.gif_picker_open());
+
+        let _ = app.update(Message::RoomList(screens::room_list::Message::Open(
+            RoomId::from("!other:lattice.test"),
+        )));
+        assert_eq!(
+            app.room.current().map(RoomId::as_str),
+            Some("!other:lattice.test")
+        );
+        assert!(
+            !app.extras.gif_picker_open(),
+            "the picker of the room left behind is closed"
+        );
+        assert!(!app.extras.wants_frames());
+    }
+
+    #[test]
+    fn the_gif_picker_opens_as_a_popover_without_an_overlay() {
+        let (app, _endpoint) = app_with_gif_picker("!design:lattice.test", None);
+        assert_eq!(app.overlay, None);
+        assert!(
+            app.extras
+                .gif_picker_open_for(&RoomId::from("!design:lattice.test"), None)
+        );
+    }
+
+    #[test]
+    fn escape_closes_the_gif_picker() {
+        let (mut app, _endpoint) = app_with_gif_picker("!design:lattice.test", None);
+        let _ = app.update(Message::Escape { captured: false });
+        assert!(!app.extras.gif_picker_open());
+    }
+
+    #[test]
+    fn the_gif_picker_closes_on_its_own_close_message() {
+        let (mut app, _endpoint) = app_with_gif_picker("!design:lattice.test", None);
+        let _ = app.update(Message::Extras(screens::extras::Message::CloseGifPicker));
+        assert!(!app.extras.gif_picker_open());
+        assert_eq!(app.overlay, None);
     }
 
     #[test]
@@ -7905,6 +8107,7 @@ mod tests {
             timestamp_ms: 0,
             declared: Some((640, 480)),
             blurhash: None,
+            preview: None,
         }
     }
 
@@ -8869,6 +9072,43 @@ mod tests {
     }
 
     #[test]
+    fn edit_intent_in_thread_puts_the_thread_composer_in_edit_mode() {
+        use lattice_core::api::timeline::EventKey;
+        let (mut app, mut endpoint) = app_in_thread();
+        let _ = sent(&mut endpoint);
+        let mut own = message_item("$r1");
+        if let lattice_core::api::timeline::TimelineItemKind::Event(event) = &mut own.kind {
+            event.is_own = true;
+            event.can_edit = true;
+        }
+        let _ = app
+            .thread
+            .on_diff(lattice_core::api::ListDiff::Reset(vec![own]));
+        let _ = app.thread_intent(screens::thread::Intent::Edit(EventKey::Remote(
+            EventId::from("$r1"),
+        )));
+        assert!(app.thread_composer.is_editing());
+        assert!(!app.thread_composer.is_replying());
+    }
+
+    #[test]
+    fn reply_intent_in_thread_quotes_the_reply_in_thread_composer() {
+        use lattice_core::api::timeline::EventKey;
+        let (mut app, mut endpoint) = app_in_thread();
+        let _ = sent(&mut endpoint);
+        let _ = app
+            .thread
+            .on_diff(lattice_core::api::ListDiff::Reset(vec![message_item(
+                "$r1",
+            )]));
+        let _ = app.thread_intent(screens::thread::Intent::Reply(EventKey::Remote(
+            EventId::from("$r1"),
+        )));
+        assert!(app.thread_composer.is_replying());
+        assert!(!app.thread_composer.is_editing());
+    }
+
+    #[test]
     fn keys_export_intent_opens_save_dialog() {
         let asked = Arc::new(Mutex::new(Vec::new()));
         let sink = asked.clone();
@@ -9340,6 +9580,58 @@ mod tests {
         let _ = app.update(Message::Escape { captured: false });
         assert!(!app.search.is_open());
         assert!(app.composer.is_replying(), "the reply stays");
+    }
+
+    #[test]
+    fn escape_cancels_the_composer_reply() {
+        use lattice_core::api::timeline::TimelineItemKind;
+        let mut app = shell_with_room(Host::default(), "!design:lattice.test");
+        app.room
+            .open(room_summary("!design:lattice.test", Membership::Joined));
+        let _ = app.flush();
+        let TimelineItemKind::Event(event) = message_item("$hello").kind else {
+            panic!("an event expected");
+        };
+        let _ = app.composer.reply_to(&event);
+        assert!(app.composer.is_replying());
+
+        let _ = app.update(Message::Escape { captured: true });
+        assert!(app.composer.is_replying(), "a captured Escape is not ours");
+
+        let _ = app.update(Message::Escape { captured: false });
+        assert!(!app.composer.is_replying());
+    }
+
+    #[test]
+    fn escape_cancels_the_thread_composer_reply_first() {
+        use lattice_core::api::timeline::TimelineItemKind;
+        let mut app = shell_with_room(Host::default(), "!design:lattice.test");
+        app.room
+            .open(room_summary("!design:lattice.test", Membership::Joined));
+        let _ = app.flush();
+        let TimelineItemKind::Event(event) = message_item("$hello").kind else {
+            panic!("an event expected");
+        };
+        let _ = app.composer.reply_to(&event);
+        app.thread_composer.set_thread(
+            Some(RoomId::from("!design:lattice.test")),
+            Some(EventId::from("$root:lattice.test")),
+        );
+        let _ = app.thread_composer.reply_to(&event);
+        assert!(app.thread_composer.is_replying(), "precondition");
+
+        let _ = app.update(Message::Escape { captured: false });
+        assert!(
+            !app.thread_composer.is_replying(),
+            "the thread reply goes first"
+        );
+        assert!(
+            app.composer.is_replying(),
+            "the room reply stays for one press"
+        );
+
+        let _ = app.update(Message::Escape { captured: false });
+        assert!(!app.composer.is_replying());
     }
 
     #[test]

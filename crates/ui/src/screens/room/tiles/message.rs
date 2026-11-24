@@ -102,6 +102,7 @@ pub fn view<'a>(
     let mut gutter = column![].width(Length::Fixed(GUTTER));
     if !place.continuation {
         let avatar = Avatar::new(event.sender.as_str(), event.sender_name.as_deref())
+            .mxc(event.sender_avatar.as_ref().map(|media| &media.uri))
             .size(AVATAR)
             .view();
         gutter = gutter.push(container(avatar).padding(Padding::new(0.0).left(tokens.space.x2)));

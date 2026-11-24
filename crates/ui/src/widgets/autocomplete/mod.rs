@@ -32,6 +32,7 @@ mod view;
 
 use std::ops::Range;
 
+use lattice_core::api::MxcUri;
 use lattice_core::api::timeline::Emoticon;
 
 use crate::widgets::composer;
@@ -57,8 +58,12 @@ pub enum Leading {
     None,
     /// An emoji, drawn as text.
     Glyph(String),
-    /// The avatar of a user or a room, from its id and name.
-    Avatar { id: String, name: Option<String> },
+    /// The avatar of a user or a room, from its id, name and picture (`None` when unset).
+    Avatar {
+        id: String,
+        name: Option<String>,
+        mxc: Option<MxcUri>,
+    },
 }
 
 /// One completion.

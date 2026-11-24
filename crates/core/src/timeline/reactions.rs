@@ -48,7 +48,8 @@ pub(super) async fn toggle(
     }
 }
 
-/// Toggles `reaction` on `target` in the timeline `room` is shown with. `true` when added.
+/// Toggles `reaction` on `target` in the timeline that holds it (a thread reply is not in the
+/// main timeline). `true` when added.
 async fn toggle_once(
     reg: &Registry,
     ctx: &CoreCtx,
@@ -56,7 +57,7 @@ async fn toggle_once(
     target: &TimelineEventItemId,
     reaction: &str,
 ) -> Result<bool, TimelineError> {
-    let timeline = registry::current(reg, ctx, room).await?;
+    let timeline = registry::timeline_of_item(reg, ctx, room, target).await?;
     Ok(timeline.toggle_reaction(target, reaction).await?)
 }
 
@@ -73,7 +74,7 @@ mod tests {
     use matrix_sdk_ui::timeline::{EventSendState, Timeline};
     use serde_json::{Value, json};
     use tokio::sync::broadcast;
-    use wiremock::matchers::{method, path};
+    use wiremock::matchers::{method, path, path_regex};
     use wiremock::{Mock, ResponseTemplate};
 
     use super::super::item::to_vm;
@@ -270,6 +271,118 @@ mod tests {
         );
         wait_until(&timeline, &own, false).await;
         assert!(reactions_of(&timeline, &own).await.is_empty());
+    }
+
+    /// The root of the thread of the test below.
+    const THREAD_ROOT: &str = "$root:localhost";
+
+    /// Opens the thread of `THREAD_ROOT` in `ROOM`, holding one reply `TEXT` by `own`, and
+    /// returns its timeline. The reply is not in the main timeline.
+    async fn open_thread_with_own_reply(
+        server: &MatrixMockServer,
+        ctx: &CoreCtx,
+        reg: &Registry,
+        own: &str,
+        rx: &mut broadcast::Receiver<Event>,
+    ) -> Arc<Timeline> {
+        let root: Value = json!({
+            "type": "m.room.message",
+            "event_id": THREAD_ROOT,
+            "sender": "@alice:localhost",
+            "origin_server_ts": 1_700_000_000_000u64,
+            "content": { "msgtype": "m.text", "body": "root" },
+        });
+        let reply: Value = json!({
+            "type": "m.room.message",
+            "event_id": TEXT,
+            "sender": own,
+            "origin_server_ts": 1_700_000_000_001u64,
+            "content": {
+                "msgtype": "m.text",
+                "body": "react to me",
+                "m.relates_to": {
+                    "rel_type": "m.thread",
+                    "event_id": THREAD_ROOT,
+                    "is_falling_back": true,
+                    "m.in_reply_to": { "event_id": THREAD_ROOT },
+                },
+            },
+        });
+        Mock::given(method("GET"))
+            .and(path_regex(r"/_matrix/client/v3/rooms/[^/]+/event/[^/]+$"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(root))
+            .mount(server.server())
+            .await;
+        Mock::given(method("GET"))
+            .and(path_regex(
+                r"/_matrix/client/v1/rooms/[^/]+/relations/[^/]+(/m\.thread)?$",
+            ))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "chunk": [reply],
+                "prev_batch": null,
+            })))
+            .mount(server.server())
+            .await;
+        let request = RequestId::next();
+        registry::paginate_thread(
+            reg,
+            request,
+            RoomId::from(ROOM),
+            EventId::from(THREAD_ROOT),
+            20,
+            ctx,
+        )
+        .await;
+        let paged = await_event(rx, TIMEOUT, |evt| {
+            matches!(evt, Event::Timeline(TimelineEvt::Paginated { request: got, .. }) if *got == request)
+        })
+        .await;
+        assert!(paged.is_some(), "the thread did not load");
+        registry::thread(reg, ctx, &RoomId::from(ROOM), &EventId::from(THREAD_ROOT))
+            .await
+            .expect("the thread timeline is open")
+    }
+
+    #[tokio::test]
+    async fn toggle_on_thread_reply_reacts_in_thread() {
+        let (server, client) = logged_in_room().await;
+        let (_dir, ctx, mut rx) = context(&client);
+        let reg = Registry::default();
+        let own = client.user_id().expect("logged in").to_owned();
+        let thread = open_thread_with_own_reply(&server, &ctx, &reg, own.as_str(), &mut rx).await;
+        server.mock_room_state_encryption().plain().mount().await;
+        server
+            .mock_room_send()
+            .ok(event_id!("$reaction:localhost"))
+            .expect(1)
+            .mount()
+            .await;
+        let request = RequestId::next();
+
+        toggle(
+            &reg,
+            request,
+            RoomId::from(ROOM),
+            EventKey::Remote(EventId::from(TEXT)),
+            "👍".to_owned(),
+            &ctx,
+        )
+        .await;
+
+        assert_eq!(
+            answer_of(&mut rx, request).await,
+            Event::Timeline(TimelineEvt::ReactionToggled {
+                request,
+                added: true
+            })
+        );
+        wait_until(&thread, &own, true).await;
+        let mine = vec![ReactionGroup {
+            key: "👍".to_owned(),
+            senders: vec![UserId::from(own.as_str())],
+            reacted_by_me: true,
+        }];
+        assert_eq!(reactions_of(&thread, &own).await, mine);
     }
 
     #[tokio::test]

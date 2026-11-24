@@ -1,7 +1,7 @@
 //! Gallery page of the GIF picker (W10.11). The page keeps the screen state: its messages (the
 //! provider, the search, the favourites, the key editor) are applied to it, and the commands the
 //! screen queues are answered by a fake core that keeps the settings and the favourites, as the
-//! app would answer them. The page shows the picker's body, as the app shows it in the dialog.
+//! app would answer them. The page shows the picker's body, as the app shows it in its popover.
 //! Fixtures are plain `lattice_core::api` data; no network.
 //!
 //! The gallery has no runtime and does not run the decodes: the previews of the grid stay on
@@ -22,9 +22,6 @@ use ui::screens::extras::{Message, State, gif_picker};
 use crate::fixtures::extras as fixtures;
 use crate::fixtures::widgets::media::animated_gif;
 use crate::registry::{Page, PageMsg, PageView};
-
-/// Width of the picker's body, in logical pixels: the default width of a modal.
-const PICKER_WIDTH: f32 = 480.0;
 
 /// The room the picker is opened for, in the fixtures.
 const ROOM: &str = "!general:example.org";
@@ -279,11 +276,11 @@ impl GifPickerPage {
 }
 
 impl PageView for GifPickerPage {
-    /// The picker's body, in the modal's width.
+    /// The picker's panel, at the size of the popover.
     fn view(&self) -> Element<'_, PageMsg> {
         let body: Element<'_, Message> = gif_picker::view(&self.state);
         container(body.map(PageMsg::new))
-            .width(Length::Fixed(PICKER_WIDTH))
+            .width(Length::Fixed(gif_picker::PANEL_WIDTH))
             .into()
     }
 
@@ -459,8 +456,9 @@ mod tests {
     }
 
     #[test]
-    fn opening_the_picker_asks_the_app_for_the_dialog() {
+    fn opening_the_picker_opens_no_overlay() {
         let mut page = new_page("favourites");
-        assert!(page.state.take_intents().contains(&Intent::OpenOverlay));
+        assert!(page.state.gif_picker_open());
+        assert!(!page.state.take_intents().contains(&Intent::OpenOverlay));
     }
 }

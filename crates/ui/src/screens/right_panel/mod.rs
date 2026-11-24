@@ -900,6 +900,20 @@ impl State {
             .push(Command::Rooms(RoomsCmd::GetPinnedEvents { request, room }));
     }
 
+    /// The pins of `room` changed: when the pinned page of that room is open, its list is asked
+    /// again under a request of its own.
+    pub fn pins_changed(&mut self, room: &RoomId) {
+        if self.page != Page::Pinned || self.room_id.as_ref() != Some(room) {
+            return;
+        }
+        let request = RequestId::next();
+        self.pinned.reload(request);
+        self.outbox.push(Command::Rooms(RoomsCmd::GetPinnedEvents {
+            request,
+            room: room.clone(),
+        }));
+    }
+
     /// Opens the threads of the room, first page. A new open replaces the request of the previous
     /// one.
     fn open_threads(&mut self) {
@@ -2116,6 +2130,48 @@ mod tests {
             }
             other => panic!("expected one GetPinnedEvents, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn pin_change_asks_again_while_the_pinned_page_is_open() {
+        let mut state = pinned_panel();
+        let _ = state.update(Message::OpenPinned);
+        let before = pinned_request(&mut state);
+        state.on_event(&Event::Rooms(RoomsEvt::PinnedEvents {
+            request: before,
+            events: vec![pinned_event("$one", "@bob:lattice.test", Some("First"))],
+        }));
+
+        state.pins_changed(&RoomId::from("!a:lattice.test"));
+
+        let after = pinned_request(&mut state);
+        assert_ne!(after, before);
+        assert!(
+            state.pinned().pinned_events().is_some(),
+            "the rows stay until the new answer"
+        );
+        state.on_event(&Event::Rooms(RoomsEvt::PinnedEvents {
+            request: after,
+            events: Vec::new(),
+        }));
+        assert!(
+            state
+                .pinned()
+                .pinned_events()
+                .is_some_and(|rows| rows.is_empty())
+        );
+    }
+
+    #[test]
+    fn pin_change_is_ignored_off_the_pinned_page_or_for_another_room() {
+        let mut state = panel(sample());
+        state.pins_changed(&RoomId::from("!a:lattice.test"));
+        assert!(state.take_outbox().is_empty());
+
+        let _ = state.update(Message::OpenPinned);
+        state.take_outbox();
+        state.pins_changed(&RoomId::from("!b:lattice.test"));
+        assert!(state.take_outbox().is_empty());
     }
 
     #[test]

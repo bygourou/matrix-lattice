@@ -403,6 +403,7 @@ fn entry<'a>(state: &State, child: &'a SpaceChild) -> Element<'a, Message> {
         .or_else(|| child.alias.clone())
         .unwrap_or_else(|| child.room.as_str().to_owned());
     let avatar: Element<'a, Message> = Avatar::new(child.room.as_str(), Some(name.as_str()))
+        .mxc(child.avatar.as_ref())
         .size(avatar::MD)
         .square()
         .view();

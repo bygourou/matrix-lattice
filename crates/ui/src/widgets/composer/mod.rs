@@ -76,6 +76,7 @@ use editor::Content;
 use history::History;
 
 use crate::widgets::autocomplete;
+use crate::widgets::emoji_picker::data;
 
 /// Largest text the composer holds, in bytes. `set_text` and pastes past it are cut at a
 /// character boundary; typing past it is refused.
@@ -136,6 +137,12 @@ pub struct State {
     /// Whether Ctrl/Cmd+Enter is the send key and plain Enter breaks the line (see
     /// [`State::set_ctrl_enter_to_send`]).
     ctrl_enter_to_send: bool,
+    /// Whether a typed bracket, quote or markup character wraps the selection (see
+    /// [`State::set_surround_with`]).
+    surround_with: bool,
+    /// Whether a text emoticon before the caret (`:)`) becomes its emoji when a space or a line
+    /// break is typed after it (see [`State::set_auto_replace_emoji`]).
+    auto_replace_emoji: bool,
 }
 
 /// The most keys the autocomplete queue keeps. The app drains the queue after each update, so
@@ -158,6 +165,9 @@ pub enum Message {
     Undo,
     /// Redo the last undone change.
     Redo,
+    /// Apply a Markdown format to the selection (Ctrl/Cmd+B, Ctrl/Cmd+I). Same as the format bar
+    /// button; see [`State::apply_format`].
+    Format(FormatAction),
     /// Send the text, if it is not blank or an attachment is there.
     Submit,
     /// Ask the app to edit the last message sent (Up in an empty composer).
@@ -244,6 +254,8 @@ impl State {
             autocomplete: autocomplete::Routing::Closed,
             autocomplete_keys: Vec::new(),
             ctrl_enter_to_send: false,
+            surround_with: false,
+            auto_replace_emoji: false,
         }
     }
 
@@ -342,6 +354,20 @@ impl State {
     /// Whether Ctrl/Cmd+Enter is the send key (see [`State::set_ctrl_enter_to_send`]).
     pub fn ctrl_enter_to_send(&self) -> bool {
         self.ctrl_enter_to_send
+    }
+
+    /// Sets the Surround with switch: with `true`, a typed `(`, `[`, `{`, `"`, `'`, `` ` ``, `*`,
+    /// `_` or `~` wraps the selected text in its pair instead of replacing it, and the wrapped
+    /// text stays selected. A caret alone is not affected.
+    pub fn set_surround_with(&mut self, surround: bool) {
+        self.surround_with = surround;
+    }
+
+    /// Sets the Automatically replace emoticons switch: with `true`, a text emoticon (`:)`, `xD`)
+    /// that is the whole word before the caret becomes its emoji when a space or a line break is
+    /// typed after it. Only in a Markdown composer, and not in rich mode.
+    pub fn set_auto_replace_emoji(&mut self, on: bool) {
+        self.auto_replace_emoji = on;
     }
 
     /// The attachments, oldest first. Cloning them shares the bytes.
@@ -731,6 +757,11 @@ impl State {
         self.enabled
     }
 
+    /// Whether some text is selected in the editor.
+    pub fn has_selection(&self) -> bool {
+        !self.selection_range().is_empty()
+    }
+
     /// The events since the last call, oldest first.
     pub fn take_outbox(&mut self) -> Vec<Out> {
         std::mem::take(&mut self.outbox)
@@ -743,6 +774,7 @@ impl State {
             Message::Edit(action) => self.edit(action),
             Message::Undo => self.step(Step::Undo),
             Message::Redo => self.step(Step::Redo),
+            Message::Format(action) => self.apply_format(action),
             Message::Submit => self.submit(),
             Message::EditLast => {
                 if self.enabled {
@@ -903,6 +935,15 @@ impl State {
             self.rich_edit(edit);
             return;
         }
+        if let (Edit::Insert(' ') | Edit::Enter, 0) = (&edit, selected) {
+            self.replace_emoticon_before_caret();
+        }
+        if let Edit::Insert(c) = &edit
+            && selected > 0
+            && self.surround_selection(*c)
+        {
+            return;
+        }
 
         if let (Edit::Insert(c), 0) = (&edit, selected) {
             // A typed character always changes the text: no comparison. The text is copied
@@ -930,6 +971,59 @@ impl State {
         } else {
             self.history.break_run();
         }
+    }
+
+    /// With the Automatically replace emoticons switch on, a text emoticon that is the word before
+    /// the caret becomes its emoji, as one undoable edit. The word starts at the text's start or
+    /// after a whitespace, so `a:)` is left alone. Returns `false`, and changes nothing, when the
+    /// switch is off, the composer is rich or not Markdown, or the word is no emoticon.
+    fn replace_emoticon_before_caret(&mut self) -> bool {
+        if !self.auto_replace_emoji || self.is_rich() || self.format != TextFormat::Markdown {
+            return false;
+        }
+        let text = self.text();
+        let caret = self.caret_byte();
+        let start = text[..caret]
+            .char_indices()
+            .rev()
+            .find(|(_, c)| c.is_whitespace())
+            .map_or(0, |(at, c)| at + c.len_utf8());
+        let Some(glyph) = data::by_emoticon(&text[start..caret]) else {
+            return false;
+        };
+        self.replace_range(start..caret, glyph)
+    }
+
+    /// Wraps the selection in the pair of `open` when the Surround with switch is on and `open`
+    /// has a pair (see [`surround_close`]). The wrapped text, markers included, is one undoable
+    /// edit, and the text inside the markers stays selected. Returns `false`, and changes
+    /// nothing, otherwise (the typed character then replaces the selection as usual).
+    fn surround_selection(&mut self, open: char) -> bool {
+        let Some(close) = surround_close(open) else {
+            return false;
+        };
+        if !self.surround_with || self.len + open.len_utf8() + close.len_utf8() > MAX_BYTES {
+            return false;
+        }
+        let range = self.selection_range();
+        let text = self.text();
+        let Some(inner) = text.get(range.clone()) else {
+            return false;
+        };
+        let wrapped = format!("{open}{inner}{close}");
+        if !self.replace_range(range.clone(), &wrapped) {
+            return false;
+        }
+        let start = range.start + open.len_utf8();
+        let end = start + range.len();
+        let text = self.text();
+        if end <= text.len() && text.is_char_boundary(start) && text.is_char_boundary(end) {
+            self.content.move_to(Cursor {
+                position: position_of(&text, end),
+                selection: (start != end).then(|| position_of(&text, start)),
+            });
+        }
+        true
     }
 
     /// The edit as it may be applied under [`MAX_BYTES`], given `selected` bytes selected
@@ -1087,6 +1181,18 @@ fn exact_change(before: &str, cursor: Cursor, edit: &Edit, after: &str) -> Optio
         removed: end - start,
         inserted: inserted.len(),
     })
+}
+
+/// The character closing the pair of `open` for the Surround with switch: the bracket of a
+/// bracket, the same character for a quote or a markup marker. `None` when `open` has no pair.
+fn surround_close(open: char) -> Option<char> {
+    match open {
+        '(' => Some(')'),
+        '[' => Some(']'),
+        '{' => Some('}'),
+        '"' | '\'' | '`' | '*' | '_' | '~' => Some(open),
+        _ => None,
+    }
 }
 
 /// The byte offset of `at` in `text`: lines end at `\n`, and the column counts bytes.
@@ -2051,6 +2157,94 @@ mod tests {
     }
 
     #[test]
+    fn typed_bracket_wraps_the_selection_when_surround_is_on() {
+        let mut state = State::new();
+        state.set_surround_with(true);
+        typed(&mut state, "hello world");
+        select_line(&mut state, 0, 5);
+        typed(&mut state, "(");
+        assert_eq!(state.text(), "(hello) world");
+        // The wrapped text stays selected, between the markers.
+        assert_eq!(state.selection_range(), 1..6);
+        // The wrap is one undo step.
+        let _ = state.update(Message::Undo);
+        assert_eq!(state.text(), "hello world");
+    }
+
+    #[test]
+    fn typed_markup_character_wraps_the_selection_with_the_same_character() {
+        let mut state = State::new();
+        state.set_surround_with(true);
+        typed(&mut state, "hello world");
+        select_line(&mut state, 6, 11);
+        typed(&mut state, "*");
+        assert_eq!(state.text(), "hello *world*");
+        assert_eq!(state.selection_range(), 7..12);
+    }
+
+    #[test]
+    fn typed_character_replaces_the_selection_when_surround_is_off() {
+        let mut state = State::new();
+        state.set_surround_with(false);
+        typed(&mut state, "hello world");
+        select_line(&mut state, 0, 5);
+        typed(&mut state, "(");
+        assert_eq!(state.text(), "( world");
+    }
+
+    #[test]
+    fn a_typed_emoticon_becomes_its_emoji_after_a_space_when_on() {
+        let mut state = State::new();
+        state.set_auto_replace_emoji(true);
+        typed(&mut state, ":) ");
+        assert_eq!(state.text(), "\u{1F642} ");
+        assert_eq!(state.caret_byte(), "\u{1F642} ".len());
+    }
+
+    #[test]
+    fn a_typed_emoticon_becomes_its_emoji_before_a_line_break_when_on() {
+        let mut state = State::new();
+        state.set_auto_replace_emoji(true);
+        typed(&mut state, ":)");
+        let _ = state.update(Message::Edit(Action::Edit(Edit::Enter)));
+        assert_eq!(state.text(), "\u{1F642}\n");
+    }
+
+    #[test]
+    fn a_typed_emoticon_is_kept_when_the_switch_is_off() {
+        let mut state = State::new();
+        state.set_auto_replace_emoji(false);
+        typed(&mut state, ":) ");
+        assert_eq!(state.text(), ":) ");
+    }
+
+    #[test]
+    fn an_emoticon_inside_a_word_is_kept() {
+        let mut state = State::new();
+        state.set_auto_replace_emoji(true);
+        typed(&mut state, "a:) ");
+        assert_eq!(state.text(), "a:) ");
+    }
+
+    #[test]
+    fn an_emoticon_after_a_space_is_replaced() {
+        let mut state = State::new();
+        state.set_auto_replace_emoji(true);
+        typed(&mut state, "hi :) ");
+        assert_eq!(state.text(), "hi \u{1F642} ");
+    }
+
+    #[test]
+    fn a_caret_alone_does_not_surround_even_when_on() {
+        let mut state = State::new();
+        state.set_surround_with(true);
+        typed(&mut state, "hello");
+        select_line(&mut state, 0, 0);
+        typed(&mut state, "(");
+        assert_eq!(state.text(), "(hello");
+    }
+
+    #[test]
     fn backspace_in_a_run_of_letters_moves_each_decoration_exactly() {
         // "x aaa y": "x" before, "aa" and the middle "a" on the edit, "y" after.
         let mut state = decorated_with("x aaa y", &[(1, 0..1), (2, 2..4), (3, 3..4), (4, 6..7)]);
@@ -2210,6 +2404,23 @@ mod tests {
         assert_eq!(state.plain_text(), "hé");
         assert!(state.rich_html().is_some());
         assert_eq!(state.caret_byte(), "hé".len());
+    }
+
+    #[test]
+    fn format_message_wraps_the_selection_in_markdown() {
+        let mut state = State::new();
+        typed(&mut state, "hello");
+        select_line(&mut state, 0, 5);
+        assert!(state.has_selection());
+        let _ = state.update(Message::Format(FormatAction::Bold));
+        assert_eq!(state.text(), "**hello**");
+    }
+
+    #[test]
+    fn has_selection_is_false_without_a_selection() {
+        let mut state = State::new();
+        typed(&mut state, "hello");
+        assert!(!state.has_selection());
     }
 
     #[test]

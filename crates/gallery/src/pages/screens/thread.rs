@@ -99,6 +99,8 @@ impl ThreadPage {
                 Intent::OpenImage(picture) => format!("intent: open image {}", picture.name),
                 Intent::OpenVideo(clip) => format!("intent: open video {}", clip.name),
                 Intent::JumpTo(event) => format!("intent: jump to {}", event.as_str()),
+                Intent::Reply(key) => format!("intent: reply {key:?}"),
+                Intent::Edit(key) => format!("intent: edit {key:?}"),
                 Intent::Forward(message) => {
                     format!("intent: forward {}", message.event.as_str())
                 }

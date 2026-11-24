@@ -17,7 +17,7 @@ use lattice_core::api::crypto::{
 };
 use lattice_core::api::rooms::{RoomsEvt, SyncStatus};
 use lattice_core::api::settings::{SettingLevel, SettingsCmd, SettingsEvt};
-use lattice_core::api::{Command, CryptoCmd, CryptoEvt, Event, RequestId};
+use lattice_core::api::{Command, CryptoCmd, CryptoEvt, Event, MxcUri, RequestId};
 
 use crate::app;
 use crate::extensions::MenuItem;
@@ -407,17 +407,25 @@ impl State {
         toast::overlay(view::layout(self, panes), &self.toasts)
     }
 
-    /// The user menu, for [`Panes::user_menu`]: the own avatar (`name` or user ID) as its
-    /// trigger, `badges` drawn over it at the bottom right, and the account's entries, then
-    /// `extra_items` after a separator. Its open state is this screen's.
+    /// The user menu, for [`Panes::user_menu`]: the own avatar (`avatar` picture, else `name` or
+    /// user ID) as its trigger, `badges` drawn over it at the bottom right, and the account's
+    /// entries, then `extra_items` after a separator. Its open state is this screen's.
     pub fn user_menu<'a>(
         &self,
         user_id: &str,
         name: Option<&str>,
+        avatar: Option<&MxcUri>,
         extra_items: Vec<MenuItem>,
         badges: Vec<Element<'a, app::Message>>,
     ) -> Element<'a, app::Message> {
-        view::user_menu(self.user_menu_open, user_id, name, extra_items, badges)
+        view::user_menu(
+            self.user_menu_open,
+            user_id,
+            name,
+            avatar,
+            extra_items,
+            badges,
+        )
     }
 
     /// Whether the right panel is open.

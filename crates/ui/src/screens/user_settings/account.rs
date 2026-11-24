@@ -13,7 +13,9 @@ use iced::{Element, Length};
 use lattice_core::api::session::{
     AvatarImage, EmailValidation, Password, Threepid, ThreepidMedium,
 };
-use lattice_core::api::{Command, ErrorKind, Event, RequestId, SessionCmd, SessionEvt, UserId};
+use lattice_core::api::{
+    Command, ErrorKind, Event, MxcUri, RequestId, SessionCmd, SessionEvt, UserId,
+};
 
 use super::{Intent, heading, line, loading};
 use crate::t;
@@ -87,6 +89,8 @@ struct Profile {
     display_name: Option<String>,
     /// Whether a picture is set.
     has_avatar: bool,
+    /// The picture's address, `None` when unset.
+    avatar: Option<MxcUri>,
 }
 
 /// A third-party ID of the list, with the text shown for it.
@@ -302,6 +306,7 @@ impl State {
                     self.profile = Load::Loaded(Profile {
                         display_name: display_name.clone(),
                         has_avatar: avatar.is_some(),
+                        avatar: avatar.clone(),
                     });
                 }
             }
@@ -707,6 +712,7 @@ impl State {
                 let id = own_user.map_or("", UserId::as_str);
                 items.push(
                     Avatar::new(id, profile.display_name.as_deref())
+                        .mxc(profile.avatar.as_ref())
                         .size(PROFILE_AVATAR_SIZE)
                         .view(),
                 );
@@ -1729,6 +1735,31 @@ mod tests {
             only(outbox),
             SessionCmd::SetOwnAvatar { image: None, .. }
         ));
+    }
+
+    #[test]
+    fn new_picture_from_the_core_is_the_one_shown() {
+        let (mut state, _) = loaded();
+        let mut outbox = Vec::new();
+        state.set_avatar(Some(("a.png".to_owned(), vec![1, 2])), &mut outbox);
+        let upload = request_of(&only(std::mem::take(&mut outbox)));
+
+        state.on_event(
+            &Event::Session(SessionEvt::OwnProfile {
+                request: upload,
+                display_name: Some("Alice".to_owned()),
+                avatar: Some(MxcUri::from("mxc://example.org/new")),
+            }),
+            &mut outbox,
+        );
+
+        match &state.profile {
+            Load::Loaded(profile) => {
+                assert_eq!(profile.avatar, Some(MxcUri::from("mxc://example.org/new")));
+                assert!(profile.has_avatar);
+            }
+            other => panic!("profile not loaded: {other:?}"),
+        }
     }
 
     #[test]

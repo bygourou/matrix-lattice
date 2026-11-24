@@ -150,6 +150,7 @@ pub fn view<'a>(room: &'a RoomSummary, state: &'a State) -> Element<'a, Message>
     let busy = state.action_request.is_some();
 
     let avatar: Element<'a, Message> = Avatar::new(room.id.as_str(), Some(&room.name))
+        .mxc(room.avatar.as_ref())
         .size(ROOM_AVATAR_SIZE)
         .view();
     let name = text(room.name.as_str())
@@ -227,6 +228,7 @@ fn invite_details<'a>(state: &'a State) -> Element<'a, Message> {
     if let Some(inviter) = preview.inviter.as_ref() {
         let avatar: Element<'a, Message> =
             Avatar::new(inviter.id.as_str(), inviter.display_name.as_deref())
+                .mxc(inviter.avatar.as_ref())
                 .size(INVITER_AVATAR_SIZE)
                 .view();
         let who = inviter

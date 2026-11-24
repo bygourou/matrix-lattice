@@ -12,6 +12,7 @@ pub mod jump;
 pub mod live_share;
 pub mod tiles;
 
+use std::collections::HashSet;
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -157,6 +158,14 @@ pub struct State {
     /// The live share the user runs in the open room, set by the app: its bar shows above the
     /// timeline, with a Stop button.
     live_share: Option<live_share::Banner>,
+    /// The events pinned in the open room, as the core last listed them. The tile actions offer
+    /// Unpin for them.
+    pinned: HashSet<EventId>,
+    /// The pinned events asked for: only its answer is applied, a newer request replaces it.
+    pinned_request: Option<RequestId>,
+    /// The room whose pinned events were asked for, taken by the app so the pinned page of the
+    /// right panel lists them again.
+    pins_requested: Option<RoomId>,
 }
 
 impl Default for State {
@@ -192,6 +201,9 @@ impl Default for State {
             reaction_recent: Vec::new(),
             me: None,
             live_share: None,
+            pinned: HashSet::new(),
+            pinned_request: None,
+            pins_requested: None,
         }
     }
 }
@@ -352,7 +364,31 @@ impl State {
             self.request_focus(jump.room.clone(), Target::Event(jump.event.clone()));
             self.jump = Some(jump);
         }
+        if joined {
+            self.request_pinned(room.id.clone());
+        }
         self.room = Some(room);
+    }
+
+    /// The events pinned in the open room, as the core last listed them.
+    pub fn pinned(&self) -> &HashSet<EventId> {
+        &self.pinned
+    }
+
+    /// Asks the core for the pinned events of `room`, answered by [`RoomsEvt::PinnedEvents`]. A
+    /// newer request replaces the one in flight.
+    pub fn request_pinned(&mut self, room: RoomId) {
+        let request = RequestId::next();
+        self.pinned_request = Some(request);
+        self.pins_requested = Some(room.clone());
+        self.outbox
+            .push(Command::Rooms(RoomsCmd::GetPinnedEvents { request, room }));
+    }
+
+    /// Takes the room whose pinned events were asked for since the last call, so the app can
+    /// tell the pinned page of the right panel.
+    pub fn take_pins_requested(&mut self) -> Option<RoomId> {
+        self.pins_requested.take()
     }
 
     /// Jumps the timeline to `event` of `room`. When the event is loaded in the open joined
@@ -614,12 +650,17 @@ impl State {
         };
         let reset = matches!(diff, ListDiff::Reset(_));
         let tombstoned = carries_tombstone(&diff);
+        let pins_changed =
+            carries_state(&diff, |change| matches!(change, StateChange::PinnedEvents));
         let task = self.list.apply_diff_task(diff).map(Message::Timeline);
         if reset {
             self.forget_unloaded_jump();
         }
         let landed = self.land_jump();
         let tiles = self.tiles.sync(self.list.items(), &room).map(Message::Tile);
+        if pins_changed {
+            self.request_pinned(room.clone());
+        }
         if tombstoned {
             self.request_successor(room);
         }
@@ -928,6 +969,21 @@ impl State {
                 self.tiles.set_upload(key.clone(), *sent, *total);
                 Task::none()
             }
+            Event::Rooms(RoomsEvt::PinnedEvents { request, events })
+                if Some(*request) == self.pinned_request =>
+            {
+                self.pinned_request = None;
+                self.pinned = events.iter().map(|pinned| pinned.event.clone()).collect();
+                self.actions.set_pinned(self.pinned.clone());
+                Task::none()
+            }
+            Event::Error {
+                request: Some(request),
+                ..
+            } if Some(*request) == self.pinned_request => {
+                self.pinned_request = None;
+                Task::none()
+            }
             Event::Rooms(RoomsEvt::RoomSettings { request, settings })
                 if Some(*request) == self.settings_request =>
             {
@@ -1087,7 +1143,8 @@ impl State {
             Some((_, picker)) => picker.subscription().map(Message::ReactionPicker),
             None => Subscription::none(),
         };
-        Subscription::batch([event::listen_with(file_dropped), picker])
+        let motion = self.tiles.subscription().map(Message::Tile);
+        Subscription::batch([event::listen_with(file_dropped), picker, motion])
     }
 
     /// Handles a message.
@@ -1123,7 +1180,7 @@ impl State {
                 Task::none()
             }
             Message::Tile(tiles::Message::OpenImage(key)) => {
-                if let Some(picture) = self.event(&key).and_then(tiles::lightbox_of) {
+                if let Some(picture) = self.tiles.picture_of(self.list.items(), &key) {
                     self.intents.push(Intent::OpenImage(picture));
                 }
                 Task::none()
@@ -1190,7 +1247,18 @@ impl State {
             }
             Message::Tile(m) => self.tiles.update(m).map(Message::Tile),
             Message::Action(m) => {
+                let pin_room = match &m {
+                    actions::Message::Pin(target) | actions::Message::Unpin(target) => {
+                        Some(target.room.clone())
+                    }
+                    _ => None,
+                };
                 self.actions.update(m);
+                // The pin changes on the core's side: its answer (and the state event that
+                // follows) brings the new list.
+                if let Some(room) = pin_room {
+                    self.request_pinned(room);
+                }
                 self.actions
                     .take_task()
                     .map_or_else(Task::none, |task| task.map(Message::Action))
@@ -1375,6 +1443,9 @@ impl State {
         self.successor = None;
         self.successor_request = None;
         self.marked = None;
+        self.pinned.clear();
+        self.pinned_request = None;
+        self.actions.set_pinned(HashSet::new());
         self.tiles.clear();
         self.actions.forget_room();
         self.refresh_derived();
@@ -1411,6 +1482,8 @@ impl State {
         while let Some(edge) = self.list.take_edge_request() {
             self.request_edge(edge);
         }
+        self.tiles
+            .set_on_screen(self.list.items(), self.list.visible_range());
         self.mark_read();
         task
     }
@@ -1690,19 +1763,26 @@ fn typing_text(names: &[String]) -> Option<String> {
 
 /// Whether a diff of the timeline puts a tombstone event (the room was replaced) in the list.
 fn carries_tombstone(diff: &ListDiff<TimelineItem>) -> bool {
-    let is_tombstone = |item: &TimelineItem| {
+    carries_state(diff, |change| {
+        matches!(change, StateChange::Tombstone { .. })
+    })
+}
+
+/// Whether a diff of the timeline puts a state event matching `wanted` in the list.
+fn carries_state(diff: &ListDiff<TimelineItem>, wanted: impl Fn(&StateChange) -> bool) -> bool {
+    let is_wanted = |item: &TimelineItem| {
         matches!(
             &item.kind,
             TimelineItemKind::Event(event)
-                if matches!(event.content, TimelineContent::State(StateChange::Tombstone { .. }))
+                if matches!(&event.content, TimelineContent::State(change) if wanted(change))
         )
     };
     match diff {
-        ListDiff::Append(items) | ListDiff::Reset(items) => items.iter().any(is_tombstone),
+        ListDiff::Append(items) | ListDiff::Reset(items) => items.iter().any(is_wanted),
         ListDiff::PushFront(item)
         | ListDiff::PushBack(item)
         | ListDiff::Insert { value: item, .. }
-        | ListDiff::Set { value: item, .. } => is_tombstone(item),
+        | ListDiff::Set { value: item, .. } => is_wanted(item),
         ListDiff::Clear
         | ListDiff::PopFront
         | ListDiff::PopBack
@@ -1772,7 +1852,7 @@ fn replaced_banner<'a>() -> Element<'a, app::Message> {
 
 /// The images the reaction picker shows that are not asked yet: the avatars of its packs, and
 /// the custom emoji of its list (the tab shown, or the search hits).
-fn picker_wants(emoji: &mut tiles::Emoji, picker: &emoji_picker::State) -> Vec<Command> {
+pub(crate) fn picker_wants(emoji: &mut tiles::Emoji, picker: &emoji_picker::State) -> Vec<Command> {
     let avatars = picker
         .packs()
         .iter()
@@ -1806,7 +1886,7 @@ fn file_dropped(
 mod tests {
     use super::*;
     use chrono::Utc;
-    use lattice_core::api::rooms::RoomSuccessor;
+    use lattice_core::api::rooms::{PinnedEvent, RoomSuccessor};
     use lattice_core::api::timeline::Emoticon;
     use lattice_core::api::{Area, ErrorKind, EventId, MxcUri, RoomsCmd};
 
@@ -1956,6 +2036,133 @@ mod tests {
         assert!(successor_request(&state.take_outbox()).is_none());
         let _ = state.on_diff(ListDiff::PushBack(tombstone_item("$tombstone")));
         assert!(successor_request(&state.take_outbox()).is_some());
+    }
+
+    /// The request of the `GetPinnedEvents` command in `outbox`, if any.
+    fn pinned_request(outbox: &[Command]) -> Option<RequestId> {
+        outbox.iter().find_map(|command| match command {
+            Command::Rooms(RoomsCmd::GetPinnedEvents { request, .. }) => Some(*request),
+            _ => None,
+        })
+    }
+
+    /// The answer to a `GetPinnedEvents` listing the events `ids`.
+    fn pinned_answer(request: RequestId, ids: &[&str]) -> Event {
+        Event::Rooms(RoomsEvt::PinnedEvents {
+            request,
+            events: ids
+                .iter()
+                .map(|id| PinnedEvent {
+                    event: EventId::from(*id),
+                    sender: UserId::from("@alice:lattice.test"),
+                    body: None,
+                    timestamp_ms: None,
+                })
+                .collect(),
+        })
+    }
+
+    /// A timeline item of the pinned events state event: the pins of the room changed.
+    fn pins_item(id: &str) -> TimelineItem {
+        let mut item = message_item(id);
+        if let TimelineItemKind::Event(event) = &mut item.kind {
+            event.content = TimelineContent::State(StateChange::PinnedEvents);
+        }
+        item
+    }
+
+    #[test]
+    fn open_joined_room_asks_for_its_pinned_events() {
+        let mut state = State::default();
+        state.open(joined("!design:lattice.test"));
+        let outbox = state.take_outbox();
+        assert!(
+            outbox.iter().any(|command| matches!(
+                command,
+                Command::Rooms(RoomsCmd::GetPinnedEvents { room, .. })
+                    if room.as_str() == "!design:lattice.test"
+            )),
+            "{outbox:?}"
+        );
+    }
+
+    #[test]
+    fn open_invite_does_not_ask_for_pinned_events() {
+        let mut state = State::default();
+        state.open(invited("!team:lattice.test"));
+        assert!(pinned_request(&state.take_outbox()).is_none());
+    }
+
+    #[test]
+    fn pinned_answer_marks_the_pinned_events() {
+        let mut state = State::default();
+        state.open(joined("!design:lattice.test"));
+        let request = pinned_request(&state.take_outbox()).expect("a GetPinnedEvents");
+        let _ = state.on_event(&pinned_answer(request, &["$pin"]));
+        assert_eq!(state.pinned(), &HashSet::from([EventId::from("$pin")]));
+    }
+
+    #[test]
+    fn stale_pinned_answer_is_ignored() {
+        let mut state = State::default();
+        state.open(joined("!design:lattice.test"));
+        let first = pinned_request(&state.take_outbox()).expect("a GetPinnedEvents");
+        state.request_pinned(RoomId::from("!design:lattice.test"));
+        let second = pinned_request(&state.take_outbox()).expect("a GetPinnedEvents");
+        let _ = state.on_event(&pinned_answer(first, &["$old"]));
+        assert!(state.pinned().is_empty());
+        let _ = state.on_event(&pinned_answer(second, &["$new"]));
+        assert_eq!(state.pinned(), &HashSet::from([EventId::from("$new")]));
+    }
+
+    #[test]
+    fn pinned_events_are_forgotten_when_the_room_changes() {
+        let mut state = State::default();
+        state.open(joined("!design:lattice.test"));
+        let request = pinned_request(&state.take_outbox()).expect("a GetPinnedEvents");
+        let _ = state.on_event(&pinned_answer(request, &["$pin"]));
+        state.open(joined("!other:lattice.test"));
+        assert!(state.pinned().is_empty());
+    }
+
+    #[test]
+    fn pin_asks_for_the_pinned_events_again() {
+        let mut state = State::default();
+        state.open(joined("!design:lattice.test"));
+        state.take_outbox();
+        let _ = state.update(Message::Action(actions::Message::Pin(target("$message"))));
+        let outbox = state.take_outbox();
+        assert!(
+            outbox
+                .iter()
+                .any(|command| matches!(command, Command::Rooms(RoomsCmd::PinEvent { .. }))),
+            "{outbox:?}"
+        );
+        assert!(pinned_request(&outbox).is_some(), "{outbox:?}");
+    }
+
+    #[test]
+    fn asking_for_the_pinned_events_is_reported_once_to_the_app() {
+        let mut state = State::default();
+        state.open(joined("!design:lattice.test"));
+        state.take_outbox();
+        state.request_pinned(RoomId::from("!design:lattice.test"));
+        assert_eq!(
+            state.take_pins_requested(),
+            Some(RoomId::from("!design:lattice.test"))
+        );
+        assert_eq!(state.take_pins_requested(), None);
+    }
+
+    #[test]
+    fn pins_state_change_in_a_diff_asks_for_the_pinned_events_again() {
+        let mut state = State::default();
+        state.open(joined("!design:lattice.test"));
+        state.take_outbox();
+        let _ = state.on_diff(ListDiff::PushBack(message_item("$message")));
+        assert!(pinned_request(&state.take_outbox()).is_none());
+        let _ = state.on_diff(ListDiff::PushBack(pins_item("$pins")));
+        assert!(pinned_request(&state.take_outbox()).is_some());
     }
 
     #[test]

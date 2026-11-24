@@ -96,6 +96,7 @@ pub fn view<'a>(member: &'a Member, actions: Actions<'a>) -> Element<'a, Message
     let name = display_name(member);
 
     let avatar: Element<'_, Message> = Avatar::new(member.id.as_str(), Some(name))
+        .mxc(member.avatar.as_ref())
         .size(AVATAR_SIZE)
         .view();
     let id = text(member.id.as_str())

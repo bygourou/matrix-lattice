@@ -224,6 +224,7 @@ impl State {
         let name = preview.name.clone().unwrap_or_else(|| alias.clone());
 
         let avatar: Element<'_, Message> = Avatar::new(preview.room.as_str(), Some(name.as_str()))
+            .mxc(preview.avatar.as_ref())
             .size(avatar::XL)
             .view();
         let mut column = Column::new()

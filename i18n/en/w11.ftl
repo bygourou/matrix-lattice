@@ -337,7 +337,6 @@ w11-preferences-markdown = Enable Markdown
 w11-preferences-suggest-emoji = Enable Emoji suggestions while typing
 w11-preferences-ctrl-enter = Use Ctrl + Enter to send a message
 w11-preferences-surround = Surround selected text when typing special characters
-w11-preferences-stickers = Show stickers button
 w11-preferences-trailing-colon = Insert a trailing colon after user mentions at the start of a message
 w11-preferences-section-code = Code blocks
 w11-preferences-syntax-detect = Enable automatic language detection for syntax highlighting
@@ -415,6 +414,8 @@ w11-spaces-move-down = Move down
 # Message actions (F15b), from element-web timeline|context_menu, action|forward, forward|*,
 # timeline|context_menu|view_source and report_content|*.
 w11-action-forward = Forward
+w11-action-pin = Pin
+w11-action-unpin = Unpin
 w11-action-view-source = View source
 w11-action-report = Report
 w11-action-edit-history = View edit history
@@ -838,7 +839,6 @@ w11-lightbox-zoom-in = Zoom in
 w11-lightbox-fit = Fit
 w11-lightbox-save = Save
 w11-lightbox-close = Close
-w11-lightbox-loading = Loading image…
 w11-lightbox-failed = This image could not be loaded.
 
 ## Locations (F53)
@@ -926,7 +926,6 @@ w11-keyboard-action-edit-next = Edit next message
 w11-keyboard-action-edit-prev = Edit previous message
 w11-keyboard-action-history-next = Next message in history
 w11-keyboard-action-history-prev = Previous message in history
-w11-keyboard-action-sticker-picker = Show sticker picker
 w11-keyboard-action-toggle-mic = Toggle microphone in call
 w11-keyboard-action-toggle-webcam = Toggle camera in call
 w11-keyboard-action-enter = Enter
@@ -1014,3 +1013,6 @@ w11-auth-qr-unsupported = This homeserver does not support QR code sign-in
 w11-auth-qr-wrong-code = The code didn't match
 w11-room-list-filters-show = Show all filters
 w11-room-list-filters-hide = Show fewer filters
+# Recovery key accepted, but this session is still not verified (key storage out of sync).
+w11-recovery-unverified = Your recovery key unlocked your message history, but this session could not be verified: the key storage is out of sync with your account's current identity.
+w11-recovery-unverified-reset = Reset identity

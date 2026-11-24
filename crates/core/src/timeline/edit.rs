@@ -83,7 +83,7 @@ pub(super) async fn edit(
         Ok(target) => target,
         Err(kind) => return reject(ctx, request, kind),
     };
-    let result = match registry::current(reg, ctx, &room).await {
+    let result = match registry::timeline_of_item(reg, ctx, &room, &target).await {
         Ok(timeline) => edit_item(&timeline, &target, &body, format).await,
         Err(err) => Err(err),
     };
@@ -103,7 +103,7 @@ pub(super) async fn redact(
         Ok(target) => target,
         Err(kind) => return reject(ctx, request, kind),
     };
-    let result = match registry::current(reg, ctx, &room).await {
+    let result = match registry::timeline_of_item(reg, ctx, &room, &target).await {
         Ok(timeline) => timeline
             .redact(&target, reason.as_deref())
             .await
@@ -125,7 +125,8 @@ pub(super) async fn history(
         Ok(event_id) => event_id,
         Err(kind) => return reject(ctx, request, kind),
     };
-    let result = match registry::current(reg, ctx, &room).await {
+    let target = TimelineEventItemId::EventId(event_id.clone());
+    let result = match registry::timeline_of_item(reg, ctx, &room, &target).await {
         Ok(timeline) => timeline
             .edit_revisions(&event_id)
             .await
@@ -249,7 +250,7 @@ mod tests {
     use matrix_sdk::test_utils::mocks::MatrixMockServer;
     use serde_json::{Value, json};
     use tokio::sync::broadcast;
-    use wiremock::matchers::{method, path};
+    use wiremock::matchers::{method, path, path_regex};
     use wiremock::{Mock, ResponseTemplate};
 
     use super::*;
@@ -739,6 +740,128 @@ mod tests {
     #[tokio::test]
     async fn edit_keeps_notice_msgtype() {
         assert_edit_keeps_msgtype("m.notice", "maintenance tonight").await;
+    }
+
+    /// The root of the thread of the tests below.
+    const THREAD_ROOT: &str = "$root:localhost";
+
+    /// A reply `id` by `sender` in the thread of `THREAD_ROOT`, as the server returns it.
+    fn thread_reply(id: &str, sender: &str, body: &str) -> Value {
+        json!({
+            "type": "m.room.message",
+            "event_id": id,
+            "sender": sender,
+            "origin_server_ts": 1_700_000_000_001u64,
+            "content": {
+                "msgtype": "m.text",
+                "body": body,
+                "m.relates_to": {
+                    "rel_type": "m.thread",
+                    "event_id": THREAD_ROOT,
+                    "is_falling_back": true,
+                    "m.in_reply_to": { "event_id": THREAD_ROOT },
+                },
+            },
+        })
+    }
+
+    /// Serves the root of the thread and `reply` as its only reply, for any room.
+    async fn mount_thread_with_reply(server: &MatrixMockServer, reply: Value) {
+        Mock::given(method("GET"))
+            .and(path_regex(r"/_matrix/client/v3/rooms/[^/]+/event/[^/]+$"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(message(
+                THREAD_ROOT,
+                "@alice:localhost",
+                "root",
+            )))
+            .mount(server.server())
+            .await;
+        Mock::given(method("GET"))
+            .and(path_regex(
+                r"/_matrix/client/v1/rooms/[^/]+/relations/[^/]+(/m\.thread)?$",
+            ))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "chunk": [reply],
+                "prev_batch": null,
+            })))
+            .mount(server.server())
+            .await;
+    }
+
+    #[tokio::test]
+    async fn edit_of_thread_reply_is_sent() {
+        let (server, client) = logged_in_room().await;
+        let own = client.user_id().unwrap().to_owned();
+        let (_dir, ctx, mut rx) = context(&client);
+        let reg = Registry::default();
+        let room = RoomId::from(ROOM);
+        let key = EventKey::Remote(EventId::from("$reply:localhost"));
+        mount_thread_with_reply(
+            &server,
+            thread_reply("$reply:localhost", own.as_str(), "first"),
+        )
+        .await;
+        // Opening the thread loads its reply, as the thread view does.
+        let request = RequestId::next();
+        registry::paginate_thread(
+            &reg,
+            request,
+            room.clone(),
+            EventId::from(THREAD_ROOT),
+            20,
+            &ctx,
+        )
+        .await;
+        let paged = await_event(&mut rx, TIMEOUT, |evt| {
+            matches!(evt, Event::Timeline(TimelineEvt::Paginated { request: got, .. }) if *got == request)
+                || matches!(evt, Event::Error { request: Some(got), .. } if *got == request)
+        })
+        .await;
+        assert!(
+            matches!(paged, Some(Event::Timeline(TimelineEvt::Paginated { .. }))),
+            "no Paginated event: {paged:?}"
+        );
+        let thread = registry::thread(&reg, &ctx, &room, &EventId::from(THREAD_ROOT))
+            .await
+            .unwrap();
+        wait_for(&thread, &own, &key, |_| true).await;
+        // The main timeline hides thread replies: the reply is only in the thread.
+        let main = registry::current(&reg, &ctx, &room).await.unwrap();
+        assert!(find_event(&main, &own, &key).await.is_none());
+        server.mock_room_state_encryption().plain().mount().await;
+        let (sent, mock) = server
+            .mock_room_send()
+            .ok_with_capture(event_id!("$edit:localhost"), own.clone());
+        mock.mount().await;
+        let request = RequestId::next();
+
+        edit(
+            &reg,
+            request,
+            room.clone(),
+            key,
+            "second".to_owned(),
+            TextFormat::Plain,
+            &ctx,
+        )
+        .await;
+
+        let done = await_event(&mut rx, TIMEOUT, |evt| {
+            matches!(evt, Event::Timeline(TimelineEvt::Done { request: got }) if *got == request)
+        })
+        .await;
+        assert!(done.is_some(), "the edit of a thread reply was not Done");
+        let event = tokio::time::timeout(TIMEOUT, sent)
+            .await
+            .expect("the edit is sent in time")
+            .expect("the edit reached the server");
+        let event = serde_json::to_value(&event).expect("the event serialises");
+        assert_eq!(event["content"]["m.relates_to"]["rel_type"], "m.replace");
+        assert_eq!(
+            event["content"]["m.relates_to"]["event_id"],
+            "$reply:localhost"
+        );
+        assert_eq!(event["content"]["m.new_content"]["body"], "second");
     }
 
     #[tokio::test]

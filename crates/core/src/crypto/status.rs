@@ -129,6 +129,7 @@ async fn sign_own_device(client: &Client) {
         .await
         .is_some_and(|keys| keys.has_self_signing);
     if !has_self_signing {
+        tracing::warn!("not signing this device: no self-signing key in the local store");
         return;
     }
     match encryption.get_own_device().await {
