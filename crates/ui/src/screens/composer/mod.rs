@@ -775,6 +775,7 @@ impl State {
         let old = std::mem::replace(&mut self.prefs, prefs);
         self.editor.set_ctrl_enter_to_send(prefs.ctrl_enter_to_send);
         self.editor.set_surround_with(prefs.surround_with);
+        self.editor.set_auto_replace_emoji(prefs.auto_replace_emoji);
         self.autocomplete.set_emoji_suggestions(prefs.suggest_emoji);
         // Turning the emoji suggestions off may close the popup: the editor must stop routing
         // its keys to it, or Enter would be swallowed.
@@ -865,6 +866,11 @@ impl State {
     /// Shows the recording bar with `recording` (the app pushes it at the start and on each status
     /// tick), or the text field again with `None` (stopped, cancelled or failed).
     pub fn set_recording(&mut self, recording: Option<RecordingView>) {
+        // The emoji picker is hidden while recording: it closes with the recording start, so that
+        // Escape finds no popover left behind and cancels the reply as usual.
+        if recording.is_some() && self.recording.is_none() {
+            self.picker = None;
+        }
         self.recording = recording;
     }
 
@@ -3380,6 +3386,25 @@ mod tests {
         assert!(state.is_recording());
         state.set_recording(None);
         assert!(!state.is_recording());
+    }
+
+    #[test]
+    fn starting_a_recording_closes_the_emoji_picker() {
+        let mut state = open();
+        let _ = state.reply_to(&event("$alice", "@alice:example.org", "Hi", false));
+        let _ = state.update(Message::TogglePicker);
+        assert!(state.picker.is_some());
+
+        state.set_recording(Some(RecordingView {
+            duration_ms: 0,
+            level: 0.0,
+        }));
+        assert!(state.picker.is_none(), "no popover is left while recording");
+        assert!(
+            state.leave_mode().is_some(),
+            "Escape cancels the reply, the picker no longer takes it"
+        );
+        assert_eq!(state.mode, Mode::Normal);
     }
 
     #[test]

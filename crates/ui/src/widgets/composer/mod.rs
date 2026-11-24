@@ -76,6 +76,7 @@ use editor::Content;
 use history::History;
 
 use crate::widgets::autocomplete;
+use crate::widgets::emoji_picker::data;
 
 /// Largest text the composer holds, in bytes. `set_text` and pastes past it are cut at a
 /// character boundary; typing past it is refused.
@@ -139,6 +140,9 @@ pub struct State {
     /// Whether a typed bracket, quote or markup character wraps the selection (see
     /// [`State::set_surround_with`]).
     surround_with: bool,
+    /// Whether a text emoticon before the caret (`:)`) becomes its emoji when a space or a line
+    /// break is typed after it (see [`State::set_auto_replace_emoji`]).
+    auto_replace_emoji: bool,
 }
 
 /// The most keys the autocomplete queue keeps. The app drains the queue after each update, so
@@ -251,6 +255,7 @@ impl State {
             autocomplete_keys: Vec::new(),
             ctrl_enter_to_send: false,
             surround_with: false,
+            auto_replace_emoji: false,
         }
     }
 
@@ -356,6 +361,13 @@ impl State {
     /// text stays selected. A caret alone is not affected.
     pub fn set_surround_with(&mut self, surround: bool) {
         self.surround_with = surround;
+    }
+
+    /// Sets the Automatically replace emoticons switch: with `true`, a text emoticon (`:)`, `xD`)
+    /// that is the whole word before the caret becomes its emoji when a space or a line break is
+    /// typed after it. Only in a Markdown composer, and not in rich mode.
+    pub fn set_auto_replace_emoji(&mut self, on: bool) {
+        self.auto_replace_emoji = on;
     }
 
     /// The attachments, oldest first. Cloning them shares the bytes.
@@ -923,6 +935,9 @@ impl State {
             self.rich_edit(edit);
             return;
         }
+        if let (Edit::Insert(' ') | Edit::Enter, 0) = (&edit, selected) {
+            self.replace_emoticon_before_caret();
+        }
         if let Edit::Insert(c) = &edit
             && selected > 0
             && self.surround_selection(*c)
@@ -956,6 +971,27 @@ impl State {
         } else {
             self.history.break_run();
         }
+    }
+
+    /// With the Automatically replace emoticons switch on, a text emoticon that is the word before
+    /// the caret becomes its emoji, as one undoable edit. The word starts at the text's start or
+    /// after a whitespace, so `a:)` is left alone. Returns `false`, and changes nothing, when the
+    /// switch is off, the composer is rich or not Markdown, or the word is no emoticon.
+    fn replace_emoticon_before_caret(&mut self) -> bool {
+        if !self.auto_replace_emoji || self.is_rich() || self.format != TextFormat::Markdown {
+            return false;
+        }
+        let text = self.text();
+        let caret = self.caret_byte();
+        let start = text[..caret]
+            .char_indices()
+            .rev()
+            .find(|(_, c)| c.is_whitespace())
+            .map_or(0, |(at, c)| at + c.len_utf8());
+        let Some(glyph) = data::by_emoticon(&text[start..caret]) else {
+            return false;
+        };
+        self.replace_range(start..caret, glyph)
     }
 
     /// Wraps the selection in the pair of `open` when the Surround with switch is on and `open`
@@ -2154,6 +2190,48 @@ mod tests {
         select_line(&mut state, 0, 5);
         typed(&mut state, "(");
         assert_eq!(state.text(), "( world");
+    }
+
+    #[test]
+    fn a_typed_emoticon_becomes_its_emoji_after_a_space_when_on() {
+        let mut state = State::new();
+        state.set_auto_replace_emoji(true);
+        typed(&mut state, ":) ");
+        assert_eq!(state.text(), "\u{1F642} ");
+        assert_eq!(state.caret_byte(), "\u{1F642} ".len());
+    }
+
+    #[test]
+    fn a_typed_emoticon_becomes_its_emoji_before_a_line_break_when_on() {
+        let mut state = State::new();
+        state.set_auto_replace_emoji(true);
+        typed(&mut state, ":)");
+        let _ = state.update(Message::Edit(Action::Edit(Edit::Enter)));
+        assert_eq!(state.text(), "\u{1F642}\n");
+    }
+
+    #[test]
+    fn a_typed_emoticon_is_kept_when_the_switch_is_off() {
+        let mut state = State::new();
+        state.set_auto_replace_emoji(false);
+        typed(&mut state, ":) ");
+        assert_eq!(state.text(), ":) ");
+    }
+
+    #[test]
+    fn an_emoticon_inside_a_word_is_kept() {
+        let mut state = State::new();
+        state.set_auto_replace_emoji(true);
+        typed(&mut state, "a:) ");
+        assert_eq!(state.text(), "a:) ");
+    }
+
+    #[test]
+    fn an_emoticon_after_a_space_is_replaced() {
+        let mut state = State::new();
+        state.set_auto_replace_emoji(true);
+        typed(&mut state, "hi :) ");
+        assert_eq!(state.text(), "hi \u{1F642} ");
     }
 
     #[test]

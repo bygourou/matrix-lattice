@@ -107,6 +107,9 @@ pub struct Emoji {
     pub group: Group,
     /// The emoji order of the data: the order of the grid inside a group.
     pub order: u32,
+    /// The text emoticons of the emoji (`:)`, `xD`), as the data lists them. The composer turns
+    /// them into the emoji (see [`by_emoticon`]).
+    pub emoticons: Vec<String>,
     /// The folded texts the search matches.
     keys: SearchKeys,
     /// The variant of tone 1 to 5 at index 0 to 4, when the emoji has one.
@@ -191,6 +194,9 @@ struct RawEmoji {
     version: Option<f32>,
     #[serde(default)]
     skins: Vec<RawSkin>,
+    /// The text emoticons: one, or several.
+    #[serde(default)]
+    emoticon: Option<Shortcode>,
 }
 
 #[derive(Deserialize)]
@@ -252,6 +258,8 @@ struct Catalogue {
     by_glyph: HashMap<String, (usize, u8)>,
     /// The folded shortcode to its emoji index.
     by_shortcode: HashMap<String, usize>,
+    /// The text emoticon (case kept, `xD` and `XD` are two) to the default glyph of its emoji.
+    by_emoticon: HashMap<String, String>,
 }
 
 impl Catalogue {
@@ -323,12 +331,16 @@ fn parse(emoji_json: &str, shortcodes_json: &str) -> Result<Catalogue, serde_jso
             label: fold(&entry.label),
             tags: entry.tags.iter().map(|tag| fold(tag)).collect(),
         };
+        let emoticons = entry.emoticon.as_ref().map_or_else(Vec::new, |found| {
+            found.names().into_iter().map(str::to_owned).collect()
+        });
         emoji.push(Emoji {
             glyph: entry.emoji,
             label: entry.label,
             shortcode,
             group,
             order: entry.order.unwrap_or(u32::MAX),
+            emoticons,
             keys,
             skins,
         });
@@ -353,6 +365,12 @@ fn parse(emoji_json: &str, shortcodes_json: &str) -> Result<Catalogue, serde_jso
         }
         for name in &entry.keys.shortcodes {
             catalogue.by_shortcode.entry(name.clone()).or_insert(index);
+        }
+        for emoticon in &entry.emoticons {
+            catalogue
+                .by_emoticon
+                .entry(emoticon.clone())
+                .or_insert_with(|| entry.glyph.clone());
         }
     }
     catalogue.emoji = emoji;
@@ -399,6 +417,12 @@ pub fn by_shortcode(name: &str) -> Option<&'static Emoji> {
         .by_shortcode
         .get(&key)
         .map(|&index| &CATALOGUE.emoji[index])
+}
+
+/// The default glyph of the emoji a text emoticon stands for (`:)` gives the slightly smiling
+/// face). The match is exact: the case counts, and the caller passes the text without spaces.
+pub fn by_emoticon(token: &str) -> Option<&'static str> {
+    CATALOGUE.by_emoticon.get(token).map(String::as_str)
 }
 
 /// The emoji of a glyph, base or skin variant, with the glyph as the catalogue holds it.
@@ -628,6 +652,38 @@ mod tests {
     #[test]
     fn unknown_queries_find_nothing() {
         assert!(search("zzqxqz").is_empty());
+    }
+
+    #[test]
+    fn text_emoticons_map_to_their_emoji() {
+        assert_eq!(by_emoticon(":)"), Some("\u{1F642}"));
+        assert_eq!(by_emoticon("xD"), by_emoticon("XD"));
+        assert!(by_emoticon("xD").is_some());
+        assert!(by_emoticon("no emoticon").is_none());
+        assert!(by_emoticon("a").is_none());
+    }
+
+    #[test]
+    fn a_text_emoticon_of_a_kept_emoji_is_mapped_once_per_token() {
+        let data = json!([
+            {"label": "slightly smiling face", "hexcode": "1F642", "emoji": "\u{1F642}",
+             "group": 0, "order": 1, "version": 1.0, "emoticon": ":)"},
+            {"label": "grinning squinting face", "hexcode": "1F606", "emoji": "\u{1F606}",
+             "group": 0, "order": 2, "version": 1.0, "emoticon": ["xD", "XD"]},
+            {"label": "newer", "hexcode": "1FAE8", "emoji": SHAKING_FACE,
+             "group": 0, "order": 3, "version": 15.0, "emoticon": ":shake:"}
+        ]);
+        let catalogue = parse(&data.to_string(), "{}").expect("the sample parses");
+        assert_eq!(
+            catalogue.by_emoticon.get(":)").map(String::as_str),
+            Some("\u{1F642}")
+        );
+        assert_eq!(
+            catalogue.by_emoticon.get("XD").map(String::as_str),
+            Some("\u{1F606}")
+        );
+        assert!(!catalogue.by_emoticon.contains_key(":shake:"));
+        assert_eq!(catalogue.emoji[0].emoticons, [":)"]);
     }
 
     #[test]

@@ -124,6 +124,7 @@ impl Avatars {
                 && let Some(oldest) = self.order.pop_front()
             {
                 self.slots.remove(&oldest);
+                self.requests.retain(|_, uri| *uri != oldest);
                 forget(&oldest);
             }
             let request = RequestId::next();
@@ -165,6 +166,14 @@ impl Avatars {
     /// Applies one of the messages of the tasks of [`Avatars::on_evt`].
     pub fn update(&mut self, msg: AvatarMsg) -> Task<AvatarMsg> {
         match msg {
+            AvatarMsg::File(uri, bytes) if bytes.0.is_empty() => {
+                // The cache file could not be read: a transient failure, so the avatar is
+                // forgotten and asked again when it is shown again.
+                self.slots.remove(&uri);
+                self.order.retain(|kept| kept != &uri);
+                forget(&uri);
+                Task::none()
+            }
             AvatarMsg::File(uri, bytes) => self.decode(uri, bytes.0),
             AvatarMsg::Decoded(uri, handle) => {
                 self.loaded(&uri, handle);
@@ -409,6 +418,37 @@ mod tests {
         avatars.on_error(request);
         assert!(image("mxc://h/fetch-failed").is_none());
         assert!(avatars.want(uris(&["fetch-failed"])).is_empty());
+    }
+
+    #[test]
+    fn an_unreadable_cache_file_is_asked_again() {
+        let mut avatars = Avatars::default();
+        avatars.want(uris(&["empty-file"]));
+        let _ = avatars.update(AvatarMsg::File(
+            "mxc://h/empty-file".to_owned(),
+            Encoded(Vec::new()),
+        ));
+        assert!(!avatars.slots.contains_key("mxc://h/empty-file"));
+        assert!(!avatars.order.iter().any(|uri| uri == "mxc://h/empty-file"));
+        assert_eq!(avatars.want(uris(&["empty-file"])).len(), 1);
+    }
+
+    #[test]
+    fn evicting_an_avatar_drops_its_fetch_in_flight() {
+        let mut avatars = Avatars::default();
+        let first: Vec<MxcUri> = (0..MAX_AVATARS)
+            .map(|n| MxcUri::from(format!("mxc://h/evict-req-a{n}").as_str()))
+            .collect();
+        avatars.want(first);
+        assert_eq!(avatars.requests.len(), MAX_AVATARS);
+        avatars.want(uris(&["evict-req-b"]));
+        assert!(
+            !avatars
+                .requests
+                .values()
+                .any(|uri| uri == "mxc://h/evict-req-a0")
+        );
+        assert_eq!(avatars.requests.len(), MAX_AVATARS);
     }
 
     #[test]

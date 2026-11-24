@@ -957,12 +957,16 @@ pub(super) async fn timeline_of_item(
 
 /// Whether `timeline` holds the event item `target`, local echoes included.
 async fn has_item(timeline: &Timeline, target: &TimelineEventItemId) -> bool {
-    timeline
-        .items()
-        .await
-        .iter()
-        .filter_map(|item| item.as_event())
-        .any(|event| event.identifier() == *target)
+    match target {
+        // The SDK looks the event up by id, from the end: no scan of the whole timeline.
+        TimelineEventItemId::EventId(event) => timeline.item_by_event_id(event).await.is_some(),
+        TimelineEventItemId::TransactionId(_) => timeline
+            .items()
+            .await
+            .iter()
+            .filter_map(|item| item.as_event())
+            .any(|event| event.identifier() == *target),
+    }
 }
 
 /// The live timeline of `room`, whatever its focus. Without a focus it is the open one,

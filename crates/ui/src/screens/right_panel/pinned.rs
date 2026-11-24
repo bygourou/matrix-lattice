@@ -71,6 +71,12 @@ impl Pinned {
         };
     }
 
+    /// Asks again for the list under `request`, because the pins of the room changed. The rows
+    /// stay until the answer comes, and only that answer is taken.
+    pub fn reload(&mut self, request: RequestId) {
+        self.request = Some(request);
+    }
+
     /// Forgets the list and the requests: the room changed, or the page closed.
     pub fn clear(&mut self) {
         *self = Self::default();

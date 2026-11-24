@@ -163,6 +163,9 @@ pub struct State {
     pinned: HashSet<EventId>,
     /// The pinned events asked for: only its answer is applied, a newer request replaces it.
     pinned_request: Option<RequestId>,
+    /// The room whose pinned events were asked for, taken by the app so the pinned page of the
+    /// right panel lists them again.
+    pins_requested: Option<RoomId>,
 }
 
 impl Default for State {
@@ -200,6 +203,7 @@ impl Default for State {
             live_share: None,
             pinned: HashSet::new(),
             pinned_request: None,
+            pins_requested: None,
         }
     }
 }
@@ -376,8 +380,15 @@ impl State {
     pub fn request_pinned(&mut self, room: RoomId) {
         let request = RequestId::next();
         self.pinned_request = Some(request);
+        self.pins_requested = Some(room.clone());
         self.outbox
             .push(Command::Rooms(RoomsCmd::GetPinnedEvents { request, room }));
+    }
+
+    /// Takes the room whose pinned events were asked for since the last call, so the app can
+    /// tell the pinned page of the right panel.
+    pub fn take_pins_requested(&mut self) -> Option<RoomId> {
+        self.pins_requested.take()
     }
 
     /// Jumps the timeline to `event` of `room`. When the event is loaded in the open joined
@@ -2128,6 +2139,19 @@ mod tests {
             "{outbox:?}"
         );
         assert!(pinned_request(&outbox).is_some(), "{outbox:?}");
+    }
+
+    #[test]
+    fn asking_for_the_pinned_events_is_reported_once_to_the_app() {
+        let mut state = State::default();
+        state.open(joined("!design:lattice.test"));
+        state.take_outbox();
+        state.request_pinned(RoomId::from("!design:lattice.test"));
+        assert_eq!(
+            state.take_pins_requested(),
+            Some(RoomId::from("!design:lattice.test"))
+        );
+        assert_eq!(state.take_pins_requested(), None);
     }
 
     #[test]

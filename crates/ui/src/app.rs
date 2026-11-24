@@ -1856,6 +1856,9 @@ impl App {
         for cmd in self.extras.take_outbox() {
             self.send(cmd);
         }
+        if let Some(room) = self.room.take_pins_requested() {
+            self.right_panel.pins_changed(&room);
+        }
         for cmd in self.right_panel.take_outbox() {
             self.send(cmd);
         }
@@ -1944,6 +1947,9 @@ impl App {
         // space home in the room pane.
         let summary = summary.clone();
         self.close_explore();
+        // The GIF picker is a popover of the composer of the room it was opened in: it closes
+        // with that room, so that an invisible picker does not take the Escape of the new one.
+        self.extras.close_gif_picker();
         self.room.open(summary);
         // The search looks in the room it was opened in: another room closes it.
         self.search.close();
@@ -5553,6 +5559,29 @@ mod tests {
         let _ = app.update(gif_file(download));
         let _ = app.update(Message::Composer(screens::composer::Message::Send));
         assert!(!sends_gif(&sent(&mut endpoint)));
+    }
+
+    #[test]
+    fn switching_rooms_closes_the_gif_picker() {
+        let (mut app, _endpoint) = app_with_gif_picker("!design:lattice.test", None);
+        let _ = app.room_list.on_diff(ListDiff::Reset(vec![
+            room_summary("!design:lattice.test", Membership::Joined),
+            room_summary("!other:lattice.test", Membership::Joined),
+        ]));
+        assert!(app.extras.gif_picker_open());
+
+        let _ = app.update(Message::RoomList(screens::room_list::Message::Open(
+            RoomId::from("!other:lattice.test"),
+        )));
+        assert_eq!(
+            app.room.current().map(RoomId::as_str),
+            Some("!other:lattice.test")
+        );
+        assert!(
+            !app.extras.gif_picker_open(),
+            "the picker of the room left behind is closed"
+        );
+        assert!(!app.extras.wants_frames());
     }
 
     #[test]
