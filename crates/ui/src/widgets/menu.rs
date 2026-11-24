@@ -13,6 +13,8 @@
 //! - The list is placed below its trigger (or at the pointer), flipped above when it would
 //!   leave the window, and kept inside the window horizontally (see [`place`]). It scrolls
 //!   when it is taller than [`MAX_HEIGHT`].
+//! - [`popover`] opens any content in the same panel, anchored to its trigger (the reaction
+//!   picker). Its content is laid out at its own size, up to the window.
 //!
 //! Keyboard gap (D24): in iced 0.14 a button cannot take keyboard focus, so a menu cannot be
 //! opened with Tab and Enter, and the arrow keys do not move between items. Escape does close
@@ -198,6 +200,34 @@ pub fn menu_button<'a, M: Clone + 'a>(
         open: open.then_some(Anchor::Trigger),
         dismiss: on_toggle(false),
         on_open: None,
+        max: Some(MENU_SIZE),
+    })
+}
+
+/// Popover: `content` opens in a panel below `trigger` while `open` is set (flipped above it
+/// when it would leave the window). Escape, a press outside the panel and the trigger send
+/// `on_dismiss`; the trigger itself is the caller's to handle (its press may toggle `open`).
+///
+/// The panel has the look of the menus. The content is laid out at its own size, up to the
+/// window, so it may be larger than a menu. While `open` is not set, `content` is not drawn.
+pub fn popover<'a, M: Clone + 'a>(
+    trigger: impl Into<Element<'a, M>>,
+    content: impl Into<Element<'a, M>>,
+    open: bool,
+    on_dismiss: M,
+) -> Element<'a, M> {
+    let list = if open {
+        panel(content.into())
+    } else {
+        Space::new().into()
+    };
+    Element::new(Popover {
+        base: trigger.into(),
+        list,
+        open: open.then_some(Anchor::Trigger),
+        dismiss: on_dismiss,
+        on_open: None,
+        max: None,
     })
 }
 
@@ -217,8 +247,12 @@ pub fn context_menu<'a, M: Clone + 'a>(
         open: state.open_at.map(Anchor::Point),
         dismiss: on_close,
         on_open: Some(Box::new(on_open)),
+        max: Some(MENU_SIZE),
     })
 }
+
+/// The largest size of a menu's list: its width, and the height above which it scrolls.
+const MENU_SIZE: Size = Size::new(MENU_WIDTH, MAX_HEIGHT);
 
 /// The list when open, an empty element when closed (the list keeps its tree slot).
 fn list_or_space<'a, M: Clone + 'a>(open: bool, items: Menu<M>) -> Element<'a, M> {
@@ -227,6 +261,15 @@ fn list_or_space<'a, M: Clone + 'a>(open: bool, items: Menu<M>) -> Element<'a, M
     } else {
         Space::new().into()
     }
+}
+
+/// `content` in the panel of the menus: canvas fill, outline, radius, shadow, no padding (the
+/// content keeps its own inset).
+fn panel<'a, M: 'a>(content: Element<'a, M>) -> Element<'a, M> {
+    let tokens = theme::active();
+    container(content)
+        .style(move |_| panel_style(&tokens))
+        .into()
 }
 
 /// The list of `menu`, drawn with the active tokens. Shared by [`menu_button`] and
@@ -317,6 +360,8 @@ struct Popover<'a, M> {
     dismiss: M,
     /// Sent with the pointer position on a right click on the base (context menus only).
     on_open: Option<Box<dyn Fn(Point) -> M + 'a>>,
+    /// The largest size the list is laid out in; `None` for the window.
+    max: Option<Size>,
 }
 
 impl<'a, M: Clone + 'a> Widget<M, Theme, Renderer> for Popover<'a, M> {
@@ -461,6 +506,7 @@ impl<'a, M: Clone + 'a> Widget<M, Theme, Renderer> for Popover<'a, M> {
             tree: &mut list_tree[0],
             anchor,
             dismiss: self.dismiss.clone(),
+            max: self.max,
         })))
     }
 }
@@ -473,11 +519,13 @@ struct PopoverOverlay<'a, 'b, M> {
     /// The trigger's bounds, or a zero-size rectangle at the pointer.
     anchor: Rectangle,
     dismiss: M,
+    /// The largest size of the list; `None` for the window.
+    max: Option<Size>,
 }
 
 impl<M: Clone> overlay::Overlay<M, Theme, Renderer> for PopoverOverlay<'_, '_, M> {
     fn layout(&mut self, renderer: &Renderer, bounds: Size) -> layout::Node {
-        let limits = layout::Limits::new(Size::ZERO, Size::new(MENU_WIDTH, MAX_HEIGHT));
+        let limits = layout::Limits::new(Size::ZERO, self.max.unwrap_or(bounds));
         let node = self
             .list
             .as_widget_mut()

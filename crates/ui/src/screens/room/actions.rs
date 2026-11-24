@@ -382,12 +382,28 @@ impl State {
         ext: &'a Extensions,
         ctx: &ExtCtx<'a>,
     ) -> Element<'a, app::Message> {
+        self.decorate_with_picker(room, event, tile, ext, ctx, None)
+    }
+
+    /// [`decorate`](Self::decorate) with the reaction `picker` of the event, if its picker is
+    /// open. The picker hangs from the bar's React button, and the bar stays shown while it is
+    /// open.
+    pub fn decorate_with_picker<'a>(
+        &'a self,
+        room: &'a RoomId,
+        event: &'a EventItem,
+        tile: Element<'a, app::Message>,
+        ext: &'a Extensions,
+        ctx: &ExtCtx<'a>,
+        picker: Option<Element<'a, app::Message>>,
+    ) -> Element<'a, app::Message> {
         let target = Target {
             room: room.clone(),
             key: event.key.clone(),
         };
         let actions = actions_in(event, &self.surface);
         let options_open = self.options_for.as_ref() == Some(&target);
+        let picker_open = picker.is_some();
         let menu_open = self.menu_for.as_ref() == Some(&target);
         // The extension entries are built only for the menu that is open (the bar's options
         // menu or the context menu), since they share one list.
@@ -401,8 +417,8 @@ impl State {
         } else {
             overhang(
                 tile,
-                bar_content(&target, event, &actions, options_open, &extra),
-                options_open,
+                bar_content(&target, event, &actions, options_open, &extra, picker),
+                options_open || picker_open,
             )
         };
         if actions.menu.is_empty() {
@@ -451,7 +467,14 @@ impl State {
             return None;
         }
         let options_open = self.options_for.as_ref() == Some(&target);
-        Some(bar_content(&target, event, &actions, options_open, &[]))
+        Some(bar_content(
+            &target,
+            event,
+            &actions,
+            options_open,
+            &[],
+            None,
+        ))
     }
 
     /// A dialog to show over the room (the remove confirmation), if any.
@@ -641,13 +664,15 @@ fn quick_reactions() -> Vec<BarAction> {
 }
 
 /// The hover action bar at its own size; `overhang` hangs it over the tile's top right corner.
-/// `extra` is the extension entries of the options menu (see [`bar_button`]).
+/// `extra` is the extension entries of the options menu (see [`bar_button`]). `picker` is the
+/// reaction picker, shown from the React button.
 fn bar_content<'a>(
     target: &Target,
     event: &EventItem,
     actions: &Actions,
     options_open: bool,
     extra: &[MenuItem],
+    mut picker: Option<Element<'a, app::Message>>,
 ) -> Element<'a, app::Message> {
     let tokens = theme::active();
     let padding = tokens.space.x1;
@@ -658,7 +683,22 @@ fn bar_content<'a>(
     let buttons: Vec<Element<'a, app::Message>> = actions
         .bar
         .iter()
-        .map(|action| bar_button(target, event, *action, &actions.menu, options_open, extra))
+        .map(|action| {
+            // Only the React button has a picker: it is taken there, once.
+            let picker = match action {
+                BarAction::ReactMore => picker.take(),
+                _ => None,
+            };
+            bar_button(
+                target,
+                event,
+                *action,
+                &actions.menu,
+                options_open,
+                extra,
+                picker,
+            )
+        })
         .collect();
     container(row(buttons).spacing(tokens.space.x0_5))
         .padding(padding)
@@ -676,7 +716,8 @@ fn bar_content<'a>(
 }
 
 /// One button of the bar. `menu` is the entry list of the options menu, built only while
-/// that menu is open; `extra` are the extension entries appended to it.
+/// that menu is open; `extra` are the extension entries appended to it. `picker` is the
+/// reaction picker, used by the React button only: it opens from that button while set.
 fn bar_button<'a>(
     target: &Target,
     event: &EventItem,
@@ -684,6 +725,7 @@ fn bar_button<'a>(
     menu: &[MenuEntry],
     options_open: bool,
     extra: &[MenuItem],
+    picker: Option<Element<'a, app::Message>>,
 ) -> Element<'a, app::Message> {
     match action {
         BarAction::React { emoji, label } => {
@@ -712,13 +754,31 @@ fn bar_button<'a>(
                 Position::Top,
             )
         }
-        BarAction::ReactMore => icon::icon_button_labelled_at(
-            Icon::Reaction,
-            ICON_SIZE,
-            Some(wrap(Message::ReactMore(target.clone()))),
-            &t!("w11-actions-react"),
-            Position::Top,
-        ),
+        BarAction::ReactMore => {
+            // The picker opens as a popover beside this button: its trigger is the button, and
+            // the press toggles the picker (a second press closes it).
+            let label = t!("w11-actions-react");
+            let trigger = accessible::labelled(
+                icon::icon_trigger(
+                    Icon::Reaction,
+                    ICON_SIZE,
+                    Some(wrap(Message::ReactMore(target.clone()))),
+                ),
+                &label,
+            );
+            let open = picker.is_some();
+            let content = picker.unwrap_or_else(|| Space::new().into());
+            tooltip::tooltip(
+                menu::popover(
+                    trigger,
+                    content,
+                    open,
+                    app::Message::Room(crate::screens::room::Message::CloseReactionPicker),
+                ),
+                &label,
+                Position::Top,
+            )
+        }
         BarAction::Reply => icon::icon_button_labelled_at(
             Icon::Reply,
             ICON_SIZE,
