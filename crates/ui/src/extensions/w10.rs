@@ -11,7 +11,7 @@ use super::{
     ComposerTarget, ExtCtx, Extension, MenuItem, MessageTarget, RoomListTarget, RoomTarget,
     SettingsScope, SettingsTarget, SpaceBarTarget, TileTarget, UserMenuTarget,
 };
-use crate::screens::extras::{Message, pinned_rooms, settings, status, subscriptions};
+use crate::screens::extras::{Message, gif_picker, pinned_rooms, settings, status, subscriptions};
 use crate::screens::room_list;
 use crate::t;
 use crate::theme::{self, Tokens};
@@ -19,7 +19,7 @@ use crate::widgets::accessible;
 use crate::widgets::avatar;
 use crate::widgets::button;
 use crate::widgets::icon::{self, Icon};
-use crate::widgets::menu::Item;
+use crate::widgets::menu::{self, Item};
 use crate::widgets::tooltip::Position;
 
 /// Side of the Saved messages button's icon, in logical pixels.
@@ -316,8 +316,9 @@ impl Extension<SpaceBarTarget> for SubscriptionButtons {
 }
 
 /// The GIF button of the composer bar, with the GifPicker feature on. It opens the GIF picker
-/// for the room the composer writes to. Not offered in a thread: a downloaded GIF is attached to
-/// the main composer only.
+/// as a popover of the button, for the room the composer writes to, and closes it again when
+/// clicked while open. Not offered in a thread: a downloaded GIF is attached to the main composer
+/// only.
 struct GifButton;
 
 impl Extension<ComposerTarget> for GifButton {
@@ -333,10 +334,37 @@ impl Extension<ComposerTarget> for GifButton {
         if target.thread.is_some() || !ctx.extras.is_enabled(FeatureId::GifPicker) {
             return None;
         }
-        Some(button::labelled(
-            button::tertiary(&t!("w10-gif-button"), Some(open_gif_picker_message(target))),
+        let open = ctx
+            .extras
+            .gif_picker_open_for(&target.room, target.thread.as_ref());
+        let button = button::labelled(
+            button::tertiary(
+                &t!("w10-gif-button"),
+                Some(gif_button_message(target, open)),
+            ),
             &t!("w10-gif-picker"),
+        );
+        let content: Element<'a, crate::app::Message> = if open {
+            gif_picker::view(ctx.extras).map(crate::app::Message::Extras)
+        } else {
+            space().into()
+        };
+        Some(menu::popover_end(
+            button,
+            content,
+            open,
+            crate::app::Message::Extras(Message::CloseGifPicker),
         ))
+    }
+}
+
+/// The message of the GIF button: it closes the GIF picker while `open`, else opens it for the
+/// composer `target`.
+fn gif_button_message(target: &ComposerTarget, open: bool) -> crate::app::Message {
+    if open {
+        crate::app::Message::Extras(Message::CloseGifPicker)
+    } else {
+        open_gif_picker_message(target)
     }
 }
 
@@ -909,6 +937,41 @@ mod tests {
             }
             _ => panic!("the GIF button must open the GIF picker"),
         }
+    }
+
+    #[test]
+    fn gif_button_toggles_the_popover_of_its_composer() {
+        let extensions = Extensions::new();
+        let call: call::State = Default::default();
+        let mut extras: extras::State = Default::default();
+        extras.on_event(&Event::Extras(ExtrasEvt::Features {
+            request: None,
+            enabled: vec![FeatureId::GifPicker],
+        }));
+        let room = RoomId::from("!room:example.org");
+        let target = ComposerTarget {
+            room: room.clone(),
+            thread: None,
+            text: String::new(),
+        };
+        assert!(!extras.gif_picker_open_for(&room, None));
+        assert!(matches!(
+            gif_button_message(&target, false),
+            crate::app::Message::Extras(Message::OpenGifPicker(opened, None)) if opened == room
+        ));
+
+        let _ = extras.update(Message::OpenGifPicker(room.clone(), None));
+        assert!(extras.gif_picker_open_for(&room, None));
+        assert!(!extras.gif_picker_open_for(&RoomId::from("!other:example.org"), None));
+        assert!(matches!(
+            gif_button_message(&target, true),
+            crate::app::Message::Extras(Message::CloseGifPicker)
+        ));
+        let ctx = ExtCtx {
+            extras: &extras,
+            call: &call,
+        };
+        assert_eq!(extensions.composer_buttons.views(&ctx, &target).len(), 1);
     }
 
     #[test]

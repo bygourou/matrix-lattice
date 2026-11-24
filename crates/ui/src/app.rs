@@ -1491,6 +1491,10 @@ impl App {
                 if self.overlay.is_some() {
                     return self.route(Message::CloseOverlay);
                 }
+                if self.extras.gif_picker_open() {
+                    self.extras.close_gif_picker();
+                    return Task::none();
+                }
                 if self.search.is_open() {
                     self.search.close();
                 } else if !self.spaces.close_create() {
@@ -2893,11 +2897,6 @@ impl App {
                 Task::none()
             }
             screens::extras::Intent::AttachGif { target, attachment } => {
-                // The GIF picker closes once its GIF is attached.
-                if self.overlay == Some(Overlay::Extras) {
-                    self.extras.overlay_closed();
-                    self.overlay = None;
-                }
                 self.attach_gif(target, attachment)
             }
             screens::extras::Intent::JumpToEvent { room, event } => {
@@ -4429,9 +4428,9 @@ impl App {
             subs.push(self.room_list.subscription().map(Message::RoomList));
             subs.push(self.room.subscription().map(Message::Room));
             subs.push(self.composer.subscription().map(Message::Composer));
-            if self.overlay == Some(Overlay::Extras) {
-                subs.push(self.extras.subscription().map(Message::Extras));
-            }
+            // The GIF picker is a popover of the composer, not an overlay: its frame clock runs
+            // whatever the overlay.
+            subs.push(self.extras.subscription().map(Message::Extras));
             // The global shortcuts stop while an overlay or the help dialog owns the keys.
             if self.overlay.is_none() && !self.message_dialogs.help_is_open() {
                 subs.push(iced::event::listen_with(global_shortcut));
@@ -5361,15 +5360,14 @@ mod tests {
     fn downloaded_gif_is_attached_to_the_composer_and_sent_on_send() {
         let (mut app, mut endpoint) = app_with_gif_picker("!design:lattice.test", None);
         let download = pick_first_gif(&mut app, &mut endpoint);
-        assert_eq!(
-            app.overlay,
-            Some(Overlay::Extras),
-            "the dialog waits for the file"
+        assert!(
+            app.extras.gif_picker_open(),
+            "the picker waits for the file"
         );
 
         let _ = app.update(gif_file(download));
-        assert_eq!(
-            app.overlay, None,
+        assert!(
+            !app.extras.gif_picker_open(),
             "the picker closes once the GIF is attached"
         );
         assert!(
@@ -5399,12 +5397,36 @@ mod tests {
     fn gif_answer_after_the_picker_closed_is_not_attached() {
         let (mut app, mut endpoint) = app_with_gif_picker("!design:lattice.test", None);
         let download = pick_first_gif(&mut app, &mut endpoint);
-        app.extras.overlay_closed();
-        app.overlay = None;
+        let _ = app.update(Message::Extras(screens::extras::Message::CloseGifPicker));
 
         let _ = app.update(gif_file(download));
         let _ = app.update(Message::Composer(screens::composer::Message::Send));
         assert!(!sends_gif(&sent(&mut endpoint)));
+    }
+
+    #[test]
+    fn the_gif_picker_opens_as_a_popover_without_an_overlay() {
+        let (app, _endpoint) = app_with_gif_picker("!design:lattice.test", None);
+        assert_eq!(app.overlay, None);
+        assert!(
+            app.extras
+                .gif_picker_open_for(&RoomId::from("!design:lattice.test"), None)
+        );
+    }
+
+    #[test]
+    fn escape_closes_the_gif_picker() {
+        let (mut app, _endpoint) = app_with_gif_picker("!design:lattice.test", None);
+        let _ = app.update(Message::Escape { captured: false });
+        assert!(!app.extras.gif_picker_open());
+    }
+
+    #[test]
+    fn the_gif_picker_closes_on_its_own_close_message() {
+        let (mut app, _endpoint) = app_with_gif_picker("!design:lattice.test", None);
+        let _ = app.update(Message::Extras(screens::extras::Message::CloseGifPicker));
+        assert!(!app.extras.gif_picker_open());
+        assert_eq!(app.overlay, None);
     }
 
     #[test]
