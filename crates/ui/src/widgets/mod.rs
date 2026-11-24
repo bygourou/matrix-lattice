@@ -9,6 +9,7 @@ pub mod checkbox;
 pub mod composer;
 pub mod copy_button;
 pub mod dropdown;
+pub mod ellipsis;
 pub mod emoji_picker;
 pub mod error_text;
 pub mod icon;

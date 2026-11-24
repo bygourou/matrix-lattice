@@ -4,8 +4,7 @@
 //! come from the active tokens ([`theme::active`]).
 
 use iced::alignment::Vertical;
-use iced::widget::text::Wrapping;
-use iced::widget::{column, container, row, space, text};
+use iced::widget::{column, container, row, space};
 use iced::{Background, Element, Length, Padding};
 use lattice_core::api::rooms::{Membership, RoomSummary};
 
@@ -13,6 +12,7 @@ use crate::t;
 use crate::theme::{self, fonts};
 use crate::widgets::avatar::Avatar;
 use crate::widgets::button;
+use crate::widgets::ellipsis::ellipsis;
 use crate::widgets::icon::{
     self, Icon, IconButtonSize, round_icon_button, round_icon_button_labelled,
 };
@@ -55,14 +55,13 @@ pub fn view<'a, M: Clone + 'a>(
     let avatar: Element<'a, M> = Avatar::new(room.id.as_str(), Some(&room.name))
         .size(AVATAR_SIZE)
         .view();
-    // The name and the lock form one run, the lock right after the name. The run is as wide as
-    // its content; the container around it takes the free width and clips at its edge, so a long
-    // name stops before the buttons (iced has no ellipsis, the clip cuts the glyph at the edge).
-    let name = text(room.name.as_str())
+    // The name and the lock form one run, the lock right after the name. The name is as wide as
+    // its shown text (an ellipsis where it does not fit); the container around the run takes the
+    // free width and clips at its edge, so a long name stops before the buttons.
+    let name = ellipsis(room.name.as_str())
         .size(tokens.font.size_body_lg)
         .font(fonts::weight(tokens.font.weight_semibold))
         .color(colors.text_primary)
-        .wrapping(Wrapping::None)
         .width(Length::Shrink);
     let mut run = row![name]
         .spacing(tokens.space.x1_5)
@@ -79,10 +78,9 @@ pub fn view<'a, M: Clone + 'a>(
     let mut heading = column![title].width(Length::Fill);
     let topic = topic_line(room.topic.as_deref().unwrap_or_default());
     if !topic.is_empty() {
-        let topic = text(topic)
+        let topic = ellipsis(topic)
             .size(tokens.font.size_body_sm)
-            .color(colors.text_secondary)
-            .wrapping(Wrapping::None);
+            .color(colors.text_secondary);
         heading = heading.push(topic);
     }
     let heading = container(heading).width(Length::Fill).clip(true);
