@@ -65,8 +65,18 @@ exp.update({
     # /_matrix/client/*/rtc/livekit/* (MSC4195) on the homeserver and gives up on 404.
     "msc4502_enabled": True,
     "msc4512_enabled": True,
+    # GET /_matrix/client/unstable/org.matrix.msc4143/rtc/transports, where current
+    # Element Call discovers the SFU (it ignores the well-known rtc_foci).
+    "msc4143_enabled": True,
 })
 cfg["experimental_features"] = exp
+# Transports for that endpoint (synapse/config/matrixrtc.py): `url` = the SFU, used
+# with the homeserver get_token (MSC4195); `livekit_service_url` = lk-jwt, older flow.
+cfg["matrix_rtc"] = {"transports": [{
+    "type": "livekit",
+    "url": "ws://localhost:7880",
+    "livekit_service_url": "http://localhost:8008/livekit/jwt",
+}]}
 # Delayed events (MSC4140) limits, with the same relaxed rate limits as the tests.
 cfg["max_event_delay_duration"] = "24h"
 cfg["rc_delayed_event_mgmt"] = {"per_second": 1000, "burst_count": 1000}
