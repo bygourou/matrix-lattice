@@ -19,6 +19,7 @@ pub mod modal;
 pub mod overhang;
 pub mod radio;
 pub mod rich_text;
+pub mod scroll;
 pub mod separator;
 pub mod spinner;
 pub mod tabs;

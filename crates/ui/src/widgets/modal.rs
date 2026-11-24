@@ -18,7 +18,7 @@
 use iced::alignment::{Horizontal, Vertical};
 use iced::widget::button::{self as button_style, Status};
 use iced::widget::{
-    Button, Space, column, container, mouse_area, opaque, responsive, row, scrollable, stack, text,
+    Button, Space, column, container, mouse_area, opaque, responsive, row, stack, text,
 };
 use iced::{Background, Border, Color, Element, Length};
 
@@ -211,14 +211,14 @@ fn dialog_box<'a, M: Clone + 'a>(dialog: Dialog<'a, M>, on_dismiss: Option<M>) -
 
     let body = match dialog.body_height {
         Some(height) => container(
-            scrollable(dialog.body)
+            super::scroll::vertical(dialog.body)
                 .width(Length::Fill)
                 .height(Length::Fill),
         )
         .width(Length::Fill)
         .height(Length::Fixed(height)),
         None => container(
-            scrollable(dialog.body)
+            super::scroll::vertical(dialog.body)
                 .width(Length::Fill)
                 .height(Length::Shrink),
         )
