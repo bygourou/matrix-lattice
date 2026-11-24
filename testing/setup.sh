@@ -42,6 +42,43 @@ EOF
   echo "synapse config generated"
 fi
 
+# Calls (W8) patch, on every run so existing installs get it too. Idempotent.
+python3 - data/synapse/homeserver.yaml <<'EOF'
+import sys, yaml
+path = sys.argv[1]
+cfg = yaml.safe_load(open(path))
+# Tells clients where the LiveKit JWT service is (MatrixRTC foci), via nginx on :8008.
+cfg["extra_well_known_client_content"] = {
+    "org.matrix.msc4143.rtc_foci": [
+        {"type": "livekit", "livekit_service_url": "http://localhost:8008/livekit/jwt"},
+    ],
+}
+exp = cfg.get("experimental_features") or {}
+exp.update({
+    # Room summary, used by Element Call.
+    "msc3266_enabled": True,
+    # Delayed events, so a call member leaves when the client disconnects.
+    "msc4140_enabled": True,
+    # state_after in sync, needed by Element Call.
+    "msc4222_enabled": True,
+})
+cfg["experimental_features"] = exp
+# Delayed events (MSC4140) limits, with the same relaxed rate limits as the tests.
+cfg["max_event_delay_duration"] = "24h"
+cfg["rc_delayed_event_mgmt"] = {"per_second": 1000, "burst_count": 1000}
+yaml.safe_dump(cfg, open(path, "w"), sort_keys=False)
+EOF
+
+# Self-signed cert for nginx's federation listener (:8448), which lk-jwt-service
+# uses to check OpenID tokens for `localhost`.
+mkdir -p data/certs
+if [ ! -f data/certs/cert.pem ]; then
+  openssl req -x509 -newkey rsa:2048 -nodes -days 3650 -subj /CN=localhost \
+    -addext subjectAltName=DNS:localhost \
+    -keyout data/certs/key.pem -out data/certs/cert.pem 2>/dev/null
+  echo "tls cert generated (data/certs)"
+fi
+
 if [ ! -s data/mas/generated.yaml ]; then
   docker compose run --rm --no-deps -T mas config generate > data/mas/generated.yaml
   echo "mas config generated"

@@ -29,6 +29,20 @@ cd testing && ./setup.sh && docker compose up -d && ./seed.sh
   limits).
 - The shared secret `lattice-dev-shared-secret` is for this local setup only.
 
+## Calls (W8)
+
+- `livekit` (SFU) is reached through `proxy` on `http://localhost:7880`. Media uses
+  `7881/tcp` and `50100-50200/udp` on the host.
+- `lk-jwt` (LiveKit JWT from a Matrix OpenID token) runs in the proxy's network
+  namespace and is served at `http://localhost:8008/livekit/jwt`. It checks tokens
+  over federation on `localhost:8448` (self-signed cert in `data/certs`).
+- Element Web is at `http://localhost:18081`, with Element Call as the only call
+  provider (`element-web/config.json`).
+- Existing installs: rerun `./setup.sh` (it patches Synapse's config), then
+  `docker compose up -d && docker compose restart synapse`.
+- Interop test: open `http://localhost:18081`, log in as bob, start a call in a room
+  shared with alice.
+
 ## Day to day
 
 - Stop: `docker compose down` (data kept). Reset everything:
