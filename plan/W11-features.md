@@ -710,3 +710,28 @@ platform): small commits, expect main merged back often.
   still monochrome in a shot (glyph check pending); message_dialogs source/forward and verification look
   unpadded in the gallery only (rendered without their modal: not checked in the app); identity reset's
   last step is the MAS browser approval (manual).
+- [x] **UX pass 2** (Em's 14 items + full audit against the new bar `plan/W11-ux-checklist.md`).
+  Tooling: gallery `--size WxH` (real window shots), hover drawn under a scripted pointer, animations shot
+  settled, page `app` = the real composed app (fixtures default, right_panel, settings, glass, oled,
+  tokyo-night) with the window size passed in. Audit by sub-agents per area; ledger in the W9 notes folder.
+  Done (Em's list): settings dialogs 90 % x 80 % of the window (4783c0f, double scroll 12d966a); Copied
+  feedback, shared copy_button (2dece69); banner clears after recovery/reset: core signs this device,
+  re-queries own keys, nudges the status watcher (2e6a530, e2e asserts Verified); room list header like
+  Element: search Ctrl K, space title (a256031); reaction pills 24 px Element colours (b79f85e); reaction
+  picker is a popover (8da86f3, da2112e); tooltips hidden while menus open, bell toggles notifications over
+  a thread, index-off links to Settings (a256031); room info rows centred (5e8f6a1); glass: panes share the
+  canvas fill, theme alpha kept (6a068c2, fd58ebf); From image: never stuck disabled, notes, step logs
+  (8a7c83d, 2b64607); space bar + under the spaces, lane layout, badges on the corner (904b8ff, 96b8097);
+  motion: dialogs/menus/toasts slide in, scrim fades, row hovers fade (a9a3af8).
+  Done (audit): virtual list + all scroll areas have a scrollbar gutter (f1c5c31, cc3dd9f, 7b0e2e4); dialog
+  spinners and disabled-reason hints (5aec3d8); confirms for destructive bulk actions (f7c3688); settings
+  switches right-aligned, padding, loading spinners (bec946a); composer box (daa156d); chips one row +
+  chevron, panel headers unified (8784dc8); polls, icons, invite header, notification rows, member
+  actions, SSO labels (561f52c); header lock + ellipsis widget (5a0f1ba, 884573e); right panel scroll,
+  Desktop/Keyboard/Features icons (1909ca0).
+  Gaps: From image root cause not reproduced (logs now show the failing step: needs Em's retry);
+  reduced motion exists in widgets::motion but no setting drives it; emoji picker is tab-based, not
+  Element's continuous list; composer box has no focus ring; a room name too long for the header hides
+  the lock; at 1024 px with the right panel open the timeline is ~300 px (Element collapses the room
+  list); icon-only buttons cannot be targeted by gallery scripts (no hover shots of them); attach menu
+  items have no icons (no poll/location glyph).
