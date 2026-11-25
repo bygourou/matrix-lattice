@@ -374,3 +374,32 @@ Sequence (all 200): `GET /_matrix/client/unstable/org.matrix.msc4143/rtc/transpo
   `Encryption::send_encrypted_to_device` and installs keys with `KeyProvider::set_key(identity = member.id, index, key)`.
 - Pitfall for tests: a LiveKit client without the key still "receives audio" (encrypted frames decode to noise,
   non-zero samples). E2EE tests must check the tone (e.g. Goertzel at 440 Hz), not non-silence.
+
+## Media (8.2; livekit 0.10.0 / libwebrtc 0.3.55 / nokhwa 0.10.11, read in source 2026-11-25)
+
+- **Audio = `livekit::PlatformAudio`** (`platform_audio/mod.rs`; no feature flag; `Clone`, Arc inside, Send+Sync
+  by inference). `new() -> AudioResult<Self>` :443 (fails `PlatformInitFailed` without an audio device: treat
+  as "no audio", not as a failed join). Keep one clone alive for the whole call: dropping the last one stops mic
+  and speaker. Remote audio plays by itself through the ADM (no NativeAudioStream). Mic track:
+  `LocalAudioTrack::create_audio_track("mic", audio.rtc_source())` (`RtcAudioSource::Device`).
+  Devices: `recording_devices()` :565 / `playout_devices()` :606 → `{ id, name, index }`; `set_recording_device`
+  :706 / `set_playout_device` :795 before start, `switch_recording_device` :882 / `switch_playout_device` :976
+  during a call. Processing: `set_echo_cancellation(on, prefer_hw)` :1347, `set_noise_suppression` :1379,
+  `set_auto_gain_control` :1363 (defaults all on). Errors `AudioError` (error.rs:21).
+- **Mute:** `LocalTrackPublication::mute()/unmute()` (publication/local.rs:81/91; tells the server),
+  `is_muted()` :133. Prefer it over `LocalAudioTrack::mute` (local only).
+- **Video out:** `NativeVideoSource::new(VideoResolution { width, height }, is_screencast)` (native/video_source.rs:100,
+  needs a tokio runtime); `capture_frame(&VideoFrame<I420Buffer>) -> bool` :143; `VideoFrame::new(rotation,
+  buffer)`; `I420Buffer::new(w, h)`, `data_mut()`, `strides()`. RGBA → I420: `yuv_helper::abgr_to_i420(src,
+  src_stride, y, sy, u, su, v, sv, w, h)` (libyuv "ABGR" = R,G,B,A bytes in memory). Track:
+  `LocalVideoTrack::create_video_track("camera", RtcVideoSource::Native(src))`, publish with `TrackSource::Camera`.
+- **Video in:** `NativeVideoStream::new(rtc_track, Some(queue))` (native/video_stream.rs:46), items
+  `VideoFrame<Box<dyn VideoBuffer>>`; `buffer.to_i420()` then `yuv_helper::i420_to_abgr(.., dst_rgba, w*4, w, h)`.
+- **E2EE:** `RoomOptions { encryption: Some(E2eeOptions { encryption_type: EncryptionType::Gcm, key_provider }),
+  ..Default::default() }` (room/mod.rs:443; `e2ee` field deprecated). `KeyProviderOptions` defaults: ratchet
+  window 16, key ring 16, PBKDF2, salt "LKFrameEncryptionKey".
+- **Camera (nokhwa):** `nokhwa::query(ApiBackend::Auto)`; `Camera::new(CameraIndex, RequestedFormat::new::<RgbAFormat>(
+  RequestedFormatType::AbsoluteHighestFrameRate))`; `open_stream()` then blocking `frame()?.decode_image::<RgbAFormat>()`.
+  `Camera` is NOT Send in our build (`camera-sync-impl` off): own it on one dedicated thread, send RGBA frames out.
+  Existing: `platform/src/devices/camera.rs` lists cameras only. No YUYV/RGB24→I420 converter in libwebrtc: decode
+  to RGBA first.

@@ -22,10 +22,17 @@ Start with a 1-day spike (8.0) before committing to the rest.
   calls::spike_lattice_joins_element_call --nocapture` while bob is in the call (the agent
   sandbox has no loopback, so it runs in `--network host` Docker). Cost: first `calls` build
   13 min, 3.3 GB peak, +2.2 GB target (clang 21 required, `tools/install-deps --calls`).
-- [ ] **8.1 MatrixRTC membership** (M4) — `m.rtc.member` / `org.matrix.msc3401.call.member`
+- [x] **8.1 MatrixRTC membership** (M4) — `m.rtc.member` / `org.matrix.msc3401.call.member`
   state events, join/leave/expiry, participant list evt, call ring/notify events.
+  Done: 8.1a focus/grant/membership, 8.1b WatchRoom/Join/Leave + delayed leave + keep-alive, 8.1b part 2
+  Ringing/RingingEnded/Decline with review fixes (`17dbbc2`). Checks green (`tools/check -p core calls`: 85 passed;
+  `--features calls`: 84). Owed: a haiku-reviewer pass on `17dbbc2` (stopped at the harness switch).
 - [ ] **8.2 Media pipeline** (M4) — mic/cam capture (`cpal`, `nokhwa`), devices selection,
   mute/unmute, noise suppression flag, video frames → iced image texture.
+  NEXT. Split approved by W9: 8.2a call audio (core: `livekit::PlatformAudio`, mic publish, mute via
+  `LocalTrackPublication`, ADM device list/selection, noise suppression, `LocalMedia` + `Participants` events),
+  then 8.2b camera/video (contract request `plan/contract-requests/w8-1.md`, granted). Not started (a first 8.2a
+  attempt was stopped before writing anything).
 - [ ] **8.3 E2EE for calls** (M4) — per-participant keys via to-device/room events
   (`io.element.call.encryption_keys`), LiveKit frame encryption.
 - [ ] **8.4 Call UI** (M4) — lobby (device preview), grid/spotlight layouts, controls, PiP
