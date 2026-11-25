@@ -734,6 +734,7 @@ w11-start-dm-cancel = Annuler
 w11-start-dm-go = C’est parti
 w11-start-dm-failed = Impossible de démarrer la conversation. Réessayez.
 w11-start-dm-search-failed = Impossible de rechercher. Réessayez.
+w11-start-dm-check-failed = Impossible de vérifier les comptes. Réessayez.
 w11-start-dm-hint = Choisissez une personne dans les résultats.
 w11-invite-title = Inviter dans { $room }
 w11-invite-go = Inviter
@@ -745,6 +746,7 @@ w11-invite-failed = Impossible d’inviter { $users }. Réessayez.
 w11-invite-hint = Choisissez les personnes à inviter.
 w11-invite-checking = Vérification de l’existence du compte…
 w11-invite-unknown = { $users } pourrait ne pas exister
+w11-invite-unknown-title = Compte inconnu
 w11-invite-anyway = Inviter quand même
 w11-invite-done = { $count ->
     [one] 1 personne invitée.
