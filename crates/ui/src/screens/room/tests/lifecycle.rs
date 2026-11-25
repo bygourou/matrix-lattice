@@ -1,0 +1,495 @@
+use super::*;
+
+pub(super) fn watches_typing(outbox: &[Command], room: &str) -> bool {
+    outbox.iter().any(|command| {
+        matches!(
+            command,
+            Command::Timeline(TimelineCmd::WatchTyping { room: watched })
+                if watched.as_str() == room
+        )
+    })
+}
+
+#[test]
+fn open_joined_room_watches_typing() {
+    let mut state = State::default();
+    state.open(joined("!design:lattice.test"));
+    assert!(watches_typing(&state.take_outbox(), "!design:lattice.test"));
+}
+
+#[test]
+fn open_invite_asks_for_preview() {
+    let mut state = State::default();
+    state.open(invited("!team:lattice.test"));
+    let outbox = state.take_outbox();
+    assert!(
+        outbox
+            .iter()
+            .any(|command| matches!(command, Command::Rooms(RoomsCmd::GetInvitePreview { .. }))),
+        "{outbox:?}"
+    );
+}
+
+/// The request of the `GetSuccessor` command in `outbox`, if any.
+pub(super) fn successor_request(outbox: &[Command]) -> Option<RequestId> {
+    outbox.iter().find_map(|command| match command {
+        Command::Rooms(RoomsCmd::GetSuccessor { request, .. }) => Some(*request),
+        _ => None,
+    })
+}
+
+/// The answer to a `GetSuccessor` of `room`, saying `successor` replaced it.
+pub(super) fn successor_answer(room: &str, request: RequestId, successor: Option<&str>) -> Event {
+    Event::Rooms(RoomsEvt::Successor {
+        request,
+        room: RoomId::from(room),
+        successor: successor.map(|id| RoomSuccessor {
+            room: RoomId::from(id),
+            reason: None,
+        }),
+    })
+}
+
+/// A timeline item of the tombstone event: the room was replaced.
+pub(super) fn tombstone_item(id: &str) -> TimelineItem {
+    let mut item = message_item(id);
+    if let TimelineItemKind::Event(event) = &mut item.kind {
+        event.content = TimelineContent::State(StateChange::Tombstone {
+            body: "This room has been replaced".to_owned(),
+        });
+    }
+    item
+}
+
+#[test]
+fn open_asks_for_the_successor() {
+    let mut state = State::default();
+    state.open(joined("!design:lattice.test"));
+    let outbox = state.take_outbox();
+    assert!(
+        outbox.iter().any(|command| matches!(
+            command,
+            Command::Rooms(RoomsCmd::GetSuccessor { room, .. })
+                if room.as_str() == "!design:lattice.test"
+        )),
+        "{outbox:?}"
+    );
+}
+
+#[test]
+fn successor_answer_sets_the_banner_link() {
+    let mut state = State::default();
+    state.open(joined("!design:lattice.test"));
+    let request = successor_request(&state.take_outbox()).expect("a GetSuccessor");
+    let _ = state.on_event(&successor_answer(
+        "!design:lattice.test",
+        request,
+        Some("!new:lattice.test"),
+    ));
+    assert_eq!(
+        state.successor.as_ref().map(RoomId::as_str),
+        Some("!new:lattice.test")
+    );
+}
+
+#[test]
+fn successor_answer_for_another_room_is_ignored() {
+    let mut state = State::default();
+    state.open(joined("!design:lattice.test"));
+    let request = successor_request(&state.take_outbox()).expect("a GetSuccessor");
+    let _ = state.on_event(&successor_answer(
+        "!other:lattice.test",
+        request,
+        Some("!new:lattice.test"),
+    ));
+    assert!(state.successor.is_none());
+}
+
+/// A text message `id` with `body`, from the tests' message item.
+pub(super) fn text_item(id: &str, body: &str) -> TimelineItem {
+    use lattice_core::api::timeline::{MessageContent, MessageKind};
+    let mut item = message_item(id);
+    if let TimelineItemKind::Event(event) = &mut item.kind {
+        event.content = TimelineContent::Message(MessageContent {
+            body: body.to_owned(),
+            formatted_html: None,
+            kind: MessageKind::Text,
+        });
+    }
+    item
+}
+
+#[test]
+fn a_live_message_with_an_effect_starts_it() {
+    let mut state = State::default();
+    state.open(joined("!design:lattice.test"));
+    let _ = state.on_diff(ListDiff::PushBack(text_item("$party", "well done 🎉")));
+    let trigger = state.chat_effect.expect("the effect plays");
+    assert_eq!(trigger.kind, effects::Kind::Confetti);
+    assert_eq!(trigger.id, 1);
+    let _ = state.on_diff(ListDiff::PushBack(text_item("$plain", "hello")));
+    assert_eq!(
+        state.chat_effect,
+        Some(trigger),
+        "a plain message changes nothing"
+    );
+}
+
+#[test]
+fn backfill_and_resets_start_no_effect() {
+    let mut state = State::default();
+    state.open(joined("!design:lattice.test"));
+    let _ = state.on_diff(ListDiff::Reset(vec![text_item("$old", "🎆")]));
+    let _ = state.on_diff(ListDiff::Append(vec![text_item("$older", "❄")]));
+    let _ = state.on_diff(ListDiff::PushFront(text_item("$oldest", "💝")));
+    assert!(state.chat_effect.is_none());
+}
+
+#[test]
+fn the_setting_off_starts_no_effect() {
+    let mut state = State::default();
+    state.open(joined("!design:lattice.test"));
+    state.set_prefs(DisplayPrefs {
+        show_chat_effects: false,
+        ..DisplayPrefs::default()
+    });
+    let _ = state.on_diff(ListDiff::PushBack(text_item("$party", "🎉")));
+    assert!(state.chat_effect.is_none());
+}
+
+#[test]
+fn reduced_motion_blocks_the_effect() {
+    let diff = ListDiff::PushBack(text_item("$party", "🎉"));
+    assert_eq!(
+        live_effect(&diff, true, false),
+        Some(effects::Kind::Confetti)
+    );
+    assert_eq!(live_effect(&diff, true, true), None);
+    assert_eq!(live_effect(&diff, false, false), None);
+}
+
+#[test]
+fn thread_replies_start_no_effect() {
+    let mut reply = text_item("$reply", "🎉");
+    if let TimelineItemKind::Event(event) = &mut reply.kind {
+        event.thread_root = Some(EventId::from("$root"));
+    }
+    assert_eq!(live_effect(&ListDiff::PushBack(reply), true, false), None);
+}
+
+#[test]
+fn opening_another_room_clears_the_effect() {
+    let mut state = State::default();
+    state.open(joined("!design:lattice.test"));
+    let _ = state.on_diff(ListDiff::PushBack(text_item("$party", "🎉")));
+    assert!(state.chat_effect.is_some());
+    state.open(joined("!other:lattice.test"));
+    assert!(state.chat_effect.is_none());
+}
+
+#[test]
+fn tombstone_diff_asks_for_the_successor_again() {
+    let mut state = State::default();
+    state.open(joined("!design:lattice.test"));
+    state.take_outbox();
+    let _ = state.on_diff(ListDiff::PushBack(message_item("$message")));
+    assert!(successor_request(&state.take_outbox()).is_none());
+    let _ = state.on_diff(ListDiff::PushBack(tombstone_item("$tombstone")));
+    assert!(successor_request(&state.take_outbox()).is_some());
+}
+
+/// The request of the `GetPinnedEvents` command in `outbox`, if any.
+pub(super) fn pinned_request(outbox: &[Command]) -> Option<RequestId> {
+    outbox.iter().find_map(|command| match command {
+        Command::Rooms(RoomsCmd::GetPinnedEvents { request, .. }) => Some(*request),
+        _ => None,
+    })
+}
+
+/// The answer to a `GetPinnedEvents` listing the events `ids`.
+pub(super) fn pinned_answer(request: RequestId, ids: &[&str]) -> Event {
+    Event::Rooms(RoomsEvt::PinnedEvents {
+        request,
+        events: ids
+            .iter()
+            .map(|id| PinnedEvent {
+                event: EventId::from(*id),
+                sender: UserId::from("@alice:lattice.test"),
+                body: None,
+                timestamp_ms: None,
+            })
+            .collect(),
+    })
+}
+
+/// A timeline item of the pinned events state event: the pins of the room changed.
+pub(super) fn pins_item(id: &str) -> TimelineItem {
+    let mut item = message_item(id);
+    if let TimelineItemKind::Event(event) = &mut item.kind {
+        event.content = TimelineContent::State(StateChange::PinnedEvents);
+    }
+    item
+}
+
+#[test]
+fn open_joined_room_asks_for_its_pinned_events() {
+    let mut state = State::default();
+    state.open(joined("!design:lattice.test"));
+    let outbox = state.take_outbox();
+    assert!(
+        outbox.iter().any(|command| matches!(
+            command,
+            Command::Rooms(RoomsCmd::GetPinnedEvents { room, .. })
+                if room.as_str() == "!design:lattice.test"
+        )),
+        "{outbox:?}"
+    );
+}
+
+#[test]
+fn open_invite_does_not_ask_for_pinned_events() {
+    let mut state = State::default();
+    state.open(invited("!team:lattice.test"));
+    assert!(pinned_request(&state.take_outbox()).is_none());
+}
+
+#[test]
+fn pinned_answer_marks_the_pinned_events() {
+    let mut state = State::default();
+    state.open(joined("!design:lattice.test"));
+    let request = pinned_request(&state.take_outbox()).expect("a GetPinnedEvents");
+    let _ = state.on_event(&pinned_answer(request, &["$pin"]));
+    assert_eq!(state.pinned(), &HashSet::from([EventId::from("$pin")]));
+}
+
+#[test]
+fn stale_pinned_answer_is_ignored() {
+    let mut state = State::default();
+    state.open(joined("!design:lattice.test"));
+    let first = pinned_request(&state.take_outbox()).expect("a GetPinnedEvents");
+    state.request_pinned(RoomId::from("!design:lattice.test"));
+    let second = pinned_request(&state.take_outbox()).expect("a GetPinnedEvents");
+    let _ = state.on_event(&pinned_answer(first, &["$old"]));
+    assert!(state.pinned().is_empty());
+    let _ = state.on_event(&pinned_answer(second, &["$new"]));
+    assert_eq!(state.pinned(), &HashSet::from([EventId::from("$new")]));
+}
+
+#[test]
+fn pinned_events_are_forgotten_when_the_room_changes() {
+    let mut state = State::default();
+    state.open(joined("!design:lattice.test"));
+    let request = pinned_request(&state.take_outbox()).expect("a GetPinnedEvents");
+    let _ = state.on_event(&pinned_answer(request, &["$pin"]));
+    state.open(joined("!other:lattice.test"));
+    assert!(state.pinned().is_empty());
+}
+
+#[test]
+fn pin_asks_for_the_pinned_events_again() {
+    let mut state = State::default();
+    state.open(joined("!design:lattice.test"));
+    state.take_outbox();
+    let _ = state.update(Message::Action(actions::Message::Pin(target("$message"))));
+    let outbox = state.take_outbox();
+    assert!(
+        outbox
+            .iter()
+            .any(|command| matches!(command, Command::Rooms(RoomsCmd::PinEvent { .. }))),
+        "{outbox:?}"
+    );
+    assert!(pinned_request(&outbox).is_some(), "{outbox:?}");
+}
+
+#[test]
+fn asking_for_the_pinned_events_is_reported_once_to_the_app() {
+    let mut state = State::default();
+    state.open(joined("!design:lattice.test"));
+    state.take_outbox();
+    state.request_pinned(RoomId::from("!design:lattice.test"));
+    assert_eq!(
+        state.take_pins_requested(),
+        Some(RoomId::from("!design:lattice.test"))
+    );
+    assert_eq!(state.take_pins_requested(), None);
+}
+
+#[test]
+fn pins_state_change_in_a_diff_asks_for_the_pinned_events_again() {
+    let mut state = State::default();
+    state.open(joined("!design:lattice.test"));
+    state.take_outbox();
+    let _ = state.on_diff(ListDiff::PushBack(message_item("$message")));
+    assert!(pinned_request(&state.take_outbox()).is_none());
+    let _ = state.on_diff(ListDiff::PushBack(pins_item("$pins")));
+    assert!(pinned_request(&state.take_outbox()).is_some());
+}
+
+#[test]
+fn banner_link_opens_the_successor_permalink() {
+    let mut state = State::default();
+    state.open(joined("!design:lattice.test"));
+    let request = successor_request(&state.take_outbox()).expect("a GetSuccessor");
+    let _ = state.on_event(&successor_answer(
+        "!design:lattice.test",
+        request,
+        Some("!new:lattice.test"),
+    ));
+    state.take_intents();
+    let _ = state.update(Message::OpenSuccessor);
+    let intents = state.take_intents();
+    assert!(
+        intents.contains(&Intent::OpenPermalink(
+            "https://matrix.to/#/!new:lattice.test".to_owned()
+        )),
+        "{intents:?}"
+    );
+}
+
+#[test]
+fn opening_another_room_forgets_the_successor() {
+    let mut state = State::default();
+    state.open(joined("!design:lattice.test"));
+    let request = successor_request(&state.take_outbox()).expect("a GetSuccessor");
+    let _ = state.on_event(&successor_answer(
+        "!design:lattice.test",
+        request,
+        Some("!new:lattice.test"),
+    ));
+    state.open(joined("!other:lattice.test"));
+    assert!(state.successor.is_none());
+}
+
+#[test]
+fn switching_rooms_closes_previous_timeline() {
+    let mut state = State::default();
+    state.open(joined("!design:lattice.test"));
+    state.take_outbox();
+    state.open(joined("!other:lattice.test"));
+    let outbox = state.take_outbox();
+    assert!(
+        outbox.iter().any(|command| matches!(
+            command,
+            Command::Timeline(TimelineCmd::Close { room }) if room.as_str() == "!design:lattice.test"
+        )),
+        "{outbox:?}"
+    );
+    assert!(watches_typing(&outbox, "!other:lattice.test"));
+    assert_eq!(
+        state.current().map(RoomId::as_str),
+        Some("!other:lattice.test")
+    );
+}
+
+#[test]
+fn timeline_room_is_none_for_invites() {
+    let mut state = State::default();
+    state.open(invited("!team:lattice.test"));
+    assert!(state.timeline_room().is_none());
+    assert_eq!(
+        state.current().map(RoomId::as_str),
+        Some("!team:lattice.test")
+    );
+}
+
+#[test]
+fn start_edge_queues_pagination() {
+    let mut state = State::default();
+    state.open(joined("!design:lattice.test"));
+    state.take_outbox();
+    let _ = state.on_diff(ListDiff::Append(Vec::new()));
+    let outbox = state.take_outbox();
+    assert!(
+        outbox.iter().any(|command| matches!(
+            command,
+            Command::Timeline(TimelineCmd::PaginateBackwards { num_events, .. })
+                if *num_events == PAGE
+        )),
+        "{outbox:?}"
+    );
+}
+
+#[test]
+fn paginated_hit_start_stops_pagination() {
+    let mut state = State::default();
+    state.open(joined("!design:lattice.test"));
+    state.take_outbox();
+    let _ = state.on_diff(ListDiff::Append(Vec::new()));
+    let request = state
+        .take_outbox()
+        .into_iter()
+        .find_map(|command| match command {
+            Command::Timeline(TimelineCmd::PaginateBackwards { request, .. }) => Some(request),
+            _ => None,
+        })
+        .expect("a pagination request");
+    let _ = state.on_event(&Event::Timeline(TimelineEvt::Paginated {
+        request,
+        room: RoomId::from("!design:lattice.test"),
+        hit_start: true,
+    }));
+    let _ = state.on_diff(ListDiff::Append(Vec::new()));
+    let outbox = state.take_outbox();
+    assert!(
+        !outbox.iter().any(|command| matches!(
+            command,
+            Command::Timeline(TimelineCmd::PaginateBackwards { .. })
+        )),
+        "{outbox:?}"
+    );
+}
+
+#[test]
+fn typing_text_for_one_two_and_many() {
+    let names = |list: &[&str]| list.iter().map(|name| name.to_string()).collect::<Vec<_>>();
+    assert_eq!(
+        typing_text(&names(&["Alice"])).as_deref(),
+        Some("Alice is typing…")
+    );
+    assert_eq!(
+        typing_text(&names(&["Alice", "Bob"])).as_deref(),
+        Some("Alice and Bob are typing…")
+    );
+    assert_eq!(typing_text(&[]), None);
+}
+
+#[test]
+fn typing_many_uses_plural() {
+    let names = |list: &[&str]| list.iter().map(|name| name.to_string()).collect::<Vec<_>>();
+    assert_eq!(
+        typing_text(&names(&["Alice", "Bob", "Carol"])).as_deref(),
+        Some("Alice and 2 others are typing…")
+    );
+    assert_eq!(
+        typing_text(&names(&["Alice", "Bob", "Carol", "Dan"])).as_deref(),
+        Some("Alice and 3 others are typing…")
+    );
+    assert_eq!(
+        crate::t!("w6-room-typing-many", first = "Alice", count = 1usize),
+        "Alice and 1 other are typing…"
+    );
+}
+
+#[test]
+fn set_summary_ignores_other_rooms() {
+    let mut state = State::default();
+    state.open(joined("!design:lattice.test"));
+    state.take_outbox();
+    state.set_summary(summary("!other:lattice.test", Membership::Left));
+    assert!(state.take_outbox().is_empty());
+    assert_eq!(
+        state.current().map(RoomId::as_str),
+        Some("!design:lattice.test")
+    );
+    assert!(state.timeline_room().is_some());
+}
+
+#[test]
+fn invited_to_joined_watches_typing() {
+    let mut state = State::default();
+    state.open(invited("!team:lattice.test"));
+    state.take_outbox();
+    state.set_summary(joined("!team:lattice.test"));
+    assert!(watches_typing(&state.take_outbox(), "!team:lattice.test"));
+    assert!(state.timeline_room().is_some());
+}
