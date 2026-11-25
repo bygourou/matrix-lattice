@@ -61,4 +61,3 @@ Audited against the code; everything else in those files was done.
 - Gallery flake fix: the patch `gallery-flake-fix.patch` (notes folder) replaces `ACTIVE_TOKENS` with one re-entrant `harness::serial()` lock; it also needs a 3-line change in `crates/gallery/src/pages/reference/server_info.rs` (permission was denied to the agent). Reapply, run `tools/check -p gallery` three times.
 - Sessions tab Verify opens the account-wide flow (`Entry::VerifyDevice`), so on another device's row the button does not target that device. Either show it only where it makes sense or add a device-targeted entry (core has no per-device request).
 - Missing tests: app-level test for `Intent::CopyUserId` (toast pushed); `copy_link` and `CopyUserId` could share a `copy_text` helper.
-- Gallery fixtures for the login sign-in hint (empty, username-only, password-only) and the phone removal flow (ask, removing, failed) are not added yet.
