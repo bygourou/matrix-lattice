@@ -8,6 +8,7 @@ use lattice_core::api::RoomId;
 use lattice_core::api::rooms::{Membership, RoomSummary};
 
 use super::{ICON_SIZE, Message};
+use crate::screens::extras::streamer;
 use crate::t;
 use crate::theme::{self, fonts};
 use crate::widgets::avatar::Avatar;
@@ -39,7 +40,7 @@ pub fn view<'a>(
         .mxc(summary.and_then(|summary| summary.avatar.as_ref()))
         .size(AVATAR_SIZE)
         .view();
-    let title = text(name)
+    let title = text(streamer::name(name).into_owned())
         .size(tokens.font.size_heading_md)
         .font(fonts::weight(tokens.font.weight_semibold))
         .color(colors.text_primary);

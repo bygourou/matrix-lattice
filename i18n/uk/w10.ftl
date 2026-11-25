@@ -63,3 +63,6 @@ w10-live-until = Наживо до { $time }
 w10-live-loading = Завантаження місця перебування наживо…
 w10-live-header = Місцеперебування { $name } наживо
 w10-unmute-room = Розтишити
+w10-spaces-mark-all-read = Позначити все прочитаним
+w10-text-replace-delete = Видалити
+w10-text-replace-add = Додати

@@ -744,15 +744,14 @@ platform): small commits, expect main merged back often.
   (fb9d715, 78390a4); lightbox thumbnail + spinner, GIFs play on hover or with autoplay (2f0facd); format
   bar on selection, Ctrl+B/I, Escape cancels reply/edit (bc33d72).
   Done (audit): preferences wired: big emoji, developer tools entry, surround with, code line numbers,
-  scroll on send, NSFW filter; stickers switch removed (D4, W9 OK) (5176259).
-  Queue (preferences, W9-approved order): AUTOPLAY_VIDEO (visible in normal builds, D28: wire it),
-  SYNTAX_HIGHLIGHT_DETECTION, PROMPT_BEFORE_INVITE_UNKNOWN, EXPAND_CODE_BY_DEFAULT (needs code-block
-  collapse), SHOW_PILL_AVATAR, USE_ONLY_CURRENT_PROFILES (core override of sender profile),
-  SHOW_CHAT_EFFECTS (effect commands + particle overlay).
-  Queue (audits): 3a — edit mode Save/Cancel buttons; reply/edit silently ignored with pending
-  attachments; redaction_pending not drawn; read receipts without names tooltip; voice message without
-  download; remove confirm without reason; thin message context menu (quote, share); video without
-  poster falls back to the file row; lightbox rotate/forward. 3b — room settings Save always enabled;
+  scroll on send, NSFW filter; stickers switch removed (D4, W9 OK) (5176259); emoticon auto-replace
+  and review fixes (3c335cc); inline video autoplay, code language detection, profile check before
+  invite (eadc22f); long code collapse, pill avatars (initials), current-profiles hidden (e3e775b);
+  /invite profile check, warning only on not-found, edit banner Save/Cancel, pending-attachments
+  notice, pending redactions dimmed, receipt names on hover, voice download (fa1e194, i18n 6b9167f);
+  chat effects + slash commands (3bfe87e). All 16 unread preferences are now wired or hidden.
+  Queue (audits): 3a — remove confirm without reason; thin message context menu (quote, share); video
+  without poster falls back to the file row; lightbox rotate/forward. 3b — room settings Save always enabled;
   room info Invite below Report; no Export chat; no Invite in People; sessions without a Verify action;
   room name "D…" at 1024x700 with the panel open; notifications panel without mark-all-read/settings
   link; member detail without copy user ID; Sign in disabled without hint; phone numbers read-only;
@@ -760,4 +759,13 @@ platform): small commits, expect main merged back often.
   Gaps: avatar sites without an mxc in their data (read receipts, reaction senders, summaries); GIF
   "on screen" includes the list overscan; no "GIF" badge on paused images; an emoticon typed right
   before Enter-to-send is sent as text (replacement runs on space/line break only); an avatar whose
-  cache file keeps reading empty is asked again on every want.
+  cache file keeps reading empty is asked again on every want; USE_ONLY_CURRENT_PROFILES is hidden
+  (W9 OK): matrix-sdk-ui builds sender profiles from the current member store and keeps no per-event
+  historical profile, so "off" cannot show the name at send time (bring it back if the SDK adds it);
+  chat effect commands send the emoji as text (core cannot send custom msgtypes like
+  nic.custom.confetti); reduced motion has no producer (no setting sets motion::reduced_motion);
+  effects ignore Element's isUnread gate, hearts are circles, no gallery page, /help and autocomplete
+  do not list the effect commands; pill avatars are initials (pills carry no mxc); collapsed code
+  height (4 lines) not checked against Element's SCSS; /invite NotFound while another overlay is open
+  shows a toast instead of the warning dialog; a blurred video revealed by a click starts on the next
+  scroll.

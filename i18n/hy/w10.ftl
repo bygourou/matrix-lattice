@@ -60,3 +60,6 @@ w10-live-until = Գործում է մինչև { $time }
 w10-live-loading = Ուղիղ գտնվելու վայրը բեռնվում է...
 w10-live-header = { $name }-ի կենդանի գտնվելու վայրը
 w10-unmute-room = Միացնել ձայնը
+w10-spaces-mark-all-read = Բոլորը նշել որպես կարդացված
+w10-text-replace-delete = Ջնջել
+w10-text-replace-add = Ավելացնել

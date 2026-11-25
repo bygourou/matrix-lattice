@@ -18,6 +18,7 @@ pub mod streamer;
 pub mod subscription_page;
 pub mod subscriptions;
 pub mod text_mods;
+pub mod text_replace;
 pub mod themes;
 pub mod upload_mods;
 
@@ -223,6 +224,8 @@ pub struct State {
     autocorrect: autocorrect::State,
     /// The Themes mod: the themes of the account, their token editor and the applied tokens.
     themes: themes::State,
+    /// The Text replace mod: the rules of the account, compiled for the composers.
+    text_replace: text_replace::State,
 }
 
 /// The pages of the user settings' Extensions tab. Later mods add pages, shown only when
@@ -250,6 +253,9 @@ pub enum SettingsPage {
     /// The themes of the account: each with its switch and position, the user themes with
     /// their editor, and the import. Shown when the Themes feature is on.
     Themes,
+    /// The text replacement rules: each with its switch, its position and its delete, and the add
+    /// form. Shown when the TextReplace feature is on.
+    TextReplace,
 }
 
 /// An add awaiting its answer: the room and the word it was sent for.
@@ -475,6 +481,8 @@ pub enum Message {
     Autocorrect(autocorrect::Message),
     /// A message of the Themes mod (its settings page).
     Themes(themes::Message),
+    /// A message of the Text replace mod (its settings page).
+    TextReplace(text_replace::Message),
 }
 
 /// What the mods ask the app to do (drained by the app after each update).
@@ -537,6 +545,7 @@ impl State {
         self.reset_ghost();
         self.autocorrect.reset();
         self.themes.init();
+        self.text_replace.reset();
         self.pending = None;
         self.reverting = false;
         self.error = false;
@@ -854,6 +863,9 @@ impl State {
         if self.is_enabled(FeatureId::Themes) {
             pages.push(SettingsPage::Themes);
         }
+        if self.is_enabled(FeatureId::TextReplace) {
+            pages.push(SettingsPage::TextReplace);
+        }
         pages
     }
 
@@ -866,6 +878,18 @@ impl State {
     /// parameters.
     pub fn clean_urls_on(&self) -> bool {
         self.is_enabled(FeatureId::CleanUrls)
+    }
+
+    /// The text replacement rules the composers apply to the text they send, compiled. Empty while
+    /// the TextReplace feature is off.
+    pub fn text_rules(&self) -> &[text_mods::CompiledRule] {
+        self.text_replace.compiled()
+    }
+
+    /// Changes each time the rules given by [`State::text_rules`] change: the app gives them to the
+    /// composers again only then.
+    pub fn text_rules_revision(&self) -> u64 {
+        self.text_replace.revision()
     }
 
     /// Whether the AnonymiseUploads feature is on: the files sent from the composer get a random
@@ -1083,6 +1107,7 @@ impl State {
                 let ghost_on = self.ghost_mode_on();
                 let autocorrect_on = self.autocorrect_on();
                 let themes_on = self.is_enabled(FeatureId::Themes);
+                let text_replace_on = self.is_enabled(FeatureId::TextReplace);
                 self.features = Some(enabled.iter().copied().collect());
                 self.ghost_on = enabled.contains(&FeatureId::GhostMode);
                 self.ghost_known = true;
@@ -1095,6 +1120,10 @@ impl State {
                 if self.is_enabled(FeatureId::Themes) != themes_on {
                     self.themes
                         .feature_changed(self.is_enabled(FeatureId::Themes));
+                }
+                if self.is_enabled(FeatureId::TextReplace) != text_replace_on {
+                    self.text_replace
+                        .feature_changed(self.is_enabled(FeatureId::TextReplace));
                 }
             }
             // Only the latest request's answer applies (the read of the session, then each
@@ -1148,6 +1177,7 @@ impl State {
                 self.reset_logger();
                 self.autocorrect.reset();
                 self.themes.reset();
+                self.text_replace.reset();
                 self.timed_mutes.clear();
                 self.timed_mutes_pending.clear();
                 self.timed_mutes_latest = None;
@@ -1430,6 +1460,15 @@ impl State {
             Event::Extras(ExtrasEvt::ThemeText { request, json }) => {
                 self.themes.on_text(*request, json);
             }
+            Event::Extras(ExtrasEvt::TextRules { request, rules }) => {
+                self.text_replace.on_list(*request, rules);
+            }
+            Event::Error {
+                area: Area::Extras,
+                request: Some(request),
+                kind,
+                ..
+            } if self.text_replace.awaits(*request) => self.text_replace.on_error(*request, kind),
             Event::Error {
                 area: Area::Extras,
                 request: Some(request),
@@ -1464,6 +1503,7 @@ impl State {
         let mut outbox = std::mem::take(&mut self.outbox);
         outbox.append(&mut self.autocorrect.take_outbox());
         outbox.append(&mut self.themes.take_outbox());
+        outbox.append(&mut self.text_replace.take_outbox());
         outbox
     }
 
@@ -1548,6 +1588,7 @@ impl State {
                 return self.autocorrect.update(message).map(Message::Autocorrect);
             }
             Message::Themes(message) => self.themes.update(message),
+            Message::TextReplace(message) => self.text_replace.update(message),
         }
         Task::none()
     }

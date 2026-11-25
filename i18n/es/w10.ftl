@@ -60,3 +60,6 @@ w10-live-until = En directo hasta { $time }
 w10-live-loading = Cargando ubicación en tiempo real…
 w10-live-header = Ubicación en tiempo real de { $name }
 w10-unmute-room = Dejar de silenciar
+w10-spaces-mark-all-read = Marcar todo como leído
+w10-text-replace-delete = Borrar
+w10-text-replace-add = Añadir

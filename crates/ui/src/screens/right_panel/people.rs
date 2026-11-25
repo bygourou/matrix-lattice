@@ -8,6 +8,7 @@ use lattice_core::api::ListDiff;
 use lattice_core::api::rooms::{Member, MemberState};
 
 use super::{Kind, Message, display_name, is_last, power_label};
+use crate::screens::extras::streamer;
 use crate::t;
 use crate::theme;
 use crate::widgets::avatar::Avatar;
@@ -152,13 +153,13 @@ fn member_row(member: &Member) -> Element<'_, Message> {
         .size(AVATAR_SIZE)
         .view();
     let mut names = column![
-        text(name)
+        text(streamer::name(name).into_owned())
             .size(tokens.font.size_body_md)
             .color(colors.text_primary),
     ];
     if name != member.id.as_str() {
         names = names.push(
-            text(member.id.as_str())
+            text(streamer::name(member.id.as_str()).into_owned())
                 .size(tokens.font.size_body_xs)
                 .color(colors.text_secondary),
         );

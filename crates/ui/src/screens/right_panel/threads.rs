@@ -9,6 +9,7 @@ use lattice_core::api::rooms::Member;
 use lattice_core::api::timeline::{ThreadFilter, ThreadRoot};
 
 use super::{Kind, Message, Paged, display_name, divided, is_last, paged_footer};
+use crate::screens::extras::streamer;
 use crate::t;
 use crate::theme;
 use crate::widgets::badge;
@@ -106,6 +107,8 @@ fn row_view<'a>(thread: &'a ThreadRoot, members: &'a [Member]) -> Element<'a, Me
         .body
         .clone()
         .unwrap_or_else(|| t!("w6-panel-pinned-unavailable"));
+    let sender = streamer::name(sender).into_owned();
+    let body = streamer::preview(&body).into_owned();
 
     let mut sender_line = row![
         text(sender)

@@ -29,6 +29,8 @@ pub enum Target {
     Href(String),
     /// A hidden spoiler, by its id: the user wants to reveal it.
     Spoiler(u32),
+    /// The toggle of a code block, by its id: the user wants it collapsed or expanded.
+    CodeToggle(u32),
 }
 
 /// Draws `doc`. `revealed(id)` says whether spoiler `id` is shown. A click on a link, a pill or
@@ -55,16 +57,18 @@ pub fn rich_text_with_emoji<'a, M: 'a>(
     on_click: impl Fn(Target) -> M + 'a,
     emoji: &dyn Fn(&str) -> Option<Handle>,
 ) -> Element<'a, M> {
-    rich_text_with_look(doc, revealed, on_click, emoji, Look::default())
+    rich_text_with_look(doc, revealed, on_click, emoji, &|_| false, Look::default())
 }
 
 /// Draws `doc` like [`rich_text_with_emoji`], laid out as `look` says (big emoji, numbered code
-/// lines).
+/// lines, collapsed long code). `flipped(id)` says whether the code block `id` is toggled away
+/// from the state `look` gives it.
 pub fn rich_text_with_look<'a, M: 'a>(
     doc: &'a Doc,
     revealed: impl Fn(u32) -> bool + 'a,
     on_click: impl Fn(Target) -> M + 'a,
     emoji: &dyn Fn(&str) -> Option<Handle>,
+    flipped: &dyn Fn(u32) -> bool,
     look: Look,
 ) -> Element<'a, M> {
     let tokens = theme::active();
@@ -73,7 +77,13 @@ pub fn rich_text_with_look<'a, M: 'a>(
         .into_iter()
         .filter_map(|mxc| emoji(&mxc).map(|handle| (mxc, handle)))
         .collect();
-    let flow = flatten_look(doc, &revealed, &|mxc| images.contains_key(mxc), look);
+    let flow = flatten_look(
+        doc,
+        &revealed,
+        &|mxc| images.contains_key(mxc),
+        flipped,
+        look,
+    );
     // The flow holds what is drawn (revealed spoilers and loaded emoji included): its hash tells
     // the widget when the document changed, and its selection must then be dropped.
     let mut hasher = DefaultHasher::new();

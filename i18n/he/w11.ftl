@@ -139,6 +139,7 @@ w11-sidebar-home-title = הבית
 w11-sidebar-home-explain = מסך הבית עוזר לסקירה כללית.
 w11-sidebar-all-rooms = הצג את כל החדרים
 w11-sidebar-all-rooms-explain = הצג את כל החדרים שלכם במסך הבית, אפילו אם הם משויכים למרחב עבודה.
+w11-composer-save = שמירה
 w11-composer-format-bold = מודגש
 w11-composer-format-italics = נטוי
 w11-composer-format-strikethrough = קו חוצה

@@ -52,6 +52,7 @@ const MIGRATIONS: &[&str] = &[
     "CREATE TABLE autocorrect_ignored (rule TEXT NOT NULL, text TEXT NOT NULL, PRIMARY KEY (rule, text)); CREATE TABLE autocorrect_disabled_rules (rule TEXT PRIMARY KEY NOT NULL)",
     "CREATE TABLE themes (id TEXT PRIMARY KEY NOT NULL, name TEXT NOT NULL, enabled INTEGER NOT NULL, position INTEGER NOT NULL, json TEXT NOT NULL)",
     "CREATE TABLE timed_mutes (room TEXT PRIMARY KEY NOT NULL, previous_mode TEXT NOT NULL, until_ms INTEGER)",
+    "CREATE TABLE text_rules (id INTEGER PRIMARY KEY AUTOINCREMENT, position INTEGER NOT NULL, pattern TEXT NOT NULL, replacement TEXT NOT NULL, is_regex INTEGER NOT NULL, enabled INTEGER NOT NULL)",
 ];
 
 /// A timed mute of the store: the notification mode the room had before (as a key of the mute
@@ -1286,7 +1287,7 @@ mod tests {
 
         let store = ExtrasStore::open(&path, KEY).unwrap();
 
-        assert_eq!(schema_version(&store), 13);
+        assert_eq!(schema_version(&store), 14);
         assert_eq!(store.enabled_features().unwrap(), vec![FeatureId::PinRooms]);
         let room = RoomId::from("!general:example.org");
         store.hide_room(&room, "General").unwrap();
@@ -1313,7 +1314,7 @@ mod tests {
 
         let store = ExtrasStore::open(&path, KEY).unwrap();
 
-        assert_eq!(schema_version(&store), 13);
+        assert_eq!(schema_version(&store), 14);
         assert_eq!(
             store.hidden_rooms().unwrap(),
             vec![HiddenRoom {
@@ -1347,7 +1348,7 @@ mod tests {
 
         let store = ExtrasStore::open(&path, KEY).unwrap();
 
-        assert_eq!(schema_version(&store), 13);
+        assert_eq!(schema_version(&store), 14);
         assert_eq!(
             store.pinned_rooms().unwrap(),
             vec![RoomId::from("!a:example.org")]
@@ -1383,7 +1384,7 @@ mod tests {
 
         let store = ExtrasStore::open(&path, KEY).unwrap();
 
-        assert_eq!(schema_version(&store), 13);
+        assert_eq!(schema_version(&store), 14);
         assert_eq!(
             store.hidden_sections().unwrap(),
             vec![RoomListSection::Unreads]
@@ -1640,7 +1641,7 @@ mod tests {
 
         let store = ExtrasStore::open(&path, KEY).unwrap();
 
-        assert_eq!(schema_version(&store), 13);
+        assert_eq!(schema_version(&store), 14);
         assert_eq!(store.status_mode().unwrap(), StatusMode::Away);
         assert_eq!(
             store.enabled_features().unwrap(),
@@ -1671,7 +1672,7 @@ mod tests {
 
         let store = ExtrasStore::open(&path, KEY).unwrap();
 
-        assert_eq!(schema_version(&store), 13);
+        assert_eq!(schema_version(&store), 14);
         let logged: i64 = store
             .with_conn(|conn| {
                 conn.query_row("SELECT COUNT(*) FROM logged_messages", [], |row| row.get(0))
@@ -1708,7 +1709,7 @@ mod tests {
 
         let store = ExtrasStore::open(&path, KEY).unwrap();
 
-        assert_eq!(schema_version(&store), 13);
+        assert_eq!(schema_version(&store), 14);
         let subscriptions: i64 = store
             .with_conn(|conn| {
                 conn.query_row("SELECT COUNT(*) FROM subscriptions", [], |row| row.get(0))
@@ -1717,6 +1718,42 @@ mod tests {
         assert_eq!(subscriptions, 1);
         assert!(store.autocorrect_ignored().unwrap().is_empty());
         assert!(store.autocorrect_disabled_rules().unwrap().is_empty());
+    }
+
+    #[test]
+    fn migration_v13_to_v14_keeps_the_timed_mutes_and_adds_text_rules() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("extras.sqlite");
+        {
+            // A store written by the thirteenth version: the timed mutes are there, no text rules.
+            let conn = Connection::open(&path).unwrap();
+            conn.pragma_update(None, "key", KEY).unwrap();
+            for sql in &MIGRATIONS[..13] {
+                conn.execute_batch(sql).unwrap();
+            }
+            conn.pragma_update(None, "user_version", 13).unwrap();
+            conn.execute(
+                "INSERT INTO timed_mutes (room, previous_mode, until_ms) VALUES ('!room:example.org', 'all', NULL)",
+                [],
+            )
+            .unwrap();
+        }
+
+        let store = ExtrasStore::open(&path, KEY).unwrap();
+
+        assert_eq!(schema_version(&store), 14);
+        let mutes: i64 = store
+            .with_conn(|conn| {
+                conn.query_row("SELECT COUNT(*) FROM timed_mutes", [], |row| row.get(0))
+            })
+            .unwrap();
+        assert_eq!(mutes, 1);
+        let rules: i64 = store
+            .with_conn(|conn| {
+                conn.query_row("SELECT COUNT(*) FROM text_rules", [], |row| row.get(0))
+            })
+            .unwrap();
+        assert_eq!(rules, 0);
     }
 
     #[test]
@@ -2053,7 +2090,7 @@ mod tests {
 
         let store = ExtrasStore::open(&path, KEY).unwrap();
 
-        assert_eq!(schema_version(&store), 13);
+        assert_eq!(schema_version(&store), 14);
         assert_eq!(store.saved_messages().unwrap().len(), 1);
         assert_eq!(store.gif_provider().unwrap(), GifProvider::Giphy);
         store
@@ -2083,7 +2120,7 @@ mod tests {
 
         let store = ExtrasStore::open(&path, KEY).unwrap();
 
-        assert_eq!(schema_version(&store), 13);
+        assert_eq!(schema_version(&store), 14);
         assert_eq!(store.gif_provider().unwrap(), GifProvider::Klipy);
         assert_eq!(store.status_mode().unwrap(), StatusMode::Automatic);
         store.set_status_mode(StatusMode::Away).unwrap();
@@ -2388,7 +2425,7 @@ mod tests {
 
         let store = ExtrasStore::open(&path, KEY).unwrap();
 
-        assert_eq!(schema_version(&store), 13);
+        assert_eq!(schema_version(&store), 14);
         assert_eq!(
             store.autocorrect_setting("autocorrect.language").unwrap(),
             Some("fr".to_owned())
@@ -2412,7 +2449,7 @@ mod tests {
 
         let store = ExtrasStore::open(&path, KEY).unwrap();
 
-        assert_eq!(schema_version(&store), 13);
+        assert_eq!(schema_version(&store), 14);
         assert_eq!(store.themes().unwrap().len(), 3);
         assert!(store.timed_mutes().unwrap().is_empty());
     }

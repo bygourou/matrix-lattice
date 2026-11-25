@@ -12,6 +12,7 @@ use lattice_core::api::{RoomId, UserId};
 
 use super::Message;
 use crate::display_prefs::DisplayPrefs;
+use crate::screens::extras::streamer;
 use crate::theme::{self, fonts};
 use crate::widgets::button;
 use crate::widgets::time::{ClockFormat, full_timestamp, local_zone};
@@ -139,7 +140,7 @@ pub fn row_view<'a>(
     let colors = &tokens.colors;
     match row {
         Row::Group(name) => container(
-            text(name.as_str())
+            text(streamer::name(name).into_owned())
                 .size(tokens.font.size_body_sm)
                 .font(fonts::weight(tokens.font.weight_semibold))
                 .color(colors.text_secondary),
@@ -167,14 +168,18 @@ fn hit_view<'a>(
     let when = full_timestamp(hit.ts_ms, &local_zone(), clock(prefs));
     let meta = text(format!(
         "{} · {}",
-        sender_label(hit.sender_name.as_deref(), &hit.sender),
+        streamer::name(sender_label(hit.sender_name.as_deref(), &hit.sender)),
         when
     ))
     .size(tokens.font.size_body_sm)
     .color(colors.text_secondary);
-    let body = rich_text(highlighted(&hit.body, query, tokens.font.weight_semibold))
-        .size(tokens.font.size_body_md)
-        .color(colors.text_primary);
+    let body = rich_text(highlighted(
+        &streamer::preview(&hit.body),
+        query,
+        tokens.font.weight_semibold,
+    ))
+    .size(tokens.font.size_body_md)
+    .color(colors.text_primary);
     let before = column(hit.before.iter().map(context_line));
     let after = column(hit.after.iter().map(context_line));
     let content = column![meta, before, body, after].spacing(tokens.space.x1);
@@ -192,10 +197,14 @@ fn sender_label<'a>(name: Option<&'a str>, id: &'a UserId) -> &'a str {
 fn context_line(line: &SearchLine) -> Element<'_, Message> {
     let tokens = theme::active();
     let sender = sender_label(line.sender_name.as_deref(), &line.sender);
-    text(format!("{}: {}", sender, line.body))
-        .size(tokens.font.size_body_sm)
-        .color(tokens.colors.text_secondary)
-        .into()
+    text(format!(
+        "{}: {}",
+        streamer::name(sender),
+        streamer::preview(&line.body)
+    ))
+    .size(tokens.font.size_body_sm)
+    .color(tokens.colors.text_secondary)
+    .into()
 }
 
 /// The spans of a body: the query words in the semibold weight, the rest in the default one.

@@ -49,6 +49,7 @@ use crate::screens::dialogs::create_room::Outcome as CreateRoomOutcome;
 use crate::screens::dialogs::devtools::Outcome as DevtoolsOutcome;
 use crate::screens::dialogs::explore_rooms::Outcome as ExploreRoomsOutcome;
 use crate::screens::dialogs::feedback::Outcome as FeedbackOutcome;
+use crate::screens::dialogs::invite_unknown::{Invite, Outcome as InviteUnknownOutcome};
 use crate::screens::dialogs::quick_switcher::Outcome as SwitcherOutcome;
 use crate::screens::dialogs::rageshake::Outcome as RageshakeOutcome;
 use crate::screens::dialogs::room_preview::Outcome as RoomPreviewOutcome;
@@ -213,6 +214,9 @@ pub enum Overlay {
     /// The sign-out dialog: a confirmation, or a warning about the encrypted messages when key
     /// backup is not active (`screens::dialogs::sign_out`).
     SignOut,
+    /// The invite-anyway warning of `/invite`: the person's profile was not found
+    /// (`screens::dialogs::invite_unknown`).
+    InviteUnknown,
     /// The settings of one room or space (`screens::room_settings`).
     RoomSettings,
     /// A message dialog: forward, view source, report, or create or end a poll
@@ -446,6 +450,9 @@ pub struct App {
     pub thread_composer: screens::composer::State,
     /// The text revision of each composer (room, thread) last given to the Autocorrect check.
     autocorrect_revisions: [Option<u64>; 2],
+    /// The text replacement rules revision last given to the composers (see
+    /// [`screens::extras::State::text_rules_revision`]).
+    text_rules_revision: Option<u64>,
     /// Whether the display prefs the views hold were adjusted for hiding the activity (see
     /// [`App::ghost_hides_activity`]).
     ghost_applied: bool,
@@ -513,6 +520,9 @@ pub struct App {
     /// The live location shares the user runs: their beacons (M5d). `flush` starts them from the
     /// share location dialog.
     pub live_shares: screens::room::live_share::LiveShares,
+    /// The profile look-ups of `/invite` the app waits for, with the invite each one is for. The
+    /// look-up is sent when the Preferences ask for it (see `App::invite`).
+    invite_checks: Vec<(RequestId, Invite)>,
     /// State of the room settings screen.
     pub room_settings: screens::room_settings::State,
     /// State of the user settings screen.
@@ -704,6 +714,7 @@ impl App {
             composer: Default::default(),
             thread_composer: screens::composer::State::for_thread(),
             autocorrect_revisions: [None, None],
+            text_rules_revision: None,
             ghost_applied: false,
             saves: HashSet::new(),
             lightbox: None,
@@ -734,6 +745,7 @@ impl App {
             dialogs: Default::default(),
             message_dialogs: Default::default(),
             live_shares: screens::room::live_share::LiveShares::default(),
+            invite_checks: Vec::new(),
             room_settings: Default::default(),
             user_settings: Default::default(),
             notifications: Default::default(),
@@ -1105,6 +1117,7 @@ impl App {
         self.search.set_prefs(prefs);
         self.room_list
             .set_private_receipts(!prefs.send_read_receipts);
+        self.spaces.set_private_receipts(!prefs.send_read_receipts);
         self.room_list
             .set_developer_mode(self.display_prefs.developer_mode);
         self.dialogs
@@ -1291,6 +1304,7 @@ impl App {
                 let thread = self.thread.on_event(&event).map(Message::Thread);
                 self.dialogs.quick_switcher.on_event(&event);
                 self.dialogs.on_event(&event);
+                self.answer_invite_check(&event);
                 self.message_dialogs.on_event(&event);
                 self.live_shares.on_answer(&event);
                 self.verification.on_event(&event);
@@ -1648,6 +1662,12 @@ impl App {
                     Some(Overlay::SignOut) => {
                         self.dialogs.sign_out.cancel();
                         if !self.dialogs.sign_out.is_open() {
+                            self.overlay = None;
+                        }
+                    }
+                    Some(Overlay::InviteUnknown) => {
+                        self.dialogs.invite_unknown.cancel();
+                        if !self.dialogs.invite_unknown.is_open() {
                             self.overlay = None;
                         }
                     }
@@ -2996,6 +3016,10 @@ impl App {
                 }));
                 Task::none()
             }
+            Intent::Invite { room, user, reason } => {
+                self.invite(Invite { room, user, reason });
+                Task::none()
+            }
         }
     }
 
@@ -3085,6 +3109,14 @@ impl App {
         let clean_urls = self.extras.clean_urls_on();
         self.composer.set_clean_urls(clean_urls);
         self.thread_composer.set_clean_urls(clean_urls);
+        // The rules are given again only when they changed (compiled by the extras state).
+        let revision = self.extras.text_rules_revision();
+        if self.text_rules_revision != Some(revision) {
+            self.text_rules_revision = Some(revision);
+            let rules = self.extras.text_rules().to_vec();
+            self.composer.set_text_rules(rules.clone());
+            self.thread_composer.set_text_rules(rules);
+        }
         let anonymise = self.extras.anonymise_uploads_on();
         self.composer.set_anonymise_uploads(anonymise);
         self.thread_composer.set_anonymise_uploads(anonymise);
@@ -3213,7 +3245,88 @@ impl App {
                 }));
                 Task::none()
             }
+            Intent::Invite { room, user, reason } => {
+                self.invite(Invite { room, user, reason });
+                Task::none()
+            }
         }
+    }
+
+    /// Sends `/invite`. With the Preferences switch on, the profile of the person is looked up
+    /// first and the answer comes back to [`Self::answer_invite_check`]; else the invite goes at
+    /// once.
+    fn invite(&mut self, invite: Invite) {
+        if !self.display_prefs.prompt_before_invite_unknown {
+            self.send_invite(invite);
+            return;
+        }
+        let request = RequestId::next();
+        let user = invite.user.clone();
+        if self.send(Command::Rooms(RoomsCmd::GetUserProfile { request, user })) {
+            self.invite_checks.push((request, invite));
+        } else {
+            self.error_toast(t!(
+                "w11-invite-failed",
+                users = invite.user.as_str().to_owned()
+            ));
+        }
+    }
+
+    /// Sends the invite to the core.
+    fn send_invite(&self, invite: Invite) {
+        self.send(Command::Rooms(RoomsCmd::InviteUser {
+            request: RequestId::next(),
+            room: invite.room,
+            user: invite.user,
+            reason: invite.reason,
+        }));
+    }
+
+    /// Applies the core's answer to a profile look-up of `/invite`: the person exists, so the
+    /// invite is sent; the person is not found, so the warning opens; another failure is a toast
+    /// and nothing is sent. Answers to other requests are ignored.
+    fn answer_invite_check(&mut self, event: &Event) {
+        let request = match event {
+            Event::Rooms(RoomsEvt::UserProfile { request, .. }) => *request,
+            Event::Error {
+                request: Some(request),
+                ..
+            } => *request,
+            _ => return,
+        };
+        let Some(index) = self
+            .invite_checks
+            .iter()
+            .position(|(pending, _)| *pending == request)
+        else {
+            return;
+        };
+        let (_, invite) = self.invite_checks.remove(index);
+        match event {
+            Event::Rooms(RoomsEvt::UserProfile { .. }) => self.send_invite(invite),
+            Event::Error {
+                kind: lattice_core::api::ErrorKind::NotFound,
+                ..
+            } => self.warn_unknown_invite(invite),
+            _ => self.error_toast(t!(
+                "w11-invite-failed",
+                users = invite.user.as_str().to_owned()
+            )),
+        }
+    }
+
+    /// Opens the warning about a person whose profile was not found. With another overlay open
+    /// the warning has no place: a toast says the person may not exist, and nothing is sent.
+    fn warn_unknown_invite(&mut self, invite: Invite) {
+        if self.overlay.is_some() {
+            self.error_toast(t!(
+                "w11-invite-unknown",
+                users = invite.user.as_str().to_owned()
+            ));
+            return;
+        }
+        self.dialogs.invite_unknown.open(invite);
+        self.overlay = Some(Overlay::InviteUnknown);
     }
 
     /// Opens the command help dialog (`/help`). With another overlay open, says so in a toast
@@ -4302,6 +4415,11 @@ impl App {
                 return Task::none();
             }
             Finished::Feedback(FeedbackOutcome::Closed) => (Overlay::Feedback, None),
+            Finished::InviteUnknown(InviteUnknownOutcome::Invite(invite)) => {
+                self.send_invite(invite);
+                (Overlay::InviteUnknown, None)
+            }
+            Finished::InviteUnknown(InviteUnknownOutcome::Closed) => (Overlay::InviteUnknown, None),
             Finished::SignOut(SignOutOutcome::Closed) => (Overlay::SignOut, None),
             // Set up key backup first: the sign-out dialog is replaced by the encryption settings.
             Finished::SignOut(SignOutOutcome::SetUpBackup) => {
@@ -4451,6 +4569,13 @@ impl App {
                     .dialog(|m| Message::Dialogs(screens::dialogs::Message::Feedback(m)));
                 modal::modal(base, dialog, Some(Message::CloseOverlay))
             }
+            Some(Overlay::InviteUnknown) => {
+                let dialog = self
+                    .dialogs
+                    .invite_unknown
+                    .dialog(|m| Message::Dialogs(screens::dialogs::Message::InviteUnknown(m)));
+                modal::modal(base, dialog, Some(Message::CloseOverlay))
+            }
             Some(Overlay::SignOut) => {
                 let busy = self.dialogs.sign_out.busy();
                 let dialog = self
@@ -4488,7 +4613,8 @@ impl App {
                     | Overlay::Rageshake
                     | Overlay::Devtools
                     | Overlay::Feedback
-                    | Overlay::SignOut => (String::new(), iced::widget::Space::new().into()),
+                    | Overlay::SignOut
+                    | Overlay::InviteUnknown => (String::new(), iced::widget::Space::new().into()),
                     Overlay::MessageDialog => (
                         self.message_dialogs.title(),
                         self.message_dialogs.view().map(Message::MessageDialogs),
@@ -6800,18 +6926,22 @@ mod tests {
         assert!(!app.composer.prefs().send_typing_notifications);
         assert!(!app.thread_composer.prefs().send_typing_notifications);
         assert!(app.room_list.private_receipts());
+        assert!(app.spaces.private_receipts());
         assert!(app.display_prefs.send_read_receipts);
 
-        // With the account setting off, the room list's mark as read is private too.
+        // With the account setting off, the room list's and the spaces' mark as read are private
+        // too.
         app.display_prefs.send_read_receipts = false;
         app.push_display_prefs();
         assert!(app.room_list.private_receipts());
+        assert!(app.spaces.private_receipts());
         app.display_prefs.send_read_receipts = true;
         let _ = app.update(Message::Core(Event::Extras(ExtrasEvt::Features {
             request: None,
             enabled: Vec::new(),
         })));
         assert!(!app.room_list.private_receipts());
+        assert!(!app.spaces.private_receipts());
         assert!(app.room.prefs().send_read_receipts);
         assert!(app.thread.send_read_receipts());
         assert!(app.composer.prefs().send_typing_notifications);
@@ -6827,6 +6957,7 @@ mod tests {
         assert!(!app.room.prefs().send_typing_notifications);
         assert!(!app.thread_composer.prefs().send_typing_notifications);
         assert!(app.room_list.private_receipts());
+        assert!(app.spaces.private_receipts());
         // The account prefs are kept.
         assert!(app.display_prefs.send_read_receipts);
 
@@ -6837,6 +6968,7 @@ mod tests {
         assert!(app.room.prefs().send_read_receipts);
         assert!(app.room.prefs().send_typing_notifications);
         assert!(!app.room_list.private_receipts());
+        assert!(!app.spaces.private_receipts());
     }
 
     #[test]
@@ -11037,6 +11169,135 @@ mod tests {
             app.dialogs.rageshake.phase(),
             &screens::dialogs::rageshake::Phase::Sent
         );
+    }
+
+    fn invite_for_test() -> Invite {
+        Invite {
+            room: RoomId::from("!design:lattice.test"),
+            user: UserId::from("@ann:lattice.test"),
+            reason: Some("welcome".to_owned()),
+        }
+    }
+
+    fn invite_sent(commands: &[Command]) -> Vec<RoomId> {
+        commands
+            .iter()
+            .filter_map(|command| match command {
+                Command::Rooms(RoomsCmd::InviteUser { room, .. }) => Some(room.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn profile_request(commands: &[Command]) -> RequestId {
+        commands
+            .iter()
+            .find_map(|command| match command {
+                Command::Rooms(RoomsCmd::GetUserProfile { request, .. }) => Some(*request),
+                _ => None,
+            })
+            .expect("a profile look-up is asked")
+    }
+
+    #[test]
+    fn invite_without_the_prompt_sends_the_invite_at_once() {
+        let (mut app, mut endpoint) = shell_with_core();
+        app.display_prefs.prompt_before_invite_unknown = false;
+        app.invite(invite_for_test());
+        let commands = sent(&mut endpoint);
+        assert_eq!(
+            invite_sent(&commands),
+            vec![RoomId::from("!design:lattice.test")]
+        );
+        assert!(app.invite_checks.is_empty());
+    }
+
+    #[test]
+    fn invite_with_the_prompt_looks_the_profile_up_then_invites_a_found_user() {
+        let (mut app, mut endpoint) = shell_with_core();
+        app.display_prefs.prompt_before_invite_unknown = true;
+        app.invite(invite_for_test());
+        let commands = sent(&mut endpoint);
+        assert!(
+            invite_sent(&commands).is_empty(),
+            "nothing is invited before the answer"
+        );
+        let request = profile_request(&commands);
+
+        let _ = app.update(Message::Core(Event::Rooms(RoomsEvt::UserProfile {
+            request,
+            user: UserId::from("@ann:lattice.test"),
+        })));
+        assert_eq!(
+            invite_sent(&sent(&mut endpoint)),
+            vec![RoomId::from("!design:lattice.test")]
+        );
+        assert_eq!(app.overlay, None);
+    }
+
+    #[test]
+    fn invite_with_the_prompt_opens_the_warning_for_a_not_found_user_and_invite_anyway_sends() {
+        let (mut app, mut endpoint) = shell_with_core();
+        app.display_prefs.prompt_before_invite_unknown = true;
+        app.invite(invite_for_test());
+        let request = profile_request(&sent(&mut endpoint));
+
+        let _ = app.update(Message::Core(Event::Error {
+            area: lattice_core::api::Area::Rooms,
+            request: Some(request),
+            kind: lattice_core::api::ErrorKind::NotFound,
+        }));
+        assert_eq!(app.overlay, Some(Overlay::InviteUnknown));
+        assert!(invite_sent(&sent(&mut endpoint)).is_empty());
+
+        let _ = app.update(Message::Dialogs(screens::dialogs::Message::InviteUnknown(
+            screens::dialogs::invite_unknown::Message::InviteAnyway,
+        )));
+        let _ = app.flush();
+        assert_eq!(app.overlay, None);
+        assert_eq!(
+            invite_sent(&sent(&mut endpoint)),
+            vec![RoomId::from("!design:lattice.test")]
+        );
+    }
+
+    #[test]
+    fn invite_warning_cancelled_sends_nothing() {
+        let (mut app, mut endpoint) = shell_with_core();
+        app.display_prefs.prompt_before_invite_unknown = true;
+        app.invite(invite_for_test());
+        let request = profile_request(&sent(&mut endpoint));
+        let _ = app.update(Message::Core(Event::Error {
+            area: lattice_core::api::Area::Rooms,
+            request: Some(request),
+            kind: lattice_core::api::ErrorKind::NotFound,
+        }));
+
+        let _ = app.update(Message::Dialogs(screens::dialogs::Message::InviteUnknown(
+            screens::dialogs::invite_unknown::Message::Close,
+        )));
+        let _ = app.flush();
+        assert_eq!(app.overlay, None);
+        assert!(invite_sent(&sent(&mut endpoint)).is_empty());
+    }
+
+    #[test]
+    fn invite_lookup_failing_for_another_reason_toasts_and_invites_nobody() {
+        let (mut app, mut endpoint) = shell_with_core();
+        app.display_prefs.prompt_before_invite_unknown = true;
+        app.invite(invite_for_test());
+        let request = profile_request(&sent(&mut endpoint));
+        let toasts = app.next_toast_id;
+
+        let _ = app.update(Message::Core(Event::Error {
+            area: lattice_core::api::Area::Rooms,
+            request: Some(request),
+            kind: lattice_core::api::ErrorKind::Network,
+        }));
+        assert_eq!(app.next_toast_id, toasts + 1, "the failure is said");
+        assert_eq!(app.overlay, None);
+        assert!(app.invite_checks.is_empty());
+        assert!(invite_sent(&sent(&mut endpoint)).is_empty());
     }
 
     #[test]

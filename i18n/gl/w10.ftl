@@ -54,3 +54,6 @@ w10-live-ended = Rematou a localización en directo
 w10-live-until = En directo ata { $time }
 w10-live-header = Localización en directo de { $name }
 w10-unmute-room = Non acalar
+w10-spaces-mark-all-read = Marcar todo como lido
+w10-text-replace-delete = Eliminar
+w10-text-replace-add = Engadir

@@ -33,6 +33,9 @@ use crate::widgets::tooltip::{self, Position};
 const EXCERPT_CHARS: usize = 80;
 /// Read receipt avatars shown before the "+N".
 const RECEIPT_AVATARS: usize = 3;
+
+/// The number of readers a read receipt tooltip names before "and N others".
+const RECEIPT_NAMES: usize = 5;
 /// Senders listed in a reaction tooltip before "and N others".
 const REACTION_SENDERS: usize = 5;
 /// Size of the small status icons (shield) in px.
@@ -362,14 +365,26 @@ fn reaction_button<'a>(
 
 /// The tooltip of a reaction: up to five senders, then "and N others".
 pub fn reactions_tooltip(senders: &[UserId]) -> String {
+    names_with_others(senders, REACTION_SENDERS)
+}
+
+/// The tooltip of a read receipt avatar: "Seen by" and the readers, as the reactions list them.
+pub fn receipts_tooltip(readers: &[UserId]) -> String {
+    let names = names_with_others(readers, RECEIPT_NAMES);
+    t!("w11-receipts-seen-by", users = names.as_str())
+}
+
+/// Up to `limit` users by their display names, separated as the list of an element, then "and N
+/// others" for the rest.
+fn names_with_others(users: &[UserId], limit: usize) -> String {
     let separator = t!("w6-deco-separator");
-    let shown: Vec<_> = senders
+    let shown: Vec<_> = users
         .iter()
-        .take(REACTION_SENDERS)
+        .take(limit)
         .map(|user| streamer::name(user.as_str()))
         .collect();
     let list = shown.join(separator.as_str());
-    let more = senders.len().saturating_sub(REACTION_SENDERS);
+    let more = users.len().saturating_sub(limit);
     if more == 0 {
         return list;
     }
@@ -579,12 +594,15 @@ fn thread_card<'a>(
     .into()
 }
 
-/// The read receipts: up to three small avatars, then "+N" for the others, right-aligned.
+/// The read receipts: up to three small avatars, then "+N" for the others, right-aligned. Each
+/// avatar has the tooltip of [`receipts_tooltip`].
 fn receipts<'a>(readers: &[UserId], tokens: &Tokens) -> Element<'a, app::Message> {
     let (shown, more) = receipt_overflow(readers.len());
+    let tip = receipts_tooltip(readers);
     let mut line: Vec<Element<'a, app::Message>> = vec![space().width(Length::Fill).into()];
     for reader in readers.iter().take(shown) {
-        line.push(Avatar::new(reader.as_str(), None).size(avatar::XS).view());
+        let avatar = Avatar::new(reader.as_str(), None).size(avatar::XS).view();
+        line.push(tooltip::tooltip(avatar, &tip, Position::Top));
     }
     if more > 0 {
         line.push(
@@ -758,6 +776,22 @@ mod tests {
         let few = reactions_tooltip(&senders[..2]);
         assert!(few.contains("@u2:x"), "{few}");
         assert!(!few.contains("others"), "{few}");
+    }
+
+    #[test]
+    fn receipts_tooltip_says_seen_by_then_others() {
+        let readers: Vec<UserId> = (1..=7).map(|n| UserId::from(format!("@u{n}:x"))).collect();
+        let tooltip = receipts_tooltip(&readers);
+        assert!(tooltip.starts_with("Seen by "), "{tooltip}");
+        for n in 1..=5 {
+            assert!(tooltip.contains(&format!("@u{n}:x")), "{tooltip}");
+        }
+        assert!(!tooltip.contains("@u6:x"), "{tooltip}");
+        assert!(tooltip.ends_with("and 2 others"), "{tooltip}");
+
+        let one = receipts_tooltip(&readers[..1]);
+        assert!(one.starts_with("Seen by "), "{one}");
+        assert!(!one.contains("others"), "{one}");
     }
 
     #[test]

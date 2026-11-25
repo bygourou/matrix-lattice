@@ -48,3 +48,6 @@ w10-location-failed = Không tìm được vị trí của bạn. Hãy thử l�
 w10-location-timeout = Tìm vị trí của bạn mất quá lâu. Hãy thử lại sau.
 w10-live-stop = Dừng
 w10-unmute-room = Bật tiếng
+w10-spaces-mark-all-read = Đánh dấu tất cả đã đọc
+w10-text-replace-delete = Xoá
+w10-text-replace-add = Thêm
