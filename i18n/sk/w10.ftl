@@ -60,3 +60,6 @@ w10-live-until = Poloha v reálnom čase do { $time }
 w10-live-loading = Načítavanie polohy v reálnom čase…
 w10-live-header = Poloha používateľa { $name } v reálnom čase
 w10-unmute-room = Zrušiť stlmenie
+w10-spaces-mark-all-read = Označiť všetko ako prečítané
+w10-text-replace-delete = Vymazať
+w10-text-replace-add = Pridať

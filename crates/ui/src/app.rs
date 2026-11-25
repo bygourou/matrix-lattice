@@ -446,6 +446,9 @@ pub struct App {
     pub thread_composer: screens::composer::State,
     /// The text revision of each composer (room, thread) last given to the Autocorrect check.
     autocorrect_revisions: [Option<u64>; 2],
+    /// The text replacement rules revision last given to the composers (see
+    /// [`screens::extras::State::text_rules_revision`]).
+    text_rules_revision: Option<u64>,
     /// Whether the display prefs the views hold were adjusted for hiding the activity (see
     /// [`App::ghost_hides_activity`]).
     ghost_applied: bool,
@@ -704,6 +707,7 @@ impl App {
             composer: Default::default(),
             thread_composer: screens::composer::State::for_thread(),
             autocorrect_revisions: [None, None],
+            text_rules_revision: None,
             ghost_applied: false,
             saves: HashSet::new(),
             lightbox: None,
@@ -1105,6 +1109,7 @@ impl App {
         self.search.set_prefs(prefs);
         self.room_list
             .set_private_receipts(!prefs.send_read_receipts);
+        self.spaces.set_private_receipts(!prefs.send_read_receipts);
         self.room_list
             .set_developer_mode(self.display_prefs.developer_mode);
         self.dialogs
@@ -3085,6 +3090,14 @@ impl App {
         let clean_urls = self.extras.clean_urls_on();
         self.composer.set_clean_urls(clean_urls);
         self.thread_composer.set_clean_urls(clean_urls);
+        // The rules are given again only when they changed (compiled by the extras state).
+        let revision = self.extras.text_rules_revision();
+        if self.text_rules_revision != Some(revision) {
+            self.text_rules_revision = Some(revision);
+            let rules = self.extras.text_rules().to_vec();
+            self.composer.set_text_rules(rules.clone());
+            self.thread_composer.set_text_rules(rules);
+        }
         let anonymise = self.extras.anonymise_uploads_on();
         self.composer.set_anonymise_uploads(anonymise);
         self.thread_composer.set_anonymise_uploads(anonymise);
@@ -6800,18 +6813,22 @@ mod tests {
         assert!(!app.composer.prefs().send_typing_notifications);
         assert!(!app.thread_composer.prefs().send_typing_notifications);
         assert!(app.room_list.private_receipts());
+        assert!(app.spaces.private_receipts());
         assert!(app.display_prefs.send_read_receipts);
 
-        // With the account setting off, the room list's mark as read is private too.
+        // With the account setting off, the room list's and the spaces' mark as read are private
+        // too.
         app.display_prefs.send_read_receipts = false;
         app.push_display_prefs();
         assert!(app.room_list.private_receipts());
+        assert!(app.spaces.private_receipts());
         app.display_prefs.send_read_receipts = true;
         let _ = app.update(Message::Core(Event::Extras(ExtrasEvt::Features {
             request: None,
             enabled: Vec::new(),
         })));
         assert!(!app.room_list.private_receipts());
+        assert!(!app.spaces.private_receipts());
         assert!(app.room.prefs().send_read_receipts);
         assert!(app.thread.send_read_receipts());
         assert!(app.composer.prefs().send_typing_notifications);
@@ -6827,6 +6844,7 @@ mod tests {
         assert!(!app.room.prefs().send_typing_notifications);
         assert!(!app.thread_composer.prefs().send_typing_notifications);
         assert!(app.room_list.private_receipts());
+        assert!(app.spaces.private_receipts());
         // The account prefs are kept.
         assert!(app.display_prefs.send_read_receipts);
 
@@ -6837,6 +6855,7 @@ mod tests {
         assert!(app.room.prefs().send_read_receipts);
         assert!(app.room.prefs().send_typing_notifications);
         assert!(!app.room_list.private_receipts());
+        assert!(!app.spaces.private_receipts());
     }
 
     #[test]

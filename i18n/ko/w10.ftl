@@ -61,3 +61,6 @@ w10-live-until = { $time }에 공유 만료
 w10-live-loading = 실시간 위치 불러오는 중…
 w10-live-header = { $name }실시간 위치
 w10-unmute-room = 음소거 끄기
+w10-spaces-mark-all-read = 모두 읽음으로 표시
+w10-text-replace-delete = 삭제
+w10-text-replace-add = 추가

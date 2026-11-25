@@ -13,6 +13,7 @@ use iced::widget::{Column, Row, button, container, mouse_area, text};
 use iced::{Alignment, Border, Element, Length, Padding};
 
 use super::{Item, Kind, Leading, Message, State};
+use crate::screens::extras::streamer;
 use crate::t;
 use crate::theme::Tokens;
 use crate::widgets::avatar::Avatar;
@@ -111,6 +112,19 @@ pub fn row_id(index: usize) -> iced::widget::Id {
     iced::widget::Id::from(format!("autocomplete.row.{index}"))
 }
 
+/// The label and the detail of `item` as they are shown. A user or a room row has a name and an
+/// ID: both are masked in streamer mode. The inserted text is not shown, so it is not masked.
+fn shown_texts(item: &Item) -> (String, String) {
+    if matches!(item.leading, Leading::Avatar { .. }) {
+        (
+            streamer::name(&item.label).into_owned(),
+            streamer::name(&item.detail).into_owned(),
+        )
+    } else {
+        (item.label.clone(), item.detail.clone())
+    }
+}
+
 /// One row: a button that chooses `index`, filled when it is `selected`.
 fn row_button<'a>(
     index: usize,
@@ -136,14 +150,15 @@ fn row_button<'a>(
             );
         }
     }
+    let (label, detail) = shown_texts(item);
     let mut lines = Column::new().push(
-        text(item.label.as_str())
+        text(label)
             .size(tokens.font.size_body_md)
             .color(colours.text_primary),
     );
     if !item.detail.is_empty() {
         lines = lines.push(
-            text(item.detail.as_str())
+            text(detail)
                 .size(tokens.font.size_body_sm)
                 .color(colours.text_secondary),
         );
@@ -217,6 +232,31 @@ mod tests {
         let rows = super::super::MAX_ROWS;
         assert!(sim.find(selector::id(row_id(rows - 1))).is_ok());
         assert!(sim.find(selector::id(row_id(rows))).is_err());
+    }
+
+    #[test]
+    fn streamer_mode_masks_the_names_of_user_rows_only() {
+        let user = Item::new("@alice:x", "alice")
+            .with_detail("@alice:x")
+            .with_leading(Leading::Avatar {
+                id: "@alice:x".to_owned(),
+                name: Some("alice".to_owned()),
+                mxc: None,
+            });
+        let emoji = Item::new(":smile:", ":smile:").with_detail("smile");
+        crate::widgets::avatar::set_streamer_mode(true);
+        let masked = shown_texts(&user);
+        let glyph = shown_texts(&emoji);
+        crate::widgets::avatar::set_streamer_mode(false);
+        assert_eq!(
+            masked,
+            (streamer::MASK.to_owned(), streamer::MASK.to_owned())
+        );
+        assert_eq!(glyph, (":smile:".to_owned(), "smile".to_owned()));
+        assert_eq!(
+            shown_texts(&user),
+            ("alice".to_owned(), "@alice:x".to_owned())
+        );
     }
 
     #[test]

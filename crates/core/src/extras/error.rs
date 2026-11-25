@@ -110,6 +110,13 @@ pub enum ExtrasError {
     /// The SDK refused to read or change the notification mode of a room.
     #[error("notification settings: {0}")]
     NotificationSettings(String),
+    /// A text rule has a pattern or a replacement that is not allowed, or the list is full. The
+    /// reason is a fixed text: it never contains the text of the rule.
+    #[error("invalid text rule: {0}")]
+    InvalidTextRule(&'static str),
+    /// The text rule is unknown to the account (removed, or never added).
+    #[error("text rule not found")]
+    TextRuleNotFound,
 }
 
 impl ExtrasError {
@@ -121,6 +128,7 @@ impl ExtrasError {
             Self::EventUnavailable(_)
             | Self::SubscriptionNotFound
             | Self::ThemeNotFound
+            | Self::TextRuleNotFound
             | Self::RoomNotFound => ErrorKind::NotFound,
             Self::Sdk(err) => sdk_kind(err),
             Self::Http(status) => status_kind(*status),

@@ -63,3 +63,6 @@ w10-live-until = В реальном времени до { $time }
 w10-live-loading = Загрузка местоположения в реальном времени…
 w10-live-header = Местонахождение { $name } в реальном времени
 w10-unmute-room = Вернуть право речи
+w10-spaces-mark-all-read = Отметить всё как прочитанное
+w10-text-replace-delete = Удалить
+w10-text-replace-add = Добавить

@@ -60,3 +60,6 @@ w10-live-until = 即時分享直到 { $time }
 w10-live-loading = 正在載入即時位置…
 w10-live-header = { $name } 的即時位置
 w10-unmute-room = 解除靜音
+w10-spaces-mark-all-read = 全部標示為已讀
+w10-text-replace-delete = 刪除
+w10-text-replace-add = 新增

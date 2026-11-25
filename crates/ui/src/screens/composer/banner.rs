@@ -5,6 +5,7 @@ use iced::{Alignment, Element, Length, Padding};
 
 use super::{BOX_BORDER, Message, Mode};
 use crate::app;
+use crate::screens::extras::streamer;
 use crate::t;
 use crate::theme;
 use crate::widgets::icon::{self, Icon};
@@ -20,7 +21,10 @@ pub fn view(mode: &Mode) -> Option<Element<'_, app::Message>> {
         Mode::Reply {
             sender, excerpt, ..
         } => (
-            t!("w6-composer-replying-to", name = sender.as_str()),
+            t!(
+                "w6-composer-replying-to",
+                name = streamer::name(sender.as_str()).into_owned()
+            ),
             Some(excerpt.as_str()),
         ),
         Mode::Edit { .. } => (t!("w6-composer-editing"), None),
@@ -49,7 +53,7 @@ pub fn view(mode: &Mode) -> Option<Element<'_, app::Message>> {
     .width(Length::Fill);
     if let Some(excerpt) = excerpt.filter(|excerpt| !excerpt.is_empty()) {
         labels = labels.push(
-            text(excerpt.to_owned())
+            text(streamer::preview(excerpt).into_owned())
                 .size(tokens.font.size_root)
                 .color(colors.text_secondary),
         );

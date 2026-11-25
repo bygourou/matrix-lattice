@@ -50,6 +50,18 @@ pub enum RoomsCmd {
         /// when `unread` is `true`.
         private: bool,
     },
+    /// Marks every unread room of `scope` as read: the joined, non-space, non-hidden rooms that
+    /// have unread messages, highlights or an unread flag. Home ignores `show_all_rooms` (every
+    /// room is in scope). Rooms that fail are skipped, and the first failure is reported after
+    /// the others are done. `private` as in [`RoomsCmd::SetUnread`].
+    MarkAllRead {
+        /// Request answered by [`RoomsEvt::ActionDone`].
+        request: RequestId,
+        /// The rooms to mark: Home, or one space with its descendants.
+        scope: SpaceScope,
+        /// `true` sends private read receipts, `false` public ones.
+        private: bool,
+    },
     /// Leaves a room.
     Leave {
         /// Request answered by [`RoomsEvt::ActionDone`].
