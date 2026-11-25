@@ -128,6 +128,7 @@ w11-preferences-section-general = Ĝeneralaj
 w11-preferences-prompt-invite = Averti antaŭ ol sendi invitojn al eble nevalidaj Matrix-identigiloj
 w11-sidebar-home-title = Hejmo
 w11-sidebar-all-rooms = Montri ĉiujn ĉambrojn
+w11-composer-save = Konservi
 w11-composer-format-bold = Grase
 w11-composer-format-italics = Kursive
 w11-composer-format-strikethrough = Trastrekite

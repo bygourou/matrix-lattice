@@ -32,7 +32,9 @@ use super::select::{
     Pos, Selection, clamp, copy_text, select_all, select_block, selected_text, word_at,
 };
 use super::view::Target;
+use crate::t;
 use crate::theme::{Tokens, fonts};
+use crate::widgets::avatar;
 
 /// Width of the bar that marks a block quote, in logical pixels. A fixed rule, not a token
 /// (the tokens have no border of this width): it is a hairline, the same weight as the separator.
@@ -164,6 +166,16 @@ struct Piece {
     line_height: f32,
     /// The image drawn over the span: a custom emoji.
     image: Option<Handle>,
+    /// The avatar drawn over the span: a pill's.
+    badge: Option<Badge>,
+}
+
+/// The avatar of a pill: a circle of `background` over the span of the pill, with its initials
+/// (`paragraph`) drawn in `foreground`, centred.
+struct Badge {
+    background: Color,
+    foreground: Color,
+    paragraph: Paragraph,
 }
 
 /// Where each row and each code block is, relative to the widget. Rebuilt by every layout.
@@ -382,6 +394,20 @@ impl<M> Widget<M, Theme, Renderer> for DocWidget<'_, M> {
                         emoji_box(shifted(at, *region)),
                         clip,
                     );
+                }
+            }
+
+            // A pill avatar is a circle over its placeholder, with the initials centred in it.
+            for (span, piece) in build.pieces.iter().enumerate() {
+                let Some(badge) = piece.badge.as_ref() else {
+                    continue;
+                };
+                for region in build.regions.get(span).into_iter().flatten() {
+                    let circle = emoji_box(shifted(at, *region));
+                    fill(renderer, circle, badge.background, circle.width / 2.0);
+                    let size = badge.paragraph.min_bounds();
+                    let corner = circle.center() - Vector::new(size.width / 2.0, size.height / 2.0);
+                    renderer.fill_paragraph(&badge.paragraph, corner, badge.foreground, clip);
                 }
             }
 
@@ -1066,16 +1092,31 @@ fn spans_of<'r>(
             } => images.get(mxc).cloned(),
             _ => None,
         };
+        // A toggle is drawn with its label, and a pill avatar with a badge over its placeholder:
+        // each is one span, never split by a cut.
+        let label = match &run.role {
+            Role::Toggle { expanded, .. } => Some(toggle_label(*expanded)),
+            _ => None,
+        };
+        let mut badge = match &run.role {
+            Role::PillAvatar { id, name, .. } => Some(badge_of(t, id, name)),
+            _ => None,
+        };
+        let whole = label.is_some() || badge.is_some();
         let mut from = start;
         let inside = cuts
             .iter()
             .copied()
-            .filter(|cut| *cut > start && *cut < end);
+            .filter(|cut| !whole && *cut > start && *cut < end);
         for to in inside.chain(std::iter::once(end)) {
+            let fragment = match &label {
+                Some(label) => Some(Span::new(label.clone())),
+                None => run.text.get(from - start..to - start).map(Span::new),
+            };
             if to > from
-                && let Some(text) = run.text.get(from - start..to - start)
+                && let Some(text) = fragment
             {
-                let mut span = Span::new(text)
+                let mut span = text
                     .size(size)
                     .font(attr.font)
                     .color(glyph_color(&run.role, attr.color))
@@ -1098,6 +1139,7 @@ fn spans_of<'r>(
                     size,
                     line_height: line_height(size),
                     image: image.clone(),
+                    badge: badge.take(),
                 });
             }
             from = to;
@@ -1120,7 +1162,7 @@ fn glyph_color(role: &Role, color: Color) -> Color {
 /// How a run is drawn and what a click on it does. A line of code is drawn with its syntax
 /// colours and no link.
 fn attr_of(t: &Tokens, row: &Row, run: &Run) -> Attr {
-    if row.code.is_some() {
+    if row.code.is_some() && !matches!(run.role, Role::Toggle { .. }) {
         return Attr {
             font: Font::MONOSPACE,
             color: token_color(t, run.token),
@@ -1151,13 +1193,21 @@ fn attr_of(t: &Tokens, row: &Row, run: &Run) -> Attr {
             strike,
             target: Some(Target::Href(href.clone())),
         },
-        Role::Pill(href) => Attr {
+        Role::Pill(href) | Role::PillAvatar { href, .. } => Attr {
             font: font_of(t, &Style::default(), true),
             color: t.colors.text_primary,
             background: Some(t.colors.bg_accent_subtle),
             underline: false,
             strike: false,
             target: Some(Target::Href(href.clone())),
+        },
+        Role::Toggle { id, .. } => Attr {
+            font: font_of(t, &Style::default(), false),
+            color: t.colors.text_link_external,
+            background: None,
+            underline: true,
+            strike: false,
+            target: Some(Target::CodeToggle(*id)),
         },
         Role::Hidden(id) => Attr {
             font: plain_font,
@@ -1175,6 +1225,45 @@ fn attr_of(t: &Tokens, row: &Row, run: &Run) -> Attr {
             strike: false,
             target: None,
         },
+    }
+}
+
+/// The label of a code block's toggle: "Collapse" while the block is expanded, else "Expand".
+fn toggle_label(expanded: bool) -> String {
+    if expanded {
+        t!("w6-tile-collapse")
+    } else {
+        t!("w6-tile-expand")
+    }
+}
+
+/// The avatar of a pill of the matrix id `id` and the label `name`: its initials, on the
+/// decorative colour the id picks, as the member avatars are drawn.
+fn badge_of(t: &Tokens, id: &str, name: &str) -> Badge {
+    let initials = avatar::initials(id, Some(name));
+    let (background, foreground) = avatar::decorative_pair(t, avatar::colour_index(id));
+    let paragraph = <Paragraph as text::Paragraph>::with_text(text::Text {
+        content: &initials,
+        bounds: Size::new(f32::INFINITY, f32::INFINITY),
+        size: Pixels(t.font.size_body_xs),
+        line_height: LineHeight::default(),
+        font: font_of(
+            t,
+            &Style {
+                bold: true,
+                ..Style::default()
+            },
+            false,
+        ),
+        align_x: text::Alignment::Default,
+        align_y: iced::alignment::Vertical::Top,
+        shaping: Shaping::Advanced,
+        wrapping: Wrapping::None,
+    });
+    Badge {
+        background,
+        foreground,
+        paragraph,
     }
 }
 
@@ -1370,7 +1459,7 @@ fn font_of(t: &Tokens, style: &Style, bold: bool) -> Font {
 mod tests {
     use super::*;
 
-    use super::super::flow::flatten;
+    use super::super::flow::{EMOJI_PLACEHOLDER, Look, flatten, flatten_look};
     use super::super::model::{Block, Doc, Inline};
 
     #[test]
@@ -1473,5 +1562,99 @@ mod tests {
         let one_line = state.geometry.height;
         doc.prepare(&mut state, 60.0);
         assert!(state.geometry.height > one_line);
+    }
+
+    /// The pieces of the first row of a paragraph holding a user pill, drawn with `look`.
+    fn pill_pieces(look: Look) -> Vec<Piece> {
+        let pill = Block::Paragraph(vec![
+            Inline::Pill {
+                kind: super::super::model::PillKind::User,
+                label: "Alice".to_owned(),
+                href: "https://matrix.to/#/@alice:example.org".to_owned(),
+            },
+            Inline::Text {
+                text: " hi".to_owned(),
+                style: Style::default(),
+                link: None,
+                spoiler: None,
+            },
+        ]);
+        let flow = flatten_look(
+            &Doc::new(vec![pill], 0),
+            &|_| false,
+            &|_| false,
+            &|_| false,
+            look,
+        );
+        spans_of(
+            &Tokens::default(),
+            &flow.rows[0],
+            &[],
+            14.0,
+            &BTreeMap::new(),
+        )
+        .1
+    }
+
+    #[test]
+    fn a_pill_avatar_is_a_badge_over_its_placeholder_when_the_switch_is_on() {
+        let pieces = pill_pieces(Look::default());
+        let badge = pieces[0].badge.as_ref().expect("the avatar of the pill");
+        assert_eq!(pieces[0].range, 0..EMOJI_PLACEHOLDER.len());
+        let tokens = Tokens::default();
+        let (background, foreground) =
+            avatar::decorative_pair(&tokens, avatar::colour_index("@alice:example.org"));
+        assert_eq!(badge.background, background);
+        assert_eq!(badge.foreground, foreground);
+        // The label of the pill follows its avatar, and carries no badge.
+        assert!(pieces[1].badge.is_none());
+        assert_eq!(
+            pieces[1].target,
+            Some(Target::Href(
+                "https://matrix.to/#/@alice:example.org".to_owned()
+            ))
+        );
+    }
+
+    #[test]
+    fn no_pill_has_an_avatar_when_the_switch_is_off() {
+        let look = Look {
+            pill_avatar: false,
+            ..Look::default()
+        };
+        assert!(pill_pieces(look).iter().all(|piece| piece.badge.is_none()));
+    }
+
+    #[test]
+    fn a_toggle_is_drawn_with_its_label_and_clicks_its_block() {
+        let code = Block::Code {
+            language: None,
+            text: (1..=6)
+                .map(|n| format!("line {n}"))
+                .collect::<Vec<_>>()
+                .join("\n"),
+            highlight: None,
+        };
+        let look = Look {
+            collapse_code: true,
+            ..Look::default()
+        };
+        let flow = flatten_look(
+            &Doc::new(vec![code], 0),
+            &|_| false,
+            &|_| false,
+            &|_| false,
+            look,
+        );
+        let toggle_row = flow.rows.last().expect("the toggle row");
+        let Some(Role::Toggle { id, expanded }) = toggle_row.runs.first().map(|run| &run.role)
+        else {
+            panic!("the last row is the toggle");
+        };
+        assert!(!expanded);
+        let (spans, pieces) = spans_of(&Tokens::default(), toggle_row, &[], 14.0, &BTreeMap::new());
+        assert_eq!(&*spans[0].text, toggle_label(false));
+        assert_eq!(pieces[0].target, Some(Target::CodeToggle(*id)));
+        assert_ne!(toggle_label(true), toggle_label(false));
     }
 }

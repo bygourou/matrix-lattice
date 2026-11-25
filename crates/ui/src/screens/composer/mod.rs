@@ -335,6 +335,9 @@ enum CommandError {
     Invalid(String),
     /// The text replacement rules left nothing to send: the text is kept, as typed.
     RulesLeftNothing,
+    /// An edit was asked while files are attached: the files would go out with the edit, so the
+    /// edit does not start.
+    EditWithAttachments,
 }
 
 /// Screen messages.
@@ -437,6 +440,13 @@ pub enum Intent {
     PickRoomAvatar(RoomId),
     /// `/roomavatar <mxc://...>` was sent: the app sets the `mxc://` URL as the avatar of the room.
     SetRoomAvatarUrl { room: RoomId, url: MxcUri },
+    /// `/invite <@user:server> [reason]` was sent: the app invites the person to the room, after a
+    /// look-up of the profile when the Preferences ask for it.
+    Invite {
+        room: RoomId,
+        user: UserId,
+        reason: Option<String>,
+    },
     /// A message for the user (an attachment was refused, or cannot be sent in a thread): the
     /// app shows it as a toast.
     Notify(String),
@@ -932,7 +942,11 @@ impl State {
         let TimelineContent::Message(content) = &event.content else {
             return Task::none();
         };
-        if !event.can_edit || self.room.is_none() || !self.editor.attachments().is_empty() {
+        if !event.can_edit || self.room.is_none() {
+            return Task::none();
+        }
+        if !self.editor.attachments().is_empty() {
+            self.command_error = Some(CommandError::EditWithAttachments);
             return Task::none();
         }
         self.mode = Mode::Edit {
@@ -1360,7 +1374,7 @@ impl State {
             .push(composer_box(contents));
 
         let mut stack = Column::new().spacing(spacing);
-        if let Some(banner) = banner::view(&self.mode) {
+        if let Some(banner) = banner::view(&self.mode, can_send) {
             stack = stack.push(banner);
         }
         if let Some(error) = self.command_error_view() {
@@ -1497,6 +1511,7 @@ impl State {
                 t!("w11-composer-invalid-command", usage = usage.as_str())
             }
             CommandError::RulesLeftNothing => t!("w10-composer-rules-left-nothing"),
+            CommandError::EditWithAttachments => t!("w11-composer-edit-attachments"),
         };
         line = line.push(
             text(message)
@@ -2181,6 +2196,14 @@ impl State {
                 self.intents.push(Intent::SetRoomAvatarUrl {
                     room: room.clone(),
                     url,
+                });
+                body.clear();
+            }
+            Some(Slash::Invite { user, reason }) => {
+                self.intents.push(Intent::Invite {
+                    room: room.clone(),
+                    user,
+                    reason,
                 });
                 body.clear();
             }
@@ -3169,6 +3192,16 @@ mod tests {
         assert_eq!(*kind, TextKind::Text);
         assert_eq!(state.mode, Mode::Normal);
         assert!(state.editor.is_empty());
+    }
+
+    #[test]
+    fn edit_with_pending_attachment_shows_a_notice_and_does_not_start() {
+        let mut state = open();
+        let _ = state.add_attachment(Attachment::new("a.txt", "text/plain", vec![1]));
+        let _ = state.edit(&event("$own", "@em:example.org", "Fine", true));
+        assert_eq!(state.mode, Mode::Normal);
+        assert_eq!(state.command_error, Some(CommandError::EditWithAttachments));
+        assert!(state.command_error_view().is_some());
     }
 
     #[test]

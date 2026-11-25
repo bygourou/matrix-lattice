@@ -118,6 +118,9 @@ impl PageView for RichTextPage {
                 self.log.push(format!("spoiler {id} revealed"));
                 self.revealed.insert(*id);
             }
+            Target::CodeToggle(id) => {
+                self.log.push(format!("code block {id} toggled"));
+            }
         }
     }
 

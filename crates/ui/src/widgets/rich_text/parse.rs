@@ -1098,7 +1098,7 @@ fn is_trailing_url_char(ch: char) -> bool {
 
 /// The kind and target id of a matrix.to link to a user, a room or an event:
 /// `https://matrix.to/#/<id>[/<event>][?via=...]`. `None` for any other link.
-fn matrix_to_target(href: &str) -> Option<(PillKind, String)> {
+pub(super) fn matrix_to_target(href: &str) -> Option<(PillKind, String)> {
     let rest = href.strip_prefix("https://matrix.to/#/")?;
     let path = rest.split('?').next()?;
     // The path is split on its raw `/`, then each part is decoded: an escaped `%2F` inside a
