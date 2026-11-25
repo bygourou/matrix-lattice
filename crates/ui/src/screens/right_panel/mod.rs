@@ -30,6 +30,7 @@ use lattice_core::api::{
     Command, Event, EventId, ListDiff, RequestId, RoomId, TimelineCmd, TimelineEvt, UserId,
 };
 
+use crate::screens::extras::streamer;
 use crate::t;
 use crate::theme::{self, fonts};
 use crate::widgets::button;
@@ -869,7 +870,7 @@ impl State {
             Page::Summary => t!("w6-room-info"),
             Page::People => t!("w6-panel-people"),
             Page::Member(user) => match self.members.iter().find(|m| &m.id == user) {
-                Some(member) => display_name(member).to_owned(),
+                Some(member) => streamer::name(display_name(member)).into_owned(),
                 None => t!("w6-panel-people"),
             },
             Page::Pinned => t!("w6-panel-pinned"),

@@ -14,6 +14,7 @@ use lattice_core::api::rooms::{RoomListFilter, RoomListQuery, RoomSort};
 use super::{Intent, Message};
 use crate::app;
 use crate::keymap::{self, Action};
+use crate::screens::extras::streamer;
 use crate::t;
 use crate::theme::{self, fonts};
 use crate::widgets::accessible;
@@ -214,7 +215,7 @@ pub fn view<'a>(
         tooltip::tooltip(compose_trigger, &compose_label, Position::Bottom)
     };
 
-    let title = text(title)
+    let title = text(streamer::name(&title).into_owned())
         .size(tokens.font.size_heading_sm)
         .font(fonts::weight(tokens.font.weight_semibold))
         .color(tokens.colors.text_primary)

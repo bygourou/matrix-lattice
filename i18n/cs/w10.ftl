@@ -60,3 +60,4 @@ w10-live-ended = Sdílení polohy živě skončilo
 w10-live-until = Živě do { $time }
 w10-live-loading = Načítání polohy živě…
 w10-live-header = Poloha { $name } živě
+w10-unmute-room = Povolit

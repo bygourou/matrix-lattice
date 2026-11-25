@@ -14,6 +14,7 @@ use iced::{Element, Length};
 use lattice_core::api::rooms::{RoomPreviewInfo, RoomsCmd, RoomsEvt};
 use lattice_core::api::{Command, ErrorKind, Event, RequestId, RoomId};
 
+use crate::screens::extras::streamer;
 use crate::t;
 use crate::theme::{self, fonts};
 use crate::widgets::avatar::{self, Avatar};
@@ -232,7 +233,7 @@ impl State {
             .width(Length::Fill)
             .push(avatar)
             .push(
-                text(name)
+                text(streamer::name(&name).into_owned())
                     .size(tokens.font.size_heading_sm)
                     .font(fonts::weight(tokens.font.weight_semibold))
                     .color(colors.text_primary),

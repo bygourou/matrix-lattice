@@ -104,6 +104,12 @@ pub enum ExtrasError {
     /// value.
     #[error("invalid choice: {0}")]
     InvalidChoice(&'static str),
+    /// The room is unknown to the logged-in client, so its notification mode cannot be read or set.
+    #[error("room not found")]
+    RoomNotFound,
+    /// The SDK refused to read or change the notification mode of a room.
+    #[error("notification settings: {0}")]
+    NotificationSettings(String),
 }
 
 impl ExtrasError {
@@ -112,9 +118,10 @@ impl ExtrasError {
         match self {
             Self::NoAccount | Self::GifKeyMissing => ErrorKind::Auth,
             Self::Unreadable(_) | Self::KeyMissing | Self::NotDecrypted => ErrorKind::Crypto,
-            Self::EventUnavailable(_) | Self::SubscriptionNotFound | Self::ThemeNotFound => {
-                ErrorKind::NotFound
-            }
+            Self::EventUnavailable(_)
+            | Self::SubscriptionNotFound
+            | Self::ThemeNotFound
+            | Self::RoomNotFound => ErrorKind::NotFound,
             Self::Sdk(err) => sdk_kind(err),
             Self::Http(status) => status_kind(*status),
             Self::Network(_) => ErrorKind::Network,
@@ -270,6 +277,20 @@ mod tests {
         assert_eq!(
             err.kind(),
             ErrorKind::Other("invalid theme: a bundled theme cannot be deleted".into())
+        );
+    }
+
+    #[test]
+    fn unknown_room_maps_to_not_found() {
+        assert_eq!(ExtrasError::RoomNotFound.kind(), ErrorKind::NotFound);
+    }
+
+    #[test]
+    fn notification_settings_failure_maps_to_other() {
+        let kind = ExtrasError::NotificationSettings("refused".into()).kind();
+        assert_eq!(
+            kind,
+            ErrorKind::Other("notification settings: refused".into())
         );
     }
 

@@ -19,6 +19,7 @@ use iced::{Element, Length, Subscription, Task, widget};
 use lattice_core::api::rooms::{DirectoryRoom, RoomsCmd, RoomsEvt};
 use lattice_core::api::{Command, Event, ListDiff, MxcUri, RequestId, RoomId};
 
+use crate::screens::extras::streamer;
 use crate::t;
 use crate::theme::{self, fonts};
 use crate::widgets::avatar::{self, Avatar};
@@ -722,7 +723,7 @@ fn row_view<'a>(
         .mxc(entry.avatar.as_ref())
         .size(avatar::MD)
         .view();
-    let name = text(entry.name.clone())
+    let name = text(streamer::name(&entry.name).into_owned())
         .size(tokens.font.size_body_md)
         .font(fonts::weight(tokens.font.weight_semibold))
         .color(colors.text_primary)

@@ -11,6 +11,7 @@ use lattice_core::api::rooms::Member;
 use lattice_core::api::timeline::{MessageKind, RoomFile};
 
 use super::{ICON_SIZE, Kind, Message, Paged, display_name, divided, is_last, paged_footer};
+use crate::screens::extras::streamer;
 use crate::t;
 use crate::theme;
 use crate::widgets::icon::{self, Icon};
@@ -137,7 +138,7 @@ fn row_view<'a>(file: &'a RoomFile, members: &'a [Member]) -> Element<'a, Messag
         text(name_of(file))
             .size(tokens.font.size_body_md)
             .color(colors.text_primary),
-        text(sender)
+        text(streamer::name(sender).into_owned())
             .size(tokens.font.size_body_sm)
             .color(colors.text_secondary),
     ]

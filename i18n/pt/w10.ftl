@@ -59,3 +59,4 @@ w10-live-ended = A localização em direto terminou
 w10-live-until = Ao vivo até { $time }
 w10-live-loading = Carregando localização ao vivo...
 w10-live-header = localização ao vivo de { $name }
+w10-unmute-room = Tirar do mudo

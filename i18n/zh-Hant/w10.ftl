@@ -59,3 +59,4 @@ w10-live-ended = 即時位置已結束
 w10-live-until = 即時分享直到 { $time }
 w10-live-loading = 正在載入即時位置…
 w10-live-header = { $name } 的即時位置
+w10-unmute-room = 解除靜音

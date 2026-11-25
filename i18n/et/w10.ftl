@@ -60,3 +60,4 @@ w10-live-ended = Reaalajas asukoha jagamine on lõppenud
 w10-live-until = Kuvamine toimib kuni { $time }
 w10-live-loading = Reaalajas asukoht on laadimisel…
 w10-live-header = { $name } asukoht reaalajas
+w10-unmute-room = Eemalda summutamine

@@ -49,3 +49,4 @@ w10-location-not-available = Sijainti ei ole saatavilla
 w10-location-failed = Sijaintisi noutaminen epäonnistui. Yritä myöhemmin uudelleen.
 w10-location-timeout = Sijaintisi noutaminen aikakatkaistiin. Yritä myöhemmin uudelleen.
 w10-live-stop = Pysäytä
+w10-unmute-room = Poista mykistys

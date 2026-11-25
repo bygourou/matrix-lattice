@@ -24,6 +24,7 @@ use lattice_core::api::{Command, Event, ListDiff, RequestId, RoomId};
 
 use crate::app;
 use crate::extensions::{ExtCtx, Extensions, MenuItem, RoomListTarget, RoomTarget};
+use crate::screens::extras::streamer;
 use crate::t;
 use crate::widgets::menu::{self, ContextMenuState, Item, Menu};
 use crate::widgets::modal;
@@ -553,7 +554,10 @@ fn menu_entries(
 
 /// The leave confirmation for the room called `name`. Its buttons: Cancel, then Leave.
 fn leave_dialog<'a>(name: &str) -> modal::Dialog<'a, app::Message> {
-    let body = text(t!("w6-room-list-leave-body", room = name));
+    let body = text(t!(
+        "w6-room-list-leave-body",
+        room = streamer::name(name).into_owned()
+    ));
     modal::Dialog::new(t!("w6-room-list-leave-title"), body)
         .secondary(
             t!("w6-room-list-cancel"),

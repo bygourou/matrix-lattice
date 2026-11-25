@@ -59,3 +59,4 @@ w10-live-ended = Vendndodhja “live” përfundoi
 w10-live-until = “Live” deri më { $time }
 w10-live-loading = Po ngarkohet vendndodhje “live”…
 w10-live-header = Vendndodhje aty për aty e { $name }
+w10-unmute-room = Ktheji zërin

@@ -62,3 +62,4 @@ w10-live-ended = Élő pozíciómegosztás befejezve
 w10-live-until = Élő eddig: { $time }
 w10-live-loading = Élő földrajzi helyzet betöltése…
 w10-live-header = { $name } élő földrajzi helyzete
+w10-unmute-room = Némítás visszavonása

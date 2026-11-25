@@ -59,3 +59,4 @@ w10-live-ended = Live-placering afsluttet
 w10-live-until = Live indtil { $time }
 w10-live-loading = Indlæser live-placering...
 w10-live-header = { $name }'s live placering
+w10-unmute-room = Slå lyden til

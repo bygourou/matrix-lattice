@@ -197,6 +197,7 @@ mod tests {
     fn some_enabled_loads_the_stored_set() {
         let out = dump("some_enabled");
         assert!(out.contains("Apply and stack custom themes"), "{out}");
+        assert!(out.contains("Streamer mode"), "{out}");
         assert!(!out.contains("Loading…"), "{out}");
     }
 

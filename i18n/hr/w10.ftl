@@ -62,3 +62,4 @@ w10-live-ended = Prikaz lokacije uživo je završio
 w10-live-until = Uživo do { $time }
 w10-live-loading = U tijeku je učitavanje lokacije uživo…
 w10-live-header = Lokacija uživo od { $name }
+w10-unmute-room = Uključi zvuk
