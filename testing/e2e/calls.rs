@@ -20,6 +20,8 @@ use livekit::webrtc::audio_stream::native::NativeAudioStream;
 use matrix_sdk::Client;
 use matrix_sdk::config::SyncSettings;
 use matrix_sdk::ruma::OwnedRoomId;
+use matrix_sdk::ruma::events::AnyToDeviceEvent;
+use matrix_sdk::ruma::serde::Raw;
 
 use crate::harness::{STEP, homeserver};
 
@@ -140,8 +142,13 @@ async fn spike_lattice_joins_element_call() {
                     .expect("LATTICE_SPIKE_WAIT_SECS is a number of seconds")
             });
 
-    // 1. Alice logs in and finds the room.
+    // 1. Alice logs in and finds the room. 8.3 groundwork: every to-device event alice receives
+    // (decrypted when it was Olm-encrypted) is printed, to learn Element Call's key transport.
+    // Test server only: the payload holds call keys.
     let client = login_alice().await;
+    client.add_event_handler(|event: Raw<AnyToDeviceEvent>| async move {
+        println!("SPIKE to-device {}", event.json().get());
+    });
     let room = sync_until_room(&client).await;
     let room_id = room.room_id().to_string();
     let user_id = client.user_id().expect("logged in").to_string();
@@ -181,6 +188,13 @@ async fn spike_lattice_joins_element_call() {
     membership::send_membership(&room, &state_key, content)
         .await
         .expect("the join membership is sent");
+    // Keep syncing during the call, so to-device messages (call keys) keep arriving.
+    let syncing = tokio::spawn({
+        let client = client.clone();
+        async move {
+            let _ = client.sync(SyncSettings::default()).await;
+        }
+    });
 
     // 4. Connect to the SFU, unencrypted.
     let (lk_room, mut events) =
@@ -280,6 +294,7 @@ async fn spike_lattice_joins_element_call() {
         .expect("the leave membership is sent");
     lk_room.close().await.expect("the LiveKit room closes");
     pump.abort();
+    syncing.abort();
     // Throwaway device: log it out on the server.
     client
         .logout()

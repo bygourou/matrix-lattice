@@ -8,6 +8,7 @@ pub mod membership;
 
 mod call;
 mod delayed;
+mod incoming;
 mod watch;
 
 #[cfg(test)]
@@ -25,10 +26,11 @@ use tracing::debug;
 pub use error::CallsError;
 
 use crate::api::calls::CallIntent;
-use crate::api::{Area, CallsCmd, CallsEvt, Event, RequestId, RoomId};
+use crate::api::{Area, CallsCmd, CallsEvt, Event, EventId, RequestId, RoomId};
 use crate::ctx::{AreaHandler, CoreCtx};
 
 use call::Slot;
+use incoming::{Incoming, Slots};
 use membership::now_ms;
 use watch::Watch;
 
@@ -42,7 +44,10 @@ pub struct CallsHandler {
     watches: Arc<Mutex<BTreeMap<RoomId, Watch>>>,
     /// Slots by room. A slot holds the call this device is in there. Shared with the client-change
     /// task, which ends the calls.
-    slots: Arc<Mutex<BTreeMap<RoomId, Arc<Slot>>>>,
+    slots: Slots,
+    /// The incoming-call handler of the current client, if one is logged in. Replaced when the
+    /// client changes: the rings shown with the old one end without a message.
+    incoming: Arc<Mutex<Option<Incoming>>>,
     /// Numbers the joins, so a disconnect only ends the call it was started for.
     generation: AtomicU64,
 }
@@ -59,9 +64,17 @@ impl AreaHandler for CallsHandler {
     fn start(&self, ctx: &CoreCtx) {
         let watches = Arc::clone(&self.watches);
         let slots = Arc::clone(&self.slots);
+        let incoming = Arc::clone(&self.incoming);
+        register_incoming(ctx, &incoming, Arc::clone(&slots));
+        let task_ctx = ctx.clone();
         let mut changes = ctx.client_changes();
         let task = tokio::spawn(async move {
             while changes.changed().await.is_ok() {
+                // The rings of the old client end silently: its handler is dropped first.
+                incoming
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .take();
                 // The watches belong to the client they were started with: a new client, or none
                 // after a logout, drops them.
                 watches
@@ -83,6 +96,7 @@ impl AreaHandler for CallsHandler {
                         debug!("cannot end a call of the previous client: {err}");
                     }
                 }
+                register_incoming(&task_ctx, &incoming, Arc::clone(&slots));
             }
         });
         ctx.replace_task(TASK_KEY, task.abort_handle());
@@ -99,6 +113,11 @@ impl AreaHandler for CallsHandler {
                 intent,
             } => self.join(ctx, request, room, intent).await,
             CallsCmd::Leave { request, room } => self.leave(ctx, request, room).await,
+            CallsCmd::Decline {
+                request,
+                room,
+                notification,
+            } => self.decline(ctx, request, room, notification).await,
         }
     }
 }
@@ -146,6 +165,8 @@ impl CallsHandler {
                 Err(err) => return ctx.error(Area::Calls, Some(request), err.kind()),
             }
         }
+        // This device is in the call now: the rings of the room are over.
+        self.with_incoming(|incoming| incoming.end_room(&room_id));
         ctx.emit(Event::Calls(CallsEvt::Joined {
             request,
             room: room_id,
@@ -170,11 +191,58 @@ impl CallsHandler {
         }));
     }
 
+    /// Declines the ring `notification` of `room`: the decline is sent to the room, the ring ends if
+    /// it is shown, then the answer. A failed send is answered with its error, and the ring stays.
+    async fn decline(
+        &self,
+        ctx: &CoreCtx,
+        request: RequestId,
+        room_id: RoomId,
+        notification: EventId,
+    ) {
+        let Some(client) = ctx.client() else {
+            return ctx.error(Area::Calls, Some(request), CallsError::NotLoggedIn.kind());
+        };
+        let room = match known_room(&client, &room_id) {
+            Ok(room) => room,
+            Err(err) => return ctx.error(Area::Calls, Some(request), err.kind()),
+        };
+        if let Err(err) = incoming::send_decline(&room, &notification).await {
+            return ctx.error(Area::Calls, Some(request), err.kind());
+        }
+        self.with_incoming(|incoming| incoming.end(&notification));
+        ctx.emit(Event::Calls(CallsEvt::Declined {
+            request,
+            room: room_id,
+        }));
+    }
+
+    /// Runs `f` on the incoming-call handler, when one is registered.
+    fn with_incoming(&self, f: impl FnOnce(&Incoming)) {
+        if let Some(incoming) = self
+            .incoming
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_ref()
+        {
+            f(incoming);
+        }
+    }
+
     /// The slot of `room_id`, created on first use.
     fn slot(&self, room_id: &RoomId) -> Arc<Slot> {
         let mut slots = self.slots.lock().unwrap_or_else(PoisonError::into_inner);
         Arc::clone(slots.entry(room_id.clone()).or_default())
     }
+}
+
+/// Registers the incoming-call handler of the client in `ctx`, replacing the one in `slot`. With no
+/// client, `slot` is left empty.
+fn register_incoming(ctx: &CoreCtx, slot: &Mutex<Option<Incoming>>, slots: Slots) {
+    let incoming = ctx
+        .client()
+        .and_then(|client| incoming::start(ctx, &client, slots, Arc::new(now_ms)));
+    *slot.lock().unwrap_or_else(PoisonError::into_inner) = incoming;
 }
 
 /// The room of `room_id` in the client, or an error when the client does not know it.
