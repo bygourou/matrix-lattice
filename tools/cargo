@@ -2,62 +2,96 @@
 # Machine-wide build lock for every agent and worktree: heavy cargo commands go through
 # here so only LATTICE_BUILD_SLOTS builds (default 2) run at once, each with limited
 # jobs, low CPU/IO priority and a memory cap (the build is killed, not the machine).
-# Usage: tools/cargo <cargo args...>      e.g. tools/cargo build -p core
+# Usage: tools/cargo <cargo args...>        e.g. tools/cargo build -p core
+#        tools/cargo --exec <cmd> [args...] same slot and caps, any command (tools/check uses it)
+# Fair queue: a waiter first takes $lockdir/queue.lock (blocking flock), then polls the slots
+# every second while holding it, and releases it once it has a slot. A newcomer can't pass
+# someone who has waited minutes.
+# Inside a slot LATTICE_SLOT_HELD=1 is exported: a nested tools/cargo runs without a slot.
 # Exit 75 = waited LATTICE_LOCK_WAIT seconds for a slot without getting one: retry.
 # All builds share one systemd slice whose memory cap (LATTICE_BUILD_TOTAL_MEM, 7G) holds
 # for every slot together: if two builds outgrow it, one is killed (exit 137), never the machine.
 # Env: LATTICE_BUILD_SLOTS (2), LATTICE_BUILD_JOBS (4), LATTICE_BUILD_MEM (6G per build),
 #      LATTICE_BUILD_CPU (400% = 4 cores, applied with systemd),
-#      LATTICE_LOCK_WAIT (540, stays under the 600 s Bash tool limit).
+#      LATTICE_LOCK_WAIT (540, stays under the 600 s Bash tool limit),
+#      LATTICE_BUILD_TIMEOUT (1800 s per command, 3600 s for --exec which covers a whole check).
 set -uo pipefail
 slots=${LATTICE_BUILD_SLOTS:-2}
 wait_s=${LATTICE_LOCK_WAIT:-540}
 lockdir="${XDG_RUNTIME_DIR:-/tmp}/lattice-build"
-# Sandboxed sessions see $lockdir read-only: flock works on a read-only open, so the slot
+# Sandboxed sessions see $lockdir read-only: flock works on a read-only open, so the lock
 # files are created when writable and only opened for reading otherwise.
 mkdir -p "$lockdir" 2>/dev/null
-for ((i = 0; i < slots; i++)); do
-  [ -e "$lockdir/slot$i.lock" ] || : 2>/dev/null > "$lockdir/slot$i.lock" || {
-    echo "tools/cargo: cannot create $lockdir/slot$i.lock (read-only); run once outside the sandbox" >&2
+files=("$lockdir/queue.lock")
+for ((i = 0; i < slots; i++)); do files+=("$lockdir/slot$i.lock"); done
+for f in "${files[@]}"; do
+  [ -e "$f" ] || : 2>/dev/null > "$f" || {
+    echo "tools/cargo: cannot create $f (read-only); run once outside the sandbox" >&2
     exit 1
   }
 done
 
-deadline=$((SECONDS + wait_s)); announced=0
-while :; do
-  for ((i = 0; i < slots; i++)); do
-    exec {fd}<"$lockdir/slot$i.lock"
-    if flock -n "$fd"; then
-      printf '%s %s\n' "$PWD" "$*" 2>/dev/null > "$lockdir/slot$i.owner"
-      export CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS:-${LATTICE_BUILD_JOBS:-4}}
-      # Incremental data grew to 10-15 GB per worktree and sccache can't use it (D13).
-      export CARGO_INCREMENTAL=${CARGO_INCREMENTAL:-0}
-      # mold and the test harness otherwise use every core, whatever the job count.
-      export MOLD_JOBS=${MOLD_JOBS:-1} RUST_TEST_THREADS=${RUST_TEST_THREADS:-4}
-      # livekit's webrtc-sys needs clang >= 21 (W8); only for builds with the `calls` feature.
-      if [[ " $* " == *calls* ]] && [ -z "${CXX:-}" ]; then
-        for c in clang++-21 clang++; do command -v $c >/dev/null && { export CXX=$c CC=${c/++/}; break; }; done
-      fi
-      # A hung test must not hold the machine-wide lock for hours (exit 124 = timed out).
-      cmd=(timeout "${LATTICE_BUILD_TIMEOUT:-1800}" nice -n 19 ionice -c 3 cargo "$@")
-      if command -v systemd-run >/dev/null && systemd-run --user --scope -q true 2>/dev/null; then
-        total=${LATTICE_BUILD_TOTAL_MEM:-7G}
-        systemctl --user set-property --runtime lattice-build.slice "MemoryMax=$total" \
-          MemorySwapMax=1G CPUQuota=$((slots * 400))% 2>/dev/null
-        cmd=(systemd-run --user --scope -q --slice=lattice-build.slice -p "MemoryMax=${LATTICE_BUILD_MEM:-6G}" \
-             -p MemorySwapMax=512M -p "CPUQuota=${LATTICE_BUILD_CPU:-400%}" "${cmd[@]}")
-      fi
-      "${cmd[@]}"; status=$?
-      [ $status -eq 124 ] && echo "tools/cargo: timed out after ${LATTICE_BUILD_TIMEOUT:-1800}s (a hung test?)" >&2
-      [ $status -eq 137 ] && echo "tools/cargo: build killed at a memory cap (${LATTICE_BUILD_MEM:-6G} per build, ${LATTICE_BUILD_TOTAL_MEM:-7G} for all builds): run it again" >&2
-      exit $status
-    fi
-    exec {fd}>&-
-  done
-  if [ $announced -eq 0 ]; then
-    echo "tools/cargo: waiting for a build slot (busy: $(cat "$lockdir"/slot*.owner 2>/dev/null | head -3 | tr '\n' ';'))" >&2
-    announced=1
+exec_mode=0
+if [ "${1:-}" = --exec ]; then exec_mode=1; shift; fi
+[ $# -gt 0 ] || { echo "usage: tools/cargo <cargo args...> | tools/cargo --exec <cmd> [args...]" >&2; exit 2; }
+
+busy() { echo "BUSY: no build slot after ${wait_s}s, run the same command again" >&2; exit 75; }
+
+# take_slot: sets $slot (index) and keeps its lock fd open (children inherit it, so the
+# slot stays taken until the command ends). Exits 75 at the deadline.
+slot=-1; slot_fd=""
+take_slot() {
+  local deadline=$((SECONDS + wait_s)) left qfd fd i
+  exec {qfd}<"$lockdir/queue.lock"
+  if ! flock -n "$qfd"; then
+    echo "tools/cargo: waiting in queue (busy: $(cat "$lockdir"/slot*.owner 2>/dev/null | head -3 | tr '\n' ';'))" >&2
+    left=$((deadline - SECONDS))
+    { [ $left -gt 0 ] && flock -w "$left" "$qfd"; } || { exec {qfd}>&-; busy; }
   fi
-  [ $SECONDS -ge $deadline ] && { echo "BUSY: no build slot after ${wait_s}s, run the same command again" >&2; exit 75; }
-  sleep 3
-done
+  while :; do
+    for ((i = 0; i < slots; i++)); do
+      exec {fd}<"$lockdir/slot$i.lock"
+      if flock -n "$fd"; then
+        slot=$i; slot_fd=$fd
+        exec {qfd}>&-   # queue released: the next waiter may start polling
+        return 0
+      fi
+      exec {fd}>&-
+    done
+    [ $SECONDS -ge $deadline ] && { exec {qfd}>&-; busy; }
+    sleep 1
+  done
+}
+
+if [ "${LATTICE_SLOT_HELD:-}" != 1 ]; then
+  take_slot
+  printf '%s %s\n' "$PWD" "$*" 2>/dev/null > "$lockdir/slot$slot.owner"
+  trap 'rm -f "$lockdir/slot$slot.owner"' EXIT
+fi
+export LATTICE_SLOT_HELD=1
+export CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS:-${LATTICE_BUILD_JOBS:-4}}
+# Incremental data grew to 10-15 GB per worktree and sccache can't use it (D13).
+export CARGO_INCREMENTAL=${CARGO_INCREMENTAL:-0}
+# mold and the test harness otherwise use every core, whatever the job count.
+export MOLD_JOBS=${MOLD_JOBS:-1} RUST_TEST_THREADS=${RUST_TEST_THREADS:-4}
+# livekit's webrtc-sys needs clang >= 21 (W8); only for builds with the `calls` feature.
+if [[ " $* " == *calls* ]] && [ -z "${CXX:-}" ]; then
+  for c in clang++-21 clang++; do command -v $c >/dev/null && { export CXX=$c CC=${c/++/}; break; }; done
+fi
+if [ $exec_mode -eq 1 ]; then inner=("$@"); else inner=(cargo "$@"); fi
+# A hung test must not hold the machine-wide lock for hours (exit 124 = timed out).
+# --exec runs a whole tools/check (fmt, clippy, tests): it gets a longer default.
+build_timeout=${LATTICE_BUILD_TIMEOUT:-$([ $exec_mode -eq 1 ] && echo 3600 || echo 1800)}
+cmd=(timeout "$build_timeout" nice -n 19 ionice -c 3 "${inner[@]}")
+if command -v systemd-run >/dev/null && systemd-run --user --scope -q true 2>/dev/null; then
+  total=${LATTICE_BUILD_TOTAL_MEM:-7G}
+  systemctl --user set-property --runtime lattice-build.slice "MemoryMax=$total" \
+    MemorySwapMax=1G CPUQuota=$((slots * 400))% 2>/dev/null
+  cmd=(systemd-run --user --scope -q --slice=lattice-build.slice -p "MemoryMax=${LATTICE_BUILD_MEM:-6G}" \
+       -p MemorySwapMax=512M -p "CPUQuota=${LATTICE_BUILD_CPU:-400%}" "${cmd[@]}")
+fi
+# The command gets no copy of the slot fd: a stray background child can't keep the slot.
+if [ -n "$slot_fd" ]; then "${cmd[@]}" {slot_fd}>&-; status=$?; else "${cmd[@]}"; status=$?; fi
+[ $status -eq 124 ] && echo "tools/cargo: timed out after ${build_timeout}s (a hung test?)" >&2
+[ $status -eq 137 ] && echo "tools/cargo: build killed at a memory cap (${LATTICE_BUILD_MEM:-6G} per build, ${LATTICE_BUILD_TOTAL_MEM:-7G} for all builds): run it again" >&2
+exit $status
