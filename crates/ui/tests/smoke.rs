@@ -231,6 +231,14 @@ mod smoke {
             }),
         );
         assert_eq!(app.screen, Screen::Shell);
+        // The features are read (none on): names and avatars are shown, not hidden as unknown.
+        feed(
+            &mut app,
+            Event::Extras(lattice_core::api::extras::ExtrasEvt::Features {
+                request: None,
+                enabled: Vec::new(),
+            }),
+        );
         let _ = app.update(Message::RoomListDiff(ListDiff::Reset(vec![
             room_summary(GENERAL, "General"),
             room_summary(RANDOM, "Random"),

@@ -8,7 +8,7 @@ use iced::widget::{column, row, text};
 use iced::{Alignment, Element, Length};
 use lattice_core::api::extras::SavedMessage;
 
-use super::{Message, State};
+use super::{Message, State, streamer};
 use crate::t;
 use crate::theme::{self, fonts};
 use crate::widgets::button;
@@ -70,11 +70,11 @@ fn saved_row(saved: &SavedMessage) -> Element<'_, Message> {
     let colours = &tokens.colors;
     let when = full_timestamp(saved.ts_ms, &local_zone(), ClockFormat::H24);
     let heading = row![
-        text(saved.sender_name.as_str())
+        text(streamer::name(&saved.sender_name).into_owned())
             .size(tokens.font.size_body_md)
             .font(fonts::weight(tokens.font.weight_semibold))
             .color(colours.text_primary),
-        text(saved.room_name.as_str())
+        text(streamer::name(&saved.room_name).into_owned())
             .size(tokens.font.size_body_sm)
             .color(colours.text_secondary),
         text(when)
@@ -83,7 +83,7 @@ fn saved_row(saved: &SavedMessage) -> Element<'_, Message> {
     ]
     .spacing(tokens.space.x2)
     .align_y(Alignment::Center);
-    let body = text(saved.body.as_str())
+    let body = text(streamer::preview(&saved.body).into_owned())
         .size(tokens.font.size_body_md)
         .color(colours.text_primary)
         .width(Length::Fill);
@@ -95,7 +95,10 @@ fn saved_row(saved: &SavedMessage) -> Element<'_, Message> {
                 saved.event.clone(),
             )),
         ),
-        &t!("w10-saved-jump-named", sender = saved.sender_name.as_str()),
+        &t!(
+            "w10-saved-jump-named",
+            sender = streamer::name(&saved.sender_name).into_owned()
+        ),
     );
     let remove = button::labelled(
         button::secondary(

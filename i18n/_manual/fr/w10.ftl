@@ -32,6 +32,8 @@ w10-feature-blur-media = Flouter les médias
 w10-feature-blur-media-description = Les images et les vidéos restent floutées jusqu’à ce que vous cliquiez dessus.
 w10-feature-ghost-mode = Mode fantôme
 w10-feature-ghost-mode-description = N’envoie plus d’accusés de lecture publics (des accusés privés sont envoyés à la place), ni les notifications de saisie, ni votre présence en ligne. Cache seulement, rien n’est simulé.
+w10-feature-streamer-mode = Mode streamer
+w10-feature-streamer-mode-description = Masque les noms, les avatars et les aperçus des messages en dehors de la conversation ouverte, dans la liste des salons, la chronologie et les notifications du bureau, pour partager votre écran. Le contenu des messages du salon ouvert reste visible.
 
 ## Masquer un salon (10.3)
 w10-hide-room = Masquer le salon
@@ -240,6 +242,12 @@ w10-blur-media-click-to-show = Cliquer pour afficher
 w10-ghost-menu-on = Mode fantôme : activé — cliquer pour désactiver
 w10-ghost-menu-off = Mode fantôme : désactivé — cliquer pour activer
 
+## Mode streamer (6.7) : l’accès rapide du menu utilisateur, et ce qu’il masque
+w10-streamer-menu-on = Mode streamer : activé — cliquer pour désactiver
+w10-streamer-menu-off = Mode streamer : désactivé — cliquer pour activer
+w10-streamer-hidden = Masqué
+w10-streamer-notification-body = Nouveau message
+
 ## Rageshake (M3)
 # Boîte de dialogue d’envoi des journaux de débogage. Element : clés bug_reporting (en_EN.json), sauf le libellé d’annulation.
 w10-rageshake-description = Les journaux de débogage contiennent des données d’utilisation de l’application, dont votre nom d’utilisateur, les identifiants ou alias des salons que vous avez visités, les derniers éléments d’interface avec lesquels vous avez interagi et les noms d’utilisateur des autres utilisateurs. Ils ne contiennent pas de messages. Le rapport inclut aussi votre identifiant d’utilisateur, l’identifiant de votre appareil et la version de l’application.
@@ -282,5 +290,12 @@ w10-location-accuracy = Précision : environ { $metres } m
 w10-location-duration-15min = 15 minutes
 w10-location-duration-1h = 1 heure
 w10-location-duration-8h = 8 heures
+w10-feature-timed-mute = Mettre en sourdine pour un temps
+w10-feature-timed-mute-description = Ajoute au menu des salons : sourdine pendant 1 heure, 8 heures, 24 heures ou jusqu'à ce que vous la retiriez. Le réglage de notifications précédent revient tout seul.
+w10-mute-one-hour = Sourdine pendant 1 heure
+w10-mute-eight-hours = Sourdine pendant 8 heures
+w10-mute-twenty-four-hours = Sourdine pendant 24 heures
+w10-mute-forever = Sourdine jusqu’à réactivation
+w10-unmute-room = Réactiver les notifications
 # Rapport de bogue (rageshake) : envoi des journaux.
 w10-rageshake-failed = Impossible d’envoyer les journaux : { $error }

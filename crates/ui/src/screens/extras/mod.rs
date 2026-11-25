@@ -14,6 +14,7 @@ pub mod saved_messages;
 pub mod sections;
 pub mod settings;
 pub mod status;
+pub mod streamer;
 pub mod subscription_page;
 pub mod subscriptions;
 pub mod text_mods;
@@ -26,9 +27,9 @@ use std::time::Instant;
 use iced::{Element, Task};
 use lattice_core::api::extras::{
     ComposerText, DeletedMessage, GifProvider, HiddenRoom, LOGGER_DEFAULT_BODY,
-    LOGGER_DEFAULT_ENTRIES, LOGGER_LIMIT_MAX, LOGGER_LIMIT_MIN, ModChoice, PinnedRoom,
-    RoomListSection, SUBSCRIPTION_DEFAULT_DAYS, SUBSCRIPTION_WORD_MAX_CHARS, SavedMessage, Secret,
-    StatusMode, Subscription, SubscriptionMatch, SubscriptionWord,
+    LOGGER_DEFAULT_ENTRIES, LOGGER_LIMIT_MAX, LOGGER_LIMIT_MIN, ModChoice, MuteDuration,
+    PinnedRoom, RoomListSection, SUBSCRIPTION_DEFAULT_DAYS, SUBSCRIPTION_WORD_MAX_CHARS,
+    SavedMessage, Secret, StatusMode, Subscription, SubscriptionMatch, SubscriptionWord, TimedMute,
 };
 use lattice_core::api::rooms::RoomListFilter;
 use lattice_core::api::session::PresenceState;
@@ -52,6 +53,10 @@ pub struct State {
     /// Whether the core has answered the features since the shell was entered (`ghost_on` is then
     /// the stored value).
     ghost_known: bool,
+    /// Whether the core has answered the features since the shell was entered: until then the
+    /// streamer mode hides the names, so that a slow answer never shows them (see
+    /// [`State::streamer_hides`]).
+    streamer_known: bool,
     /// The features read queued when the shell was entered, while it awaits its answer.
     features_read: Option<RequestId>,
     /// Whether that read failed: the features stay unread until a later answer.
@@ -82,6 +87,12 @@ pub struct State {
     pinned_latest: Option<RequestId>,
     /// The read queued after a failed pin or unpin, to show the stored list again.
     pinned_refetch: Option<RequestId>,
+    /// The timed mutes of the account, as the core last sent them.
+    timed_mutes: Vec<TimedMute>,
+    /// The mute and unmute requests awaiting an answer.
+    timed_mutes_pending: Vec<RequestId>,
+    /// The last mute or unmute queued: only its answer replaces the list.
+    timed_mutes_latest: Option<RequestId>,
     /// The room list sections hidden by the user, as the core last answered (or as changed
     /// since, by a toggle). `None` until the core has answered the first read.
     hidden_sections: Option<BTreeSet<RoomListSection>>,
@@ -377,6 +388,10 @@ pub enum Message {
     PinRoom(RoomId),
     /// The user chose Unpin room in a room menu.
     UnpinRoom(RoomId),
+    /// The user chose a timed mute of a room in a room menu.
+    MuteRoom(RoomId, MuteDuration),
+    /// The user chose Unmute in a room menu.
+    UnmuteRoom(RoomId),
     /// The user clicked a pinned room button of the space bar.
     OpenPinnedRoom(RoomId),
     /// The user switched a room list section on or off (the bool is `visible`).
@@ -534,6 +549,9 @@ impl State {
         self.pinned_pending.clear();
         self.pinned_latest = None;
         self.pinned_refetch = None;
+        self.timed_mutes.clear();
+        self.timed_mutes_pending.clear();
+        self.timed_mutes_latest = None;
         self.hidden_sections = None;
         self.sections_pending = None;
         self.sections_latest = None;
@@ -655,6 +673,12 @@ impl State {
         self.blur_media_on() && self.blur_scope().blurs(is_dm)
     }
 
+    /// Whether the StreamerMode feature is on: names, avatars and message previews are hidden
+    /// outside the open timeline's bodies.
+    pub fn streamer_mode_on(&self) -> bool {
+        self.is_enabled(FeatureId::StreamerMode)
+    }
+
     /// Whether the GhostMode feature is on: our read receipts are private, our typing
     /// notifications are not sent, and our presence is Offline. The last known value: off until
     /// the core has answered, and kept when a later read fails.
@@ -669,10 +693,20 @@ impl State {
         !self.ghost_known && !self.features_failed
     }
 
+    /// Whether the streamer mode hides the names, the avatars and the previews now: the
+    /// StreamerMode feature is on, or it is not known yet (the features are not answered since the
+    /// shell was entered, and the read did not fail for good). A failed read keeps the last known
+    /// value, so a streamer who turned the mode on keeps it hidden.
+    pub fn streamer_hides(&self) -> bool {
+        self.streamer_mode_on() || (!self.streamer_known && !self.features_failed)
+    }
+
     /// Forgets the GhostMode state of the account: it is unknown again until the features are read.
+    /// The streamer mode is then unknown too, so it hides until the features are read.
     fn reset_ghost(&mut self) {
         self.ghost_on = false;
         self.ghost_known = false;
+        self.streamer_known = false;
         self.features_read = None;
         self.features_failed = false;
     }
@@ -755,6 +789,11 @@ impl State {
     /// The pinned rooms, in pin order.
     pub fn pinned_rooms(&self) -> &[PinnedRoom] {
         &self.pinned_rooms
+    }
+
+    /// Whether `room` has a running timed mute.
+    pub fn is_timed_muted(&self, room: &RoomId) -> bool {
+        self.timed_mutes.iter().any(|mute| &mute.room == room)
     }
 
     /// Whether the room list section `section` is shown. True while the sections are not loaded.
@@ -919,6 +958,22 @@ impl State {
                 }
                 None => {}
             },
+            // An answer to an older mute or unmute would undo a later one: only the latest
+            // request's answer replaces the list. A push (no request) applies when nothing is
+            // pending, or when it is the logout's empty list.
+            Event::Extras(ExtrasEvt::TimedMutes { request, mutes }) => match request {
+                Some(request) => {
+                    self.timed_mutes_pending
+                        .retain(|pending| pending != request);
+                    if self.timed_mutes_latest == Some(*request) {
+                        self.timed_mutes = mutes.clone();
+                    }
+                }
+                None if self.timed_mutes_pending.is_empty() || mutes.is_empty() => {
+                    self.timed_mutes = mutes.clone()
+                }
+                None => {}
+            },
             Event::Extras(ExtrasEvt::SavedMessages { request, messages }) => match request {
                 Some(request) => {
                     self.saved_pending.retain(|pending| pending != request);
@@ -1031,6 +1086,7 @@ impl State {
                 self.features = Some(enabled.iter().copied().collect());
                 self.ghost_on = enabled.contains(&FeatureId::GhostMode);
                 self.ghost_known = true;
+                self.streamer_known = true;
                 self.leave_unavailable_page();
                 self.presence_feature_changed(status_on, ghost_on);
                 if self.autocorrect_on() != autocorrect_on {
@@ -1092,6 +1148,9 @@ impl State {
                 self.reset_logger();
                 self.autocorrect.reset();
                 self.themes.reset();
+                self.timed_mutes.clear();
+                self.timed_mutes_pending.clear();
+                self.timed_mutes_latest = None;
             }
             // An answer to an older change would undo a later one, even after the later one
             // was answered: only the latest change's answer (or, before any change, the first
@@ -1140,6 +1199,14 @@ impl State {
                         self.queue_pinned(|request| ExtrasCmd::GetPinnedRooms { request });
                     self.pinned_refetch = Some(refetch);
                 }
+            }
+            Event::Error {
+                area: Area::Extras,
+                request: Some(request),
+                ..
+            } if self.timed_mutes_pending.contains(request) => {
+                self.timed_mutes_pending
+                    .retain(|pending| pending != request);
             }
             // The features read of the shell failed: the GhostMode state stays the last known one.
             Event::Error {
@@ -1426,6 +1493,8 @@ impl State {
             Message::UnhideRoom(room) => self.unhide_room(room),
             Message::PinRoom(room) => self.pin_room(room),
             Message::UnpinRoom(room) => self.unpin_room(room),
+            Message::MuteRoom(room, duration) => self.mute_room(room, duration),
+            Message::UnmuteRoom(room) => self.unmute_room(room),
             Message::OpenPinnedRoom(room) => self.intents.push(Intent::OpenRoom(room)),
             Message::ToggleSection(section, visible) => self.toggle_section(section, visible),
             Message::SaveMessage(room, event) => self.save_message(room, event),
@@ -1858,6 +1927,36 @@ impl State {
     fn unpin_room(&mut self, room: RoomId) {
         self.pinned_rooms.retain(|pinned| pinned.room != room);
         self.queue_pinned(|request| ExtrasCmd::UnpinRoom { request, room });
+    }
+
+    /// Queues the timed mute of `room`. The core answers with the timed mutes, which replace the
+    /// list. Nothing is queued while the feature is off.
+    fn mute_room(&mut self, room: RoomId, duration: MuteDuration) {
+        if !self.is_enabled(FeatureId::TimedMute) {
+            return;
+        }
+        self.queue_timed_mute(|request| ExtrasCmd::MuteRoom {
+            request,
+            room,
+            duration,
+        });
+    }
+
+    /// Queues the end of the timed mute of `room`, which restores its mode. Nothing is queued
+    /// while the feature is off.
+    fn unmute_room(&mut self, room: RoomId) {
+        if !self.is_enabled(FeatureId::TimedMute) {
+            return;
+        }
+        self.queue_timed_mute(|request| ExtrasCmd::UnmuteRoom { request, room });
+    }
+
+    /// Queues a mute or unmute of a timed mute with a new request, which becomes the latest one.
+    fn queue_timed_mute(&mut self, command: impl FnOnce(RequestId) -> ExtrasCmd) {
+        let request = RequestId::next();
+        self.timed_mutes_pending.push(request);
+        self.timed_mutes_latest = Some(request);
+        self.outbox.push(Command::Extras(command(request)));
     }
 
     /// Queues the hide of `room`. The core resolves the name; the list is refreshed by its answer.
@@ -2376,6 +2475,103 @@ mod tests {
             }
             other => panic!("expected UnpinRoom, got {other:?}"),
         }
+    }
+
+    fn timed_mutes_event(mutes: Vec<TimedMute>) -> Event {
+        Event::Extras(ExtrasEvt::TimedMutes {
+            request: None,
+            mutes,
+        })
+    }
+
+    #[test]
+    fn mute_queues_nothing_while_the_feature_is_off() {
+        let mut state = loaded();
+        let _ = state.update(Message::MuteRoom(
+            RoomId::from("!a:example.org"),
+            MuteDuration::OneHour,
+        ));
+        let _ = state.update(Message::UnmuteRoom(RoomId::from("!a:example.org")));
+        assert!(state.take_outbox().is_empty());
+    }
+
+    #[test]
+    fn mute_and_unmute_queue_commands_when_the_feature_is_on() {
+        let mut state = loaded();
+        state.on_event(&features(&[FeatureId::TimedMute]));
+        let _ = state.update(Message::MuteRoom(
+            RoomId::from("!a:example.org"),
+            MuteDuration::EightHours,
+        ));
+        match state.take_outbox().as_slice() {
+            [Command::Extras(ExtrasCmd::MuteRoom { room, duration, .. })] => {
+                assert_eq!(room, &RoomId::from("!a:example.org"));
+                assert_eq!(*duration, MuteDuration::EightHours);
+            }
+            other => panic!("expected MuteRoom, got {other:?}"),
+        }
+        let _ = state.update(Message::UnmuteRoom(RoomId::from("!a:example.org")));
+        match state.take_outbox().as_slice() {
+            [Command::Extras(ExtrasCmd::UnmuteRoom { room, .. })] => {
+                assert_eq!(room, &RoomId::from("!a:example.org"));
+            }
+            other => panic!("expected UnmuteRoom, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn stale_timed_mute_answer_is_ignored() {
+        let mut state = loaded();
+        let room = RoomId::from("!a:example.org");
+        state.on_event(&features(&[FeatureId::TimedMute]));
+        let _ = state.update(Message::MuteRoom(room.clone(), MuteDuration::OneHour));
+        let muted = match state.take_outbox().as_slice() {
+            [Command::Extras(ExtrasCmd::MuteRoom { request, .. })] => *request,
+            other => panic!("expected MuteRoom, got {other:?}"),
+        };
+        let _ = state.update(Message::UnmuteRoom(room.clone()));
+        let unmuted = match state.take_outbox().as_slice() {
+            [Command::Extras(ExtrasCmd::UnmuteRoom { request, .. })] => *request,
+            other => panic!("expected UnmuteRoom, got {other:?}"),
+        };
+        let muted_list = vec![TimedMute {
+            room: room.clone(),
+            until_ms: Some(5),
+        }];
+
+        // The answer to the mute is older than the unmute still in flight: it must not apply.
+        state.on_event(&Event::Extras(ExtrasEvt::TimedMutes {
+            request: Some(muted),
+            mutes: muted_list.clone(),
+        }));
+        assert!(!state.is_timed_muted(&room));
+
+        state.on_event(&Event::Extras(ExtrasEvt::TimedMutes {
+            request: Some(unmuted),
+            mutes: muted_list,
+        }));
+        assert!(state.is_timed_muted(&room));
+    }
+
+    #[test]
+    fn timed_mutes_replace_the_list_and_logout_clears_it() {
+        let mut state = loaded();
+        let room = RoomId::from("!a:example.org");
+        state.on_event(&timed_mutes_event(vec![TimedMute {
+            room: room.clone(),
+            until_ms: Some(5),
+        }]));
+        assert!(state.is_timed_muted(&room));
+        state.on_event(&timed_mutes_event(Vec::new()));
+        assert!(!state.is_timed_muted(&room));
+
+        state.on_event(&timed_mutes_event(vec![TimedMute {
+            room: room.clone(),
+            until_ms: None,
+        }]));
+        assert!(state.is_timed_muted(&room));
+        state.on_event(&Event::Session(SessionEvt::LoggedOut { request: None }));
+        assert!(!state.is_timed_muted(&room));
     }
 
     #[test]

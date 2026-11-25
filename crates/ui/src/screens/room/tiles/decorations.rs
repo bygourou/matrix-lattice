@@ -19,6 +19,7 @@ use lattice_core::api::{Command, EventId, RequestId, RoomId, UserId};
 
 use super::Message as TileMessage;
 use crate::app;
+use crate::screens::extras::streamer;
 use crate::screens::room;
 use crate::t;
 use crate::theme::Tokens;
@@ -110,10 +111,10 @@ fn quote<'a>(preview: &ReplyPreview, tokens: &Tokens) -> Element<'a, app::Messag
         .clone()
         .unwrap_or_else(|| preview.sender.as_str().to_owned());
     let lines = column![
-        text(name)
+        text(streamer::name(&name).into_owned())
             .size(tokens.font.size_body_xs)
             .color(tokens.colors.text_primary),
-        text(reply_excerpt(&preview.body))
+        text(reply_excerpt(&streamer::preview(&preview.body)))
             .size(tokens.font.size_body_sm)
             .color(tokens.colors.text_secondary),
     ];
@@ -362,10 +363,10 @@ fn reaction_button<'a>(
 /// The tooltip of a reaction: up to five senders, then "and N others".
 pub fn reactions_tooltip(senders: &[UserId]) -> String {
     let separator = t!("w6-deco-separator");
-    let shown: Vec<&str> = senders
+    let shown: Vec<_> = senders
         .iter()
         .take(REACTION_SENDERS)
-        .map(UserId::as_str)
+        .map(|user| streamer::name(user.as_str()))
         .collect();
     let list = shown.join(separator.as_str());
     let more = senders.len().saturating_sub(REACTION_SENDERS);
@@ -520,7 +521,9 @@ fn thread_card<'a>(
         .align_y(Alignment::Center);
     if let Some(latest) = &summary.latest {
         let name = latest.sender_name.as_deref();
-        let first_line = latest.body.lines().next().unwrap_or_default().to_owned();
+        let first_line = latest.body.lines().next().unwrap_or_default();
+        let first_line = streamer::preview(first_line).into_owned();
+        let shown_name = streamer::name(name.unwrap_or(latest.sender.as_str())).into_owned();
         line = line
             .push(
                 Avatar::new(latest.sender.as_str(), name)
@@ -528,7 +531,7 @@ fn thread_card<'a>(
                     .view(),
             )
             .push(
-                text(name.unwrap_or(latest.sender.as_str()).to_owned())
+                text(shown_name)
                     .size(tokens.font.size_body_sm)
                     .font(crate::theme::fonts::weight(tokens.font.weight_semibold))
                     .color(colours.text_primary)
@@ -728,6 +731,18 @@ mod tests {
         assert!(reaction_image("mxc://h/e", &loaded).is_some());
         assert!(reaction_image("mxc://h/other", &loaded).is_none());
         assert!(reaction_image("👍", &loaded).is_none());
+    }
+
+    #[test]
+    fn reactions_tooltip_hides_the_senders_in_streamer_mode() {
+        use crate::widgets::avatar::set_streamer_mode;
+        let senders = vec![UserId::from("@alice:x"), UserId::from("@bob:x")];
+        set_streamer_mode(true);
+        let masked = reactions_tooltip(&senders);
+        set_streamer_mode(false);
+        assert!(!masked.contains("@alice"), "{masked}");
+        assert!(!masked.contains("@bob"), "{masked}");
+        assert!(masked.contains(streamer::MASK), "{masked}");
     }
 
     #[test]

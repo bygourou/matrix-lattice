@@ -62,3 +62,4 @@ w10-live-ended = Echtzeit-Standort beendet
 w10-live-until = Echtzeit bis { $time }
 w10-live-loading = Lade Live-Standort …
 w10-live-header = Echtzeit-Standort von { $name }
+w10-unmute-room = Stummschalten aufheben

@@ -59,3 +59,4 @@ w10-live-ended = Posizione in tempo reale terminata
 w10-live-until = In tempo reale fino a { $time }
 w10-live-loading = Caricamento posizione in tempo reale…
 w10-live-header = Posizione in tempo reale di { $name }
+w10-unmute-room = Togli silenzio

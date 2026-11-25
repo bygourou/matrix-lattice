@@ -32,6 +32,7 @@ use lattice_core::api::{
 use crate::app;
 use crate::display_prefs::DisplayPrefs;
 use crate::extensions::{ExtCtx, Extensions};
+use crate::screens::extras::streamer;
 use crate::screens::message_dialogs::MessageRef;
 use crate::t;
 use crate::theme;
@@ -96,8 +97,9 @@ pub struct State {
     list: virtual_list::State<TimelineItem>,
     /// Users typing in the open room.
     typing: Vec<UserId>,
-    /// The typing line, computed when the typing users or the timeline change.
-    typing_line: Option<String>,
+    /// The names of the typing users as the timeline shows them, computed when the typing users
+    /// or the timeline change. The streamer mode is applied when the line is drawn.
+    typing_names: Vec<String>,
     /// Index of the read marker (the first unread message), computed when the timeline changes.
     read_marker: Option<usize>,
     /// The open room, as the room list last reported it.
@@ -175,7 +177,7 @@ impl Default for State {
             actions: actions::State::default(),
             list: virtual_list::State::timeline(Vec::new()),
             typing: Vec::new(),
-            typing_line: None,
+            typing_names: Vec::new(),
             read_marker: None,
             room: None,
             invite: invite::State::default(),
@@ -1471,16 +1473,11 @@ impl State {
                 TimelineItemKind::Virtual(VirtualItem::ReadMarker)
             )
         });
-        let names: Vec<String> = self
+        self.typing_names = self
             .typing
             .iter()
             .map(|user| self.display_name(user))
             .collect();
-        self.typing_line = if self.prefs.show_typing_notifications {
-            typing_text(&names)
-        } else {
-            None
-        };
     }
 
     /// Runs what a list change asks for: the edge requests and the read marker. Returns
@@ -1681,8 +1678,8 @@ impl State {
     }
 
     /// The typing line, when someone is typing.
-    fn typing_line<'a>(&'a self) -> Option<Element<'a, app::Message>> {
-        let line = self.typing_line.as_deref()?;
+    fn typing_line<'a>(&self) -> Option<Element<'a, app::Message>> {
+        let line = self.typing_line_text()?;
         let tokens = theme::active();
         Some(
             container(
@@ -1694,6 +1691,20 @@ impl State {
             .width(Length::Fill)
             .into(),
         )
+    }
+
+    /// The typing line: none when the typing notifications are off, else the names masked by
+    /// the streamer mode as they are now (the flag can change between two typing events).
+    fn typing_line_text(&self) -> Option<String> {
+        if !self.prefs.show_typing_notifications {
+            return None;
+        }
+        let names: Vec<String> = self
+            .typing_names
+            .iter()
+            .map(|name| streamer::name(name).into_owned())
+            .collect();
+        typing_text(&names)
     }
 
     /// The name of `user` as the timeline shows it: the sender name of its latest event, or
@@ -2441,9 +2452,32 @@ mod tests {
             room: RoomId::from("!design:lattice.test"),
             users: vec![UserId::from("@bob:lattice.test")],
         }));
-        assert!(state.typing_line.is_none());
+        assert!(state.typing_line_text().is_none());
         state.set_prefs(DisplayPrefs::default());
-        assert!(state.typing_line.is_some());
+        assert!(state.typing_line_text().is_some());
+    }
+
+    #[test]
+    fn typing_line_masks_the_names_in_streamer_mode() {
+        use crate::widgets::avatar::set_streamer_mode;
+        let mut state = State::default();
+        state.open(joined("!design:lattice.test"));
+        let _ = state.on_event(&Event::Timeline(TimelineEvt::Typing {
+            room: RoomId::from("!design:lattice.test"),
+            users: vec![UserId::from("@bob:lattice.test")],
+        }));
+        set_streamer_mode(true);
+        let masked = state.typing_line_text();
+        set_streamer_mode(false);
+        assert_eq!(
+            masked,
+            Some(format!("{} is typing…", streamer::MASK)),
+            "the flag is read when the line is drawn"
+        );
+        assert_eq!(
+            state.typing_line_text(),
+            Some("@bob:lattice.test is typing…".to_owned())
+        );
     }
 
     /// A local echo of a message sent in `txn`, still sending.

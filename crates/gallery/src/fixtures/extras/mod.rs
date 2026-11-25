@@ -17,8 +17,8 @@ pub fn none() -> BTreeSet<FeatureId> {
     BTreeSet::new()
 }
 
-/// Seven features on: hide rooms, pinned rooms, custom themes, clean URLs, anonymised uploads,
-/// blur media and ghost mode.
+/// Nine features on: hide rooms, pinned rooms, custom themes, clean URLs, anonymised uploads,
+/// blur media, ghost mode, streamer mode and timed mutes.
 pub fn some_enabled() -> BTreeSet<FeatureId> {
     [
         FeatureId::HideRoom,
@@ -28,6 +28,8 @@ pub fn some_enabled() -> BTreeSet<FeatureId> {
         FeatureId::AnonymiseUploads,
         FeatureId::BlurMedia,
         FeatureId::GhostMode,
+        FeatureId::StreamerMode,
+        FeatureId::TimedMute,
     ]
     .into_iter()
     .collect()

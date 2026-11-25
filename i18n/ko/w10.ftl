@@ -60,3 +60,4 @@ w10-live-ended = 실시간 위치 종료됨
 w10-live-until = { $time }에 공유 만료
 w10-live-loading = 실시간 위치 불러오는 중…
 w10-live-header = { $name }실시간 위치
+w10-unmute-room = 음소거 끄기

@@ -4,7 +4,7 @@ use iced::alignment::Horizontal;
 use iced::widget::{column, container, row, space, text};
 use iced::{Alignment, Background, Border, Color, Element, Length};
 use lattice_core::api::FeatureId;
-use lattice_core::api::extras::{DeletedMessage, StatusMode};
+use lattice_core::api::extras::{DeletedMessage, MuteDuration, StatusMode};
 use lattice_core::api::rooms::{RoomListFilter, RoomSort};
 
 use super::{
@@ -46,6 +46,7 @@ pub fn register(extensions: &mut super::Extensions) {
     extensions.room_menu.register(Box::new(HideRoomEntry));
     extensions.room_menu.register(Box::new(PinRoomEntry));
     extensions.room_menu.register(Box::new(SubscribeEntry));
+    extensions.room_menu.register(Box::new(MuteEntry));
     extensions.message_menu.register(Box::new(SaveMessageEntry));
     extensions.space_bar.register(Box::new(PinnedRoomsSlot));
     extensions.space_bar.register(Box::new(SavedMessagesButton));
@@ -54,6 +55,7 @@ pub fn register(extensions: &mut super::Extensions) {
     extensions.composer_buttons.register(Box::new(GifButton));
     extensions.user_menu.register(Box::new(StatusMenu));
     extensions.user_menu.register(Box::new(GhostMenu));
+    extensions.user_menu.register(Box::new(StreamerMenu));
     extensions.user_avatar.register(Box::new(StatusDot));
     extensions.tile_overlays.register(Box::new(DeletedOverlay));
 }
@@ -153,6 +155,58 @@ impl Extension<RoomTarget> for SubscribeEntry {
             ))),
             destructive: false,
         }]
+    }
+}
+
+/// The Mute for a time entries of the room context menu, with the TimedMute feature on: three
+/// durations and until the user turns it back on. Unmute is added while the room is timed-muted.
+///
+/// With the feature off, no entry is shown, but a timed mute made before still ends: the core
+/// restores the room's mode at its end, whatever the feature state. Unmute is only offered while
+/// the room is timed-muted, so it never shows for a room the user muted by hand.
+struct MuteEntry;
+
+impl Extension<RoomTarget> for MuteEntry {
+    fn key(&self) -> &'static str {
+        "w10.mute"
+    }
+
+    fn menu_items(&self, ctx: &ExtCtx<'_>, target: &RoomTarget) -> Vec<MenuItem> {
+        if !ctx.extras.is_enabled(FeatureId::TimedMute) {
+            return Vec::new();
+        }
+        let durations = [
+            (t!("w10-mute-one-hour"), MuteDuration::OneHour),
+            (t!("w10-mute-eight-hours"), MuteDuration::EightHours),
+            (
+                t!("w10-mute-twenty-four-hours"),
+                MuteDuration::TwentyFourHours,
+            ),
+            (t!("w10-mute-forever"), MuteDuration::Forever),
+        ];
+        let mut items: Vec<MenuItem> = durations
+            .into_iter()
+            .map(|(label, duration)| Item::Action {
+                label,
+                icon: None,
+                on_select: Some(crate::app::Message::Extras(Message::MuteRoom(
+                    target.room.clone(),
+                    duration,
+                ))),
+                destructive: false,
+            })
+            .collect();
+        if ctx.extras.is_timed_muted(&target.room) {
+            items.push(Item::Action {
+                label: t!("w10-unmute-room"),
+                icon: None,
+                on_select: Some(crate::app::Message::Extras(Message::UnmuteRoom(
+                    target.room.clone(),
+                ))),
+                destructive: false,
+            });
+        }
+        items
     }
 }
 
@@ -475,6 +529,37 @@ impl Extension<UserMenuTarget> for GhostMenu {
     }
 }
 
+/// The quick switch of the Streamer mode feature in the user menu, next to the Ghost mode one: one
+/// entry, labelled with the state it switches to. Hidden until the features are read.
+struct StreamerMenu;
+
+impl Extension<UserMenuTarget> for StreamerMenu {
+    fn key(&self) -> &'static str {
+        "w10.streamer"
+    }
+
+    fn menu_items(&self, ctx: &ExtCtx<'_>, _target: &UserMenuTarget) -> Vec<MenuItem> {
+        if !ctx.extras.features_loaded() {
+            return Vec::new();
+        }
+        let on = ctx.extras.streamer_mode_on();
+        let label = if on {
+            t!("w10-streamer-menu-on")
+        } else {
+            t!("w10-streamer-menu-off")
+        };
+        vec![Item::Action {
+            label,
+            icon: None,
+            on_select: Some(crate::app::Message::Extras(Message::Toggle(
+                FeatureId::StreamerMode,
+                !on,
+            ))),
+            destructive: false,
+        }]
+    }
+}
+
 /// The presence dot on the own avatar in the user menu, with the StatusControl feature on. No dot
 /// for Automatic: the presence then follows the activity.
 struct StatusDot;
@@ -532,7 +617,7 @@ mod tests {
     use super::*;
     use crate::extensions::Extensions;
     use crate::screens::{call, extras};
-    use lattice_core::api::extras::RoomListSection;
+    use lattice_core::api::extras::{RoomListSection, TimedMute};
     use lattice_core::api::rooms::RoomListQuery;
     use lattice_core::api::{Area, Command, Event, EventId, ExtrasCmd, ExtrasEvt, RoomId, UserId};
 
@@ -887,6 +972,91 @@ mod tests {
     }
 
     #[test]
+    fn mute_entries_offered_only_when_the_feature_is_on() {
+        let extensions = Extensions::new();
+        assert!(extensions.room_menu.keys().contains(&"w10.mute"));
+        let target = RoomTarget {
+            room: RoomId::from("!room:example.org"),
+        };
+        let call: call::State = Default::default();
+        let extras: extras::State = Default::default();
+        let ctx = ExtCtx {
+            extras: &extras,
+            call: &call,
+        };
+        assert!(extensions.room_menu.menu_items(&ctx, &target).is_empty());
+
+        let extras = features_on(&[FeatureId::TimedMute]);
+        let ctx = ExtCtx {
+            extras: &extras,
+            call: &call,
+        };
+        assert_eq!(extensions.room_menu.menu_items(&ctx, &target).len(), 4);
+    }
+
+    #[test]
+    fn unmute_offered_only_while_the_room_is_timed_muted() {
+        let extensions = Extensions::new();
+        let room = RoomId::from("!room:example.org");
+        let target = RoomTarget { room: room.clone() };
+        let call: call::State = Default::default();
+        let mut extras = features_on(&[FeatureId::TimedMute]);
+        let ctx = ExtCtx {
+            extras: &extras,
+            call: &call,
+        };
+        assert_eq!(extensions.room_menu.menu_items(&ctx, &target).len(), 4);
+
+        extras.on_event(&Event::Extras(ExtrasEvt::TimedMutes {
+            request: None,
+            mutes: vec![TimedMute {
+                room: room.clone(),
+                until_ms: Some(1),
+            }],
+        }));
+        let ctx = ExtCtx {
+            extras: &extras,
+            call: &call,
+        };
+        let items = extensions.room_menu.menu_items(&ctx, &target);
+        assert_eq!(items.len(), 5);
+        assert!(matches!(
+            items.last(),
+            Some(Item::Action { label, .. }) if label.as_str() == "Unmute"
+        ));
+    }
+
+    #[test]
+    fn mute_entries_send_their_duration_for_the_room() {
+        let extensions = Extensions::new();
+        let room = RoomId::from("!room:example.org");
+        let target = RoomTarget { room: room.clone() };
+        let call: call::State = Default::default();
+        let extras = features_on(&[FeatureId::TimedMute]);
+        let ctx = ExtCtx {
+            extras: &extras,
+            call: &call,
+        };
+        let items = extensions.room_menu.menu_items(&ctx, &target);
+        let expected = [
+            MuteDuration::OneHour,
+            MuteDuration::EightHours,
+            MuteDuration::TwentyFourHours,
+            MuteDuration::Forever,
+        ];
+        assert_eq!(items.len(), expected.len());
+        for (item, duration) in items.iter().zip(expected) {
+            assert!(matches!(
+                item,
+                Item::Action {
+                    on_select: Some(crate::app::Message::Extras(Message::MuteRoom(r, d))),
+                    ..
+                } if *r == room && *d == duration
+            ));
+        }
+    }
+
+    #[test]
     fn subscription_buttons_shown_only_when_feature_on_and_one_exists() {
         let extensions = Extensions::new();
         assert!(extensions.space_bar.keys().contains(&"w10.subscriptions"));
@@ -1133,6 +1303,7 @@ mod tests {
                 "Offline",
                 "Automatic",
                 "Ghost mode: off — click to turn on",
+                "Streamer mode: off — click to turn on",
             ]
         );
         let selected: Vec<StatusMode> = items
@@ -1168,8 +1339,8 @@ mod tests {
             call: &call,
         };
         let items = extensions.user_menu.menu_items(&ctx, &user());
-        // Five modes, then the failure line, then the Ghost mode switch.
-        assert_eq!(items.len(), 7);
+        // Five modes, then the failure line, then the Ghost and Streamer mode switches.
+        assert_eq!(items.len(), 8);
         assert!(matches!(items.get(5), Some(Item::Header(_))));
         assert!(matches!(items.last(), Some(Item::Action { .. })));
     }
@@ -1199,7 +1370,6 @@ mod tests {
 
     #[test]
     fn ghost_menu_label_flips_with_the_flag_and_dispatches_the_toggle() {
-        let extensions = Extensions::new();
         let call: call::State = Default::default();
         for (enabled, label, next) in [
             (false, "Ghost mode: off — click to turn on", true),
@@ -1214,7 +1384,7 @@ mod tests {
                 extras: &extras,
                 call: &call,
             };
-            let items = extensions.user_menu.menu_items(&ctx, &user());
+            let items = GhostMenu.menu_items(&ctx, &user());
             match items.as_slice() {
                 [
                     Item::Action {
@@ -1227,6 +1397,52 @@ mod tests {
                     assert_eq!((*feature, *to), (FeatureId::GhostMode, next));
                 }
                 other => panic!("expected one ghost action, got {}", other.len()),
+            }
+        }
+    }
+
+    #[test]
+    fn streamer_menu_registered_and_hidden_until_features_are_read() {
+        let extensions = Extensions::new();
+        assert!(extensions.user_menu.keys().contains(&"w10.streamer"));
+        let call: call::State = Default::default();
+        let extras: extras::State = Default::default();
+        let ctx = ExtCtx {
+            extras: &extras,
+            call: &call,
+        };
+        assert!(StreamerMenu.menu_items(&ctx, &user()).is_empty());
+    }
+
+    #[test]
+    fn streamer_menu_label_flips_with_the_flag_and_dispatches_the_toggle() {
+        let call: call::State = Default::default();
+        for (enabled, label, next) in [
+            (false, "Streamer mode: off — click to turn on", true),
+            (true, "Streamer mode: on — click to turn off", false),
+        ] {
+            let extras = features_on(if enabled {
+                &[FeatureId::StreamerMode]
+            } else {
+                &[]
+            });
+            let ctx = ExtCtx {
+                extras: &extras,
+                call: &call,
+            };
+            let items = StreamerMenu.menu_items(&ctx, &user());
+            match items.as_slice() {
+                [
+                    Item::Action {
+                        label: shown,
+                        on_select: Some(crate::app::Message::Extras(Message::Toggle(feature, to))),
+                        ..
+                    },
+                ] => {
+                    assert_eq!(shown, label);
+                    assert_eq!((*feature, *to), (FeatureId::StreamerMode, next));
+                }
+                other => panic!("expected one streamer action, got {}", other.len()),
             }
         }
     }

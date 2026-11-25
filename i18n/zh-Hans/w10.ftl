@@ -62,3 +62,4 @@ w10-live-ended = 实时位置已结束
 w10-live-until = 直播直到 { $time }
 w10-live-loading = 正在加载实时位置…
 w10-live-header = { $name } 的实时位置
+w10-unmute-room = 取消静默
