@@ -31,6 +31,16 @@ pub(crate) async fn joined_room_with_state(
     server: &MatrixMockServer,
     events: Vec<Value>,
 ) -> (Client, Room) {
+    let client = server.client_builder().build().await;
+    joined_room_of(server, client, events).await
+}
+
+/// Like [`joined_room_with_state`], for a client given by the caller (a logged-in one, say).
+pub(crate) async fn joined_room_of(
+    server: &MatrixMockServer,
+    client: Client,
+    events: Vec<Value>,
+) -> (Client, Room) {
     // The room is not encrypted: the SDK asks for the encryption state, and the answer is not found.
     Mock::given(method("GET"))
         .and(path(format!(
@@ -42,7 +52,6 @@ pub(crate) async fn joined_room_with_state(
         })))
         .mount(server.server())
         .await;
-    let client = server.client_builder().build().await;
     let body = json!({
         "next_batch": "s1",
         "rooms": {

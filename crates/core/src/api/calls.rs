@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::{DeviceId, RequestId, RoomId, UserId};
+use super::{DeviceId, EventId, RequestId, RoomId, UserId};
 
 /// Commands for the calls area.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -38,6 +38,17 @@ pub enum CallsCmd {
         /// The room whose call is left.
         room: RoomId,
     },
+    /// Declines the ring or notification `notification` of a call in `room`: the decline is sent to
+    /// the room, then answered by [`CallsEvt::Declined`], or an error. Declining a ring that is not
+    /// known (or has ended) is sent and answered the same way.
+    Decline {
+        /// Echoed back in the answer.
+        request: RequestId,
+        /// The room of the call.
+        room: RoomId,
+        /// The notification event being declined.
+        notification: EventId,
+    },
 }
 
 /// Events from the calls area.
@@ -68,6 +79,37 @@ pub enum CallsEvt {
     Left {
         /// The request being answered, if a command asked for the leave.
         request: Option<RequestId>,
+        /// The room of the call.
+        room: RoomId,
+    },
+    /// A call starts ringing in `room`: a ring or a notification from another user, which is shown
+    /// until `expires_at_ms`, or until [`CallsEvt::RingingEnded`] for the same `notification`.
+    Ringing {
+        /// The room of the call.
+        room: RoomId,
+        /// The notification event that started the ring.
+        notification: EventId,
+        /// The user who sent the notification.
+        sender: UserId,
+        /// The media the call starts with.
+        intent: CallIntent,
+        /// Whether the notification rings (a direct message of two), not just notifies the room.
+        ring: bool,
+        /// When the notification stops being valid, in milliseconds since the Unix epoch.
+        expires_at_ms: u64,
+    },
+    /// The ring of `notification` in `room` is over: it expired, this device joined the call, the
+    /// notification was declined from this user, or nobody is left in the call. Sent once per ring.
+    RingingEnded {
+        /// The room of the call.
+        room: RoomId,
+        /// The notification event whose ring is over.
+        notification: EventId,
+    },
+    /// Answer to [`CallsCmd::Decline`]: the decline was sent to the room.
+    Declined {
+        /// The request being answered.
+        request: RequestId,
         /// The room of the call.
         room: RoomId,
     },
