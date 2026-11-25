@@ -57,9 +57,6 @@ Audited against the code; everything else in those files was done.
 - **Encrypted-file secret store** uses PBKDF2-HMAC-SHA256 + ChaCha20-Poly1305, not argon2 (deliberate deviation).
 - **Process:** merge train, contract arbitration (`plan/contract-requests/README.md`, folder is empty between requests) and harness upkeep are continuous W9 duties.
 
-## Docs left to consolidate later
-- `plan/ownership.txt` w8 line globs `crates/platform/src/capture/*` and `camera/*`, which do not exist (camera is `src/devices/camera.rs`).
-
 ## Small follow-ups from the harness switch
 - Gallery flake fix: the patch `gallery-flake-fix.patch` (notes folder) replaces `ACTIVE_TOKENS` with one re-entrant `harness::serial()` lock; it also needs a 3-line change in `crates/gallery/src/pages/reference/server_info.rs` (permission was denied to the agent). Reapply, run `tools/check -p gallery` three times.
 - Sessions tab Verify opens the account-wide flow (`Entry::VerifyDevice`), so on another device's row the button does not target that device. Either show it only where it makes sense or add a device-targeted entry (core has no per-device request).
