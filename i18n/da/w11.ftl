@@ -161,7 +161,6 @@ w11-preferences-show-avatar-changes = Vis ændringer af profilbillede
 w11-preferences-show-pill-avatar = Vis avatarer i bruger-, rum- og begivenhedshenvisninger
 w11-preferences-big-emoji = Aktivér store emoji i chat
 w11-preferences-scroll-on-send = Gå til bunden af tidslinjen, når du sender en besked
-w11-preferences-current-profiles = Vis aktuelt profilbillede og navn for brugere i meddelelseshistorikken
 w11-preferences-section-directory = Rumoversigt
 w11-preferences-nsfw = Vis NSFW-indhold
 w11-preferences-section-general = Generel

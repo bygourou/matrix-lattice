@@ -169,7 +169,6 @@ w11-preferences-show-avatar-changes = 프로필 사진 변경 사항 표시
 w11-preferences-show-pill-avatar = 사용자, 방 및 이벤트 멘션에 아바타 표시
 w11-preferences-big-emoji = 대화에서 큰 이모지 켜기
 w11-preferences-scroll-on-send = 메시지를 보낼 때 타임라인 맨 아래로 이동합니다
-w11-preferences-current-profiles = 메시지 기록에서 사용자의 현재 프로필 사진과 이름을 표시합니다
 w11-preferences-section-directory = 채팅방 목록
 w11-preferences-nsfw = NSFW 콘텐츠 표시
 w11-preferences-section-general = 기본

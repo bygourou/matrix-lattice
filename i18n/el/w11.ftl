@@ -155,7 +155,6 @@ w11-preferences-show-avatar-changes = Εμφάνιση αλλαγών εικόν
 w11-preferences-show-pill-avatar = Εμφάνιση άβαταρ σε αναφορές χρηστών, δωματίων και εκδηλώσεων
 w11-preferences-big-emoji = Ενεργοποίηση μεγάλων emoji στη συνομιλία
 w11-preferences-scroll-on-send = Μεταβείτε στο τέλος του χρονολογίου όταν στέλνετε ένα μήνυμα
-w11-preferences-current-profiles = Εμφάνιση τρέχουσας εικόνας προφίλ και ονόματος για χρήστες στο ιστορικό μηνυμάτων
 w11-preferences-section-directory = Κατάλογος δωματίων
 w11-preferences-nsfw = Εμφάνιση περιεχομένου NSFW
 w11-preferences-section-general = Γενικά

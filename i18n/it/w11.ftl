@@ -160,7 +160,6 @@ w11-preferences-show-avatar-changes = Mostra cambiamenti dell'immagine del profi
 w11-preferences-show-pill-avatar = Mostra gli avatar nelle citazioni di utenti, stanze ed eventi
 w11-preferences-big-emoji = Attiva gli emoji grandi in chat
 w11-preferences-scroll-on-send = Salta in fondo alla linea temporale quando invii un messaggio
-w11-preferences-current-profiles = Mostra immagine del profilo e nomi attuali degli utenti nella cronologia dei messaggi
 w11-preferences-section-directory = Elenco delle stanze
 w11-preferences-nsfw = Mostra contenuti per adulti
 w11-preferences-section-general = Generale

@@ -169,7 +169,6 @@ w11-preferences-show-avatar-changes = Pokaż zmiany zdjęcia profilowego
 w11-preferences-show-pill-avatar = Pokaż awatary w wzmiankach użytkownika, pokoju i wydarzenia
 w11-preferences-big-emoji = Aktywuj duże emoji na czacie
 w11-preferences-scroll-on-send = Przejdź na dół osi czasu po wysłaniu wiadomości
-w11-preferences-current-profiles = Pokaż bieżące zdjęcie i nazwę użytkowników w historii wiadomości
 w11-preferences-section-directory = Katalog pokoju
 w11-preferences-nsfw = Pokaż zawartość NSFW
 w11-preferences-section-general = Ogólne

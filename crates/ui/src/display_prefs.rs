@@ -9,11 +9,11 @@ use std::collections::BTreeMap;
 
 use lattice_core::api::settings::{
     ALWAYS_SHOW_TIMESTAMPS, AUTO_REPLACE_EMOJI, AUTOPLAY_GIFS, AUTOPLAY_VIDEO, BIG_EMOJI,
-    BoolSetting, CTRL_ENTER_TO_SEND, CTRL_F_FOR_SEARCH, DEVELOPER_MODE, INSERT_TRAILING_COLON,
-    PROMPT_BEFORE_INVITE_UNKNOWN, SCROLL_TO_BOTTOM_ON_SEND, SEND_READ_RECEIPTS,
-    SEND_TYPING_NOTIFICATIONS, SHOW_AVATAR_CHANGES, SHOW_CODE_LINE_NUMBERS,
-    SHOW_DISPLAYNAME_CHANGES, SHOW_JOIN_LEAVES, SHOW_NSFW_PUBLIC_ROOMS, SHOW_READ_RECEIPTS,
-    SHOW_REDACTIONS, SHOW_TYPING_NOTIFICATIONS, SUGGEST_EMOJI, SURROUND_WITH,
+    BoolSetting, CTRL_ENTER_TO_SEND, CTRL_F_FOR_SEARCH, DEVELOPER_MODE, EXPAND_CODE_BY_DEFAULT,
+    INSERT_TRAILING_COLON, PROMPT_BEFORE_INVITE_UNKNOWN, SCROLL_TO_BOTTOM_ON_SEND,
+    SEND_READ_RECEIPTS, SEND_TYPING_NOTIFICATIONS, SHOW_AVATAR_CHANGES, SHOW_CODE_LINE_NUMBERS,
+    SHOW_DISPLAYNAME_CHANGES, SHOW_JOIN_LEAVES, SHOW_NSFW_PUBLIC_ROOMS, SHOW_PILL_AVATAR,
+    SHOW_READ_RECEIPTS, SHOW_REDACTIONS, SHOW_TYPING_NOTIFICATIONS, SUGGEST_EMOJI, SURROUND_WITH,
     SYNTAX_HIGHLIGHT_DETECTION, TWELVE_HOUR_TIMESTAMPS, URL_PREVIEWS, URL_PREVIEWS_E2EE,
     USE_MARKDOWN,
 };
@@ -79,6 +79,10 @@ pub struct DisplayPrefs {
     pub scroll_to_bottom_on_send: bool,
     /// NSFW rooms are listed in the room directory.
     pub show_nsfw_public_rooms: bool,
+    /// Code blocks start expanded (otherwise the long ones start collapsed).
+    pub expand_code_by_default: bool,
+    /// User and room mentions show a small avatar at their start.
+    pub show_pill_avatar: bool,
 }
 
 impl Default for DisplayPrefs {
@@ -113,6 +117,8 @@ impl Default for DisplayPrefs {
             prompt_before_invite_unknown: PROMPT_BEFORE_INVITE_UNKNOWN.default,
             scroll_to_bottom_on_send: SCROLL_TO_BOTTOM_ON_SEND.default,
             show_nsfw_public_rooms: SHOW_NSFW_PUBLIC_ROOMS.default,
+            expand_code_by_default: EXPAND_CODE_BY_DEFAULT.default,
+            show_pill_avatar: SHOW_PILL_AVATAR.default,
         }
     }
 }
@@ -121,7 +127,7 @@ impl Default for DisplayPrefs {
 type Field = fn(&mut DisplayPrefs) -> &mut bool;
 
 /// The account setting behind each field, by its key.
-const SETTINGS: [(BoolSetting, Field); 26] = [
+const SETTINGS: [(BoolSetting, Field); 28] = [
     (AUTOPLAY_GIFS, |p| &mut p.autoplay_gifs),
     (AUTOPLAY_VIDEO, |p| &mut p.autoplay_video),
     (TWELVE_HOUR_TIMESTAMPS, |p| &mut p.twelve_hour_timestamps),
@@ -160,6 +166,8 @@ const SETTINGS: [(BoolSetting, Field); 26] = [
         &mut p.scroll_to_bottom_on_send
     }),
     (SHOW_NSFW_PUBLIC_ROOMS, |p| &mut p.show_nsfw_public_rooms),
+    (EXPAND_CODE_BY_DEFAULT, |p| &mut p.expand_code_by_default),
+    (SHOW_PILL_AVATAR, |p| &mut p.show_pill_avatar),
 ];
 
 /// The device setting behind each field, by its key.
@@ -421,6 +429,29 @@ mod tests {
         );
         assert!(!DisplayPrefs::from_values(&values).prompt_before_invite_unknown);
         assert!(DisplayPrefs::from_values(&BTreeMap::new()).prompt_before_invite_unknown);
+    }
+
+    #[test]
+    fn code_and_pill_avatar_switches_are_read_and_applied() {
+        let mut prefs = DisplayPrefs::default();
+        assert!(!prefs.expand_code_by_default);
+        assert!(prefs.show_pill_avatar);
+        assert!(prefs.apply(EXPAND_CODE_BY_DEFAULT.key, Some(&serde_json::json!(true))));
+        assert!(prefs.expand_code_by_default);
+        assert!(prefs.apply(SHOW_PILL_AVATAR.key, Some(&serde_json::json!(false))));
+        assert!(!prefs.show_pill_avatar);
+        assert!(prefs.apply(SHOW_PILL_AVATAR.key, None));
+        assert!(prefs.show_pill_avatar);
+
+        let mut values = BTreeMap::new();
+        values.insert(
+            EXPAND_CODE_BY_DEFAULT.key.to_owned(),
+            serde_json::json!(true),
+        );
+        values.insert(SHOW_PILL_AVATAR.key.to_owned(), serde_json::json!(false));
+        let read = DisplayPrefs::from_values(&values);
+        assert!(read.expand_code_by_default);
+        assert!(!read.show_pill_avatar);
     }
 
     #[test]

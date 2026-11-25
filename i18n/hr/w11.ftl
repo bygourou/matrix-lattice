@@ -169,7 +169,6 @@ w11-preferences-show-avatar-changes = Prikaži promjene profilne slike
 w11-preferences-show-pill-avatar = Prikaži avatare u spominjanjima korisnika, soba i događaja
 w11-preferences-big-emoji = Omogući velike emotikone u razgovoru
 w11-preferences-scroll-on-send = Skoči na dno vremenske trake prilikom slanja poruke
-w11-preferences-current-profiles = U povijesti poruka prikaži trenutačnu profilnu sliku i ime za korisnike
 w11-preferences-section-directory = Direktorij soba
 w11-preferences-nsfw = Prikaži neprimjeren sadržaj
 w11-preferences-section-general = Općenito

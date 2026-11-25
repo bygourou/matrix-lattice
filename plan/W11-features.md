@@ -760,4 +760,6 @@ platform): small commits, expect main merged back often.
   Gaps: avatar sites without an mxc in their data (read receipts, reaction senders, summaries); GIF
   "on screen" includes the list overscan; no "GIF" badge on paused images; an emoticon typed right
   before Enter-to-send is sent as text (replacement runs on space/line break only); an avatar whose
-  cache file keeps reading empty is asked again on every want.
+  cache file keeps reading empty is asked again on every want; USE_ONLY_CURRENT_PROFILES is hidden
+  (W9 OK): matrix-sdk-ui builds sender profiles from the current member store and keeps no per-event
+  historical profile, so "off" cannot show the name at send time (bring it back if the SDK adds it).

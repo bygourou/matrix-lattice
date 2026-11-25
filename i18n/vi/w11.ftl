@@ -155,7 +155,6 @@ w11-preferences-show-avatar-changes = Hiện các thay đổi ảnh hồ sơ
 w11-preferences-show-pill-avatar = Hiện ảnh đại diện của người dùng, phòng và thông báo sự kiện
 w11-preferences-big-emoji = Bật chức năng emoji lớn ở tin nhắn
 w11-preferences-scroll-on-send = Chuyển đến cuối dòng thời gian khi bạn gửi tin nhắn
-w11-preferences-current-profiles = Hiện ảnh hồ sơ hiện và tên hiện tại của người dùng trong lịch sử tin nhắn
 w11-preferences-section-directory = Thư mục phòng
 w11-preferences-nsfw = Hiển thị nội dung nhạy cảm
 w11-preferences-section-general = Tổng quát

@@ -243,6 +243,8 @@ pub enum Message {
     },
     /// The user revealed spoiler `.1` of message `.0`.
     RevealSpoiler(TimelineItemId, u32),
+    /// The toggle of code block `.1` of message `.0` was clicked: it is collapsed or expanded.
+    ToggleCode(TimelineItemId, u32),
     /// A link of a message was clicked.
     OpenLink(String),
     /// A permalink (a pill or a link to an event) was clicked. The room view routes it.
@@ -326,6 +328,7 @@ impl State {
                 self.rich.parsed(id, html, doc);
             }
             Message::RevealSpoiler(id, spoiler) => self.rich.reveal(id, spoiler),
+            Message::ToggleCode(id, code) => self.rich.toggle_code(id, code),
             Message::OpenLink(url) => {
                 if is_permalink(&url) {
                     // Pills and permalinks stay in the app; navigation to them comes later.
@@ -803,6 +806,9 @@ impl State {
                     big_emoji: self.prefs.big_emoji,
                     line_numbers: self.prefs.show_code_line_numbers,
                     syntax_detection: self.prefs.syntax_highlight_detection,
+                    collapse_code: true,
+                    expand_code: self.prefs.expand_code_by_default,
+                    pill_avatar: self.prefs.show_pill_avatar,
                 },
                 tokens,
             ),

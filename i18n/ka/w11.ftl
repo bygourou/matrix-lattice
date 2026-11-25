@@ -138,7 +138,6 @@ w11-preferences-show-avatar-changes = პროფილის სურათ�
 w11-preferences-show-pill-avatar = აჩვენეთ ავატარები მომხმარებლის, ოთახისა და მოვლენის ხსენებებში
 w11-preferences-big-emoji = ჩატში ჩართეთ დიდი emoji
 w11-preferences-scroll-on-send = შეტყობინების გაგზავნისას გადადით ქრონოლოგიის ბოლოში
-w11-preferences-current-profiles = აჩვენეთ მომხმარებლის მიმდინარე პროფილის სურათი და სახელი შეტყობინებების ისტორიაში
 w11-preferences-section-directory = ოთახის დირექტორია
 w11-preferences-nsfw = NSFW შინაარსის ჩვენება
 w11-preferences-section-general = გენერალი

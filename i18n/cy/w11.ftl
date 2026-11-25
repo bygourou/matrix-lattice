@@ -166,7 +166,6 @@ w11-preferences-show-avatar-changes = Dangos newidiadau llun proffil
 w11-preferences-show-pill-avatar = Dangos rhithffurfiau mewn cyfeiriadau defnyddiwr, ystafell a digwyddiad
 w11-preferences-big-emoji = Galluogi emoji mawr yn y sgwrs
 w11-preferences-scroll-on-send = Symud i waelod y llinell amser pan fyddwch chi'n anfon neges
-w11-preferences-current-profiles = Dangos llun proffil cyfredol ac enw ar gyfer defnyddwyr yn hanes neges
 w11-preferences-section-directory = Cyfeiriadur ystafelloedd
 w11-preferences-nsfw = Dangos cynnwys NSFW
 w11-preferences-section-general = Cyffredinol

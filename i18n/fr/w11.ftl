@@ -360,7 +360,6 @@ w11-preferences-show-avatar-changes = Afficher les changements d’image de prof
 w11-preferences-show-pill-avatar = Afficher les avatars dans les mentions d'utilisateur, de salon et d’évènements
 w11-preferences-big-emoji = Activer les gros émojis dans les discussions
 w11-preferences-scroll-on-send = Sauter en bas du fil de discussion lorsque vous envoyez un message
-w11-preferences-current-profiles = Afficher l’image de profil et le nom actuels des utilisateurs dans l’historique des messages
 w11-preferences-section-directory = Répertoire des salons
 w11-preferences-nsfw = Afficher le contenu sensible (NSFW)
 w11-preferences-section-general = Général

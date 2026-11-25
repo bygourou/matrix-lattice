@@ -169,7 +169,6 @@ w11-preferences-show-avatar-changes = Profilképváltozások megjelenítése
 w11-preferences-show-pill-avatar = Profilképek megjelenítése a felhasználók, szobák és események megemlítésénél
 w11-preferences-big-emoji = Nagy emodzsik engedélyezése a csevegésekben
 w11-preferences-scroll-on-send = Üzenetküldés után az idővonal aljára ugrás
-w11-preferences-current-profiles = A felhasználók jelenlegi profilképének és nevének megjelenítése az üzenetelőzményekben
 w11-preferences-section-directory = Szobalista
 w11-preferences-nsfw = Felnőtt tartalmak megjelenítése
 w11-preferences-section-general = Általános

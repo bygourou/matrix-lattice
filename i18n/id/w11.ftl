@@ -166,7 +166,6 @@ w11-preferences-show-avatar-changes = Tampilkan perubahan foto profil
 w11-preferences-show-pill-avatar = Tampilkan avatar di sebutan pengguna, ruangan, dan peristiwa
 w11-preferences-big-emoji = Aktifkan emoji besar di lini masa
 w11-preferences-scroll-on-send = Pergi ke bawah lini masa ketika Anda mengirim pesan
-w11-preferences-current-profiles = Tampilkan foto profil dan nama saat ini untuk pengguna dalam riwayat pesan
 w11-preferences-section-directory = Direktori ruangan
 w11-preferences-nsfw = Tampilkan konten NSFW
 w11-preferences-section-general = Umum

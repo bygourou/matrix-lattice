@@ -34,6 +34,8 @@ pub struct Cache {
     pending: HashMap<TimelineItemId, String>,
     /// Spoilers the user revealed, by message and spoiler id.
     revealed: HashMap<TimelineItemId, HashSet<u32>>,
+    /// Code blocks the user toggled away from their starting state, by message and block id.
+    flipped: HashMap<TimelineItemId, HashSet<u32>>,
 }
 
 impl Cache {
@@ -46,6 +48,7 @@ impl Cache {
         self.docs.retain(|id, _| live.contains(id));
         self.pending.retain(|id, _| live.contains(id));
         self.revealed.retain(|id, _| live.contains(id));
+        self.flipped.retain(|id, _| live.contains(id));
         let mut tasks = Vec::new();
         for item in items {
             let source = source(item);
@@ -105,10 +108,24 @@ impl Cache {
         self.revealed.entry(id).or_default().insert(spoiler);
     }
 
+    /// Toggles code block `code` of message `id`: collapsed when it was expanded, and back.
+    pub fn toggle_code(&mut self, id: TimelineItemId, code: u32) {
+        let flipped = self.flipped.entry(id).or_default();
+        if !flipped.remove(&code) {
+            flipped.insert(code);
+        }
+    }
+
     fn is_revealed(&self, id: &TimelineItemId, spoiler: u32) -> bool {
         self.revealed
             .get(id)
             .is_some_and(|spoilers| spoilers.contains(&spoiler))
+    }
+
+    fn is_flipped(&self, id: &TimelineItemId, code: u32) -> bool {
+        self.flipped
+            .get(id)
+            .is_some_and(|blocks| blocks.contains(&code))
     }
 }
 
@@ -217,15 +234,18 @@ pub fn body<'a>(
 ) -> Element<'a, Message> {
     let id = &item.id;
     if let Some(doc) = cache.doc(id) {
+        let flipped = move |code| cache.is_flipped(id, code);
         return rich_text_with_look(
             doc,
             move |spoiler| cache.is_revealed(id, spoiler),
             move |target| match target {
                 Target::Spoiler(spoiler) => Message::RevealSpoiler(id.clone(), spoiler),
+                Target::CodeToggle(code) => Message::ToggleCode(id.clone(), code),
                 Target::Href(url) if super::is_permalink(&url) => Message::OpenPermalink(url),
                 Target::Href(url) => Message::OpenLink(url),
             },
             emoji,
+            &flipped,
             look,
         );
     }
@@ -371,6 +391,20 @@ mod tests {
         assert!(cache.is_revealed(&a, 1));
         assert!(!cache.is_revealed(&a, 2));
         assert!(!cache.is_revealed(&b, 1));
+    }
+
+    #[test]
+    fn toggles_are_kept_per_message() {
+        let mut cache = Cache::default();
+        let a = TimelineItemId("a".to_owned());
+        let b = TimelineItemId("b".to_owned());
+        cache.toggle_code(a.clone(), 3);
+        assert!(cache.is_flipped(&a, 3));
+        assert!(!cache.is_flipped(&a, 4));
+        assert!(!cache.is_flipped(&b, 3));
+        // A second toggle gives the block back its starting state.
+        cache.toggle_code(a.clone(), 3);
+        assert!(!cache.is_flipped(&a, 3));
     }
 
     #[test]

@@ -157,7 +157,6 @@ w11-preferences-show-avatar-changes = Rādīt profila attēla izmaiņas
 w11-preferences-show-pill-avatar = Rādīt iemiesojumus lietotāju, istabu un notikumu pieminējumos
 w11-preferences-big-emoji = Iespējot lielas emocijzīmes tērzēšanā
 w11-preferences-scroll-on-send = Nosūtot ziņu, pāriet uz laika skalas beigām
-w11-preferences-current-profiles = Ziņu vēsturē rādīt pašreizējo profila attēlu un vārdu
 w11-preferences-section-directory = Istabu katalogs
 w11-preferences-nsfw = Rādīt NSFW saturu
 w11-preferences-section-general = Vispārīgi
