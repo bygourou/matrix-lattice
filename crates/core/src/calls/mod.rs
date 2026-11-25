@@ -9,6 +9,7 @@ pub mod membership;
 mod call;
 mod delayed;
 mod incoming;
+mod media;
 mod watch;
 
 #[cfg(test)]
@@ -25,12 +26,13 @@ use tracing::debug;
 
 pub use error::CallsError;
 
-use crate::api::calls::CallIntent;
+use crate::api::calls::{AudioSettings, CallIntent};
 use crate::api::{Area, CallsCmd, CallsEvt, Event, EventId, RequestId, RoomId};
 use crate::ctx::{AreaHandler, CoreCtx};
 
 use call::Slot;
 use incoming::{Incoming, Slots};
+use media::JoinMedia;
 use membership::now_ms;
 use watch::Watch;
 
@@ -50,6 +52,8 @@ pub struct CallsHandler {
     incoming: Arc<Mutex<Option<Incoming>>>,
     /// Numbers the joins, so a disconnect only ends the call it was started for.
     generation: AtomicU64,
+    /// The audio settings: used by the later joins, and applied to the calls in progress.
+    audio: Mutex<AudioSettings>,
 }
 
 impl fmt::Debug for CallsHandler {
@@ -109,13 +113,23 @@ impl AreaHandler for CallsHandler {
                 request,
                 room,
                 intent,
-            } => self.join(ctx, request, room, intent).await,
+                mic_muted,
+            } => self.join(ctx, request, room, intent, mic_muted).await,
             CallsCmd::Leave { request, room } => self.leave(ctx, request, room).await,
             CallsCmd::Decline {
                 request,
                 room,
                 notification,
             } => self.decline(ctx, request, room, notification).await,
+            CallsCmd::SetMicMuted {
+                request,
+                room,
+                muted,
+            } => self.set_mic_muted(ctx, request, room, muted).await,
+            CallsCmd::ListAudioDevices { request } => self.list_audio_devices(ctx, request).await,
+            CallsCmd::SetAudioSettings { request, settings } => {
+                self.set_audio_settings(ctx, request, settings).await;
+            }
         }
     }
 }
@@ -149,8 +163,16 @@ impl CallsHandler {
             .remove(room_id);
     }
 
-    /// Joins the call of `room`. A room already joined is answered without a second join.
-    async fn join(&self, ctx: &CoreCtx, request: RequestId, room_id: RoomId, intent: CallIntent) {
+    /// Joins the call of `room`. A room already joined is answered without a second join. The local
+    /// media is sent after the answer.
+    async fn join(
+        &self,
+        ctx: &CoreCtx,
+        request: RequestId,
+        room_id: RoomId,
+        intent: CallIntent,
+        mic_muted: bool,
+    ) {
         let Some(client) = ctx.client() else {
             return ctx.error(Area::Calls, Some(request), CallsError::NotLoggedIn.kind());
         };
@@ -158,7 +180,11 @@ impl CallsHandler {
         let mut guard = slot.lock().await;
         if guard.is_none() {
             let generation = self.generation.fetch_add(1, Ordering::Relaxed);
-            match call::start(ctx, &client, &slot, &room_id, &intent, generation).await {
+            let media = JoinMedia {
+                mic_muted,
+                settings: self.audio_settings(),
+            };
+            match call::start(ctx, &client, &slot, &room_id, &intent, generation, &media).await {
                 Ok(call) => *guard = Some(call),
                 Err(err) => return ctx.error(Area::Calls, Some(request), err.kind()),
             }
@@ -167,8 +193,66 @@ impl CallsHandler {
         self.with_incoming(|incoming| incoming.end_room(&room_id));
         ctx.emit(Event::Calls(CallsEvt::Joined {
             request,
-            room: room_id,
+            room: room_id.clone(),
         }));
+        if let Some(call) = guard.as_ref() {
+            ctx.emit(Event::Calls(CallsEvt::LocalMedia {
+                room: room_id,
+                media: call.local_media(),
+            }));
+        }
+    }
+
+    /// Mutes or unmutes the microphone of the call of `room`, answered with the local media. A room
+    /// this device is not in gets a `NotJoined` error.
+    async fn set_mic_muted(&self, ctx: &CoreCtx, request: RequestId, room_id: RoomId, muted: bool) {
+        let slot = self.slot(&room_id);
+        let guard = slot.lock().await;
+        let Some(call) = guard.as_ref() else {
+            return ctx.error(Area::Calls, Some(request), CallsError::NotJoined.kind());
+        };
+        call.set_mic_muted(muted);
+        ctx.emit(Event::Calls(CallsEvt::LocalMedia {
+            room: room_id,
+            media: call.local_media(),
+        }));
+    }
+
+    /// Lists the microphones and speakers. Without a device, or without the calls feature, the lists
+    /// are empty: this is never an error.
+    async fn list_audio_devices(&self, ctx: &CoreCtx, request: RequestId) {
+        let (inputs, outputs) = media::list_audio_devices().await;
+        ctx.emit(Event::Calls(CallsEvt::AudioDevices {
+            request,
+            inputs,
+            outputs,
+        }));
+    }
+
+    /// Stores `settings` for the later joins, applies them to the calls in progress, and answers.
+    async fn set_audio_settings(&self, ctx: &CoreCtx, request: RequestId, settings: AudioSettings) {
+        *self.audio.lock().unwrap_or_else(PoisonError::into_inner) = settings.clone();
+        let slots: Vec<Arc<Slot>> = self
+            .slots
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .values()
+            .cloned()
+            .collect();
+        for slot in slots {
+            if let Some(call) = slot.lock().await.as_ref() {
+                call.apply_settings(&settings).await;
+            }
+        }
+        ctx.emit(Event::Calls(CallsEvt::AudioSettingsSet { request }));
+    }
+
+    /// The audio settings stored by the last [`CallsCmd::SetAudioSettings`].
+    fn audio_settings(&self) -> AudioSettings {
+        self.audio
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
     }
 
     /// Leaves the call of `room`. Answered even when this device is not in the call; then nothing
@@ -265,9 +349,110 @@ mod tests {
 
     use super::*;
     use crate::api::RequestId;
+    use crate::api::calls::AudioSettings;
     use crate::calls::test_support::ROOM;
     use crate::ctx::AreaHandler;
     use crate::test_util::{await_event, test_config};
+
+    #[tokio::test]
+    async fn set_mic_muted_when_not_joined_is_not_joined_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = CoreCtx::new(test_config(dir.path()), broadcast::Sender::new(16));
+        let mut events = ctx.subscribe_events();
+        let request = RequestId::next();
+
+        CallsHandler::default()
+            .handle(
+                CallsCmd::SetMicMuted {
+                    request,
+                    room: RoomId::from(ROOM),
+                    muted: true,
+                },
+                &ctx,
+            )
+            .await;
+
+        let event = await_event(&mut events, Duration::from_secs(5), |event| {
+            matches!(event, Event::Error { .. })
+        })
+        .await
+        .expect("an error answers the command");
+        assert!(
+            matches!(
+                &event,
+                Event::Error {
+                    request: Some(answered),
+                    kind: crate::api::ErrorKind::Other(_),
+                    ..
+                } if *answered == request
+            ),
+            "{event:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn set_audio_settings_is_stored_and_answered() {
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = CoreCtx::new(test_config(dir.path()), broadcast::Sender::new(16));
+        let mut events = ctx.subscribe_events();
+        let handler = CallsHandler::default();
+        let request = RequestId::next();
+        let settings = AudioSettings {
+            input: Some("mic-2".to_owned()),
+            output: None,
+        };
+
+        handler
+            .handle(
+                CallsCmd::SetAudioSettings {
+                    request,
+                    settings: settings.clone(),
+                },
+                &ctx,
+            )
+            .await;
+
+        let event = await_event(&mut events, Duration::from_secs(5), |event| {
+            matches!(event, Event::Calls(CallsEvt::AudioSettingsSet { .. }))
+        })
+        .await
+        .expect("the settings are answered");
+        assert!(
+            matches!(
+                &event,
+                Event::Calls(CallsEvt::AudioSettingsSet { request: answered }) if *answered == request
+            ),
+            "{event:?}"
+        );
+        assert_eq!(handler.audio_settings(), settings);
+    }
+
+    #[cfg(not(feature = "calls"))]
+    #[tokio::test]
+    async fn list_audio_devices_without_calls_feature_is_empty() {
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = CoreCtx::new(test_config(dir.path()), broadcast::Sender::new(16));
+        let mut events = ctx.subscribe_events();
+        let request = RequestId::next();
+
+        CallsHandler::default()
+            .handle(CallsCmd::ListAudioDevices { request }, &ctx)
+            .await;
+
+        let event = await_event(&mut events, Duration::from_secs(5), |event| {
+            matches!(event, Event::Calls(CallsEvt::AudioDevices { .. }))
+        })
+        .await
+        .expect("the devices are answered");
+        assert!(
+            matches!(
+                &event,
+                Event::Calls(CallsEvt::AudioDevices { request: answered, inputs, outputs })
+                    if *answered == request && inputs.is_empty() && outputs.is_empty()
+            ),
+            "{event:?}"
+        );
+    }
 
     #[tokio::test]
     async fn leave_when_not_joined_answers_left() {

@@ -29,7 +29,9 @@ Start with a 1-day spike (8.0) before committing to the rest.
   `--features calls`: 84). Owed: a haiku-reviewer pass on `17dbbc2` (stopped at the harness switch).
 - [ ] **8.2 Media pipeline** (M4) — mic/cam capture (`cpal`, `nokhwa`), devices selection,
   mute/unmute, noise suppression flag, video frames → iced image texture.
-  NEXT. Split approved by W9: 8.2a call audio (core: `livekit::PlatformAudio`, mic publish, mute via
+  8.2a DONE: mic published via `PlatformAudio` (Join `mic_muted`), SetMicMuted/LocalMedia, ListAudioDevices,
+  SetAudioSettings (devices, in memory), ParticipantChanged/Left, Speakers. NEXT 8.2b.
+  Split approved by W9: 8.2a call audio (core: `livekit::PlatformAudio`, mic publish, mute via
   `LocalTrackPublication`, ADM device list/selection, noise suppression, `LocalMedia` + `Participants` events),
   then 8.2b camera/video (contract request `plan/contract-requests/w8-1.md`, granted). Not started (a first 8.2a
   attempt was stopped before writing anything).

@@ -11,6 +11,8 @@
 
 #![cfg_attr(not(feature = "calls"), allow(dead_code))]
 
+#[cfg(feature = "calls")]
+use std::collections::HashMap;
 use std::future::Future;
 use std::sync::{Arc, Mutex as StdMutex, PoisonError};
 use std::time::Duration;
@@ -29,19 +31,31 @@ use tokio::sync::mpsc::UnboundedReceiver;
 #[cfg(feature = "calls")]
 use crate::api::Area;
 #[cfg(feature = "calls")]
+use crate::api::calls::CallParticipantVm;
+#[cfg(feature = "calls")]
 use crate::api::{CallsEvt, Event};
-use crate::api::{RoomId, calls::CallIntent};
+use crate::api::{
+    RoomId,
+    calls::{AudioSettings, CallIntent, LocalMediaVm},
+};
 use crate::ctx::CoreCtx;
 
 use super::CallsError;
 use super::delayed::{DelayedAction, send_delayed_leave, update_delayed};
 #[cfg(feature = "calls")]
 use super::focus::{self, GrantRequest};
+use super::media::JoinMedia;
+#[cfg(feature = "calls")]
+use super::media::{apply_audio_settings, open_audio, participant_vm, publish_mic};
 use super::membership::{
     intent_name, leave_content, live_devices, now_ms, read_state, send_membership,
 };
 #[cfg(feature = "calls")]
 use super::membership::{join_content, state_key};
+#[cfg(feature = "calls")]
+use livekit::PlatformAudio;
+#[cfg(feature = "calls")]
+use livekit::prelude::LocalTrackPublication;
 
 /// The state event type of the ring or notification that starts a call (MSC4075).
 pub(crate) const NOTIFICATION_EVENT_TYPE: &str = "org.matrix.msc4075.rtc.notification";
@@ -108,6 +122,12 @@ pub(crate) struct ActiveCall {
     presence: Presence,
     #[cfg(feature = "calls")]
     live: livekit::Room,
+    /// The platform audio: the microphone and the speaker. `None` without an audio device.
+    #[cfg(feature = "calls")]
+    audio: Option<PlatformAudio>,
+    /// The published microphone. `None` without an audio device, or when the publish failed.
+    #[cfg(feature = "calls")]
+    mic: Option<LocalTrackPublication>,
     /// The disconnect watch. `None` once it is aborted, or when the watch itself ends the call.
     #[cfg(feature = "calls")]
     watch: Option<JoinHandle<()>>,
@@ -127,8 +147,84 @@ impl ActiveCall {
             if let Err(err) = self.live.close().await {
                 debug!("cannot close the LiveKit room: {err}");
             }
+            // The media goes after the LiveKit room: the microphone and the speaker stop with the last
+            // handle of the platform audio.
+            self.mic = None;
+            self.audio = None;
         }
         Ok(())
+    }
+
+    /// The local media of this device in the call.
+    pub(crate) fn local_media(&self) -> LocalMediaVm {
+        LocalMediaVm {
+            audio_available: self.has_mic(),
+            mic_muted: self.mic_muted(),
+        }
+    }
+
+    /// Whether a microphone track is published.
+    fn has_mic(&self) -> bool {
+        #[cfg(feature = "calls")]
+        {
+            self.mic.is_some()
+        }
+        #[cfg(not(feature = "calls"))]
+        {
+            false
+        }
+    }
+
+    /// Whether the published microphone is muted.
+    fn mic_muted(&self) -> bool {
+        #[cfg(feature = "calls")]
+        {
+            self.mic
+                .as_ref()
+                .is_some_and(LocalTrackPublication::is_muted)
+        }
+        #[cfg(not(feature = "calls"))]
+        {
+            false
+        }
+    }
+
+    /// Mutes or unmutes the published microphone, on the server. Does nothing without a microphone.
+    pub(crate) fn set_mic_muted(&self, muted: bool) {
+        #[cfg(feature = "calls")]
+        {
+            if let Some(mic) = &self.mic {
+                if muted {
+                    mic.mute();
+                } else {
+                    mic.unmute();
+                }
+            }
+        }
+        #[cfg(not(feature = "calls"))]
+        {
+            let _ = muted;
+        }
+    }
+
+    /// Applies `settings` to the platform audio of the call: devices and processing.
+    pub(crate) async fn apply_settings(&self, settings: &AudioSettings) {
+        #[cfg(feature = "calls")]
+        {
+            if let Some(audio) = self.audio.clone() {
+                let settings = settings.clone();
+                if let Err(err) =
+                    tokio::task::spawn_blocking(move || apply_audio_settings(&audio, &settings))
+                        .await
+                {
+                    debug!("cannot apply the audio settings: {err}");
+                }
+            }
+        }
+        #[cfg(not(feature = "calls"))]
+        {
+            let _ = settings;
+        }
     }
 }
 
@@ -366,10 +462,11 @@ pub(crate) async fn start(
     room_id: &RoomId,
     intent: &CallIntent,
     generation: u64,
+    media: &JoinMedia,
 ) -> Result<ActiveCall, CallsError> {
     #[cfg(not(feature = "calls"))]
     {
-        let _ = (ctx, client, slot, room_id, intent, generation);
+        let _ = (ctx, client, slot, room_id, intent, generation, media);
         Err(CallsError::Live(
             "this build has no calls feature".to_owned(),
         ))
@@ -419,8 +516,13 @@ pub(crate) async fn start(
             connect_live(&grant.url, &grant.jwt),
         )
         .await?;
+        #[cfg(feature = "calls")]
+        let (audio, mic) = open_media(&live, media).await;
+        let initial: Vec<livekit::prelude::RemoteParticipant> =
+            live.remote_participants().into_values().collect();
         let watch = spawn_disconnect_watch(
             events,
+            initial,
             Arc::clone(slot),
             generation,
             room_id.clone(),
@@ -431,6 +533,10 @@ pub(crate) async fn start(
             room,
             presence,
             live,
+            #[cfg(feature = "calls")]
+            audio,
+            #[cfg(feature = "calls")]
+            mic,
             watch: Some(watch),
         })
     }
@@ -452,45 +558,141 @@ async fn connect_live(
     }
 }
 
-/// Ends the call when the LiveKit room disconnects on its own, and tells the UI with `Left`. The
-/// task acts only while `slot` still holds the call of `generation`, so a call that already left,
-/// or a newer one, is not ended. The task is aborted with the call that owns it.
+/// Joins the media of a call: opens the platform audio with the settings of `media`, then publishes
+/// the microphone. Without an audio device, or when the publish fails, the call goes on without a
+/// microphone (the logs say why).
+#[cfg(feature = "calls")]
+async fn open_media(
+    live: &livekit::Room,
+    media: &JoinMedia,
+) -> (Option<PlatformAudio>, Option<LocalTrackPublication>) {
+    let settings = media.settings.clone();
+    let audio = match tokio::task::spawn_blocking(move || open_audio(&settings)).await {
+        Ok(audio) => audio,
+        Err(err) => {
+            warn!("cannot open the audio device: {err}");
+            None
+        }
+    };
+    let Some(audio) = audio else {
+        return (None, None);
+    };
+    let mic = publish_mic(live, &audio, media.mic_muted).await;
+    (Some(audio), mic)
+}
+
+/// The last view-model sent per remote participant, by identity: a view-model is sent only when it
+/// differs from the last one.
+#[cfg(feature = "calls")]
+#[derive(Default)]
+struct SeenParticipants(HashMap<String, CallParticipantVm>);
+
+#[cfg(feature = "calls")]
+impl SeenParticipants {
+    /// Sends `participant` to the UI when its view-model differs from the last one sent.
+    fn refresh(
+        &mut self,
+        ctx: &CoreCtx,
+        room: &RoomId,
+        participant: &livekit::prelude::RemoteParticipant,
+    ) {
+        let identity = participant.identity().to_string();
+        let vm = participant_vm(&identity, participant);
+        if self.0.get(&identity) == Some(&vm) {
+            return;
+        }
+        self.0.insert(identity, vm.clone());
+        ctx.emit(Event::Calls(CallsEvt::ParticipantChanged {
+            room: room.clone(),
+            participant: vm,
+        }));
+    }
+
+    /// Forgets the participant `identity`, which left.
+    fn forget(&mut self, identity: &str) {
+        self.0.remove(identity);
+    }
+}
+
+/// The room event loop of a call. It tells the UI about the remote participants (`initial` are the
+/// ones already in the room) and the active speakers. When the LiveKit room disconnects on its own,
+/// it ends the call and tells the UI with `Left`. The task acts on the call only while `slot` still
+/// holds the call of `generation`, so a call that already left, or a newer one, is not ended. The
+/// task is aborted with the call that owns it.
 #[cfg(feature = "calls")]
 fn spawn_disconnect_watch(
     mut events: UnboundedReceiver<livekit::RoomEvent>,
+    initial: Vec<livekit::prelude::RemoteParticipant>,
     slot: Arc<Slot>,
     generation: u64,
     room_id: RoomId,
     ctx: CoreCtx,
 ) -> JoinHandle<()> {
     tokio::spawn(async move {
+        let mut seen = SeenParticipants::default();
+        for participant in &initial {
+            seen.refresh(&ctx, &room_id, participant);
+        }
         while let Some(event) = events.recv().await {
-            if !matches!(event, livekit::RoomEvent::Disconnected { .. }) {
-                continue;
-            }
-            let call = {
-                let mut guard = slot.lock().await;
-                if guard
-                    .as_ref()
-                    .is_some_and(|call| call.generation == generation)
-                {
-                    guard.take()
-                } else {
-                    None
+            match event {
+                livekit::RoomEvent::ParticipantConnected(participant) => {
+                    seen.refresh(&ctx, &room_id, &participant);
                 }
-            };
-            if let Some(mut call) = call {
-                // This task is the watch: it must not abort itself while it ends the call.
-                call.watch = None;
-                if let Err(err) = call.finish().await {
-                    ctx.error(Area::Calls, None, err.kind());
+                livekit::RoomEvent::ParticipantDisconnected(participant) => {
+                    let identity = participant.identity().to_string();
+                    seen.forget(&identity);
+                    ctx.emit(Event::Calls(CallsEvt::ParticipantLeft {
+                        room: room_id.clone(),
+                        identity,
+                    }));
                 }
-                ctx.emit(Event::Calls(CallsEvt::Left {
-                    request: None,
-                    room: room_id,
-                }));
+                livekit::RoomEvent::TrackPublished { participant, .. }
+                | livekit::RoomEvent::TrackUnpublished { participant, .. }
+                | livekit::RoomEvent::TrackSubscribed { participant, .. }
+                | livekit::RoomEvent::TrackMuted {
+                    participant: livekit::prelude::Participant::Remote(participant),
+                    ..
+                }
+                | livekit::RoomEvent::TrackUnmuted {
+                    participant: livekit::prelude::Participant::Remote(participant),
+                    ..
+                } => seen.refresh(&ctx, &room_id, &participant),
+                livekit::RoomEvent::ActiveSpeakersChanged { speakers } => {
+                    ctx.emit(Event::Calls(CallsEvt::Speakers {
+                        room: room_id.clone(),
+                        identities: speakers
+                            .iter()
+                            .map(|speaker| speaker.identity().to_string())
+                            .collect(),
+                    }));
+                }
+                livekit::RoomEvent::Disconnected { .. } => {
+                    let call = {
+                        let mut guard = slot.lock().await;
+                        if guard
+                            .as_ref()
+                            .is_some_and(|call| call.generation == generation)
+                        {
+                            guard.take()
+                        } else {
+                            None
+                        }
+                    };
+                    if let Some(mut call) = call {
+                        // This task is the watch: it must not abort itself while it ends the call.
+                        call.watch = None;
+                        if let Err(err) = call.finish().await {
+                            ctx.error(Area::Calls, None, err.kind());
+                        }
+                        ctx.emit(Event::Calls(CallsEvt::Left {
+                            request: None,
+                            room: room_id.clone(),
+                        }));
+                    }
+                    break;
+                }
+                _ => {}
             }
-            break;
         }
     })
 }
@@ -951,6 +1153,7 @@ mod tests {
                     request: RequestId::next(),
                     room: RoomId::from(ROOM),
                     intent: CallIntent::Audio,
+                    mic_muted: false,
                 },
                 &ctx,
             )
