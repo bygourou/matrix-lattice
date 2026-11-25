@@ -13,16 +13,31 @@ use lattice_core::api::timeline::{
 
 use super::{GUTTER, decorations, state};
 use crate::app;
-use crate::display_prefs::DisplayPrefs;
+use crate::display_prefs::{DisplayPrefs, MessageLayout};
 use crate::t;
 use crate::theme::Tokens;
 use crate::theme::fonts;
 use crate::widgets::avatar::{self, Avatar};
+use crate::widgets::ellipsis::ellipsis;
 use crate::widgets::time::{ClockFormat, local_zone, timeline_time};
 
 /// Diameter of the avatar of a group's first row (logical px). It sits at the top of the row,
 /// level with the sender name, and is inset from the left edge by the spacing unit.
 const AVATAR: f32 = 30.0;
+
+/// Diameter of the avatar of a bubble's first row (logical px), Element's bubble avatar.
+const BUBBLE_AVATAR: f32 = 32.0;
+
+/// Width of the sender's name column of the IRC layout, and the size of the small avatar beside
+/// the name (logical px), Element's IRC layout.
+const IRC_NAME_WIDTH: f32 = 80.0;
+const IRC_ICON: f32 = 14.0;
+
+/// The share of a bubble row a bubble may take, against the spacer on its other side (7 of 10,
+/// Element's 70% maximum width), and the widest timeline (logical px), centred.
+const BUBBLE_PORTION: u16 = 7;
+const BUBBLE_SPACE_PORTION: u16 = 3;
+const TIMELINE_MAX_WIDTH: f32 = 1200.0;
 
 /// Top padding of the first row of a group (logical px). The rows that continue a group have none.
 const GROUP_TOP: f32 = 14.0;
@@ -52,9 +67,8 @@ pub struct Place {
     pub thread_link: bool,
 }
 
-/// A message tile: `body` (the rich text, the picture, the file) under the sender when `place`
-/// is not a continuation. The time of the first line is shown in the gutter while the row is
-/// hovered, and on every row when the account shows every timestamp (`prefs`).
+/// A message tile: `body` (the rich text, the picture, the file) in the layout the account chose
+/// (`prefs.layout`). `place` tells whether the row continues a run, and whether it is hovered.
 /// `upload` is the percent of an attachment being sent, shown under the body. `emoji` is the
 /// loaded image of a custom emoji, for the reaction keys that are `mxc://` URIs.
 pub fn view<'a>(
@@ -66,12 +80,24 @@ pub fn view<'a>(
     emoji: &dyn Fn(&str) -> Option<Handle>,
     tokens: &Tokens,
 ) -> Element<'a, app::Message> {
-    let colours = &tokens.colors;
-    let clock = if prefs.twelve_hour_timestamps {
-        ClockFormat::H12
-    } else {
-        ClockFormat::H24
-    };
+    match prefs.layout {
+        MessageLayout::Group => group(event, place, body, upload, prefs, emoji, tokens),
+        MessageLayout::Irc => irc(event, place, body, upload, prefs, emoji, tokens),
+        MessageLayout::Bubble => bubble(event, place, body, upload, prefs, emoji, tokens),
+    }
+}
+
+/// The grouped layout (Modern): the sender and the time above the first row of a run, the rows
+/// that continue it keep the same left gutter.
+fn group<'a>(
+    event: &'a EventItem,
+    place: Place,
+    body: Element<'a, app::Message>,
+    upload: Option<u32>,
+    prefs: &DisplayPrefs,
+    emoji: &dyn Fn(&str) -> Option<Handle>,
+    tokens: &Tokens,
+) -> Element<'a, app::Message> {
     let body_row = row![body].push(decorations::inline(event, tokens));
     let mut lines = column![];
     if !place.continuation {
@@ -108,27 +134,217 @@ pub fn view<'a>(
         gutter = gutter.push(container(avatar).padding(Padding::new(0.0).left(tokens.space.x2)));
     }
     if show_time {
-        let time = timeline_time(event.timestamp_ms, &local_zone(), clock);
-        let time = container(
-            text(time)
-                .size(tokens.font.size_body_xs)
-                .color(colours.text_secondary),
-        )
-        .width(Length::Fixed(TIMESTAMP_WIDTH))
-        .height(Length::Fixed(LINE_HEIGHT))
-        .align_x(iced::alignment::Horizontal::Center)
-        .align_y(iced::alignment::Vertical::Center);
-        gutter = gutter.push(time);
+        gutter = gutter.push(time_text(event, prefs, tokens));
     } else {
         // The time's place is kept when it is hidden, so hovering a row never changes its height.
         gutter = gutter.push(Space::new().height(Length::Fixed(LINE_HEIGHT)));
     }
     // The lines are the row's own; the hover background covers them, not the group's top padding.
-    let hovered_background = place
-        .hovered
-        .then(|| Background::Color(hover_background(tokens)));
+    let line = hover_line(
+        row![gutter, lines.width(Length::Fill)].into(),
+        place.hovered,
+        tokens,
+    );
+    let top = if place.continuation { 0.0 } else { GROUP_TOP };
+    container(line)
+        .width(Length::Fill)
+        .padding(Padding::new(0.0).top(top))
+        .into()
+}
+
+/// The IRC layout: one line per message, with the time, then the sender's name in a fixed column
+/// on every row, then the body. The decorations go around the body as in the grouped layout.
+fn irc<'a>(
+    event: &'a EventItem,
+    place: Place,
+    body: Element<'a, app::Message>,
+    upload: Option<u32>,
+    prefs: &DisplayPrefs,
+    emoji: &dyn Fn(&str) -> Option<Handle>,
+    tokens: &Tokens,
+) -> Element<'a, app::Message> {
+    // The time leads every row, as the IRC layout shows it.
+    let time = time_text(event, prefs, tokens);
+    let icon: Element<'a, app::Message> =
+        Avatar::new(event.sender.as_str(), event.sender_name.as_deref())
+            .mxc(event.sender_avatar.as_ref().map(|media| &media.uri))
+            .size(IRC_ICON)
+            .view();
+    let name = ellipsis(state::name(event, &event.sender))
+        .width(Length::Shrink)
+        .size(tokens.font.size_body_md)
+        .font(fonts::weight(tokens.font.weight_semibold))
+        .color(name_colour(event.sender.as_str(), tokens));
+    // The icon and the name sit at the right of the column: the space on their left takes the rest.
+    let name_cell = container(
+        row![Space::new().width(Length::Fill), icon, name]
+            .spacing(tokens.space.x1)
+            .align_y(iced::alignment::Vertical::Center)
+            .width(Length::Fill),
+    )
+    .width(Length::Fixed(IRC_NAME_WIDTH))
+    .padding(Padding::new(0.0).right(tokens.space.x2));
+    let mut lines = column![];
+    lines = lines.push(decorations::above(event, tokens));
+    lines = lines.push(row![body].push(decorations::inline(event, tokens)));
+    lines = lines.push(decorations::below(
+        event,
+        upload,
+        place.thread_link,
+        prefs.show_read_receipts,
+        emoji,
+        tokens,
+    ));
+    let content = row![time, name_cell, lines.width(Length::Fill)].width(Length::Fill);
+    hover_line(content.into(), place.hovered, tokens)
+}
+
+/// The bubble layout: each message in a rounded bubble, ours on the right and the others' on the
+/// left, with the sender's name above the first bubble of a run and the avatar beside it. The
+/// bubbles take at most [`BUBBLE_PORTION`] of the row, and the timeline is kept to
+/// [`TIMELINE_MAX_WIDTH`], centred.
+fn bubble<'a>(
+    event: &'a EventItem,
+    place: Place,
+    body: Element<'a, app::Message>,
+    upload: Option<u32>,
+    prefs: &DisplayPrefs,
+    emoji: &dyn Fn(&str) -> Option<Handle>,
+    tokens: &Tokens,
+) -> Element<'a, app::Message> {
+    let own = event.is_own;
+    let show_time = place.hovered || prefs.always_show_timestamps;
+    let colours = &tokens.colors;
+
+    let mut inside = column![];
+    inside = inside.push(decorations::above(event, tokens));
+    inside = inside.push(row![body].push(decorations::inline(event, tokens)));
+    inside = inside.push(decorations::below(
+        event,
+        upload,
+        place.thread_link,
+        prefs.show_read_receipts,
+        emoji,
+        tokens,
+    ));
+    let fill = if own {
+        colours.bg_accent_subtle
+    } else {
+        colours.bg_subtle_primary
+    };
+    let radius = tokens.radius.lg;
+    let bubble = container(inside)
+        .padding(Padding::new(tokens.space.x2))
+        .style(move |_| container::Style {
+            background: Some(Background::Color(fill)),
+            border: iced::Border {
+                radius: radius.into(),
+                ..iced::Border::default()
+            },
+            ..container::Style::default()
+        });
+
+    // The name of the sender, above the first bubble of a run, on the others' side only.
+    let mut stack = column![];
+    if !own && !place.continuation {
+        stack = stack.push(
+            container(
+                text(state::name(event, &event.sender))
+                    .size(tokens.font.size_body_md)
+                    .font(fonts::weight(tokens.font.weight_semibold))
+                    .color(name_colour(event.sender.as_str(), tokens)),
+            )
+            .padding(Padding::new(0.0).bottom(tokens.space.x1)),
+        );
+    }
+    stack = stack.push(bubble);
+    let align = if own {
+        iced::alignment::Horizontal::Right
+    } else {
+        iced::alignment::Horizontal::Left
+    };
+    let bubble_cell = container(stack)
+        .width(Length::FillPortion(BUBBLE_PORTION))
+        .align_x(align);
+
+    let time: Element<'a, app::Message> = if show_time {
+        time_text(event, prefs, tokens)
+    } else {
+        Space::new().width(Length::Fixed(TIMESTAMP_WIDTH)).into()
+    };
+    let mut line = row![];
+    if own {
+        line = line
+            .push(Space::new().width(Length::FillPortion(BUBBLE_SPACE_PORTION)))
+            .push(bubble_cell)
+            .push(time);
+    } else {
+        // The avatar sits in the gutter beside the first bubble of a run, the gutter is kept by
+        // the others.
+        let gutter: Element<'a, app::Message> = if place.continuation {
+            Space::new().width(Length::Fixed(GUTTER)).into()
+        } else {
+            let avatar = Avatar::new(event.sender.as_str(), event.sender_name.as_deref())
+                .mxc(event.sender_avatar.as_ref().map(|media| &media.uri))
+                .size(BUBBLE_AVATAR)
+                .view();
+            container(avatar)
+                .width(Length::Fixed(GUTTER))
+                .padding(Padding::new(0.0).left(tokens.space.x2))
+                .into()
+        };
+        line = line
+            .push(gutter)
+            .push(bubble_cell)
+            .push(time)
+            .push(Space::new().width(Length::FillPortion(BUBBLE_SPACE_PORTION)));
+    }
+    let top = if place.continuation {
+        tokens.space.x1
+    } else {
+        GROUP_TOP
+    };
+    container(line.width(Length::Fill))
+        .width(Length::Fill)
+        .max_width(TIMELINE_MAX_WIDTH)
+        .center_x(Length::Fill)
+        .padding(Padding::new(0.0).top(top))
+        .into()
+}
+
+/// The time of a row, centred in a column of [`TIMESTAMP_WIDTH`] on the height of one line.
+fn time_text<'a>(
+    event: &EventItem,
+    prefs: &DisplayPrefs,
+    tokens: &Tokens,
+) -> Element<'a, app::Message> {
+    let clock = if prefs.twelve_hour_timestamps {
+        ClockFormat::H12
+    } else {
+        ClockFormat::H24
+    };
+    let time = timeline_time(event.timestamp_ms, &local_zone(), clock);
+    container(
+        text(time)
+            .size(tokens.font.size_body_xs)
+            .color(tokens.colors.text_secondary),
+    )
+    .width(Length::Fixed(TIMESTAMP_WIDTH))
+    .height(Length::Fixed(LINE_HEIGHT))
+    .align_x(iced::alignment::Horizontal::Center)
+    .align_y(iced::alignment::Vertical::Center)
+    .into()
+}
+
+/// A row's line: `content` with the hover background when `hovered`, between the line spacings.
+fn hover_line<'a>(
+    content: Element<'a, app::Message>,
+    hovered: bool,
+    tokens: &Tokens,
+) -> Element<'a, app::Message> {
+    let hovered_background = hovered.then(|| Background::Color(hover_background(tokens)));
     let radius = tokens.radius.md;
-    let line = container(row![gutter, lines.width(Length::Fill)])
+    container(content)
         .width(Length::Fill)
         .padding(Padding::new(0.0).top(LINE_TOP).bottom(LINE_BOTTOM))
         .style(move |_| container::Style {
@@ -138,11 +354,7 @@ pub fn view<'a>(
                 ..iced::Border::default()
             },
             ..container::Style::default()
-        });
-    let top = if place.continuation { 0.0 } else { GROUP_TOP };
-    container(line)
-        .width(Length::Fill)
-        .padding(Padding::new(0.0).top(top))
+        })
         .into()
 }
 

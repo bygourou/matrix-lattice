@@ -45,3 +45,6 @@ w10-unmute-room = בטל השתקה
 w10-spaces-mark-all-read = סמן הכל כנקרא
 w10-text-replace-delete = מחק
 w10-text-replace-add = הוספה
+w10-layout-title = תבנית הודעה
+w10-layout-group = מודרני
+w10-layout-bubble = בועות הודעות

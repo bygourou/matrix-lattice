@@ -63,3 +63,6 @@ w10-unmute-room = Sesi aç
 w10-spaces-mark-all-read = Tümünü okunmuş olarak işaretle
 w10-text-replace-delete = Sil
 w10-text-replace-add = Ekle
+w10-layout-title = Mesaj düzeni
+w10-layout-group = Modern
+w10-layout-bubble = Mesaj baloncukları

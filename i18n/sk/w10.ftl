@@ -63,3 +63,6 @@ w10-unmute-room = Zrušiť stlmenie
 w10-spaces-mark-all-read = Označiť všetko ako prečítané
 w10-text-replace-delete = Vymazať
 w10-text-replace-add = Pridať
+w10-layout-title = Rozloženie správy
+w10-layout-group = Moderný
+w10-layout-bubble = Správy v bublinách

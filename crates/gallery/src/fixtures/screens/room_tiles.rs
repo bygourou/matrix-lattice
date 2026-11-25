@@ -43,6 +43,10 @@ pub fn items(name: &str) -> Vec<TimelineItem> {
         "long" => long(),
         "room_tiles_prefs_hidden" => prefs_hidden(),
         "room_tiles_twelve_hour_always" => twelve_hour_always(),
+        "room_tiles_irc"
+        | "room_tiles_bubble"
+        | "room_tiles_irc_streamer"
+        | "room_tiles_bubble_streamer" => layouts(),
         "link_previews" | "link_previews_disabled" => link_previews(),
         "link_previews_image" => link_previews_image(),
         "link_quotes" | "link_quotes_loading" => link_quotes(),
@@ -734,6 +738,37 @@ fn twelve_hour_always() -> Vec<TimelineItem> {
             1_800_000_060_000,
         ),
     ]
+}
+
+/// The rows of the layout fixtures (`room_tiles_irc`, `room_tiles_bubble`): a run of two of
+/// Alice's messages, a message of Bob's, and one of the user's own, which the bubble layout puts
+/// on the right.
+fn layouts() -> Vec<TimelineItem> {
+    vec![
+        day("day-1"),
+        message(
+            "first",
+            "@alice:example.org",
+            Some("Alice"),
+            "First of a run",
+        ),
+        message(
+            "second",
+            "@alice:example.org",
+            Some("Alice"),
+            "Second of the run",
+        ),
+        message("bob", "@bob:example.org", Some("Bob"), "Hello from Bob"),
+        own(message("mine", "@me:example.org", Some("Me"), "My reply")),
+    ]
+}
+
+/// The row with its sender set to the user.
+fn own(mut item: TimelineItem) -> TimelineItem {
+    if let TimelineItemKind::Event(event) = &mut item.kind {
+        event.is_own = true;
+    }
+    item
 }
 
 /// Text rows with links: two links (two cards), three links (two cards and the button that shows

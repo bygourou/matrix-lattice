@@ -63,3 +63,6 @@ w10-unmute-room = Միացնել ձայնը
 w10-spaces-mark-all-read = Բոլորը նշել որպես կարդացված
 w10-text-replace-delete = Ջնջել
 w10-text-replace-add = Ավելացնել
+w10-layout-title = Հաղորդագրության դասավորություն
+w10-layout-group = Ժամանակակից
+w10-layout-bubble = Հաղորդագրությունների պղպջակներ
