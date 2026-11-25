@@ -365,3 +365,12 @@ Sequence (all 200): `GET /_matrix/client/unstable/org.matrix.msc4143/rtc/transpo
   (what `/sfu/get` gives) and the hashed `/get_token` identity. Lattice uses the legacy one.
 - Rotation ("rollout"): new key index when a member leaves; on join the current key is kept if recent
   ("key is recent enough"). Remote tracks get "MissingKey at index 0" until the key arrives.
+- **Key payload (observed 2026-11-25, decrypted on the Lattice side by the spike in the encrypted DM).** Olm-encrypted
+  to-device event, type `io.element.call.encryption_keys`, sent by each member to every device of the others:
+  `{"keys": {"index": 0, "key": "<base64 of 16 random bytes>"}, "media_key": {"index": 0, "key": "<same>"},
+  "member": {"claimed_device_id": "DEV", "id": "@bob:localhost:DEV"}, "member_id": "@bob:localhost:DEV",
+  "room_id": "!..."}` (`media_key` duplicates `keys` for newer readers). Received through a plain
+  `Raw<AnyToDeviceEvent>` handler (matrix-sdk delivers the decrypted event). Lattice sends the same shape with
+  `Encryption::send_encrypted_to_device` and installs keys with `KeyProvider::set_key(identity = member.id, index, key)`.
+- Pitfall for tests: a LiveKit client without the key still "receives audio" (encrypted frames decode to noise,
+  non-zero samples). E2EE tests must check the tone (e.g. Goertzel at 440 Hz), not non-silence.
