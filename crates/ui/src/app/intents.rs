@@ -1,0 +1,814 @@
+use super::*;
+
+impl App {
+    /// Escape leaves a reply or an edit in the thread composer first (the thread is drawn over
+    /// the room), then in the main composer. A captured Escape belongs to the widget that took
+    /// it, and returns None. Returns None when neither composer is in a reply or an edit.
+    pub(super) fn leave_composer_mode(&mut self, captured: bool) -> Option<Task<Message>> {
+        if captured {
+            return None;
+        }
+        if let Some(task) = self.thread_composer.leave_mode() {
+            return Some(task.map(Message::ThreadComposer));
+        }
+        self.composer
+            .leave_mode()
+            .map(|task| task.map(Message::Composer))
+    }
+
+    /// Opens the thread rooted on `root` in the open room, and shows the right panel if it is
+    /// hidden: the thread takes the panel's place. Does nothing without an open room.
+    pub(super) fn open_thread(&mut self, root: EventId) -> Task<Message> {
+        let Some(room) = self.room.timeline_room().cloned() else {
+            return Task::none();
+        };
+        self.thread.open(room, root);
+        self.thread.set_pinned(self.room.pinned().clone());
+        if self.shell.right_panel_open() {
+            Task::none()
+        } else {
+            self.shell
+                .update(screens::shell::Message::ToggleRightPanel)
+                .map(Message::Shell)
+        }
+    }
+
+    /// Shows the notifications page of the right panel, and shows the panel when it is hidden.
+    /// An open thread is closed: the thread is drawn first in the panel, so the page would be
+    /// hidden behind it. When the page is already shown, the bell closes the panel.
+    pub(super) fn open_notifications(&mut self) -> Task<Message> {
+        let page_shown = self.shell.right_panel_open()
+            && self.right_panel.page() == &screens::right_panel::Page::Notifications
+            && self.thread.key().is_none();
+        if page_shown {
+            return self
+                .shell
+                .update(screens::shell::Message::ToggleRightPanel)
+                .map(Message::Shell);
+        }
+        self.thread.close();
+        self.open_right_panel_page(screens::right_panel::Message::OpenNotifications)
+    }
+
+    /// The title of the room list: the name of the selected space, "Home" when none is.
+    pub(super) fn room_list_title(&self) -> String {
+        match self.spaces.scope() {
+            SpaceScope::Space(id) => self
+                .spaces
+                .spaces()
+                .iter()
+                .find(|space| &space.id == id)
+                .map(|space| space.name.clone())
+                .unwrap_or_else(|| t!("w6-spaces-home")),
+            SpaceScope::Home { .. } => t!("w6-spaces-home"),
+        }
+    }
+
+    /// Applies `message` to the right panel, and shows the panel when it is hidden (see
+    /// [`Self::open_notifications`]).
+    pub(super) fn open_right_panel_page(
+        &mut self,
+        message: screens::right_panel::Message,
+    ) -> Task<Message> {
+        let page = self.right_panel.update(message).map(Message::RightPanel);
+        if self.shell.right_panel_open() {
+            page
+        } else {
+            let show = self
+                .shell
+                .update(screens::shell::Message::ToggleRightPanel)
+                .map(Message::Shell);
+            Task::batch([page, show])
+        }
+    }
+
+    /// Handles what the thread view asks for: its close button, the save of a media file, the
+    /// jump to an event of the room, and the message dialogs of a reply.
+    pub(super) fn thread_intent(&mut self, intent: screens::thread::Intent) -> Task<Message> {
+        use screens::thread::Intent;
+        match intent {
+            Intent::Close => {
+                self.thread.close();
+                Task::none()
+            }
+            Intent::SaveMedia { source, name } => self.save_media(source, name),
+            Intent::OpenImage(picture) => self.open_lightbox(picture),
+            Intent::OpenVideo(clip) => self.open_video(clip),
+            Intent::JumpTo(event) => match self.room.current().cloned() {
+                Some(room) => self.room.jump_to(room, event).map(Message::Room),
+                None => Task::none(),
+            },
+            Intent::OpenEvent(room, event) => self.open_event(room, event),
+            Intent::JumpByChoice(choice) => self
+                .room
+                .jump_by_choice(choice, now_ms(), &local_zone())
+                .map(Message::Room),
+            Intent::Forward(message) => {
+                self.forward_message(message);
+                Task::none()
+            }
+            Intent::ViewSource(message) => {
+                self.view_source(message);
+                Task::none()
+            }
+            Intent::EditHistory(message) => {
+                self.edit_history(message);
+                Task::none()
+            }
+            Intent::Report { message, sender } => {
+                self.report_message(message, sender);
+                Task::none()
+            }
+            Intent::EndPoll(message) => {
+                self.end_poll(message);
+                Task::none()
+            }
+            Intent::EditPoll(message) => {
+                self.edit_poll(message);
+                Task::none()
+            }
+            Intent::Reply(key) => match self.thread.event(&key) {
+                Some(event) => self
+                    .thread_composer
+                    .reply_to(event)
+                    .map(Message::ThreadComposer),
+                None => Task::none(),
+            },
+            Intent::Edit(key) => match self.thread.event(&key) {
+                Some(event) => self
+                    .thread_composer
+                    .edit(event)
+                    .map(Message::ThreadComposer),
+                None => Task::none(),
+            },
+            Intent::Quote(text) => self
+                .thread_composer
+                .quote(&text)
+                .map(Message::ThreadComposer),
+        }
+    }
+
+    /// Handles what the thread's composer asks for.
+    pub(super) fn thread_composer_intent(
+        &mut self,
+        intent: screens::composer::Intent,
+    ) -> Task<Message> {
+        use screens::composer::Intent;
+        match intent {
+            Intent::Notify(text) => {
+                self.error_toast(text);
+                Task::none()
+            }
+            Intent::Suggest { kind, query } => {
+                self.thread_composer.suggest(
+                    kind,
+                    query,
+                    self.right_panel.members(),
+                    self.room_list.rooms(),
+                );
+                Task::none()
+            }
+            Intent::DecorationClicked { source, id, anchor } => {
+                self.decoration_clicked(ComposerSlot::Thread, source, id, anchor);
+                Task::none()
+            }
+            Intent::External(message) => self.extras.update(message).map(Message::Extras),
+            // Edit of the last message is for the main timeline only.
+            Intent::EditLast => {
+                tracing::debug!(?intent, "not available in a thread");
+                Task::none()
+            }
+            // Files cannot be sent in a thread: SendAttachment has no thread, so the clipboard
+            // and the file picker are not offered there and their requests are dropped.
+            Intent::ReadClipboard | Intent::PickFiles => {
+                tracing::debug!(?intent, "files cannot be sent in a thread");
+                Task::none()
+            }
+            // The poll is created in the thread: its root is the thread of the poll.
+            Intent::CreatePoll => {
+                let root = self.thread.key().map(|(_, root)| root.clone());
+                self.create_poll(root);
+                Task::none()
+            }
+            // The location is shared in the thread: its root is the thread of the location.
+            Intent::ShareLocation => {
+                let root = self.thread.key().map(|(_, root)| root.clone());
+                self.share_location(root);
+                Task::none()
+            }
+            // Recording is wired with the host's recorder (M1e).
+            Intent::StartRecording | Intent::CancelRecording | Intent::SendRecording => {
+                Task::none()
+            }
+            // The thread panel has no timeline of its own to scroll: only the room one.
+            Intent::Sent => Task::none(),
+            Intent::ShowHelp => {
+                self.show_help();
+                Task::none()
+            }
+            Intent::ShowDevtools(room) => self.show_devtools(room),
+            Intent::PickRoomAvatar(room) => {
+                self.pick_picture(move |picked| Message::SlashAvatarRead(room.clone(), picked))
+            }
+            Intent::SetRoomAvatarUrl { room, url } => {
+                self.send(Command::Rooms(RoomsCmd::SetRoomAvatarUrl {
+                    request: RequestId::next(),
+                    room,
+                    url,
+                }));
+                Task::none()
+            }
+            Intent::Invite { room, user, reason } => {
+                self.invite(Invite { room, user, reason });
+                Task::none()
+            }
+        }
+    }
+
+    /// Handles an intent of the extras screen and its mods.
+    pub(super) fn extras_intent(&mut self, intent: screens::extras::Intent) -> Task<Message> {
+        match intent {
+            screens::extras::Intent::Decorations { slot, text, items } => {
+                self.autocorrect_composer(slot).set_external_decorations(
+                    screens::extras::autocorrect::SOURCE,
+                    &text.0,
+                    items,
+                );
+                Task::none()
+            }
+            screens::extras::Intent::OpenRoom(room) => self.open_room(&room),
+            screens::extras::Intent::OpenOverlay => {
+                match self.overlay {
+                    None => self.overlay = Some(Overlay::Extras),
+                    // The settings "Open" button of a subscription: its matches replace the
+                    // settings dialog.
+                    Some(Overlay::UserSettings) => {
+                        self.user_settings.close();
+                        self.overlay = Some(Overlay::Extras);
+                    }
+                    Some(_) => {}
+                }
+                Task::none()
+            }
+            // The "+N" button: the Subscriptions settings page, in the user settings. Another
+            // dialog stays and the intent is dropped (open_intent does nothing then).
+            screens::extras::Intent::OpenSubscriptionSettings => {
+                if self.overlay == Some(Overlay::Extras) {
+                    self.extras.overlay_closed();
+                    self.overlay = None;
+                }
+                self.open_intent(screens::shell::Intent::OpenUserSettingsAt(
+                    screens::user_settings::Section::Extensions,
+                ));
+                Task::none()
+            }
+            screens::extras::Intent::AttachGif { target, attachment } => {
+                self.attach_gif(target, attachment)
+            }
+            screens::extras::Intent::JumpToEvent { room, event } => {
+                // Jump closes the saved messages dialog first.
+                if self.overlay == Some(Overlay::Extras) {
+                    self.extras.overlay_closed();
+                    self.overlay = None;
+                }
+                self.open_event(room, event)
+            }
+            screens::extras::Intent::ApplyPresence(forced) => {
+                self.apply_forced_presence(forced);
+                Task::none()
+            }
+            screens::extras::Intent::ThemeChanged => {
+                self.apply_theme();
+                Task::none()
+            }
+            screens::extras::Intent::PickThemeFile => {
+                let pick = (self.host.pick_files)(t!("w10-themes-pick-title"));
+                Task::perform(pick, |paths| paths).then(read_theme_file)
+            }
+            screens::extras::Intent::PickThemeImage { blurred } => {
+                tracing::info!(blurred, "theme image: file dialog opened");
+                let pick = (self.host.pick_files)(t!("w10-themes-image-pick-title"));
+                Task::perform(pick, |paths| paths)
+                    .then(move |paths| prepare_theme_image(paths, blurred))
+            }
+        }
+    }
+
+    /// The composer of an Autocorrect slot.
+    pub(super) fn autocorrect_composer(
+        &mut self,
+        slot: ComposerSlot,
+    ) -> &mut screens::composer::State {
+        match slot {
+            ComposerSlot::Room => &mut self.composer,
+            ComposerSlot::Thread => &mut self.thread_composer,
+        }
+    }
+
+    /// Gives the composers' texts to the Autocorrect check, and the native spellcheck setting to
+    /// both composers. Nothing is sent while the feature is off.
+    pub(super) fn sync_autocorrect(&mut self) -> Vec<Task<Message>> {
+        let native_off = self.extras.native_spellcheck_off();
+        self.composer.set_native_spelling(!native_off);
+        self.thread_composer.set_native_spelling(!native_off);
+        let clean_urls = self.extras.clean_urls_on();
+        self.composer.set_clean_urls(clean_urls);
+        self.thread_composer.set_clean_urls(clean_urls);
+        // The rules are given again only when they changed (compiled by the extras state).
+        let revision = self.extras.text_rules_revision();
+        if self.text_rules_revision != Some(revision) {
+            self.text_rules_revision = Some(revision);
+            let rules = self.extras.text_rules().to_vec();
+            self.composer.set_text_rules(rules.clone());
+            self.thread_composer.set_text_rules(rules);
+        }
+        let anonymise = self.extras.anonymise_uploads_on();
+        self.composer.set_anonymise_uploads(anonymise);
+        self.thread_composer.set_anonymise_uploads(anonymise);
+        if !self.extras.autocorrect_on() {
+            // Turned on again later: both texts are given again then.
+            self.autocorrect_revisions = [None, None];
+            return Vec::new();
+        }
+        let mut tasks = Vec::new();
+        for slot in [ComposerSlot::Room, ComposerSlot::Thread] {
+            let revision = self.autocorrect_composer(slot).text_revision();
+            let seen = *self.autocorrect_revision(slot);
+            // The text is cloned only when it changed, or when the settings were read since.
+            if seen == Some(revision) && !self.extras.wants_text(slot) {
+                continue;
+            }
+            *self.autocorrect_revision(slot) = Some(revision);
+            let text = self.autocorrect_composer(slot).text();
+            tasks.push(self.extras.composer_text(slot, text).map(Message::Extras));
+        }
+        tasks
+    }
+
+    /// Tells the room and thread timelines whether their pictures and videos are blurred: the
+    /// BlurMedia mod is on and its scope covers the open room (a direct message or not).
+    pub(super) fn sync_blur_media(&mut self) {
+        let blur = self.extras.blur_media(self.room.is_direct());
+        self.room.set_blur(blur);
+        self.thread.set_blur(blur);
+    }
+
+    /// Tells the room and thread timelines whether their quote cards are on: the
+    /// MessageLinkPreviews mod is on.
+    pub(super) fn sync_quote_links(&mut self) {
+        let on = self.extras.message_link_previews_on();
+        self.room.set_quote_links(on);
+        self.thread.set_quote_links(on);
+    }
+
+    /// Tells the avatars and the screens whether the streamer mode hides the names, the avatars
+    /// and the previews: they read the flag when they are drawn. It is on while the StreamerMode
+    /// feature is on, and while the features are not known yet (see `streamer_hides`).
+    pub(super) fn sync_streamer_mode(&self) {
+        avatar::set_streamer_mode(self.extras.streamer_hides());
+    }
+
+    /// The revision of a composer's text last given to the Autocorrect check.
+    pub(super) fn autocorrect_revision(&mut self, slot: ComposerSlot) -> &mut Option<u64> {
+        match slot {
+            ComposerSlot::Room => &mut self.autocorrect_revisions[0],
+            ComposerSlot::Thread => &mut self.autocorrect_revisions[1],
+        }
+    }
+
+    /// A click on a decoration of a composer. The Autocorrect mod's matches open their popover,
+    /// for the text the composer holds; other sources are only logged (their text is not).
+    pub(super) fn decoration_clicked(
+        &mut self,
+        slot: ComposerSlot,
+        source: &'static str,
+        id: u64,
+        anchor: Rectangle,
+    ) {
+        if source != screens::extras::autocorrect::SOURCE {
+            tracing::debug!(source, id, "decoration clicked");
+            return;
+        }
+        let text = self.autocorrect_composer(slot).text();
+        if let Some(items) = self.extras.autocorrect_popover(slot, id, &text) {
+            self.autocorrect_composer(slot)
+                .open_external_popover(anchor, items);
+        }
+    }
+
+    /// Handles what the composer asks for. Clipboard files and uploads are 6.5b.
+    pub(super) fn composer_intent(&mut self, intent: screens::composer::Intent) -> Task<Message> {
+        use screens::composer::Intent;
+        match intent {
+            Intent::DecorationClicked { source, id, anchor } => {
+                self.decoration_clicked(ComposerSlot::Room, source, id, anchor);
+                Task::none()
+            }
+            Intent::External(message) => self.extras.update(message).map(Message::Extras),
+            Intent::EditLast => match self.room.last_editable() {
+                Some(event) => self.composer.edit(event).map(Message::Composer),
+                None => Task::none(),
+            },
+            Intent::ReadClipboard => self.read_clipboard_image(),
+            Intent::PickFiles => self.pick_files(),
+            Intent::Notify(text) => {
+                self.error_toast(text);
+                Task::none()
+            }
+            Intent::Suggest { kind, query } => {
+                self.composer.suggest(
+                    kind,
+                    query,
+                    self.right_panel.members(),
+                    self.room_list.rooms(),
+                );
+                Task::none()
+            }
+            Intent::CreatePoll => {
+                self.create_poll(None);
+                Task::none()
+            }
+            Intent::ShareLocation => {
+                self.share_location(None);
+                Task::none()
+            }
+            Intent::StartRecording => self.start_recording(),
+            Intent::CancelRecording => {
+                self.cancel_recording();
+                Task::none()
+            }
+            Intent::SendRecording => self.send_recording(),
+            Intent::Sent => self
+                .room
+                .update(screens::room::Message::JumpToBottom)
+                .map(Message::Room),
+            Intent::ShowHelp => {
+                self.show_help();
+                Task::none()
+            }
+            Intent::ShowDevtools(room) => self.show_devtools(room),
+            Intent::PickRoomAvatar(room) => {
+                self.pick_picture(move |picked| Message::SlashAvatarRead(room.clone(), picked))
+            }
+            Intent::SetRoomAvatarUrl { room, url } => {
+                self.send(Command::Rooms(RoomsCmd::SetRoomAvatarUrl {
+                    request: RequestId::next(),
+                    room,
+                    url,
+                }));
+                Task::none()
+            }
+            Intent::Invite { room, user, reason } => {
+                self.invite(Invite { room, user, reason });
+                Task::none()
+            }
+        }
+    }
+
+    /// Sends `/invite`. With the Preferences switch on, the profile of the person is looked up
+    /// first and the answer comes back to [`Self::answer_invite_check`]; else the invite goes at
+    /// once.
+    pub(super) fn invite(&mut self, invite: Invite) {
+        if !self.display_prefs.prompt_before_invite_unknown {
+            self.send_invite(invite);
+            return;
+        }
+        let request = RequestId::next();
+        let user = invite.user.clone();
+        if self.send(Command::Rooms(RoomsCmd::GetUserProfile { request, user })) {
+            self.invite_checks.push((request, invite));
+        } else {
+            self.error_toast(t!(
+                "w11-invite-failed",
+                users = invite.user.as_str().to_owned()
+            ));
+        }
+    }
+
+    /// Sends the invite to the core.
+    pub(super) fn send_invite(&self, invite: Invite) {
+        self.send(Command::Rooms(RoomsCmd::InviteUser {
+            request: RequestId::next(),
+            room: invite.room,
+            user: invite.user,
+            reason: invite.reason,
+        }));
+    }
+
+    /// Applies the core's answer to a profile look-up of `/invite`: the person exists, so the
+    /// invite is sent; the person is not found, so the warning opens; another failure is a toast
+    /// and nothing is sent. Answers to other requests are ignored.
+    pub(super) fn answer_invite_check(&mut self, event: &Event) {
+        let request = match event {
+            Event::Rooms(RoomsEvt::UserProfile { request, .. }) => *request,
+            Event::Error {
+                request: Some(request),
+                ..
+            } => *request,
+            _ => return,
+        };
+        let Some(index) = self
+            .invite_checks
+            .iter()
+            .position(|(pending, _)| *pending == request)
+        else {
+            return;
+        };
+        let (_, invite) = self.invite_checks.remove(index);
+        match event {
+            Event::Rooms(RoomsEvt::UserProfile { .. }) => self.send_invite(invite),
+            Event::Error {
+                kind: lattice_core::api::ErrorKind::NotFound,
+                ..
+            } => self.warn_unknown_invite(invite),
+            _ => self.error_toast(t!(
+                "w11-invite-failed",
+                users = invite.user.as_str().to_owned()
+            )),
+        }
+    }
+
+    /// Opens the warning about a person whose profile was not found. With another overlay open
+    /// the warning has no place: a toast says the person may not exist, and nothing is sent.
+    pub(super) fn warn_unknown_invite(&mut self, invite: Invite) {
+        if self.overlay.is_some() {
+            self.error_toast(t!(
+                "w11-invite-unknown",
+                users = invite.user.as_str().to_owned()
+            ));
+            return;
+        }
+        self.dialogs.invite_unknown.open(invite);
+        self.overlay = Some(Overlay::InviteUnknown);
+    }
+
+    /// Opens the command help dialog (`/help`). With another overlay open, says so in a toast
+    /// and keeps that overlay: the composer has already cleared the command.
+    pub(super) fn show_help(&mut self) {
+        if self.overlay.is_some() {
+            self.info_toast(t!("w11-slash-help-busy"));
+            return;
+        }
+        self.message_dialogs.open_help();
+        self.overlay = Some(Overlay::MessageDialog);
+    }
+
+    /// Opens the developer tools dialog of `room` (`/devtools`), named as the room header names
+    /// it. Ignored while another overlay is open, as the other dialogs are.
+    pub(super) fn show_devtools(&mut self, room: RoomId) -> Task<Message> {
+        let name = self.room_name(&room);
+        self.open_dialog(Overlay::Devtools, |dialogs| {
+            dialogs.devtools.open(room, name);
+            Task::none()
+        })
+    }
+
+    /// Asks the user for a picture, then reads it: `done` wraps the result (see
+    /// [`read_picture`]). Used by the room settings and by `/roomavatar`.
+    pub(super) fn pick_picture(
+        &self,
+        done: impl Fn(Option<(String, Vec<u8>)>) -> Message + Clone + Send + 'static,
+    ) -> Task<Message> {
+        let pick = (self.host.pick_files)(t!("w6-app-avatar-pick-title"));
+        Task::future(pick).then(move |paths| read_picture(paths, done.clone()))
+    }
+
+    /// Handles what the right panel asks for. Its dialogs are 6.10a, 6.6 and F50.
+    pub(super) fn right_panel_intent(
+        &mut self,
+        intent: screens::right_panel::Intent,
+    ) -> Task<Message> {
+        match intent {
+            screens::right_panel::Intent::Invite(room) => self.open_invite(room),
+            screens::right_panel::Intent::ShareRoom(room) => self.open_share_room(room),
+            screens::right_panel::Intent::CopyRoomLink(room) => self.copy_room_link(room),
+            screens::right_panel::Intent::ReportRoom(room) => {
+                self.report_room(room);
+                Task::none()
+            }
+            screens::right_panel::Intent::ReportUser(user) => {
+                self.report_user(user);
+                Task::none()
+            }
+            screens::right_panel::Intent::CopyUserId(user) => {
+                self.success_toast(t!("w11-copied"));
+                iced::clipboard::write(user.as_str().to_owned())
+            }
+            screens::right_panel::Intent::Verify(user) => {
+                self.open_user_verification(user);
+                Task::none()
+            }
+            screens::right_panel::Intent::OpenSettings(room) => {
+                let is_space = self.room_is_space(&room);
+                self.open_room_settings(room, is_space);
+                Task::none()
+            }
+            screens::right_panel::Intent::OpenThread(root) => self.open_thread(root),
+            screens::right_panel::Intent::OpenEvent { room, event } => self.open_event(room, event),
+            screens::right_panel::Intent::SaveFile { source, name } => {
+                self.save_media(source, name)
+            }
+            screens::right_panel::Intent::Close => {
+                if self.shell.right_panel_open() {
+                    self.shell
+                        .update(screens::shell::Message::ToggleRightPanel)
+                        .map(Message::Shell)
+                } else {
+                    Task::none()
+                }
+            }
+        }
+    }
+
+    /// Opens the share-room dialog of `room`, which asks the core for its alias. Ignored while
+    /// another dialog is open, so it is never replaced.
+    pub(super) fn open_share_room(&mut self, room: RoomId) -> Task<Message> {
+        let via = self.room_via(&room);
+        self.open_dialog(Overlay::ShareRoom, |dialogs| {
+            dialogs.share_room.open(room, via);
+            Task::none()
+        })
+    }
+
+    /// Copies the link of `room` to the clipboard (the room list's "Copy room link" and the right
+    /// panel's "Copy link"). The link names the room by its alias when the core has one, which
+    /// is asked for first (see [`Self::link_answer`]); without a core, the room ID link is copied.
+    pub(super) fn copy_room_link(&mut self, room: RoomId) -> Task<Message> {
+        let via = self.room_via(&room);
+        let request = RequestId::next();
+        let asked = self.send(Command::Rooms(RoomsCmd::GetAliases {
+            request,
+            room: room.clone(),
+        }));
+        if asked {
+            self.pending_link = Some((request, room, via));
+            Task::none()
+        } else {
+            self.copy_link(permalink::room_link(&room, None, &via))
+        }
+    }
+
+    /// Answers the alias lookup asked for by [`Self::copy_room_link`]: the link names the room by
+    /// its alias, or by its ID when the lookup fails. Other answers are left to the screens.
+    pub(super) fn link_answer(&mut self, event: &Event) -> Task<Message> {
+        let Some((pending, room, via)) = self.pending_link.clone() else {
+            return Task::none();
+        };
+        match event {
+            Event::Rooms(RoomsEvt::Aliases { request, aliases }) if *request == pending => {
+                self.pending_link = None;
+                let link = permalink::room_link(&room, aliases.canonical.as_deref(), &via);
+                self.copy_link(link)
+            }
+            Event::Error {
+                request: Some(request),
+                ..
+            } if *request == pending => {
+                self.pending_link = None;
+                self.copy_link(permalink::room_link(&room, None, &via))
+            }
+            _ => Task::none(),
+        }
+    }
+
+    /// Writes `link` to the clipboard and says so with a toast.
+    pub(super) fn copy_link(&mut self, link: String) -> Task<Message> {
+        self.success_toast(t!("w11-link-copied"));
+        iced::clipboard::write(link)
+    }
+
+    /// The servers a link to `room` names: the members of the open room when the right panel shows
+    /// it, and the own user's server (see [`permalink::via_servers`]).
+    pub(super) fn room_via(&self, room: &RoomId) -> Vec<String> {
+        let members = if self.right_panel.room() == Some(room) {
+            self.right_panel.members()
+        } else {
+            &[]
+        };
+        permalink::via_servers(room, members, self.own_user.as_ref())
+    }
+
+    /// Opens the invite dialog (the start-chat dialog in invite mode) for `room`, with the
+    /// members of the room the right panel shows, when it shows this room. Ignored while another
+    /// dialog is open, so it is never replaced.
+    pub(super) fn open_invite(&mut self, room: RoomId) -> Task<Message> {
+        let name = self.room_name(&room);
+        let members = if self.right_panel.room() == Some(&room) {
+            self.right_panel.members().to_vec()
+        } else {
+            Vec::new()
+        };
+        let prompt = self.display_prefs.prompt_before_invite_unknown;
+        self.open_dialog(Overlay::StartDm, |dialogs| {
+            dialogs.start_dm.set_prompt_unknown(prompt);
+            dialogs.start_dm.open_invite(room, name, &members);
+            screens::dialogs::start_dm::State::focus_task().map(screens::dialogs::Message::StartDm)
+        })
+    }
+
+    /// Starts the verification of `user` (the right panel's Verify) and shows its dialog.
+    /// Ignored while another dialog is open, so it is never replaced.
+    pub(super) fn open_user_verification(&mut self, user: UserId) {
+        if self.overlay.is_some() {
+            return;
+        }
+        self.open_verification(screens::verification::Entry::VerifyUser(user));
+    }
+
+    /// Opens the settings dialog of a room or space (`is_space`: its tabs). Ignored while another
+    /// dialog is open, so it is never replaced.
+    pub(super) fn open_room_settings(&mut self, room: RoomId, is_space: bool) {
+        if self.overlay.is_some() {
+            return;
+        }
+        self.room_settings
+            .open(room, self.own_user.clone(), is_space);
+        self.overlay = Some(Overlay::RoomSettings);
+    }
+
+    /// Whether `room` is a space, as the room list or the right panel knows it. A room they do
+    /// not know is a room.
+    pub(super) fn room_is_space(&self, room: &RoomId) -> bool {
+        self.room_list
+            .rooms()
+            .iter()
+            .find(|summary| &summary.id == room)
+            .map(|summary| summary.is_space)
+            .or_else(|| {
+                self.right_panel
+                    .summary()
+                    .filter(|summary| &summary.id == room)
+                    .map(|summary| summary.is_space)
+            })
+            .unwrap_or(false)
+    }
+
+    /// The name of a room or space for a dialog title: from the room list, else the space bar,
+    /// else the room id.
+    pub(super) fn room_name(&self, room: &RoomId) -> String {
+        self.room_list
+            .rooms()
+            .iter()
+            .find(|summary| &summary.id == room)
+            .map(|summary| summary.name.clone())
+            .or_else(|| {
+                self.spaces
+                    .spaces()
+                    .iter()
+                    .find(|space| &space.id == room)
+                    .map(|space| space.name.clone())
+            })
+            .unwrap_or_else(|| room.as_str().to_owned())
+    }
+
+    /// Leaves the space home, if one is shown in the room pane.
+    pub(super) fn close_explore(&mut self) {
+        if self.spaces.main_page_open() {
+            let _ = self.spaces.update(screens::spaces::Message::CloseExplore);
+        }
+    }
+
+    /// Handles what the space bar and the space home ask for. The hierarchy subscription
+    /// follows [`screens::spaces::State::explored`], so explore intents need nothing here.
+    pub(super) fn spaces_intent(&mut self, intent: screens::spaces::Intent) -> Task<Message> {
+        match intent {
+            screens::spaces::Intent::Explore(_) | screens::spaces::Intent::CloseExplore => {
+                Task::none()
+            }
+            screens::spaces::Intent::AddExisting(_) => {
+                self.spaces.open_add_existing(self.room_list.rooms());
+                Task::none()
+            }
+            screens::spaces::Intent::Error(text) => {
+                self.error_toast(text);
+                Task::none()
+            }
+            screens::spaces::Intent::OpenRoom(room) => {
+                self.close_explore();
+                self.open_room(&room)
+            }
+            screens::spaces::Intent::OpenSettings(space) => {
+                self.open_room_settings(space, true);
+                Task::none()
+            }
+        }
+    }
+
+    /// Handles what the room settings dialog asks for: the avatar picker, the clipboard.
+    pub(super) fn room_settings_intent(
+        &mut self,
+        intent: screens::room_settings::Intent,
+    ) -> Task<Message> {
+        match intent {
+            screens::room_settings::Intent::PickAvatar(room) => {
+                self.pick_picture(move |picked| Message::RoomAvatarRead(room.clone(), picked))
+            }
+            screens::room_settings::Intent::Copy(text) => iced::clipboard::write(text),
+            screens::room_settings::Intent::OpenRoom(room) => {
+                self.room_settings.close();
+                self.overlay = None;
+                self.open_room(&room)
+            }
+        }
+    }
+}

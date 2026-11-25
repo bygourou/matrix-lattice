@@ -1,0 +1,444 @@
+use super::*;
+
+impl App {
+    /// The shell with its panes, and the open dialog over it.
+    pub(super) fn shell_view(&self) -> Element<'_, Message> {
+        let ctx = ExtCtx {
+            extras: &self.extras,
+            call: &self.call,
+        };
+        // The spaces come first in the space bar, the extension slots after them.
+        let mut space_bar_slots = vec![self.spaces.view_bar().map(Message::Spaces)];
+        space_bar_slots.extend(self.extensions.space_bar.views(&ctx, &SpaceBarTarget));
+        // The space home (or the create form) takes the room pane while a spaces page is open.
+        let room = if self.search.is_open() {
+            self.search.view().map(Message::Search)
+        } else if self.spaces.main_page_open() {
+            self.spaces.view_explore().map(Message::Spaces)
+        } else {
+            self.room.view(
+                &self.extensions,
+                &ctx,
+                self.composer.view(&self.extensions, &ctx),
+            )
+        };
+        // The user menu: our name and avatar, then the extension items after the built-in ones
+        // and the extension badges over the avatar.
+        let (user_id, name, avatar, extra_items, badges) = match &self.own_user {
+            Some(user) => {
+                let target = UserMenuTarget { user: user.clone() };
+                (
+                    user.as_str(),
+                    self.own_name.as_deref(),
+                    self.own_avatar.as_ref(),
+                    self.extensions.user_menu.menu_items(&ctx, &target),
+                    self.extensions.user_avatar.views(&ctx, &target),
+                )
+            }
+            None => ("", None, None, Vec::new(), Vec::new()),
+        };
+        let user_menu = self
+            .shell
+            .user_menu(user_id, name, avatar, extra_items, badges);
+        let panes = screens::shell::Panes {
+            space_bar_slots,
+            user_menu,
+            room_list: self
+                .room_list
+                .view(&self.extensions, &ctx, self.room_list_title()),
+            room,
+            right_panel: self.shell.right_panel_open().then(|| self.right_side()),
+        };
+        let base = self.shell.view(panes);
+        // A gradient of the Themes mod is painted behind the shell.
+        let base = match self.extras.theme_background::<Message>() {
+            Some(background) => iced::widget::stack(vec![background, base]).into(),
+            None => base,
+        };
+        match self.overlay {
+            None => base,
+            // Full-window: the lightbox covers the shell (it draws its own background).
+            Some(Overlay::Lightbox) => match &self.lightbox {
+                Some(lightbox) => lightbox.view().map(Message::Lightbox),
+                None => base,
+            },
+            // Full-window too: the video view draws its own scrim.
+            Some(Overlay::Video) => match &self.video {
+                Some(video) => video.view().map(Message::Video),
+                None => base,
+            },
+            // The close X is off while the dialog works: its own button is then the way out.
+            Some(Overlay::CreateRoom) => {
+                let busy = self.dialogs.create_room.busy();
+                let dialog = self
+                    .dialogs
+                    .create_room
+                    .dialog(|m| Message::Dialogs(screens::dialogs::Message::CreateRoom(m)));
+                modal::modal(base, dialog, (!busy).then_some(Message::CloseOverlay))
+            }
+            Some(Overlay::StartDm) => {
+                let busy = self.dialogs.start_dm.busy();
+                let dialog = self
+                    .dialogs
+                    .start_dm
+                    .dialog(|m| Message::Dialogs(screens::dialogs::Message::StartDm(m)));
+                modal::modal(base, dialog, (!busy).then_some(Message::CloseOverlay))
+            }
+            Some(Overlay::ExploreRooms) => {
+                let busy = self.dialogs.explore_rooms.busy();
+                let dialog = self
+                    .dialogs
+                    .explore_rooms
+                    .dialog(|m| Message::Dialogs(screens::dialogs::Message::ExploreRooms(m)));
+                modal::modal(base, dialog, (!busy).then_some(Message::CloseOverlay))
+            }
+            Some(Overlay::RoomPreview) => {
+                let busy = self.dialogs.room_preview.busy();
+                let dialog = self
+                    .dialogs
+                    .room_preview
+                    .dialog(|m| Message::Dialogs(screens::dialogs::Message::RoomPreview(m)));
+                modal::modal(base, dialog, (!busy).then_some(Message::CloseOverlay))
+            }
+            Some(Overlay::ShareRoom) => {
+                let dialog = self
+                    .dialogs
+                    .share_room
+                    .dialog(|m| Message::Dialogs(screens::dialogs::Message::ShareRoom(m)));
+                modal::modal(base, dialog, Some(Message::CloseOverlay))
+            }
+            Some(Overlay::Rageshake) => {
+                let dialog = self
+                    .dialogs
+                    .rageshake
+                    .dialog(|m| Message::Dialogs(screens::dialogs::Message::Rageshake(m)));
+                modal::modal(base, dialog, Some(Message::CloseOverlay))
+            }
+            Some(Overlay::Devtools) => {
+                let dialog = self
+                    .dialogs
+                    .devtools
+                    .dialog(|m| Message::Dialogs(screens::dialogs::Message::Devtools(m)));
+                modal::modal(base, dialog, Some(Message::CloseOverlay))
+            }
+            Some(Overlay::Feedback) => {
+                let dialog = self
+                    .dialogs
+                    .feedback
+                    .dialog(|m| Message::Dialogs(screens::dialogs::Message::Feedback(m)));
+                modal::modal(base, dialog, Some(Message::CloseOverlay))
+            }
+            Some(Overlay::InviteUnknown) => {
+                let dialog = self
+                    .dialogs
+                    .invite_unknown
+                    .dialog(|m| Message::Dialogs(screens::dialogs::Message::InviteUnknown(m)));
+                modal::modal(base, dialog, Some(Message::CloseOverlay))
+            }
+            Some(Overlay::SignOut) => {
+                let busy = self.dialogs.sign_out.busy();
+                let dialog = self
+                    .dialogs
+                    .sign_out
+                    .dialog(|m| Message::Dialogs(screens::dialogs::Message::SignOut(m)));
+                // Refused while signing out: the scrim and the close button do nothing then.
+                modal::modal(base, dialog, (!busy).then_some(Message::CloseOverlay))
+            }
+            Some(overlay) => {
+                let (title, body): (String, Element<'_, Message>) = match overlay {
+                    Overlay::UserSettings => (
+                        t!("shell-settings"),
+                        self.user_settings.view(&self.extensions, &ctx),
+                    ),
+                    Overlay::Verification => {
+                        let title = self.verification.title();
+                        let title = if title.is_empty() {
+                            t!("shell-verify-device")
+                        } else {
+                            title
+                        };
+                        (title, self.verification.view().map(Message::Verification))
+                    }
+                    Overlay::QuickSwitcher => (
+                        t!("w6-app-quick-switcher"),
+                        self.dialogs.view().map(Message::Dialogs),
+                    ),
+                    // Built above: the three dialogs are their own modals.
+                    Overlay::CreateRoom
+                    | Overlay::StartDm
+                    | Overlay::ExploreRooms
+                    | Overlay::RoomPreview
+                    | Overlay::ShareRoom
+                    | Overlay::Rageshake
+                    | Overlay::Devtools
+                    | Overlay::Feedback
+                    | Overlay::SignOut
+                    | Overlay::InviteUnknown => (String::new(), iced::widget::Space::new().into()),
+                    Overlay::MessageDialog => (
+                        self.message_dialogs.title(),
+                        self.message_dialogs.view().map(Message::MessageDialogs),
+                    ),
+                    Overlay::Extras => (
+                        self.extras.overlay_title(),
+                        self.extras.overlay_view().map(Message::Extras),
+                    ),
+                    // Full-window, drawn by its own arm above: it is never framed here.
+                    Overlay::Lightbox => (String::new(), iced::widget::Space::new().into()),
+                    Overlay::Video => (String::new(), iced::widget::Space::new().into()),
+                    Overlay::RoomSettings => {
+                        let is_space = self.room_settings.is_space();
+                        let title = self
+                            .room_settings
+                            .room()
+                            .map(|room| {
+                                // The name of an unknown room is its ID: no space title then.
+                                let name = self.room_name(room);
+                                let known = name != room.as_str();
+                                screens::room_settings::title(&name, is_space && known)
+                            })
+                            .unwrap_or_default();
+                        (title, self.room_settings.view(&self.extensions, &ctx))
+                    }
+                };
+                let mut dialog = Dialog::new(title, body).close_button(true);
+                match overlay {
+                    Overlay::RoomSettings | Overlay::UserSettings | Overlay::Extras => {
+                        let size = settings_dialog_size(self.window_size);
+                        dialog = dialog.width(size.width).body_height(size.height);
+                    }
+                    _ => {}
+                }
+                modal::modal(base, dialog, Some(Message::CloseOverlay))
+            }
+        }
+    }
+
+    /// The right pane: the open thread in place of the right panel while a thread is open.
+    pub(super) fn right_side(&self) -> Element<'_, Message> {
+        if self.thread.key().is_some() {
+            self.thread_view()
+        } else {
+            self.right_panel.view().map(Message::RightPanel)
+        }
+    }
+
+    /// The open thread, with the composer of its replies. Empty while no thread is open.
+    pub(super) fn thread_view(&self) -> Element<'_, Message> {
+        let ctx = ExtCtx {
+            extras: &self.extras,
+            call: &self.call,
+        };
+        let composer = self
+            .thread_composer
+            .view(&self.extensions, &ctx)
+            .map(thread_composer_message);
+        self.thread.view(&self.extensions, &ctx, composer)
+    }
+
+    /// Renders the current screen.
+    pub fn view(&self) -> Element<'_, Message> {
+        match self.screen {
+            Screen::ServerInfo => self.server_info.view().map(Message::ServerInfo),
+            Screen::Auth => self.auth.view().map(Message::Auth),
+            Screen::Shell => self.shell_view(),
+            Screen::RoomList => self.room_list.view(
+                &self.extensions,
+                &ExtCtx {
+                    extras: &self.extras,
+                    call: &self.call,
+                },
+                self.room_list_title(),
+            ),
+            Screen::Room => {
+                let ctx = ExtCtx {
+                    extras: &self.extras,
+                    call: &self.call,
+                };
+                self.room.view(
+                    &self.extensions,
+                    &ctx,
+                    self.composer.view(&self.extensions, &ctx),
+                )
+            }
+            Screen::Composer => self.composer.view(
+                &self.extensions,
+                &ExtCtx {
+                    extras: &self.extras,
+                    call: &self.call,
+                },
+            ),
+            Screen::Verification => self.verification.view().map(Message::Verification),
+            Screen::RightPanel => self.right_panel.view().map(Message::RightPanel),
+            Screen::Thread => self.thread_view(),
+            Screen::Spaces => self.spaces.view().map(Message::Spaces),
+            Screen::Dialogs => self.dialogs.view().map(Message::Dialogs),
+            Screen::RoomSettings => {
+                let ctx = ExtCtx {
+                    extras: &self.extras,
+                    call: &self.call,
+                };
+                self.room_settings.view(&self.extensions, &ctx)
+            }
+            Screen::UserSettings => {
+                let ctx = ExtCtx {
+                    extras: &self.extras,
+                    call: &self.call,
+                };
+                self.user_settings.view(&self.extensions, &ctx)
+            }
+            Screen::Notifications => self.notifications.view().map(Message::Notifications),
+            Screen::Search => self.search.view().map(Message::Search),
+            Screen::Misc => self.misc.view().map(Message::Misc),
+            Screen::Call => self.call.view().map(Message::Call),
+            Screen::Extras => self.extras.view().map(Message::Extras),
+        }
+    }
+
+    /// Host events and window events, then core events and core shutdown when there is a core.
+    pub fn subscription(&self) -> Subscription<Message> {
+        let mut subs = vec![
+            Subscription::run_with(HostSource(self.host_events.clone()), host_sub),
+            window::events().map(|(id, event)| Message::WindowEvent(id, event)),
+        ];
+        subs.push(theme::system_theme_changes().map(Message::SystemTheme));
+        subs.push(iced::event::listen_with(quit_shortcut));
+        let Some(core) = &self.core else {
+            return Subscription::batch(subs);
+        };
+        let source = CoreSource(core.clone(), self.early_events.clone());
+        subs.push(Subscription::run_with(source.clone(), core_events_sub));
+        subs.push(Subscription::run_with(source, core_stopped_sub));
+        subs.push(Subscription::run_with(
+            RoomListSource(core.clone()),
+            room_list_sub,
+        ));
+        if self.screen == Screen::Shell {
+            subs.push(self.shell.subscription().map(Message::Shell));
+            subs.push(self.room_list.subscription().map(Message::RoomList));
+            subs.push(self.room.subscription().map(Message::Room));
+            subs.push(self.thread.subscription().map(Message::Thread));
+            subs.push(self.composer.subscription().map(Message::Composer));
+            // The GIF picker is a popover of the composer, not an overlay: its frame clock runs
+            // whatever the overlay.
+            subs.push(self.extras.subscription().map(Message::Extras));
+            // The global shortcuts stop while an overlay or the help dialog owns the keys.
+            if self.overlay.is_none() && !self.message_dialogs.help_is_open() {
+                subs.push(iced::event::listen_with(global_shortcut));
+            }
+            subs.push(iced::event::listen_with(user_activity));
+            subs.push(iced::time::every(PRESENCE_TICK).map(|_| Message::PresenceTick));
+            // The position beacons run only while the user shares a live location.
+            if self.live_shares.is_active() {
+                subs.push(
+                    iced::time::every(screens::room::live_share::BEACON_INTERVAL)
+                        .map(|_| Message::BeaconTick),
+                );
+            }
+            if self.update.is_some() {
+                subs.push(iced::time::every(UPDATE_INTERVAL).map(|_| Message::UpdateTick));
+            }
+            // The bar and the playing tile move only while a recording or a playback runs.
+            if self.recording.is_some() || self.playback.is_some() {
+                subs.push(iced::time::every(VOICE_TICK).map(|_| Message::AudioTick));
+            }
+            // The quick switcher and the developer tools take Escape from their own subscriptions:
+            // while they are open, the press must not reach the app too, or it would also close
+            // the dialog after the screen went back.
+            if !matches!(
+                self.overlay,
+                Some(Overlay::QuickSwitcher | Overlay::Devtools)
+            ) {
+                subs.push(iced::event::listen_with(escape_shortcut));
+            }
+            if self.overlay == Some(Overlay::Devtools) {
+                subs.push(
+                    self.dialogs
+                        .devtools
+                        .subscription()
+                        .map(|m| Message::Dialogs(screens::dialogs::Message::Devtools(m))),
+                );
+            }
+            if self.message_dialogs.help_is_open() {
+                subs.push(iced::event::listen_with(help_shortcut));
+            }
+            if self.overlay == Some(Overlay::Lightbox) {
+                subs.push(iced::event::listen_with(lightbox::key_shortcut).map(Message::Lightbox));
+                // The frames drive an animation only while it moves: a still picture is drawn once.
+                if self.lightbox.as_ref().is_some_and(Lightbox::is_animated) {
+                    subs.push(
+                        window::frames().map(|now| Message::Lightbox(lightbox::Message::Tick(now))),
+                    );
+                }
+            }
+            // The video ticks while it plays, and for a moment after it is ready or sought.
+            if self.overlay == Some(Overlay::Video)
+                && self.video.as_ref().is_some_and(VideoView::needs_tick)
+            {
+                subs.push(iced::time::every(VIDEO_TICK).map(|_| Message::VideoTick));
+            }
+            subs.push(
+                self.dialogs
+                    .quick_switcher
+                    .subscription()
+                    .map(|m| Message::Dialogs(screens::dialogs::Message::QuickSwitcher(m))),
+            );
+            subs.push(
+                self.dialogs
+                    .create_room
+                    .subscription()
+                    .map(|m| Message::Dialogs(screens::dialogs::Message::CreateRoom(m))),
+            );
+            subs.push(
+                self.dialogs
+                    .start_dm
+                    .subscription()
+                    .map(|m| Message::Dialogs(screens::dialogs::Message::StartDm(m))),
+            );
+            subs.push(
+                self.dialogs
+                    .explore_rooms
+                    .subscription()
+                    .map(|m| Message::Dialogs(screens::dialogs::Message::ExploreRooms(m))),
+            );
+            if let Some(room) = self.room.timeline_room() {
+                let source = TimelineSource {
+                    core: core.clone(),
+                    room: room.clone(),
+                };
+                subs.push(Subscription::run_with(source.clone(), timeline_sub));
+                subs.push(Subscription::run_with(MembersSource(source), members_sub));
+            }
+            subs.push(Subscription::run_with(
+                SpacesSource(core.clone()),
+                spaces_sub,
+            ));
+            if let Some((space, generation)) = self.spaces.explored_key() {
+                let source = SpaceChildrenSource {
+                    core: core.clone(),
+                    space: space.clone(),
+                    generation,
+                };
+                subs.push(Subscription::run_with(source, space_children_sub));
+            }
+            if let Some((room, root)) = self.thread.key() {
+                let source = ThreadSource {
+                    core: core.clone(),
+                    room: room.clone(),
+                    root: root.clone(),
+                };
+                subs.push(Subscription::run_with(source, thread_sub));
+                subs.push(
+                    self.thread_composer
+                        .subscription()
+                        .map(Message::ThreadComposer),
+                );
+            }
+        }
+        Subscription::batch(subs)
+    }
+
+    /// The window title.
+    pub fn title(&self) -> String {
+        brand::APP_NAME.to_owned()
+    }
+}

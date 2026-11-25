@@ -1,0 +1,176 @@
+use super::*;
+
+/// The unread count of the joined rooms (saturated at `u32::MAX`), and whether one of them has
+/// a highlight.
+pub(super) fn unread_state(rooms: &[RoomSummary]) -> (u32, bool) {
+    let mut count: u64 = 0;
+    let mut highlight = false;
+    for room in rooms
+        .iter()
+        .filter(|room| room.membership == Membership::Joined)
+    {
+        count = count.saturating_add(room.unread_count);
+        highlight |= room.highlight_count > 0;
+    }
+    (u32::try_from(count).unwrap_or(u32::MAX), highlight)
+}
+
+/// Reads dropped files on the blocking pool; they come back as [`Message::FilesRead`] and go to
+/// the composer as attachments. A file that cannot be read, or is above the attachment limit
+/// (checked from its metadata, so it is never read whole), is named in a toast instead.
+pub(super) fn read_files(paths: Vec<PathBuf>) -> Task<Message> {
+    let job = tokio::task::spawn_blocking(move || {
+        let mut read = Vec::new();
+        let mut failed = Vec::new();
+        for path in paths {
+            let name = file_label(&path);
+            let too_big = std::fs::metadata(&path)
+                .map(|meta| meta.len() > MAX_ATTACHMENT_BYTES as u64)
+                .unwrap_or(false);
+            match (too_big, std::fs::read(&path)) {
+                (false, Ok(bytes)) => read.push(Attachment::new(name, mime_for(&path), bytes)),
+                _ => failed.push(name),
+            }
+        }
+        (read, failed)
+    });
+    Task::perform(
+        async move { job.await.unwrap_or_default() },
+        |(read, failed)| Message::FilesRead(read, failed),
+    )
+}
+
+/// The answer of a listing job on the blocking pool. A job that panicked or was cancelled counts
+/// as a failed listing.
+pub(super) fn media_list(job: Result<MediaList, tokio::task::JoinError>) -> MediaList {
+    job.unwrap_or_else(|err| MediaList::Failed(err.to_string()))
+}
+
+/// Reads the first picked file as a theme on the blocking pool, and gives its text to the Themes
+/// mod. The text is not read above the theme size limit. Nothing comes back when nothing was
+/// picked.
+pub(super) fn read_theme_file(paths: Vec<PathBuf>) -> Task<Message> {
+    let Some(path) = paths.into_iter().next() else {
+        return Task::none();
+    };
+    let job = tokio::task::spawn_blocking(move || {
+        let too_big = std::fs::metadata(&path)
+            .map(|meta| meta.len() > THEME_MAX_BYTES as u64)
+            .unwrap_or(true);
+        if too_big {
+            return None;
+        }
+        std::fs::read_to_string(&path).ok()
+    });
+    Task::perform(async move { job.await.ok().flatten() }, |text| {
+        Message::Extras(screens::extras::Message::Themes(
+            screens::extras::themes::Message::File(text.map(ThemeText)),
+        ))
+    })
+}
+
+/// Prepares the first picked image on the blocking pool: its palette theme and its background
+/// (see `theme::custom::image`). The Themes mod is told first that the preparing starts
+/// (`ImageStarted`), or that the dialog returned nothing (`ImageCancelled`). The result comes back
+/// as the Themes message `ImagePrepared`. A failed job is a read failure.
+pub(super) fn prepare_theme_image(paths: Vec<PathBuf>, blurred: bool) -> Task<Message> {
+    tracing::info!(count = paths.len(), "theme image: dialog returned");
+    let Some(path) = paths.into_iter().next() else {
+        return Task::done(Message::Extras(screens::extras::Message::Themes(
+            screens::extras::themes::Message::ImageCancelled,
+        )));
+    };
+    Task::done(Message::Extras(screens::extras::Message::Themes(
+        screens::extras::themes::Message::ImageStarted,
+    )))
+    .then(move |_| {
+        let path = path.clone();
+        tracing::info!("theme image: preparing started");
+        let job = tokio::task::spawn_blocking(move || {
+            crate::theme::custom::image::prepare_file(&path, blurred)
+        });
+        Task::perform(
+            async move {
+                let result = match job.await {
+                    Ok(result) => result,
+                    Err(err) => {
+                        tracing::warn!(%err, "theme image: preparing job did not finish");
+                        Err(crate::theme::custom::image::PrepareError::Read)
+                    }
+                };
+                match &result {
+                    Ok(_) => tracing::info!("theme image: prepared"),
+                    Err(err) => tracing::warn!(%err, "theme image: not prepared"),
+                }
+                result
+            },
+            |result| {
+                Message::Extras(screens::extras::Message::Themes(
+                    screens::extras::themes::Message::ImagePrepared(result),
+                ))
+            },
+        )
+    })
+}
+
+/// Reads the first picked file as a picture on the blocking pool; `done` wraps the result as the
+/// MIME type and bytes, or `None` when the file is not an image, is above the attachment limit or
+/// cannot be read. Nothing comes back when nothing was picked.
+pub(super) fn read_picture(
+    paths: Vec<PathBuf>,
+    done: impl FnOnce(Option<(String, Vec<u8>)>) -> Message + Send + 'static,
+) -> Task<Message> {
+    let Some(path) = paths.into_iter().next() else {
+        return Task::none();
+    };
+    let mime = mime_for(&path);
+    if !mime.starts_with("image/") {
+        return Task::done(done(None));
+    }
+    let job = tokio::task::spawn_blocking(move || {
+        let too_big = std::fs::metadata(&path)
+            .map(|meta| meta.len() > MAX_ATTACHMENT_BYTES as u64)
+            .unwrap_or(true);
+        if too_big {
+            return None;
+        }
+        std::fs::read(&path).ok()
+    });
+    Task::perform(async move { job.await.ok().flatten() }, move |bytes| {
+        done(bytes.map(|bytes| (mime.to_owned(), bytes)))
+    })
+}
+
+/// The MIME type of a file from its extension; `application/octet-stream` when unknown.
+pub(super) fn mime_for(path: &Path) -> &'static str {
+    let ext = path
+        .extension()
+        .map(|ext| ext.to_string_lossy().to_ascii_lowercase())
+        .unwrap_or_default();
+    match ext.as_str() {
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        "svg" => "image/svg+xml",
+        "mp4" => "video/mp4",
+        "webm" => "video/webm",
+        "mov" => "video/quicktime",
+        "mp3" => "audio/mpeg",
+        "ogg" | "oga" => "audio/ogg",
+        "m4a" => "audio/mp4",
+        "wav" => "audio/wav",
+        "pdf" => "application/pdf",
+        "txt" => "text/plain",
+        "zip" => "application/zip",
+        _ => "application/octet-stream",
+    }
+}
+
+/// Encodes a clipboard image as PNG bytes. `None` when the pixels do not match the size.
+pub(super) fn encode_png(image: ClipboardImage) -> Option<Vec<u8>> {
+    let buffer = image::RgbaImage::from_raw(image.width, image.height, image.rgba)?;
+    let mut png = Cursor::new(Vec::new());
+    buffer.write_to(&mut png, image::ImageFormat::Png).ok()?;
+    Some(png.into_inner())
+}
