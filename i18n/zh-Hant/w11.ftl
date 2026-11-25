@@ -172,6 +172,7 @@ w11-sidebar-all-rooms = 顯示所有聊天室
 w11-sidebar-all-rooms-explain = 將您所有的聊天室顯示在首頁，即便它們位於同一個聊天空間。
 w11-composer-mode-rich-text = 顯示格式
 w11-composer-mode-plain = 隱藏格式化
+w11-composer-save = 儲存
 w11-composer-format-bold = 粗體
 w11-composer-format-italics = 斜體
 w11-composer-format-strikethrough = 刪除線

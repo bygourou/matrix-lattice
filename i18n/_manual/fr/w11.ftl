@@ -407,6 +407,7 @@ w11-start-dm-placeholder = Nom ou identifiant Matrix
 w11-start-dm-opening = Ouverture…
 w11-start-dm-failed = Impossible de démarrer la conversation. Réessayez.
 w11-start-dm-search-failed = Impossible de rechercher. Réessayez.
+w11-start-dm-check-failed = Impossible de vérifier les comptes. Réessayez.
 w11-start-dm-hint = Choisissez une personne dans les résultats.
 
 # Boîte de dialogue d’invitation (F50) : la boîte Démarrer une conversation en mode invitation, d’après InviteDialog
@@ -417,6 +418,7 @@ w11-invite-failed = Impossible d’inviter { $users }. Réessayez.
 w11-invite-hint = Choisissez les personnes à inviter.
 w11-invite-checking = Vérification de l’existence du compte…
 w11-invite-unknown = { $users } pourrait ne pas exister
+w11-invite-unknown-title = Compte inconnu
 w11-invite-anyway = Inviter quand même
 w11-invite-done = { $count ->
     [one] 1 personne invitée.
@@ -493,6 +495,9 @@ w11-keyboard-action-cancel-autocomplete = Fermer la saisie semi-automatique
 w11-keyboard-action-next-suggestion = Suggestion suivante
 w11-keyboard-action-previous-suggestion = Suggestion précédente
 w11-custom-emoji = Émoji personnalisé
+w11-receipts-seen-by = Vu par { $users }
+w11-composer-edit-attachments = Retirez les fichiers joints pour modifier ce message.
+w11-composer-save = Enregistrer
 w11-actions-react = Réagir
 w11-reaction-picker-title = Ajouter une réaction
 w11-devtools-send-account-data = Envoyer des données de compte

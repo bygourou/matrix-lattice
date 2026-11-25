@@ -141,6 +141,7 @@ w11-sidebar-home-title = Pradžia
 w11-sidebar-home-explain = Pradžia yra naudinga norint apžvelgti viską.
 w11-sidebar-all-rooms = Rodyti visus kambarius
 w11-sidebar-all-rooms-explain = Rodyti visus savo kambarius pradžioje, net jei jie yra erdvėje.
+w11-composer-save = Išsaugoti
 w11-composer-format-bold = Pusjuodis
 w11-composer-format-italics = Kursyvas
 w11-composer-format-strikethrough = Perbrauktas

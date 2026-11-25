@@ -135,6 +135,9 @@ pub struct State {
 /// frame is skipped by the clock.
 const MOTION_TICK: Duration = Duration::from_millis(20);
 
+/// The opacity of the canvas colour laid over a message whose redaction is being sent.
+const PENDING_REDACTION_VEIL: f32 = 0.5;
+
 /// The percent of an upload of `sent` out of `total` bytes. 100 only once everything is sent;
 /// before that at most 99, so a finished upload shows 100 only when its last byte is sent. 0 for
 /// an empty upload.
@@ -777,6 +780,11 @@ impl State {
                     .into()
             }
         };
+        let main = if event.redaction_pending {
+            dimmed(main, tokens)
+        } else {
+            main
+        };
         with_overlays(main, event, room, ext, ctx, is_redacted(event))
     }
 
@@ -880,12 +888,14 @@ impl State {
                 let key = event.key.clone();
                 let on_toggle =
                     downloadable.then(|| Message::Voice(event.key.clone(), VoiceAction::Toggle));
+                let download = downloadable.then(|| Message::Download(event.key.clone()));
                 voice_tile(
                     &info.waveform,
                     info.duration_ms,
                     self.voice_progress(&event.key),
                     on_toggle,
                     move |fraction| Message::Voice(key.clone(), VoiceAction::Seek(fraction)),
+                    download,
                 )
             }
             MessageKind::Location {
@@ -1264,6 +1274,28 @@ fn notice_text(event: &EventItem) -> Option<(String, Option<String>)> {
 
 fn is_redacted(event: &EventItem) -> bool {
     matches!(event.content, TimelineContent::Redacted)
+}
+
+/// The message of a redaction being sent, under a veil of the canvas colour: it reads as removed
+/// until the server confirms. The veil only covers the row, not the overlays under it.
+fn dimmed<'a>(main: Element<'a, app::Message>, tokens: &Tokens) -> Element<'a, app::Message> {
+    let veil = pending_veil(tokens.colors.bg_canvas_default);
+    let layer = container(iced::widget::Space::new())
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .style(move |_: &iced::Theme| container::Style {
+            background: Some(Background::Color(veil)),
+            ..container::Style::default()
+        });
+    stack![main, layer].into()
+}
+
+/// The canvas colour at the opacity of a pending redaction's veil.
+fn pending_veil(canvas: iced::Color) -> iced::Color {
+    iced::Color {
+        a: PENDING_REDACTION_VEIL,
+        ..canvas
+    }
 }
 
 /// Adds the W0.7 tile overlays of the event below its tile. Local echoes have no event id yet
@@ -2356,5 +2388,19 @@ mod tests {
         let _ = state.update(vote(&key, &["a"]));
         assert!(votes_of(&mut state).is_empty());
         assert!(state.votes.is_empty());
+    }
+
+    #[test]
+    fn pending_redaction_veil_is_the_canvas_half_transparent() {
+        let canvas = iced::Color {
+            r: 0.1,
+            g: 0.2,
+            b: 0.3,
+            a: 1.0,
+        };
+        let veil = pending_veil(canvas);
+        assert_eq!((veil.r, veil.g, veil.b), (0.1, 0.2, 0.3));
+        assert_eq!(veil.a, PENDING_REDACTION_VEIL);
+        assert!(veil.a > 0.0 && veil.a < 1.0);
     }
 }

@@ -165,6 +165,7 @@ w11-sidebar-all-rooms = Shfaq krejt dhomat
 w11-sidebar-all-rooms-explain = Shfaqni krejt dhomat tuaja te Kreu, edhe nëse gjenden në një hapësirë.
 w11-composer-mode-rich-text = Shfaq formatim
 w11-composer-mode-plain = Fshihe formatimin
+w11-composer-save = Ruaje
 w11-composer-format-bold = Të trasha
 w11-composer-format-italics = Të pjerrëta
 w11-composer-format-strikethrough = Hequrvije

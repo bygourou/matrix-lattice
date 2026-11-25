@@ -152,6 +152,7 @@ w11-sidebar-all-rooms = Sýna allar spjallrásir
 w11-sidebar-all-rooms-explain = Birtu allar spjallrásirnar þínar á forsíðunni, jafnvel þótt þær tilheyri svæði.
 w11-composer-mode-rich-text = Sýna sniðmótun
 w11-composer-mode-plain = Fela sniðmótun
+w11-composer-save = Vista
 w11-composer-format-bold = Feitletrað
 w11-composer-format-italics = Skáletrað
 w11-composer-format-strikethrough = Yfirstrikletrað

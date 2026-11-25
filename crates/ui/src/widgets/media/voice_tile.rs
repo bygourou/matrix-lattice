@@ -12,6 +12,7 @@ use iced::{Background, Border, Element, Length, Theme};
 
 use crate::t;
 use crate::theme;
+use crate::widgets::button;
 use crate::widgets::icon::{Icon, IconButtonSize, round_icon_button_labelled};
 use crate::widgets::tooltip::Position;
 
@@ -54,13 +55,15 @@ pub struct VoiceProgress {
 /// message when it is the one that plays, `None` otherwise.
 ///
 /// The play button sends `on_toggle`; without it the button is disabled. A click on a bar sends
-/// `on_seek` with the fraction of the recording at that bar (its index over [`BARS`]).
+/// `on_seek` with the fraction of the recording at that bar (its index over [`BARS`]). The
+/// Download button sends `on_download`; without it the button is disabled.
 pub fn voice_tile<'a, M: Clone + 'a>(
     waveform: &[f32],
     duration_ms: Option<u64>,
     progress: Option<VoiceProgress>,
     on_toggle: Option<M>,
     on_seek: impl Fn(f32) -> M + 'a,
+    on_download: Option<M>,
 ) -> Element<'a, M> {
     let tokens = theme::active();
     let colors = &tokens.colors;
@@ -136,7 +139,8 @@ pub fn voice_tile<'a, M: Clone + 'a>(
         .size(tokens.font.size_body_sm)
         .color(time_colour);
 
-    let content = row![play, waves, clock_text]
+    let download = button::secondary(&t!("w5-media-file-download"), on_download);
+    let content = row![play, waves, clock_text, download]
         .spacing(space)
         .align_y(Vertical::Center);
     container(content)
@@ -232,8 +236,15 @@ mod tests {
             position_ms: 15_000,
             duration_ms: None,
         };
-        let _ = voice_tile::<()>(&[0.5; 100], Some(42_000), Some(playing), Some(()), |_| ());
-        let _ = voice_tile::<()>(&[0.5; 100], Some(42_000), None, None, |_| ());
-        let _ = voice_tile::<()>(&[], None, None, Some(()), |_| ());
+        let _ = voice_tile::<()>(
+            &[0.5; 100],
+            Some(42_000),
+            Some(playing),
+            Some(()),
+            |_| (),
+            Some(()),
+        );
+        let _ = voice_tile::<()>(&[0.5; 100], Some(42_000), None, None, |_| (), None);
+        let _ = voice_tile::<()>(&[], None, None, Some(()), |_| (), None);
     }
 }

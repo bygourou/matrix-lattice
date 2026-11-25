@@ -181,6 +181,7 @@ w11-sidebar-all-rooms = Minden szoba megjelenítése
 w11-sidebar-all-rooms-explain = Minden szoba megjelenítése a Kezdőlapon, akkor is ha egy tér része.
 w11-composer-mode-rich-text = Formázás megjelenítése
 w11-composer-mode-plain = Formázás elrejtése
+w11-composer-save = Mentés
 w11-composer-format-bold = Félkövér
 w11-composer-format-italics = Dőlt
 w11-composer-format-strikethrough = Áthúzott

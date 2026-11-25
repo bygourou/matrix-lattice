@@ -181,6 +181,7 @@ w11-sidebar-all-rooms = 모든 방 목록 보기
 w11-sidebar-all-rooms-explain = 홈에서 모든 채팅방을 표시합니다. 채팅방이 스페이스에 속해 있어도 표시됩니다.
 w11-composer-mode-rich-text = 서식 표시
 w11-composer-mode-plain = 서식 숨기기
+w11-composer-save = 저장
 w11-composer-format-bold = 굵게
 w11-composer-format-italics = 기울게
 w11-composer-format-strikethrough = 취소선

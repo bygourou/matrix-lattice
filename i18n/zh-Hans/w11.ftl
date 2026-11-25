@@ -182,6 +182,7 @@ w11-sidebar-all-rooms = 显示所有房间
 w11-sidebar-all-rooms-explain = 在主页显示所有房间，即使它们位于不同的空间。
 w11-composer-mode-rich-text = 显示文字格式化选项
 w11-composer-mode-plain = 隐藏文字格式化选项
+w11-composer-save = 保存
 w11-composer-format-bold = 加粗
 w11-composer-format-italics = 斜体
 w11-composer-format-strikethrough = 删除线

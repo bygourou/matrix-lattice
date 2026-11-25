@@ -148,6 +148,7 @@ w11-sidebar-home-title = მთავარი
 w11-sidebar-home-explain = სახლი სასარგებლოა ყველაფრის მიმოხილვისთვის.
 w11-sidebar-all-rooms = ყველა ოთახის ჩვენება
 w11-sidebar-all-rooms-explain = აჩვენეთ ყველა თქვენი ოთახი Home-ში, თუნდაც ისინი სივრცეში იყოს.
+w11-composer-save = შენახვა
 w11-composer-format-bold = თამამი
 w11-composer-format-strikethrough = დარტყმა
 w11-composer-format-inline-code = კოდი

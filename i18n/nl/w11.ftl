@@ -155,6 +155,7 @@ w11-sidebar-home-explain = Home is handig om een overzicht van alles te krijgen.
 w11-sidebar-all-rooms = Alle kamers tonen
 w11-sidebar-all-rooms-explain = Toon al je kamers in Home, zelfs als ze al in een space zitten.
 w11-composer-mode-rich-text = Opmaak tonen
+w11-composer-save = Opslaan
 w11-composer-format-bold = Vet
 w11-composer-format-italics = Cursief
 w11-composer-format-strikethrough = Doorstreept

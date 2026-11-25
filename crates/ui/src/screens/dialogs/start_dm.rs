@@ -9,7 +9,9 @@
 //!
 //! With the prompt switch on ([`State::set_prompt_unknown`]), Go first looks up the profile of
 //! each person (`GetUserProfile`) and the spinner shows meanwhile. A person whose profile is not
-//! found gets an inline warning, with Invite anyway and Cancel; without the switch Go acts at once.
+//! found gets an inline warning, with Invite anyway and Cancel. A lookup that fails for another
+//! reason than "not found" sends nothing and shows an error line, so Go can be pressed again.
+//! Without the switch Go acts at once.
 //!
 //! The dialog never talks to the core. `update` queues a [`Command`], the app sends what
 //! [`State::take_outbox`] returns, and the core's answer comes back to [`State::on_event`].
@@ -25,7 +27,7 @@ use iced::widget::text::Wrapping;
 use iced::widget::{Column, Row, button as button_widget, column, container, operation, row, text};
 use iced::{Element, Length, Subscription, Task, widget};
 use lattice_core::api::rooms::{Member, MemberState, RoomsCmd, RoomsEvt, UserHit};
-use lattice_core::api::{Command, Event, MxcUri, RequestId, RoomId, UserId};
+use lattice_core::api::{Command, ErrorKind, Event, MxcUri, RequestId, RoomId, UserId};
 
 use crate::screens::extras::streamer;
 use crate::t;
@@ -99,6 +101,9 @@ pub struct State {
     /// The people whose profile was not found, waiting for the user to invite them anyway or
     /// to cancel. Empty when there is no warning.
     unknown: Vec<UserId>,
+    /// A profile lookup failed for another reason than "not found": nothing was sent, and the
+    /// dialog shows an error line. Cleared by the next Go.
+    check_failed: bool,
     /// Commands waiting for the app to send them.
     outbox: Vec<Command>,
     /// How the dialog ended, until the app takes it.
@@ -341,14 +346,9 @@ impl State {
     /// being awaited is answered as failed. No search runs while a direct message opens or
     /// invites are sent, so the three cannot be mixed up.
     pub fn send_failed(&mut self) {
-        if let Some(lookups) = self.checking.take() {
-            // The profiles could not be looked up: the people are not known to exist.
-            self.unknown = lookups
-                .asked
-                .into_iter()
-                .map(|(_, user)| user)
-                .chain(lookups.missing)
-                .collect();
+        if self.checking.is_some() {
+            // The profiles could not be looked up: nothing is sent, and the error line says so.
+            self.fail_lookup();
         } else if self.opening.take().is_some() {
             self.failed = true;
         } else if self.inviting() {
@@ -477,9 +477,14 @@ impl State {
             }
             Event::Error {
                 request: Some(request),
+                kind,
                 ..
             } if self.is_looking(*request) => {
-                self.answer_lookup(*request, false);
+                if matches!(kind, ErrorKind::NotFound) {
+                    self.answer_lookup(*request, false);
+                } else {
+                    self.fail_lookup();
+                }
             }
             Event::Rooms(RoomsEvt::ActionDone { request }) if self.awaits_invite(*request) => {
                 self.answer_invite(*request, true);
@@ -596,6 +601,13 @@ impl State {
         } else {
             self.unknown = missing;
         }
+    }
+
+    /// A profile lookup failed for a reason other than "not found": the people's existence is
+    /// unknown, so the lookups stop, nothing is sent, and the error line shows.
+    fn fail_lookup(&mut self) {
+        self.checking = None;
+        self.check_failed = true;
     }
 
     /// Whether `request` is an invite the dialog waits for.
@@ -774,6 +786,7 @@ impl State {
         if !self.can_go() {
             return;
         }
+        self.check_failed = false;
         if !self.prompt_unknown {
             self.proceed();
             return;
@@ -867,6 +880,7 @@ impl State {
         self.failed = false;
         self.checking = None;
         self.unknown.clear();
+        self.check_failed = false;
     }
 
     /// Whether the dialog says "No results": a term long enough to be searched was answered
@@ -959,6 +973,9 @@ impl State {
         }
         if self.failed {
             column = column.push(error_text(t!("w11-start-dm-failed")));
+        }
+        if self.check_failed {
+            column = column.push(error_text(t!("w11-start-dm-check-failed")));
         }
         if let Mode::Invite(invite) = &self.mode {
             if self.inviting() {
@@ -1858,7 +1875,7 @@ mod tests {
     }
 
     #[test]
-    fn a_send_that_fails_during_the_lookup_shows_the_warning() {
+    fn a_send_that_fails_during_the_lookup_shows_the_error_not_the_warning() {
         let mut state = answered("ann", vec![hit("@ann:lattice.test", Some("Ann"))]);
         state.set_prompt_unknown(true);
         let _ = state.update(Message::Pick(UserId::from("@ann:lattice.test")));
@@ -1867,8 +1884,52 @@ mod tests {
         state.send_failed();
         assert!(!state.busy());
         assert!(state.is_open());
-        assert_eq!(state.unknown, vec![UserId::from("@ann:lattice.test")]);
+        assert!(state.unknown.is_empty());
+        assert!(state.check_failed);
+        assert!(dms(&mut state).is_empty());
         assert_eq!(state.take_outcome(), None);
+    }
+
+    #[test]
+    fn a_lookup_failing_for_another_reason_than_not_found_invites_nobody() {
+        let mut state = answered("ann", vec![hit("@ann:lattice.test", Some("Ann"))]);
+        state.set_prompt_unknown(true);
+        let _ = state.update(Message::Pick(UserId::from("@ann:lattice.test")));
+        let _ = state.update(Message::Go);
+        let asked = lookups(&mut state);
+        state.on_event(&Event::Error {
+            area: Area::Rooms,
+            request: Some(asked[0].0),
+            kind: ErrorKind::Network,
+        });
+        assert!(state.is_open());
+        assert!(!state.busy());
+        assert!(state.unknown.is_empty());
+        assert!(state.check_failed);
+        assert!(dms(&mut state).is_empty());
+        assert!(state.take_outbox().is_empty());
+        assert_eq!(state.take_outcome(), None);
+    }
+
+    #[test]
+    fn go_again_after_a_failed_lookup_looks_up_again() {
+        let mut state = answered("ann", vec![hit("@ann:lattice.test", Some("Ann"))]);
+        state.set_prompt_unknown(true);
+        let _ = state.update(Message::Pick(UserId::from("@ann:lattice.test")));
+        let _ = state.update(Message::Go);
+        let asked = lookups(&mut state);
+        state.on_event(&Event::Error {
+            area: Area::Rooms,
+            request: Some(asked[0].0),
+            kind: ErrorKind::Network,
+        });
+        assert!(state.can_go());
+        let _ = state.update(Message::Go);
+        assert!(!state.check_failed);
+        let retried = lookups(&mut state);
+        assert_eq!(retried.len(), 1);
+        found(&mut state, retried[0].0, &retried[0].1);
+        assert_eq!(dms(&mut state).len(), 1);
     }
 
     #[test]

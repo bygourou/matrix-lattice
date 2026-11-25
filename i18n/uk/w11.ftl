@@ -181,6 +181,7 @@ w11-sidebar-all-rooms = Показати всі кімнати
 w11-sidebar-all-rooms-explain = Показати всі кімнати в домівці, навіть ті, що належать до просторів.
 w11-composer-mode-rich-text = Показати форматування
 w11-composer-mode-plain = Сховати форматування
+w11-composer-save = Зберегти
 w11-composer-format-bold = Жирний
 w11-composer-format-italics = Курсив
 w11-composer-format-strikethrough = Перекреслений

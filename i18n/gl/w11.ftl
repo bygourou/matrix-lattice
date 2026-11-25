@@ -147,6 +147,7 @@ w11-sidebar-home-title = Inicio
 w11-sidebar-home-explain = O Inicio é útil para ter unha visión xeral do que acontece.
 w11-sidebar-all-rooms = Mostar tódalas salas
 w11-sidebar-all-rooms-explain = Mostra tódalas túas salas en Inicio, incluso se están nun espazo.
+w11-composer-save = Gardar
 w11-composer-format-bold = Resaltado
 w11-composer-format-italics = Cursiva
 w11-composer-format-strikethrough = Sobrescrito

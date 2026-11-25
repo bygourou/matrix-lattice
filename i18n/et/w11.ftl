@@ -181,6 +181,7 @@ w11-sidebar-all-rooms = Näita kõiki jututubasid
 w11-sidebar-all-rooms-explain = Näita kõiki oma jututubasid avalehel ka siis kui nad on osa mõnest kogukonnast.
 w11-composer-mode-rich-text = Näita vormingut
 w11-composer-mode-plain = Peida vormindus
+w11-composer-save = Salvesta
 w11-composer-format-bold = Paks kiri
 w11-composer-format-italics = Kaldkiri
 w11-composer-format-strikethrough = Läbikriipsutus

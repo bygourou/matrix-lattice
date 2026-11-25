@@ -169,6 +169,7 @@ w11-sidebar-all-rooms = Rādīt visas istabas
 w11-sidebar-all-rooms-explain = Rādīt visas savas istabas sākumlapā, pat ja tās pievienotas kādai telpai.
 w11-composer-mode-rich-text = Rādīt formatējumu
 w11-composer-mode-plain = Slēpt formatējumu
+w11-composer-save = Saglabāt
 w11-composer-format-bold = Treknraksts
 w11-composer-format-italics = Slīpraksts
 w11-composer-format-strikethrough = Pārsvītrojums

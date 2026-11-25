@@ -119,6 +119,7 @@ w11-preferences-prompt-invite = قبل از ارسال دعوت‌نامه بر�
 w11-sidebar-home-title = خانه
 w11-sidebar-home-explain = خانه برای داشتن یک نمای کلی از همه چیز مفید است.
 w11-sidebar-all-rooms-explain = تمامی اتاق ها را در صفحه ی خانه نمایش بده، حتی آنهایی که در یک فضا هستند.
+w11-composer-save = ذخیره
 w11-composer-format-bold = پررنگ
 w11-composer-format-italics = مورب
 w11-composer-format-strikethrough = خط روی متن
