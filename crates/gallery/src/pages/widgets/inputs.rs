@@ -135,12 +135,10 @@ impl PageView for InputsPage {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::PoisonError;
-
     use ui::theme::{Tokens, set_active};
 
     use super::*;
-    use crate::harness::ACTIVE_TOKENS;
+    use crate::harness;
 
     fn dump(fixture: &str) -> String {
         let mut page = build(fixture);
@@ -191,7 +189,7 @@ mod tests {
 
     #[test]
     fn shot_draws_enabled_controls_in_enabled_style() {
-        let _serial = ACTIVE_TOKENS.lock().unwrap_or_else(PoisonError::into_inner);
+        let _serial = harness::serial();
         let tokens = Tokens::default();
         set_active(tokens.clone());
         let filled = rendered("filled");
