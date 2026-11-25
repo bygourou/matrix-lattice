@@ -57,3 +57,6 @@ w10-unmute-room = Non acalar
 w10-spaces-mark-all-read = Marcar todo como lido
 w10-text-replace-delete = Eliminar
 w10-text-replace-add = Engadir
+w10-layout-title = Disposición da mensaxe
+w10-layout-group = Moderna
+w10-layout-bubble = Burbullas con mensaxes

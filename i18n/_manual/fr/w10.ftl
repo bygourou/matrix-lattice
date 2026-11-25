@@ -334,5 +334,8 @@ w10-quote-loading = Chargement du message lié…
 w10-quote-unavailable = Impossible de charger le message lié
 w10-quote-room = Dans { $room }
 
+# Disposition des messages (onglet Apparence) : IRC n’a pas de traduction chez Element.
+w10-layout-irc = IRC
+
 # Rapport de bogue (rageshake) : envoi des journaux.
 w10-rageshake-failed = Impossible d’envoyer les journaux : { $error }

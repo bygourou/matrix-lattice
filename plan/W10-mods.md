@@ -174,8 +174,9 @@ per crate. No new dependency.
 - [x] **6.1 Mark as unread** — room context menu "Mark as unread" / "Mark as read" with the
   `m.marked_unread` room account data (MSC2867); the room list shows the room as unread.
   Already built in 6.3a2 (menu entry, `RoomsCmd` set_unread_flag in `rooms/actions.rs`, `RoomSummary.marked_unread`, room-list fixture); nothing to add.
-- [ ] **6.2 Message layouts** — Appearance tab: Modern (current), IRC, Message bubbles; stored
+- [x] **6.2 Message layouts** — Appearance tab: Modern (current), IRC, Message bubbles; stored
   like Element's `layout` setting (reference: `IRCLayout` / bubble CSS, docs/reference-map.md).
+  Not a mod (always available). Account setting `layout` = `group` (default) | `irc` | `bubble` (anything else = group), read by the Appearance tab with `SettingsCmd::GetAll` and written at Account level; `MessageLayout` in `display_prefs.rs`, reaches the timeline through `DisplayPrefs`. `tiles/message.rs` `view` dispatches: group (unchanged tree), IRC (time always shown, 14px avatar, name right-aligned in an 80px column, sender on every row), bubble (rounded bubbles, others left with avatar and name on the first of a run, own right, ~70% width, row capped at 1200px). Threads follow through the shared tiles. Strings `w10-layout-*`. Gaps: label is "IRC" (Element: "IRC (experimental)"); state rows keep the grouped indent in IRC and bubble; bubble timestamps and reactions/replies/edits not visually reviewed in IRC/bubble; group layout not pixel-compared with the previous build (existing gallery tests pass); streamer test covers names, not avatars; blur not tested in the new layouts; French unreviewed.
 - [x] **6.3 Ghost mode** — quick toggle + Features entry: no read receipts (private ones instead),
   no typing notifications, presence offline/unavailable; reuse Element's settings where they exist.
   Hides only, never spoofs.

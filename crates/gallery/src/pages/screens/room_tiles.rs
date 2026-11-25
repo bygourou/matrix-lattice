@@ -11,7 +11,7 @@ use lattice_core::api::media::MapTileError;
 use lattice_core::api::timeline::{TimelineCmd, TimelineEvt, TimelineItem};
 use lattice_core::api::{Area, Command, ErrorKind, Event, MediaCmd, MediaEvt, RoomId};
 use ui::app;
-use ui::display_prefs::DisplayPrefs;
+use ui::display_prefs::{DisplayPrefs, MessageLayout};
 use ui::extensions::{ExtCtx, Extensions};
 use ui::host::MapTiles;
 use ui::screens::call;
@@ -19,6 +19,7 @@ use ui::screens::extras;
 use ui::screens::room;
 use ui::screens::room::tiles;
 use ui::screens::room::tiles::location::{MAP_TILE_ZOOM, parse_geo_uri, tile_of};
+use ui::widgets::avatar::set_streamer_mode;
 use ui::widgets::rich_text::parse;
 
 use crate::fixtures::screens::room_tiles as fixtures;
@@ -49,6 +50,9 @@ use crate::registry::{Page, PageMsg, PageView};
 /// `locations_map` (the same rows with a tile server set: the two places have their map tile,
 /// with the attribution under it), `locations_map_loading` (the same, the tiles still loading) and
 /// `locations_map_failed` (the same, the tile server failed: the plain layout, without picture),
+/// `room_tiles_irc` (a run, a message of another sender and an own one, in the IRC message layout)
+/// and `room_tiles_bubble` (the same rows in the message bubbles layout), with their
+/// `_streamer` variants (the streamer mode on: the names are masked),
 /// `live_location_active` (a live share that runs, with its latest position and "Live until"),
 /// `live_location_ended` (the share is over: its last position and "Live location ended") and
 /// `live_location_loading` (a live share that runs, with no position yet), `blur_media` (the Blur
@@ -69,6 +73,10 @@ pub fn page() -> Page {
             "empty",
             "room_tiles_prefs_hidden",
             "room_tiles_twelve_hour_always",
+            "room_tiles_irc",
+            "room_tiles_bubble",
+            "room_tiles_irc_streamer",
+            "room_tiles_bubble_streamer",
             "link_previews",
             "link_previews_disabled",
             "link_previews_image",
@@ -107,6 +115,18 @@ fn prefs_of(fixture: &str) -> DisplayPrefs {
         "room_tiles_twelve_hour_always" => DisplayPrefs {
             twelve_hour_timestamps: true,
             always_show_timestamps: true,
+            ..DisplayPrefs::default()
+        },
+        "room_tiles_irc" => DisplayPrefs {
+            layout: MessageLayout::Irc,
+            ..DisplayPrefs::default()
+        },
+        "room_tiles_bubble" | "room_tiles_bubble_streamer" => DisplayPrefs {
+            layout: MessageLayout::Bubble,
+            ..DisplayPrefs::default()
+        },
+        "room_tiles_irc_streamer" => DisplayPrefs {
+            layout: MessageLayout::Irc,
             ..DisplayPrefs::default()
         },
         "link_previews_disabled" => DisplayPrefs {
@@ -179,6 +199,7 @@ fn tiles_page(fixture: &str, ext: Extensions) -> TilesPage {
         extras: extras::State::default(),
         call: call::State,
         log: Vec::new(),
+        streamer: fixture.ends_with("_streamer"),
     }
 }
 
@@ -276,10 +297,14 @@ struct TilesPage {
     call: call::State,
     /// Messages received since the last [`PageView::take_log`].
     log: Vec<String>,
+    /// Whether the streamer mode is on for this page (the `_streamer` fixtures).
+    streamer: bool,
 }
 
 impl PageView for TilesPage {
     fn view(&self) -> Element<'_, PageMsg> {
+        // The harness holds its render lock around the view: the flag is set for this render.
+        set_streamer_mode(self.streamer);
         let ctx = ExtCtx {
             extras: &self.extras,
             call: &self.call,
@@ -316,8 +341,11 @@ mod tests {
     use iced::widget::text;
     use ui::extensions::{Extension, TileTarget};
 
+    use std::sync::PoisonError;
+
     use super::*;
-    use crate::harness;
+    use crate::harness::{self, ACTIVE_TOKENS};
+    use ui::theme::{Tokens, set_active};
 
     /// A tile overlay that draws `OVERLAY` for every target.
     struct Marker;
@@ -736,5 +764,95 @@ mod tests {
         assert_eq!(out.matches("First of a run").count(), 1, "{out}");
         assert_eq!(out.matches("Second of the run").count(), 1, "{out}");
         assert_eq!(out.matches("Bob").count(), 1, "{out}");
+    }
+
+    #[test]
+    fn irc_draws_every_row_with_its_sender_name() {
+        let out = dump("room_tiles_irc");
+        for expected in [
+            "First of a run",
+            "Second of the run",
+            "Hello from Bob",
+            "My reply",
+        ] {
+            assert!(out.contains(expected), "{expected} missing in:\n{out}");
+        }
+        // The IRC name column is drawn on every row, the continuation row included.
+        assert_eq!(out.matches("text \"Alice\"").count(), 2, "{out}");
+        assert_eq!(out.matches("text \"Me\"").count(), 1, "{out}");
+        // The time leads every row, the continuation row included.
+        assert_eq!(clock_texts(&out), 4, "{out}");
+    }
+
+    /// The number of text lines of a dump that read as a clock time (`HH:MM`, with or without
+    /// the AM / PM mark).
+    fn clock_texts(out: &str) -> usize {
+        out.lines()
+            .filter_map(|line| line.trim().strip_prefix("text \"")?.split('"').next())
+            .filter(|text| text.contains(':') && text.chars().any(|c| c.is_ascii_digit()))
+            .count()
+    }
+
+    #[test]
+    fn streamer_mode_masks_the_names_in_irc_and_bubble() {
+        for fixture in ["room_tiles_irc_streamer", "room_tiles_bubble_streamer"] {
+            let out = dump(fixture);
+            for name in ["Alice", "Bob", "Me"] {
+                assert!(
+                    !out.contains(&format!("text \"{name}\"")),
+                    "{fixture}: {out}"
+                );
+            }
+            assert!(
+                out.contains(ui::screens::extras::streamer::MASK),
+                "{fixture}: {out}"
+            );
+            assert!(out.contains("Hello from Bob"), "{fixture}: {out}");
+        }
+    }
+
+    #[test]
+    fn bubble_draws_the_name_above_the_first_bubble_of_others_runs_only() {
+        let out = dump("room_tiles_bubble");
+        for expected in [
+            "First of a run",
+            "Second of the run",
+            "Hello from Bob",
+            "My reply",
+        ] {
+            assert!(out.contains(expected), "{expected} missing in:\n{out}");
+        }
+        assert_eq!(out.matches("text \"Alice\"").count(), 1, "{out}");
+        assert_eq!(out.matches("text \"Bob\"").count(), 1, "{out}");
+        // Our own bubbles carry no name.
+        assert_eq!(out.matches("text \"Me\"").count(), 0, "{out}");
+    }
+
+    #[test]
+    fn irc_dark_theme_changes_shot_pixels() {
+        let _serial = ACTIVE_TOKENS.lock().unwrap_or_else(PoisonError::into_inner);
+        let page = build("room_tiles_irc");
+        set_active(Tokens::light());
+        let light = harness::pixels(page.as_ref());
+        set_active(Tokens::dark());
+        let dark = harness::pixels(page.as_ref());
+        set_active(Tokens::default());
+        let (light, dark) = (light.expect("light shot"), dark.expect("dark shot"));
+        assert_eq!((light.0, light.1), (dark.0, dark.1));
+        assert_ne!(&light.2[..4], &dark.2[..4]);
+    }
+
+    #[test]
+    fn bubble_dark_theme_changes_shot_pixels() {
+        let _serial = ACTIVE_TOKENS.lock().unwrap_or_else(PoisonError::into_inner);
+        let page = build("room_tiles_bubble");
+        set_active(Tokens::light());
+        let light = harness::pixels(page.as_ref());
+        set_active(Tokens::dark());
+        let dark = harness::pixels(page.as_ref());
+        set_active(Tokens::default());
+        let (light, dark) = (light.expect("light shot"), dark.expect("dark shot"));
+        assert_eq!((light.0, light.1), (dark.0, dark.1));
+        assert_ne!(&light.2[..4], &dark.2[..4]);
     }
 }

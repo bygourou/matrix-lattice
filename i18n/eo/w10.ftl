@@ -46,3 +46,6 @@ w10-unmute-room = Malsilentigi
 w10-spaces-mark-all-read = Marki ĉion legita
 w10-text-replace-delete = Forigi
 w10-text-replace-add = Aldoni
+w10-layout-title = Aranĝo de mesaĝoj
+w10-layout-group = Moderna
+w10-layout-bubble = Mesaĝaj vezikoj

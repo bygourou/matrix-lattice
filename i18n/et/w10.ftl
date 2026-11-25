@@ -64,3 +64,6 @@ w10-unmute-room = Eemalda summutamine
 w10-spaces-mark-all-read = Märgi kõik loetuks
 w10-text-replace-delete = Kustuta
 w10-text-replace-add = Lisa
+w10-layout-title = Sõnumite paigutus
+w10-layout-group = Moodne
+w10-layout-bubble = Jutumullid

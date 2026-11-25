@@ -66,3 +66,6 @@ w10-unmute-room = Stummschalten aufheben
 w10-spaces-mark-all-read = Alle als gelesen markieren
 w10-text-replace-delete = Löschen
 w10-text-replace-add = Hinzufügen
+w10-layout-title = Nachrichtenlayout
+w10-layout-group = Modern
+w10-layout-bubble = Sprechblasen

@@ -66,3 +66,6 @@ w10-unmute-room = Uključi zvuk
 w10-spaces-mark-all-read = Označi sve kao pročitano
 w10-text-replace-delete = Izbriši
 w10-text-replace-add = Dodaj
+w10-layout-title = Izgled poruke
+w10-layout-group = Suvremeni
+w10-layout-bubble = Oblačići s porukama
