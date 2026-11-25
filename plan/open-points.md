@@ -51,7 +51,6 @@ Audited against the code; everything else in those files was done.
 - **Upload confirm dialog with progress** (6.5b): missing.
 - **"What's new" dialog** (6.15): missing.
 - **Live location** (3.11): the UI exists, but no core code sends beacons; verify before claiming support.
-- **Account tab / Notifications tab**: the Notifications tab still lists `emails_seen` instead of every validated email (`GetThreepids` exists).
 - **Release** (9.8): no tag yet; `.github/workflows/release.yml` is installed. Needs changelog, version bump, signing secrets, a dry run on a branch.
 - **Parity audit** (9.7): go through the element-web settings tabs and features once M3 items land.
 - **Encrypted-file secret store** uses PBKDF2-HMAC-SHA256 + ChaCha20-Poly1305, not argon2 (deliberate deviation).
