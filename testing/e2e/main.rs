@@ -4,6 +4,8 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+#[cfg(feature = "calls")]
+mod calls;
 mod harness;
 mod login;
 mod messaging;
