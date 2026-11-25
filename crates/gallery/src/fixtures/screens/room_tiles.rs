@@ -5,11 +5,11 @@
 use lattice_core::api::media::{MediaRef, UrlPreview};
 use lattice_core::api::timeline::{
     EventItem, EventKey, FileInfo, ImageInfo, LiveLocationInfo, MembershipChange, MembershipKind,
-    MessageContent, MessageKind, Poll, PollAnswer, PollKind, ProfileChange, ReactionGroup,
-    StateChange, TimelineContent, TimelineItem, TimelineItemId, TimelineItemKind, VideoInfo,
-    VirtualItem,
+    MessageContent, MessageKind, Poll, PollAnswer, PollKind, ProfileChange, QuotePreview,
+    ReactionGroup, StateChange, TimelineContent, TimelineItem, TimelineItemId, TimelineItemKind,
+    VideoInfo, VirtualItem,
 };
-use lattice_core::api::{EventId, MxcUri, UserId};
+use lattice_core::api::{EventId, MxcUri, RoomId, UserId};
 
 /// A blurhash of a small gradient, for the picture placeholder.
 const BLURHASH: &str = "LEHV6nWB2yk8pyo0adR*.7kCMdnj";
@@ -45,6 +45,7 @@ pub fn items(name: &str) -> Vec<TimelineItem> {
         "room_tiles_twelve_hour_always" => twelve_hour_always(),
         "link_previews" | "link_previews_disabled" => link_previews(),
         "link_previews_image" => link_previews_image(),
+        "link_quotes" | "link_quotes_loading" => link_quotes(),
         "locations" | "locations_map" | "locations_map_loading" | "locations_map_failed" => {
             locations()
         }
@@ -779,6 +780,59 @@ fn link_previews_image() -> Vec<TimelineItem> {
             "A page with a picture: https://example.org/image",
         ),
     ]
+}
+
+/// The rows of the quote cards (`link_quotes`, and `link_quotes_loading` with the fetches still in
+/// flight): a message that links to a message of this room, one that links to a message of
+/// another room, and one that links to a message the core cannot read.
+fn link_quotes() -> Vec<TimelineItem> {
+    vec![
+        day("day-1"),
+        message(
+            "quote-here",
+            "@alice:example.org",
+            Some("Alice"),
+            "Same room: https://matrix.to/#/!room:example.org/$quoted",
+        ),
+        message(
+            "quote-elsewhere",
+            "@bob:example.org",
+            Some("Bob"),
+            "Other room: https://matrix.to/#/!other:example.org/$elsewhere",
+        ),
+        message(
+            "quote-gone",
+            "@carol:example.org",
+            Some("Carol"),
+            "Gone: https://matrix.to/#/!room:example.org/$gone",
+        ),
+    ]
+}
+
+/// The answer the fixtures give to the fetch of the event `event` of the link to `room`: the
+/// messages `$quoted` and `$elsewhere`. `None` for any other event, which the core cannot read.
+pub fn quote_of(room: &str, event: &EventId) -> Option<QuotePreview> {
+    let (sender, name, body) = match event.as_str() {
+        "$quoted" => (
+            "@dave:example.org",
+            "Dave",
+            "The message quoted in this room.",
+        ),
+        "$elsewhere" => (
+            "@erin:example.org",
+            "Erin",
+            "The message quoted from another room.",
+        ),
+        _ => return None,
+    };
+    Some(QuotePreview {
+        room: RoomId::from(room),
+        room_name: "Other room".to_owned(),
+        sender: UserId::from(sender),
+        sender_name: name.to_owned(),
+        body: body.to_owned(),
+        event: event.clone(),
+    })
 }
 
 /// The preview the fixtures answer for `url`: a title, a site name and a description for the

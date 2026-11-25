@@ -96,7 +96,7 @@ async fn mark_all(scope: SpaceScope, private: bool, ctx: &CoreCtx) -> Result<(),
             let known = OwnedRoomId::try_from(space.as_str())
                 .is_ok_and(|space| children.contains_key(&space));
             if !known {
-                return Err(RoomsError::RoomNotFound);
+                return Err(RoomsError::SpaceUnreadable);
             }
             scope_filter(&scope, &children)
         }
@@ -127,11 +127,11 @@ async fn mark_all(scope: SpaceScope, private: bool, ctx: &CoreCtx) -> Result<(),
 /// failure, it is not silently left unread.
 async fn mark_one(room: &Room, public: bool) -> Result<(), RoomsError> {
     if room.latest_event().event_id().is_none() && has_counts(room) {
-        return Err(RoomsError::Sdk("no event to mark read".to_owned()));
+        return Err(RoomsError::NoReceiptTarget);
     }
     match tokio::time::timeout(MARK_ONE_TIMEOUT, mark_read(room, public)).await {
         Ok(outcome) => outcome,
-        Err(_) => Err(RoomsError::Sdk("request timed out".to_owned())),
+        Err(_) => Err(RoomsError::Timeout),
     }
 }
 

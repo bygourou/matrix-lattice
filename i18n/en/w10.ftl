@@ -404,3 +404,9 @@ w10-text-replace-reason-too-big = the expression is too large
 w10-text-replace-reason-syntax = the expression is not a valid regular expression
 w10-text-replace-dollar-hint = In a regular expression, { $group } is the text of the first group, and { $dollar } is a dollar sign.
 w10-composer-rules-left-nothing = Your replacement rules left nothing to send
+
+w10-feature-message-link-previews = Message link previews
+w10-feature-message-link-previews-description = Shows the message that a link to an event of a room you have joined points to, under the message that holds the link. Click it to open the event.
+w10-quote-loading = Loading the linked message…
+w10-quote-unavailable = Unable to load the linked message
+w10-quote-room = In { $room }

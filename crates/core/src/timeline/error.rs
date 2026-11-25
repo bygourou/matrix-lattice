@@ -42,6 +42,21 @@ pub enum TimelineError {
         /// The upload limit of the homeserver, in bytes.
         max: u64,
     },
+    /// The room is known but not joined: its events are not read.
+    #[error("room not joined")]
+    NotJoined,
+    /// The event is encrypted and the account cannot decrypt it.
+    #[error("event is encrypted and cannot be decrypted")]
+    Encrypted,
+    /// The event has no text to show (not a text message, or redacted).
+    #[error("event has no text")]
+    NoText,
+    /// The sender of the event is ignored by the account, so its text is not shown.
+    #[error("sender is ignored")]
+    Ignored,
+    /// The event is in an encrypted room, and the room showing the quote is not encrypted.
+    #[error("event is in an encrypted room")]
+    EncryptedRoom,
     /// The timeline refused the operation.
     #[error(transparent)]
     Timeline(#[from] TimelineSdkError),
@@ -55,8 +70,11 @@ impl TimelineError {
     pub fn kind(&self) -> ErrorKind {
         match self {
             Self::NotLoggedIn => ErrorKind::Auth,
-            Self::RoomNotFound => ErrorKind::NotFound,
-            Self::InvalidEventId
+            Self::RoomNotFound | Self::NotJoined | Self::Ignored => ErrorKind::NotFound,
+            Self::EncryptedRoom => ErrorKind::Forbidden,
+            Self::Encrypted => ErrorKind::Crypto,
+            Self::NoText
+            | Self::InvalidEventId
             | Self::InvalidTimestamp
             | Self::Unrecognized
             | Self::EmptyMessage
@@ -183,5 +201,17 @@ mod tests {
         let id = TimelineEventItemId::EventId(event_id!("$gone:localhost").to_owned());
         let err = TimelineError::Timeline(TimelineSdkError::EventNotInTimeline(id));
         assert_eq!(err.kind(), ErrorKind::NotFound);
+    }
+
+    #[test]
+    fn quote_refusals_map_to_their_kinds() {
+        assert_eq!(TimelineError::NotJoined.kind(), ErrorKind::NotFound);
+        assert_eq!(TimelineError::Ignored.kind(), ErrorKind::NotFound);
+        assert_eq!(TimelineError::Encrypted.kind(), ErrorKind::Crypto);
+        assert_eq!(TimelineError::EncryptedRoom.kind(), ErrorKind::Forbidden);
+        assert_eq!(
+            TimelineError::NoText.kind(),
+            ErrorKind::Other(TimelineError::NoText.to_string())
+        );
     }
 }
