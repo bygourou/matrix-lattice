@@ -8,6 +8,7 @@ use lattice_core::api::timeline::{TextFormat, TextKind};
 use lattice_core::api::{Command, MxcUri, RequestId, RoomId, UserId};
 
 use crate::t;
+use crate::widgets::effects::Kind;
 
 /// The faces `/shrug`, `/tableflip`, `/unflip` and `/lenny` prepend.
 const SHRUG: &str = r"¯\_(ツ)_/¯";
@@ -62,6 +63,9 @@ pub fn parse(text: &str, room: &RoomId, default_format: TextFormat) -> Option<Sl
         Some((name, args)) => (name, args.trim()),
         None => (rest, ""),
     };
+    if let Some(kind) = Kind::from_command(name) {
+        return Some(effect(kind, args, default_format));
+    }
     let slash = match name {
         "me" if args.is_empty() => send(text, default_format, TextKind::Text),
         "me" => send(args, default_format, TextKind::Emote),
@@ -196,6 +200,18 @@ fn send(body: &str, format: TextFormat, kind: TextKind) -> Slash {
         format,
         kind,
     }
+}
+
+/// An effect command: the arguments, then the emoji of the effect, which starts the effect in
+/// every client that shows the message. The core sends text only, so the effect's own `msgtype`
+/// is not set.
+fn effect(kind: Kind, args: &str, format: TextFormat) -> Slash {
+    let body = if args.is_empty() {
+        kind.emoji().to_owned()
+    } else {
+        format!("{args} {}", kind.emoji())
+    };
+    send(&body, format, TextKind::Text)
 }
 
 /// A face, alone or followed by the arguments.
@@ -406,6 +422,32 @@ mod tests {
             ("waves".to_owned(), TextFormat::Markdown, TextKind::Emote)
         );
         assert_eq!(sent("/me").2, TextKind::Text);
+    }
+
+    #[test]
+    fn parse_effect_commands_send_their_emoji() {
+        assert_eq!(sent("/confetti").0, Kind::Confetti.emoji());
+        assert_eq!(
+            sent("/hearts for you").0,
+            format!("for you {}", Kind::Hearts.emoji())
+        );
+        assert_eq!(
+            sent("/rainfall storm").0,
+            format!("storm {}", Kind::Rainfall.emoji())
+        );
+        assert_eq!(sent("/fireworks").0, Kind::Fireworks.emoji());
+        assert_eq!(sent("/snowfall").0, Kind::Snowfall.emoji());
+        assert_eq!(sent("/spaceinvaders").0, Kind::SpaceInvaders.emoji());
+        assert_eq!(sent("/hearts").1, TextFormat::Markdown);
+        assert_eq!(sent("/hearts").2, TextKind::Text);
+    }
+
+    #[test]
+    fn effect_commands_start_their_effect_from_the_body() {
+        for kind in Kind::ALL {
+            let (body, _, _) = sent(&format!("/{} hi", kind.command()));
+            assert_eq!(crate::widgets::effects::detect(None, &body), Some(kind));
+        }
     }
 
     #[test]
