@@ -9,6 +9,7 @@ use lattice_core::api::rooms::{Member, PinnedEvent};
 use lattice_core::api::{EventId, ListDiff, RequestId};
 
 use super::{ICON_SIZE, Kind, Message, display_name, divided, is_last};
+use crate::screens::extras::streamer;
 use crate::t;
 use crate::theme;
 use crate::widgets::button;
@@ -276,9 +277,11 @@ fn row_view<'a>(event: &'a PinnedEvent, members: &'a [Member]) -> Element<'a, Me
         .body
         .clone()
         .unwrap_or_else(|| t!("w6-panel-pinned-unavailable"));
+    let sender = streamer::name(sender).into_owned();
+    let body = streamer::preview(&body).into_owned();
     let label = t!(
         "w11-pinned-row-label",
-        sender = sender,
+        sender = sender.as_str(),
         body = body.as_str()
     );
 

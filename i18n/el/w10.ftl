@@ -49,3 +49,7 @@ w10-location-timeout = Έληξε η προσπάθεια λήψης της το
 w10-live-sharing = Μοιράζεστε την τρέχουσα τοποθεσία σας
 w10-live-stop = Παύση
 w10-live-header = Η τρέχουσα τοποθεσία του/της { $name }
+w10-unmute-room = Άρση σίγασης
+w10-spaces-mark-all-read = Επισήμανση όλων ως αναγνωσμένων
+w10-text-replace-delete = Διαγραφή
+w10-text-replace-add = Προσθήκη

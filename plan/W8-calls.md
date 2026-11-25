@@ -7,9 +7,21 @@ Reference: MSC4143 (MatrixRTC), MSC4195 (LiveKit focus), element-call repo
 
 Start with a 1-day spike (8.0) before committing to the rest.
 
-- [ ] **8.0 Spike** (M4) — join a call created by Element Web on the test server using the
+- [x] **8.0 Spike** (M4) — join a call created by Element Web on the test server using the
   `livekit` Rust SDK: get LiveKit JWT from the focus (`/sfu/get`), publish mic, receive
   one remote audio track. Go/no-go report in this file.
+  **GO (2026-11-25).** `testing/e2e/calls.rs::spike_lattice_joins_element_call` (ignored, by hand):
+  Lattice alice (8.1a focus + membership code, livekit 0.10.0) joins the call bob holds in
+  Element Call (Element Web v1.12.35, headless Chromium with fake mic, host-network container).
+  Element Web shows alice's call as in progress; Element Call counts 2 members, matches alice's
+  membership to her LiveKit participant and subscribes her 440 Hz track; Lattice subscribes
+  bob's mic (identity `@bob:localhost:DEVICE`) and reads non-silent audio (77 753 non-zero
+  samples in 3 s). Leave is clean on both sides. Unencrypted room (E2EE is 8.3).
+  How to run: build `tools/cargo test -p core --features calls --test e2e --no-run`, then run
+  the `e2e-*` binary with `LATTICE_E2E_HS=http://localhost:8008 --ignored --exact
+  calls::spike_lattice_joins_element_call --nocapture` while bob is in the call (the agent
+  sandbox has no loopback, so it runs in `--network host` Docker). Cost: first `calls` build
+  13 min, 3.3 GB peak, +2.2 GB target (clang 21 required, `tools/install-deps --calls`).
 - [ ] **8.1 MatrixRTC membership** (M4) — `m.rtc.member` / `org.matrix.msc3401.call.member`
   state events, join/leave/expiry, participant list evt, call ring/notify events.
 - [ ] **8.2 Media pipeline** (M4) — mic/cam capture (`cpal`, `nokhwa`), devices selection,

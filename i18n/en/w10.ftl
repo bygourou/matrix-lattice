@@ -36,6 +36,8 @@ w10-feature-blur-media = Blur media
 w10-feature-blur-media-description = Images and videos stay blurred until you click them.
 w10-feature-ghost-mode = Ghost mode
 w10-feature-ghost-mode-description = Stops sending read receipts (private ones are sent instead), typing notifications and your online presence. Hides only, nothing is faked.
+w10-feature-streamer-mode = Streamer mode
+w10-feature-streamer-mode-description = Hides the names, the avatars and the message previews outside the open timeline, in the room list, the timeline and the desktop notifications, so you can share your screen. Message bodies in the open room stay visible.
 
 ## Hide room (10.3)
 w10-hide-room = Hide room
@@ -273,6 +275,12 @@ w10-blur-media-click-to-show = Click to show
 w10-ghost-menu-on = Ghost mode: on — click to turn off
 w10-ghost-menu-off = Ghost mode: off — click to turn on
 
+## Streamer mode (6.7): the quick switch of the user menu, and what it hides
+w10-streamer-menu-on = Streamer mode: on — click to turn off
+w10-streamer-menu-off = Streamer mode: off — click to turn on
+w10-streamer-hidden = Hidden
+w10-streamer-notification-body = New message
+
 ## Rageshake (M3)
 # Submit debug logs dialog. Element: bug_reporting keys (en_EN.json), except the cancel label.
 w10-rageshake-title = Submit debug logs
@@ -358,3 +366,41 @@ w10-live-until = Live until { $time }
 w10-live-loading = Loading live location…
 # Element: live_description, matched by English text.
 w10-live-header = { $name }'s live location
+w10-feature-timed-mute = Mute for a time
+w10-feature-timed-mute-description = Adds Mute for 1 hour, 8 hours, 24 hours or until you turn it back on to the room menu. The previous notification setting comes back by itself.
+w10-mute-one-hour = Mute for 1 hour
+w10-mute-eight-hours = Mute for 8 hours
+w10-mute-twenty-four-hours = Mute for 24 hours
+w10-mute-forever = Mute until I turn it back on
+w10-unmute-room = Unmute
+w10-spaces-mark-all-read = Mark all as read
+w10-spaces-mark-all-failed = Couldn't mark everything as read
+
+## Text replace (6.10)
+w10-settings-text-replace = Text replace
+w10-feature-text-replace = Text replace
+w10-feature-text-replace-description = Replaces the words or patterns you choose in the messages you send, just before they are sent. Code blocks and inline code are left as typed.
+w10-text-replace-intro = Each rule replaces the text of a message with its replacement before the message is sent. A rule is plain text or a regular expression.
+w10-text-replace-off = Turn on the Text replace feature to change the rules. The rules are kept while it is off, but not applied.
+w10-text-replace-loading = Loading the rules…
+w10-text-replace-failed = Couldn't load the replacement rules.
+w10-text-replace-action-failed = Couldn't save the change. The rules are shown as stored.
+w10-text-replace-none = No replacements yet.
+w10-text-replace-regex-badge = Regular expression
+w10-text-replace-rule-invalid = This rule is not applied: { $reason }
+w10-text-replace-enabled = Enabled
+w10-text-replace-up = Move up
+w10-text-replace-down = Move down
+w10-text-replace-delete = Delete
+w10-text-replace-pattern = Pattern
+w10-text-replace-replacement = Replacement
+w10-text-replace-regex = Regular expression
+w10-text-replace-invalid = Invalid expression: { $reason }
+w10-text-replace-add = Add
+w10-text-replace-limits = A pattern has at most { $pattern } characters, a replacement at most { $replacement }, and the list keeps at most { $count } rules.
+w10-text-replace-reason-empty = the pattern is empty
+w10-text-replace-reason-empty-match = the expression matches an empty text, so it would insert the replacement everywhere
+w10-text-replace-reason-too-big = the expression is too large
+w10-text-replace-reason-syntax = the expression is not a valid regular expression
+w10-text-replace-dollar-hint = In a regular expression, { $group } is the text of the first group, and { $dollar } is a dollar sign.
+w10-composer-rules-left-nothing = Your replacement rules left nothing to send

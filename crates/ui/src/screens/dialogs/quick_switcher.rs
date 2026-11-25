@@ -20,6 +20,7 @@ use lattice_core::api::rooms::{
 };
 use lattice_core::api::{Command, Event, MxcUri, RequestId, RoomId, UserId};
 
+use crate::screens::extras::streamer;
 use crate::t;
 use crate::theme;
 use crate::widgets::avatar::Avatar;
@@ -697,7 +698,7 @@ fn row_view<'a>(
     let colors = &tokens.colors;
 
     let avatar = Avatar::new(&entry.avatar_id, Some(&entry.name)).mxc(entry.avatar.as_ref());
-    let name = text(entry.name)
+    let name = text(streamer::name(&entry.name).into_owned())
         .size(tokens.font.size_body_md)
         .color(colors.text_primary)
         .wrapping(Wrapping::None);

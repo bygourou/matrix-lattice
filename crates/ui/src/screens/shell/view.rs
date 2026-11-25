@@ -11,6 +11,7 @@ use lattice_core::api::MxcUri;
 use super::{Banner, Message, Panes, Splitter, State};
 use crate::app;
 use crate::extensions::MenuItem;
+use crate::screens::extras::streamer;
 use crate::screens::user_settings::Section as SettingsSection;
 use crate::t;
 use crate::theme::{self, Tokens, fonts};
@@ -232,11 +233,13 @@ pub(super) fn user_menu_items(
     name: Option<&str>,
     extra_items: Vec<MenuItem>,
 ) -> Vec<MenuItem> {
-    let mut items = vec![Item::Header(name.unwrap_or(user_id).to_owned())];
+    let mut items = vec![Item::Header(
+        streamer::name(name.unwrap_or(user_id)).into_owned(),
+    )];
     if name.is_some() {
         // Shown without an action: drawn as a disabled line.
         items.push(Item::Action {
-            label: user_id.to_owned(),
+            label: streamer::name(user_id).into_owned(),
             icon: None,
             on_select: None,
             destructive: false,
@@ -450,5 +453,24 @@ mod tests {
             pane_style(canvas).background,
             Some(Background::Color(color)) if (color.a - 1.0).abs() < f32::EPSILON
         ));
+    }
+
+    #[test]
+    fn user_menu_hides_the_name_and_the_id_in_streamer_mode() {
+        use crate::widgets::avatar::set_streamer_mode;
+        set_streamer_mode(true);
+        let items = user_menu_items("@me:example.org", Some("Me"), Vec::new());
+        set_streamer_mode(false);
+        // The header, then the user ID line under the name; the settings follow.
+        let labels: Vec<String> = match items.as_slice() {
+            [Item::Header(name), Item::Action { label, .. }, ..] => {
+                vec![name.clone(), label.clone()]
+            }
+            _ => Vec::new(),
+        };
+        assert_eq!(
+            labels,
+            vec![streamer::MASK.to_owned(), streamer::MASK.to_owned()]
+        );
     }
 }

@@ -1,7 +1,7 @@
 //! The enabled native mods of the account (W10), persisted in the extras store. The handler in
 //! `mod.rs` only dispatches here.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use tokio::sync::watch;
@@ -17,10 +17,12 @@ use super::error::ExtrasError;
 use super::gif;
 use super::hidden;
 use super::logger;
+use super::mute;
 use super::pinned;
 use super::status;
 use super::store::{ExtrasStore, passphrase, store_path, themes_dir};
 use super::subscriptions;
+use super::text_replace;
 use super::themes;
 
 /// Key of the watcher task that opens the store at login.
@@ -53,6 +55,16 @@ pub(super) struct StoreState {
     /// Held across a theme change or read and its answer, and across the login push of the themes,
     /// so the lists leave in the order the store changed.
     pub(super) themes_order: tokio::sync::Mutex<()>,
+    /// Held across a timed mute or unmute and its push, across the expiry of the timed mutes and
+    /// across the login push of them, so the lists leave in the order the store changed. Taken
+    /// after `subscription_order` and `themes_order` when several are needed.
+    pub(super) mute_order: tokio::sync::Mutex<()>,
+    /// Failed restores of each timed-muted room in a row, by room ID. Cleared on a restore and on
+    /// logout; a room that reaches the limit is dropped.
+    pub(super) mute_failures: Mutex<BTreeMap<String, u32>>,
+    /// Held across a text rule change or read and its answer, and across the login push of the
+    /// rules, so the lists leave in the order the store changed. Taken after `themes_order`.
+    pub(super) text_rules_order: tokio::sync::Mutex<()>,
 }
 
 /// Handles `ExtrasCmd::GetFeatures`: answers with the enabled features.
@@ -217,6 +229,7 @@ async fn run_watch(state: Arc<StoreState>, ctx: CoreCtx) {
                 state.pinned.send_replace(Vec::new());
                 drop(cache);
                 subscriptions::logout(&state, &ctx);
+                mute::logout(&state, &ctx);
                 ctx.emit(Event::Extras(ExtrasEvt::HiddenRooms {
                     request: None,
                     rooms: Vec::new(),
@@ -247,6 +260,10 @@ async fn run_watch(state: Arc<StoreState>, ctx: CoreCtx) {
                     request: None,
                     themes: Vec::new(),
                 }));
+                ctx.emit(Event::Extras(ExtrasEvt::TextRules {
+                    request: None,
+                    rules: Vec::new(),
+                }));
                 ctx.emit(Event::Extras(ExtrasEvt::Choices {
                     request: None,
                     choices: Vec::new(),
@@ -272,6 +289,7 @@ async fn push_at_login(state: &Arc<StoreState>, user_id: String, ctx: &CoreCtx) 
     // the previous state between the read below and the push of it.
     let _subscriptions = state.subscription_order.lock().await;
     let _themes = state.themes_order.lock().await;
+    let _text_rules = state.text_rules_order.lock().await;
     let owner = user_id.clone();
     let result = match open_for(state, user_id.clone(), ctx).await {
         Ok(store) => {
@@ -292,6 +310,7 @@ async fn push_at_login(state: &Arc<StoreState>, user_id: String, ctx: &CoreCtx) 
                 let logged = logger::login_events(&store);
                 let subscriptions = subscriptions::snapshot(&store)?;
                 let choices = choices::login_choices(&store);
+                let text_rules = text_replace::login_rules(&store);
                 Ok(ids.map(|ids| {
                     (
                         enabled,
@@ -304,6 +323,7 @@ async fn push_at_login(state: &Arc<StoreState>, user_id: String, ctx: &CoreCtx) 
                         logged,
                         subscriptions,
                         choices,
+                        text_rules,
                     )
                 }))
             })
@@ -322,7 +342,19 @@ async fn push_at_login(state: &Arc<StoreState>, user_id: String, ctx: &CoreCtx) 
     };
     match result {
         Ok(Some((
-            (enabled, rooms, hidden_sections, ids, messages, gif, mode, logged, subs, choices),
+            (
+                enabled,
+                rooms,
+                hidden_sections,
+                ids,
+                messages,
+                gif,
+                mode,
+                logged,
+                subs,
+                choices,
+                text_rules,
+            ),
             themes,
         ))) => {
             ctx.emit(Event::Extras(ExtrasEvt::Features {
@@ -357,12 +389,19 @@ async fn push_at_login(state: &Arc<StoreState>, user_id: String, ctx: &CoreCtx) 
                 })),
                 Err(err) => tracing::warn!(error = %err, "theme list unavailable at login"),
             }
+            if let Some(rules) = text_rules {
+                ctx.emit(Event::Extras(ExtrasEvt::TextRules {
+                    request: None,
+                    rules,
+                }));
+            }
             if let Some(choices) = choices {
                 ctx.emit(Event::Extras(ExtrasEvt::Choices {
                     request: None,
                     choices,
                 }));
             }
+            mute::at_login(state, ctx, &owner);
             if let Some(mode) = mode {
                 ctx.emit(Event::Extras(ExtrasEvt::StatusMode {
                     request: None,
@@ -371,7 +410,12 @@ async fn push_at_login(state: &Arc<StoreState>, user_id: String, ctx: &CoreCtx) 
             }
         }
         Ok(None) => {}
-        Err(err) => tracing::warn!(error = %err, "extras store unavailable"),
+        Err(err) => {
+            tracing::warn!(error = %err, "extras store unavailable");
+            // The timed mutes of the account can't be read yet: the expiry task retries its
+            // store open at each pass, so the mutes still end.
+            mute::at_login(state, ctx, &owner);
+        }
     }
 }
 
@@ -458,12 +502,15 @@ mod tests {
             FeatureId::AnonymiseUploads => 12,
             FeatureId::BlurMedia => 13,
             FeatureId::GhostMode => 14,
+            FeatureId::StreamerMode => 15,
+            FeatureId::TimedMute => 16,
+            FeatureId::TextReplace => 17,
         }
     }
 
     #[test]
     fn all_lists_every_feature_once() {
-        let mut seen = [false; 15];
+        let mut seen = [false; 18];
         for feature in FeatureId::ALL {
             seen[ordinal(feature)] = true;
         }

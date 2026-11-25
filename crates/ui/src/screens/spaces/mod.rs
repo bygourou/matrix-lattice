@@ -101,6 +101,8 @@ pub struct State {
     /// The server part of the own user ID: the suffix of the address of a new public space.
     /// `None` until the app gives the own user (see [`State::set_own_user`]).
     own_server: Option<String>,
+    /// Whether "Mark all as read" sends private read receipts (see [`State::set_private_receipts`]).
+    private_receipts: bool,
 }
 
 impl Default for State {
@@ -136,6 +138,8 @@ impl Default for State {
             failed_rooms: Vec::new(),
             select_when_joined: None,
             own_server: None,
+            // Private until the app says otherwise: the receipts are then never public by mistake.
+            private_receipts: true,
         }
     }
 }
@@ -313,6 +317,8 @@ enum Pending {
     RemoveChild(RoomId),
     /// Moving a top-level space to another place (the answer comes as `SpaceMoved`).
     Move(RoomId),
+    /// Marking every unread room of a scope as read. One run at a time.
+    MarkAll,
 }
 
 /// What the foot of the list shows, decided by the pagination of the hierarchy.
@@ -343,6 +349,8 @@ pub enum Message {
     OpenMenu(Option<RoomId>, Point),
     /// Closes the context menu.
     CloseMenu,
+    /// Marks every unread room of the home (`None`) or of a space as read.
+    MarkAllRead(Option<RoomId>),
     /// Moves a top-level space to the index among the top-level spaces (menu entries).
     Move(RoomId, usize),
     /// A drag of a top-level space starts (the pointer moved past the threshold).
@@ -648,6 +656,10 @@ impl State {
                         self.intents
                             .push(Intent::Error(t!("w11-space-move-failed")));
                     }
+                    Some(Pending::MarkAll) => {
+                        self.intents
+                            .push(Intent::Error(t!("w10-spaces-mark-all-failed")));
+                    }
                     None => {}
                 }
             }
@@ -696,6 +708,7 @@ impl State {
             Message::ToggleShowAll => self.toggle_show_all(),
             Message::OpenMenu(target, at) => self.menu = Some(OpenMenu { target, at }),
             Message::CloseMenu => {}
+            Message::MarkAllRead(space) => self.mark_all_read(space),
             Message::Move(space, to) => self.move_root(space, to),
             Message::DragStart(space) => self.drag_start(space),
             Message::DragOver(slot) => self.drag_over(slot),
@@ -939,6 +952,32 @@ impl State {
         self.scope = scope;
     }
 
+    /// Marks the unread rooms of the home (`None`, all rooms whatever "Show all rooms" says) or of
+    /// a space as read. The core answers with an action done or an error.
+    fn mark_all_read(&mut self, space: Option<RoomId>) {
+        // A run is still waiting for its answer: a second click would mark the same rooms twice.
+        if self
+            .pending
+            .values()
+            .any(|pending| matches!(pending, Pending::MarkAll))
+        {
+            return;
+        }
+        let scope = match space {
+            Some(space) => SpaceScope::Space(space),
+            None => SpaceScope::Home {
+                show_all_rooms: true,
+            },
+        };
+        let request = RequestId::next();
+        self.pending.insert(request, Pending::MarkAll);
+        self.outbox.push(Command::Rooms(RoomsCmd::MarkAllRead {
+            request,
+            scope,
+            private: self.private_receipts,
+        }));
+    }
+
     /// Opens the explore page of `space`. The same space again changes nothing: its
     /// subscription is already running.
     fn explore(&mut self, space: RoomId) {
@@ -1124,6 +1163,18 @@ impl State {
         }
         self.create = None;
         true
+    }
+
+    /// Sets whether "Mark all as read" sends private read receipts (true) or public ones (false).
+    /// The app calls it with the ghost-adjusted receipt setting, as for the room list.
+    pub fn set_private_receipts(&mut self, on: bool) {
+        self.private_receipts = on;
+    }
+
+    /// Whether "Mark all as read" sends private read receipts.
+    #[cfg(test)]
+    pub fn private_receipts(&self) -> bool {
+        self.private_receipts
     }
 
     /// Keeps the server of the own user ID, for the address of a new public space. Called at
@@ -1594,6 +1645,103 @@ mod tests {
             Command::Rooms(RoomsCmd::JoinRoom { request, .. }) => Some(*request),
             _ => None,
         })
+    }
+
+    #[test]
+    fn mark_all_read_queues_command_with_scope_and_privacy() {
+        let mut state = joined_state();
+        state.set_private_receipts(true);
+        let _ = state.update(Message::MarkAllRead(None));
+        let commands = state.take_outbox();
+        let request = mark_all_request(&commands);
+        let mut marks = marks_of(commands);
+        // The run is answered: the next click starts another one.
+        state.on_event(&Event::Rooms(RoomsEvt::ActionDone { request }));
+        let _ = state.update(Message::MarkAllRead(Some(RoomId::from("!a:x"))));
+        marks.extend(marks_of(state.take_outbox()));
+        assert_eq!(
+            marks,
+            vec![
+                (
+                    SpaceScope::Home {
+                        show_all_rooms: true
+                    },
+                    true
+                ),
+                (SpaceScope::Space(RoomId::from("!a:x")), true),
+            ]
+        );
+        // The scope is not changed: marking read does not navigate.
+        assert_eq!(
+            state.scope(),
+            &SpaceScope::Home {
+                show_all_rooms: false
+            }
+        );
+    }
+
+    /// The request of the first "mark all as read" command.
+    fn mark_all_request(commands: &[Command]) -> RequestId {
+        commands
+            .iter()
+            .find_map(|command| match command {
+                Command::Rooms(RoomsCmd::MarkAllRead { request, .. }) => Some(*request),
+                _ => None,
+            })
+            .expect("a MarkAllRead command")
+    }
+
+    /// The scope and privacy of each "mark all as read" command of `commands`.
+    fn marks_of(commands: Vec<Command>) -> Vec<(SpaceScope, bool)> {
+        commands
+            .into_iter()
+            .filter_map(|command| match command {
+                Command::Rooms(RoomsCmd::MarkAllRead { scope, private, .. }) => {
+                    Some((scope, private))
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// How many "mark all as read" commands `commands` holds.
+    fn mark_all_count(commands: &[Command]) -> usize {
+        commands
+            .iter()
+            .filter(|command| matches!(command, Command::Rooms(RoomsCmd::MarkAllRead { .. })))
+            .count()
+    }
+
+    #[test]
+    fn mark_all_read_failure_is_reported() {
+        let mut state = joined_state();
+        state.take_outbox();
+        let _ = state.update(Message::MarkAllRead(None));
+        let request = mark_all_request(&state.take_outbox());
+        state.on_event(&Event::Error {
+            area: Area::Rooms,
+            request: Some(request),
+            kind: ErrorKind::Forbidden,
+        });
+        assert_eq!(
+            state.take_intents(),
+            vec![Intent::Error(t!("w10-spaces-mark-all-failed"))]
+        );
+    }
+
+    #[test]
+    fn mark_all_read_second_click_waits_for_the_run() {
+        let mut state = joined_state();
+        state.take_outbox();
+        let _ = state.update(Message::MarkAllRead(None));
+        let _ = state.update(Message::MarkAllRead(Some(RoomId::from("!a:x"))));
+        let commands = state.take_outbox();
+        assert_eq!(mark_all_count(&commands), 1, "the second click is ignored");
+        let request = mark_all_request(&commands);
+        // Once the run is answered, the next click starts a new one.
+        state.on_event(&Event::Rooms(RoomsEvt::ActionDone { request }));
+        let _ = state.update(Message::MarkAllRead(Some(RoomId::from("!a:x"))));
+        assert_eq!(mark_all_count(&state.take_outbox()), 1);
     }
 
     #[test]

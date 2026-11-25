@@ -10,7 +10,7 @@ use iced::{Alignment, Background, Border, Element, Length};
 use lattice_core::api::FeatureId;
 use lattice_core::api::extras::Subscription;
 
-use super::{Message, State};
+use super::{Message, State, streamer};
 use crate::t;
 use crate::theme::{self, Tokens};
 use crate::widgets::avatar::{self, Avatar};
@@ -87,7 +87,7 @@ fn row_view<'a>(tokens: &Tokens, subscription: &Subscription) -> Element<'a, Mes
     let details = text(t!(
         "w10-subs-row",
         word = subscription.word.0.as_str(),
-        room = subscription.room_name.as_str(),
+        room = streamer::name(&subscription.room_name).into_owned(),
         look_back = look_back.as_str(),
         total = total.as_str()
     ))
@@ -97,7 +97,7 @@ fn row_view<'a>(tokens: &Tokens, subscription: &Subscription) -> Element<'a, Mes
     let open_named = t!(
         "w10-subs-open-named",
         word = subscription.word.0.as_str(),
-        room = subscription.room_name.as_str()
+        room = streamer::name(&subscription.room_name).into_owned()
     );
     let open = action::labelled(
         action::secondary(
@@ -109,7 +109,7 @@ fn row_view<'a>(tokens: &Tokens, subscription: &Subscription) -> Element<'a, Mes
     let remove_named = t!(
         "w10-subs-remove-named",
         word = subscription.word.0.as_str(),
-        room = subscription.room_name.as_str()
+        room = streamer::name(&subscription.room_name).into_owned()
     );
     let remove = action::labelled(
         action::secondary(

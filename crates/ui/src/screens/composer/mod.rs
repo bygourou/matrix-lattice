@@ -193,6 +193,9 @@ pub struct State {
     clean_urls: bool,
     /// Whether the Anonymise uploads mod is on (see [`State::set_anonymise_uploads`]).
     anonymise_uploads: bool,
+    /// The compiled text replacement rules, applied to the text before it is sent (see
+    /// [`State::set_text_rules`]). Empty while the mod is off.
+    text_rules: Vec<extras::text_mods::CompiledRule>,
     /// The file name of each `SendAttachment` not answered yet, by its request. A refused one
     /// gets a notice naming the file (see [`State::on_event`]).
     attachment_requests: HashMap<RequestId, String>,
@@ -316,6 +319,7 @@ impl State {
             native_spelling: true,
             clean_urls: false,
             anonymise_uploads: false,
+            text_rules: Vec::new(),
             attachment_requests: HashMap::new(),
             recording: None,
         }
@@ -329,6 +333,8 @@ enum CommandError {
     Unknown(String),
     /// A command with missing or invalid arguments: the usage line.
     Invalid(String),
+    /// The text replacement rules left nothing to send: the text is kept, as typed.
+    RulesLeftNothing,
 }
 
 /// Screen messages.
@@ -1490,6 +1496,7 @@ impl State {
             CommandError::Invalid(usage) => {
                 t!("w11-composer-invalid-command", usage = usage.as_str())
             }
+            CommandError::RulesLeftNothing => t!("w10-composer-rules-left-nothing"),
         };
         line = line.push(
             text(message)
@@ -1786,6 +1793,12 @@ impl State {
     /// parameters.
     pub fn set_clean_urls(&mut self, on: bool) {
         self.clean_urls = on;
+    }
+
+    /// Gives the compiled text replacement rules of the account (empty while the mod is off). They
+    /// are applied to the text of the messages sent, before the Clean URLs mod.
+    pub fn set_text_rules(&mut self, rules: Vec<extras::text_mods::CompiledRule>) {
+        self.text_rules = rules;
     }
 
     /// Turns the Anonymise uploads mod on or off: the files sent get a random name and lose the
@@ -2181,12 +2194,41 @@ impl State {
                 return;
             }
         }
-        if let Some((linked, linked_format)) = self.link_pills(&body, format, kind) {
-            body = linked;
-            format = linked_format;
+        // The rules and the URL cleaning follow the format the user typed in, not the markup of the
+        // mention pills: they run on the text pieces, before the links are made, so no link is ever
+        // rewritten. An edit gets no rule, only the URL cleaning.
+        let had_text = !body.is_empty();
+        let plain = matches!(kind, TextKind::Text) && format != TextFormat::Html;
+        let rules: &[extras::text_mods::CompiledRule] =
+            if plain && !matches!(self.mode, Mode::Edit { .. }) {
+                &self.text_rules
+            } else {
+                &[]
+            };
+        let clean = plain && self.clean_urls;
+        if plain {
+            let rewrite = |piece: &str| extras::text_mods::outgoing(piece, rules, clean);
+            let mut linked = self.link_pills(&body, format, kind, &rewrite);
+            // The pieces together stay under the cap: past it, the rules are not applied.
+            if linked
+                .as_ref()
+                .is_some_and(|(text, _)| text.len() > extras::text_mods::MAX_OUTPUT_BYTES)
+            {
+                let clean_only = |piece: &str| extras::text_mods::outgoing(piece, &[], clean);
+                linked = self.link_pills(&body, format, kind, &clean_only);
+            }
+            match linked {
+                Some((linked, linked_format)) => {
+                    body = linked;
+                    format = linked_format;
+                }
+                None => body = rewrite(&body),
+            }
         }
-        if self.clean_urls && matches!(kind, TextKind::Text) && format != TextFormat::Html {
-            body = extras::text_mods::clean_urls(&body);
+        // Rules that leave nothing to send keep the text in the editor, as a refused command does.
+        if had_text && body.is_empty() && attachments.is_empty() {
+            self.command_error = Some(CommandError::RulesLeftNothing);
+            return;
         }
         // A reply with no text sends its reply with the first file, so the files answer it.
         let reply_to = match &self.mode {
@@ -2235,12 +2277,14 @@ impl State {
     /// message is sent as typed. Only a plain text send links: not a command, not an edit, and
     /// only in Markdown or plain format. A Markdown message gets Markdown links; a plain one is
     /// sent as HTML. `body` is the text sent, the end of the editor text without its prefix.
-    /// Rich text (HTML) is sent as it is.
+    /// Rich text (HTML) is sent as it is. Each text piece between the pills goes through `rewrite`,
+    /// before it is escaped; the links themselves are never passed to it.
     fn link_pills(
         &self,
         body: &str,
         format: TextFormat,
         kind: TextKind,
+        rewrite: &dyn Fn(&str) -> String,
     ) -> Option<(String, TextFormat)> {
         if body.is_empty()
             || !matches!(kind, TextKind::Text)
@@ -2290,19 +2334,19 @@ impl State {
                 )
             };
             if markdown {
-                linked.push_str(before);
+                linked.push_str(&rewrite(before));
             } else {
-                linked.push_str(&html_text(before));
+                linked.push_str(&html_text(&rewrite(before)));
             }
             linked.push_str(&link);
             at = range.end;
         }
         let tail = body.get(at..)?;
         if markdown {
-            linked.push_str(tail);
+            linked.push_str(&rewrite(tail));
             Some((linked, TextFormat::Markdown))
         } else {
-            linked.push_str(&html_text(tail));
+            linked.push_str(&html_text(&rewrite(tail)));
             Some((linked, TextFormat::Html))
         }
     }
@@ -2916,6 +2960,121 @@ mod tests {
         };
         assert_eq!(sent(true), "see https://example.com/a?id=1");
         assert_eq!(sent(false), "see https://example.com/a?utm_source=x&id=1");
+    }
+
+    /// A plain rule of the Text replace mod, compiled as the app gives it to the composer.
+    fn text_rule(pattern: &str, replacement: &str) -> Vec<extras::text_mods::CompiledRule> {
+        let rule = lattice_core::api::extras::TextRule {
+            id: 1,
+            pattern: lattice_core::api::extras::RuleText(pattern.to_owned()),
+            replacement: lattice_core::api::extras::RuleText(replacement.to_owned()),
+            regex: false,
+            enabled: true,
+        };
+        let (compiled, failures) = extras::text_mods::compile(&[rule]);
+        assert!(failures.is_empty(), "{failures:?}");
+        compiled
+    }
+
+    #[test]
+    fn submit_applies_text_rules_before_cleaning_urls() {
+        // The rule makes the tracking parameter appear: it is cleaned only if the rules ran first.
+        let mut state = open();
+        state.set_clean_urls(true);
+        state.set_text_rules(text_rule("ref=", "utm_source="));
+        type_text(&mut state, "see https://example.com/a?ref=x");
+        send(&mut state);
+        match messages(&mut state).as_slice() {
+            [TimelineCmd::SendText { body, .. }] => assert_eq!(body, "see https://example.com/a"),
+            other => panic!("one text expected: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn no_rules_means_the_text_is_sent_as_typed() {
+        // The composer applies only the rules it is given. The feature gate is the Text replace
+        // mod's: it gives no rule while the feature is off (see its `compiled`).
+        let mut state = open();
+        state.set_text_rules(text_rule("teh", "the"));
+        state.set_text_rules(Vec::new());
+        type_text(&mut state, "teh cat");
+        send(&mut state);
+        match messages(&mut state).as_slice() {
+            [TimelineCmd::SendText { body, .. }] => assert_eq!(body, "teh cat"),
+            other => panic!("one text expected: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn text_rules_never_rewrite_a_markdown_pill_link() {
+        let mut state = open();
+        state.set_prefs(DisplayPrefs {
+            use_markdown: true,
+            ..DisplayPrefs::default()
+        });
+        state.set_text_rules(text_rule("example.org", "example.com"));
+        pick_alice(&mut state, "hi @al");
+        type_text(&mut state, "see example.org");
+        send(&mut state);
+        match messages(&mut state).as_slice() {
+            [TimelineCmd::SendText { body, format, .. }] => {
+                assert_eq!(
+                    body,
+                    "hi [Alice](https://matrix.to/#/@alice:example.org) see example.com"
+                );
+                assert_eq!(*format, TextFormat::Markdown);
+            }
+            other => panic!("one text expected: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn text_rules_apply_to_a_plain_message_with_a_pill() {
+        let mut state = open();
+        state.set_prefs(DisplayPrefs {
+            use_markdown: false,
+            ..DisplayPrefs::default()
+        });
+        state.set_text_rules(text_rule("teh", "the"));
+        pick_alice(&mut state, "hi @al");
+        type_text(&mut state, " teh");
+        send(&mut state);
+        match messages(&mut state).as_slice() {
+            [TimelineCmd::SendText { body, format, .. }] => {
+                assert!(
+                    body.contains("href=\"https://matrix.to/#/@alice:example.org\""),
+                    "{body}"
+                );
+                assert!(body.ends_with(" the"), "{body}");
+                assert_eq!(*format, TextFormat::Html);
+            }
+            other => panic!("one text expected: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn text_rules_do_not_change_an_edit() {
+        let mut state = open();
+        state.set_text_rules(text_rule("x", "xy"));
+        let mine = event("$own", "@em:example.org", "Fine", true);
+        let _ = state.edit(&mine);
+        state.editor.set_text("xy");
+        send(&mut state);
+        match messages(&mut state).as_slice() {
+            [TimelineCmd::Edit { body, .. }] => assert_eq!(body, "xy"),
+            other => panic!("one edit expected: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn rules_that_leave_nothing_keep_the_text_and_send_nothing() {
+        let mut state = open();
+        state.set_text_rules(text_rule("teh", ""));
+        type_text(&mut state, "teh");
+        send(&mut state);
+        assert!(messages(&mut state).is_empty());
+        assert_eq!(state.editor.text(), "teh");
+        assert_eq!(state.command_error, Some(CommandError::RulesLeftNothing));
     }
 
     #[test]

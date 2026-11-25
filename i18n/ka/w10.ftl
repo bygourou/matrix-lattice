@@ -56,3 +56,7 @@ w10-live-ended = პირდაპირი მდებარეობა დ�
 w10-live-until = იცოცხლე სანამ{ $time }
 w10-live-loading = მიმდინარეობს პირდაპირი მდებარეობის ჩატვირთვა…
 w10-live-header = { $name }ცოცხალი მდებარეობა
+w10-unmute-room = დადუმების გაუქმება
+w10-spaces-mark-all-read = მონიშნეთ ყველა წაკითხულად
+w10-text-replace-delete = წაშლა
+w10-text-replace-add = რჩეულებში

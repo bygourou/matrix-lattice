@@ -10,6 +10,7 @@ use iced::{Element, Length};
 use lattice_core::api::rooms::NotificationEntry;
 
 use super::{Kind, Message, Paged, divided, is_last, paged_footer};
+use crate::screens::extras::streamer;
 use crate::t;
 use crate::theme::{self, fonts};
 use crate::widgets::badge;
@@ -135,7 +136,7 @@ fn row_view<'a>(entry: &'a NotificationEntry, index: Option<usize>) -> Element<'
         colors.text_primary
     };
     let room = container(
-        text(entry.room_name.as_str())
+        text(streamer::name(&entry.room_name).into_owned())
             .size(tokens.font.size_body_md)
             .font(fonts::weight(tokens.font.weight_semibold))
             .color(room_colour)
@@ -164,7 +165,7 @@ fn row_view<'a>(entry: &'a NotificationEntry, index: Option<usize>) -> Element<'
     }
 
     let body = container(
-        text(entry.body.as_str())
+        text(streamer::preview(&entry.body).into_owned())
             .size(tokens.font.size_body_sm)
             .color(colors.text_secondary)
             .wrapping(Wrapping::None),
@@ -173,7 +174,7 @@ fn row_view<'a>(entry: &'a NotificationEntry, index: Option<usize>) -> Element<'
     .clip(true);
     let details = column![
         heading,
-        text(entry.sender_name.as_str())
+        text(streamer::name(&entry.sender_name).into_owned())
             .size(tokens.font.size_body_sm)
             .color(colors.text_secondary),
         body,
@@ -183,9 +184,9 @@ fn row_view<'a>(entry: &'a NotificationEntry, index: Option<usize>) -> Element<'
 
     let label = t!(
         "w11-notif-row-label",
-        room = entry.room_name.as_str(),
-        sender = entry.sender_name.as_str(),
-        body = entry.body.as_str()
+        room = streamer::name(&entry.room_name).into_owned(),
+        sender = streamer::name(&entry.sender_name).into_owned(),
+        body = streamer::preview(&entry.body).into_owned()
     );
     button::labelled(
         button::content(details, index.map(Message::OpenNotification)),

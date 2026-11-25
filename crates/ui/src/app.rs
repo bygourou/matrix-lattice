@@ -56,6 +56,7 @@ use crate::screens::dialogs::share_room::Outcome as ShareRoomOutcome;
 use crate::screens::dialogs::sign_out::Outcome as SignOutOutcome;
 use crate::screens::dialogs::start_dm::Outcome as StartDmOutcome;
 use crate::screens::extras::autocorrect::ComposerSlot;
+use crate::screens::extras::streamer;
 use crate::screens::room::tiles::VoiceAction;
 use crate::screens::user_settings::appearance::{
     FONT_SCALE_KEY, HIGH_CONTRAST_KEY, Prefs, THEME_KEY,
@@ -65,6 +66,7 @@ use crate::screens::user_settings::help::UpdateStatus;
 use crate::screens::user_settings::voice;
 use crate::t;
 use crate::theme::{self, Mode, Variant};
+use crate::widgets::avatar;
 use crate::widgets::avatar_cache::{AvatarMsg, Avatars, event_avatars, list_avatars};
 use crate::widgets::composer::{Attachment, MAX_ATTACHMENT_BYTES};
 use crate::widgets::emoji_picker;
@@ -444,6 +446,9 @@ pub struct App {
     pub thread_composer: screens::composer::State,
     /// The text revision of each composer (room, thread) last given to the Autocorrect check.
     autocorrect_revisions: [Option<u64>; 2],
+    /// The text replacement rules revision last given to the composers (see
+    /// [`screens::extras::State::text_rules_revision`]).
+    text_rules_revision: Option<u64>,
     /// Whether the display prefs the views hold were adjusted for hiding the activity (see
     /// [`App::ghost_hides_activity`]).
     ghost_applied: bool,
@@ -702,6 +707,7 @@ impl App {
             composer: Default::default(),
             thread_composer: screens::composer::State::for_thread(),
             autocorrect_revisions: [None, None],
+            text_rules_revision: None,
             ghost_applied: false,
             saves: HashSet::new(),
             lightbox: None,
@@ -1103,6 +1109,7 @@ impl App {
         self.search.set_prefs(prefs);
         self.room_list
             .set_private_receipts(!prefs.send_read_receipts);
+        self.spaces.set_private_receipts(!prefs.send_read_receipts);
         self.room_list
             .set_developer_mode(self.display_prefs.developer_mode);
         self.dialogs
@@ -1824,6 +1831,7 @@ impl App {
         // composers hold now. Its decorations are set in this same flush.
         tasks.extend(self.sync_autocorrect());
         self.sync_blur_media();
+        self.sync_streamer_mode();
         self.sync_ghost_mode();
         for intent in self.extras.take_intents() {
             tasks.push(self.extras_intent(intent));
@@ -3082,6 +3090,14 @@ impl App {
         let clean_urls = self.extras.clean_urls_on();
         self.composer.set_clean_urls(clean_urls);
         self.thread_composer.set_clean_urls(clean_urls);
+        // The rules are given again only when they changed (compiled by the extras state).
+        let revision = self.extras.text_rules_revision();
+        if self.text_rules_revision != Some(revision) {
+            self.text_rules_revision = Some(revision);
+            let rules = self.extras.text_rules().to_vec();
+            self.composer.set_text_rules(rules.clone());
+            self.thread_composer.set_text_rules(rules);
+        }
         let anonymise = self.extras.anonymise_uploads_on();
         self.composer.set_anonymise_uploads(anonymise);
         self.thread_composer.set_anonymise_uploads(anonymise);
@@ -3111,6 +3127,13 @@ impl App {
         let blur = self.extras.blur_media(self.room.is_direct());
         self.room.set_blur(blur);
         self.thread.set_blur(blur);
+    }
+
+    /// Tells the avatars and the screens whether the streamer mode hides the names, the avatars
+    /// and the previews: they read the flag when they are drawn. It is on while the StreamerMode
+    /// feature is on, and while the features are not known yet (see `streamer_hides`).
+    fn sync_streamer_mode(&self) {
+        avatar::set_streamer_mode(self.extras.streamer_hides());
     }
 
     /// The revision of a composer's text last given to the Autocorrect check.
@@ -3738,11 +3761,18 @@ impl App {
         if reading {
             return;
         }
+        // The StreamerMode feature hides the names and the body from the desktop, too.
+        let (room_name, sender_name, body) = streamer::notification(
+            &item.room_name,
+            &item.sender_name,
+            &item.body,
+            self.extras.streamer_hides(),
+        );
         (self.host.on_notification)(HostNotification {
             room_id: item.room.as_str().to_owned(),
-            room_name: item.room_name.clone(),
-            sender_name: item.sender_name.clone(),
-            body: item.body.clone(),
+            room_name,
+            sender_name,
+            body,
             silent: !item.is_noisy,
         });
     }
@@ -6783,18 +6813,22 @@ mod tests {
         assert!(!app.composer.prefs().send_typing_notifications);
         assert!(!app.thread_composer.prefs().send_typing_notifications);
         assert!(app.room_list.private_receipts());
+        assert!(app.spaces.private_receipts());
         assert!(app.display_prefs.send_read_receipts);
 
-        // With the account setting off, the room list's mark as read is private too.
+        // With the account setting off, the room list's and the spaces' mark as read are private
+        // too.
         app.display_prefs.send_read_receipts = false;
         app.push_display_prefs();
         assert!(app.room_list.private_receipts());
+        assert!(app.spaces.private_receipts());
         app.display_prefs.send_read_receipts = true;
         let _ = app.update(Message::Core(Event::Extras(ExtrasEvt::Features {
             request: None,
             enabled: Vec::new(),
         })));
         assert!(!app.room_list.private_receipts());
+        assert!(!app.spaces.private_receipts());
         assert!(app.room.prefs().send_read_receipts);
         assert!(app.thread.send_read_receipts());
         assert!(app.composer.prefs().send_typing_notifications);
@@ -6810,6 +6844,7 @@ mod tests {
         assert!(!app.room.prefs().send_typing_notifications);
         assert!(!app.thread_composer.prefs().send_typing_notifications);
         assert!(app.room_list.private_receipts());
+        assert!(app.spaces.private_receipts());
         // The account prefs are kept.
         assert!(app.display_prefs.send_read_receipts);
 
@@ -6820,6 +6855,7 @@ mod tests {
         assert!(app.room.prefs().send_read_receipts);
         assert!(app.room.prefs().send_typing_notifications);
         assert!(!app.room_list.private_receipts());
+        assert!(!app.spaces.private_receipts());
     }
 
     #[test]
@@ -10408,6 +10444,11 @@ mod tests {
     fn notification_is_shown_when_unfocused_or_in_another_room() {
         let (host, reports) = host_with_notifications();
         let mut app = shell_with_room(host, "!design:lattice.test");
+        // The features are read (none on): until then the names are hidden.
+        app.extras.on_event(&Event::Extras(ExtrasEvt::Features {
+            request: None,
+            enabled: Vec::new(),
+        }));
         app.room
             .open(room_summary("!design:lattice.test", Membership::Joined));
         let id = window::Id::unique();
@@ -10438,6 +10479,69 @@ mod tests {
         assert!(!reports[0].silent);
         assert_eq!(reports[1].room_id, "!other:lattice.test");
         assert!(reports[1].silent, "a non-noisy event is silent");
+    }
+
+    #[test]
+    fn streamer_flag_follows_the_features_through_flush() {
+        let features = |enabled: Vec<FeatureId>| {
+            Event::Extras(ExtrasEvt::Features {
+                request: None,
+                enabled,
+            })
+        };
+        let mut app = App::with_host(None, Host::default());
+        // Unknown until the features are read: the names stay hidden.
+        let _ = app.flush();
+        assert!(
+            avatar::streamer_mode(),
+            "hidden while the features are unknown"
+        );
+        app.extras.on_event(&features(Vec::new()));
+        let _ = app.flush();
+        assert!(!avatar::streamer_mode(), "off once the features say so");
+        app.extras
+            .on_event(&features(vec![FeatureId::StreamerMode]));
+        let _ = app.flush();
+        assert!(avatar::streamer_mode(), "on with the feature");
+        let _ = app.update(Message::Core(Event::Session(SessionEvt::LoggedOut {
+            request: None,
+        })));
+        assert!(avatar::streamer_mode(), "unknown again after logout");
+        app.extras.on_event(&features(Vec::new()));
+        let _ = app.flush();
+        assert!(!avatar::streamer_mode());
+    }
+
+    #[test]
+    fn streamer_mode_masks_the_desktop_notification_only_while_on() {
+        let (host, reports) = host_with_notifications();
+        let mut app = shell_with_room(host, "!design:lattice.test");
+        app.extras.on_event(&Event::Extras(ExtrasEvt::Features {
+            request: None,
+            enabled: vec![FeatureId::StreamerMode],
+        }));
+        let _ = app.update(Message::Core(notification_event(
+            "!design:lattice.test",
+            true,
+        )));
+        app.extras.on_event(&Event::Extras(ExtrasEvt::Features {
+            request: None,
+            enabled: Vec::new(),
+        }));
+        let _ = app.update(Message::Core(notification_event(
+            "!design:lattice.test",
+            true,
+        )));
+
+        let reports = reports.lock().unwrap();
+        assert_eq!(reports.len(), 2);
+        assert_eq!(reports[0].room_id, "!design:lattice.test");
+        assert_eq!(reports[0].room_name, streamer::MASK);
+        assert_eq!(reports[0].sender_name, streamer::MASK);
+        assert_ne!(reports[0].body, "hi", "the body is replaced");
+        assert_eq!(reports[1].room_name, "Design");
+        assert_eq!(reports[1].sender_name, "Alice");
+        assert_eq!(reports[1].body, "hi");
     }
 
     #[test]
@@ -10836,6 +10940,11 @@ mod tests {
     fn home_greeting_follows_profile_and_logout() {
         let mut app = App::with_host(None, Host::default());
         assert_eq!(app.room.greeting(), "Welcome to Lattice");
+        // The features are read (none on): the names are shown, not hidden as unknown.
+        app.extras.on_event(&Event::Extras(ExtrasEvt::Features {
+            request: None,
+            enabled: Vec::new(),
+        }));
 
         let _ = app.update(Message::Core(Event::Session(SessionEvt::Restored {
             request: RequestId::next(),
@@ -10865,6 +10974,10 @@ mod tests {
         let _ = app.update(Message::Core(Event::Session(SessionEvt::LoggedIn {
             request: RequestId::next(),
             account: account(),
+        })));
+        let _ = app.update(Message::Core(Event::Extras(ExtrasEvt::Features {
+            request: None,
+            enabled: Vec::new(),
         })));
         assert_eq!(
             app.room.greeting(),

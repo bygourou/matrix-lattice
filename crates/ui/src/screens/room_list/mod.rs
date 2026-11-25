@@ -24,6 +24,7 @@ use lattice_core::api::{Command, Event, ListDiff, RequestId, RoomId};
 
 use crate::app;
 use crate::extensions::{ExtCtx, Extensions, MenuItem, RoomListTarget, RoomTarget};
+use crate::screens::extras::streamer;
 use crate::t;
 use crate::widgets::menu::{self, ContextMenuState, Item, Menu};
 use crate::widgets::modal;
@@ -85,7 +86,8 @@ impl Default for State {
             context_menu: ContextMenuState::default(),
             intents: Vec::new(),
             leave: None,
-            private_receipts: false,
+            // Private until the app says otherwise: the receipts are then never public by mistake.
+            private_receipts: true,
             developer_mode: false,
         }
     }
@@ -553,7 +555,10 @@ fn menu_entries(
 
 /// The leave confirmation for the room called `name`. Its buttons: Cancel, then Leave.
 fn leave_dialog<'a>(name: &str) -> modal::Dialog<'a, app::Message> {
-    let body = text(t!("w6-room-list-leave-body", room = name));
+    let body = text(t!(
+        "w6-room-list-leave-body",
+        room = streamer::name(name).into_owned()
+    ));
     modal::Dialog::new(t!("w6-room-list-leave-title"), body)
         .secondary(
             t!("w6-room-list-cancel"),
@@ -1236,8 +1241,9 @@ mod tests {
     }
 
     #[test]
-    fn mark_read_is_public_by_default() {
+    fn mark_read_is_public_when_the_setting_allows() {
         let mut state = with_rooms(&["!a:x"]);
+        state.set_private_receipts(false);
         let _task = state.update(Message::MenuAction(
             RoomId::from("!a:x"),
             RoomAction::SetUnread(false),

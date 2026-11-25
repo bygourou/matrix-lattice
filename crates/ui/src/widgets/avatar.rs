@@ -6,6 +6,9 @@
 //! clipped to the shape; the presence dot sits at the bottom right, on a ring of the canvas
 //! colour.
 
+#[cfg(not(test))]
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use iced::alignment::{Horizontal, Vertical};
 use iced::widget::{container, image, space, stack, text};
 use iced::{Background, Border, Color, ContentFit, Element, Font, Length, widget::image::Handle};
@@ -14,6 +17,41 @@ use lattice_core::api::MxcUri;
 
 use crate::theme::{self, Tokens};
 use crate::widgets::avatar_cache;
+
+/// Whether the streamer mode (W10.7) is on: every avatar is drawn as a plain shape.
+#[cfg(not(test))]
+static STREAMER: AtomicBool = AtomicBool::new(false);
+
+/// Turns the streamer mode on or off for every avatar drawn from now on.
+#[cfg(not(test))]
+pub fn set_streamer_mode(on: bool) {
+    STREAMER.store(on, Ordering::Relaxed);
+}
+
+/// Whether the streamer mode is on.
+#[cfg(not(test))]
+pub fn streamer_mode() -> bool {
+    STREAMER.load(Ordering::Relaxed)
+}
+
+// Tests run in parallel and every app test flushes the flag: each test thread gets its own copy,
+// so a test never sees the mode another one set.
+#[cfg(test)]
+thread_local! {
+    static STREAMER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Turns the streamer mode on or off on this thread (tests).
+#[cfg(test)]
+pub fn set_streamer_mode(on: bool) {
+    STREAMER.with(|flag| flag.set(on));
+}
+
+/// Whether the streamer mode is on on this thread (tests).
+#[cfg(test)]
+pub fn streamer_mode() -> bool {
+    STREAMER.with(std::cell::Cell::get)
+}
 
 /// Extra-small size (px).
 pub const XS: f32 = 16.0;
@@ -134,13 +172,18 @@ impl Avatar {
             tokens.radius.full
         };
         let size = self.size;
-        let body: Element<'a, M> = match self.image {
-            Some(handle) => image_body(handle, size, radius),
-            None => {
-                let index = colour_index(&self.id);
-                let (fill, ink) = decorative_pair(&tokens, index);
-                let label = initials(&self.id, self.name.as_deref());
-                initials_body(&label, size, radius, fill, ink, &tokens)
+        let body: Element<'a, M> = if streamer_mode() {
+            // Neither the picture nor the initials: a plain shape, so the identity stays hidden.
+            hidden_body(size, radius, tokens.colors.bg_subtle_primary)
+        } else {
+            match self.image {
+                Some(handle) => image_body(handle, size, radius),
+                None => {
+                    let index = colour_index(&self.id);
+                    let (fill, ink) = decorative_pair(&tokens, index);
+                    let label = initials(&self.id, self.name.as_deref());
+                    initials_body(&label, size, radius, fill, ink, &tokens)
+                }
             }
         };
         match self.presence {
@@ -314,6 +357,22 @@ fn initials_body<'a, M: 'a>(
         .into()
 }
 
+/// The plain shape of a hidden avatar (streamer mode): no picture, no initials.
+fn hidden_body<'a, M: 'a>(size: f32, radius: f32, fill: Color) -> Element<'a, M> {
+    container(space())
+        .width(size)
+        .height(size)
+        .style(move |_| container::Style {
+            background: Some(Background::Color(fill)),
+            border: Border {
+                radius: radius.into(),
+                ..Border::default()
+            },
+            ..container::Style::default()
+        })
+        .into()
+}
+
 /// The presence dot: a filled circle with a ring of the canvas colour, so it reads over the
 /// picture.
 fn presence_dot<'a, M: 'a>(presence: Presence, size: f32, tokens: &Tokens) -> Element<'a, M> {
@@ -475,5 +534,14 @@ mod tests {
         for size in [XS, SM, MD, LG, XL] {
             assert_eq!(presence_diameter(size), size / 4.0);
         }
+    }
+
+    #[test]
+    fn streamer_mode_flag_round_trips() {
+        assert!(!streamer_mode());
+        set_streamer_mode(true);
+        assert!(streamer_mode());
+        set_streamer_mode(false);
+        assert!(!streamer_mode());
     }
 }

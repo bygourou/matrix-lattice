@@ -59,3 +59,7 @@ w10-live-ended = 位置情報（ライブ）が終了しました
 w10-live-until = { $time }まで共有
 w10-live-loading = 位置情報（ライブ）を読み込んでいます…
 w10-live-header = { $name }の位置情報（ライブ）
+w10-unmute-room = ミュート解除
+w10-spaces-mark-all-read = 全て既読にする
+w10-text-replace-delete = 削除
+w10-text-replace-add = 追加

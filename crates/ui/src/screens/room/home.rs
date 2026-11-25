@@ -9,6 +9,7 @@ use iced::widget::{column, container, image, row, text};
 use iced::{Background, Border, Color, Element, Length};
 use lattice_core::api::{MxcUri, UserId};
 
+use crate::screens::extras::streamer;
 use crate::t;
 use crate::theme::{self, fonts};
 use crate::widgets::avatar::Avatar;
@@ -46,7 +47,10 @@ pub struct Me {
 /// ID; "Welcome to <brand>" when no session is known.
 pub fn greeting(me: Option<&Me>) -> String {
     match me.and_then(greeting_name) {
-        Some(name) => t!("w11-home-welcome-user", name = name),
+        Some(name) => t!(
+            "w11-home-welcome-user",
+            name = streamer::name(name).as_ref()
+        ),
         None => t!("w11-home-welcome", brand = brand::APP_NAME),
     }
 }
@@ -192,6 +196,15 @@ mod tests {
             greeting(Some(&alice(Some("Alice Martin")))),
             "Welcome Alice Martin"
         );
+    }
+
+    #[test]
+    fn home_greeting_hides_the_name_in_streamer_mode() {
+        crate::widgets::avatar::set_streamer_mode(true);
+        let masked = greeting(Some(&alice(Some("Alice Martin"))));
+        crate::widgets::avatar::set_streamer_mode(false);
+        assert!(!masked.contains("Alice"), "{masked}");
+        assert!(masked.contains(streamer::MASK), "{masked}");
     }
 
     #[test]

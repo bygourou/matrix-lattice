@@ -6,9 +6,9 @@ use std::collections::BTreeSet;
 use lattice_core::api::extras::{
     AUTOCORRECT_DEFAULT_LANGUAGE, AUTOCORRECT_DEFAULT_SERVER, AutocorrectIgnored,
     AutocorrectSettings, ComposerText, DeletedMessage, Gif, GifImage, GifProvider, HiddenRoom,
-    PinnedRoom, RoomListSection, SavedMessage, ServerUrl, StoredTheme, Subscription,
-    SubscriptionMatch, SubscriptionWord, THEME_BUNDLED, ThemeImage, ThemeImageFormat, ThemeText,
-    Username,
+    PinnedRoom, RoomListSection, RuleText, SavedMessage, ServerUrl, StoredTheme, Subscription,
+    SubscriptionMatch, SubscriptionWord, THEME_BUNDLED, TextRule, ThemeImage, ThemeImageFormat,
+    ThemeText, Username,
 };
 use lattice_core::api::{EventId, FeatureId, RoomId, UserId};
 
@@ -17,8 +17,8 @@ pub fn none() -> BTreeSet<FeatureId> {
     BTreeSet::new()
 }
 
-/// Seven features on: hide rooms, pinned rooms, custom themes, clean URLs, anonymised uploads,
-/// blur media and ghost mode.
+/// Nine features on: hide rooms, pinned rooms, custom themes, clean URLs, anonymised uploads,
+/// blur media, ghost mode, streamer mode and timed mutes.
 pub fn some_enabled() -> BTreeSet<FeatureId> {
     [
         FeatureId::HideRoom,
@@ -28,6 +28,8 @@ pub fn some_enabled() -> BTreeSet<FeatureId> {
         FeatureId::AnonymiseUploads,
         FeatureId::BlurMedia,
         FeatureId::GhostMode,
+        FeatureId::StreamerMode,
+        FeatureId::TimedMute,
     ]
     .into_iter()
     .collect()
@@ -468,6 +470,30 @@ fn autocorrect_ignored(rule: &str, text: &str) -> AutocorrectIgnored {
 /// The Themes feature on, and nothing else.
 pub fn themes_on() -> BTreeSet<FeatureId> {
     [FeatureId::Themes].into_iter().collect()
+}
+
+/// The TextReplace feature on, and nothing else.
+pub fn text_replace_on() -> BTreeSet<FeatureId> {
+    [FeatureId::TextReplace].into_iter().collect()
+}
+
+/// Three text rules in list order: a plain rule on, a regular expression on, and a plain rule off.
+pub fn text_rules() -> Vec<TextRule> {
+    vec![
+        text_rule(1, "teh", "the", false, true),
+        text_rule(2, r"\bfoo\b", "bar", true, true),
+        text_rule(3, "btw", "by the way", false, false),
+    ]
+}
+
+fn text_rule(id: u64, pattern: &str, replacement: &str, regex: bool, enabled: bool) -> TextRule {
+    TextRule {
+        id,
+        pattern: RuleText(pattern.to_owned()),
+        replacement: RuleText(replacement.to_owned()),
+        regex,
+        enabled,
+    }
 }
 
 /// The BlurMedia feature on, and nothing else.

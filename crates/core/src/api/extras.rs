@@ -40,11 +40,20 @@ pub enum FeatureId {
     BlurMedia,
     /// Hide the activity: read receipts sent as private, no typing notifications, presence Offline.
     GhostMode,
+    /// Hide the names, avatars and message previews outside the open timeline, so the screen can
+    /// be shared.
+    StreamerMode,
+    /// Mute a room for one hour, eight hours or a day: its notifications come back on when the time
+    /// is up.
+    TimedMute,
+    /// Replace the text of the messages sent with the account's rules (plain text or regular
+    /// expression), just before they are sent.
+    TextReplace,
 }
 
 impl FeatureId {
     /// Every feature, in the order the UI lists them.
-    pub const ALL: [FeatureId; 15] = [
+    pub const ALL: [FeatureId; 18] = [
         FeatureId::HideRoom,
         FeatureId::PinRooms,
         FeatureId::RoomListSections,
@@ -60,6 +69,9 @@ impl FeatureId {
         FeatureId::AnonymiseUploads,
         FeatureId::BlurMedia,
         FeatureId::GhostMode,
+        FeatureId::StreamerMode,
+        FeatureId::TimedMute,
+        FeatureId::TextReplace,
     ];
 
     /// The stable key of the feature, as stored on disk.
@@ -80,6 +92,9 @@ impl FeatureId {
             Self::AnonymiseUploads => "anonymise-uploads",
             Self::BlurMedia => "blur-media",
             Self::GhostMode => "ghost-mode",
+            Self::StreamerMode => "streamer-mode",
+            Self::TimedMute => "timed-mute",
+            Self::TextReplace => "text-replace",
         }
     }
 
@@ -550,6 +565,78 @@ pub enum ExtrasCmd {
         /// The new image, or `None` to remove the background.
         image: Option<ThemeImage>,
     },
+    /// Mutes a room for a duration. Refused with `FeatureOff` unless the TimedMute feature is on.
+    /// The notification mode the room had is kept to restore it when the time is up. Muting again
+    /// keeps that first mode and changes the end. Answered with [`ExtrasEvt::TimedMutes`].
+    MuteRoom {
+        /// Correlates the answer.
+        request: RequestId,
+        /// The room to mute.
+        room: RoomId,
+        /// How long the room stays muted.
+        duration: MuteDuration,
+    },
+    /// Ends a timed mute: the notification mode the room had before is restored. Does nothing when
+    /// the room has no timed mute. Answered with [`ExtrasEvt::TimedMutes`].
+    UnmuteRoom {
+        /// Correlates the answer.
+        request: RequestId,
+        /// The room to unmute.
+        room: RoomId,
+    },
+    /// Reads the text replacement rules of the account, in list order: answered with
+    /// [`ExtrasEvt::TextRules`]. The rules are kept whether the TextReplace feature is on or not.
+    GetTextRules {
+        /// Correlates the answer.
+        request: RequestId,
+    },
+    /// Adds a rule at the end of the list. Answered with [`ExtrasEvt::TextRules`] (the list after
+    /// the change). `FeatureOff` while the TextReplace feature is off; the pattern is 1 to
+    /// [`TEXT_RULE_PATTERN_MAX_CHARS`] characters, the replacement at most
+    /// [`TEXT_RULE_REPLACEMENT_MAX_CHARS`], and an account keeps at most [`TEXT_RULES_MAX`] rules.
+    AddTextRule {
+        /// Correlates the answer.
+        request: RequestId,
+        /// The text to find, or the regular expression.
+        pattern: RuleText,
+        /// The text put in place of each match.
+        replacement: RuleText,
+        /// Whether the pattern is a regular expression.
+        regex: bool,
+    },
+    /// Changes a rule, keeping its place. Answered with [`ExtrasEvt::TextRules`]. The limits of
+    /// [`ExtrasCmd::AddTextRule`] apply, and the feature must be on.
+    UpdateTextRule {
+        /// Correlates the answer.
+        request: RequestId,
+        /// The rule to change.
+        id: u64,
+        /// The new text to find, or regular expression.
+        pattern: RuleText,
+        /// The new replacement.
+        replacement: RuleText,
+        /// Whether the new pattern is a regular expression.
+        regex: bool,
+        /// Whether the rule is applied.
+        enabled: bool,
+    },
+    /// Removes a rule. Answered with [`ExtrasEvt::TextRules`].
+    RemoveTextRule {
+        /// Correlates the answer.
+        request: RequestId,
+        /// The rule to remove.
+        id: u64,
+    },
+    /// Moves a rule one place up (`up`) or down in the list; a rule already at the edge stays
+    /// where it is. Answered with [`ExtrasEvt::TextRules`].
+    MoveTextRule {
+        /// Correlates the answer.
+        request: RequestId,
+        /// The rule to move.
+        id: u64,
+        /// `true` to move it up (earlier, applied before), `false` to move it down.
+        up: bool,
+    },
 }
 
 /// Events from the extras area.
@@ -738,6 +825,58 @@ pub enum ExtrasEvt {
         /// The theme text, as the server sent it.
         json: ThemeText,
     },
+    /// The timed mutes of the account, sorted by room ID. `request` is `Some` when it answers a
+    /// mute command. It is `None` when pushed after login, after a mute ends by itself, or empty at
+    /// logout.
+    TimedMutes {
+        /// The request being answered, if any.
+        request: Option<RequestId>,
+        /// The timed mutes still in force.
+        mutes: Vec<TimedMute>,
+    },
+    /// The text replacement rules of the account, in list order. `request` is `Some` when it
+    /// answers a command. It is `None` when pushed after login, or empty at logout.
+    TextRules {
+        /// The request being answered, if any.
+        request: Option<RequestId>,
+        /// The rules, in the order they apply.
+        rules: Vec<TextRule>,
+    },
+}
+
+/// How long a room is muted by [`ExtrasCmd::MuteRoom`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum MuteDuration {
+    /// One hour.
+    OneHour,
+    /// Eight hours.
+    EightHours,
+    /// Twenty-four hours.
+    TwentyFourHours,
+    /// Until the user turns the notifications back on.
+    Forever,
+}
+
+impl MuteDuration {
+    /// The length of the mute in milliseconds, `None` for [`MuteDuration::Forever`].
+    pub fn millis(self) -> Option<u64> {
+        match self {
+            Self::OneHour => Some(60 * 60 * 1000),
+            Self::EightHours => Some(8 * 60 * 60 * 1000),
+            Self::TwentyFourHours => Some(24 * 60 * 60 * 1000),
+            Self::Forever => None,
+        }
+    }
+}
+
+/// A room muted for a time by the account (TimedMute).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TimedMute {
+    /// The muted room.
+    pub room: RoomId,
+    /// When the mute ends, in milliseconds since the Unix epoch. `None` until the user turns the
+    /// notifications back on.
+    pub until_ms: Option<u64>,
 }
 
 /// The look-back of a new subscription when the UI does not choose one, in days.
@@ -805,6 +944,55 @@ impl std::fmt::Debug for SubscriptionMatch {
             .field("has_sender_name", &self.sender_name.is_some())
             .field("body_len", &self.body.chars().count())
             .field("timestamp_ms", &self.timestamp_ms)
+            .finish()
+    }
+}
+
+/// The longest pattern of a text rule, in characters. A pattern is never trimmed.
+pub const TEXT_RULE_PATTERN_MAX_CHARS: u32 = 200;
+/// The longest replacement of a text rule, in characters.
+pub const TEXT_RULE_REPLACEMENT_MAX_CHARS: u32 = 1000;
+/// The most text rules an account keeps.
+pub const TEXT_RULES_MAX: u32 = 100;
+
+/// The pattern or the replacement of a text rule. Its `Debug` prints `<redacted>`, so a logged
+/// command or event never shows the text the user wrote.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct RuleText(pub String);
+
+impl std::fmt::Debug for RuleText {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("<redacted>")
+    }
+}
+
+/// A text replacement rule of the account (TextReplace). Rules apply in list order, each on the
+/// result of the previous one. The pattern is a literal text, or a regular expression when `regex`
+/// is set (the UI compiles it; the core does not check its syntax). A disabled rule is kept but not
+/// applied. Its `Debug` prints the IDs and the flags, never the texts.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TextRule {
+    /// The rule's ID, for the other commands.
+    pub id: u64,
+    /// The text to find, or the regular expression.
+    pub pattern: RuleText,
+    /// The text put in place of each match. `$1`-style groups when `regex` is set.
+    pub replacement: RuleText,
+    /// Whether the pattern is a regular expression.
+    pub regex: bool,
+    /// Whether the rule is applied.
+    pub enabled: bool,
+}
+
+impl std::fmt::Debug for TextRule {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TextRule")
+            .field("id", &self.id)
+            .field("pattern_len", &self.pattern.0.chars().count())
+            .field("replacement_len", &self.replacement.0.chars().count())
+            .field("regex", &self.regex)
+            .field("enabled", &self.enabled)
             .finish()
     }
 }
@@ -1493,6 +1681,30 @@ mod tests {
         };
         let line = format!("{command:?}");
         assert!(!line.contains("secretword"), "{line}");
+    }
+
+    #[test]
+    fn a_text_rule_debug_does_not_show_the_texts() {
+        let rule = TextRule {
+            id: 4,
+            pattern: RuleText("secretpattern".to_owned()),
+            replacement: RuleText("secretreplace".to_owned()),
+            regex: true,
+            enabled: false,
+        };
+        let line = format!("{rule:?}");
+        assert!(!line.contains("secret"), "{line}");
+        assert!(line.contains("pattern_len: 13"), "{line}");
+        assert!(line.contains("replacement_len: 13"), "{line}");
+        let command = ExtrasCmd::AddTextRule {
+            request: RequestId::next(),
+            pattern: RuleText("secretpattern".to_owned()),
+            replacement: RuleText("secretreplace".to_owned()),
+            regex: false,
+        };
+        let line = format!("{command:?}");
+        assert!(!line.contains("secret"), "{line}");
+        assert!(line.contains("<redacted>"), "{line}");
     }
 
     #[test]
