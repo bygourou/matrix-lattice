@@ -374,10 +374,8 @@ impl PageView for AuthPage {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::PoisonError;
-
     use super::*;
-    use crate::harness::{self, ACTIVE_TOKENS};
+    use crate::harness;
     use ui::theme::{Tokens, set_active};
 
     fn dump(fixture: &str) -> String {
@@ -682,7 +680,7 @@ mod tests {
 
     #[test]
     fn dark_theme_changes_register_shot_pixels() {
-        let _serial = ACTIVE_TOKENS.lock().unwrap_or_else(PoisonError::into_inner);
+        let _serial = harness::serial();
         let page = build("register_terms");
         set_active(Tokens::light());
         let light = harness::pixels(page.as_ref());
@@ -713,7 +711,7 @@ mod tests {
 
     #[test]
     fn dark_theme_changes_shot_pixels() {
-        let _serial = ACTIVE_TOKENS.lock().unwrap_or_else(PoisonError::into_inner);
+        let _serial = harness::serial();
         let page = build("login");
         set_active(Tokens::light());
         let light = harness::pixels(page.as_ref());

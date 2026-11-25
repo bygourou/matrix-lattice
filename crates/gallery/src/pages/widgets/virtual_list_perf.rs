@@ -277,6 +277,7 @@ fn report(name: &str, frames: &[Phases]) {
 #[test]
 #[ignore = "timing: run in release with --ignored --nocapture"]
 fn plain_scroll_frames() -> anyhow::Result<()> {
+    let _serial = crate::harness::serial();
     let mut harness = Harness::new()?;
     let mut state = State::new(rows("long"));
     // Warm-up sweep: every row on the way is measured, as after a first scroll.
@@ -289,6 +290,7 @@ fn plain_scroll_frames() -> anyhow::Result<()> {
 #[test]
 #[ignore = "timing: run in release with --ignored --nocapture"]
 fn timeline_bottom_frame() -> anyhow::Result<()> {
+    let _serial = crate::harness::serial();
     let mut harness = Harness::new()?;
     let mut state = State::timeline(rows("timeline_long"));
     harness.timeline_frames(&mut state, WARM_FRAMES)?;
