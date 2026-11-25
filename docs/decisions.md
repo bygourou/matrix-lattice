@@ -2,7 +2,7 @@
 
 Settled. Don't reopen them in a task; if one blocks you, report it to your orchestrator.
 Format: `D<n>` choice — reason. Only W9 edits this file; orchestrators propose a
-decision in `plan/contract-requests/` (or ask Em).
+decision to W9 (or ask Em).
 
 - **D1** UI = `iced`, unless the W5.0 spike fails a must-have — native, GPU, Elm-style,
   testable headless.

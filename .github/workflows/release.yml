@@ -3,8 +3,6 @@
 # to packaging/) and creates a DRAFT GitHub release holding all of them.
 # macOS is signed and notarised only on a tag, and only when the secrets are set; a run from a
 # branch (workflow_dispatch) builds unsigned. Without the secrets the build is unsigned and succeeds.
-# This file lives in packaging/ci/ because W7 does not own .github/: W9 copies it to
-# .github/workflows/release.yml (plan/contract-requests/w7-6.md). It does not run before that.
 name: Release
 
 on:

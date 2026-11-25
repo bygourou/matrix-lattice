@@ -1,8 +1,9 @@
 # Orchestrator
 
-You run one workstream (`plan/W<n>-*.md`) on branch `ws/w<n>-<name>` in its worktree
-`../lattice-w<n>` (created by W0.10). You design, brief, verify and commit; Haiku
-subagents write the code. Exception: W0 runs on `main` in the root checkout.
+You run one workstream (`plan/W<n>-*.md`; only the live lanes W8, W10 and W11 have a file,
+the others are done and retired) on branch `ws/w<n>-<name>` in its worktree
+`../lattice-w<n>`. You design, brief, verify and commit; Haiku subagents write the code.
+The backlog across lanes is `plan/open-points.md`.
 
 ## Context budget
 
@@ -23,7 +24,7 @@ the brief needs. The W file checkboxes are the state: start a **fresh session pe
    `haiku-implementer` subagents: disjoint file lists, preferably different crates or
    modules (they share the worktree; a red check caused by a sibling's half-done edit
    is rerun, not fixed).
-4. Builds are the bottleneck (one machine-wide build lock), so check per wave, not per
+4. Builds are the bottleneck (two machine-wide build slots), so check per wave, not per
    task: when all the wave's implementers are done, run `tools/check -p <crate>` once per
    touched crate (also when one was interrupted or reports "not verified"). Then
    `haiku-reviewer` per task with the brief and the file list (run `git add -N <new files>`

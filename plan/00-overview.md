@@ -68,38 +68,26 @@ workstream**. Rules:
   diffs and corrupts the list): each list (room list, a timeline, members) is its own
   bounded `mpsc` stream; on overflow the core sends `Reset`.
 
-## Workstreams (one orchestrator each)
+## Workstreams
 
-| ID | File | Owns | Starts after |
-|---|---|---|---|
-| W0 | `W0-foundation.md` | workspace, contract skeleton, CI, test infra | — (blocking) |
-| W1 | `W1-session.md` | `core/src/session`, `api/session.rs` | W0 |
-| W2 | `W2-rooms.md` | `core/src/rooms`, `api/rooms.rs` | W0 |
-| W3 | `W3-timeline.md` | `core/src/timeline`, `core/src/media`, `api/timeline.rs`, `api/media.rs` | W0 |
-| W4 | `W4-crypto.md` | `core/src/crypto`, `core/src/search`, `api/crypto.rs`, `api/search.rs` | W0 |
-| W5 | `W5-ui-foundation.md` | `ui/src/theme`, `ui/src/widgets`, `ui/src/i18n`, `gallery/` | W0 |
-| W6 | `W6-ui-screens.md` | `ui/src/app.rs`, `ui/src/screens/*` | W5 5.1–5.3c (per-task needs in W6) |
-| W7 | `W7-platform.md` | `platform/`, `packaging/`, `core/src/settings`, `api/settings.rs` | W0 |
-| W8 | `W8-calls.md` | `core/src/calls`, `api/calls.rs`, `ui/src/screens/call` | M2 |
-| W9 | `W9-integration.md` | `app/`, `testing/e2e`, merges, releases | W0, then continuous |
-| W10 | `W10-mods.md` | `core/src/extras`, `api/extras.rs`, `ui/src/screens/extras` | per-task `Needs:` lines (10.1 after W7.3) |
+W0-W7 and W9 (foundation, session, rooms, timeline, crypto, UI foundation, UI screens,
+platform, integration) are done and their task files are retired (git history keeps them).
+Live lanes, one orchestrator each:
 
-W1–W5 and W7 run fully in parallel. W6 starts when W5 has merged 5.1–5.3c.
-W10 (native mods) plugs into W6 screens only through the W0.7 extension points.
+| ID | File | Owns |
+|---|---|---|
+| W8 | `W8-calls.md` | `core/src/calls`, `api/calls.rs`, `ui/src/screens/call`, `testing/` call stack |
+| W10 | `W10-mods.md` | `core/src/extras`, `api/extras.rs`, `ui/src/screens/extras` (native mods) |
+| W11 | `W11-features.md` | feature lane: one vertical slice at a time (core + ui + gallery) |
+| W9 | `open-points.md` | integration on `main`: merges, `Cargo.toml`, tools, decisions, backlog |
+
+Everything not done yet (carried-over tasks, gaps, decisions needed from Em, manual tests)
+is in `plan/open-points.md`.
 
 ## Milestones
 
-- **M1 — daily driver**: login (password/SSO/OIDC), session restore, E2EE with
-  verification + recovery, room list, timeline (text, replies, edits, reactions, images),
-  composer, desktop notifications, tray, installers for 3 OSes.
-- **M2 — messaging parity + native mods (W10)**: all message types, threads, spaces, search, invites/room
-  creation, room & user settings, voice messages, polls, location, rich text editor,
-  autocomplete, slash commands, i18n.
-- **M3 — full parity**: every settings tab, admin/moderation, sessions manager, device
-  QR login, high-contrast/custom themes, accessibility, auto-update, Flatpak.
-- **M4 — calls**: 1:1 and group calls (Element Call / MatrixRTC), screen share.
-
-Every task in the W files is tagged with its milestone. Orchestrators do M1 tasks first.
+M1 daily driver, M2 messaging parity + native mods, M3 full parity (accessibility, multi-
+account, auto-update, Flatpak), M4 calls (W8). M1 and M2 are done; see `open-points.md`.
 
 ## Harness (how agents work)
 

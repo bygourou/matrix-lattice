@@ -40,7 +40,9 @@ Run `tools/install-deps` once: it installs everything below for your OS (apt, dn
 pacman, Homebrew or winget; `--print` shows the command without running it). CI uses
 the same script.
 
-The default build needs only `libxkbcommon` (Linux). Optional features need more:
+The default build (`tray`, `audio`, `video` are on by default, D28) needs GTK, the tray,
+ALSA/opus and GStreamer packages on Linux; `tools/install-deps` installs them. Other
+features need more:
 
 | Feature (`app` / `platform`) | Debian/Ubuntu packages |
 |---|---|
@@ -52,9 +54,8 @@ The default build needs only `libxkbcommon` (Linux). Optional features need more
 | `calls` (`core`) | downloads a prebuilt libwebrtc at build time |
 
 Keyring (Secret Service) and notifications go through `zbus` (pure Rust) and need no
-dev package. CI (`.github/workflows/ci.yml`) installs the `tray` and `audio` packages on
-Ubuntu and runs clippy with those features, so OS code is linted even if your machine
-can't build it.
+dev package. CI (`.github/workflows/ci.yml`) runs `tools/install-deps` on every OS and clippy with
+the OS features, so OS code is linted even if your machine can't build it.
 
 ## Test homeserver
 

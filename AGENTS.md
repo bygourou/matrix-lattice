@@ -30,8 +30,8 @@ reference/       element-web checkout, read-only (tools/fetch-reference)
 4. `ui` uses `core::api` types only. Lists travel as `ListDiff` streams, never full lists.
 5. No `unwrap()`/`expect()` outside tests. Errors: `thiserror` (libs), `anyhow` (app).
 6. Verify with `tools/check -p <crate> [test-filter]` (one-line output when green).
-   Any other heavy cargo command goes through `tools/cargo <args>` (machine-wide build
-   lock: one build at a time, a hook blocks direct `cargo build/test/clippy/check/run`).
+   Any other heavy cargo command goes through `tools/cargo <args>` (builds queue on
+   machine-wide slots, 2 by default; a hook blocks direct `cargo build/test/clippy/check/run`).
    Call both with a 600000 ms timeout; exit 75 = lock busy, run it again. Never
    `cargo build --workspace` (only the W0 lead and W9, for integration).
 7. element-web and elements-modding are behaviour references: read the file the brief

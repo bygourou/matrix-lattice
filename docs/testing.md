@@ -13,7 +13,7 @@ and a short excerpt when red; the full output is in a log file you grep, never c
 | 6 | `tools/perf [ui\|core]` | ~2 min | W9: performance budgets as `PERF` lines (over budget = warning, not failure) |
 
 Never run the app by hand, `cargo build --workspace`, or bare `cargo test` (W9 and CI
-do the full runs). Heavy commands share one machine-wide build lock (`tools/cargo`):
+do the full runs). Heavy commands share the machine-wide build slots (`tools/cargo`, 2 by default):
 use a 600000 ms Bash timeout, and on `BUSY` (exit 75) just run the command again.
 
 ## What to test where
@@ -31,4 +31,3 @@ use a 600000 ms Bash timeout, and on `BUSY` (exit 75) just run the command again
 - `ui-dump` scripts can `type`, `click "<label>"`, `key` and `scroll`. Buttons and their
   disabled state are not in the dump (iced doesn't report them): click a button by its
   label text, and check its effect in the next dump.
-- `tools/e2e` is built by W9.3; until then, e2e-level checks are W9's.

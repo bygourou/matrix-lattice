@@ -10,7 +10,7 @@ use crate::ctx::CoreCtx;
 /// Reports undecryptable events as `CryptoEvt::UnableToDecrypt`.
 ///
 /// W3 wraps it in `UtdHookManager::new(Arc::new(UtdHook::new(ctx.clone())), client)` when
-/// building a timeline (contract request plan/contract-requests/w4-1.md).
+/// building a timeline.
 #[derive(Debug)]
 pub struct UtdHook {
     ctx: CoreCtx,

@@ -259,7 +259,7 @@ merge and the file tests):
 
 ## Release (GitHub workflow)
 
-`packaging/ci/release.yml` builds the installers of the three OSes on a tag `v*`, or by hand with
+`.github/workflows/release.yml` builds the installers of the three OSes on a tag `v*`, or by hand with
 `workflow_dispatch` (builds only, no release, and the macOS build is unsigned: see below). A tag
 then creates a **draft** GitHub release with all of them attached: publish it by hand after a
 check.
@@ -284,9 +284,6 @@ check.
   variables (`APPLE_API_KEY`, `APPLE_API_ISSUER`, `APPLE_API_KEY_PATH`) are not wired: the
   workflow supports the Apple ID trio only.
 
-- **Location.** W7 does not own `.github/`, so the file is in `packaging/ci/`. W9 copies it to
-  `.github/workflows/release.yml` (contract request `plan/contract-requests/w7-6.md`). It does
-  not run before the copy.
 - **Tag and version.** Each job fails before the install if the tag is not `v` + the `version` of
   `packager.json`.
 - **cargo-packager** is pinned by one workflow variable, `CARGO_PACKAGER_VERSION` (`0.11.8`), used

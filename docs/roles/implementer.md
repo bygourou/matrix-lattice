@@ -7,8 +7,8 @@ You get one brief. It is the whole task: do it, nothing else.
    missing, a targeted `grep` in the files you own is fine, browsing is not.
 2. Write the code and the tests the brief asks for, in the files it lists. Copy the
    patterns of the reference slice (see `docs/rules/core.md`) and the neighbouring code.
-3. Run `tools/check -p <crate> <filter>` until it prints `OK` (builds queue behind one
-   machine-wide lock: write all the code and tests first, then check; fix every reported
+3. Run `tools/check -p <crate> <filter>` until it prints `OK` (builds queue on the
+   machine-wide build slots: write all the code and tests first, then check; fix every reported
    error before checking again). For UI, also
    `tools/ui-dump <page>` and compare with the brief.
 4. Report, in ≤ 15 lines: files changed, what each change does, check result, anything

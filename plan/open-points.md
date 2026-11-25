@@ -1,4 +1,4 @@
-# Open points (W9, 2026-11-25 pause)
+# Open points and backlog (W9, 2026-11-25)
 
 Main includes: W10 wave 6 complete (6.1 to 6.11), W11 UX pass 3 (3a done), W8 up to 8.3-A and 8.1b part 2.
 Per-workstream detail lives in the session notes folder (w10-open-points.md, w8-open-points.md, w11-handover.md).
@@ -30,3 +30,22 @@ Per-workstream detail lives in the session notes folder (w10-open-points.md, w8-
 
 ## Manual tests owed (Em)
 Ghost mode; clean URLs; anonymise uploads; blur media; streamer mode (right panel, search, autocomplete, reply banner); mute for a time (restart while muted); mark all as read (ghost on = private receipts); text replace; link previews; message layouts (group/IRC/bubble, live, restart, threads); expand code, pill avatars; chat effects (/confetti etc.); /invite check, edit Save/Cancel, receipts hover, voice download; Quote, lightbox rotate/forward, remove with reason. Calls: after 8.4.
+
+## Carried over from the retired W0-W9 task files
+Audited against the code; everything else in those files was done.
+- **Multi-account** (was 1.13, M3): N sessions side by side, `AccountId` in every command and event. Nothing exists yet. Big, cross-layer.
+- **Accessibility** (5.13, M3): no accesskit yet, only labels (`widgets/accessible.rs`). See D24/D27.
+- **Themes extra** (5.14): still open: compact layout mode and a font family override (high contrast, IRC/bubble layouts, font scale, custom theme JSON are done).
+- **Rich text composer** (5.7): toolbar has bold, italics, strikethrough, code, quote, link; lists, code blocks and pills in the toolbar not confirmed.
+- **Upload confirm dialog with progress** (6.5b): missing.
+- **"What's new" dialog** (6.15): missing.
+- **Live location** (3.11): the UI exists, but no core code sends beacons; verify before claiming support.
+- **Account tab / Notifications tab**: the Notifications tab still lists `emails_seen` instead of every validated email (`GetThreepids` exists).
+- **Release** (9.8): no tag yet; `.github/workflows/release.yml` is installed. Needs changelog, version bump, signing secrets, a dry run on a branch.
+- **Parity audit** (9.7): go through the element-web settings tabs and features once M3 items land.
+- **Encrypted-file secret store** uses PBKDF2-HMAC-SHA256 + ChaCha20-Poly1305, not argon2 (deliberate deviation).
+- **Process:** merge train, contract arbitration (`plan/contract-requests/README.md`, folder is empty between requests) and harness upkeep are continuous W9 duties.
+
+## Docs left to consolidate later
+- `plan/W11-features.md` (771 lines) and `plan/W10-mods.md` hold done history; ask each lane to collapse finished tasks into a short "done" list once its current wave ends.
+- `plan/ownership.txt` w8 line globs `crates/platform/src/capture/*` and `camera/*`, which do not exist (camera is `src/devices/camera.rs`).

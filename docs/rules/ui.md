@@ -14,7 +14,8 @@
   render the entries of the extension registries (`ui/src/extensions/mod.rs`); a
   workstream adds entries only in its own `ui/src/extensions/<ws>.rs`.
 - Gallery pages and fixtures go in your workstream's folder
-  (`gallery/src/{pages,fixtures}/<widgets|screens|call|extras>/`), registered in that
+  (`gallery/src/{pages,fixtures}/<widgets|screens|call|extras>/`; `pages/reference/` holds
+the reference slice), registered in that
   folder's `mod.rs`.
 
 ## Look and text
