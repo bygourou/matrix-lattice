@@ -49,18 +49,20 @@ use crate::app;
 use crate::display_prefs::DisplayPrefs;
 use crate::extensions::{ExtCtx, Extensions, TileTarget};
 use crate::screens::extras::streamer;
+use crate::screens::message_dialogs::MessageRef;
 use crate::screens::room;
 use crate::screens::room::jump;
 use crate::t;
 use crate::theme::{self, Tokens};
 use crate::widgets::button;
+use crate::widgets::icon::{Icon, icon};
 use crate::widgets::media::audio_tile::audio_tile;
 use crate::widgets::media::blurhash::placeholder as blurhash_placeholder;
 use crate::widgets::media::file_tile::{FileInfo, file_tile};
 use crate::widgets::media::image;
 use crate::widgets::media::lightbox::Picture;
 use crate::widgets::media::video_player::{SharedPlayer, VideoClip};
-use crate::widgets::media::video_tile::video_tile_with_frame;
+use crate::widgets::media::video_tile::{format_duration, video_tile_with_frame};
 use crate::widgets::media::voice_tile::{VoiceProgress, voice_tile};
 use crate::widgets::menu::{Item, Menu, menu_button};
 use crate::widgets::rich_text::{Doc, Look};
@@ -144,6 +146,15 @@ const MOTION_TICK: Duration = Duration::from_millis(20);
 
 /// The opacity of the canvas colour laid over a message whose redaction is being sent.
 const PENDING_REDACTION_VEIL: f32 = 0.5;
+
+/// The size, in pixels, a video without a poster is drawn at when its size is not declared.
+const VIDEO_PLACEHOLDER_FALLBACK: (u32, u32) = (320, 180);
+
+/// The largest frame, in logical pixels, of a video placeholder (see [`video_placeholder`]).
+const VIDEO_PLACEHOLDER_MAX: (f32, f32) = (360.0, 360.0);
+
+/// Glyph size of the play mark of a video placeholder (logical px).
+const VIDEO_PLACEHOLDER_PLAY: f32 = 32.0;
 
 /// The percent of an upload of `sent` out of `total` bytes. 100 only once everything is sent;
 /// before that at most 99, so a finished upload shows 100 only when its last byte is sent. 0 for
@@ -877,7 +888,7 @@ impl State {
                     tokens,
                 )
             }
-            // A video without a poster has no picture: it is drawn as a file.
+            // A video without a poster is drawn as a placeholder frame, and a click plays it.
             MessageKind::Video(info) => match self.media.view(&item.id) {
                 Some(poster) if self.is_blurred(item, event) => blurred_frame(
                     poster.frame_size(),
@@ -894,11 +905,15 @@ impl State {
                         on_play,
                     )
                 }
-                None => file_row(
-                    &info.file,
-                    &message.body,
-                    downloadable.then_some(&event.key),
-                ),
+                None => {
+                    let on_play = downloadable.then(|| Message::OpenVideo(event.key.clone()));
+                    video_placeholder(
+                        info.width.zip(info.height),
+                        info.duration_ms.map(Duration::from_millis),
+                        on_play,
+                        tokens,
+                    )
+                }
             },
             MessageKind::File(info) => {
                 file_row(info, &message.body, downloadable.then_some(&event.key))
@@ -960,9 +975,24 @@ impl State {
                     .media
                     .view(&item.id)
                     .and_then(image::ImageView::preview);
+                picture.forward = self.forward_of(event);
                 Some(picture)
             }
             _ => None,
+        })
+    }
+
+    /// The message a forward of `event` sends: its room, its event and, in a thread, the thread
+    /// root. `None` for a local echo, which the server does not know yet, and before the room of
+    /// the timeline is known.
+    fn forward_of(&self, event: &EventItem) -> Option<MessageRef> {
+        let EventKey::Remote(id) = &event.key else {
+            return None;
+        };
+        Some(MessageRef {
+            room: self.room.clone()?,
+            event: id.clone(),
+            thread: self.thread.clone(),
         })
     }
 
@@ -1017,6 +1047,7 @@ pub fn lightbox_of(event: &EventItem) -> Option<Picture> {
         declared,
         blurhash,
         preview: None,
+        forward: None,
     })
 }
 
@@ -1136,6 +1167,66 @@ fn blurred_frame<'a>(
         .padding(0)
         .style(|_: &iced::Theme, _| iced::widget::button::Style::default())
         .into()
+}
+
+/// The frame a video without a poster is drawn in, when its size is `declared` (pixels): the
+/// declared size scaled down to fit, else 16:9. A dark block with a play mark, and the duration
+/// in its corner when it is known. The block is a button sending `on_play` when given.
+fn video_placeholder<'a>(
+    declared: Option<(u32, u32)>,
+    duration: Option<Duration>,
+    on_play: Option<Message>,
+    tokens: &Tokens,
+) -> Element<'a, Message> {
+    let size = image::fit(
+        declared.unwrap_or(VIDEO_PLACEHOLDER_FALLBACK),
+        VIDEO_PLACEHOLDER_MAX,
+    );
+    let colours = &tokens.colors;
+    let fill = colours.bg_action_primary_rest;
+    let on_fill = colours.text_on_solid_primary;
+    let radius = tokens.radius.md;
+    let mark: Element<'a, Message> =
+        container(icon::<Message>(Icon::Play, VIDEO_PLACEHOLDER_PLAY, on_fill))
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .align_x(Horizontal::Center)
+            .align_y(Vertical::Center)
+            .into();
+    let mut layers: Vec<Element<'a, Message>> = vec![mark];
+    if let Some(duration) = duration {
+        let label = container(
+            text(format_duration(duration))
+                .size(tokens.font.size_body_sm)
+                .color(on_fill),
+        )
+        .padding(tokens.space.x2)
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .align_x(Horizontal::Right)
+        .align_y(Vertical::Bottom);
+        layers.push(label.into());
+    }
+    let frame = container(stack(layers))
+        .width(Length::Fixed(size.0))
+        .height(Length::Fixed(size.1))
+        .clip(true)
+        .style(move |_: &iced::Theme| container::Style {
+            background: Some(Background::Color(fill)),
+            border: Border {
+                radius: radius.into(),
+                ..Border::default()
+            },
+            ..container::Style::default()
+        });
+    match on_play {
+        Some(message) => iced::widget::button(frame)
+            .on_press(message)
+            .padding(0)
+            .style(|_: &iced::Theme, _| iced::widget::button::Style::default())
+            .into(),
+        None => frame.into(),
+    }
 }
 
 /// The file tile of a file: its name from the event, else `fallback`, and its size. The

@@ -10,7 +10,7 @@
 use std::collections::HashSet;
 
 use iced::widget::text::{LineHeight, Shaping};
-use iced::widget::{Space, container, row, text};
+use iced::widget::{Space, column, container, row, text};
 use iced::{Border, Element, Length, Point, Task};
 use lattice_core::api::rooms::RoomsCmd;
 use lattice_core::api::timeline::{EventItem, EventKey, SendState, TimelineCmd, TimelineContent};
@@ -29,6 +29,7 @@ use crate::widgets::icon::{self, Icon};
 use crate::widgets::menu::{self, ContextMenuState, Item, Menu};
 use crate::widgets::modal::{self, Dialog};
 use crate::widgets::overhang::overhang;
+use crate::widgets::text_field::text_field;
 use crate::widgets::tooltip::{self, Position};
 
 /// Size of the icons of the bar, in logical pixels.
@@ -76,6 +77,8 @@ pub struct State {
     options_for: Option<Target>,
     /// The event waiting for the remove confirmation.
     pending_remove: Option<Target>,
+    /// The optional reason typed in the remove confirmation.
+    remove_reason: String,
     /// Commands waiting for the app to send them.
     outbox: Vec<Command>,
     /// What the actions ask the app to do, waiting for the room view.
@@ -103,6 +106,8 @@ pub enum Message {
     ReplyInThread(Target),
     /// Edit the event.
     Edit(Target),
+    /// Quote the text of the message (the composer puts it before its draft).
+    Quote(String),
     /// Retry a failed local echo.
     Retry(Target),
     /// Cancel a failed local echo.
@@ -131,6 +136,8 @@ pub enum Message {
     ConfirmRemove,
     /// The user cancelled the removal.
     CancelRemove,
+    /// The user typed the reason of the removal.
+    RemoveReason(String),
     /// Forward the message: the forward dialog opens.
     Forward(Target),
     /// Pin the event in its room.
@@ -163,6 +170,8 @@ pub enum Intent {
     OpenThread(EventId),
     /// Edit the event.
     Edit(EventKey),
+    /// Quote the text in the composer (the text is already quoted: `> ` per line).
+    Quote(String),
     /// Forward the message (the forward dialog).
     Forward(MessageRef),
     /// Show the original JSON of the event (the source dialog).
@@ -213,6 +222,8 @@ enum MenuEntry {
     Cancel,
     /// Copies the body of a message.
     CopyText,
+    /// Quotes the body of a message in the composer.
+    Quote,
     /// Copies the `matrix.to` link of a remote event.
     CopyLink,
     /// Forwards the body of a message to another room.
@@ -271,6 +282,10 @@ impl State {
                 self.intents.push(Intent::Edit(target.key));
                 self.close_menus();
             }
+            Message::Quote(text) => {
+                self.intents.push(Intent::Quote(text));
+                self.close_menus();
+            }
             Message::Retry(target) => {
                 self.outbox.push(Command::Timeline(TimelineCmd::RetrySend {
                     request: RequestId::next(),
@@ -305,19 +320,26 @@ impl State {
             }
             Message::AskRemove(target) => {
                 self.pending_remove = Some(target);
+                self.remove_reason.clear();
                 self.close_menus();
             }
             Message::ConfirmRemove => {
+                let reason = std::mem::take(&mut self.remove_reason);
+                let reason = Some(reason.trim().to_owned()).filter(|reason| !reason.is_empty());
                 if let Some(target) = self.pending_remove.take() {
                     self.outbox.push(Command::Timeline(TimelineCmd::Redact {
                         request: RequestId::next(),
                         room: target.room,
                         key: target.key,
-                        reason: None,
+                        reason,
                     }));
                 }
             }
-            Message::CancelRemove => self.pending_remove = None,
+            Message::CancelRemove => {
+                self.pending_remove = None;
+                self.remove_reason.clear();
+            }
+            Message::RemoveReason(reason) => self.remove_reason = reason,
             Message::Forward(target) => {
                 if let Some(message) = message_ref(target, &self.surface) {
                     self.intents.push(Intent::Forward(message));
@@ -537,13 +559,19 @@ impl State {
     /// A dialog to show over the room (the remove confirmation), if any.
     pub fn overlay(&self) -> Option<Element<'_, app::Message>> {
         self.pending_remove.as_ref()?;
-        let dialog = Dialog::new(
-            t!("w6-actions-remove-title"),
-            text(t!("w6-actions-remove-body")),
-        )
-        .primary(t!("w6-actions-remove"), Some(wrap(Message::ConfirmRemove)))
-        .secondary(t!("w6-actions-cancel"), Some(wrap(Message::CancelRemove)))
-        .destructive_primary(true);
+        let tokens = theme::active();
+        let placeholder = t!("w11-actions-remove-reason");
+        let reason = Element::from(text_field(
+            None,
+            &self.remove_reason,
+            &placeholder,
+            |reason| wrap(Message::RemoveReason(reason)),
+        ));
+        let body = column![text(t!("w6-actions-remove-body")), reason].spacing(tokens.space.x2);
+        let dialog = Dialog::new(t!("w6-actions-remove-title"), body)
+            .primary(t!("w6-actions-remove"), Some(wrap(Message::ConfirmRemove)))
+            .secondary(t!("w6-actions-cancel"), Some(wrap(Message::CancelRemove)))
+            .destructive_primary(true);
         let base: Element<'_, app::Message> =
             Space::new().width(Length::Fill).height(Length::Fill).into();
         Some(modal::modal(
@@ -650,6 +678,7 @@ fn actions_for(event: &EventItem) -> Actions {
     }
     if is_message {
         actions.menu.push(MenuEntry::CopyText);
+        actions.menu.push(MenuEntry::Quote);
     }
     if let EventKey::Remote(_) = &event.key {
         actions.menu.push(MenuEntry::CopyLink);
@@ -676,6 +705,14 @@ fn actions_for(event: &EventItem) -> Actions {
 }
 
 /// Whether the content is a poll that is still open.
+/// The quote of a text: each line behind `> `, then a blank line, so that the draft after it
+/// starts a new paragraph.
+fn quote_text(body: &str) -> String {
+    let mut quoted: String = body.lines().map(|line| format!("> {line}\n")).collect();
+    quoted.push('\n');
+    quoted
+}
+
 fn is_open_poll(content: &TimelineContent) -> bool {
     matches!(content, TimelineContent::Poll(poll) if !poll.ended)
 }
@@ -947,6 +984,15 @@ fn menu_item(target: &Target, entry: MenuEntry, event: &EventItem) -> Option<Ite
             ),
             _ => return None,
         },
+        MenuEntry::Quote => match &event.content {
+            TimelineContent::Message(message) => item(
+                t!("w11-actions-quote"),
+                Some(Icon::Quote),
+                Message::Quote(quote_text(&message.body)),
+                false,
+            ),
+            _ => return None,
+        },
         MenuEntry::CopyLink => match &event.key {
             EventKey::Remote(id) => item(
                 t!("w6-actions-copy-link"),
@@ -1160,6 +1206,37 @@ mod tests {
         state.update(Message::Reply(target(&event)));
         assert_eq!(state.take_intents(), vec![Intent::Reply(event.key.clone())]);
         assert!(state.take_outbox().is_empty());
+    }
+
+    #[test]
+    fn quote_queues_quote_intent_with_the_quoted_text() {
+        let mut state = State::default();
+        let quote = quote_text("a\nb");
+        state.update(Message::Quote(quote.clone()));
+        assert_eq!(state.take_intents(), vec![Intent::Quote(quote)]);
+        assert!(state.take_outbox().is_empty());
+    }
+
+    #[test]
+    fn quote_prefixes_each_line_and_adds_a_blank_line() {
+        assert_eq!(quote_text("a\nb"), "> a\n> b\n\n");
+    }
+
+    #[test]
+    fn quote_is_in_the_menu_after_copy_text() {
+        let event = own_message();
+        let actions = actions_for(&event);
+        let copy = actions
+            .menu
+            .iter()
+            .position(|entry| *entry == MenuEntry::CopyText);
+        let quote = actions
+            .menu
+            .iter()
+            .position(|entry| *entry == MenuEntry::Quote);
+        assert_eq!(quote, copy.map(|index| index + 1));
+        let menu = menu_items(&target(&event), &actions.menu, &event);
+        assert!(labels(&menu).contains(&"Quote".to_owned()));
     }
 
     #[test]
@@ -1532,6 +1609,7 @@ mod tests {
                 "Reply".to_owned(),
                 "Reply in thread".to_owned(),
                 "Copy text".to_owned(),
+                "Quote".to_owned(),
                 "Copy link".to_owned(),
                 "Forward".to_owned(),
                 "Pin".to_owned(),
@@ -1790,6 +1868,7 @@ mod tests {
             vec![
                 "Reply".to_owned(),
                 "Copy text".to_owned(),
+                "Quote".to_owned(),
                 "Copy link".to_owned(),
                 "Forward".to_owned(),
                 "Pin".to_owned(),
@@ -1840,6 +1919,7 @@ mod tests {
                 "Reply".to_owned(),
                 "Reply in thread".to_owned(),
                 "Copy text".to_owned(),
+                "Quote".to_owned(),
                 "Copy link".to_owned(),
                 "Forward".to_owned(),
                 "Pin".to_owned(),
@@ -1994,5 +2074,47 @@ mod tests {
                 if *unpinned == room() && *event == EventId::from("$other")
         ));
         assert!(state.take_intents().is_empty());
+    }
+
+    /// The reason of the redaction the confirmation queued, after `reason` was typed.
+    fn redaction_reason(reason: &str) -> Option<String> {
+        let event = own_message();
+        let mut state = State::default();
+        state.update(Message::AskRemove(target(&event)));
+        state.update(Message::RemoveReason(reason.to_owned()));
+        state.update(Message::ConfirmRemove);
+        match state.take_outbox().as_slice() {
+            [Command::Timeline(TimelineCmd::Redact { reason, .. })] => reason.clone(),
+            other => panic!("unexpected commands {other:?}"),
+        }
+    }
+
+    #[test]
+    fn remove_with_a_reason_redacts_with_it() {
+        assert_eq!(
+            redaction_reason("  spam  "),
+            Some("spam".to_owned()),
+            "trimmed"
+        );
+    }
+
+    #[test]
+    fn remove_without_a_reason_redacts_with_none() {
+        assert_eq!(redaction_reason(""), None);
+        assert_eq!(redaction_reason("   "), None);
+    }
+
+    #[test]
+    fn cancel_and_a_new_ask_clear_the_typed_reason() {
+        let event = own_message();
+        let mut state = State::default();
+        state.update(Message::AskRemove(target(&event)));
+        state.update(Message::RemoveReason("spam".to_owned()));
+        state.update(Message::CancelRemove);
+        assert_eq!(state.remove_reason, "");
+        state.update(Message::RemoveReason("spam".to_owned()));
+        state.update(Message::AskRemove(target(&event)));
+        assert_eq!(state.remove_reason, "");
+        assert!(state.take_outbox().is_empty());
     }
 }

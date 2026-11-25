@@ -339,6 +339,7 @@ w11-keyboard-action-home = მთავარი
 w11-keyboard-action-end = დასასრული
 w11-keyboard-action-save = შენახვა
 w11-actions-react = რეაგირება
+w11-actions-quote = ციტირება
 w11-reaction-picker-title = დაამატეთ რეაქცია
 w11-devtools-title = დეველოპერის ინსტრუმენტები
 w11-devtools-back = უკან

@@ -7,6 +7,8 @@
 //! - Pan: a drag, when the picture is larger than the window. The pan is clamped so the picture
 //!   never leaves the window while it is larger than it.
 //! - Double-click toggles between fit and 100%.
+//! - Turn: the buttons and `r` turn the picture a quarter turn, about its centre. The zoom and
+//!   the pan are kept; a new lightbox starts unturned.
 //! - A click outside the picture, Escape and the close button close it (the app's overlay).
 //!
 //! The state is pure data plus the zoom and pan math ([`View`]); the widget only draws it and
@@ -17,16 +19,19 @@
 //! The picture is drawn with the frames of [`Player`], so a GIF or WebP plays; the app ticks it
 //! only while [`Lightbox::is_animated`].
 
+use std::f32::consts::FRAC_PI_2;
 use std::io::Cursor;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
+use iced::advanced::image::Image;
 use iced::keyboard::{self, Key};
 use iced::widget::canvas::{self, Canvas};
 use iced::widget::image::Handle;
 use iced::widget::{Space, button, column, container, opaque, row, stack, text};
 use iced::{
-    Background, Border, Color, Element, Length, Point, Rectangle, Size, Task, Vector, mouse, window,
+    Background, Border, Color, Element, Length, Point, Radians, Rectangle, Size, Task, Vector,
+    mouse, window,
 };
 use image::ImageReader;
 use lattice_core::api::RequestId;
@@ -35,6 +40,7 @@ use lattice_core::api::media::MediaRef;
 use super::animation::{Frame, Player};
 use super::blurhash;
 use super::image::decode_picture;
+use crate::screens::message_dialogs::MessageRef;
 use crate::t;
 use crate::theme::{self, Tokens};
 use crate::widgets::accessible;
@@ -125,6 +131,9 @@ pub struct Picture {
     /// The frame the timeline shows, scaled to the picture area until the full file is decoded.
     /// Preferred to the blurhash as the placeholder.
     pub preview: Option<Handle>,
+    /// The message to forward, when the picture is a remote event. The top bar offers Forward
+    /// only when it is set.
+    pub forward: Option<MessageRef>,
 }
 
 /// A picture decoded off the UI thread: its frames and its size in pixels.
@@ -169,6 +178,12 @@ pub enum Message {
     Close,
     /// Save the picture. The app runs the save path with its [`Picture`].
     Save,
+    /// Forward the picture's message. The app closes the lightbox and opens the forward dialog.
+    Forward,
+    /// Turn the picture a quarter turn counter-clockwise.
+    RotateLeft,
+    /// Turn the picture a quarter turn clockwise.
+    RotateRight,
     ZoomIn,
     ZoomOut,
     /// The whole picture in the window.
@@ -201,6 +216,9 @@ impl std::fmt::Debug for Message {
         match self {
             Self::Close => write!(f, "Close"),
             Self::Save => write!(f, "Save"),
+            Self::Forward => write!(f, "Forward"),
+            Self::RotateLeft => write!(f, "RotateLeft"),
+            Self::RotateRight => write!(f, "RotateRight"),
             Self::ZoomIn => write!(f, "ZoomIn"),
             Self::ZoomOut => write!(f, "ZoomOut"),
             Self::Fit => write!(f, "Fit"),
@@ -235,6 +253,9 @@ pub struct Lightbox {
     viewport: Option<Size>,
     /// The zoom and the pan, once the user changed them. `None` is the fit.
     view: Option<View>,
+    /// The quarter turns clockwise of the picture, from 0 to 3. Kept by the zoom and the pan;
+    /// a new lightbox starts unturned.
+    quarter_turns: u8,
     /// The last animation frame applied.
     last_tick: Option<Instant>,
     /// The account's clock: 12-hour when set, else 24-hour.
@@ -261,6 +282,7 @@ impl Lightbox {
             placeholder,
             viewport: None,
             view: None,
+            quarter_turns: 0,
             last_tick: None,
             twelve_hour: false,
         }
@@ -329,10 +351,13 @@ impl Lightbox {
         )
     }
 
-    /// Applies a message. Close and Save are the app's: they change nothing here.
+    /// Applies a message. Close, Save and Forward are the app's: they change nothing here.
     pub fn update(&mut self, message: Message) {
         match message {
-            Message::Close | Message::Save => {}
+            Message::Close | Message::Save | Message::Forward => {}
+            // The zoom and the pan are kept: the picture turns about its centre, in place.
+            Message::RotateLeft => self.quarter_turns = (self.quarter_turns + 3) % 4,
+            Message::RotateRight => self.quarter_turns = (self.quarter_turns + 1) % 4,
             Message::ZoomIn => self.zoom(ZOOM_STEP, Vector::new(0.0, 0.0)),
             Message::ZoomOut => self.zoom(1.0 / ZOOM_STEP, Vector::new(0.0, 0.0)),
             Message::Zoom { at, factor } => self.zoom(factor, at),
@@ -386,11 +411,15 @@ impl Lightbox {
         self.view = Some(view);
     }
 
-    /// The picture size, once it is known: the decoded one, or the declared one while loading.
+    /// The picture size as it is drawn, turned: the decoded one, or the declared one while
+    /// loading. Once known.
     fn natural(&self) -> Option<(u32, u32)> {
         match &self.load {
-            Load::Ready(decoded) => Some(decoded.natural),
-            Load::Loading => self.picture.declared,
+            Load::Ready(decoded) => Some(oriented(decoded.natural, self.quarter_turns)),
+            Load::Loading => self
+                .picture
+                .declared
+                .map(|declared| oriented(declared, self.quarter_turns)),
             Load::Failed => None,
         }
     }
@@ -405,32 +434,27 @@ impl Lightbox {
         let (Load::Ready(decoded), Some(size)) = (&self.load, self.viewport) else {
             return;
         };
-        let natural = decoded.natural;
+        let natural = oriented(decoded.natural, self.quarter_turns);
         let current = shown(self.view, natural, size);
         self.view = Some(change(current, natural, size));
     }
 
     /// The rectangle of the picture in a picture area of `size`, when there is one to draw.
     fn picture_area(&self, size: Size) -> Option<Rectangle> {
-        match &self.load {
-            Load::Ready(decoded) => {
-                let view = shown(self.view, decoded.natural, size);
-                Some(picture_rect(view, decoded.natural, size))
-            }
-            Load::Loading => {
-                let natural = self.picture.declared?;
-                let view = fit_view(natural, size);
-                Some(picture_rect(view, natural, size))
-            }
-            Load::Failed => None,
-        }
+        let natural = self.natural()?;
+        let view = match &self.load {
+            Load::Ready(_) => shown(self.view, natural, size),
+            Load::Loading => fit_view(natural, size),
+            Load::Failed => return None,
+        };
+        Some(picture_rect(view, natural, size))
     }
 
     /// Whether the picture is zoomed past its fit: it can be dragged then.
     fn zoomed(&self, size: Size) -> bool {
-        match (&self.load, self.view) {
-            (Load::Ready(decoded), Some(view)) => {
-                view.scale > fit_scale(decoded.natural, size) + FIT_EPSILON
+        match (&self.load, self.view, self.natural()) {
+            (Load::Ready(_), Some(view), Some(natural)) => {
+                view.scale > fit_scale(natural, size) + FIT_EPSILON
             }
             _ => false,
         }
@@ -478,7 +502,8 @@ impl Lightbox {
         )
     }
 
-    /// The sender, the date, and the buttons: zoom out, zoom in, fit, save, close.
+    /// The sender, the date, and the buttons: zoom out, zoom in, fit, rotate left and right,
+    /// forward (when the picture has a message), save, close.
     fn top_bar(&self, tokens: &Tokens, chrome: Chrome) -> Element<'_, Message> {
         let when = full_timestamp(self.picture.timestamp_ms, &local_zone(), self.clock());
         let ready = self.status() == Status::Ready;
@@ -490,7 +515,7 @@ impl Lightbox {
                 .size(tokens.font.size_body_sm)
                 .color(chrome.secondary),
         ];
-        let controls = row![
+        let mut buttons: Vec<Element<'_, Message>> = vec![
             control(
                 tokens,
                 chrome,
@@ -520,20 +545,54 @@ impl Lightbox {
             control(
                 tokens,
                 chrome,
-                &t!("w11-lightbox-save"),
-                Some(Message::Save),
-                |colour| icon::icon(Icon::Download, ICON, colour),
+                &t!("w11-lightbox-rotate-left"),
+                ready.then_some(Message::RotateLeft),
+                |colour| {
+                    text(t!("w11-lightbox-rotate-left"))
+                        .size(tokens.font.size_body_md)
+                        .color(colour)
+                        .into()
+                },
             ),
             control(
                 tokens,
                 chrome,
-                &t!("w11-lightbox-close"),
-                Some(Message::Close),
-                |colour| icon::icon(Icon::Close, ICON, colour),
+                &t!("w11-lightbox-rotate-right"),
+                ready.then_some(Message::RotateRight),
+                |colour| {
+                    text(t!("w11-lightbox-rotate-right"))
+                        .size(tokens.font.size_body_md)
+                        .color(colour)
+                        .into()
+                },
             ),
-        ]
-        .spacing(tokens.space.x2)
-        .align_y(iced::Alignment::Center);
+        ];
+        if self.picture.forward.is_some() {
+            buttons.push(control(
+                tokens,
+                chrome,
+                &t!("w11-action-forward"),
+                Some(Message::Forward),
+                |colour| icon::icon(Icon::Share, ICON, colour),
+            ));
+        }
+        buttons.push(control(
+            tokens,
+            chrome,
+            &t!("w11-lightbox-save"),
+            Some(Message::Save),
+            |colour| icon::icon(Icon::Download, ICON, colour),
+        ));
+        buttons.push(control(
+            tokens,
+            chrome,
+            &t!("w11-lightbox-close"),
+            Some(Message::Close),
+            |colour| icon::icon(Icon::Close, ICON, colour),
+        ));
+        let controls = row(buttons)
+            .spacing(tokens.space.x2)
+            .align_y(iced::Alignment::Center);
         row![who, Space::new().width(Length::Fill), controls]
             .align_y(iced::Alignment::Center)
             .padding(tokens.space.x4)
@@ -694,7 +753,9 @@ impl canvas::Program<Message> for Surface<'_> {
                 Load::Failed => None,
             };
             if let Some(handle) = handle {
-                frame.draw_image(area, &handle);
+                let turn = f32::from(self.lightbox.quarter_turns) * FRAC_PI_2;
+                let image = Image::new(handle).rotation(Radians(turn));
+                frame.draw_image(unturned(area, self.lightbox.quarter_turns), image);
             }
         }
         vec![frame.into_geometry()]
@@ -743,6 +804,32 @@ pub fn picture_rect(view: View, natural: (u32, u32), size: Size) -> Rectangle {
         y: size.height / 2.0 + view.pan.y - height / 2.0,
         width,
         height,
+    }
+}
+
+/// The size of a picture of `natural` pixels turned `quarter_turns` quarter turns: an odd number
+/// of turns swaps its sides.
+pub fn oriented(natural: (u32, u32), quarter_turns: u8) -> (u32, u32) {
+    if !quarter_turns.is_multiple_of(2) {
+        (natural.1, natural.0)
+    } else {
+        natural
+    }
+}
+
+/// The rectangle a picture is drawn in before it is turned, so that once turned it covers
+/// `area`: `area` itself for an even number of quarter turns. For an odd number the sides are
+/// swapped about the same centre, since the turn swaps them back.
+fn unturned(area: Rectangle, quarter_turns: u8) -> Rectangle {
+    if quarter_turns.is_multiple_of(2) {
+        return area;
+    }
+    let (centre_x, centre_y) = (area.x + area.width / 2.0, area.y + area.height / 2.0);
+    Rectangle {
+        x: centre_x - area.height / 2.0,
+        y: centre_y - area.width / 2.0,
+        width: area.height,
+        height: area.width,
     }
 }
 
@@ -835,8 +922,8 @@ pub fn toggled_fit(view: View, natural: (u32, u32), viewport: Size) -> View {
     }
 }
 
-/// The keys of the lightbox: `+` and `=` zoom in, `-` zooms out. Only subscribed while it is
-/// open. Ctrl, Alt and Logo combinations are left to the system.
+/// The keys of the lightbox: `+` and `=` zoom in, `-` zooms out, `r` turns the picture right.
+/// Only subscribed while it is open. Ctrl, Alt and Logo combinations are left to the system.
 pub fn key_shortcut(
     event: iced::Event,
     _status: iced::event::Status,
@@ -856,6 +943,7 @@ pub fn key_shortcut(
     match character.as_str() {
         "+" | "=" => Some(Message::ZoomIn),
         "-" => Some(Message::ZoomOut),
+        "r" => Some(Message::RotateRight),
         _ => None,
     }
 }
@@ -910,6 +998,7 @@ mod tests {
             declared: Some((2000, 1000)),
             blurhash: None,
             preview: None,
+            forward: None,
         }
     }
 
@@ -1128,6 +1217,85 @@ mod tests {
         let mut lightbox = Lightbox::new(picture(), request);
         lightbox.update(Message::Failed(request));
         assert_eq!(lightbox.status(), Status::Failed);
+    }
+
+    #[test]
+    fn the_turns_cycle_through_the_four_quarters() {
+        let mut lightbox = Lightbox::new(picture(), RequestId::next());
+        assert_eq!(lightbox.quarter_turns, 0);
+        lightbox.update(Message::RotateRight);
+        assert_eq!(lightbox.quarter_turns, 1);
+        lightbox.update(Message::RotateLeft);
+        lightbox.update(Message::RotateLeft);
+        assert_eq!(
+            lightbox.quarter_turns, 3,
+            "left from 0 is three quarters right"
+        );
+        lightbox.update(Message::RotateRight);
+        assert_eq!(lightbox.quarter_turns, 0, "a full turn is back to 0");
+        for _ in 0..4 {
+            lightbox.update(Message::RotateRight);
+        }
+        assert_eq!(lightbox.quarter_turns, 0);
+    }
+
+    #[test]
+    fn an_odd_turn_swaps_the_sides_of_the_picture() {
+        assert_eq!(oriented((2000, 1000), 0), (2000, 1000));
+        assert_eq!(oriented((2000, 1000), 1), (1000, 2000));
+        assert_eq!(oriented((2000, 1000), 2), (2000, 1000));
+        assert_eq!(oriented((2000, 1000), 3), (1000, 2000));
+    }
+
+    #[test]
+    fn a_turned_picture_fits_its_turned_sides() {
+        let window = size(800.0, 400.0);
+        let mut lightbox = ready((2000, 1000), window);
+        let plain = lightbox.picture_area(window).expect("decoded");
+        assert!((plain.width - 800.0).abs() < 1e-3 && (plain.height - 400.0).abs() < 1e-3);
+        lightbox.update(Message::RotateRight);
+        let turned = lightbox.picture_area(window).expect("decoded");
+        assert!((turned.width - 200.0).abs() < 1e-3, "the sides are swapped");
+        assert!((turned.height - 400.0).abs() < 1e-3);
+        assert!((turned.x - 300.0).abs() < 1e-3, "still centred");
+    }
+
+    #[test]
+    fn the_unturned_frame_covers_the_turned_area() {
+        let area = Rectangle {
+            x: 100.0,
+            y: 50.0,
+            width: 200.0,
+            height: 400.0,
+        };
+        assert_eq!(unturned(area, 0), area);
+        assert_eq!(unturned(area, 2), area);
+        let frame = unturned(area, 1);
+        assert_eq!((frame.width, frame.height), (400.0, 200.0));
+        assert_eq!(
+            (frame.x + frame.width / 2.0, frame.y + frame.height / 2.0),
+            (200.0, 250.0),
+            "the same centre"
+        );
+    }
+
+    #[test]
+    fn the_r_key_turns_right() {
+        let press = iced::Event::Keyboard(keyboard::Event::KeyPressed {
+            key: Key::Character("r".into()),
+            modified_key: Key::Character("r".into()),
+            physical_key: keyboard::key::Physical::Unidentified(
+                keyboard::key::NativeCode::Unidentified,
+            ),
+            location: keyboard::Location::Standard,
+            modifiers: iced::keyboard::Modifiers::empty(),
+            text: None,
+            repeat: false,
+        });
+        assert!(matches!(
+            key_shortcut(press, iced::event::Status::Ignored, window::Id::unique()),
+            Some(Message::RotateRight)
+        ));
     }
 
     #[test]
