@@ -383,6 +383,19 @@ fn invites_sent_close_the_invite_dialog_with_a_toast() {
 }
 
 #[test]
+fn right_panel_copy_user_id_confirms_with_a_toast() {
+    // The clipboard write is an iced task, so only the toast is observable here.
+    let mut app = App::new(None);
+    app.screen = Screen::Shell;
+    let toasts = app.next_toast_id;
+    let _ = app.right_panel_intent(screens::right_panel::Intent::CopyUserId(UserId::from(
+        "@bob:lattice.test",
+    )));
+    assert_eq!(app.next_toast_id, toasts + 1, "the copy is confirmed");
+    assert_eq!(app.overlay, None, "copying a user ID opens no dialog");
+}
+
+#[test]
 fn right_panel_verify_starts_the_verification_with_the_user() {
     let mut app = App::new(None);
     app.screen = Screen::Shell;
