@@ -11,11 +11,11 @@ use lattice_core::api::settings::{
     ALWAYS_SHOW_TIMESTAMPS, AUTO_REPLACE_EMOJI, AUTOPLAY_GIFS, AUTOPLAY_VIDEO, BIG_EMOJI,
     BoolSetting, CTRL_ENTER_TO_SEND, CTRL_F_FOR_SEARCH, DEVELOPER_MODE, EXPAND_CODE_BY_DEFAULT,
     INSERT_TRAILING_COLON, PROMPT_BEFORE_INVITE_UNKNOWN, SCROLL_TO_BOTTOM_ON_SEND,
-    SEND_READ_RECEIPTS, SEND_TYPING_NOTIFICATIONS, SHOW_AVATAR_CHANGES, SHOW_CODE_LINE_NUMBERS,
-    SHOW_DISPLAYNAME_CHANGES, SHOW_JOIN_LEAVES, SHOW_NSFW_PUBLIC_ROOMS, SHOW_PILL_AVATAR,
-    SHOW_READ_RECEIPTS, SHOW_REDACTIONS, SHOW_TYPING_NOTIFICATIONS, SUGGEST_EMOJI, SURROUND_WITH,
-    SYNTAX_HIGHLIGHT_DETECTION, TWELVE_HOUR_TIMESTAMPS, URL_PREVIEWS, URL_PREVIEWS_E2EE,
-    USE_MARKDOWN,
+    SEND_READ_RECEIPTS, SEND_TYPING_NOTIFICATIONS, SHOW_AVATAR_CHANGES, SHOW_CHAT_EFFECTS,
+    SHOW_CODE_LINE_NUMBERS, SHOW_DISPLAYNAME_CHANGES, SHOW_JOIN_LEAVES, SHOW_NSFW_PUBLIC_ROOMS,
+    SHOW_PILL_AVATAR, SHOW_READ_RECEIPTS, SHOW_REDACTIONS, SHOW_TYPING_NOTIFICATIONS,
+    SUGGEST_EMOJI, SURROUND_WITH, SYNTAX_HIGHLIGHT_DETECTION, TWELVE_HOUR_TIMESTAMPS, URL_PREVIEWS,
+    URL_PREVIEWS_E2EE, USE_MARKDOWN,
 };
 
 /// The display and composer switches, one field per account or device setting.
@@ -83,6 +83,8 @@ pub struct DisplayPrefs {
     pub expand_code_by_default: bool,
     /// User and room mentions show a small avatar at their start.
     pub show_pill_avatar: bool,
+    /// A live message with an effect (confetti, snowfall...) plays it over the timeline.
+    pub show_chat_effects: bool,
 }
 
 impl Default for DisplayPrefs {
@@ -119,6 +121,7 @@ impl Default for DisplayPrefs {
             show_nsfw_public_rooms: SHOW_NSFW_PUBLIC_ROOMS.default,
             expand_code_by_default: EXPAND_CODE_BY_DEFAULT.default,
             show_pill_avatar: SHOW_PILL_AVATAR.default,
+            show_chat_effects: SHOW_CHAT_EFFECTS.default,
         }
     }
 }
@@ -127,7 +130,7 @@ impl Default for DisplayPrefs {
 type Field = fn(&mut DisplayPrefs) -> &mut bool;
 
 /// The account setting behind each field, by its key.
-const SETTINGS: [(BoolSetting, Field); 28] = [
+const SETTINGS: [(BoolSetting, Field); 29] = [
     (AUTOPLAY_GIFS, |p| &mut p.autoplay_gifs),
     (AUTOPLAY_VIDEO, |p| &mut p.autoplay_video),
     (TWELVE_HOUR_TIMESTAMPS, |p| &mut p.twelve_hour_timestamps),
@@ -168,6 +171,7 @@ const SETTINGS: [(BoolSetting, Field); 28] = [
     (SHOW_NSFW_PUBLIC_ROOMS, |p| &mut p.show_nsfw_public_rooms),
     (EXPAND_CODE_BY_DEFAULT, |p| &mut p.expand_code_by_default),
     (SHOW_PILL_AVATAR, |p| &mut p.show_pill_avatar),
+    (SHOW_CHAT_EFFECTS, |p| &mut p.show_chat_effects),
 ];
 
 /// The device setting behind each field, by its key.
@@ -452,6 +456,19 @@ mod tests {
         let read = DisplayPrefs::from_values(&values);
         assert!(read.expand_code_by_default);
         assert!(!read.show_pill_avatar);
+    }
+
+    #[test]
+    fn chat_effects_switch_is_read_and_applied() {
+        let mut prefs = DisplayPrefs::default();
+        assert_eq!(prefs.show_chat_effects, SHOW_CHAT_EFFECTS.default);
+        assert!(prefs.apply(SHOW_CHAT_EFFECTS.key, Some(&serde_json::json!(false))));
+        assert!(!prefs.show_chat_effects);
+        assert!(prefs.apply(SHOW_CHAT_EFFECTS.key, None));
+        assert_eq!(prefs.show_chat_effects, SHOW_CHAT_EFFECTS.default);
+        let mut values = BTreeMap::new();
+        values.insert(SHOW_CHAT_EFFECTS.key.to_owned(), serde_json::json!(false));
+        assert!(!DisplayPrefs::from_values(&values).show_chat_effects);
     }
 
     #[test]

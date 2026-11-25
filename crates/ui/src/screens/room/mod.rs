@@ -37,11 +37,13 @@ use crate::screens::message_dialogs::MessageRef;
 use crate::t;
 use crate::theme;
 use crate::widgets::button;
+use crate::widgets::effects;
 use crate::widgets::emoji_picker;
 use crate::widgets::media::lightbox::Picture;
 use crate::widgets::media::video_player::VideoClip;
 use crate::widgets::media::voice_tile::VoiceProgress;
 use crate::widgets::modal::modal;
+use crate::widgets::motion;
 use crate::widgets::time::{format_day, local_zone, now_ms};
 use crate::widgets::virtual_list::{self, Anchor, Edge};
 
@@ -168,6 +170,10 @@ pub struct State {
     /// The room whose pinned events were asked for, taken by the app so the pinned page of the
     /// right panel lists them again.
     pins_requested: Option<RoomId>,
+    /// The chat effect playing over the timeline, started by the last live message that has one.
+    chat_effect: Option<effects::Trigger>,
+    /// How many chat effects started in this session: each one gets a new id, so it restarts.
+    effects_started: u64,
 }
 
 impl Default for State {
@@ -206,6 +212,8 @@ impl Default for State {
             pinned: HashSet::new(),
             pinned_request: None,
             pins_requested: None,
+            chat_effect: None,
+            effects_started: 0,
         }
     }
 }
@@ -665,6 +673,18 @@ impl State {
         let tombstoned = carries_tombstone(&diff);
         let pins_changed =
             carries_state(&diff, |change| matches!(change, StateChange::PinnedEvents));
+        let effect = live_effect(
+            &diff,
+            self.prefs.show_chat_effects,
+            motion::reduced_motion(),
+        );
+        if let Some(kind) = effect {
+            self.effects_started += 1;
+            self.chat_effect = Some(effects::Trigger {
+                id: self.effects_started,
+                kind,
+            });
+        }
         let task = self.list.apply_diff_task(diff).map(Message::Timeline);
         if reset {
             self.forget_unloaded_jump();
@@ -1443,6 +1463,7 @@ impl State {
     fn reset_timeline(&mut self) {
         self.list = virtual_list::State::timeline(Vec::new());
         self.typing.clear();
+        self.chat_effect = None;
         self.jump = None;
         self.date_search = None;
         self.date_entry = None;
@@ -1624,7 +1645,10 @@ impl State {
             .align_x(iced::alignment::Horizontal::Center)
             .align_y(iced::alignment::Vertical::Bottom)
             .padding(tokens.space.x2);
-        let layers: Vec<Element<'a, app::Message>> = vec![list, pills.into()];
+        let mut layers: Vec<Element<'a, app::Message>> = vec![list, pills.into()];
+        if let Some(trigger) = self.chat_effect {
+            layers.push(effects::overlay(trigger));
+        }
         let mut body = Column::new()
             .width(Length::Fill)
             .height(Length::Fill)
@@ -1784,6 +1808,28 @@ fn typing_text(names: &[String]) -> Option<String> {
 }
 
 /// Whether a diff of the timeline puts a tombstone event (the room was replaced) in the list.
+/// The chat effect a diff starts. Only a message appended live (a `PushBack`: not the backfill, nor
+/// a reset of the timeline) that is not in a thread starts one, and only when the Preferences show
+/// the effects and reduced motion is off.
+fn live_effect(diff: &ListDiff<TimelineItem>, show: bool, reduced: bool) -> Option<effects::Kind> {
+    if !show || reduced {
+        return None;
+    }
+    let ListDiff::PushBack(item) = diff else {
+        return None;
+    };
+    let TimelineItemKind::Event(event) = &item.kind else {
+        return None;
+    };
+    if event.thread_root.is_some() {
+        return None;
+    }
+    match &event.content {
+        TimelineContent::Message(message) => effects::detect_message(&message.kind, &message.body),
+        _ => None,
+    }
+}
+
 fn carries_tombstone(diff: &ListDiff<TimelineItem>) -> bool {
     carries_state(diff, |change| {
         matches!(change, StateChange::Tombstone { .. })
@@ -2047,6 +2093,88 @@ mod tests {
             Some("!new:lattice.test"),
         ));
         assert!(state.successor.is_none());
+    }
+
+    /// A text message `id` with `body`, from the tests' message item.
+    fn text_item(id: &str, body: &str) -> TimelineItem {
+        use lattice_core::api::timeline::{MessageContent, MessageKind};
+        let mut item = message_item(id);
+        if let TimelineItemKind::Event(event) = &mut item.kind {
+            event.content = TimelineContent::Message(MessageContent {
+                body: body.to_owned(),
+                formatted_html: None,
+                kind: MessageKind::Text,
+            });
+        }
+        item
+    }
+
+    #[test]
+    fn a_live_message_with_an_effect_starts_it() {
+        let mut state = State::default();
+        state.open(joined("!design:lattice.test"));
+        let _ = state.on_diff(ListDiff::PushBack(text_item("$party", "well done 🎉")));
+        let trigger = state.chat_effect.expect("the effect plays");
+        assert_eq!(trigger.kind, effects::Kind::Confetti);
+        assert_eq!(trigger.id, 1);
+        let _ = state.on_diff(ListDiff::PushBack(text_item("$plain", "hello")));
+        assert_eq!(
+            state.chat_effect,
+            Some(trigger),
+            "a plain message changes nothing"
+        );
+    }
+
+    #[test]
+    fn backfill_and_resets_start_no_effect() {
+        let mut state = State::default();
+        state.open(joined("!design:lattice.test"));
+        let _ = state.on_diff(ListDiff::Reset(vec![text_item("$old", "🎆")]));
+        let _ = state.on_diff(ListDiff::Append(vec![text_item("$older", "❄")]));
+        let _ = state.on_diff(ListDiff::PushFront(text_item("$oldest", "💝")));
+        assert!(state.chat_effect.is_none());
+    }
+
+    #[test]
+    fn the_setting_off_starts_no_effect() {
+        let mut state = State::default();
+        state.open(joined("!design:lattice.test"));
+        state.set_prefs(DisplayPrefs {
+            show_chat_effects: false,
+            ..DisplayPrefs::default()
+        });
+        let _ = state.on_diff(ListDiff::PushBack(text_item("$party", "🎉")));
+        assert!(state.chat_effect.is_none());
+    }
+
+    #[test]
+    fn reduced_motion_blocks_the_effect() {
+        let diff = ListDiff::PushBack(text_item("$party", "🎉"));
+        assert_eq!(
+            live_effect(&diff, true, false),
+            Some(effects::Kind::Confetti)
+        );
+        assert_eq!(live_effect(&diff, true, true), None);
+        assert_eq!(live_effect(&diff, false, false), None);
+    }
+
+    #[test]
+    fn thread_replies_start_no_effect() {
+        let mut reply = text_item("$reply", "🎉");
+        if let TimelineItemKind::Event(event) = &mut reply.kind {
+            event.thread_root = Some(EventId::from("$root"));
+        }
+        assert_eq!(live_effect(&ListDiff::PushBack(reply), true, false), None);
+    }
+
+    #[test]
+    fn opening_another_room_clears_the_effect() {
+        let mut state = State::default();
+        state.open(joined("!design:lattice.test"));
+        let _ = state.on_diff(ListDiff::PushBack(text_item("$party", "🎉")));
+        assert!(state.chat_effect.is_some());
+        state.open(joined("!other:lattice.test"));
+        assert!(state.chat_effect.is_none());
     }
 
     #[test]
