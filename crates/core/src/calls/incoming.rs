@@ -33,6 +33,8 @@ const DECLINE_TYPES: [&str; 2] = ["org.matrix.msc4310.rtc.decline", "m.rtc.decli
 const DECLINE_EVENT_TYPE: &str = DECLINE_TYPES[0];
 /// The longest a ring is shown, whatever the lifetime of its notification, in milliseconds.
 const MAX_RING_MS: u64 = 120_000;
+/// The longest a seen notification is remembered, in milliseconds.
+const MAX_SEEN_MS: u64 = 4 * 3_600_000;
 /// How far the sender's timestamp may differ from the server's before the server's is used.
 const MAX_SENDER_SKEW_MS: u64 = 20_000;
 
@@ -100,7 +102,7 @@ struct State {
 }
 
 /// The incoming-call handler of one client. Dropping it removes the handlers from the client, and
-/// drops the rings shown without a [`CallsEvt::RingingEnded`].
+/// ends the rings shown with a [`CallsEvt::RingingEnded`] each.
 pub(crate) struct Incoming {
     shared: Arc<Shared>,
     _timeline_handler: EventHandlerDropGuard,
@@ -127,7 +129,12 @@ impl Drop for Incoming {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .take();
-        drop(state);
+        if let Some(mut state) = state {
+            let ids: Vec<EventId> = state.rings.keys().cloned().collect();
+            for id in &ids {
+                self.shared.end_locked(&mut state, id);
+            }
+        }
     }
 }
 
@@ -326,7 +333,7 @@ impl Shared {
         let Some(call) = self.read_call(room, now).await else {
             return;
         };
-        if call.joined_by_me {
+        if self.has_me(&call) {
             return;
         }
         let expires_at_ms = ends.min(now.saturating_add(MAX_RING_MS));
@@ -345,7 +352,11 @@ impl Shared {
                     shared.end(&notification);
                 })
             };
-            state.seen.insert(notification.clone(), ends);
+            // Capped, so a huge lifetime cannot keep the entry for ever.
+            state.seen.insert(
+                notification.clone(),
+                ends.min(now.saturating_add(MAX_SEEN_MS)),
+            );
             state.rings.insert(
                 notification.clone(),
                 Ring {
@@ -379,7 +390,13 @@ impl Shared {
         }
     }
 
-    /// Ends the rings of a room when no device is live in its call any more.
+    /// Whether this user is in `call` from any device: a ring stops once answered elsewhere.
+    fn has_me(&self, call: &RoomCallVm) -> bool {
+        call.joined_by_me || call.members.iter().any(|m| m.user.as_str() == self.me.0)
+    }
+
+    /// Ends the rings of a room when no device is live in its call any more, or when this user
+    /// joined it from any device.
     async fn on_member(&self, room: &Room) {
         let room_id = RoomId::from(room.room_id().as_str());
         if !self.shows_ring_in(&room_id) {
@@ -388,7 +405,8 @@ impl Shared {
         let now = (self.clock)();
         match read_state(room).await {
             Ok(members) => {
-                if room_call(&members, now, (self.me.0.as_str(), self.me.1.as_str())).is_none() {
+                let call = room_call(&members, now, (self.me.0.as_str(), self.me.1.as_str()));
+                if call.is_none_or(|call| self.has_me(&call)) {
                     self.end_room(&room_id);
                 }
             }
@@ -740,6 +758,51 @@ mod tests {
             &server,
             &client,
             timeline(vec![member_event("$bob-leave", BOB, bob_key, json!({}))]),
+        )
+        .await;
+
+        assert_eq!(
+            next_ring(&mut events).await,
+            CallsEvt::RingingEnded {
+                room: RoomId::from(ROOM),
+                notification: EventId::from("$ring"),
+            }
+        );
+    }
+
+    #[tokio::test]
+    async fn ringing_ends_when_we_join_from_another_device() {
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = ctx_in(&dir);
+        let mut events = ctx.subscribe_events();
+        let server = MatrixMockServer::new().await;
+        let base = now_ms();
+        let (client, _room) = alice_room(&server, vec![bob_joins_call("$bob-member", base)]).await;
+        let _incoming = start_at(&ctx, &client, base);
+        serve_sync(
+            &server,
+            &client,
+            timeline(vec![notification(
+                "$ring",
+                BOB,
+                base,
+                ring_content("ring", base, 90_000),
+            )]),
+        )
+        .await;
+        assert!(matches!(
+            next_ring(&mut events).await,
+            CallsEvt::Ringing { .. }
+        ));
+
+        // Alice answers on her phone: the ring on this device ends.
+        let mut phone = join_content(ALICE, "PHONE", SERVICE, None, ROOM, &CallIntent::Audio);
+        phone["created_ts"] = json!(base);
+        let phone_key = "_@alice:localhost_PHONE_m.call";
+        serve_sync(
+            &server,
+            &client,
+            timeline(vec![member_event("$alice-phone", ALICE, phone_key, phone)]),
         )
         .await;
 
@@ -1186,9 +1249,13 @@ mod tests {
         // Logout: the client is set to none, and the handler drops the incoming handler of the old
         // client, which is done once the change is seen.
         ctx.set_client(None);
-        while handler.incoming.lock().unwrap().is_some() {
-            tokio::task::yield_now().await;
-        }
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while handler.incoming.lock().unwrap().is_some() {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
 
         serve_sync(
             &server,
