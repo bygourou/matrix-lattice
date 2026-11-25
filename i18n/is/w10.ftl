@@ -50,3 +50,4 @@ w10-live-stop = Stöðva
 w10-live-error = Villa í rauntímastaðsetningu
 w10-live-ended = Staðsetningu í rauntíma lauk
 w10-live-header = Staðsetning fyrir { $name } í rauntíma
+w10-unmute-room = Ekki þagga

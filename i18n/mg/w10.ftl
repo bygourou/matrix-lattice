@@ -58,3 +58,4 @@ w10-live-ended = Nifarana ny toerana mivantana
 w10-live-until = Miaina hatramin'ny % (expirationTime) s
 w10-live-loading = Mametraka toerana mivantana…
 w10-live-header = { $name }toerana mivantana
+w10-unmute-room = Velomina ny feo

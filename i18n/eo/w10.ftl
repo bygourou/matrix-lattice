@@ -42,3 +42,4 @@ w10-location-not-available = Loko ne havebla
 w10-location-failed = Via loko ne eblis akiri. Bonvolu reprovi poste.
 w10-location-timeout = Tempo elĉerpita akiri vian lokon. Bonvolu reprovi poste.
 w10-live-stop = Fini
+w10-unmute-room = Malsilentigi

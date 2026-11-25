@@ -43,11 +43,14 @@ pub enum FeatureId {
     /// Hide the names, avatars and message previews outside the open timeline, so the screen can
     /// be shared.
     StreamerMode,
+    /// Mute a room for one hour, eight hours or a day: its notifications come back on when the time
+    /// is up.
+    TimedMute,
 }
 
 impl FeatureId {
     /// Every feature, in the order the UI lists them.
-    pub const ALL: [FeatureId; 16] = [
+    pub const ALL: [FeatureId; 17] = [
         FeatureId::HideRoom,
         FeatureId::PinRooms,
         FeatureId::RoomListSections,
@@ -64,6 +67,7 @@ impl FeatureId {
         FeatureId::BlurMedia,
         FeatureId::GhostMode,
         FeatureId::StreamerMode,
+        FeatureId::TimedMute,
     ];
 
     /// The stable key of the feature, as stored on disk.
@@ -85,6 +89,7 @@ impl FeatureId {
             Self::BlurMedia => "blur-media",
             Self::GhostMode => "ghost-mode",
             Self::StreamerMode => "streamer-mode",
+            Self::TimedMute => "timed-mute",
         }
     }
 
@@ -555,6 +560,25 @@ pub enum ExtrasCmd {
         /// The new image, or `None` to remove the background.
         image: Option<ThemeImage>,
     },
+    /// Mutes a room for a duration. Refused with `FeatureOff` unless the TimedMute feature is on.
+    /// The notification mode the room had is kept to restore it when the time is up. Muting again
+    /// keeps that first mode and changes the end. Answered with [`ExtrasEvt::TimedMutes`].
+    MuteRoom {
+        /// Correlates the answer.
+        request: RequestId,
+        /// The room to mute.
+        room: RoomId,
+        /// How long the room stays muted.
+        duration: MuteDuration,
+    },
+    /// Ends a timed mute: the notification mode the room had before is restored. Does nothing when
+    /// the room has no timed mute. Answered with [`ExtrasEvt::TimedMutes`].
+    UnmuteRoom {
+        /// Correlates the answer.
+        request: RequestId,
+        /// The room to unmute.
+        room: RoomId,
+    },
 }
 
 /// Events from the extras area.
@@ -743,6 +767,50 @@ pub enum ExtrasEvt {
         /// The theme text, as the server sent it.
         json: ThemeText,
     },
+    /// The timed mutes of the account, sorted by room ID. `request` is `Some` when it answers a
+    /// mute command. It is `None` when pushed after login, after a mute ends by itself, or empty at
+    /// logout.
+    TimedMutes {
+        /// The request being answered, if any.
+        request: Option<RequestId>,
+        /// The timed mutes still in force.
+        mutes: Vec<TimedMute>,
+    },
+}
+
+/// How long a room is muted by [`ExtrasCmd::MuteRoom`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum MuteDuration {
+    /// One hour.
+    OneHour,
+    /// Eight hours.
+    EightHours,
+    /// Twenty-four hours.
+    TwentyFourHours,
+    /// Until the user turns the notifications back on.
+    Forever,
+}
+
+impl MuteDuration {
+    /// The length of the mute in milliseconds, `None` for [`MuteDuration::Forever`].
+    pub fn millis(self) -> Option<u64> {
+        match self {
+            Self::OneHour => Some(60 * 60 * 1000),
+            Self::EightHours => Some(8 * 60 * 60 * 1000),
+            Self::TwentyFourHours => Some(24 * 60 * 60 * 1000),
+            Self::Forever => None,
+        }
+    }
+}
+
+/// A room muted for a time by the account (TimedMute).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TimedMute {
+    /// The muted room.
+    pub room: RoomId,
+    /// When the mute ends, in milliseconds since the Unix epoch. `None` until the user turns the
+    /// notifications back on.
+    pub until_ms: Option<u64>,
 }
 
 /// The look-back of a new subscription when the UI does not choose one, in days.

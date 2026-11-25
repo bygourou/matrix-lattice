@@ -366,3 +366,10 @@ w10-live-until = Live until { $time }
 w10-live-loading = Loading live location…
 # Element: live_description, matched by English text.
 w10-live-header = { $name }'s live location
+w10-feature-timed-mute = Mute for a time
+w10-feature-timed-mute-description = Adds Mute for 1 hour, 8 hours, 24 hours or until you turn it back on to the room menu. The previous notification setting comes back by itself.
+w10-mute-one-hour = Mute for 1 hour
+w10-mute-eight-hours = Mute for 8 hours
+w10-mute-twenty-four-hours = Mute for 24 hours
+w10-mute-forever = Mute until I turn it back on
+w10-unmute-room = Unmute

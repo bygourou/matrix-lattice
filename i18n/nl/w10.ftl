@@ -55,3 +55,4 @@ w10-live-error = Live locatie error
 w10-live-ended = Live locatie beëindigd
 w10-live-until = Live tot { $time }
 w10-live-header = De live locatie van { $name }
+w10-unmute-room = Niet dempen

@@ -290,5 +290,12 @@ w10-location-accuracy = Précision : environ { $metres } m
 w10-location-duration-15min = 15 minutes
 w10-location-duration-1h = 1 heure
 w10-location-duration-8h = 8 heures
+w10-feature-timed-mute = Mettre en sourdine pour un temps
+w10-feature-timed-mute-description = Ajoute au menu des salons : sourdine pendant 1 heure, 8 heures, 24 heures ou jusqu'à ce que vous la retiriez. Le réglage de notifications précédent revient tout seul.
+w10-mute-one-hour = Sourdine pendant 1 heure
+w10-mute-eight-hours = Sourdine pendant 8 heures
+w10-mute-twenty-four-hours = Sourdine pendant 24 heures
+w10-mute-forever = Sourdine jusqu’à réactivation
+w10-unmute-room = Réactiver les notifications
 # Rapport de bogue (rageshake) : envoi des journaux.
 w10-rageshake-failed = Impossible d’envoyer les journaux : { $error }

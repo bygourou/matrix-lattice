@@ -59,3 +59,4 @@ w10-live-ended = Canlı konum sona erdi
 w10-live-until = { $time } kadar canlı
 w10-live-loading = Canlı konum yükleniyor...
 w10-live-header = { $name } canlı konumu
+w10-unmute-room = Sesi aç

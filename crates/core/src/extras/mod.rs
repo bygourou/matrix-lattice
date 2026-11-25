@@ -7,6 +7,7 @@ mod features;
 mod gif;
 mod hidden;
 mod logger;
+mod mute;
 mod pinned;
 mod saved;
 mod sections;
@@ -225,6 +226,14 @@ impl AreaHandler for ExtrasHandler {
             }
             ExtrasCmd::SetThemeBackground { request, id, image } => {
                 themes::set_background(&self.state, request, id, image, ctx).await
+            }
+            ExtrasCmd::MuteRoom {
+                request,
+                room,
+                duration,
+            } => mute::mute(&self.state, request, room, duration, ctx).await,
+            ExtrasCmd::UnmuteRoom { request, room } => {
+                mute::unmute(&self.state, request, room, ctx).await
             }
         }
     }
