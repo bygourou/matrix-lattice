@@ -79,3 +79,26 @@ pub(crate) fn member_event(event_id: &str, sender: &str, state_key: &str, conten
         "content": content,
     })
 }
+
+/// The state key of Bob's membership from his laptop.
+const BOB_LAPTOP_KEY: &str = "_@bob:localhost_LAPTOP_m.call";
+
+/// Bob's state event `event_id` joining the room call from his laptop, created at `created` (in
+/// milliseconds since the Unix epoch). The call is live until four hours after `created`.
+pub(crate) fn bob_joins_call(event_id: &str, created: u64) -> Value {
+    let mut content = crate::calls::membership::join_content(
+        "@bob:localhost",
+        "LAPTOP",
+        SERVICE,
+        None,
+        ROOM,
+        &crate::api::calls::CallIntent::Video,
+    );
+    content["created_ts"] = json!(created);
+    member_event(event_id, "@bob:localhost", BOB_LAPTOP_KEY, content)
+}
+
+/// Bob's state event `event_id` leaving the room call from his laptop.
+pub(crate) fn bob_leaves_call(event_id: &str) -> Value {
+    member_event(event_id, "@bob:localhost", BOB_LAPTOP_KEY, json!({}))
+}

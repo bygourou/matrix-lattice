@@ -3,21 +3,21 @@
 //! once, whichever comes first: its expiry, this device joining the call, a decline from this user,
 //! or nobody left in the call (see [`Incoming::end`] and [`Incoming::end_room`]).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use matrix_sdk::Client;
 use matrix_sdk::Room;
 use matrix_sdk::event_handler::EventHandlerDropGuard;
-use matrix_sdk::ruma::events::AnySyncTimelineEvent;
+use matrix_sdk::ruma::events::{AnySyncStateEvent, AnySyncTimelineEvent};
 use matrix_sdk::ruma::serde::Raw;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::task::AbortHandle;
 use tracing::debug;
 
-use crate::api::calls::CallIntent;
+use crate::api::calls::{CallIntent, RoomCallVm};
 use crate::api::{CallsEvt, Event, EventId, RoomId, UserId};
 use crate::ctx::CoreCtx;
 
@@ -83,16 +83,28 @@ struct Shared {
     me: (String, String),
     clock: Clock,
     slots: Slots,
-    /// The rings shown, by notification. `None` once the handler is dropped: nothing is shown or
-    /// ended after that.
-    rings: Mutex<Option<BTreeMap<EventId, Ring>>>,
+    /// The rings shown and the notifications seen, under one lock. `None` once the handler is
+    /// dropped: nothing is shown or ended after that.
+    state: Mutex<Option<State>>,
 }
 
-/// The incoming-call handler of one client. Dropping it removes the handler from the client, and
+/// The mutable part of [`Shared`].
+#[derive(Default)]
+struct State {
+    /// The rings shown, by notification.
+    rings: BTreeMap<EventId, Ring>,
+    /// The notifications that rang, with the end of each in milliseconds. A redelivered
+    /// notification is seen, so it never rings again, even after its ring ended. An entry is
+    /// dropped once its end has passed.
+    seen: HashMap<EventId, u64>,
+}
+
+/// The incoming-call handler of one client. Dropping it removes the handlers from the client, and
 /// drops the rings shown without a [`CallsEvt::RingingEnded`].
 pub(crate) struct Incoming {
     shared: Arc<Shared>,
-    _handler: EventHandlerDropGuard,
+    _timeline_handler: EventHandlerDropGuard,
+    _state_handler: EventHandlerDropGuard,
 }
 
 impl Incoming {
@@ -109,13 +121,13 @@ impl Incoming {
 
 impl Drop for Incoming {
     fn drop(&mut self) {
-        let rings = self
+        let state = self
             .shared
-            .rings
+            .state
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .take();
-        drop(rings);
+        drop(state);
     }
 }
 
@@ -137,18 +149,36 @@ pub(crate) fn start(
         me,
         clock,
         slots,
-        rings: Mutex::new(Some(BTreeMap::new())),
+        state: Mutex::new(Some(State::default())),
     });
-    let handler_shared = Arc::clone(&shared);
+    let timeline_shared = Arc::clone(&shared);
     let handle = client.add_event_handler(move |raw: Raw<AnySyncTimelineEvent>, room: Room| {
-        let shared = Arc::clone(&handler_shared);
+        let shared = Arc::clone(&timeline_shared);
         async move { shared.on_timeline(&raw, &room).await }
     });
-    let handler = client.event_handler_drop_guard(handle);
+    let timeline_handler = client.event_handler_drop_guard(handle);
+    // A gappy sync delivers the leave of a call in its state section, not in its timeline.
+    let state_shared = Arc::clone(&shared);
+    let handle = client.add_event_handler(move |raw: Raw<AnySyncStateEvent>, room: Room| {
+        let shared = Arc::clone(&state_shared);
+        async move {
+            if is_member_event(&raw) {
+                shared.on_member(&room).await;
+            }
+        }
+    });
+    let state_handler = client.event_handler_drop_guard(handle);
     Some(Incoming {
         shared,
-        _handler: handler,
+        _timeline_handler: timeline_handler,
+        _state_handler: state_handler,
     })
+}
+
+/// Whether a synced state event is a membership of a room call. The handler sees every state
+/// event, so the type is checked here.
+fn is_member_event(raw: &Raw<AnySyncStateEvent>) -> bool {
+    matches!(raw.get_field::<String>("type"), Ok(Some(kind)) if kind == MEMBER_EVENT_TYPE)
 }
 
 /// Sends the decline of `notification` to `room`: a room event that points at the notification.
@@ -190,19 +220,16 @@ fn sent_at(sender_ts: Option<u64>, origin_ts: u64) -> u64 {
 }
 
 impl Shared {
-    /// Runs `f` on the rings shown. `None` once the handler is dropped.
-    fn with_rings<T>(&self, f: impl FnOnce(&mut BTreeMap<EventId, Ring>) -> T) -> Option<T> {
-        let mut guard = self.rings.lock().unwrap_or_else(PoisonError::into_inner);
+    /// Runs `f` on the state. `None` once the handler is dropped.
+    fn with_state<T>(&self, f: impl FnOnce(&mut State) -> T) -> Option<T> {
+        let mut guard = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         guard.as_mut().map(f)
     }
 
-    /// Ends the ring of `notification` when it is shown: the ring is removed, and its end is sent.
-    /// The ring is removed under the lock, so it ends once, whichever comes first.
-    fn end(&self, notification: &EventId) {
-        let removed = self
-            .with_rings(|rings| rings.remove(notification))
-            .flatten();
-        if let Some(ring) = removed {
+    /// Removes the ring of `notification` and sends its end, if it is shown. Called under the lock,
+    /// so the end of a ring is sent once, and after its start.
+    fn end_locked(&self, state: &mut State, notification: &EventId) {
+        if let Some(ring) = state.rings.remove(notification) {
             self.ctx.emit(Event::Calls(CallsEvt::RingingEnded {
                 room: ring.room.clone(),
                 notification: notification.clone(),
@@ -210,25 +237,29 @@ impl Shared {
         }
     }
 
+    /// Ends the ring of `notification` when it is shown.
+    fn end(&self, notification: &EventId) {
+        self.with_state(|state| self.end_locked(state, notification));
+    }
+
     /// Ends every ring shown in `room`.
     fn end_room(&self, room: &RoomId) {
-        let ids = self
-            .with_rings(|rings| {
-                rings
-                    .iter()
-                    .filter(|(_, ring)| &ring.room == room)
-                    .map(|(id, _)| id.clone())
-                    .collect::<Vec<_>>()
-            })
-            .unwrap_or_default();
-        for id in ids {
-            self.end(&id);
-        }
+        self.with_state(|state| {
+            let ids: Vec<EventId> = state
+                .rings
+                .iter()
+                .filter(|(_, ring)| &ring.room == room)
+                .map(|(id, _)| id.clone())
+                .collect();
+            for id in &ids {
+                self.end_locked(state, id);
+            }
+        });
     }
 
     /// Whether a ring is shown in `room`.
     fn shows_ring_in(&self, room: &RoomId) -> bool {
-        self.with_rings(|rings| rings.values().any(|ring| &ring.room == room))
+        self.with_state(|state| state.rings.values().any(|ring| &ring.room == room))
             .unwrap_or(false)
     }
 
@@ -247,14 +278,14 @@ impl Shared {
         slot.try_lock().map_or(true, |guard| guard.is_some())
     }
 
-    /// Whether this device is live in the call of `room`, by the membership state of the room.
-    async fn live_here(&self, room: &Room, now: u64) -> bool {
+    /// The call of `room` at `now`, by the membership state of the room. `None` when no device is
+    /// live in it, or when the state cannot be read.
+    async fn read_call(&self, room: &Room, now: u64) -> Option<RoomCallVm> {
         match read_state(room).await {
-            Ok(members) => room_call(&members, now, (self.me.0.as_str(), self.me.1.as_str()))
-                .is_some_and(|call| call.joined_by_me),
+            Ok(members) => room_call(&members, now, (self.me.0.as_str(), self.me.1.as_str())),
             Err(err) => {
                 debug!("cannot read the call of a room: {err}");
-                false
+                None
             }
         }
     }
@@ -275,8 +306,9 @@ impl Shared {
         }
     }
 
-    /// Shows a ring or a notification from another user, unless it expired, this device is in the
-    /// call of its room already, or it is shown already.
+    /// Shows a ring or a notification from another user. Nothing is shown when it expired, when the
+    /// room has no live call, when this device is in the call of its room already, or when it was
+    /// seen already (a redelivered one, even after its ring ended).
     async fn on_notification(self: &Arc<Self>, room: &Room, event: TimelineEvent) {
         if event.sender == self.me.0 {
             return;
@@ -288,33 +320,39 @@ impl Shared {
         let now = (self.clock)();
         let sent = sent_at(notice.sender_ts, event.origin_server_ts);
         let ends = sent.saturating_add(notice.lifetime_ms);
-        if ends <= now {
+        if ends <= now || self.in_call(&room_id) {
             return;
         }
-        if self.in_call(&room_id) || self.live_here(room, now).await {
+        let Some(call) = self.read_call(room, now).await else {
+            return;
+        };
+        if call.joined_by_me {
             return;
         }
         let expires_at_ms = ends.min(now.saturating_add(MAX_RING_MS));
         let notification = EventId::from(event.event_id.as_str());
         let wait = Duration::from_millis(expires_at_ms.saturating_sub(now));
-        let timer = {
-            let shared = Arc::clone(self);
-            let notification = notification.clone();
-            tokio::spawn(async move {
-                tokio::time::sleep(wait).await;
-                shared.end(&notification);
-            })
-        };
-        let ring = Ring {
-            room: room_id.clone(),
-            timer: timer.abort_handle(),
-        };
-        self.with_rings(|rings| {
-            // A notification that is shown already is not shown twice: its new ring is dropped.
-            if rings.contains_key(&notification) {
+        self.with_state(|state| {
+            state.seen.retain(|_, seen_ends| *seen_ends > now);
+            if state.seen.contains_key(&notification) {
                 return;
             }
-            rings.insert(notification.clone(), ring);
+            let timer = {
+                let shared = Arc::clone(self);
+                let notification = notification.clone();
+                tokio::spawn(async move {
+                    tokio::time::sleep(wait).await;
+                    shared.end(&notification);
+                })
+            };
+            state.seen.insert(notification.clone(), ends);
+            state.rings.insert(
+                notification.clone(),
+                Ring {
+                    room: room_id.clone(),
+                    timer: timer.abort_handle(),
+                },
+            );
             // Emitted under the lock, so the end of this ring cannot be sent before its start.
             self.ctx.emit(Event::Calls(CallsEvt::Ringing {
                 room: room_id,
@@ -375,7 +413,9 @@ mod tests {
     use crate::api::{CallsCmd, RequestId};
     use crate::calls::CallsHandler;
     use crate::calls::membership::{join_content, now_ms};
-    use crate::calls::test_support::{ROOM, SERVICE, joined_room_of, member_event, serve_sync};
+    use crate::calls::test_support::{
+        ROOM, SERVICE, bob_joins_call, bob_leaves_call, joined_room_of, member_event, serve_sync,
+    };
     use crate::ctx::AreaHandler;
     use crate::test_util::{await_event, test_config};
 
@@ -406,17 +446,44 @@ mod tests {
         start(ctx, client, Arc::new(Mutex::new(BTreeMap::new())), clock).unwrap()
     }
 
-    /// A sync answer with the timeline events `events` of the room. Each answer has its own sync
-    /// token: the SDK ignores an answer whose token it has already processed.
-    fn timeline(events: Vec<Value>) -> Value {
+    /// A sync answer with the state events `state` and the timeline events `events` of the room; the
+    /// timeline has a gap when `limited`. Each answer has its own sync token: the SDK ignores an
+    /// answer whose token it has already processed.
+    fn sync_answer(state: Vec<Value>, events: Vec<Value>, limited: bool) -> Value {
         static BATCH: AtomicU64 = AtomicU64::new(2);
         let batch = BATCH.fetch_add(1, Ordering::Relaxed);
         json!({
             "next_batch": format!("s{batch}"),
             "rooms": {"join": {ROOM: {
-                "timeline": {"events": events, "limited": false, "prev_batch": "p1"},
+                "state": {"events": state},
+                "timeline": {"events": events, "limited": limited, "prev_batch": "p1"},
             }}},
         })
+    }
+
+    /// A sync answer with the timeline events `events` of the room.
+    fn timeline(events: Vec<Value>) -> Value {
+        sync_answer(Vec::new(), events, false)
+    }
+
+    /// A decline from `sender` of the ring `target`, sent from another device of the user.
+    fn decline_of(sender: &str, target: &str) -> Value {
+        json!({
+            "type": "org.matrix.msc4310.rtc.decline",
+            "event_id": "$decline",
+            "sender": sender,
+            "origin_server_ts": 1000,
+            "content": {"m.relates_to": {"rel_type": "m.reference", "event_id": target}},
+        })
+    }
+
+    /// Asserts that no event is queued. A sync awaits its handlers, so the events they emit are
+    /// queued when the sync returns.
+    fn assert_quiet(events: &mut broadcast::Receiver<Event>) {
+        match events.try_recv() {
+            Err(broadcast::error::TryRecvError::Empty) => {}
+            other => panic!("unexpected event {other:?}"),
+        }
     }
 
     /// A ring or notification `event_id` of `sender`, sent by the server at `origin`.
@@ -461,7 +528,8 @@ mod tests {
         let ctx = ctx_in(&dir);
         let mut events = ctx.subscribe_events();
         let server = MatrixMockServer::new().await;
-        let (client, _room) = alice_room(&server, Vec::new()).await;
+        let (client, _room) =
+            alice_room(&server, vec![bob_joins_call("$bob-member", now_ms())]).await;
         let base = now_ms();
         let _incoming = start_at(&ctx, &client, base);
 
@@ -497,7 +565,8 @@ mod tests {
         let ctx = ctx_in(&dir);
         let mut events = ctx.subscribe_events();
         let server = MatrixMockServer::new().await;
-        let (client, _room) = alice_room(&server, Vec::new()).await;
+        let (client, _room) =
+            alice_room(&server, vec![bob_joins_call("$bob-member", now_ms())]).await;
         let base = now_ms();
         let _incoming = start_at(&ctx, &client, base);
 
@@ -524,7 +593,8 @@ mod tests {
         let ctx = ctx_in(&dir);
         let mut events = ctx.subscribe_events();
         let server = MatrixMockServer::new().await;
-        let (client, _room) = alice_room(&server, Vec::new()).await;
+        let (client, _room) =
+            alice_room(&server, vec![bob_joins_call("$bob-member", now_ms())]).await;
         let base = now_ms();
         let _incoming = start_at(&ctx, &client, base);
 
@@ -552,7 +622,8 @@ mod tests {
         let ctx = ctx_in(&dir);
         let mut events = ctx.subscribe_events();
         let server = MatrixMockServer::new().await;
-        let (client, _room) = alice_room(&server, Vec::new()).await;
+        let (client, _room) =
+            alice_room(&server, vec![bob_joins_call("$bob-member", now_ms())]).await;
         let base = now_ms();
         let _incoming = start_at(&ctx, &client, base);
         serve_sync(
@@ -591,7 +662,8 @@ mod tests {
         let ctx = ctx_in(&dir);
         let mut events = ctx.subscribe_events();
         let server = MatrixMockServer::new().await;
-        let (client, _room) = alice_room(&server, Vec::new()).await;
+        let (client, _room) =
+            alice_room(&server, vec![bob_joins_call("$bob-member", now_ms())]).await;
         let base = now_ms();
         let _incoming = start_at(&ctx, &client, base);
         serve_sync(
@@ -686,7 +758,8 @@ mod tests {
         let ctx = ctx_in(&dir);
         let mut events = ctx.subscribe_events();
         let server = MatrixMockServer::new().await;
-        let (client, _room) = alice_room(&server, Vec::new()).await;
+        let (client, _room) =
+            alice_room(&server, vec![bob_joins_call("$bob-member", now_ms())]).await;
         ctx.set_client(Some(client.clone()));
         let handler = CallsHandler::default();
         handler.start(&ctx);
@@ -758,7 +831,8 @@ mod tests {
         let ctx = ctx_in(&dir);
         let mut events = ctx.subscribe_events();
         let server = MatrixMockServer::new().await;
-        let (client, _room) = alice_room(&server, Vec::new()).await;
+        let (client, _room) =
+            alice_room(&server, vec![bob_joins_call("$bob-member", now_ms())]).await;
         let base = now_ms();
         let _incoming = start_at(&ctx, &client, base);
 
@@ -778,5 +852,355 @@ mod tests {
             panic!("a notification is shown");
         };
         assert!(!ring);
+    }
+
+    #[tokio::test]
+    async fn no_second_ringing_when_a_declined_notification_is_redelivered() {
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = ctx_in(&dir);
+        let mut events = ctx.subscribe_events();
+        let server = MatrixMockServer::new().await;
+        let base = now_ms();
+        let (client, _room) = alice_room(&server, vec![bob_joins_call("$bob-member", base)]).await;
+        let _incoming = start_at(&ctx, &client, base);
+        serve_sync(
+            &server,
+            &client,
+            timeline(vec![notification(
+                "$ring",
+                BOB,
+                base,
+                ring_content("ring", base, 90_000),
+            )]),
+        )
+        .await;
+        assert!(matches!(
+            next_ring(&mut events).await,
+            CallsEvt::Ringing { .. }
+        ));
+
+        // Alice declines from another device: the ring ends.
+        serve_sync(&server, &client, timeline(vec![decline_of(ALICE, "$ring")])).await;
+        assert_eq!(
+            next_ring(&mut events).await,
+            CallsEvt::RingingEnded {
+                room: RoomId::from(ROOM),
+                notification: EventId::from("$ring"),
+            }
+        );
+
+        // The sync delivers the same ring again, in a room whose call is live: it must not ring.
+        serve_sync(
+            &server,
+            &client,
+            timeline(vec![notification(
+                "$ring",
+                BOB,
+                base,
+                ring_content("ring", base, 90_000),
+            )]),
+        )
+        .await;
+        // A new ring after it: it is the first ring shown after the end.
+        serve_sync(
+            &server,
+            &client,
+            timeline(vec![notification(
+                "$next",
+                BOB,
+                base,
+                ring_content("ring", base, 90_000),
+            )]),
+        )
+        .await;
+
+        let CallsEvt::Ringing { notification, .. } = next_ring(&mut events).await else {
+            panic!("a ring is shown");
+        };
+        assert_eq!(notification, EventId::from("$next"));
+    }
+
+    #[tokio::test]
+    async fn no_ringing_for_a_notification_of_an_ended_call() {
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = ctx_in(&dir);
+        let mut events = ctx.subscribe_events();
+        let server = MatrixMockServer::new().await;
+        let (client, _room) = alice_room(&server, Vec::new()).await;
+        let base = now_ms();
+        let _incoming = start_at(&ctx, &client, base);
+
+        // Bob rang while the room had no call: a catch-up of an ended call, which must not ring.
+        serve_sync(
+            &server,
+            &client,
+            timeline(vec![notification(
+                "$old",
+                BOB,
+                base,
+                ring_content("ring", base, 90_000),
+            )]),
+        )
+        .await;
+        // Then a call starts and Bob rings again: the first ring shown must be this one.
+        serve_sync(
+            &server,
+            &client,
+            sync_answer(vec![bob_joins_call("$bob-member", base)], Vec::new(), false),
+        )
+        .await;
+        serve_sync(
+            &server,
+            &client,
+            timeline(vec![notification(
+                "$new",
+                BOB,
+                base,
+                ring_content("ring", base, 90_000),
+            )]),
+        )
+        .await;
+
+        let CallsEvt::Ringing { notification, .. } = next_ring(&mut events).await else {
+            panic!("a ring is shown");
+        };
+        assert_eq!(notification, EventId::from("$new"));
+    }
+
+    #[tokio::test]
+    async fn ringing_ends_when_the_call_empties_in_a_gappy_sync() {
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = ctx_in(&dir);
+        let mut events = ctx.subscribe_events();
+        let server = MatrixMockServer::new().await;
+        let base = now_ms();
+        let (client, _room) = alice_room(&server, vec![bob_joins_call("$bob-member", base)]).await;
+        let _incoming = start_at(&ctx, &client, base);
+        serve_sync(
+            &server,
+            &client,
+            timeline(vec![notification(
+                "$ring",
+                BOB,
+                base,
+                ring_content("ring", base, 90_000),
+            )]),
+        )
+        .await;
+        assert!(matches!(
+            next_ring(&mut events).await,
+            CallsEvt::Ringing { .. }
+        ));
+
+        // Bob leaves in a gappy sync: the leave is in the state section, not in the timeline.
+        serve_sync(
+            &server,
+            &client,
+            sync_answer(vec![bob_leaves_call("$bob-leave")], Vec::new(), true),
+        )
+        .await;
+
+        assert_eq!(
+            next_ring(&mut events).await,
+            CallsEvt::RingingEnded {
+                room: RoomId::from(ROOM),
+                notification: EventId::from("$ring"),
+            }
+        );
+    }
+
+    #[tokio::test]
+    async fn decline_send_failure_answers_error_and_keeps_ringing() {
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = ctx_in(&dir);
+        let mut events = ctx.subscribe_events();
+        let server = MatrixMockServer::new().await;
+        let base = now_ms();
+        let (client, _room) = alice_room(&server, vec![bob_joins_call("$bob-member", base)]).await;
+        ctx.set_client(Some(client.clone()));
+        let handler = CallsHandler::default();
+        handler.start(&ctx);
+        serve_sync(
+            &server,
+            &client,
+            timeline(vec![notification(
+                "$ring",
+                BOB,
+                base,
+                ring_content("ring", base, 2_000),
+            )]),
+        )
+        .await;
+        assert!(matches!(
+            next_ring(&mut events).await,
+            CallsEvt::Ringing { .. }
+        ));
+        Mock::given(method("PUT"))
+            .and(path_regex(
+                r"/_matrix/client/v3/rooms/.*/send/org\.matrix\.msc4310\.rtc\.decline/",
+            ))
+            .respond_with(ResponseTemplate::new(403).set_body_json(json!({
+                "errcode": "M_FORBIDDEN",
+                "error": "the decline is refused",
+            })))
+            .expect(1)
+            .mount(server.server())
+            .await;
+        let request = RequestId::next();
+
+        handler
+            .handle(
+                CallsCmd::Decline {
+                    request,
+                    room: RoomId::from(ROOM),
+                    notification: EventId::from("$ring"),
+                },
+                &ctx,
+            )
+            .await;
+
+        let answer = await_event(&mut events, Duration::from_secs(5), |event| {
+            matches!(event, Event::Error { .. })
+        })
+        .await
+        .expect("the failed decline is answered");
+        assert!(
+            matches!(
+                answer,
+                Event::Error { request: Some(answered), .. } if answered == request
+            ),
+            "{answer:?}"
+        );
+        // The failed send ends nothing.
+        assert_quiet(&mut events);
+
+        // The ring expires at its expiry, once.
+        tokio::time::pause();
+        tokio::time::advance(Duration::from_millis(2_000)).await;
+        assert_eq!(
+            next_ring(&mut events).await,
+            CallsEvt::RingingEnded {
+                room: RoomId::from(ROOM),
+                notification: EventId::from("$ring"),
+            }
+        );
+        assert_quiet(&mut events);
+        server.server().verify().await;
+    }
+
+    #[tokio::test]
+    async fn decline_from_another_user_does_not_end_ringing() {
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = ctx_in(&dir);
+        let mut events = ctx.subscribe_events();
+        let server = MatrixMockServer::new().await;
+        let base = now_ms();
+        let (client, _room) = alice_room(&server, vec![bob_joins_call("$bob-member", base)]).await;
+        let _incoming = start_at(&ctx, &client, base);
+        serve_sync(
+            &server,
+            &client,
+            timeline(vec![notification(
+                "$ring",
+                BOB,
+                base,
+                ring_content("ring", base, 90_000),
+            )]),
+        )
+        .await;
+        assert!(matches!(
+            next_ring(&mut events).await,
+            CallsEvt::Ringing { .. }
+        ));
+
+        // Bob declines the ring: that is not a decline of this user, so the ring goes on.
+        serve_sync(&server, &client, timeline(vec![decline_of(BOB, "$ring")])).await;
+        serve_sync(
+            &server,
+            &client,
+            timeline(vec![notification(
+                "$next",
+                BOB,
+                base,
+                ring_content("ring", base, 90_000),
+            )]),
+        )
+        .await;
+
+        let CallsEvt::Ringing { notification, .. } = next_ring(&mut events).await else {
+            panic!("a ring is shown");
+        };
+        assert_eq!(notification, EventId::from("$next"));
+    }
+
+    #[tokio::test]
+    async fn joining_the_room_ends_ringing() {
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = ctx_in(&dir);
+        let mut events = ctx.subscribe_events();
+        let server = MatrixMockServer::new().await;
+        let base = now_ms();
+        let (client, _room) = alice_room(&server, vec![bob_joins_call("$bob-member", base)]).await;
+        let incoming = start_at(&ctx, &client, base);
+        serve_sync(
+            &server,
+            &client,
+            timeline(vec![notification(
+                "$ring",
+                BOB,
+                base,
+                ring_content("ring", base, 90_000),
+            )]),
+        )
+        .await;
+        assert!(matches!(
+            next_ring(&mut events).await,
+            CallsEvt::Ringing { .. }
+        ));
+
+        // The join path ends the rings of the room through `end_room`. It is called directly, as a
+        // join needs the calls feature and a network.
+        incoming.end_room(&RoomId::from(ROOM));
+
+        assert_eq!(
+            next_ring(&mut events).await,
+            CallsEvt::RingingEnded {
+                room: RoomId::from(ROOM),
+                notification: EventId::from("$ring"),
+            }
+        );
+    }
+
+    #[tokio::test]
+    async fn no_ringing_after_logout() {
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = ctx_in(&dir);
+        let mut events = ctx.subscribe_events();
+        let server = MatrixMockServer::new().await;
+        let base = now_ms();
+        let (client, _room) = alice_room(&server, vec![bob_joins_call("$bob-member", base)]).await;
+        ctx.set_client(Some(client.clone()));
+        let handler = CallsHandler::default();
+        handler.start(&ctx);
+
+        // Logout: the client is set to none, and the handler drops the incoming handler of the old
+        // client, which is done once the change is seen.
+        ctx.set_client(None);
+        while handler.incoming.lock().unwrap().is_some() {
+            tokio::task::yield_now().await;
+        }
+
+        serve_sync(
+            &server,
+            &client,
+            timeline(vec![notification(
+                "$ring",
+                BOB,
+                base,
+                ring_content("ring", base, 90_000),
+            )]),
+        )
+        .await;
+        assert_quiet(&mut events);
     }
 }

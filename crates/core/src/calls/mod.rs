@@ -70,11 +70,10 @@ impl AreaHandler for CallsHandler {
         let mut changes = ctx.client_changes();
         let task = tokio::spawn(async move {
             while changes.changed().await.is_ok() {
-                // The rings of the old client end silently: its handler is dropped first.
-                incoming
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .take();
+                // The new client's incoming handler comes first, so a ring it receives while the
+                // calls of the old client end is not missed. The rings of the old client end
+                // silently: its handler is dropped when it is replaced.
+                register_incoming(&task_ctx, &incoming, Arc::clone(&slots));
                 // The watches belong to the client they were started with: a new client, or none
                 // after a logout, drops them.
                 watches
@@ -96,7 +95,6 @@ impl AreaHandler for CallsHandler {
                         debug!("cannot end a call of the previous client: {err}");
                     }
                 }
-                register_incoming(&task_ctx, &incoming, Arc::clone(&slots));
             }
         });
         ctx.replace_task(TASK_KEY, task.abort_handle());
