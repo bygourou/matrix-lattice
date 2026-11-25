@@ -46,6 +46,9 @@ pub enum CallsError {
     /// The room of the call is not known to the client.
     #[error("the room is not known to the client")]
     NoRoom,
+    /// This device is not in the call of the room.
+    #[error("this device is not in the call")]
+    NotJoined,
 }
 
 impl CallsError {
@@ -63,7 +66,8 @@ impl CallsError {
             | Self::InvalidId(_)
             | Self::Client(_)
             | Self::Json(_)
-            | Self::Live(_) => ErrorKind::Other(self.to_string()),
+            | Self::Live(_)
+            | Self::NotJoined => ErrorKind::Other(self.to_string()),
         }
     }
 }

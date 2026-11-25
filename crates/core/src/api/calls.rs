@@ -30,6 +30,8 @@ pub enum CallsCmd {
         room: RoomId,
         /// The media the call starts with.
         intent: CallIntent,
+        /// Whether the microphone is published muted.
+        mic_muted: bool,
     },
     /// Leaves the call of a room: answered by [`CallsEvt::Left`], also when not joined.
     Leave {
@@ -48,6 +50,31 @@ pub enum CallsCmd {
         room: RoomId,
         /// The notification event being declined.
         notification: EventId,
+    },
+    /// Mutes or unmutes the microphone of this device in the call of `room`: answered by
+    /// [`CallsEvt::LocalMedia`], or a `NotJoined` error when this device is not in the call.
+    SetMicMuted {
+        /// Echoed back in the answer.
+        request: RequestId,
+        /// The room of the call.
+        room: RoomId,
+        /// Whether the microphone is muted.
+        muted: bool,
+    },
+    /// Lists the audio devices: answered by [`CallsEvt::AudioDevices`]. Empty lists when there is no
+    /// audio device or the build has no calls feature; never an error. Outside a call it briefly
+    /// opens the platform audio (may trigger the OS microphone permission prompt).
+    ListAudioDevices {
+        /// Echoed back in the answer.
+        request: RequestId,
+    },
+    /// Stores the audio settings for later joins and applies them to the calls in progress: answered
+    /// by [`CallsEvt::AudioSettingsSet`].
+    SetAudioSettings {
+        /// Echoed back in the answer.
+        request: RequestId,
+        /// The settings to store.
+        settings: AudioSettings,
     },
 }
 
@@ -113,6 +140,51 @@ pub enum CallsEvt {
         /// The room of the call.
         room: RoomId,
     },
+    /// The local media of this device in the call of `room`: sent after every [`CallsEvt::Joined`],
+    /// and on each change of the microphone mute.
+    LocalMedia {
+        /// The room of the call.
+        room: RoomId,
+        /// The local media.
+        media: LocalMediaVm,
+    },
+    /// A remote participant of the call of `room` connected, or one of its fields changed. Sent only
+    /// when the view-model differs from the last one sent.
+    ParticipantChanged {
+        /// The room of the call.
+        room: RoomId,
+        /// The participant as it is now.
+        participant: CallParticipantVm,
+    },
+    /// A remote participant of the call of `room` left. Not sent for the participants still there
+    /// when this device leaves: on [`CallsEvt::Left`] the UI drops all of them.
+    ParticipantLeft {
+        /// The room of the call.
+        room: RoomId,
+        /// The LiveKit identity of the participant (`@user:server:DEVICE`).
+        identity: String,
+    },
+    /// The LiveKit active speakers of the call of `room`, loudest first; includes this device.
+    Speakers {
+        /// The room of the call.
+        room: RoomId,
+        /// The LiveKit identities of the speakers.
+        identities: Vec<String>,
+    },
+    /// Answer to [`CallsCmd::ListAudioDevices`].
+    AudioDevices {
+        /// The request being answered.
+        request: RequestId,
+        /// The microphones.
+        inputs: Vec<AudioDeviceVm>,
+        /// The speakers.
+        outputs: Vec<AudioDeviceVm>,
+    },
+    /// Answer to [`CallsCmd::SetAudioSettings`].
+    AudioSettingsSet {
+        /// The request being answered.
+        request: RequestId,
+    },
 }
 
 /// The media a call starts with: audio only, or audio and video.
@@ -133,6 +205,52 @@ pub struct CallMemberVm {
     pub device: DeviceId,
     /// When the device joined, in milliseconds since the Unix epoch; `None` if unknown.
     pub joined_at_ms: Option<u64>,
+}
+
+/// One audio device, as the UI lists it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct AudioDeviceVm {
+    /// The ID the settings refer to.
+    pub id: String,
+    /// The name the OS gives the device.
+    pub name: String,
+}
+
+/// The audio settings of the calls: the devices (`None` is the system default). Echo cancellation,
+/// noise suppression and automatic gain are always on: on desktop, livekit 0.10 runs the WebRTC
+/// software processing and cannot turn it off.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct AudioSettings {
+    /// The microphone, by [`AudioDeviceVm::id`]; `None` is the system default.
+    pub input: Option<String>,
+    /// The speaker, by [`AudioDeviceVm::id`]; `None` is the system default.
+    pub output: Option<String>,
+}
+
+/// The local media of this device in a call.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct LocalMediaVm {
+    /// Whether a microphone track is published (false without an audio device).
+    pub audio_available: bool,
+    /// Whether the microphone is muted.
+    pub mic_muted: bool,
+}
+
+/// A remote participant of a call, as the UI shows it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct CallParticipantVm {
+    /// The LiveKit identity (`@user:server:DEVICE`).
+    pub identity: String,
+    /// The user, when the identity names one.
+    pub user: Option<UserId>,
+    /// The device, when the identity names one.
+    pub device: Option<DeviceId>,
+    /// Whether a microphone track is published.
+    pub has_mic: bool,
+    /// Whether the published microphone is muted.
+    pub mic_muted: bool,
+    /// Whether a camera track is published (the video itself comes later).
+    pub has_camera: bool,
 }
 
 /// The call of a room as the UI shows it: who is in it and what it started with.

@@ -16,7 +16,7 @@ Per-workstream detail lives in the session notes folder (w10-open-points.md, w8-
 - Chat export scope; APP_URL; GStreamer codec licensing; live-location warning wording; minisign-verify before an update channel.
 
 ## Known gaps
-- Calls: no call UI before 8.4; a muted room still rings; ring after a gappy sync ends only at expiry (<= 120 s); laptop sleep > 20 s drops membership.
+- Calls: no call UI before 8.4; a muted room still rings; ring after a gappy sync ends only at expiry (<= 120 s); laptop sleep > 20 s drops membership. 8.2a: NS/AEC/AGC always on (livekit 0.10 desktop has no software toggle, no setting); audio device choice in memory only; device `None` mid-call keeps the current device; listing devices outside a call opens the ADM; participant change detection untested (feature-gated, needs a LiveKit seam).
 - Chat effects send plain emoji (core cannot send custom msgtypes); no reduced-motion setting; effect commands missing from autocomplete (in /help since `5001be8`).
 - Quote in rich mode inserts plain "> " text (no blockquote helper); lightbox rotate buttons are text (no rotate icon); `widgets/media/lightbox.rs` imports `screens::message_dialogs::MessageRef` (widget depending on a screen type).
 - `USE_ONLY_CURRENT_PROFILES` is hidden: matrix-sdk-ui rebuilds sender profiles from the current member store, so "historical profiles" cannot be shown.
