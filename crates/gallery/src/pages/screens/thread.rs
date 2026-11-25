@@ -101,6 +101,7 @@ impl ThreadPage {
                 Intent::JumpTo(event) => format!("intent: jump to {}", event.as_str()),
                 Intent::Reply(key) => format!("intent: reply {key:?}"),
                 Intent::Edit(key) => format!("intent: edit {key:?}"),
+                Intent::Quote(text) => format!("intent: quote {} bytes", text.len()),
                 Intent::Forward(message) => {
                     format!("intent: forward {}", message.event.as_str())
                 }

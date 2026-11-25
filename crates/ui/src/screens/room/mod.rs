@@ -288,6 +288,8 @@ pub enum Intent {
     Reply(EventKey),
     /// Edit one of the user's events (the composer is 6.5a).
     Edit(EventKey),
+    /// Quote a message in the composer: the text is already quoted (`> ` per line).
+    Quote(String),
     /// Save a file of the timeline under `name` (the save dialog is the app's).
     SaveMedia {
         /// The file.
@@ -1156,6 +1158,7 @@ impl State {
                     actions::Intent::Reply(key) => Intent::Reply(key),
                     actions::Intent::OpenThread(root) => Intent::OpenThread(root),
                     actions::Intent::Edit(key) => Intent::Edit(key),
+                    actions::Intent::Quote(text) => Intent::Quote(text),
                     actions::Intent::Forward(message) => Intent::Forward(message),
                     actions::Intent::ViewSource(message) => Intent::ViewSource(message),
                     actions::Intent::EditHistory(message) => Intent::EditHistory(message),

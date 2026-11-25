@@ -2119,6 +2119,7 @@ impl App {
                 Some(event) => self.composer.edit(event).map(Message::Composer),
                 None => Task::none(),
             },
+            Intent::Quote(text) => self.composer.quote(&text).map(Message::Composer),
             Intent::SaveMedia { source, name } => self.save_media(source, name),
             Intent::OpenImage(picture) => self.open_lightbox(picture),
             Intent::OpenVideo(clip) => self.open_video(clip),
@@ -2687,6 +2688,21 @@ impl App {
                 }
                 None => Task::none(),
             },
+            // The forward dialog does not open over another overlay: the lightbox closes first.
+            lightbox::Message::Forward => {
+                let forward = self
+                    .lightbox
+                    .as_ref()
+                    .and_then(|lightbox| lightbox.picture().forward.clone());
+                match forward {
+                    Some(message) => {
+                        let closed = self.route(Message::CloseOverlay);
+                        self.forward_message(message);
+                        closed
+                    }
+                    None => Task::none(),
+                }
+            }
             message => {
                 if let Some(lightbox) = &mut self.lightbox {
                     lightbox.update(message);
@@ -2946,6 +2962,10 @@ impl App {
                     .map(Message::ThreadComposer),
                 None => Task::none(),
             },
+            Intent::Quote(text) => self
+                .thread_composer
+                .quote(&text)
+                .map(Message::ThreadComposer),
         }
     }
 
@@ -8463,6 +8483,7 @@ mod tests {
     /// A picture of the timeline with the full file of `media_ref()`, named `name`.
     fn picture(name: &str) -> Picture {
         Picture {
+            forward: None,
             source: media_ref(),
             name: name.to_owned(),
             sender: "Alice".to_owned(),

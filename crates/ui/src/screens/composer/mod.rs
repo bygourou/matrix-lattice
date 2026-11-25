@@ -934,6 +934,17 @@ impl State {
         self.focus_editor()
     }
 
+    /// Puts `text` before the draft and focuses the editor, as a quote of a message. The draft
+    /// keeps its own text after it. The text goes in as plain text, in rich mode too.
+    pub fn quote(&mut self, text: &str) -> Task<Message> {
+        let draft = format!("{text}{}", self.editor.text());
+        self.editor.set_text(&draft);
+        self.text_replaced();
+        self.recheck_spelling();
+        self.answer_autocomplete();
+        self.focus_editor()
+    }
+
     /// Starts editing `event`: shows the banner, puts its body in the editor and focuses it.
     /// An emote keeps its `/me ` prefix in the editor. Nothing happens for an event that cannot
     /// be edited, a kind other than a message, while no room is open, or while attachments are
@@ -4104,6 +4115,21 @@ mod tests {
             ),
             "{cmds:?}"
         );
+    }
+
+    #[test]
+    fn quote_prepends_to_an_existing_draft() {
+        let mut state = open();
+        state.set_text_unchecked("hi");
+        let _ = state.quote("> a\n\n");
+        assert_eq!(state.text(), "> a\n\nhi");
+    }
+
+    #[test]
+    fn quote_in_an_empty_composer_gives_the_quote_alone() {
+        let mut state = open();
+        let _ = state.quote("> a\n> b\n\n");
+        assert_eq!(state.text(), "> a\n> b\n\n");
     }
 
     #[test]

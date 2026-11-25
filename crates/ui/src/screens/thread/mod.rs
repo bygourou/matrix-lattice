@@ -143,6 +143,8 @@ pub enum Intent {
     Reply(EventKey),
     /// Edit an event of the thread: the thread composer edits it.
     Edit(EventKey),
+    /// Quote a message of the thread in the thread composer: the text is already quoted.
+    Quote(String),
     /// Forward the reply (the forward dialog). The message carries the thread root.
     Forward(MessageRef),
     /// Show the original JSON of the reply (the source dialog). The message carries the thread
@@ -329,6 +331,7 @@ impl State {
                     room::actions::Intent::EditPoll(message) => Some(Intent::EditPoll(message)),
                     room::actions::Intent::Reply(key) => Some(Intent::Reply(key)),
                     room::actions::Intent::Edit(key) => Some(Intent::Edit(key)),
+                    room::actions::Intent::Quote(text) => Some(Intent::Quote(text)),
                     // The thread's replies are offered no thread action: the thread is open.
                     room::actions::Intent::OpenThread(_) => None,
                 }),
