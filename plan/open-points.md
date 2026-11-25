@@ -22,6 +22,11 @@ Per-workstream detail lives in the session notes folder (w10-open-points.md, w8-
 - Several UI-thread operations (text replace, anonymise uploads).
 - French strings for new keys unreviewed by a native speaker.
 
+- 10.7 User status (MSC4426): blocked, needs the SDK feature `unstable-msc4426` (off until the MSC is stable); automatic call status also needs call state. Nothing built.
+- Layouts (6.2): label is "IRC" not "IRC (experimental)"; state rows keep the grouped indent; streamer test covers names not avatars; blur untested in the new layouts; group layout not pixel-compared with the pre-6.2 build.
+- Link previews (6.11): timeout and retry run on the next flush (no tick); a Failed card is retried once after 60 s.
+- Mark all as read (6.9): per-room 30 s timeout untested. Mute for a time (6.8): gallery has no room-menu entries. Ghost mode (6.3): a request-less Features push during a pending toggle can flap presence once.
+
 ## Risks
 - Flaky gallery tests under load: auth::dark_theme_changes_register_shot_pixels and room_tiles::state_shows_the_room_events (not reproducible alone). Fix idea: serialise all rendering tests or make the streamer flag per render.
 - Build cost: calls build 13 min, 3.3 GB peak; two slots, 4 jobs each; exit 137 means lower jobs to 3.

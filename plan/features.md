@@ -32,5 +32,5 @@ text replace, message link previews.
   audit 3a, chat effects, preference wiring).
 
 ## Still open
-- 10.7 User status (MSC4426): emoji and text status in the user menu and member list.
+- 10.7 User status (MSC4426): blocked on the SDK feature, see open-points.
 - UX audit 3b and the Notifications panel decision: see `plan/open-points.md`.
