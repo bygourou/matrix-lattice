@@ -1,4 +1,4 @@
-//! Calls area (W8). The handler only dispatches; features live in sibling files.
+//! Calls area (W8). The handler dispatches the commands; the features live in sibling files.
 
 pub mod error;
 /// The LiveKit focus of a call: the service URL the homeserver advertises, and the JWT grant.
@@ -6,21 +6,231 @@ pub mod focus;
 /// MatrixRTC membership of a room call: the state events that say a device is in it.
 pub mod membership;
 
+mod call;
+mod delayed;
+mod watch;
+
+#[cfg(test)]
+mod test_support;
+
+use std::collections::BTreeMap;
+use std::fmt;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
+
+use matrix_sdk::Client;
+use matrix_sdk::Room;
+use tracing::debug;
+
 pub use error::CallsError;
 
-use crate::api::{CallsCmd, CallsEvt, Event};
+use crate::api::calls::CallIntent;
+use crate::api::{Area, CallsCmd, CallsEvt, Event, RequestId, RoomId};
 use crate::ctx::{AreaHandler, CoreCtx};
 
-/// Handles [`CallsCmd`].
-#[derive(Debug, Default)]
-pub struct CallsHandler;
+use call::Slot;
+use membership::now_ms;
+use watch::Watch;
+
+/// Key of the task that drops the watches when the client changes.
+const TASK_KEY: &str = "calls.client";
+
+/// Handles [`CallsCmd`]: the rooms whose call is watched, and the call this device is in, per room.
+#[derive(Default)]
+pub struct CallsHandler {
+    /// Watches by room. Shared with the client-change task, which clears them.
+    watches: Arc<Mutex<BTreeMap<RoomId, Watch>>>,
+    /// Slots by room. A slot holds the call this device is in there. Shared with the client-change
+    /// task, which ends the calls.
+    slots: Arc<Mutex<BTreeMap<RoomId, Arc<Slot>>>>,
+    /// Numbers the joins, so a disconnect only ends the call it was started for.
+    generation: AtomicU64,
+}
+
+impl fmt::Debug for CallsHandler {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("CallsHandler").finish_non_exhaustive()
+    }
+}
 
 impl AreaHandler for CallsHandler {
     type Cmd = CallsCmd;
 
+    fn start(&self, ctx: &CoreCtx) {
+        let watches = Arc::clone(&self.watches);
+        let slots = Arc::clone(&self.slots);
+        let mut changes = ctx.client_changes();
+        let task = tokio::spawn(async move {
+            while changes.changed().await.is_ok() {
+                // The watches belong to the client they were started with: a new client, or none
+                // after a logout, drops them.
+                watches
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .clear();
+                // The calls end through the client they joined with: each call holds its own room.
+                // The new client is published by now, so the calls are ended from the old one.
+                let drained: Vec<Arc<Slot>> = slots
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .values()
+                    .cloned()
+                    .collect();
+                for slot in drained {
+                    if let Some(mut call) = slot.lock().await.take()
+                        && let Err(err) = call.finish().await
+                    {
+                        debug!("cannot end a call of the previous client: {err}");
+                    }
+                }
+            }
+        });
+        ctx.replace_task(TASK_KEY, task.abort_handle());
+    }
+
     async fn handle(&self, cmd: CallsCmd, ctx: &CoreCtx) {
         match cmd {
             CallsCmd::Ping { request } => ctx.emit(Event::Calls(CallsEvt::Pong { request })),
+            CallsCmd::WatchRoom { room } => self.watch_room(ctx, room),
+            CallsCmd::UnwatchRoom { room } => self.unwatch_room(&room),
+            CallsCmd::Join {
+                request,
+                room,
+                intent,
+            } => self.join(ctx, request, room, intent).await,
+            CallsCmd::Leave { request, room } => self.leave(ctx, request, room).await,
         }
+    }
+}
+
+impl CallsHandler {
+    /// Starts watching the call of `room`. The watch replaces an earlier one of the same room.
+    fn watch_room(&self, ctx: &CoreCtx, room_id: RoomId) {
+        let Some(client) = ctx.client() else {
+            return ctx.error(Area::Calls, None, CallsError::NotLoggedIn.kind());
+        };
+        let room = match known_room(&client, &room_id) {
+            Ok(room) => room,
+            Err(err) => return ctx.error(Area::Calls, None, err.kind()),
+        };
+        let me = match identity(&client) {
+            Ok(me) => me,
+            Err(err) => return ctx.error(Area::Calls, None, err.kind()),
+        };
+        let watch = watch::start(ctx, room, me, now_ms);
+        self.watches
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(room_id, watch);
+    }
+
+    /// Stops watching the call of `room`, if it is watched.
+    fn unwatch_room(&self, room_id: &RoomId) {
+        self.watches
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(room_id);
+    }
+
+    /// Joins the call of `room`. A room already joined is answered without a second join.
+    async fn join(&self, ctx: &CoreCtx, request: RequestId, room_id: RoomId, intent: CallIntent) {
+        let Some(client) = ctx.client() else {
+            return ctx.error(Area::Calls, Some(request), CallsError::NotLoggedIn.kind());
+        };
+        let slot = self.slot(&room_id);
+        let mut guard = slot.lock().await;
+        if guard.is_none() {
+            let generation = self.generation.fetch_add(1, Ordering::Relaxed);
+            match call::start(ctx, &client, &slot, &room_id, &intent, generation).await {
+                Ok(call) => *guard = Some(call),
+                Err(err) => return ctx.error(Area::Calls, Some(request), err.kind()),
+            }
+        }
+        ctx.emit(Event::Calls(CallsEvt::Joined {
+            request,
+            room: room_id,
+        }));
+    }
+
+    /// Leaves the call of `room`. Answered even when this device is not in the call; then nothing
+    /// is written. When the membership cannot be ended, the call stays in its slot, so a retry ends
+    /// it again, and the answer is the error, not `Left`.
+    async fn leave(&self, ctx: &CoreCtx, request: RequestId, room_id: RoomId) {
+        let slot = self.slot(&room_id);
+        let mut guard = slot.lock().await;
+        if let Some(call) = guard.as_mut()
+            && let Err(err) = call.finish().await
+        {
+            return ctx.error(Area::Calls, Some(request), err.kind());
+        }
+        *guard = None;
+        ctx.emit(Event::Calls(CallsEvt::Left {
+            request: Some(request),
+            room: room_id,
+        }));
+    }
+
+    /// The slot of `room_id`, created on first use.
+    fn slot(&self, room_id: &RoomId) -> Arc<Slot> {
+        let mut slots = self.slots.lock().unwrap_or_else(PoisonError::into_inner);
+        Arc::clone(slots.entry(room_id.clone()).or_default())
+    }
+}
+
+/// The room of `room_id` in the client, or an error when the client does not know it.
+fn known_room(client: &Client, room_id: &RoomId) -> Result<Room, CallsError> {
+    let id = matrix_sdk::ruma::RoomId::parse(room_id.as_str())
+        .map_err(|_| CallsError::InvalidId(room_id.as_str().to_owned()))?;
+    client.get_room(&id).ok_or(CallsError::NoRoom)
+}
+
+/// The user and device of the client: the identity this device joins with.
+fn identity(client: &Client) -> Result<(String, String), CallsError> {
+    let user = client.user_id().ok_or(CallsError::NotLoggedIn)?;
+    let device = client.device_id().ok_or(CallsError::NotLoggedIn)?;
+    Ok((user.to_string(), device.to_string()))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use tokio::sync::broadcast;
+
+    use super::*;
+    use crate::api::RequestId;
+    use crate::calls::test_support::ROOM;
+    use crate::ctx::AreaHandler;
+    use crate::test_util::{await_event, test_config};
+
+    #[tokio::test]
+    async fn leave_when_not_joined_answers_left() {
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = CoreCtx::new(test_config(dir.path()), broadcast::Sender::new(16));
+        let mut events = ctx.subscribe_events();
+        let request = RequestId::next();
+
+        CallsHandler::default()
+            .handle(
+                CallsCmd::Leave {
+                    request,
+                    room: RoomId::from(ROOM),
+                },
+                &ctx,
+            )
+            .await;
+
+        let event = await_event(&mut events, Duration::from_secs(5), |event| {
+            matches!(event, Event::Calls(CallsEvt::Left { .. }))
+        })
+        .await
+        .expect("a leave is answered");
+        assert!(
+            matches!(
+                event,
+                Event::Calls(CallsEvt::Left { request: Some(answered), .. }) if answered == request
+            ),
+            "{event:?}"
+        );
     }
 }
