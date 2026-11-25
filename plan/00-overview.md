@@ -72,13 +72,13 @@ workstream**. Rules:
 
 W0-W7 and W9 (foundation, session, rooms, timeline, crypto, UI foundation, UI screens,
 platform, integration) are done and their task files are retired (git history keeps them).
-Live lanes, one orchestrator each:
+Live lanes, one orchestrator each (features in `plan/features.md`):
 
 | ID | File | Owns |
 |---|---|---|
 | W8 | `W8-calls.md` | `core/src/calls`, `api/calls.rs`, `ui/src/screens/call`, `testing/` call stack |
-| W10 | `W10-mods.md` | `core/src/extras`, `api/extras.rs`, `ui/src/screens/extras` (native mods) |
-| W11 | `W11-features.md` | feature lane: one vertical slice at a time (core + ui + gallery) |
+| W10 | `features.md` | `core/src/extras`, `api/extras.rs`, `ui/src/screens/extras` (native mods) |
+| W11 | `features.md` | feature lane: one vertical slice at a time (core + ui + gallery) |
 | W9 | `open-points.md` | integration on `main`: merges, `Cargo.toml`, tools, decisions, backlog |
 
 Everything not done yet (carried-over tasks, gaps, decisions needed from Em, manual tests)

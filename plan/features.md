@@ -1,0 +1,36 @@
+# Features (W10 mods + W11 feature lane, collapsed)
+
+Replaces `W10-mods.md` and `W11-features.md` (git history has the per-task detail and the
+known gaps noted at each task). Work is feature per feature, not in waves: one feature =
+one vertical slice (`core::api`, core handler, UI, gallery fixtures, tests, en/fr strings),
+one commit `F<n>: <title>` or `<mod name>`, see `docs/roles/orchestrator.md`. Open work and
+gaps live in `plan/open-points.md`; calls in `plan/W8-calls.md`.
+
+## Done: native mods (formerly W10)
+Extras store and feature registry, Features settings tab, hide room, pin rooms, room list
+sections, status control, message logger, save message, message subscriptions (engine, UI),
+GIF picker (search, send), autocorrect (LanguageTool), theme engine (model, settings tab),
+theme from image, voice messages, in-app video/audio player, rageshake, proxy, location,
+auto-update, packaging, mark as unread, message layouts (group, IRC, bubble), ghost mode,
+clean URLs, anonymise uploads, blur media, streamer mode, mute for a time, mark all as read,
+text replace, message link previews.
+
+## Done: feature lane (formerly W11)
+- **Rooms and spaces:** space hierarchy, add/remove children, room-state writes in order,
+  create room / start chat / explore rooms, room upgrade, moderation extras, share room,
+  jump to event / date, A-Z sort, space bar on the virtual list, room list chips.
+- **Account and settings:** profile, emails, password, deactivate, ignored users, sessions,
+  encryption (recovery, reset identity, key export/import), preferences, sidebar, security
+  and privacy, desktop, voice and video tabs, high-contrast theme, QR login, dehydrated
+  devices, registration and forgot password, central keymap, translations, proxy and
+  certificates.
+- **Timeline and composer:** threads, thread actions, message actions, edit history, image
+  lightbox, polls, static location, link previews and pills, custom emoji (read, send),
+  drafts, slash commands, /devtools, rich text composer, media upload, GIF animation flag.
+- **Platform glue:** idle and power, user-menu hook, internal event taps, tray fix.
+- **Quality:** accessible labels, design pass (D0-D6), QA pass, UX passes 2 and 3 (11 items,
+  audit 3a, chat effects, preference wiring).
+
+## Still open
+- 10.7 User status (MSC4426): emoji and text status in the user menu and member list.
+- UX audit 3b and the Notifications panel decision: see `plan/open-points.md`.

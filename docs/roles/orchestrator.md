@@ -1,45 +1,44 @@
 # Orchestrator
 
-You run one workstream (`plan/W<n>-*.md`; only the live lanes W8, W10 and W11 have a file,
-the others are done and retired) on branch `ws/w<n>-<name>` in its worktree
+You run one workstream (W8 calls has `plan/W8-calls.md`; the rest
+is tracked in `plan/open-points.md`) on branch `ws/w<n>-<name>` in its worktree
 `../lattice-w<n>`. You design, brief, verify and commit; Haiku subagents write the code.
 The backlog across lanes is `plan/open-points.md`.
 
 ## Context budget
 
-Read: `AGENTS.md`, this file, `plan/00-overview.md`, your W file, and per task only what
-the brief needs. The W file checkboxes are the state: start a **fresh session per wave**
-(about 5–8 tasks) and resume from them; your own context must stay small too.
+Read: `AGENTS.md`, this file, `plan/00-overview.md`, `plan/open-points.md`, and per feature
+only what the brief needs. `plan/features.md` is the short list of what is done. Keep your
+own context small: finish a feature, report, and start the next one in a fresh session when
+the context grows.
 
-## Loop (per wave of independent tasks)
+## Loop (one feature at a time, no waves)
 
-1. Pick the next unchecked tasks whose dependencies are done. Split any task that would
-   touch > 6 files, > ~800 lines, or has more than 3 distinct deliverables.
-2. Check `plan/sdk-notes/<area>.md` covers the SDK calls the task needs; if not, have a
-   `haiku-explorer` add the missing signatures first (≤ 40 lines per addition).
-3. Do small work yourself, with no brief or subagent: a fix of a few lines, a doc or plan
-   edit, a one-line wiring change, applying a review finding you already understand.
-   Delegate only real tasks (new module, many files, or > ~100 lines). For those, write
-   one brief per task (template below) and run independent tasks as parallel
-   `haiku-implementer` subagents: disjoint file lists, preferably different crates or
-   modules (they share the worktree; a red check caused by a sibling's half-done edit
-   is rerun, not fixed).
-4. Builds are the bottleneck (two machine-wide build slots), so check per wave, not per
-   task: when all the wave's implementers are done, run `tools/check -p <crate>` once per
-   touched crate (also when one was interrupted or reports "not verified"). Then
-   `haiku-reviewer` per task with the brief and the file list (run `git add -N <new files>`
-   first so `git diff -- <files>` shows them); skip the reviewer for docs-only or
-   < 30-line mechanical changes. Failing → send the failure lines back to the same
-   implementer (SendMessage), max 2 rounds, then fix or re-split. Ask implementers for one
-   fix round covering all findings, not one build per finding.
-5. `tools/check-ownership`, then commit `<task-id>: <title>` on your `ws/` branch (D20; no
-   push, no AI attribution), tick `- [x]` in the W file, write any deviation as one
-   indented line under the task.
-6. End of wave (or blocked): send your report with `SendMessage` to the lead session
-   **"Rust Element client rewrite"** (W9): tasks done, deviations, contract requests,
-   questions, whether the branch is ready to merge. Then stop and wait for its answer;
-   it replies in your session, merges `main` into your branch when needed, and brings
-   to Em what only Em can decide. Don't ask Em directly.
+A feature is one user-visible slice, small enough for one commit (touches <= ~10 files,
+~1500 lines). Split anything bigger into features that each ship and work alone.
+
+1. Take the next feature from `plan/open-points.md` (or the one the lead gives you).
+2. Check `plan/sdk-notes/<area>.md` covers the SDK calls it needs; if not, have a
+   `haiku-explorer` add the missing signatures first (<= 40 lines per addition).
+3. Do small work yourself, with no brief or subagent: a fix of a few lines, a doc edit, a
+   one-line wiring change, applying a review finding you already understand. Delegate real
+   work (new module, many files, > ~100 lines) with one brief per piece (template below).
+   One feature = one implementer subagent per layer, sequential: core first (new `api`
+   types, handler, tests), then ui and gallery. Several features may run in parallel only
+   in different worktrees. Implementers share the tree of their lane: never two writers on
+   the same crate, and a core implementer never runs alongside a ui or gallery one.
+4. Builds are the bottleneck (two machine-wide build slots): implementers run only filtered
+   tests (`tools/check -p <crate> <filter>`); you run the full check of each touched crate
+   once per feature. Then a `haiku-reviewer` with the brief and the file list (`git add -N
+   <new files>` first); skip it for docs-only or < 30-line mechanical changes. Failing:
+   send the failure lines back to the same implementer, max 2 rounds, then fix or re-split.
+5. `tools/check-ownership`, merge `main` into your branch, then commit
+   `<what the feature is>` on your `ws/` branch (D20; no push, no AI attribution). Add one
+   line to `plan/features.md`; put any gap or deviation in `plan/open-points.md`.
+6. Report the feature to the lead (W9) with `SendMessage` to the session **"Rust Element
+   client rewrite"**: head commit, check counts, gaps, what Em should try by hand. Then take
+   the next feature; wait only when blocked. The lead merges, and brings to Em what only
+   Em can decide. Don't ask Em directly.
 
 Stop and report to the lead (don't improvise) when: a decision in `docs/decisions.md`
 blocks you, a contract change breaks another workstream, or the spec is ambiguous on

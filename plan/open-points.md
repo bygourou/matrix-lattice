@@ -9,7 +9,7 @@ Per-workstream detail lives in the session notes folder (w10-open-points.md, w8-
 3. W10: wave 6 has no tasks left. Candidates: close the 6.7b unmasked spots, then bigger items (multi-account, chat export).
 
 ## Decisions needed from Em
-- Notifications panel: build it or remove the entry point (currently an empty stub).
+- Notifications panel: build it or remove the entry point (currently an empty stub). -> build it
 - Scheduled send (client-side, only fires while the app runs?).
 - Chat export scope; APP_URL; GStreamer codec licensing; live-location warning wording; minisign-verify before an update channel.
 
@@ -47,5 +47,4 @@ Audited against the code; everything else in those files was done.
 - **Process:** merge train, contract arbitration (`plan/contract-requests/README.md`, folder is empty between requests) and harness upkeep are continuous W9 duties.
 
 ## Docs left to consolidate later
-- `plan/W11-features.md` (771 lines) and `plan/W10-mods.md` hold done history; ask each lane to collapse finished tasks into a short "done" list once its current wave ends.
 - `plan/ownership.txt` w8 line globs `crates/platform/src/capture/*` and `camera/*`, which do not exist (camera is `src/devices/camera.rs`).
