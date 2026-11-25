@@ -1,5 +1,13 @@
 //! Calls area (W8). The handler only dispatches; features live in sibling files.
 
+pub mod error;
+/// The LiveKit focus of a call: the service URL the homeserver advertises, and the JWT grant.
+pub mod focus;
+/// MatrixRTC membership of a room call: the state events that say a device is in it.
+pub mod membership;
+
+pub use error::CallsError;
+
 use crate::api::{CallsCmd, CallsEvt, Event};
 use crate::ctx::{AreaHandler, CoreCtx};
 
