@@ -6,6 +6,7 @@
 
 pub mod autocorrect;
 pub mod blur_media;
+pub mod event_links;
 pub mod gif_picker;
 pub mod hidden_rooms;
 pub mod message_logger;
@@ -674,6 +675,12 @@ impl State {
     /// Whether the BlurMedia feature is on.
     pub fn blur_media_on(&self) -> bool {
         self.is_enabled(FeatureId::BlurMedia)
+    }
+
+    /// Whether the MessageLinkPreviews feature is on: a message that links to an event of a
+    /// joined room shows the quoted message under its body.
+    pub fn message_link_previews_on(&self) -> bool {
+        self.is_enabled(FeatureId::MessageLinkPreviews)
     }
 
     /// Whether the pictures and videos of a room are blurred until clicked: the feature is on and

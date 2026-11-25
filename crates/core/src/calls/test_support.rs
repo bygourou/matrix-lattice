@@ -1,0 +1,72 @@
+//! Fixtures shared by the calls tests: a joined room with given state, and membership events.
+
+use matrix_sdk::Client;
+use matrix_sdk::Room;
+use matrix_sdk::config::SyncSettings;
+use matrix_sdk::ruma::RoomId;
+use matrix_sdk::test_utils::mocks::MatrixMockServer;
+use serde_json::{Value, json};
+use wiremock::matchers::{method, path};
+use wiremock::{Mock, ResponseTemplate};
+
+/// The room of the fixtures.
+pub(crate) const ROOM: &str = "!room:localhost";
+/// The LiveKit service of the fixtures.
+pub(crate) const SERVICE: &str = "https://livekit.example";
+
+/// Serves one sync answer `body` to the next `sync_once` of `client`, and runs that sync. A second
+/// call mounts a new answer, which the next sync takes once the first one is used up.
+pub(crate) async fn serve_sync(server: &MatrixMockServer, client: &Client, body: Value) {
+    Mock::given(method("GET"))
+        .and(path("/_matrix/client/v3/sync"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(body))
+        .up_to_n_times(1)
+        .mount(server.server())
+        .await;
+    client.sync_once(SyncSettings::default()).await.unwrap();
+}
+
+/// A client of `server` in a room that is joined, with the sync answer `events` in its state.
+pub(crate) async fn joined_room_with_state(
+    server: &MatrixMockServer,
+    events: Vec<Value>,
+) -> (Client, Room) {
+    // The room is not encrypted: the SDK asks for the encryption state, and the answer is not found.
+    Mock::given(method("GET"))
+        .and(path(format!(
+            "/_matrix/client/v3/rooms/{ROOM}/state/m.room.encryption/"
+        )))
+        .respond_with(ResponseTemplate::new(404).set_body_json(json!({
+            "errcode": "M_NOT_FOUND",
+            "error": "the room has no encryption state",
+        })))
+        .mount(server.server())
+        .await;
+    let client = server.client_builder().build().await;
+    let body = json!({
+        "next_batch": "s1",
+        "rooms": {
+            "join": {
+                ROOM: {
+                    "state": {"events": events},
+                    "timeline": {"events": [], "limited": false, "prev_batch": "p0"},
+                }
+            }
+        }
+    });
+    serve_sync(server, &client, body).await;
+    let room = client.get_room(&RoomId::parse(ROOM).unwrap()).unwrap();
+    (client, room)
+}
+
+/// A sync-shaped state event `event_id` of `sender` under `state_key`, sent at 1000 ms.
+pub(crate) fn member_event(event_id: &str, sender: &str, state_key: &str, content: Value) -> Value {
+    json!({
+        "type": crate::calls::membership::MEMBER_EVENT_TYPE,
+        "state_key": state_key,
+        "sender": sender,
+        "event_id": event_id,
+        "origin_server_ts": 1000,
+        "content": content,
+    })
+}

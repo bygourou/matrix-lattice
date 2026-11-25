@@ -6,6 +6,7 @@
 
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use matrix_sdk::Room;
 use matrix_sdk::deserialized_responses::RawAnySyncOrStrippedState;
@@ -16,18 +17,17 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::CallsError;
-use crate::api::calls::{CallIntent, CallMemberVm};
+use crate::api::calls::{CallIntent, CallMemberVm, RoomCallVm};
 use crate::api::{DeviceId, UserId};
 
 /// The state event type of a membership (MSC3401).
-const MEMBER_EVENT_TYPE: &str = "org.matrix.msc3401.call.member";
+pub(crate) const MEMBER_EVENT_TYPE: &str = "org.matrix.msc3401.call.member";
 /// The call ID of a room call: the empty string, as Element Call sends it.
 const CALL_ID: &str = "";
 /// The lifetime of a membership when the event does not say: 4 hours, as Element Call sends it.
 const EXPIRES_MS: u64 = 14_400_000;
 
 /// A membership read from the room state.
-#[allow(dead_code)] // used by 8.1b
 pub(crate) struct StateMember {
     /// The user who sent the event, which must be the user of the state key.
     pub user: String,
@@ -37,6 +37,16 @@ pub(crate) struct StateMember {
     pub content: Value,
     /// When the event was sent, in milliseconds since the Unix epoch.
     pub origin_ts: u64,
+}
+
+/// A device of a room call, read from one membership that checks out.
+pub(crate) struct MemberDevice {
+    /// The device as the UI lists it.
+    pub vm: CallMemberVm,
+    /// When the membership ends, in milliseconds since the Unix epoch.
+    pub ends_ms: u64,
+    /// The media the join named, if it names one.
+    pub intent: Option<CallIntent>,
 }
 
 /// The state key of the membership of `device_id` for `user_id`, in the form
@@ -85,46 +95,48 @@ pub fn leave_content() -> Value {
 }
 
 /// The wire name of a call intent.
-fn intent_name(intent: &CallIntent) -> &'static str {
+pub(crate) fn intent_name(intent: &CallIntent) -> &'static str {
     match intent {
         CallIntent::Audio => "audio",
         CallIntent::Video => "video",
     }
 }
 
-/// Sends the membership `content` under `state_key` in `room`.
+/// Sends the membership `content` under `state_key` in `room`, and returns the event ID.
 pub async fn send_membership(
     room: &Room,
     state_key: &str,
     content: Value,
-) -> Result<(), CallsError> {
-    room.send_state_event_raw(MEMBER_EVENT_TYPE, state_key, content)
+) -> Result<String, CallsError> {
+    let response = room
+        .send_state_event_raw(MEMBER_EVENT_TYPE, state_key, content)
         .await?;
-    Ok(())
+    Ok(response.event_id.to_string())
 }
 
-/// The devices in the room call of `room` right now, read from the room state.
-///
-/// Reads the state the client holds (no request is sent). Events that do not parse are skipped.
-#[allow(dead_code)] // used by 8.1b
-pub(crate) async fn read_members(
-    room: &Room,
-    now_ms: u64,
-) -> Result<Vec<CallMemberVm>, CallsError> {
+/// The current time, in milliseconds since the Unix epoch.
+pub(crate) fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|elapsed| u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX))
+        .unwrap_or(0)
+}
+
+/// The membership events of the room state that parse, read from the state the client holds (no
+/// request is sent).
+pub(crate) async fn read_state(room: &Room) -> Result<Vec<StateMember>, CallsError> {
     let events = room.get_state_events(MEMBER_EVENT_TYPE.into()).await?;
-    let members: Vec<StateMember> = events
+    Ok(events
         .iter()
         .filter_map(|event| match event {
             RawAnySyncOrStrippedState::Sync(raw) => parse_member(raw),
             RawAnySyncOrStrippedState::Stripped(_) => None,
         })
-        .collect();
-    Ok(active_members(&members, now_ms))
+        .collect())
 }
 
 /// The fields of a membership event that the calls area reads.
 #[derive(Deserialize)]
-#[allow(dead_code)] // used by 8.1b
 struct MemberEvent {
     sender: String,
     state_key: String,
@@ -133,7 +145,6 @@ struct MemberEvent {
 }
 
 /// Reads one state event. `None` when the event does not have the expected fields.
-#[allow(dead_code)] // used by 8.1b
 fn parse_member(raw: &Raw<AnySyncStateEvent>) -> Option<StateMember> {
     // The event type is a custom one, so the cast check of the SDK does not apply.
     let event: MemberEvent = raw.deserialize_as_unchecked().ok()?;
@@ -147,47 +158,17 @@ fn parse_member(raw: &Raw<AnySyncStateEvent>) -> Option<StateMember> {
 
 /// Splits a state key `_@user:server_DEVICE_m.call` into the user and the device. User IDs can
 /// hold `_`, so the device is what follows the last `_`. `None` when the key has another shape.
-#[allow(dead_code)] // used by 8.1b
 fn split_state_key(key: &str) -> Option<(&str, &str)> {
     let rest = key.strip_prefix('_')?.strip_suffix("_m.call")?;
     let (user, device) = rest.rsplit_once('_')?;
     (!user.is_empty() && !device.is_empty()).then_some((user, device))
 }
 
-/// The live room-call memberships among `members`, one per device.
-///
-/// A membership counts when it is an `m.call` with a `device_id`, and it is live until its
-/// `created_ts` (or the event time without it) plus its `expires` (4 hours without it). The check
-/// uses `now_ms`, not the clock, so it can be tested. A leave (`{}`) counts for nothing. The user
-/// and the device come from the state key, and the event is dropped when the sender is another user
-/// or the content names another device. When one device appears twice, the newest join is kept.
-#[allow(dead_code)] // used by 8.1b
-pub(crate) fn active_members(members: &[StateMember], now_ms: u64) -> Vec<CallMemberVm> {
-    let mut kept: Vec<CallMemberVm> = Vec::new();
-    let mut index: HashMap<(UserId, DeviceId), usize> = HashMap::new();
-    for vm in members
-        .iter()
-        .filter_map(|member| live_member(member, now_ms))
-    {
-        match index.entry((vm.user.clone(), vm.device.clone())) {
-            Entry::Occupied(slot) => {
-                let known = &mut kept[*slot.get()];
-                if vm.joined_at_ms > known.joined_at_ms {
-                    *known = vm;
-                }
-            }
-            Entry::Vacant(slot) => {
-                slot.insert(kept.len());
-                kept.push(vm);
-            }
-        }
-    }
-    kept
-}
-
-/// The device of `member` as a listed device, when the event is a live and consistent membership.
-#[allow(dead_code)] // used by 8.1b
-fn live_member(member: &StateMember, now_ms: u64) -> Option<CallMemberVm> {
+/// The device of `member`, when the event is a consistent membership. `None` for a leave and for
+/// an event that does not check out. The end is `created_ts` (or the event time without it) plus
+/// `expires` (4 hours without it). The user and the device come from the state key, and the event
+/// is dropped when the sender is another user or the content names another device.
+fn checked_member(member: &StateMember) -> Option<MemberDevice> {
     let (key_user, key_device) = split_state_key(&member.state_key)?;
     // A member may only speak for itself.
     if key_user != member.user {
@@ -209,25 +190,105 @@ fn live_member(member: &StateMember, now_ms: u64) -> Option<CallMemberVm> {
         .get("expires")
         .and_then(Value::as_u64)
         .unwrap_or(EXPIRES_MS);
-    (created.saturating_add(expires) > now_ms).then(|| CallMemberVm {
-        user: UserId::from(member.user.as_str()),
-        device: DeviceId::from(device),
-        joined_at_ms: Some(created),
+    let intent = match content.get("m.call.intent").and_then(Value::as_str) {
+        Some("audio") => Some(CallIntent::Audio),
+        Some("video") => Some(CallIntent::Video),
+        _ => None,
+    };
+    Some(MemberDevice {
+        vm: CallMemberVm {
+            user: UserId::from(member.user.as_str()),
+            device: DeviceId::from(device),
+            joined_at_ms: Some(created),
+        },
+        ends_ms: created.saturating_add(expires),
+        intent,
+    })
+}
+
+/// The live devices among `members` at `now_ms`, one per device.
+///
+/// A membership is live until its end (see [`checked_member`]); a leave counts for nothing. When
+/// one device appears twice, the newest join is kept. The check uses `now_ms`, not the clock, so
+/// it can be tested.
+pub(crate) fn live_devices(members: &[StateMember], now_ms: u64) -> Vec<MemberDevice> {
+    let mut kept: Vec<MemberDevice> = Vec::new();
+    let mut index: HashMap<(UserId, DeviceId), usize> = HashMap::new();
+    for device in members
+        .iter()
+        .filter_map(checked_member)
+        .filter(|device| device.ends_ms > now_ms)
+    {
+        let key = (device.vm.user.clone(), device.vm.device.clone());
+        match index.entry(key) {
+            Entry::Occupied(slot) => {
+                let known = &mut kept[*slot.get()];
+                if device.vm.joined_at_ms > known.vm.joined_at_ms {
+                    *known = device;
+                }
+            }
+            Entry::Vacant(slot) => {
+                slot.insert(kept.len());
+                kept.push(device);
+            }
+        }
+    }
+    kept
+}
+
+/// The earliest end, in milliseconds since the Unix epoch, among the live devices at `now_ms`.
+/// `None` when no device is live.
+pub(crate) fn next_expiry(members: &[StateMember], now_ms: u64) -> Option<u64> {
+    live_devices(members, now_ms)
+        .iter()
+        .map(|device| device.ends_ms)
+        .min()
+}
+
+/// The room call built from `members` at `now_ms`, or `None` when no device is live. `me` is the
+/// user and device of this client. The intent is the one of the newest live join.
+pub(crate) fn room_call(
+    members: &[StateMember],
+    now_ms: u64,
+    me: (&str, &str),
+) -> Option<RoomCallVm> {
+    let live = live_devices(members, now_ms);
+    if live.is_empty() {
+        return None;
+    }
+    let joined_by_me = live
+        .iter()
+        .any(|device| device.vm.user.as_str() == me.0 && device.vm.device.as_str() == me.1);
+    let intent = live
+        .iter()
+        .max_by_key(|device| device.vm.joined_at_ms)
+        .and_then(|device| device.intent.clone());
+    Some(RoomCallVm {
+        members: live.into_iter().map(|device| device.vm).collect(),
+        intent,
+        joined_by_me,
     })
 }
 
 #[cfg(test)]
 mod tests {
-    use matrix_sdk::Client;
-    use matrix_sdk::ruma::RoomId;
+    use matrix_sdk::ruma::events::AnySyncStateEvent;
+    use matrix_sdk::ruma::serde::Raw;
     use matrix_sdk::test_utils::mocks::MatrixMockServer;
-    use wiremock::matchers::{body_partial_json, method, path, path_regex};
+    use serde_json::{Value, json};
+    use wiremock::matchers::{body_partial_json, method, path_regex};
     use wiremock::{Mock, ResponseTemplate};
 
     use super::*;
+    use crate::calls::test_support::{ROOM, SERVICE, joined_room_with_state, member_event};
 
-    const ROOM: &str = "!room:localhost";
-    const SERVICE: &str = "https://livekit.example";
+    /// The live devices of `members` at `now_ms`, as the UI lists them.
+    fn active_members(members: &[StateMember], now_ms: u64) -> Vec<CallMemberVm> {
+        live_devices(members, now_ms)
+            .into_iter()
+            .map(|device| device.vm)
+            .collect()
+    }
 
     /// A membership of `user` from `device`, sent at `origin` by Element Call's shape.
     fn joined(user: &str, device: &str, origin: u64) -> StateMember {
@@ -244,18 +305,6 @@ mod tests {
         let raw: Raw<AnySyncStateEvent> = serde_json::from_str(&event.to_string()).unwrap();
         let members: Vec<StateMember> = parse_member(&raw).into_iter().collect();
         active_members(&members, 1200)
-    }
-
-    /// A sync-shaped state event `event_id` of `sender` under `state_key`, sent at 1000 ms.
-    fn member_event(event_id: &str, sender: &str, state_key: &str, content: Value) -> Value {
-        json!({
-            "type": MEMBER_EVENT_TYPE,
-            "state_key": state_key,
-            "sender": sender,
-            "event_id": event_id,
-            "origin_server_ts": 1000,
-            "content": content,
-        })
     }
 
     #[test]
@@ -531,38 +580,8 @@ mod tests {
         );
     }
 
-    /// A client of `server` in a room that is joined, with the sync answer `events` in its state.
-    async fn joined_room_with_state(
-        server: &MatrixMockServer,
-        events: Vec<Value>,
-    ) -> (Client, Room) {
-        let client = server.client_builder().build().await;
-        let body = json!({
-            "next_batch": "s1",
-            "rooms": {
-                "join": {
-                    "!room:localhost": {
-                        "state": {"events": events},
-                        "timeline": {"events": [], "limited": false, "prev_batch": "p0"},
-                    }
-                }
-            }
-        });
-        Mock::given(method("GET"))
-            .and(path("/_matrix/client/v3/sync"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(body))
-            .mount(server.server())
-            .await;
-        client
-            .sync_once(matrix_sdk::config::SyncSettings::default())
-            .await
-            .unwrap();
-        let room = client.get_room(&RoomId::parse(ROOM).unwrap()).unwrap();
-        (client, room)
-    }
-
     #[tokio::test]
-    async fn read_members_lists_the_consistent_devices_of_the_state() {
+    async fn read_state_lists_the_consistent_devices_of_the_state() {
         let server = MatrixMockServer::new().await;
         let phone = join_content(
             "@alice:localhost",
@@ -596,10 +615,10 @@ mod tests {
         ];
         let (_client, room) = joined_room_with_state(&server, events).await;
 
-        let members = read_members(&room, 1200).await.unwrap();
+        let members = read_state(&room).await.unwrap();
 
         assert_eq!(
-            members,
+            active_members(&members, 1200),
             vec![CallMemberVm {
                 user: UserId::from("@alice:localhost"),
                 device: DeviceId::from("PHONE"),
@@ -637,7 +656,9 @@ mod tests {
             .mount(server.server())
             .await;
 
-        send_membership(&room, &key, content).await.unwrap();
+        let event_id = send_membership(&room, &key, content).await.unwrap();
+
+        assert_eq!(event_id, "$member:localhost");
     }
 
     #[test]
@@ -653,5 +674,30 @@ mod tests {
             .collect();
 
         assert_eq!(devices, [DeviceId::from("PHONE"), DeviceId::from("LAPTOP")]);
+    }
+
+    #[test]
+    fn next_expiry_is_the_earliest_live_end() {
+        let members = [
+            joined("@alice:localhost", "PHONE", 1000),
+            joined("@bob:localhost", "LAPTOP", 500),
+        ];
+
+        assert_eq!(next_expiry(&members, 1200), Some(500 + EXPIRES_MS));
+        assert_eq!(next_expiry(&members, 14_400_600), Some(14_401_000));
+        assert_eq!(next_expiry(&members, 14_402_000), None);
+    }
+
+    #[test]
+    fn room_call_takes_the_intent_of_the_newest_join() {
+        let mut audio = joined("@alice:localhost", "PHONE", 1000);
+        audio.content["m.call.intent"] = json!("audio");
+        let video = joined("@bob:localhost", "LAPTOP", 2000);
+
+        let call = room_call(&[audio, video], 3000, ("@alice:localhost", "PHONE")).unwrap();
+
+        assert_eq!(call.intent, Some(CallIntent::Video));
+        assert!(call.joined_by_me);
+        assert_eq!(call.members.len(), 2);
     }
 }

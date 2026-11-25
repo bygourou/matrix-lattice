@@ -64,3 +64,6 @@ w10-unmute-room = 음소거 끄기
 w10-spaces-mark-all-read = 모두 읽음으로 표시
 w10-text-replace-delete = 삭제
 w10-text-replace-add = 추가
+w10-layout-title = 메시지 레이아웃
+w10-layout-group = 모던
+w10-layout-bubble = 말풍선 형식

@@ -343,3 +343,25 @@ Sequence (all 200): `GET /_matrix/client/unstable/org.matrix.msc4143/rtc/transpo
   "m.relates_to": {"rel_type": "m.reference", "event_id": "<own call.member event>"}}`. It tries MSC4354 sticky events
   first and falls back to a normal event (Synapse has no sticky events). Lattice must listen to both type names.
 - `delegate_delayed_leave` (homeserver, MSC4195) is called but optional.
+
+## Delayed events on Synapse 1.164 (measured 2026-11-25)
+
+- Create: `PUT /_matrix/client/unstable/org.matrix.msc4140/rooms/{room}/delayed_event/{type}/{txn}`, body
+  `{"delay_ms", "state_key", "content"}` → `{"delay_id"}`. ruma 0.25.2's `send_delayed_event::unstable` sends
+  `"delay"` and is rejected (400 M_MISSING_PARAM `.delay_ms`): Lattice defines its own request type.
+- `POST .../org.matrix.msc4140/delayed_events/{delay_id}/{restart|send|cancel}` `{}` needs the access token (401
+  without); ruma types it `NoAccessToken`, so matrix-sdk would send it unauthenticated.
+- Element Call: `delay_ms` 3600000, restarts from the client and also hands the leave to lk-jwt
+  (`delegate_delayed_leave`, MSC4195 via Synapse). Lattice: 20 s delay, restart every 5 s.
+
+## Call E2EE as Element Call does it (8.3 groundwork, two headless EC clients in an encrypted DM)
+
+- Encrypted room → LiveKit frame encryption on (`encrypted=true` on every track); unencrypted room → off.
+- Per-sender keys, `ToDeviceKeyTransport`: each member sends its own key to every other member's device as an
+  Olm-encrypted to-device message (`PUT /sendToDevice/m.room.encrypted/...`); "Received key over transport
+  @bob:localhost:DEVICE at index N". Inner event type and payload are encrypted on the wire: the 8.3 spike logs
+  them on the Lattice side (decrypted to-device handler) before we write the format.
+- Element Call installs each key for two LiveKit identities of the sender: the legacy `@user:server:DEVICE`
+  (what `/sfu/get` gives) and the hashed `/get_token` identity. Lattice uses the legacy one.
+- Rotation ("rollout"): new key index when a member leaves; on join the current key is kept if recent
+  ("key is recent enough"). Remote tracks get "MissingKey at index 0" until the key arrives.

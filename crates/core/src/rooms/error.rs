@@ -22,6 +22,15 @@ pub enum RoomsError {
     /// The content or the event type given cannot be used: empty, not JSON, not an object.
     #[error("{0}")]
     InvalidContent(String),
+    /// The space of a bulk action is not joined or its children could not be read.
+    #[error("space not readable")]
+    SpaceUnreadable,
+    /// A request of a bulk action did not answer in time.
+    #[error("request timed out")]
+    Timeout,
+    /// A room has unread messages but no known latest event, so no receipt can be sent.
+    #[error("no event to mark read")]
+    NoReceiptTarget,
 }
 
 impl RoomsError {
@@ -36,8 +45,10 @@ impl RoomsError {
     /// The category the UI shows for this failure.
     pub fn kind(&self) -> ErrorKind {
         match self {
-            Self::RoomNotFound => ErrorKind::NotFound,
+            Self::RoomNotFound | Self::SpaceUnreadable => ErrorKind::NotFound,
             Self::NotLoggedIn => ErrorKind::Auth,
+            Self::Timeout => ErrorKind::Network,
+            Self::NoReceiptTarget => ErrorKind::Other(self.to_string()),
             Self::Sdk(message) | Self::InvalidContent(message) => ErrorKind::Other(message.clone()),
             Self::Http(err) => http_kind(err),
         }

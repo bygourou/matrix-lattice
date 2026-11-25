@@ -1846,6 +1846,7 @@ impl App {
         // composers hold now. Its decorations are set in this same flush.
         tasks.extend(self.sync_autocorrect());
         self.sync_blur_media();
+        self.sync_quote_links();
         self.sync_streamer_mode();
         self.sync_ghost_mode();
         for intent in self.extras.take_intents() {
@@ -2110,6 +2111,7 @@ impl App {
             }
             Intent::OpenNotifications => self.open_notifications(),
             Intent::OpenPermalink(link) => self.open_permalink(&link),
+            Intent::OpenEvent(room, event) => self.open_event(room, event),
             Intent::UploadFiles(paths) => read_files(paths),
             Intent::Reply(key) => match self.room.event(&key) {
                 Some(event) => self.composer.reply_to(event).map(Message::Composer),
@@ -2920,6 +2922,7 @@ impl App {
                 Some(room) => self.room.jump_to(room, event).map(Message::Room),
                 None => Task::none(),
             },
+            Intent::OpenEvent(room, event) => self.open_event(room, event),
             Intent::JumpByChoice(choice) => self
                 .room
                 .jump_by_choice(choice, now_ms(), &local_zone())
@@ -3166,6 +3169,14 @@ impl App {
         let blur = self.extras.blur_media(self.room.is_direct());
         self.room.set_blur(blur);
         self.thread.set_blur(blur);
+    }
+
+    /// Tells the room and thread timelines whether their quote cards are on: the
+    /// MessageLinkPreviews mod is on.
+    fn sync_quote_links(&mut self) {
+        let on = self.extras.message_link_previews_on();
+        self.room.set_quote_links(on);
+        self.thread.set_quote_links(on);
     }
 
     /// Tells the avatars and the screens whether the streamer mode hides the names, the avatars

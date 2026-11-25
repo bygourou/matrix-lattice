@@ -63,3 +63,6 @@ w10-unmute-room = Dad-dewi
 w10-spaces-mark-all-read = Marcio'r cyfan wedi'u darllen
 w10-text-replace-delete = Dileu
 w10-text-replace-add = Ychwanegu
+w10-layout-title = Cynllun y neges
+w10-layout-group = Modern
+w10-layout-bubble = Swigod negeseuon
