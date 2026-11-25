@@ -139,10 +139,15 @@ pub enum Intent {
     OpenVideo(VideoClip),
     /// Jump the open room's timeline to this event (the reply quote was clicked).
     JumpTo(EventId),
+    /// Open this event of a room (a quote card of the MessageLinkPreviews mod was clicked): the
+    /// app opens the room at the event.
+    OpenEvent(RoomId, EventId),
     /// Reply to an event of the thread: the thread composer quotes it.
     Reply(EventKey),
     /// Edit an event of the thread: the thread composer edits it.
     Edit(EventKey),
+    /// Quote a message of the thread in the thread composer: the text is already quoted.
+    Quote(String),
     /// Forward the reply (the forward dialog). The message carries the thread root.
     Forward(MessageRef),
     /// Show the original JSON of the reply (the source dialog). The message carries the thread
@@ -234,6 +239,11 @@ impl State {
     /// BlurMedia mod, for the room of the thread).
     pub fn set_blur(&mut self, on: bool) {
         self.tiles.set_blur(on);
+    }
+
+    /// Tells the thread's rows whether the quote cards are on (the MessageLinkPreviews mod).
+    pub fn set_quote_links(&mut self, on: bool) {
+        self.tiles.set_quote_links(on);
     }
 
     /// Sets the events pinned in the open room, for the Unpin entry of the replies' menus. The
@@ -329,6 +339,7 @@ impl State {
                     room::actions::Intent::EditPoll(message) => Some(Intent::EditPoll(message)),
                     room::actions::Intent::Reply(key) => Some(Intent::Reply(key)),
                     room::actions::Intent::Edit(key) => Some(Intent::Edit(key)),
+                    room::actions::Intent::Quote(text) => Some(Intent::Quote(text)),
                     // The thread's replies are offered no thread action: the thread is open.
                     room::actions::Intent::OpenThread(_) => None,
                 }),
@@ -382,6 +393,10 @@ impl State {
             Message::Tile(tiles::Message::Jump(choice)) => {
                 self.tiles.close_day_menu();
                 self.intents.push(Intent::JumpByChoice(choice));
+                Task::none()
+            }
+            Message::Tile(tiles::Message::Quote(room, event)) => {
+                self.intents.push(Intent::OpenEvent(room, event));
                 Task::none()
             }
             // Playback of voice messages in a thread comes later: the click does nothing here.

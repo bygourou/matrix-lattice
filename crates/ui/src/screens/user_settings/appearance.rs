@@ -1,6 +1,7 @@
 //! User settings tab "Appearance" (6.12a): the theme (match the system, light or dark), high
 //! contrast and the text size. The choices are Device settings: saved on this device, and the
-//! app applies them to every view (see `App::apply_appearance`).
+//! app applies them to every view (see `App::apply_appearance`). The message layout (6.2) is an
+//! Account setting, so it follows the account on every device.
 
 use iced::Element;
 use iced::widget::column;
@@ -9,6 +10,7 @@ use lattice_core::api::{Command, Event, RequestId};
 use serde_json::{Value, json};
 
 use super::{heading, line};
+use crate::display_prefs::{LAYOUT_KEY, MessageLayout};
 use crate::t;
 use crate::theme::{self, Mode, Tokens, Variant};
 use crate::widgets::{dropdown, radio, toggle};
@@ -19,6 +21,16 @@ pub const THEME_KEY: &str = "theme";
 pub const HIGH_CONTRAST_KEY: &str = "high_contrast";
 /// Device setting: the text size, a number (`1.0` is the default).
 pub const FONT_SCALE_KEY: &str = "font_scale";
+
+/// The level a key of this tab is stored at: the message layout is an account setting, the
+/// others are device settings.
+fn level_of(key: &str) -> SettingLevel {
+    if key == LAYOUT_KEY {
+        SettingLevel::Account
+    } else {
+        SettingLevel::Device
+    }
+}
 
 /// The text sizes the tab offers, as scale factors of the default size.
 pub const FONT_SCALES: [f32; 5] = [0.9, 1.0, 1.1, 1.25, 1.5];
@@ -152,6 +164,12 @@ pub struct State {
     confirmed: Prefs,
     /// The loads sent by [`State::load`] and not answered yet.
     loads: Vec<RequestId>,
+    /// The message layout shown: a choice shows at once, before the core answers it.
+    layout: MessageLayout,
+    /// The message layout as the core stores it, from its answers and changes only.
+    confirmed_layout: MessageLayout,
+    /// The account reads of the message layout sent by [`State::load`] and not answered yet.
+    layout_reads: Vec<RequestId>,
     /// The writes sent and not done yet.
     pending: Vec<Pending>,
     /// Whether the core refused a change: shows the error line.
@@ -170,6 +188,8 @@ struct Pending {
 pub enum Message {
     /// Chooses the theme.
     Theme(Mode),
+    /// Chooses the message layout.
+    Layout(MessageLayout),
     /// Turns high contrast on or off.
     HighContrast(bool),
     /// Chooses the text size.
@@ -182,7 +202,8 @@ impl State {
         Self::default()
     }
 
-    /// Queues the reads of the three appearance settings.
+    /// Queues the reads of the three appearance settings, and the account read of the message
+    /// layout (all the account settings, one request).
     pub fn load(&mut self, outbox: &mut Vec<Command>) {
         for key in [THEME_KEY, HIGH_CONTRAST_KEY, FONT_SCALE_KEY] {
             let request = RequestId::next();
@@ -193,6 +214,12 @@ impl State {
                 level: SettingLevel::Device,
             }));
         }
+        let request = RequestId::next();
+        self.layout_reads.push(request);
+        outbox.push(Command::Settings(SettingsCmd::GetAll {
+            request,
+            level: SettingLevel::Account,
+        }));
     }
 
     /// Applies a core event: the answers to the loads, the changes of the settings, and the
@@ -208,12 +235,27 @@ impl State {
                 self.loads.retain(|load| load != request);
                 self.confirm(key, value.as_ref());
             }
+            Event::Settings(SettingsEvt::All {
+                request,
+                level: SettingLevel::Account,
+                values,
+            }) if self.layout_reads.contains(request) => {
+                self.layout_reads.retain(|read| read != request);
+                self.confirm_layout(values.get(LAYOUT_KEY));
+            }
             Event::Settings(SettingsEvt::Changed {
                 key,
                 level: SettingLevel::Device,
                 value,
             }) => {
                 self.confirm(key, value.as_ref());
+            }
+            Event::Settings(SettingsEvt::Changed {
+                key,
+                level: SettingLevel::Account,
+                value,
+            }) if key == LAYOUT_KEY => {
+                self.confirm_layout(value.as_ref());
             }
             Event::Settings(SettingsEvt::Done { request }) => {
                 self.pending.retain(|write| write.request != *request);
@@ -223,14 +265,15 @@ impl State {
                 ..
             } => {
                 self.loads.retain(|load| load != request);
+                self.layout_reads.retain(|read| read != request);
                 if let Some(index) = self
                     .pending
                     .iter()
                     .position(|write| write.request == *request)
                 {
                     let refused = self.pending.remove(index);
-                    let stored = self.confirmed.value_of(refused.key);
-                    self.prefs.apply(refused.key, Some(&stored));
+                    let stored = self.stored_value(refused.key);
+                    self.show(refused.key, Some(&stored));
                     self.save_failed = true;
                 }
             }
@@ -247,10 +290,40 @@ impl State {
         }
     }
 
+    /// Records the stored message layout, with the same rule as [`State::confirm`].
+    fn confirm_layout(&mut self, value: Option<&Value>) {
+        self.confirmed_layout = MessageLayout::from_setting(value);
+        if !self.pending.iter().any(|write| write.key == LAYOUT_KEY) {
+            self.layout = self.confirmed_layout;
+        }
+    }
+
+    /// The value the core stores for `key`, as this state holds it.
+    fn stored_value(&self, key: &str) -> Value {
+        if key == LAYOUT_KEY {
+            json!(self.confirmed_layout.key())
+        } else {
+            self.confirmed.value_of(key)
+        }
+    }
+
+    /// Shows the value of `key`. Returns whether the shown value changed.
+    fn show(&mut self, key: &str, value: Option<&Value>) -> bool {
+        if key == LAYOUT_KEY {
+            let layout = MessageLayout::from_setting(value);
+            let changed = layout != self.layout;
+            self.layout = layout;
+            changed
+        } else {
+            self.prefs.apply(key, value)
+        }
+    }
+
     /// Handles a message, queuing commands in `outbox`.
     pub fn update(&mut self, message: Message, outbox: &mut Vec<Command>) {
         match message {
             Message::Theme(mode) => self.choose(THEME_KEY, json!(mode_name(mode)), outbox),
+            Message::Layout(layout) => self.choose(LAYOUT_KEY, json!(layout.key()), outbox),
             Message::HighContrast(on) => self.choose(HIGH_CONTRAST_KEY, json!(on), outbox),
             Message::FontScale(FontScale(scale)) => {
                 self.choose(FONT_SCALE_KEY, scale_value(scale), outbox);
@@ -261,7 +334,7 @@ impl State {
     /// Applies a choice at once and queues its write. A choice that changes nothing queues
     /// nothing.
     fn choose(&mut self, key: &'static str, value: Value, outbox: &mut Vec<Command>) {
-        if !self.prefs.apply(key, Some(&value)) {
+        if !self.show(key, Some(&value)) {
             return;
         }
         self.save_failed = false;
@@ -270,7 +343,7 @@ impl State {
         outbox.push(Command::Settings(SettingsCmd::Set {
             request,
             key: key.to_owned(),
-            level: SettingLevel::Device,
+            level: level_of(key),
             value,
         }));
     }
@@ -288,6 +361,16 @@ impl State {
             (Mode::Light, theme_labels[1].as_str()),
             (Mode::Dark, theme_labels[2].as_str()),
         ];
+        let layout_labels = [
+            t!("w10-layout-group"),
+            t!("w10-layout-irc"),
+            t!("w10-layout-bubble"),
+        ];
+        let layouts = [
+            (MessageLayout::Group, layout_labels[0].as_str()),
+            (MessageLayout::Irc, layout_labels[1].as_str()),
+            (MessageLayout::Bubble, layout_labels[2].as_str()),
+        ];
         let sizes: Vec<FontScale> = FONT_SCALES.into_iter().map(FontScale).collect();
         // The dropdown has no label of its own: its placeholder is the heading's text, so the
         // field carries the name of the setting.
@@ -295,6 +378,8 @@ impl State {
         let mut items: Vec<Element<'_, Message>> = vec![
             heading(&tokens, t!("w6-user-settings-appearance-theme-title")),
             radio::radio_group(&themes, Some(self.prefs.mode), Message::Theme),
+            heading(&tokens, t!("w10-layout-title")),
+            radio::radio_group(&layouts, Some(self.layout), Message::Layout),
             toggle::toggle(
                 t!("w6-user-settings-appearance-high-contrast"),
                 self.prefs.high_contrast,
@@ -338,22 +423,53 @@ mod tests {
             .collect()
     }
 
-    /// The single write in `outbox`: its request, key and value.
-    fn only_set(outbox: &[Command]) -> (RequestId, String, Value) {
+    /// The single write of `level` in `outbox`: its request, key and value.
+    fn only_set_at(outbox: &[Command], level: SettingLevel) -> (RequestId, String, Value) {
         let sets: Vec<_> = outbox
             .iter()
             .filter_map(|command| match command {
                 Command::Settings(SettingsCmd::Set {
                     request,
                     key,
-                    level: SettingLevel::Device,
+                    level: written,
                     value,
-                }) => Some((*request, key.clone(), value.clone())),
+                }) if *written == level => Some((*request, key.clone(), value.clone())),
                 _ => None,
             })
             .collect();
         assert_eq!(sets.len(), 1, "{outbox:?}");
         sets.into_iter().next().expect("one write")
+    }
+
+    /// The single device write in `outbox`: its request, key and value.
+    fn only_set(outbox: &[Command]) -> (RequestId, String, Value) {
+        only_set_at(outbox, SettingLevel::Device)
+    }
+
+    /// The answer to the account read of the message layout: every account setting.
+    fn all_account(request: RequestId, values: &[(&str, Value)]) -> Event {
+        Event::Settings(SettingsEvt::All {
+            request,
+            level: SettingLevel::Account,
+            values: values
+                .iter()
+                .map(|(key, value)| ((*key).to_owned(), value.clone()))
+                .collect(),
+        })
+    }
+
+    /// The account read of the message layout queued by `load`.
+    fn layout_read_of(outbox: &[Command]) -> RequestId {
+        outbox
+            .iter()
+            .find_map(|command| match command {
+                Command::Settings(SettingsCmd::GetAll {
+                    request,
+                    level: SettingLevel::Account,
+                }) => Some(*request),
+                _ => None,
+            })
+            .expect("a layout read")
     }
 
     fn answer(request: RequestId, key: &str, value: Option<Value>) -> Event {
@@ -477,8 +593,169 @@ mod tests {
             Command::Settings(SettingsCmd::Get {
                 level: SettingLevel::Device,
                 ..
+            }) | Command::Settings(SettingsCmd::GetAll {
+                level: SettingLevel::Account,
+                ..
             })
         )));
+        // The message layout is read with the account settings, not with a Get.
+        layout_read_of(&outbox);
+    }
+
+    #[test]
+    fn layout_answer_sets_the_shown_layout() {
+        let mut state = State::new();
+        let mut outbox = Vec::new();
+        state.load(&mut outbox);
+        let read = layout_read_of(&outbox);
+
+        state.on_event(&all_account(read, &[(LAYOUT_KEY, json!("irc"))]));
+
+        assert_eq!(state.layout, MessageLayout::Irc);
+        assert_eq!(state.confirmed_layout, MessageLayout::Irc);
+        assert!(state.layout_reads.is_empty());
+    }
+
+    #[test]
+    fn layout_absent_or_unknown_is_group() {
+        let mut state = State::new();
+        let mut outbox = Vec::new();
+        state.load(&mut outbox);
+        let read = layout_read_of(&outbox);
+
+        state.on_event(&all_account(read, &[(LAYOUT_KEY, json!("compact"))]));
+        assert_eq!(state.layout, MessageLayout::Group);
+
+        let mut state = State::new();
+        let mut outbox = Vec::new();
+        state.load(&mut outbox);
+        let read = layout_read_of(&outbox);
+        state.on_event(&all_account(read, &[]));
+        assert_eq!(state.layout, MessageLayout::Group);
+    }
+
+    #[test]
+    fn layout_answer_from_other_read_is_ignored() {
+        let mut state = State::new();
+        let mut outbox = Vec::new();
+        state.load(&mut outbox);
+
+        state.on_event(&all_account(
+            RequestId::next(),
+            &[(LAYOUT_KEY, json!("bubble"))],
+        ));
+
+        assert_eq!(state.layout, MessageLayout::Group);
+    }
+
+    #[test]
+    fn choose_layout_sends_account_set() {
+        let mut state = State::new();
+        let mut outbox = Vec::new();
+
+        state.update(Message::Layout(MessageLayout::Bubble), &mut outbox);
+
+        assert_eq!(state.layout, MessageLayout::Bubble);
+        let (_, key, value) = only_set_at(&outbox, SettingLevel::Account);
+        assert_eq!(key, LAYOUT_KEY);
+        assert_eq!(value, json!("bubble"));
+        assert!(outbox.iter().all(|command| !matches!(
+            command,
+            Command::Settings(SettingsCmd::Set {
+                level: SettingLevel::Device,
+                ..
+            })
+        )));
+    }
+
+    #[test]
+    fn same_layout_choice_sends_nothing() {
+        let mut state = State::new();
+        let mut outbox = Vec::new();
+
+        state.update(Message::Layout(MessageLayout::Group), &mut outbox);
+
+        assert!(outbox.is_empty());
+        assert!(state.pending.is_empty());
+    }
+
+    #[test]
+    fn layout_set_error_restores_previous() {
+        let mut state = State::new();
+        let mut outbox = Vec::new();
+        state.update(Message::Layout(MessageLayout::Irc), &mut outbox);
+        let (request, _, _) = only_set_at(&outbox, SettingLevel::Account);
+
+        state.on_event(&Event::Error {
+            area: Area::Settings,
+            request: Some(request),
+            kind: ErrorKind::Forbidden,
+        });
+
+        assert_eq!(state.layout, MessageLayout::Group);
+        assert!(state.save_failed);
+        assert!(state.pending.is_empty());
+    }
+
+    #[test]
+    fn layout_refusal_before_read_restores_stored_value() {
+        let mut state = State::new();
+        let mut outbox = Vec::new();
+        state.load(&mut outbox);
+        let read = layout_read_of(&outbox);
+        state.update(Message::Layout(MessageLayout::Irc), &mut outbox);
+        let (write, _, _) = only_set_at(&outbox, SettingLevel::Account);
+
+        // The stored layout arrives while the choice is still being written.
+        state.on_event(&all_account(read, &[(LAYOUT_KEY, json!("bubble"))]));
+        assert_eq!(state.layout, MessageLayout::Irc);
+
+        state.on_event(&Event::Error {
+            area: Area::Settings,
+            request: Some(write),
+            kind: ErrorKind::Forbidden,
+        });
+        assert_eq!(state.layout, MessageLayout::Bubble);
+        assert!(state.save_failed);
+    }
+
+    #[test]
+    fn layout_changed_elsewhere_is_shown_when_nothing_is_pending() {
+        let mut state = State::new();
+
+        state.on_event(&Event::Settings(SettingsEvt::Changed {
+            key: LAYOUT_KEY.to_owned(),
+            level: SettingLevel::Account,
+            value: Some(json!("irc")),
+        }));
+        assert_eq!(state.layout, MessageLayout::Irc);
+
+        state.on_event(&Event::Settings(SettingsEvt::Changed {
+            key: LAYOUT_KEY.to_owned(),
+            level: SettingLevel::Account,
+            value: None,
+        }));
+        assert_eq!(state.layout, MessageLayout::Group);
+    }
+
+    #[test]
+    fn layout_value_after_choice_keeps_choice() {
+        let mut state = State::new();
+        let mut outbox = Vec::new();
+        state.update(Message::Layout(MessageLayout::Bubble), &mut outbox);
+        let (write, _, _) = only_set_at(&outbox, SettingLevel::Account);
+
+        state.on_event(&Event::Settings(SettingsEvt::Changed {
+            key: LAYOUT_KEY.to_owned(),
+            level: SettingLevel::Account,
+            value: Some(json!("irc")),
+        }));
+        assert_eq!(state.layout, MessageLayout::Bubble);
+        assert_eq!(state.confirmed_layout, MessageLayout::Irc);
+
+        state.on_event(&Event::Settings(SettingsEvt::Done { request: write }));
+        assert_eq!(state.layout, MessageLayout::Bubble);
+        assert!(state.pending.is_empty());
     }
 
     #[test]

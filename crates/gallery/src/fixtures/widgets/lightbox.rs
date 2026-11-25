@@ -28,6 +28,7 @@ pub fn picture() -> Picture {
         declared: Some((WIDTH, HEIGHT)),
         blurhash: Some(BLURHASH.to_owned()),
         preview: None,
+        forward: None,
     }
 }
 

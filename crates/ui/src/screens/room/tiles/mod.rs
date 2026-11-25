@@ -17,6 +17,7 @@ mod media;
 mod message;
 mod notice;
 mod poll;
+mod quote_card;
 mod rich;
 mod state;
 mod summary;
@@ -39,8 +40,8 @@ use lattice_core::api::media::MediaRef;
 use lattice_core::api::session::SessionCmd;
 use lattice_core::api::timeline::{
     EventItem, EventKey, FileInfo as CoreFileInfo, LiveLocationInfo, MembershipKind, MessageKind,
-    SendState, TimelineCmd, TimelineContent, TimelineItem, TimelineItemId, TimelineItemKind,
-    VirtualItem,
+    SendState, TimelineCmd, TimelineContent, TimelineEvt, TimelineItem, TimelineItemId,
+    TimelineItemKind, VirtualItem,
 };
 use lattice_core::api::{Command, Event, EventId, RequestId, RoomId};
 
@@ -48,18 +49,20 @@ use crate::app;
 use crate::display_prefs::DisplayPrefs;
 use crate::extensions::{ExtCtx, Extensions, TileTarget};
 use crate::screens::extras::streamer;
+use crate::screens::message_dialogs::MessageRef;
 use crate::screens::room;
 use crate::screens::room::jump;
 use crate::t;
 use crate::theme::{self, Tokens};
 use crate::widgets::button;
+use crate::widgets::icon::{Icon, icon};
 use crate::widgets::media::audio_tile::audio_tile;
 use crate::widgets::media::blurhash::placeholder as blurhash_placeholder;
 use crate::widgets::media::file_tile::{FileInfo, file_tile};
 use crate::widgets::media::image;
 use crate::widgets::media::lightbox::Picture;
 use crate::widgets::media::video_player::{SharedPlayer, VideoClip};
-use crate::widgets::media::video_tile::video_tile_with_frame;
+use crate::widgets::media::video_tile::{format_duration, video_tile_with_frame};
 use crate::widgets::media::voice_tile::{VoiceProgress, voice_tile};
 use crate::widgets::menu::{Item, Menu, menu_button};
 use crate::widgets::rich_text::{Doc, Look};
@@ -90,6 +93,12 @@ pub struct State {
     maps: map::Maps,
     /// The link previews under the messages.
     previews: link_preview::Previews,
+    /// The quoted messages under the messages that link to an event (the MessageLinkPreviews
+    /// mod). Kept by `clear`, which drops the answers of the previous room's rows.
+    quotes: quote_card::Quotes,
+    /// Whether the quote cards are on (the MessageLinkPreviews mod), set by the room view or the
+    /// thread. Kept by `clear`.
+    quote_links: bool,
     /// The room's answer on link previews: `None` until the room settings (or their error) are
     /// known, and no preview is asked before. Reset by `clear`.
     room_previews: Option<bool>,
@@ -137,6 +146,15 @@ const MOTION_TICK: Duration = Duration::from_millis(20);
 
 /// The opacity of the canvas colour laid over a message whose redaction is being sent.
 const PENDING_REDACTION_VEIL: f32 = 0.5;
+
+/// The size, in pixels, a video without a poster is drawn at when its size is not declared.
+const VIDEO_PLACEHOLDER_FALLBACK: (u32, u32) = (320, 180);
+
+/// The largest frame, in logical pixels, of a video placeholder (see [`video_placeholder`]).
+const VIDEO_PLACEHOLDER_MAX: (f32, f32) = (360.0, 360.0);
+
+/// Glyph size of the play mark of a video placeholder (logical px).
+const VIDEO_PLACEHOLDER_PLAY: f32 = 32.0;
 
 /// The percent of an upload of `sent` out of `total` bytes. 100 only once everything is sent;
 /// before that at most 99, so a finished upload shows 100 only when its last byte is sent. 0 for
@@ -263,6 +281,9 @@ pub enum Message {
     Map(map::MapMsg),
     /// A message of the link previews (close, show the others, picture decodes).
     Preview(link_preview::Message),
+    /// A click on a quote card: the room and the event it quotes. The room view or the thread
+    /// opens it before it reaches the tiles.
+    Quote(RoomId, EventId),
     /// A click on a poll answer: the vote is sent to the core.
     Poll(poll::Message),
     /// Opens (`Some`, with the timestamp of the day separator) or closes (`None`) the jump menu
@@ -351,6 +372,8 @@ impl State {
             Message::Preview(message) => {
                 return self.previews.update(message).map(Message::Preview);
             }
+            // The room view or the thread opens the quoted event before it reaches the tiles.
+            Message::Quote(..) => {}
             Message::Poll(poll::Message::Vote { poll, answers }) => self.vote(poll, answers),
             Message::DayMenu(open) => self.day_menu = open,
             // The room view (or the thread) takes the choice before it reaches the tiles, and
@@ -430,14 +453,20 @@ impl State {
                 self.maps.on_evt(evt).map(Message::Map),
                 self.previews.on_evt(evt).map(Message::Preview),
             ]),
+            Event::Timeline(TimelineEvt::Quote { request, preview }) => {
+                self.quotes.on_quote(request, preview);
+                Task::none()
+            }
             Event::Error {
                 request: Some(request),
+                kind,
                 ..
             } => {
                 // A vote the core could not send is no longer shown as the user's choice.
                 self.votes.retain(|_, vote| vote.request != *request);
                 self.emoji.on_error(request);
                 self.maps.on_error(request);
+                self.quotes.on_error(request, kind);
                 Task::batch([
                     self.media.on_error(request),
                     self.previews.on_error(request).map(Message::Preview),
@@ -451,7 +480,15 @@ impl State {
     pub fn take_outbox(&mut self) -> Vec<Command> {
         let mut commands = std::mem::take(&mut self.outbox);
         commands.extend(self.previews.take_outbox());
+        commands.extend(self.quotes.take_outbox());
         commands
+    }
+
+    /// Tells the tiles whether the quote cards are on (the MessageLinkPreviews mod). Kept by
+    /// `clear`.
+    pub fn set_quote_links(&mut self, on: bool) {
+        self.quote_links = on;
+        self.quotes.set_enabled(on);
     }
 
     /// Tells the tiles the room's answer on link previews: `allowed` is false when the room
@@ -464,6 +501,7 @@ impl State {
     /// Tells the tiles whether the room is encrypted: its previews follow the E2EE setting.
     pub fn set_encrypted(&mut self, encrypted: bool) {
         self.encrypted = encrypted;
+        self.quotes.set_into_encrypted(encrypted);
         self.previews.set_enabled(self.previews_on());
     }
 
@@ -482,10 +520,13 @@ impl State {
         let thread = self.thread.clone();
         let prefs = self.prefs;
         let blur = self.blur;
+        let quote_links = self.quote_links;
         // The inline players are stopped before the pictures are dropped with the rest.
         self.media.stop_inline();
         let mut previews = std::mem::take(&mut self.previews);
         previews.clear_room();
+        let mut quotes = std::mem::take(&mut self.quotes);
+        quotes.clear_room();
         let mut maps = std::mem::take(&mut self.maps);
         maps.clear_room();
         *self = Self {
@@ -493,7 +534,9 @@ impl State {
             thread,
             prefs,
             blur,
+            quote_links,
             previews,
+            quotes,
             maps,
             ..Self::default()
         };
@@ -621,6 +664,7 @@ impl State {
         self.continuations = message::continuations(shown());
         self.hidden = hidden;
         self.previews.sync(items, self.previews_on());
+        self.quotes.sync(items, self.quote_links);
         // An upload ends with its local echo: its progress is kept while the echo is sending.
         if !self.uploads.is_empty() {
             let sending: HashSet<&EventKey> = items
@@ -762,6 +806,10 @@ impl State {
                 if let Some(cards) = self.previews.view(&item.id, tokens, self.blur) {
                     body = column![body, cards].into();
                 }
+                // The quoted messages go after the link cards: the text of a quote is not blurred.
+                if let Some(quotes) = self.quotes.view(&item.id, self.room.as_ref(), tokens) {
+                    body = column![body, quotes].into();
+                }
                 let body = body.map(wrap);
                 let upload = self.upload(&event.key);
                 let main = message::view(
@@ -840,7 +888,7 @@ impl State {
                     tokens,
                 )
             }
-            // A video without a poster has no picture: it is drawn as a file.
+            // A video without a poster is drawn as a placeholder frame, and a click plays it.
             MessageKind::Video(info) => match self.media.view(&item.id) {
                 Some(poster) if self.is_blurred(item, event) => blurred_frame(
                     poster.frame_size(),
@@ -857,11 +905,15 @@ impl State {
                         on_play,
                     )
                 }
-                None => file_row(
-                    &info.file,
-                    &message.body,
-                    downloadable.then_some(&event.key),
-                ),
+                None => {
+                    let on_play = downloadable.then(|| Message::OpenVideo(event.key.clone()));
+                    video_placeholder(
+                        info.width.zip(info.height),
+                        info.duration_ms.map(Duration::from_millis),
+                        on_play,
+                        tokens,
+                    )
+                }
             },
             MessageKind::File(info) => {
                 file_row(info, &message.body, downloadable.then_some(&event.key))
@@ -923,9 +975,24 @@ impl State {
                     .media
                     .view(&item.id)
                     .and_then(image::ImageView::preview);
+                picture.forward = self.forward_of(event);
                 Some(picture)
             }
             _ => None,
+        })
+    }
+
+    /// The message a forward of `event` sends: its room, its event and, in a thread, the thread
+    /// root. `None` for a local echo, which the server does not know yet, and before the room of
+    /// the timeline is known.
+    fn forward_of(&self, event: &EventItem) -> Option<MessageRef> {
+        let EventKey::Remote(id) = &event.key else {
+            return None;
+        };
+        Some(MessageRef {
+            room: self.room.clone()?,
+            event: id.clone(),
+            thread: self.thread.clone(),
         })
     }
 
@@ -980,6 +1047,7 @@ pub fn lightbox_of(event: &EventItem) -> Option<Picture> {
         declared,
         blurhash,
         preview: None,
+        forward: None,
     })
 }
 
@@ -1099,6 +1167,66 @@ fn blurred_frame<'a>(
         .padding(0)
         .style(|_: &iced::Theme, _| iced::widget::button::Style::default())
         .into()
+}
+
+/// The frame a video without a poster is drawn in, when its size is `declared` (pixels): the
+/// declared size scaled down to fit, else 16:9. A dark block with a play mark, and the duration
+/// in its corner when it is known. The block is a button sending `on_play` when given.
+fn video_placeholder<'a>(
+    declared: Option<(u32, u32)>,
+    duration: Option<Duration>,
+    on_play: Option<Message>,
+    tokens: &Tokens,
+) -> Element<'a, Message> {
+    let size = image::fit(
+        declared.unwrap_or(VIDEO_PLACEHOLDER_FALLBACK),
+        VIDEO_PLACEHOLDER_MAX,
+    );
+    let colours = &tokens.colors;
+    let fill = colours.bg_action_primary_rest;
+    let on_fill = colours.text_on_solid_primary;
+    let radius = tokens.radius.md;
+    let mark: Element<'a, Message> =
+        container(icon::<Message>(Icon::Play, VIDEO_PLACEHOLDER_PLAY, on_fill))
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .align_x(Horizontal::Center)
+            .align_y(Vertical::Center)
+            .into();
+    let mut layers: Vec<Element<'a, Message>> = vec![mark];
+    if let Some(duration) = duration {
+        let label = container(
+            text(format_duration(duration))
+                .size(tokens.font.size_body_sm)
+                .color(on_fill),
+        )
+        .padding(tokens.space.x2)
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .align_x(Horizontal::Right)
+        .align_y(Vertical::Bottom);
+        layers.push(label.into());
+    }
+    let frame = container(stack(layers))
+        .width(Length::Fixed(size.0))
+        .height(Length::Fixed(size.1))
+        .clip(true)
+        .style(move |_: &iced::Theme| container::Style {
+            background: Some(Background::Color(fill)),
+            border: Border {
+                radius: radius.into(),
+                ..Border::default()
+            },
+            ..container::Style::default()
+        });
+    match on_play {
+        Some(message) => iced::widget::button(frame)
+            .on_press(message)
+            .padding(0)
+            .style(|_: &iced::Theme, _| iced::widget::button::Style::default())
+            .into(),
+        None => frame.into(),
+    }
 }
 
 /// The file tile of a file: its name from the event, else `fallback`, and its size. The

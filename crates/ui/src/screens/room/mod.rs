@@ -288,6 +288,8 @@ pub enum Intent {
     Reply(EventKey),
     /// Edit one of the user's events (the composer is 6.5a).
     Edit(EventKey),
+    /// Quote a message in the composer: the text is already quoted (`> ` per line).
+    Quote(String),
     /// Save a file of the timeline under `name` (the save dialog is the app's).
     SaveMedia {
         /// The file.
@@ -314,6 +316,9 @@ pub enum Intent {
     OpenThread(EventId),
     /// A permalink was clicked (a pill or a link to an event): the app routes it.
     OpenPermalink(String),
+    /// Open an event of another room than the open one (a quote card of the MessageLinkPreviews
+    /// mod): the app opens the room at the event.
+    OpenEvent(RoomId, EventId),
     /// Forward the message (the forward dialog).
     Forward(MessageRef),
     /// Show the original JSON of the event (the source dialog).
@@ -655,6 +660,11 @@ impl State {
     /// BlurMedia mod, for this room).
     pub fn set_blur(&mut self, on: bool) {
         self.tiles.set_blur(on);
+    }
+
+    /// Tells the timeline whether its quote cards are on (the MessageLinkPreviews mod).
+    pub fn set_quote_links(&mut self, on: bool) {
+        self.tiles.set_quote_links(on);
     }
 
     /// Sets the live share bar of the open room, from the live shares the app runs (`None` when
@@ -1156,6 +1166,7 @@ impl State {
                     actions::Intent::Reply(key) => Intent::Reply(key),
                     actions::Intent::OpenThread(root) => Intent::OpenThread(root),
                     actions::Intent::Edit(key) => Intent::Edit(key),
+                    actions::Intent::Quote(text) => Intent::Quote(text),
                     actions::Intent::Forward(message) => Intent::Forward(message),
                     actions::Intent::ViewSource(message) => Intent::ViewSource(message),
                     actions::Intent::EditHistory(message) => Intent::EditHistory(message),
@@ -1237,6 +1248,15 @@ impl State {
             Message::Tile(tiles::Message::OpenPermalink(url)) => {
                 self.intents.push(Intent::OpenPermalink(url));
                 Task::none()
+            }
+            // A quote of the open room jumps in place; a quote of another room is opened by the app.
+            Message::Tile(tiles::Message::Quote(room, event)) => {
+                if self.current() == Some(&room) {
+                    self.jump_to(room, event)
+                } else {
+                    self.intents.push(Intent::OpenEvent(room, event));
+                    Task::none()
+                }
             }
             Message::Tile(tiles::Message::Decoration(tiles::decorations::Message::OpenThread(
                 root,

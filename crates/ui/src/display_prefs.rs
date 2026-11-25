@@ -18,9 +18,48 @@ use lattice_core::api::settings::{
     URL_PREVIEWS_E2EE, USE_MARKDOWN,
 };
 
+/// The account setting that holds the message layout, by its key.
+pub const LAYOUT_KEY: &str = "layout";
+
+/// How the messages of a timeline are drawn: the grouped layout (the default), the IRC layout
+/// (one line per message, the name in a column) or the bubbles (each message in its own bubble).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum MessageLayout {
+    /// Modern: the avatars and the names of the runs of messages.
+    #[default]
+    Group,
+    /// IRC: one line per message, the sender's name in a fixed column.
+    Irc,
+    /// Message bubbles: each message in a rounded bubble, our own on the right.
+    Bubble,
+}
+
+impl MessageLayout {
+    /// The layout a value of the `layout` setting stands for. Any other value, and an absent one,
+    /// is the grouped layout.
+    pub fn from_setting(value: Option<&serde_json::Value>) -> Self {
+        match value.and_then(serde_json::Value::as_str) {
+            Some("irc") => Self::Irc,
+            Some("bubble") => Self::Bubble,
+            _ => Self::Group,
+        }
+    }
+
+    /// The value the `layout` setting holds for this layout.
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Group => "group",
+            Self::Irc => "irc",
+            Self::Bubble => "bubble",
+        }
+    }
+}
+
 /// The display and composer switches, one field per account or device setting.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DisplayPrefs {
+    /// How the messages are drawn (an account setting, see [`LAYOUT_KEY`]).
+    pub layout: MessageLayout,
     /// 12-hour timestamps instead of 24-hour.
     pub twelve_hour_timestamps: bool,
     /// Every message shows its time, not only the first of a run.
@@ -91,6 +130,7 @@ impl Default for DisplayPrefs {
     /// Each switch at the default of its setting.
     fn default() -> Self {
         Self {
+            layout: MessageLayout::default(),
             twelve_hour_timestamps: TWELVE_HOUR_TIMESTAMPS.default,
             always_show_timestamps: ALWAYS_SHOW_TIMESTAMPS.default,
             show_join_leaves: SHOW_JOIN_LEAVES.default,
@@ -195,6 +235,7 @@ impl DisplayPrefs {
         for (setting, field) in SETTINGS {
             *field(self) = setting.read(values.get(setting.key));
         }
+        self.layout = MessageLayout::from_setting(values.get(LAYOUT_KEY));
     }
 
     /// Reads the device switches (the link previews) from the settings of this device. Absent keys
@@ -206,9 +247,13 @@ impl DisplayPrefs {
     }
 
     /// Applies one changed account setting. Returns `true` when `key` is one of the account
-    /// switches (the value read, the default when `value` is absent). Other keys, the device ones
-    /// included, change nothing and return `false`.
+    /// switches (the value read, the default when `value` is absent). The layout key is one of them.
+    /// Other keys, the device ones included, change nothing and return `false`.
     pub fn apply(&mut self, key: &str, value: Option<&serde_json::Value>) -> bool {
+        if key == LAYOUT_KEY {
+            self.layout = MessageLayout::from_setting(value);
+            return true;
+        }
         let Some((setting, field)) = SETTINGS.iter().find(|(setting, _)| setting.key == key) else {
             return false;
         };
@@ -469,6 +514,83 @@ mod tests {
         let mut values = BTreeMap::new();
         values.insert(SHOW_CHAT_EFFECTS.key.to_owned(), serde_json::json!(false));
         assert!(!DisplayPrefs::from_values(&values).show_chat_effects);
+    }
+
+    #[test]
+    fn message_layout_parses_the_three_values() {
+        assert_eq!(
+            MessageLayout::from_setting(Some(&serde_json::json!("group"))),
+            MessageLayout::Group
+        );
+        assert_eq!(
+            MessageLayout::from_setting(Some(&serde_json::json!("irc"))),
+            MessageLayout::Irc
+        );
+        assert_eq!(
+            MessageLayout::from_setting(Some(&serde_json::json!("bubble"))),
+            MessageLayout::Bubble
+        );
+    }
+
+    #[test]
+    fn message_layout_unknown_or_absent_is_group() {
+        assert_eq!(MessageLayout::from_setting(None), MessageLayout::Group);
+        assert_eq!(
+            MessageLayout::from_setting(Some(&serde_json::json!("compact"))),
+            MessageLayout::Group
+        );
+        assert_eq!(
+            MessageLayout::from_setting(Some(&serde_json::json!(true))),
+            MessageLayout::Group
+        );
+        assert_eq!(MessageLayout::default(), MessageLayout::Group);
+    }
+
+    #[test]
+    fn message_layout_key_round_trips_through_from_setting() {
+        for layout in [
+            MessageLayout::Group,
+            MessageLayout::Irc,
+            MessageLayout::Bubble,
+        ] {
+            let value = serde_json::json!(layout.key());
+            assert_eq!(MessageLayout::from_setting(Some(&value)), layout);
+        }
+    }
+
+    #[test]
+    fn layout_is_read_from_the_account_and_applied() {
+        let mut values = BTreeMap::new();
+        values.insert(LAYOUT_KEY.to_owned(), serde_json::json!("irc"));
+        assert_eq!(
+            DisplayPrefs::from_values(&values).layout,
+            MessageLayout::Irc
+        );
+        assert_eq!(
+            DisplayPrefs::from_values(&BTreeMap::new()).layout,
+            MessageLayout::Group
+        );
+
+        let mut prefs = DisplayPrefs::default();
+        assert!(prefs.apply(LAYOUT_KEY, Some(&serde_json::json!("bubble"))));
+        assert_eq!(prefs.layout, MessageLayout::Bubble);
+        assert!(prefs.apply(LAYOUT_KEY, None));
+        assert_eq!(prefs.layout, MessageLayout::Group);
+
+        // The layout is an account key, not a device one.
+        assert!(!prefs.apply_device(LAYOUT_KEY, Some(&serde_json::json!("irc"))));
+        assert_eq!(prefs.layout, MessageLayout::Group);
+    }
+
+    #[test]
+    fn account_values_set_the_layout() {
+        let mut prefs = DisplayPrefs::default();
+        let mut values = BTreeMap::new();
+        values.insert(LAYOUT_KEY.to_owned(), serde_json::json!("bubble"));
+        prefs.set_account_values(&values);
+        assert_eq!(prefs.layout, MessageLayout::Bubble);
+        prefs.set_account_values(&BTreeMap::new());
+        assert_eq!(prefs.layout, MessageLayout::Group);
     }
 
     #[test]

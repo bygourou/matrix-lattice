@@ -59,3 +59,6 @@ w10-unmute-room = Niet dempen
 w10-spaces-mark-all-read = Alles markeren als gelezen
 w10-text-replace-delete = Verwijderen
 w10-text-replace-add = Toevoegen
+w10-layout-title = Berichtlayout
+w10-layout-group = Modern
+w10-layout-bubble = Berichtenbubbels

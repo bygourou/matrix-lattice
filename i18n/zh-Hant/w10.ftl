@@ -63,3 +63,6 @@ w10-unmute-room = 解除靜音
 w10-spaces-mark-all-read = 全部標示為已讀
 w10-text-replace-delete = 刪除
 w10-text-replace-add = 新增
+w10-layout-title = 訊息佈局
+w10-layout-group = 現代
+w10-layout-bubble = 訊息泡泡

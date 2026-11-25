@@ -55,3 +55,6 @@ w10-unmute-room = ຍົກເລີກປິດສຽງ
 w10-spaces-mark-all-read = ໝາຍທັງໝົດວ່າອ່ານແລ້ວ
 w10-text-replace-delete = ລຶບ
 w10-text-replace-add = ຕື່ມ
+w10-layout-title = ຮູບແບບຂໍ້ຄວາມ
+w10-layout-group = ທັນສະໄຫມ
+w10-layout-bubble = ຟອງຂໍ້ຄວາມ

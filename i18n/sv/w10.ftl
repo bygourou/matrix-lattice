@@ -66,3 +66,6 @@ w10-unmute-room = Avtysta
 w10-spaces-mark-all-read = Markera alla som lästa
 w10-text-replace-delete = Radera
 w10-text-replace-add = Lägg till
+w10-layout-title = Meddelandearrangemang
+w10-layout-group = Modernt
+w10-layout-bubble = Meddelandebubblor

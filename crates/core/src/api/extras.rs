@@ -49,11 +49,13 @@ pub enum FeatureId {
     /// Replace the text of the messages sent with the account's rules (plain text or regular
     /// expression), just before they are sent.
     TextReplace,
+    /// Show the quoted message under a message that links to an event of a joined room.
+    MessageLinkPreviews,
 }
 
 impl FeatureId {
     /// Every feature, in the order the UI lists them.
-    pub const ALL: [FeatureId; 18] = [
+    pub const ALL: [FeatureId; 19] = [
         FeatureId::HideRoom,
         FeatureId::PinRooms,
         FeatureId::RoomListSections,
@@ -72,6 +74,7 @@ impl FeatureId {
         FeatureId::StreamerMode,
         FeatureId::TimedMute,
         FeatureId::TextReplace,
+        FeatureId::MessageLinkPreviews,
     ];
 
     /// The stable key of the feature, as stored on disk.
@@ -95,6 +98,7 @@ impl FeatureId {
             Self::StreamerMode => "streamer-mode",
             Self::TimedMute => "timed-mute",
             Self::TextReplace => "text-replace",
+            Self::MessageLinkPreviews => "message-link-previews",
         }
     }
 

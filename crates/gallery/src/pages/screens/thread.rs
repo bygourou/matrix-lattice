@@ -101,6 +101,7 @@ impl ThreadPage {
                 Intent::JumpTo(event) => format!("intent: jump to {}", event.as_str()),
                 Intent::Reply(key) => format!("intent: reply {key:?}"),
                 Intent::Edit(key) => format!("intent: edit {key:?}"),
+                Intent::Quote(text) => format!("intent: quote {} bytes", text.len()),
                 Intent::Forward(message) => {
                     format!("intent: forward {}", message.event.as_str())
                 }
@@ -117,6 +118,9 @@ impl ThreadPage {
                     format!("intent: edit poll {}", message.event.as_str())
                 }
                 Intent::JumpByChoice(choice) => format!("intent: jump by {choice:?}"),
+                Intent::OpenEvent(room, event) => {
+                    format!("intent: open event {} in {}", event.as_str(), room.as_str())
+                }
                 Intent::Report { message, .. } => {
                     format!("intent: report {}", message.event.as_str())
                 }

@@ -439,6 +439,8 @@ w11-explore-rooms-join-failed = Impossible de rejoindre ce salon. Réessayez.
 w11-explore-rooms-search-failed = Impossible de rechercher. Réessayez.
 w11-user-menu = Menu utilisateur
 w11-lightbox-fit = Ajuster
+w11-lightbox-rotate-left = Pivoter à gauche
+w11-lightbox-rotate-right = Pivoter à droite
 w11-lightbox-failed = Cette image n’a pas pu être chargée.
 
 ## Lieux (F53)
@@ -499,6 +501,8 @@ w11-receipts-seen-by = Vu par { $users }
 w11-composer-edit-attachments = Retirez les fichiers joints pour modifier ce message.
 w11-composer-save = Enregistrer
 w11-actions-react = Réagir
+w11-actions-remove-reason = Motif (facultatif)
+w11-actions-quote = Citer
 w11-reaction-picker-title = Ajouter une réaction
 w11-devtools-send-account-data = Envoyer des données de compte
 w11-devtools-state-empty = Ce salon n’a aucun événement d’état.

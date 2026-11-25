@@ -1846,6 +1846,7 @@ impl App {
         // composers hold now. Its decorations are set in this same flush.
         tasks.extend(self.sync_autocorrect());
         self.sync_blur_media();
+        self.sync_quote_links();
         self.sync_streamer_mode();
         self.sync_ghost_mode();
         for intent in self.extras.take_intents() {
@@ -2110,6 +2111,7 @@ impl App {
             }
             Intent::OpenNotifications => self.open_notifications(),
             Intent::OpenPermalink(link) => self.open_permalink(&link),
+            Intent::OpenEvent(room, event) => self.open_event(room, event),
             Intent::UploadFiles(paths) => read_files(paths),
             Intent::Reply(key) => match self.room.event(&key) {
                 Some(event) => self.composer.reply_to(event).map(Message::Composer),
@@ -2119,6 +2121,7 @@ impl App {
                 Some(event) => self.composer.edit(event).map(Message::Composer),
                 None => Task::none(),
             },
+            Intent::Quote(text) => self.composer.quote(&text).map(Message::Composer),
             Intent::SaveMedia { source, name } => self.save_media(source, name),
             Intent::OpenImage(picture) => self.open_lightbox(picture),
             Intent::OpenVideo(clip) => self.open_video(clip),
@@ -2687,6 +2690,21 @@ impl App {
                 }
                 None => Task::none(),
             },
+            // The forward dialog does not open over another overlay: the lightbox closes first.
+            lightbox::Message::Forward => {
+                let forward = self
+                    .lightbox
+                    .as_ref()
+                    .and_then(|lightbox| lightbox.picture().forward.clone());
+                match forward {
+                    Some(message) => {
+                        let closed = self.route(Message::CloseOverlay);
+                        self.forward_message(message);
+                        closed
+                    }
+                    None => Task::none(),
+                }
+            }
             message => {
                 if let Some(lightbox) = &mut self.lightbox {
                     lightbox.update(message);
@@ -2904,6 +2922,7 @@ impl App {
                 Some(room) => self.room.jump_to(room, event).map(Message::Room),
                 None => Task::none(),
             },
+            Intent::OpenEvent(room, event) => self.open_event(room, event),
             Intent::JumpByChoice(choice) => self
                 .room
                 .jump_by_choice(choice, now_ms(), &local_zone())
@@ -2946,6 +2965,10 @@ impl App {
                     .map(Message::ThreadComposer),
                 None => Task::none(),
             },
+            Intent::Quote(text) => self
+                .thread_composer
+                .quote(&text)
+                .map(Message::ThreadComposer),
         }
     }
 
@@ -3146,6 +3169,14 @@ impl App {
         let blur = self.extras.blur_media(self.room.is_direct());
         self.room.set_blur(blur);
         self.thread.set_blur(blur);
+    }
+
+    /// Tells the room and thread timelines whether their quote cards are on: the
+    /// MessageLinkPreviews mod is on.
+    fn sync_quote_links(&mut self) {
+        let on = self.extras.message_link_previews_on();
+        self.room.set_quote_links(on);
+        self.thread.set_quote_links(on);
     }
 
     /// Tells the avatars and the screens whether the streamer mode hides the names, the avatars
@@ -8463,6 +8494,7 @@ mod tests {
     /// A picture of the timeline with the full file of `media_ref()`, named `name`.
     fn picture(name: &str) -> Picture {
         Picture {
+            forward: None,
             source: media_ref(),
             name: name.to_owned(),
             sender: "Alice".to_owned(),

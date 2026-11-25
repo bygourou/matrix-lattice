@@ -42,3 +42,6 @@ w10-unmute-room = Atšaukti nutildymą
 w10-spaces-mark-all-read = Pažymėti viską kaip perskaitytą
 w10-text-replace-delete = Ištrinti
 w10-text-replace-add = Pridėti
+w10-layout-title = Žinutės išdėstymas
+w10-layout-group = Modernus
+w10-layout-bubble = Žinučių burbulai

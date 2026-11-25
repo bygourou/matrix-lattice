@@ -63,3 +63,6 @@ w10-unmute-room = ミュート解除
 w10-spaces-mark-all-read = 全て既読にする
 w10-text-replace-delete = 削除
 w10-text-replace-add = 追加
+w10-layout-title = メッセージのレイアウト
+w10-layout-group = モダン
+w10-layout-bubble = 吹き出し

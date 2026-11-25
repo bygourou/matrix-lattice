@@ -64,3 +64,6 @@ w10-unmute-room = Povolit
 w10-spaces-mark-all-read = Označit vše jako přečtené
 w10-text-replace-delete = Smazat
 w10-text-replace-add = Přidat
+w10-layout-title = Zobrazení zpráv
+w10-layout-group = Moderní
+w10-layout-bubble = Bubliny zpráv
