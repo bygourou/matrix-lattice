@@ -5,7 +5,12 @@ Per-workstream detail lives in the session notes folder (w10-open-points.md, w8-
 
 ## Next dispatch candidates
 1. W8 8.1b part 2: run the haiku-reviewer pass first (committed without review). Then 8.2 media, 8.3-B E2EE, 8.4 call UI, 8.5/8.6.
-2. W11 audit 3b batch 1 (room settings Save dirty state, Invite placement in room info and People, Copy user ID, session Verify, login hint, phone removal), then batch 2 (header ellipsis, chat export scope, room row pin/move).
+2. W11 audit 3b batch 1 (room settings Save dirty state, Invite placement in room info and People, Copy user ID, session Verify, login hint, phone removal), then batch 2 (header ellipsis, chat export scope, room row pin/move). Pointers:
+   - Save dirty: copy the account name pattern (`account.rs` `changed` check + guard in `save_name`) into `room_settings/general.rs` for name and topic.
+   - Session Verify: core has only `CryptoCmd::RequestVerification { user: None }` (all own devices), so the button opens `Entry::VerifyDevice`; no per-device request.
+   - Phone removal: core `SessionCmd::RemoveThreepid` already maps Msisdn; only the email-only UI in `account.rs` needs generalising.
+   - Header "D…" at 1024x700 with the right panel open: recheck at runtime first (`room/header.rs` + `widgets/ellipsis.rs`).
+   - Room row pin/move-to-space is in `room_list/context_menu.rs` (W10 area).
 3. W10: wave 6 has no tasks left. Candidates: close the 6.7b unmasked spots, then bigger items (multi-account, chat export).
 
 ## Decisions needed from Em
@@ -15,7 +20,10 @@ Per-workstream detail lives in the session notes folder (w10-open-points.md, w8-
 
 ## Known gaps
 - Calls: no call UI before 8.4; a muted room still rings; ring after a gappy sync ends only at expiry (<= 120 s); laptop sleep > 20 s drops membership.
-- Chat effects send plain emoji (core cannot send custom msgtypes); no reduced-motion setting.
+- Chat effects send plain emoji (core cannot send custom msgtypes); no reduced-motion setting; effect commands missing from /help and autocomplete.
+- Quote in rich mode inserts plain "> " text (no blockquote helper); lightbox rotate buttons are text (no rotate icon); `widgets/media/lightbox.rs` imports `screens::message_dialogs::MessageRef` (widget depending on a screen type).
+- `USE_ONLY_CURRENT_PROFILES` is hidden: matrix-sdk-ui rebuilds sender profiles from the current member store, so "historical profiles" cannot be shown.
+- Labs holds only developer switches.
 - 6.7b streamer mode: still unmasked composer pills, topic, filter chips, search/mod.rs, spaces/explore.rs, forward.rs, roles.rs, bridges.rs.
 - 6.11 previews never run against a real server; `!opaque` v12 room ids may show unavailable.
 - Layouts (6.2): reactions, replies, threads not visually reviewed in IRC and bubble.
@@ -32,6 +40,7 @@ Per-workstream detail lives in the session notes folder (w10-open-points.md, w8-
 - Build cost: calls build 13 min, 3.3 GB peak; two slots, 4 jobs each; exit 137 means lower jobs to 3.
 - Worktree git metadata is read-only for W9: each session merges main itself. Auto-gc fails on commit (harmless; run `git -C ~/Desktop/element-rust gc` outside the sandbox).
 - Element Call wire format drift: rerun the headless probe after upgrading Element Web.
+- Feature lane process: one writer at a time on the ui crate (a core-only agent may run alongside if it adds no fields to existing api types); implementers run filtered tests only, the orchestrator runs core/ui/gallery once per batch after merging main (`--features video` when video code changed); after any ftl change run `python3 tools/import_element_i18n.py` and require `--check` exit 0.
 
 ## Manual tests owed (Em)
 Ghost mode; clean URLs; anonymise uploads; blur media; streamer mode (right panel, search, autocomplete, reply banner); mute for a time (restart while muted); mark all as read (ghost on = private receipts); text replace; link previews; message layouts (group/IRC/bubble, live, restart, threads); expand code, pill avatars; chat effects (/confetti etc.); /invite check, edit Save/Cancel, receipts hover, voice download; Quote, lightbox rotate/forward, remove with reason. Calls: after 8.4.
