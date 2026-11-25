@@ -10,7 +10,10 @@ The backlog across lanes is `plan/open-points.md`.
 Read: `AGENTS.md`, this file, `plan/00-overview.md`, `plan/open-points.md`, and per feature
 only what the brief needs. `plan/features.md` is the short list of what is done. Keep your
 own context small: finish a feature, report, and start the next one in a fresh session when
-the context grows.
+the context grows. Hard limit: past ~120k tokens of context, finish the current step, write
+the state into your plan file and hand over to a fresh session (session logs: 94% of
+orchestrator cost was spent above 100k, mostly re-reading the same long context).
+Don't read big source files yourself: ask a haiku-explorer for an outline with line numbers.
 
 ## Loop (one feature at a time, no waves)
 
