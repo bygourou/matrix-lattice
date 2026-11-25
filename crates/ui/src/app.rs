@@ -3406,8 +3406,7 @@ impl App {
                 Task::none()
             }
             screens::right_panel::Intent::CopyUserId(user) => {
-                self.success_toast(t!("w11-copied"));
-                iced::clipboard::write(user.as_str().to_owned())
+                self.copy_text(user.as_str().to_owned(), t!("w11-copied"))
             }
             screens::right_panel::Intent::Verify(user) => {
                 self.open_user_verification(user);
@@ -3459,7 +3458,10 @@ impl App {
             self.pending_link = Some((request, room, via));
             Task::none()
         } else {
-            self.copy_link(permalink::room_link(&room, None, &via))
+            self.copy_text(
+                permalink::room_link(&room, None, &via),
+                t!("w11-link-copied"),
+            )
         }
     }
 
@@ -3473,23 +3475,27 @@ impl App {
             Event::Rooms(RoomsEvt::Aliases { request, aliases }) if *request == pending => {
                 self.pending_link = None;
                 let link = permalink::room_link(&room, aliases.canonical.as_deref(), &via);
-                self.copy_link(link)
+                self.copy_text(link, t!("w11-link-copied"))
             }
             Event::Error {
                 request: Some(request),
                 ..
             } if *request == pending => {
                 self.pending_link = None;
-                self.copy_link(permalink::room_link(&room, None, &via))
+                self.copy_text(
+                    permalink::room_link(&room, None, &via),
+                    t!("w11-link-copied"),
+                )
             }
             _ => Task::none(),
         }
     }
 
-    /// Writes `link` to the clipboard and says so with a toast.
-    fn copy_link(&mut self, link: String) -> Task<Message> {
-        self.success_toast(t!("w11-link-copied"));
-        iced::clipboard::write(link)
+    /// Writes `text` to the clipboard and says so with the `confirmation` toast. The room link
+    /// copies and the user ID copy both go through here.
+    fn copy_text(&mut self, text: String, confirmation: String) -> Task<Message> {
+        self.success_toast(confirmation);
+        iced::clipboard::write(text)
     }
 
     /// The servers a link to `room` names: the members of the open room when the right panel shows
@@ -8377,6 +8383,19 @@ mod tests {
         })));
         assert_eq!(app.overlay, None);
         assert!(!app.dialogs.start_dm.is_open());
+    }
+
+    #[test]
+    fn right_panel_copy_user_id_confirms_with_a_toast() {
+        // The clipboard write is an iced task, so only the toast is observable here.
+        let mut app = App::new(None);
+        app.screen = Screen::Shell;
+        let toasts = app.next_toast_id;
+        let _ = app.right_panel_intent(screens::right_panel::Intent::CopyUserId(UserId::from(
+            "@bob:lattice.test",
+        )));
+        assert_eq!(app.next_toast_id, toasts + 1, "the copy is confirmed");
+        assert_eq!(app.overlay, None, "copying a user ID opens no dialog");
     }
 
     #[test]
