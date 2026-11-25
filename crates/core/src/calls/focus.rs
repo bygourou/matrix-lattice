@@ -18,7 +18,7 @@ const TIMEOUT: Duration = Duration::from_secs(20);
 
 /// The identity a grant is asked for: a member of a room, seen from one device.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct GrantRequest<'a> {
+pub struct GrantRequest<'a> {
     /// The room of the call.
     pub room_id: &'a str,
     /// The user joining.
@@ -72,7 +72,7 @@ impl std::fmt::Debug for LiveKitGrant {
 }
 
 /// The LiveKit service URL the homeserver advertises in its RTC transports.
-pub(crate) async fn service_url(client: &Client) -> Result<String, CallsError> {
+pub async fn service_url(client: &Client) -> Result<String, CallsError> {
     let transports = client.discover_rtc_transports().await?.unwrap_or_default();
     livekit_url(&transports).ok_or(CallsError::NoLiveKitTransport)
 }
@@ -92,7 +92,7 @@ fn livekit_url(transports: &[RtcTransport]) -> Option<String> {
 /// legacy endpoint, so `/get_token` is asked instead. Other refusals are final, and a redirect is
 /// never followed: the OpenID token goes to `service_url` only. `proxy` is the device proxy
 /// setting, see [`http_client`].
-pub(crate) async fn fetch_grant(
+pub async fn fetch_grant(
     client: &Client,
     service_url: &str,
     request: GrantRequest<'_>,

@@ -27,6 +27,7 @@ const CALL_ID: &str = "";
 const EXPIRES_MS: u64 = 14_400_000;
 
 /// A membership read from the room state.
+#[allow(dead_code)] // used by 8.1b
 pub(crate) struct StateMember {
     /// The user who sent the event, which must be the user of the state key.
     pub user: String,
@@ -40,7 +41,7 @@ pub(crate) struct StateMember {
 
 /// The state key of the membership of `device_id` for `user_id`, in the form
 /// `_@user:server_DEVICE_m.call`.
-pub(crate) fn state_key(user_id: &str, device_id: &str) -> Result<String, CallsError> {
+pub fn state_key(user_id: &str, device_id: &str) -> Result<String, CallsError> {
     OwnedUserId::try_from(user_id).map_err(|_| CallsError::InvalidId(user_id.to_owned()))?;
     Ok(format!("_{user_id}_{device_id}_m.call"))
 }
@@ -49,7 +50,7 @@ pub(crate) fn state_key(user_id: &str, device_id: &str) -> Result<String, CallsE
 ///
 /// The LiveKit focus is at `service_url`, with the room as the alias. `sfu_url` is the SFU the
 /// device connects to, when known. `intent` is the media the call starts with.
-pub(crate) fn join_content(
+pub fn join_content(
     user_id: &str,
     device_id: &str,
     service_url: &str,
@@ -79,7 +80,7 @@ pub(crate) fn join_content(
 }
 
 /// The content that leaves the call: an empty object under the same state key.
-pub(crate) fn leave_content() -> Value {
+pub fn leave_content() -> Value {
     json!({})
 }
 
@@ -92,7 +93,7 @@ fn intent_name(intent: &CallIntent) -> &'static str {
 }
 
 /// Sends the membership `content` under `state_key` in `room`.
-pub(crate) async fn send_membership(
+pub async fn send_membership(
     room: &Room,
     state_key: &str,
     content: Value,
@@ -105,6 +106,7 @@ pub(crate) async fn send_membership(
 /// The devices in the room call of `room` right now, read from the room state.
 ///
 /// Reads the state the client holds (no request is sent). Events that do not parse are skipped.
+#[allow(dead_code)] // used by 8.1b
 pub(crate) async fn read_members(
     room: &Room,
     now_ms: u64,
@@ -122,6 +124,7 @@ pub(crate) async fn read_members(
 
 /// The fields of a membership event that the calls area reads.
 #[derive(Deserialize)]
+#[allow(dead_code)] // used by 8.1b
 struct MemberEvent {
     sender: String,
     state_key: String,
@@ -130,6 +133,7 @@ struct MemberEvent {
 }
 
 /// Reads one state event. `None` when the event does not have the expected fields.
+#[allow(dead_code)] // used by 8.1b
 fn parse_member(raw: &Raw<AnySyncStateEvent>) -> Option<StateMember> {
     // The event type is a custom one, so the cast check of the SDK does not apply.
     let event: MemberEvent = raw.deserialize_as_unchecked().ok()?;
@@ -143,6 +147,7 @@ fn parse_member(raw: &Raw<AnySyncStateEvent>) -> Option<StateMember> {
 
 /// Splits a state key `_@user:server_DEVICE_m.call` into the user and the device. User IDs can
 /// hold `_`, so the device is what follows the last `_`. `None` when the key has another shape.
+#[allow(dead_code)] // used by 8.1b
 fn split_state_key(key: &str) -> Option<(&str, &str)> {
     let rest = key.strip_prefix('_')?.strip_suffix("_m.call")?;
     let (user, device) = rest.rsplit_once('_')?;
@@ -156,6 +161,7 @@ fn split_state_key(key: &str) -> Option<(&str, &str)> {
 /// uses `now_ms`, not the clock, so it can be tested. A leave (`{}`) counts for nothing. The user
 /// and the device come from the state key, and the event is dropped when the sender is another user
 /// or the content names another device. When one device appears twice, the newest join is kept.
+#[allow(dead_code)] // used by 8.1b
 pub(crate) fn active_members(members: &[StateMember], now_ms: u64) -> Vec<CallMemberVm> {
     let mut kept: Vec<CallMemberVm> = Vec::new();
     let mut index: HashMap<(UserId, DeviceId), usize> = HashMap::new();
@@ -180,6 +186,7 @@ pub(crate) fn active_members(members: &[StateMember], now_ms: u64) -> Vec<CallMe
 }
 
 /// The device of `member` as a listed device, when the event is a live and consistent membership.
+#[allow(dead_code)] // used by 8.1b
 fn live_member(member: &StateMember, now_ms: u64) -> Option<CallMemberVm> {
     let (key_user, key_device) = split_state_key(&member.state_key)?;
     // A member may only speak for itself.
