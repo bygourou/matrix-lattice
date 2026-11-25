@@ -1,0 +1,460 @@
+use super::*;
+
+/// The unread reports a test host received, in order.
+pub(super) type UnreadReports = Arc<Mutex<Vec<(u32, bool)>>>;
+
+/// A host whose unread reports are collected in the returned list.
+pub(super) fn host_with_unread() -> (Host, UnreadReports) {
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let sink = seen.clone();
+    let host = Host {
+        on_unread: Arc::new(move |count, highlight| {
+            sink.lock().unwrap().push((count, highlight));
+        }),
+        ..Host::default()
+    };
+    (host, seen)
+}
+
+pub(super) fn room_with_unread(
+    id: &str,
+    membership: Membership,
+    unread: u64,
+    highlights: u64,
+) -> RoomSummary {
+    RoomSummary {
+        unread_count: unread,
+        highlight_count: highlights,
+        ..room_summary(id, membership)
+    }
+}
+
+#[test]
+fn unread_state_counts_joined_rooms_only() {
+    let rooms = [
+        room_with_unread("!a:x", Membership::Joined, 3, 0),
+        room_with_unread("!b:x", Membership::Joined, 2, 1),
+        room_with_unread("!c:x", Membership::Invited, 9, 4),
+    ];
+    assert_eq!(unread_state(&rooms), (5, true));
+    assert_eq!(unread_state(&[]), (0, false));
+}
+
+#[test]
+fn unread_is_reported_only_when_it_changes() {
+    let (host, seen) = host_with_unread();
+    let mut app = App::with_host(None, host);
+    let joined = vec![room_with_unread("!a:x", Membership::Joined, 1, 0)];
+    let _ = app.update(Message::RoomListDiff(ListDiff::Reset(joined.clone())));
+    let _ = app.update(Message::RoomListDiff(ListDiff::Reset(joined)));
+    assert_eq!(*seen.lock().unwrap(), vec![(1, false)]);
+
+    let highlighted = vec![room_with_unread("!a:x", Membership::Joined, 1, 2)];
+    let _ = app.update(Message::RoomListDiff(ListDiff::Reset(highlighted)));
+    assert_eq!(*seen.lock().unwrap(), vec![(1, false), (1, true)]);
+}
+
+#[test]
+fn toggle_window_hides_then_shows() {
+    let mut app = App::new(None);
+    assert!(app.window_visible);
+    let _ = app.update(Message::Host(HostEvent::ToggleWindow));
+    assert!(!app.window_visible);
+    let _ = app.update(Message::Host(HostEvent::ToggleWindow));
+    assert!(app.window_visible);
+}
+
+#[test]
+fn start_hidden_starts_with_the_window_hidden() {
+    let mut host = Host::default();
+    host.window.start_hidden = true;
+    let app = App::with_host(None, host);
+    assert!(!app.window_visible);
+}
+
+#[test]
+fn close_request_hides_the_window_when_closing_to_tray() {
+    let host = Host {
+        close_to_tray: true,
+        ..Host::default()
+    };
+    let mut app = App::with_host(None, host);
+    let id = window::Id::unique();
+    let _ = app.update(Message::WindowEvent(id, window::Event::CloseRequested));
+    assert!(!app.window_visible);
+}
+
+#[test]
+fn tray_setting_change_updates_close_to_tray() {
+    let shown = Arc::new(Mutex::new(Vec::new()));
+    let sink = Arc::clone(&shown);
+    let host = Host {
+        tray_supported: true,
+        set_tray_visible: Arc::new(move |on| {
+            sink.lock().unwrap_or_else(PoisonError::into_inner).push(on)
+        }),
+        ..Host::default()
+    };
+    let mut app = App::with_host(None, host);
+    assert!(!app.host.close_to_tray);
+
+    let _ = app.update(Message::Core(Event::Settings(SettingsEvt::Changed {
+        key: MINIMISE_TO_TRAY.key.to_owned(),
+        level: SettingLevel::Device,
+        value: Some(serde_json::json!(true)),
+    })));
+
+    assert!(app.host.close_to_tray);
+    assert_eq!(
+        *shown.lock().unwrap_or_else(PoisonError::into_inner),
+        [true]
+    );
+
+    let _ = app.update(Message::Core(Event::Settings(SettingsEvt::Changed {
+        key: MINIMISE_TO_TRAY.key.to_owned(),
+        level: SettingLevel::Device,
+        value: Some(serde_json::json!(false)),
+    })));
+    assert!(!app.host.close_to_tray);
+}
+
+#[test]
+fn spell_setting_change_configures_the_host() {
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let sink = Arc::clone(&calls);
+    let host = Host {
+        configure_spell_check: Arc::new(move |on, languages| {
+            sink.lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push((on, languages))
+        }),
+        ..Host::default()
+    };
+    let mut app = App::with_host(None, host);
+
+    let _ = app.update(Message::Core(Event::Settings(SettingsEvt::Changed {
+        key: SPELL_CHECK.key.to_owned(),
+        level: SettingLevel::Device,
+        value: Some(serde_json::json!(false)),
+    })));
+    let _ = app.update(Message::Core(Event::Settings(SettingsEvt::Changed {
+        key: SPELL_CHECK_LANGUAGES.to_owned(),
+        level: SettingLevel::Device,
+        value: Some(serde_json::json!(["fr_FR", "en_US"])),
+    })));
+
+    assert_eq!(
+        *calls.lock().unwrap_or_else(PoisonError::into_inner),
+        [
+            (false, None),
+            (false, Some(vec!["fr_FR".to_owned(), "en_US".to_owned()])),
+        ]
+    );
+}
+
+#[test]
+fn languages_change_keeps_the_stored_switch() {
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let sink = Arc::clone(&calls);
+    let host = Host {
+        configure_spell_check: Arc::new(move |on, languages| {
+            sink.lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push((on, languages))
+        }),
+        spell_check_init: (false, None),
+        ..Host::default()
+    };
+    let mut app = App::with_host(None, host);
+
+    let _ = app.update(Message::Core(Event::Settings(SettingsEvt::Changed {
+        key: SPELL_CHECK_LANGUAGES.to_owned(),
+        level: SettingLevel::Device,
+        value: Some(serde_json::json!(["fr_FR"])),
+    })));
+
+    assert_eq!(
+        *calls.lock().unwrap_or_else(PoisonError::into_inner),
+        [(false, Some(vec!["fr_FR".to_owned()]))]
+    );
+}
+
+#[test]
+fn spell_check_ready_rechecks_the_composers() {
+    let loaded = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let flag = Arc::clone(&loaded);
+    let host = Host {
+        spell_check: Arc::new(move |text: &str| {
+            if !flag.load(std::sync::atomic::Ordering::SeqCst) {
+                return Vec::new();
+            }
+            text.find("teh").map(|at| at..at + 3).into_iter().collect()
+        }),
+        ..Host::default()
+    };
+    let mut app = App::with_host(None, host);
+    app.composer.set_text_unchecked("teh cat");
+    app.thread_composer.set_text_unchecked("teh");
+    assert!(app.composer.spelled_ranges().is_empty());
+
+    loaded.store(true, std::sync::atomic::Ordering::SeqCst);
+    let _ = app.update(Message::Host(HostEvent::SpellCheckReady));
+
+    assert_eq!(app.composer.spelled_ranges(), vec![0..3]);
+    assert_eq!(app.thread_composer.spelled_ranges(), vec![0..3]);
+}
+
+#[test]
+fn maximising_keeps_the_normal_size_and_position() {
+    let mut app = App::new(None);
+    let id = window::Id::unique();
+    let _ = app.update(Message::WindowEvent(
+        id,
+        window::Event::Moved(iced::Point::new(40.0, 30.0)),
+    ));
+    let _ = app.update(Message::WindowResized(iced::Size::new(900.0, 700.0), false));
+    let _ = app.update(Message::WindowResized(
+        iced::Size::new(1920.0, 1080.0),
+        true,
+    ));
+    let _ = app.update(Message::WindowEvent(
+        id,
+        window::Event::Moved(iced::Point::new(0.0, 0.0)),
+    ));
+    let _ = app.update(Message::WindowResized(iced::Size::new(0.0, 0.0), false));
+    let geometry = app.window_geometry;
+    assert_eq!((geometry.width, geometry.height), (900, 700));
+    assert_eq!((geometry.x, geometry.y), (Some(40), Some(30)));
+    assert!(geometry.maximised);
+}
+
+#[test]
+fn settings_dialog_size_follows_the_window() {
+    // 1920x1080: the width is capped at 980, the body is 80% less the chrome.
+    let full = settings_dialog_size(Size::new(1920.0, 1080.0));
+    assert_eq!(full.width, SETTINGS_WIDTH);
+    assert_eq!(full.height, 1080.0 * 0.8 - SETTINGS_CHROME_HEIGHT);
+
+    // 960x600: the width is 90% of the window, the body is floored.
+    let small = settings_dialog_size(Size::new(960.0, 600.0));
+    assert_eq!(small.width, 864.0);
+    assert_eq!(small.height, SETTINGS_MIN_BODY_HEIGHT);
+
+    // A window just wide enough for the cap keeps the cap.
+    assert_eq!(
+        settings_dialog_size(Size::new(1200.0, 1000.0)).width,
+        SETTINGS_WIDTH
+    );
+}
+
+#[test]
+fn resize_while_maximised_updates_the_window_size() {
+    let mut app = App::new(None);
+    let _ = app.update(Message::WindowResized(
+        iced::Size::new(1920.0, 1080.0),
+        true,
+    ));
+    assert_eq!(app.window_size, iced::Size::new(1920.0, 1080.0));
+    let _ = app.update(Message::WindowResized(iced::Size::new(0.0, 0.0), true));
+    assert_eq!(app.window_size, iced::Size::new(1920.0, 1080.0));
+}
+
+#[test]
+fn clipboard_image_encodes_to_png() {
+    let image = ClipboardImage {
+        width: 2,
+        height: 1,
+        rgba: vec![255, 0, 0, 255, 0, 255, 0, 255],
+    };
+    let png = encode_png(image).expect("a PNG of a valid image");
+    assert!(png.starts_with(&[0x89, b'P', b'N', b'G']));
+}
+
+#[test]
+fn clipboard_image_with_the_wrong_size_is_refused() {
+    let image = ClipboardImage {
+        width: 2,
+        height: 2,
+        rgba: vec![0; 4],
+    };
+    assert_eq!(encode_png(image), None);
+}
+
+#[tokio::test]
+async fn host_events_reach_the_stream_once() {
+    let (tx, rx) = mpsc::unbounded_channel();
+    let host = Host {
+        events: Mutex::new(Some(rx)),
+        ..Host::default()
+    };
+    let app = App::with_host(None, host);
+    tx.send(HostEvent::ShowWindow).unwrap();
+
+    let mut stream = Box::pin(host_sub(&HostSource(app.host_events.clone())));
+    let next = tokio::time::timeout(WAIT, stream.next()).await.unwrap();
+    assert!(
+        matches!(next, Some(Message::Host(HostEvent::ShowWindow))),
+        "got {next:?}"
+    );
+    assert!(app.host_events.lock().unwrap().is_none());
+}
+
+/// The desktop notifications a test host received, in order.
+pub(super) type NotificationReports = Arc<Mutex<Vec<HostNotification>>>;
+
+/// A host whose desktop notifications are collected in the returned list.
+pub(super) fn host_with_notifications() -> (Host, NotificationReports) {
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let sink = seen.clone();
+    let host = Host {
+        on_notification: Arc::new(move |notification| {
+            sink.lock().unwrap().push(notification);
+        }),
+        ..Host::default()
+    };
+    (host, seen)
+}
+
+/// An app on the shell whose room list holds `room`, with nothing open.
+pub(super) fn shell_with_room(host: Host, room: &str) -> App {
+    let mut app = App::with_host(None, host);
+    app.screen = Screen::Shell;
+    let _ = app.room_list.on_diff(ListDiff::Reset(vec![room_summary(
+        room,
+        Membership::Joined,
+    )]));
+    app
+}
+
+/// A core event saying a message of `room` should notify.
+pub(super) fn notification_event(room: &str, noisy: bool) -> Event {
+    Event::Rooms(RoomsEvt::Notification(NotificationItem {
+        room: RoomId::from(room),
+        room_name: "Design".to_owned(),
+        event: EventId::from("$event:lattice.test"),
+        sender_name: "Alice".to_owned(),
+        body: "hi".to_owned(),
+        is_dm: false,
+        is_noisy: noisy,
+        is_highlight: false,
+    }))
+}
+
+#[test]
+fn notification_is_skipped_while_the_window_is_focused_on_its_room() {
+    let (host, reports) = host_with_notifications();
+    let mut app = shell_with_room(host, "!design:lattice.test");
+    app.room
+        .open(room_summary("!design:lattice.test", Membership::Joined));
+    let id = window::Id::unique();
+    let _ = app.update(Message::WindowEvent(id, window::Event::Focused));
+    let _ = app.update(Message::Core(notification_event(
+        "!design:lattice.test",
+        true,
+    )));
+    assert!(reports.lock().unwrap().is_empty());
+}
+
+#[test]
+fn notification_is_shown_when_unfocused_or_in_another_room() {
+    let (host, reports) = host_with_notifications();
+    let mut app = shell_with_room(host, "!design:lattice.test");
+    // The features are read (none on): until then the names are hidden.
+    app.extras.on_event(&Event::Extras(ExtrasEvt::Features {
+        request: None,
+        enabled: Vec::new(),
+    }));
+    app.room
+        .open(room_summary("!design:lattice.test", Membership::Joined));
+    let id = window::Id::unique();
+    // Not focused yet: the open room's message is shown.
+    let _ = app.update(Message::Core(notification_event(
+        "!design:lattice.test",
+        true,
+    )));
+    let _ = app.update(Message::WindowEvent(id, window::Event::Focused));
+    // Focused, but the message is in another room.
+    let _ = app.update(Message::Core(notification_event(
+        "!other:lattice.test",
+        false,
+    )));
+    let _ = app.update(Message::WindowEvent(id, window::Event::Unfocused));
+    // Unfocused again, back in the open room.
+    let _ = app.update(Message::Core(notification_event(
+        "!design:lattice.test",
+        true,
+    )));
+
+    let reports = reports.lock().unwrap();
+    assert_eq!(reports.len(), 3);
+    assert_eq!(reports[0].room_id, "!design:lattice.test");
+    assert_eq!(reports[0].room_name, "Design");
+    assert_eq!(reports[0].sender_name, "Alice");
+    assert_eq!(reports[0].body, "hi");
+    assert!(!reports[0].silent);
+    assert_eq!(reports[1].room_id, "!other:lattice.test");
+    assert!(reports[1].silent, "a non-noisy event is silent");
+}
+
+#[test]
+fn streamer_flag_follows_the_features_through_flush() {
+    let features = |enabled: Vec<FeatureId>| {
+        Event::Extras(ExtrasEvt::Features {
+            request: None,
+            enabled,
+        })
+    };
+    let mut app = App::with_host(None, Host::default());
+    // Unknown until the features are read: the names stay hidden.
+    let _ = app.flush();
+    assert!(
+        avatar::streamer_mode(),
+        "hidden while the features are unknown"
+    );
+    app.extras.on_event(&features(Vec::new()));
+    let _ = app.flush();
+    assert!(!avatar::streamer_mode(), "off once the features say so");
+    app.extras
+        .on_event(&features(vec![FeatureId::StreamerMode]));
+    let _ = app.flush();
+    assert!(avatar::streamer_mode(), "on with the feature");
+    let _ = app.update(Message::Core(Event::Session(SessionEvt::LoggedOut {
+        request: None,
+    })));
+    assert!(avatar::streamer_mode(), "unknown again after logout");
+    app.extras.on_event(&features(Vec::new()));
+    let _ = app.flush();
+    assert!(!avatar::streamer_mode());
+}
+
+#[test]
+fn streamer_mode_masks_the_desktop_notification_only_while_on() {
+    let (host, reports) = host_with_notifications();
+    let mut app = shell_with_room(host, "!design:lattice.test");
+    app.extras.on_event(&Event::Extras(ExtrasEvt::Features {
+        request: None,
+        enabled: vec![FeatureId::StreamerMode],
+    }));
+    let _ = app.update(Message::Core(notification_event(
+        "!design:lattice.test",
+        true,
+    )));
+    app.extras.on_event(&Event::Extras(ExtrasEvt::Features {
+        request: None,
+        enabled: Vec::new(),
+    }));
+    let _ = app.update(Message::Core(notification_event(
+        "!design:lattice.test",
+        true,
+    )));
+
+    let reports = reports.lock().unwrap();
+    assert_eq!(reports.len(), 2);
+    assert_eq!(reports[0].room_id, "!design:lattice.test");
+    assert_eq!(reports[0].room_name, streamer::MASK);
+    assert_eq!(reports[0].sender_name, streamer::MASK);
+    assert_ne!(reports[0].body, "hi", "the body is replaced");
+    assert_eq!(reports[1].room_name, "Design");
+    assert_eq!(reports[1].sender_name, "Alice");
+    assert_eq!(reports[1].body, "hi");
+}

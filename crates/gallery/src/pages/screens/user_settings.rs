@@ -46,7 +46,9 @@ use crate::registry::{Page, PageMsg, PageView};
 /// `account_failed` (the reads fail), `account_no_email` (no email address on the account),
 /// `account_adding_email` (the link to a new address is sent), `account_password_mismatch` (the
 /// new passwords differ), `account_password_wrong` (the password is refused),
-/// `account_deactivate_confirm` (the deactivation asks for the password), `account_long` (a long
+/// `account_deactivate_confirm` (the deactivation asks for the password), `account_phone_ask`
+/// (the removal of the phone number is asked), `account_phone_removing` (that removal waits for
+/// the answer), `account_phone_failed` (that removal is refused), `account_long` (a long
 /// name and twelve addresses), the Notifications tab (`notifications`: the settings answered and
 /// the addresses of the account listed; `notifications_loading`: no answer yet;
 /// `notifications_failed`: the load fails; `notifications_no_email`: no address gets email
@@ -113,6 +115,9 @@ pub fn page() -> Page {
             "account_password_wrong",
             "account_deactivate_confirm",
             "account_long",
+            "account_phone_ask",
+            "account_phone_removing",
+            "account_phone_failed",
             "notifications",
             "notifications_loading",
             "notifications_failed",
@@ -386,6 +391,20 @@ fn drive(page: &mut SettingsPage, fixture: &str) {
                     request: Some(request),
                     kind: ErrorKind::Auth,
                 });
+            }
+        }
+        // The phone number is the second row of `fixtures::threepids`, after the address.
+        "account_phone_ask" => {
+            page.account(account::Message::AskRemove(1));
+        }
+        "account_phone_removing" => {
+            page.account(account::Message::AskRemove(1));
+            page.account(account::Message::Remove(1));
+        }
+        "account_phone_failed" => {
+            page.account(account::Message::AskRemove(1));
+            if let Some(request) = page.account(account::Message::Remove(1)) {
+                page.answer(&failure(Area::Session, request));
             }
         }
         "account_deactivate_confirm" => {
@@ -697,6 +716,9 @@ fn answer_loads(state: &mut State, fixture: &str) {
             | "account_password_wrong"
             | "account_deactivate_confirm"
             | "account_long"
+            | "account_phone_ask"
+            | "account_phone_removing"
+            | "account_phone_failed"
     );
     let notifications = matches!(
         fixture,
@@ -1263,7 +1285,8 @@ fn request_of(command: &Command) -> Option<RequestId> {
         Command::Session(
             SessionCmd::AddEmail { request, .. }
             | SessionCmd::ChangePassword { request, .. }
-            | SessionCmd::DeactivateAccount { request, .. },
+            | SessionCmd::DeactivateAccount { request, .. }
+            | SessionCmd::RemoveThreepid { request, .. },
         ) => Some(*request),
         _ => None,
     }
@@ -1417,6 +1440,32 @@ mod tests {
         let out = dump("account_long");
         assert!(out.contains(fixtures::LONG_DISPLAY_NAME), "{out}");
         assert!(out.contains("alice12@example.org"), "{out}");
+    }
+
+    #[test]
+    fn account_phone_ask_asks_to_confirm_the_removal() {
+        let out = dump("account_phone_ask");
+        assert!(
+            out.contains("Remove +33612345678 from this account?"),
+            "{out}"
+        );
+        assert!(out.contains("Cancel"), "{out}");
+    }
+
+    #[test]
+    fn account_phone_removing_shows_the_wait() {
+        let out = dump("account_phone_removing");
+        assert!(out.contains("Removing…"), "{out}");
+        assert!(!out.contains("from this account?"), "{out}");
+    }
+
+    #[test]
+    fn account_phone_failed_says_the_phone_was_not_removed() {
+        let out = dump("account_phone_failed");
+        assert!(
+            out.contains("Could not remove this phone number. Try again."),
+            "{out}"
+        );
     }
 
     #[test]

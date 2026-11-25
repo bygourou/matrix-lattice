@@ -1,0 +1,490 @@
+use super::*;
+
+pub(super) fn room_summary(id: &str, membership: Membership) -> RoomSummary {
+    RoomSummary {
+        id: RoomId::from(id),
+        name: "Design review".to_owned(),
+        avatar: None,
+        last_message: None,
+        timestamp_ms: None,
+        unread_count: 0,
+        highlight_count: 0,
+        marked_unread: false,
+        topic: None,
+        is_dm: false,
+        is_encrypted: true,
+        is_favourite: false,
+        is_low_priority: false,
+        is_space: false,
+        membership,
+    }
+}
+
+/// A timeline item holding one message with the event ID `id`.
+pub(super) fn message_item(id: &str) -> TimelineItem {
+    use lattice_core::api::timeline::{
+        EventItem, EventKey, MessageContent, MessageKind, TimelineContent, TimelineItemId,
+        TimelineItemKind,
+    };
+    TimelineItem {
+        id: TimelineItemId(id.to_owned()),
+        kind: TimelineItemKind::Event(Box::new(EventItem {
+            key: EventKey::Remote(EventId::from(id)),
+            sender: UserId::from("@alice:lattice.test"),
+            sender_name: Some("Alice".to_owned()),
+            sender_avatar: None,
+            timestamp_ms: 0,
+            is_own: false,
+            content: TimelineContent::Message(MessageContent {
+                body: "Hello".to_owned(),
+                formatted_html: None,
+                kind: MessageKind::Text,
+            }),
+            reactions: Vec::new(),
+            read_by: Vec::new(),
+            send_state: None,
+            edited: false,
+            in_reply_to: None,
+            thread_root: None,
+            thread_summary: None,
+            shield: None,
+            can_edit: false,
+            can_reply: true,
+            redaction_pending: false,
+        })),
+    }
+}
+
+pub(super) fn marks_read(commands: &[Command], room: &str) -> bool {
+    commands.iter().any(|command| {
+        matches!(
+            command,
+            Command::Timeline(TimelineCmd::MarkRead { room: marked, .. })
+                if marked.as_str() == room
+        )
+    })
+}
+
+#[test]
+fn timeline_diff_of_the_open_room_reaches_the_room() {
+    let (handle, mut endpoint) = CoreHandle::channel();
+    let mut app = App::new(Some(handle));
+    let _ = sent(&mut endpoint);
+    app.room
+        .open(room_summary("!design:lattice.test", Membership::Joined));
+    let _ = app.update(Message::TimelineDiff(
+        RoomId::from("!design:lattice.test"),
+        ListDiff::Reset(vec![message_item("$one")]),
+    ));
+    assert!(marks_read(&sent(&mut endpoint), "!design:lattice.test"));
+}
+
+#[test]
+fn stale_timeline_diff_is_ignored_after_switching_rooms() {
+    let (handle, mut endpoint) = CoreHandle::channel();
+    let mut app = App::new(Some(handle));
+    let _ = sent(&mut endpoint);
+    app.room
+        .open(room_summary("!old:lattice.test", Membership::Joined));
+    app.room
+        .open(room_summary("!new:lattice.test", Membership::Joined));
+    let _ = app.update(Message::TimelineDiff(
+        RoomId::from("!old:lattice.test"),
+        ListDiff::Reset(vec![message_item("$old")]),
+    ));
+    assert!(
+        !marks_read(&sent(&mut endpoint), "!old:lattice.test"),
+        "the diff of the old room is dropped"
+    );
+
+    let _ = app.update(Message::TimelineDiff(
+        RoomId::from("!new:lattice.test"),
+        ListDiff::Reset(vec![message_item("$new")]),
+    ));
+    assert!(
+        marks_read(&sent(&mut endpoint), "!new:lattice.test"),
+        "the diff of the open room is applied"
+    );
+}
+
+#[test]
+fn logout_closes_the_open_room() {
+    let (handle, mut endpoint) = CoreHandle::channel();
+    let mut app = App::new(Some(handle));
+    let request = restore_request(&mut endpoint);
+    let _ = app.update(Message::Core(Event::Session(SessionEvt::Restored {
+        request,
+        account: account(),
+    })));
+    app.room
+        .open(room_summary("!design:lattice.test", Membership::Joined));
+    app.user_settings.open(None);
+    let _ = app.update(Message::Core(Event::Session(SessionEvt::SoftLogout {
+        request: None,
+        account: account(),
+    })));
+    assert_eq!(app.screen, Screen::Auth);
+    assert!(app.room.current().is_none());
+    assert!(!app.user_settings.is_open());
+}
+
+#[test]
+fn user_settings_do_not_replace_another_dialog() {
+    let mut app = App::new(None);
+    app.overlay = Some(Overlay::RoomSettings);
+    let _ = app.update(Message::Shell(ShellMessage::OpenSettings));
+    assert_eq!(app.overlay, Some(Overlay::RoomSettings));
+    assert!(!app.user_settings.is_open());
+}
+
+#[test]
+fn quick_switcher_choice_opens_the_room() {
+    let mut app = App::new(None);
+    app.screen = Screen::Shell;
+    let _ = app.room_list.on_diff(ListDiff::Reset(vec![room_summary(
+        "!design:lattice.test",
+        Membership::Joined,
+    )]));
+    let _ = app.quick_switcher_outcome(SwitcherOutcome::OpenRoom(RoomId::from(
+        "!design:lattice.test",
+    )));
+    let _ = app.flush();
+    assert_eq!(
+        app.room.current().map(RoomId::as_str),
+        Some("!design:lattice.test")
+    );
+}
+
+#[test]
+fn new_room_intent_opens_the_create_room_dialog() {
+    let mut app = App::new(None);
+    app.screen = Screen::Shell;
+    let _ = app.room_list_intent(screens::room_list::Intent::NewRoom);
+    assert_eq!(app.overlay, Some(Overlay::CreateRoom));
+    assert!(app.dialogs.create_room.is_open());
+    let _ = app.update(Message::CloseOverlay);
+    assert_eq!(app.overlay, None);
+    assert!(!app.dialogs.create_room.is_open());
+}
+
+#[test]
+fn explore_rooms_intent_opens_the_explore_dialog() {
+    let mut app = App::new(None);
+    app.screen = Screen::Shell;
+    let _ = app.room_list_intent(screens::room_list::Intent::ExploreRooms);
+    assert_eq!(app.overlay, Some(Overlay::ExploreRooms));
+    assert!(app.dialogs.explore_rooms.is_open());
+    let _ = app.update(Message::CloseOverlay);
+    assert_eq!(app.overlay, None);
+    assert!(!app.dialogs.explore_rooms.is_open());
+}
+
+#[test]
+fn start_chat_intent_opens_the_start_dm_dialog() {
+    let mut app = App::new(None);
+    app.screen = Screen::Shell;
+    let _ = app.room_list_intent(screens::room_list::Intent::StartChat);
+    assert_eq!(app.overlay, Some(Overlay::StartDm));
+    assert!(app.dialogs.start_dm.is_open());
+    let _ = app.update(Message::CloseOverlay);
+    assert_eq!(app.overlay, None);
+    assert!(!app.dialogs.start_dm.is_open());
+}
+
+#[test]
+fn created_room_closes_the_create_dialog_and_opens_the_room() {
+    let mut app = App::new(None);
+    app.screen = Screen::Shell;
+    let _ = app.room_list.on_diff(ListDiff::Reset(vec![room_summary(
+        "!new:lattice.test",
+        Membership::Joined,
+    )]));
+    let _ = app.room_list_intent(screens::room_list::Intent::NewRoom);
+    app.dialogs
+        .create_room
+        .update(screens::dialogs::create_room::Message::NameChanged(
+            "Design review".to_owned(),
+        ));
+    app.dialogs
+        .create_room
+        .update(screens::dialogs::create_room::Message::Create);
+    let request = app
+        .dialogs
+        .create_room
+        .take_outbox()
+        .into_iter()
+        .find_map(|cmd| match cmd {
+            Command::Rooms(RoomsCmd::CreateRoom { request, .. }) => Some(request),
+            _ => None,
+        })
+        .expect("the dialog asked the room");
+    let _ = app.update(Message::Core(Event::Rooms(RoomsEvt::RoomCreated {
+        request,
+        room: RoomId::from("!new:lattice.test"),
+    })));
+    assert_eq!(app.overlay, None);
+    assert!(!app.dialogs.create_room.is_open());
+    assert_eq!(
+        app.room.current().map(RoomId::as_str),
+        Some("!new:lattice.test")
+    );
+}
+
+#[test]
+fn direct_message_ready_closes_the_start_chat_dialog_and_opens_the_room() {
+    let mut app = App::new(None);
+    app.screen = Screen::Shell;
+    let _ = app.room_list.on_diff(ListDiff::Reset(vec![room_summary(
+        "!dm:lattice.test",
+        Membership::Joined,
+    )]));
+    let _ = app.room_list_intent(screens::room_list::Intent::StartChat);
+    let _ = app
+        .dialogs
+        .start_dm
+        .update(screens::dialogs::start_dm::Message::Pick(UserId::from(
+            "@ann:lattice.test",
+        )));
+    let _ = app
+        .dialogs
+        .start_dm
+        .update(screens::dialogs::start_dm::Message::Go);
+    let lookup = app
+        .dialogs
+        .start_dm
+        .take_outbox()
+        .into_iter()
+        .find_map(|cmd| match cmd {
+            Command::Rooms(RoomsCmd::GetUserProfile { request, .. }) => Some(request),
+            _ => None,
+        })
+        .expect("the dialog looked the person up");
+    app.dialogs
+        .start_dm
+        .on_event(&Event::Rooms(RoomsEvt::UserProfile {
+            request: lookup,
+            user: UserId::from("@ann:lattice.test"),
+        }));
+    let request = app
+        .dialogs
+        .start_dm
+        .take_outbox()
+        .into_iter()
+        .find_map(|cmd| match cmd {
+            Command::Rooms(RoomsCmd::CreateDm { request, .. }) => Some(request),
+            _ => None,
+        })
+        .expect("the dialog asked the direct message");
+    let _ = app.update(Message::Core(Event::Rooms(RoomsEvt::DmReady {
+        request,
+        room: RoomId::from("!dm:lattice.test"),
+        existed: false,
+    })));
+    assert_eq!(app.overlay, None);
+    assert!(!app.dialogs.start_dm.is_open());
+    assert_eq!(
+        app.room.current().map(RoomId::as_str),
+        Some("!dm:lattice.test")
+    );
+}
+
+#[test]
+fn right_panel_invite_opens_the_invite_dialog() {
+    let mut app = App::new(None);
+    app.screen = Screen::Shell;
+    let _ = app.right_panel_intent(screens::right_panel::Intent::Invite(RoomId::from(
+        "!design:lattice.test",
+    )));
+    assert_eq!(app.overlay, Some(Overlay::StartDm));
+    assert!(app.dialogs.start_dm.is_open());
+    assert!(!app.dialogs.start_dm.busy());
+}
+
+#[test]
+fn invites_sent_close_the_invite_dialog_with_a_toast() {
+    let mut app = App::new(None);
+    app.screen = Screen::Shell;
+    let _ = app.right_panel_intent(screens::right_panel::Intent::Invite(RoomId::from(
+        "!design:lattice.test",
+    )));
+    let _ = app
+        .dialogs
+        .start_dm
+        .update(screens::dialogs::start_dm::Message::QueryChanged(
+            "ann".to_owned(),
+        ));
+    let generation = app.dialogs.start_dm.generation();
+    let _ = app
+        .dialogs
+        .start_dm
+        .update(screens::dialogs::start_dm::Message::SearchDue(generation));
+    let search = app
+        .dialogs
+        .start_dm
+        .take_outbox()
+        .into_iter()
+        .find_map(|cmd| match cmd {
+            Command::Rooms(RoomsCmd::SearchUsers { request, .. }) => Some(request),
+            _ => None,
+        })
+        .expect("the dialog searched the people");
+    let _ = app.update(Message::Core(Event::Rooms(RoomsEvt::UserSearchResults {
+        request: search,
+        users: vec![UserHit {
+            id: UserId::from("@ann:lattice.test"),
+            display_name: Some("Ann".to_owned()),
+            avatar: None,
+        }],
+    })));
+    let _ = app
+        .dialogs
+        .start_dm
+        .update(screens::dialogs::start_dm::Message::Pick(UserId::from(
+            "@ann:lattice.test",
+        )));
+    let _ = app
+        .dialogs
+        .start_dm
+        .update(screens::dialogs::start_dm::Message::Go);
+    let lookup = app
+        .dialogs
+        .start_dm
+        .take_outbox()
+        .into_iter()
+        .find_map(|cmd| match cmd {
+            Command::Rooms(RoomsCmd::GetUserProfile { request, .. }) => Some(request),
+            _ => None,
+        })
+        .expect("the dialog looked the person up");
+    app.dialogs
+        .start_dm
+        .on_event(&Event::Rooms(RoomsEvt::UserProfile {
+            request: lookup,
+            user: UserId::from("@ann:lattice.test"),
+        }));
+    let invite = app
+        .dialogs
+        .start_dm
+        .take_outbox()
+        .into_iter()
+        .find_map(|cmd| match cmd {
+            Command::Rooms(RoomsCmd::InviteUser { request, room, .. }) => {
+                assert_eq!(room, RoomId::from("!design:lattice.test"));
+                Some(request)
+            }
+            _ => None,
+        })
+        .expect("the dialog invited the person");
+    let _ = app.update(Message::Core(Event::Rooms(RoomsEvt::ActionDone {
+        request: invite,
+    })));
+    assert_eq!(app.overlay, None);
+    assert!(!app.dialogs.start_dm.is_open());
+}
+
+#[test]
+fn right_panel_copy_user_id_confirms_with_a_toast() {
+    // The clipboard write is an iced task, so only the toast is observable here.
+    let mut app = App::new(None);
+    app.screen = Screen::Shell;
+    let toasts = app.next_toast_id;
+    let _ = app.right_panel_intent(screens::right_panel::Intent::CopyUserId(UserId::from(
+        "@bob:lattice.test",
+    )));
+    assert_eq!(app.next_toast_id, toasts + 1, "the copy is confirmed");
+    assert_eq!(app.overlay, None, "copying a user ID opens no dialog");
+}
+
+#[test]
+fn right_panel_verify_starts_the_verification_with_the_user() {
+    let mut app = App::new(None);
+    app.screen = Screen::Shell;
+    let _ = app.right_panel_intent(screens::right_panel::Intent::Verify(UserId::from(
+        "@bob:lattice.test",
+    )));
+    assert_eq!(app.overlay, Some(Overlay::Verification));
+    let outbox = app.verification.take_outbox();
+    assert!(
+        matches!(
+            outbox.as_slice(),
+            [Command::Crypto(CryptoCmd::RequestVerification {
+                user: Some(user),
+                ..
+            })] if *user == UserId::from("@bob:lattice.test")
+        ),
+        "{outbox:?}"
+    );
+}
+
+#[test]
+fn joined_room_closes_the_explore_dialog_and_opens_the_room() {
+    let mut app = App::new(None);
+    app.screen = Screen::Shell;
+    let _ = app.room_list_intent(screens::room_list::Intent::ExploreRooms);
+    let _ = app
+        .dialogs
+        .explore_rooms
+        .update(screens::dialogs::explore_rooms::Message::Join(
+            RoomId::from("!new:lattice.test"),
+        ));
+    let request = app
+        .dialogs
+        .explore_rooms
+        .take_outbox()
+        .into_iter()
+        .find_map(|cmd| match cmd {
+            Command::Rooms(RoomsCmd::JoinRoom { request, .. }) => Some(request),
+            _ => None,
+        })
+        .expect("the dialog asked the join");
+    let _ = app.room_list.on_diff(ListDiff::Reset(vec![room_summary(
+        "!new:lattice.test",
+        Membership::Joined,
+    )]));
+    let _ = app.update(Message::Core(Event::Rooms(RoomsEvt::Joined {
+        request,
+        room: RoomId::from("!new:lattice.test"),
+    })));
+    assert_eq!(app.overlay, None);
+    assert!(!app.dialogs.explore_rooms.is_open());
+    assert_eq!(
+        app.room.current().map(RoomId::as_str),
+        Some("!new:lattice.test")
+    );
+}
+
+#[test]
+fn ctrl_k_is_ignored_while_another_overlay_is_open() {
+    let mut app = App::new(None);
+    app.overlay = Some(Overlay::UserSettings);
+    let _ = app.update(Message::OpenQuickSwitcher);
+    assert_eq!(app.overlay, Some(Overlay::UserSettings));
+    assert!(!app.dialogs.quick_switcher.is_open());
+}
+
+#[test]
+fn verification_open_opens_the_dialog() {
+    let mut app = App::new(None);
+    let _ = app.verification_intent(screens::verification::Intent::Open);
+    assert_eq!(app.overlay, Some(Overlay::Verification));
+}
+
+#[test]
+fn verification_open_does_not_replace_user_settings() {
+    let mut app = App::new(None);
+    app.overlay = Some(Overlay::UserSettings);
+    let _ = app.verification_intent(screens::verification::Intent::Open);
+    assert_eq!(app.overlay, Some(Overlay::UserSettings));
+}
+
+#[test]
+fn verification_close_closes_only_its_own_dialog() {
+    let mut app = App::new(None);
+    app.overlay = Some(Overlay::Verification);
+    let _ = app.verification_intent(screens::verification::Intent::Close);
+    assert_eq!(app.overlay, None);
+
+    app.overlay = Some(Overlay::UserSettings);
+    let _ = app.verification_intent(screens::verification::Intent::Close);
+    assert_eq!(app.overlay, Some(Overlay::UserSettings));
+}

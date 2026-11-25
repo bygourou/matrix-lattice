@@ -16,7 +16,9 @@ use crate::registry::{Page, PageMsg, PageView};
 /// The page, with fixtures `restoring` (the saved session is being looked up), `login`,
 /// `login_long`, `login_oidc`, `login_empty`, `login_sso`, `login_offline` (the server cannot
 /// be reached), `login_error` (wrong credentials), `picker` (the server picker is open),
-/// `browser` (waiting for the browser), `browser_failed` (the URL to copy),
+/// `browser` (waiting for the browser), `browser_failed` (the URL to copy), the sign-in hint
+/// `login_hint_empty` (nothing typed), `login_hint_username` (the username only) and
+/// `login_hint_password` (the password only),
 /// `soft_logout` and `soft_logout_error` (re-auth after a soft logout), the create-account
 /// fixtures `register` (empty form), `register_mismatch`, `register_terms`,
 /// `register_email_sent`, `register_captcha`, `register_token`, `register_user_in_use`, and the
@@ -38,6 +40,9 @@ pub fn page() -> Page {
             "login_sso",
             "login_offline",
             "login_error",
+            "login_hint_empty",
+            "login_hint_username",
+            "login_hint_password",
             "picker",
             "browser",
             "browser_failed",
@@ -100,6 +105,8 @@ fn forgot_reset(password: &str) -> Vec<Message> {
 /// The messages a fixture applies after the screen started, to reach its state.
 fn steps(fixture: &str) -> Vec<Message> {
     match fixture {
+        "login_hint_username" => vec![Message::UsernameChanged("alice".to_owned())],
+        "login_hint_password" => vec![Message::PasswordChanged(Password("secret".to_owned()))],
         "login_error" => vec![
             Message::UsernameChanged("alice".to_owned()),
             Message::PasswordChanged(Password("wrong".to_owned())),
@@ -447,6 +454,29 @@ mod tests {
     fn wrong_credentials_show_the_error() {
         let out = dump("login_error");
         assert!(out.contains("Incorrect username and/or password."), "{out}");
+    }
+
+    #[test]
+    fn sign_in_hint_empty_asks_for_both() {
+        let out = dump("login_hint_empty");
+        assert!(
+            out.contains("Enter a username and a password to sign in."),
+            "{out}"
+        );
+    }
+
+    #[test]
+    fn sign_in_hint_username_only_asks_for_the_password() {
+        let out = dump("login_hint_username");
+        assert!(out.contains("Enter a password to sign in."), "{out}");
+        assert!(!out.contains("Enter a username"), "{out}");
+    }
+
+    #[test]
+    fn sign_in_hint_password_only_asks_for_the_username() {
+        let out = dump("login_hint_password");
+        assert!(out.contains("Enter a username to sign in."), "{out}");
+        assert!(!out.contains("Enter a password to sign in."), "{out}");
     }
 
     #[test]

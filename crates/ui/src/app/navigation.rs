@@ -1,0 +1,490 @@
+use super::*;
+
+impl App {
+    /// Handles what the user settings dialog asks for: the avatar picker, the clipboard, the file
+    /// dialogs of the room keys.
+    pub(super) fn user_settings_intent(
+        &mut self,
+        intent: screens::user_settings::Intent,
+    ) -> Task<Message> {
+        match intent {
+            screens::user_settings::Intent::PickOwnAvatar => {
+                let pick = (self.host.pick_files)(t!("w11-account-avatar-pick-title"));
+                Task::perform(pick, |paths| paths)
+                    .then(|paths| read_picture(paths, Message::OwnAvatarRead))
+            }
+            screens::user_settings::Intent::Copy(text) => iced::clipboard::write(text),
+            // The dialog replaces the settings: only one overlay is open at a time.
+            screens::user_settings::Intent::OpenRageshake => {
+                self.user_settings.close();
+                self.overlay = None;
+                self.open_dialog(Overlay::Rageshake, |dialogs| {
+                    dialogs.rageshake.open();
+                    Task::none()
+                })
+            }
+            screens::user_settings::Intent::CheckForUpdate => self.check_for_update(true),
+            screens::user_settings::Intent::InstallUpdate(version) => self.install_update(version),
+            screens::user_settings::Intent::PickKeysFile => {
+                let pick = (self.host.pick_files)(t!("w11-encryption-import-pick-title"));
+                Task::perform(pick, Message::KeysImportPicked)
+            }
+            screens::user_settings::Intent::SaveKeysFile => {
+                let save = (self.host.save_file)(
+                    t!("w11-encryption-export-save-title"),
+                    "element-keys.txt".to_owned(),
+                );
+                Task::perform(save, Message::KeysExportPath)
+            }
+            // The host reads both at once, off the UI thread; the tab gets them as one answer.
+            screens::user_settings::Intent::LoadDesktop => {
+                let read = self.host.read_autostart.clone();
+                let autostart_job = tokio::task::spawn_blocking(move || read());
+                let dictionaries = self.host.spell_languages.clone();
+                let languages_job = tokio::task::spawn_blocking(move || dictionaries());
+                let tray = self.host.tray_supported;
+                Task::perform(
+                    async move {
+                        DesktopHost {
+                            autostart: autostart_job
+                                .await
+                                .unwrap_or_else(|err| Err(err.to_string())),
+                            languages: languages_job.await.unwrap_or_default(),
+                            tray,
+                        }
+                    },
+                    |host| {
+                        Message::UserSettings(screens::user_settings::Message::Desktop(
+                            desktop::Message::HostLoaded(host),
+                        ))
+                    },
+                )
+            }
+            screens::user_settings::Intent::SetAutostart(on) => {
+                let write = self.host.write_autostart.clone();
+                let job = tokio::task::spawn_blocking(move || write(on));
+                Task::perform(
+                    async move { job.await.unwrap_or_else(|err| Err(err.to_string())) },
+                    move |result| {
+                        Message::UserSettings(screens::user_settings::Message::Desktop(
+                            desktop::Message::AutostartWritten(on, result),
+                        ))
+                    },
+                )
+            }
+            // The host lists the three kinds at once, each off the UI thread; the tab gets them as
+            // one answer.
+            screens::user_settings::Intent::ListMediaDevices(generation) => {
+                let list = self.host.list_media_devices.clone();
+                let jobs =
+                    [MediaKind::Microphone, MediaKind::Speaker, MediaKind::Camera].map(|kind| {
+                        let list = list.clone();
+                        tokio::task::spawn_blocking(move || list(kind))
+                    });
+                let [microphones, speakers, cameras] = jobs;
+                Task::perform(
+                    async move {
+                        voice::Message::Listed {
+                            generation,
+                            microphones: media_list(microphones.await),
+                            speakers: media_list(speakers.await),
+                            cameras: media_list(cameras.await),
+                        }
+                    },
+                    |listed| Message::UserSettings(screens::user_settings::Message::Voice(listed)),
+                )
+            }
+            // The flow replaces the settings dialog, which closes: its state is not kept hidden.
+            // A setting write still pending is dropped with it: the core answers it regardless,
+            // and the tab shows the stored value when it is opened again.
+            screens::user_settings::Intent::OpenVerification(entry) => {
+                self.user_settings.close();
+                self.open_verification(entry);
+                Task::none()
+            }
+        }
+    }
+
+    /// Gives the right panel the open room and its summary from the room list. Also on a summary
+    /// change of the same room (name, topic): the panel then keeps its page and members.
+    pub(super) fn sync_right_panel(&mut self) {
+        let open = self.room.timeline_room();
+        let summary = open.and_then(|id| self.room_list.rooms().iter().find(|room| &room.id == id));
+        if self.right_panel.room() != open || self.right_panel.summary() != summary {
+            self.right_panel.set_room(open.cloned(), summary.cloned());
+        }
+    }
+
+    /// Reads the clipboard image on a blocking thread and encodes it as PNG. The result comes back
+    /// as [`Message::ClipboardImage`]. Needs the tokio runtime of the binary on the UI thread.
+    pub(super) fn read_clipboard_image(&self) -> Task<Message> {
+        let read = self.host.read_clipboard_image.clone();
+        let job = tokio::task::spawn_blocking(move || read().and_then(encode_png));
+        Task::perform(
+            async move { job.await.ok().flatten() },
+            Message::ClipboardImage,
+        )
+    }
+
+    /// Handles an event from the OS layer.
+    pub(super) fn host_event(&mut self, event: HostEvent) -> Task<Message> {
+        match event {
+            HostEvent::ToggleWindow if self.window_visible => self.hide_window(),
+            HostEvent::ToggleWindow | HostEvent::ShowWindow => self.show_window(),
+            HostEvent::Quit => {
+                self.flush_drafts();
+                iced::exit()
+            }
+            // The window is not shown here: a second launch shows it itself, unless it was --hidden.
+            HostEvent::DeepLinks(links) => self.deep_links(&links),
+            HostEvent::OpenRoom(room) => {
+                Task::batch([self.show_window(), self.open_room(&RoomId::from(room))])
+            }
+            // The dictionaries are loaded: the composers mark their misspelled words again.
+            HostEvent::SpellCheckReady => {
+                self.composer.recheck_spelling();
+                self.thread_composer.recheck_spelling();
+                Task::none()
+            }
+        }
+    }
+
+    /// Handles the deep links of the command line or of a second launch. A room opens as a
+    /// notification click does. Aliases and users are not supported yet.
+    pub(super) fn deep_links(&mut self, links: &[String]) -> Task<Message> {
+        let mut tasks = Vec::new();
+        for link in links {
+            match parse_deep_link(link) {
+                Some(DeepLink::Room(room)) => tasks.push(self.open_room(&RoomId::from(room))),
+                Some(DeepLink::Alias(_, _)) => {
+                    tracing::info!("alias deep link: not supported yet");
+                }
+                Some(DeepLink::User(_)) => {
+                    tracing::info!("user deep link: not supported yet");
+                }
+                None => tracing::info!("deep link not recognised, ignored"),
+            }
+        }
+        Task::batch(tasks)
+    }
+
+    /// Whether `room` is in the room list.
+    pub(super) fn room_is_listed(&self, room: &RoomId) -> bool {
+        self.room_list
+            .rooms()
+            .iter()
+            .any(|summary| &summary.id == room)
+    }
+
+    /// Opens `room` the way a click on its room-list row does. A room not in the room list yet
+    /// (not loaded, or just upgraded) is remembered and opened when a room-list diff brings it in.
+    pub(super) fn open_room(&mut self, room: &RoomId) -> Task<Message> {
+        if !self.room_is_listed(room) {
+            tracing::info!(
+                room = room.as_str(),
+                "the room is not in the room list yet, it opens when it is"
+            );
+            self.pending_open = Some(room.clone());
+            return Task::none();
+        }
+        self.pending_open = None;
+        self.room_list
+            .update(screens::room_list::Message::Open(room.clone()))
+            .map(Message::RoomList)
+    }
+
+    /// Opens the room remembered by [`Self::open_room`] once the room list has it. Nothing when
+    /// no room is waiting or the list still lacks it.
+    pub(super) fn open_pending(&mut self) -> Task<Message> {
+        let Some(room) = self.pending_open.clone() else {
+            return Task::none();
+        };
+        if !self.room_is_listed(&room) {
+            return Task::none();
+        }
+        self.open_room(&room)
+    }
+
+    /// Routes a permalink clicked in a timeline (a pill or a link to an event): a room opens the
+    /// room, a user opens its member page in the right panel, an alias asks the core for the room
+    /// (see [`Self::alias_answer`]). A link that is not a permalink is logged and ignored.
+    pub(super) fn open_permalink(&mut self, link: &str) -> Task<Message> {
+        match parse_deep_link(link) {
+            Some(DeepLink::Room(room)) => self.open_room(&RoomId::from(room)),
+            Some(DeepLink::User(user)) => self.open_right_panel_page(
+                screens::right_panel::Message::OpenMember(UserId::from(user)),
+            ),
+            Some(DeepLink::Alias(alias, via)) => {
+                let request = RequestId::next();
+                self.pending_alias = Some((request, alias.clone(), via.clone()));
+                self.send(Command::Rooms(RoomsCmd::GetRoomPreview {
+                    request,
+                    target: alias,
+                    via,
+                }));
+                Task::none()
+            }
+            None => {
+                tracing::info!("permalink not recognised, ignored");
+                Task::none()
+            }
+        }
+    }
+
+    /// Answers the room preview asked for by an alias permalink. A room the user is in opens; any
+    /// other room opens its preview dialog, which joins it through the servers of the link. When
+    /// another overlay is open, the preview is not opened and an info toast says so. A failed
+    /// request is an error toast. Other answers are left to the screens.
+    pub(super) fn alias_answer(&mut self, event: &Event) -> Task<Message> {
+        let Some((pending, alias, via)) = self.pending_alias.clone() else {
+            return Task::none();
+        };
+        match event {
+            Event::Rooms(RoomsEvt::RoomPreview { request, preview }) if *request == pending => {
+                self.pending_alias = None;
+                if preview.membership == Some(Membership::Joined)
+                    || self.room_is_listed(&preview.room)
+                {
+                    return self.open_room(&preview.room);
+                }
+                if self.overlay.is_some() {
+                    self.info_toast(t!("w11-alias-preview-busy", alias = alias.as_str()));
+                    return Task::none();
+                }
+                let preview = preview.clone();
+                self.open_dialog(Overlay::RoomPreview, |dialogs| {
+                    dialogs.room_preview.open(preview, alias, via);
+                    Task::none()
+                })
+            }
+            Event::Error {
+                request: Some(request),
+                ..
+            } if *request == pending => {
+                self.pending_alias = None;
+                self.error_toast(t!("w11-alias-not-found", alias = alias.as_str()));
+                Task::none()
+            }
+            _ => Task::none(),
+        }
+    }
+
+    /// Asks the host for a desktop notification of a new message. Skipped when the window has
+    /// focus and the message is in the open room: the user is already reading it.
+    pub(super) fn show_notification(&self, item: &NotificationItem) {
+        let reading = self.window_focused && self.room.current() == Some(&item.room);
+        if reading {
+            return;
+        }
+        // The StreamerMode feature hides the names and the body from the desktop, too.
+        let (room_name, sender_name, body) = streamer::notification(
+            &item.room_name,
+            &item.sender_name,
+            &item.body,
+            self.extras.streamer_hides(),
+        );
+        (self.host.on_notification)(HostNotification {
+            room_id: item.room.as_str().to_owned(),
+            room_name,
+            sender_name,
+            body,
+            silent: !item.is_noisy,
+        });
+    }
+
+    /// Handles an event of the window: reports moves and resizes, asks for the maximised state
+    /// after a resize, and hides or quits on close.
+    pub(super) fn window_event(&mut self, id: window::Id, event: window::Event) -> Task<Message> {
+        match event {
+            // Moves while maximised, and the far-off position Windows gives a minimised window,
+            // are not the normal position.
+            window::Event::Moved(point) => {
+                if !self.window_geometry.maximised && point.x > -10_000.0 && point.y > -10_000.0 {
+                    self.window_geometry.x = Some(point.x.round() as i32);
+                    self.window_geometry.y = Some(point.y.round() as i32);
+                    self.report_geometry();
+                }
+                Task::none()
+            }
+            window::Event::Resized(size) => window::is_maximized(id)
+                .map(move |maximised| Message::WindowResized(size, maximised)),
+            window::Event::Focused => {
+                self.window_focused = true;
+                Task::none()
+            }
+            window::Event::Unfocused => {
+                self.window_focused = false;
+                Task::none()
+            }
+            window::Event::CloseRequested if self.host.close_to_tray => self.hide_window(),
+            window::Event::CloseRequested => {
+                self.flush_drafts();
+                iced::exit()
+            }
+            _ => Task::none(),
+        }
+    }
+
+    /// Shows the main window and gives it focus.
+    /// Only a hidden window gets its mode set, so showing never drops fullscreen.
+    pub(super) fn show_window(&mut self) -> Task<Message> {
+        let was_hidden = !self.window_visible;
+        self.window_visible = true;
+        window::latest().and_then(move |id| {
+            if was_hidden {
+                Task::batch([
+                    window::set_mode(id, window::Mode::Windowed),
+                    window::gain_focus(id),
+                ])
+            } else {
+                window::gain_focus(id)
+            }
+        })
+    }
+
+    /// Hides the main window; the app keeps running.
+    pub(super) fn hide_window(&mut self) -> Task<Message> {
+        self.window_visible = false;
+        window::latest().and_then(|id| window::set_mode(id, window::Mode::Hidden))
+    }
+
+    /// Reports the geometry of the main window to the host.
+    pub(super) fn report_geometry(&self) {
+        (self.host.on_geometry)(self.window_geometry);
+    }
+
+    /// Reports the unread state to the host, when it changed since the last report.
+    pub(super) fn notify_unread(&mut self) {
+        let state = unread_state(self.room_list.rooms());
+        if self.last_unread != Some(state) {
+            self.last_unread = Some(state);
+            (self.host.on_unread)(state.0, state.1);
+        }
+    }
+
+    /// Shows an error toast.
+    pub(super) fn error_toast(&mut self, text: String) {
+        let id = self.next_toast_id;
+        self.next_toast_id = self.next_toast_id.wrapping_add(1);
+        self.shell.push_toast(Toast::new(id, Kind::Error, text));
+    }
+
+    /// Shows a success toast.
+    pub(super) fn success_toast(&mut self, text: String) {
+        let id = self.next_toast_id;
+        self.next_toast_id = self.next_toast_id.wrapping_add(1);
+        self.shell.push_toast(Toast::new(id, Kind::Success, text));
+    }
+
+    /// Shows an info toast.
+    pub(super) fn info_toast(&mut self, text: String) {
+        let id = self.next_toast_id;
+        self.next_toast_id = self.next_toast_id.wrapping_add(1);
+        self.shell.push_toast(Toast::new(id, Kind::Info, text));
+    }
+
+    /// Opens what the shell asked for: the user settings, or a verification flow.
+    pub(super) fn open_intent(&mut self, intent: screens::shell::Intent) {
+        use screens::shell::Intent;
+        use screens::verification::Entry;
+        match intent {
+            // Another dialog stays: opening would reset the settings behind it.
+            Intent::OpenUserSettings if self.overlay.is_some() => {}
+            Intent::OpenUserSettings => {
+                self.user_settings.open(self.own_user.clone());
+                self.user_settings.set_crypto_status(self.shell.crypto());
+                self.user_settings.set_invites(self.invites());
+                self.overlay = Some(Overlay::UserSettings);
+            }
+            // The section is picked after the open, which resets the settings to the account tab.
+            Intent::OpenUserSettingsAt(_) if self.overlay.is_some() => {}
+            Intent::OpenUserSettingsAt(section) => {
+                self.user_settings.open(self.own_user.clone());
+                self.user_settings.set_crypto_status(self.shell.crypto());
+                self.user_settings.set_invites(self.invites());
+                // The loads it queues go out with the other settings commands.
+                let _ = self
+                    .user_settings
+                    .update(screens::user_settings::Message::Select(section));
+                self.overlay = Some(Overlay::UserSettings);
+            }
+            // Another dialog stays: the feedback dialog is only opened over the shell.
+            Intent::OpenFeedback if self.overlay.is_some() => {}
+            Intent::OpenFeedback => {
+                self.dialogs.feedback.open(self.host.rageshake_enabled);
+                self.overlay = Some(Overlay::Feedback);
+            }
+            Intent::OpenSignOut if self.overlay.is_some() => {}
+            Intent::OpenSignOut => {
+                // Without a known backup state, the warning is shown: it is the safe side.
+                let backup_active = self
+                    .shell
+                    .crypto()
+                    .is_some_and(|crypto| matches!(crypto.backup, BackupStatus::Enabled));
+                self.dialogs.sign_out.open(backup_active);
+                self.overlay = Some(Overlay::SignOut);
+            }
+            Intent::OpenVerification => self.open_verification(Entry::VerifyDevice),
+            Intent::OpenRecoverySetup => self.open_verification(Entry::SetUpRecovery),
+            Intent::OpenRecoveryEnter => self.open_verification(Entry::EnterRecoveryKey),
+        }
+    }
+
+    /// Starts a verification flow at `entry` and shows its dialog.
+    pub(super) fn open_verification(&mut self, entry: screens::verification::Entry) {
+        self.verification.start(entry);
+        self.overlay = Some(Overlay::Verification);
+    }
+
+    /// Handles what the verification screen asks for.
+    pub(super) fn verification_intent(
+        &mut self,
+        intent: screens::verification::Intent,
+    ) -> Task<Message> {
+        use screens::verification::Intent;
+        match intent {
+            // Ignored while another dialog is open: it is never replaced.
+            Intent::Open if matches!(self.overlay, None | Some(Overlay::Verification)) => {
+                self.overlay = Some(Overlay::Verification);
+                Task::none()
+            }
+            Intent::Open => Task::none(),
+            Intent::Close => {
+                if self.overlay == Some(Overlay::Verification) {
+                    self.overlay = None;
+                }
+                Task::none()
+            }
+            Intent::IncomingRequest { flow, from } => {
+                self.push_incoming_request(flow, &from);
+                Task::none()
+            }
+            Intent::SaveRecoveryKey => self.save_recovery_key(),
+        }
+    }
+
+    /// Asks where to save the recovery key. The key itself is not in the message: it is read
+    /// from the verification screen once the user has chosen the file.
+    pub(super) fn save_recovery_key(&self) -> Task<Message> {
+        let save = (self.host.save_file)(
+            t!("w6-app-recovery-key-save-title"),
+            RECOVERY_KEY_FILE_NAME.to_owned(),
+        );
+        Task::perform(save, Message::RecoveryKeyPath)
+    }
+
+    /// Writes the recovery key to `path` on the blocking pool. The answer comes back as
+    /// [`Message::RecoveryKeySaved`], without the key. Nothing is written without a key.
+    pub(super) fn write_recovery_key(&self, path: PathBuf) -> Task<Message> {
+        let Some(key) = self.verification.recovery_key().map(str::to_owned) else {
+            return Task::none();
+        };
+        // Owner-only on Unix: the key unlocks the account's encrypted history.
+        let write = self.host.write_private_file.clone();
+        let job = tokio::task::spawn_blocking(move || write(&path, key.as_bytes()).is_ok());
+        Task::perform(
+            async move { job.await.unwrap_or(false) },
+            Message::RecoveryKeySaved,
+        )
+    }
+}
