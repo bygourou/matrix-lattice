@@ -143,6 +143,7 @@ fn feature_name(feature: FeatureId) -> String {
         FeatureId::StreamerMode => t!("w10-feature-streamer-mode"),
         FeatureId::TimedMute => t!("w10-feature-timed-mute"),
         FeatureId::TextReplace => t!("w10-feature-text-replace"),
+        FeatureId::MessageLinkPreviews => t!("w10-feature-message-link-previews"),
     }
 }
 
@@ -167,6 +168,7 @@ fn feature_description(feature: FeatureId) -> String {
         FeatureId::StreamerMode => t!("w10-feature-streamer-mode-description"),
         FeatureId::TimedMute => t!("w10-feature-timed-mute-description"),
         FeatureId::TextReplace => t!("w10-feature-text-replace-description"),
+        FeatureId::MessageLinkPreviews => t!("w10-feature-message-link-previews-description"),
     }
 }
 

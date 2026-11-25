@@ -328,5 +328,11 @@ w10-text-replace-reason-syntax = l’expression n’est pas une expression régu
 w10-text-replace-dollar-hint = Dans une expression régulière, { $group } désigne le texte du premier groupe, et { $dollar } un signe dollar.
 w10-composer-rules-left-nothing = Vos règles de remplacement ne laissent rien à envoyer
 
+w10-feature-message-link-previews = Aperçus des liens vers des messages
+w10-feature-message-link-previews-description = Affiche le message vers lequel pointe un lien vers un événement d’un salon que vous avez rejoint, sous le message qui contient le lien. Un clic ouvre l’événement.
+w10-quote-loading = Chargement du message lié…
+w10-quote-unavailable = Impossible de charger le message lié
+w10-quote-room = Dans { $room }
+
 # Rapport de bogue (rageshake) : envoi des journaux.
 w10-rageshake-failed = Impossible d’envoyer les journaux : { $error }

@@ -17,6 +17,7 @@ mod media;
 mod message;
 mod notice;
 mod poll;
+mod quote_card;
 mod rich;
 mod state;
 mod summary;
@@ -39,8 +40,8 @@ use lattice_core::api::media::MediaRef;
 use lattice_core::api::session::SessionCmd;
 use lattice_core::api::timeline::{
     EventItem, EventKey, FileInfo as CoreFileInfo, LiveLocationInfo, MembershipKind, MessageKind,
-    SendState, TimelineCmd, TimelineContent, TimelineItem, TimelineItemId, TimelineItemKind,
-    VirtualItem,
+    SendState, TimelineCmd, TimelineContent, TimelineEvt, TimelineItem, TimelineItemId,
+    TimelineItemKind, VirtualItem,
 };
 use lattice_core::api::{Command, Event, EventId, RequestId, RoomId};
 
@@ -90,6 +91,12 @@ pub struct State {
     maps: map::Maps,
     /// The link previews under the messages.
     previews: link_preview::Previews,
+    /// The quoted messages under the messages that link to an event (the MessageLinkPreviews
+    /// mod). Kept by `clear`, which drops the answers of the previous room's rows.
+    quotes: quote_card::Quotes,
+    /// Whether the quote cards are on (the MessageLinkPreviews mod), set by the room view or the
+    /// thread. Kept by `clear`.
+    quote_links: bool,
     /// The room's answer on link previews: `None` until the room settings (or their error) are
     /// known, and no preview is asked before. Reset by `clear`.
     room_previews: Option<bool>,
@@ -258,6 +265,9 @@ pub enum Message {
     Map(map::MapMsg),
     /// A message of the link previews (close, show the others, picture decodes).
     Preview(link_preview::Message),
+    /// A click on a quote card: the room and the event it quotes. The room view or the thread
+    /// opens it before it reaches the tiles.
+    Quote(RoomId, EventId),
     /// A click on a poll answer: the vote is sent to the core.
     Poll(poll::Message),
     /// Opens (`Some`, with the timestamp of the day separator) or closes (`None`) the jump menu
@@ -345,6 +355,8 @@ impl State {
             Message::Preview(message) => {
                 return self.previews.update(message).map(Message::Preview);
             }
+            // The room view or the thread opens the quoted event before it reaches the tiles.
+            Message::Quote(..) => {}
             Message::Poll(poll::Message::Vote { poll, answers }) => self.vote(poll, answers),
             Message::DayMenu(open) => self.day_menu = open,
             // The room view (or the thread) takes the choice before it reaches the tiles, and
@@ -424,14 +436,20 @@ impl State {
                 self.maps.on_evt(evt).map(Message::Map),
                 self.previews.on_evt(evt).map(Message::Preview),
             ]),
+            Event::Timeline(TimelineEvt::Quote { request, preview }) => {
+                self.quotes.on_quote(request, preview);
+                Task::none()
+            }
             Event::Error {
                 request: Some(request),
+                kind,
                 ..
             } => {
                 // A vote the core could not send is no longer shown as the user's choice.
                 self.votes.retain(|_, vote| vote.request != *request);
                 self.emoji.on_error(request);
                 self.maps.on_error(request);
+                self.quotes.on_error(request, kind);
                 Task::batch([
                     self.media.on_error(request),
                     self.previews.on_error(request).map(Message::Preview),
@@ -445,7 +463,15 @@ impl State {
     pub fn take_outbox(&mut self) -> Vec<Command> {
         let mut commands = std::mem::take(&mut self.outbox);
         commands.extend(self.previews.take_outbox());
+        commands.extend(self.quotes.take_outbox());
         commands
+    }
+
+    /// Tells the tiles whether the quote cards are on (the MessageLinkPreviews mod). Kept by
+    /// `clear`.
+    pub fn set_quote_links(&mut self, on: bool) {
+        self.quote_links = on;
+        self.quotes.set_enabled(on);
     }
 
     /// Tells the tiles the room's answer on link previews: `allowed` is false when the room
@@ -458,6 +484,7 @@ impl State {
     /// Tells the tiles whether the room is encrypted: its previews follow the E2EE setting.
     pub fn set_encrypted(&mut self, encrypted: bool) {
         self.encrypted = encrypted;
+        self.quotes.set_into_encrypted(encrypted);
         self.previews.set_enabled(self.previews_on());
     }
 
@@ -476,10 +503,13 @@ impl State {
         let thread = self.thread.clone();
         let prefs = self.prefs;
         let blur = self.blur;
+        let quote_links = self.quote_links;
         // The inline players are stopped before the pictures are dropped with the rest.
         self.media.stop_inline();
         let mut previews = std::mem::take(&mut self.previews);
         previews.clear_room();
+        let mut quotes = std::mem::take(&mut self.quotes);
+        quotes.clear_room();
         let mut maps = std::mem::take(&mut self.maps);
         maps.clear_room();
         *self = Self {
@@ -487,7 +517,9 @@ impl State {
             thread,
             prefs,
             blur,
+            quote_links,
             previews,
+            quotes,
             maps,
             ..Self::default()
         };
@@ -615,6 +647,7 @@ impl State {
         self.continuations = message::continuations(shown());
         self.hidden = hidden;
         self.previews.sync(items, self.previews_on());
+        self.quotes.sync(items, self.quote_links);
         // An upload ends with its local echo: its progress is kept while the echo is sending.
         if !self.uploads.is_empty() {
             let sending: HashSet<&EventKey> = items
@@ -755,6 +788,10 @@ impl State {
                 // pictures are not drawn while the media are blurred.
                 if let Some(cards) = self.previews.view(&item.id, tokens, self.blur) {
                     body = column![body, cards].into();
+                }
+                // The quoted messages go after the link cards: the text of a quote is not blurred.
+                if let Some(quotes) = self.quotes.view(&item.id, self.room.as_ref(), tokens) {
+                    body = column![body, quotes].into();
                 }
                 let body = body.map(wrap);
                 let upload = self.upload(&event.key);

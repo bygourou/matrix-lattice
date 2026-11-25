@@ -8,8 +8,8 @@ use iced::Element;
 use iced::widget::column;
 use iced::widget::image::Handle;
 use lattice_core::api::media::MapTileError;
-use lattice_core::api::timeline::TimelineItem;
-use lattice_core::api::{Command, Event, MediaCmd, MediaEvt, RoomId};
+use lattice_core::api::timeline::{TimelineCmd, TimelineEvt, TimelineItem};
+use lattice_core::api::{Area, Command, ErrorKind, Event, MediaCmd, MediaEvt, RoomId};
 use ui::app;
 use ui::display_prefs::DisplayPrefs;
 use ui::extensions::{ExtCtx, Extensions};
@@ -35,7 +35,10 @@ use crate::registry::{Page, PageMsg, PageView};
 /// settings off), `room_tiles_twelve_hour_always` (12-hour times on every row), `link_previews`
 /// (link cards, with a hidden one behind the show button), `link_previews_disabled` (the same
 /// rows with the link previews turned off in the account settings) and `link_previews_image`
-/// (a card with the picture of its page, still loading), `poll_disclosed` (a poll with the
+/// (a card with the picture of its page, still loading), `link_quotes` (the quote cards of
+/// the MessageLinkPreviews mod on: a message of this room, one of another room, and one the core
+/// cannot read, which shows the unavailable card) and `link_quotes_loading` (the same rows, the
+/// fetches still in flight: the loading placeholder), `poll_disclosed` (a poll with the
 /// votes shown, not voted yet), `poll_disclosed_voted` (the same, the user voted for the first
 /// answer), `poll_undisclosed` (a poll whose votes are hidden until it ends), `poll_ended` (a
 /// closed poll with its final result), `poll_multi` (a poll where two answers may be picked,
@@ -69,6 +72,8 @@ pub fn page() -> Page {
             "link_previews",
             "link_previews_disabled",
             "link_previews_image",
+            "link_quotes",
+            "link_quotes_loading",
             "locations",
             "locations_map",
             "locations_map_loading",
@@ -121,6 +126,7 @@ fn tiles_page(fixture: &str, ext: Extensions) -> TilesPage {
     let items = fixtures::items(fixture);
     let room = RoomId::from("!room:example.org");
     let mut state = tiles::State::default();
+    state.set_quote_links(fixture.starts_with("link_quotes"));
     if fixture.starts_with("locations_map") {
         state.set_map_tiles(Some(MapTiles {
             url_template: "https://tiles.example.org/{z}/{x}/{y}.png".to_owned(),
@@ -131,7 +137,11 @@ fn tiles_page(fixture: &str, ext: Extensions) -> TilesPage {
     // once, and the fetches are not sent anywhere.
     let _ = state.sync(&items, &room);
     state.set_prefs(prefs_of(fixture), &items);
-    answer_previews(&mut state, fixture == "locations_map_failed");
+    answer_previews(
+        &mut state,
+        fixture == "locations_map_failed",
+        fixture == "link_quotes",
+    );
     if fixture == "poll_pending_move" {
         // The vote is sent and still pending: its command is not sent anywhere here.
         state.vote(fixtures::poll_key(), vec!["b".to_owned()]);
@@ -174,10 +184,30 @@ fn tiles_page(fixture: &str, ext: Extensions) -> TilesPage {
 
 /// Answers the link preview requests of the tile state with the fixture previews, as the core
 /// does. The map tile requests are answered with an error when `fail_maps` is set (the tile
-/// server did not serve them). The other commands are not sent anywhere.
-fn answer_previews(state: &mut tiles::State, fail_maps: bool) {
+/// server did not serve them). The quote fetches are answered when `answer_quotes` is set, and
+/// stay in flight otherwise. The other commands are not sent anywhere.
+fn answer_previews(state: &mut tiles::State, fail_maps: bool, answer_quotes: bool) {
     for command in state.take_outbox() {
         match command {
+            Command::Timeline(TimelineCmd::FetchQuote {
+                request,
+                room,
+                event,
+                ..
+            }) if answer_quotes => {
+                let evt = match fixtures::quote_of(&room, &event) {
+                    Some(preview) => TimelineEvt::Quote { request, preview },
+                    None => {
+                        let _ = state.on_event(&Event::Error {
+                            area: Area::Timeline,
+                            request: Some(request),
+                            kind: ErrorKind::NotFound,
+                        });
+                        continue;
+                    }
+                };
+                let _ = state.on_event(&Event::Timeline(evt));
+            }
             Command::Media(MediaCmd::UrlPreview { request, url }) => {
                 let preview = fixtures::preview_of(&url);
                 let _ = state.on_event(&Event::Media(MediaEvt::UrlPreview {
@@ -481,6 +511,28 @@ mod tests {
         ] {
             assert!(out.contains(expected), "{expected} missing in:\n{out}");
         }
+    }
+
+    #[test]
+    fn link_quotes_draw_the_loaded_and_the_unavailable_cards() {
+        let out = dump("link_quotes");
+        for expected in [
+            "Dave",
+            "The message quoted in this room.",
+            "Erin",
+            "In Other room",
+            "Unable to load the linked message",
+        ] {
+            assert!(out.contains(expected), "{expected} missing in:\n{out}");
+        }
+        assert!(!out.contains("Loading the linked message"), "{out}");
+    }
+
+    #[test]
+    fn link_quotes_loading_draws_the_loading_cards() {
+        let out = dump("link_quotes_loading");
+        assert!(out.contains("Loading the linked message"), "{out}");
+        assert!(!out.contains("Unable to load the linked message"), "{out}");
     }
 
     #[test]

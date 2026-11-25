@@ -505,12 +505,13 @@ mod tests {
             FeatureId::StreamerMode => 15,
             FeatureId::TimedMute => 16,
             FeatureId::TextReplace => 17,
+            FeatureId::MessageLinkPreviews => 18,
         }
     }
 
     #[test]
     fn all_lists_every_feature_once() {
-        let mut seen = [false; 18];
+        let mut seen = [false; 19];
         for feature in FeatureId::ALL {
             seen[ordinal(feature)] = true;
         }

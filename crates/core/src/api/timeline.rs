@@ -383,6 +383,37 @@ pub struct ReplyPreview {
     pub body: String,
 }
 
+/// The message a link points to, as a quote card shows it. Its `Debug` hides the text and the
+/// names, so a logged event never shows them.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub struct QuotePreview {
+    /// The room the event is in, as the account knows it.
+    pub room: RoomId,
+    /// The room's name (its display name, or its id when it has none).
+    pub room_name: String,
+    /// Sender of the event.
+    pub sender: UserId,
+    /// Display name of the sender, or the user id when the room does not give one.
+    pub sender_name: String,
+    /// Plain-text excerpt of the message, cut to a short length.
+    pub body: String,
+    /// The quoted event.
+    pub event: EventId,
+}
+
+impl std::fmt::Debug for QuotePreview {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("QuotePreview")
+            .field("room", &self.room)
+            .field("room_name", &"<redacted>")
+            .field("sender", &self.sender)
+            .field("sender_name", &"<redacted>")
+            .field("body", &"<redacted>")
+            .field("event", &self.event)
+            .finish()
+    }
+}
+
 /// Summary of a thread under its root event.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ThreadSummary {
@@ -1034,6 +1065,22 @@ pub enum TimelineCmd {
         /// The room whose own packs are listed too; `None` for the account's packs only.
         room: Option<RoomId>,
     },
+    /// Loads the message a matrix link points to, for the quote card under the linking message.
+    /// Answers [`TimelineEvt::Quote`] when the event is a text message of a room the account has
+    /// joined; any other case answers [`TimelineEvt::Error`] with the request (not found, not
+    /// joined, encrypted, redacted or not a text message).
+    FetchQuote {
+        /// Echoed back in the answer.
+        request: RequestId,
+        /// The room, as an id (`!room:server`) or a published alias (`#alias:server`), as the
+        /// link gives it. An alias is resolved against the joined rooms only.
+        room: String,
+        /// The event of the link.
+        event: EventId,
+        /// Whether the room showing the card is encrypted. A quote from an encrypted room is only
+        /// read into an encrypted room: otherwise the answer is an error, as for a missing event.
+        into_encrypted: bool,
+    },
 }
 
 /// Events from the timeline area.
@@ -1231,6 +1278,13 @@ pub enum TimelineEvt {
         room: Option<RoomId>,
         /// The packs with at least one emoticon, each once.
         packs: Vec<ImagePack>,
+    },
+    /// Answer to [`TimelineCmd::FetchQuote`]: the quoted text message.
+    Quote {
+        /// The request being answered.
+        request: RequestId,
+        /// What the quote card shows.
+        preview: QuotePreview,
     },
 }
 

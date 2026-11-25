@@ -14,6 +14,7 @@ mod location;
 mod poll;
 mod poll_end;
 mod queue;
+mod quote;
 mod reactions;
 mod receipts;
 mod registry;
@@ -353,6 +354,12 @@ impl AreaHandler for TimelineHandler {
             TimelineCmd::GetImagePacks { request, room } => {
                 image_packs::get(request, room, ctx).await
             }
+            TimelineCmd::FetchQuote {
+                request,
+                room,
+                event,
+                into_encrypted,
+            } => quote::fetch(request, room, event, into_encrypted, ctx).await,
         }
     }
 

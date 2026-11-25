@@ -139,6 +139,9 @@ pub enum Intent {
     OpenVideo(VideoClip),
     /// Jump the open room's timeline to this event (the reply quote was clicked).
     JumpTo(EventId),
+    /// Open this event of a room (a quote card of the MessageLinkPreviews mod was clicked): the
+    /// app opens the room at the event.
+    OpenEvent(RoomId, EventId),
     /// Reply to an event of the thread: the thread composer quotes it.
     Reply(EventKey),
     /// Edit an event of the thread: the thread composer edits it.
@@ -234,6 +237,11 @@ impl State {
     /// BlurMedia mod, for the room of the thread).
     pub fn set_blur(&mut self, on: bool) {
         self.tiles.set_blur(on);
+    }
+
+    /// Tells the thread's rows whether the quote cards are on (the MessageLinkPreviews mod).
+    pub fn set_quote_links(&mut self, on: bool) {
+        self.tiles.set_quote_links(on);
     }
 
     /// Sets the events pinned in the open room, for the Unpin entry of the replies' menus. The
@@ -382,6 +390,10 @@ impl State {
             Message::Tile(tiles::Message::Jump(choice)) => {
                 self.tiles.close_day_menu();
                 self.intents.push(Intent::JumpByChoice(choice));
+                Task::none()
+            }
+            Message::Tile(tiles::Message::Quote(room, event)) => {
+                self.intents.push(Intent::OpenEvent(room, event));
                 Task::none()
             }
             // Playback of voice messages in a thread comes later: the click does nothing here.
