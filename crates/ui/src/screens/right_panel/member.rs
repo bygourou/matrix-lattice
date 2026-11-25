@@ -136,6 +136,12 @@ pub fn view<'a>(member: &'a Member, actions: Actions<'a>) -> Element<'a, Message
             Size::Medium,
         ));
     }
+    content = content.push(button::wide(
+        Kind::Secondary,
+        &t!("w11-panel-copy-user-id"),
+        Some(Message::CopyUserId(member.id.clone())),
+        Size::Medium,
+    ));
     if actions.can_moderate {
         match actions.confirm {
             Some(confirm) => {

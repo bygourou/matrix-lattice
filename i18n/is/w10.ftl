@@ -56,4 +56,5 @@ w10-text-replace-delete = Eyða
 w10-text-replace-add = Bæta við
 w10-layout-title = Framsetning skilaboða
 w10-layout-group = Nútímalegt
+w10-layout-irc = IRC (á tilraunastigi)
 w10-layout-bubble = Skilaboðablöðrur

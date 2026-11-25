@@ -65,4 +65,5 @@ w10-text-replace-delete = Ջնջել
 w10-text-replace-add = Ավելացնել
 w10-layout-title = Հաղորդագրության դասավորություն
 w10-layout-group = Ժամանակակից
+w10-layout-irc = Ինտերնետային զրույց (փորձարարական)
 w10-layout-bubble = Հաղորդագրությունների պղպջակներ

@@ -436,6 +436,8 @@ pub enum Message {
     Unignore(UserId),
     /// Opens the report dialog of a member (F59b).
     ReportUser(UserId),
+    /// Copies the user ID of a member to the clipboard.
+    CopyUserId(UserId),
 }
 
 /// What the panel asks the app to do.
@@ -451,6 +453,8 @@ pub enum Intent {
     ReportRoom(RoomId),
     /// Open the report dialog of a user; the dialog can also ignore them (F59b).
     ReportUser(UserId),
+    /// Copy the user ID of a member to the clipboard.
+    CopyUserId(UserId),
     /// Start verifying the user (6.6).
     Verify(UserId),
     /// Open the settings of the room.
@@ -748,6 +752,7 @@ impl State {
                 }
             }
             Message::ReportUser(user) => self.intents.push(Intent::ReportUser(user)),
+            Message::CopyUserId(user) => self.intents.push(Intent::CopyUserId(user)),
             Message::StartDm(user) => {
                 let request = self.track();
                 self.outbox
@@ -2520,6 +2525,19 @@ mod tests {
         match state.take_intents().as_slice() {
             [Intent::CopyRoomLink(room)] => assert_eq!(room, &RoomId::from("!a:lattice.test")),
             other => panic!("expected one CopyRoomLink, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn copy_user_id_emits_copy_user_id() {
+        let mut state = panel(sample());
+        let carol = UserId::from("@carol:lattice.test");
+
+        let _ = state.update(Message::CopyUserId(carol.clone()));
+
+        match state.take_intents().as_slice() {
+            [Intent::CopyUserId(user)] => assert_eq!(user, &carol),
+            other => panic!("expected one CopyUserId, got {other:?}"),
         }
     }
 

@@ -62,4 +62,5 @@ w10-text-replace-delete = წაშლა
 w10-text-replace-add = რჩეულებში
 w10-layout-title = შეტყობინებების ფორმა
 w10-layout-group = თანამედროვე
+w10-layout-irc = IRC (ექსპერიმენტული)
 w10-layout-bubble = შეტყობინების ბუშტები

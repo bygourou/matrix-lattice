@@ -64,4 +64,5 @@ w10-text-replace-delete = Esorina
 w10-text-replace-add = Ametraka
 w10-layout-title = Fandaharana
 w10-layout-group = Ankehitriny
+w10-layout-irc = IRC (Andrana)
 w10-layout-bubble = Hafatra miboiboika

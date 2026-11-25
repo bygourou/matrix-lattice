@@ -217,35 +217,41 @@ impl State {
         match message {
             Message::Name(name) => self.name_draft = name,
             Message::Topic(topic) => self.topic_draft = topic,
+            // Nothing is sent when the saved name is already the typed one.
             Message::SaveName => {
-                let name = self.name_draft.trim().to_owned();
-                let sent = name.clone();
-                self.edit_settings(
-                    out,
-                    move |request, room| {
-                        Command::Rooms(RoomsCmd::SetRoomName {
-                            request,
-                            room,
-                            name: sent,
-                        })
-                    },
-                    |settings| Undo::Name(settings.name.replace(name)),
-                );
+                if self.name_changed() {
+                    let name = self.name_draft.trim().to_owned();
+                    let sent = name.clone();
+                    self.edit_settings(
+                        out,
+                        move |request, room| {
+                            Command::Rooms(RoomsCmd::SetRoomName {
+                                request,
+                                room,
+                                name: sent,
+                            })
+                        },
+                        |settings| Undo::Name(settings.name.replace(name)),
+                    );
+                }
             }
+            // Nothing is sent when the saved topic is already the typed one.
             Message::SaveTopic => {
-                let topic = self.topic_draft.trim().to_owned();
-                let sent = topic.clone();
-                self.edit_settings(
-                    out,
-                    move |request, room| {
-                        Command::Rooms(RoomsCmd::SetRoomTopic {
-                            request,
-                            room,
-                            topic: sent,
-                        })
-                    },
-                    |settings| Undo::Topic(settings.topic.replace(topic)),
-                );
+                if self.topic_changed() {
+                    let topic = self.topic_draft.trim().to_owned();
+                    let sent = topic.clone();
+                    self.edit_settings(
+                        out,
+                        move |request, room| {
+                            Command::Rooms(RoomsCmd::SetRoomTopic {
+                                request,
+                                room,
+                                topic: sent,
+                            })
+                        },
+                        |settings| Undo::Topic(settings.topic.replace(topic)),
+                    );
+                }
             }
             // The screen opens the file picker and calls `set_avatar` with the picture.
             Message::PickAvatar => {}
@@ -317,6 +323,21 @@ impl State {
         !self.is_space
     }
 
+    /// Whether the typed name differs from the saved one. Save is offered only then, and a
+    /// save sends the name trimmed, so a name that only differs by spaces is not a change.
+    fn name_changed(&self) -> bool {
+        self.settings.loaded().is_some_and(|settings| {
+            self.name_draft.trim() != settings.name.as_deref().unwrap_or_default()
+        })
+    }
+
+    /// Whether the typed topic differs from the saved one. See [`State::name_changed`].
+    fn topic_changed(&self) -> bool {
+        self.settings.loaded().is_some_and(|settings| {
+            self.topic_draft.trim() != settings.topic.as_deref().unwrap_or_default()
+        })
+    }
+
     /// Renders the tab. `can` tells whether the own user may change a state event; the controls
     /// of a change not allowed are disabled.
     pub fn view(&self, can: impl Fn(&str) -> bool) -> Element<'_, Message> {
@@ -355,7 +376,7 @@ impl State {
                 items.push(
                     button::primary(
                         &t!("w6-room-settings-save"),
-                        name_may.then_some(Message::SaveName),
+                        (name_may && self.name_changed()).then_some(Message::SaveName),
                     )
                     .into(),
                 );
@@ -375,7 +396,7 @@ impl State {
                 items.push(
                     button::primary(
                         &t!("w6-room-settings-save"),
-                        topic_may.then_some(Message::SaveTopic),
+                        (topic_may && self.topic_changed()).then_some(Message::SaveTopic),
                     )
                     .into(),
                 );
@@ -911,6 +932,76 @@ mod tests {
         assert_eq!(name_of(&state), Some("Design review"));
         assert_eq!(state.name_draft, "Renamed", "the draft stays as typed");
         assert!(state.failed);
+    }
+
+    #[test]
+    fn save_name_is_off_while_the_name_is_saved() {
+        let mut state = loaded_state(None);
+        let mut out = Vec::new();
+
+        assert!(!state.name_changed());
+        state.update(Message::SaveName, &mut out);
+        assert!(out.is_empty(), "an unchanged name sent {out:?}");
+
+        state.update(Message::Name("Design review ".to_owned()), &mut out);
+        assert!(!state.name_changed(), "spaces around the same name");
+        state.update(Message::SaveName, &mut out);
+        assert!(out.is_empty(), "a name only trimmed sent {out:?}");
+    }
+
+    #[test]
+    fn save_name_is_on_once_the_name_is_edited() {
+        let mut state = loaded_state(None);
+        let mut out = Vec::new();
+
+        state.update(Message::Name("Renamed".to_owned()), &mut out);
+        assert!(state.name_changed());
+        state.update(Message::SaveName, &mut out);
+
+        assert!(matches!(
+            single(&out),
+            Command::Rooms(RoomsCmd::SetRoomName { name, .. }) if name == "Renamed"
+        ));
+    }
+
+    #[test]
+    fn save_name_is_off_again_once_saved() {
+        let mut state = loaded_state(None);
+        let mut out = Vec::new();
+        state.update(Message::Name("Renamed".to_owned()), &mut out);
+        state.update(Message::SaveName, &mut out);
+
+        assert!(!state.name_changed(), "the saved name is the one shown");
+        state.update(Message::SaveName, &mut out);
+        assert_eq!(out.len(), 1, "a second save sent {out:?}");
+    }
+
+    #[test]
+    fn save_topic_follows_the_topic_only() {
+        let mut state = loaded_state(None);
+        let mut out = Vec::new();
+
+        state.update(Message::Name("Renamed".to_owned()), &mut out);
+        assert!(state.name_changed());
+        assert!(!state.topic_changed(), "the name does not change the topic");
+        state.update(Message::SaveTopic, &mut out);
+        assert!(out.is_empty());
+
+        state.update(Message::Topic("Daily".to_owned()), &mut out);
+        assert!(state.topic_changed());
+        state.update(Message::SaveTopic, &mut out);
+        assert!(matches!(
+            single(&out),
+            Command::Rooms(RoomsCmd::SetRoomTopic { topic, .. }) if topic == "Daily"
+        ));
+    }
+
+    #[test]
+    fn save_is_off_before_the_settings_load() {
+        let state = State::new(room(), None, false);
+
+        assert!(!state.name_changed());
+        assert!(!state.topic_changed());
     }
 
     #[test]

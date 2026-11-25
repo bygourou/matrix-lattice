@@ -17,7 +17,8 @@ use lattice_core::api::session::{OwnDevice, OwnDevices, Password};
 use lattice_core::api::{Command, DeviceId, ErrorKind, Event, RequestId, SessionCmd, SessionEvt};
 
 use super::qr_link::{self, CheckCode, Grant};
-use super::{heading, line};
+use super::{Intent, heading, line};
+use crate::screens::verification::Entry;
 use crate::t;
 use crate::theme::{self, Tokens};
 use crate::widgets::button;
@@ -128,6 +129,9 @@ pub enum Message {
     CancelLink,
     /// Closes the link once it is done or has failed.
     CloseLink,
+    /// Starts verifying this device: the flow opens over the dialog (the Verify button of an
+    /// unverified device).
+    Verify,
 }
 
 impl State {
@@ -188,9 +192,11 @@ impl State {
         }
     }
 
-    /// Handles a message, queuing commands in `outbox`.
-    pub fn update(&mut self, message: Message, outbox: &mut Vec<Command>) {
+    /// Handles a message, queuing commands in `outbox`. Returns what the tab asks the dialog to
+    /// do: the verification flow opens over it.
+    pub fn update(&mut self, message: Message, outbox: &mut Vec<Command>) -> Option<Intent> {
         match message {
+            Message::Verify => return Some(Intent::OpenVerification(Entry::VerifyDevice)),
             Message::Retry => self.load(outbox),
             Message::Toggle(device, on) => self.toggle(device, on),
             Message::RemoveOne(device) => self.remove_one(device),
@@ -245,6 +251,7 @@ impl State {
                 }
             }
         }
+        None
     }
 
     /// Leaves the tab, or the dialog: an open link is cancelled, once, and forgotten. The new
@@ -447,6 +454,9 @@ impl State {
                 .is_none()
                 .then(|| Message::StartRename(device.id.clone()));
             head.push(button::secondary(&t!("w11-sessions-rename"), rename).into());
+        }
+        if offers_verify(device.verification) {
+            head.push(button::secondary(&t!("w11-sessions-verify"), Some(Message::Verify)).into());
         }
         if editable && !current {
             let busy = self.sign_out_request.is_some();
@@ -800,6 +810,11 @@ impl State {
             }
         }
     }
+}
+
+/// Whether a device of this verification offers the Verify button: only an unverified one.
+fn offers_verify(verification: DeviceVerification) -> bool {
+    verification == DeviceVerification::Unverified
 }
 
 #[cfg(test)]
@@ -1484,5 +1499,33 @@ mod tests {
 
         assert_eq!(stage_of(&state), &qr_link::Stage::Syncing);
         assert!(out.is_empty());
+    }
+
+    #[test]
+    fn verify_opens_the_device_verification() {
+        let mut state = listed_state();
+        let mut out = Vec::new();
+
+        let intent = state.update(Message::Verify, &mut out);
+
+        assert_eq!(intent, Some(Intent::OpenVerification(Entry::VerifyDevice)));
+        assert!(out.is_empty());
+    }
+
+    #[test]
+    fn only_unverified_devices_offer_verify() {
+        assert!(offers_verify(DeviceVerification::Unverified));
+        assert!(!offers_verify(DeviceVerification::Verified));
+        assert!(!offers_verify(DeviceVerification::Unknown));
+    }
+
+    #[test]
+    fn other_messages_ask_nothing_of_the_dialog() {
+        let mut state = listed_state();
+        let mut out = Vec::new();
+
+        let intent = state.update(Message::Toggle(DeviceId::from(BOB), true), &mut out);
+
+        assert_eq!(intent, None);
     }
 }

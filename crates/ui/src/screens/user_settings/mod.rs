@@ -403,7 +403,9 @@ impl State {
                 session.security.update(message, &mut self.outbox);
             }
             Message::Sessions(message) => {
-                session.sessions.update(message, &mut self.outbox);
+                if let Some(intent) = session.sessions.update(message, &mut self.outbox) {
+                    self.intents.push(intent);
+                }
             }
             Message::Appearance(message) => {
                 session.appearance.update(message, &mut self.outbox);
@@ -969,6 +971,20 @@ mod tests {
         assert_eq!(cancels_of(&outbox, request), 1);
         state.close();
         assert_eq!(cancels_of(&state.take_outbox(), request), 0);
+    }
+
+    #[test]
+    fn sessions_verify_asks_the_dialog_for_the_device_verification() {
+        let mut state = State::default();
+        state.open(Some(alice()));
+        let _ = state.update(Message::Select(Section::Sessions));
+
+        let _ = state.update(Message::Sessions(sessions::Message::Verify));
+
+        assert_eq!(
+            state.take_intents(),
+            [Intent::OpenVerification(Entry::VerifyDevice)]
+        );
     }
 
     #[test]

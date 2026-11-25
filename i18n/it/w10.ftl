@@ -65,4 +65,5 @@ w10-text-replace-delete = Elimina
 w10-text-replace-add = Aggiungi
 w10-layout-title = Disposizione del messaggio
 w10-layout-group = Moderno
+w10-layout-irc = IRC (sperimentale)
 w10-layout-bubble = Messaggi

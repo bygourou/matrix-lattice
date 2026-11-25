@@ -65,4 +65,5 @@ w10-text-replace-delete = Slet
 w10-text-replace-add = Tilføj
 w10-layout-title = Besked-layout
 w10-layout-group = Moderne
+w10-layout-irc = IRC (eksperimentel)
 w10-layout-bubble = Beskedbobler

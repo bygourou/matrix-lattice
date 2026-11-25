@@ -55,4 +55,5 @@ w10-text-replace-delete = Poista
 w10-text-replace-add = Lisää
 w10-layout-title = Viestien asettelu
 w10-layout-group = Moderni
+w10-layout-irc = IRC (kokeellinen)
 w10-layout-bubble = Viestikuplat

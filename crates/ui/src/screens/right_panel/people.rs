@@ -80,7 +80,12 @@ pub fn view<'a>(people: &'a Rows, filter: &'a str) -> Element<'a, Message> {
     let tokens = theme::active();
     let colors = &tokens.colors;
 
-    let search = text_field(None, filter, &t!("w6-panel-filter"), Message::Filter);
+    let search = row![
+        text_field(None, filter, &t!("w6-panel-filter"), Message::Filter).width(Length::Fill),
+        button::secondary(&t!("w6-panel-invite"), Some(Message::Invite)),
+    ]
+    .spacing(tokens.space.x2)
+    .align_y(Vertical::Center);
 
     let rows = people.state().items();
     let list: Element<'a, Message> = if rows.is_empty() {

@@ -68,4 +68,5 @@ w10-text-replace-delete = Izbriši
 w10-text-replace-add = Dodaj
 w10-layout-title = Izgled poruke
 w10-layout-group = Suvremeni
+w10-layout-irc = IRC (eksperimentalno)
 w10-layout-bubble = Oblačići s porukama

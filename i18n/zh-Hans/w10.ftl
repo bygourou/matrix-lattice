@@ -68,4 +68,5 @@ w10-text-replace-delete = 删除
 w10-text-replace-add = 添加
 w10-layout-title = 消息布局
 w10-layout-group = 现代
+w10-layout-irc = IRC（实验性）
 w10-layout-bubble = 消息气泡

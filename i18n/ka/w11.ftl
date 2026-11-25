@@ -363,3 +363,4 @@ w11-feedback-title = კავშირი
 w11-sign-out-cancel = გაუქმება
 w11-auth-sign-in-qr = შედით QR კოდით
 w11-auth-qr-waiting = ელოდება მოწყობილობის შესვლას
+w11-sessions-verify = $

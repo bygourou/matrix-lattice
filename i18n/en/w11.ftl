@@ -1027,3 +1027,18 @@ w11-room-list-filters-hide = Show fewer filters
 # Recovery key accepted, but this session is still not verified (key storage out of sync).
 w11-recovery-unverified = Your recovery key unlocked your message history, but this session could not be verified: the key storage is out of sync with your account's current identity.
 w11-recovery-unverified-reset = Reset identity
+# --- task A ---
+w11-account-phone-remove-failed = Could not remove this phone number. Try again.
+w11-auth-sign-in-hint-both = Enter a username and a password to sign in.
+w11-auth-sign-in-hint-username = Enter a username to sign in.
+w11-auth-sign-in-hint-password = Enter a password to sign in.
+# --- task C ---
+w11-slash-confetti = Sends the given message with confetti
+w11-slash-fireworks = Sends the given message with fireworks
+w11-slash-rainfall = Sends the given message with rainfall
+w11-slash-snowfall = Sends the given message with snowfall
+w11-slash-spaceinvaders = Sends the given message with a space themed effect
+w11-slash-hearts = Sends the given message with hearts
+# --- task B ---
+w11-panel-copy-user-id = Copy user ID
+w11-sessions-verify = Verify

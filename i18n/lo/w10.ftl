@@ -57,4 +57,5 @@ w10-text-replace-delete = ລຶບ
 w10-text-replace-add = ຕື່ມ
 w10-layout-title = ຮູບແບບຂໍ້ຄວາມ
 w10-layout-group = ທັນສະໄຫມ
+w10-layout-irc = (ທົດລອງ)IRC
 w10-layout-bubble = ຟອງຂໍ້ຄວາມ

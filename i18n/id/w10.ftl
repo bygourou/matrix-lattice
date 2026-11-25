@@ -65,4 +65,5 @@ w10-text-replace-delete = Hapus
 w10-text-replace-add = Tambahkan
 w10-layout-title = Tata letak pesan
 w10-layout-group = Modern
+w10-layout-irc = IRC (eksperimental)
 w10-layout-bubble = Gelembung pesan

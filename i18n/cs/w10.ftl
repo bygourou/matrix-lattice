@@ -66,4 +66,5 @@ w10-text-replace-delete = Smazat
 w10-text-replace-add = Přidat
 w10-layout-title = Zobrazení zpráv
 w10-layout-group = Moderní
+w10-layout-irc = IRC (experimentální)
 w10-layout-bubble = Bubliny zpráv

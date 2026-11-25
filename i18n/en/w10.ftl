@@ -414,5 +414,5 @@ w10-quote-room = In { $room }
 # Message layout (Appearance tab): the modern grouped layout, the IRC layout, the bubbles.
 w10-layout-title = Message layout
 w10-layout-group = Modern
-w10-layout-irc = IRC
+w10-layout-irc = IRC (experimental)
 w10-layout-bubble = Message bubbles

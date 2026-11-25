@@ -47,10 +47,10 @@ pub struct State {
     threepids_reload: Option<RequestId>,
     /// The read after a change failed: the list shown is the one before the change.
     threepids_refresh_failed: bool,
-    /// The address waiting for its removal to be confirmed.
+    /// The address or phone number waiting for its removal to be confirmed.
     remove_asked: Option<Threepid>,
-    /// The last removal failed.
-    remove_failed: bool,
+    /// The last removal failed, for an address or for a phone number.
+    remove_failed: Option<ThreepidMedium>,
     /// Adding an email address.
     email: EmailForm,
     /// Changing the password.
@@ -132,7 +132,7 @@ enum Action {
     SetAvatar,
     AddEmail,
     ConfirmEmail,
-    RemoveEmail(Threepid),
+    RemoveThreepid(Threepid),
     ChangePassword,
     Deactivate,
 }
@@ -244,12 +244,12 @@ pub enum Message {
     ConfirmEmail,
     /// Drops the address being added.
     CancelValidation,
-    /// Asks to confirm the removal of the address at this row of the list.
-    AskRemoveEmail(usize),
-    /// Keeps the address.
-    CancelRemoveEmail,
-    /// Removes the address at this row of the list.
-    RemoveEmail(usize),
+    /// Asks to confirm the removal of the address or phone number at this row of the list.
+    AskRemove(usize),
+    /// Keeps the address or phone number.
+    CancelRemove,
+    /// Removes the address or phone number at this row of the list.
+    Remove(usize),
     /// The current password field changed.
     CurrentPassword(Password),
     /// The new password field changed.
@@ -336,8 +336,8 @@ impl State {
                         self.email = EmailForm::default();
                         self.reload_threepids(outbox);
                     }
-                    Some(Action::RemoveEmail(_)) => {
-                        self.remove_failed = false;
+                    Some(Action::RemoveThreepid(_)) => {
+                        self.remove_failed = None;
                         self.reload_threepids(outbox);
                     }
                     Some(Action::ChangePassword) => {
@@ -392,9 +392,9 @@ impl State {
             Message::EmailPassword(password) => self.email.password = password,
             Message::ConfirmEmail => self.confirm_email(outbox),
             Message::CancelValidation => self.email = EmailForm::default(),
-            Message::AskRemoveEmail(index) => self.remove_asked = self.email_at(index).cloned(),
-            Message::CancelRemoveEmail => self.remove_asked = None,
-            Message::RemoveEmail(index) => self.remove_email(index, outbox),
+            Message::AskRemove(index) => self.remove_asked = self.threepid_at(index).cloned(),
+            Message::CancelRemove => self.remove_asked = None,
+            Message::Remove(index) => self.remove_threepid(index, outbox),
             Message::CurrentPassword(password) => {
                 self.password.current = password;
                 self.password.mismatch = false;
@@ -509,20 +509,17 @@ impl State {
             .any(|pending| matches!(pending, Action::SetName(_)))
     }
 
-    /// Whether the removal of this address waits for its answer.
+    /// Whether the removal of this address or phone number waits for its answer.
     fn is_removing(&self, threepid: &Threepid) -> bool {
-        self.pending
-            .values()
-            .any(|pending| matches!(pending, Action::RemoveEmail(removed) if removed == threepid))
+        self.pending.values().any(
+            |pending| matches!(pending, Action::RemoveThreepid(removed) if removed == threepid),
+        )
     }
 
-    /// The address at this row of the list; `None` for a phone number or an unknown row.
-    fn email_at(&self, index: usize) -> Option<&Threepid> {
+    /// The address or phone number at this row of the list; `None` for an unknown row.
+    fn threepid_at(&self, index: usize) -> Option<&Threepid> {
         match &self.threepids {
-            Load::Loaded(rows) => rows
-                .get(index)
-                .map(|row| &row.threepid)
-                .filter(|threepid| threepid.medium == ThreepidMedium::Email),
+            Load::Loaded(rows) => rows.get(index).map(|row| &row.threepid),
             _ => None,
         }
     }
@@ -593,17 +590,17 @@ impl State {
         });
     }
 
-    /// Removes an address, once its removal was confirmed.
-    fn remove_email(&mut self, index: usize, outbox: &mut Vec<Command>) {
-        let Some(threepid) = self.email_at(index).cloned() else {
+    /// Removes an address or a phone number, once its removal was confirmed.
+    fn remove_threepid(&mut self, index: usize, outbox: &mut Vec<Command>) {
+        let Some(threepid) = self.threepid_at(index).cloned() else {
             return;
         };
         if self.is_removing(&threepid) {
             return;
         }
         self.remove_asked = None;
-        self.remove_failed = false;
-        let action = Action::RemoveEmail(threepid.clone());
+        self.remove_failed = None;
+        let action = Action::RemoveThreepid(threepid.clone());
         self.send(action, outbox, move |request| SessionCmd::RemoveThreepid {
             request,
             threepid,
@@ -689,7 +686,7 @@ impl State {
             Action::SetAvatar => self.avatar_failed = true,
             Action::AddEmail => self.email.add_failed = true,
             Action::ConfirmEmail => self.email.confirm_failure = Some(failure),
-            Action::RemoveEmail(_) => self.remove_failed = true,
+            Action::RemoveThreepid(threepid) => self.remove_failed = Some(threepid.medium),
             Action::ChangePassword => self.password.failure = Some(failure),
             Action::Deactivate => {
                 if let Some(form) = self.deactivate.as_mut() {
@@ -801,7 +798,7 @@ impl State {
                         .into(),
                     );
                 }
-                if self.remove_failed {
+                if self.remove_failed == Some(ThreepidMedium::Email) {
                     items.push(alert_line(t!("w11-account-email-remove-failed")));
                 }
                 items.push(self.add_email_view(tokens));
@@ -810,8 +807,8 @@ impl State {
         column(items).spacing(tokens.space.x2).into()
     }
 
-    /// The phone numbers section, after the email section, when the account has any. A phone
-    /// number is only shown: the removal is not offered here.
+    /// The phone numbers section, after the email section, when the account has any. Each
+    /// number has the same removal as an address.
     fn phones_view(&self, tokens: &Tokens) -> Option<Element<'_, Message>> {
         let Load::Loaded(rows) = &self.threepids else {
             return None;
@@ -829,50 +826,48 @@ impl State {
         for (index, row) in phones {
             items.push(self.threepid_view(tokens, index, row));
         }
+        if self.remove_failed == Some(ThreepidMedium::Msisdn) {
+            items.push(alert_line(t!("w11-account-phone-remove-failed")));
+        }
         Some(column(items).spacing(tokens.space.x2).into())
     }
 
-    /// One row of the list, with its removal when it is an address: a button, then the confirm
-    /// step, then the wait. A phone number is only shown.
+    /// One row of the list, with its removal: a button, then the confirm step, then the wait.
+    /// Addresses and phone numbers are removed the same way.
     fn threepid_view(&self, tokens: &Tokens, index: usize, row: &Row) -> Element<'_, Message> {
         let mut items: Vec<Element<'_, Message>> =
             vec![line(tokens, tokens.colors.text_primary, row.label.clone())];
-        if row.threepid.medium == ThreepidMedium::Email {
-            if self.is_removing(&row.threepid) {
-                items.push(line(
-                    tokens,
-                    tokens.colors.text_secondary,
-                    t!("w11-account-email-removing"),
-                ));
-            } else if self.remove_asked.as_ref() == Some(&row.threepid) {
-                items.push(line(
-                    tokens,
-                    tokens.colors.text_primary,
-                    t!("w11-account-email-remove-ask", address = row.label.as_str()),
-                ));
-                items.push(
-                    row![
-                        button::destructive_primary(
-                            &t!("w11-account-email-remove"),
-                            Some(Message::RemoveEmail(index)),
-                        ),
-                        button::secondary(
-                            &t!("w11-account-cancel"),
-                            Some(Message::CancelRemoveEmail),
-                        ),
-                    ]
-                    .spacing(tokens.space.x2)
-                    .into(),
-                );
-            } else {
-                items.push(
-                    button::secondary(
+        if self.is_removing(&row.threepid) {
+            items.push(line(
+                tokens,
+                tokens.colors.text_secondary,
+                t!("w11-account-email-removing"),
+            ));
+        } else if self.remove_asked.as_ref() == Some(&row.threepid) {
+            items.push(line(
+                tokens,
+                tokens.colors.text_primary,
+                t!("w11-account-email-remove-ask", address = row.label.as_str()),
+            ));
+            items.push(
+                row![
+                    button::destructive_primary(
                         &t!("w11-account-email-remove"),
-                        Some(Message::AskRemoveEmail(index)),
-                    )
-                    .into(),
-                );
-            }
+                        Some(Message::Remove(index)),
+                    ),
+                    button::secondary(&t!("w11-account-cancel"), Some(Message::CancelRemove)),
+                ]
+                .spacing(tokens.space.x2)
+                .into(),
+            );
+        } else {
+            items.push(
+                button::secondary(
+                    &t!("w11-account-email-remove"),
+                    Some(Message::AskRemove(index)),
+                )
+                .into(),
+            );
         }
         column(items).spacing(tokens.space.x2).into()
     }
@@ -1405,11 +1400,11 @@ mod tests {
         let (mut state, _) = loaded();
         let mut outbox = Vec::new();
 
-        let _ = state.update(Message::AskRemoveEmail(0), &mut outbox);
+        let _ = state.update(Message::AskRemove(0), &mut outbox);
         assert!(outbox.is_empty());
         assert!(state.remove_asked.is_some());
 
-        let _ = state.update(Message::RemoveEmail(0), &mut outbox);
+        let _ = state.update(Message::Remove(0), &mut outbox);
         match only(outbox) {
             SessionCmd::RemoveThreepid { threepid, .. } => {
                 assert_eq!(threepid, email("alice@example.org"));
@@ -1624,20 +1619,73 @@ mod tests {
         assert!(state.avatar_failed);
     }
 
-    #[test]
-    fn msisdn_has_no_remove() {
+    /// A state whose only third-party ID is this phone number.
+    fn with_phone() -> State {
         let (mut state, _) = loaded();
         state.threepids = Load::Loaded(rows(&[Threepid {
             medium: ThreepidMedium::Msisdn,
             address: "33612345678".to_owned(),
         }]));
+        state
+    }
+
+    #[test]
+    fn phone_removal_is_asked_then_sent() {
+        let mut state = with_phone();
         let mut outbox = Vec::new();
 
-        let _ = state.update(Message::AskRemoveEmail(0), &mut outbox);
-        let _ = state.update(Message::RemoveEmail(0), &mut outbox);
-
-        assert!(state.remove_asked.is_none());
+        let _ = state.update(Message::AskRemove(0), &mut outbox);
         assert!(outbox.is_empty());
+        assert!(state.remove_asked.is_some());
+
+        let _ = state.update(Message::Remove(0), &mut outbox);
+        match only(outbox) {
+            SessionCmd::RemoveThreepid { threepid, .. } => {
+                assert_eq!(threepid.medium, ThreepidMedium::Msisdn);
+                assert_eq!(threepid.address, "33612345678");
+            }
+            other => panic!("unexpected {other:?}"),
+        }
+    }
+
+    #[test]
+    fn phone_removal_failure_is_shown_with_the_phones() {
+        let mut state = with_phone();
+        let mut outbox = Vec::new();
+        let _ = state.update(Message::AskRemove(0), &mut outbox);
+        let _ = state.update(Message::Remove(0), &mut outbox);
+        let request = request_of(&only(std::mem::take(&mut outbox)));
+
+        state.on_event(
+            &Event::Error {
+                area: Area::Session,
+                request: Some(request),
+                kind: ErrorKind::Network,
+            },
+            &mut outbox,
+        );
+
+        assert_eq!(state.remove_failed, Some(ThreepidMedium::Msisdn));
+    }
+
+    #[test]
+    fn email_removal_failure_is_not_a_phone_failure() {
+        let (mut state, _) = loaded();
+        let mut outbox = Vec::new();
+        let _ = state.update(Message::AskRemove(0), &mut outbox);
+        let _ = state.update(Message::Remove(0), &mut outbox);
+        let request = request_of(&only(std::mem::take(&mut outbox)));
+
+        state.on_event(
+            &Event::Error {
+                area: Area::Session,
+                request: Some(request),
+                kind: ErrorKind::Network,
+            },
+            &mut outbox,
+        );
+
+        assert_eq!(state.remove_failed, Some(ThreepidMedium::Email));
     }
 
     #[test]
@@ -1675,8 +1723,8 @@ mod tests {
     fn threepids_reload_failure_keeps_list() {
         let (mut state, _) = loaded();
         let mut outbox = Vec::new();
-        let _ = state.update(Message::AskRemoveEmail(0), &mut outbox);
-        let _ = state.update(Message::RemoveEmail(0), &mut outbox);
+        let _ = state.update(Message::AskRemove(0), &mut outbox);
+        let _ = state.update(Message::Remove(0), &mut outbox);
         let removal = request_of(&only(std::mem::take(&mut outbox)));
         state.on_event(
             &Event::Session(SessionEvt::AccountDone { request: removal }),

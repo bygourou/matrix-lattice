@@ -570,3 +570,18 @@ w11-room-list-filters-hide = Afficher moins de filtres
 # Clé de récupération acceptée, mais cette session n'est pas encore vérifiée (stockage des clés désynchronisé).
 w11-recovery-unverified = Votre clé de récupération a déverrouillé l'historique de vos messages, mais cette session n'a pas pu être vérifiée : le stockage des clés n'est pas synchronisé avec l'identité actuelle de votre compte.
 w11-recovery-unverified-reset = Réinitialiser l'identité
+# --- task A ---
+w11-account-phone-remove-failed = Impossible de supprimer ce numéro de téléphone. Réessayez.
+w11-auth-sign-in-hint-both = Saisissez un nom d'utilisateur et un mot de passe pour vous connecter.
+w11-auth-sign-in-hint-username = Saisissez un nom d'utilisateur pour vous connecter.
+w11-auth-sign-in-hint-password = Saisissez un mot de passe pour vous connecter.
+# --- task C ---
+w11-slash-confetti = Envoie le message donné avec des confettis
+w11-slash-fireworks = Envoie le message donné avec des feux d’artifice
+w11-slash-rainfall = Envoie le message donné avec une pluie
+w11-slash-snowfall = Envoie le message donné avec de la neige
+w11-slash-spaceinvaders = Envoie le message donné avec un effet à thème spatial
+w11-slash-hearts = Envoie le message donné avec des cœurs
+# --- task B ---
+w11-panel-copy-user-id = Copier l'identifiant utilisateur
+w11-sessions-verify = Vérifier

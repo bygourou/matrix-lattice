@@ -61,4 +61,5 @@ w10-text-replace-delete = Verwijderen
 w10-text-replace-add = Toevoegen
 w10-layout-title = Berichtlayout
 w10-layout-group = Modern
+w10-layout-irc = IRC (Experimenteel)
 w10-layout-bubble = Berichtenbubbels

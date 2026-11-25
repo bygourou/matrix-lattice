@@ -13,7 +13,7 @@ use crate::t;
 use crate::theme::{self, fonts};
 use crate::widgets::avatar::Avatar;
 use crate::widgets::icon::{self, Icon};
-use crate::widgets::{button, menu, motion, scroll, separator};
+use crate::widgets::{menu, motion, scroll, separator};
 
 /// Side of the room avatar, in logical pixels.
 const AVATAR_SIZE: f32 = 80.0;
@@ -122,6 +122,11 @@ pub fn view<'a>(
     if summary.is_some_and(|summary| summary.membership == Membership::Joined) {
         content = content
             .push(row_button(
+                Icon::UserAdd,
+                t!("w6-panel-invite"),
+                Message::Invite,
+            ))
+            .push(row_button(
                 Icon::Settings,
                 t!("w6-panel-settings"),
                 Message::OpenSettings,
@@ -130,10 +135,6 @@ pub fn view<'a>(
                 Icon::Warning,
                 t!("w11-panel-report-room"),
                 Message::ReportRoom,
-            ))
-            .push(button::secondary(
-                &t!("w6-panel-invite"),
-                Some(Message::Invite),
             ));
     }
 

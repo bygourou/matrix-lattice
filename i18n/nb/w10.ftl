@@ -65,4 +65,5 @@ w10-text-replace-delete = Slett
 w10-text-replace-add = Legg til
 w10-layout-title = Meldingsoppsett
 w10-layout-group = Moderne
+w10-layout-irc = IRC (eksperimentell)
 w10-layout-bubble = Meldingsbobler

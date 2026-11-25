@@ -3405,6 +3405,10 @@ impl App {
                 self.report_user(user);
                 Task::none()
             }
+            screens::right_panel::Intent::CopyUserId(user) => {
+                self.success_toast(t!("w11-copied"));
+                iced::clipboard::write(user.as_str().to_owned())
+            }
             screens::right_panel::Intent::Verify(user) => {
                 self.open_user_verification(user);
                 Task::none()

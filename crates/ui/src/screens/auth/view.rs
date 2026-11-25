@@ -382,6 +382,12 @@ fn methods_view<'a>(
             )
             .into(),
         );
+        if !ready {
+            items.extend(
+                sign_in_hint(&state.username, &state.password)
+                    .map(|hint| line(tokens, tokens.colors.text_secondary, hint)),
+            );
+        }
         if forgot_offered(info) {
             items.push(
                 button::link(
@@ -414,6 +420,17 @@ fn methods_view<'a>(
         }
     }
     items
+}
+
+/// What the sign-in form still needs, as text, while its button is disabled. `None` when both
+/// the username and the password are filled.
+fn sign_in_hint(username: &str, password: &str) -> Option<String> {
+    match (username.trim().is_empty(), password.trim().is_empty()) {
+        (true, true) => Some(t!("w11-auth-sign-in-hint-both")),
+        (true, false) => Some(t!("w11-auth-sign-in-hint-username")),
+        (false, true) => Some(t!("w11-auth-sign-in-hint-password")),
+        (false, false) => None,
+    }
 }
 
 /// The button of an SSO provider: as wide as the card, its label centred and wrapped inside it.
@@ -985,6 +1002,27 @@ mod tests {
             name: "GitHub".to_owned(),
         };
         assert_eq!(continue_with(&provider), "Continue with GitHub");
+    }
+
+    #[test]
+    fn sign_in_hint_names_what_is_missing() {
+        assert_eq!(
+            sign_in_hint("", ""),
+            Some("Enter a username and a password to sign in.".to_owned())
+        );
+        assert_eq!(
+            sign_in_hint("  ", "secret"),
+            Some("Enter a username to sign in.".to_owned())
+        );
+        assert_eq!(
+            sign_in_hint("alice", " "),
+            Some("Enter a password to sign in.".to_owned())
+        );
+    }
+
+    #[test]
+    fn sign_in_hint_is_hidden_when_both_are_filled() {
+        assert_eq!(sign_in_hint("alice", "secret"), None);
     }
 
     #[test]

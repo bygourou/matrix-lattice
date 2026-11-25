@@ -8,7 +8,7 @@ use crate::t;
 use crate::widgets::autocomplete::{Item, Leading, MAX_ROWS};
 
 /// The commands offered after `/`, without the slash, in element-web's order.
-pub(crate) const COMMANDS: [&str; 29] = [
+pub(crate) const COMMANDS: [&str; 35] = [
     "me",
     "shrug",
     "tableflip",
@@ -18,6 +18,12 @@ pub(crate) const COMMANDS: [&str; 29] = [
     "html",
     "rainbow",
     "rainbowme",
+    "confetti",
+    "fireworks",
+    "rainfall",
+    "snowfall",
+    "spaceinvaders",
+    "hearts",
     "spoiler",
     "join",
     "part",
@@ -143,6 +149,12 @@ pub(crate) fn description(name: &str) -> String {
         "html" => t!("w11-slash-html"),
         "rainbow" => t!("w11-slash-rainbow"),
         "rainbowme" => t!("w11-slash-rainbowme"),
+        "confetti" => t!("w11-slash-confetti"),
+        "fireworks" => t!("w11-slash-fireworks"),
+        "rainfall" => t!("w11-slash-rainfall"),
+        "snowfall" => t!("w11-slash-snowfall"),
+        "spaceinvaders" => t!("w11-slash-spaceinvaders"),
+        "hearts" => t!("w11-slash-hearts"),
         "spoiler" => t!("w11-slash-spoiler"),
         "join" => t!("w11-slash-join"),
         "part" => t!("w11-slash-part"),
@@ -173,6 +185,7 @@ mod tests {
     use lattice_core::api::rooms::MemberState;
 
     use super::*;
+    use crate::widgets::effects::Kind;
 
     fn member(id: &str, name: Option<&str>, state: MemberState) -> Member {
         Member {
@@ -290,12 +303,33 @@ mod tests {
     #[test]
     fn commands_lists_all_matches() {
         // The empty query lists every command, none is cut off.
-        assert_eq!(commands("").len(), 29);
+        assert_eq!(commands("").len(), 35);
         let texts = |query: &str| -> Vec<String> {
             commands(query).into_iter().map(|item| item.text).collect()
         };
         assert_eq!(texts("room"), ["/roomname", "/roomavatar"]);
         assert_eq!(texts("converttodm"), ["/converttodm"]);
+    }
+
+    #[test]
+    fn commands_offers_the_effects() {
+        // Every chat effect is offered, with its own description, as the other commands are.
+        let items = commands("");
+        for kind in Kind::ALL {
+            let text = format!("/{}", kind.command());
+            let item = items
+                .iter()
+                .find(|item| item.text == text)
+                .unwrap_or_else(|| panic!("{text} not offered"));
+            assert_eq!(item.detail, description(kind.command()), "{text}");
+            assert!(!item.detail.is_empty(), "{text}");
+        }
+        let texts = |query: &str| -> Vec<String> {
+            commands(query).into_iter().map(|item| item.text).collect()
+        };
+        assert_eq!(texts("snow"), ["/snowfall"]);
+        assert_eq!(texts("space"), ["/spaceinvaders"]);
+        assert_eq!(texts("fire"), ["/fireworks"]);
     }
 
     #[test]

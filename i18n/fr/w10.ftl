@@ -359,5 +359,5 @@ w10-quote-unavailable = Impossible de charger le message lié
 w10-quote-room = Dans { $room }
 w10-layout-title = Mise en page des messages
 w10-layout-group = Moderne
-w10-layout-irc = IRC
+w10-layout-irc = IRC (expérimental)
 w10-layout-bubble = Message en bulles

@@ -65,4 +65,5 @@ w10-text-replace-delete = 削除
 w10-text-replace-add = 追加
 w10-layout-title = メッセージのレイアウト
 w10-layout-group = モダン
+w10-layout-irc = IRC（実験的）
 w10-layout-bubble = 吹き出し

@@ -53,4 +53,5 @@ w10-text-replace-delete = Xoá
 w10-text-replace-add = Thêm
 w10-layout-title = Bố cục tin nhắn
 w10-layout-group = Hiện đại
+w10-layout-irc = IRC (thử nghiệm)
 w10-layout-bubble = Bong bóng tin nhắn

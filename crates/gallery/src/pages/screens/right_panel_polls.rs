@@ -108,6 +108,7 @@ impl PanelPage {
             let line = match intent {
                 PanelIntent::Invite(room) => format!("intent: invite {}", room.as_str()),
                 PanelIntent::Verify(user) => format!("intent: verify {}", user.as_str()),
+                PanelIntent::CopyUserId(user) => format!("intent: copy user id {}", user.as_str()),
                 PanelIntent::OpenSettings(room) => {
                     format!("intent: open settings {}", room.as_str())
                 }

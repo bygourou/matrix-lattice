@@ -65,4 +65,5 @@ w10-text-replace-delete = Fshije
 w10-text-replace-add = Shtojeni
 w10-layout-title = Skemë mesazhesh
 w10-layout-group = Moderne
+w10-layout-irc = IRC (Eksperimentale)
 w10-layout-bubble = Flluska mesazhesh

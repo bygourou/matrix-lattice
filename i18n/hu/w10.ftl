@@ -68,4 +68,5 @@ w10-text-replace-delete = Törlés
 w10-text-replace-add = Hozzáadás
 w10-layout-title = Üzenet elrendezése
 w10-layout-group = Modern
+w10-layout-irc = IRC (kísérleti)
 w10-layout-bubble = Üzenetbuborékok

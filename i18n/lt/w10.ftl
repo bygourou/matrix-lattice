@@ -44,4 +44,5 @@ w10-text-replace-delete = Ištrinti
 w10-text-replace-add = Pridėti
 w10-layout-title = Žinutės išdėstymas
 w10-layout-group = Modernus
+w10-layout-irc = IRC (eksperimentinis)
 w10-layout-bubble = Žinučių burbulai
