@@ -37,6 +37,15 @@ pub enum CallsError {
     /// A JSON body could not be built or read.
     #[error(transparent)]
     Json(#[from] serde_json::Error),
+    /// The LiveKit room could not be connected.
+    #[error("cannot connect to the LiveKit room: {0}")]
+    Live(String),
+    /// No account is logged in, so there is no user or device to join with.
+    #[error("no account is logged in")]
+    NotLoggedIn,
+    /// The room of the call is not known to the client.
+    #[error("the room is not known to the client")]
+    NoRoom,
 }
 
 impl CallsError {
@@ -47,11 +56,14 @@ impl CallsError {
             Self::Sdk(err) => sdk_kind(err),
             Self::GrantRejected { status } => grant_kind(*status),
             Self::Transport(_) => ErrorKind::Network,
+            Self::NotLoggedIn => ErrorKind::Auth,
+            Self::NoRoom => ErrorKind::NotFound,
             Self::NoLiveKitTransport
             | Self::InvalidGrant
             | Self::InvalidId(_)
             | Self::Client(_)
-            | Self::Json(_) => ErrorKind::Other(self.to_string()),
+            | Self::Json(_)
+            | Self::Live(_) => ErrorKind::Other(self.to_string()),
         }
     }
 }

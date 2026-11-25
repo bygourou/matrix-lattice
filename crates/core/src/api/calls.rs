@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::{DeviceId, RequestId, UserId};
+use super::{DeviceId, RequestId, RoomId, UserId};
 
 /// Commands for the calls area.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -11,6 +11,32 @@ pub enum CallsCmd {
     Ping {
         /// Echoed back in the answer.
         request: RequestId,
+    },
+    /// Starts watching the call of a room: [`CallsEvt::RoomCall`] comes at once, then on every change.
+    WatchRoom {
+        /// The room whose call is watched.
+        room: RoomId,
+    },
+    /// Stops watching the call of a room. No answer.
+    UnwatchRoom {
+        /// The room to stop watching.
+        room: RoomId,
+    },
+    /// Joins the call of a room with the media `intent`: answered by [`CallsEvt::Joined`], or an error.
+    Join {
+        /// Echoed back in the answer.
+        request: RequestId,
+        /// The room whose call is joined.
+        room: RoomId,
+        /// The media the call starts with.
+        intent: CallIntent,
+    },
+    /// Leaves the call of a room: answered by [`CallsEvt::Left`], also when not joined.
+    Leave {
+        /// Echoed back in the answer.
+        request: RequestId,
+        /// The room whose call is left.
+        room: RoomId,
     },
 }
 
@@ -21,6 +47,29 @@ pub enum CallsEvt {
     Pong {
         /// The request being answered.
         request: RequestId,
+    },
+    /// The call of a room, sent when watching starts and each time it changes. `call` is `None`
+    /// when no device is live in it.
+    RoomCall {
+        /// The room of the call.
+        room: RoomId,
+        /// The call, or `None` when nobody is in it.
+        call: Option<RoomCallVm>,
+    },
+    /// Answer to [`CallsCmd::Join`]. Joining a call already joined is answered the same way.
+    Joined {
+        /// The request being answered.
+        request: RequestId,
+        /// The room of the call.
+        room: RoomId,
+    },
+    /// Answer to [`CallsCmd::Leave`]. Without a request, the call ended on its own (the LiveKit
+    /// room disconnected) and this device left it.
+    Left {
+        /// The request being answered, if a command asked for the leave.
+        request: Option<RequestId>,
+        /// The room of the call.
+        room: RoomId,
     },
 }
 
@@ -42,4 +91,15 @@ pub struct CallMemberVm {
     pub device: DeviceId,
     /// When the device joined, in milliseconds since the Unix epoch; `None` if unknown.
     pub joined_at_ms: Option<u64>,
+}
+
+/// The call of a room as the UI shows it: who is in it and what it started with.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct RoomCallVm {
+    /// The live devices in the call, one per device.
+    pub members: Vec<CallMemberVm>,
+    /// The media of the newest member's join, if it names one.
+    pub intent: Option<CallIntent>,
+    /// Whether this device is one of the members.
+    pub joined_by_me: bool,
 }
