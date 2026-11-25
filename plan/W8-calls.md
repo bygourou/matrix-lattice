@@ -30,7 +30,16 @@ Start with a 1-day spike (8.0) before committing to the rest.
 - [ ] **8.2 Media pipeline** (M4) — mic/cam capture (`cpal`, `nokhwa`), devices selection,
   mute/unmute, noise suppression flag, video frames → iced image texture.
   8.2a DONE: mic published via `PlatformAudio` (Join `mic_muted`), SetMicMuted/LocalMedia, ListAudioDevices,
-  SetAudioSettings (devices, in memory), ParticipantChanged/Left, Speakers. NEXT 8.2b.
+  SetAudioSettings (devices, in memory), ParticipantChanged/Left, Speakers (`7568893`, merged). 8.1b review
+  owed pass done (`71fb798`). NEXT 8.2b, not started. Plan: (1) core implementer: w8-1 port + watch, camera
+  publish on Join intent Video + `SetCameraOn { request, room, on }` cmd (LocalMediaVm gains `camera_on`,
+  no consumer outside core yet), remote video tracks → `NativeVideoStream` → RGBA (`i420_to_abgr`) into the
+  `VideoFrames` watch, entries removed on unpublish/leave; frame conversion as pure tested helpers. (2) then a
+  platform implementer: `NokhwaCamera` in `platform/src/devices/camera.rs` (own thread, RGBA, stop on drop)
+  + one line in `app/src/main.rs`. Injection question open with W9: `CoreConfig { .. }` is built literally in
+  other lanes' files (search/store.rs, crypto/test_support.rs, extras/{status,gif,features}.rs, test_util.rs),
+  so a new field breaks them; alternatives: W9 adds the field everywhere, or a setter on `CoreEndpoint`.
+  Media notes: plan/sdk-notes/calls.md 378-405. 8.2a brief to copy the shape from: ask the lead (was /tmp).
   Split approved by W9: 8.2a call audio (core: `livekit::PlatformAudio`, mic publish, mute via
   `LocalTrackPublication`, ADM device list/selection, noise suppression, `LocalMedia` + `Participants` events),
   then 8.2b camera/video (contract request `plan/contract-requests/w8-1.md`, granted). Not started (a first 8.2a
