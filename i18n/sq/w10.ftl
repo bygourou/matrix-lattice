@@ -61,3 +61,5 @@ w10-live-loading = Po ngarkohet vendndodhje “live”…
 w10-live-header = Vendndodhje aty për aty e { $name }
 w10-unmute-room = Ktheji zërin
 w10-spaces-mark-all-read = Vëru të tërave shenjë si të lexuara
+w10-text-replace-delete = Fshije
+w10-text-replace-add = Shtojeni

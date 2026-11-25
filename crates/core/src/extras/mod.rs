@@ -14,6 +14,7 @@ mod sections;
 mod status;
 mod store;
 mod subscriptions;
+mod text_replace;
 mod themes;
 
 pub use error::ExtrasError;
@@ -234,6 +235,55 @@ impl AreaHandler for ExtrasHandler {
             } => mute::mute(&self.state, request, room, duration, ctx).await,
             ExtrasCmd::UnmuteRoom { request, room } => {
                 mute::unmute(&self.state, request, room, ctx).await
+            }
+            ExtrasCmd::GetTextRules { request } => {
+                text_replace::get(&self.state, request, ctx).await
+            }
+            ExtrasCmd::AddTextRule {
+                request,
+                pattern,
+                replacement,
+                regex,
+            } => {
+                text_replace::add(
+                    &self.state,
+                    request,
+                    text_replace::RuleInput {
+                        pattern,
+                        replacement,
+                        regex,
+                    },
+                    ctx,
+                )
+                .await
+            }
+            ExtrasCmd::UpdateTextRule {
+                request,
+                id,
+                pattern,
+                replacement,
+                regex,
+                enabled,
+            } => {
+                text_replace::update(
+                    &self.state,
+                    request,
+                    id,
+                    text_replace::RuleInput {
+                        pattern,
+                        replacement,
+                        regex,
+                    },
+                    enabled,
+                    ctx,
+                )
+                .await
+            }
+            ExtrasCmd::RemoveTextRule { request, id } => {
+                text_replace::remove(&self.state, request, id, ctx).await
+            }
+            ExtrasCmd::MoveTextRule { request, id, up } => {
+                text_replace::move_rule(&self.state, request, id, up, ctx).await
             }
         }
     }

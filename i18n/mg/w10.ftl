@@ -60,3 +60,5 @@ w10-live-loading = Mametraka toerana mivantana…
 w10-live-header = { $name }toerana mivantana
 w10-unmute-room = Velomina ny feo
 w10-spaces-mark-all-read = Mariho ho voavaky ny rehetra
+w10-text-replace-delete = Esorina
+w10-text-replace-add = Ametraka

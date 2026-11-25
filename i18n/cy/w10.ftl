@@ -61,3 +61,5 @@ w10-live-loading = Wrthi'n llwytho lleoliad byw…
 w10-live-header = Lleoliad byw { $name }
 w10-unmute-room = Dad-dewi
 w10-spaces-mark-all-read = Marcio'r cyfan wedi'u darllen
+w10-text-replace-delete = Dileu
+w10-text-replace-add = Ychwanegu

@@ -51,3 +51,5 @@ w10-location-timeout = Sijaintisi noutaminen aikakatkaistiin. Yritä myöhemmin 
 w10-live-stop = Pysäytä
 w10-unmute-room = Poista mykistys
 w10-spaces-mark-all-read = Merkitse kaikki luetuiksi
+w10-text-replace-delete = Poista
+w10-text-replace-add = Lisää

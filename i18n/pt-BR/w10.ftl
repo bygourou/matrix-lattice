@@ -61,3 +61,5 @@ w10-live-loading = Carregando​•​local​•​ao​•​vivo...
 w10-live-header = Localização​•​ao​•​vivo​•​de​•​{ $name }
 w10-unmute-room = Tirar do mudo
 w10-spaces-mark-all-read = Marcar tudo como lido
+w10-text-replace-delete = Excluir
+w10-text-replace-add = Adicionar

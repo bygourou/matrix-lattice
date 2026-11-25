@@ -52,3 +52,5 @@ w10-live-ended = Staðsetningu í rauntíma lauk
 w10-live-header = Staðsetning fyrir { $name } í rauntíma
 w10-unmute-room = Ekki þagga
 w10-spaces-mark-all-read = Merkja allt sem lesið
+w10-text-replace-delete = Eyða
+w10-text-replace-add = Bæta við

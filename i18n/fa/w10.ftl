@@ -41,3 +41,5 @@ w10-location-not-available = مکان در دسترس نیست
 w10-live-stop = توقف
 w10-unmute-room = صدادار
 w10-spaces-mark-all-read = همه را به عنوان خوانده شده علامت بزن
+w10-text-replace-delete = پاک‌کردن
+w10-text-replace-add = افزودن

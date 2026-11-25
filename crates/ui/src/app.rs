@@ -446,6 +446,9 @@ pub struct App {
     pub thread_composer: screens::composer::State,
     /// The text revision of each composer (room, thread) last given to the Autocorrect check.
     autocorrect_revisions: [Option<u64>; 2],
+    /// The text replacement rules revision last given to the composers (see
+    /// [`screens::extras::State::text_rules_revision`]).
+    text_rules_revision: Option<u64>,
     /// Whether the display prefs the views hold were adjusted for hiding the activity (see
     /// [`App::ghost_hides_activity`]).
     ghost_applied: bool,
@@ -704,6 +707,7 @@ impl App {
             composer: Default::default(),
             thread_composer: screens::composer::State::for_thread(),
             autocorrect_revisions: [None, None],
+            text_rules_revision: None,
             ghost_applied: false,
             saves: HashSet::new(),
             lightbox: None,
@@ -3086,6 +3090,14 @@ impl App {
         let clean_urls = self.extras.clean_urls_on();
         self.composer.set_clean_urls(clean_urls);
         self.thread_composer.set_clean_urls(clean_urls);
+        // The rules are given again only when they changed (compiled by the extras state).
+        let revision = self.extras.text_rules_revision();
+        if self.text_rules_revision != Some(revision) {
+            self.text_rules_revision = Some(revision);
+            let rules = self.extras.text_rules().to_vec();
+            self.composer.set_text_rules(rules.clone());
+            self.thread_composer.set_text_rules(rules);
+        }
         let anonymise = self.extras.anonymise_uploads_on();
         self.composer.set_anonymise_uploads(anonymise);
         self.thread_composer.set_anonymise_uploads(anonymise);

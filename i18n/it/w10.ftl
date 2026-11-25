@@ -61,3 +61,5 @@ w10-live-loading = Caricamento posizione in tempo reale…
 w10-live-header = Posizione in tempo reale di { $name }
 w10-unmute-room = Togli silenzio
 w10-spaces-mark-all-read = Segna tutto come letto
+w10-text-replace-delete = Elimina
+w10-text-replace-add = Aggiungi

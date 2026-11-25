@@ -43,3 +43,5 @@ w10-location-live-note = שימו לב: זוהי תכונת פיתוח המשת�
 w10-live-stop = עצור
 w10-unmute-room = בטל השתקה
 w10-spaces-mark-all-read = סמן הכל כנקרא
+w10-text-replace-delete = מחק
+w10-text-replace-add = הוספה

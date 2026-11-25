@@ -61,3 +61,5 @@ w10-live-loading = Ielādē tiešraides atrašanās vietu...
 w10-live-header = { $name } reāllaika atrašanās vieta
 w10-unmute-room = Pārtraukt apklusināšanu
 w10-spaces-mark-all-read = Atzīmēt visus kā lasītus
+w10-text-replace-delete = Izdzēst
+w10-text-replace-add = Pievienot

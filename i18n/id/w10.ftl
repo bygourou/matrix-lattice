@@ -61,3 +61,5 @@ w10-live-loading = Memuat lokasi langsung…
 w10-live-header = Lokasi langsung { $name }
 w10-unmute-room = Suarakan
 w10-spaces-mark-all-read = Tandai semua sebagai dibaca
+w10-text-replace-delete = Hapus
+w10-text-replace-add = Tambahkan

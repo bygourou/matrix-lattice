@@ -46,6 +46,7 @@ pub fn view(state: &State) -> Element<'_, Message> {
         SettingsPage::Subscriptions => subscriptions::view(state, &tokens),
         SettingsPage::Autocorrect => state.autocorrect.view(&tokens).map(Message::Autocorrect),
         SettingsPage::Themes => state.themes.view(&tokens).map(Message::Themes),
+        SettingsPage::TextReplace => state.text_replace.view(&tokens).map(Message::TextReplace),
     };
     column![bar, body]
         .spacing(tokens.space.x4)
@@ -64,6 +65,7 @@ fn page_label(page: SettingsPage) -> String {
         SettingsPage::Subscriptions => t!("w10-settings-subscriptions"),
         SettingsPage::Autocorrect => t!("w10-settings-autocorrect"),
         SettingsPage::Themes => t!("w10-settings-themes"),
+        SettingsPage::TextReplace => t!("w10-settings-text-replace"),
     }
 }
 
@@ -140,6 +142,7 @@ fn feature_name(feature: FeatureId) -> String {
         FeatureId::GhostMode => t!("w10-feature-ghost-mode"),
         FeatureId::StreamerMode => t!("w10-feature-streamer-mode"),
         FeatureId::TimedMute => t!("w10-feature-timed-mute"),
+        FeatureId::TextReplace => t!("w10-feature-text-replace"),
     }
 }
 
@@ -163,6 +166,7 @@ fn feature_description(feature: FeatureId) -> String {
         FeatureId::GhostMode => t!("w10-feature-ghost-mode-description"),
         FeatureId::StreamerMode => t!("w10-feature-streamer-mode-description"),
         FeatureId::TimedMute => t!("w10-feature-timed-mute-description"),
+        FeatureId::TextReplace => t!("w10-feature-text-replace-description"),
     }
 }
 

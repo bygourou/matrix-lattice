@@ -299,5 +299,34 @@ w10-mute-forever = Sourdine jusqu’à réactivation
 w10-unmute-room = Réactiver les notifications
 w10-spaces-mark-all-read = Tout marquer comme lu
 w10-spaces-mark-all-failed = Impossible de tout marquer comme lu
+## Remplacement de texte (6.10)
+w10-settings-text-replace = Remplacement de texte
+w10-feature-text-replace = Remplacement de texte
+w10-feature-text-replace-description = Remplace les mots ou motifs choisis dans les messages que vous envoyez, juste avant l’envoi. Les blocs de code et le code en ligne restent tels quels.
+w10-text-replace-intro = Chaque règle remplace le texte d’un message par son remplacement avant l’envoi. Une règle est un texte simple ou une expression régulière.
+w10-text-replace-off = Activez la fonctionnalité Remplacement de texte pour modifier les règles. Les règles sont conservées tant qu’elle est désactivée, mais ne sont pas appliquées.
+w10-text-replace-loading = Chargement des règles…
+w10-text-replace-failed = Impossible de charger les règles de remplacement.
+w10-text-replace-action-failed = Impossible d’enregistrer la modification. Les règles sont affichées telles qu’enregistrées.
+w10-text-replace-none = Aucun remplacement pour le moment.
+w10-text-replace-regex-badge = Expression régulière
+w10-text-replace-rule-invalid = Cette règle n’est pas appliquée : { $reason }
+w10-text-replace-enabled = Activée
+w10-text-replace-up = Monter
+w10-text-replace-down = Descendre
+w10-text-replace-delete = Supprimer
+w10-text-replace-pattern = Motif
+w10-text-replace-replacement = Remplacement
+w10-text-replace-regex = Expression régulière
+w10-text-replace-invalid = Expression invalide : { $reason }
+w10-text-replace-add = Ajouter
+w10-text-replace-limits = Un motif fait au plus { $pattern } caractères, un remplacement au plus { $replacement }, et la liste garde au plus { $count } règles.
+w10-text-replace-reason-empty = le motif est vide
+w10-text-replace-reason-empty-match = l’expression correspond à un texte vide, elle insérerait le remplacement partout
+w10-text-replace-reason-too-big = l’expression est trop grande
+w10-text-replace-reason-syntax = l’expression n’est pas une expression régulière valide
+w10-text-replace-dollar-hint = Dans une expression régulière, { $group } désigne le texte du premier groupe, et { $dollar } un signe dollar.
+w10-composer-rules-left-nothing = Vos règles de remplacement ne laissent rien à envoyer
+
 # Rapport de bogue (rageshake) : envoi des journaux.
 w10-rageshake-failed = Impossible d’envoyer les journaux : { $error }

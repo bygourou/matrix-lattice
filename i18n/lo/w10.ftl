@@ -53,3 +53,5 @@ w10-live-until = ຢູ່ຈົນກ່ວາ { $time }
 w10-live-header = ສະຖານທີ່ປັດຈຸບັນຂອງ { $name }
 w10-unmute-room = ຍົກເລີກປິດສຽງ
 w10-spaces-mark-all-read = ໝາຍທັງໝົດວ່າອ່ານແລ້ວ
+w10-text-replace-delete = ລຶບ
+w10-text-replace-add = ຕື່ມ

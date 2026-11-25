@@ -61,3 +61,5 @@ w10-live-loading = Indlæser live-placering...
 w10-live-header = { $name }'s live placering
 w10-unmute-room = Slå lyden til
 w10-spaces-mark-all-read = Markér alle som læst
+w10-text-replace-delete = Slet
+w10-text-replace-add = Tilføj
