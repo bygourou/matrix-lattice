@@ -9,6 +9,7 @@ use iced::{Element, Length};
 use lattice_core::api::rooms::{Member, MemberState};
 
 use super::{ADMIN_POWER, Confirm, MODERATOR_POWER, Message, display_name, power_label};
+use crate::screens::extras::streamer;
 use crate::t;
 use crate::theme;
 use crate::widgets::avatar::Avatar;
@@ -99,7 +100,7 @@ pub fn view<'a>(member: &'a Member, actions: Actions<'a>) -> Element<'a, Message
         .mxc(member.avatar.as_ref())
         .size(AVATAR_SIZE)
         .view();
-    let id = text(member.id.as_str())
+    let id = text(streamer::name(member.id.as_str()).into_owned())
         .size(tokens.font.size_body_sm)
         .color(colors.text_secondary);
 
@@ -223,7 +224,7 @@ fn confirm_section<'a>(
 ) -> Element<'a, Message> {
     let tokens = theme::active();
     let colors = &tokens.colors;
-    let name = display_name(member);
+    let name = streamer::name(display_name(member)).into_owned();
     let question = match confirm {
         Confirm::Kick(_) => t!("w6-panel-confirm-kick", name = name),
         Confirm::Ban(_) => t!("w6-panel-confirm-ban", name = name),

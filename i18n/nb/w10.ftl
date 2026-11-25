@@ -60,3 +60,4 @@ w10-live-until = Live til { $time }
 w10-live-loading = Laster inn direkte posisjon …
 w10-live-header = { $name } Live-posisjon
 w10-unmute-room = Opphev demp
+w10-spaces-mark-all-read = Merk alle som lest

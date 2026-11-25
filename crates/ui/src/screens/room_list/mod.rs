@@ -86,7 +86,8 @@ impl Default for State {
             context_menu: ContextMenuState::default(),
             intents: Vec::new(),
             leave: None,
-            private_receipts: false,
+            // Private until the app says otherwise: the receipts are then never public by mistake.
+            private_receipts: true,
             developer_mode: false,
         }
     }
@@ -1240,8 +1241,9 @@ mod tests {
     }
 
     #[test]
-    fn mark_read_is_public_by_default() {
+    fn mark_read_is_public_when_the_setting_allows() {
         let mut state = with_rooms(&["!a:x"]);
+        state.set_private_receipts(false);
         let _task = state.update(Message::MenuAction(
             RoomId::from("!a:x"),
             RoomAction::SetUnread(false),

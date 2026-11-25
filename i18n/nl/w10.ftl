@@ -56,3 +56,4 @@ w10-live-ended = Live locatie beëindigd
 w10-live-until = Live tot { $time }
 w10-live-header = De live locatie van { $name }
 w10-unmute-room = Niet dempen
+w10-spaces-mark-all-read = Alles markeren als gelezen

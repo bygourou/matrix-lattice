@@ -50,3 +50,4 @@ w10-location-failed = Sijaintisi noutaminen epäonnistui. Yritä myöhemmin uude
 w10-location-timeout = Sijaintisi noutaminen aikakatkaistiin. Yritä myöhemmin uudelleen.
 w10-live-stop = Pysäytä
 w10-unmute-room = Poista mykistys
+w10-spaces-mark-all-read = Merkitse kaikki luetuiksi

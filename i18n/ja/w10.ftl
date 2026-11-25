@@ -60,3 +60,4 @@ w10-live-until = { $time }まで共有
 w10-live-loading = 位置情報（ライブ）を読み込んでいます…
 w10-live-header = { $name }の位置情報（ライブ）
 w10-unmute-room = ミュート解除
+w10-spaces-mark-all-read = 全て既読にする

@@ -373,3 +373,5 @@ w10-mute-eight-hours = Mute for 8 hours
 w10-mute-twenty-four-hours = Mute for 24 hours
 w10-mute-forever = Mute until I turn it back on
 w10-unmute-room = Unmute
+w10-spaces-mark-all-read = Mark all as read
+w10-spaces-mark-all-failed = Couldn't mark everything as read

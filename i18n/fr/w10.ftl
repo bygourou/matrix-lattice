@@ -323,3 +323,5 @@ w10-mute-eight-hours = Sourdine pendant 8 heures
 w10-mute-twenty-four-hours = Sourdine pendant 24 heures
 w10-mute-forever = Sourdine jusqu’à réactivation
 w10-unmute-room = Réactiver les notifications
+w10-spaces-mark-all-read = Tout marquer comme lu
+w10-spaces-mark-all-failed = Impossible de tout marquer comme lu

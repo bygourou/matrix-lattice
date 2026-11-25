@@ -61,3 +61,4 @@ w10-live-until = Kuvamine toimib kuni { $time }
 w10-live-loading = Reaalajas asukoht on laadimisel…
 w10-live-header = { $name } asukoht reaalajas
 w10-unmute-room = Eemalda summutamine
+w10-spaces-mark-all-read = Märgi kõik loetuks

@@ -20,6 +20,7 @@ use lattice_core::api::RoomId;
 use lattice_core::api::rooms::{SpaceScope, SpaceSummary};
 
 use super::{Message, OpenMenu, Shown, State, drag};
+use crate::screens::extras::streamer;
 use crate::t;
 use crate::theme::{self, Tokens};
 use crate::widgets::accessible;
@@ -414,9 +415,12 @@ pub fn status(state: &State) -> Option<Element<'_, Message>> {
             .get(space)
             .and_then(|&at| state.spaces.get(at))
             .map_or_else(|| space.as_str().to_owned(), |space| space.name.clone());
-        let question = text(t!("w6-spaces-leave-confirm", name = name.as_str()))
-            .size(tokens.font.size_body_sm)
-            .color(colors.text_primary);
+        let question = text(t!(
+            "w6-spaces-leave-confirm",
+            name = streamer::name(&name).into_owned()
+        ))
+        .size(tokens.font.size_body_sm)
+        .color(colors.text_primary);
         let answers = row![
             action::sized(
                 action::Kind::DestructivePrimary,
@@ -534,8 +538,9 @@ fn space_row<'a>(
         selected,
         Message::SelectSpace(space.id.clone()),
     );
-    let tile = accessible::labelled(tile, &space.name);
-    let tile = tooltip::tooltip(tile, &space.name, Position::Right);
+    let label = streamer::name(&space.name).into_owned();
+    let tile = accessible::labelled(tile, &label);
+    let tile = tooltip::tooltip(tile, &label, Position::Right);
     let content = lane_row(tile, lane, badge_for(space), chevron(&row));
 
     let open = menu_for(state, Some(&space.id));
@@ -750,10 +755,17 @@ fn menu_for<'a>(state: &'a State, target: Option<&RoomId>) -> Option<&'a OpenMen
         .filter(|menu| menu.target.as_ref() == target)
 }
 
-/// The entries of the Home menu: the "Show all rooms" toggle, checked when it is on, then the
-/// "Create a space" action.
+/// The entries of the Home menu: "Mark all as read", then the "Show all rooms" toggle, checked
+/// when it is on, then the "Create a space" action.
 fn home_menu(show_all_rooms: bool) -> Menu<Message> {
     Menu::new(vec![
+        Item::Action {
+            label: t!("w10-spaces-mark-all-read"),
+            icon: None,
+            on_select: Some(Message::MarkAllRead(None)),
+            destructive: false,
+        },
+        Item::Separator,
         Item::Action {
             label: t!("w6-spaces-show-all-rooms"),
             icon: show_all_rooms.then_some(Icon::Check),
@@ -770,10 +782,18 @@ fn home_menu(show_all_rooms: bool) -> Menu<Message> {
     ])
 }
 
-/// The entries of the menu of a space: Explore, Settings, then for a top-level space Move up and
-/// Move down (the keyboard way to reorder it; a move past either end is disabled), then Leave.
+/// The entries of the menu of a space: "Mark all as read", Explore, Settings, then for a top-level
+/// space Move up and Move down (the keyboard way to reorder it; a move past either end is
+/// disabled), then Leave.
 fn space_menu(space: &RoomId, place: Option<Place>) -> Menu<Message> {
     let mut items = vec![
+        Item::Action {
+            label: t!("w10-spaces-mark-all-read"),
+            icon: None,
+            on_select: Some(Message::MarkAllRead(Some(space.clone()))),
+            destructive: false,
+        },
+        Item::Separator,
         Item::Action {
             label: t!("w6-spaces-explore-rooms"),
             icon: Some(Icon::Explore),
@@ -920,6 +940,31 @@ mod tests {
             Some(Some(Message::Move(_, 0)))
         ));
         assert!(matches!(action(&last, &down), Some(None)));
+    }
+
+    #[test]
+    fn home_menu_has_mark_all_read() {
+        let menu = home_menu(false);
+        let label = t!("w10-spaces-mark-all-read");
+        assert!(matches!(
+            menu.items().first(),
+            Some(Item::Action {
+                label: text,
+                on_select: Some(Message::MarkAllRead(None)),
+                ..
+            }) if text.as_str() == label
+        ));
+    }
+
+    #[test]
+    fn space_menu_has_mark_all_read() {
+        let id = RoomId::from("!b:x");
+        let menu = space_menu(&id, None);
+        let label = t!("w10-spaces-mark-all-read");
+        assert!(matches!(
+            action(&menu, &label),
+            Some(Some(Message::MarkAllRead(Some(space)))) if *space == id
+        ));
     }
 
     #[test]

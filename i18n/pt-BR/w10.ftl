@@ -60,3 +60,4 @@ w10-live-until = Ao​•​vivo​•​até​•​{ $time }
 w10-live-loading = Carregando​•​local​•​ao​•​vivo...
 w10-live-header = Localização​•​ao​•​vivo​•​de​•​{ $name }
 w10-unmute-room = Tirar do mudo
+w10-spaces-mark-all-read = Marcar tudo como lido

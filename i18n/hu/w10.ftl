@@ -63,3 +63,4 @@ w10-live-until = Élő eddig: { $time }
 w10-live-loading = Élő földrajzi helyzet betöltése…
 w10-live-header = { $name } élő földrajzi helyzete
 w10-unmute-room = Némítás visszavonása
+w10-spaces-mark-all-read = Összes megjelölése olvasottként

@@ -60,3 +60,4 @@ w10-live-until = { $time } kadar canlı
 w10-live-loading = Canlı konum yükleniyor...
 w10-live-header = { $name } canlı konumu
 w10-unmute-room = Sesi aç
+w10-spaces-mark-all-read = Tümünü okunmuş olarak işaretle

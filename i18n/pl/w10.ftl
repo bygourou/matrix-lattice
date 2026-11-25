@@ -63,3 +63,4 @@ w10-live-until = Na żywo do { $time }
 w10-live-loading = Wczytywanie lokalizacji na żywo…
 w10-live-header = Lokalizacja na żywo użytkownika { $name }
 w10-unmute-room = Wyłącz wyciszenie
+w10-spaces-mark-all-read = Oznacz wszystkie jako przeczytane

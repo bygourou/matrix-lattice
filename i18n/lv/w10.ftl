@@ -60,3 +60,4 @@ w10-live-until = Tiešraidē līdz { $time }
 w10-live-loading = Ielādē tiešraides atrašanās vietu...
 w10-live-header = { $name } reāllaika atrašanās vieta
 w10-unmute-room = Pārtraukt apklusināšanu
+w10-spaces-mark-all-read = Atzīmēt visus kā lasītus

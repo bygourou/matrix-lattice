@@ -61,3 +61,4 @@ w10-live-until = Živě do { $time }
 w10-live-loading = Načítání polohy živě…
 w10-live-header = Poloha { $name } živě
 w10-unmute-room = Povolit
+w10-spaces-mark-all-read = Označit vše jako přečtené

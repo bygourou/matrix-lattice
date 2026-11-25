@@ -63,3 +63,4 @@ w10-live-until = Realtid tills { $time }
 w10-live-loading = Laddar realtidsposition …
 w10-live-header = Realtidsposition för { $name }
 w10-unmute-room = Avtysta
+w10-spaces-mark-all-read = Markera alla som lästa

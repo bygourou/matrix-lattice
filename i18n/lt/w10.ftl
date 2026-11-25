@@ -39,3 +39,4 @@ w10-update-up-to-date = Nėra galimų atnaujinimų.
 w10-update-failed = Susidurta su klaida ({ $errorDetail }).
 w10-live-stop = Sustabdyti
 w10-unmute-room = Atšaukti nutildymą
+w10-spaces-mark-all-read = Pažymėti viską kaip perskaitytą

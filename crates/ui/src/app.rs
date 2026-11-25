@@ -1105,6 +1105,7 @@ impl App {
         self.search.set_prefs(prefs);
         self.room_list
             .set_private_receipts(!prefs.send_read_receipts);
+        self.spaces.set_private_receipts(!prefs.send_read_receipts);
         self.room_list
             .set_developer_mode(self.display_prefs.developer_mode);
         self.dialogs
@@ -6800,18 +6801,22 @@ mod tests {
         assert!(!app.composer.prefs().send_typing_notifications);
         assert!(!app.thread_composer.prefs().send_typing_notifications);
         assert!(app.room_list.private_receipts());
+        assert!(app.spaces.private_receipts());
         assert!(app.display_prefs.send_read_receipts);
 
-        // With the account setting off, the room list's mark as read is private too.
+        // With the account setting off, the room list's and the spaces' mark as read are private
+        // too.
         app.display_prefs.send_read_receipts = false;
         app.push_display_prefs();
         assert!(app.room_list.private_receipts());
+        assert!(app.spaces.private_receipts());
         app.display_prefs.send_read_receipts = true;
         let _ = app.update(Message::Core(Event::Extras(ExtrasEvt::Features {
             request: None,
             enabled: Vec::new(),
         })));
         assert!(!app.room_list.private_receipts());
+        assert!(!app.spaces.private_receipts());
         assert!(app.room.prefs().send_read_receipts);
         assert!(app.thread.send_read_receipts());
         assert!(app.composer.prefs().send_typing_notifications);
@@ -6827,6 +6832,7 @@ mod tests {
         assert!(!app.room.prefs().send_typing_notifications);
         assert!(!app.thread_composer.prefs().send_typing_notifications);
         assert!(app.room_list.private_receipts());
+        assert!(app.spaces.private_receipts());
         // The account prefs are kept.
         assert!(app.display_prefs.send_read_receipts);
 
@@ -6837,6 +6843,7 @@ mod tests {
         assert!(app.room.prefs().send_read_receipts);
         assert!(app.room.prefs().send_typing_notifications);
         assert!(!app.room_list.private_receipts());
+        assert!(!app.spaces.private_receipts());
     }
 
     #[test]
