@@ -45,10 +45,6 @@ pub(crate) fn viewport() -> Size {
 #[cfg(test)]
 pub(crate) use render::pixels;
 
-/// Serialises the tests that set the process-wide active tokens, so they do not race.
-#[cfg(test)]
-pub(crate) static ACTIVE_TOKENS: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
 /// Loads the bundled fonts into the process-wide font system, so the headless renderer
 /// finds Inter and Twemoji by family name (as the windowed app does through `font`).
 fn load_bundled_fonts() -> anyhow::Result<()> {
@@ -153,14 +149,55 @@ impl Clipboard for MemClipboard {
     }
 }
 
-/// Serialises the renders of the harness. The streamer mode is process-wide: a page that masks
-/// names sets it while its view is built, so no other render may run meanwhile.
+/// Serialises the renders of the harness and every change of the process-wide render state: the
+/// active tokens (`ui::theme::set_active`) and the streamer mode, which a page sets while its view
+/// is built. Every [`Session`] holds it, and a test that sets the tokens holds it from the setting
+/// to the render (see [`serial`]), so no render ever sees the tokens of another one.
 static RENDERING: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-/// Holds [`RENDERING`] for the life of a [`Session`]. Dropping it turns the streamer mode off,
+thread_local! {
+    /// How many [`Serial`] guards this thread holds: [`RENDERING`] is taken by the outermost one.
+    static HELD: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Holds [`RENDERING`] for the life of the guard. Re-entrant on the same thread: a test holds it
+/// while it renders, and the [`Session`] it renders with takes it again.
+pub(crate) struct Serial {
+    /// Only the outermost guard of the thread takes the lock.
+    lock: Option<std::sync::MutexGuard<'static, ()>>,
+}
+
+/// Takes [`RENDERING`] (or, on this thread, counts one more holder); a poisoned lock is taken
+/// anyway, since the lock only serialises.
+pub(crate) fn serial() -> Serial {
+    let outermost = HELD.with(|held| {
+        let depth = held.get();
+        held.set(depth + 1);
+        depth == 0
+    });
+    let lock = outermost.then(|| {
+        RENDERING
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    });
+    Serial { lock }
+}
+
+impl Drop for Serial {
+    fn drop(&mut self) {
+        HELD.with(|held| held.set(held.get() - 1));
+        // A test that set other tokens gets the default back when it releases the lock, even when
+        // it panicked, so one failure does not change the renders of the tests after it.
+        if self.lock.is_some() && cfg!(test) {
+            ui::theme::set_active(ui::theme::Tokens::default());
+        }
+    }
+}
+
+/// Holds the render lock for the life of a [`Session`]. Dropping it turns the streamer mode off,
 /// so a page that turned it on does not leak it into the next render.
 struct Rendering {
-    _lock: std::sync::MutexGuard<'static, ()>,
+    _serial: Serial,
 }
 
 impl Drop for Rendering {
@@ -169,13 +206,8 @@ impl Drop for Rendering {
     }
 }
 
-/// Takes [`RENDERING`]; a poisoned lock is taken anyway, since the guard only serialises.
 fn rendering() -> Rendering {
-    Rendering {
-        _lock: RENDERING
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner),
-    }
+    Rendering { _serial: serial() }
 }
 
 /// One headless renderer, the widget state kept between builds, and the input state.

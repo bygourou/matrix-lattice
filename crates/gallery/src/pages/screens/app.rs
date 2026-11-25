@@ -52,6 +52,9 @@ fn applied_theme(fixture: &str) -> Option<&'static str> {
 }
 
 fn build(fixture: &str) -> Box<dyn PageView> {
+    // Building the app writes the process-wide streamer flag (its updates sync it), so the build
+    // holds the render lock too: no render of another test sees the flag mid-way.
+    let _serial = crate::harness::serial();
     let (handle, endpoint) = CoreHandle::channel();
     let mut app = App::new(Some(handle));
     app.screen = Screen::Shell;
@@ -74,13 +77,21 @@ fn build(fixture: &str) -> Box<dyn PageView> {
     let _ = app.update(Message::Core(Event::Crypto(CryptoEvt::Status(
         shell_fixtures::crypto(fixture),
     ))));
-    // The Themes mod, when the fixture applies a bundled theme: the feature on, then the list with
-    // the theme enabled. The app then stacks it over its tokens and draws its backdrop.
+    // The features, as the core answers them: until this answer the app hides the names (the
+    // streamer mode is assumed on), so it is always delivered. The Themes feature is on when the
+    // fixture applies a bundled theme.
+    let enabled = if applied_theme(fixture).is_some() {
+        extras_fixtures::themes_on().into_iter().collect()
+    } else {
+        Vec::new()
+    };
+    let _ = app.update(Message::Core(Event::Extras(ExtrasEvt::Features {
+        request: None,
+        enabled,
+    })));
+    // The Themes mod, when the fixture applies a bundled theme: the list with the theme enabled.
+    // The app then stacks it over its tokens and draws its backdrop.
     if let Some(theme) = applied_theme(fixture) {
-        let _ = app.update(Message::Core(Event::Extras(ExtrasEvt::Features {
-            request: None,
-            enabled: extras_fixtures::themes_on().into_iter().collect(),
-        })));
         let _ = app.update(Message::Core(Event::Extras(ExtrasEvt::Themes {
             request: None,
             themes: extras_fixtures::bundled_theme_on(theme),

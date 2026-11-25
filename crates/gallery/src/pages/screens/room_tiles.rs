@@ -341,10 +341,8 @@ mod tests {
     use iced::widget::text;
     use ui::extensions::{Extension, TileTarget};
 
-    use std::sync::PoisonError;
-
     use super::*;
-    use crate::harness::{self, ACTIVE_TOKENS};
+    use crate::harness;
     use ui::theme::{Tokens, set_active};
 
     /// A tile overlay that draws `OVERLAY` for every target.
@@ -830,7 +828,7 @@ mod tests {
 
     #[test]
     fn irc_dark_theme_changes_shot_pixels() {
-        let _serial = ACTIVE_TOKENS.lock().unwrap_or_else(PoisonError::into_inner);
+        let _serial = harness::serial();
         let page = build("room_tiles_irc");
         set_active(Tokens::light());
         let light = harness::pixels(page.as_ref());
@@ -844,7 +842,7 @@ mod tests {
 
     #[test]
     fn bubble_dark_theme_changes_shot_pixels() {
-        let _serial = ACTIVE_TOKENS.lock().unwrap_or_else(PoisonError::into_inner);
+        let _serial = harness::serial();
         let page = build("room_tiles_bubble");
         set_active(Tokens::light());
         let light = harness::pixels(page.as_ref());
