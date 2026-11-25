@@ -175,6 +175,7 @@ w11-sidebar-all-rooms = Tüm odaları göster
 w11-sidebar-all-rooms-explain = Bir alana dahil olsalar bile tüm odaları Ana sayfada göster.
 w11-composer-mode-rich-text = Biçimlendirmeyi göster
 w11-composer-mode-plain = Biçimlendirmeyi gizle
+w11-composer-save = Kaydet
 w11-composer-format-bold = Kalın
 w11-composer-format-italics = İtalik(Eğik)
 w11-composer-format-strikethrough = Üstü çizgili

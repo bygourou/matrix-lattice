@@ -178,6 +178,7 @@ w11-sidebar-all-rooms = Vis alle rom
 w11-sidebar-all-rooms-explain = Vis alle rommene dine i Hjem, selv om de er i et område.
 w11-composer-mode-rich-text = Vis formatering
 w11-composer-mode-plain = Skjul formatering
+w11-composer-save = Lagre
 w11-composer-format-bold = Fet
 w11-composer-format-italics = Kursiv
 w11-composer-format-strikethrough = Gjennomstreking

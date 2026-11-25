@@ -181,6 +181,7 @@ w11-sidebar-all-rooms = Pokaż wszystkie pokoje
 w11-sidebar-all-rooms-explain = Pokaż wszystkie swoje pokoje na głównej, nawet jeśli znajdują się w przestrzeni.
 w11-composer-mode-rich-text = Pokaż formatowanie
 w11-composer-mode-plain = Ukryj formatowanie
+w11-composer-save = Zapisz
 w11-composer-format-bold = Pogrubienie
 w11-composer-format-italics = Kursywa
 w11-composer-format-strikethrough = Przekreślenie

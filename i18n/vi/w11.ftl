@@ -166,6 +166,7 @@ w11-sidebar-all-rooms = Hiển thị tất cả các phòng
 w11-sidebar-all-rooms-explain = Hiển thị tất cả các phòng trong Home, ngay cả nếu chúng ở trong space.
 w11-composer-mode-rich-text = Hiện định dạng
 w11-composer-mode-plain = Ẩn định dạng
+w11-composer-save = Lưu
 w11-composer-format-bold = In đậm
 w11-composer-format-italics = In nghiêng
 w11-composer-format-strikethrough = Gạch ngang

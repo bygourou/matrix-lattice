@@ -136,6 +136,7 @@ w11-sidebar-home-title = ໜ້າຫຼັກ
 w11-sidebar-home-explain = ຫນ້າHome ເປັນປະໂຫຍດສໍາລັບການເບິ່ງລາຍການລວມທັງໝົດ.
 w11-sidebar-all-rooms = ສະແດງຫ້ອງທັງໝົດ
 w11-sidebar-all-rooms-explain = ສະແດງຫ້ອງທັງໝົດຂອງທ່ານໃນໜ້າຫຼັກ, ເຖິງແມ່ນວ່າພວກມັນຢູ່ໃນບ່ອນໃດນຶ່ງກໍ່ຕາມ.
+w11-composer-save = ບັນທຶກ
 w11-composer-format-bold = ຕົວໜາ
 w11-composer-format-italics = ໂຕໜັງສືອຽງ
 w11-composer-format-strikethrough = ບຸກທະລຸ

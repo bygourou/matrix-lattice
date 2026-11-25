@@ -374,6 +374,7 @@ w11-sidebar-all-rooms-explain = Show all your rooms in Home, even if they're in 
 # Composer format bar (F14b), from element-web composer|mode_rich_text, mode_plain, format_*.
 w11-composer-mode-rich-text = Show formatting
 w11-composer-mode-plain = Hide formatting
+w11-composer-save = Save
 w11-composer-format-bold = Bold
 w11-composer-format-italics = Italics
 w11-composer-format-strikethrough = Strikethrough
@@ -542,6 +543,7 @@ w11-slash-usage-roomavatar = /roomavatar [mxc://server/id]
 # The composer's refusal of a command (F19b), from element-web slash_command.unknown_command.
 w11-composer-unknown-command = Unrecognised command: /{ $command }
 w11-composer-invalid-command = Usage: { $usage }
+w11-composer-edit-attachments = Remove the attached files to edit this message.
 w11-composer-send-as-message = Send as message
 
 # A file the server refused to send (F45b): the name and the reason the server gave.
@@ -788,6 +790,7 @@ w11-start-dm-cancel = Cancel
 w11-start-dm-go = Go
 w11-start-dm-failed = Could not start the chat. Try again.
 w11-start-dm-search-failed = Could not search. Try again.
+w11-start-dm-check-failed = Could not check the accounts. Try again.
 w11-start-dm-hint = Pick a person from the results.
 
 # Invite dialog (F50): the start-chat dialog in invite mode, from element-web's InviteDialog.
@@ -802,6 +805,7 @@ w11-invite-failed = Could not invite { $users }. Try again.
 w11-invite-hint = Pick the people to invite.
 w11-invite-checking = Checking that the account exists…
 w11-invite-unknown = { $users } may not exist
+w11-invite-unknown-title = Unknown account
 w11-invite-anyway = Invite anyway
 w11-invite-done = { $count ->
     [one] Invited 1 person.
@@ -946,6 +950,7 @@ w11-keyboard-action-cancel-autocomplete = Close autocomplete
 w11-keyboard-action-next-suggestion = Next suggestion
 w11-keyboard-action-previous-suggestion = Previous suggestion
 w11-custom-emoji = Custom emoji
+w11-receipts-seen-by = Seen by { $users }
 w11-actions-react = React
 w11-reaction-picker-title = Add reaction
 w11-devtools-title = Developer tools

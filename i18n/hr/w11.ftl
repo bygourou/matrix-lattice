@@ -181,6 +181,7 @@ w11-sidebar-all-rooms = Prikaži sve sobe
 w11-sidebar-all-rooms-explain = Prikažite sve svoje sobe na početnoj stranici, čak i ako se nalaze u prostoru.
 w11-composer-mode-rich-text = Prikaži oblikovanje
 w11-composer-mode-plain = Sakrij oblikovanje
+w11-composer-save = Spremi
 w11-composer-format-bold = Podebljano
 w11-composer-format-italics = Kurziv
 w11-composer-format-strikethrough = Precrtano

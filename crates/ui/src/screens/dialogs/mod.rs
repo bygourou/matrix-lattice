@@ -7,6 +7,7 @@ pub mod devtools;
 mod devtools_views;
 pub mod explore_rooms;
 pub mod feedback;
+pub mod invite_unknown;
 pub mod quick_switcher;
 pub mod rageshake;
 pub mod room_preview;
@@ -59,6 +60,8 @@ pub enum Finished {
     Feedback(feedback::Outcome),
     /// The sign-out dialog ended (F64b).
     SignOut(sign_out::Outcome),
+    /// The invite-anyway warning ended (W11).
+    InviteUnknown(invite_unknown::Outcome),
 }
 
 /// Screen state: one field per dialog.
@@ -84,6 +87,8 @@ pub struct State {
     pub feedback: feedback::State,
     /// The sign-out dialog (F64b).
     pub sign_out: sign_out::State,
+    /// The invite-anyway warning of `/invite` (W11).
+    pub invite_unknown: invite_unknown::State,
 }
 
 /// Screen messages: one variant per dialog.
@@ -109,6 +114,8 @@ pub enum Message {
     Feedback(feedback::Message),
     /// A message of the sign-out dialog.
     SignOut(sign_out::Message),
+    /// A message of the invite-anyway warning.
+    InviteUnknown(invite_unknown::Message),
 }
 
 impl State {
@@ -144,6 +151,10 @@ impl State {
             }
             Message::SignOut(m) => {
                 self.sign_out.update(m);
+                Task::none()
+            }
+            Message::InviteUnknown(m) => {
+                self.invite_unknown.update(m);
                 Task::none()
             }
         }
@@ -262,6 +273,9 @@ impl State {
         }
         if let Some(outcome) = self.sign_out.take_outcome() {
             return Some(Finished::SignOut(outcome));
+        }
+        if let Some(outcome) = self.invite_unknown.take_outcome() {
+            return Some(Finished::InviteUnknown(outcome));
         }
         self.share_room.take_outcome().map(Finished::ShareRoom)
     }

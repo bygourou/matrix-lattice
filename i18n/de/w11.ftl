@@ -181,6 +181,7 @@ w11-sidebar-all-rooms = Alle Chats anzeigen
 w11-sidebar-all-rooms-explain = Alle Chats auf der Startseite anzeigen, auch wenn sie Teil eines Space sind.
 w11-composer-mode-rich-text = Formatierung anzeigen
 w11-composer-mode-plain = Formatierung ausblenden
+w11-composer-save = Speichern
 w11-composer-format-bold = Fett
 w11-composer-format-italics = Kursiv
 w11-composer-format-strikethrough = Durchgestrichen

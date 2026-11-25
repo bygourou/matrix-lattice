@@ -180,6 +180,7 @@ w11-sidebar-all-rooms = Показать все комнаты
 w11-sidebar-all-rooms-explain = Показать все комнаты на Главной, даже если они находятся в пространстве.
 w11-composer-mode-rich-text = Показать форматирование
 w11-composer-mode-plain = Скрыть форматирование
+w11-composer-save = Сохранить
 w11-composer-format-bold = Жирный
 w11-composer-format-italics = Курсив
 w11-composer-format-strikethrough = Перечёркнутый

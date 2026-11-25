@@ -175,6 +175,7 @@ w11-sidebar-all-rooms = Mostra todas as salas
 w11-sidebar-all-rooms-explain = Mostra todos as tuas salas na Página Inicial, mesmo que estejam num espaço.
 w11-composer-mode-rich-text = Mostrar formatação
 w11-composer-mode-plain = Ocultar formatação
+w11-composer-save = Salvar
 w11-composer-format-bold = Negrito
 w11-composer-format-italics = Itálico
 w11-composer-format-strikethrough = Rasurado

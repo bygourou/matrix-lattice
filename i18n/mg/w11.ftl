@@ -171,6 +171,7 @@ w11-sidebar-all-rooms = Asehoy ny efitrano rehetra
 w11-sidebar-all-rooms-explain = Asehoy ny efitranonao rehetra ao an-trano, na dia ao anaty habakabaka aza.
 w11-composer-mode-rich-text = Asehoy ny fandrafetana
 w11-composer-mode-plain = Afeno ny endrika
+w11-composer-save = Hitahiry
 w11-composer-format-bold = Sahisahy
 w11-composer-format-italics = Italika
 w11-composer-format-strikethrough = Manakana

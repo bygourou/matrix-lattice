@@ -165,6 +165,7 @@ w11-sidebar-home-title = Αρχική
 w11-sidebar-home-explain = Ο Αρχικός χώρος είναι χρήσιμος για να έχετε μια επισκόπηση των πάντων.
 w11-sidebar-all-rooms = Εμφάνιση όλων των δωματίων
 w11-sidebar-all-rooms-explain = Εμφάνιση όλων των δωματίων σας στην Αρχική, ακόμα κι αν βρίσκονται σε ένα χώρο.
+w11-composer-save = Αποθήκευση
 w11-composer-format-bold = Έντονα
 w11-composer-format-italics = Πλάγια
 w11-composer-format-strikethrough = Διαγράμμιση

@@ -178,6 +178,7 @@ w11-sidebar-all-rooms = Dangos bob ystafell
 w11-sidebar-all-rooms-explain = Dangos eich holl ystafelloedd yn y Cartref, hyd yn oed os ydyn nhw mewn gofod.
 w11-composer-mode-rich-text = Dangos fformatio
 w11-composer-mode-plain = Cuddio fformatio
+w11-composer-save = Cadw
 w11-composer-format-bold = Trwm
 w11-composer-format-italics = Italigau
 w11-composer-format-strikethrough = Llinell Drwodd

@@ -181,6 +181,7 @@ w11-sidebar-all-rooms = Zobrazit všechny místnosti
 w11-sidebar-all-rooms-explain = Zobrazit všechny místnosti v Domovu, i když jsou v prostoru.
 w11-composer-mode-rich-text = Zobrazit formátování
 w11-composer-mode-plain = Skrýt formátování
+w11-composer-save = Uložit
 w11-composer-format-bold = Tučně
 w11-composer-format-italics = Kurzívou
 w11-composer-format-strikethrough = Přešktnutě

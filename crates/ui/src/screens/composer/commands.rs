@@ -40,6 +40,12 @@ pub enum Slash {
     /// `/roomavatar <mxc://server/id>`: the composer asks the app to set this `mxc://` URL as the
     /// picture of the room.
     SetRoomAvatarUrl(MxcUri),
+    /// `/invite <@user:server> [reason]`: the composer asks the app to invite the person. The app
+    /// looks the profile up first when the Preferences ask for it.
+    Invite {
+        user: UserId,
+        reason: Option<String>,
+    },
 }
 
 /// What the composer does with a line starting with `/`: `None` for any other text.
@@ -84,12 +90,7 @@ pub fn parse(text: &str, room: &RoomId, default_format: TextFormat) -> Option<Sl
             room: room.clone(),
         })),
         "invite" => match user_and_reason(args) {
-            Some((user, reason)) => Slash::Run(Command::Rooms(RoomsCmd::InviteUser {
-                request: RequestId::next(),
-                room: room.clone(),
-                user,
-                reason,
-            })),
+            Some((user, reason)) => Slash::Invite { user, reason },
             None => usage("/invite <@user:server> [reason]"),
         },
         "kick" => match user_and_reason(args) {
@@ -429,11 +430,13 @@ mod tests {
             run("/part"),
             Command::Rooms(RoomsCmd::Leave { room, .. }) if room == self::room()
         ));
-        assert!(matches!(
-            run("/invite @alice:example.org welcome"),
-            Command::Rooms(RoomsCmd::InviteUser { user, .. })
-                if user.as_str() == "@alice:example.org"
-        ));
+        assert_eq!(
+            parse_with("/invite @alice:example.org welcome"),
+            Some(Slash::Invite {
+                user: UserId::from("@alice:example.org"),
+                reason: Some("welcome".to_owned()),
+            })
+        );
         assert!(matches!(
             run("/op @alice:example.org 50"),
             Command::Rooms(RoomsCmd::SetUserPowerLevel { user, level: 50, .. })

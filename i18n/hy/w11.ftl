@@ -175,6 +175,7 @@ w11-sidebar-all-rooms = Ցուցադրել բոլոր սենյակները
 w11-sidebar-all-rooms-explain = Ցուցադրել ձեր բոլոր սենյակները Գլխավոր էջում, նույնիսկ եթե դրանք գտնվում են որևէ տարածքում։
 w11-composer-mode-rich-text = Ցուցադրել ձևաչափումը
 w11-composer-mode-plain = Թաքցնել ձևաչափումը
+w11-composer-save = Պահպանել
 w11-composer-format-bold = Թավատառ
 w11-composer-format-italics = Շեղատառեր
 w11-composer-format-strikethrough = Վրագծված

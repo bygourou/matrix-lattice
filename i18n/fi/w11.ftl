@@ -173,6 +173,7 @@ w11-sidebar-all-rooms = Näytä kaikki huoneet
 w11-sidebar-all-rooms-explain = Näytä kaikki huoneesi etusivulla, vaikka ne olisivat jossain muussa tilassa.
 w11-composer-mode-rich-text = Näytä muotoilu
 w11-composer-mode-plain = Piilota muotoilu
+w11-composer-save = Tallenna
 w11-composer-format-bold = Lihavoitu
 w11-composer-format-italics = Kursivoitu
 w11-composer-format-strikethrough = Yliviivattu

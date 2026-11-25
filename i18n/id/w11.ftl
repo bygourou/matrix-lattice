@@ -178,6 +178,7 @@ w11-sidebar-all-rooms = Tampilkan semua ruangan
 w11-sidebar-all-rooms-explain = Tampilkan semua ruangan di Beranda, walaupun mereka berada di sebuah space.
 w11-composer-mode-rich-text = Tampilkan formatting
 w11-composer-mode-plain = Sembunyikan format
+w11-composer-save = Simpan
 w11-composer-format-bold = Tebal
 w11-composer-format-italics = Miring
 w11-composer-format-strikethrough = Coret

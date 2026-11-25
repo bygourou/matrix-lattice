@@ -162,6 +162,7 @@ w11-sidebar-all-rooms = 全てのルームを表示
 w11-sidebar-all-rooms-explain = 他のスペースに存在するルームを含めて、全てのルームをホームに表示。
 w11-composer-mode-rich-text = フォーマットを表示
 w11-composer-mode-plain = フォーマットを表示しない
+w11-composer-save = 保存
 w11-composer-format-bold = 太字
 w11-composer-format-italics = 斜字体
 w11-composer-format-strikethrough = 取り消し線

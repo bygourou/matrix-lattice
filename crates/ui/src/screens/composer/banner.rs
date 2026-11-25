@@ -8,14 +8,22 @@ use crate::app;
 use crate::screens::extras::streamer;
 use crate::t;
 use crate::theme;
+use crate::widgets::button;
 use crate::widgets::icon::{self, Icon};
 use crate::widgets::tooltip::Position;
 
 /// The size of the close icon.
 const CLOSE_SIZE: f32 = 16.0;
 
-/// The banner for `mode`, or `None` for a new message.
-pub fn view(mode: &Mode) -> Option<Element<'_, app::Message>> {
+/// The message of the Save button of an edit: a send, which the composer takes as the edit's
+/// submit. `None` (a disabled button) when there is nothing to save.
+fn save_message(can_save: bool) -> Option<app::Message> {
+    can_save.then_some(app::Message::Composer(Message::Send))
+}
+
+/// The banner for `mode`, or `None` for a new message. An edit has Cancel and Save buttons, Save
+/// enabled only with `can_save`; a reply has the close icon.
+pub fn view(mode: &Mode, can_save: bool) -> Option<Element<'_, app::Message>> {
     let (title, excerpt) = match mode {
         Mode::Normal => return None,
         Mode::Reply {
@@ -32,17 +40,24 @@ pub fn view(mode: &Mode) -> Option<Element<'_, app::Message>> {
 
     let tokens = theme::active();
     let colors = &tokens.colors;
-    let cancel_label = match mode {
-        Mode::Edit { .. } => t!("w6-composer-cancel"),
-        _ => t!("w11-a11y-cancel-reply"),
+    let cancel_message = Some(app::Message::Composer(Message::CancelMode));
+    let trailing: Element<'_, app::Message> = match mode {
+        Mode::Edit { .. } => {
+            let cancel = button::secondary(&t!("w6-composer-cancel"), cancel_message);
+            let save = button::primary(&t!("w11-composer-save"), save_message(can_save));
+            row![cancel, save]
+                .spacing(tokens.space.x2)
+                .align_y(Alignment::Center)
+                .into()
+        }
+        _ => icon::icon_button_labelled_at(
+            Icon::Close,
+            CLOSE_SIZE,
+            cancel_message,
+            &t!("w11-a11y-cancel-reply"),
+            Position::Top,
+        ),
     };
-    let cancel = icon::icon_button_labelled_at(
-        Icon::Close,
-        CLOSE_SIZE,
-        Some(app::Message::Composer(Message::CancelMode)),
-        &cancel_label,
-        Position::Top,
-    );
 
     let mut labels: Column<'_, app::Message> = column![
         text(title)
@@ -62,7 +77,7 @@ pub fn view(mode: &Mode) -> Option<Element<'_, app::Message>> {
     // The labels fill the line, so the close button sits at its right edge. The left inset is
     // the editor's text inset (its padding and the box border), so the banner text and the typed
     // text start on one edge.
-    let line: Row<'_, app::Message> = row![labels, cancel]
+    let line: Row<'_, app::Message> = row![labels, trailing]
         .spacing(tokens.space.x2)
         .align_y(Alignment::Center);
     Some(
@@ -76,4 +91,32 @@ pub fn view(mode: &Mode) -> Option<Element<'_, app::Message>> {
             })
             .into(),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use lattice_core::api::EventId;
+    use lattice_core::api::timeline::EventKey;
+
+    use super::*;
+
+    #[test]
+    fn save_sends_only_when_there_is_something_to_save() {
+        assert!(matches!(
+            save_message(true),
+            Some(app::Message::Composer(Message::Send))
+        ));
+        assert!(save_message(false).is_none());
+    }
+
+    #[test]
+    fn the_banner_is_for_replies_and_edits_only() {
+        let normal = Mode::Normal;
+        assert!(view(&normal, true).is_none());
+        let edit = Mode::Edit {
+            key: EventKey::Remote(EventId::from("$edited")),
+        };
+        assert!(view(&edit, false).is_some());
+        assert!(view(&edit, true).is_some());
+    }
 }

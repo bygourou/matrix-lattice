@@ -69,6 +69,8 @@ enum Msg {
     Toggle,
     /// A click on a bar: the fraction of the recording at that bar.
     Seek(f32),
+    /// The download button.
+    Download,
 }
 
 /// The page: the tile of the fixture, and what the user asked.
@@ -96,6 +98,7 @@ impl PageView for VoicePage {
             scene.progress,
             Some(Msg::Toggle),
             Msg::Seek,
+            Some(Msg::Download),
         );
         let content: Element<'_, Msg> = column![tile].spacing(SPACING).into();
         content.map(PageMsg::new)
@@ -109,6 +112,7 @@ impl PageView for VoicePage {
         match message {
             Msg::Toggle => self.log.push("play or pause requested".to_owned()),
             Msg::Seek(fraction) => self.log.push(format!("seek requested: {fraction:.2}")),
+            Msg::Download => self.log.push("download requested".to_owned()),
         }
     }
 
