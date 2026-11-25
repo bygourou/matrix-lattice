@@ -33,7 +33,7 @@ Per-workstream detail lives in the session notes folder (w10-open-points.md, w8-
 - Mark all as read (6.9): per-room 30 s timeout untested. Mute for a time (6.8): gallery has no room-menu entries. Ghost mode (6.3): a request-less Features push during a pending toggle can flap presence once.
 
 ## Risks
-- Flaky gallery tests under load: auth::dark_theme_changes_register_shot_pixels and room_tiles::state_shows_the_room_events (not reproducible alone). Fix idea: serialise all rendering tests or make the streamer flag per render.
+- Flaky gallery test: room_tiles::state_shows_the_room_events still fails ~1 run in 4 in parallel (summary row drawn 1px high, 'Alice created and configured the room.' missing); passes single-threaded. Rendering tests are serialised (`harness::serial()`, 7d73ba8) and the streamer leak is fixed, so suspect animation timing (Instant::now when no frame arrived): try reduced motion during gallery renders.
 - Build cost: calls build 13 min, 3.3 GB peak; two slots, 4 jobs each; exit 137 means lower jobs to 3.
 - Worktree git metadata is read-only for W9: each session merges main itself. Auto-gc fails on commit (harmless; run `git -C ~/Desktop/element-rust gc` outside the sandbox).
 - Element Call wire format drift: rerun the headless probe after upgrading Element Web.
@@ -58,5 +58,4 @@ Audited against the code; everything else in those files was done.
 - **Process:** merge train, contract arbitration (`plan/contract-requests/README.md`, folder is empty between requests) and harness upkeep are continuous W9 duties.
 
 ## Small follow-ups from the harness switch
-- Gallery flake fix: the patch `gallery-flake-fix.patch` (notes folder) replaces `ACTIVE_TOKENS` with one re-entrant `harness::serial()` lock; it also needs a 3-line change in `crates/gallery/src/pages/reference/server_info.rs` (permission was denied to the agent). Reapply, run `tools/check -p gallery` three times.
 - Sessions tab Verify opens the account-wide flow (`Entry::VerifyDevice`), so on another device's row the button does not target that device. Either show it only where it makes sense or add a device-targeted entry (core has no per-device request).
