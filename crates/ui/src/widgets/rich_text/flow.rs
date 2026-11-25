@@ -8,10 +8,18 @@
 //! same, which is how the widget knows that its layout is still valid.
 
 use super::model::{Block, Doc, HIDDEN, Inline, Segment, Style, Token};
+use super::parse::matrix_to_target;
 use super::select::Line;
 
 /// Marker of an unordered list item.
 const BULLET: &str = "\u{2022}";
+
+/// A code block of this many lines or more is collapsed (when the look collapses code), as in
+/// Element: `split("\n").length >= 5`.
+pub const COLLAPSE_MIN_LINES: usize = 5;
+
+/// The lines a collapsed code block still shows, above its toggle.
+pub const COLLAPSED_CODE_LINES: usize = 4;
 
 /// The rows of a document, in order. `lines[i]` is the selection line of `rows[i]`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
@@ -80,21 +88,30 @@ pub struct Code {
 
 /// How a document is flattened, from the display switches: whether an emoji-only message is
 /// drawn big, whether the lines of a code block are numbered, and whether a code block with no
-/// language is highlighted from its first line (a shebang).
+/// language is highlighted from its first line (a shebang). A long code block is collapsed behind
+/// a toggle when `collapse_code` is set; `expand_code` is the state a block starts in (the user's
+/// toggles flip it per block). `pill_avatar` draws an avatar at the start of each pill.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Look {
     pub big_emoji: bool,
     pub line_numbers: bool,
     pub syntax_detection: bool,
+    pub collapse_code: bool,
+    pub expand_code: bool,
+    pub pill_avatar: bool,
 }
 
 impl Default for Look {
-    /// The settings' defaults: big emoji, numbered code lines, no detection of the language.
+    /// The settings' defaults: big emoji, numbered code lines, no detection of the language, no
+    /// collapsed code (only the timeline collapses it), avatars on the pills.
     fn default() -> Self {
         Self {
             big_emoji: true,
             line_numbers: true,
             syntax_detection: false,
+            collapse_code: false,
+            expand_code: false,
+            pill_avatar: true,
         }
     }
 }
@@ -117,6 +134,20 @@ pub enum Role {
     Link(String),
     /// A pill, by its matrix.to href.
     Pill(String),
+    /// The avatar of the pill it starts: a circle over its placeholder, drawn with the initials
+    /// of `name` (the label) and the colours of `id` (the matrix id the href points at). A click
+    /// is a click on the pill (`href`), and a copy gives nothing.
+    PillAvatar {
+        href: String,
+        id: String,
+        name: String,
+    },
+    /// The toggle of the code block `id`. `expanded` is the state the block is in: the toggle is
+    /// then drawn as "Collapse", otherwise as "Expand". A copy gives nothing.
+    Toggle {
+        id: u32,
+        expanded: bool,
+    },
     /// A spoiler that is hidden, by its id.
     Hidden(u32),
     /// A custom emoji. Drawn as its image when `image` is set: its run is then the
@@ -148,14 +179,16 @@ pub fn flatten_with(
     revealed: &dyn Fn(u32) -> bool,
     has_image: &dyn Fn(&str) -> bool,
 ) -> Flow {
-    flatten_look(doc, revealed, has_image, Look::default())
+    flatten_look(doc, revealed, has_image, &|_| false, Look::default())
 }
 
-/// Flattens `doc` like [`flatten_with`], laid out as `look` says.
+/// Flattens `doc` like [`flatten_with`], laid out as `look` says. `flipped(id)` says whether the
+/// code block `id` is toggled away from the state `look.expand_code` gives it.
 pub fn flatten_look(
     doc: &Doc,
     revealed: &dyn Fn(u32) -> bool,
     has_image: &dyn Fn(&str) -> bool,
+    flipped: &dyn Fn(u32) -> bool,
     look: Look,
 ) -> Flow {
     let mut flat = Flatten {
@@ -167,8 +200,12 @@ pub fn flatten_look(
         big: look.big_emoji && doc.is_emoji_only(),
         line_numbers: look.line_numbers,
         syntax_detection: look.syntax_detection,
+        collapse_code: look.collapse_code,
+        expand_code: look.expand_code,
+        pill_avatar: look.pill_avatar,
         revealed,
         has_image,
+        flipped,
     };
     for (index, block) in doc.blocks.iter().enumerate() {
         flat.block_index = index;
@@ -197,8 +234,12 @@ struct Flatten<'r> {
     big: bool,
     line_numbers: bool,
     syntax_detection: bool,
+    collapse_code: bool,
+    expand_code: bool,
+    pill_avatar: bool,
     revealed: &'r dyn Fn(u32) -> bool,
     has_image: &'r dyn Fn(&str) -> bool,
+    flipped: &'r dyn Fn(u32) -> bool,
 }
 
 impl Flatten<'_> {
@@ -306,15 +347,30 @@ impl Flatten<'_> {
                     token: Token::Plain,
                     role: self.role(link.as_deref(), *spoiler),
                 }),
-                Inline::Pill { label, href, .. } => runs.push(Run {
-                    text: format!(" {label} "),
-                    style: Style {
-                        bold: true,
-                        ..Style::default()
-                    },
-                    token: Token::Plain,
-                    role: Role::Pill(href.clone()),
-                }),
+                Inline::Pill { label, href, .. } => {
+                    if self.pill_avatar {
+                        let id = matrix_to_target(href).map_or_else(|| label.clone(), |(_, id)| id);
+                        runs.push(Run {
+                            text: EMOJI_PLACEHOLDER.to_owned(),
+                            style: Style::default(),
+                            token: Token::Plain,
+                            role: Role::PillAvatar {
+                                href: href.clone(),
+                                id,
+                                name: label.trim().to_owned(),
+                            },
+                        });
+                    }
+                    runs.push(Run {
+                        text: format!(" {label} "),
+                        style: Style {
+                            bold: true,
+                            ..Style::default()
+                        },
+                        token: Token::Plain,
+                        role: Role::Pill(href.clone()),
+                    });
+                }
                 Inline::Emoji { label, mxc } => {
                     let image = (self.has_image)(mxc);
                     runs.push(Run {
@@ -373,17 +429,41 @@ impl Flatten<'_> {
                 })
                 .collect(),
         };
-        let last = lines.len().saturating_sub(1);
-        for (index, runs) in lines.into_iter().enumerate() {
+        // A long block is collapsed unless it is expanded: the switch says where it starts, and
+        // the user's toggle flips it. The toggle is the last row of a long block.
+        let collapsible = self.collapse_code && lines.len() >= COLLAPSE_MIN_LINES;
+        let expanded = self.expand_code != (self.flipped)(id);
+        let shown = if collapsible && !expanded {
+            COLLAPSED_CODE_LINES
+        } else {
+            lines.len()
+        };
+        let last = shown.saturating_sub(1);
+        for (index, runs) in lines.into_iter().take(shown).enumerate() {
             let code = Code {
                 id,
                 first: index == 0,
-                last: index == last,
+                last: index == last && !collapsible,
                 number: self
                     .line_numbers
                     .then_some((index as u32).saturating_add(1)),
             };
             self.emit(runs, TextSize::Code, Some(code), false);
+        }
+        if collapsible {
+            let toggle = Code {
+                id,
+                first: false,
+                last: true,
+                number: None,
+            };
+            let runs = vec![Run {
+                text: EMOJI_PLACEHOLDER.to_owned(),
+                style: Style::default(),
+                token: Token::Plain,
+                role: Role::Toggle { id, expanded },
+            }];
+            self.emit(runs, TextSize::Code, Some(toggle), false);
         }
     }
 
@@ -429,7 +509,8 @@ impl Flatten<'_> {
 }
 
 /// The selection line of a row: its shown markers as a prefix, its text, and the copies of the
-/// hidden spoilers (the placeholder, once per spoiler) and of the pills (the label).
+/// hidden spoilers (the placeholder, once per spoiler) and of the pills (the label). The avatars
+/// and the code toggles copy nothing.
 fn selection_line(frames: &[Frame], runs: &[Run], keep_empty: bool, block: usize) -> Line {
     let mut prefix = String::new();
     for frame in frames {
@@ -468,6 +549,9 @@ fn selection_line(frames: &[Frame], runs: &[Run], keep_empty: bool, block: usize
                 copies.push((range, copy));
             }
             (None, Role::Pill(_)) => copies.push((range, run.text.trim().to_owned())),
+            (None, Role::PillAvatar { .. } | Role::Toggle { .. }) => {
+                copies.push((range, String::new()));
+            }
             (
                 None,
                 Role::Emoji {
@@ -723,10 +807,178 @@ mod tests {
             label: "Alice".to_owned(),
             href: "https://matrix.to/#/@alice:example.org".to_owned(),
         }]);
-        let flow = flatten(&doc(vec![block]), &hide_all);
+        let no_avatar = Look {
+            pill_avatar: false,
+            ..Look::default()
+        };
+        let flow = flatten_look(
+            &doc(vec![block]),
+            &hide_all,
+            &|_| false,
+            &|_| false,
+            no_avatar,
+        );
         assert_eq!(flow.lines[0].text, " Alice ");
         assert_eq!(copy_text(&flow.lines[0]), "Alice");
         assert!(flow.rows[0].runs[0].style.bold);
+    }
+
+    fn alice_pill() -> Block {
+        Block::Paragraph(vec![Inline::Pill {
+            kind: super::super::model::PillKind::User,
+            label: "Alice".to_owned(),
+            href: "https://matrix.to/#/@alice:example.org".to_owned(),
+        }])
+    }
+
+    #[test]
+    fn a_pill_starts_with_an_avatar_naming_its_user_when_the_switch_is_on() {
+        let flow = flatten(&doc(vec![alice_pill()]), &hide_all);
+        let avatar = &flow.rows[0].runs[0];
+        assert_eq!(
+            avatar.role,
+            Role::PillAvatar {
+                href: "https://matrix.to/#/@alice:example.org".to_owned(),
+                id: "@alice:example.org".to_owned(),
+                name: "Alice".to_owned(),
+            }
+        );
+        assert_eq!(avatar.text, EMOJI_PLACEHOLDER);
+        assert!(matches!(flow.rows[0].runs[1].role, Role::Pill(_)));
+        // The avatar copies nothing: the copy is the label alone.
+        assert_eq!(copy_text(&flow.lines[0]), "Alice");
+    }
+
+    #[test]
+    fn a_pill_has_no_avatar_when_the_switch_is_off() {
+        let off = Look {
+            pill_avatar: false,
+            ..Look::default()
+        };
+        let flow = flatten_look(
+            &doc(vec![alice_pill()]),
+            &hide_all,
+            &|_| false,
+            &|_| false,
+            off,
+        );
+        assert_eq!(flow.rows[0].runs.len(), 1);
+        assert!(
+            !flow.rows[0]
+                .runs
+                .iter()
+                .any(|run| matches!(run.role, Role::PillAvatar { .. }))
+        );
+    }
+
+    /// A code block of `lines` lines, after a paragraph.
+    fn long_block(lines: usize) -> Doc {
+        let text = (1..=lines)
+            .map(|n| format!("line {n}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        doc(vec![
+            para("before"),
+            Block::Code {
+                language: None,
+                text,
+                highlight: None,
+            },
+        ])
+    }
+
+    fn toggles(flow: &Flow) -> Vec<(u32, bool)> {
+        flow.rows
+            .iter()
+            .flat_map(|row| row.runs.iter())
+            .filter_map(|run| match run.role {
+                Role::Toggle { id, expanded } => Some((id, expanded)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn code_rows(flow: &Flow) -> usize {
+        flow.rows.iter().filter(|row| row.code.is_some()).count()
+    }
+
+    fn collapsing() -> Look {
+        Look {
+            collapse_code: true,
+            ..Look::default()
+        }
+    }
+
+    #[test]
+    fn a_long_code_block_is_collapsed_behind_a_toggle_by_default() {
+        let flow = flatten_look(
+            &long_block(6),
+            &hide_all,
+            &|_| false,
+            &|_| false,
+            collapsing(),
+        );
+        // Four lines, then the toggle row, which ends the box.
+        assert_eq!(code_rows(&flow), COLLAPSED_CODE_LINES + 1);
+        assert_eq!(toggles(&flow).len(), 1);
+        let (id, expanded) = toggles(&flow)[0];
+        assert!(!expanded);
+        let codes: Vec<Code> = flow.rows.iter().filter_map(|row| row.code).collect();
+        assert!(codes.iter().all(|code| code.id == id));
+        assert!(!codes[COLLAPSED_CODE_LINES - 1].last);
+        assert!(codes.last().is_some_and(|code| code.last && !code.first));
+        // The toggle copies nothing.
+        assert_eq!(flow.lines.last().map(copy_text).as_deref(), Some(""));
+    }
+
+    #[test]
+    fn a_user_toggle_expands_a_collapsed_block_and_collapses_it_back() {
+        let body = long_block(6);
+        let flipped = flatten_look(&body, &hide_all, &|_| false, &|id| id == 0, collapsing());
+        assert_eq!(code_rows(&flipped), 6 + 1);
+        assert_eq!(toggles(&flipped), vec![(0, true)]);
+        let back = flatten_look(&body, &hide_all, &|_| false, &|_| false, collapsing());
+        assert_eq!(toggles(&back), vec![(0, false)]);
+        assert_ne!(flipped, back);
+    }
+
+    #[test]
+    fn the_expand_switch_starts_a_long_block_expanded() {
+        let on = Look {
+            expand_code: true,
+            ..collapsing()
+        };
+        let flow = flatten_look(&long_block(6), &hide_all, &|_| false, &|_| false, on);
+        assert_eq!(code_rows(&flow), 6 + 1);
+        assert_eq!(toggles(&flow), vec![(0, true)]);
+        // A toggle from the expanded state collapses the block.
+        let flipped = flatten_look(&long_block(6), &hide_all, &|_| false, &|id| id == 0, on);
+        assert_eq!(code_rows(&flipped), COLLAPSED_CODE_LINES + 1);
+    }
+
+    #[test]
+    fn a_short_code_block_has_no_toggle() {
+        let flow = flatten_look(
+            &long_block(4),
+            &hide_all,
+            &|_| false,
+            &|_| false,
+            collapsing(),
+        );
+        assert_eq!(code_rows(&flow), 4);
+        assert!(toggles(&flow).is_empty());
+        assert!(
+            flow.rows
+                .last()
+                .is_some_and(|row| row.code.is_some_and(|c| c.last))
+        );
+    }
+
+    #[test]
+    fn a_block_is_not_collapsed_when_the_look_does_not_collapse_code() {
+        let flow = flatten(&long_block(6), &hide_all);
+        assert_eq!(code_rows(&flow), 6);
+        assert!(toggles(&flow).is_empty());
     }
 
     #[test]
@@ -744,9 +996,9 @@ mod tests {
             big_emoji: false,
             ..Look::default()
         };
-        let flow = flatten_look(&body, &hide_all, &|_| false, off);
+        let flow = flatten_look(&body, &hide_all, &|_| false, &|_| false, off);
         assert_eq!(flow.rows[0].size, TextSize::Body);
-        let on = flatten_look(&body, &hide_all, &|_| false, Look::default());
+        let on = flatten_look(&body, &hide_all, &|_| false, &|_| false, Look::default());
         assert_eq!(on.rows[0].size, TextSize::Big);
     }
 
@@ -758,7 +1010,7 @@ mod tests {
             highlight: None,
         };
         let body = doc(vec![code]);
-        let numbered = flatten_look(&body, &hide_all, &|_| false, Look::default());
+        let numbered = flatten_look(&body, &hide_all, &|_| false, &|_| false, Look::default());
         let numbers: Vec<Option<u32>> = numbered
             .rows
             .iter()
@@ -770,7 +1022,7 @@ mod tests {
             line_numbers: false,
             ..Look::default()
         };
-        let flow = flatten_look(&body, &hide_all, &|_| false, plain);
+        let flow = flatten_look(&body, &hide_all, &|_| false, &|_| false, plain);
         assert!(
             flow.rows
                 .iter()
@@ -803,7 +1055,7 @@ mod tests {
             syntax_detection: true,
             ..Look::default()
         };
-        let flow = flatten_look(&body, &hide_all, &|_| false, on);
+        let flow = flatten_look(&body, &hide_all, &|_| false, &|_| false, on);
         assert!(flow.rows[1].code.is_some());
         let tokens: Vec<Token> = flow
             .rows
@@ -817,7 +1069,7 @@ mod tests {
     #[test]
     fn the_syntax_detection_switch_off_draws_an_untagged_block_plain() {
         let body = doc(vec![detected_block()]);
-        let flow = flatten_look(&body, &hide_all, &|_| false, Look::default());
+        let flow = flatten_look(&body, &hide_all, &|_| false, &|_| false, Look::default());
         let tokens: Vec<Token> = flow
             .rows
             .iter()

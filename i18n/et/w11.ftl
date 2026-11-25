@@ -169,7 +169,6 @@ w11-preferences-show-avatar-changes = Näita tunnuspildi muudatusi
 w11-preferences-show-pill-avatar = Näita tunnuspilte kasutajate, jututubade ja sündmuste mainimistes
 w11-preferences-big-emoji = Kasuta vestlustes suuri emoji'sid
 w11-preferences-scroll-on-send = Sõnumi saatmiseks hüppa ajajoone lõppu
-w11-preferences-current-profiles = Sõnumite ajaloos leiduvate kasutajate puhul näita kehtivat tunnuspilti ning nime
 w11-preferences-section-directory = Jututubade loend
 w11-preferences-nsfw = Näita töökeskkonnas mittesobilikku sisu
 w11-preferences-section-general = Üldist

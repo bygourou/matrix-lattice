@@ -169,7 +169,6 @@ w11-preferences-show-avatar-changes = Показувати зміни зобра
 w11-preferences-show-pill-avatar = Показувати аватари у згадках користувачів, кімнат і подій
 w11-preferences-big-emoji = Увімкнути великі емоджі у бесідах
 w11-preferences-scroll-on-send = Переходити вниз стрічки під час надсилання повідомлення
-w11-preferences-current-profiles = Показувати поточне зображення профілю та ім'я для користувачів у історії повідомлень
 w11-preferences-section-directory = Каталог кімнат
 w11-preferences-nsfw = Показати матеріали NSFW
 w11-preferences-section-general = Загальні

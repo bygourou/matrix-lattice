@@ -160,7 +160,6 @@ w11-preferences-show-avatar-changes = 顯示個人檔案圖片變更
 w11-preferences-show-pill-avatar = 在使用者、聊天室與事件提及中顯示大頭貼
 w11-preferences-big-emoji = 在聊天中啟用大型表情符號
 w11-preferences-scroll-on-send = 傳送訊息時，跳到時間軸底部
-w11-preferences-current-profiles = 在訊息歷史紀錄中顯示使用者目前的個人檔案圖片與名稱
 w11-preferences-section-directory = 聊天室目錄
 w11-preferences-nsfw = 顯示工作不宜的 NSFW 內容
 w11-preferences-section-general = 一般

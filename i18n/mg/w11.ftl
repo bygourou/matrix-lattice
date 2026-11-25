@@ -159,7 +159,6 @@ w11-preferences-show-avatar-changes = Asehoy ny fanovana sari-mpahamatarana
 w11-preferences-show-pill-avatar = Asehoy ny avatar amin'ny anaran'ny mpampiasa, efitrano ary hetsika
 w11-preferences-big-emoji = Alefaso ny emoji lehibe amin'ny chat
 w11-preferences-scroll-on-send = Mankanesa any amin'ny farany fandaharam-potoana rehefa mandefa hafatra ianao
-w11-preferences-current-profiles = Asehoy ny sary mpamantarana sy ny anaran'ny mpampiasa ao amin'ny tantaran'ny hafatra.
 w11-preferences-section-directory = Lahatahiry efitrano
 w11-preferences-nsfw = Asehoy ny atiny NSFW
 w11-preferences-section-general = Jeneraly

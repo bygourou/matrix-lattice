@@ -133,7 +133,6 @@ w11-preferences-show-chat-effects = Rodyti pokalbių efektus (animaciją, kai ga
 w11-preferences-show-avatar-changes = Rodyti profilio nuotraukos pakeitimus
 w11-preferences-big-emoji = Įjungti didelius jaustukus pokalbiuose
 w11-preferences-scroll-on-send = Peršokti į laiko juostos apačią, kai siunčiate žinutę
-w11-preferences-current-profiles = Rodyti dabartinę profilio nuotrauką ir vardą naudotojams žinučių istorijoje
 w11-preferences-nsfw = Rodyti NSD turinį
 w11-preferences-section-general = Bendrieji
 w11-preferences-prompt-invite = Klausti prieš siunčiant pakvietimus galimai netinkamiems matrix ID

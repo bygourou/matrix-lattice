@@ -360,7 +360,6 @@ w11-preferences-show-avatar-changes = Show profile picture changes
 w11-preferences-show-pill-avatar = Show avatars in user, room and event mentions
 w11-preferences-big-emoji = Enable big emoji in chat
 w11-preferences-scroll-on-send = Jump to the bottom of the timeline when you send a message
-w11-preferences-current-profiles = Show current profile picture and name for users in message history
 w11-preferences-section-directory = Room directory
 w11-preferences-nsfw = Show NSFW content
 w11-preferences-section-general = General

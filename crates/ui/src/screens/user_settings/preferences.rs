@@ -25,7 +25,7 @@ use lattice_core::api::settings::{
     SHOW_CODE_LINE_NUMBERS, SHOW_DISPLAYNAME_CHANGES, SHOW_JOIN_LEAVES, SHOW_NSFW_PUBLIC_ROOMS,
     SHOW_PILL_AVATAR, SHOW_READ_RECEIPTS, SHOW_REDACTIONS, SHOW_TYPING_NOTIFICATIONS,
     SUGGEST_EMOJI, SURROUND_WITH, SYNTAX_HIGHLIGHT_DETECTION, TWELVE_HOUR_TIMESTAMPS, URL_PREVIEWS,
-    URL_PREVIEWS_E2EE, USE_MARKDOWN, USE_ONLY_CURRENT_PROFILES,
+    URL_PREVIEWS_E2EE, USE_MARKDOWN,
 };
 use lattice_core::api::settings::{SettingLevel, SettingsCmd, SettingsEvt};
 use lattice_core::api::{Command, Event, RequestId};
@@ -130,10 +130,8 @@ const SECTIONS: &[Section] = &[
             (SHOW_PILL_AVATAR, "w11-preferences-show-pill-avatar"),
             (BIG_EMOJI, "w11-preferences-big-emoji"),
             (SCROLL_TO_BOTTOM_ON_SEND, "w11-preferences-scroll-on-send"),
-            (
-                USE_ONLY_CURRENT_PROFILES,
-                "w11-preferences-current-profiles",
-            ),
+            // USE_ONLY_CURRENT_PROFILES is not offered: the SDK timeline always shows the
+            // current profile and keeps no per-event one, so the switch could not change anything.
         ],
     ),
     (

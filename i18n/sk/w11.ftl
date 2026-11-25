@@ -166,7 +166,6 @@ w11-preferences-show-avatar-changes = Zobraziť zmeny profilového obrázka
 w11-preferences-show-pill-avatar = Zobraziť obrázky profilov v zmienkach o používateľoch, miestnostiach a udalostiach
 w11-preferences-big-emoji = Povoliť veľké emotikony v konverzáciách
 w11-preferences-scroll-on-send = Skok na koniec časovej osi pri odosielaní správy
-w11-preferences-current-profiles = Zobraziť aktuálny profilový obrázok a meno používateľov v histórii správ
 w11-preferences-section-directory = Adresár miestností
 w11-preferences-nsfw = Zobraziť obsah NSFW
 w11-preferences-section-general = Všeobecné

@@ -163,7 +163,6 @@ w11-preferences-show-avatar-changes = Ցույց տալ պրոֆիլի նկար�
 w11-preferences-show-pill-avatar = Ցույց տալ ավատարները օգտվողի, սենյակի եւ իրադարձությունների հիշատակումներում
 w11-preferences-big-emoji = Միացնել զրուցարանում մեծ էմոջիները
 w11-preferences-scroll-on-send = Հաղորդագրություն ուղարկելիս անցնել ժամանակագրության ներքևի մաս
-w11-preferences-current-profiles = Ցույց տալ ընթացիկ պրոֆիլի նկարը և անունը՝ օգտվողների համար հաղորդագրությունների պատմության մեջ
 w11-preferences-section-directory = Սենյակների գրացուցակ
 w11-preferences-nsfw = Ցույց տալ NSFW բովանդակությունը
 w11-preferences-section-general = Ընդհանուր
