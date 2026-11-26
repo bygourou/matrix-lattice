@@ -5,7 +5,7 @@ and a short excerpt when red; the full output is in a log file you grep, never c
 
 | Step | Command | Cost | Use for |
 |---|---|---|---|
-| 1 | `tools/check -p <crate> [filter]` | ~1 line | always: fmt check, clippy `-D warnings`, tests (fails if the filter matches no test; the filter is a substring of the full test path, e.g. `rooms::` or `ping_is_answered`). Log: `target/check/<crate>.log` |
+| 1 | `tools/check -p <crate> [filter]` | ~1 line | always: fmt (formats the crate and names the files it changed), clippy `-D warnings`, tests (fails if the filter matches no test; the filter is a substring of the full test path, e.g. `rooms::` or `ping_is_answered`). Log: `target/check/<crate>.log` |
 | 2 | `tools/ui-dump <page> [--fixture <name>]` | ~20–80 lines | UI: text tree of the rendered gallery page (widgets, labels, values, focus) |
 | 3 | `tools/ui-dump <page> --script <file>` | same | UI interaction: scripted clicks/keys via `iced_test`, dump after each step |
 | 4 | `tools/shot <page> [--dark]` | ~1k tokens | only when the task is about looks; 800 px PNG, look once |
@@ -13,7 +13,8 @@ and a short excerpt when red; the full output is in a log file you grep, never c
 | 6 | `tools/perf [ui\|core]` | ~2 min | W9: performance budgets as `PERF` lines (over budget = warning, not failure) |
 
 Never run the app by hand, `cargo build --workspace`, or bare `cargo test` (W9 and CI
-do the full runs). Heavy commands share the machine-wide build slots (`tools/cargo`, 2 by default):
+do the full runs). Heavy commands share the machine-wide build slots (`tools/cargo`, 2 by default;
+waiters queue in arrival order, and `tools/check` holds one slot for all its steps):
 use a 600000 ms Bash timeout, and on `BUSY` (exit 75) just run the command again.
 
 ## What to test where

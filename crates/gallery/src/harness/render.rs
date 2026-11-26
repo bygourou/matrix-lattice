@@ -121,9 +121,8 @@ mod tests {
 
     use crate::registry::PageView;
 
-    use super::super::{ACTIVE_TOKENS, fake::Fake};
+    use super::super::{fake::Fake, serial};
     use super::{encode_png, pixels, shot};
-    use std::sync::PoisonError;
 
     #[test]
     fn shot_writes_png_with_800px_width() {
@@ -158,7 +157,7 @@ mod tests {
 
     #[test]
     fn shot_background_follows_active_tokens() {
-        let _serial = ACTIVE_TOKENS.lock().unwrap_or_else(PoisonError::into_inner);
+        let _serial = serial();
         for tokens in [Tokens::default(), Tokens::dark()] {
             let expected = tokens.colors.bg_canvas_default.into_rgba8();
             set_active(tokens);

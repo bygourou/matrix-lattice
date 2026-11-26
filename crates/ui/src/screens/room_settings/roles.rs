@@ -20,6 +20,7 @@ use lattice_core::api::rooms::{
 use lattice_core::api::{Command, Event, RequestId, RoomId, UserId};
 
 use super::Load;
+use crate::screens::extras::streamer;
 use crate::t;
 use crate::theme::{self, Tokens, fonts};
 use crate::widgets::button;
@@ -749,15 +750,18 @@ fn banned_row<'a>(
         .clone()
         .unwrap_or_else(|| t!("w11-roles-banned-no-reason"));
     let details = column![
-        text(name)
+        text(shown_name(&name))
             .size(tokens.font.size_root)
             .color(tokens.colors.text_primary),
-        text(t!("w11-roles-banned-reason", reason = reason))
-            .size(tokens.font.size_body_sm)
-            .color(tokens.colors.text_secondary),
+        text(t!(
+            "w11-roles-banned-reason",
+            reason = shown_reason(&reason)
+        ))
+        .size(tokens.font.size_body_sm)
+        .color(tokens.colors.text_secondary),
         text(t!(
             "w11-roles-banned-by",
-            name = member.banned_by.to_string()
+            name = shown_name(&member.banned_by.to_string())
         ))
         .size(tokens.font.size_body_sm)
         .color(tokens.colors.text_secondary),
@@ -771,6 +775,17 @@ fn banned_row<'a>(
         items = items.push(button::secondary(&t!("w11-roles-unban"), on_press));
     }
     items.into()
+}
+
+/// A banned user's name as the tab shows it: masked in the streamer mode.
+fn shown_name(name: &str) -> String {
+    streamer::name(name).into_owned()
+}
+
+/// A ban reason as the tab shows it: hidden in the streamer mode, since it can quote the banned
+/// user's messages.
+fn shown_reason(reason: &str) -> String {
+    streamer::preview(reason).into_owned()
 }
 
 /// A privileged user: the user ID and the role, the role a dropdown only when we may change it.
@@ -928,6 +943,21 @@ mod tests {
             .iter()
             .find(|entry| entry.user == *user)
             .map(|entry| entry.level)
+    }
+
+    #[test]
+    fn banned_names_and_reasons_are_masked_in_streamer_mode() {
+        use crate::widgets::avatar::set_streamer_mode;
+        set_streamer_mode(false);
+        assert_eq!(shown_name("@spam:lattice.test"), "@spam:lattice.test");
+        assert_eq!(shown_reason("Spam links"), "Spam links");
+        set_streamer_mode(true);
+        assert_eq!(shown_name("@spam:lattice.test"), streamer::MASK);
+        assert_eq!(
+            shown_reason("Spam links"),
+            streamer::preview("Spam links").into_owned()
+        );
+        set_streamer_mode(false);
     }
 
     #[test]

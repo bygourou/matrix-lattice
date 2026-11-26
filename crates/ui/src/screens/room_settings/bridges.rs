@@ -11,6 +11,7 @@ use lattice_core::api::rooms::{
 use lattice_core::api::{Area, Command, Event, RequestId, RoomId};
 
 use super::{Load, heading, line};
+use crate::screens::extras::streamer;
 use crate::t;
 use crate::theme::{self, Tokens};
 
@@ -118,31 +119,44 @@ fn bridge_card<'a, M: 'a>(tokens: &Tokens, bridge: &BridgeInfo) -> Element<'a, M
         tokens.colors.text_primary,
         t!(
             "w11-room-bridges-channel",
-            channel = entity_name(&bridge.channel)
+            channel = shown_entity(&bridge.channel)
         ),
     ));
     if let Some(url) = &bridge.channel.url {
-        items.push(line(tokens, tokens.colors.text_secondary, url.clone()));
+        items.push(line(
+            tokens,
+            tokens.colors.text_secondary,
+            streamer::name(url).into_owned(),
+        ));
     }
     if let Some(network) = &bridge.network {
         items.push(line(
             tokens,
             tokens.colors.text_secondary,
-            t!("w11-room-bridges-workspace", network = entity_name(network)),
+            t!(
+                "w11-room-bridges-workspace",
+                network = shown_entity(network)
+            ),
         ));
     }
     if let Some(bot) = &bridge.bridgebot {
         items.push(line(
             tokens,
             tokens.colors.text_secondary,
-            t!("w11-room-bridges-bot", bot = bot.as_str()),
+            t!(
+                "w11-room-bridges-bot",
+                bot = streamer::name(bot.as_str()).into_owned()
+            ),
         ));
     }
     if let Some(creator) = &bridge.creator {
         items.push(line(
             tokens,
             tokens.colors.text_secondary,
-            t!("w11-room-bridges-creator", creator = creator.as_str()),
+            t!(
+                "w11-room-bridges-creator",
+                creator = streamer::name(creator.as_str()).into_owned()
+            ),
         ));
     }
     let background = tokens.colors.bg_subtle_secondary;
@@ -161,12 +175,34 @@ fn entity_name(entity: &BridgeEntity) -> String {
     entity.name.clone().unwrap_or_else(|| entity.id.clone())
 }
 
+/// The name of a channel or network as the tab shows it: masked in the streamer mode, since it
+/// names the people's workspace. The protocol is not masked: it names no one.
+fn shown_entity(entity: &BridgeEntity) -> String {
+    streamer::name(&entity_name(entity)).into_owned()
+}
+
 #[cfg(test)]
 mod tests {
     use lattice_core::api::ErrorKind;
     use lattice_core::api::UserId;
 
     use super::*;
+
+    #[test]
+    fn channel_and_network_names_are_masked_in_streamer_mode() {
+        use crate::widgets::avatar::set_streamer_mode;
+        let channel = BridgeEntity {
+            id: "#general".to_owned(),
+            name: Some("General".to_owned()),
+            avatar: None,
+            url: None,
+        };
+        set_streamer_mode(false);
+        assert_eq!(shown_entity(&channel), "General");
+        set_streamer_mode(true);
+        assert_eq!(shown_entity(&channel), streamer::MASK);
+        set_streamer_mode(false);
+    }
 
     fn room() -> RoomId {
         RoomId::from("!room:lattice.test")

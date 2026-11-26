@@ -10,6 +10,7 @@ use lattice_core::api::timeline::{TimelineCmd, TimelineEvt};
 use lattice_core::api::{Command, Event, RequestId, RoomId};
 
 use super::MessageRef;
+use crate::screens::extras::streamer;
 use crate::t;
 use crate::theme;
 use crate::widgets::avatar::Avatar;
@@ -202,6 +203,11 @@ impl State {
     }
 }
 
+/// The name of a room as the list shows it: masked in the streamer mode.
+fn shown_room_name(name: &str) -> String {
+    streamer::name(name).into_owned()
+}
+
 /// One room row: avatar, name, and what the send button became.
 fn row_view<'a>(room: &RoomSummary, progress: Option<Progress>) -> Element<'a, Message> {
     let tokens = theme::active();
@@ -211,7 +217,7 @@ fn row_view<'a>(room: &RoomSummary, progress: Option<Progress>) -> Element<'a, M
     let avatar = Avatar::new(room.id.as_str(), Some(&room.name))
         .mxc(room.avatar.as_ref())
         .view();
-    let name = text(room.name.clone())
+    let name = text(shown_room_name(&room.name))
         .size(tokens.font.size_root)
         .color(colors.text_primary)
         .width(Length::Fill);
@@ -394,5 +400,15 @@ mod tests {
         state.on_event(&Event::Timeline(TimelineEvt::Forwarded { request, to }));
         assert!(!state.is_open());
         assert!(state.progress.is_empty());
+    }
+
+    #[test]
+    fn room_names_are_masked_in_streamer_mode() {
+        use crate::widgets::avatar::set_streamer_mode;
+        set_streamer_mode(false);
+        assert_eq!(shown_room_name("Design"), "Design");
+        set_streamer_mode(true);
+        assert_eq!(shown_room_name("Design"), streamer::MASK);
+        set_streamer_mode(false);
     }
 }

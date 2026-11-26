@@ -15,6 +15,12 @@ auto-update, packaging, mark as unread, message layouts (group, IRC, bubble), gh
 clean URLs, anonymise uploads, blur media, streamer mode, mute for a time, mark all as read,
 text replace, message link previews.
 
+## Hardening lane (privacy and hygiene, branch claude/w11-lane-privacy-76e5ff)
+- [x] Streamer mode 6.7b: right panel topic, spaces explore, forward dialog, roles banned rows and bridges masked (composer pills still open, see open-points).
+- [ ] Text replace off the UI thread (core/extras).
+- [ ] Anonymise uploads (EXIF strip) off the UI thread.
+- [ ] Mute for a time: room-menu entries in gallery fixtures.
+
 ## Done: feature lane (formerly W11)
 - **Rooms and spaces:** space hierarchy, add/remove children, room-state writes in order,
   create room / start chat / explore rooms, room upgrade, moderation extras, share room,
