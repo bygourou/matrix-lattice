@@ -32,7 +32,13 @@ Start with a 1-day spike (8.0) before committing to the rest.
   8.2a DONE: mic published via `PlatformAudio` (Join `mic_muted`), SetMicMuted/LocalMedia, ListAudioDevices,
   SetAudioSettings (devices, in memory), ParticipantChanged/Left, Speakers (`7568893`, merged).
   NEXT 8.2b: WIP committed unreviewed on `ws/w8-calls` (`7a2690e`: core camera port, `calls/video.rs`,
-  api/ctx/runtime changes; platform `NokhwaCamera` not checked). Review against this plan first. Plan: (1) core implementer: w8-1 port + watch, camera
+  api/ctx/runtime changes). Review 2026-11-26: does NOT compile (`api/handle.rs:187` missing `RoomId` import;
+  unused imports; `set_camera`/`restart_camera` in `call.rs` use `CameraSource` ungated vs `cfg(feature="calls")`).
+  Bugs: `LocalCamera::drop` -> `close_entry(key)` removes the NEW capture's entry on restart/preview swap (remove
+  only if the entry is this writer's); `set_preview` opens a second capture before stopping the first. Gaps: no
+  tests for `i420_to_vm`/`push_to_track`/in-call `set_camera`; camera driven by a new `Join.camera_on` field, not
+  intent Video (document or change); `SetCameraDevice`/`CameraDeviceSet` not in w8-1; platform `NokhwaCamera`
+  and app wiring not started. Plan: (1) core implementer: w8-1 port + watch, camera
   publish on Join intent Video + `SetCameraOn { request, room, on }` cmd (LocalMediaVm gains `camera_on`,
   no consumer outside core yet), remote video tracks → `NativeVideoStream` → RGBA (`i420_to_abgr`) into the
   `VideoFrames` watch, entries removed on unpublish/leave; frame conversion as pure tested helpers. (2) then a

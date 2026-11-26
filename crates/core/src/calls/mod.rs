@@ -304,7 +304,8 @@ impl CallsHandler {
             Err(err) => return ctx.error(Area::Calls, Some(request), err.kind()),
         };
         // The new preview replaces the old one: the old entry goes when its capture is dropped.
-        *self.preview.lock().unwrap_or_else(PoisonError::into_inner) = Some((room_id.clone(), camera));
+        *self.preview.lock().unwrap_or_else(PoisonError::into_inner) =
+            Some((room_id.clone(), camera));
         ctx.emit(Event::Calls(CallsEvt::CameraPreview {
             request,
             room: room_id,
@@ -315,7 +316,10 @@ impl CallsHandler {
     /// Stops the preview of `room`, if it is the one running.
     fn stop_preview(&self, room_id: &RoomId) {
         let mut preview = self.preview.lock().unwrap_or_else(PoisonError::into_inner);
-        if preview.as_ref().is_some_and(|(running, _)| running == room_id) {
+        if preview
+            .as_ref()
+            .is_some_and(|(running, _)| running == room_id)
+        {
             *preview = None;
         }
     }
@@ -650,7 +654,10 @@ mod tests {
     }
 
     /// A context whose config has `camera`, and a client logged in as alice on DEVICEID.
-    async fn camera_ctx(dir: &Path, camera: Option<Arc<FakeCamera>>) -> (CoreCtx, MatrixMockServer) {
+    async fn camera_ctx(
+        dir: &Path,
+        camera: Option<Arc<FakeCamera>>,
+    ) -> (CoreCtx, MatrixMockServer) {
         let port = camera.map(|camera| camera as Arc<dyn CameraSource>);
         let config = CoreConfig {
             camera: port,
@@ -679,7 +686,12 @@ mod tests {
     }
 
     /// Sends `SetCameraOn` for `room` through `handler`, and returns its request.
-    async fn set_camera_on(handler: &CallsHandler, ctx: &CoreCtx, room: &str, on: bool) -> RequestId {
+    async fn set_camera_on(
+        handler: &CallsHandler,
+        ctx: &CoreCtx,
+        room: &str,
+        on: bool,
+    ) -> RequestId {
         let request = RequestId::next();
         handler
             .handle(
@@ -840,7 +852,10 @@ mod tests {
         preview_running(&handler, &ctx, &mut events, OTHER_ROOM).await;
 
         let map: VideoFrames = ctx.video_frames().borrow().clone();
-        assert!(!map.contains_key(&camera_key(ROOM)), "the old preview is gone");
+        assert!(
+            !map.contains_key(&camera_key(ROOM)),
+            "the old preview is gone"
+        );
         assert!(map.contains_key(&camera_key(OTHER_ROOM)));
     }
 

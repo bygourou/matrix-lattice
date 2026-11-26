@@ -29,17 +29,17 @@ use tracing::{debug, warn};
 #[cfg(feature = "calls")]
 use tokio::sync::mpsc::UnboundedReceiver;
 
+use super::video::{LocalCamera, clear_room};
+#[cfg(feature = "calls")]
+use super::video::{RemoteVideos, publish_camera};
+#[cfg(feature = "calls")]
+use crate::ports::CameraSource;
 #[cfg(feature = "calls")]
 use livekit::prelude::RemoteTrack;
 #[cfg(feature = "calls")]
-use livekit::prelude::TrackSource;
-#[cfg(feature = "calls")]
 use livekit::prelude::TrackSid;
 #[cfg(feature = "calls")]
-use super::video::{RemoteVideos, publish_camera};
-use super::video::{LocalCamera, clear_room};
-#[cfg(feature = "calls")]
-use crate::ports::CameraSource;
+use livekit::prelude::TrackSource;
 
 #[cfg(feature = "calls")]
 use crate::api::Area;
@@ -640,7 +640,14 @@ pub(crate) async fn start(
         // A camera that cannot start or publish leaves the join without video (the logs say why).
         #[cfg(feature = "calls")]
         let camera = if media.camera_on {
-            join_camera(ctx, &live, room_id, &member_id, media.camera_device.as_deref()).await
+            join_camera(
+                ctx,
+                &live,
+                room_id,
+                &member_id,
+                media.camera_device.as_deref(),
+            )
+            .await
         } else {
             None
         };

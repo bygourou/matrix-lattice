@@ -180,12 +180,7 @@ impl LocalCamera {
             CallsError::CameraUnavailable
         })?;
         let shared = Arc::new(Shared::new());
-        let pump = tokio::spawn(pump(
-            rx,
-            key.clone(),
-            frames.clone(),
-            Arc::clone(&shared),
-        ));
+        let pump = tokio::spawn(pump(rx, key.clone(), frames.clone(), Arc::clone(&shared)));
         Ok(LocalCamera {
             key,
             frames,
@@ -303,10 +298,8 @@ pub(crate) async fn publish_camera(
 ) -> Result<(LocalCamera, LocalTrackPublication), CallsError> {
     let camera = LocalCamera::start(port, device, key, frames)?;
     let source = NativeVideoSource::new(CAMERA_RESOLUTION, false);
-    let track = LocalVideoTrack::create_video_track(
-        "camera",
-        RtcVideoSource::Native(source.clone()),
-    );
+    let track =
+        LocalVideoTrack::create_video_track("camera", RtcVideoSource::Native(source.clone()));
     let options = TrackPublishOptions {
         source: TrackSource::Camera,
         ..Default::default()
