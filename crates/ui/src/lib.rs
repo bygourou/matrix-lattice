@@ -7,6 +7,7 @@ pub mod extensions;
 pub mod host;
 pub mod i18n;
 pub mod keymap;
+pub mod message_ref;
 pub mod permalink;
 pub mod presence;
 pub mod screens;
