@@ -16,6 +16,7 @@ use iced::{Element, Length};
 use lattice_core::api::rooms::{RoomAccess, SpaceChild};
 
 use super::{AddExisting, Candidate, CreateSpace, Explored, Footer, Message, State, Step, bar};
+use crate::screens::extras::streamer;
 use crate::t;
 use crate::theme::{self, fonts};
 use crate::widgets::avatar::{self, Avatar};
@@ -50,7 +51,7 @@ pub fn view(state: &State) -> Element<'_, Message> {
         text(t!("w6-spaces-explore-rooms"))
             .size(tokens.font.size_body_sm)
             .color(colors.text_secondary),
-        text(name)
+        text(shown_name(&name))
             .size(tokens.font.size_heading_md)
             .font(fonts::weight(tokens.font.weight_semibold))
             .color(colors.text_primary),
@@ -378,10 +379,16 @@ fn candidate_row<'a>(
         Some(move |_: bool| Message::AddToggle(room.clone()))
     };
     checkbox(
-        candidate.label.clone(),
+        shown_name(&candidate.label),
         adding.selected.contains(&candidate.id),
         toggle,
     )
+}
+
+/// A room or space name, or its topic, as the rows show it: masked in the streamer mode (the
+/// name of a room, a space or a topic can name people or projects).
+fn shown_name(name: &str) -> String {
+    streamer::name(name).into_owned()
 }
 
 /// A line of secondary text that stands for the state of the list (loading, empty).
@@ -409,7 +416,7 @@ fn entry<'a>(state: &State, child: &'a SpaceChild) -> Element<'a, Message> {
         .view();
 
     let mut details = Column::new().spacing(tokens.space.x1).push(
-        text(name)
+        text(shown_name(&name))
             .size(tokens.font.size_body_md)
             .font(fonts::weight(tokens.font.weight_semibold))
             .color(colors.text_primary)
@@ -417,7 +424,7 @@ fn entry<'a>(state: &State, child: &'a SpaceChild) -> Element<'a, Message> {
     );
     if let Some(topic) = child.topic.as_deref() {
         details = details.push(
-            text(topic)
+            text(shown_name(topic))
                 .size(tokens.font.size_body_sm)
                 .color(colors.text_secondary)
                 .wrapping(Wrapping::None),
@@ -533,5 +540,15 @@ mod tests {
         assert_eq!(tags(&child(true, true, 0)), "Space \u{b7} Suggested");
         assert_eq!(tags(&child(false, false, 1)), "1 member");
         assert_eq!(tags(&child(false, true, 3)), "3 members \u{b7} Suggested");
+    }
+
+    #[test]
+    fn names_and_topics_are_masked_in_streamer_mode() {
+        avatar::set_streamer_mode(false);
+        assert_eq!(shown_name("Design"), "Design");
+        avatar::set_streamer_mode(true);
+        assert_eq!(shown_name("Design"), streamer::MASK);
+        assert_eq!(shown_name("Office topics"), streamer::MASK);
+        avatar::set_streamer_mode(false);
     }
 }

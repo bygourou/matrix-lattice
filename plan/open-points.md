@@ -24,7 +24,7 @@ Per-workstream detail lives in the session notes folder (w10-open-points.md, w8-
 - Quote in rich mode inserts plain "> " text (no blockquote helper); lightbox rotate buttons are text (no rotate icon); `widgets/media/lightbox.rs` imports `screens::message_dialogs::MessageRef` (widget depending on a screen type).
 - `USE_ONLY_CURRENT_PROFILES` is hidden: matrix-sdk-ui rebuilds sender profiles from the current member store, so "historical profiles" cannot be shown.
 - Labs holds only developer switches.
-- 6.7b streamer mode: still unmasked composer pills, topic, filter chips, search/mod.rs, spaces/explore.rs, forward.rs, roles.rs, bridges.rs.
+- 6.7b streamer mode: composer mention pills still show names (the editor draws the buffer text; masking needs a display-only substitute, the buffer is what gets sent). Topic, spaces explore, forward, roles banned rows and bridges are masked; no gallery variant for them yet. Room-list filter chips and search/mod.rs show no names, nothing to mask.
 - 6.11 previews never run against a real server; `!opaque` v12 room ids may show unavailable.
 - Layouts (6.2): reactions, replies, threads not visually reviewed in IRC and bubble.
 - Several UI-thread operations (text replace, anonymise uploads).

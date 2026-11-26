@@ -24,6 +24,12 @@ const ROW_HEIGHT: f32 = 48.0;
 /// Side of the icon of a row of the summary, in logical pixels.
 const ROW_ICON_SIZE: f32 = 24.0;
 
+/// The topic as the panel shows it: masked in the streamer mode, since a topic often names people
+/// or projects.
+fn shown_topic(topic: &str) -> std::borrow::Cow<'_, str> {
+    streamer::name(topic)
+}
+
 /// Renders the summary of the room `room`. `summary` is the room's summary when the app has it:
 /// without it the room id stands for the name, and the encryption, topic and invite are left
 /// out. `joined` is the number of joined members, `None` until the member list is loaded.
@@ -70,7 +76,7 @@ pub fn view<'a>(
         .filter(|topic| !topic.trim().is_empty())
     {
         content = content.push(
-            text(topic)
+            text(shown_topic(topic))
                 .size(tokens.font.size_body_sm)
                 .color(colors.text_secondary),
         );
@@ -207,4 +213,19 @@ fn row_button_styled<'a>(
         colors.bg_action_tertiary_hovered,
         tokens.radius.sm,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::widgets::avatar::set_streamer_mode;
+
+    #[test]
+    fn topic_is_masked_in_streamer_mode() {
+        set_streamer_mode(false);
+        assert_eq!(shown_topic("Release planning"), "Release planning");
+        set_streamer_mode(true);
+        assert_eq!(shown_topic("Release planning"), streamer::MASK);
+        set_streamer_mode(false);
+    }
 }
