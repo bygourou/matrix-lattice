@@ -4,7 +4,7 @@
 //! come from the active tokens ([`theme::active`]).
 
 use iced::alignment::Vertical;
-use iced::widget::{column, container, row, space};
+use iced::widget::{column, container, responsive, row, space};
 use iced::{Background, Element, Length, Padding};
 use lattice_core::api::rooms::{Membership, RoomSummary};
 
@@ -35,17 +35,50 @@ const ICON_SIZE: f32 = 20.0;
 /// Longest topic shown in the header, in characters (the last one is the ellipsis).
 const TOPIC_MAX_CHARS: usize = 120;
 
+/// Narrowest header that keeps the two call buttons, in logical pixels. The name keeps 160 px
+/// beside them: the five buttons take 192 px, the avatar, the spacing and the paddings 82 px.
+/// Below this width the call buttons hide (they do nothing yet, 6.10), so the room name keeps
+/// its space instead of shrinking to an initial and an ellipsis.
+pub const CALLS_MIN_WIDTH: f32 = 440.0;
+
 /// Whether the header offers the call buttons for `room`: only in a room we have joined (an
 /// invite, a knock or a left room has no call to offer).
 pub fn shows_calls(room: &RoomSummary) -> bool {
     room.membership == Membership::Joined
 }
 
+/// Whether the header of `room`, `width` pixels wide, shows the call buttons: the room must be
+/// joined ([`shows_calls`]) and the header wide enough to keep the room name ([`CALLS_MIN_WIDTH`]).
+pub fn shows_call_buttons(room: &RoomSummary, width: f32) -> bool {
+    shows_calls(room) && width >= CALLS_MIN_WIDTH
+}
+
 /// Renders the header of `room`: the name, and the topic under it when there is one.
 /// `on_notifications` is sent by the bell, `on_search` by the search button, `on_info` by the
-/// room info button.
+/// room info button. The call buttons depend on the width the header is given
+/// ([`shows_call_buttons`]), so the view is built from the size ([`responsive`]).
 pub fn view<'a, M: Clone + 'a>(
     room: &'a RoomSummary,
+    on_notifications: M,
+    on_search: M,
+    on_info: M,
+) -> Element<'a, M> {
+    responsive(move |size| {
+        bar(
+            room,
+            size.width,
+            on_notifications.clone(),
+            on_search.clone(),
+            on_info.clone(),
+        )
+    })
+    .into()
+}
+
+/// The header bar and its rule, `width` pixels wide.
+fn bar<'a, M: Clone + 'a>(
+    room: &'a RoomSummary,
+    width: f32,
     on_notifications: M,
     on_search: M,
     on_info: M,
@@ -117,8 +150,8 @@ pub fn view<'a, M: Clone + 'a>(
     // Calls exist only in a room we have joined: an invite offers none. Calls are not available
     // yet: the buttons show and do nothing. The voice call uses the microphone glyph until the
     // set has a voice call icon. Their tooltip says why they are disabled, so the label (D27) is
-    // not the tooltip here.
-    if shows_calls(room) {
+    // not the tooltip here. In a header narrower than CALLS_MIN_WIDTH they hide.
+    if shows_call_buttons(room, width) {
         let voice = tooltip::tooltip(
             button::labelled(
                 round_icon_button::<M>(Icon::MicOn, IconButtonSize::Medium, None),
@@ -186,7 +219,7 @@ mod tests {
     use lattice_core::api::RoomId;
     use lattice_core::api::rooms::{Membership, RoomSummary};
 
-    use super::{TOPIC_MAX_CHARS, shows_calls, topic_line};
+    use super::{CALLS_MIN_WIDTH, TOPIC_MAX_CHARS, shows_call_buttons, shows_calls, topic_line};
 
     fn room(membership: Membership) -> RoomSummary {
         RoomSummary {
@@ -215,6 +248,19 @@ mod tests {
         assert!(!shows_calls(&room(Membership::Knocked)));
         assert!(!shows_calls(&room(Membership::Left)));
         assert!(!shows_calls(&room(Membership::Banned)));
+    }
+
+    #[test]
+    fn call_buttons_hide_in_a_narrow_header() {
+        // 1024x700 with the right panel open: the room column is 308 px wide, and the name
+        // shrank to "D…" beside the five buttons.
+        let joined = room(Membership::Joined);
+        assert!(!shows_call_buttons(&joined, 308.0));
+        assert!(!shows_call_buttons(&joined, CALLS_MIN_WIDTH - 1.0));
+        assert!(shows_call_buttons(&joined, CALLS_MIN_WIDTH));
+        assert!(shows_call_buttons(&joined, 1024.0));
+        // Not joined: no call button at any width.
+        assert!(!shows_call_buttons(&room(Membership::Invited), 1024.0));
     }
 
     #[test]
