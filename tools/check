@@ -1,10 +1,15 @@
 #!/usr/bin/env bash
-# Compact check for agents: fmt check, clippy, tests. One line when green.
+# Compact check for agents: fmt (formats the crate and lists what changed), clippy, tests.
+# One line when green.
 # Usage: tools/check -p <crate> [test-filter] [--target <triple>] [--features <f,..>]
 #   --target: clippy only. --features: e.g. audio, video (code behind them is not built otherwise).
-# Full output: target/check/<crate>.log (grep it, don't cat it). Never rewrites files:
-# the PostToolUse hook already formats each edited file.
+# Full output: target/check/<crate>.log (grep it, don't cat it). Formatting: cargo fmt -p <crate>
+# rewrites the crate's files and the result names them ("formatted: a.rs b.rs").
+# The whole check runs under one build slot (tools/cargo --exec), so clippy and test
+# don't queue twice; LATTICE_SLOT_HELD=1 means a slot is already held (no re-exec).
 set -uo pipefail
+self="$(cd "$(dirname "$0")" && pwd)/$(basename "$0")"
+orig=("$@")
 cd "$(dirname "$0")/.."
 crate=""; filter=""; target=""; features=""
 while [ $# -gt 0 ]; do
@@ -16,13 +21,16 @@ while [ $# -gt 0 ]; do
   esac
 done
 [ -n "$crate" ] || { echo "usage: tools/check -p <crate> [filter] [--target <triple>] [--features <f,..>]"; exit 2; }
+if [ "${LATTICE_SLOT_HELD:-}" != 1 ]; then exec tools/cargo --exec "$self" "${orig[@]}"; fi
 mkdir -p target/check; log="target/check/$crate${target:+-$target}${features:+-${features//,/-}}.log"; : > "$log"
 
-if ! cargo fmt -p "$crate" --check >>"$log" 2>&1; then
-  echo "FAIL fmt ($crate): unformatted files:"
-  grep -oE '^Diff in [^ ]+' "$log" | sort -u | head -10
+# Files that rustfmt would change are listed first ("Diff in <path> at line N:"), then rewritten.
+changed=$(cargo fmt -p "$crate" --check 2>>"$log" | sed -n 's/^Diff in \(.*\):[0-9]*:$/\1/p' | sort -u)
+if ! cargo fmt -p "$crate" >>"$log" 2>&1; then
+  echo "FAIL fmt ($crate):"; grep -E '^error' "$log" | head -10
   exit 1
 fi
+[ -n "$changed" ] && echo "formatted: $(echo "$changed" | sed "s|^$PWD/||" | tr '\n' ' ' | sed 's/ $//')"
 
 if { [ "$crate" = ui ] || [ "$crate" = gallery ]; } && grep -rnE 'Color::from_rgb|Color::from_rgba|Color::from_rgb8|Color::new\(|#[0-9a-fA-F]{6}\b' crates/ui/src crates/gallery/src --include=*.rs \
      | grep -v '^crates/ui/src/theme/' | head -5 | grep . ; then
@@ -31,18 +39,14 @@ fi
 
 tflag=(); [ -n "$target" ] && tflag=(--target "$target")
 fflag=(); [ -n "$features" ] && fflag=(--features "$features")
-# Heavy steps go through tools/cargo: machine-wide build lock + memory cap.
-busy() { [ "$1" -eq 75 ] && { echo "BUSY: build lock held by another agent, run tools/check again"; exit 75; }; }
 if ! tools/cargo clippy --locked -p "$crate" --all-targets "${tflag[@]}" "${fflag[@]}" --message-format=short -q -- -D warnings >>"$log" 2>&1; then
-  busy "${PIPESTATUS[0]:-$?}"
   echo "FAIL clippy ($crate):"
-  grep -E '^(error|warning)|^[^ ]+\.rs:[0-9]+' "$log" | grep -v '^error: could not compile' | head -30
+  grep -E '^(error|warning)|^[^ ]+\.rs:[0-9]+|^tools/cargo:' "$log" | grep -v '^error: could not compile' | head -30
   exit 1
 fi
 if [ -n "$target" ]; then echo "OK fmt clippy ($crate, $target; tests not run)"; exit 0; fi
 
 if ! tools/cargo test --locked -p "$crate" "${fflag[@]}" -q ${filter:+"$filter"} >>"$log" 2>&1; then
-  busy "${PIPESTATUS[0]:-$?}"
   echo "FAIL test ($crate):"
   grep -E "^test .* FAILED$|panicked at|^error(\[|:)" "$log" | head -15
   awk '/^---- .* stdout ----$/{n=12} n-->0' "$log" | head -40
