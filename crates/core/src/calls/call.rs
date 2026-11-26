@@ -232,7 +232,7 @@ impl ActiveCall {
             let key = camera.key().clone();
             let source = camera.detach();
             drop(camera);
-            match LocalCamera::start(port, device, key, self.frames.clone()) {
+            match LocalCamera::start(port, device, key, self.frames.clone()).await {
                 Ok(next) => {
                     if let Some(source) = source {
                         next.attach(source);

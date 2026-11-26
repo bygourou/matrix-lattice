@@ -223,18 +223,29 @@ pub(crate) struct LocalCamera {
 
 impl LocalCamera {
     /// Starts capturing `device` (`None` is the default camera) and writes its frames as `key`.
-    /// Fails with `CameraUnavailable` when the camera cannot start.
-    pub(crate) fn start(
+    /// The port's start may block (the camera opens on its own thread), so it runs on the blocking
+    /// pool. Fails with `CameraUnavailable` when the camera cannot start.
+    pub(crate) async fn start(
         source: &Arc<dyn CameraSource>,
         device: Option<&str>,
         key: VideoKey,
         channel: VideoChannel,
     ) -> Result<LocalCamera, CallsError> {
         let (tx, rx) = mpsc::channel(FRAME_QUEUE);
-        let capture = source.start(device, tx).map_err(|err| {
-            warn!("cannot start the camera: {err}");
-            CallsError::CameraUnavailable
-        })?;
+        let port = Arc::clone(source);
+        let device = device.map(str::to_owned);
+        let capture =
+            match tokio::task::spawn_blocking(move || port.start(device.as_deref(), tx)).await {
+                Ok(Ok(capture)) => capture,
+                Ok(Err(err)) => {
+                    warn!("cannot start the camera: {err}");
+                    return Err(CallsError::CameraUnavailable);
+                }
+                Err(err) => {
+                    warn!("the camera start did not finish: {err}");
+                    return Err(CallsError::CameraUnavailable);
+                }
+            };
         let shared = Arc::new(Shared::new());
         channel.claim(&key, &shared);
         let pump = tokio::spawn(pump(rx, key.clone(), channel.clone(), Arc::clone(&shared)));
@@ -354,7 +365,7 @@ pub(crate) async fn publish_camera(
     device: Option<&str>,
     channel: VideoChannel,
 ) -> Result<(LocalCamera, LocalTrackPublication), CallsError> {
-    let camera = LocalCamera::start(port, device, key, channel)?;
+    let camera = LocalCamera::start(port, device, key, channel).await?;
     let source = NativeVideoSource::new(CAMERA_RESOLUTION, false);
     let track =
         LocalVideoTrack::create_video_track("camera", RtcVideoSource::Native(source.clone()));

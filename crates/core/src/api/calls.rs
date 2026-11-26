@@ -71,7 +71,8 @@ pub enum CallsCmd {
     /// camera in the call, answered by [`CallsEvt::LocalMedia`]. Not joined: starts or stops the
     /// local preview of `room` (the frames go to the video frames channel), answered by
     /// [`CallsEvt::CameraPreview`]. Turning on fails with a `CameraUnavailable` error when there is
-    /// no camera or it cannot start; then nothing changes.
+    /// no camera or it cannot start; then nothing changes. A join with the camera on stops the
+    /// preview of any room without a `CameraPreview` event: `Joined` ends it.
     SetCameraOn {
         /// Echoed back in the answer.
         request: RequestId,

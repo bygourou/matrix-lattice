@@ -45,6 +45,11 @@ Start with a 1-day spike (8.0) before committing to the rest.
   (c) `SetCameraDevice`/`CameraDeviceSet` added (not in w8-1, W8-owned api/calls.rs, append-only).
   (d) `CameraCapture(pub Box<dyn Send + Sync>)` (w8-1 said `dyn Send`): futures hold it across awaits.
   Gap: in-call `set_camera` publish/unpublish has no unit test (needs a LiveKit server; covered by e2e by hand).
+  Round-1 review fix (2026-11-26): `LocalCamera::start` runs the port start on `spawn_blocking`; the preview slot
+  is a tokio mutex held across a start, always taken before a call slot (held for a whole camera join). A join
+  with the camera stops the preview without an event (`Joined` ends it: one answer per request).
+  Gap: if a command task is aborted while a camera opens, the lock is released before the blocking start ends,
+  so a next start could briefly overlap it (command tasks are not aborted today).
   **Blocked / needs W9:** `crates/core/src/runtime.rs` (`start_with_shutdown`, ~l.44) must build the ctx with
   `CoreCtx::with_media(config, endpoint.events.clone(), endpoint.video_frames.clone(), endpoint.camera.clone())`
   (then drop `CoreCtx::with_video_frames`). Until then the camera set by app does not reach the core (frames

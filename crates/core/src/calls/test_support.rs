@@ -28,12 +28,22 @@ pub(crate) struct FakeCamera {
     live: Arc<AtomicUsize>,
     /// The number of running captures seen by each start, oldest first.
     live_at_start: StdMutex<Vec<usize>>,
+    /// How long each start blocks its thread, as a real camera does while it opens.
+    start_delay: Duration,
 }
 
 impl FakeCamera {
     /// A camera whose every start fails.
     pub(crate) fn failing() -> Self {
         Self::failing_after(0)
+    }
+
+    /// A camera whose every start blocks its thread for `delay` before it succeeds.
+    pub(crate) fn slow(delay: Duration) -> Self {
+        Self {
+            start_delay: delay,
+            ..Self::default()
+        }
     }
 
     /// A camera whose starts succeed until the `starts`-th one (counted from 0), which fails, and
@@ -73,6 +83,9 @@ impl CameraSource for FakeCamera {
             devices.push(device.map(str::to_owned));
             devices.len() - 1
         };
+        if !self.start_delay.is_zero() {
+            std::thread::sleep(self.start_delay);
+        }
         if self.fail_from.is_some_and(|from| index >= from) {
             return Err(PortError::Failed("the fake camera is unplugged".to_owned()));
         }
