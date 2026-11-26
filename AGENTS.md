@@ -33,7 +33,7 @@ reference/       element-web checkout, read-only (tools/fetch-reference)
    Any other heavy cargo command goes through `tools/cargo <args>` (builds queue on
    machine-wide slots, 2 by default; a hook blocks direct `cargo build/test/clippy/check/run`).
    Call both with a 600000 ms timeout; exit 75 = lock busy, run it again. Never
-   `cargo build --workspace` (only the W0 lead and W9, for integration).
+   `cargo build --workspace` (only W9, for integration).
 7. element-web and elements-modding are behaviour references: read the file the brief
    names, never port TS/JS line by line, never browse them.
 8. Settled choices are in `docs/decisions.md`. Don't reopen them; if one blocks you,

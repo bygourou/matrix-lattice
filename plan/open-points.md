@@ -1,34 +1,37 @@
-# Open points and backlog (W9, 2026-11-25)
+# Open points and backlog (W9, 2026-11-26)
 
-Main includes: W10 wave 6 complete (6.1 to 6.11), W11 UX pass 3 (3a done), W8 up to 8.3-A and 8.1b part 2.
-Per-workstream detail lives in the session notes folder (w10-open-points.md, w8-open-points.md, w11-handover.md).
+Main includes: W10 mods 6.1 to 6.11, W11 UX pass 3 (3a, 3b batch 1, batch 2 lanes: lightbox rotate icons,
+streamer masking, narrow room header), W8 up to 8.2a + 8.3-A, W12 splits (app.rs, composer, extras, room, spaces).
 
 ## Next dispatch candidates
-1. W8 8.1b part 2: run the haiku-reviewer pass first (committed without review). Then 8.2 media, 8.3-B E2EE, 8.4 call UI, 8.5/8.6.
-2. W11 audit 3b batch 1 done on main (`5001be8`). Batch 2 (header ellipsis, chat export scope, room row pin/move). Pointers:
-   - Header "D…" at 1024x700 with the right panel open: recheck at runtime first (`room/header.rs` + `widgets/ellipsis.rs`).
-   - Room row pin/move-to-space is in `room_list/context_menu.rs` (W10 area).
-3. W10: wave 6 has no tasks left. Candidates: close the 6.7b unmasked spots, then bigger items (multi-account, chat export).
+1. W8 8.2b camera/video: WIP committed unreviewed on `ws/w8-calls` (`7a2690e`, worktree `~/Desktop/lattice-w8`);
+   review, finish, merge. Then 8.3-B E2EE, 8.4 call UI, 8.5/8.6.
+2. W11: Notifications panel (decided: build it; `screens/notifications` is an empty stub). Batch 2 leftovers:
+   header "D…" at 1024x700 with the right panel open (recheck at runtime; narrow-width call buttons now hide
+   below 440 px), room row pin/move-to-space (`room_list/context_menu.rs`), chat export (scope undecided).
+3. W12 next splits (largest ui files): `right_panel/mod.rs`, `room/tiles/mod.rs`, `room/actions.rs`,
+   `dialogs/start_dm.rs`, `extras/themes.rs`. Core files over 2.5k lines (`timeline/registry.rs`, `timeline/poll.rs`,
+   `extras/store.rs`) are candidates too.
+4. Close the 6.7b leftovers (composer pills, gallery variants), then bigger items (multi-account, chat export).
 
 ## Decisions needed from Em
-- Notifications panel: build it or remove the entry point (currently an empty stub). -> build it
 - Scheduled send (client-side, only fires while the app runs?).
 - Chat export scope; APP_URL; GStreamer codec licensing; live-location warning wording; minisign-verify before an update channel.
 
 ## Known gaps
 - Calls: no call UI before 8.4; a muted room still rings; ring after a gappy sync ends only at expiry (<= 120 s); laptop sleep > 20 s drops membership. 8.2a: NS/AEC/AGC always on (livekit 0.10 desktop has no software toggle, no setting); audio device choice in memory only; device `None` mid-call keeps the current device; listing devices outside a call opens the ADM; participant change detection untested (feature-gated, needs a LiveKit seam).
 - Chat effects send plain emoji (core cannot send custom msgtypes); no reduced-motion setting; effect commands missing from autocomplete (in /help since `5001be8`).
-- Quote in rich mode inserts plain "> " text (no blockquote helper); lightbox rotate buttons are text (no rotate icon); `widgets/media/lightbox.rs` imports `screens::message_dialogs::MessageRef` (widget depending on a screen type).
+- Quote in rich mode inserts plain "> " text (no blockquote helper).
+- `widgets/autocomplete/view.rs` imports `screens::extras::streamer` (widget depending on a screen module); move the helper to a neutral module as was done for `message_ref.rs`.
 - `USE_ONLY_CURRENT_PROFILES` is hidden: matrix-sdk-ui rebuilds sender profiles from the current member store, so "historical profiles" cannot be shown.
 - Labs holds only developer switches.
-- 6.7b streamer mode: composer mention pills still show names (the editor draws the buffer text; masking needs a display-only substitute, the buffer is what gets sent). Topic, spaces explore, forward, roles banned rows and bridges are masked; no gallery variant for them yet. Room-list filter chips and search/mod.rs show no names, nothing to mask.
+- 6.7b streamer mode: composer mention pills still show names (the editor draws the buffer text; masking needs a display-only substitute, the buffer is what gets sent). Topic, spaces explore, forward, roles banned rows and bridges are masked (privileged rows in roles not confirmed); no gallery variant for them yet. Room-list filter chips and search/mod.rs show no names, nothing to mask.
 - 6.11 previews never run against a real server; `!opaque` v12 room ids may show unavailable.
-- Layouts (6.2): reactions, replies, threads not visually reviewed in IRC and bubble.
 - Several UI-thread operations (text replace, anonymise uploads).
 - French strings for new keys unreviewed by a native speaker.
 
 - 10.7 User status (MSC4426): blocked, needs the SDK feature `unstable-msc4426` (off until the MSC is stable); automatic call status also needs call state. Nothing built.
-- Layouts (6.2): state rows keep the grouped indent; streamer test covers names not avatars; blur untested in the new layouts; group layout not pixel-compared with the pre-6.2 build.
+- Layouts (6.2): reactions, replies, threads not visually reviewed in IRC and bubble; state rows keep the grouped indent; streamer test covers names not avatars; blur untested in the new layouts; group layout not pixel-compared with the pre-6.2 build.
 - Link previews (6.11): timeout and retry run on the next flush (no tick); a Failed card is retried once after 60 s.
 - Mark all as read (6.9): per-room 30 s timeout untested. Mute for a time (6.8): gallery has no room-menu entries. Ghost mode (6.3): a request-less Features push during a pending toggle can flap presence once.
 
@@ -50,11 +53,11 @@ Audited against the code; everything else in those files was done.
 - **Rich text composer** (5.7): toolbar has bold, italics, strikethrough, code, quote, link; lists, code blocks and pills in the toolbar not confirmed.
 - **Upload confirm dialog with progress** (6.5b): missing.
 - **"What's new" dialog** (6.15): missing.
-- **Live location** (3.11): the UI exists, but no core code sends beacons; verify before claiming support.
+- **Live location** (3.11): core sends beacons (`timeline/location.rs` `send_beacon`, `14d28f7`), UI in `room/live_share.rs`; not tested against a real server.
 - **Release** (9.8): no tag yet; `.github/workflows/release.yml` is installed. Needs changelog, version bump, signing secrets, a dry run on a branch.
 - **Parity audit** (9.7): go through the element-web settings tabs and features once M3 items land.
 - **Encrypted-file secret store** uses PBKDF2-HMAC-SHA256 + ChaCha20-Poly1305, not argon2 (deliberate deviation).
-- **Process:** merge train, contract arbitration (`plan/contract-requests/README.md`, folder is empty between requests) and harness upkeep are continuous W9 duties.
+- **Process:** merge train, contract arbitration (`plan/contract-requests/README.md`; open: `w8-1` camera port) and harness upkeep are continuous W9 duties.
 
 ## Small follow-ups from the harness switch
 - Sessions tab Verify opens the account-wide flow (`Entry::VerifyDevice`), so on another device's row the button does not target that device. Either show it only where it makes sense or add a device-targeted entry (core has no per-device request).
