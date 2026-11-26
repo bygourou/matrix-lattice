@@ -40,7 +40,7 @@ use lattice_core::api::media::MediaRef;
 use super::animation::{Frame, Player};
 use super::blurhash;
 use super::image::decode_picture;
-use crate::screens::message_dialogs::MessageRef;
+use crate::message_ref::MessageRef;
 use crate::t;
 use crate::theme::{self, Tokens};
 use crate::widgets::accessible;
@@ -547,24 +547,14 @@ impl Lightbox {
                 chrome,
                 &t!("w11-lightbox-rotate-left"),
                 ready.then_some(Message::RotateLeft),
-                |colour| {
-                    text(t!("w11-lightbox-rotate-left"))
-                        .size(tokens.font.size_body_md)
-                        .color(colour)
-                        .into()
-                },
+                |colour| icon::icon(Icon::RotateLeft, ICON, colour),
             ),
             control(
                 tokens,
                 chrome,
                 &t!("w11-lightbox-rotate-right"),
                 ready.then_some(Message::RotateRight),
-                |colour| {
-                    text(t!("w11-lightbox-rotate-right"))
-                        .size(tokens.font.size_body_md)
-                        .color(colour)
-                        .into()
-                },
+                |colour| icon::icon(Icon::RotateRight, ICON, colour),
             ),
         ];
         if self.picture.forward.is_some() {

@@ -24,16 +24,7 @@ use crate::host::{GeoPosition, PositionError};
 use crate::t;
 use share_location::LiveStart;
 
-/// The message a dialog is about: its room and its event.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct MessageRef {
-    /// The room of the message.
-    pub room: RoomId,
-    /// The message (a remote event).
-    pub event: EventId,
-    /// The thread root when the message is a thread reply; `None` = the main timeline.
-    pub thread: Option<EventId>,
-}
+pub use crate::message_ref::MessageRef;
 
 /// Which dialog is shown.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
