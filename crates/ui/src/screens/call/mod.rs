@@ -1,7 +1,33 @@
 //! Call view (W8).
+//!
+//! The stub `State` and `Message` below are the screen the app holds; they stay as they are until
+//! the app is wired. The call screen of task 8.4a-1 (the banner of a call this device is not in,
+//! and the in-call view once it joined) is [`CallScreen`], with its messages [`CallMessage`].
+//!
+//! Like the server-info reference slice, [`CallScreen`] never talks to the core. `update` queues
+//! [`Command`]s, the app sends what [`CallScreen::take_outbox`] returns, and the core's events come
+//! back to [`CallScreen::on_event`].
 
+mod tiles;
+mod view;
+
+#[cfg(test)]
+mod tests;
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
+
+use iced::Element;
+use iced::Task;
 use iced::widget::Column;
-use iced::{Element, Task};
+use iced::widget::image::Handle;
+use lattice_core::api::calls::{
+    CallIntent, CallParticipantVm, CallsCmd, CallsEvt, LocalMediaVm, RoomCallVm, VideoFrames,
+    VideoKey,
+};
+use lattice_core::api::{Command, DeviceId, Event, RequestId, RoomId, UserId};
+
+use crate::t;
 
 /// Screen state.
 #[derive(Debug, Default)]
@@ -20,5 +46,293 @@ impl State {
     /// Renders the screen.
     pub fn view(&self) -> Element<'_, Message> {
         Column::new().into()
+    }
+}
+
+/// The call of one room, as this device sees it.
+#[derive(Debug)]
+pub struct CallScreen {
+    /// The room of the call.
+    room: RoomId,
+    /// The user of this device, once the app set it (the avatar of the local tile).
+    own_user: Option<UserId>,
+    /// The LiveKit identity of this device (`@user:server:DEVICE`), once the app set it: the key of
+    /// its camera frames and its name among the speakers.
+    own_identity: Option<String>,
+    /// The call of the room, `None` when nobody is in it.
+    call: Option<RoomCallVm>,
+    /// Whether this device is in the call.
+    joined: bool,
+    /// The join waiting for its answer.
+    joining: Option<RequestId>,
+    /// The leave waiting for its answer.
+    leaving: Option<RequestId>,
+    /// The local media of this device in the call.
+    local: LocalMediaVm,
+    /// The remote participants, by LiveKit identity.
+    participants: BTreeMap<String, CallParticipantVm>,
+    /// The LiveKit identities of the active speakers.
+    speakers: BTreeSet<String>,
+    /// The image of the newest frame of each camera track of the room.
+    video: BTreeMap<VideoKey, Handle>,
+    /// The pixels each image was built from, to keep an image while its frame is unchanged.
+    frames: BTreeMap<VideoKey, Arc<[u8]>>,
+    /// The error to show, as text.
+    error: Option<String>,
+    /// Commands waiting for the app to send them.
+    outbox: Vec<Command>,
+}
+
+/// Messages of the call screen.
+#[derive(Debug, Clone)]
+pub enum CallMessage {
+    /// The user pressed a Join button, with the media to start with.
+    Join(CallIntent),
+    /// The user pressed the microphone button.
+    ToggleMic,
+    /// The user pressed the camera button.
+    ToggleCamera,
+    /// The user pressed the leave button.
+    Leave,
+    /// The newest frames of every video track of the app.
+    Frames(VideoFrames),
+    /// The user dismissed the error.
+    DismissError,
+}
+
+impl CallScreen {
+    /// The screen of the call of `room`, not joined yet.
+    pub fn new(room: RoomId) -> Self {
+        Self {
+            room,
+            own_user: None,
+            own_identity: None,
+            call: None,
+            joined: false,
+            joining: None,
+            leaving: None,
+            local: LocalMediaVm {
+                audio_available: false,
+                mic_muted: false,
+                camera_on: false,
+            },
+            participants: BTreeMap::new(),
+            speakers: BTreeSet::new(),
+            video: BTreeMap::new(),
+            frames: BTreeMap::new(),
+            error: None,
+            outbox: Vec::new(),
+        }
+    }
+
+    /// The room of the call.
+    pub fn room(&self) -> &RoomId {
+        &self.room
+    }
+
+    /// Sets the user and device of this device. Its identity is `user:device`, the LiveKit identity
+    /// the core publishes its frames and speaking state under. Set again, it replaces the old one.
+    pub fn set_own(&mut self, user: UserId, device: DeviceId) {
+        self.own_identity = Some(format!("{user}:{device}"));
+        self.own_user = Some(user);
+    }
+
+    /// Whether this device is in the call.
+    pub fn in_call(&self) -> bool {
+        self.joined
+    }
+
+    /// Whether this device is in the call or joining it: the screen must outlive a room switch.
+    pub fn holds_call(&self) -> bool {
+        self.joined || self.joining.is_some()
+    }
+
+    /// Whether a call runs in the room: somebody is in it, or this device is.
+    pub fn has_call(&self) -> bool {
+        self.joined
+            || self
+                .call
+                .as_ref()
+                .is_some_and(|call| !call.members.is_empty())
+    }
+
+    /// Handles a message.
+    pub fn update(&mut self, message: CallMessage) -> Task<CallMessage> {
+        match message {
+            CallMessage::Join(intent) => self.join(intent),
+            CallMessage::ToggleMic => self.toggle_mic(),
+            CallMessage::ToggleCamera => self.toggle_camera(),
+            CallMessage::Leave => self.leave(),
+            CallMessage::Frames(frames) => self.set_frames(&frames),
+            CallMessage::DismissError => self.error = None,
+        }
+        Task::none()
+    }
+
+    /// Queues the join with `intent`: the microphone starts unmuted, the camera on for a video call.
+    /// Nothing happens while the call is joined or a join is pending.
+    fn join(&mut self, intent: CallIntent) {
+        if self.joined || self.joining.is_some() {
+            return;
+        }
+        let camera_on = matches!(intent, CallIntent::Video);
+        let request = RequestId::next();
+        self.outbox.push(Command::Calls(CallsCmd::Join {
+            request,
+            room: self.room.clone(),
+            intent,
+            mic_muted: false,
+            camera_on,
+        }));
+        self.joining = Some(request);
+        self.error = None;
+    }
+
+    /// Queues the inverse of the microphone state, when this device is in the call.
+    fn toggle_mic(&mut self) {
+        if !self.can_act() {
+            return;
+        }
+        let request = RequestId::next();
+        self.outbox.push(Command::Calls(CallsCmd::SetMicMuted {
+            request,
+            room: self.room.clone(),
+            muted: !self.local.mic_muted,
+        }));
+    }
+
+    /// Queues the inverse of the camera state, when this device is in the call.
+    fn toggle_camera(&mut self) {
+        if !self.can_act() {
+            return;
+        }
+        let request = RequestId::next();
+        self.outbox.push(Command::Calls(CallsCmd::SetCameraOn {
+            request,
+            room: self.room.clone(),
+            on: !self.local.camera_on,
+        }));
+    }
+
+    /// Queues the leave, when this device is in the call.
+    fn leave(&mut self) {
+        if !self.can_act() {
+            return;
+        }
+        let request = RequestId::next();
+        self.outbox.push(Command::Calls(CallsCmd::Leave {
+            request,
+            room: self.room.clone(),
+        }));
+        self.leaving = Some(request);
+    }
+
+    /// Whether the in-call controls may send a command now.
+    fn can_act(&self) -> bool {
+        self.joined && self.leaving.is_none()
+    }
+
+    /// Keeps the frames of this room. A frame whose pixels are the same `Arc` as before keeps its
+    /// image; the others get a new one.
+    fn set_frames(&mut self, frames: &VideoFrames) {
+        let mut video = BTreeMap::new();
+        let mut kept = BTreeMap::new();
+        for (key, frame) in frames.iter().filter(|(key, _)| key.room == self.room) {
+            let reused = match self.frames.get(key) {
+                Some(old) if Arc::ptr_eq(old, &frame.rgba) => self.video.get(key).cloned(),
+                _ => None,
+            };
+            let handle = reused.unwrap_or_else(|| {
+                Handle::from_rgba(frame.width, frame.height, frame.rgba.to_vec())
+            });
+            video.insert(key.clone(), handle);
+            kept.insert(key.clone(), Arc::clone(&frame.rgba));
+        }
+        self.video = video;
+        self.frames = kept;
+    }
+
+    /// Takes the commands to send to the core. The app calls this after each update.
+    pub fn take_outbox(&mut self) -> Vec<Command> {
+        std::mem::take(&mut self.outbox)
+    }
+
+    /// Applies a core event. Events of other rooms are ignored.
+    pub fn on_event(&mut self, event: &Event) {
+        match event {
+            Event::Calls(evt) => self.on_calls(evt),
+            Event::Error {
+                request: Some(request),
+                ..
+            } => self.on_error(*request),
+            _ => {}
+        }
+    }
+
+    fn on_calls(&mut self, evt: &CallsEvt) {
+        match evt {
+            CallsEvt::RoomCall { room, call } if self.is_ours(room) => self.call = call.clone(),
+            CallsEvt::Joined { request, room }
+                if self.is_ours(room) && self.joining == Some(*request) =>
+            {
+                self.joined = true;
+                self.joining = None;
+            }
+            CallsEvt::Left { room, .. } if self.is_ours(room) => self.left(),
+            CallsEvt::LocalMedia { room, media } if self.is_ours(room) => {
+                self.local = media.clone();
+            }
+            CallsEvt::ParticipantChanged { room, participant } if self.is_ours(room) => {
+                self.participants
+                    .insert(participant.identity.clone(), participant.clone());
+            }
+            CallsEvt::ParticipantLeft { room, identity } if self.is_ours(room) => {
+                self.remove_participant(identity);
+            }
+            CallsEvt::Speakers { room, identities } if self.is_ours(room) => {
+                self.speakers = identities.iter().cloned().collect();
+            }
+            _ => {}
+        }
+    }
+
+    /// The error answering the pending join or leave, if it is one.
+    fn on_error(&mut self, request: RequestId) {
+        if self.joining == Some(request) {
+            self.joining = None;
+            self.error = Some(t!("w8-call-join-failed"));
+        } else if self.leaving == Some(request) {
+            self.leaving = None;
+            self.error = Some(t!("w8-call-leave-failed"));
+        }
+    }
+
+    /// This device left the call: the other participants and their video go with it.
+    fn left(&mut self) {
+        self.joined = false;
+        self.leaving = None;
+        self.participants.clear();
+        self.speakers.clear();
+        self.video.clear();
+        self.frames.clear();
+    }
+
+    /// A remote participant left: its speaking state and its video go too.
+    fn remove_participant(&mut self, identity: &str) {
+        self.participants.remove(identity);
+        self.speakers.remove(identity);
+        self.video
+            .retain(|key, _| key.participant.as_str() != identity);
+        self.frames
+            .retain(|key, _| key.participant.as_str() != identity);
+    }
+
+    fn is_ours(&self, room: &RoomId) -> bool {
+        *room == self.room
+    }
+
+    /// Renders the screen.
+    pub fn view(&self) -> Element<'_, CallMessage> {
+        view::view(self)
     }
 }

@@ -16,11 +16,11 @@ impl App {
         } else if self.spaces.main_page_open() {
             self.spaces.view_explore().map(Message::Spaces)
         } else {
-            self.room.view(
+            self.with_call(self.room.view(
                 &self.extensions,
                 &ctx,
                 self.composer.view(&self.extensions, &ctx),
-            )
+            ))
         };
         // The user menu: our name and avatar, then the extension items after the built-in ones
         // and the extension badges over the avatar.
@@ -407,6 +407,12 @@ impl App {
                 };
                 subs.push(Subscription::run_with(source.clone(), timeline_sub));
                 subs.push(Subscription::run_with(MembersSource(source), members_sub));
+            }
+            if self.call_screens.values().any(CallScreen::in_call) {
+                subs.push(Subscription::run_with(
+                    FramesSource(core.clone()),
+                    frames_sub,
+                ));
             }
             subs.push(Subscription::run_with(
                 SpacesSource(core.clone()),

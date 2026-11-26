@@ -59,8 +59,42 @@ Start with a 1-day spike (8.0) before committing to the rest.
   then 8.2b camera/video (contract request `plan/contract-requests/w8-1.md`, accepted).
 - [ ] **8.3 E2EE for calls** (M4) — per-participant keys via to-device/room events
   (`io.element.call.encryption_keys`), LiveKit frame encryption.
+  8.3-A groundwork merged (payload format, sdk-notes/calls.md 357-378).
+  **Blocked / needs W9 (8.3-B, 2026-11-26):** core has no CSPRNG for the 16-byte per-member call key. Needs
+  `getrandom = { workspace = true, optional = true }` in `crates/core/Cargo.toml`, enabled by `calls`
+  (`calls = ["dep:livekit", "dep:getrandom"]`). Rejected workaround: key bytes from `ruma::TransactionId::new()`
+  (uuid v4; ruma documents its structure as not to be relied on).
+  Design ready for when it lands (all in `calls/`, new `calls/e2ee.rs`, no api change except maybe a flag):
+  encrypted room (`room.encryption_state().is_encrypted()`) → `RoomOptions.encryption = Some(E2eeOptions{Gcm,
+  KeyProvider::new(default)})` at `call.rs:703`; own key = 16 random bytes, index 0, `set_key(own identity)`;
+  sent as to-device `io.element.call.encryption_keys` (shape in sdk-notes 368-373, `keys` + `media_key`) with
+  `send_encrypted_to_device` to every device of the other memberships, on join and to each new member; rotate
+  (index+1, new key, send, then `set_key_index` on local `FrameCryptor`s from `e2ee_manager().frame_cryptors()`
+  after ~5 s) when a member leaves. Receive: client `Raw<AnyToDeviceEvent>` handler (as `incoming.rs:162`, drop
+  guard) → for the active call's room and a sender matching `member.id` user → `set_key(member_id, index,
+  base64-decoded key)`; keys are stored by identity, so early keys before the participant connects are fine.
+  Base64: check `matrix_sdk::ruma::serde::Base64` first. Unconfirmed: C++ sender key index after `set_key`.
+  Tests must check the 440 Hz tone (Goertzel), not non-silence (sdk-notes 376).
 - [ ] **8.4 Call UI** (M4) — lobby (device preview), grid/spotlight layouts, controls, PiP
   window, incoming call toast with ringtone.
+  Split (2026-11-26): 8.4a in-call view (banner "call in progress" + Join, participant grid with video/avatar,
+  speaking, muted, controls mic/camera/leave) built in `screens/call/` as `CallScreen`/`CallMessage` (the unit
+  stub `call::State` stays: other lanes build it literally), then app wiring in `app/*`; 8.4b lobby (preview,
+  device choice); 8.4c incoming toast + ringtone; 8.4d spotlight + PiP.
+  8.4a DONE (2026-11-26): `CallScreen` + app wiring (`app/calls.rs`: one screen per watched room, Watch/Unwatch
+  on room switch, a screen holding a call or a join survives the switch, frames subscription only in a call,
+  call view 3:2 above the room, banner above it otherwise). Local tile = own identity `user:device`. Gallery
+  page `call` (none, ongoing, joining, audio, video, many, error). Checks: ui 3483, gallery 843.
+  Gaps: the gallery page shows no own picture (no `set_own`); the banner says "0 participants" while a join is
+  pending with no members yet; logout clears the screens without UnwatchRoom.
+  Next: 8.4b lobby (start with the header buttons once W9 unblocks them).
+  **Blocked / needs W9 (8.4a header):** the header call buttons are built in `room/header.rs` (W8) but its call
+  site and the room `Message` match are in `room/update.rs` (W6, exhaustive match): wiring them needs either
+  `room/update.rs` ownership for one change or W9 to pass `Some(msg)` for voice/video and map it to the app.
+  **Gap (W5):** no mic-off, video-off or hang-up icons in `widgets/icon.rs`; the controls use MicOn/VideoCall/Close
+  with the state in the label.
+  **Gap (i18n):** `tools/import_element_i18n.py` cannot read `reference/` in the agent sandbox: `i18n/fr/w8.ftl`
+  and `crates/ui/src/i18n/langs.rs` must be regenerated outside it (W9 or Em).
 - [ ] **8.5 Screen share** (M4) — capture per OS (`xcap`, platform feature `screen-capture`; `scap` was dropped in
   W0.1, `links = "alsa"` clash; PipeWire portal on
   Wayland), publish as screenshare track.

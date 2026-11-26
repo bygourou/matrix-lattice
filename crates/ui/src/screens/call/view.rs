@@ -1,0 +1,188 @@
+//! The call view: the banner of a call this device is not in, the in-call view (tiles and control
+//! bar) of a call it is in, and the error. Colours, spacing and sizes come from the active tokens,
+//! read once per frame.
+
+use std::sync::Arc;
+
+use iced::alignment::Vertical;
+use iced::widget::{Space, column, container, row, text};
+use iced::{Border, Color, Element, Length};
+use lattice_core::api::calls::CallIntent;
+
+use super::tiles;
+use super::{CallMessage, CallScreen};
+use crate::t;
+use crate::theme::{self, Tokens};
+use crate::widgets::button::{self, Kind, Size};
+use crate::widgets::error_text::error_text;
+use crate::widgets::icon::{self, Icon, IconButtonSize, round_icon_button_labelled};
+use crate::widgets::tooltip::{Position, tooltip};
+
+/// Renders the screen.
+pub fn view(state: &CallScreen) -> Element<'_, CallMessage> {
+    let tokens: Arc<Tokens> = theme::active();
+    let content: Element<'_, CallMessage> = if state.in_call() {
+        in_call(state, &tokens)
+    } else if state.has_call() || state.joining.is_some() {
+        banner(state, &tokens)
+    } else {
+        Space::new().height(Length::Fixed(0.0)).into()
+    };
+    match &state.error {
+        Some(error) => column![error_row(error), content]
+            .spacing(tokens.space.x2)
+            .into(),
+        None => content,
+    }
+}
+
+/// The error as text, with a button to dismiss it.
+fn error_row<'a>(error: &str) -> Element<'a, CallMessage> {
+    row![
+        error_text(error.to_owned()),
+        button::tertiary(&t!("w8-call-dismiss"), Some(CallMessage::DismissError)),
+    ]
+    .spacing(theme::active().space.x2)
+    .into()
+}
+
+/// The slim banner of a call this device is not in: how many are in it, and the Join buttons.
+fn banner<'a>(state: &CallScreen, tokens: &Tokens) -> Element<'a, CallMessage> {
+    let colors = &tokens.colors;
+    let count = state.call.as_ref().map_or(0, |call| call.members.len());
+    let enabled = state.joining.is_none();
+    let ongoing = text(t!("w8-call-ongoing", count = count))
+        .size(tokens.font.size_body_md)
+        .color(colors.text_primary);
+    let join_voice = button::secondary(
+        &t!("w8-call-join-voice"),
+        enabled.then_some(CallMessage::Join(CallIntent::Audio)),
+    );
+    let join_video = button::primary(
+        &t!("w8-call-join-video"),
+        enabled.then_some(CallMessage::Join(CallIntent::Video)),
+    );
+    let fill = colors.bg_subtle_secondary;
+    container(
+        row![
+            ongoing,
+            Space::new().width(Length::Fill),
+            join_voice,
+            join_video,
+        ]
+        .spacing(tokens.space.x2)
+        .align_y(Vertical::Center),
+    )
+    .padding(tokens.space.x3)
+    .width(Length::Fill)
+    .style(move |_| container::Style {
+        background: Some(fill.into()),
+        ..container::Style::default()
+    })
+    .into()
+}
+
+/// The in-call view: the tiles above the control bar.
+fn in_call<'a>(state: &'a CallScreen, tokens: &Tokens) -> Element<'a, CallMessage> {
+    let canvas = tokens.colors.bg_canvas_default;
+    container(
+        column![tiles::grid(state, tokens), controls(state, tokens),]
+            .spacing(tokens.space.x3)
+            .width(Length::Fill)
+            .height(Length::Fill),
+    )
+    .padding(tokens.space.x4)
+    .width(Length::Fill)
+    .height(Length::Fill)
+    .style(move |_| container::Style {
+        background: Some(canvas.into()),
+        ..container::Style::default()
+    })
+    .into()
+}
+
+/// The control bar, centred: microphone, camera and leave. The buttons are disabled while a join
+/// or a leave waits for its answer. A switched-off microphone or camera is marked by a
+/// background, and its label names the action.
+fn controls<'a>(state: &CallScreen, tokens: &Tokens) -> Element<'a, CallMessage> {
+    let colors = &tokens.colors;
+    let busy = state.joining.is_some() || state.leaving.is_some();
+    let act = |message: CallMessage| (!busy).then_some(message);
+
+    let mic_label = if state.local.mic_muted {
+        t!("w8-call-unmute")
+    } else {
+        t!("w8-call-mute")
+    };
+    let mic = round_icon_button_labelled(
+        Icon::MicOn,
+        IconButtonSize::Medium,
+        act(CallMessage::ToggleMic),
+        &mic_label,
+        Position::Top,
+    );
+    let camera_label = if state.local.camera_on {
+        t!("w8-call-camera-off")
+    } else {
+        t!("w8-call-camera-on")
+    };
+    let camera = round_icon_button_labelled(
+        Icon::VideoCall,
+        IconButtonSize::Medium,
+        act(CallMessage::ToggleCamera),
+        &camera_label,
+        Position::Top,
+    );
+
+    let leave_label = t!("w8-call-leave");
+    let glyph = icon::icon(Icon::Close, 20.0, colors.icon_on_solid_primary);
+    let leave = tooltip(
+        button::labelled(
+            button::sized_content(
+                Kind::DestructivePrimary,
+                glyph,
+                act(CallMessage::Leave),
+                Size::Medium,
+            ),
+            &leave_label,
+        ),
+        &leave_label,
+        Position::Top,
+    );
+
+    let off = colors.bg_critical_subtle;
+    let radius = tokens.radius.full;
+    let mic = switched(mic, !state.local.mic_muted, off, radius);
+    let camera = switched(camera, state.local.camera_on, off, radius);
+
+    container(
+        row![mic, camera, leave]
+            .spacing(tokens.space.x3)
+            .align_y(Vertical::Center),
+    )
+    .width(Length::Fill)
+    .center_x(Length::Fill)
+    .into()
+}
+
+/// `element` on a rounded background when `on` is false (a switched-off control), else as is.
+fn switched<'a>(
+    element: Element<'a, CallMessage>,
+    on: bool,
+    off: Color,
+    radius: f32,
+) -> Element<'a, CallMessage> {
+    if on {
+        return element;
+    }
+    container(element)
+        .style(move |_| container::Style {
+            background: Some(off.into()),
+            border: Border {
+                radius: radius.into(),
+                ..Border::default()
+            },
+            ..container::Style::default()
+        })
+        .into()
+}

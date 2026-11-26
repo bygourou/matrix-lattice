@@ -1,8 +1,10 @@
 //! Gallery pages for call (W8): register each page in [`all`].
 
+pub mod in_call;
+
 use crate::registry::Page;
 
 /// Every call page, in display order.
 pub fn all() -> Vec<Page> {
-    Vec::new()
+    vec![in_call::page()]
 }

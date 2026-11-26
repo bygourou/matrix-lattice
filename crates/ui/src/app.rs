@@ -11,6 +11,7 @@ use std::time::{Duration, Instant, SystemTime};
 use futures_util::stream::{self, Stream, StreamExt};
 use iced::keyboard::{self, Key};
 use iced::{Element, Point, Rectangle, Size, Subscription, Task, window};
+use lattice_core::api::calls::VideoFrames;
 use lattice_core::api::crypto::BackupStatus;
 use lattice_core::api::extras::{THEME_MAX_BYTES, ThemeText};
 use lattice_core::api::media::{MediaCmd, MediaEvt, MediaRef};
@@ -44,6 +45,7 @@ use crate::permalink;
 use crate::presence::{PresenceController, ResumeDetector};
 use crate::screens;
 use crate::screens::auth::Outcome as AuthOutcome;
+use crate::screens::call::{CallMessage, CallScreen};
 use crate::screens::dialogs::Finished;
 use crate::screens::dialogs::create_room::Outcome as CreateRoomOutcome;
 use crate::screens::dialogs::devtools::Outcome as DevtoolsOutcome;
@@ -80,6 +82,7 @@ use crate::widgets::modal::{self, Dialog};
 use crate::widgets::time::{local_zone, now_ms};
 use crate::widgets::toast::{Kind, Toast};
 
+mod calls;
 mod deep_link;
 mod dialogs;
 mod files;
@@ -91,6 +94,7 @@ mod session;
 mod subscriptions;
 mod view;
 
+use calls::*;
 use deep_link::*;
 use files::*;
 use media::*;
@@ -407,6 +411,10 @@ pub enum Message {
     Misc(screens::misc::Message),
     /// A message for the call screen.
     Call(screens::call::Message),
+    /// A message for the call screen of the room, which shows its call above the room.
+    CallView(RoomId, CallMessage),
+    /// The newest video frames of the calls, while a call runs in the app.
+    CallFrames(VideoFrames),
     /// A message for the extras screen.
     Extras(screens::extras::Message),
     /// The OS light/dark setting changed (followed while the theme is `system`).
@@ -551,6 +559,11 @@ pub struct App {
     pub misc: screens::misc::State,
     /// State of the call screen.
     pub call: screens::call::State,
+    /// The call screen of each room whose call the app watches: the open joined room, and the
+    /// rooms this device is in a call of.
+    call_screens: BTreeMap<RoomId, CallScreen>,
+    /// The joined room the call screens follow, as the last flush set it.
+    call_room: Option<RoomId>,
     /// State of the extras screen.
     pub extras: screens::extras::State,
     /// The appearance settings (theme, high contrast, text size), as applied to the views.
@@ -713,6 +726,8 @@ impl App {
             search: Default::default(),
             misc: Default::default(),
             call: Default::default(),
+            call_screens: BTreeMap::new(),
+            call_room: None,
             extras: Default::default(),
             appearance: Prefs::default(),
             system_variant,
@@ -883,6 +898,8 @@ impl App {
                     self.display_device_read = None;
                     self.clear_forced_presence();
                     self.live_shares.clear();
+                    self.call_screens.clear();
+                    self.call_room = None;
                     self.push_display_prefs();
                     // The results of the last account are not kept.
                     self.search = screens::search::State::default();
@@ -890,6 +907,9 @@ impl App {
                     self.stop_voice();
                     // The video of the last account is not played on.
                     self.close_video();
+                    // The call screens of the last account go with it (its calls stay in the core).
+                    self.call_screens.clear();
+                    self.call_room = None;
                 }
                 // The people list needs the own user's power level for kick and ban.
                 if let Event::Session(
@@ -957,6 +977,7 @@ impl App {
                 self.user_settings.on_event(&event);
                 self.spaces.on_event(&event);
                 let search = self.search.on_event(&event).map(Message::Search);
+                self.calls_event(&event);
                 Task::batch([
                     room,
                     thread,
@@ -1394,6 +1415,11 @@ impl App {
             Message::Search(m) => self.search.update(m).map(Message::Search),
             Message::Misc(m) => self.misc.update(m).map(Message::Misc),
             Message::Call(m) => self.call.update(m).map(Message::Call),
+            Message::CallView(room, m) => self.call_view_message(room, m),
+            Message::CallFrames(frames) => {
+                self.call_frames(frames);
+                Task::none()
+            }
             Message::Extras(m) => self.extras.update(m).map(Message::Extras),
         }
     }

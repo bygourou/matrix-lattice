@@ -194,6 +194,8 @@ impl App {
         // The room bar follows the shares after the intents, so a Stop shows in this same flush.
         let banner = self.live_shares.banner(self.room.current());
         self.room.set_live_share(banner);
+        // The call screens follow the open room last, after the intents that may open another.
+        self.sync_call_screens();
         // A report that was received closes its dialog.
         if self.overlay == Some(Overlay::MessageDialog) && !self.message_dialogs.is_open() {
             self.overlay = None;
