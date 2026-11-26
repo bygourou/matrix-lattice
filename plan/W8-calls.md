@@ -88,6 +88,12 @@ Start with a 1-day spike (8.0) before committing to the rest.
   Gaps: the gallery page shows no own picture (no `set_own`); the banner says "0 participants" while a join is
   pending with no members yet; logout clears the screens without UnwatchRoom.
   Next: 8.4b lobby (start with the header buttons once W9 unblocks them).
+  **Needs W9:** `plan/features.md` is not W8-owned; please add under a "Calls (W8)" heading: "8.2b camera:
+  local preview, camera publish, remote video frames" and "8.4a in-call UI: call-in-progress banner with Join,
+  participant grid with video, speaking and mute, mic/camera/leave controls".
+  **Hand-over (2026-11-26, session at context limit):** head `7eab451` + this note. Next session: 8.4b lobby
+  (screens/call: preview via SetCameraOn on a room not joined, CameraPreview, device lists from ListAudioDevices
+  and SetCameraDevice, Join with mic/camera toggles), then 8.4c toast, 8.4d; 8.3-B when W9 adds getrandom.
   **Blocked / needs W9 (8.4a header):** the header call buttons are built in `room/header.rs` (W8) but its call
   site and the room `Message` match are in `room/update.rs` (W6, exhaustive match): wiring them needs either
   `room/update.rs` ownership for one change or W9 to pass `Some(msg)` for voice/video and map it to the app.
