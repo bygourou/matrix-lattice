@@ -152,6 +152,8 @@ fn main() -> anyhow::Result<()> {
         proxy,
     };
     let (core, shutdown) = Core::start_with_shutdown(config);
+    #[cfg(feature = "camera")]
+    core.set_camera_source(Arc::new(platform::devices::NokhwaCamera));
     // The UI drops its handle when the window closes. This clone keeps the command channel open
     // until the drain below, so the commands queued before the close still run.
     let core_alive = core.clone();

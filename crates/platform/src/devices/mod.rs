@@ -18,6 +18,9 @@ mod audio;
 #[cfg(feature = "camera")]
 mod camera;
 
+#[cfg(feature = "camera")]
+pub use camera::NokhwaCamera;
+
 /// The kinds of media device the settings list.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum MediaKind {
