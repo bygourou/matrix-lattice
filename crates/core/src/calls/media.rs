@@ -34,6 +34,10 @@ pub(crate) struct JoinMedia {
     pub(crate) mic_muted: bool,
     /// The audio settings the join starts with.
     pub(crate) settings: AudioSettings,
+    /// Whether the camera is published at join (it goes on without the camera when it cannot start).
+    pub(crate) camera_on: bool,
+    /// The camera the join starts with; `None` is the default camera.
+    pub(crate) camera_device: Option<String>,
 }
 
 /// Splits a LiveKit identity (`@user:server:DEVICE`) into its user and device. The device is the part

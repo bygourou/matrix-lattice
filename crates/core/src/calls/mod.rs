@@ -10,6 +10,7 @@ mod call;
 mod delayed;
 mod incoming;
 mod media;
+mod video;
 mod watch;
 
 #[cfg(test)]
@@ -22,18 +23,20 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use matrix_sdk::Client;
 use matrix_sdk::Room;
-use tracing::debug;
+use tracing::{debug, warn};
 
 pub use error::CallsError;
 
-use crate::api::calls::{AudioSettings, CallIntent};
+use crate::api::calls::{AudioSettings, CallIntent, VideoKey, VideoSource};
 use crate::api::{Area, CallsCmd, CallsEvt, Event, EventId, RequestId, RoomId};
 use crate::ctx::{AreaHandler, CoreCtx};
+use crate::ports::CameraSource;
 
 use call::Slot;
 use incoming::{Incoming, Slots};
 use media::JoinMedia;
 use membership::now_ms;
+use video::LocalCamera;
 use watch::Watch;
 
 /// Key of the task that drops the watches when the client changes.
@@ -54,6 +57,10 @@ pub struct CallsHandler {
     generation: AtomicU64,
     /// The audio settings: used by the later joins, and applied to the calls in progress.
     audio: Mutex<AudioSettings>,
+    /// The camera device for the later starts (memory only); `None` is the default camera.
+    camera_device: Mutex<Option<String>>,
+    /// The local preview: the room it is for, and its capture. One preview at most.
+    preview: Mutex<Option<(RoomId, LocalCamera)>>,
 }
 
 impl fmt::Debug for CallsHandler {
@@ -114,7 +121,11 @@ impl AreaHandler for CallsHandler {
                 room,
                 intent,
                 mic_muted,
-            } => self.join(ctx, request, room, intent, mic_muted).await,
+                camera_on,
+            } => {
+                self.join(ctx, request, room, intent, mic_muted, camera_on)
+                    .await;
+            }
             CallsCmd::Leave { request, room } => self.leave(ctx, request, room).await,
             CallsCmd::Decline {
                 request,
@@ -126,6 +137,12 @@ impl AreaHandler for CallsHandler {
                 room,
                 muted,
             } => self.set_mic_muted(ctx, request, room, muted).await,
+            CallsCmd::SetCameraOn { request, room, on } => {
+                self.set_camera_on(ctx, request, room, on).await;
+            }
+            CallsCmd::SetCameraDevice { request, device } => {
+                self.set_camera_device(ctx, request, device).await;
+            }
             CallsCmd::ListAudioDevices { request } => self.list_audio_devices(ctx, request).await,
             CallsCmd::SetAudioSettings { request, settings } => {
                 self.set_audio_settings(ctx, request, settings).await;
@@ -172,10 +189,15 @@ impl CallsHandler {
         room_id: RoomId,
         intent: CallIntent,
         mic_muted: bool,
+        camera_on: bool,
     ) {
         let Some(client) = ctx.client() else {
             return ctx.error(Area::Calls, Some(request), CallsError::NotLoggedIn.kind());
         };
+        if camera_on {
+            // The call takes the camera: the preview of this room gives it up first.
+            self.stop_preview(&room_id);
+        }
         let slot = self.slot(&room_id);
         let mut guard = slot.lock().await;
         if guard.is_none() {
@@ -183,6 +205,8 @@ impl CallsHandler {
             let media = JoinMedia {
                 mic_muted,
                 settings: self.audio_settings(),
+                camera_on,
+                camera_device: self.camera_device(),
             };
             match call::start(ctx, &client, &slot, &room_id, &intent, generation, &media).await {
                 Ok(call) => *guard = Some(call),
@@ -216,6 +240,135 @@ impl CallsHandler {
             room: room_id,
             media: call.local_media(),
         }));
+    }
+
+    /// Turns the camera on or off: in the call of `room` when this device is in it (the camera is
+    /// published or unpublished, answered with the local media), else the local preview of `room`.
+    async fn set_camera_on(&self, ctx: &CoreCtx, request: RequestId, room_id: RoomId, on: bool) {
+        let slot = self.slot(&room_id);
+        let mut guard = slot.lock().await;
+        if let Some(call) = guard.as_mut() {
+            let device = self.camera_device();
+            let port = ctx.config().camera.as_ref();
+            match call.set_camera(on, port, device.as_deref()).await {
+                Ok(()) => ctx.emit(Event::Calls(CallsEvt::LocalMedia {
+                    room: room_id,
+                    media: call.local_media(),
+                })),
+                Err(err) => ctx.error(Area::Calls, Some(request), err.kind()),
+            }
+            return;
+        }
+        drop(guard);
+        self.set_preview(ctx, request, room_id, on);
+    }
+
+    /// Starts the preview of `room` (replacing the one running, if any), or stops it. The answer
+    /// tells whether the preview of `room` runs now.
+    fn set_preview(&self, ctx: &CoreCtx, request: RequestId, room_id: RoomId, on: bool) {
+        if !on {
+            self.stop_preview(&room_id);
+            return ctx.emit(Event::Calls(CallsEvt::CameraPreview {
+                request,
+                room: room_id,
+                on: false,
+            }));
+        }
+        let Some(port) = ctx.config().camera.clone() else {
+            return ctx.error(
+                Area::Calls,
+                Some(request),
+                CallsError::CameraUnavailable.kind(),
+            );
+        };
+        let Some(client) = ctx.client() else {
+            return ctx.error(Area::Calls, Some(request), CallsError::NotLoggedIn.kind());
+        };
+        let (user, device) = match identity(&client) {
+            Ok(identity) => identity,
+            Err(err) => return ctx.error(Area::Calls, Some(request), err.kind()),
+        };
+        let key = VideoKey {
+            room: room_id.clone(),
+            participant: format!("{user}:{device}"),
+            source: VideoSource::Camera,
+        };
+        let started = LocalCamera::start(
+            &port,
+            self.camera_device().as_deref(),
+            key,
+            ctx.video_frames().clone(),
+        );
+        let camera = match started {
+            Ok(camera) => camera,
+            Err(err) => return ctx.error(Area::Calls, Some(request), err.kind()),
+        };
+        // The new preview replaces the old one: the old entry goes when its capture is dropped.
+        *self.preview.lock().unwrap_or_else(PoisonError::into_inner) = Some((room_id.clone(), camera));
+        ctx.emit(Event::Calls(CallsEvt::CameraPreview {
+            request,
+            room: room_id,
+            on: true,
+        }));
+    }
+
+    /// Stops the preview of `room`, if it is the one running.
+    fn stop_preview(&self, room_id: &RoomId) {
+        let mut preview = self.preview.lock().unwrap_or_else(PoisonError::into_inner);
+        if preview.as_ref().is_some_and(|(running, _)| running == room_id) {
+            *preview = None;
+        }
+    }
+
+    /// Stores the camera device for the later starts, and restarts the running capture (the
+    /// preview, or the camera of a call) on it at once.
+    async fn set_camera_device(&self, ctx: &CoreCtx, request: RequestId, device: Option<String>) {
+        *self
+            .camera_device
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = device.clone();
+        if let Some(port) = ctx.config().camera.clone() {
+            self.restart_preview(ctx, &port, device.as_deref());
+            let slots: Vec<Arc<Slot>> = self
+                .slots
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .values()
+                .cloned()
+                .collect();
+            for slot in slots {
+                let mut guard = slot.lock().await;
+                if let Some(call) = guard.as_mut()
+                    && let Err(err) = call.restart_camera(&port, device.as_deref())
+                {
+                    warn!("cannot restart the camera of a call: {err}");
+                }
+            }
+        }
+        ctx.emit(Event::Calls(CallsEvt::CameraDeviceSet { request }));
+    }
+
+    /// Restarts the preview, if one runs, on `device`. The old capture keeps running when the new
+    /// one cannot start.
+    fn restart_preview(&self, ctx: &CoreCtx, port: &Arc<dyn CameraSource>, device: Option<&str>) {
+        let mut preview = self.preview.lock().unwrap_or_else(PoisonError::into_inner);
+        let current = preview
+            .as_ref()
+            .map(|(room, camera)| (room.clone(), camera.key().clone()));
+        if let Some((room, key)) = current {
+            match LocalCamera::start(port, device, key, ctx.video_frames().clone()) {
+                Ok(next) => *preview = Some((room, next)),
+                Err(err) => warn!("cannot restart the preview on the new camera: {err}"),
+            }
+        }
+    }
+
+    /// The camera device stored by the last [`CallsCmd::SetCameraDevice`].
+    fn camera_device(&self) -> Option<String> {
+        self.camera_device
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
     }
 
     /// Lists the microphones and speakers. Without a device, or without the calls feature, the lists
@@ -348,11 +501,22 @@ mod tests {
     use tokio::sync::broadcast;
 
     use super::*;
+    use std::path::Path;
+
+    use matrix_sdk::ruma::{OwnedDeviceId, OwnedUserId};
+    use matrix_sdk::test_utils::mocks::MatrixMockServer;
+
     use crate::api::RequestId;
-    use crate::api::calls::AudioSettings;
-    use crate::calls::test_support::ROOM;
+    use crate::api::calls::{AudioSettings, VideoFrames};
+    use crate::calls::test_support::{FakeCamera, ROOM};
     use crate::ctx::AreaHandler;
+    use crate::ports::CoreConfig;
     use crate::test_util::{await_event, test_config};
+
+    /// A second room, for the previews that move from one room to another.
+    const OTHER_ROOM: &str = "!other:localhost";
+    /// The LiveKit identity of the logged-in account of [`camera_ctx`]: alice on DEVICEID.
+    const ME: &str = "@alice:localhost:DEVICEID";
 
     #[tokio::test]
     async fn set_mic_muted_when_not_joined_is_not_joined_error() {
@@ -482,6 +646,246 @@ mod tests {
                 Event::Calls(CallsEvt::Left { request: Some(answered), .. }) if answered == request
             ),
             "{event:?}"
+        );
+    }
+
+    /// A context whose config has `camera`, and a client logged in as alice on DEVICEID.
+    async fn camera_ctx(dir: &Path, camera: Option<Arc<FakeCamera>>) -> (CoreCtx, MatrixMockServer) {
+        let port = camera.map(|camera| camera as Arc<dyn CameraSource>);
+        let config = CoreConfig {
+            camera: port,
+            ..test_config(dir)
+        };
+        let ctx = CoreCtx::new(config, broadcast::Sender::new(64));
+        let server = MatrixMockServer::new().await;
+        let user: OwnedUserId = "@alice:localhost".parse().unwrap();
+        let device: OwnedDeviceId = "DEVICEID".into();
+        let client = server
+            .client_builder()
+            .logged_in_with_token("1234".to_owned(), user, device)
+            .build()
+            .await;
+        ctx.set_client(Some(client));
+        (ctx, server)
+    }
+
+    /// The key of alice's camera in `room`.
+    fn camera_key(room: &str) -> VideoKey {
+        VideoKey {
+            room: RoomId::from(room),
+            participant: ME.to_owned(),
+            source: VideoSource::Camera,
+        }
+    }
+
+    /// Sends `SetCameraOn` for `room` through `handler`, and returns its request.
+    async fn set_camera_on(handler: &CallsHandler, ctx: &CoreCtx, room: &str, on: bool) -> RequestId {
+        let request = RequestId::next();
+        handler
+            .handle(
+                CallsCmd::SetCameraOn {
+                    request,
+                    room: RoomId::from(room),
+                    on,
+                },
+                ctx,
+            )
+            .await;
+        request
+    }
+
+    /// Awaits the `CameraPreview` answer to `request`, and returns whether the preview runs.
+    async fn preview_answer(events: &mut broadcast::Receiver<Event>, request: RequestId) -> bool {
+        let event = await_event(events, Duration::from_secs(5), |event| {
+            matches!(event, Event::Calls(CallsEvt::CameraPreview { .. }))
+        })
+        .await
+        .expect("the preview is answered");
+        match event {
+            Event::Calls(CallsEvt::CameraPreview {
+                request: answered,
+                on,
+                ..
+            }) if answered == request => on,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// Starts the preview of `room`, and waits until its first frame is in the channel.
+    async fn preview_running(
+        handler: &CallsHandler,
+        ctx: &CoreCtx,
+        events: &mut broadcast::Receiver<Event>,
+        room: &str,
+    ) {
+        let request = set_camera_on(handler, ctx, room, true).await;
+        assert!(preview_answer(events, request).await);
+        let key = camera_key(room);
+        let mut frames = ctx.video_frames().subscribe();
+        tokio::time::timeout(
+            Duration::from_secs(5),
+            frames.wait_for(|map| map.contains_key(&key)),
+        )
+        .await
+        .expect("a frame arrives")
+        .expect("the channel is open");
+    }
+
+    #[tokio::test]
+    async fn set_camera_on_without_port_is_camera_unavailable() {
+        let dir = tempfile::tempdir().unwrap();
+        let (ctx, _server) = camera_ctx(dir.path(), None).await;
+        let handler = CallsHandler::default();
+        let mut events = ctx.subscribe_events();
+
+        let request = set_camera_on(&handler, &ctx, ROOM, true).await;
+
+        let event = await_event(&mut events, Duration::from_secs(5), |event| {
+            matches!(event, Event::Error { .. })
+        })
+        .await
+        .expect("an error answers the command");
+        assert!(
+            matches!(
+                &event,
+                Event::Error {
+                    request: Some(answered),
+                    kind: crate::api::ErrorKind::Other(_),
+                    ..
+                } if *answered == request
+            ),
+            "{event:?}"
+        );
+        assert!(ctx.video_frames().borrow().is_empty());
+    }
+
+    #[tokio::test]
+    async fn set_camera_on_failing_camera_is_camera_unavailable() {
+        let dir = tempfile::tempdir().unwrap();
+        let camera = Arc::new(FakeCamera::failing());
+        let (ctx, _server) = camera_ctx(dir.path(), Some(camera)).await;
+        let handler = CallsHandler::default();
+        let mut events = ctx.subscribe_events();
+
+        let request = set_camera_on(&handler, &ctx, ROOM, true).await;
+
+        let event = await_event(&mut events, Duration::from_secs(5), |event| {
+            matches!(event, Event::Error { .. })
+        })
+        .await
+        .expect("an error answers the command");
+        assert!(
+            matches!(
+                &event,
+                Event::Error {
+                    request: Some(answered),
+                    kind: crate::api::ErrorKind::Other(_),
+                    ..
+                } if *answered == request
+            ),
+            "{event:?}"
+        );
+        assert!(ctx.video_frames().borrow().is_empty());
+    }
+
+    #[tokio::test]
+    async fn set_camera_on_not_joined_starts_preview_and_frames_arrive() {
+        let dir = tempfile::tempdir().unwrap();
+        let camera = Arc::new(FakeCamera::default());
+        let (ctx, _server) = camera_ctx(dir.path(), Some(Arc::clone(&camera))).await;
+        let handler = CallsHandler::default();
+        let mut events = ctx.subscribe_events();
+        let mut frames = ctx.video_frames().subscribe();
+
+        let request = set_camera_on(&handler, &ctx, ROOM, true).await;
+        assert!(preview_answer(&mut events, request).await);
+
+        let key = camera_key(ROOM);
+        let seen = tokio::time::timeout(
+            Duration::from_secs(5),
+            frames.wait_for(|map| map.contains_key(&key)),
+        )
+        .await
+        .expect("a frame arrives")
+        .expect("the channel is open");
+        let frame = seen.get(&key).expect("the preview frame");
+        assert_eq!((frame.width, frame.height), (2, 2));
+        assert_eq!(camera.devices(), vec![None]);
+    }
+
+    #[tokio::test]
+    async fn set_camera_off_stops_preview_and_clears_frame() {
+        let dir = tempfile::tempdir().unwrap();
+        let camera = Arc::new(FakeCamera::default());
+        let (ctx, _server) = camera_ctx(dir.path(), Some(camera)).await;
+        let handler = CallsHandler::default();
+        let mut events = ctx.subscribe_events();
+        preview_running(&handler, &ctx, &mut events, ROOM).await;
+
+        let request = set_camera_on(&handler, &ctx, ROOM, false).await;
+
+        assert!(!preview_answer(&mut events, request).await);
+        assert!(!ctx.video_frames().borrow().contains_key(&camera_key(ROOM)));
+    }
+
+    #[tokio::test]
+    async fn preview_in_other_room_replaces_previous() {
+        let dir = tempfile::tempdir().unwrap();
+        let camera = Arc::new(FakeCamera::default());
+        let (ctx, _server) = camera_ctx(dir.path(), Some(camera)).await;
+        let handler = CallsHandler::default();
+        let mut events = ctx.subscribe_events();
+        preview_running(&handler, &ctx, &mut events, ROOM).await;
+
+        preview_running(&handler, &ctx, &mut events, OTHER_ROOM).await;
+
+        let map: VideoFrames = ctx.video_frames().borrow().clone();
+        assert!(!map.contains_key(&camera_key(ROOM)), "the old preview is gone");
+        assert!(map.contains_key(&camera_key(OTHER_ROOM)));
+    }
+
+    #[tokio::test]
+    async fn set_camera_device_is_stored_and_restarts_preview() {
+        let dir = tempfile::tempdir().unwrap();
+        let camera = Arc::new(FakeCamera::default());
+        let (ctx, _server) = camera_ctx(dir.path(), Some(Arc::clone(&camera))).await;
+        let handler = CallsHandler::default();
+        let mut events = ctx.subscribe_events();
+        preview_running(&handler, &ctx, &mut events, ROOM).await;
+
+        let request = RequestId::next();
+        handler
+            .handle(
+                CallsCmd::SetCameraDevice {
+                    request,
+                    device: Some("cam-2".to_owned()),
+                },
+                &ctx,
+            )
+            .await;
+        let event = await_event(&mut events, Duration::from_secs(5), |event| {
+            matches!(event, Event::Calls(CallsEvt::CameraDeviceSet { .. }))
+        })
+        .await
+        .expect("the device is answered");
+        assert!(
+            matches!(
+                event,
+                Event::Calls(CallsEvt::CameraDeviceSet { request: answered }) if answered == request
+            ),
+            "{event:?}"
+        );
+        assert_eq!(
+            camera.devices(),
+            vec![None, Some("cam-2".to_owned())],
+            "the running preview restarted on the new device"
+        );
+
+        preview_running(&handler, &ctx, &mut events, OTHER_ROOM).await;
+        assert_eq!(
+            camera.devices().last(),
+            Some(&Some("cam-2".to_owned())),
+            "a later start uses the stored device"
         );
     }
 }

@@ -1,13 +1,85 @@
 //! Fixtures shared by the calls tests: a joined room with given state, and membership events.
 
+use std::sync::{Arc, Mutex as StdMutex, PoisonError};
+use std::time::Duration;
+
 use matrix_sdk::Client;
 use matrix_sdk::Room;
 use matrix_sdk::config::SyncSettings;
 use matrix_sdk::ruma::RoomId;
 use matrix_sdk::test_utils::mocks::MatrixMockServer;
 use serde_json::{Value, json};
+use tokio::sync::mpsc;
+use tokio::task::JoinHandle;
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, ResponseTemplate};
+
+use crate::ports::{CameraCapture, CameraSource, PortError, RgbaFrame};
+
+/// A camera for the tests: every start sends 2x2 frames every 10 ms until its channel closes, and
+/// records the device it was started with. [`FakeCamera::failing`] refuses every start.
+#[derive(Default)]
+pub(crate) struct FakeCamera {
+    fail: bool,
+    devices: StdMutex<Vec<Option<String>>>,
+}
+
+impl FakeCamera {
+    /// A camera whose every start fails.
+    pub(crate) fn failing() -> Self {
+        Self {
+            fail: true,
+            ..Self::default()
+        }
+    }
+
+    /// The devices the camera was started with, oldest first (`None` is the default camera).
+    pub(crate) fn devices(&self) -> Vec<Option<String>> {
+        self.devices
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+}
+
+impl CameraSource for FakeCamera {
+    fn start(
+        &self,
+        device: Option<&str>,
+        frames: mpsc::Sender<RgbaFrame>,
+    ) -> Result<CameraCapture, PortError> {
+        self.devices
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(device.map(str::to_owned));
+        if self.fail {
+            return Err(PortError::Failed("the fake camera is unplugged".to_owned()));
+        }
+        let task = tokio::spawn(async move {
+            loop {
+                let frame = RgbaFrame {
+                    width: 2,
+                    height: 2,
+                    data: vec![200; 16],
+                };
+                if frames.send(frame).await.is_err() {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        });
+        Ok(CameraCapture(Box::new(StopOnDrop(task))))
+    }
+}
+
+/// Aborts the task of a fake capture when the capture is dropped.
+struct StopOnDrop(JoinHandle<()>);
+
+impl Drop for StopOnDrop {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
 
 /// The room of the fixtures.
 pub(crate) const ROOM: &str = "!room:localhost";

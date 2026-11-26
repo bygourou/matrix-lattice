@@ -49,6 +49,9 @@ pub enum CallsError {
     /// This device is not in the call of the room.
     #[error("this device is not in the call")]
     NotJoined,
+    /// No camera can be used: none is configured, or it cannot start.
+    #[error("no camera is available")]
+    CameraUnavailable,
 }
 
 impl CallsError {
@@ -67,7 +70,8 @@ impl CallsError {
             | Self::Client(_)
             | Self::Json(_)
             | Self::Live(_)
-            | Self::NotJoined => ErrorKind::Other(self.to_string()),
+            | Self::NotJoined
+            | Self::CameraUnavailable => ErrorKind::Other(self.to_string()),
         }
     }
 }

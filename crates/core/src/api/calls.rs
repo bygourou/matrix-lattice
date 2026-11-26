@@ -1,5 +1,9 @@
 //! Calls contract: MatrixRTC and legacy VoIP calls (W8). Owned by one workstream; append-only.
 
+use std::collections::BTreeMap;
+use std::fmt;
+use std::sync::Arc;
+
 use serde::{Deserialize, Serialize};
 
 use super::{DeviceId, EventId, RequestId, RoomId, UserId};
@@ -32,6 +36,8 @@ pub enum CallsCmd {
         intent: CallIntent,
         /// Whether the microphone is published muted.
         mic_muted: bool,
+        /// Whether the camera is published (when it cannot start, the join goes on without it).
+        camera_on: bool,
     },
     /// Leaves the call of a room: answered by [`CallsEvt::Left`], also when not joined.
     Leave {
@@ -60,6 +66,27 @@ pub enum CallsCmd {
         room: RoomId,
         /// Whether the microphone is muted.
         muted: bool,
+    },
+    /// Turns the camera of this device on or off. Joined in `room`: publishes or unpublishes the
+    /// camera in the call, answered by [`CallsEvt::LocalMedia`]. Not joined: starts or stops the
+    /// local preview of `room` (the frames go to the video frames channel), answered by
+    /// [`CallsEvt::CameraPreview`]. Turning on fails with a `CameraUnavailable` error when there is
+    /// no camera or it cannot start; then nothing changes.
+    SetCameraOn {
+        /// Echoed back in the answer.
+        request: RequestId,
+        /// The room of the call, or of the preview.
+        room: RoomId,
+        /// Whether the camera is on.
+        on: bool,
+    },
+    /// Stores the camera device for the later starts (memory only), and restarts a running capture
+    /// (preview or call) on it at once: answered by [`CallsEvt::CameraDeviceSet`].
+    SetCameraDevice {
+        /// Echoed back in the answer.
+        request: RequestId,
+        /// The camera, by its platform ID; `None` is the default camera.
+        device: Option<String>,
     },
     /// Lists the audio devices: answered by [`CallsEvt::AudioDevices`]. Empty lists when there is no
     /// audio device or the build has no calls feature; never an error. Outside a call it briefly
@@ -185,6 +212,21 @@ pub enum CallsEvt {
         /// The request being answered.
         request: RequestId,
     },
+    /// Answer to [`CallsCmd::SetCameraOn`] when not joined in `room`: `on` tells whether the
+    /// preview of `room` runs now.
+    CameraPreview {
+        /// The request being answered.
+        request: RequestId,
+        /// The room of the preview.
+        room: RoomId,
+        /// Whether the preview runs now.
+        on: bool,
+    },
+    /// Answer to [`CallsCmd::SetCameraDevice`].
+    CameraDeviceSet {
+        /// The request being answered.
+        request: RequestId,
+    },
 }
 
 /// The media a call starts with: audio only, or audio and video.
@@ -234,6 +276,8 @@ pub struct LocalMediaVm {
     pub audio_available: bool,
     /// Whether the microphone is muted.
     pub mic_muted: bool,
+    /// Whether a camera track is published.
+    pub camera_on: bool,
 }
 
 /// A remote participant of a call, as the UI shows it.
@@ -263,3 +307,47 @@ pub struct RoomCallVm {
     /// Whether this device is one of the members.
     pub joined_by_me: bool,
 }
+
+/// Whether a video track is the camera or a screen share.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub enum VideoSource {
+    /// The camera.
+    Camera,
+    /// A screen share.
+    Screenshare,
+}
+
+/// The key of a video tile: the room, the LiveKit identity of the device, and the source.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub struct VideoKey {
+    /// The room of the call.
+    pub room: RoomId,
+    /// The LiveKit identity of the device (`@user:server:DEVICE`); this device uses its own identity.
+    pub participant: String,
+    /// The camera or the screen share.
+    pub source: VideoSource,
+}
+
+/// The newest decoded frame of a video track: RGBA8, rows packed (stride = `width * 4`).
+#[derive(Clone, PartialEq)]
+pub struct VideoFrameVm {
+    /// Width in pixels.
+    pub width: u32,
+    /// Height in pixels.
+    pub height: u32,
+    /// `width * height * 4` bytes, R, G, B, A per pixel.
+    pub rgba: Arc<[u8]>,
+}
+
+impl fmt::Debug for VideoFrameVm {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("VideoFrameVm")
+            .field("width", &self.width)
+            .field("height", &self.height)
+            .field("bytes", &self.rgba.len())
+            .finish()
+    }
+}
+
+/// The newest frame of every video track of the current calls and previews, by key.
+pub type VideoFrames = Arc<BTreeMap<VideoKey, VideoFrameVm>>;

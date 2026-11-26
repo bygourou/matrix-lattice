@@ -8,6 +8,7 @@ use matrix_sdk::Client;
 use tokio::sync::{OnceCell, broadcast, watch};
 use tokio::task::AbortHandle;
 
+use crate::api::calls::VideoFrames;
 use crate::api::{Area, ErrorKind, Event, EventId, ListSubscription, RequestId, RoomId, UserId};
 use crate::lists::ListRegistry;
 use crate::ports::{CoreConfig, SecretStore, UrlOpener};
@@ -116,6 +117,8 @@ struct Inner {
     /// The tap handlers attached to the current client, with the late-decryption task (see
     /// `set_client`). Dropping it detaches both. A std `Mutex`: it is only held for a few sync calls.
     tap_guards: Mutex<Option<Attachment>>,
+    /// The latest frame of every video track (calls), sent to the UI through the handle.
+    video_frames: watch::Sender<VideoFrames>,
 }
 
 impl Drop for Inner {
@@ -131,12 +134,23 @@ impl Drop for Inner {
 }
 
 impl CoreCtx {
-    /// Builds the context around the core's event sender.
+    /// Builds the context around the core's event sender, with a fresh video frames channel.
     pub fn new(config: CoreConfig, events: broadcast::Sender<Event>) -> Self {
+        Self::with_video_frames(config, events, watch::Sender::new(Arc::default()))
+    }
+
+    /// Builds the context around the core's event sender and the video frames channel the handle
+    /// reads (see `CoreHandle::video_frames`).
+    pub fn with_video_frames(
+        config: CoreConfig,
+        events: broadcast::Sender<Event>,
+        video_frames: watch::Sender<VideoFrames>,
+    ) -> Self {
         Self {
             inner: Arc::new(Inner {
                 config,
                 events,
+                video_frames,
                 client: watch::Sender::new(None),
                 taps: broadcast::Sender::new(TAP_CAPACITY),
                 lists: ListRegistry::default(),
@@ -146,6 +160,11 @@ impl CoreCtx {
                 tap_guards: Mutex::default(),
             }),
         }
+    }
+
+    /// The latest video frames: the calls write them, and the handle's receivers read them.
+    pub(crate) fn video_frames(&self) -> &watch::Sender<VideoFrames> {
+        &self.inner.video_frames
     }
 
     /// Ports and directories the core was started with.

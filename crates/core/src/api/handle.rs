@@ -1,7 +1,11 @@
 //! The UI's entry point to the core: commands out, small events and list streams in.
 
-use tokio::sync::{broadcast, mpsc};
+use std::collections::BTreeMap;
+use std::sync::Arc;
 
+use tokio::sync::{broadcast, mpsc, watch};
+
+use super::calls::VideoFrames;
 use super::list::{LIST_CAPACITY, list_channel};
 use super::{Command, Event, ListKey, ListStream, ListSubscription};
 
@@ -14,6 +18,7 @@ pub struct CoreHandle {
     commands: mpsc::UnboundedSender<Command>,
     events: broadcast::Sender<Event>,
     lists: mpsc::UnboundedSender<ListSubscription>,
+    video_frames: watch::Sender<VideoFrames>,
 }
 
 /// The core side of the channels, consumed by `Core::start` or by a test stub.
@@ -25,6 +30,8 @@ pub struct CoreEndpoint {
     pub events: broadcast::Sender<Event>,
     /// List subscriptions requested by the UI.
     pub lists: mpsc::UnboundedReceiver<ListSubscription>,
+    /// The latest video frames, sent by the core (see [`CoreHandle::video_frames`]).
+    pub video_frames: watch::Sender<VideoFrames>,
 }
 
 /// The core has stopped; nothing sent to it will be handled.
@@ -38,15 +45,18 @@ impl CoreHandle {
         let (commands, command_rx) = mpsc::unbounded_channel();
         let (events, _) = broadcast::channel(EVENT_CAPACITY);
         let (lists, list_rx) = mpsc::unbounded_channel();
+        let video_frames = watch::Sender::new(Arc::new(BTreeMap::new()));
         let handle = CoreHandle {
             commands,
             events: events.clone(),
             lists,
+            video_frames: video_frames.clone(),
         };
         let endpoint = CoreEndpoint {
             commands: command_rx,
             events,
             lists: list_rx,
+            video_frames,
         };
         (handle, endpoint)
     }
@@ -59,6 +69,13 @@ impl CoreHandle {
     /// A receiver for the global events, from now on.
     pub fn subscribe(&self) -> broadcast::Receiver<Event> {
         self.events.subscribe()
+    }
+
+    /// The latest frame of every video track of the current calls and previews (the local camera
+    /// included), by [`VideoKey`](super::calls::VideoKey). The receiver redraws on change and only
+    /// ever sees the newest frame: older frames are dropped, never queued.
+    pub fn video_frames(&self) -> watch::Receiver<VideoFrames> {
+        self.video_frames.subscribe()
     }
 
     /// Asks the core for the list `key`. If the core is gone, the stream ends at once.
@@ -82,6 +99,7 @@ mod tests {
     use std::time::Duration;
 
     use super::*;
+    use crate::api::calls::{VideoFrameVm, VideoKey, VideoSource};
     use crate::api::{ListDiff, RequestId, SessionCmd, SessionEvt, SinkState};
 
     #[tokio::test]
@@ -160,6 +178,30 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(next, None);
+    }
+
+    #[tokio::test]
+    async fn video_frames_handle_sees_core_frames() {
+        let (handle, endpoint) = CoreHandle::channel();
+        let key = VideoKey {
+            room: RoomId::from("!room:localhost"),
+            participant: "@alice:localhost:PHONE".to_owned(),
+            source: VideoSource::Camera,
+        };
+        let frame = VideoFrameVm {
+            width: 2,
+            height: 2,
+            rgba: Arc::from(vec![7u8; 16]),
+        };
+        let frames = handle.video_frames();
+        assert!(frames.borrow().is_empty());
+
+        let mut next = BTreeMap::new();
+        next.insert(key.clone(), frame.clone());
+        endpoint.video_frames.send_replace(Arc::new(next));
+
+        assert!(frames.has_changed().unwrap());
+        assert_eq!(frames.borrow().get(&key), Some(&frame));
     }
 
     #[tokio::test]

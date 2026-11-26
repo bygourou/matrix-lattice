@@ -39,6 +39,49 @@ pub trait UrlOpener: Send + Sync + 'static {
     fn open(&self, url: &url::Url) -> Result<(), PortError>;
 }
 
+/// One decoded camera frame, RGBA8, rows packed (stride = `width * 4`).
+#[derive(Clone, PartialEq, Eq)]
+pub struct RgbaFrame {
+    /// Width in pixels.
+    pub width: u32,
+    /// Height in pixels.
+    pub height: u32,
+    /// `width * height * 4` bytes, R, G, B, A per pixel, row after row.
+    pub data: Vec<u8>,
+}
+
+impl std::fmt::Debug for RgbaFrame {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RgbaFrame")
+            .field("width", &self.width)
+            .field("height", &self.height)
+            .field("bytes", &self.data.len())
+            .finish()
+    }
+}
+
+/// A running camera capture: the capture stops when this is dropped.
+pub struct CameraCapture(pub Box<dyn Send>);
+
+impl std::fmt::Debug for CameraCapture {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("CameraCapture")
+    }
+}
+
+/// The system cameras (W8 calls). Implemented in `platform` (nokhwa, own capture thread).
+pub trait CameraSource: Send + Sync + 'static {
+    /// Starts capturing `device` (an id from the platform camera list; `None` = the first camera)
+    /// and sends every decoded frame to `frames` (frames are dropped when the channel is full).
+    /// Must not block for long: opening the camera happens on the capture thread, and an open
+    /// failure there ends the capture (the `frames` channel closes).
+    fn start(
+        &self,
+        device: Option<&str>,
+        frames: tokio::sync::mpsc::Sender<RgbaFrame>,
+    ) -> Result<CameraCapture, PortError>;
+}
+
 /// Runtime configuration injected by `app`.
 #[derive(Clone)]
 pub struct CoreConfig {
@@ -55,6 +98,8 @@ pub struct CoreConfig {
     /// keeps reqwest's defaults: `HTTP_PROXY`, `HTTPS_PROXY` and `NO_PROXY` from the environment,
     /// then the OS proxy settings. An invalid value is logged and ignored.
     pub proxy: Option<String>,
+    /// The cameras for calls; `None` = no camera (builds without the `camera` feature, tests).
+    pub camera: Option<Arc<dyn CameraSource>>,
 }
 
 impl std::fmt::Debug for CoreConfig {

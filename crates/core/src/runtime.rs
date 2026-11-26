@@ -41,7 +41,11 @@ impl Core {
     /// Dropping the `CoreShutdown` without draining leaves the core as `Core::start` does.
     pub fn start_with_shutdown(config: CoreConfig) -> (CoreHandle, CoreShutdown) {
         let (handle, endpoint) = CoreHandle::channel();
-        let ctx = CoreCtx::new(config, endpoint.events.clone());
+        let ctx = CoreCtx::with_video_frames(
+            config,
+            endpoint.events.clone(),
+            endpoint.video_frames.clone(),
+        );
         let handlers = Handlers::default();
         handlers.start(&ctx);
         let (shutdown, drain) = shutdown_link();
