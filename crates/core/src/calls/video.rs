@@ -3,18 +3,19 @@
 //! `calls` feature, the camera track published in the call.
 //!
 //! Frames never go through the event broadcast: they only go to the watch channel, which keeps the
-//! newest frame of each track. Each writer owns one entry of the channel; a [`Shared`] flag stops
-//! the writer before its entry is removed, so a frame still in flight never brings it back.
+//! newest frame of each track. Each writer (a local capture or a remote decoder) has a unique id,
+//! and the [`VideoChannel`] records which writer owns each entry: only the owner writes or removes
+//! it, and the newest claim wins. A [`Shared`] flag stops the writer before its entry is removed,
+//! so a frame still in flight never brings it back.
 //!
 //! The pure helpers are not feature-gated, so they are tested in every build. Without the `calls`
 //! feature the LiveKit glue is not built, and the items only it uses are unused.
 
 #![cfg_attr(not(feature = "calls"), allow(dead_code))]
 
-use std::collections::BTreeMap;
-#[cfg(feature = "calls")]
-use std::collections::HashMap;
-use std::sync::{Arc, Mutex as StdMutex, PoisonError};
+use std::collections::{BTreeMap, HashMap};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex as StdMutex, MutexGuard, PoisonError};
 
 use tokio::sync::{mpsc, watch};
 use tokio::task::JoinHandle;
@@ -41,7 +42,9 @@ use livekit::webrtc::video_stream::native::NativeVideoStream;
 
 use super::CallsError;
 use crate::api::RoomId;
-use crate::api::calls::{VideoFrameVm, VideoFrames, VideoKey, VideoSource};
+#[cfg(feature = "calls")]
+use crate::api::calls::VideoSource;
+use crate::api::calls::{VideoFrameVm, VideoFrames, VideoKey};
 use crate::ports::{CameraCapture, CameraSource, RgbaFrame};
 
 /// How many captured frames may wait for the pump: a full queue drops the new frame in the capture.
@@ -52,6 +55,9 @@ const CAMERA_RESOLUTION: VideoResolution = VideoResolution {
     width: 1280,
     height: 720,
 };
+
+/// The id of the next writer. Ids are unique for the whole process, so two channels never mix them.
+static NEXT_WRITER: AtomicU64 = AtomicU64::new(1);
 
 /// Whether the RGBA frame of `width` x `height` pixels with `len` bytes is well formed: both sides
 /// are set and the bytes are exactly four per pixel.
@@ -83,11 +89,6 @@ pub(crate) fn remove_participant(
     map.len() != before
 }
 
-/// Removes every entry of `room`: the call of `room` ended.
-pub(crate) fn clear_room(frames: &watch::Sender<VideoFrames>, room: &RoomId) {
-    update(frames, |map| remove_room(map, room));
-}
-
 /// Applies `change` to a copy of the channel's map, and publishes the copy only when `change`
 /// reports a change. Returns whether it was published.
 fn update(
@@ -104,9 +105,88 @@ fn update(
     })
 }
 
-/// What a writer shares with its pump or decoder task: whether it still writes, and (with the
-/// `calls` feature) the LiveKit source of the camera track its frames are pushed to.
+/// The latest-frame channel of one core, with the owner of each entry. Cheap to clone: every clone
+/// writes to the same channel and the same owners.
+#[derive(Clone, Debug)]
+pub(crate) struct VideoChannel {
+    frames: watch::Sender<VideoFrames>,
+    /// The writer id that owns each entry. Only the owner writes it or removes it.
+    owners: Arc<StdMutex<HashMap<VideoKey, u64>>>,
+}
+
+impl VideoChannel {
+    /// A channel over `frames`, with no owner yet.
+    pub(crate) fn new(frames: watch::Sender<VideoFrames>) -> Self {
+        Self {
+            frames,
+            owners: Arc::default(),
+        }
+    }
+
+    /// The watch channel the frames are published on.
+    #[cfg(test)]
+    pub(crate) fn frames(&self) -> &watch::Sender<VideoFrames> {
+        &self.frames
+    }
+
+    /// The owner map, locked. Always taken before the frames are published (lock order).
+    fn owners(&self) -> MutexGuard<'_, HashMap<VideoKey, u64>> {
+        self.owners.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Gives `key` to the writer `shared`: the newest claim wins over an older one.
+    fn claim(&self, key: &VideoKey, shared: &Shared) {
+        self.owners().insert(key.clone(), shared.id);
+    }
+
+    /// Writes `frame` as the newest frame of `key`, unless `shared` is closed or does not own `key`:
+    /// a writer only writes the entries it claimed. Returns whether the frame was written.
+    fn write(&self, key: &VideoKey, shared: &Shared, frame: VideoFrameVm) -> bool {
+        let owners = self.owners();
+        let open = shared.open.lock().unwrap_or_else(PoisonError::into_inner);
+        if !*open || owners.get(key) != Some(&shared.id) {
+            return false;
+        }
+        self.frames.send_modify(|current| {
+            let mut map = (**current).clone();
+            map.insert(key.clone(), frame);
+            *current = Arc::new(map);
+        });
+        true
+    }
+
+    /// Closes the writer `shared`, then removes the entry of `key` when `shared` still owns it.
+    /// An entry that a newer writer has claimed is left alone.
+    fn close(&self, key: &VideoKey, shared: &Shared) {
+        shut(shared);
+        let mut owners = self.owners();
+        if owners.get(key) != Some(&shared.id) {
+            return;
+        }
+        owners.remove(key);
+        update(&self.frames, |map| map.remove(key).is_some());
+    }
+
+    /// Removes every entry of `room`: the call of `room` ended.
+    pub(crate) fn clear_room(&self, room: &RoomId) {
+        let mut owners = self.owners();
+        owners.retain(|key, _| &key.room != room);
+        update(&self.frames, |map| remove_room(map, room));
+    }
+
+    /// Removes the entries of the device `identity` in `room`.
+    fn remove_participant(&self, room: &RoomId, identity: &str) {
+        let mut owners = self.owners();
+        owners.retain(|key, _| !(&key.room == room && key.participant == identity));
+        update(&self.frames, |map| remove_participant(map, room, identity));
+    }
+}
+
+/// What a writer shares with its pump or decoder task: its id, whether it still writes, and (with
+/// the `calls` feature) the LiveKit source of the camera track its frames are pushed to.
 struct Shared {
+    /// Unique for the process: the owner of an entry is recorded by this id.
+    id: u64,
     /// False once the writer is closed: no frame is written after that.
     open: StdMutex<bool>,
     /// The LiveKit source of the published camera, when there is one.
@@ -117,6 +197,7 @@ struct Shared {
 impl Shared {
     fn new() -> Self {
         Self {
+            id: NEXT_WRITER.fetch_add(1, Ordering::Relaxed),
             open: StdMutex::new(true),
             #[cfg(feature = "calls")]
             source: StdMutex::new(None),
@@ -129,36 +210,11 @@ fn shut(shared: &Shared) {
     *shared.open.lock().unwrap_or_else(PoisonError::into_inner) = false;
 }
 
-/// Writes `frame` as the newest frame of `key`, unless `shared` is closed.
-fn write_frame(
-    key: &VideoKey,
-    frames: &watch::Sender<VideoFrames>,
-    shared: &Shared,
-    frame: VideoFrameVm,
-) {
-    let open = shared.open.lock().unwrap_or_else(PoisonError::into_inner);
-    if !*open {
-        return;
-    }
-    frames.send_modify(|current| {
-        let mut map = (**current).clone();
-        map.insert(key.clone(), frame);
-        *current = Arc::new(map);
-    });
-    drop(open);
-}
-
-/// Closes the writer of `key` and removes its entry.
-fn close_entry(key: &VideoKey, frames: &watch::Sender<VideoFrames>, shared: &Shared) {
-    shut(shared);
-    update(frames, |map| map.remove(key).is_some());
-}
-
 /// One running local camera capture: the preview, or the camera of a call. Its frames are the
-/// newest frame of `key`. Dropping it stops the capture and removes that entry.
+/// newest frame of `key`. Dropping it stops the capture and removes that entry (if it still owns it).
 pub(crate) struct LocalCamera {
     key: VideoKey,
-    frames: watch::Sender<VideoFrames>,
+    channel: VideoChannel,
     shared: Arc<Shared>,
     /// Keeps the capture running: dropped (so stopped) with the camera.
     _capture: CameraCapture,
@@ -172,7 +228,7 @@ impl LocalCamera {
         source: &Arc<dyn CameraSource>,
         device: Option<&str>,
         key: VideoKey,
-        frames: watch::Sender<VideoFrames>,
+        channel: VideoChannel,
     ) -> Result<LocalCamera, CallsError> {
         let (tx, rx) = mpsc::channel(FRAME_QUEUE);
         let capture = source.start(device, tx).map_err(|err| {
@@ -180,10 +236,11 @@ impl LocalCamera {
             CallsError::CameraUnavailable
         })?;
         let shared = Arc::new(Shared::new());
-        let pump = tokio::spawn(pump(rx, key.clone(), frames.clone(), Arc::clone(&shared)));
+        channel.claim(&key, &shared);
+        let pump = tokio::spawn(pump(rx, key.clone(), channel.clone(), Arc::clone(&shared)));
         Ok(LocalCamera {
             key,
-            frames,
+            channel,
             shared,
             _capture: capture,
             pump,
@@ -220,7 +277,7 @@ impl Drop for LocalCamera {
     fn drop(&mut self) {
         // The pump stops first, then the entry goes: the capture stops with `_capture`.
         self.pump.abort();
-        close_entry(&self.key, &self.frames, &self.shared);
+        self.channel.close(&self.key, &self.shared);
     }
 }
 
@@ -230,7 +287,7 @@ impl Drop for LocalCamera {
 async fn pump(
     mut rx: mpsc::Receiver<RgbaFrame>,
     key: VideoKey,
-    frames: watch::Sender<VideoFrames>,
+    channel: VideoChannel,
     shared: Arc<Shared>,
 ) {
     while let Some(frame) = rx.recv().await {
@@ -259,12 +316,13 @@ async fn pump(
             height: frame.height,
             rgba: Arc::from(frame.data),
         };
-        write_frame(&key, &frames, &shared, vm);
+        channel.write(&key, &shared, vm);
     }
-    close_entry(&key, &frames, &shared);
+    channel.close(&key, &shared);
 }
 
-/// Converts an RGBA frame to I420 and captures it on the LiveKit source.
+/// Converts an RGBA frame to I420 and captures it on the LiveKit source. Runs per frame on a runtime
+/// thread: move it to `spawn_blocking` if profiling shows the cost.
 #[cfg(feature = "calls")]
 fn push_to_track(source: &NativeVideoSource, frame: &RgbaFrame) {
     let (width, height) = (frame.width, frame.height);
@@ -294,9 +352,9 @@ pub(crate) async fn publish_camera(
     port: &Arc<dyn CameraSource>,
     key: VideoKey,
     device: Option<&str>,
-    frames: watch::Sender<VideoFrames>,
+    channel: VideoChannel,
 ) -> Result<(LocalCamera, LocalTrackPublication), CallsError> {
-    let camera = LocalCamera::start(port, device, key, frames)?;
+    let camera = LocalCamera::start(port, device, key, channel)?;
     let source = NativeVideoSource::new(CAMERA_RESOLUTION, false);
     let track =
         LocalVideoTrack::create_video_track("camera", RtcVideoSource::Native(source.clone()));
@@ -314,11 +372,11 @@ pub(crate) async fn publish_camera(
 }
 
 /// The remote video tracks of one call: each is decoded to RGBA by its own task, and its entry
-/// goes when the track or its device goes. Dropping it stops the tasks and removes the room.
+/// goes when the track or its device goes. Dropping it stops the tasks and removes its own entries.
 #[cfg(feature = "calls")]
 pub(crate) struct RemoteVideos {
     room: RoomId,
-    frames: watch::Sender<VideoFrames>,
+    channel: VideoChannel,
     /// The decoder of each subscribed track, by device identity and track SID.
     tracks: HashMap<(String, TrackSid), RemoteTrackEntry>,
 }
@@ -334,10 +392,10 @@ struct RemoteTrackEntry {
 #[cfg(feature = "calls")]
 impl RemoteVideos {
     /// No track yet, for the call of `room`.
-    pub(crate) fn new(room: RoomId, frames: watch::Sender<VideoFrames>) -> Self {
+    pub(crate) fn new(room: RoomId, channel: VideoChannel) -> Self {
         Self {
             room,
-            frames,
+            channel,
             tracks: HashMap::new(),
         }
     }
@@ -355,29 +413,50 @@ impl RemoteVideos {
             participant: identity.to_owned(),
             source,
         };
+        let decoder_key = key.clone();
+        self.install(identity, sid, key, move |channel, shared| {
+            tokio::spawn(decode_remote(track, decoder_key, channel, shared))
+        });
+    }
+
+    /// Starts the decoder `decode` for the entry `key` of the track `sid` of the device `identity`.
+    /// The decoders of the same key (another track of that device and source) are retired first:
+    /// one key is written by one decoder only.
+    fn install(
+        &mut self,
+        identity: &str,
+        sid: TrackSid,
+        key: VideoKey,
+        decode: impl FnOnce(VideoChannel, Arc<Shared>) -> JoinHandle<()>,
+    ) {
+        let stale: Vec<(String, TrackSid)> = self
+            .tracks
+            .iter()
+            .filter(|(_, entry)| entry.key == key)
+            .map(|(track, _)| track.clone())
+            .collect();
+        for track in stale {
+            if let Some(entry) = self.tracks.remove(&track) {
+                retire(&self.channel, entry);
+            }
+        }
         let shared = Arc::new(Shared::new());
-        let decoder = tokio::spawn(decode_remote(
-            track,
-            key.clone(),
-            self.frames.clone(),
-            Arc::clone(&shared),
-        ));
+        self.channel.claim(&key, &shared);
+        let decoder = decode(self.channel.clone(), Arc::clone(&shared));
         let entry = RemoteTrackEntry {
             key,
             shared,
             decoder,
         };
         if let Some(previous) = self.tracks.insert((identity.to_owned(), sid), entry) {
-            previous.decoder.abort();
-            close_entry(&previous.key, &self.frames, &previous.shared);
+            retire(&self.channel, previous);
         }
     }
 
     /// Stops decoding the track `sid` of the device `identity`, and removes its entry.
     pub(crate) fn unsubscribe(&mut self, identity: &str, sid: TrackSid) {
         if let Some(entry) = self.tracks.remove(&(identity.to_owned(), sid)) {
-            entry.decoder.abort();
-            close_entry(&entry.key, &self.frames, &entry.shared);
+            retire(&self.channel, entry);
         }
     }
 
@@ -391,20 +470,24 @@ impl RemoteVideos {
             shut(&entry.shared);
             false
         });
-        update(&self.frames, |map| {
-            remove_participant(map, &self.room, identity)
-        });
+        self.channel.remove_participant(&self.room, identity);
     }
+}
+
+/// Stops the decoder of `entry` and removes its entry, when this writer still owns it.
+#[cfg(feature = "calls")]
+fn retire(channel: &VideoChannel, entry: RemoteTrackEntry) {
+    entry.decoder.abort();
+    channel.close(&entry.key, &entry.shared);
 }
 
 #[cfg(feature = "calls")]
 impl Drop for RemoteVideos {
     fn drop(&mut self) {
-        for entry in self.tracks.values() {
-            entry.decoder.abort();
-            shut(&entry.shared);
+        // Each track closes its own entry: the entries of the other writers of the room stay.
+        for (_, entry) in self.tracks.drain() {
+            retire(&self.channel, entry);
         }
-        update(&self.frames, |map| remove_room(map, &self.room));
     }
 }
 
@@ -414,17 +497,18 @@ impl Drop for RemoteVideos {
 async fn decode_remote(
     track: RemoteVideoTrack,
     key: VideoKey,
-    frames: watch::Sender<VideoFrames>,
+    channel: VideoChannel,
     shared: Arc<Shared>,
 ) {
-    let mut stream = NativeVideoStream::new(track.rtc_track(), None);
+    let mut stream = NativeVideoStream::new(track.rtc_track());
     while let Some(frame) = stream.next().await {
         let i420 = frame.buffer.to_i420();
-        write_frame(&key, &frames, &shared, i420_to_vm(&i420));
+        channel.write(&key, &shared, i420_to_vm(&i420));
     }
 }
 
-/// Converts an I420 frame to RGBA8 with packed rows.
+/// Converts an I420 frame to RGBA8 with packed rows. Runs per frame on a runtime thread: move it to
+/// `spawn_blocking` if profiling shows the cost.
 #[cfg(feature = "calls")]
 fn i420_to_vm(i420: &I420Buffer) -> VideoFrameVm {
     let (width, height) = (i420.width(), i420.height());
@@ -469,6 +553,10 @@ mod tests {
             height: 2,
             rgba: Arc::from(vec![0u8; 16]),
         }
+    }
+
+    fn channel() -> VideoChannel {
+        VideoChannel::new(watch::Sender::new(Arc::default()))
     }
 
     #[test]
@@ -523,5 +611,176 @@ mod tests {
         let text = format!("{:?}", frame());
         assert!(text.contains("bytes: 16"), "{text}");
         assert!(!text.contains("0, 0"), "{text}");
+    }
+
+    #[test]
+    fn old_writer_does_not_remove_newer_entry() {
+        let channel = channel();
+        let k = key("!a:localhost", "@alice:localhost:PHONE");
+        let old = Shared::new();
+        let new = Shared::new();
+        channel.claim(&k, &old);
+        assert!(channel.write(&k, &old, frame()));
+        channel.claim(&k, &new);
+        assert!(channel.write(&k, &new, frame()));
+
+        channel.close(&k, &old);
+
+        assert!(channel.frames().borrow().contains_key(&k));
+        channel.close(&k, &new);
+        assert!(!channel.frames().borrow().contains_key(&k));
+    }
+
+    #[test]
+    fn old_writer_frame_is_rejected_after_a_newer_claim() {
+        let channel = channel();
+        let k = key("!a:localhost", "@alice:localhost:PHONE");
+        let old = Shared::new();
+        let new = Shared::new();
+        channel.claim(&k, &old);
+        channel.claim(&k, &new);
+
+        assert!(!channel.write(&k, &old, frame()));
+        assert!(channel.frames().borrow().is_empty());
+        assert!(channel.write(&k, &new, frame()));
+        assert!(channel.frames().borrow().contains_key(&k));
+    }
+
+    #[test]
+    fn closed_writer_writes_no_frame() {
+        let channel = channel();
+        let k = key("!a:localhost", "@alice:localhost:PHONE");
+        let writer = Shared::new();
+        channel.claim(&k, &writer);
+        shut(&writer);
+
+        assert!(!channel.write(&k, &writer, frame()));
+        assert!(channel.frames().borrow().is_empty());
+    }
+
+    #[test]
+    fn writer_ignores_a_key_it_does_not_own() {
+        let channel = channel();
+        let k = key("!a:localhost", "@alice:localhost:PHONE");
+        let writer = Shared::new();
+
+        assert!(!channel.write(&k, &writer, frame()));
+        assert!(channel.frames().borrow().is_empty());
+        channel.claim(&k, &writer);
+        assert!(channel.write(&k, &writer, frame()));
+    }
+
+    #[test]
+    fn clear_room_drops_entries_and_owners_of_that_room() {
+        let channel = channel();
+        let k = key("!a:localhost", "@alice:localhost:PHONE");
+        let writer = Shared::new();
+        channel.claim(&k, &writer);
+        assert!(channel.write(&k, &writer, frame()));
+
+        channel.clear_room(&RoomId::from("!a:localhost"));
+
+        assert!(channel.frames().borrow().is_empty());
+        assert!(channel.owners().is_empty());
+    }
+
+    /// A remote track id for the tests.
+    #[cfg(feature = "calls")]
+    fn track_sid(name: &str) -> TrackSid {
+        name.to_owned().try_into().expect("a track SID")
+    }
+
+    /// Two tracks of one device and source: the second one retires the first decoder, so the key
+    /// has one writer only. Removing the second one leaves no entry and no writer that can write.
+    #[cfg(feature = "calls")]
+    #[tokio::test]
+    async fn remote_resubscribe_retires_old_decoder() {
+        let channel = channel();
+        let identity = "@alice:localhost:PHONE";
+        let k = key("!a:localhost", identity);
+        let mut remote = RemoteVideos::new(RoomId::from("!a:localhost"), channel.clone());
+        let pending = |_: VideoChannel, _: Arc<Shared>| tokio::spawn(std::future::pending::<()>());
+
+        let first = track_sid("TR_first");
+        remote.install(identity, first.clone(), k.clone(), pending);
+        let old = Arc::clone(&remote.tracks[&(identity.to_owned(), first)].shared);
+
+        let second = track_sid("TR_second");
+        remote.install(identity, second.clone(), k.clone(), pending);
+        let new = Arc::clone(&remote.tracks[&(identity.to_owned(), second.clone())].shared);
+
+        assert!(!*old.open.lock().unwrap(), "the old decoder is retired");
+        assert!(
+            !channel.write(&k, &old, frame()),
+            "the old decoder writes nothing"
+        );
+        assert!(channel.write(&k, &new, frame()));
+        assert!(channel.frames().borrow().contains_key(&k));
+
+        remote.unsubscribe(identity, second);
+        assert!(channel.frames().borrow().is_empty());
+        assert!(channel.owners().is_empty());
+        assert!(!channel.write(&k, &old, frame()));
+        assert!(!channel.write(&k, &new, frame()));
+    }
+
+    #[cfg(feature = "calls")]
+    #[test]
+    fn i420_to_vm_converts_known_colors() {
+        // Limited range: luma 16 is black and 235 is white; chroma 128 is neutral.
+        let mut buffer = I420Buffer::new(2, 2);
+        let (y, u, v) = buffer.data_mut();
+        y.fill(16);
+        u.fill(128);
+        v.fill(128);
+        let black = i420_to_vm(&buffer);
+        assert!(
+            black
+                .rgba
+                .chunks(4)
+                .all(|px| px[0] <= 4 && px[1] <= 4 && px[2] <= 4)
+        );
+
+        let mut buffer = I420Buffer::new(2, 2);
+        let (y, u, v) = buffer.data_mut();
+        y.fill(235);
+        u.fill(128);
+        v.fill(128);
+        let white = i420_to_vm(&buffer);
+        assert!(
+            white
+                .rgba
+                .chunks(4)
+                .all(|px| px[0] >= 251 && px[1] >= 251 && px[2] >= 251)
+        );
+    }
+
+    #[cfg(feature = "calls")]
+    #[test]
+    fn i420_to_vm_odd_size() {
+        let buffer = I420Buffer::new(3, 3);
+        let vm = i420_to_vm(&buffer);
+        assert_eq!((vm.width, vm.height), (3, 3));
+        assert_eq!(vm.rgba.len(), 3 * 3 * 4);
+        assert!(frame_is_valid(vm.width, vm.height, vm.rgba.len()));
+    }
+
+    /// The source needs a Tokio runtime, so the test runs in one.
+    #[cfg(feature = "calls")]
+    #[tokio::test]
+    async fn push_to_track_accepts_matching_size() {
+        let source = NativeVideoSource::new(
+            VideoResolution {
+                width: 2,
+                height: 2,
+            },
+            false,
+        );
+        let frame = RgbaFrame {
+            width: 2,
+            height: 2,
+            data: vec![200; 16],
+        };
+        push_to_track(&source, &frame);
     }
 }

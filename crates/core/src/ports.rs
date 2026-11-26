@@ -60,8 +60,9 @@ impl std::fmt::Debug for RgbaFrame {
     }
 }
 
-/// A running camera capture: the capture stops when this is dropped.
-pub struct CameraCapture(pub Box<dyn Send>);
+/// A running camera capture: the capture stops when this is dropped. The guard is `Sync` so that
+/// the futures holding a call (and its captures) by reference stay `Send`.
+pub struct CameraCapture(pub Box<dyn Send + Sync>);
 
 impl std::fmt::Debug for CameraCapture {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -82,6 +83,12 @@ pub trait CameraSource: Send + Sync + 'static {
     ) -> Result<CameraCapture, PortError>;
 }
 
+impl std::fmt::Debug for dyn CameraSource {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("CameraSource")
+    }
+}
+
 /// Runtime configuration injected by `app`.
 #[derive(Clone)]
 pub struct CoreConfig {
@@ -98,8 +105,6 @@ pub struct CoreConfig {
     /// keeps reqwest's defaults: `HTTP_PROXY`, `HTTPS_PROXY` and `NO_PROXY` from the environment,
     /// then the OS proxy settings. An invalid value is logged and ignored.
     pub proxy: Option<String>,
-    /// The cameras for calls; `None` = no camera (builds without the `camera` feature, tests).
-    pub camera: Option<Arc<dyn CameraSource>>,
 }
 
 impl std::fmt::Debug for CoreConfig {

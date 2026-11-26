@@ -1,28 +1,39 @@
 //! The UI's entry point to the core: commands out, small events and list streams in.
 
 use std::collections::BTreeMap;
-use std::sync::Arc;
+use std::fmt;
+use std::sync::{Arc, OnceLock};
 
 use tokio::sync::{broadcast, mpsc, watch};
 
 use super::calls::VideoFrames;
 use super::list::{LIST_CAPACITY, list_channel};
 use super::{Command, Event, ListKey, ListStream, ListSubscription};
+use crate::ports::CameraSource;
 
 /// Capacity of the global event broadcast. A slow subscriber lags instead of blocking.
 pub const EVENT_CAPACITY: usize = 1024;
 
 /// The UI side of the core. Cheap to clone; every clone talks to the same core.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct CoreHandle {
     commands: mpsc::UnboundedSender<Command>,
     events: broadcast::Sender<Event>,
     lists: mpsc::UnboundedSender<ListSubscription>,
     video_frames: watch::Sender<VideoFrames>,
+    /// The camera, set once by the app (see [`CoreHandle::set_camera_source`]).
+    camera: Arc<OnceLock<Arc<dyn CameraSource>>>,
+}
+
+impl fmt::Debug for CoreHandle {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("CoreHandle")
+            .field("camera", &self.camera)
+            .finish_non_exhaustive()
+    }
 }
 
 /// The core side of the channels, consumed by `Core::start` or by a test stub.
-#[derive(Debug)]
 pub struct CoreEndpoint {
     /// Commands sent by the UI.
     pub commands: mpsc::UnboundedReceiver<Command>,
@@ -32,6 +43,16 @@ pub struct CoreEndpoint {
     pub lists: mpsc::UnboundedReceiver<ListSubscription>,
     /// The latest video frames, sent by the core (see [`CoreHandle::video_frames`]).
     pub video_frames: watch::Sender<VideoFrames>,
+    /// The camera set by [`CoreHandle::set_camera_source`]; empty until then.
+    pub camera: Arc<OnceLock<Arc<dyn CameraSource>>>,
+}
+
+impl fmt::Debug for CoreEndpoint {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("CoreEndpoint")
+            .field("camera", &self.camera)
+            .finish_non_exhaustive()
+    }
 }
 
 /// The core has stopped; nothing sent to it will be handled.
@@ -46,19 +67,28 @@ impl CoreHandle {
         let (events, _) = broadcast::channel(EVENT_CAPACITY);
         let (lists, list_rx) = mpsc::unbounded_channel();
         let video_frames = watch::Sender::new(Arc::new(BTreeMap::new()));
+        let camera = Arc::new(OnceLock::new());
         let handle = CoreHandle {
             commands,
             events: events.clone(),
             lists,
             video_frames: video_frames.clone(),
+            camera: Arc::clone(&camera),
         };
         let endpoint = CoreEndpoint {
             commands: command_rx,
             events,
             lists: list_rx,
             video_frames,
+            camera,
         };
         (handle, endpoint)
+    }
+
+    /// Sets the cameras of the core (app wiring: call once, right after start). Calls made
+    /// before it see no camera; a later call is ignored.
+    pub fn set_camera_source(&self, camera: Arc<dyn CameraSource>) {
+        let _ = self.camera.set(camera);
     }
 
     /// Sends a command to the core. Never blocks.
@@ -100,7 +130,8 @@ mod tests {
 
     use super::*;
     use crate::api::calls::{VideoFrameVm, VideoKey, VideoSource};
-    use crate::api::{ListDiff, RequestId, SessionCmd, SessionEvt, SinkState};
+    use crate::api::{ListDiff, RequestId, RoomId, SessionCmd, SessionEvt, SinkState};
+    use crate::ports::{CameraCapture, PortError, RgbaFrame};
 
     #[tokio::test]
     async fn command_round_trips_through_stub_core() {
@@ -202,6 +233,31 @@ mod tests {
 
         assert!(frames.has_changed().unwrap());
         assert_eq!(frames.borrow().get(&key), Some(&frame));
+    }
+
+    /// A camera that refuses every start: only its identity matters here.
+    struct NoCamera;
+
+    impl CameraSource for NoCamera {
+        fn start(
+            &self,
+            _device: Option<&str>,
+            _frames: mpsc::Sender<RgbaFrame>,
+        ) -> Result<CameraCapture, PortError> {
+            Err(PortError::Unavailable("no camera in this test".to_owned()))
+        }
+    }
+
+    #[test]
+    fn set_camera_source_reaches_endpoint() {
+        let (handle, endpoint) = CoreHandle::channel();
+        assert!(endpoint.camera.get().is_none());
+        let camera: Arc<dyn CameraSource> = Arc::new(NoCamera);
+
+        handle.set_camera_source(Arc::clone(&camera));
+
+        let seen = endpoint.camera.get().expect("the camera is set");
+        assert!(Arc::ptr_eq(seen, &camera));
     }
 
     #[tokio::test]

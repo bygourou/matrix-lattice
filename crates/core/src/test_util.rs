@@ -66,7 +66,6 @@ pub fn test_config(dir: &Path) -> CoreConfig {
         secrets: Arc::new(MemorySecrets::default()),
         url_opener: Arc::new(RecordingOpener::default()),
         proxy: None,
-        camera: None,
     }
 }
 

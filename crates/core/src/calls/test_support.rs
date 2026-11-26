@@ -1,5 +1,6 @@
 //! Fixtures shared by the calls tests: a joined room with given state, and membership events.
 
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex as StdMutex, PoisonError};
 use std::time::Duration;
 
@@ -16,19 +17,30 @@ use wiremock::{Mock, ResponseTemplate};
 
 use crate::ports::{CameraCapture, CameraSource, PortError, RgbaFrame};
 
-/// A camera for the tests: every start sends 2x2 frames every 10 ms until its channel closes, and
-/// records the device it was started with. [`FakeCamera::failing`] refuses every start.
+/// A camera for the tests: every start sends 2x2 frames every 10 ms until its capture is dropped,
+/// and records the device it was started with. [`FakeCamera::failing`] refuses every start.
 #[derive(Default)]
 pub(crate) struct FakeCamera {
-    fail: bool,
+    /// The index of the first start that fails (starts count from 0), and every later one.
+    fail_from: Option<usize>,
     devices: StdMutex<Vec<Option<String>>>,
+    /// The captures running now: a capture leaves the count when it is dropped.
+    live: Arc<AtomicUsize>,
+    /// The number of running captures seen by each start, oldest first.
+    live_at_start: StdMutex<Vec<usize>>,
 }
 
 impl FakeCamera {
     /// A camera whose every start fails.
     pub(crate) fn failing() -> Self {
+        Self::failing_after(0)
+    }
+
+    /// A camera whose starts succeed until the `starts`-th one (counted from 0), which fails, and
+    /// so does every later start.
+    pub(crate) fn failing_after(starts: usize) -> Self {
         Self {
-            fail: true,
+            fail_from: Some(starts),
             ..Self::default()
         }
     }
@@ -36,6 +48,14 @@ impl FakeCamera {
     /// The devices the camera was started with, oldest first (`None` is the default camera).
     pub(crate) fn devices(&self) -> Vec<Option<String>> {
         self.devices
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    /// For each start, oldest first, how many captures ran when it started.
+    pub(crate) fn live_at_start(&self) -> Vec<usize> {
+        self.live_at_start
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .clone()
@@ -48,13 +68,19 @@ impl CameraSource for FakeCamera {
         device: Option<&str>,
         frames: mpsc::Sender<RgbaFrame>,
     ) -> Result<CameraCapture, PortError> {
-        self.devices
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .push(device.map(str::to_owned));
-        if self.fail {
+        let index = {
+            let mut devices = self.devices.lock().unwrap_or_else(PoisonError::into_inner);
+            devices.push(device.map(str::to_owned));
+            devices.len() - 1
+        };
+        if self.fail_from.is_some_and(|from| index >= from) {
             return Err(PortError::Failed("the fake camera is unplugged".to_owned()));
         }
+        self.live_at_start
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(self.live.load(Ordering::SeqCst));
+        self.live.fetch_add(1, Ordering::SeqCst);
         let task = tokio::spawn(async move {
             loop {
                 let frame = RgbaFrame {
@@ -68,16 +94,23 @@ impl CameraSource for FakeCamera {
                 tokio::time::sleep(Duration::from_millis(10)).await;
             }
         });
-        Ok(CameraCapture(Box::new(StopOnDrop(task))))
+        Ok(CameraCapture(Box::new(FakeCapture {
+            task,
+            live: Arc::clone(&self.live),
+        })))
     }
 }
 
-/// Aborts the task of a fake capture when the capture is dropped.
-struct StopOnDrop(JoinHandle<()>);
+/// A running fake capture: its task stops, and the count goes down, when it is dropped.
+struct FakeCapture {
+    task: JoinHandle<()>,
+    live: Arc<AtomicUsize>,
+}
 
-impl Drop for StopOnDrop {
+impl Drop for FakeCapture {
     fn drop(&mut self) {
-        self.0.abort();
+        self.task.abort();
+        self.live.fetch_sub(1, Ordering::SeqCst);
     }
 }
 

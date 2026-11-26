@@ -31,22 +31,24 @@ Start with a 1-day spike (8.0) before committing to the rest.
   mute/unmute, noise suppression flag, video frames → iced image texture.
   8.2a DONE: mic published via `PlatformAudio` (Join `mic_muted`), SetMicMuted/LocalMedia, ListAudioDevices,
   SetAudioSettings (devices, in memory), ParticipantChanged/Left, Speakers (`7568893`, merged).
-  NEXT 8.2b: WIP committed unreviewed on `ws/w8-calls` (`7a2690e`: core camera port, `calls/video.rs`,
-  api/ctx/runtime changes). Review 2026-11-26: does NOT compile (`api/handle.rs:187` missing `RoomId` import;
-  unused imports; `set_camera`/`restart_camera` in `call.rs` use `CameraSource` ungated vs `cfg(feature="calls")`).
-  Bugs: `LocalCamera::drop` -> `close_entry(key)` removes the NEW capture's entry on restart/preview swap (remove
-  only if the entry is this writer's); `set_preview` opens a second capture before stopping the first. Gaps: no
-  tests for `i420_to_vm`/`push_to_track`/in-call `set_camera`; camera driven by a new `Join.camera_on` field, not
-  intent Video (document or change); `SetCameraDevice`/`CameraDeviceSet` not in w8-1; platform `NokhwaCamera`
-  and app wiring not started. Plan: (1) core implementer: w8-1 port + watch, camera
-  publish on Join intent Video + `SetCameraOn { request, room, on }` cmd (LocalMediaVm gains `camera_on`,
-  no consumer outside core yet), remote video tracks → `NativeVideoStream` → RGBA (`i420_to_abgr`) into the
-  `VideoFrames` watch, entries removed on unpublish/leave; frame conversion as pure tested helpers. (2) then a
-  platform implementer: `NokhwaCamera` in `platform/src/devices/camera.rs` (own thread, RGBA, stop on drop)
-  + one line in `app/src/main.rs`. Injection question open with W9: `CoreConfig { .. }` is built literally in
-  other lanes' files (search/store.rs, crypto/test_support.rs, extras/{status,gif,features}.rs, test_util.rs),
-  so a new field breaks them; alternatives: W9 adds the field everywhere, or a setter on `CoreEndpoint`.
-  Media notes: plan/sdk-notes/calls.md 378-405.
+  8.2b core (2026-11-26): WIP `7a2690e` made to compile with and without `calls`, review bugs fixed (a capture
+  writer only removes/writes a `VideoKey` it owns; every camera restart drops the old capture before opening the
+  new one, a failed start leaves the camera off + `CameraUnavailable`), tests added (`i420_to_vm_*`,
+  `push_to_track_*`, preview swap). Remote video: I420 → RGBA into the `VideoFrames` watch, removed on
+  unpublish/leave. Media notes: plan/sdk-notes/calls.md 378-405.
+  Decisions: (a) `Join.camera_on` stays separate from `intent`: `intent` is the call type advertised in the
+  membership/notify (audio vs video call), `camera_on` is this device's state (Element Call's lobby lets you join a
+  video call with the camera off). The UI defaults `camera_on = intent == Video`, the lobby toggle overrides it.
+  (b) Camera injection deviates from w8-1: no `CoreConfig.camera` field (it is built literally in 5 other-lane
+  files); instead a slot shared by `CoreHandle`/`CoreEndpoint`, set once by app with
+  `CoreHandle::set_camera_source(Arc<dyn CameraSource>)`, read in core with `CoreCtx::camera()`.
+  (c) `SetCameraDevice`/`CameraDeviceSet` added (not in w8-1, W8-owned api/calls.rs, append-only).
+  (d) `CameraCapture(pub Box<dyn Send + Sync>)` (w8-1 said `dyn Send`): futures hold it across awaits.
+  Gap: in-call `set_camera` publish/unpublish has no unit test (needs a LiveKit server; covered by e2e by hand).
+  **Blocked / needs W9:** `crates/core/src/runtime.rs` (`start_with_shutdown`, ~l.44) must build the ctx with
+  `CoreCtx::with_media(config, endpoint.events.clone(), endpoint.video_frames.clone(), endpoint.camera.clone())`
+  (then drop `CoreCtx::with_video_frames`). Until then the camera set by app does not reach the core (frames
+  watch works). runtime.rs is also not W8-owned for the existing `with_video_frames` lines from the WIP.
   Split approved by W9: 8.2a call audio (core: `livekit::PlatformAudio`, mic publish, mute via
   `LocalTrackPublication`, ADM device list/selection, noise suppression, `LocalMedia` + `Participants` events),
   then 8.2b camera/video (contract request `plan/contract-requests/w8-1.md`, accepted).

@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeSet, HashMap};
 use std::future::Future;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use matrix_sdk::Client;
 use tokio::sync::{OnceCell, broadcast, watch};
@@ -10,8 +10,9 @@ use tokio::task::AbortHandle;
 
 use crate::api::calls::VideoFrames;
 use crate::api::{Area, ErrorKind, Event, EventId, ListSubscription, RequestId, RoomId, UserId};
+use crate::calls::video::VideoChannel;
 use crate::lists::ListRegistry;
-use crate::ports::{CoreConfig, SecretStore, UrlOpener};
+use crate::ports::{CameraSource, CoreConfig, SecretStore, UrlOpener};
 use crate::settings::{SettingsError, SettingsStore};
 use crate::timeline::taps::Attachment;
 
@@ -117,8 +118,11 @@ struct Inner {
     /// The tap handlers attached to the current client, with the late-decryption task (see
     /// `set_client`). Dropping it detaches both. A std `Mutex`: it is only held for a few sync calls.
     tap_guards: Mutex<Option<Attachment>>,
-    /// The latest frame of every video track (calls), sent to the UI through the handle.
-    video_frames: watch::Sender<VideoFrames>,
+    /// The latest frame of every video track (calls), sent to the UI through the handle, with the
+    /// writer that owns each entry.
+    video: VideoChannel,
+    /// The camera for calls and the preview: set once by the app (see `CoreHandle::set_camera_source`).
+    camera: Arc<OnceLock<Arc<dyn CameraSource>>>,
 }
 
 impl Drop for Inner {
@@ -134,23 +138,42 @@ impl Drop for Inner {
 }
 
 impl CoreCtx {
-    /// Builds the context around the core's event sender, with a fresh video frames channel.
+    /// Builds the context around the core's event sender, with fresh video and camera channels.
     pub fn new(config: CoreConfig, events: broadcast::Sender<Event>) -> Self {
-        Self::with_video_frames(config, events, watch::Sender::new(Arc::default()))
+        Self::with_media(
+            config,
+            events,
+            watch::Sender::new(Arc::default()),
+            Arc::default(),
+        )
     }
 
     /// Builds the context around the core's event sender and the video frames channel the handle
-    /// reads (see `CoreHandle::video_frames`).
+    /// reads, without a camera slot: a camera set on the handle does not reach this context. Use
+    /// [`CoreCtx::with_media`] with the endpoint's camera.
     pub fn with_video_frames(
         config: CoreConfig,
         events: broadcast::Sender<Event>,
         video_frames: watch::Sender<VideoFrames>,
     ) -> Self {
+        Self::with_media(config, events, video_frames, Arc::default())
+    }
+
+    /// Builds the context around the core's event sender, the video frames channel the handle
+    /// reads (see `CoreHandle::video_frames`), and the camera slot the handle sets (see
+    /// `CoreHandle::set_camera_source`).
+    pub fn with_media(
+        config: CoreConfig,
+        events: broadcast::Sender<Event>,
+        video_frames: watch::Sender<VideoFrames>,
+        camera: Arc<OnceLock<Arc<dyn CameraSource>>>,
+    ) -> Self {
         Self {
             inner: Arc::new(Inner {
                 config,
                 events,
-                video_frames,
+                video: VideoChannel::new(video_frames),
+                camera,
                 client: watch::Sender::new(None),
                 taps: broadcast::Sender::new(TAP_CAPACITY),
                 lists: ListRegistry::default(),
@@ -163,8 +186,20 @@ impl CoreCtx {
     }
 
     /// The latest video frames: the calls write them, and the handle's receivers read them.
+    #[cfg(test)]
     pub(crate) fn video_frames(&self) -> &watch::Sender<VideoFrames> {
-        &self.inner.video_frames
+        self.inner.video.frames()
+    }
+
+    /// The video channel of the core: the writers of the calls and the preview write through it.
+    pub(crate) fn video_channel(&self) -> VideoChannel {
+        self.inner.video.clone()
+    }
+
+    /// The camera for calls and the preview, once the app has set it; `None` before, or when the
+    /// app sets none.
+    pub(crate) fn camera(&self) -> Option<Arc<dyn CameraSource>> {
+        self.inner.camera.get().cloned()
     }
 
     /// Ports and directories the core was started with.

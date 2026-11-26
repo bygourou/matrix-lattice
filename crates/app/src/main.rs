@@ -150,7 +150,6 @@ fn main() -> anyhow::Result<()> {
         secrets: platform::secrets::system_store(),
         url_opener: Arc::new(SystemOpener),
         proxy,
-        camera: None,
     };
     let (core, shutdown) = Core::start_with_shutdown(config);
     // The UI drops its handle when the window closes. This clone keeps the command channel open

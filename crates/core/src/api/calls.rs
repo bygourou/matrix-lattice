@@ -81,7 +81,9 @@ pub enum CallsCmd {
         on: bool,
     },
     /// Stores the camera device for the later starts (memory only), and restarts a running capture
-    /// (preview or call) on it at once: answered by [`CallsEvt::CameraDeviceSet`].
+    /// (preview or call) on it at once: answered by [`CallsEvt::CameraDeviceSet`]. A restart that
+    /// cannot start leaves that capture off and is answered with `CameraUnavailable`; the device is
+    /// stored anyway.
     SetCameraDevice {
         /// Echoed back in the answer.
         request: RequestId,

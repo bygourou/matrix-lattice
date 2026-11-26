@@ -21,7 +21,6 @@ use matrix_sdk::Client;
 use matrix_sdk::Room;
 use serde_json::{Value, json};
 use tokio::sync::Mutex as AsyncMutex;
-use tokio::sync::watch;
 use tokio::task::JoinHandle;
 use tokio::time::{Instant, MissedTickBehavior, interval_at};
 use tracing::{debug, warn};
@@ -29,15 +28,12 @@ use tracing::{debug, warn};
 #[cfg(feature = "calls")]
 use tokio::sync::mpsc::UnboundedReceiver;
 
-use super::video::{LocalCamera, clear_room};
+use super::video::VideoChannel;
 #[cfg(feature = "calls")]
-use super::video::{RemoteVideos, publish_camera};
-#[cfg(feature = "calls")]
+use super::video::{LocalCamera, RemoteVideos, publish_camera};
 use crate::ports::CameraSource;
 #[cfg(feature = "calls")]
 use livekit::prelude::RemoteTrack;
-#[cfg(feature = "calls")]
-use livekit::prelude::TrackSid;
 #[cfg(feature = "calls")]
 use livekit::prelude::TrackSource;
 
@@ -46,10 +42,12 @@ use crate::api::Area;
 #[cfg(feature = "calls")]
 use crate::api::calls::CallParticipantVm;
 #[cfg(feature = "calls")]
+use crate::api::calls::{VideoKey, VideoSource};
+#[cfg(feature = "calls")]
 use crate::api::{CallsEvt, Event};
 use crate::api::{
     RoomId,
-    calls::{AudioSettings, CallIntent, LocalMediaVm, VideoFrames, VideoKey, VideoSource},
+    calls::{AudioSettings, CallIntent, LocalMediaVm},
 };
 use crate::ctx::CoreCtx;
 
@@ -137,7 +135,7 @@ pub(crate) struct ActiveCall {
     /// The LiveKit identity of this device (`@user:server:DEVICE`), for the video entries.
     identity: String,
     /// The latest-frame channel of the video.
-    frames: watch::Sender<VideoFrames>,
+    frames: VideoChannel,
     presence: Presence,
     #[cfg(feature = "calls")]
     live: livekit::Room,
@@ -176,7 +174,7 @@ impl ActiveCall {
             self.audio = None;
         }
         // The remote tracks end with the watch (their entries too); this clears them now.
-        clear_room(&self.frames, &self.room_id);
+        self.frames.clear_room(&self.room_id);
         Ok(())
     }
 
@@ -218,25 +216,35 @@ impl ActiveCall {
         }
     }
 
-    /// Moves the published camera to `device`: the new capture starts first, and the old one stops
-    /// only then. Does nothing when the camera is off.
-    pub(crate) fn restart_camera(
+    /// Moves the published camera to `device`. The old capture is stopped before the new one starts,
+    /// and the new one feeds the same track. When the new capture cannot start, the camera is off:
+    /// its track is unpublished and the error is returned. Does nothing when the camera is off.
+    pub(crate) async fn restart_camera(
         &mut self,
         port: &Arc<dyn CameraSource>,
         device: Option<&str>,
     ) -> Result<(), CallsError> {
         #[cfg(feature = "calls")]
         {
-            let Some((camera, _)) = self.camera.as_mut() else {
+            let Some((camera, publication)) = self.camera.take() else {
                 return Ok(());
             };
             let key = camera.key().clone();
-            let next = LocalCamera::start(port, device, key, self.frames.clone())?;
-            if let Some(source) = camera.detach() {
-                next.attach(source);
+            let source = camera.detach();
+            drop(camera);
+            match LocalCamera::start(port, device, key, self.frames.clone()) {
+                Ok(next) => {
+                    if let Some(source) = source {
+                        next.attach(source);
+                    }
+                    self.camera = Some((next, publication));
+                    Ok(())
+                }
+                Err(err) => {
+                    self.unpublish(&publication).await;
+                    Err(err)
+                }
             }
-            *camera = next;
-            Ok(())
         }
         #[cfg(not(feature = "calls"))]
         {
@@ -249,15 +257,21 @@ impl ActiveCall {
     #[cfg(feature = "calls")]
     async fn stop_camera(&mut self) {
         if let Some((camera, publication)) = self.camera.take() {
-            if let Err(err) = self
-                .live
-                .local_participant()
-                .unpublish_track(&publication.sid())
-                .await
-            {
-                debug!("cannot unpublish the camera: {err}");
-            }
+            self.unpublish(&publication).await;
             drop(camera);
+        }
+    }
+
+    /// Unpublishes the camera track `publication` from the LiveKit room. A failure is logged.
+    #[cfg(feature = "calls")]
+    async fn unpublish(&self, publication: &LocalTrackPublication) {
+        if let Err(err) = self
+            .live
+            .local_participant()
+            .unpublish_track(&publication.sid())
+            .await
+        {
+            debug!("cannot unpublish the camera: {err}");
         }
     }
 
@@ -666,7 +680,7 @@ pub(crate) async fn start(
             room,
             room_id: room_id.clone(),
             identity: member_id,
-            frames: ctx.video_frames().clone(),
+            frames: ctx.video_channel(),
             presence,
             live,
             #[cfg(feature = "calls")]
@@ -729,7 +743,7 @@ async fn join_camera(
     identity: &str,
     device: Option<&str>,
 ) -> Option<(LocalCamera, LocalTrackPublication)> {
-    let Some(port) = ctx.config().camera.as_ref() else {
+    let Some(port) = ctx.camera() else {
         warn!("no camera: the call starts without video");
         return None;
     };
@@ -738,7 +752,7 @@ async fn join_camera(
         participant: identity.to_owned(),
         source: VideoSource::Camera,
     };
-    match publish_camera(live, port, key, device, ctx.video_frames().clone()).await {
+    match publish_camera(live, &port, key, device, ctx.video_channel()).await {
         Ok(camera) => Some(camera),
         Err(err) => {
             warn!("the call starts without camera: {err}");
@@ -798,7 +812,7 @@ fn spawn_disconnect_watch(
         let mut seen = SeenParticipants::default();
         // The decoders of the remote video tracks: their entries go when this task ends.
         #[cfg(feature = "calls")]
-        let mut videos = RemoteVideos::new(room_id.clone(), ctx.video_frames().clone());
+        let mut videos = RemoteVideos::new(room_id.clone(), ctx.video_channel());
         for participant in &initial {
             seen.refresh(&ctx, &room_id, participant);
         }
