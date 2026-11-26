@@ -28,7 +28,8 @@ block, check-circle-solid, error-solid, explore, help, info-solid, left-panel-cl
 public, reaction, send-solid, shield, sticker, unpin, video-call-solid, voice-call
 
 Added for the user settings tabs (same licence): computer (Icon::Computer, the Desktop tab),
-keyboard (Icon::Keyboard, the Keyboard tab).
+keyboard (Icon::Keyboard, the Keyboard tab). Added for the lightbox: rotate-left and rotate-right
+(Icon::RotateLeft, Icon::RotateRight).
 
 `reaction` is the Icon::Emoji variant (the emoji button glyph); `reaction-add` stays
 Icon::Reaction. The package has no `warning-solid` and no `shield-solid` (`shield` is the only

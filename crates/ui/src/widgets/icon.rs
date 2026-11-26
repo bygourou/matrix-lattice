@@ -123,6 +123,8 @@ icons! {
     Quote => "quote",
     Computer => "computer",
     Keyboard => "keyboard",
+    RotateLeft => "rotate-left",
+    RotateRight => "rotate-right",
 }
 
 /// Handles built so far, one per icon: a handle is built from the bytes once, then cloned.
