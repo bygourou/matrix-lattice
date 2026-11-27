@@ -12,7 +12,7 @@ use lattice_core::Core;
 use lattice_core::api::settings::{
     HARDWARE_ACCELERATION, LANGUAGE, PROXY_URL, SPELL_CHECK, SPELL_CHECK_LANGUAGES,
 };
-use lattice_core::ports::CoreConfig;
+use lattice_core::ports::{AccountSlot, CoreConfig};
 use platform::cli::CliArgs;
 use platform::dialogs::{FileDialogs, SystemDialogs};
 use platform::instance::{Acquired, ForwardedArgs};
@@ -150,6 +150,8 @@ fn main() -> anyhow::Result<()> {
         secrets: platform::secrets::system_store(),
         url_opener: Arc::new(SystemOpener),
         proxy,
+        // One account until W14 phase 4 starts one core per saved account.
+        account: AccountSlot::FirstSaved,
     };
     let (core, shutdown) = Core::start_with_shutdown(config);
     #[cfg(feature = "camera")]
