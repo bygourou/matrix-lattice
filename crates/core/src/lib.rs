@@ -12,6 +12,7 @@ pub mod ctx;
 pub mod lists;
 pub mod ports;
 mod runtime;
+pub mod shared;
 pub mod test_util;
 
 pub mod calls;

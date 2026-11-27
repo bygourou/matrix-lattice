@@ -58,6 +58,8 @@ async fn restore_session(ctx: &CoreCtx, lock: &SessionLock) -> Result<Answer, Se
     let Some((saved, passphrase, store_dir)) = slot_saved(ctx).await? else {
         return Ok(Answer::LoginRequired);
     };
+    // Claimed before the store is opened or erased: refused while another core has the account.
+    let claim = login::claim_account(ctx, &saved.user_id)?;
     // Checked before the store is opened, since opening creates the directory. Without its store
     // the device keys are gone, so the account cannot be used: it is erased.
     if !store_dir.is_dir() {
@@ -85,6 +87,7 @@ async fn restore_session(ctx: &CoreCtx, lock: &SessionLock) -> Result<Answer, Se
     }
 
     ctx.set_client(Some(client.clone()));
+    ctx.set_claim(Some(claim));
     persist_tokens(ctx, &client).await;
     watch(ctx, client, changes, lock.clone());
     Ok(Answer::Restored(account_of(&saved)))
@@ -113,6 +116,8 @@ async fn erase_account(ctx: &CoreCtx, user_id: &str) {
     if let Err(err) = store::erase_at_logout(ctx, user_id, store::ERASE_BACKOFF).await {
         tracing::warn!(error = %err, "erasing the local session failed");
     }
+    // The account is gone: the core no longer holds it.
+    ctx.set_claim(None);
 }
 
 /// Handles `SessionCmd::ReauthPassword`: answers `LoggedIn` or an error.
@@ -149,6 +154,8 @@ async fn reauth_session(
         return Err(SessionError::OidcAccount);
     }
 
+    // Claimed before the store is opened: refused while another core has the account open.
+    let claim = login::claim_account(ctx, &saved.user_id)?;
     let client = open_client(ctx, &saved, &passphrase, &store_dir).await?;
     let changes = client.subscribe_to_session_changes();
     client
@@ -175,6 +182,7 @@ async fn reauth_session(
         return Err(err);
     }
     ctx.set_client(Some(client.clone()));
+    ctx.set_claim(Some(claim));
     watch(ctx, client, changes, lock.clone());
     Ok(account_of(&renewed))
 }

@@ -77,8 +77,8 @@ App
   account; `saved_accounts`. Done: `app/src/main.rs:147` CoreConfig literal still needs `account`. Files: `ports.rs`, `session/{restore,oidc,login,store,mod}.rs`, `lib.rs`,
   `test_util.rs`. Tests: restore_saved_slot_opens_that_account_not_the_first, fresh_slot_answers_login_required_
   without_keyring (counting SecretStore fake), logout_without_client_erases_only_own_account, reauth_uses_slot_account.
-- [ ] 1b Core: `SharedStores` (index/marker lock, shared settings, claim); login and restore claim before erasing
-  or opening. Files: `shared.rs` (new), `ports.rs`, `ctx.rs`, `session/{login,restore,store,error}.rs`, `lib.rs`,
+- [x] 1b Core: `SharedStores` (index/marker lock, shared settings, claim); login and restore claim before erasing
+  or opening. Done: the account-files lock is keyed by data dir (`shared.rs`), so `erase_pending(data_dir)` keeps its signature. Files: `shared.rs` (new), `ports.rs`, `ctx.rs`, `session/{login,restore,store,error}.rs`, `lib.rs`,
   `test_util.rs`. Tests: login_of_open_account_is_refused_and_store_untouched, two_cores_saving_concurrently_keep_
   both_index_entries, settings_written_by_one_core_read_by_another, claim_released_on_logout (two Cores, mock server).
 - [ ] 2a UI plumbing, no behaviour change with N=1: `Accounts`/`Slot`/`AccountKey`, tagged messages, keyed
@@ -107,8 +107,8 @@ Order: 1a → 1b → 2a → 2b → {3, 4} → 6; 5 in parallel.
   background slots subscribe to the room list only; measure in phase 4.
 - SDK store locks: two clients on one store dir corrupt olm state; the 1b claim (before `store::erase`,
   `login.rs:103`) is the only guard.
-- Shared files (`accounts.json`, erase marker, `settings.json`) serialised by SharedStores; media cache assumed safe
-  (check `media/fetch.rs:124` writes via temp + rename).
+- Shared files (`accounts.json`, erase marker, `settings.json`) serialised by SharedStores; media cache checked in 1b:
+  writes go through temp + rename (`media/cache.rs:83` `store`, called by `media/fetch.rs:200`), so two cores are safe.
 - Keyring: 2N items at startup, macOS may prompt per item: restores staggered; Fresh and saved_accounts never touch it.
 - `--profile` stays the isolation unit; keyring keys are not profile-scoped (`platform/src/secrets/mod.rs:28`):
   same user in two profiles shares entries (already true); documented, not fixed in W14.

@@ -7,6 +7,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use crate::api::calls::ScreenSourceInfo;
+use crate::shared::SharedStores;
 
 /// Error from an OS port.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -155,6 +156,9 @@ pub struct CoreConfig {
     /// The saved account this core works on; [`AccountSlot::FirstSaved`] keeps the single-account
     /// behaviour.
     pub account: AccountSlot,
+    /// The stores and account claims every core of the process shares: build one with
+    /// [`SharedStores::new`] and clone it into each core's config.
+    pub shared: SharedStores,
 }
 
 impl std::fmt::Debug for CoreConfig {

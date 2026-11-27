@@ -8,6 +8,7 @@ use crate::api::session::{Account, Password};
 use crate::api::{Area, DeviceId, Event, RequestId, SessionEvt, UserId};
 use crate::ctx::CoreCtx;
 use crate::ports::AccountSlot;
+use crate::shared::AccountClaim;
 
 use super::SessionError;
 use super::SessionLock;
@@ -92,6 +93,17 @@ pub(super) async fn install_login(
     }
 }
 
+/// Claims `user_id` for this core before its store is opened or erased. The core's own claim is
+/// dropped first (a soft logout keeps it, and the core may log in to its account again). Refused
+/// with [`SessionError::AccountOpen`] when another core of the process has the account open.
+pub(super) fn claim_account(ctx: &CoreCtx, user_id: &str) -> Result<AccountClaim, SessionError> {
+    ctx.set_claim(None);
+    ctx.config()
+        .shared
+        .claim(user_id)
+        .ok_or(SessionError::AccountOpen)
+}
+
 /// Saves the session of a fresh login and opens the persistent client of the account.
 /// On failure, what was saved for the account is erased again.
 async fn store_session(
@@ -101,6 +113,9 @@ async fn store_session(
     let saved = store::saved_from_client(login_client)?;
     let session = login_client.session().ok_or(SessionError::NotLoggedIn)?;
 
+    // Claimed before the erase: if the account is open in another core, this login is refused
+    // (the new device is revoked by `install_login`) and its store stays as it is.
+    let claim = claim_account(ctx, &saved.user_id)?;
     // A login always creates a new device, so any store left for this account is stale.
     store::erase(ctx, &saved.user_id).await?;
     let passphrase = store::new_passphrase();
@@ -111,6 +126,7 @@ async fn store_session(
             if let Err(err) = store::forget_pending_erase(&ctx.config().data_dir, &dir).await {
                 tracing::warn!(error = %err, "updating the pending-erase marker failed");
             }
+            ctx.set_claim(Some(claim));
             Ok((client, account_of(&saved)))
         }
         Err(err) => {
@@ -167,6 +183,8 @@ async fn logout_with_backoff(request: RequestId, ctx: &CoreCtx, backoff: &[Durat
         Some(client) => logout_client(client, ctx, backoff).await,
         None => erase_saved_accounts(ctx, backoff).await,
     }
+    // The account is erased (or was never open here): the core no longer holds it.
+    ctx.set_claim(None);
     ctx.emit(Event::Session(SessionEvt::LoggedOut {
         request: Some(request),
     }));
@@ -262,6 +280,7 @@ mod tests {
     use crate::ctx::AreaHandler;
     use crate::ports::{AccountSlot, CoreConfig, SecretStore};
     use crate::session::SessionHandler;
+    use crate::shared::SharedStores;
     use crate::test_util::{self, await_event};
 
     const TIMEOUT: Duration = Duration::from_secs(5);
@@ -748,5 +767,101 @@ mod tests {
         .unwrap();
         assert_eq!(pending, vec![store_dir.clone()]);
         store::tests::unlock_dir(&locked);
+    }
+
+    /// A core context on the process stores `shared`, under `dir`, with its event receiver.
+    fn ctx_on(
+        dir: &std::path::Path,
+        shared: &SharedStores,
+    ) -> (CoreCtx, broadcast::Receiver<Event>) {
+        let (events, rx) = broadcast::channel(64);
+        let config = CoreConfig {
+            shared: shared.clone(),
+            ..test_util::test_config(dir)
+        };
+        (CoreCtx::new(config, events), rx)
+    }
+
+    #[tokio::test]
+    async fn login_of_open_account_is_refused_and_store_untouched() {
+        let server = server_with_login().await;
+        // Only the refused login's new device is revoked.
+        expect_logout(&server, 1).await;
+        let dir = tempfile::tempdir().unwrap();
+        let shared = SharedStores::new(&dir.path().join("data"));
+        let (first, mut first_rx) = ctx_on(dir.path(), &shared);
+        let account = login(&first, &mut first_rx, &server).await;
+        let user = account.user_id.as_str().to_owned();
+        let data = first.config().data_dir.clone();
+        let session_before = first.secrets().get(&format!("{user}/session")).unwrap();
+        let index_before = tokio::fs::read(data.join("accounts.json")).await.unwrap();
+
+        let (second, mut second_rx) = ctx_on(dir.path(), &shared);
+        let request = RequestId::next();
+        SessionHandler::default()
+            .handle(login_cmd(request, &server, "secret"), &second)
+            .await;
+        let got = await_event(
+            &mut second_rx,
+            TIMEOUT,
+            |evt| matches!(evt, Event::Error { request: Some(r), .. } if *r == request),
+        )
+        .await;
+
+        assert_eq!(
+            got,
+            Some(Event::Error {
+                area: Area::Session,
+                request: Some(request),
+                kind: ErrorKind::Other("account already open".to_owned()),
+            })
+        );
+        assert!(second.client().is_none());
+        assert!(first.client().is_some());
+        assert_eq!(
+            first.secrets().get(&format!("{user}/session")).unwrap(),
+            session_before
+        );
+        assert_eq!(
+            tokio::fs::read(data.join("accounts.json")).await.unwrap(),
+            index_before
+        );
+        assert!(store::store_dir(&data, &user).is_dir());
+    }
+
+    #[tokio::test]
+    async fn claim_released_on_logout() {
+        // The refused login's device, then the logout of the first core.
+        let server = server_with_login().await;
+        expect_logout(&server, 2).await;
+        let dir = tempfile::tempdir().unwrap();
+        let shared = SharedStores::new(&dir.path().join("data"));
+        let (first, mut first_rx) = ctx_on(dir.path(), &shared);
+        login(&first, &mut first_rx, &server).await;
+        let (second, mut second_rx) = ctx_on(dir.path(), &shared);
+        let refused = RequestId::next();
+        SessionHandler::default()
+            .handle(login_cmd(refused, &server, "secret"), &second)
+            .await;
+        let got = await_event(
+            &mut second_rx,
+            TIMEOUT,
+            |evt| matches!(evt, Event::Error { request: Some(r), .. } if *r == refused),
+        )
+        .await;
+        assert!(got.is_some());
+
+        let request = RequestId::next();
+        SessionHandler::default()
+            .handle(SessionCmd::Logout { request }, &first)
+            .await;
+        let got = await_event(&mut first_rx, TIMEOUT, |evt| {
+            matches!(evt, Event::Session(SessionEvt::LoggedOut { request: Some(r) }) if *r == request)
+        })
+        .await;
+        assert!(got.is_some());
+
+        login(&second, &mut second_rx, &server).await;
+        assert!(second.client().is_some());
     }
 }

@@ -11,6 +11,7 @@ use tokio::sync::broadcast::{self, error::RecvError};
 
 use crate::api::Event;
 use crate::ports::{AccountSlot, CoreConfig, PortError, SecretStore, UrlOpener};
+use crate::shared::SharedStores;
 
 /// In-memory [`SecretStore`] for tests; never touches a real keyring.
 #[derive(Debug, Default)]
@@ -89,10 +90,14 @@ impl UrlOpener for RecordingOpener {
     }
 }
 
-/// Builds a [`CoreConfig`] under `dir` (`dir/data`, `dir/cache`) with fresh fakes.
+/// Builds a [`CoreConfig`] under `dir` (`dir/data`, `dir/cache`) with fresh fakes and fresh
+/// [`SharedStores`]. To put two cores of one test on the same stores, clone the `shared` of one
+/// config into the other: `CoreConfig { shared: first.shared.clone(), ..test_config(dir) }`.
 pub fn test_config(dir: &Path) -> CoreConfig {
+    let data_dir = dir.join("data");
     CoreConfig {
-        data_dir: dir.join("data"),
+        shared: SharedStores::new(&data_dir),
+        data_dir,
         cache_dir: dir.join("cache"),
         secrets: Arc::new(MemorySecrets::default()),
         url_opener: Arc::new(RecordingOpener::default()),

@@ -147,6 +147,7 @@ pub(super) async fn saved_user_ids(ctx: &CoreCtx) -> Result<Vec<String>, Session
 }
 
 /// Replaces the account index. Writes a temporary file first, so a crash never leaves half an index.
+/// The caller holds the account files lock (see `shared::lock_account_files`) around its read.
 async fn write_index(data_dir: &Path, entries: &[IndexEntry]) -> Result<(), SessionError> {
     tokio::fs::create_dir_all(data_dir).await?;
     let tmp = data_dir.join(format!("{INDEX_FILE}.tmp"));
@@ -175,6 +176,7 @@ pub(super) async fn save(
     .await?;
 
     let data_dir = &ctx.config().data_dir;
+    let _files = crate::shared::lock_account_files(data_dir).await;
     let mut entries = read_index(data_dir).await?;
     entries.retain(|entry| entry.user_id != session.user_id);
     entries.push(IndexEntry {
@@ -350,6 +352,7 @@ pub(super) async fn erase_dir_with_retry(dir: &Path, backoff: &[Duration]) -> io
 /// `<data_dir>/accounts/` are erased; other paths are dropped from the marker with a warning.
 /// Called before any store is opened (login, restore).
 pub async fn erase_pending(data_dir: &Path) {
+    let _files = crate::shared::lock_account_files(data_dir).await;
     let dirs = match read_pending_erase(data_dir).await {
         Ok(dirs) => dirs,
         Err(err) if err.kind() == io::ErrorKind::InvalidData => {
@@ -445,6 +448,7 @@ async fn read_pending_for_rewrite(data_dir: &Path) -> io::Result<Vec<PathBuf>> {
 /// If the marker cannot be written the dir stays, but its store passphrase is already gone from
 /// the keyring, so it stays encrypted.
 async fn record_pending_erase(data_dir: &Path, dir: &Path) -> io::Result<()> {
+    let _files = crate::shared::lock_account_files(data_dir).await;
     let mut dirs = read_pending_for_rewrite(data_dir).await?;
     if !dirs.iter().any(|known| known == dir) {
         dirs.push(dir.to_path_buf());
@@ -455,6 +459,7 @@ async fn record_pending_erase(data_dir: &Path, dir: &Path) -> io::Result<()> {
 /// Drops `dir` from the pending-erase marker: the store is live again (login), so a later
 /// [`erase_pending`] must not remove it.
 pub(super) async fn forget_pending_erase(data_dir: &Path, dir: &Path) -> io::Result<()> {
+    let _files = crate::shared::lock_account_files(data_dir).await;
     let mut dirs = read_pending_for_rewrite(data_dir).await?;
     let before = dirs.len();
     dirs.retain(|known| known.as_path() != dir);
@@ -466,6 +471,7 @@ pub(super) async fn forget_pending_erase(data_dir: &Path, dir: &Path) -> io::Res
 
 /// Drops `user_id` from the index, writing it only when the entry was there.
 async fn remove_from_index(data_dir: &Path, user_id: &str) -> Result<(), SessionError> {
+    let _files = crate::shared::lock_account_files(data_dir).await;
     let mut entries = read_index(data_dir).await?;
     let before = entries.len();
     entries.retain(|entry| entry.user_id != user_id);
@@ -1085,5 +1091,48 @@ pub(in crate::session) mod tests {
         assert_eq!(saved.access_token, "access-secret");
         assert_eq!(saved.refresh_token.as_deref(), Some("refresh-secret"));
         assert_eq!(saved.oauth_client_id.as_deref(), Some("client-1"));
+    }
+
+    /// Saves `SAVES` accounts from one core, as a login does, without the store directories.
+    async fn save_all(ctx: CoreCtx, prefix: &'static str) {
+        const SAVES: usize = 20;
+        for i in 0..SAVES {
+            let user_id = format!("@{prefix}{i}:example.org");
+            save(&ctx, &sample(&user_id), "pass").await.unwrap();
+        }
+    }
+
+    /// Two cores of one process (same data dir, shared stores) save at once: every index entry
+    /// survives, since each read-modify-write of the index holds the account files lock.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn two_cores_saving_concurrently_keep_both_index_entries() {
+        let dir = tempfile::tempdir().unwrap();
+        let first = ctx_in(dir.path());
+        let (events, _) = broadcast::channel(8);
+        let second = CoreCtx::new(
+            CoreConfig {
+                shared: first.config().shared.clone(),
+                ..test_config(dir.path())
+            },
+            events,
+        );
+
+        let alice = tokio::spawn(save_all(first.clone(), "alice"));
+        let bob = tokio::spawn(save_all(second, "bob"));
+        alice.await.unwrap();
+        bob.await.unwrap();
+
+        let mut ids = saved_accounts(&dir.path().join("data"));
+        ids.sort();
+        let mut want: Vec<String> = (0..20)
+            .flat_map(|i| {
+                [
+                    format!("@alice{i}:example.org"),
+                    format!("@bob{i}:example.org"),
+                ]
+            })
+            .collect();
+        want.sort();
+        assert_eq!(ids, want);
     }
 }

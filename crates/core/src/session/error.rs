@@ -24,6 +24,10 @@ pub enum SessionError {
     /// A login was requested while a session is already active.
     #[error("already logged in")]
     AlreadyLoggedIn,
+    /// The account is open in another core of this process: its store is in use, so it is not
+    /// opened or erased again.
+    #[error("account already open")]
+    AccountOpen,
     /// The browser login was not finished in time.
     #[error("login timed out")]
     LoginTimedOut,
@@ -128,6 +132,7 @@ impl SessionError {
             }
             Self::Login(err) | Self::Sdk(err) => sdk_kind(err),
             Self::AlreadyLoggedIn => ErrorKind::Other("already logged in".to_owned()),
+            Self::AccountOpen => ErrorKind::Other("account already open".to_owned()),
             Self::PasswordAuthUnsupported => {
                 ErrorKind::Other("password auth not offered".to_owned())
             }
@@ -262,6 +267,14 @@ mod tests {
         ))));
 
         assert_eq!(err.kind(), ErrorKind::Forbidden);
+    }
+
+    #[test]
+    fn account_open_maps_to_other() {
+        assert_eq!(
+            SessionError::AccountOpen.kind(),
+            ErrorKind::Other("account already open".to_owned())
+        );
     }
 
     #[test]

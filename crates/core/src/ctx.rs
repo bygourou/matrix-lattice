@@ -5,7 +5,7 @@ use std::future::Future;
 use std::sync::{Arc, Mutex, OnceLock};
 
 use matrix_sdk::Client;
-use tokio::sync::{OnceCell, broadcast, watch};
+use tokio::sync::{broadcast, watch};
 use tokio::task::AbortHandle;
 
 use crate::api::calls::VideoFrames;
@@ -14,6 +14,7 @@ use crate::calls::video::VideoChannel;
 use crate::lists::ListRegistry;
 use crate::ports::{CameraSource, CoreConfig, ScreenSource, SecretStore, UrlOpener};
 use crate::settings::{SettingsError, SettingsStore};
+use crate::shared::AccountClaim;
 use crate::timeline::taps::Attachment;
 
 /// Capacity of the internal taps broadcast.
@@ -111,8 +112,8 @@ struct Inner {
     taps: broadcast::Sender<Tap>,
     lists: ListRegistry,
     tasks: Mutex<HashMap<&'static str, AbortHandle>>,
-    /// Device settings, opened on first use from `<data_dir>/settings.json`.
-    settings: OnceCell<Arc<SettingsStore>>,
+    /// The account this core holds open, from login or restore until logout (see `shared`).
+    claim: Mutex<Option<AccountClaim>>,
     /// Rooms hidden by the user (W10 hide room).
     hidden_rooms: watch::Sender<Arc<BTreeSet<RoomId>>>,
     /// The tap handlers attached to the current client, with the late-decryption task (see
@@ -172,7 +173,7 @@ impl CoreCtx {
                 taps: broadcast::Sender::new(TAP_CAPACITY),
                 lists: ListRegistry::default(),
                 tasks: Mutex::default(),
-                settings: OnceCell::new(),
+                claim: Mutex::default(),
                 hidden_rooms: watch::Sender::new(Arc::default()),
                 tap_guards: Mutex::default(),
             }),
@@ -211,21 +212,24 @@ impl CoreCtx {
         &self.inner.config.secrets
     }
 
-    /// The settings store, opened on first use in a blocking task. A failed open is
-    /// retried on the next call.
+    /// The device settings store, shared by every core of the process (see `SharedStores`).
     pub async fn settings(&self) -> Result<Arc<SettingsStore>, SettingsError> {
-        let store = self
-            .inner
-            .settings
-            .get_or_try_init(|| async {
-                let path = self.config().data_dir.join(crate::settings::FILE_NAME);
-                tokio::task::spawn_blocking(move || SettingsStore::open(path))
-                    .await
-                    .map_err(crate::settings::task_failed)?
-                    .map(Arc::new)
-            })
-            .await?;
-        Ok(Arc::clone(store))
+        self.config().shared.settings().await
+    }
+
+    /// Sets (or with `None` releases) the account claim of this core. Replacing it releases the
+    /// previous claim. Only the session area calls it.
+    pub(crate) fn set_claim(&self, claim: Option<AccountClaim>) {
+        let previous = {
+            let mut slot = self
+                .inner
+                .claim
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            std::mem::replace(&mut *slot, claim)
+        };
+        // Released after the lock: the claim's own lock is a different one.
+        drop(previous);
     }
 
     /// The URL opener port.
@@ -327,11 +331,13 @@ impl CoreCtx {
     /// Aborts every registered task and detaches the tap handlers. Called by the dispatch
     /// loop when the core stops. The tap handlers hold `CoreCtx` clones and the client holds
     /// the handlers, so they must go here too: otherwise they would keep the core alive.
+    /// A stopped core also releases its account claim, so another core may open the account.
     pub fn abort_all_tasks(&self) {
         for (_, task) in self.tasks().drain() {
             task.abort();
         }
         *self.tap_guards() = None;
+        self.set_claim(None);
     }
 
     /// Aborts and forgets the task registered under `key`, if any.

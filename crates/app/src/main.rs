@@ -13,6 +13,7 @@ use lattice_core::api::settings::{
     HARDWARE_ACCELERATION, LANGUAGE, PROXY_URL, SPELL_CHECK, SPELL_CHECK_LANGUAGES,
 };
 use lattice_core::ports::{AccountSlot, CoreConfig};
+use lattice_core::shared::SharedStores;
 use platform::cli::CliArgs;
 use platform::dialogs::{FileDialogs, SystemDialogs};
 use platform::instance::{Acquired, ForwardedArgs};
@@ -145,6 +146,8 @@ fn main() -> anyhow::Result<()> {
     // each use: read before the data dir moves into the core.
     let (audio_supported, start_recording, play_audio) = audio::audio(paths.data_dir.clone());
     let config = CoreConfig {
+        // Built before the data dir moves into the config below.
+        shared: SharedStores::new(&paths.data_dir),
         data_dir: paths.data_dir,
         cache_dir: paths.cache_dir,
         secrets: platform::secrets::system_store(),
