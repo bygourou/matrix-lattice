@@ -24,6 +24,7 @@ use ui::widgets::rich_text::parse;
 
 use crate::fixtures::screens::room_tiles as fixtures;
 use crate::fixtures::widgets::rich_text::emoji_picture;
+use crate::harness;
 use crate::registry::{Page, PageMsg, PageView};
 
 /// The page, with fixtures `messages` (text, formatted text, emote, notice, picture, file,
@@ -143,6 +144,10 @@ fn build(fixture: &str) -> Box<dyn PageView> {
 
 /// The page of `fixture`, with the tile state of its rows and the extensions `ext`.
 fn tiles_page(fixture: &str, ext: Extensions) -> TilesPage {
+    // The sync masks the creator's name while the streamer flag is process-wide: a `_streamer`
+    // render of another test may have it on right now. Hold the render lock while the rows are
+    // synced, so no render of another test sees the flag mid-way.
+    let _serial = harness::serial();
     let items = fixtures::items(fixture);
     let room = RoomId::from("!room:example.org");
     let mut state = tiles::State::default();
@@ -342,7 +347,6 @@ mod tests {
     use ui::extensions::{Extension, TileTarget};
 
     use super::*;
-    use crate::harness;
     use ui::theme::{Tokens, set_active};
 
     /// A tile overlay that draws `OVERLAY` for every target.
