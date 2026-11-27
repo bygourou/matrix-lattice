@@ -19,7 +19,11 @@ search-index = [
     "dep:matrix-sdk-search",
 ]
 # Group calls through LiveKit / MatrixRTC (W8), D12: off by default.
-calls = ["dep:livekit", "dep:getrandom"]
+calls = [
+    "dep:livekit",
+    "dep:getrandom",
+    "matrix-sdk/experimental-send-custom-to-device",
+]
 # Legacy 1:1 VoIP over `m.call.*` (W8.6).
 voip-legacy = ["dep:webrtc"]
 
