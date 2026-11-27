@@ -1,7 +1,8 @@
 //! Notifications on Windows, through WinRT toasts. Notifications are attributed to the
 //! app through the AUMID `brand::APP_ID`, which must match the Start menu shortcut made
 //! by the installer. A click on the toast body is routed back to the app only with that
-//! AUMID registered; the click watcher then calls `on_click` with the room id.
+//! AUMID registered; the click watcher then calls `on_click` with the click payload. The
+//! account label goes on the toast's second line (its subtitle slot).
 
 use std::sync::Arc;
 
@@ -9,11 +10,11 @@ use lattice_core::ports::PortError;
 use notify_rust::NotificationResponse;
 
 use super::watchers::Watchers;
-use super::{Dnd, Notification, Notifier, base_notification};
+use super::{Dnd, Notification, Notifier, account_subtitle, base_notification, click_payload};
 
 /// Shows notifications as Windows toasts.
 ///
-/// `on_click` receives the `room_id` of a notification the user clicked.
+/// `on_click` receives the click payload of a notification the user clicked.
 pub struct DesktopNotifier {
     on_click: Arc<dyn Fn(String) + Send + Sync>,
     dnd: Dnd,
@@ -22,7 +23,7 @@ pub struct DesktopNotifier {
 }
 
 impl DesktopNotifier {
-    /// Creates a notifier. `on_click` is called with the room id when the user clicks
+    /// Creates a notifier. `on_click` is called with the click payload when the user clicks
     /// the notification.
     pub fn new(on_click: impl Fn(String) + Send + Sync + 'static) -> Self {
         Self {
@@ -40,6 +41,10 @@ impl Notifier for DesktopNotifier {
         }
         let mut note = base_notification(n);
         note.app_id(brand::APP_ID);
+        if let Some(subtitle) = account_subtitle(n) {
+            note.subtitle(&subtitle);
+        }
+        let payload = click_payload(n.account_id.as_deref(), &n.room_id);
         let handle = note
             .show()
             .map_err(|err| PortError::Failed(format!("cannot show notification: {err}")))?;
@@ -51,7 +56,6 @@ impl Notifier for DesktopNotifier {
             ),
             Some(slot) => {
                 let on_click = Arc::clone(&self.on_click);
-                let room_id = n.room_id.clone();
                 let spawned = std::thread::Builder::new()
                     .name("lattice-notification".to_owned())
                     .spawn(move || {
@@ -59,7 +63,7 @@ impl Notifier for DesktopNotifier {
                         // Windows, so the typed response is used instead.
                         let waited = handle.wait_for_response(|response: &NotificationResponse| {
                             if response.is_default_action() {
-                                on_click(room_id);
+                                on_click(payload);
                             }
                         });
                         if let Err(err) = waited {

@@ -13,11 +13,11 @@ use std::sync::Arc;
 use lattice_core::ports::PortError;
 
 use super::watchers::Watchers;
-use super::{Dnd, Notification, Notifier, base_notification};
+use super::{Dnd, Notification, Notifier, account_subtitle, base_notification, click_payload};
 
 /// Shows notifications through the macOS notification centre.
 ///
-/// `on_click` receives the `room_id` of a notification the user clicked.
+/// `on_click` receives the click payload of a notification the user clicked.
 pub struct DesktopNotifier {
     on_click: Arc<dyn Fn(String) + Send + Sync>,
     dnd: Dnd,
@@ -26,7 +26,7 @@ pub struct DesktopNotifier {
 }
 
 impl DesktopNotifier {
-    /// Creates a notifier. `on_click` is called with the room id when the user clicks
+    /// Creates a notifier. `on_click` is called with the click payload when the user clicks
     /// the notification.
     pub fn new(on_click: impl Fn(String) + Send + Sync + 'static) -> Self {
         Self {
@@ -44,7 +44,11 @@ impl Notifier for DesktopNotifier {
         }
         // The button is what makes notify-rust wait for a click: see the module doc.
         let mut note = base_notification(n);
+        if let Some(subtitle) = account_subtitle(n) {
+            note.subtitle(&subtitle);
+        }
         note.action("default", "Open");
+        let payload = click_payload(n.account_id.as_deref(), &n.room_id);
 
         let handle = note
             .show()
@@ -66,13 +70,12 @@ impl Notifier for DesktopNotifier {
             }
             Some(slot) => {
                 let on_click = Arc::clone(&self.on_click);
-                let room_id = n.room_id.clone();
                 let spawned = std::thread::Builder::new()
                     .name("lattice-notification".to_owned())
                     .spawn(move || {
                         handle.wait_for_action(|action| {
                             if action == "default" {
-                                on_click(room_id);
+                                on_click(payload);
                             }
                         });
                         drop(slot);
