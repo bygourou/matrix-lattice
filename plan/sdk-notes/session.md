@@ -1,5 +1,11 @@
 # matrix-sdk 0.19.1 / matrix-sdk-ui 0.19.1 — used by W1
 
+**Contents** (line ranges in this file):
+- 9-13 intro  ·  14-96 Client construction and stores
+- 98-174 Password, SSO and registration (native Matrix auth)  ·  176-231 OAuth 2.0 / OIDC (MAS)
+- 233-281 Profile, account, devices  ·  283-292 Presence (task 1.14, F47)
+- 294-305 Pitfalls  ·  307-317 Test support (`src/test_utils/mocks/mod.rs`, feature `testing`, `lib.rs:108`)
+
 Sources: `~/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/matrix-sdk-0.19.1/` (locations below are `src/...` relative to it). Ruma: `ruma-client-api-0.25.2`, `ruma-common-0.20.2`.
 
 Feature flags that matter (`Cargo.toml`): `e2e-encryption` (gates `login_with_qr_code`, `with_encryption_settings`), `sqlite` (gates `sqlite_store`), `sso-login` (gates `login_sso`), `qrcode` (implies `e2e-encryption`), `testing` (gates `test_utils`, `lib.rs:108`). OAuth is always compiled in 0.19.

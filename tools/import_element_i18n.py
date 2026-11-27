@@ -22,21 +22,43 @@ Matching is by English text, never by key:
   id. Their ids must be English messages of the same <ws> file, otherwise they are dropped with a
   warning.
 
-Usage: tools/import_element_i18n.py [--check]
-  --check   write nothing; exit 1 if an output (an .ftl file or langs.rs) would change.
+reference/ is read from this checkout, or else from the main checkout (the parent of git's common
+dir), so a worktree needs no symlink.
+
+Usage: tools/import_element_i18n.py [--check] [-v]
+  --check    write nothing; exit 1 if an output (an .ftl file or langs.rs) would change.
+             Prints one line; with -v, the per-language table and the list of changed files.
+  -v         verbose: the full report (always printed when writing).
 """
 
 import argparse
 import json
 import re
+import subprocess
 import sys
 from collections import Counter
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+
+
+def reference_root():
+    """reference/ of this checkout, else the one of the main checkout (git's common dir's parent)."""
+    if (ROOT / "reference").is_dir():
+        return ROOT / "reference"
+    try:
+        common = subprocess.run(
+            ["git", "rev-parse", "--git-common-dir"],
+            cwd=ROOT, capture_output=True, text=True, check=True,
+        ).stdout.strip()
+    except (OSError, subprocess.CalledProcessError):
+        return ROOT / "reference"
+    return (ROOT / common).resolve().parent / "reference"
+
+
 EN_DIR = ROOT / "i18n" / "en"
 MANUAL_DIR = ROOT / "i18n" / "_manual"
-ELEMENT_DIR = ROOT / "reference" / "element-web" / "apps" / "web" / "src" / "i18n" / "strings"
+ELEMENT_DIR = reference_root() / "element-web" / "apps" / "web" / "src" / "i18n" / "strings"
 ELEMENT_EN = "en_EN.json"
 LANGS_RS = ROOT / "crates" / "ui" / "src" / "i18n" / "langs.rs"
 LANGS_RS_REL = "crates/ui/src/i18n/langs.rs"
@@ -741,6 +763,9 @@ def main():
     parser.add_argument(
         "--check", action="store_true", help="write nothing; exit 1 if an output would change"
     )
+    parser.add_argument(
+        "-v", "--verbose", action="store_true", help="with --check: print the full report"
+    )
     args = parser.parse_args()
 
     def warn(text):
@@ -759,6 +784,13 @@ def main():
             changed.append(rel)
     stale = stale_files(set(outputs))
     differs = changed + [path.relative_to(ROOT).as_posix() + " (stale)" for path in stale]
+
+    if args.check and not args.verbose:
+        if differs:
+            print(f"i18n: {len(differs)} of {len(outputs)} outputs would change (-v lists them)")
+            return 1
+        print(f"i18n: up to date ({len(outputs)} outputs, {len(summary)} languages)")
+        return 0
 
     print(f"English messages: {total} ({', '.join(ws_names)})")
     print("tag      matched  emitted  from manual")

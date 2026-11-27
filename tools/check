@@ -1,8 +1,12 @@
 #!/usr/bin/env bash
 # Compact check for agents: fmt (formats the crate and lists what changed), clippy, tests.
-# One line when green.
-# Usage: tools/check -p <crate> [test-filter] [--target <triple>] [--features <f,..>]
-#   --target: clippy only. --features: e.g. audio, video (code behind them is not built otherwise).
+# One line when green, with the seconds each step took.
+# Usage: tools/check -p <crate> [test-filter] [--ship | --features <f,..>] [--target <triple>]
+#   --ship: the features that ship by default for the crate, so the code the default build
+#           skips gets checked too: core calls,search-index; ui video; platform tray,audio,
+#           camera,screen-capture; app its own defaults (no flag). Other crates: defaults.
+#   --features: any features instead (e.g. audio, video). Not together with --ship.
+#   --target: clippy only (tests not run).
 # Full output: target/check/<crate>.log (grep it, don't cat it). Formatting: cargo fmt -p <crate>
 # rewrites the crate's files and the result names them ("formatted: a.rs b.rs").
 # The whole check runs under one build slot (tools/cargo --exec), so clippy and test
@@ -11,26 +15,39 @@ set -uo pipefail
 self="$(cd "$(dirname "$0")" && pwd)/$(basename "$0")"
 orig=("$@")
 cd "$(dirname "$0")/.."
-crate=""; filter=""; target=""; features=""
+crate=""; filter=""; target=""; features=""; ship=0
 while [ $# -gt 0 ]; do
   case "$1" in
     -p) crate="$2"; shift 2 ;;
     --target) target="$2"; shift 2 ;;
     --features) features="$2"; shift 2 ;;
+    --ship) ship=1; shift ;;
     *) filter="$1"; shift ;;
   esac
 done
-[ -n "$crate" ] || { echo "usage: tools/check -p <crate> [filter] [--target <triple>] [--features <f,..>]"; exit 2; }
+[ -n "$crate" ] || { echo "usage: tools/check -p <crate> [filter] [--ship | --features <f,..>] [--target <triple>]"; exit 2; }
+if [ "$ship" = 1 ]; then
+  [ -z "$features" ] || { echo "tools/check: --ship and --features are exclusive"; exit 2; }
+  case "$crate" in
+    core) features=calls,search-index ;;
+    ui) features=video ;;
+    platform) features=tray,audio,camera,screen-capture ;;
+  esac
+fi
 if [ "${LATTICE_SLOT_HELD:-}" != 1 ]; then exec tools/cargo --exec "$self" "${orig[@]}"; fi
 mkdir -p target/check; log="target/check/$crate${target:+-$target}${features:+-${features//,/-}}.log"; : > "$log"
 
-# Files that rustfmt would change are listed first ("Diff in <path> at line N:"), then rewritten.
-changed=$(cargo fmt -p "$crate" --check 2>>"$log" | sed -n 's/^Diff in \(.*\):[0-9]*:$/\1/p' | sort -u)
+# fmt runs once: snapshot the crate's .rs hashes, rewrite, and name the files whose hash changed.
+src_snapshot() { find "crates/$crate" -name '*.rs' -exec sha1sum {} + | sort -k2; }
+t0=$SECONDS
+before=$(src_snapshot)
 if ! cargo fmt -p "$crate" >>"$log" 2>&1; then
   echo "FAIL fmt ($crate):"; grep -E '^error' "$log" | head -10
   exit 1
 fi
-[ -n "$changed" ] && echo "formatted: $(echo "$changed" | sed "s|^$PWD/||" | tr '\n' ' ' | sed 's/ $//')"
+changed=$(diff <(echo "$before") <(src_snapshot) | sed -n 's/^> [0-9a-f]\+ \+//p')
+t_fmt=$((SECONDS - t0))
+[ -n "$changed" ] && echo "formatted: $(echo "$changed" | tr '\n' ' ' | sed 's/ $//')"
 
 if { [ "$crate" = ui ] || [ "$crate" = gallery ]; } && grep -rnE 'Color::from_rgb|Color::from_rgba|Color::from_rgb8|Color::new\(|#[0-9a-fA-F]{6}\b' crates/ui/src crates/gallery/src --include=*.rs \
      | grep -v '^crates/ui/src/theme/' | head -5 | grep . ; then
@@ -39,21 +56,29 @@ fi
 
 tflag=(); [ -n "$target" ] && tflag=(--target "$target")
 fflag=(); [ -n "$features" ] && fflag=(--features "$features")
+t0=$SECONDS
 if ! tools/cargo clippy --locked -p "$crate" --all-targets "${tflag[@]}" "${fflag[@]}" --message-format=short -q -- -D warnings >>"$log" 2>&1; then
   echo "FAIL clippy ($crate):"
   grep -E '^(error|warning)|^[^ ]+\.rs:[0-9]+|^tools/cargo:' "$log" | grep -v '^error: could not compile' | head -30
   exit 1
 fi
-if [ -n "$target" ]; then echo "OK fmt clippy ($crate, $target; tests not run)"; exit 0; fi
+t_clippy=$((SECONDS - t0))
+if [ -n "$target" ]; then
+  echo "time: fmt ${t_fmt}s clippy ${t_clippy}s" >>"$log"
+  echo "OK fmt ${t_fmt}s clippy ${t_clippy}s ($crate, $target; tests not run)"; exit 0
+fi
 
+t0=$SECONDS
 if ! tools/cargo test --locked -p "$crate" "${fflag[@]}" -q ${filter:+"$filter"} >>"$log" 2>&1; then
   echo "FAIL test ($crate):"
   grep -E "^test .* FAILED$|panicked at|^error(\[|:)" "$log" | head -15
   awk '/^---- .* stdout ----$/{n=12} n-->0' "$log" | head -40
   exit 1
 fi
+t_test=$((SECONDS - t0))
 passed=$(grep -oE '[0-9]+ passed' "$log" | awk '{s+=$1} END{print s+0}')
 if [ -n "$filter" ] && [ "$passed" -eq 0 ]; then
   echo "FAIL test ($crate): no test matched '$filter'"; exit 1
 fi
-echo "OK fmt clippy test ($crate${features:+ +$features}${filter:+, filter $filter}: $passed passed)"
+echo "time: fmt ${t_fmt}s clippy ${t_clippy}s test ${t_test}s" >>"$log"
+echo "OK fmt ${t_fmt}s clippy ${t_clippy}s test ${t_test}s ($crate${features:+ +$features}${filter:+, filter $filter}: $passed passed)"

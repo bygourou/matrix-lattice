@@ -1,25 +1,24 @@
 # Open points and backlog (W9, 2026-11-26)
 
 Main includes: W10 mods 6.1 to 6.11, W11 UX pass 3 (3a, 3b batch 1, batch 2 lanes: lightbox rotate icons,
-streamer masking, narrow room header), W8 up to 8.2a + 8.3-A, W12 splits (app.rs, composer, extras, room, spaces).
+streamer masking, narrow room header), W8 8.2b, 8.3, 8.4, 8.5 (8.6 optional, open), W12 splits (app.rs, composer, extras, room, spaces).
 
 ## Next dispatch candidates
-1. W8 8.2b camera/video: WIP committed unreviewed on `ws/w8-calls` (`7a2690e`, worktree `~/Desktop/lattice-w8`);
-   review, finish, merge. Then 8.3-B E2EE, 8.4 call UI, 8.5/8.6.
+1. W8: manual tests by Em (`plan/W8-calls.md`), the camera self-ending capture gap, then 8.6 legacy VoIP (optional).
 2. W11: batch 2 leftovers:
    header "D…" at 1024x700 with the right panel open (recheck at runtime; narrow-width call buttons now hide
-   below 440 px), room row pin/move-to-space (`room_list/context_menu.rs`), chat export (scope undecided).
+   below 440 px), room row pin/move-to-space (`room_list/context_menu.rs`), chat export (committed on `ws/w11-notifications` `acf1172`, not on main; scope in D32).
 3. W12 next splits (largest ui files): `right_panel/mod.rs`, `room/tiles/mod.rs`, `room/actions.rs`,
    `dialogs/start_dm.rs`, `extras/themes.rs`. Core files over 2.5k lines (`timeline/registry.rs`, `timeline/poll.rs`,
    `extras/store.rs`) are candidates too.
-4. Close the 6.7b leftovers (composer pills, gallery variants), then bigger items (multi-account, chat export).
+4. Close the 6.7b leftovers (composer pills, gallery variants), then bigger items (multi-account: D33).
 
 ## Decisions needed from Em
 - Scheduled send (client-side, only fires while the app runs?).
-- Chat export scope; APP_URL; GStreamer codec licensing; live-location warning wording; minisign-verify before an update channel.
+- APP_URL; GStreamer codec licensing; live-location warning wording; minisign-verify before an update channel.
 
 ## Known gaps
-- Calls: no call UI before 8.4; a muted room still rings; ring after a gappy sync ends only at expiry (<= 120 s); laptop sleep > 20 s drops membership. 8.2a: NS/AEC/AGC always on (livekit 0.10 desktop has no software toggle, no setting); audio device choice in memory only; device `None` mid-call keeps the current device; listing devices outside a call opens the ADM; participant change detection untested (feature-gated, needs a LiveKit seam).
+- Calls: a muted room still rings; ring after a gappy sync ends only at expiry (<= 120 s); laptop sleep > 20 s drops membership. 8.2a: NS/AEC/AGC always on (livekit 0.10 desktop has no software toggle, no setting); audio device choice in memory only; device `None` mid-call keeps the current device; listing devices outside a call opens the ADM; participant change detection untested (feature-gated, needs a LiveKit seam).
 - Chat effects send plain emoji (core cannot send custom msgtypes); no reduced-motion setting; effect commands missing from autocomplete (in /help since `5001be8`).
 - Quote in rich mode inserts plain "> " text (no blockquote helper).
 - `widgets/autocomplete/view.rs` imports `screens::extras::streamer` (widget depending on a screen module); move the helper to a neutral module as was done for `message_ref.rs`.
@@ -36,14 +35,14 @@ streamer masking, narrow room header), W8 up to 8.2a + 8.3-A, W12 splits (app.rs
 - Mark all as read (6.9): per-room 30 s timeout untested. Mute for a time (6.8): gallery has no room-menu entries. Ghost mode (6.3): a request-less Features push during a pending toggle can flap presence once.
 
 ## Risks
-- Flaky gallery test: room_tiles::state_shows_the_room_events still fails ~1 run in 4 in parallel (summary row drawn 1px high, 'Alice created and configured the room.' missing); passes single-threaded. Rendering tests are serialised (`harness::serial()`, 7d73ba8) and the streamer leak is fixed, so suspect animation timing (Instant::now when no frame arrived): try reduced motion during gallery renders.
-- Build cost: calls build 13 min, 3.3 GB peak; two slots, 4 jobs each; exit 137 means lower jobs to 3.
+- Flaky gallery test `room_tiles::state_shows_the_room_events` (failed ~1 run in 4 in parallel): fixed in `9ba6a5c` (the streamer flag was read during sync outside `harness::serial()`). Not yet confirmed by 20 repeated runs (W13 T13).
+- Build cost: calls build 13 min, 3.3 GB peak; two slots, 8 jobs each (`0c4b44d`); exit 137 means lower the job count.
 - Worktree git metadata is read-only for W9: each session merges main itself. Auto-gc fails on commit (harmless; run `git -C ~/Desktop/element-rust gc` outside the sandbox).
 - Element Call wire format drift: rerun the headless probe after upgrading Element Web.
-- Feature lane process: one writer at a time on the ui crate (a core-only agent may run alongside if it adds no fields to existing api types); implementers run filtered tests only, the orchestrator runs core/ui/gallery once per batch after merging main (`--features video` when video code changed); after any ftl change run `python3 tools/import_element_i18n.py` and require `--check` exit 0.
+- Feature lane process: one writer at a time on the ui crate (a core-only agent may run alongside if it adds no fields to existing api types); implementers run filtered tests only; the orchestrator runs the full check per touched crate once per batch after merging main (`--features video` when video code changed). i18n: `docs/rules/ui.md`.
 
 ## Manual tests owed (Em)
-Ghost mode; clean URLs; anonymise uploads; blur media; streamer mode (right panel, search, autocomplete, reply banner); mute for a time (restart while muted); mark all as read (ghost on = private receipts); text replace; link previews; message layouts (group/IRC/bubble, live, restart, threads); expand code, pill avatars; chat effects (/confetti etc.); /invite check, edit Save/Cancel, receipts hover, voice download; Quote, lightbox rotate/forward, remove with reason. Calls: after 8.4.
+Ghost mode; clean URLs; anonymise uploads; blur media; streamer mode (right panel, search, autocomplete, reply banner); mute for a time (restart while muted); mark all as read (ghost on = private receipts); text replace; link previews; message layouts (group/IRC/bubble, live, restart, threads); expand code, pill avatars; chat effects (/confetti etc.); /invite check, edit Save/Cancel, receipts hover, voice download; Quote, lightbox rotate/forward, remove with reason. Calls: see `plan/W8-calls.md`.
 
 ## Carried over from the retired W0-W9 task files
 Audited against the code; everything else in those files was done.

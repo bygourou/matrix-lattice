@@ -1,5 +1,14 @@
 # matrix-sdk 0.19.1 / matrix-sdk-ui 0.19.1 — used by W2
 
+**Contents** (line ranges in this file):
+- 12-27 intro  ·  28-42 Sync (matrix-sdk-ui `src/sync_service.rs`)
+- 44-62 Room list (matrix-sdk-ui `src/room_list_service/`)  ·  64-90 Room list filters (re-exports in `room_list_service/filters/mod.rs`, lines 87-104)
+- 92-120 Room info (matrix-sdk `src/room/`, matrix-sdk-base `src/room/`)  ·  122-135 Members and power levels (matrix-sdk `src/room/`)
+- 137-154 Room settings, pins, reports (matrix-sdk `src/room/`)  ·  156-162 Notification modes, two calls only (2.13; full coverage in `notifications.md`)
+- 164-176 Create, join, directory (matrix-sdk `src/client/mod.rs`)  ·  178-200 Spaces (matrix-sdk-ui `src/spaces/`)
+- 202-211 Special care: how the room list streams work  ·  213-225 Pitfalls
+- 227-243 Test support (matrix-sdk `src/test_utils/mocks/mod.rs`, signatures only)
+
 Scope: sync, room list, room actions, create/join/directory, members, room settings, pins, reports, spaces. Room notification modes (2.13) are covered here only by the two `NotificationSettings` calls; account rules (2.17) are in `notifications.md`.
 
 Conventions:

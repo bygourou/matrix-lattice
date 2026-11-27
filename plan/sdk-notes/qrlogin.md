@@ -1,5 +1,10 @@
 # QR login (MSC4108), matrix-sdk 0.19.1, for F67
 
+**Contents** (line ranges in this file):
+- 8-12 intro  ·  13-24 New device (logs in)
+- 26-35 Existing device (grants)  ·  37-40 QR data and image
+- 42-43 Our code
+
 Paths relative to `matrix-sdk-0.19.1/src/authentication/oauth/`. Feature `qrcode` is already on (root Cargo.toml:23).
 Needs: homeserver rendezvous (`/_matrix/client/unstable/org.matrix.msc4108/rendezvous`) and MAS with `device_authorization_grant`
 (`login.rs:392`, `NoDeviceAuthorizationEndpoint` mod.rs:1118). Not usable on a password-only server. MSC4388 QRs are rejected

@@ -58,6 +58,7 @@ decision to W9 (or ask Em).
   `tools/install-deps` installs their system libraries (developers and CI, one script), and
   packaging bundles the runtimes (Flatpak runtime GStreamer, GStreamer in the Windows and
   macOS installers), so users install nothing. Calls stay off (W9, 2026-11-19).
+  Superseded in part by D32: calls and search-index are on by default now.
 - **D13** Builds: `sccache` shared across worktrees, `mold` linker on Linux (W0.1
   `.cargo/config.toml`). A shared `CARGO_TARGET_DIR` is forbidden: it serialises agents.
 - **D14** References pinned: element-web commit `2bde9ff` (develop, 2026-11-04),

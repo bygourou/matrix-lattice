@@ -12,13 +12,13 @@ name = "lattice_core"
 
 [features]
 default = []
-# Encrypted local search index (W4.11, matrix-sdk-search), D12: off by default.
+# Encrypted local search index (W4.11, matrix-sdk-search), D12: off by default in core; app enables it (D32).
 search-index = [
     "matrix-sdk/experimental-search",
     "matrix-sdk-ui/experimental-search",
     "dep:matrix-sdk-search",
 ]
-# Group calls through LiveKit / MatrixRTC (W8), D12: off by default.
+# Group calls through LiveKit / MatrixRTC (W8), D12: off by default in core; app enables it (D32).
 calls = [
     "dep:livekit",
     "dep:getrandom",

@@ -11,9 +11,8 @@ You get one brief. It is the whole task: do it, nothing else.
    `tools/ui-dump` is the text view.
 2. Write the code and the tests the brief asks for, in the files it lists. Copy the
    patterns of the reference slice (see `docs/rules/core.md`) and the neighbouring code.
-3. Run `tools/check -p <crate> <filter>` until it prints `OK` (builds queue on the
-   machine-wide build slots: write all the code and tests first, then check; fix every reported
-   error before checking again). For UI, also
+3. Run `tools/check -p <crate> <filter>` until it prints `OK` (build slots: `docs/testing.md`;
+   write all the code and tests first, then check; fix every reported error before checking again). For UI, also
    `tools/ui-dump <page>` and compare with the brief.
 4. Report, in ≤ 15 lines: files changed, what each change does, check result, anything
    not done or unsure.
@@ -25,5 +24,5 @@ Stop and report instead of improvising when:
 - the brief contradicts itself, a rule or `docs/decisions.md`;
 - the same check fails 3 times for a reason you don't understand.
 
-Never: commit, change `Cargo.toml`, silence a lint with `#[allow]` without saying so in
+Never: change `Cargo.toml`, silence a lint with `#[allow]` without saying so in
 your report, delete or weaken a test to make it pass, add a TODO instead of doing the job.

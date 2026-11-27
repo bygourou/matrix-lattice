@@ -1,5 +1,15 @@
 # matrix-sdk 0.19.1 — used by W4
 
+**Contents** (line ranges in this file):
+- 13-17 intro  ·  18-28 Naming collisions (read first)
+- 30-48 Status and settings (4.1, 4.2)  ·  50-61 Cross-signing bootstrap and reset (4.2, 4.3)
+- 63-87 Recovery (4.4)  ·  89-107 Backups (4.5)
+- 109-136 Verification: requests (4.6)  ·  138-162 Verification: SAS (4.7)
+- 164-178 Verification: QR (4.8)  ·  180-202 Identities and trust (4.9)
+- 204-221 UTD classification (4.10)  ·  223-230 Key export and import (4.13)
+- 232-255 Dehydrated devices (only if W4 lists them)  ·  257-262 Secret storage (used by 4.4 and dehydrated devices)
+- 264-276 Pitfalls  ·  278-295 Test support
+
 Source paths are relative to `~/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/`.
 `Result<T>` in matrix-sdk is `Result<T, matrix_sdk::Error>`. Paths: `matrix_sdk::...`,
 `matrix_sdk::ruma::...` (ruma re-export), `matrix_sdk_ui::...` (timeline and UTD hook).
