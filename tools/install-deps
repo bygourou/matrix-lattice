@@ -5,7 +5,8 @@
 #   tools/install-deps          install (asks sudo for the package manager)
 #   tools/install-deps --print  only print the command for this machine
 #   tools/install-deps --calls  also the group-call toolchain (W8, `calls` feature, off by default):
-#                               clang >= 21 for livekit's webrtc-sys, libva for hardware encode
+#                               clang >= 21 for livekit's webrtc-sys, libva for hardware encode,
+#                               PipeWire dev headers for screen share (xcap)
 set -euo pipefail
 
 print_only=false calls=false
@@ -27,7 +28,7 @@ case "$(uname -s)" in
         libasound2-dev
         libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev
         gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-libav)
-      $calls && pkgs+=(libva-dev)
+      $calls && pkgs+=(libva-dev libpipewire-0.3-dev)
       # A third-party repository failing (e.g. a renamed PPA) must not stop the install.
       $print_only || run sudo apt-get update || echo "apt-get update reported errors (see above); continuing" >&2
       run sudo apt-get install -y "${pkgs[@]}"
@@ -40,12 +41,12 @@ case "$(uname -s)" in
         libsecret-devel gtk3-devel libayatana-appindicator-gtk3-devel libxdo-devel \
         alsa-lib-devel opus-devel gstreamer1-devel gstreamer1-plugins-base-devel \
         gstreamer1-plugins-good gstreamer1-plugins-bad-free gstreamer1-libav
-      $calls && run sudo dnf install -y clang libva-devel  # needs clang >= 21 (Fedora 43+)
+      $calls && run sudo dnf install -y clang libva-devel pipewire-devel  # needs clang >= 21 (Fedora 43+)
     elif [[ $like == *" arch "* ]]; then
       run sudo pacman -S --needed --noconfirm pkgconf cmake mold libxkbcommon dbus libsecret \
         gtk3 libayatana-appindicator xdotool alsa-lib opus gstreamer gst-plugins-base \
         gst-plugins-good gst-plugins-bad gst-libav
-      $calls && run sudo pacman -S --needed --noconfirm clang libva
+      $calls && run sudo pacman -S --needed --noconfirm clang libva libpipewire
     else
       echo "Unknown distribution '${ID:-?}': install the equivalents of the Debian list in CONTRIBUTING.md." >&2
       exit 1

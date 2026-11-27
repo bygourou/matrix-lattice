@@ -81,17 +81,16 @@ Start with a 1-day spike (8.0) before committing to the rest.
   over the shell in `app/view.rs` when a joined call's room is not open (body → `ReturnToCall`, mic, leave).
   Gaps: no visual check of PiP placement; PiP is the first joined call only; grid tiles show camera only (screenshare
   shown only for the spotlight focus/PiP).
-  Next: 8.5 screen share.
+  Next: 8.6 (optional).
   Manual (Em): header Video → lobby shows your camera; switch camera/mic, toggle camera off/on, Cancel (camera light off); Video → Join → in call with the chosen media.
   Manual 8.4d (Em): in a 3+ person call, toggle Spotlight, click a tile to pin/unpin; open another room → PiP bottom-right, mic/leave work, click → back to the call.
   Manual 8.4c (Em): from Element, call a DM with Lattice → toast + ringtone; Decline stops it (Element sees decline); call again → Join opens the lobby; × silences; caller hangs up → toast goes.
-- [ ] **8.5 Screen share** (M4) — core + UI DONE (2026-11-27): port `ScreenSource` (`ListScreenSources`,
+- [x] **8.5 Screen share** (M4) — DONE (2026-11-27): port `ScreenSource` (`ListScreenSources`,
   `SetScreenShare`, `LocalMediaVm.screen_sharing`), `LocalScreen`/`publish_screen` (screencast, `TrackSource::Screenshare`),
   share stops on leave, on failure and when the capture ends; in-call "Share screen" picker (screens/windows), own share
   in the self tile. Platform `XcapScreen` (`platform/src/devices/screen.rs`, monitors via xcap video recorder, windows
-  polled at 10 fps) + app wiring behind feature `screen-capture` are written but NOT compiled:
-  **Blocked / needs W9:** `libpipewire-0.3-dev` missing on the dev machine (libspa-sys); add it to `tools/install-deps`
-  and build `-p platform --features screen-capture`, then `-p app --features calls,screen-capture`.
+  polled at 10 fps) + app wiring behind feature `screen-capture`.
+  Built 2026-11-27 (`libpipewire-0.3-dev` in `tools/install-deps --calls`; app `calls` now enables `screen-capture`).
   Gaps: camera has the same self-ending capture gap; no share control in the PiP; Wayland window list is empty-ish
   (xcap: not fully supported).
   Manual 8.5 (Em): in a call, Share screen → pick a monitor → Element sees it; Stop sharing; pick a window.

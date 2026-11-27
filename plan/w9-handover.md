@@ -23,10 +23,8 @@ Use this file to resume the lead (W9) role after a context reset. Backlog: `plan
 - Fixed `crates/platform/tests/packaging.rs`, which looked for `release.yml` in the wrong place. It now reads `.github/workflows/release.yml`.
 
 ## Next
-1. W8: 8.4 done. 8.5 screen share merged (core + UI green); platform `XcapScreen` unbuilt until `libpipewire-0.3-dev`
-   is installed (Em, sudo) and added to `tools/install-deps`; then build `-p platform --features screen-capture`.
-   Then tick 8.2/8.5, and 8.6 legacy VoIP (optional).
-   Read the gaps and Em's manual tests in `plan/W8-calls.md`.
+1. W8: 8.4 and 8.5 done and built (`calls` enables `screen-capture`; PipeWire in install-deps). Next: manual
+   tests by Em (plan/W8-calls.md), the camera self-ending capture gap, then 8.6 legacy VoIP (optional).
 2. W11: Notifications panel already existed in the right panel; the dead `screens/notifications` stub was removed
    (`4615723`). W11 leftovers: batch 2 items in open-points.
 3. (done) Flaky gallery test fixed in `9ba6a5c`: the streamer flag was read during sync outside `harness::serial()`.

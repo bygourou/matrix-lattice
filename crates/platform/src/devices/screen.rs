@@ -15,7 +15,7 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, sync_channel};
 use std::time::Duration;
 
 use lattice_core::api::calls::{ScreenSourceInfo, ScreenSourceKind};
-use lattice_core::ports::{PortError, RgbaFrame, ScreenCapture, ScreenSource};
+use lattice_core::ports::{CameraCapture, PortError, RgbaFrame, ScreenCapture, ScreenSource};
 use tokio::sync::mpsc::error::TrySendError;
 use xcap::{Frame, Monitor, VideoRecorder, Window};
 
@@ -80,7 +80,7 @@ impl ScreenSource for XcapScreen {
             })
             .map_err(|err| PortError::Failed(format!("cannot start the screen thread: {err}")))?;
         match opened_rx.recv_timeout(OPEN_TIMEOUT) {
-            Ok(Ok(())) => Ok(ScreenCapture(Box::new(StopGuard(stop)))),
+            Ok(Ok(())) => Ok(CameraCapture(Box::new(StopGuard(stop)))),
             Ok(Err(message)) => Err(PortError::Failed(message)),
             Err(RecvTimeoutError::Timeout) => {
                 stop.store(true, Ordering::Release);
@@ -407,7 +407,7 @@ mod tests {
     #[test]
     fn stop_guard_sets_the_flag_on_drop() {
         let stop = Arc::new(AtomicBool::new(false));
-        let guard = ScreenCapture(Box::new(StopGuard(Arc::clone(&stop))));
+        let guard = CameraCapture(Box::new(StopGuard(Arc::clone(&stop))));
         assert!(!stop.load(Ordering::Acquire));
         drop(guard);
         assert!(stop.load(Ordering::Acquire));
