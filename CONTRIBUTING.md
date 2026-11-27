@@ -51,7 +51,8 @@ features need more:
 | `camera` | `libv4l-dev libclang-dev` |
 | `screen-capture` | `libpipewire-0.3-dev libxcb1-dev libclang-dev` |
 | `video` (`ui`) | `libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev` + playback plugins `gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-libav` |
-| `calls` (`core`) | downloads a prebuilt libwebrtc at build time |
+| `calls` (`core`), on by default (D32) | clang >= 21 (apt.llvm.org on Ubuntu 24.04), `libva-dev`; downloads a prebuilt libwebrtc at build time; enables `camera` and `screen-capture` |
+| `search-index` (`core`), on by default (D32) | none |
 
 Keyring (Secret Service) and notifications go through `zbus` (pure Rust) and need no
 dev package. CI (`.github/workflows/ci.yml`) runs `tools/install-deps` on every OS and clippy with

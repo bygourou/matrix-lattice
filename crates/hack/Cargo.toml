@@ -10,62 +10,91 @@ publish.workspace = true
 # Members take it as a dev-dependency only, so release builds never see these features.
 # `ui` adds the UI stack (ui, gallery, app); core and platform leave it off.
 [features]
-ui = ["dep:iced_graphics", "dep:iced_renderer"]
+ui = ["dep:iced_graphics", "dep:iced_renderer", "dep:khronos-egl", "dep:ordered-float"]
 
 [target.'cfg(target_os = "linux")'.dependencies]
-bytemuck = { version = "=1.25.2", default-features = false, features = ["aarch64_simd", "bytemuck_derive", "derive", "extern_crate_alloc", "min_const_generics", "wasm_simd"] }
+aho-corasick = { version = "=1.1.5", default-features = false, features = ["default", "perf-literal", "std"] }
+async-compression = { version = "=0.4.52", default-features = false, features = ["deflate", "futures-io", "gzip", "tokio"] }
+block-buffer = { version = "=0.12.1", default-features = false, features = ["zeroize"] }
+bytemuck = { version = "=1.25.2", default-features = false, features = ["aarch64_simd", "align_offset", "bytemuck_derive", "derive", "extern_crate_alloc", "min_const_generics", "wasm_simd"] }
+byteorder = { version = "=1.5.0", default-features = false, features = ["default", "std"] }
 cbc = { version = "=0.2.1", default-features = false, features = ["alloc", "block-padding", "default"] }
+chrono = { version = "=0.4.45", default-features = false, features = ["alloc", "clock", "default", "iana-time-zone", "js-sys", "now", "oldtime", "serde", "std", "wasm-bindgen", "wasmbind", "winapi", "windows-link"] }
+compression-codecs = { version = "=0.4.47", default-features = false, features = ["deflate", "flate2", "gzip", "memchr"] }
 crossbeam-utils = { version = "=0.8.23", default-features = false, features = ["default", "std"] }
+deranged = { version = "=0.5.9", default-features = false, features = ["default", "serde"] }
+digest = { version = "=0.11.3", default-features = false, features = ["alloc", "block-api", "default", "mac", "oid", "rand_core", "zeroize"] }
+foldhash = { version = "=0.2.0", default-features = false, features = ["std"] }
 futures = { version = "=0.3.34", default-features = false, features = ["alloc", "async-await", "default", "executor", "futures-executor", "std", "thread-pool"] }
 futures-channel = { version = "=0.3.34", default-features = false, features = ["alloc", "default", "futures-sink", "sink", "std"] }
 futures-executor = { version = "=0.3.34", default-features = false, features = ["default", "std", "thread-pool"] }
 futures-io = { version = "=0.3.34", default-features = false, features = ["default", "std"] }
 futures-util = { version = "=0.3.34", default-features = false, features = ["alloc", "async-await", "async-await-macro", "channel", "default", "futures-channel", "futures-io", "futures-macro", "futures-sink", "io", "memchr", "sink", "slab", "std"] }
+getrandom_0_2 = { package = "getrandom", version = "=0.2.17", default-features = false, features = ["js", "js-sys", "rdrand", "std", "wasm-bindgen"] }
+getrandom_0_3 = { package = "getrandom", version = "=0.3.4", default-features = false, features = ["std"] }
 half = { version = "=2.7.1", default-features = false, features = ["alloc", "default", "num-traits", "std"] }
+hashbrown = { version = "=0.16.1", default-features = false, features = ["allocator-api2", "default", "default-hasher", "equivalent", "inline-more", "raw-entry"] }
+hmac = { version = "=0.13.0", default-features = false, features = ["zeroize"] }
 hyper = { version = "=1.12.0", default-features = false, features = ["client", "default", "full", "http1", "http2", "server"] }
+hyper-rustls = { version = "=0.27.10", default-features = false, features = ["aws-lc-rs", "http1", "http2", "native-tokio", "ring", "rustls-native-certs", "tls12"] }
 image = { version = "=0.25.10", default-features = false, features = ["avif", "bmp", "dds", "default", "default-formats", "exr", "ff", "gif", "hdr", "ico", "jpeg", "png", "pnm", "qoi", "rayon", "tga", "tiff", "webp"] }
 itertools = { version = "=0.15.0", default-features = false, features = ["default", "use_alloc", "use_std"] }
 libc = { version = "=0.2.191", default-features = false, features = ["default", "extra_traits", "std"] }
 linux-raw-sys = { version = "=0.12.1", default-features = false, features = ["auxvec", "elf", "errno", "general", "if_ether", "ioctl", "net", "netlink", "no_std", "prctl", "system", "xdp"] }
 log = { version = "=0.4.35", default-features = false, features = ["alloc", "std"] }
-matrix-sdk = { version = "=0.19.1", default-features = false, features = ["assert_matches2", "automatic-room-key-forwarding", "default", "e2e-encryption", "local-server", "matrix-sdk-test", "qrcode", "rustls-aws-lc-rs", "sqlite", "sso-login", "testing", "wiremock"] }
-matrix-sdk-base = { version = "=0.19.1", default-features = false, features = ["automatic-room-key-forwarding", "default", "e2e-encryption", "qrcode", "testing"] }
-matrix-sdk-crypto = { version = "=0.19.1", default-features = false, features = ["automatic-room-key-forwarding", "default", "matrix-sdk-test", "qrcode", "testing"] }
+lru = { version = "=0.16.4", default-features = false, features = ["default", "hashbrown"] }
+matrix-sdk = { version = "=0.19.1", default-features = false, features = ["assert_matches2", "automatic-room-key-forwarding", "default", "e2e-encryption", "experimental-search", "experimental-send-custom-to-device", "local-server", "matrix-sdk-search", "matrix-sdk-test", "qrcode", "rustls-aws-lc-rs", "sqlite", "sso-login", "testing", "wiremock"] }
+matrix-sdk-base = { version = "=0.19.1", default-features = false, features = ["automatic-room-key-forwarding", "default", "e2e-encryption", "experimental-send-custom-to-device", "qrcode", "testing"] }
+matrix-sdk-crypto = { version = "=0.19.1", default-features = false, features = ["automatic-room-key-forwarding", "default", "experimental-send-custom-to-device", "matrix-sdk-test", "qrcode", "testing"] }
 matrix-sdk-sqlite = { version = "=0.19.1", default-features = false, features = ["crypto-store", "event-cache-store", "media-store", "state-store", "testing"] }
+matrix-sdk-ui = { version = "=0.19.1", default-features = false, features = ["default", "experimental-search", "rustls-aws-lc-rs"] }
 num-complex = { version = "=0.4.6", default-features = false, features = ["bytemuck", "default", "std"] }
 num-integer = { version = "=0.1.47", default-features = false, features = ["default", "i128", "std"] }
 num-rational = { version = "=0.4.2", default-features = false, features = ["default", "num-bigint", "num-bigint-std", "std"] }
 num-traits = { version = "=0.2.19", default-features = false, features = ["default", "i128", "libm", "std"] }
+os_info = { version = "=3.15.0", default-features = false, features = ["default", "serde"] }
 pbkdf2 = { version = "=0.13.0", default-features = false, features = ["default", "hmac"] }
+rand_core = { version = "=0.9.5", default-features = false, features = ["os_rng", "std"] }
 raw-window-handle = { version = "=0.6.2", default-features = false, features = ["alloc", "std"] }
 regex = { version = "=1.13.1", default-features = false, features = ["default", "perf", "perf-backtrack", "perf-cache", "perf-dfa", "perf-inline", "perf-literal", "perf-onepass", "std", "unicode", "unicode-age", "unicode-bool", "unicode-case", "unicode-gencat", "unicode-perl", "unicode-script", "unicode-segment"] }
 regex-automata = { version = "=0.4.18", default-features = false, features = ["alloc", "dfa", "dfa-build", "dfa-onepass", "dfa-search", "hybrid", "meta", "nfa", "nfa-backtrack", "nfa-pikevm", "nfa-thompson", "perf", "perf-inline", "perf-literal", "perf-literal-multisubstring", "perf-literal-substring", "std", "syntax", "unicode", "unicode-age", "unicode-bool", "unicode-case", "unicode-gencat", "unicode-perl", "unicode-script", "unicode-segment", "unicode-word-boundary"] }
 regex-syntax = { version = "=0.8.11", default-features = false, features = ["default", "std", "unicode", "unicode-age", "unicode-bool", "unicode-case", "unicode-gencat", "unicode-perl", "unicode-script", "unicode-segment"] }
 rgb = { version = "=0.8.53", default-features = false, features = ["argb", "as-bytes", "bytemuck", "default", "grb"] }
-ruma = { version = "=0.17.2", default-features = false, features = ["api", "client-api-c", "client-api-s", "compat-arbitrary-length-ids", "compat-encrypted-stickers", "compat-lax-room-create-deser", "compat-lax-room-topic-deser", "compat-tag-info", "compat-unset-avatar", "compat-upload-signatures", "events", "html", "rand", "unstable-msc1763", "unstable-msc2448", "unstable-msc2867", "unstable-msc3230", "unstable-msc3245-v1-compat", "unstable-msc3381", "unstable-msc3401", "unstable-msc3417", "unstable-msc3488", "unstable-msc3489", "unstable-msc3814", "unstable-msc3930", "unstable-msc4075", "unstable-msc4108", "unstable-msc4140", "unstable-msc4143", "unstable-msc4171", "unstable-msc4186", "unstable-msc4195", "unstable-msc4262", "unstable-msc4274", "unstable-msc4278", "unstable-msc4286", "unstable-msc4306", "unstable-msc4308", "unstable-msc4310", "unstable-msc4388"] }
+ruma = { version = "=0.17.2", default-features = false, features = ["api", "client-api-c", "client-api-s", "compat-arbitrary-length-ids", "compat-encrypted-stickers", "compat-lax-room-create-deser", "compat-lax-room-topic-deser", "compat-tag-info", "compat-unset-avatar", "compat-upload-signatures", "events", "html", "rand", "unstable-msc1763", "unstable-msc1767", "unstable-msc2448", "unstable-msc2867", "unstable-msc3230", "unstable-msc3245-v1-compat", "unstable-msc3381", "unstable-msc3401", "unstable-msc3417", "unstable-msc3488", "unstable-msc3489", "unstable-msc3814", "unstable-msc3930", "unstable-msc4075", "unstable-msc4108", "unstable-msc4140", "unstable-msc4143", "unstable-msc4171", "unstable-msc4186", "unstable-msc4195", "unstable-msc4262", "unstable-msc4274", "unstable-msc4278", "unstable-msc4286", "unstable-msc4306", "unstable-msc4308", "unstable-msc4310", "unstable-msc4388"] }
 ruma-client-api = { version = "=0.25.2", default-features = false, features = ["client", "compat-unset-avatar", "compat-upload-signatures", "server", "unstable-msc1763", "unstable-msc2448", "unstable-msc3488", "unstable-msc3814", "unstable-msc4108", "unstable-msc4140", "unstable-msc4143", "unstable-msc4186", "unstable-msc4195", "unstable-msc4262", "unstable-msc4306", "unstable-msc4308", "unstable-msc4388"] }
 ruma-events = { version = "=0.35.2", default-features = false, features = ["compat-encrypted-stickers", "compat-lax-room-create-deser", "compat-lax-room-topic-deser", "compat-tag-info", "html", "unstable-msc1763", "unstable-msc1767", "unstable-msc2448", "unstable-msc2867", "unstable-msc3230", "unstable-msc3245-v1-compat", "unstable-msc3381", "unstable-msc3401", "unstable-msc3417", "unstable-msc3488", "unstable-msc3489", "unstable-msc4075", "unstable-msc4171", "unstable-msc4274", "unstable-msc4278", "unstable-msc4310"] }
-rustix = { version = "=1.1.6", default-features = false, features = ["alloc", "default", "event", "fs", "mm", "net", "pipe", "process", "shm", "std", "system", "time"] }
+rustix_0_38 = { package = "rustix", version = "=0.38.44", default-features = false, features = ["alloc", "default", "event", "fs", "libc-extra-traits", "mm", "pipe", "process", "shm", "std", "system", "thread", "use-libc-auxv"] }
+rustix_1_1 = { package = "rustix", version = "=1.1.6", default-features = false, features = ["alloc", "default", "event", "fs", "mm", "net", "pipe", "process", "shm", "std", "system", "time"] }
+rustls = { version = "=0.23.46", default-features = false, features = ["aws-lc-rs", "aws_lc_rs", "log", "logging", "ring", "std", "tls12"] }
+rustls-webpki = { version = "=0.103.16", default-features = false, features = ["alloc", "aws-lc-rs", "ring", "std"] }
+scopeguard = { version = "=1.2.0", default-features = false, features = ["default", "use_std"] }
 serde = { version = "=1.0.229", default-features = false, features = ["alloc", "default", "derive", "rc", "serde_derive", "std"] }
+sha2 = { version = "=0.11.1", default-features = false, features = ["alloc", "default", "oid", "zeroize"] }
 smallvec = { version = "=1.16.4", default-features = false, features = ["const_generics", "const_new", "union", "write"] }
+stable_deref_trait = { version = "=1.2.1", default-features = false, features = ["alloc", "default", "std"] }
 tempfile = { version = "=3.27.0", default-features = false, features = ["default", "getrandom"] }
-time = { version = "=0.3.55", default-features = false, features = ["alloc", "default", "formatting", "parsing", "std"] }
+time = { version = "=0.3.55", default-features = false, features = ["alloc", "default", "formatting", "parsing", "serde", "serde-well-known", "std"] }
 tinystr = { version = "=0.8.5", default-features = false, features = ["alloc", "default", "zerovec"] }
-tokio = { version = "=1.54.1", default-features = false, features = ["bytes", "default", "fs", "io-util", "libc", "macros", "mio", "net", "rt", "rt-multi-thread", "socket2", "sync", "test-util", "time", "tokio-macros"] }
+tokio = { version = "=1.54.1", default-features = false, features = ["bytes", "default", "fs", "io-util", "libc", "macros", "mio", "net", "rt", "rt-multi-thread", "signal", "signal-hook-registry", "socket2", "sync", "test-util", "time", "tokio-macros"] }
+tokio-rustls = { version = "=0.26.6", default-features = false, features = ["aws-lc-rs", "aws_lc_rs", "logging", "ring", "tls12"] }
+tokio-stream = { version = "=0.1.19", default-features = false, features = ["default", "sync", "time", "tokio-util"] }
 tracing-core = { version = "=0.1.36", default-features = false, features = ["default", "once_cell", "std"] }
 tracing-subscriber = { version = "=0.3.23", default-features = false, features = ["alloc", "ansi", "default", "env-filter", "fmt", "matchers", "nu-ansi-term", "once_cell", "registry", "sharded-slab", "smallvec", "std", "thread_local", "tracing", "tracing-log"] }
 uuid = { version = "=1.29.0", default-features = false, features = ["default", "rng", "serde", "std", "v4"] }
-wayland-backend = { version = "=0.3.17", default-features = false, features = ["client_system", "dlopen"] }
+wayland-backend = { version = "=0.3.17", default-features = false, features = ["client_system", "dlopen", "server_system"] }
 wayland-protocols = { version = "=0.32.13", default-features = false, features = ["client", "staging", "unstable", "wayland-client"] }
-wayland-sys = { version = "=0.31.11", default-features = false, features = ["client", "dlopen", "once_cell"] }
+wayland-sys = { version = "=0.31.11", default-features = false, features = ["client", "dlopen", "libc", "memoffset", "once_cell", "server"] }
 x11rb = { version = "=0.13.2", default-features = false, features = ["allow-unsafe-code", "as-raw-xcb-connection", "dl-libxcb", "libc", "libloading", "once_cell", "randr", "render", "resource_manager", "shape", "shm", "xfixes", "xinput", "xkb"] }
 x11rb-protocol = { version = "=0.13.2", default-features = false, features = ["randr", "render", "resource_manager", "shape", "shm", "std", "xfixes", "xinput", "xkb"] }
 zerocopy = { version = "=0.8.63", default-features = false, features = ["derive", "simd", "zerocopy-derive"] }
 zerovec = { version = "=0.11.9", default-features = false, features = ["alloc", "derive", "yoke"] }
 iced_graphics = { version = "=0.14.0", default-features = false, optional = true, features = ["fira-sans", "geometry", "image", "kamadak-exif", "lyon_path", "svg", "web-colors"] }
 iced_renderer = { version = "=0.14.0", default-features = false, optional = true, features = ["fira-sans", "geometry", "iced_tiny_skia", "iced_wgpu", "image", "svg", "tiny-skia", "wayland", "web-colors", "wgpu", "wgpu-bare", "x11"] }
+khronos-egl = { version = "=6.0.0", default-features = false, optional = true, features = ["1_0", "1_1", "1_2", "1_3", "1_4", "1_5", "default", "dynamic", "libloading", "pkg-config", "static"] }
+ordered-float = { version = "=5.5.1", default-features = false, optional = true, features = ["default", "std"] }
 
 [target.'cfg(target_os = "linux")'.build-dependencies]
+proc-macro2 = { version = "=1.0.107", default-features = false, features = ["default", "proc-macro", "span-locations"] }
 serde_spanned = { version = "=1.1.2", default-features = false, features = ["alloc", "serde", "std"] }
 syn = { version = "=2.0.119", default-features = false, features = ["clone-impls", "default", "derive", "extra-traits", "fold", "full", "parsing", "printing", "proc-macro", "visit", "visit-mut"] }
 toml = { version = "=1.2.0+spec-1.1.0", default-features = false, features = ["parse", "serde", "std"] }

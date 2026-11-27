@@ -74,8 +74,8 @@ export CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS:-${LATTICE_BUILD_JOBS:-4}}
 export CARGO_INCREMENTAL=${CARGO_INCREMENTAL:-0}
 # mold and the test harness otherwise use every core, whatever the job count.
 export MOLD_JOBS=${MOLD_JOBS:-1} RUST_TEST_THREADS=${RUST_TEST_THREADS:-4}
-# livekit's webrtc-sys needs clang >= 21 (W8); only for builds with the `calls` feature.
-if [[ " $* " == *calls* ]] && [ -z "${CXX:-}" ]; then
+# livekit's webrtc-sys needs clang >= 21 (W8); `calls` is on by default (D32), so every build.
+if [ -z "${CXX:-}" ]; then
   for c in clang++-21 clang++; do command -v $c >/dev/null && { export CXX=$c CC=${c/++/}; break; }; done
 fi
 if [ $exec_mode -eq 1 ]; then inner=("$@"); else inner=(cargo "$@"); fi

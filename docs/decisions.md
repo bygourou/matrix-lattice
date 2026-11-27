@@ -25,7 +25,7 @@ decision to W9 (or ask Em).
 - **D11** Themes = ordered stack of Compound token overrides (+ background image, glass
   flags). CSS import keeps only `--cpd-*` variables. UI code never uses colour literals.
 - **D12** Spellcheck = `spellbook` (pure Rust). Heavy deps (`livekit`, `matrix-sdk-search`,
-  `gstreamer`) behind cargo features, off by default.
+  `gstreamer`) behind cargo features, off by default (exceptions: D28, D32).
 - **D21** Encrypted search = matrix-sdk `experimental-search` (`matrix-sdk-search`), not
   seshat: seshat pins serde 1.0.118 and rusqlite 0.31, which can't share a graph with
   matrix-sdk (Em, 2026-11-04).
@@ -88,3 +88,7 @@ decision to W9 (or ask Em).
 - **D31** No Element-style upload confirm modal (6.5b): picked, dropped and pasted files become composer
   chips (thumbnail, remove, caption) sent with Send, and the sending tile shows progress with Cancel.
   That covers the dialog's purpose with one click less (W9, 2026-11-27).
+- **D32** Release scope (Em, 2026-11-27): group calls (`calls`, with camera and screen share) and encrypted
+  local search (`search-index`) ship on: `app` enables both by default, and `tools/install-deps` always installs
+  the call toolchain (clang >= 21, libva, PipeWire). Multi-account is in scope before the first release. Chat
+  export covers everything the user can see ("if we can see it, we can export it").

@@ -15,12 +15,12 @@ path = "src/main.rs"
 # The tray is part of the desktop app (9.1); builds without it quit on window close.
 # Voice messages and the video player ship on (D28): `tools/install-deps` installs their
 # system libraries.
-default = ["tray", "audio", "video"]
+default = ["tray", "audio", "video", "calls", "search-index"]
 tray = ["platform/tray"]
 audio = ["platform/audio"]
 camera = ["platform/camera"]
 screen-capture = ["platform/screen-capture"]
-# Group calls (W8, D12: off by default; needs clang >= 21, tools/install-deps --calls).
+# Group calls (W8; on by default per D32; needs clang >= 21, installed by tools/install-deps).
 calls = ["core/calls", "camera", "screen-capture"]
 updater = ["platform/updater"]
 search-index = ["core/search-index"]

@@ -4,12 +4,12 @@
 # CONTRIBUTING.md call this script. Safe to rerun.
 #   tools/install-deps          install (asks sudo for the package manager)
 #   tools/install-deps --print  only print the command for this machine
-#   tools/install-deps --calls  also the group-call toolchain (W8, `calls` feature, off by default):
-#                               clang >= 21 for livekit's webrtc-sys, libva for hardware encode,
-#                               PipeWire dev headers for screen share (xcap)
+#   Also the group-call toolchain (W8, `calls` feature, on by default per D32):
+#     clang >= 21 for livekit's webrtc-sys, libva for hardware encode,
+#     PipeWire dev headers for screen share (xcap)
 set -euo pipefail
 
-print_only=false calls=false
+print_only=false calls=true  # --calls is accepted for older docs; calls are always on (D32)
 for a in "$@"; do
   case $a in --print) print_only=true ;; --calls) calls=true ;; esac
 done
@@ -28,13 +28,17 @@ case "$(uname -s)" in
         libasound2-dev
         libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev
         gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-libav)
-      $calls && pkgs+=(libva-dev libpipewire-0.3-dev)
+      $calls && pkgs+=(libva-dev libpipewire-0.3-dev libv4l-dev libxcb1-dev)
       # A third-party repository failing (e.g. a renamed PPA) must not stop the install.
       $print_only || run sudo apt-get update || echo "apt-get update reported errors (see above); continuing" >&2
       run sudo apt-get install -y "${pkgs[@]}"
       # Distro clang is too old on Ubuntu 24.04 (18): the LLVM project's apt repository.
       if $calls && ! command -v clang++-21 >/dev/null; then
         run bash -c 'wget -qO- https://apt.llvm.org/llvm.sh | sudo bash -s 21'
+      fi
+      # CI calls cargo directly: hand clang to the next steps (tools/cargo does it locally).
+      if ! $print_only && [ -n "${GITHUB_ENV:-}" ]; then
+        printf 'CXX=clang++-21\nCC=clang-21\n' >>"$GITHUB_ENV"
       fi
     elif [[ $like == *" fedora "* || $like == *" rhel "* ]]; then
       run sudo dnf install -y pkgconf-pkg-config cmake mold libxkbcommon-devel dbus-devel \
