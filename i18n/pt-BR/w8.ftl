@@ -3,3 +3,7 @@ w8-call-mute = Silenciar microfone
 w8-call-unmute = Habilitar microfone
 w8-call-muted = Silenciado
 w8-call-dismiss = Dispensar
+w8-call-microphone = Microfone
+w8-call-default-device = Padrão
+w8-call-lobby-join = Entrar
+w8-call-lobby-cancel = Cancelar

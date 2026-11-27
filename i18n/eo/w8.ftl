@@ -2,3 +2,7 @@
 w8-call-mute = Silentigi la mikrofonon
 w8-call-unmute = Malsilentigi la mikrofonon
 w8-call-dismiss = Rezigni
+w8-call-microphone = Mikrofono
+w8-call-default-device = Ordinara
+w8-call-lobby-join = Aliĝi
+w8-call-lobby-cancel = Nuligi

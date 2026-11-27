@@ -2,3 +2,7 @@
 w8-call-mute = Heshtoje mikrofonin
 w8-call-unmute = Çheshto mikrofonin
 w8-call-dismiss = Mos e merr parasysh
+w8-call-microphone = Mikrofon
+w8-call-default-device = Parazgjedhje
+w8-call-lobby-join = Hyni
+w8-call-lobby-cancel = Anuloje

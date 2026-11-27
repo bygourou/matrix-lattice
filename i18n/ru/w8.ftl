@@ -3,3 +3,7 @@ w8-call-mute = Отключить микрофон
 w8-call-unmute = Включить микрофон
 w8-call-muted = Звук отключен
 w8-call-dismiss = Закрыть
+w8-call-microphone = Микрофон
+w8-call-default-device = По умолчанию
+w8-call-lobby-join = Войти
+w8-call-lobby-cancel = Отмена

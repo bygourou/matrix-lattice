@@ -2,3 +2,7 @@
 w8-call-mute = მიკროფონის დადუმება
 w8-call-unmute = მიკროფონის დადუმების მოხსნა
 w8-call-dismiss = დახურვა
+w8-call-microphone = მიკროფონი
+w8-call-default-device = ნაგულისხმევი
+w8-call-lobby-join = შეუერთდი
+w8-call-lobby-cancel = გაუქმება

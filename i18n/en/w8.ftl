@@ -19,3 +19,13 @@ w8-call-muted = Muted
 w8-call-join-failed = Couldn't join the call.
 w8-call-leave-failed = Couldn't leave the call.
 w8-call-dismiss = Dismiss
+
+# Call lobby (8.4b). Element: "Cancel", "Join".
+w8-call-lobby-title = Join the call
+w8-call-camera-is-off = Your camera is off
+w8-call-microphone = Microphone
+w8-call-speaker = Speaker
+w8-call-default-device = Default
+w8-call-lobby-join = Join
+w8-call-lobby-cancel = Cancel
+w8-call-camera-unavailable = Camera unavailable

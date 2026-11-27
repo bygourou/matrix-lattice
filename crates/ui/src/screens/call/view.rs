@@ -9,6 +9,7 @@ use iced::widget::{Space, column, container, row, text};
 use iced::{Border, Color, Element, Length};
 use lattice_core::api::calls::CallIntent;
 
+use super::lobby;
 use super::tiles;
 use super::{CallMessage, CallScreen};
 use crate::t;
@@ -23,6 +24,8 @@ pub fn view(state: &CallScreen) -> Element<'_, CallMessage> {
     let tokens: Arc<Tokens> = theme::active();
     let content: Element<'_, CallMessage> = if state.in_call() {
         in_call(state, &tokens)
+    } else if let Some(lobby) = state.lobby.as_ref() {
+        lobby::view(state, lobby, &tokens)
     } else if state.has_call() || state.joining.is_some() {
         banner(state, &tokens)
     } else {
@@ -56,11 +59,11 @@ fn banner<'a>(state: &CallScreen, tokens: &Tokens) -> Element<'a, CallMessage> {
         .color(colors.text_primary);
     let join_voice = button::secondary(
         &t!("w8-call-join-voice"),
-        enabled.then_some(CallMessage::Join(CallIntent::Audio)),
+        enabled.then_some(CallMessage::OpenLobby(CallIntent::Audio)),
     );
     let join_video = button::primary(
         &t!("w8-call-join-video"),
-        enabled.then_some(CallMessage::Join(CallIntent::Video)),
+        enabled.then_some(CallMessage::OpenLobby(CallIntent::Video)),
     );
     let fill = colors.bg_subtle_secondary;
     container(
@@ -102,37 +105,13 @@ fn in_call<'a>(state: &'a CallScreen, tokens: &Tokens) -> Element<'a, CallMessag
 }
 
 /// The control bar, centred: microphone, camera and leave. The buttons are disabled while a join
-/// or a leave waits for its answer. A switched-off microphone or camera is marked by a
-/// background, and its label names the action.
+/// or a leave waits for its answer.
 fn controls<'a>(state: &CallScreen, tokens: &Tokens) -> Element<'a, CallMessage> {
     let colors = &tokens.colors;
     let busy = state.joining.is_some() || state.leaving.is_some();
     let act = |message: CallMessage| (!busy).then_some(message);
 
-    let mic_label = if state.local.mic_muted {
-        t!("w8-call-unmute")
-    } else {
-        t!("w8-call-mute")
-    };
-    let mic = round_icon_button_labelled(
-        Icon::MicOn,
-        IconButtonSize::Medium,
-        act(CallMessage::ToggleMic),
-        &mic_label,
-        Position::Top,
-    );
-    let camera_label = if state.local.camera_on {
-        t!("w8-call-camera-off")
-    } else {
-        t!("w8-call-camera-on")
-    };
-    let camera = round_icon_button_labelled(
-        Icon::VideoCall,
-        IconButtonSize::Medium,
-        act(CallMessage::ToggleCamera),
-        &camera_label,
-        Position::Top,
-    );
+    let [mic, camera] = media_buttons(tokens, state.local.mic_muted, state.local.camera_on, !busy);
 
     let leave_label = t!("w8-call-leave");
     let glyph = icon::icon(Icon::Close, 20.0, colors.icon_on_solid_primary);
@@ -150,11 +129,6 @@ fn controls<'a>(state: &CallScreen, tokens: &Tokens) -> Element<'a, CallMessage>
         Position::Top,
     );
 
-    let off = colors.bg_critical_subtle;
-    let radius = tokens.radius.full;
-    let mic = switched(mic, !state.local.mic_muted, off, radius);
-    let camera = switched(camera, state.local.camera_on, off, radius);
-
     container(
         row![mic, camera, leave]
             .spacing(tokens.space.x3)
@@ -163,6 +137,50 @@ fn controls<'a>(state: &CallScreen, tokens: &Tokens) -> Element<'a, CallMessage>
     .width(Length::Fill)
     .center_x(Length::Fill)
     .into()
+}
+
+/// The microphone and camera buttons, in that order: each names the action it does, and is marked
+/// by a background while switched off. `enabled` is false while the buttons must not act; the
+/// lobby and the in-call bar both use them.
+pub(super) fn media_buttons<'a>(
+    tokens: &Tokens,
+    mic_muted: bool,
+    camera_on: bool,
+    enabled: bool,
+) -> [Element<'a, CallMessage>; 2] {
+    let act = |message: CallMessage| enabled.then_some(message);
+
+    let mic_label = if mic_muted {
+        t!("w8-call-unmute")
+    } else {
+        t!("w8-call-mute")
+    };
+    let mic = round_icon_button_labelled(
+        Icon::MicOn,
+        IconButtonSize::Medium,
+        act(CallMessage::ToggleMic),
+        &mic_label,
+        Position::Top,
+    );
+    let camera_label = if camera_on {
+        t!("w8-call-camera-off")
+    } else {
+        t!("w8-call-camera-on")
+    };
+    let camera = round_icon_button_labelled(
+        Icon::VideoCall,
+        IconButtonSize::Medium,
+        act(CallMessage::ToggleCamera),
+        &camera_label,
+        Position::Top,
+    );
+
+    let off = tokens.colors.bg_critical_subtle;
+    let radius = tokens.radius.full;
+    [
+        switched(mic, !mic_muted, off, radius),
+        switched(camera, camera_on, off, radius),
+    ]
 }
 
 /// `element` on a rounded background when `on` is false (a switched-off control), else as is.

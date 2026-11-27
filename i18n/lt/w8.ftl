@@ -2,3 +2,7 @@
 w8-call-mute = Išjungti mikrofoną
 w8-call-unmute = Įjungti mikrofoną
 w8-call-dismiss = Atmesti
+w8-call-microphone = Mikrofonas
+w8-call-default-device = Numatytas
+w8-call-lobby-join = Prisijungti
+w8-call-lobby-cancel = Atšaukti

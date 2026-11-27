@@ -2,3 +2,7 @@
 w8-call-mute = Tắt âm micrô
 w8-call-unmute = Mở âm micrô
 w8-call-dismiss = Bỏ qua
+w8-call-microphone = Micrô
+w8-call-default-device = Mặc định
+w8-call-lobby-join = Tham gia
+w8-call-lobby-cancel = Huỷ bỏ

@@ -2,3 +2,7 @@
 w8-call-mute = השתקת המיקרופון
 w8-call-unmute = בטל את השתקת המיקרופון
 w8-call-dismiss = התעלם
+w8-call-microphone = מיקרופון
+w8-call-default-device = ברירת מחדל
+w8-call-lobby-join = הצטרפות
+w8-call-lobby-cancel = ביטול

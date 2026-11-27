@@ -30,13 +30,19 @@ pub(super) fn frames_sub(source: &FramesSource) -> impl Stream<Item = Message> +
 }
 
 /// Drops the screen of `room` unless a call runs in it (or is being joined), and returns the
-/// unwatch of the room when it did drop one. A screen in a call stays: its call goes on in the core.
-fn forget(screens: &mut BTreeMap<RoomId, CallScreen>, room: &RoomId) -> Option<Command> {
-    if screens.get(room).is_some_and(|screen| !screen.holds_call()) {
-        screens.remove(room);
-        return Some(Command::Calls(CallsCmd::UnwatchRoom { room: room.clone() }));
+/// commands for it: its lobby is cancelled first (so its camera preview stops), then the room is
+/// unwatched. A screen in a call stays: its call goes on in the core.
+fn forget(screens: &mut BTreeMap<RoomId, CallScreen>, room: &RoomId) -> Vec<Command> {
+    if screens.get(room).is_none_or(|screen| screen.holds_call()) {
+        return Vec::new();
     }
-    None
+    let Some(mut screen) = screens.remove(room) else {
+        return Vec::new();
+    };
+    let _ = screen.update(CallMessage::CancelLobby);
+    let mut cmds = screen.take_outbox();
+    cmds.push(Command::Calls(CallsCmd::UnwatchRoom { room: room.clone() }));
+    cmds
 }
 
 /// The open room moves from `prev` to `next` (joined rooms, or `None`). The new room gets its
@@ -71,7 +77,7 @@ fn drop_ended(
     if selected == Some(room) {
         return Vec::new();
     }
-    forget(screens, room).into_iter().collect()
+    forget(screens, room)
 }
 
 /// The room a calls event is about; `None` for the answers that name no room.
@@ -96,16 +102,18 @@ fn calls_room(evt: &CallsEvt) -> Option<&RoomId> {
 }
 
 /// Gives a core event to the screens it concerns: a calls event to the screen of its room, an error
-/// to every screen (each one matches its own request). Returns the commands the screens queued.
+/// and the room-less answers (the device lists, the settings, the camera) to every screen (each one
+/// matches its own request). Returns the commands the screens queued.
 fn route_event(screens: &mut BTreeMap<RoomId, CallScreen>, event: &Event) -> Vec<Command> {
     let room = match event {
         Event::Calls(evt) => calls_room(evt),
         _ => None,
     };
-    let is_error = matches!(event, Event::Error { .. });
+    let to_all =
+        matches!(event, Event::Error { .. }) || matches!(event, Event::Calls(_) if room.is_none());
     let mut cmds = Vec::new();
     for (id, screen) in screens.iter_mut() {
-        if is_error || room == Some(id) {
+        if to_all || room == Some(id) {
             screen.on_event(event);
             cmds.extend(screen.take_outbox());
         }
@@ -148,9 +156,9 @@ impl App {
         }
     }
 
-    /// Starts a call of the open room (the header's voice or video button): its screen joins it
-    /// with `intent`. Nothing happens without an open room and its screen, or while this device is
-    /// in that call or joining it.
+    /// Starts a call of the open room (the header's voice or video button): its screen opens the
+    /// lobby for `intent`, and the join is sent from there. Nothing happens without an open room and
+    /// its screen, or while this device is in that call or joining it.
     pub(super) fn start_call(&mut self, intent: CallIntent) -> Task<Message> {
         let Some(room) = self.room.current().cloned() else {
             return Task::none();
@@ -161,7 +169,7 @@ impl App {
         if screen.holds_call() {
             return Task::none();
         }
-        self.call_view_message(room, CallMessage::Join(intent))
+        self.call_view_message(room, CallMessage::OpenLobby(intent))
     }
 
     /// Applies a core event to the call screens: a calls event goes to the screen of its room, an
@@ -201,20 +209,21 @@ impl App {
         task
     }
 
-    /// The newest video frames: every screen in a call takes them, and keeps those of its room.
+    /// The newest video frames: every screen that wants frames (in a call, or with its lobby's camera
+    /// on) takes them, and keeps those of its room.
     pub(super) fn call_frames(&mut self, frames: VideoFrames) {
         for screen in self
             .call_screens
             .values_mut()
-            .filter(|screen| screen.in_call())
+            .filter(|screen| screen.wants_frames())
         {
             let _ = screen.update(CallMessage::Frames(frames.clone()));
         }
     }
 
-    /// The room pane with the call of the open room. In a call, the call view takes 3 parts of the
-    /// pane and the room 2; with a call this device is not in, its banner sits above the room;
-    /// otherwise the room is alone.
+    /// The room pane with the call of the open room. In a call, or with its lobby open, the call view
+    /// takes 3 parts of the pane and the room 2; with a call this device is not in, its banner sits
+    /// above the room; otherwise the room is alone.
     pub(super) fn with_call<'a>(&'a self, room: Element<'a, Message>) -> Element<'a, Message> {
         let Some(id) = self.room.current() else {
             return room;
@@ -223,7 +232,7 @@ impl App {
             return room;
         };
         let view = screen.view().map(move |m| Message::CallView(id.clone(), m));
-        if screen.in_call() {
+        if screen.in_call() || screen.in_lobby() {
             column![
                 container(view).height(Length::FillPortion(3)),
                 container(room).height(Length::FillPortion(2)),
@@ -432,15 +441,22 @@ mod tests {
     }
 
     #[test]
-    fn start_call_joins_the_open_room() {
+    fn start_call_opens_lobby() {
         let (mut app, mut endpoint) = app_in_room("!design:lattice.test");
-        // The watch of the room is queued by the sync; only the join is looked at here.
+        // The watch of the room is queued by the sync; only the lobby is looked at here.
         let _ = drain(&mut endpoint);
 
         let _ = app.start_call(CallIntent::Audio);
         let commands = drain(&mut endpoint);
-        assert_eq!(join_intents(&commands), [CallIntent::Audio]);
-        assert!(app.call_screens[&room("!design:lattice.test")].holds_call());
+        // The lobby lists the devices; no join goes out before the user presses Join.
+        assert!(join_intents(&commands).is_empty());
+        assert!(
+            commands.iter().any(|command| matches!(
+                command,
+                Command::Calls(CallsCmd::ListAudioDevices { .. })
+            ))
+        );
+        assert!(app.call_screens[&room("!design:lattice.test")].in_lobby());
     }
 
     #[test]
@@ -448,9 +464,35 @@ mod tests {
         let (mut app, mut endpoint) = app_in_room("!design:lattice.test");
         let _ = drain(&mut endpoint);
 
-        let _ = app.start_call(CallIntent::Audio);
-        let _ = app.start_call(CallIntent::Video);
-        // The second press finds the join pending: no second join goes out.
+        let _ = app.call_view_message(
+            room("!design:lattice.test"),
+            CallMessage::Join(CallIntent::Audio),
+        );
         assert_eq!(join_intents(&drain(&mut endpoint)), [CallIntent::Audio]);
+        // The join is pending: a press on the call button opens no lobby.
+        let _ = app.start_call(CallIntent::Video);
+        assert!(drain(&mut endpoint).is_empty());
+    }
+
+    #[test]
+    fn switching_room_cancels_lobby_preview() {
+        let (a, b) = (room("!a:example.org"), room("!b:example.org"));
+        let mut lobby = CallScreen::new(a.clone());
+        let _ = lobby.update(CallMessage::OpenLobby(CallIntent::Video));
+        let _ = lobby.take_outbox();
+        let mut screens = BTreeMap::new();
+        screens.insert(a.clone(), lobby);
+
+        // The camera of the lobby is turned off before the room is unwatched.
+        let cmds = switch_room(&mut screens, Some(&a), Some(&b));
+        assert!(matches!(
+            cmds.as_slice(),
+            [
+                Command::Calls(CallsCmd::SetCameraOn { room, on: false, .. }),
+                Command::Calls(CallsCmd::UnwatchRoom { .. }),
+                Command::Calls(CallsCmd::WatchRoom { .. }),
+            ] if *room == a
+        ));
+        assert!(!screens.contains_key(&a));
     }
 }

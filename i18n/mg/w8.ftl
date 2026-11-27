@@ -3,3 +3,7 @@ w8-call-mute = Tapaina ny mikrô finday
 w8-call-unmute = Amerina ny micrô finday
 w8-call-muted = Nangina
 w8-call-dismiss = Hanario
+w8-call-microphone = Fanamafisampeo ara taribia
+w8-call-default-device = Toerana misy anao
+w8-call-lobby-join = Iombona
+w8-call-lobby-cancel = Hanafoana

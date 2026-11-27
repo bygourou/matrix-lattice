@@ -3,3 +3,7 @@ w8-call-mute = Tewi meicroffon
 w8-call-unmute = Dad-dewi meicroffon
 w8-call-muted = Wedi tewi
 w8-call-dismiss = Gwrthod
+w8-call-microphone = Meicroffôn
+w8-call-default-device = Rhagosodedig
+w8-call-lobby-join = Ymuno
+w8-call-lobby-cancel = Canslo
