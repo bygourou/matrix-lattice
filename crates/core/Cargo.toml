@@ -34,6 +34,8 @@ matrix-sdk-ui.workspace = true
 matrix-sdk-base.workspace = true
 # Per-member call E2EE keys (W8.3-B).
 getrandom = { workspace = true, optional = true }
+# Chat export with attachments (D32).
+zip.workspace = true
 matrix-sdk-search = { workspace = true, optional = true }
 eyeball-im.workspace = true
 tokio.workspace = true

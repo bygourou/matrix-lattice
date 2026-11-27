@@ -92,3 +92,6 @@ decision to W9 (or ask Em).
   local search (`search-index`) ship on: `app` enables both by default, and `tools/install-deps` always installs
   the call toolchain (clang >= 21, libva, PipeWire). Multi-account is in scope before the first release. Chat
   export covers everything the user can see ("if we can see it, we can export it").
+- **D33** Multi-account = one `Core` per account (W9, 2026-11-27): the app holds N `CoreHandle`s keyed by user
+  id and tags their events; the `api` contract stays single-account. Storage is already per account
+  (`session/store.rs`: index, store dir, keyring keys). Replaces the "`AccountId` in every command" sketch.
