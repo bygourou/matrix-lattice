@@ -75,6 +75,17 @@ Start with a 1-day spike (8.0) before committing to the rest.
   base64-decoded key)`; keys are stored by identity, so early keys before the participant connects are fine.
   Base64: check `matrix_sdk::ruma::serde::Base64` first. Unconfirmed: C++ sender key index after `set_key`.
   Tests must check the 440 Hz tone (Goertzel), not non-silence (sdk-notes 376).
+  **Blocked / needs W9 (2026-11-27):** `Client::send_encrypted_to_device` only exists with the matrix-sdk feature
+  `experimental-send-custom-to-device` (sdk-notes/calls.md ~151). Needs in `crates/core/Cargo.toml`:
+  `calls = ["dep:livekit", "dep:getrandom", "matrix-sdk/experimental-send-custom-to-device"]`.
+  8.3-B is written and parked on local branch `ws/w8-e2ee-wip` (one WIP commit on top of `02d9f3a`; pure tests
+  green without `calls`, `--features calls` fails only on that missing method): new `calls/e2ee.rs` (payload,
+  `accept`, `identity_parts`, `next_index`, `CallKeys` with send/rotate/5 s key-index switch, to-device handler),
+  wired in `call.rs` (`start` builds `CallKeys` for an encrypted room before the membership is published,
+  `connect_live` sets `RoomOptions.encryption`, disconnect watch sends on ParticipantConnected and rotates on
+  ParticipantDisconnected), `CallsError::Encryption`. Recipients are the LiveKit participants (identity
+  `@u:s:DEV`), not the membership state. Once W9 adds the feature: merge main into the WIP branch,
+  `tools/check -p core calls --features calls`, fix clippy, haiku-reviewer, cherry-pick onto `ws/w8-calls`.
 - [ ] **8.4 Call UI** (M4) — lobby (device preview), grid/spotlight layouts, controls, PiP
   window, incoming call toast with ringtone.
   Split (2026-11-26): 8.4a in-call view (banner "call in progress" + Join, participant grid with video/avatar,
