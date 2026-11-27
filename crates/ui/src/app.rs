@@ -35,9 +35,9 @@ use tokio::sync::mpsc;
 use crate::display_prefs::DisplayPrefs;
 use crate::extensions::{ExtCtx, Extensions, SpaceBarTarget, UserMenuTarget};
 use crate::host::{
-    ClipboardImage, GeoPosition, Host, HostEvent, HostNotification, HostPlayback, HostRecording,
-    MediaKind, MediaList, PositionError, RageshakeReport, RecordedVoice, UpdateOffer,
-    WindowGeometry, WindowInit,
+    ClipboardImage, GeoPosition, Host, HostEvent, HostPlayback, HostRecording, MediaKind,
+    MediaList, PositionError, RageshakeReport, RecordedVoice, UpdateOffer, WindowGeometry,
+    WindowInit,
 };
 use crate::keymap::{self, Action};
 use crate::permalink;
@@ -59,7 +59,6 @@ use crate::screens::dialogs::share_room::Outcome as ShareRoomOutcome;
 use crate::screens::dialogs::sign_out::Outcome as SignOutOutcome;
 use crate::screens::dialogs::start_dm::Outcome as StartDmOutcome;
 use crate::screens::extras::autocorrect::ComposerSlot;
-use crate::screens::extras::streamer;
 use crate::screens::room::tiles::VoiceAction;
 use crate::screens::user_settings::appearance::{
     FONT_SCALE_KEY, HIGH_CONTRAST_KEY, Prefs, THEME_KEY,
@@ -262,6 +261,14 @@ pub enum Message {
     Core(AccountKey, Event),
     /// The core of an account has stopped; nothing sent to it is handled any more.
     CoreStopped(AccountKey),
+    /// Shows the account with this key: the shown view is cleared, and the account's session is
+    /// restored. Refused while the shown account is in a call or a live location share.
+    SwitchAccount(AccountKey),
+    /// Starts adding an account from the auth screen. Nobody is signed out; the account becomes the
+    /// shown one when it signs in.
+    AddAccount,
+    /// Cancels the add of an account: its core stops, and the shown account comes back.
+    CancelAddAccount,
     /// A message of the avatar fetcher (a picture read or decoded).
     Avatar(AvatarMsg),
     /// A diff of the room list stream of an account. A diff of an account the app does not show is
@@ -788,7 +795,8 @@ impl App {
     pub fn send(&self, cmd: Command) -> bool {
         Self::send_on(
             self.accounts
-                .active_slot()
+                .slots
+                .get(&self.serving_key())
                 .and_then(|slot| slot.core.as_ref()),
             cmd,
         )
@@ -892,16 +900,36 @@ impl App {
     pub fn update(&mut self, message: Message) -> Task<Message> {
         let task = self.route(message);
         let outcome = self.auth_outcome();
+        // A room a switch waits for opens once its shell is shown (see `App::open_room_of`).
+        let opening = if self.screen == Screen::Shell {
+            self.open_pending()
+        } else {
+            Task::none()
+        };
+        self.restore_next();
         let flushed = self.flush();
         // The screens follow the open room only after the flush: a waiting lobby opens here.
         let lobby = self.open_pending_lobby();
-        Task::batch([task, outcome, flushed, lobby])
+        Task::batch([task, outcome, opening, flushed, lobby])
     }
 
     /// Passes a message to the screen it is for.
     fn route(&mut self, message: Message) -> Task<Message> {
         match message {
-            Message::Core(key, event) if self.accounts.routes(key) => {
+            Message::Core(key, event) if self.accounts.adding == Some(key) => {
+                self.adding_event(key, event)
+            }
+            Message::Core(key, event) if !self.accounts.routes(key) => {
+                self.background_event(key, event)
+            }
+            Message::Core(key, event) => {
+                // Signing out the shown account while another is left: the next one is shown.
+                if matches!(event, Event::Session(SessionEvt::LoggedOut { .. }))
+                    && self.accounts.slots.len() > 1
+                {
+                    return self.sign_out_active(key);
+                }
+                self.settle_session(key, &event);
                 // The debug form of a decrypted voice message would print its audio bytes.
                 if !matches!(event, Event::Media(MediaEvt::FetchedBytes { .. })) {
                     tracing::trace!(?event, "core event");
@@ -1037,7 +1065,6 @@ impl App {
                     avatar,
                 ])
             }
-            Message::Core(..) => Task::none(),
             Message::ToastAction(id, message) => {
                 let dismissed = self
                     .shell
@@ -1077,7 +1104,10 @@ impl App {
                 self.notify_unread();
                 Task::batch([task, opening])
             }
-            Message::RoomListDiff(..) => Task::none(),
+            Message::RoomListDiff(key, diff) => self.background_rooms(key, diff),
+            Message::SwitchAccount(key) => self.switch_account(key),
+            Message::AddAccount => self.add_account(),
+            Message::CancelAddAccount => self.cancel_add_account(),
             Message::Host(event) => self.host_event(event),
             Message::WindowEvent(id, event) => self.window_event(id, event),
             Message::WindowResized(size, maximised) => {

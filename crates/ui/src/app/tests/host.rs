@@ -1,4 +1,6 @@
 use super::*;
+use crate::host::HostNotification;
+use crate::screens::extras::streamer;
 
 /// The unread reports a test host received, in order.
 pub(super) type UnreadReports = Arc<Mutex<Vec<(u32, bool)>>>;

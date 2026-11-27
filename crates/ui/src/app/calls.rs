@@ -12,6 +12,8 @@ use crate::screens::call::{IncomingCall, incoming};
 
 /// An incoming call the app shows: its toast, and the ringtone while it plays.
 pub(super) struct IncomingRing {
+    /// The account the call rings for.
+    pub(super) account: AccountKey,
     /// The toast of the call.
     toast: u64,
     /// The ringtone, once it plays (a direct message ring, not in a call).
@@ -29,6 +31,9 @@ pub enum IncomingAction {
     Join(IncomingCall),
     /// Declines the call: the decline goes to the room.
     Decline(IncomingCall),
+    /// An answer to the ring of account `AccountKey`: a join shows that account first (see
+    /// [`App::incoming_for`]).
+    For(AccountKey, Box<IncomingAction>),
     /// The ringtone of the ring of a notification started, or could not.
     RingtoneStarted(EventId, Result<Shared<dyn HostPlayback>, String>),
 }
@@ -241,7 +246,10 @@ impl App {
                 intent,
                 ring,
                 ..
-            }) => tasks.push(self.ringing(room, notification, intent.clone(), *ring)),
+            }) => {
+                let key = self.shown_key();
+                tasks.push(self.ringing(key, room, notification, intent.clone(), *ring));
+            }
             Event::Calls(CallsEvt::RingingEnded { notification, .. }) => {
                 tasks.push(self.ring_ended(notification));
             }
@@ -280,8 +288,9 @@ impl App {
 
     /// Shows the incoming call of a ring or a notification: its sticky toast, and the ringtone for a
     /// direct message ring this device is not in a call for. A call already shown is not shown again.
-    fn ringing(
+    pub(super) fn ringing(
         &mut self,
+        key: AccountKey,
         room: &RoomId,
         notification: &EventId,
         intent: CallIntent,
@@ -292,7 +301,7 @@ impl App {
         }
         let call = IncomingCall {
             room: room.clone(),
-            room_name: self.room_name(room),
+            room_name: self.ring_title(key, room),
             notification: notification.clone(),
             intent,
             ring,
@@ -300,7 +309,13 @@ impl App {
         let id = self.next_toast_id;
         self.next_toast_id = self.next_toast_id.wrapping_add(1);
         let answer = |action: IncomingAction| {
-            Message::ToastAction(id, Box::new(Message::IncomingCall(action)))
+            Message::ToastAction(
+                id,
+                Box::new(Message::IncomingCall(IncomingAction::For(
+                    key,
+                    Box::new(action),
+                ))),
+            )
         };
         let join = answer(IncomingAction::Join(call.clone()));
         let decline = answer(IncomingAction::Decline(call.clone()));
@@ -315,6 +330,7 @@ impl App {
         self.incoming.insert(
             notification.clone(),
             IncomingRing {
+                account: key,
                 toast: id,
                 ringtone: None,
                 starting: false,
@@ -356,10 +372,44 @@ impl App {
     }
 
     /// The ring of `notification` is over: its toast goes and its ringtone stops.
-    fn ring_ended(&mut self, notification: &EventId) -> Task<Message> {
+    pub(super) fn ring_ended(&mut self, notification: &EventId) -> Task<Message> {
         match self.end_ring(notification) {
             Some(id) => self.dismiss_toast(id),
             None => Task::none(),
+        }
+    }
+
+    /// The title of an incoming call's room in its toast. A call of another account names the
+    /// account after the room.
+    fn ring_title(&self, key: AccountKey, room: &RoomId) -> String {
+        let name = self.room_name_of(key, room);
+        if self.shows_rooms(key) {
+            return name;
+        }
+        let (label, _) = self.account_label(key);
+        if label.is_empty() {
+            name
+        } else {
+            format!("{name} ({label})")
+        }
+    }
+
+    /// Answers the ring of account `key`. A join shows that account first, and does nothing when the
+    /// switch is refused. A decline goes to its room, without a switch.
+    fn incoming_for(&mut self, key: AccountKey, action: IncomingAction) -> Task<Message> {
+        match action {
+            IncomingAction::Join(call) => {
+                if self.accounts.active == Some(key) {
+                    return self.join_incoming(call);
+                }
+                let switched = self.switch_account(key);
+                if self.accounts.active != Some(key) {
+                    return Task::none();
+                }
+                Task::batch([switched, self.join_incoming(call)])
+            }
+            IncomingAction::Decline(call) => self.decline_incoming(key, call),
+            other => self.incoming_action(other),
         }
     }
 
@@ -367,7 +417,11 @@ impl App {
     pub(super) fn incoming_action(&mut self, action: IncomingAction) -> Task<Message> {
         match action {
             IncomingAction::Join(call) => self.join_incoming(call),
-            IncomingAction::Decline(call) => self.decline_incoming(call),
+            IncomingAction::Decline(call) => {
+                let key = self.shown_key();
+                self.decline_incoming(key, call)
+            }
+            IncomingAction::For(key, action) => self.incoming_for(key, *action),
             IncomingAction::RingtoneStarted(notification, result) => {
                 self.ringtone_started(&notification, result);
                 Task::none()
@@ -428,15 +482,18 @@ impl App {
 
     /// Declines the incoming call: the ring is over, its toast goes, and the decline is sent to the
     /// room. An error of that decline is shown.
-    fn decline_incoming(&mut self, call: IncomingCall) -> Task<Message> {
+    fn decline_incoming(&mut self, key: AccountKey, call: IncomingCall) -> Task<Message> {
         let toast = self.end_ring(&call.notification);
         let request = RequestId::next();
         self.pending_declines.insert(request);
-        self.send(Command::Calls(CallsCmd::Decline {
-            request,
-            room: call.room,
-            notification: call.notification,
-        }));
+        self.send_to(
+            key,
+            Command::Calls(CallsCmd::Decline {
+                request,
+                room: call.room,
+                notification: call.notification,
+            }),
+        );
         match toast {
             Some(id) => self.dismiss_toast(id),
             None => Task::none(),
@@ -475,6 +532,24 @@ impl App {
                 stop_host_player(&player);
             }
         }
+    }
+
+    /// The account `key` is signed out: its incoming calls go (their toasts are dismissed, their
+    /// ringtones stop).
+    pub(super) fn drop_incoming_of(&mut self, key: AccountKey) -> Task<Message> {
+        let notifications: Vec<EventId> = self
+            .incoming
+            .iter()
+            .filter(|(_, ring)| ring.account == key)
+            .map(|(notification, _)| notification.clone())
+            .collect();
+        let mut tasks = Vec::new();
+        for notification in notifications {
+            if let Some(id) = self.end_ring(&notification) {
+                tasks.push(self.dismiss_toast(id));
+            }
+        }
+        Task::batch(tasks)
     }
 
     /// The account is gone: the incoming calls and the declines of it are forgotten, their ringtones
@@ -1058,6 +1133,7 @@ mod tests {
         app.incoming.insert(
             notification,
             IncomingRing {
+                account: AccountKey::FIRST,
                 toast: 0,
                 ringtone: Some(fake_player(&stopped)),
                 starting: false,

@@ -137,10 +137,24 @@ impl App {
             }
             // The window is not shown here: a second launch shows it itself, unless it was --hidden.
             HostEvent::DeepLinks(links) => self.deep_links(&links),
-            // One account until phase 2b: the account of the notification is the shown one, so it
-            // is not used yet (2b switches to it first).
-            HostEvent::OpenRoom { room, .. } => {
-                Task::batch([self.show_window(), self.open_room(&RoomId::from(room))])
+            // A click opens the room in the account it was for: that account is shown first. An
+            // account no longer signed in opens nothing.
+            HostEvent::OpenRoom { account, room } => {
+                let room = RoomId::from(room);
+                let target = match account.as_deref().map(|user| self.key_of_user(user)) {
+                    Some(Some(key)) => Some(key),
+                    Some(None) => {
+                        tracing::info!("the notification's account is not signed in");
+                        return self.show_window();
+                    }
+                    None => None,
+                };
+                match target {
+                    Some(key) if self.accounts.active != Some(key) => {
+                        Task::batch([self.show_window(), self.open_room_of(key, &room)])
+                    }
+                    _ => Task::batch([self.show_window(), self.open_room(&room)]),
+                }
             }
             // The dictionaries are loaded: the composers mark their misspelled words again.
             HostEvent::SpellCheckReady => {
@@ -274,28 +288,11 @@ impl App {
     /// Asks the host for a desktop notification of a new message. Skipped when the window has
     /// focus and the message is in the open room: the user is already reading it.
     pub(super) fn show_notification(&self, item: &NotificationItem) {
-        let reading = self.window_focused && self.room.current() == Some(&item.room);
-        if reading {
+        let key = self.shown_key();
+        if self.reading(key, item) {
             return;
         }
-        // The StreamerMode feature hides the names and the body from the desktop, too.
-        let (room_name, sender_name, body) = streamer::notification(
-            &item.room_name,
-            &item.sender_name,
-            &item.body,
-            self.extras.streamer_hides(),
-        );
-        // Until phase 2b every notification is for the one account shown: its user id names it.
-        let account_id = self.own_user().map(ToString::to_string).unwrap_or_default();
-        (self.host.on_notification)(HostNotification {
-            account: account_id.clone(),
-            account_id,
-            room_id: item.room.as_str().to_owned(),
-            room_name,
-            sender_name,
-            body,
-            silent: !item.is_noisy,
-        });
+        self.send_notification(key, item);
     }
 
     /// Handles an event of the window: reports moves and resizes, asks for the maximised state
@@ -361,7 +358,7 @@ impl App {
 
     /// Reports the unread state to the host, when it changed since the last report.
     pub(super) fn notify_unread(&mut self) {
-        let state = unread_state(self.room_list.rooms());
+        let state = self.total_unread();
         if self.last_unread != Some(state) {
             self.last_unread = Some(state);
             (self.host.on_unread)(state.0, state.1);

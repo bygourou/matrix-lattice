@@ -21,6 +21,7 @@ use screens::shell::{Banner, Message as ShellMessage};
 use super::*;
 
 mod account;
+mod accounts;
 mod composer;
 mod dialogs;
 mod host;

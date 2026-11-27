@@ -89,12 +89,16 @@ App
   view,navigation,calls,dialogs,intents}.rs`, `host.rs`, `app/tests/*` (via `core_event`/`room_list_diff`),
   `tests/smoke.rs`, `benches/perf.rs`, `app/src/{main,glue}.rs`, `gallery/src/pages/screens/app.rs`. Tests: none
   added; ui 3576 (`--ship` 3579), app 13, gallery 864 green.
-- [ ] 2b UI behaviour: clear_account_view, switch, background filter, summed badge, labelled notifications, add
+- [x] 2b UI behaviour: clear_account_view, switch, background filter, summed badge, labelled notifications, add
   (Fresh slot; active on LoggedIn; Cancel stops it), sign out one, staggered restore, call/live-share guard. Files:
   `app.rs`, `app/{accounts,navigation,calls}.rs`, `app/tests/{accounts,mod}.rs`. Tests: switch_clears_view_and_
   restores_target, background_notification_shown_with_label_even_when_focused, badge_is_sum, background_timeline_
   event_dropped, sign_out_active_switches_to_next, last_sign_out_shows_auth, add_then_cancel_stops_fresh_core,
   switch_blocked_during_call, notification_click_switches_then_opens, switch_leaves_no_field_of_previous_account.
+  Done: `accounts.rs` holds the logic; `auth::State::restore()` (`screens/auth/mod.rs`) is the one addition outside the
+  list (switch and add both ask the core through it). Ring label is `Room (account)` as literal text: `w14.ftl` is not
+  loaded (`i18n/langs.rs` is outside w14's globs). Presence to every slot is not done. Background `Restored`/
+  `LoginRequired` answers are kept for the staggered restore. Tests: ui 3586 (`--ship` 3589), app 13, gallery 864 green.
 - [ ] 3 UI menu and auth: `menu::Item::Account` (`widgets/menu.rs:69`), Accounts group, Add account, trigger dot,
   auth add mode with Cancel. Files: `widgets/menu.rs`, `screens/shell/{mod,view}.rs`, `screens/auth/mod.rs`,
   `i18n/en/w14.ftl`, `app.rs`. Tests: menu lists accounts (active checked), streamer mode hides ids, add item asks

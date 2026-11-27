@@ -1,14 +1,24 @@
 //! The accounts the app runs: one slot per account, each with its own core (W14, D33). A slot
-//! holds what the app knows of its account. The app shows the active one; the events of the
-//! others are not routed (phase 2a: with one account there are none).
+//! holds what the app knows of its account. The app shows the active one: its events are routed
+//! to the screens. The events of the others are filtered (see [`App::background_event`]): a
+//! notification, an incoming call, and the session answers that keep the slot up to date.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex};
 
-use lattice_core::api::rooms::RoomSummary;
-use lattice_core::api::{CoreHandle, DeviceId, MxcUri, UserId};
+use iced::Task;
+use lattice_core::api::calls::CallsEvt;
+use lattice_core::api::rooms::{NotificationItem, RoomSummary, RoomsEvt};
+use lattice_core::api::{
+    Command, CoreHandle, DeviceId, Event, ListDiff, MxcUri, RequestId, RoomId, SessionCmd,
+    SessionEvt, UserId,
+};
 
-use super::{App, EarlyEvents};
+use super::files::unread_state;
+use super::{App, EarlyEvents, Message, Screen};
+use crate::host::{AccountSlotReq, HostNotification};
+use crate::screens;
+use crate::screens::extras::streamer;
 
 /// The local id of an account's slot. A fresh core has no user id yet, so slots are keyed by
 /// this, not by the user.
@@ -30,6 +40,8 @@ pub enum SlotState {
     Ready,
     /// The session needs a sign-in again.
     SoftLogout,
+    /// No session: the saved one was rejected, or the account signed out.
+    SignedOut,
     /// A new account is being added from the auth screen.
     Adding,
 }
@@ -51,12 +63,15 @@ pub struct Slot {
     pub name: Option<String>,
     /// Our avatar, from the same profile reads as the display name.
     pub avatar: Option<MxcUri>,
-    /// The rooms of the account, for its background notifications (phase 2b).
+    /// The rooms of the account while another account is shown. The shown account's rooms are in
+    /// the room list instead; they are parked here when it is switched away from.
     pub rooms: Vec<RoomSummary>,
-    /// The unread count and the highlight of the account (phase 2b).
+    /// The unread count and the highlight of the account, as its rooms last said.
     pub unread: (u32, bool),
-    /// Where the account is in its life (phase 2b).
+    /// Where the account is in its life.
     pub state: SlotState,
+    /// The restore asked of this account's core, until it answers (the staggered restore at start).
+    pub restore: Option<RequestId>,
 }
 
 impl Slot {
@@ -75,17 +90,46 @@ impl Slot {
             rooms: Vec::new(),
             unread: (0, false),
             state: SlotState::default(),
+            restore: None,
         }
     }
+}
+
+/// What the account menu shows of one account (phase 3 draws it).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AccountSummary {
+    /// The account's slot.
+    pub key: AccountKey,
+    /// The account's user id, once its session is known.
+    pub user: Option<UserId>,
+    /// The account's display name, once read.
+    pub name: Option<String>,
+    /// The account's avatar, once read.
+    pub avatar: Option<MxcUri>,
+    /// The unread rooms of the account (its sum of unread messages).
+    pub unread: u32,
+    /// Whether the account has a highlight (a mention or a keyword).
+    pub highlight: bool,
+    /// Whether this is the account shown.
+    pub active: bool,
+    /// Whether the app can switch to this account now: not the one shown, and no call or live
+    /// location share of the shown account runs.
+    pub switch_allowed: bool,
 }
 
 /// The slots of the app, and the one shown.
 #[derive(Default)]
 pub struct Accounts {
-    /// The account shown. `None` when the app has no core (headless tests and the gallery).
+    /// The account shown. `None` only before the first slot (headless with no slot at all).
     pub active: Option<AccountKey>,
+    /// The account being added from the auth screen, until it signs in (or the add is cancelled).
+    /// Its events go to the auth screen only, and nothing else is shown meanwhile.
+    pub adding: Option<AccountKey>,
     /// Every account the app runs, in the order they were added.
     pub slots: BTreeMap<AccountKey, Slot>,
+    /// The slot of each signed-in user. A user is open in one slot only (the core refuses a
+    /// second login of the same account).
+    pub by_user: HashMap<UserId, AccountKey>,
     /// The key the next slot gets.
     next: u64,
 }
@@ -111,10 +155,60 @@ impl Accounts {
         self.slots.get_mut(&key)
     }
 
-    /// Whether the events of `key` are routed: those of the active account. With no active
-    /// account (no core), every event is routed, as before the accounts existed.
+    /// Whether the events of `key` are routed to the screens: those of the active account, while
+    /// no account is being added.
     pub fn routes(&self, key: AccountKey) -> bool {
-        self.active.is_none_or(|active| active == key)
+        self.adding.is_none() && self.active.is_none_or(|active| active == key)
+    }
+
+    /// Records that `key` is signed in as `user`.
+    pub fn bind(&mut self, key: AccountKey, user: UserId) {
+        self.by_user.insert(user, key);
+    }
+
+    /// Forgets the user of `key`, when it signed out.
+    pub fn unbind(&mut self, key: AccountKey) {
+        self.by_user.retain(|_, bound| *bound != key);
+    }
+
+    /// Removes the slot of `key`, and the user it was bound to. The active account is left to the
+    /// caller, which picks the next one.
+    pub fn remove(&mut self, key: AccountKey) -> Option<Slot> {
+        self.unbind(key);
+        self.slots.remove(&key)
+    }
+
+    /// The account after `key` in the order of the slots (the first one when `key` is the last).
+    /// The account being added is never picked.
+    pub fn next_after(&self, key: AccountKey) -> Option<AccountKey> {
+        let accounts = || {
+            self.slots
+                .keys()
+                .copied()
+                .filter(|other| Some(*other) != self.adding && *other != key)
+        };
+        accounts()
+            .find(|other| *other > key)
+            .or_else(|| accounts().next())
+    }
+}
+
+/// The request of a session event that answers a request of the app, if any.
+fn restore_answer(event: &Event) -> Option<RequestId> {
+    match event {
+        Event::Session(
+            SessionEvt::Restored { request, .. }
+            | SessionEvt::LoginRequired { request }
+            | SessionEvt::SoftLogout {
+                request: Some(request),
+                ..
+            },
+        ) => Some(*request),
+        Event::Error {
+            request: Some(request),
+            ..
+        } => Some(*request),
+        _ => None,
     }
 }
 
@@ -137,5 +231,512 @@ impl App {
     /// Our avatar, once read.
     pub(super) fn own_avatar(&self) -> Option<&MxcUri> {
         self.accounts.active_slot()?.avatar.as_ref()
+    }
+
+    /// The account shown, or the first one when none is (the headless app).
+    pub(super) fn shown_key(&self) -> AccountKey {
+        self.accounts.active.unwrap_or(AccountKey::FIRST)
+    }
+
+    /// Whether the room list holds the rooms of `key`: it is the shown account, and none is being
+    /// added. The rooms of the others are in their slots.
+    pub(super) fn shows_rooms(&self, key: AccountKey) -> bool {
+        self.accounts.adding.is_none() && self.accounts.active == Some(key)
+    }
+
+    /// Whether the active account can be left now: a call or a live location share of it runs.
+    pub(super) fn switch_blocked(&self) -> bool {
+        self.call_screens
+            .values()
+            .any(screens::call::CallScreen::holds_call)
+            || self.live_shares.is_active()
+    }
+
+    /// The unread count and the highlight of account `key`.
+    pub(super) fn unread_of(&self, key: AccountKey) -> (u32, bool) {
+        if self.shows_rooms(key) {
+            return unread_state(self.room_list.rooms());
+        }
+        self.accounts
+            .slots
+            .get(&key)
+            .map_or((0, false), |slot| slot.unread)
+    }
+
+    /// The badge of the app: the unread messages of all the accounts, and whether one of them
+    /// has a highlight. The account being added has no rooms yet.
+    pub(super) fn total_unread(&self) -> (u32, bool) {
+        let mut count: u64 = 0;
+        let mut highlight = false;
+        for key in self.accounts.slots.keys() {
+            if Some(*key) == self.accounts.adding {
+                continue;
+            }
+            let (unread, flagged) = self.unread_of(*key);
+            count = count.saturating_add(u64::from(unread));
+            highlight |= flagged;
+        }
+        (u32::try_from(count).unwrap_or(u32::MAX), highlight)
+    }
+
+    /// The name of `room` as account `key` shows it.
+    pub(super) fn room_name_of(&self, key: AccountKey, room: &RoomId) -> String {
+        if self.shows_rooms(key) {
+            return self.room_name(room);
+        }
+        self.accounts
+            .slots
+            .get(&key)
+            .and_then(|slot| slot.rooms.iter().find(|summary| &summary.id == room))
+            .map_or_else(|| room.as_str().to_owned(), |summary| summary.name.clone())
+    }
+
+    /// The label and the user id of account `key`, for the notifications. The label is the display
+    /// name, or the user id; in streamer mode the user id is not shown, and the label is then the
+    /// display name (empty when unknown).
+    pub(super) fn account_label(&self, key: AccountKey) -> (String, String) {
+        let Some(slot) = self.accounts.slots.get(&key) else {
+            return (String::new(), String::new());
+        };
+        let id = slot
+            .user
+            .as_ref()
+            .map(ToString::to_string)
+            .unwrap_or_default();
+        let name = slot.name.clone().filter(|name| !name.is_empty());
+        let label = if self.extras.streamer_hides() {
+            name.unwrap_or_default()
+        } else {
+            name.unwrap_or_else(|| id.clone())
+        };
+        (label, id)
+    }
+
+    /// Asks the host for a desktop notification of a message of account `key`.
+    pub(super) fn send_notification(&self, key: AccountKey, item: &NotificationItem) {
+        // The StreamerMode feature hides the names and the body from the desktop, too.
+        let (room_name, sender_name, body) = streamer::notification(
+            &item.room_name,
+            &item.sender_name,
+            &item.body,
+            self.extras.streamer_hides(),
+        );
+        let (account, account_id) = self.account_label(key);
+        (self.host.on_notification)(HostNotification {
+            account,
+            account_id,
+            room_id: item.room.as_str().to_owned(),
+            room_name,
+            sender_name,
+            body,
+            silent: !item.is_noisy,
+        });
+    }
+
+    /// The account the commands go to: the one being added, else the shown one.
+    pub(super) fn serving_key(&self) -> AccountKey {
+        self.accounts.adding.unwrap_or_else(|| self.shown_key())
+    }
+
+    /// Keeps the state of account `key` up to date from its session answers: a restore answered,
+    /// a login needed, a soft logout, a sign-out, the profile read. Works on the shown account and
+    /// on the others alike.
+    pub(super) fn settle_session(&mut self, key: AccountKey, event: &Event) {
+        let answer = restore_answer(event);
+        let mut bound = None;
+        let mut unbound = false;
+        if let Some(slot) = self.accounts.slots.get_mut(&key) {
+            // The answer to the restore this slot waits for: a failure of it is a signed-out account.
+            let restore_answered = answer.is_some() && slot.restore == answer;
+            if restore_answered {
+                slot.restore = None;
+            }
+            match event {
+                Event::Session(
+                    SessionEvt::Restored { account, .. } | SessionEvt::LoggedIn { account, .. },
+                ) => {
+                    slot.state = SlotState::Ready;
+                    slot.user = Some(account.user_id.clone());
+                    slot.device = Some(account.device_id.clone());
+                    bound = Some(account.user_id.clone());
+                }
+                Event::Session(SessionEvt::SoftLogout { account, .. }) => {
+                    slot.state = SlotState::SoftLogout;
+                    slot.user = Some(account.user_id.clone());
+                    bound = Some(account.user_id.clone());
+                }
+                Event::Session(SessionEvt::LoginRequired { .. }) | Event::Error { .. }
+                    if restore_answered =>
+                {
+                    slot.state = SlotState::SignedOut;
+                }
+                Event::Session(SessionEvt::LoggedOut { .. }) => {
+                    slot.state = SlotState::SignedOut;
+                    slot.user = None;
+                    slot.device = None;
+                    slot.name = None;
+                    slot.avatar = None;
+                    unbound = true;
+                }
+                Event::Session(SessionEvt::OwnProfile {
+                    display_name,
+                    avatar,
+                    ..
+                }) => {
+                    slot.name = display_name.clone();
+                    slot.avatar = avatar.clone();
+                }
+                _ => {}
+            }
+        }
+        if let Some(user) = bound {
+            self.accounts.bind(key, user);
+        }
+        if unbound {
+            self.accounts.unbind(key);
+        }
+    }
+
+    /// Asks the core of the next saved account to restore its session, once the shown account has
+    /// answered its own and no other restore is in flight: one keyring read at a time. Called after
+    /// each update.
+    pub(super) fn restore_next(&mut self) {
+        if self.accounts.adding.is_some() {
+            return;
+        }
+        let shown_restoring = self
+            .accounts
+            .active_slot()
+            .is_some_and(|slot| slot.state == SlotState::Restoring);
+        if shown_restoring
+            || self
+                .accounts
+                .slots
+                .values()
+                .any(|slot| slot.restore.is_some())
+        {
+            return;
+        }
+        let next = self.accounts.slots.iter().find_map(|(key, slot)| {
+            (Some(*key) != self.accounts.active
+                && slot.core.is_some()
+                && slot.state == SlotState::Restoring)
+                .then_some(*key)
+        });
+        let Some(key) = next else {
+            return;
+        };
+        let request = RequestId::next();
+        if let Some(slot) = self.accounts.slots.get_mut(&key) {
+            slot.restore = Some(request);
+        }
+        self.send_to(
+            key,
+            Command::Session(SessionCmd::RestoreSession { request }),
+        );
+    }
+
+    /// Routes an event of an account that is not shown. Only what the account needs to stay right
+    /// is kept: its session answers (in [`App::settle_session`]), its notifications (always shown,
+    /// with the account's name, even when the window has focus), and its incoming calls (a ring
+    /// names the account, and answering it switches first). Everything else is dropped.
+    pub(super) fn background_event(&mut self, key: AccountKey, event: Event) -> Task<Message> {
+        self.settle_session(key, &event);
+        match &event {
+            Event::Rooms(RoomsEvt::Notification(item)) => self.send_notification(key, item),
+            Event::Calls(CallsEvt::Ringing {
+                room,
+                notification,
+                intent,
+                ring,
+                ..
+            }) => {
+                return self.ringing(key, room, notification, intent.clone(), *ring);
+            }
+            Event::Calls(CallsEvt::RingingEnded { notification, .. }) => {
+                return self.ring_ended(notification);
+            }
+            _ => {}
+        }
+        Task::none()
+    }
+
+    /// Routes an event of the account being added: its answers go to the auth screen. Its `LoggedIn`
+    /// makes it the shown account, and the event then goes through the usual path.
+    pub(super) fn adding_event(&mut self, key: AccountKey, event: Event) -> Task<Message> {
+        if matches!(event, Event::Session(SessionEvt::LoggedIn { .. })) {
+            let adopted = self.adopt_added(key);
+            return Task::batch([adopted, self.route(Message::Core(key, event))]);
+        }
+        self.settle_session(key, &event);
+        self.auth.on_event(&event);
+        Task::none()
+    }
+
+    /// Makes the account being added the shown one. Its screens were cleared when the add
+    /// started, so only its room list is set.
+    fn adopt_added(&mut self, key: AccountKey) -> Task<Message> {
+        self.accounts.adding = None;
+        self.accounts.active = Some(key);
+        self.list_rooms_of(key)
+    }
+
+    /// Gives the room list the rooms parked for account `key`.
+    fn list_rooms_of(&mut self, key: AccountKey) -> Task<Message> {
+        let rooms = self
+            .accounts
+            .slots
+            .get_mut(&key)
+            .map(|slot| std::mem::take(&mut slot.rooms))
+            .unwrap_or_default();
+        self.room_list
+            .on_diff(ListDiff::Reset(rooms))
+            .map(Message::RoomList)
+    }
+
+    /// Keeps the rooms of a background account up to date for its unread count.
+    pub(super) fn background_rooms(
+        &mut self,
+        key: AccountKey,
+        diff: ListDiff<RoomSummary>,
+    ) -> Task<Message> {
+        if let Some(slot) = self.accounts.slots.get_mut(&key) {
+            if let Err(err) = diff.apply(&mut slot.rooms) {
+                tracing::warn!(%err, "a background room list diff does not fit");
+            }
+            slot.unread = unread_state(&slot.rooms);
+        }
+        self.notify_unread();
+        Task::none()
+    }
+
+    /// Clears the view of the shown account, before another one is shown: its rooms are parked in
+    /// its slot, every field of the view goes (the fields the account's sign-out clears, the active
+    /// view state, every screen's state), and the screens get the sign-out. The auth screen is not
+    /// one of them: the caller drives it.
+    pub(super) fn clear_account_view(&mut self) -> Task<Message> {
+        if let Some(key) = self.accounts.active.filter(|key| self.shows_rooms(*key)) {
+            let rooms = self.room_list.rooms().to_vec();
+            if let Some(slot) = self.accounts.slots.get_mut(&key) {
+                slot.unread = unread_state(&rooms);
+                slot.rooms = rooms;
+            }
+        }
+        self.pending_open = None;
+        self.pending_alias = None;
+        self.pending_link = None;
+        self.autocorrect_revisions = [None, None];
+        self.text_rules_revision = None;
+        self.saves.clear();
+        self.voice_fetch = None;
+        self.voice_room = None;
+        self.indexing_read = None;
+        self.indexing_sent = None;
+        self.display_prefs = crate::display_prefs::DisplayPrefs::default();
+        self.display_read = None;
+        self.display_device_read = None;
+        self.invite_checks.clear();
+        self.pending_declines.clear();
+        self.pending_lobby = None;
+        self.avatars.clear();
+        self.live_shares.clear();
+        self.call_screens.clear();
+        self.call_room = None;
+        self.search = screens::search::State::default();
+        self.overlay = None;
+        self.extras.overlay_closed();
+        // The screens the sign-out of the auth flow closes too (see `App::auth_outcome`).
+        self.room.close();
+        self.thread.close();
+        self.thread_composer.set_room(None);
+        self.dialogs.quick_switcher.close();
+        self.dialogs.create_room.close();
+        self.dialogs.start_dm.close();
+        self.dialogs.explore_rooms.close();
+        self.dialogs.room_preview.close();
+        self.dialogs.sign_out.close();
+        self.room_settings.close();
+        self.user_settings.close();
+        self.spaces.reset();
+        self.lightbox = None;
+        self.close_video();
+        self.stop_voice();
+        self.clear_forced_presence();
+        let tasks = self.logged_out_screens();
+        self.shell.reset_session();
+        self.push_display_prefs();
+        Task::batch(tasks)
+    }
+
+    /// Delivers the sign-out to each screen but the auth one, as the event chain does. The tasks
+    /// the screens return are the ones of the chain.
+    fn logged_out_screens(&mut self) -> Vec<Task<Message>> {
+        let event = Event::Session(SessionEvt::LoggedOut { request: None });
+        self.extras.on_event(&event);
+        self.server_info.on_event(&event);
+        self.shell.on_event(&event);
+        self.room_list.on_event(&event);
+        let room = self.room.on_event(&event).map(Message::Room);
+        let thread = self.thread.on_event(&event).map(Message::Thread);
+        self.dialogs.quick_switcher.on_event(&event);
+        self.dialogs.on_event(&event);
+        self.message_dialogs.on_event(&event);
+        self.live_shares.on_answer(&event);
+        self.verification.on_event(&event);
+        let composer = self.composer.on_event(&event).map(Message::Composer);
+        let thread_composer = self
+            .thread_composer
+            .on_event(&event)
+            .map(Message::ThreadComposer);
+        self.right_panel.on_event(&event);
+        self.room_settings.on_event(&event);
+        self.user_settings.on_event(&event);
+        self.spaces.on_event(&event);
+        let search = self.search.on_event(&event).map(Message::Search);
+        vec![room, thread, composer, thread_composer, search]
+    }
+
+    /// Shows account `next` in place of the shown one: its view is cleared, and its core restores
+    /// its session. The restore answer runs the post-login path (see [`App::auth_outcome`]).
+    pub(super) fn activate(&mut self, next: AccountKey) -> Task<Message> {
+        let cleared = self.clear_account_view();
+        self.accounts.active = Some(next);
+        if let Some(slot) = self.accounts.slots.get_mut(&next) {
+            slot.state = SlotState::Restoring;
+        }
+        let listed = self.list_rooms_of(next);
+        self.screen = Screen::Auth;
+        self.auth.restore();
+        Task::batch([cleared, listed])
+    }
+
+    /// Switches to account `key`. Refused, with nothing changed, when it is the shown one, unknown,
+    /// or while the shown account is in a call or a live location share, or an account is added.
+    pub(super) fn switch_account(&mut self, key: AccountKey) -> Task<Message> {
+        if self.accounts.active == Some(key)
+            || Some(key) == self.accounts.adding
+            || !self.accounts.slots.contains_key(&key)
+        {
+            return Task::none();
+        }
+        if self.accounts.adding.is_some() || self.switch_blocked() {
+            tracing::info!("the account switch is refused while a call or a live share runs");
+            return Task::none();
+        }
+        self.activate(key)
+    }
+
+    /// Signs out the shown account, which is not the last one: its slot goes, its core is stopped,
+    /// and the next account is shown. Its incoming calls go with it.
+    pub(super) fn sign_out_active(&mut self, key: AccountKey) -> Task<Message> {
+        let next = self.accounts.next_after(key);
+        if let Some(slot) = self.accounts.remove(key)
+            && let (Some(core), Some(port)) = (slot.core, self.host.accounts.as_ref())
+        {
+            (port.stop)(core);
+        }
+        let dropped = self.drop_incoming_of(key);
+        let shown = match next {
+            Some(next) => self.activate(next),
+            None => Task::none(),
+        };
+        Task::batch([dropped, shown])
+    }
+
+    /// Whether another account can be added: the host starts cores for them.
+    pub fn can_add_account(&self) -> bool {
+        self.host.accounts.is_some()
+    }
+
+    /// Starts adding an account: a fresh core, shown on the auth screen. Nobody is signed out; the
+    /// shown account's view is cleared. Refused without a host that starts cores, while an add
+    /// runs, or while the shown account is in a call or a live share.
+    pub(super) fn add_account(&mut self) -> Task<Message> {
+        if self.accounts.adding.is_some() || self.switch_blocked() {
+            return Task::none();
+        }
+        let core = match self.host.accounts.as_ref() {
+            Some(port) => (port.start)(AccountSlotReq::Fresh),
+            None => return Task::none(),
+        };
+        // The shown rooms are parked before the clear, then the add takes the view.
+        let cleared = self.clear_account_view();
+        let key = self.accounts.add(Slot::new(Some(core)));
+        if let Some(slot) = self.accounts.slots.get_mut(&key) {
+            slot.state = SlotState::Adding;
+        }
+        self.accounts.adding = Some(key);
+        self.screen = Screen::Auth;
+        self.auth.restore();
+        cleared
+    }
+
+    /// Cancels the add: its core is stopped, and the shown account comes back with its rooms.
+    pub(super) fn cancel_add_account(&mut self) -> Task<Message> {
+        let Some(key) = self.accounts.adding.take() else {
+            return Task::none();
+        };
+        if let Some(slot) = self.accounts.remove(key)
+            && let (Some(core), Some(port)) = (slot.core, self.host.accounts.as_ref())
+        {
+            (port.stop)(core);
+        }
+        let listed = match self.accounts.active {
+            Some(active) => self.list_rooms_of(active),
+            None => Task::none(),
+        };
+        self.auth.restore();
+        listed
+    }
+
+    /// The accounts the app runs, for the account menu: every account but the one being added.
+    pub fn accounts_summary(&self) -> Vec<AccountSummary> {
+        let blocked = self.accounts.adding.is_some() || self.switch_blocked();
+        self.accounts
+            .slots
+            .iter()
+            .filter(|(key, _)| Some(**key) != self.accounts.adding)
+            .map(|(&key, slot)| {
+                let (unread, highlight) = self.unread_of(key);
+                let active = Some(key) == self.accounts.active;
+                AccountSummary {
+                    key,
+                    user: slot.user.clone(),
+                    name: slot.name.clone(),
+                    avatar: slot.avatar.clone(),
+                    unread,
+                    highlight,
+                    active,
+                    switch_allowed: !active && !blocked,
+                }
+            })
+            .collect()
+    }
+
+    /// The account a user id is signed in as, for a click on its notification.
+    pub(super) fn key_of_user(&self, user: &str) -> Option<AccountKey> {
+        self.accounts
+            .by_user
+            .get(&UserId::from(user.to_owned()))
+            .copied()
+    }
+
+    /// Whether a desktop notification of `item`, of account `key`, is not shown because the user is
+    /// reading it: the window has focus and the message is in the open room. Only the shown account
+    /// can be read.
+    pub(super) fn reading(&self, key: AccountKey, item: &NotificationItem) -> bool {
+        self.shows_rooms(key) && self.window_focused && self.room.current() == Some(&item.room)
+    }
+
+    /// Opens `room` of account `key`, after switching to that account. The room opens once the
+    /// shell of the account is shown (its restore enters the shell, which clears the selection).
+    /// Nothing opens when the switch is refused: the room would be looked for in the wrong account.
+    pub(super) fn open_room_of(&mut self, key: AccountKey, room: &RoomId) -> Task<Message> {
+        let switched = self.switch_account(key);
+        if self.accounts.active != Some(key) {
+            return Task::none();
+        }
+        self.pending_open = Some(room.clone());
+        switched
     }
 }

@@ -180,6 +180,20 @@ impl State {
         self.start(SessionCmd::RestoreSession { request }, request);
     }
 
+    /// Asks the core to restore its session again: the app switches to another account, or starts
+    /// adding one (a fresh core answers `LoginRequired`, which shows the login form). The answer
+    /// goes through the same path as at start-up.
+    pub fn restore(&mut self) {
+        self.cancel_running_login();
+        self.step = Step::Restoring;
+        self.picker = None;
+        self.info = None;
+        self.password.clear();
+        self.qr_reset();
+        let request = RequestId::next();
+        self.start(SessionCmd::RestoreSession { request }, request);
+    }
+
     /// Handles a message.
     pub fn update(&mut self, message: Message) -> Task<Message> {
         match message {
