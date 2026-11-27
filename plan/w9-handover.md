@@ -30,7 +30,10 @@ Use this file to resume the lead (W9) role after a context reset. Backlog: `plan
 3. (done) Flaky gallery test fixed in `9ba6a5c`: the streamer flag was read during sync outside `harness::serial()`.
 4. W12: next splits are `theme/tokens/mod.rs` (check whether it is generated first) and the core files over 2.5k lines
    (`timeline/registry.rs`, `timeline/poll.rs`, `extras/store.rs`). Core is not in the w12 globs, so grant them first.
-5. Release prep: parity audit (9.7), then changelog, version bump, signing and a dry run (9.8).
+5. Release prep: parity audit first pass is `plan/parity-audit.md` (89 done / 19 partial / 9 missing). Done since:
+   Sessions Verify per device (`6c453f8`), 6.5b closed by design (D31). Waiting on Em: ship calls by default?
+   ship search-index? multi-account scope, chat export scope, room-row "move to space" (what "pin" means there).
+   Then changelog, version bump, signing, dry run (9.8).
 6. Low value: a lot of text is duplicated across docs; decision IDs are out of order; `settings.json` allows `git commit`.
 
 ## How lanes are run (what worked)
