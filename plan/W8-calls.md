@@ -57,35 +57,14 @@ Start with a 1-day spike (8.0) before committing to the rest.
   Split approved by W9: 8.2a call audio (core: `livekit::PlatformAudio`, mic publish, mute via
   `LocalTrackPublication`, ADM device list/selection, noise suppression, `LocalMedia` + `Participants` events),
   then 8.2b camera/video (contract request `plan/contract-requests/w8-1.md`, accepted).
-- [ ] **8.3 E2EE for calls** (M4) — per-participant keys via to-device/room events
-  (`io.element.call.encryption_keys`), LiveKit frame encryption.
-  8.3-A groundwork merged (payload format, sdk-notes/calls.md 357-378).
-  **Unblocked by W9 (2026-11-27, `getrandom` added as below):** core had no CSPRNG for the 16-byte per-member call key. Needs
-  `getrandom = { workspace = true, optional = true }` in `crates/core/Cargo.toml`, enabled by `calls`
-  (`calls = ["dep:livekit", "dep:getrandom"]`). Rejected workaround: key bytes from `ruma::TransactionId::new()`
-  (uuid v4; ruma documents its structure as not to be relied on).
-  Design ready for when it lands (all in `calls/`, new `calls/e2ee.rs`, no api change except maybe a flag):
-  encrypted room (`room.encryption_state().is_encrypted()`) → `RoomOptions.encryption = Some(E2eeOptions{Gcm,
-  KeyProvider::new(default)})` at `call.rs:703`; own key = 16 random bytes, index 0, `set_key(own identity)`;
-  sent as to-device `io.element.call.encryption_keys` (shape in sdk-notes 368-373, `keys` + `media_key`) with
-  `send_encrypted_to_device` to every device of the other memberships, on join and to each new member; rotate
-  (index+1, new key, send, then `set_key_index` on local `FrameCryptor`s from `e2ee_manager().frame_cryptors()`
-  after ~5 s) when a member leaves. Receive: client `Raw<AnyToDeviceEvent>` handler (as `incoming.rs:162`, drop
-  guard) → for the active call's room and a sender matching `member.id` user → `set_key(member_id, index,
-  base64-decoded key)`; keys are stored by identity, so early keys before the participant connects are fine.
-  Base64: check `matrix_sdk::ruma::serde::Base64` first. Unconfirmed: C++ sender key index after `set_key`.
-  Tests must check the 440 Hz tone (Goertzel), not non-silence (sdk-notes 376).
-  **Blocked / needs W9 (2026-11-27):** `Client::send_encrypted_to_device` only exists with the matrix-sdk feature
-  `experimental-send-custom-to-device` (sdk-notes/calls.md ~151). DONE by W9 2026-11-27, was needed in `crates/core/Cargo.toml`:
-  `calls = ["dep:livekit", "dep:getrandom", "matrix-sdk/experimental-send-custom-to-device"]`.
-  8.3-B is written and parked on local branch `ws/w8-e2ee-wip` (one WIP commit on top of `02d9f3a`; pure tests
-  green without `calls`, `--features calls` fails only on that missing method): new `calls/e2ee.rs` (payload,
-  `accept`, `identity_parts`, `next_index`, `CallKeys` with send/rotate/5 s key-index switch, to-device handler),
-  wired in `call.rs` (`start` builds `CallKeys` for an encrypted room before the membership is published,
-  `connect_live` sets `RoomOptions.encryption`, disconnect watch sends on ParticipantConnected and rotates on
-  ParticipantDisconnected), `CallsError::Encryption`. Recipients are the LiveKit participants (identity
-  `@u:s:DEV`), not the membership state. Once W9 adds the feature: merge main into the WIP branch,
-  `tools/check -p core calls --features calls`, fix clippy, haiku-reviewer, cherry-pick onto `ws/w8-calls`.
+- [x] **8.3 E2EE for calls** (M4) — per-participant keys via to-device (`io.element.call.encryption_keys`), LiveKit
+  frame encryption. 8.3-A payload groundwork (sdk-notes/calls.md 357-378); 8.3-B done 2026-11-27 in `calls/e2ee.rs`
+  + `call.rs`: encrypted room → `RoomOptions.encryption` (GCM); own 16-byte key (getrandom) at index 0, sent with
+  `send_encrypted_to_device` to each LiveKit participant (`@u:s:DEV`) on connect; rotate on leave (index+1,
+  key-index switch after 5 s); key handler installed before the membership is published; payload checks room,
+  sender user and `member.id == member_id`. Keys go out as unpadded base64 (like matrix-js-sdk).
+  Gaps: no "key recent enough" reuse on join; C++ sender key index after `set_key` unconfirmed; no live test yet.
+  Manual (Em): encrypted DM call Lattice ↔ Element Call, both hear/see each other; a third member leaves, media keeps flowing.
 - [ ] **8.4 Call UI** (M4) — lobby (device preview), grid/spotlight layouts, controls, PiP
   window, incoming call toast with ringtone.
   Split (2026-11-26): 8.4a in-call view (banner "call in progress" + Join, participant grid with video/avatar,

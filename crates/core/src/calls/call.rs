@@ -668,6 +668,11 @@ pub(crate) async fn start(
         } else {
             None
         };
+        // The key handler goes first: peers send their keys as soon as they see us, and to-device
+        // events are not buffered.
+        let key_handler = keys
+            .as_ref()
+            .map(|keys| e2ee::install_key_handler(client, keys));
         let (presence, (live, events)) = publish_presence(
             &room,
             &key,
@@ -682,10 +687,9 @@ pub(crate) async fn start(
             ),
         )
         .await?;
-        let manager = keys.as_ref().map(|_| live.e2ee_manager().clone());
-        let key_handler = keys
+        let e2ee = keys
             .as_ref()
-            .map(|keys| e2ee::install_key_handler(client, keys));
+            .map(|keys| (Arc::clone(keys), live.e2ee_manager().clone()));
         #[cfg(feature = "calls")]
         let (audio, mic) = open_media(&live, media).await;
         // A camera that cannot start or publish leaves the join without video (the logs say why).
@@ -711,8 +715,7 @@ pub(crate) async fn start(
             generation,
             room_id.clone(),
             ctx.clone(),
-            keys.clone(),
-            manager,
+            e2ee,
         );
         Ok(ActiveCall {
             generation,
@@ -854,8 +857,7 @@ fn spawn_disconnect_watch(
     generation: u64,
     room_id: RoomId,
     ctx: CoreCtx,
-    keys: Option<Arc<CallKeys>>,
-    manager: Option<E2eeManager>,
+    e2ee: Option<(Arc<CallKeys>, E2eeManager)>,
 ) -> JoinHandle<()> {
     tokio::spawn(async move {
         let mut seen = SeenParticipants::default();
@@ -864,14 +866,14 @@ fn spawn_disconnect_watch(
         let mut videos = RemoteVideos::new(room_id.clone(), ctx.video_channel());
         for participant in &initial {
             seen.refresh(&ctx, &room_id, participant);
-            if let Some(keys) = &keys {
+            if let Some((keys, _)) = &e2ee {
                 e2ee::member_joined(keys, &participant.identity().to_string());
             }
         }
         while let Some(event) = events.recv().await {
             match event {
                 livekit::RoomEvent::ParticipantConnected(participant) => {
-                    if let Some(keys) = &keys {
+                    if let Some((keys, _)) = &e2ee {
                         e2ee::member_joined(keys, &participant.identity().to_string());
                     }
                     seen.refresh(&ctx, &room_id, &participant);
@@ -879,7 +881,7 @@ fn spawn_disconnect_watch(
                 livekit::RoomEvent::ParticipantDisconnected(participant) => {
                     let identity = participant.identity().to_string();
                     seen.forget(&identity);
-                    if let (Some(keys), Some(manager)) = (&keys, &manager) {
+                    if let Some((keys, manager)) = &e2ee {
                         e2ee::member_left(keys, manager, &identity);
                     }
                     #[cfg(feature = "calls")]

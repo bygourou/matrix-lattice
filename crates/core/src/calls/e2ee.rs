@@ -41,6 +41,7 @@ use matrix_sdk::ruma::to_device::DeviceIdOrAllDevices;
 use matrix_sdk::ruma::{DeviceId, OwnedRoomId};
 use matrix_sdk::ruma::{OwnedDeviceId, OwnedUserId, RoomId, UserId};
 use serde::{Deserialize, Serialize};
+use std::fmt;
 #[cfg(feature = "calls")]
 use tokio::task::JoinHandle;
 #[cfg(feature = "calls")]
@@ -61,12 +62,22 @@ const KEY_RING_SIZE: i32 = 16;
 const SWITCH_DELAY: Duration = Duration::from_secs(5);
 
 /// One key of a call: its index in the key ring, and the key in base64.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub(crate) struct KeyEntry {
     /// The index of the key in the key ring.
     pub(crate) index: i32,
     /// The key, base64 (16 bytes).
     pub(crate) key: String,
+}
+
+impl fmt::Debug for KeyEntry {
+    /// The key is secret: it is never printed.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("KeyEntry")
+            .field("index", &self.index)
+            .field("key", &"<redacted>")
+            .finish()
+    }
 }
 
 /// The device a key belongs to, as Element Call writes it.
@@ -141,6 +152,9 @@ pub(crate) fn accept(
     room: &RoomId,
 ) -> Option<(String, i32, Vec<u8>)> {
     if payload.room_id != room.as_str() {
+        return None;
+    }
+    if payload.member.id != payload.member_id {
         return None;
     }
     let (member_user, _) = identity_parts(&payload.member_id)?;
@@ -564,6 +578,36 @@ mod tests {
     fn next_index_wraps_at_ring_size() {
         assert_eq!(next_index(0), 1);
         assert_eq!(next_index(KEY_RING_SIZE - 1), 0);
+    }
+
+    #[test]
+    fn payload_key_is_unpadded_base64() {
+        let value = serde_json::to_value(payload(BOB, "DEV", ROOM, 0, &[0u8; KEY_LENGTH])).unwrap();
+        assert_eq!(value["keys"]["key"], "AAAAAAAAAAAAAAAAAAAAAA");
+        assert_eq!(value["media_key"]["key"], "AAAAAAAAAAAAAAAAAAAAAA");
+    }
+
+    #[test]
+    fn accept_rejects_malformed_base64() {
+        let mut bad = valid();
+        bad.keys = None;
+        bad.media_key.as_mut().unwrap().key = "!!not base64!!".to_owned();
+        assert!(accept(&bad, &sender(), &room()).is_none());
+    }
+
+    #[test]
+    fn accept_rejects_member_id_mismatch() {
+        let mut mismatched = valid();
+        mismatched.member.id = "@bob:localhost:OTHER".to_owned();
+        assert!(accept(&mismatched, &sender(), &room()).is_none());
+    }
+
+    #[test]
+    fn accept_rejects_missing_keys() {
+        let mut none = valid();
+        none.keys = None;
+        none.media_key = None;
+        assert!(accept(&none, &sender(), &room()).is_none());
     }
 
     #[cfg(feature = "calls")]

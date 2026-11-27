@@ -376,6 +376,7 @@ Sequence (all 200): `GET /_matrix/client/unstable/org.matrix.msc4143/rtc/transpo
   "room_id": "!..."}` (`media_key` duplicates `keys` for newer readers). Received through a plain
   `Raw<AnyToDeviceEvent>` handler (matrix-sdk delivers the decrypted event). Lattice sends the same shape with
   `Encryption::send_encrypted_to_device` and installs keys with `KeyProvider::set_key(identity = member.id, index, key)`.
+  Lattice sends the key unpadded (ruma `Base64<Standard>`, as matrix-js-sdk `encodeUnpaddedBase64`) and decodes either.
 - Pitfall for tests: a LiveKit client without the key still "receives audio" (encrypted frames decode to noise,
   non-zero samples). E2EE tests must check the tone (e.g. Goertzel at 440 Hz), not non-silence.
 
