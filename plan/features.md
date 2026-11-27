@@ -37,6 +37,11 @@ text replace, message link previews.
 - **Quality:** accessible labels, design pass (D0-D6), QA pass, UX passes 2 and 3 (11 items,
   audit 3a, chat effects, preference wiring).
 
+## Calls (W8)
+- 8.2b camera: local preview, camera publish, remote video frames.
+- 8.4a in-call UI: call-in-progress banner with Join, participant grid with video, speaking and mute,
+  mic/camera/leave controls.
+
 ## Still open
 - 10.7 User status (MSC4426): blocked on the SDK feature, see open-points.
 - UX audit 3b and the Notifications panel decision: see `plan/open-points.md`.

@@ -1724,6 +1724,7 @@ dependencies = [
  "brand",
  "eyeball-im",
  "futures-util",
+ "getrandom 0.3.4",
  "hack",
  "html5ever 0.40.1",
  "image",

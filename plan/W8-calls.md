@@ -50,7 +50,7 @@ Start with a 1-day spike (8.0) before committing to the rest.
   with the camera stops the preview without an event (`Joined` ends it: one answer per request).
   Gap: if a command task is aborted while a camera opens, the lock is released before the blocking start ends,
   so a next start could briefly overlap it (command tasks are not aborted today).
-  **Blocked / needs W9:** `crates/core/src/runtime.rs` (`start_with_shutdown`, ~l.44) must build the ctx with
+  **Unblocked by W9 (2026-11-27, runtime uses `with_media`, `with_video_frames` removed):** `crates/core/src/runtime.rs` (`start_with_shutdown`, ~l.44) must build the ctx with
   `CoreCtx::with_media(config, endpoint.events.clone(), endpoint.video_frames.clone(), endpoint.camera.clone())`
   (then drop `CoreCtx::with_video_frames`). Until then the camera set by app does not reach the core (frames
   watch works). runtime.rs is also not W8-owned for the existing `with_video_frames` lines from the WIP.
@@ -60,7 +60,7 @@ Start with a 1-day spike (8.0) before committing to the rest.
 - [ ] **8.3 E2EE for calls** (M4) — per-participant keys via to-device/room events
   (`io.element.call.encryption_keys`), LiveKit frame encryption.
   8.3-A groundwork merged (payload format, sdk-notes/calls.md 357-378).
-  **Blocked / needs W9 (8.3-B, 2026-11-26):** core has no CSPRNG for the 16-byte per-member call key. Needs
+  **Unblocked by W9 (2026-11-27, `getrandom` added as below):** core had no CSPRNG for the 16-byte per-member call key. Needs
   `getrandom = { workspace = true, optional = true }` in `crates/core/Cargo.toml`, enabled by `calls`
   (`calls = ["dep:livekit", "dep:getrandom"]`). Rejected workaround: key bytes from `ruma::TransactionId::new()`
   (uuid v4; ruma documents its structure as not to be relied on).
@@ -88,18 +88,18 @@ Start with a 1-day spike (8.0) before committing to the rest.
   Gaps: the gallery page shows no own picture (no `set_own`); the banner says "0 participants" while a join is
   pending with no members yet; logout clears the screens without UnwatchRoom.
   Next: 8.4b lobby (start with the header buttons once W9 unblocks them).
-  **Needs W9:** `plan/features.md` is not W8-owned; please add under a "Calls (W8)" heading: "8.2b camera:
+  **Done by W9:** `plan/features.md` got under a "Calls (W8)" heading: "8.2b camera:
   local preview, camera publish, remote video frames" and "8.4a in-call UI: call-in-progress banner with Join,
   participant grid with video, speaking and mute, mic/camera/leave controls".
   **Hand-over (2026-11-26, session at context limit):** head `7eab451` + this note. Next session: 8.4b lobby
   (screens/call: preview via SetCameraOn on a room not joined, CameraPreview, device lists from ListAudioDevices
   and SetCameraDevice, Join with mic/camera toggles), then 8.4c toast, 8.4d; 8.3-B when W9 adds getrandom.
-  **Blocked / needs W9 (8.4a header):** the header call buttons are built in `room/header.rs` (W8) but its call
+  **Unblocked by W9 (2026-11-27, `room/update.rs` now W8-owned):** the header call buttons are built in `room/header.rs` (W8) but its call
   site and the room `Message` match are in `room/update.rs` (W6, exhaustive match): wiring them needs either
   `room/update.rs` ownership for one change or W9 to pass `Some(msg)` for voice/video and map it to the app.
   **Gap (W5):** no mic-off, video-off or hang-up icons in `widgets/icon.rs`; the controls use MicOn/VideoCall/Close
   with the state in the label.
-  **Gap (i18n):** `tools/import_element_i18n.py` cannot read `reference/` in the agent sandbox: `i18n/fr/w8.ftl`
+  **Done by W9 (2026-11-27, `reference` symlinked into this worktree):** `tools/import_element_i18n.py` could not read `reference/` in the agent sandbox: `i18n/fr/w8.ftl`
   and `crates/ui/src/i18n/langs.rs` must be regenerated outside it (W9 or Em).
 - [ ] **8.5 Screen share** (M4) — capture per OS (`xcap`, platform feature `screen-capture`; `scap` was dropped in
   W0.1, `links = "alsa"` clash; PipeWire portal on

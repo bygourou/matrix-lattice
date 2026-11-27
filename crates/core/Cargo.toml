@@ -19,7 +19,7 @@ search-index = [
     "dep:matrix-sdk-search",
 ]
 # Group calls through LiveKit / MatrixRTC (W8), D12: off by default.
-calls = ["dep:livekit"]
+calls = ["dep:livekit", "dep:getrandom"]
 # Legacy 1:1 VoIP over `m.call.*` (W8.6).
 voip-legacy = ["dep:webrtc"]
 
@@ -28,6 +28,8 @@ brand.workspace = true
 matrix-sdk.workspace = true
 matrix-sdk-ui.workspace = true
 matrix-sdk-base.workspace = true
+# Per-member call E2EE keys (W8.3-B).
+getrandom = { workspace = true, optional = true }
 matrix-sdk-search = { workspace = true, optional = true }
 eyeball-im.workspace = true
 tokio.workspace = true

@@ -148,17 +148,6 @@ impl CoreCtx {
         )
     }
 
-    /// Builds the context around the core's event sender and the video frames channel the handle
-    /// reads, without a camera slot: a camera set on the handle does not reach this context. Use
-    /// [`CoreCtx::with_media`] with the endpoint's camera.
-    pub fn with_video_frames(
-        config: CoreConfig,
-        events: broadcast::Sender<Event>,
-        video_frames: watch::Sender<VideoFrames>,
-    ) -> Self {
-        Self::with_media(config, events, video_frames, Arc::default())
-    }
-
     /// Builds the context around the core's event sender, the video frames channel the handle
     /// reads (see `CoreHandle::video_frames`), and the camera slot the handle sets (see
     /// `CoreHandle::set_camera_source`).
