@@ -1,5 +1,12 @@
 # Notifications and push rules
 
+**Contents** (line ranges in this file):
+- 10-17 intro  ·  18-27 Which API for what
+- 29-142 1. Account notification settings (2.13, 2.17)  ·  144-163 1.1 Rule IDs used by the global modes
+- 165-195 2. Push-rule decision during sync (W7.4)  ·  197-273 3. NotificationClient (W7.4, body and decryption)
+- 275-281 4. Unread counters  ·  283-293 Pitfalls
+- 295-306 Test support
+
 matrix-sdk 0.19.1 / matrix-sdk-ui 0.19.1 — used by W2 (2.13, 2.17), consumed by W7.4
 
 Source paths are relative to `~/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/`.

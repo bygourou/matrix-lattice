@@ -125,11 +125,11 @@ hot spot (`harness::serial()` serialises its rendering; hypothesis).
 
 Size: S < 1 h, M ≈ half a day, L > 1 day. Parallel = safe alongside another task (no shared file, no cargo).
 
-- [ ] **T1. Fix guard-cargo false positives and the `cargo run` contradiction.** Anchor the regex to command position (skip quoted text); then allow `cargo run -p gallery` or drop it from settings. Files: `tools/hooks/guard-cargo`, `.claude/settings.json`. Gain: fewer blocked turns. S. Parallel: yes.
-- [ ] **T2. `tools/check` times each step and runs fmt once.** Elapsed seconds per step in the output and the log; use
+- [x] **T1. Fix guard-cargo false positives and the `cargo run` contradiction.** Done: guard matches cargo at command position only (quotes removed, split at separators); `cargo run -p gallery` allowed; `tools/hooks/guard-cargo --self-test` 14/14. Settings unchanged. Anchor the regex to command position (skip quoted text); then allow `cargo run -p gallery` or drop it from settings. Files: `tools/hooks/guard-cargo`, `.claude/settings.json`. Gain: fewer blocked turns. S. Parallel: yes.
+- [x] **T2. `tools/check` times each step and runs fmt once.** Done: `OK fmt 1s clippy 31s test 92s (...)`, timings also in the log; fmt rewrites once, changed files found by hash snapshot. Elapsed seconds per step in the output and the log; use
   `cargo fmt --check` only on failure. Files: `tools/check`. Gain: the timing data section 3 lacks; one fmt pass less.
   S. Parallel: yes. Do first.
-- [ ] **T3. Default check covers shipped code.** Add `tools/check -p core --ship` (`calls,search-index`) and
+- [x] **T3. Default check covers shipped code.** Done: `--ship` (core calls,search-index; ui video; platform tray,audio,camera,screen-capture; app defaults), usage header and docs/testing.md; `ui --ship` passes (3559 passed). Add `tools/check -p core --ship` (`calls,search-index`) and
   `-p ui --ship` (`video`); W9's release gate runs them. Files: `tools/check`, `docs/testing.md`. Gain: 9 core and 4 ui
   files never compiled by default. S. Parallel: after T2.
 - [ ] **T4. Measure, then pin call/video deps in hack.** `cargo tree -d` and `tools/check -p app` timings (W9). If shared
@@ -146,20 +146,20 @@ Size: S < 1 h, M ≈ half a day, L > 1 day. Parallel = safe alongside another ta
 - [ ] **T7. Separate generated tokens.** Move `Colors`, `Space`, `Font` (from `tools/gen_tokens.py`) out of
   `ui/src/theme/tokens/mod.rs` into `tokens/generated.rs`; keep `Radius` and the rest by hand. Gain: a 3.5k-line file
   becomes a generated file nobody edits. S. Parallel: yes while w5 is idle.
-- [ ] **T8. One home per rule.** Slot and 600000 ms rule only in testing.md; hard rules only in AGENTS.md; role files
+- [x] **T8. One home per rule.** _Done: slot/timeout text only in testing.md; AGENTS rule 6 and the role files link to it; bare-cargo text points at the hook._ Slot and 600000 ms rule only in testing.md; hard rules only in AGENTS.md; role files
   link instead of repeating; drop the bare-cargo text from testing.md (point at the hook). Gain: ~250 tokens per role
   start, no drift. S. Parallel: yes; one writer on AGENTS.md.
-- [ ] **T9. Refresh stale state in one pass.** Fix open-points (W8 state, flake, feature-lane paragraph), w9-handover
+- [x] **T9. Refresh stale state in one pass.** _Done: open-points and w9-handover refreshed (w9-handover rewritten, Claude CLI section removed); orchestrator branch name; D28 superseded-by-D32 note; D33 line added; "off by default" comments fixed. Nothing renumbered._ Fix open-points (W8 state, flake, feature-lane paragraph), w9-handover
   (branches, worktrees, old harness section), orchestrator.md:59, D28 "superseded by D32", the "off by default" comments in
   `core/Cargo.toml:15,21` and `ui/Cargo.toml:14`. Renumber nothing. Files: those plus `docs/decisions.md` (W9). Gain: no
   disagreeing state to reconcile. S. Parallel: docs yes; Cargo.toml and decisions no.
-- [ ] **T10. Plan format rule.** (1) One home per state: features.md = done, open-points.md = backlog, lane plan = checklist.
+- [x] **T10. Plan format rule.** _Done: rule in `plan/FORMAT.md` (linked from AGENTS.md); W8-calls.md not migrated (lane open)._ (1) One home per state: features.md = done, open-points.md = backlog, lane plan = checklist.
   (2) One line per item: `- [x] 8.4 Call UI — <sha>; gap: <1 line>`; narrative moves to sdk-notes or the commit. (3) Cap
   each plan file at 150 lines. (4) Hand-overs are rewritten, not appended. Apply to W8-calls.md first. Gain: ~2k fewer
   orchestrator tokens. M. Parallel: rule text yes; W8 file no (lane open).
-- [ ] **T11. Index sdk-notes.** Add a 10-line table of contents with line ranges to each `plan/sdk-notes/*.md`. Gain: avoids
+- [x] **T11. Index sdk-notes.** _Done: line-range contents block (≤8 lines) at the top of all 11 sdk-notes files._ Add a 10-line table of contents with line ranges to each `plan/sdk-notes/*.md`. Gain: avoids
   the largest accidental reads (up to 49k tokens). S per file. Parallel: one file per lane, when idle.
-- [ ] **T12. Quiet i18n check; no symlink in worktrees.** `--check` prints a count (the list with `-v`); the script finds
+- [x] **T12. Quiet i18n check; no symlink in worktrees.** Done: `--check` prints one line (`-v` for the report); reference found via git common dir; verified in a temporary worktree without `reference/`. `--check` prints a count (the list with `-v`); the script finds
   `reference/` via `git rev-parse --git-common-dir`. Files: `tools/import_element_i18n.py` (w5/w11, when idle). Gain: 45 lines
   less per run; no manual `ln -s`. S. Parallel: yes if idle.
 - [ ] **T13. Close the flake with evidence.** Run `tools/check -p gallery room_tiles::state_shows_the_room_events` 20 times

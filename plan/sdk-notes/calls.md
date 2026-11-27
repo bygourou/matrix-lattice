@@ -1,5 +1,14 @@
 # matrix-sdk 0.19.1 + livekit 0.10.0 (core feature `calls`, off by default) — used by W8
 
+**Contents** (line ranges in this file):
+- 12-14 intro  ·  15-24 Conventions and feature gates
+- 26-96 (1) MatrixRTC: membership, active participants, notify, decline  ·  98-141 (2) LiveKit focus and JWT discovery
+- 143-183 (3) Per-participant E2EE keys (`io.element.call.encryption_keys`)  ·  185-254 (4) LiveKit: connect, publish, receive
+- 256-273 What the SDK does NOT provide  ·  275-300 `Room::send_state_event_raw` (W8 uses it for membership)
+- 302-312 Pitfalls  ·  314-329 Confirmed on the test stack (W8, 2026-11-24, lk-jwt-service 0.10.0, Rust)
+- 331-358 Element Call wire format (8.0 spike, observed 2026-11-24, Element Web v1.12.35 headless, fake media)  ·  360-368 Delayed events on Synapse 1.164 (measured 2026-11-25)
+- 370-390 Call E2EE as Element Call does it (8.3 groundwork, two headless EC clients in an encrypted DM)  ·  392-426 Media (8.2; livekit 0.10.0 / libwebrtc 0.3.55 / nokhwa 0.10.11, read in source 2026-11-25)
+
 Source: `~/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/` (read-only). Paths below are relative to that root.
 Every symbol was read in source. Items marked **SPIKE** are unconfirmed: the spike (8.0) must check them before use.
 

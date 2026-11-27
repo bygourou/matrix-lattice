@@ -1,5 +1,10 @@
 # matrix-sdk 0.19.1 — used by W7 (7.2)
 
+**Contents** (line ranges in this file):
+- 8-12 intro  ·  13-109 Symbols
+- 111-119 Recipe: read-merge-write of `im.vector.web.settings`  ·  121-131 Pitfalls
+- 133-139 Test support
+
 Settings store (D7): settings live in account data `im.vector.web.settings`, read-merge-write, unknown keys kept.
 Sources: `~/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/`. Paths below are relative to it.
 Versions in `Cargo.lock`: matrix-sdk 0.19.1, ruma-events 0.35.2, ruma-common 0.20.2.

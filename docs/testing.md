@@ -12,10 +12,13 @@ and a short excerpt when red; the full output is in a log file you grep, never c
 | 5 | `tools/e2e [test]` | minutes | orchestrators/W9 only: real Synapse + MAS in docker (`testing/`), tests in `testing/e2e/`. Log: `target/e2e.log` |
 | 6 | `tools/perf [ui\|core]` | ~2 min | W9: performance budgets as `PERF` lines (over budget = warning, not failure) |
 
-Never run the app by hand, `cargo build --workspace`, or bare `cargo test` (W9 and CI
-do the full runs). Heavy commands share the machine-wide build slots (`tools/cargo`, 2 by default;
-waiters queue in arrival order, and `tools/check` holds one slot for all its steps):
-use a 600000 ms Bash timeout, and on `BUSY` (exit 75) just run the command again.
+`tools/check -p core --ship` and `tools/check -p ui --ship` also check the features that ship by default
+(core: calls, search-index; ui: video), which the plain run skips. Run both before merging changes under them.
+
+Never run the app by hand. Bare cargo and `cargo build --workspace` are blocked by a hook
+(AGENTS rule 6); W9 and CI do the full runs. Heavy commands share the machine-wide build slots
+(`tools/cargo`, 2 by default; waiters queue in arrival order, and `tools/check` holds one slot for
+all its steps): use a 600000 ms Bash timeout, and on `BUSY` (exit 75) just run the command again.
 
 ## What to test where
 

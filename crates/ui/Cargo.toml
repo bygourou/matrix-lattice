@@ -11,7 +11,7 @@ publish.workspace = true
 default = []
 # Extra widgets, only if W5 needs them.
 aw = ["dep:iced_aw"]
-# In-app video player (W5.10), D12: off by default (needs GStreamer system libs).
+# In-app video player (W5.10), D28: off by default in ui; app enables it (needs GStreamer system libs).
 video = ["dep:gstreamer", "dep:gstreamer-app", "dep:gstreamer-video"]
 
 [dependencies]

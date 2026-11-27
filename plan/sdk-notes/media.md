@@ -1,5 +1,12 @@
 # matrix-sdk 0.19.1 — used by W3 (3.6, 3.7)
 
+**Contents** (line ranges in this file):
+- 10-13 intro  ·  14-25 Access
+- 27-97 Download (3.6)  ·  99-116 Upload (3.7)
+- 118-190 Sending an attachment (3.7, Room path)  ·  192-212 Timeline send path (3.7, UI path)
+- 214-216 Cancel (3.7)  ·  218-228 Pitfalls
+- 230-233 Not in matrix-sdk 0.19.1  ·  235-248 Test support
+
 Source paths are relative to `~/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/`.
 `Result<T>` in matrix-sdk is `Result<T, matrix_sdk::Error>`. Paths: `matrix_sdk::...`,
 `matrix_sdk::ruma::...` (ruma re-export), `matrix_sdk_ui::timeline::...` (timeline API).

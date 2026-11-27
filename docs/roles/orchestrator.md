@@ -30,14 +30,14 @@ A feature is one user-visible slice, small enough for one commit (touches <= ~10
    types, handler, tests), then ui and gallery. Several features may run in parallel only
    in different worktrees. Implementers share the tree of their lane: never two writers on
    the same crate, and a core implementer never runs alongside a ui or gallery one.
-4. Builds are the bottleneck (two machine-wide build slots): implementers run only filtered
+4. Builds are the bottleneck (build slots and timeouts: `docs/testing.md`): implementers run only filtered
    tests (`tools/check -p <crate> <filter>`); you run the full check of each touched crate
    once per feature. Then a `haiku-reviewer` with the brief and the file list (`git add -N
    <new files>` first); skip it for docs-only or < 30-line mechanical changes. Failing:
    send the failure lines back to the same implementer, max 2 rounds, then fix or re-split.
 5. `tools/check-ownership`, merge `main` into your branch, then commit
-   `<what the feature is>` on your `ws/` branch (D20; no push, no AI attribution). Add one
-   line to `plan/features.md`; put any gap or deviation in `plan/open-points.md`.
+   `<what the feature is>` on your `ws/` branch (D20, AGENTS rule 9). Add one line to
+   `plan/features.md` (format: `plan/FORMAT.md`); put any gap or deviation in `plan/open-points.md`.
 6. Report the feature to the lead (W9) with `SendMessage` to the session **"Rust Element
    client rewrite"**: head commit, check counts, gaps, what Em should try by hand. Then take
    the next feature; wait only when blocked. The lead merges, and brings to Em what only
@@ -56,7 +56,7 @@ implements it; W9 arbitrates breaking changes. Meanwhile build against a local s
 ## Feature lane (W11)
 
 From wave 8 on, cross-layer work goes to the W11 feature lane instead of a contract
-request round-trip: one feature at a time, the whole slice in one branch (`ws/w11-features`):
+request round-trip: one feature at a time, the whole slice in one branch (`ws/w11-<name>`):
 `core::api` types, the core handler, the UI screen, gallery fixtures and tests. Follow
 `docs/rules/core.md` and `docs/rules/ui.md` for the files you touch. Still out of scope:
 `Cargo.toml` (W9), `crates/platform` (W7), `crates/core/src/api/list.rs` and `runtime.rs`

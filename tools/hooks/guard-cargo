@@ -2,9 +2,78 @@
 # PreToolUse hook (Bash): heavy cargo commands must go through tools/cargo (build lock)
 # or tools/check, so two agents never compile at the same time. Also blocks in-place
 # edits of source files through Bash (sed -i, perl -pi): they bypass the ownership hook.
+#
+# Cargo is matched at command position only: quoted text is removed, then the command is
+# split at ; && || | & ( ) ` and newlines. `echo "cargo check"`, `grep cargo build` and
+# `git log --grep="cargo test"` pass; `cargo test`, `x && cargo build`, `$(cargo doc)` block.
+# `cargo run -p gallery` is allowed (.claude/settings.json allows it); it still compiles
+# outside the build slot.
+#
+# Self-test (no stdin needed): tools/hooks/guard-cargo --self-test
+
+HEAVY_RE='^(build|b|test|t|clippy|check|c|run|r|bench|doc|nextest|llvm-cov|install)$'
+
+# is_heavy_cargo <command>: 0 when a command segment runs a heavy cargo subcommand.
+is_heavy_cargo() {
+  local stripped seg w i sub
+  local -a words
+  stripped=$(printf '%s' "$1" | sed -E "s/\"[^\"]*\"//g; s/'[^']*'//g")
+  while IFS= read -r seg; do
+    read -ra words <<< "$seg"
+    i=0
+    # Skip what may precede the command word: env assignments, prefixes, keywords.
+    while [ $i -lt ${#words[@]} ]; do
+      w=${words[$i]}
+      if [[ $w =~ ^[A-Za-z_][A-Za-z0-9_]*= ]] || [[ $w =~ ^(time|nice|sudo|exec|command|then|do|else|if|while|until|!)$ ]]; then
+        i=$((i + 1))
+      else
+        break
+      fi
+    done
+    [ "${words[$i]:-}" = cargo ] || continue
+    i=$((i + 1))
+    [[ "${words[$i]:-}" =~ ^\+ ]] && i=$((i + 1))   # cargo +toolchain
+    sub=${words[$i]:-}
+    [[ $sub =~ $HEAVY_RE ]] || continue
+    # Allowed: cargo run -p gallery (settings allow it).
+    if [ "$sub" = run ] && [ "${words[$((i + 1))]:-}" = -p ] && [ "${words[$((i + 2))]:-}" = gallery ]; then
+      continue
+    fi
+    return 0
+  done < <(printf '%s\n' "$stripped" | sed -E 's/&&|\|\||[;&|()`]/\n/g')
+  return 1
+}
+
+if [ "${1:-}" = --self-test ]; then
+  n=0; fail=0
+  expect() {  # expect <block|allow> <command>
+    n=$((n + 1))
+    local got=allow
+    is_heavy_cargo "$2" && got=block
+    if [ "$got" != "$1" ]; then echo "FAIL: expected $1: $2" >&2; fail=$((fail + 1)); fi
+  }
+  expect block 'cargo test -p core'
+  expect block 'cargo +stable clippy --all-targets'
+  expect block 'cd crates/core && cargo build -p core'
+  expect block 'echo ok; cargo check -p ui'
+  expect block 'RUST_LOG=debug cargo test -p core 2>&1 | tail -5'
+  expect block 'if true; then cargo run -p app; fi'
+  expect allow 'echo "run cargo check later"'
+  expect allow 'grep -n "cargo build" docs/testing.md'
+  expect allow 'git log --grep="cargo test" --oneline'
+  expect allow 'grep -rn cargo build docs/'
+  expect allow 'cargo tree -p core'
+  expect allow 'cargo fmt -p core'
+  expect allow 'cargo check-ownership'
+  expect allow 'cargo run -p gallery'
+  if [ "$fail" -eq 0 ]; then echo "guard-cargo self-test: $n/$n as expected"; exit 0; fi
+  echo "guard-cargo self-test: $fail of $n wrong" >&2
+  exit 1
+fi
+
 command -v jq >/dev/null || exit 0
 cmd=$(jq -r '.tool_input.command // empty')
-if printf '%s' "$cmd" | grep -qE '(^|[;&|(`]|\s)cargo(\s+\+\S+)?\s+(build|b|test|t|clippy|check|c|run|r|bench|doc|nextest|llvm-cov|install)([[:space:];&|)`]|$)'; then
+if is_heavy_cargo "$cmd"; then
   echo "Blocked: run heavy cargo commands through tools/cargo (e.g. tools/cargo build -p core) or tools/check: a machine-wide lock lets only one build run at a time. Use a 600000 ms timeout; exit 75 means the lock was busy, run it again." >&2
   exit 2
 fi

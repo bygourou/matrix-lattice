@@ -1,5 +1,12 @@
 # wysiwyg 2.37.9 (matrix-rich-text-editor), for F66 rich composer
 
+**Contents** (line ranges in this file):
+- 10-12 intro  ·  13-21 Build and targets
+- 23-28 Construction and content  ·  30-35 Editing (each edit pushes undo, except `select`)
+- 37-43 Formatting (all `-> ComposerUpdate<S>`, toggles)  ·  45-51 Mentions
+- 53-56 Output  ·  58-64 Updates and menu state
+- 66-68 Caveats
+
 Source: `~/.cargo/git/checkouts/matrix-rich-text-editor-82eda36eb83c0f60/c6ff119/crates/wysiwyg/src/`
 (rev c6ff119 = Cargo.lock = tag 2.37.9). Paths below are relative to `src/`. Read in source, not compiled.
 

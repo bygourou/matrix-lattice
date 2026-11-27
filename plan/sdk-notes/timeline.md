@@ -1,5 +1,12 @@
 # Timeline — matrix-sdk 0.19.1 / matrix-sdk-ui 0.19.1 — used by W3
 
+**Contents** (line ranges in this file):
+- 10-17 intro  ·  18-50 Special care
+- 52-88 Timeline lifecycle (3.1)  ·  90-136 Items (3.1, 3.3, 3.5, 3.9, 3.15)
+- 138-172 Sending (3.2a, 3.3, 3.4, 3.11, 3.17)  ·  174-191 Send queue (3.2b)
+- 193-242 Typing, receipts, drafts, events, threads (3.5, 3.8, 3.16, 3.20)  ·  244-255 Pitfalls
+- 257-278 Test support
+
 Source paths are relative to `~/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/`.
 Prefixes: `ui/` = `matrix-sdk-ui-0.19.1/src/`, `sdk/` = `matrix-sdk-0.19.1/src/`,
 `common/` = `matrix-sdk-common-0.19.1/src/`, `test/` = `matrix-sdk-test-0.19.1/src/`.

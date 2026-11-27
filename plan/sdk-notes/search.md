@@ -1,5 +1,12 @@
 # matrix-sdk 0.19.1 (`experimental-search`) — used by W4
 
+**Contents** (line ranges in this file):
+- 10-16 intro  ·  17-28 Facts to know first
+- 30-40 1. Creating the index (path, password)  ·  42-53 2. How events get indexed (automatic)
+- 55-63 3. How to query  ·  65-271 4. Symbols
+- 273-286 Gaps vs seshat (W4.11a must check before coding)  ·  288-302 Pitfalls
+- 304-320 Answers to the gaps (explored 2026-11-05, from source, not run)
+
 Context: W4 tasks 4.11a (store & crawler), 4.11b (query & manage), 4.12 (server-side search).
 Decision D21: the local encrypted index is matrix-sdk's `experimental-search` (crate `matrix-sdk-search`),
 enabled by core feature `search-index`. Not seshat.
