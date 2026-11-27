@@ -100,8 +100,12 @@ pub(super) fn store_dir(data_dir: &Path, user_id: &str) -> PathBuf {
 
 /// The store directory relative to the data dir, as the index records it.
 fn relative_store_dir(user_id: &str) -> String {
-    let hex: String = user_id.bytes().map(|byte| format!("{byte:02x}")).collect();
-    format!("{ACCOUNTS_DIR}/{hex}")
+    format!("{ACCOUNTS_DIR}/{}", store_dir_name(user_id))
+}
+
+/// The name of the store directory of `user_id` under `accounts/`: its user ID in hex.
+pub(crate) fn store_dir_name(user_id: &str) -> String {
+    user_id.bytes().map(|byte| format!("{byte:02x}")).collect()
 }
 
 /// Keyring key of the saved session of `user_id`.
@@ -347,41 +351,65 @@ pub(super) async fn erase_dir_with_retry(dir: &Path, backoff: &[Duration]) -> io
     }
 }
 
-/// Erases the store directories listed in the pending-erase marker, then rewrites the marker
-/// with the ones that still fail. A corrupt marker is removed. Only directories directly under
-/// `<data_dir>/accounts/` are erased; other paths are dropped from the marker with a warning.
-/// Called before any store is opened (login, restore).
+/// Erases the store directories listed in the pending-erase marker and drops them from the marker.
+/// A directory that still fails, or whose account is open in this process, stays listed. A corrupt
+/// marker is removed. Only directories directly under `<data_dir>/accounts/` are erased; other
+/// paths are dropped from the marker with a warning. Called before any store is opened (login,
+/// restore).
 pub async fn erase_pending(data_dir: &Path) {
-    let _files = crate::shared::lock_account_files(data_dir).await;
-    let dirs = match read_pending_erase(data_dir).await {
-        Ok(dirs) => dirs,
-        Err(err) if err.kind() == io::ErrorKind::InvalidData => {
-            tracing::warn!(error = %err, "pending-erase marker is corrupt, removed");
-            if let Err(err) = write_pending_erase(data_dir, &[]).await {
-                tracing::warn!(error = %err, "removing the pending-erase marker failed");
+    // The marker is read under the file lock, and the erases run without it: their backoff sleeps
+    // must not hold up the other cores.
+    let dirs = {
+        let _files = crate::shared::lock_account_files(data_dir).await;
+        match read_pending_erase(data_dir).await {
+            Ok(dirs) => dirs,
+            Err(err) if err.kind() == io::ErrorKind::InvalidData => {
+                tracing::warn!(error = %err, "pending-erase marker is corrupt, removed");
+                if let Err(err) = write_pending_erase(data_dir, &[]).await {
+                    tracing::warn!(error = %err, "removing the pending-erase marker failed");
+                }
+                return;
             }
-            return;
-        }
-        Err(err) => {
-            tracing::warn!(error = %err, "reading the pending-erase marker failed");
-            return;
+            Err(err) => {
+                tracing::warn!(error = %err, "reading the pending-erase marker failed");
+                return;
+            }
         }
     };
 
     let accounts_dir = data_dir.join(ACCOUNTS_DIR);
-    let mut still_pending = Vec::new();
+    let mut dropped = Vec::new();
     for dir in dirs {
         if !is_account_store_dir(&accounts_dir, &dir).await {
             tracing::warn!(path = %dir.display(), "pending erase outside the accounts dir, ignored");
+            dropped.push(dir);
             continue;
         }
-        if let Err(err) = erase_dir_with_retry(&dir, ERASE_BACKOFF).await {
-            tracing::warn!(error = %err, path = %dir.display(), "pending erase failed, kept for the next start");
-            still_pending.push(dir);
+        // Marked as erasing: a claim of its account is refused until the erase is over.
+        let Some(_erasing) = crate::shared::begin_erase(data_dir, &dir) else {
+            tracing::warn!(path = %dir.display(), "account open in this process, its store is kept");
+            continue;
+        };
+        match erase_dir_with_retry(&dir, ERASE_BACKOFF).await {
+            Ok(()) => dropped.push(dir),
+            Err(err) => {
+                tracing::warn!(error = %err, path = %dir.display(), "pending erase failed, kept for the next start");
+            }
         }
     }
-    if let Err(err) = write_pending_erase(data_dir, &still_pending).await {
-        tracing::warn!(error = %err, "rewriting the pending-erase marker failed");
+    if dropped.is_empty() {
+        return;
+    }
+    // Only the dropped entries leave the marker: an entry recorded meanwhile by another core stays.
+    let _files = crate::shared::lock_account_files(data_dir).await;
+    match read_pending_for_rewrite(data_dir).await {
+        Ok(mut current) => {
+            current.retain(|dir| !dropped.contains(dir));
+            if let Err(err) = write_pending_erase(data_dir, &current).await {
+                tracing::warn!(error = %err, "rewriting the pending-erase marker failed");
+            }
+        }
+        Err(err) => tracing::warn!(error = %err, "reading the pending-erase marker failed"),
     }
 }
 
@@ -821,6 +849,28 @@ pub(in crate::session) mod tests {
 
         erase_pending(data).await;
 
+        assert!(!store.exists());
+        assert!(!data.join(PENDING_ERASE_FILE).exists());
+    }
+
+    #[tokio::test]
+    async fn erase_pending_keeps_the_store_of_an_open_account() {
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path();
+        let shared = crate::shared::SharedStores::new(data);
+        let store = store_dir(data, "@someone:example.org");
+        tokio::fs::create_dir_all(&store).await.unwrap();
+        write_pending_erase(data, std::slice::from_ref(&store))
+            .await
+            .unwrap();
+        let open = shared.claim("@someone:example.org").unwrap();
+
+        erase_pending(data).await;
+        assert!(store.exists());
+        assert_eq!(read_pending_erase(data).await.unwrap(), vec![store.clone()]);
+
+        drop(open);
+        erase_pending(data).await;
         assert!(!store.exists());
         assert!(!data.join(PENDING_ERASE_FILE).exists());
     }

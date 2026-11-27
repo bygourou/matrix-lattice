@@ -93,10 +93,15 @@ pub(super) async fn install_login(
     }
 }
 
-/// Claims `user_id` for this core before its store is opened or erased. The core's own claim is
-/// dropped first (a soft logout keeps it, and the core may log in to its account again). Refused
-/// with [`SessionError::AccountOpen`] when another core of the process has the account open.
+/// Claims `user_id` for this core before its store is opened or erased. Refused with
+/// [`SessionError::AlreadyLoggedIn`] while this core runs a client, which keeps its own claim.
+/// Otherwise the core's own claim is dropped first (a soft logout keeps it, and the core may log in
+/// to its account again). Refused with [`SessionError::AccountOpen`] when another core of the
+/// process has the account open.
 pub(super) fn claim_account(ctx: &CoreCtx, user_id: &str) -> Result<AccountClaim, SessionError> {
+    if ctx.client().is_some() {
+        return Err(SessionError::AlreadyLoggedIn);
+    }
     ctx.set_claim(None);
     ctx.config()
         .shared
@@ -224,20 +229,33 @@ pub(super) async fn erase_client(client: Client, ctx: &CoreCtx, backoff: &[Durat
 }
 
 /// Without a running client, erases the account of the core's slot: its own for `Saved`, nothing
-/// for `Fresh`, every account of the index for `FirstSaved`.
+/// for `Fresh`, every account of the index for `FirstSaved`. An account open in another core of the
+/// process is skipped: its store is in use.
 async fn erase_saved_accounts(ctx: &CoreCtx, backoff: &[Duration]) {
+    // A claim kept over a soft logout would refuse the core's own account: it is released first.
+    ctx.set_claim(None);
     match &ctx.config().account {
-        AccountSlot::Saved(user_id) => erase_at_logout_or_warn(ctx, user_id, backoff).await,
+        AccountSlot::Saved(user_id) => erase_claimed_or_skip(ctx, user_id, backoff).await,
         AccountSlot::Fresh => {}
         AccountSlot::FirstSaved => match store::saved_user_ids(ctx).await {
             Ok(user_ids) => {
                 for user_id in user_ids {
-                    erase_at_logout_or_warn(ctx, &user_id, backoff).await;
+                    erase_claimed_or_skip(ctx, &user_id, backoff).await;
                 }
             }
             Err(err) => tracing::warn!(error = %err, "reading the saved accounts failed"),
         },
     }
+}
+
+/// Erases the local data of `user_id` at logout, while claimed by this core. Skipped with a warning
+/// when another core of the process has the account open.
+async fn erase_claimed_or_skip(ctx: &CoreCtx, user_id: &str, backoff: &[Duration]) {
+    let Some(_claim) = ctx.config().shared.claim(user_id) else {
+        tracing::warn!(user = %user_id, "account open in another core, its local data is kept");
+        return;
+    };
+    erase_at_logout_or_warn(ctx, user_id, backoff).await;
 }
 
 /// Erases the local data of `user_id` after a failed login, logging a failure instead of returning it.
@@ -827,6 +845,76 @@ mod tests {
             index_before
         );
         assert!(store::store_dir(&data, &user).is_dir());
+    }
+
+    #[tokio::test]
+    async fn logout_without_client_skips_account_open_elsewhere() {
+        const ALICE: &str = "@alice:example.org";
+        let dir = tempfile::tempdir().unwrap();
+        let shared = SharedStores::new(&dir.path().join("data"));
+        let config = CoreConfig {
+            shared: shared.clone(),
+            ..test_util::test_config(dir.path())
+        };
+        let (events, mut rx) = broadcast::channel(64);
+        let ctx = CoreCtx::new(config, events);
+        for user_id in [ALICE, "@bob:example.org"] {
+            let saved = store::SavedSession {
+                user_id: user_id.to_owned(),
+                device_id: user_id.to_owned(),
+                homeserver_url: "https://example.org/".to_owned(),
+                access_token: "a".to_owned(),
+                refresh_token: None,
+                oauth_client_id: None,
+            };
+            store::save(&ctx, &saved, "pass").await.unwrap();
+        }
+        // Alice is open in another core of the process.
+        let _open_elsewhere = shared.claim(ALICE).unwrap();
+
+        SessionHandler::default()
+            .handle(
+                SessionCmd::Logout {
+                    request: RequestId::next(),
+                },
+                &ctx,
+            )
+            .await;
+        let got = await_event(&mut rx, TIMEOUT, |evt| {
+            matches!(evt, Event::Session(SessionEvt::LoggedOut { .. }))
+        })
+        .await;
+
+        assert!(got.is_some());
+        let left = store::load_all(&ctx).await.unwrap();
+        assert_eq!(left.len(), 1);
+        assert_eq!(left[0].0.user_id, ALICE);
+        assert!(
+            ctx.secrets()
+                .get(&format!("{ALICE}/session"))
+                .unwrap()
+                .is_some()
+        );
+    }
+
+    #[tokio::test]
+    async fn claim_account_refused_by_running_client_keeps_claim() {
+        let server = server_with_login().await;
+        let dir = tempfile::tempdir().unwrap();
+        let (ctx, mut rx) = ctx_in(dir.path());
+        let user = login(&ctx, &mut rx, &server)
+            .await
+            .user_id
+            .as_str()
+            .to_owned();
+        let shared = ctx.config().shared.clone();
+
+        assert!(matches!(
+            claim_account(&ctx, &user),
+            Err(SessionError::AlreadyLoggedIn)
+        ));
+        // The running client's claim was not dropped.
+        assert!(shared.claim(&user).is_none());
     }
 
     #[tokio::test]

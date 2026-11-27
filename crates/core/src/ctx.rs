@@ -331,12 +331,14 @@ impl CoreCtx {
     /// Aborts every registered task and detaches the tap handlers. Called by the dispatch
     /// loop when the core stops. The tap handlers hold `CoreCtx` clones and the client holds
     /// the handlers, so they must go here too: otherwise they would keep the core alive.
-    /// A stopped core also releases its account claim, so another core may open the account.
+    /// A stopped core also drops its client and then releases its account claim, so another core
+    /// may open the account only once this core no longer holds its store.
     pub fn abort_all_tasks(&self) {
         for (_, task) in self.tasks().drain() {
             task.abort();
         }
-        *self.tap_guards() = None;
+        // Also detaches the tap handlers.
+        self.set_client(None);
         self.set_claim(None);
     }
 
@@ -384,6 +386,22 @@ mod task_tests {
             tokio::spawn(std::future::pending::<()>()).abort_handle(),
         );
         assert!(first.await.unwrap_err().is_cancelled());
+    }
+
+    #[tokio::test]
+    async fn stopping_the_core_releases_its_account() {
+        let dir = tempfile::tempdir().unwrap();
+        let shared = crate::shared::SharedStores::new(&dir.path().join("data"));
+        let config = CoreConfig {
+            shared: shared.clone(),
+            ..test_config(dir.path())
+        };
+        let ctx = CoreCtx::new(config, broadcast::Sender::new(8));
+        ctx.set_claim(shared.claim("@alice:example.org"));
+        assert!(shared.claim("@alice:example.org").is_none());
+
+        ctx.abort_all_tasks();
+        assert!(shared.claim("@alice:example.org").is_some());
     }
 
     #[tokio::test]

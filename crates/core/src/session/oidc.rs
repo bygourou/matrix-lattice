@@ -298,7 +298,12 @@ async fn reinstall(
     lock: &SessionLock,
 ) -> Result<Account, SessionError> {
     let outcome = reinstall_on_store(ctx, login_client, &target, lock).await;
-    if outcome.is_err() {
+    // Not revoked when refused for an open account: the re-login reuses the saved device, which the
+    // other core of the process is using.
+    if outcome
+        .as_ref()
+        .is_err_and(|err| !matches!(err, SessionError::AccountOpen))
+    {
         login::revoke(login_client).await;
     }
     outcome
@@ -311,6 +316,8 @@ async fn reinstall_on_store(
     lock: &SessionLock,
 ) -> Result<Account, SessionError> {
     let saved = &target.saved;
+    // Claimed before the store is opened: refused while another core has the account open.
+    let claim = login::claim_account(ctx, &saved.user_id)?;
     let renewed = store::saved_from_client(login_client)?;
     // The store holds the keys of the saved device only: another device must not use it.
     if renewed.user_id != saved.user_id || renewed.device_id != saved.device_id {
@@ -334,6 +341,7 @@ async fn reinstall_on_store(
     // keyring keeps the old token, so the new session would be unreachable.
     store::update_session(ctx, &renewed).await?;
     ctx.set_client(Some(client.clone()));
+    ctx.set_claim(Some(claim));
     restore::watch(ctx, client, changes, lock.clone());
     Ok(login::account_of(&renewed))
 }
@@ -829,8 +837,67 @@ mod tests {
         assert_eq!(saved[0].1, passphrase, "the store passphrase changed");
         assert!(saved[0].0.oauth_client_id.is_some());
         assert!(marker.exists(), "the store was replaced");
+        // The re-login holds the account; stopping the core releases it.
+        assert!(ctx.config().shared.claim(USER).is_none());
         ctx.abort_all_tasks();
+        assert!(ctx.config().shared.claim(USER).is_some());
         ctx.set_client(None);
+    }
+
+    #[tokio::test]
+    async fn reauth_oidc_refused_when_account_open_keeps_saved_device() {
+        // The refused re-login must not revoke the saved device: no server logout is expected.
+        let server = server_with_saved_device().await;
+        Mock::given(method("POST"))
+            .and(path("/_matrix/client/v3/logout"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
+            .expect(0)
+            .mount(server.server())
+            .await;
+        let dir = tempfile::tempdir().unwrap();
+        let shared = crate::shared::SharedStores::new(&dir.path().join("data"));
+        let opener = Arc::new(RecordingOpener::default());
+        let config = crate::ports::CoreConfig {
+            shared: shared.clone(),
+            url_opener: opener.clone(),
+            ..test_util::test_config(dir.path())
+        };
+        let (events, mut rx) = broadcast::channel(64);
+        let ctx = CoreCtx::new(config, events);
+        seed_oauth_account(&ctx, &server.server().uri()).await;
+        let marker = store::store_dir(&ctx.config().data_dir, USER).join("marker");
+        tokio::fs::write(&marker, b"device keys").await.unwrap();
+        // Another core of the process has the account open.
+        let _open_elsewhere = shared.claim(USER).unwrap();
+        let request = RequestId::next();
+        let handler = SessionHandler::default();
+
+        tokio::join!(
+            handler.handle(SessionCmd::ReauthOidc { request }, &ctx),
+            async {
+                let waiting = await_event(&mut rx, TIMEOUT, waiting_for_browser(request)).await;
+                assert!(waiting.is_some(), "no waiting event");
+                finish_in_browser(&opener.opened()[0], &[("code", "abc")]).await;
+            }
+        );
+
+        let got = await_event(
+            &mut rx,
+            TIMEOUT,
+            |evt| matches!(evt, Event::Error { request: Some(r), .. } if *r == request),
+        )
+        .await;
+        assert_eq!(
+            got,
+            Some(Event::Error {
+                area: Area::Session,
+                request: Some(request),
+                kind: ErrorKind::Other("account already open".to_owned()),
+            })
+        );
+        assert!(ctx.client().is_none());
+        assert!(marker.exists(), "the store was touched");
+        assert!(store::read_session(&ctx, USER).await.unwrap().is_some());
     }
 
     #[tokio::test]

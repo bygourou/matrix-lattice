@@ -203,6 +203,8 @@ impl Handlers {
 /// stops. Either way it cancels the list producers and aborts the registered tasks. Command
 /// tasks still running at the end are left to the runtime, as before.
 async fn run(mut endpoint: CoreEndpoint, ctx: CoreCtx, handlers: Handlers, mut drain: DrainLink) {
+    // Runs on every exit of this function, a panic included.
+    let stop = StopGuard(ctx.clone());
     let grace = loop {
         tokio::select! {
             cmd = endpoint.commands.recv() => match cmd {
@@ -236,12 +238,22 @@ async fn run(mut endpoint: CoreEndpoint, ctx: CoreCtx, handlers: Handlers, mut d
         }
     }
     // Background tasks hold `CoreCtx` clones, so dropping the context alone would never
-    // abort them: stop them here, when the core stops.
-    ctx.abort_all_tasks();
+    // abort them: stop them here, when the core stops, before the drain is reported as over.
+    drop(stop);
     // Refuses new commands before the drain is reported as over.
     drop(endpoint);
     let _ = drain.finished.send(());
     tracing::debug!("core dispatch loop stopped");
+}
+
+/// Stops the core's tasks and releases its account when dropped (see `CoreCtx::abort_all_tasks`).
+/// The dispatch loop drops it on a normal stop, and on unwinding if a handler panics.
+struct StopGuard(CoreCtx);
+
+impl Drop for StopGuard {
+    fn drop(&mut self) {
+        self.0.abort_all_tasks();
+    }
 }
 
 fn dispatch(cmd: Command, handlers: &Handlers, ctx: &CoreCtx) {
@@ -389,6 +401,25 @@ mod tests {
         drop(handle);
         loop_task.await.unwrap();
         assert!(task.await.unwrap_err().is_cancelled());
+    }
+
+    #[test]
+    fn stop_guard_releases_the_account_when_unwinding() {
+        let dir = tempfile::tempdir().unwrap();
+        let shared = crate::shared::SharedStores::new(&dir.path().join("data"));
+        let config = crate::ports::CoreConfig {
+            shared: shared.clone(),
+            ..test_util::test_config(dir.path())
+        };
+        let ctx = CoreCtx::new(config, tokio::sync::broadcast::Sender::new(8));
+        ctx.set_claim(shared.claim("@alice:example.org"));
+
+        let unwound = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _stop = StopGuard(ctx.clone());
+            panic!("a handler panicked");
+        }));
+        assert!(unwound.is_err());
+        assert!(shared.claim("@alice:example.org").is_some());
     }
 
     #[tokio::test]
