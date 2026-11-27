@@ -166,6 +166,17 @@ pub fn decrypt_into(
     copy_decrypted(&mut reader, output)
 }
 
+/// Decrypts `cipher`, ciphertext already in memory, with `info`. The plaintext is returned, and
+/// nothing is written: for callers that keep decrypted content out of the cache.
+pub fn decrypt_bytes(cipher: &[u8], info: MediaEncryptionInfo) -> Result<Vec<u8>, MediaError> {
+    let mut input = cipher;
+    let mut reader = AttachmentDecryptor::new(&mut input, info)
+        .map_err(|err| MediaError::Decrypt(err.to_string()))?;
+    let mut plain = Vec::new();
+    copy_decrypted(&mut reader, &mut plain)?;
+    Ok(plain)
+}
+
 /// Copies the plaintext of `reader` into `output`, in blocks.
 fn copy_decrypted(reader: &mut impl Read, output: &mut impl Write) -> Result<(), MediaError> {
     let mut block = vec![0_u8; 64 * 1024];

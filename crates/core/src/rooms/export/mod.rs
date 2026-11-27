@@ -19,9 +19,10 @@ use tokio::task::AbortHandle;
 use crate::api::rooms::{ExportFormat, ExportOptions, ExportRange, RoomsEvt};
 use crate::api::{Event, RequestId, RoomId};
 use crate::ctx::CoreCtx;
-use crate::media::fetch_bytes;
+use crate::media::{fetch_bytes, fetch_bytes_uncached};
 
 use super::{RoomsError, report};
+use archive::Cancel;
 
 /// The least time between two progress events.
 const PROGRESS_EVERY: Duration = Duration::from_millis(250);
@@ -29,7 +30,17 @@ const PROGRESS_EVERY: Duration = Duration::from_millis(250);
 /// The exports running, by request. Whoever removes an entry answers its request: the export when
 /// it ends, `CancelExport` when it cancels it. So each request is answered exactly once.
 #[derive(Clone, Debug, Default)]
-pub(super) struct Exports(Arc<Mutex<HashMap<RequestId, AbortHandle>>>);
+pub(super) struct Exports(Arc<Mutex<HashMap<RequestId, Running>>>);
+
+/// A running export: its task, and its cancel state.
+#[derive(Debug)]
+struct Running {
+    /// Aborts the task, which stops its network reads. A blocking write cannot be aborted: the
+    /// cancel state stops it before its rename instead.
+    task: AbortHandle,
+    /// Claimed by `cancel`, or by the export's commit, whichever comes first.
+    cancel: Cancel,
+}
 
 impl Exports {
     /// Starts the export `request` as a task. Answers `ExportFinished`, or an error.
@@ -44,11 +55,21 @@ impl Exports {
         // Held across the spawn: the task cannot look itself up before its handle is stored.
         let mut running = self.lock();
         let registry = self.clone();
+        let cancel = Cancel::default();
+        let task_cancel = cancel.clone();
         let task_ctx = ctx.clone();
         let task = tokio::spawn(async move {
-            let outcome = run(request, &room, &options, destination, &task_ctx).await;
-            // Still registered means not cancelled: this task answers. A cancelled export was
-            // already answered by `cancel`.
+            let outcome = run(
+                request,
+                &room,
+                &options,
+                destination,
+                &task_ctx,
+                task_cancel,
+            )
+            .await;
+            // Still registered means `cancel` did not take it: this task answers. A cancelled export
+            // is answered by whichever of the two removes the entry first.
             if registry.lock().remove(&request).is_none() {
                 return;
             }
@@ -65,20 +86,34 @@ impl Exports {
                 }
             }
         });
-        running.insert(request, task.abort_handle());
+        running.insert(
+            request,
+            Running {
+                task: task.abort_handle(),
+                cancel,
+            },
+        );
     }
 
     /// Cancels the export `request`: it stops, and is answered with the cancelled error. Does
     /// nothing when it is not running (finished, or never started).
+    /// An export that has already committed its file is not cancelled: it finishes and answers
+    /// as finished.
     pub(super) fn cancel(&self, request: RequestId, ctx: &CoreCtx) {
-        let running = self.lock().remove(&request);
-        if let Some(task) = running {
-            task.abort();
+        let mut running = self.lock();
+        let Some(entry) = running.get(&request) else {
+            return;
+        };
+        if !entry.cancel.cancel() {
+            return;
+        }
+        if let Some(entry) = running.remove(&request) {
+            entry.task.abort();
             report(request, &RoomsError::ExportCancelled, ctx);
         }
     }
 
-    fn lock(&self) -> MutexGuard<'_, HashMap<RequestId, AbortHandle>> {
+    fn lock(&self) -> MutexGuard<'_, HashMap<RequestId, Running>> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
@@ -100,13 +135,14 @@ async fn run(
     options: &ExportOptions,
     destination: PathBuf,
     ctx: &CoreCtx,
+    cancel: Cancel,
 ) -> Result<Done, RoomsError> {
     let room = find_room(room, ctx)?;
     let events = read_range(&room, request, options.range, ctx).await?;
     let names = member_names(&room, &events).await;
     let mut lines = render::lines(&events, &names);
 
-    let mut output = archive::Output::create(destination, options.attachments).await?;
+    let mut output = archive::Output::create(destination, options.attachments, cancel).await?;
     let mut skipped = 0u32;
     if options.attachments {
         let mut next = 0u32;
@@ -119,7 +155,13 @@ async fn run(
                 skipped += 1;
                 continue;
             }
-            let bytes = match fetch_bytes(&media.source, ctx).await {
+            // A declared size is checked before the download, and the file is cached. An undeclared
+            // one is downloaded without the cache, and checked after the download.
+            let fetched = match media.size {
+                Some(_) => fetch_bytes(&media.source, ctx).await,
+                None => fetch_bytes_uncached(&media.source, ctx).await,
+            };
+            let bytes = match fetched {
                 Ok(bytes) => bytes,
                 Err(err) => {
                     tracing::warn!(error = %err, "attachment not downloaded, skipped");
@@ -206,7 +248,10 @@ async fn read_range(
             }));
         }
         match page.end {
-            Some(end) if !page.chunk.is_empty() => token = Some(end),
+            // A page that gives no new events, or the token we asked with, ends the paging.
+            Some(end) if !page.chunk.is_empty() && token.as_deref() != Some(end.as_str()) => {
+                token = Some(end);
+            }
             _ => break,
         }
     }
@@ -644,6 +689,93 @@ mod tests {
         );
         let archive = zip::ZipArchive::new(std::fs::File::open(&destination).unwrap()).unwrap();
         assert_eq!(archive.len(), 1, "only the export is in the zip");
+    }
+
+    #[tokio::test]
+    async fn export_undeclared_size_is_downloaded_without_the_cache() {
+        let mut h = harness().await;
+        let undeclared = json!({
+            "type": "m.room.message", "event_id": "$n:localhost", "sender": "@alice:localhost",
+            "origin_server_ts": BASE_TS + 1, "room_id": ROOM,
+            "content": { "msgtype": "m.file", "body": "notes.txt", "url": "mxc://localhost/notes" },
+        });
+        mount_page(&h.server, None, vec![undeclared], None, 1).await;
+        Mock::given(method("GET"))
+            .and(path_regex(
+                r"^/_matrix/(client/v1|media/v3)/(media/)?(download|thumbnail)/",
+            ))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_raw(b"notes".to_vec(), "application/octet-stream"),
+            )
+            .expect(1)
+            .mount(h.server.server())
+            .await;
+        let destination = h._dir.path().join("notes.zip");
+        let mut attached = options(ExportFormat::PlainText, ExportRange::Beginning);
+        attached.attachments = true;
+
+        let got = export(&mut h, &Exports::default(), attached, destination.clone()).await;
+
+        assert!(
+            matches!(
+                &got,
+                Event::Rooms(RoomsEvt::ExportFinished {
+                    skipped_attachments: 0,
+                    ..
+                })
+            ),
+            "{got:?}"
+        );
+        let mut archive = zip::ZipArchive::new(std::fs::File::open(&destination).unwrap()).unwrap();
+        let mut kept = Vec::new();
+        archive
+            .by_name("attachments/1-notes.txt")
+            .unwrap()
+            .read_to_end(&mut kept)
+            .unwrap();
+        assert_eq!(kept, b"notes");
+        // The bytes went to the export only: the disk cache holds nothing.
+        assert_eq!(count_files(&h._dir.path().join("cache")), 0);
+    }
+
+    /// The number of files under `dir`, at any depth (0 when it does not exist).
+    fn count_files(dir: &std::path::Path) -> usize {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return 0;
+        };
+        entries
+            .map(|entry| {
+                let path = entry.unwrap().path();
+                if path.is_dir() { count_files(&path) } else { 1 }
+            })
+            .sum()
+    }
+
+    #[tokio::test]
+    async fn export_stops_when_the_server_repeats_the_token() {
+        let mut h = harness().await;
+        // The first page points at "t1"; the page asked with "t1" points back at "t1". Without the
+        // check, the export would ask for "t1" again forever.
+        mount_page(&h.server, None, vec![text(2, "second")], Some("t1"), 1).await;
+        mount_page(&h.server, Some("t1"), vec![text(1, "first")], Some("t1"), 1).await;
+        let destination = h._dir.path().join("loop.txt");
+
+        let got = export(
+            &mut h,
+            &Exports::default(),
+            options(ExportFormat::PlainText, ExportRange::Beginning),
+            destination.clone(),
+        )
+        .await;
+
+        assert!(
+            matches!(
+                &got,
+                Event::Rooms(RoomsEvt::ExportFinished { events: 2, .. })
+            ),
+            "{got:?}"
+        );
     }
 
     #[tokio::test]

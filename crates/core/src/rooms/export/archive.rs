@@ -6,7 +6,8 @@
 use std::fs::File;
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
 
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipWriter};
@@ -16,6 +17,43 @@ use crate::rooms::RoomsError;
 /// Suffix of the file written before its rename.
 const PART_SUFFIX: &str = ".part";
 
+const RUNNING: u8 = 0;
+const CANCELLED: u8 = 1;
+const COMMITTED: u8 = 2;
+
+/// Whether an export is still running, shared by the export and its cancel. The export claims its
+/// commit (the rename) and a cancel claims the cancellation with one compare-and-swap each, so they
+/// cannot both win: a cancelled export never renames its file, and a committed one is not
+/// reported as cancelled. A plain flag would not do: a cancel could set it between the check and
+/// the rename.
+#[derive(Clone, Debug, Default)]
+pub(super) struct Cancel(Arc<AtomicU8>);
+
+impl Cancel {
+    /// Cancels the export unless it has already committed its file. Returns whether it cancelled.
+    pub(super) fn cancel(&self) -> bool {
+        self.0
+            .compare_exchange(RUNNING, CANCELLED, Ordering::SeqCst, Ordering::SeqCst)
+            .is_ok()
+    }
+
+    /// Fails once cancelled.
+    fn check(&self) -> Result<(), RoomsError> {
+        match self.0.load(Ordering::SeqCst) {
+            CANCELLED => Err(RoomsError::ExportCancelled),
+            _ => Ok(()),
+        }
+    }
+
+    /// Claims the commit: fails when cancelled. Only the caller that gets `Ok` may rename.
+    fn commit(&self) -> Result<(), RoomsError> {
+        self.0
+            .compare_exchange(RUNNING, COMMITTED, Ordering::SeqCst, Ordering::SeqCst)
+            .map(|_| ())
+            .map_err(|_| RoomsError::ExportCancelled)
+    }
+}
+
 /// The file being written: the export itself, or a zip that holds it and its attachments.
 pub(super) struct Output {
     /// The temporary file, renamed to `destination` once complete.
@@ -24,6 +62,8 @@ pub(super) struct Output {
     destination: PathBuf,
     /// The open file; `None` once the export has been written.
     sink: Option<Sink>,
+    /// The export's cancel state, checked before each write and claimed before the rename.
+    cancel: Cancel,
 }
 
 /// What the bytes go to.
@@ -36,8 +76,12 @@ enum Sink {
 
 impl Output {
     /// Opens the temporary file for `destination`: a zip when `zipped`, else the export file.
-    pub(super) async fn create(destination: PathBuf, zipped: bool) -> Result<Self, RoomsError> {
-        blocking(move || Self::open(destination, zipped)).await
+    pub(super) async fn create(
+        destination: PathBuf,
+        zipped: bool,
+        cancel: Cancel,
+    ) -> Result<Self, RoomsError> {
+        blocking(move || Self::open(destination, zipped, cancel)).await
     }
 
     /// Adds an attachment to the zip under `name` (`attachments/...`).
@@ -48,6 +92,7 @@ impl Output {
     ) -> Result<Self, RoomsError> {
         blocking(move || {
             let mut out = self;
+            out.cancel.check()?;
             out.store(&name, &bytes)?;
             Ok(out)
         })
@@ -65,7 +110,7 @@ impl Output {
         .await
     }
 
-    fn open(destination: PathBuf, zipped: bool) -> Result<Self, RoomsError> {
+    fn open(destination: PathBuf, zipped: bool, cancel: Cancel) -> Result<Self, RoomsError> {
         let (Some(name), parent) = (destination.file_name(), destination.parent()) else {
             return Err(RoomsError::Export(
                 "destination has no file name".to_owned(),
@@ -92,6 +137,7 @@ impl Output {
             part,
             destination,
             sink: Some(sink),
+            cancel,
         })
     }
 
@@ -110,6 +156,7 @@ impl Output {
 
     /// Writes `body` and syncs it, then renames the temporary file over the destination.
     fn write_export(&mut self, entry: &str, body: &[u8]) -> Result<(), RoomsError> {
+        self.cancel.check()?;
         match self.sink.take() {
             Some(Sink::Single(mut file)) => {
                 file.write_all(body).map_err(export_err)?;
@@ -123,6 +170,8 @@ impl Output {
             }
             None => return Err(RoomsError::Export("export already written".to_owned())),
         }
+        // The last check: after this claim the cancel is refused, so no rename can follow a cancel.
+        self.cancel.commit()?;
         std::fs::rename(&self.part, &self.destination).map_err(export_err)
     }
 }
@@ -201,7 +250,9 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let destination = dir.path().join("chat.txt");
 
-        let out = Output::create(destination.clone(), false).await.unwrap();
+        let out = Output::create(destination.clone(), false, Cancel::default())
+            .await
+            .unwrap();
         let path = out
             .finish("export.txt".to_owned(), "hello\n".to_owned())
             .await
@@ -217,7 +268,9 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let destination = dir.path().join("chat.zip");
 
-        let out = Output::create(destination.clone(), true).await.unwrap();
+        let out = Output::create(destination.clone(), true, Cancel::default())
+            .await
+            .unwrap();
         let out = out
             .add_attachment("attachments/1-cat.png".to_owned(), b"PNGDATA".to_vec())
             .await
@@ -251,7 +304,9 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let destination = dir.path().join("chat.txt");
 
-        let out = Output::create(destination.clone(), false).await.unwrap();
+        let out = Output::create(destination.clone(), false, Cancel::default())
+            .await
+            .unwrap();
         assert_eq!(
             names_in(dir.path()).len(),
             1,
@@ -266,11 +321,67 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn cancelled_export_renames_nothing_and_leaves_no_part() {
+        let dir = tempfile::tempdir().unwrap();
+        let destination = dir.path().join("chat.zip");
+        let cancel = Cancel::default();
+
+        let out = Output::create(destination.clone(), true, cancel.clone())
+            .await
+            .unwrap();
+        assert!(cancel.cancel(), "a running export is cancelled");
+        let got = out
+            .add_attachment("attachments/1-cat.png".to_owned(), b"PNGDATA".to_vec())
+            .await;
+
+        assert!(matches!(got, Err(RoomsError::ExportCancelled)));
+        assert!(!destination.exists());
+        assert!(names_in(dir.path()).is_empty(), "the part file is removed");
+    }
+
+    #[tokio::test]
+    async fn cancel_during_the_last_write_stops_the_rename() {
+        let dir = tempfile::tempdir().unwrap();
+        let destination = dir.path().join("chat.txt");
+        let cancel = Cancel::default();
+
+        let out = Output::create(destination.clone(), false, cancel.clone())
+            .await
+            .unwrap();
+        // The cancel lands after the export's last check and before its rename.
+        assert!(cancel.cancel());
+        let got = out
+            .finish("export.txt".to_owned(), "hello\n".to_owned())
+            .await;
+
+        assert!(matches!(got, Err(RoomsError::ExportCancelled)));
+        assert!(!destination.exists());
+        assert!(names_in(dir.path()).is_empty());
+    }
+
+    #[tokio::test]
+    async fn cancel_after_the_commit_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let destination = dir.path().join("chat.txt");
+        let cancel = Cancel::default();
+
+        let out = Output::create(destination.clone(), false, cancel.clone())
+            .await
+            .unwrap();
+        out.finish("export.txt".to_owned(), "hello\n".to_owned())
+            .await
+            .unwrap();
+
+        assert!(!cancel.cancel(), "a committed export is not cancelled");
+        assert_eq!(std::fs::read_to_string(&destination).unwrap(), "hello\n");
+    }
+
+    #[tokio::test]
     async fn create_in_a_missing_directory_fails_without_a_file() {
         let dir = tempfile::tempdir().unwrap();
         let destination = dir.path().join("missing").join("chat.txt");
 
-        let got = Output::create(destination, false).await;
+        let got = Output::create(destination, false, Cancel::default()).await;
 
         assert!(matches!(got, Err(RoomsError::Export(_))));
         assert!(names_in(dir.path()).is_empty());

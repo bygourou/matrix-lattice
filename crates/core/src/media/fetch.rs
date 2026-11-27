@@ -60,9 +60,10 @@ pub(super) async fn handle(
     }
 }
 
-/// The full file of `source` in memory, decrypted when needed: the same lookup and cache as
-/// `Fetch`, for in-process users such as the chat export. The bytes are never written to disk
-/// here.
+/// The full file of `source` in memory, decrypted when needed. It goes through the disk cache as
+/// `Fetch` does (the file as stored, or the ciphertext of encrypted media), so a download is
+/// written to the cache there; the decrypted bytes are only in memory. For in-process users such
+/// as the chat export.
 pub(crate) async fn fetch_bytes(source: &MediaRef, ctx: &CoreCtx) -> Result<Vec<u8>, MediaError> {
     match ensure_cached(source, None, ctx, MAX_CACHE_BYTES).await? {
         Cached::Plain(path) => blocking(move || std::fs::read(&path)).await,
@@ -74,6 +75,41 @@ pub(crate) async fn fetch_bytes(source: &MediaRef, ctx: &CoreCtx) -> Result<Vec<
             })
             .await
         }
+    }
+}
+
+/// The full file of `source` in memory, decrypted when needed, without the disk cache: nothing
+/// is written to the cache, not even the ciphertext. Used for attachments whose size is not
+/// declared. The SDK 0.19 media API has no streaming read, so the whole file is downloaded before
+/// the caller can check its size: the gap is the download itself, which is bounded only by the
+/// server.
+pub(crate) async fn fetch_bytes_uncached(
+    source: &MediaRef,
+    ctx: &CoreCtx,
+) -> Result<Vec<u8>, MediaError> {
+    let client = ctx.client().ok_or(MediaError::NotLoggedIn)?;
+    let media_source: MediaSource = serde_json::from_str(&source.source_json)?;
+    let (request, info) = match &media_source {
+        MediaSource::Plain(_) => (
+            MediaRequestParameters {
+                source: media_source.clone(),
+                format: MediaFormat::File,
+            },
+            None,
+        ),
+        MediaSource::Encrypted(file) => (
+            MediaRequestParameters {
+                source: MediaSource::Plain(file.url.clone()),
+                format: MediaFormat::File,
+            },
+            Some(MediaEncryptionInfo::from(file.as_ref().clone())),
+        ),
+    };
+    // `false`: the SDK's own store is not used either.
+    let cipher = client.media().get_media_content(&request, false).await?;
+    match info {
+        None => Ok(cipher),
+        Some(info) => blocking(move || cache::decrypt_bytes(&cipher, info)).await,
     }
 }
 

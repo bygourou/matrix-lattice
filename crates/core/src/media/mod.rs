@@ -12,7 +12,7 @@ mod test_support;
 mod url_preview;
 
 pub use error::MediaError;
-pub(crate) use fetch::fetch_bytes;
+pub(crate) use fetch::{fetch_bytes, fetch_bytes_uncached};
 pub(crate) use plain::plain_source_json;
 
 use crate::api::{Event, MediaCmd, MediaEvt};

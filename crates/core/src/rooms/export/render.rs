@@ -13,7 +13,6 @@ use serde_json::{Value, json};
 
 use crate::api::MxcUri;
 use crate::api::media::MediaRef;
-use crate::timeline::sanitize::sanitize;
 
 /// What a line is; the text output shows each kind differently.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -102,12 +101,19 @@ impl Line {
 }
 
 /// Whether an event is one message of the count `LastMessages` takes: a message, a sticker, a poll
-/// or an undecryptable message. Edits are not counted: they change a message.
+/// or an undecryptable message. Edits are not counted: they change a message. An undecryptable
+/// event is not counted when it is a reaction, an edit or state: its relation is in the clear
+/// (`m.relates_to`), or it has a state key, which is never encrypted.
 pub(super) fn counts_as_message(event: &Value) -> bool {
     let content = content_of(event);
     match str_field(event, "type") {
         Some("m.room.message") => !is_replacement(content),
-        Some("m.sticker" | "m.poll.start" | "m.room.encrypted") => true,
+        Some("m.room.encrypted") => {
+            let relation_kind = str_field(relation(content), "rel_type");
+            let is_state = event.get("state_key").is_some();
+            !is_state && !matches!(relation_kind, Some("m.annotation" | "m.replace"))
+        }
+        Some("m.sticker" | "m.poll.start") => true,
         _ => false,
     }
 }
@@ -590,7 +596,16 @@ fn html_of(content: &Value, is_reply: bool) -> Option<String> {
     } else {
         formatted.to_owned()
     };
-    Some(sanitize(&formatted))
+    Some(sanitize_export(&formatted))
+}
+
+/// The export's HTML sanitiser: the shared policy without `img`. An exported page is opened later,
+/// possibly offline, and must not load remote images from message bodies. The only images in the
+/// export are the attachments it writes itself, and they are added outside the body.
+fn sanitize_export(html: &str) -> String {
+    let mut builder = ammonia::Builder::default();
+    builder.rm_tags(["img"]);
+    builder.clean(html).to_string()
 }
 
 /// The text of a poll: its question and answers.
@@ -984,6 +999,58 @@ mod tests {
         assert!(counts_as_message(&plain));
         assert!(!counts_as_message(&edit));
         assert!(!counts_as_message(&state));
+    }
+
+    #[test]
+    fn counts_as_message_skips_undecryptable_reactions_and_state() {
+        let encrypted = |relates_to: Option<Value>, state_key: Option<&str>| {
+            let mut event = json!({
+                "type": "m.room.encrypted",
+                "event_id": "$e:localhost",
+                "sender": "@alice:localhost",
+                "origin_server_ts": 1,
+                "content": { "algorithm": "m.megolm.v1.aes-sha2", "ciphertext": "AAAA" },
+            });
+            if let Some(relates_to) = relates_to {
+                event["content"]["m.relates_to"] = relates_to;
+            }
+            if let Some(key) = state_key {
+                event["state_key"] = json!(key);
+            }
+            event
+        };
+        let reaction =
+            json!({ "rel_type": "m.annotation", "event_id": "$a:localhost", "key": "👍" });
+        let edit = json!({ "rel_type": "m.replace", "event_id": "$a:localhost" });
+
+        // A message the client cannot read still counts: its relation is not visible.
+        assert!(counts_as_message(&encrypted(None, None)));
+        // A reaction or an edit whose relation is visible does not.
+        assert!(!counts_as_message(&encrypted(Some(reaction), None)));
+        assert!(!counts_as_message(&encrypted(Some(edit), None)));
+        // State has a state key, which is never encrypted.
+        assert!(!counts_as_message(&encrypted(None, Some(""))));
+    }
+
+    #[test]
+    fn html_drops_remote_images_from_bodies() {
+        let events = vec![message(
+            "$i:localhost",
+            "@alice:localhost",
+            1,
+            json!({
+                "msgtype": "m.text",
+                "body": "hi",
+                "format": "org.matrix.custom.html",
+                "formatted_body": "<b>hi</b><img src=\"https://tracker.example/pixel.png\"><img src=\"mxc://localhost/emoji\">",
+            }),
+        )];
+
+        let got = html(&meta(), &lines(&events, &names()));
+
+        assert!(got.contains("<b>hi</b>"), "{got}");
+        assert!(!got.contains("<img"), "{got}");
+        assert!(!got.contains("tracker.example"), "{got}");
     }
 
     #[test]
