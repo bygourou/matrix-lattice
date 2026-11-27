@@ -177,6 +177,8 @@ pub fn notification_reporter(
                 body: host.body,
                 avatar_path: None,
                 silent: host.silent,
+                account_label: None,
+                account_id: None,
             };
             if let Err(err) = notifier.show(&note) {
                 tracing::warn!(%err, "cannot show the desktop notification");

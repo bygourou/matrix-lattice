@@ -212,6 +212,11 @@ pub struct Notification {
     pub avatar_path: Option<PathBuf>,
     /// When `true`, the notification plays no sound.
     pub silent: bool,
+    /// Display name of the account that got the message, shown when several accounts are
+    /// signed in. `None` for a single account.
+    pub account_label: Option<String>,
+    /// Matrix user id of that account. Only travels in the click payload, never shown.
+    pub account_id: Option<String>,
 }
 
 /// Shows notifications and handles do-not-disturb. Implemented by [`DesktopNotifier`]
@@ -238,6 +243,64 @@ pub fn format(n: &Notification) -> (String, String) {
         format!("{}: {body}", n.sender_name)
     };
     (n.room_name.clone(), body)
+}
+
+/// Separates the account id from the room id in a click payload. It cannot occur in a
+/// Matrix id.
+const PAYLOAD_SEP: char = '\u{1f}';
+
+/// The account label without surrounding blanks; `None` when absent or blank.
+fn label(n: &Notification) -> Option<&str> {
+    n.account_label
+        .as_deref()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+}
+
+/// Linux summary: the title with the account label appended (`"Team · Work"`). The
+/// freedesktop summary has no other slot for it.
+#[cfg_attr(
+    not(any(
+        target_os = "linux",
+        target_os = "freebsd",
+        target_os = "openbsd",
+        target_os = "netbsd",
+        target_os = "dragonfly"
+    )),
+    allow(dead_code)
+)]
+pub fn title_with_account(n: &Notification) -> String {
+    let (title, _) = format(n);
+    match label(n) {
+        Some(label) => format!("{title} · {label}"),
+        None => title,
+    }
+}
+
+/// macOS subtitle and Windows second toast line: the account label alone, `None` without
+/// one.
+#[cfg_attr(not(any(target_os = "macos", target_os = "windows")), allow(dead_code))]
+pub fn account_subtitle(n: &Notification) -> Option<String> {
+    label(n).map(str::to_owned)
+}
+
+/// The text an OS notifier hands back when the user clicks: the room id alone without an
+/// account (the single-account format), else the account id, a unit separator and the room
+/// id. Decode with [`parse_click_payload`].
+pub fn click_payload(account_id: Option<&str>, room_id: &str) -> String {
+    match account_id.filter(|id| !id.is_empty()) {
+        Some(id) => format!("{id}{PAYLOAD_SEP}{room_id}"),
+        None => room_id.to_owned(),
+    }
+}
+
+/// Reads a click payload into `(account_id, room_id)`. A payload without the separator is
+/// the older room-only format: its account is `None`.
+pub fn parse_click_payload(payload: &str) -> (Option<String>, String) {
+    match payload.split_once(PAYLOAD_SEP) {
+        Some((id, room)) => ((!id.is_empty()).then(|| id.to_owned()), room.to_owned()),
+        None => (None, payload.to_owned()),
+    }
 }
 
 /// Keeps the first `max` characters of `s` and appends `…` when something was cut.
@@ -327,6 +390,8 @@ mod tests {
             body: body.to_owned(),
             avatar_path: None,
             silent: false,
+            account_label: None,
+            account_id: None,
         }
     }
 
@@ -342,6 +407,62 @@ mod tests {
         let (title, body) = format(&note("Alice", "Alice", "hi"));
         assert_eq!(title, "Alice");
         assert_eq!(body, "hi");
+    }
+
+    #[test]
+    fn title_with_account_appends_label() {
+        let mut n = note("Team", "Alice", "hi");
+        assert_eq!(title_with_account(&n), "Team");
+        n.account_label = Some("  Work ".to_owned());
+        assert_eq!(title_with_account(&n), "Team · Work");
+        n.account_label = Some("   ".to_owned());
+        assert_eq!(title_with_account(&n), "Team");
+    }
+
+    #[test]
+    fn account_subtitle_is_label_or_none() {
+        let mut n = note("Team", "Alice", "hi");
+        assert_eq!(account_subtitle(&n), None);
+        n.account_label = Some("Work".to_owned());
+        assert_eq!(account_subtitle(&n).as_deref(), Some("Work"));
+        n.account_label = Some(String::new());
+        assert_eq!(account_subtitle(&n), None);
+    }
+
+    #[test]
+    fn click_payload_round_trips_with_account() {
+        let payload = click_payload(Some("@alice:example.org"), "!room:example.org");
+        assert_eq!(
+            parse_click_payload(&payload),
+            (
+                Some("@alice:example.org".to_owned()),
+                "!room:example.org".to_owned()
+            )
+        );
+    }
+
+    #[test]
+    fn click_payload_without_account_is_room_only() {
+        assert_eq!(
+            click_payload(None, "!room:example.org"),
+            "!room:example.org"
+        );
+        assert_eq!(
+            click_payload(Some(""), "!room:example.org"),
+            "!room:example.org"
+        );
+    }
+
+    #[test]
+    fn click_payload_old_format_decodes_without_account() {
+        assert_eq!(
+            parse_click_payload("!room:example.org"),
+            (None, "!room:example.org".to_owned())
+        );
+        assert_eq!(
+            parse_click_payload("\u{1f}!room:example.org"),
+            (None, "!room:example.org".to_owned())
+        );
     }
 
     #[test]
