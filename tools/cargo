@@ -9,10 +9,10 @@
 # someone who has waited minutes.
 # Inside a slot LATTICE_SLOT_HELD=1 is exported: a nested tools/cargo runs without a slot.
 # Exit 75 = waited LATTICE_LOCK_WAIT seconds for a slot without getting one: retry.
-# All builds share one systemd slice whose memory cap (LATTICE_BUILD_TOTAL_MEM, 7G) holds
+# All builds share one systemd slice whose memory cap (LATTICE_BUILD_TOTAL_MEM, 10G) holds
 # for every slot together: if two builds outgrow it, one is killed (exit 137), never the machine.
-# Env: LATTICE_BUILD_SLOTS (2), LATTICE_BUILD_JOBS (4), LATTICE_BUILD_MEM (6G per build),
-#      LATTICE_BUILD_CPU (400% = 4 cores, applied with systemd),
+# Env: LATTICE_BUILD_SLOTS (2), LATTICE_BUILD_JOBS (8), LATTICE_BUILD_MEM (8G per build),
+#      LATTICE_BUILD_CPU (800% = 8 cores, applied with systemd),
 #      LATTICE_LOCK_WAIT (540, stays under the 600 s Bash tool limit),
 #      LATTICE_BUILD_TIMEOUT (1800 s per command, 3600 s for --exec which covers a whole check).
 set -uo pipefail
@@ -69,7 +69,7 @@ if [ "${LATTICE_SLOT_HELD:-}" != 1 ]; then
   trap 'rm -f "$lockdir/slot$slot.owner"' EXIT
 fi
 export LATTICE_SLOT_HELD=1
-export CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS:-${LATTICE_BUILD_JOBS:-4}}
+export CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS:-${LATTICE_BUILD_JOBS:-8}}
 # Incremental data grew to 10-15 GB per worktree and sccache can't use it (D13).
 export CARGO_INCREMENTAL=${CARGO_INCREMENTAL:-0}
 # mold and the test harness otherwise use every core, whatever the job count.
@@ -84,14 +84,14 @@ if [ $exec_mode -eq 1 ]; then inner=("$@"); else inner=(cargo "$@"); fi
 build_timeout=${LATTICE_BUILD_TIMEOUT:-$([ $exec_mode -eq 1 ] && echo 3600 || echo 1800)}
 cmd=(timeout "$build_timeout" nice -n 19 ionice -c 3 "${inner[@]}")
 if command -v systemd-run >/dev/null && systemd-run --user --scope -q true 2>/dev/null; then
-  total=${LATTICE_BUILD_TOTAL_MEM:-7G}
+  total=${LATTICE_BUILD_TOTAL_MEM:-10G}
   systemctl --user set-property --runtime lattice-build.slice "MemoryMax=$total" \
     MemorySwapMax=1G CPUQuota=$((slots * 400))% 2>/dev/null
-  cmd=(systemd-run --user --scope -q --slice=lattice-build.slice -p "MemoryMax=${LATTICE_BUILD_MEM:-6G}" \
-       -p MemorySwapMax=512M -p "CPUQuota=${LATTICE_BUILD_CPU:-400%}" "${cmd[@]}")
+  cmd=(systemd-run --user --scope -q --slice=lattice-build.slice -p "MemoryMax=${LATTICE_BUILD_MEM:-8G}" \
+       -p MemorySwapMax=512M -p "CPUQuota=${LATTICE_BUILD_CPU:-800%}" "${cmd[@]}")
 fi
 # The command gets no copy of the slot fd: a stray background child can't keep the slot.
 if [ -n "$slot_fd" ]; then "${cmd[@]}" {slot_fd}>&-; status=$?; else "${cmd[@]}"; status=$?; fi
 [ $status -eq 124 ] && echo "tools/cargo: timed out after ${build_timeout}s (a hung test?)" >&2
-[ $status -eq 137 ] && echo "tools/cargo: build killed at a memory cap (${LATTICE_BUILD_MEM:-6G} per build, ${LATTICE_BUILD_TOTAL_MEM:-7G} for all builds): run it again" >&2
+[ $status -eq 137 ] && echo "tools/cargo: build killed at a memory cap (${LATTICE_BUILD_MEM:-8G} per build, ${LATTICE_BUILD_TOTAL_MEM:-10G} for all builds): run it again" >&2
 exit $status
