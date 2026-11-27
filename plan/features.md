@@ -49,4 +49,4 @@ text replace, message link previews.
 
 ## Still open
 - 10.7 User status (MSC4426): blocked on the SDK feature, see open-points.
-- UX audit 3b and the Notifications panel decision: see `plan/open-points.md`.
+- UX audit 3b: see `plan/open-points.md`.

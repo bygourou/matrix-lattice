@@ -303,7 +303,6 @@ impl App {
                 };
                 self.user_settings.view(&self.extensions, &ctx)
             }
-            Screen::Notifications => self.notifications.view().map(Message::Notifications),
             Screen::Search => self.search.view().map(Message::Search),
             Screen::Misc => self.misc.view().map(Message::Misc),
             Screen::Call => self.call.view().map(Message::Call),

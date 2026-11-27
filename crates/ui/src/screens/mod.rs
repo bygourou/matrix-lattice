@@ -8,7 +8,6 @@ pub mod dialogs;
 pub mod extras;
 pub mod message_dialogs;
 pub mod misc;
-pub mod notifications;
 pub mod right_panel;
 pub mod room;
 pub mod room_list;
