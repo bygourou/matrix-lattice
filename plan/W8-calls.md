@@ -87,7 +87,9 @@ Start with a 1-day spike (8.0) before committing to the rest.
   page `call` (none, ongoing, joining, audio, video, many, error). Checks: ui 3483, gallery 843.
   Gaps: the gallery page shows no own picture (no `set_own`); the banner says "0 participants" while a join is
   pending with no members yet; logout clears the screens without UnwatchRoom.
-  Next: 8.4b lobby (start with the header buttons once W9 unblocks them).
+  Header buttons DONE (2026-11-27): voice/video in the room header → `room::Intent::StartCall` → `App::start_call`
+  joins the open room's call directly (ignored while in/joining it); 8.4b routes them through the lobby.
+  Next: 8.4b lobby.
   **Done by W9:** `plan/features.md` got under a "Calls (W8)" heading: "8.2b camera:
   local preview, camera publish, remote video frames" and "8.4a in-call UI: call-in-progress banner with Join,
   participant grid with video, speaking and mute, mic/camera/leave controls".
@@ -101,6 +103,9 @@ Start with a 1-day spike (8.0) before committing to the rest.
   with the state in the label.
   **Done by W9 (2026-11-27, `reference` symlinked into this worktree):** `tools/import_element_i18n.py` could not read `reference/` in the agent sandbox: `i18n/fr/w8.ftl`
   and `crates/ui/src/i18n/langs.rs` must be regenerated outside it (W9 or Em).
+  **Blocked / needs W9 (2026-11-27):** `plan/features.md` is still not in w8's `plan/ownership.txt` (the hook blocks
+  it). Lines to add under "Calls (W8)":
+  - 8.4a header call buttons: voice/video in a joined room's header start (join) the room's call.
 - [ ] **8.5 Screen share** (M4) — capture per OS (`xcap`, platform feature `screen-capture`; `scap` was dropped in
   W0.1, `links = "alsa"` clash; PipeWire portal on
   Wayland), publish as screenshare track.

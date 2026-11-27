@@ -1,6 +1,6 @@
 //! Header of the room view, as Element's RoomHeader (`_RoomHeader.pcss`): 64 px high with a
-//! bottom rule, the avatar, the name and the topic, and on the right the call buttons of a joined
-//! room (disabled until calls land, 6.10), the bell, the search and the room info buttons. Colours and sizes
+//! bottom rule, the avatar, the name and the topic, and on the right the voice and video call
+//! buttons of a joined room, the bell, the search and the room info buttons. Colours and sizes
 //! come from the active tokens ([`theme::active`]).
 
 use iced::alignment::Vertical;
@@ -12,11 +12,8 @@ use crate::screens::extras::streamer;
 use crate::t;
 use crate::theme::{self, fonts};
 use crate::widgets::avatar::Avatar;
-use crate::widgets::button;
 use crate::widgets::ellipsis::ellipsis;
-use crate::widgets::icon::{
-    self, Icon, IconButtonSize, round_icon_button, round_icon_button_labelled,
-};
+use crate::widgets::icon::{self, Icon, IconButtonSize, round_icon_button_labelled};
 use crate::widgets::tooltip::{self, Position};
 
 /// Height of the header, in logical pixels, its bottom rule included (Element's
@@ -37,8 +34,8 @@ const TOPIC_MAX_CHARS: usize = 120;
 
 /// Narrowest header that keeps the two call buttons, in logical pixels. The name keeps 160 px
 /// beside them: the five buttons take 192 px, the avatar, the spacing and the paddings 82 px.
-/// Below this width the call buttons hide (they do nothing yet, 6.10), so the room name keeps
-/// its space instead of shrinking to an initial and an ellipsis.
+/// Below this width the call buttons hide, so the room name keeps its space instead of shrinking
+/// to an initial and an ellipsis.
 pub const CALLS_MIN_WIDTH: f32 = 440.0;
 
 /// Whether the header offers the call buttons for `room`: only in a room we have joined (an
@@ -54,11 +51,14 @@ pub fn shows_call_buttons(room: &RoomSummary, width: f32) -> bool {
 }
 
 /// Renders the header of `room`: the name, and the topic under it when there is one.
-/// `on_notifications` is sent by the bell, `on_search` by the search button, `on_info` by the
-/// room info button. The call buttons depend on the width the header is given
-/// ([`shows_call_buttons`]), so the view is built from the size ([`responsive`]).
+/// `on_voice` and `on_video` are sent by the call buttons, `on_notifications` by the bell,
+/// `on_search` by the search button, `on_info` by the room info button. The call buttons depend
+/// on the width the header is given ([`shows_call_buttons`]), so the view is built from the size
+/// ([`responsive`]).
 pub fn view<'a, M: Clone + 'a>(
     room: &'a RoomSummary,
+    on_voice: M,
+    on_video: M,
     on_notifications: M,
     on_search: M,
     on_info: M,
@@ -67,6 +67,8 @@ pub fn view<'a, M: Clone + 'a>(
         bar(
             room,
             size.width,
+            on_voice.clone(),
+            on_video.clone(),
             on_notifications.clone(),
             on_search.clone(),
             on_info.clone(),
@@ -79,6 +81,8 @@ pub fn view<'a, M: Clone + 'a>(
 fn bar<'a, M: Clone + 'a>(
     room: &'a RoomSummary,
     width: f32,
+    on_voice: M,
+    on_video: M,
     on_notifications: M,
     on_search: M,
     on_info: M,
@@ -124,6 +128,20 @@ fn bar<'a, M: Clone + 'a>(
         .align_y(Vertical::Center)
         .width(Length::Fill);
 
+    let voice = round_icon_button_labelled(
+        Icon::MicOn,
+        IconButtonSize::Medium,
+        Some(on_voice),
+        &t!("w11-a11y-voice-call"),
+        Position::Bottom,
+    );
+    let video = round_icon_button_labelled(
+        Icon::VideoCall,
+        IconButtonSize::Medium,
+        Some(on_video),
+        &t!("w11-a11y-video-call"),
+        Position::Bottom,
+    );
     let notifications = round_icon_button_labelled(
         Icon::Notifications,
         IconButtonSize::Medium,
@@ -147,27 +165,11 @@ fn bar<'a, M: Clone + 'a>(
     );
 
     let mut actions = row![].spacing(tokens.space.x2).align_y(Vertical::Center);
-    // Calls exist only in a room we have joined: an invite offers none. Calls are not available
-    // yet: the buttons show and do nothing. The voice call uses the microphone glyph until the
-    // set has a voice call icon. Their tooltip says why they are disabled, so the label (D27) is
-    // not the tooltip here. In a header narrower than CALLS_MIN_WIDTH they hide.
+    // Calls exist only in a room we have joined: an invite offers none. The voice button starts an
+    // audio call of the room, the video button a video call. The voice call uses the microphone
+    // glyph until the set has a voice call icon. In a header narrower than CALLS_MIN_WIDTH they
+    // hide.
     if shows_call_buttons(room, width) {
-        let voice = tooltip::tooltip(
-            button::labelled(
-                round_icon_button::<M>(Icon::MicOn, IconButtonSize::Medium, None),
-                &t!("w11-a11y-voice-call"),
-            ),
-            &t!("w6-room-calls-unavailable"),
-            Position::Bottom,
-        );
-        let video = tooltip::tooltip(
-            button::labelled(
-                round_icon_button::<M>(Icon::VideoCall, IconButtonSize::Medium, None),
-                &t!("w11-a11y-video-call"),
-            ),
-            &t!("w6-room-calls-unavailable"),
-            Position::Bottom,
-        );
         actions = actions.push(voice).push(video);
     }
     let actions = actions.push(notifications).push(search).push(info);

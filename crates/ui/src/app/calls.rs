@@ -6,7 +6,7 @@ use super::*;
 
 use iced::Length;
 use iced::widget::{column, container};
-use lattice_core::api::calls::{CallsCmd, CallsEvt};
+use lattice_core::api::calls::{CallIntent, CallsCmd, CallsEvt};
 
 /// The core handle as the input of the video frames subscription. Its identity is a constant.
 #[derive(Clone)]
@@ -148,6 +148,22 @@ impl App {
         }
     }
 
+    /// Starts a call of the open room (the header's voice or video button): its screen joins it
+    /// with `intent`. Nothing happens without an open room and its screen, or while this device is
+    /// in that call or joining it.
+    pub(super) fn start_call(&mut self, intent: CallIntent) -> Task<Message> {
+        let Some(room) = self.room.current().cloned() else {
+            return Task::none();
+        };
+        let Some(screen) = self.call_screens.get(&room) else {
+            return Task::none();
+        };
+        if screen.holds_call() {
+            return Task::none();
+        }
+        self.call_view_message(room, CallMessage::Join(intent))
+    }
+
     /// Applies a core event to the call screens: a calls event goes to the screen of its room, an
     /// error to every screen (each one matches its own request). Their commands are sent. A call
     /// that ended outside the open room drops that room's screen.
@@ -225,7 +241,6 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use lattice_core::api::calls::CallIntent;
     use lattice_core::api::{Area, ErrorKind};
 
     /// A screen of `room` with its join asked, and the request of that join.
@@ -367,5 +382,75 @@ mod tests {
         }
         assert!(drop_ended(&mut screens, Some(&a), &a).is_empty());
         assert!(screens.contains_key(&a));
+    }
+
+    /// A joined room, as the room list holds it.
+    fn joined(id: &str) -> RoomSummary {
+        RoomSummary {
+            id: room(id),
+            name: "Design review".to_owned(),
+            avatar: None,
+            last_message: None,
+            timestamp_ms: None,
+            unread_count: 0,
+            highlight_count: 0,
+            marked_unread: false,
+            topic: None,
+            is_dm: false,
+            is_encrypted: false,
+            is_favourite: false,
+            is_low_priority: false,
+            is_space: false,
+            membership: Membership::Joined,
+        }
+    }
+
+    /// The commands the app queued for the core so far.
+    fn drain(endpoint: &mut lattice_core::api::CoreEndpoint) -> Vec<Command> {
+        std::iter::from_fn(|| endpoint.commands.try_recv().ok()).collect()
+    }
+
+    fn join_intents(commands: &[Command]) -> Vec<CallIntent> {
+        commands
+            .iter()
+            .filter_map(|command| match command {
+                Command::Calls(CallsCmd::Join { intent, .. }) => Some(intent.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// An app on the shell with the joined room `id` open, and its call screen made.
+    fn app_in_room(id: &str) -> (App, lattice_core::api::CoreEndpoint) {
+        let (handle, endpoint) = CoreHandle::channel();
+        let mut app = App::new(Some(handle));
+        app.screen = Screen::Shell;
+        let _ = app.room_list.on_diff(ListDiff::Reset(vec![joined(id)]));
+        app.room.open(joined(id));
+        app.sync_call_screens();
+        (app, endpoint)
+    }
+
+    #[test]
+    fn start_call_joins_the_open_room() {
+        let (mut app, mut endpoint) = app_in_room("!design:lattice.test");
+        // The watch of the room is queued by the sync; only the join is looked at here.
+        let _ = drain(&mut endpoint);
+
+        let _ = app.start_call(CallIntent::Audio);
+        let commands = drain(&mut endpoint);
+        assert_eq!(join_intents(&commands), [CallIntent::Audio]);
+        assert!(app.call_screens[&room("!design:lattice.test")].holds_call());
+    }
+
+    #[test]
+    fn start_call_ignored_while_in_a_call() {
+        let (mut app, mut endpoint) = app_in_room("!design:lattice.test");
+        let _ = drain(&mut endpoint);
+
+        let _ = app.start_call(CallIntent::Audio);
+        let _ = app.start_call(CallIntent::Video);
+        // The second press finds the join pending: no second join goes out.
+        assert_eq!(join_intents(&drain(&mut endpoint)), [CallIntent::Audio]);
     }
 }

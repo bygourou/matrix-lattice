@@ -172,6 +172,10 @@ impl State {
                 self.intents.push(Intent::OpenNotifications);
                 Task::none()
             }
+            Message::StartCall(intent) => {
+                self.intents.push(Intent::StartCall(intent));
+                Task::none()
+            }
             Message::StartChat => {
                 self.intents.push(Intent::StartChat);
                 Task::none()
@@ -228,6 +232,8 @@ impl State {
         };
         let header = header::view(
             room,
+            Message::StartCall(CallIntent::Audio),
+            Message::StartCall(CallIntent::Video),
             Message::OpenNotifications,
             Message::OpenSearch,
             Message::ToggleRightPanel,
@@ -425,5 +431,17 @@ impl State {
             event,
             private: !self.prefs.send_read_receipts,
         }));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn header_call_buttons_raise_start_call() {
+        let mut state = State::default();
+        let _task = state.update(Message::StartCall(CallIntent::Video));
+        assert_eq!(state.take_intents(), [Intent::StartCall(CallIntent::Video)]);
     }
 }
