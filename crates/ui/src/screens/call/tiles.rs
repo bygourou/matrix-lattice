@@ -313,11 +313,18 @@ fn tile<'a>(
 ) -> Element<'a, CallMessage> {
     let colors = &tokens.colors;
     let body: Element<'a, CallMessage> = match frame {
-        Some(handle) => image(handle.clone())
-            .content_fit(ContentFit::Cover)
-            .width(Length::Fill)
-            .height(Length::Fill)
-            .into(),
+        // Contain: an image widget ignores the clip of its container, so a frame must fit its box
+        // (Cover would paint past the tile over its label and the controls).
+        Some(handle) => container(
+            image(handle.clone())
+                .content_fit(ContentFit::Contain)
+                .width(Length::Fill)
+                .height(Length::Fill),
+        )
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .clip(true)
+        .into(),
         None => container(Avatar::new(id, Some(name)).size(avatar::LG).view())
             .width(Length::Fill)
             .height(Length::Fill)

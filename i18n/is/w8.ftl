@@ -7,5 +7,7 @@ w8-call-lobby-camera = Myndavél
 w8-call-default-device = Sjálfgefið
 w8-call-lobby-join = Taka þátt
 w8-call-lobby-cancel = Hætta við
+w8-call-no-microphone = Enginn hljóðnemi fannst
+w8-call-not-encrypted = Ódulritað
 w8-call-join = Taka þátt
 w8-call-decline = Hafna

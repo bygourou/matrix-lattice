@@ -8,5 +8,7 @@ w8-call-lobby-camera = Տեսախցիկ
 w8-call-default-device = Լռելյայն
 w8-call-lobby-join = Միանալ
 w8-call-lobby-cancel = Չեղարկել
+w8-call-no-microphone = Խոսափող չի գտնվել
+w8-call-not-encrypted = Գաղտնագրված չէ
 w8-call-join = Միանալ
 w8-call-decline = Մերժել

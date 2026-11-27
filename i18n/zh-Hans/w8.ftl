@@ -8,5 +8,7 @@ w8-call-lobby-camera = 相机
 w8-call-default-device = 默认
 w8-call-lobby-join = 加入
 w8-call-lobby-cancel = 取消
+w8-call-no-microphone = 未找到麦克风
+w8-call-not-encrypted = 未加密
 w8-call-join = 加入
 w8-call-decline = 拒绝

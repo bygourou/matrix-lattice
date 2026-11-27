@@ -7,5 +7,7 @@ w8-call-lobby-camera = カメラ
 w8-call-default-device = 既定値
 w8-call-lobby-join = 参加
 w8-call-lobby-cancel = キャンセル
+w8-call-no-microphone = マイクが見つかりません
+w8-call-not-encrypted = 暗号化されていません
 w8-call-join = 参加
 w8-call-decline = 拒否

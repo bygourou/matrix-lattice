@@ -85,10 +85,35 @@ fn banner<'a>(state: &CallScreen, tokens: &Tokens) -> Element<'a, CallMessage> {
     .into()
 }
 
-/// The in-call view: the tiles above the control bar.
+/// Size of the lock of the encryption label, in px.
+const ENCRYPTION_ICON_SIZE: f32 = 16.0;
+
+/// The encryption of the call's room: a lock and "End-to-end encrypted", or an open lock and
+/// "Not encrypted".
+pub(super) fn encryption_label<'a>(encrypted: bool, tokens: &Tokens) -> Element<'a, CallMessage> {
+    let (lock, label) = if encrypted {
+        (Icon::Lock, t!("w8-call-encrypted"))
+    } else {
+        (Icon::LockOff, t!("w8-call-not-encrypted"))
+    };
+    row![
+        icon::icon::<CallMessage>(lock, ENCRYPTION_ICON_SIZE, tokens.colors.icon_secondary),
+        text(label)
+            .size(tokens.font.size_body_sm)
+            .color(tokens.colors.text_secondary),
+    ]
+    .spacing(tokens.space.x1)
+    .align_y(Vertical::Center)
+    .into()
+}
+
+/// The in-call view: the encryption of the room, the tiles above the control bar.
 fn in_call<'a>(state: &'a CallScreen, tokens: &Tokens) -> Element<'a, CallMessage> {
     let canvas = tokens.colors.bg_canvas_default;
-    let mut children = vec![stage(state, tokens)];
+    let mut children = vec![
+        encryption_label(state.encrypted, tokens),
+        stage(state, tokens),
+    ];
     if let Some(sources) = state.screen_sources.as_deref() {
         children.push(share_picker(sources, tokens));
     }

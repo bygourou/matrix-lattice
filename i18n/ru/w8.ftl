@@ -8,5 +8,7 @@ w8-call-lobby-camera = Камера
 w8-call-default-device = По умолчанию
 w8-call-lobby-join = Войти
 w8-call-lobby-cancel = Отмена
+w8-call-no-microphone = Микрофон не найден
+w8-call-not-encrypted = Не зашифровано
 w8-call-join = Войти
 w8-call-decline = Отклонить

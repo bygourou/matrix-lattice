@@ -13,7 +13,7 @@ use lattice_core::api::calls::{AudioDeviceVm, AudioSettings, CallIntent, CallsCm
 use lattice_core::api::{Command, RequestId};
 
 use super::tiles::local_frame;
-use super::view::media_buttons;
+use super::view::{encryption_label, media_buttons};
 use super::{CallMessage, CallScreen};
 use crate::t;
 use crate::theme::Tokens;
@@ -342,6 +342,7 @@ pub(super) fn view<'a>(
     let title = text(t!("w8-call-lobby-title"))
         .size(tokens.font.size_heading_sm)
         .color(colors.text_primary);
+    let encryption = encryption_label(state.encrypted, tokens);
 
     let [mic, camera] = media_buttons(tokens, lobby.mic_muted, lobby.camera_on, true);
     let toggles = container(
@@ -352,12 +353,13 @@ pub(super) fn view<'a>(
     .width(Length::Fill)
     .center_x(Length::Fill);
 
-    let mut devices = row![
+    let devices = row![
         device_field(
             t!("w8-call-microphone"),
             &lobby.inputs,
             lobby.input.as_deref(),
             Device::Input,
+            t!("w8-call-no-microphone"),
             tokens,
         ),
         device_field(
@@ -365,19 +367,19 @@ pub(super) fn view<'a>(
             &lobby.outputs,
             lobby.output.as_deref(),
             Device::Output,
+            t!("w8-call-no-speaker"),
             tokens,
         ),
-    ]
-    .spacing(tokens.space.x3);
-    if !lobby.cameras.is_empty() {
-        devices = devices.push(device_field(
+        device_field(
             t!("w8-call-lobby-camera"),
             &lobby.cameras,
             lobby.camera.as_deref(),
             Device::Camera,
+            t!("w8-call-no-camera"),
             tokens,
-        ));
-    }
+        ),
+    ]
+    .spacing(tokens.space.x3);
 
     let cancel = button::tertiary(&t!("w8-call-lobby-cancel"), Some(CallMessage::CancelLobby));
     let join = button::primary(
@@ -391,7 +393,7 @@ pub(super) fn view<'a>(
     let canvas = colors.bg_canvas_default;
     container(
         column![
-            title,
+            column![title, encryption].spacing(tokens.space.x1),
             preview(state, lobby, tokens),
             toggles,
             devices,
@@ -420,8 +422,9 @@ fn preview<'a>(state: &'a CallScreen, lobby: &Lobby, tokens: &Tokens) -> Element
         None
     };
     let body: Element<'a, CallMessage> = match frame {
+        // Contain keeps the frame inside the preview box (see the tiles).
         Some(handle) => image(handle.clone())
-            .content_fit(ContentFit::Cover)
+            .content_fit(ContentFit::Contain)
             .width(Length::Fill)
             .height(Length::Fill)
             .into(),
@@ -442,6 +445,7 @@ fn preview<'a>(state: &'a CallScreen, lobby: &Lobby, tokens: &Tokens) -> Element
     container(body)
         .width(Length::Fill)
         .height(Length::Fixed(PREVIEW_HEIGHT))
+        .clip(true)
         .style(move |_| container::Style {
             background: Some(fill.into()),
             border: iced::Border {
@@ -454,25 +458,33 @@ fn preview<'a>(state: &'a CallScreen, lobby: &Lobby, tokens: &Tokens) -> Element
 }
 
 /// A device choice: its heading, and the dropdown of the devices. The default is shown while the
-/// stored choice is not listed.
+/// stored choice is not listed. With no device of the kind, `none` says so instead of a dropdown.
 fn device_field<'a>(
     heading: String,
     devices: &[AudioDeviceVm],
     chosen: Option<&str>,
     device: Device,
+    none: String,
     tokens: &Tokens,
 ) -> Element<'a, CallMessage> {
-    let options = choices(devices);
-    let selected = options
-        .iter()
-        .find(|choice| choice.id == chosen.unwrap_or(""))
-        .cloned();
-    let field = dropdown::dropdown(
-        options,
-        selected,
-        &t!("w8-call-default-device"),
-        move |choice: Choice| device.choose(choice.id),
-    );
+    let field: Element<'a, CallMessage> = if devices.is_empty() {
+        text(none)
+            .size(tokens.font.size_body_md)
+            .color(tokens.colors.text_secondary)
+            .into()
+    } else {
+        let options = choices(devices);
+        let selected = options
+            .iter()
+            .find(|choice| choice.id == chosen.unwrap_or(""))
+            .cloned();
+        dropdown::dropdown(
+            options,
+            selected,
+            &t!("w8-call-default-device"),
+            move |choice: Choice| device.choose(choice.id),
+        )
+    };
     column![
         text(heading)
             .size(tokens.font.size_body_sm)

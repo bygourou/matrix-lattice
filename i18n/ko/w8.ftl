@@ -8,5 +8,7 @@ w8-call-lobby-camera = 카메라
 w8-call-default-device = 기본
 w8-call-lobby-join = 참가
 w8-call-lobby-cancel = 취소
+w8-call-no-microphone = 마이크를 찾을 수 없습니다
+w8-call-not-encrypted = 암호화되지 않음
 w8-call-join = 참가
 w8-call-decline = 거절

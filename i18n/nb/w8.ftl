@@ -8,5 +8,7 @@ w8-call-lobby-camera = Kamera
 w8-call-default-device = Standard
 w8-call-lobby-join = Bli med
 w8-call-lobby-cancel = Avbryt
+w8-call-no-microphone = Ingen mikrofon funnet
+w8-call-not-encrypted = Ukryptert
 w8-call-join = Bli med
 w8-call-decline = Avslå

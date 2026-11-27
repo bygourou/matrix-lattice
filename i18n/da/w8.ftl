@@ -7,5 +7,7 @@ w8-call-lobby-camera = Kamera
 w8-call-default-device = Standard
 w8-call-lobby-join = Deltag
 w8-call-lobby-cancel = Afbryd
+w8-call-no-microphone = Ingen mikrofon fundet
+w8-call-not-encrypted = Ikke krypteret
 w8-call-join = Deltag
 w8-call-decline = Afvis

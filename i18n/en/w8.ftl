@@ -31,6 +31,11 @@ w8-call-lobby-device-failed = Couldn't switch the device
 w8-call-default-device = Default
 w8-call-lobby-join = Join
 w8-call-lobby-cancel = Cancel
+w8-call-no-microphone = No microphone found
+w8-call-no-speaker = No speaker found
+w8-call-no-camera = No camera found
+w8-call-encrypted = End-to-end encrypted
+w8-call-not-encrypted = Not encrypted
 w8-call-camera-unavailable = Camera unavailable
 
 # Incoming call toast (8.4c). Element: "Join", "Decline".

@@ -190,6 +190,15 @@ impl App {
                 screen.set_own(user.clone(), device.clone());
             }
         }
+        // Each screen shows the encryption of its room, from the room's summary.
+        for (room, screen) in self.call_screens.iter_mut() {
+            let encrypted = self
+                .room_list
+                .rooms()
+                .iter()
+                .any(|summary| &summary.id == room && summary.is_encrypted);
+            screen.set_encrypted(encrypted);
+        }
         for cmd in cmds {
             self.send(cmd);
         }

@@ -7,5 +7,7 @@ w8-call-lobby-camera = ກ້ອງຖ່າຍຮູບ
 w8-call-default-device = ຄ່າເລີ່ມຕົ້ນ
 w8-call-lobby-join = ເຂົ້າຮ່ວມ
 w8-call-lobby-cancel = ຍົກເລີກ
+w8-call-no-microphone = ບໍ່ພົບໄມໂຄຣໂຟນ
+w8-call-not-encrypted = ບໍ່ໄດ້ເຂົ້າລະຫັດ
 w8-call-join = ເຂົ້າຮ່ວມ
 w8-call-decline = ຫຼຸດລົງ

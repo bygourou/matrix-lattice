@@ -15,6 +15,9 @@ use ui::widgets::button;
 use crate::fixtures::widgets::i18n::{COUNTS, start_language};
 use crate::registry::{Page, PageMsg, PageView};
 
+/// Language buttons per row of the page.
+const LANGUAGES_PER_ROW: usize = 6;
+
 /// The page, with fixtures `default` (English) and `pseudo` (the pseudo-locale).
 pub fn page() -> Page {
     Page {
@@ -55,19 +58,25 @@ impl PageView for I18nPage {
             Direction::Ltr => "LTR",
             Direction::Rtl => "RTL",
         };
-        let buttons: Vec<Element<'_, PageMsg>> = i18n::languages_with_qa()
-            .into_iter()
-            .map(|language| {
-                button::secondary(language.tag, Some(PageMsg::new(Msg::Switch(language.tag))))
-                    .into()
-            })
-            .collect();
+        // Rows of LANGUAGES_PER_ROW buttons: one long row squeezes the late buttons to 0 px.
+        let mut buttons = i18n::languages_with_qa().into_iter().map(|language| {
+            button::secondary(language.tag, Some(PageMsg::new(Msg::Switch(language.tag)))).into()
+        });
+        let mut rows: Vec<Element<'_, PageMsg>> = Vec::new();
+        loop {
+            let chunk: Vec<Element<'_, PageMsg>> =
+                buttons.by_ref().take(LANGUAGES_PER_ROW).collect();
+            if chunk.is_empty() {
+                break;
+            }
+            rows.push(row(chunk).spacing(8).into());
+        }
 
         let mut samples = column![
             text(format!("Language: {tag} ({name})")),
             text(format!("Direction: {direction}")),
             text(format!("Revision: {}", i18n::revision())),
-            row(buttons).spacing(8),
+            column(rows).spacing(8),
             text("Samples"),
             text(t!("w5-composer-placeholder")),
             text(t!("w5-emoji-search")),

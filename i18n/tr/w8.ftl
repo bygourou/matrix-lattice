@@ -8,5 +8,7 @@ w8-call-lobby-camera = Kamera
 w8-call-default-device = Varsayılan
 w8-call-lobby-join = Katıl
 w8-call-lobby-cancel = İptal
+w8-call-no-microphone = Mikrofon bulunamadı
+w8-call-not-encrypted = Şifrelenmemiş
 w8-call-join = Katıl
 w8-call-decline = Reddet

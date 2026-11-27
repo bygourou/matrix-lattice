@@ -30,6 +30,11 @@ w8-call-lobby-device-failed = Impossible de changer de périphérique
 w8-call-default-device = Par défaut
 w8-call-lobby-join = Rejoindre
 w8-call-lobby-cancel = Annuler
+w8-call-no-microphone = Aucun microphone détecté
+w8-call-no-speaker = Aucun haut-parleur détecté
+w8-call-no-camera = Aucune caméra détectée
+w8-call-encrypted = Chiffré de bout en bout
+w8-call-not-encrypted = Non chiffré
 w8-call-camera-unavailable = Caméra indisponible
 
 # Notification d’appel entrant (8.4c).

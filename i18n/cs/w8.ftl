@@ -8,5 +8,7 @@ w8-call-lobby-camera = Kamera
 w8-call-default-device = Výchozí
 w8-call-lobby-join = Vstoupit
 w8-call-lobby-cancel = Storno
+w8-call-no-microphone = Nebyl nalezen žádný mikrofon
+w8-call-not-encrypted = Nezašifrované
 w8-call-join = Vstoupit
 w8-call-decline = Odmítnout

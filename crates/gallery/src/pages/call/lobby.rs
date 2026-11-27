@@ -89,14 +89,15 @@ mod tests {
     }
 
     #[test]
-    fn no_devices_hides_the_camera_choice() {
+    fn no_devices_says_so_for_each_kind() {
         let out = dump("no-devices");
-        assert!(
-            has_heading(&dump("audio"), "Camera"),
-            "audio fixture lacks the camera heading"
-        );
-        assert!(!has_heading(&out, "Camera"), "{out}");
-        assert!(has_heading(&out, "Microphone"), "{out}");
+        for heading in ["Microphone", "Speaker", "Camera"] {
+            assert!(has_heading(&out, heading), "{heading} missing from:\n{out}");
+        }
+        for wanted in ["No microphone found", "No speaker found", "No camera found"] {
+            assert!(out.contains(wanted), "{wanted} missing from:\n{out}");
+        }
+        assert!(!out.contains("Default"), "{out}");
     }
 
     #[test]

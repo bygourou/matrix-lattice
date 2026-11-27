@@ -10,7 +10,8 @@
 use std::collections::HashSet;
 
 use iced::alignment::Vertical;
-use iced::widget::{column, row, text};
+use iced::widget::text::Wrapping;
+use iced::widget::{column, container, row, text};
 use iced::{Element, Length};
 use lattice_core::api::crypto::DeviceVerification;
 use lattice_core::api::session::{OwnDevice, OwnDevices, Password};
@@ -447,9 +448,12 @@ impl State {
             text(name)
                 .size(tokens.font.size_root)
                 .color(tokens.colors.text_primary)
+                .width(Length::Fill)
+                .wrapping(Wrapping::WordOrGlyph)
                 .into()
         };
-        let mut head: Vec<Element<'a, Message>> = vec![title];
+        // The name takes the space the buttons leave and wraps; the buttons keep their size.
+        let mut head: Vec<Element<'a, Message>> = vec![container(title).width(Length::Fill).into()];
         if editable {
             let rename = self
                 .rename_request
@@ -1577,5 +1581,29 @@ mod tests {
         let intent = state.update(Message::Toggle(DeviceId::from(BOB), true), &mut out);
 
         assert_eq!(intent, None);
+    }
+
+    /// A 200-character device name (one unbroken word) wraps; the buttons of its row keep
+    /// their size instead of being squeezed to 0 px.
+    #[test]
+    fn long_device_name_keeps_the_buttons_laid_out() {
+        let long = "x".repeat(200);
+        let state = listed_with(OwnDevices {
+            current: DeviceId::from(CURRENT),
+            devices: vec![
+                own(
+                    CURRENT,
+                    Some("Alice's desktop"),
+                    DeviceVerification::Verified,
+                ),
+                own(BOB, Some(&long), DeviceVerification::Unverified),
+            ],
+            manage_url: None,
+        });
+        let mut sim = iced_test::simulator(state.view());
+        for label in ["Verify", "Remove"] {
+            let bounds = sim.find(label).expect("the button is shown").bounds();
+            assert!(bounds.width > 0.0, "{label} keeps its width");
+        }
     }
 }

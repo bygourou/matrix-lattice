@@ -81,6 +81,8 @@ pub struct CallScreen {
     room: RoomId,
     /// The user of this device, once the app set it (the avatar of the local tile).
     own_user: Option<UserId>,
+    /// Whether the room is end-to-end encrypted, as the app set it from the room's summary.
+    encrypted: bool,
     /// The LiveKit identity of this device (`@user:server:DEVICE`), once the app set it: the key of
     /// its camera frames and its name among the speakers.
     own_identity: Option<String>,
@@ -171,6 +173,7 @@ impl CallScreen {
         Self {
             room,
             own_user: None,
+            encrypted: false,
             own_identity: None,
             call: None,
             joined: false,
@@ -203,6 +206,11 @@ impl CallScreen {
     pub fn set_own(&mut self, user: UserId, device: DeviceId) {
         self.own_identity = Some(format!("{user}:{device}"));
         self.own_user = Some(user);
+    }
+
+    /// Sets whether the room is end-to-end encrypted (the call's media keys follow it).
+    pub fn set_encrypted(&mut self, encrypted: bool) {
+        self.encrypted = encrypted;
     }
 
     /// Whether this device is in the call.

@@ -8,5 +8,7 @@ w8-call-lobby-camera = Fakan-tsary
 w8-call-default-device = Toerana misy anao
 w8-call-lobby-join = Iombona
 w8-call-lobby-cancel = Hanafoana
+w8-call-no-microphone = Tsy hita ny mikrô
+w8-call-not-encrypted = Tsy voa-afina
 w8-call-join = Iombona
 w8-call-decline = Fitontonganan'ny

@@ -7,5 +7,7 @@ w8-call-lobby-camera = Κάμερα
 w8-call-default-device = Προεπιλογή
 w8-call-lobby-join = Συμμετοχή
 w8-call-lobby-cancel = Ακύρωση
+w8-call-no-microphone = Δε βρέθηκε μικρόφωνο
+w8-call-not-encrypted = Μη κρυπτογραφημένο
 w8-call-join = Συμμετοχή
 w8-call-decline = Απόρριψη

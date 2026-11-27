@@ -7,5 +7,7 @@ w8-call-lobby-camera = Kamerë
 w8-call-default-device = Parazgjedhje
 w8-call-lobby-join = Hyni
 w8-call-lobby-cancel = Anuloje
+w8-call-no-microphone = S’u gjet mikrofon
+w8-call-not-encrypted = Të pafshehtëzuara
 w8-call-join = Hyni
 w8-call-decline = Hidhe poshtë

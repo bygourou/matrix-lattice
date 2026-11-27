@@ -70,9 +70,10 @@ pub fn style_colours(tokens: &Tokens, status: Status) -> Style {
             colours.text_primary,
             colours.text_primary,
         ),
+        // The unchecked box needs a 3:1 border against the canvas (as the radio and toggle use).
         (false, false, false) => (
             colours.bg_canvas_default,
-            colours.border_interactive_secondary,
+            colours.border_interactive_primary,
             colours.text_primary,
             colours.text_primary,
         ),
@@ -105,7 +106,7 @@ mod tests {
         assert_ne!(checked.background, unchecked.background);
         assert_eq!(
             unchecked.border.color,
-            tokens.colors.border_interactive_secondary
+            tokens.colors.border_interactive_primary
         );
     }
 

@@ -5,5 +5,7 @@ w8-call-lobby-camera = دوربین
 w8-call-default-device = پیشفرض
 w8-call-lobby-join = پیوستن
 w8-call-lobby-cancel = لغو
+w8-call-no-microphone = میکروفونی یافت نشد
+w8-call-not-encrypted = رمزگذاری نشده
 w8-call-join = پیوستن
 w8-call-decline = رد کردن
